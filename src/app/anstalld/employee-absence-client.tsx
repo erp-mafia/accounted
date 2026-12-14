@@ -20,7 +20,7 @@ import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { EmployeeAbsenceSection, type AbsenceReport } from './employee-absence-section'
 import { EmployeePayInputSection, type PayInputReportsState } from './employee-pay-input-section'
 import { EmployeeWorkedHoursSection } from './employee-worked-hours-section'
-import { BackRow, BottomBar, PHONE_BAR_ROOM, PHONE_BUTTON, PHONE_LEAD, PhoneNotice, PhoneTitle, QuietRow } from './phone'
+import { BackRow, BottomBar, PHONE_BAR_ROOM, PHONE_BUTTON, PHONE_LEAD, PHONE_PRESS, PhoneNotice, PhoneScreen, PhoneTitle, QuietRow } from './phone'
 import { ReceiptScreen } from './receipt-screen'
 import { loadExpenseReports, readingNow, sendReceipt, shownAmount, withdrawReceipt, type ExpenseReport, type ReceiptRefusal } from './receipts'
 
@@ -115,8 +115,8 @@ export function EmployeeAbsenceClient() {
   // What the person has sent in, by kind. A kind that could not be read is
   // left out of the list: the rest of the page works without it.
   const [absence, setAbsence] = useState<AbsenceReport[]>([])
-  /** The absence list has been answered for this employer (the absence screen waits for it). */
-  const [absenceRead, setAbsenceRead] = useState(false)
+  /** Where the read of the absence list stands for this employer: the absence screen waits for it, and says when it failed. */
+  const [absenceRead, setAbsenceRead] = useState<'waiting' | 'read' | 'failed'>('waiting')
   const [worked, setWorked] = useState<WorkedReport[]>([])
   const [payInputs, setPayInputs] = useState<PayInputReportsState | null>(null)
   const [receipts, setReceipts] = useState<ExpenseReport[]>([])
@@ -178,7 +178,7 @@ export function EmployeeAbsenceClient() {
     ])
     if (seq !== loadSeq.current) return
     setAbsence(absenceBody?.data ?? [])
-    setAbsenceRead(true)
+    setAbsenceRead(absenceBody ? 'read' : 'failed')
     setWorked(workedBody?.data ?? [])
     setPayInputs(payBody ? { reports: payBody.data, payTypes: payBody.pay_types, failed: false } : { reports: [], payTypes: [], failed: true })
     if (receiptRows) setReceipts(receiptRows)
@@ -198,7 +198,7 @@ export function EmployeeAbsenceClient() {
 
   useEffect(() => {
     setAbsence([])
-    setAbsenceRead(false)
+    setAbsenceRead('waiting')
     setWorked([])
     setPayInputs(null)
     setReceipts([])
@@ -232,12 +232,20 @@ export function EmployeeAbsenceClient() {
       : 'tooLarge' in refusal
         ? tExpenses('form_receipt_too_large', { megabytes: refusal.tooLarge })
         : getErrorMessage(refusal.body, { statusCode: refusal.status, locale })
-  const keep = (report: ExpenseReport) => setReceipts((rows) => [report, ...rows.filter((row) => row.id !== report.id)])
+  /** Raised whenever the page itself changes the receipts: a read that started before then is dropped. */
+  const receiptsEpoch = useRef(0)
+  const keep = (report: ExpenseReport) => {
+    receiptsEpoch.current += 1
+    setReceipts((rows) => [report, ...rows.filter((row) => row.id !== report.id)])
+  }
+  /** Said on the receipt screen when the old picture of a retake could not be taken away. */
+  const [retakeNote, setRetakeNote] = useState<string | null>(null)
 
   /** Send a receipt and show it. `replaces`: the report whose picture could not be used, withdrawn once the new one is in. */
   const send = async (file: File, replaces?: ExpenseReport) => {
     if (!selected) return
     setNotice(null)
+    setRetakeNote(null)
     setCurrent({ reportId: null, file, sending: true, refusal: null })
     go({ name: 'receipt' })
     try {
@@ -245,11 +253,22 @@ export function EmployeeAbsenceClient() {
       if (!sent.ok) return setCurrent({ reportId: null, file, sending: false, refusal: refusalText(sent.refusal) })
       readingPolls.current = 0
       keep(sent.report)
+      if (replaces && sent.report.id === replaces.id) {
+        // The very same picture again: the server answered the report it already is. Nothing is withdrawn.
+        setRetakeNote(t('retake_same'))
+        return setCurrent({ reportId: replaces.id, file: null, sending: false, refusal: null })
+      }
       setCurrent({ reportId: sent.report.id, file, sending: false, refusal: null })
       if (replaces?.status === 'pending') {
         // The picture that could not be read: its report goes, the new one stands.
-        const withdrawn = await withdrawReceipt(selected.id, replaces.id).catch(() => null) // the old report then stays in the list, to be withdrawn by hand
-        if (withdrawn?.ok) setReceipts((rows) => rows.filter((row) => row.id !== replaces.id))
+        const withdrawn = await withdrawReceipt(selected.id, replaces.id)
+        if (withdrawn.ok) {
+          receiptsEpoch.current += 1
+          setReceipts((rows) => rows.filter((row) => row.id !== replaces.id))
+        } else {
+          // Both stand (the employer may have begun to decide the old one): said, so the person can tell them.
+          setRetakeNote(t('retake_old_kept', { reason: refusalText(withdrawn.refusal) }))
+        }
       }
     } catch (error) {
       // No answer at all: said here, with the way to try again.
@@ -270,8 +289,16 @@ export function EmployeeAbsenceClient() {
     const employmentId = selected.id
     const timer = window.setTimeout(() => {
       readingPolls.current += 1
+      const seq = loadSeq.current
+      const epoch = receiptsEpoch.current
       void loadExpenseReports(employmentId)
-        .then((rows) => setReceipts(rows))
+        .then((rows) => {
+          // Dropped when the person switched employer, or the page changed a
+          // receipt, while this read was on its way: the older list never
+          // comes back over the newer one. The next read settles it.
+          if (seq === loadSeq.current && epoch === receiptsEpoch.current) setReceipts(rows)
+          else readingPolls.current -= 1
+        })
         .catch(() => {
           // No answer this time: the next read, or the end of the wait, settles it.
         })
@@ -292,6 +319,7 @@ export function EmployeeAbsenceClient() {
   )
   const openReceipt = (report: ExpenseReport) => {
     setNotice(null)
+    setRetakeNote(null)
     setCurrent({ reportId: report.id, file: null, sending: false, refusal: null })
     go({ name: 'receipt' })
   }
@@ -456,7 +484,7 @@ export function EmployeeAbsenceClient() {
       )}
 
       {screen.name === 'home' && (
-        <>
+        <PhoneScreen key="home">
           <PhoneTitle title={t('hello', { name: selected.employee_name.split(' ')[0] })} lead={<span data-ph-mask="">{company}</span>} />
 
           {employments.length > 1 && (
@@ -481,7 +509,7 @@ export function EmployeeAbsenceClient() {
 
           {/* One thing at a time at the top: a receipt that needs an answer. */}
           {waitingQuestion && (
-            <div className="mt-4 rounded-lg border-hairline p-4">
+            <div className="mt-4 animate-rise rounded-lg border-hairline p-4">
               <div className="text-base font-medium text-strong" data-ph-mask="">
                 {t('q_card_title', { what: waitingQuestion.merchant ?? t('row_receipt_lower') })}
               </div>
@@ -513,13 +541,13 @@ export function EmployeeAbsenceClient() {
           {sent.length === 0 ? (
             <div className={cn('py-3', PHONE_LEAD)}>{t('list_empty')}</div>
           ) : (
-            <ul>
+            <ul className="stagger-enter">
               {sentShown.map((row) => (
                 <li key={row.key} className="border-b-hairline">
                   <button
                     type="button"
                     onClick={row.open}
-                    className="flex min-h-16 w-full items-center gap-3 py-2.5 text-left transition-colors duration-150 hover:bg-secondary/35"
+                    className={cn('flex min-h-16 w-full items-center gap-3 py-2.5 text-left', PHONE_PRESS)}
                   >
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-base text-strong" data-ph-mask="">
@@ -553,11 +581,11 @@ export function EmployeeAbsenceClient() {
               </button>
             </BottomBar>
           )}
-        </>
+        </PhoneScreen>
       )}
 
       {screen.name === 'receipt' && (
-        <>
+        <PhoneScreen key="receipt">
           <BackRow label={t('back_start')} onClick={() => home()} />
           <ReceiptScreen
             key={current.reportId ?? 'new'}
@@ -567,10 +595,12 @@ export function EmployeeAbsenceClient() {
             file={current.file}
             sending={current.sending}
             refusal={current.refusal}
+            note={retakeNote}
             earlierAnswers={earlierAnswers}
             onReport={keep}
             onRetake={(file) => void send(file, currentReport ?? undefined)}
             onWithdrawn={() => {
+              receiptsEpoch.current += 1
               if (currentReport) setReceipts((rows) => rows.filter((row) => row.id !== currentReport.id))
               home(t('receipt_undone'))
             }}
@@ -578,37 +608,38 @@ export function EmployeeAbsenceClient() {
             onDone={() => home()}
             onLater={() => home(t('q_later_notice'))}
           />
-        </>
+        </PhoneScreen>
       )}
 
       {screen.name === 'absence' && (
-        <>
+        <PhoneScreen key="absence">
           <BackRow label={t('back_start')} onClick={() => home()} />
           <PhoneTitle title={screen.type === 'vacation' ? t('action_leave') : t('action_sick')} />
           <EmployeeAbsenceSection
             key={`${selected.id}:${screen.type}`}
             employmentId={selected.id}
             initialType={screen.type}
-            reports={absenceRead ? absence : null}
+            reports={absenceRead === 'waiting' ? null : absence}
+            failed={absenceRead === 'failed'}
             reload={async () => reload()}
           />
-        </>
+        </PhoneScreen>
       )}
 
       {screen.name === 'worked' && (
-        <>
+        <PhoneScreen key="worked">
           <BackRow label={t('back_start')} onClick={() => home()} />
           <PhoneTitle title={t('action_time')} />
           <EmployeeWorkedHoursSection key={selected.id} employmentId={selected.id} />
-        </>
+        </PhoneScreen>
       )}
 
       {screen.name === 'pay' && payInputs && (
-        <>
+        <PhoneScreen key="pay">
           <BackRow label={t('back_start')} onClick={() => home()} />
           <PhoneTitle title={t('action_pay')} />
           <EmployeePayInputSection key={selected.id} employmentId={selected.id} state={payInputs} reload={async () => reload()} />
-        </>
+        </PhoneScreen>
       )}
     </StandalonePage>
   )

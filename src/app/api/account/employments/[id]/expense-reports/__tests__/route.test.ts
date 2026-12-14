@@ -369,7 +369,8 @@ describe('employee expense doors', () => {
     })
 
     it('returns 400 for an answer that says nothing, an amount that is none, and a body that is no JSON', async () => {
-      for (const bad of [{}, { description: '   ' }, { stated_amount_sek: 0 }, { stated_amount_sek: -5 }, { stated_amount_sek: '495' }, 'not json']) {
+      // 0.004 kr is no amount: in whole öre it is nothing.
+      for (const bad of [{}, { description: '   ' }, { stated_amount_sek: 0 }, { stated_amount_sek: 0.004 }, { stated_amount_sek: -5 }, { stated_amount_sek: '495' }, 'not json']) {
         const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await answer(bad))
         expect(status).toBe(400)
         expect(body.error.code).toBe('VALIDATION_ERROR')

@@ -596,6 +596,21 @@ describe('answerEmployeeExpenseReport', () => {
     expect(await answer({ description: 'Kundmöte' })).toEqual({ ok: false, code: 'EMPLOYEE_EXPENSE_REPORT_DECIDED' })
   })
 
+  it('stores both in one write when both are said, so neither is kept without the other', async () => {
+    mock.enqueue({ data: asked })
+    mock.enqueue({ data: null })
+    mock.enqueue({ data: { ...asked, description: 'Kundmöte', stated_amount_sek: '495.00' } })
+    const result = await answer({ description: 'Kundmöte', stated_amount_sek: 495 })
+    expect(result.ok && [result.data.description, result.data.stated_amount_sek]).toEqual(['Kundmöte', 495])
+    expect(mock.findCalls('employee_expense_reports', 'update')).toEqual([[{ description: 'Kundmöte', stated_amount_sek: 495 }]])
+  })
+
+  it('answers a value the column does not take as one that does not validate, not as a decided report', async () => {
+    mock.enqueue({ data: asked })
+    mock.enqueue({ data: null, error: { code: '23514', message: 'violates check constraint "employee_expense_reports_stated_amount_sek_check"' } })
+    expect(await answer({ stated_amount_sek: 0.01 })).toEqual({ ok: false, code: 'VALIDATION_ERROR' })
+  })
+
   it('answers an error of the database itself as one', async () => {
     mock.enqueue({ data: asked })
     mock.enqueue({ data: null, error: { code: '08006', message: 'connection failure' } })

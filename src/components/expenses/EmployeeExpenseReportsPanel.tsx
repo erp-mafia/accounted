@@ -34,6 +34,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { QUIET_LINK_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
 import RegisterExpenseDialog from '@/components/extensions/general/RegisterExpenseDialog'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { Badge } from '@/components/ui/badge'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
 import type { ReceiptReadingKept } from '@/lib/expenses/employee-expense-reports'
 
@@ -198,10 +199,13 @@ export function EmployeeExpenseReportsPanel({
                   )}
                 </td>
                 <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums')}>
-                  {report.stated_amount_sek !== null ? (
-                    // The employee's own figure, said because the reading got it wrong.
-                    <span title={t('requests_amount_stated')}>{formatRowAmount(report.stated_amount_sek)}</span>
-                  ) : report.amount_sek !== null ? (
+                  {/* The employee's own figure beside the one that was read: an exception the approver checks against the receipt. */}
+                  {report.stated_amount_sek !== null && (
+                    <Badge variant="warning" className="mr-2">
+                      {t('requests_amount_stated', { amount: formatRowAmount(report.stated_amount_sek) })}
+                    </Badge>
+                  )}
+                  {report.amount_sek !== null ? (
                     formatRowAmount(report.amount_sek)
                   ) : (
                     // Not read off the receipt: the approver states it.

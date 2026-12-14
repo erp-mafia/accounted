@@ -7119,7 +7119,8 @@ export const CreateEmployeeExpenseReportSchema = z.object({
 export const AnswerEmployeeExpenseReportSchema = z
   .object({
     description: CreateExpenseClaimSchema.shape.description.optional(),
-    stated_amount_sek: z.number().positive().max(9_999_999).optional(),
+    // In whole öre: a figure that rounds to nothing is no amount.
+    stated_amount_sek: z.number().min(0.01).max(9_999_999).optional(),
   })
   .refine((answer) => answer.description !== undefined || answer.stated_amount_sek !== undefined, {
     message: 'Ange vad utlägget gällde eller beloppet.',

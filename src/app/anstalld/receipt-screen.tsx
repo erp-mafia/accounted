@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { DoneChip } from '@/components/ui/done-chip'
 import { PhotoIcon } from '@/components/icons'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { parseDecimalInput } from '@/lib/money'
@@ -25,6 +26,7 @@ export function ReceiptScreen({
   file,
   sending,
   refusal,
+  note,
   earlierAnswers,
   onReport,
   onRetake,
@@ -42,6 +44,8 @@ export function ReceiptScreen({
   sending: boolean
   /** Why the receipt was not taken, in the reader's language. */
   refusal: string | null
+  /** Something the person should know about this receipt (the old picture of a retake that could not be taken away). */
+  note?: string | null
   /** What this person answered before, newest first: one press gives the same answer again. */
   earlierAnswers: string[]
   /** The report after an answer, as the server gave it back. */
@@ -93,6 +97,9 @@ export function ReceiptScreen({
   }, [file])
 
   const reading = report !== null && readingNow(report)
+  /** The receipt was shown as being read on this screen: its "sent" has been said. */
+  const sawReading = useRef(false)
+  if (reading) sawReading.current = true
   const waits = report?.status === 'pending' || report?.status === 'approving'
   const question = report && !reading ? report.question : null
   const shown = report ? shownAmount(report) : null
@@ -183,19 +190,22 @@ export function ReceiptScreen({
             </>
           )}
           {report && reading && (
-            <>
-              <div className="text-xl text-strong">{t('receipt_sent_title', { company })}</div>
-              <div className={cn('mt-1', PHONE_LEAD)}>{t('receipt_reading')}</div>
-            </>
+            <div key="reading" className="animate-rise">
+              {/* The moment it is sent: the check draws itself once. */}
+              <DoneChip>{t('receipt_sent_title', { company })}</DoneChip>
+              <div className={cn('mt-2', PHONE_LEAD)}>{t('receipt_reading')}</div>
+            </div>
           )}
           {report && !reading && question === 'retake' && (
-            <>
+            <div key="retake" className="animate-rise">
               <div className="text-xl text-strong">{t('retake_title')}</div>
               <div className={cn('mt-1', PHONE_LEAD)}>{t('retake_body')}</div>
-            </>
+            </div>
           )}
           {report && !reading && question !== 'retake' && (
-            <>
+            <div key="read" className="animate-rise">
+              {/* Sent in this sitting and never shown as being read (no reading is made): the confirmation comes here. */}
+              {file && !sawReading.current && waits && <DoneChip className="mb-2">{t('receipt_sent_title', { company })}</DoneChip>}
               {shown !== null && <div className="font-display text-2xl text-strong">{formatCurrency(shown)}</div>}
               <div className={cn('truncate', PHONE_TEXT)} data-ph-mask="">
                 {[report.merchant ?? report.description ?? t('row_receipt'), date ? formatDate(date) : null].filter(Boolean).join(' · ')}
@@ -207,16 +217,17 @@ export function ReceiptScreen({
                 </div>
               )}
               {report.decision_note && <div className={cn('mt-1 whitespace-pre-wrap break-words', PHONE_TEXT)}>{report.decision_note}</div>}
-            </>
+            </div>
           )}
         </div>
       </div>
 
+      {note && <PhoneNotice alert>{note}</PhoneNotice>}
       {problem && <PhoneNotice alert>{problem}</PhoneNotice>}
 
       {/* The one question this receipt needs: asked after it is sent, never before. */}
       {report && (question === 'trip' || question === 'meal' || question === 'purpose') && (
-        <div className="mt-6">
+        <div className="mt-6 animate-rise">
           <div className="text-base font-medium text-strong">
             {question === 'meal' ? t('q_meal_title') : question === 'trip' ? t('q_trip_title') : t('q_purpose_title')}
           </div>
@@ -262,17 +273,29 @@ export function ReceiptScreen({
             </Button>
           </form>
           <QuietRow onClick={onLater}>{t('q_later')}</QuietRow>
+          <QuietRow onClick={() => void undo()} disabled={busy}>
+            {t('receipt_undo')}
+          </QuietRow>
+        </div>
+      )}
+
+      {/* A picture that cannot be read is retaken from the bar below, or the receipt is dropped. */}
+      {report && !reading && question === 'retake' && report.status === 'pending' && (
+        <div className="mt-4">
+          <QuietRow onClick={() => void undo()} disabled={busy}>
+            {t('receipt_undo')}
+          </QuietRow>
         </div>
       )}
 
       {/* Read, and nothing to ask: what happens next, and the two ways to say it is wrong. */}
       {report && !reading && !question && waits && (
-        <div className="mt-5">
+        <div className="mt-5 animate-rise">
           <div className={PHONE_TEXT}>{t('receipt_waiting', { company })}</div>
           {shown === null && <div className={PHONE_LEAD}>{t('receipt_amount_later')}</div>}
           {amountOpen ? (
             <form
-              className="mt-3 flex items-center gap-2"
+              className="mt-3 flex animate-rise items-center gap-2"
               onSubmit={(event) => {
                 event.preventDefault()
                 sayAmount()

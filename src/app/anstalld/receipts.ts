@@ -61,7 +61,7 @@ export type ReceiptRefusal = { body: unknown; status: number } | { tooLarge: num
 export async function sendReceipt(
   employmentId: string,
   file: File,
-): Promise<{ ok: true; report: ExpenseReport } | { ok: false; refusal: ReceiptRefusal }> {
+): Promise<{ ok: true; report: ExpenseReport; existing: boolean } | { ok: false; refusal: ReceiptRefusal }> {
   const prepared = await prepareDocumentUpload(file)
   if (!prepared.ok) return { ok: false, refusal: { message: prepared.message } }
   if (exceedsHostedUploadLimit(prepared.file.size)) {
@@ -72,7 +72,8 @@ export async function sendReceipt(
   const res = await fetch(reportsUrl(employmentId), { method: 'POST', body: form })
   const body = (await res.json().catch(() => null)) as { data?: ExpenseReport } | null
   if (!res.ok || !body?.data) return { ok: false, refusal: { body, status: res.status } }
-  return { ok: true, report: body.data }
+  // 200, not 201: these very bytes are the receipt of an open report already, and that report is the answer.
+  return { ok: true, report: body.data, existing: res.status === 200 }
 }
 
 /** Say what the expense was for, or the amount when the reading got it wrong: each once, while the report waits. */

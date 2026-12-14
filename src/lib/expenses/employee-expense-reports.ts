@@ -825,30 +825,42 @@ export async function answerEmployeeExpenseReport(
   if (Object.keys(values).length === 0) return { ok: true, data: ownReport(report) }
   if (report.status !== 'pending') return { ok: false, code: 'EMPLOYEE_EXPENSE_REPORT_DECIDED' }
 
-  // Each with a literal payload (tests/schema reads them statically). Refused
-  // by the guard (23514): said meanwhile from another window, or the employer
-  // began to decide; the read below answers which.
-  if (values.description !== undefined) {
-    const { error } = await service
-      .from('employee_expense_reports')
-      .update({ description: values.description })
-      .eq('id', reportId)
-      .eq('company_id', employment.companyId)
-      .eq('employee_id', employment.employeeId)
-      .eq('requested_by', userId)
-      .eq('status', 'pending')
-    if (error && error.code !== '23514') return { ok: false, code: 'INTERNAL_ERROR' }
-  }
-  if (values.stated_amount_sek !== undefined) {
-    const { error } = await service
-      .from('employee_expense_reports')
-      .update({ stated_amount_sek: values.stated_amount_sek })
-      .eq('id', reportId)
-      .eq('company_id', employment.companyId)
-      .eq('employee_id', employment.employeeId)
-      .eq('requested_by', userId)
-      .eq('status', 'pending')
-    if (error && error.code !== '23514') return { ok: false, code: 'INTERNAL_ERROR' }
+  // One write for what is said now, so both are stored or neither. Each
+  // payload is a literal (tests/schema reads them statically).
+  // Written out for each case: the payloads are literals, and the same pins on each.
+  const { error } =
+    values.description !== undefined && values.stated_amount_sek !== undefined
+      ? await service
+          .from('employee_expense_reports')
+          .update({ description: values.description, stated_amount_sek: values.stated_amount_sek })
+          .eq('id', reportId)
+          .eq('company_id', employment.companyId)
+          .eq('employee_id', employment.employeeId)
+          .eq('requested_by', userId)
+          .eq('status', 'pending')
+      : values.description !== undefined
+        ? await service
+            .from('employee_expense_reports')
+            .update({ description: values.description })
+            .eq('id', reportId)
+            .eq('company_id', employment.companyId)
+            .eq('employee_id', employment.employeeId)
+            .eq('requested_by', userId)
+            .eq('status', 'pending')
+        : await service
+            .from('employee_expense_reports')
+            .update({ stated_amount_sek: values.stated_amount_sek })
+            .eq('id', reportId)
+            .eq('company_id', employment.companyId)
+            .eq('employee_id', employment.employeeId)
+            .eq('requested_by', userId)
+            .eq('status', 'pending')
+  if (error) {
+    // The guard's refusal: said meanwhile from another window, or the employer
+    // began to decide; the read below answers which. Any other check is the
+    // value's own (a description or an amount the column does not take).
+    if (error.code !== '23514') return { ok: false, code: 'INTERNAL_ERROR' }
+    if (!(error.message ?? '').includes('EMPLOYEE_EXPENSE_REPORT_IMMUTABLE')) return { ok: false, code: 'VALIDATION_ERROR' }
   }
   const after = await own()
   if (after.error) return { ok: false, code: 'INTERNAL_ERROR' }

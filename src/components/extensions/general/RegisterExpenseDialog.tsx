@@ -144,9 +144,11 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
   const reportEmployeeName = employeeReport?.employee_name ?? ''
   const reportDescription = employeeReport?.description ?? ''
   const reportDate = employeeReport?.expense_date ?? ''
-  // The employee's own figure stands over the reading's: they said it because the reading got it wrong.
+  // The form opens with the amount that was read. An amount the employee
+  // stated is shown beside the field, never filled in: the approver checks
+  // both against the receipt.
   const reportStatedAmount = employeeReport?.stated_amount_sek ?? null
-  const reportAmount = reportStatedAmount ?? employeeReport?.amount_sek ?? null
+  const reportAmount = employeeReport?.amount_sek ?? null
   const vatCaseOptions = expenseVatCasesForReceipt({ merchantCategory: data?.merchantCategory })
   // A form whose org number is the owner's personnummer has no separate
   // legal person to owe the owner: the money is an egen insättning, not a
@@ -185,10 +187,8 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
       setDescription(reportDescription || data?.supplier?.name?.trim() || '')
       setExpenseDate(reportDate || todayIsoStockholm())
       setAmountInput(reportAmount != null && reportAmount > 0 ? formatAmountInput(reportAmount) : '')
-      // The VAT that was read belongs to the amount that was read: with another amount, the approver states it.
-      if (reportStatedAmount != null) setVatInput('')
     }
-  }, [open, item.id, data, readCurrency, reportId, reportEmployeeId, reportEmployeeName, reportDescription, reportDate, reportAmount, reportStatedAmount])
+  }, [open, item.id, data, readCurrency, reportId, reportEmployeeId, reportEmployeeName, reportDescription, reportDate, reportAmount])
 
   // What the company booked this merchant on before (lib/expenses/learned-account.ts) opens in the empty
   // account field, so a receipt from a known merchant is not a fresh pick every time (PH 101).
@@ -474,6 +474,10 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
                 disabled={isSubmitting}
                 className="tabular-nums"
               />
+              {/* The employee's own figure, said because they found the reading wrong: shown, never filled in. */}
+              {reportStatedAmount != null && (
+                <p className="text-xs text-attn">{tReport('approve_stated_amount', { amount: formatAmountInput(reportStatedAmount) })}</p>
+              )}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="re-vat">{t('expense_vat')}</Label>

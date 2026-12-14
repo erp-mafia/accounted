@@ -37,12 +37,15 @@ export function EmployeeAbsenceSection({
   employmentId,
   initialType = 'sick',
   reports,
+  failed,
   reload,
 }: {
   employmentId: string
   initialType?: AbsenceType
   /** The person's own absence reports, read by the page around this part; null while they load. */
   reports: AbsenceReport[] | null
+  /** The page could not read them: said in place of the list. */
+  failed?: boolean
   /** Ask the page to read them again. */
   reload: () => Promise<void>
 }) {
@@ -188,6 +191,7 @@ export function EmployeeAbsenceSection({
         title={t('list_title')}
         empty={t('list_empty')}
         reports={reports}
+        failedText={failed ? t('load_failed') : null}
         withdrawingId={withdrawingId}
         onWithdraw={(report) => void withdraw(report)}
         summary={(report) => (
