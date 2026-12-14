@@ -168,6 +168,19 @@ describe('loadK10Year', () => {
     expect(anna.result).toMatchObject({ capital_interest: 46_200, wage_space: 0, total_limit: 193_440 + 46_200 + 100_000 })
   })
 
+  it('names a minskning för återbetalning registered in the year: the underlag does not count it yet', async () => {
+    expect((await loadK10Year(ctx, 2026)).owners[0]!.warnings.map((w) => w.code)).not.toContain('K10_REPAYMENT_NOT_INCLUDED')
+    // With indragning of 100 shares: an inlösen, KU32, and the gain treated as utdelning (IL 57:2).
+    mock.setTable('capital_changes', { data: [{ id: 'cc-1', registered_on: '2026-09-15', share_count: 100, share_capital_amount: 2_500 }] })
+    const anna = (await loadK10Year(ctx, 2026)).owners[0]!
+    const w = anna.warnings.find((x) => x.code === 'K10_REPAYMENT_NOT_INCLUDED')!
+    expect(w.message_sv).toContain('Bolaget registrerade 2026-09-15 en minskning av aktiekapitalet för återbetalning med 2 500 kr.')
+    expect(w.message_sv).toContain('"Till avyttring räknas även inlösen av delägarrätter och fordringsrätter."')
+    expect(w.message_sv).toContain('57 kap. 2 § IL')
+    // The figures are unchanged: a warning only.
+    expect(anna.result).toMatchObject({ dividend: 60_000, saved_space_carried_forward: 261_040 })
+  })
+
   it('splits the grundbelopp by the holdings in other fåmansföretag, and asks for them after an old "used elsewhere"', async () => {
     mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: null, own_pay_override: null, other_holdings_pct: 90, uses_basic_amount: true, note: null, updated_at: null }] })
     // 60 % here and 90 % elsewhere: 322 400 x 60 / 150.
