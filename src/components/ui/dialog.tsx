@@ -47,7 +47,15 @@ const DIALOG_WIDTH = {
 
 export type DialogSize = keyof typeof DIALOG_WIDTH
 
-type DialogContentProps = React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { size?: DialogSize }
+type DialogContentProps = React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
+  size?: DialogSize
+  /**
+   * Leave the opening focus to Radix (the first tabbable, a help "?"
+   * included): for a dialog whose opening must not change, such as a step of
+   * the onboarding journey.
+   */
+  radixOpeningFocus?: boolean
+}
 
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
@@ -71,7 +79,7 @@ DialogContent.displayName = DialogPrimitive.Content.displayName
 const DialogPanel = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   DialogContentProps
->(({ className, children, onInteractOutside, onOpenAutoFocus, size = "form", style, ...props }, ref) => {
+>(({ className, children, onInteractOutside, onOpenAutoFocus, radixOpeningFocus = false, size = "form", style, ...props }, ref) => {
   const fit = useKeyboardFit(style)
   return (
     <DialogPrimitive.Content
@@ -82,10 +90,11 @@ const DialogPanel = React.forwardRef<
       // help "?" after its title (convention 7) is the "?": when a field
       // follows it, the focus starts in the field instead (never on an
       // action). A dialog that picks its own opening focus (prevents the
-      // event) keeps it.
+      // event) keeps it, and so does one that asks for Radix's
+      // (radixOpeningFocus).
       onOpenAutoFocus={(event) => {
         onOpenAutoFocus?.(event)
-        if (!event.defaultPrevented) focusPastHelpTrigger(event)
+        if (!event.defaultPrevented && !radixOpeningFocus) focusPastHelpTrigger(event)
       }}
       // Companion overlays (AccountCombobox's dropdown, HelpPopover panels)
       // are portaled to document.body so this content's overflow-y-auto can

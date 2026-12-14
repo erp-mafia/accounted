@@ -89,7 +89,12 @@ describe('the dialog wiring', () => {
 
   it('runs a dialog\'s own onOpenAutoFocus first and skips the "?" only when it did not choose', () => {
     expect(dialog).toContain('onOpenAutoFocus?.(event)')
-    expect(dialog).toContain('if (!event.defaultPrevented) focusPastHelpTrigger(event)')
+    expect(dialog).toContain('if (!event.defaultPrevented && !radixOpeningFocus) focusPastHelpTrigger(event)')
+  })
+
+  it('keeps Koppla bank on the opening focus it always had: it is also an onboarding step', () => {
+    expect(dialog).toContain('radixOpeningFocus = false,')
+    expect(read('../../bank-feed/BankConnectDialog.tsx')).toContain('<DialogContent size="form" radixOpeningFocus>')
   })
 
   it('marks the help "?" so the dialog can tell it apart', () => {
