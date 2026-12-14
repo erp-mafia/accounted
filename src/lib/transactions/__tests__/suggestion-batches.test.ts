@@ -44,6 +44,23 @@ describe('nextSuggestionBatch', () => {
     expect(nextSuggestionBatch(shown, near, reach)).toEqual(ids(SUGGESTION_BATCH_SIZE, SUGGESTION_FIRST_REACH))
   })
 
+  it('names the same next batch before and after a batch lands when the reach moved while it was in flight', () => {
+    // Replays the stall: the first batch is in flight, the person jumps down
+    // the list, the batch lands. The next batch is the same string before
+    // and after the landing, so the effect must also run on the landing
+    // itself (the asked set is one of its dependencies, checked below).
+    const shown = ids(1000)
+    const inFlight = nextSuggestionBatch(shown, new Set(), SUGGESTION_FIRST_REACH)
+    expect(inFlight).toEqual(ids(SUGGESTION_BATCH_SIZE))
+    const reach = 600
+    const beforeLanding = nextSuggestionBatch(shown, new Set(), reach)
+    const landed = new Set(inFlight)
+    const afterLanding = nextSuggestionBatch(shown, landed, reach)
+    expect(afterLanding.join(',')).toBe(beforeLanding.join(','))
+    // A next batch is chosen once the effect runs: the rows where the person landed.
+    expect(afterLanding).toEqual(ids(SUGGESTION_BATCH_SIZE, reach - SUGGESTION_FIRST_REACH))
+  })
+
   it('fills a batch with rows that moved within the reach when answered rows left the list', () => {
     const shown = ['a', 'b', 'c', 'd']
     expect(nextSuggestionBatch(shown, new Set(['a', 'c']), 3)).toEqual(['b'])
@@ -111,6 +128,8 @@ describe('Bankrader asks for suggestions in batches', () => {
 
   it('keeps one batch in flight, cancellable, and stops a scope on a failed one', () => {
     expect(page).toContain('if (suggestionRunRef.current) return')
+    // The landing of a batch runs the effect again even when the next key is the same string.
+    expect(page).toContain('}, [companyId, suggestionBatchKey, suggestionScope, suggestionsAsked, suggestionsStoppedIn, tabVisible])')
     expect(page).toContain('signal: controller.signal')
     expect(page).toContain('if (controller.signal.aborted) return')
     expect(page).toContain('setSuggestionsStoppedIn(scope)')

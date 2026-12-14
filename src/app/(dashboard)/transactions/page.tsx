@@ -1913,7 +1913,10 @@ export default function TransactionsPage() {
       suggestionRunRef.current = null
     }
     // One batch in flight: its answer changes the asked set, which runs this
-    // again for the next one, read from the list as it stands then.
+    // again for the next one, read from the list as it stands then. The set
+    // is a dependency of its own: when the reach moved while the batch was in
+    // flight, the next batch is already the one the key names, and the key
+    // stays the same string when the batch lands.
     if (suggestionRunRef.current) return
     if (!companyId || !tabVisible || !suggestionBatchKey || suggestionsStoppedIn === suggestionScope) return
     const ids = suggestionBatchKey.split(',')
@@ -1953,7 +1956,7 @@ export default function TransactionsPage() {
         return next
       })
     })()
-  }, [companyId, suggestionBatchKey, suggestionScope, suggestionsStoppedIn, tabVisible])
+  }, [companyId, suggestionBatchKey, suggestionScope, suggestionsAsked, suggestionsStoppedIn, tabVisible])
   // Leaving the page cancels the batch in flight.
   useEffect(() => {
     const run = suggestionRunRef
