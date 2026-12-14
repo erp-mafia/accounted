@@ -513,6 +513,15 @@ describe('syncSpendConnection: receipts', () => {
     expect(c.of('/expenses').map((call) => call.body.cursor ?? null)).toEqual([null, 'c-1', 'c-2'])
   })
 
+  it("never sends an earlier page's cursor again: a page that names none is read on from the oldest waiting expense", async () => {
+    const db = seed()
+    const c = connect({ pages: [page([expense('exp-1')], true, 'c-1'), page([expense('exp-2')], true, null), page([expense('exp-3')], false)] })
+    const result = await run(db, c)
+
+    expect(result.received).toBe(3)
+    expect(c.of('/expenses').map((call) => call.body.cursor ?? null)).toEqual([null, 'c-1', null])
+  })
+
   it('rejects an expense whose receipt can never be stored, and tells the provider why', async () => {
     const db = seed()
     const c = connect({ pages: [page([purchase('exp-1', { files: [receipt('file-1', { name: 'sida.html', contentType: 'text/html' })] })])] })
@@ -817,8 +826,8 @@ describe('syncSpendConnection: the run', () => {
       { externalId: 'exp-1', exportRef: 'export-1' },
       { externalId: 'exp-2', exportRef: undefined },
     ])
-    // Connect's older shape (no exportRef) is answered as before.
-    expect(results[1]).not.toHaveProperty('exportRef')
+    // Connect's older shape (no exportRef) is answered as before: the answer sent carries exactly these keys.
+    expect(Object.keys(results[1]).sort()).toEqual(['externalId', 'ledgerRef', 'ledgerUrl', 'outcome'])
     expect(byExternalId(db)['exp-1'].expense).not.toHaveProperty('exportRef')
   })
 
@@ -840,6 +849,41 @@ describe('syncSpendConnection: the run', () => {
     const items = byExternalId(db)
     expect(items['exp-1']).toMatchObject({ ack_outcome: null, acknowledged_at: null })
     expect(items['exp-2']).toMatchObject({ ack_outcome: 'received' })
+  })
+
+  it('answers a rejected expense with the export Connect named, and leaves a stale rejection unanswered here', async () => {
+    const db = seed()
+    const unknownAccount = { account: '6110', amount: 125, vat: { code: 'SE25', type: 'standard' as const, rate: 0.25, amount: 25 }, dimensions: {}, description: null }
+    const c = connect({
+      pages: [
+        page([
+          purchase('exp-1', { exportRef: 'export-1', lines: [unknownAccount] }),
+          purchase('exp-2', { exportRef: 'export-2', files: [receipt('file-2', { name: 'sida.html', contentType: 'text/html' })] }),
+        ]),
+      ],
+      acknowledge: () => json({ accepted: 1, unknown: [], stale: ['exp-1'] }),
+    })
+    const result = await run(db, c)
+
+    const results = c.of('/acknowledge')[0].body.results as SpendAckResult[]
+    expect(results).toEqual([
+      expect.objectContaining({ externalId: 'exp-1', exportRef: 'export-1', outcome: 'rejected', reasonCode: 'account_unknown' }),
+      expect.objectContaining({ externalId: 'exp-2', exportRef: 'export-2', outcome: 'rejected', reasonCode: 'receipt_unusable' }),
+    ])
+    // Counted as rejected only where Connect took the answer; the stale one waits for its new export.
+    expect(result).toMatchObject({ received: 0, rejected: 1 })
+    const items = byExternalId(db)
+    expect(items['exp-1']).toMatchObject({ status: 'rejected', ack_outcome: null, acknowledged_at: null })
+    expect(items['exp-2']).toMatchObject({ status: 'rejected', ack_outcome: 'rejected' })
+  })
+
+  it('answers the rejection for a connection without its owner with the export Connect named', async () => {
+    const db = seed({ connection: { created_by: null } })
+    const c = connect({ pages: [page([purchase('exp-1', { exportRef: 'export-1' })])] })
+    await run(db, c)
+
+    const [answer] = c.of('/acknowledge')[0].body.results as SpendAckResult[]
+    expect(answer).toMatchObject({ externalId: 'exp-1', exportRef: 'export-1', outcome: 'rejected', reasonCode: 'internal_error' })
   })
 
   it('logs the expenses Connect no longer holds when it acknowledges, and leaves them unanswered here', async () => {
