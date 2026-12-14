@@ -152,6 +152,27 @@ describe('prepareSkattekontoPaymentOrder', () => {
     expect(rpcArgs()).toMatchObject({ p_amount: 500, p_requested_execution_date: '2026-10-19' })
   })
 
+  it('pays in a negative saldo once the charge is drawn, on the earliest day and without a late warning', async () => {
+    // The draw day has passed: Skatteverket's row left the upcoming list, the saldo is the unpaid debt.
+    db.setTable('skattekonto_transactions', { data: [] })
+    db.setTable('extension_data', snapshot(-12345))
+
+    const preview = await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', today: TODAY, dryRun: true })
+    expect(preview).toMatchObject({
+      ok: true,
+      dryRun: true,
+      preview: {
+        amount: 12345,
+        requested_execution_date: '2026-10-19',
+        warnings: [],
+        due: { kind: 'negative_balance', date: TODAY, charge: 0, balance: -12345, amount: 12345 },
+      },
+    })
+
+    await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', today: TODAY })
+    expect(rpcArgs()).toMatchObject({ p_amount: 12345, p_requested_execution_date: '2026-10-19', p_reference: OCR })
+  })
+
   it('subtracts a payment executed since the saldo was fetched from the default amount', async () => {
     db.setTable('payment_orders', paymentOrders([], [{ id: 'paid-1', status: 'executed', amount: 6000, executed_at: '2026-10-15T09:00:00Z' }]))
     await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', today: TODAY })
@@ -224,7 +245,7 @@ describe('prepareSkattekontoPaymentOrder', () => {
         currency: 'SEK',
         requested_execution_date: '2026-11-11',
         date_moved_from: null,
-        due: { date: DUE, charge: 15000, balance: 4000, amount: 11000 },
+        due: { kind: 'charge', date: DUE, charge: 15000, balance: 4000, amount: 11000 },
         payee: { type: 'bankgiro', label: 'BG 5050-1055', name: 'Skatteverket' },
         reference: { type: 'ocr', value: OCR },
         warnings: [],

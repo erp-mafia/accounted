@@ -398,11 +398,13 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
       )}
       {preview?.due && (
         <p className="text-xs text-muted-foreground">
-          {t('due_hint', {
-            date: formatDate(preview.due.date),
-            charge: formatCurrency(preview.due.charge),
-            missing: formatCurrency(preview.due.amount),
-          })}
+          {preview.due.kind === 'negative_balance'
+            ? t('due_hint_negative_balance', { missing: formatCurrency(preview.due.amount) })
+            : t('due_hint', {
+                date: formatDate(preview.due.date),
+                charge: formatCurrency(preview.due.charge),
+                missing: formatCurrency(preview.due.amount),
+              })}
         </p>
       )}
       {preview?.date_moved_from && (

@@ -4,8 +4,8 @@
  * one of the company's own accounts.
  *
  * What it pays by default is what Hem asks for (listSkattekontoPaymentDue):
- * the next charge the synced saldo does not cover, less the bank payments
- * already on their way. Named from a declaration (source: a momsdeklaration
+ * the next charge the synced saldo does not cover, or a negative saldo when
+ * no charge is left uncovered, less the bank payments already on their way. Named from a declaration (source: a momsdeklaration
  * or an AGI, skattekonto-sources.ts), it pays what that declaration asks
  * for, by its due date, and the synced saldo is shown, never netted. Named
  * from a day (source due_date), it pays everything declared due that day as
@@ -307,7 +307,9 @@ export async function prepareSkattekontoPaymentOrder(
     }
     return { ok: false, code: 'SKATTEKONTO_PAYMENT_NOTHING_DUE' }
   }
-  const dueDate = combined ? combined.due_date : source ? source.due_date : (due?.due ?? null)
+  // A debt already on the skattekonto (negative_balance) has no draw day to
+  // pay towards: it goes out on the earliest day the bank takes, never "late".
+  const dueDate = combined ? combined.due_date : source ? source.due_date : due?.kind === 'charge' ? due.due : null
 
   const ocr = due?.ocr ?? (await skattekontoOcr(supabase, companyId, log))
   if (!ocr) return { ok: false, code: 'SKATTEKONTO_PAYMENT_OCR_MISSING' }
@@ -397,7 +399,7 @@ export async function prepareSkattekontoPaymentOrder(
     currency: debtor.debtor.currency,
     requested_execution_date: executionDate,
     date_moved_from: input.executionDate && executionDate !== input.executionDate ? input.executionDate : null,
-    due: due ? { date: due.due, charge: due.charge, balance: due.balance, amount: due.amount } : null,
+    due: due ? { kind: due.kind, date: due.due, charge: due.charge, balance: due.balance, amount: due.amount } : null,
     source,
     ...(combined ? { combined } : {}),
     balance,
