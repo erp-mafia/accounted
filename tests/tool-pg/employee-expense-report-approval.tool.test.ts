@@ -221,7 +221,8 @@ describe('approving an employee expense report over a real PostgREST', () => {
 
     const [claim, ...others] = await claimsOf(id)
     expect(others).toEqual([])
-    expect(result).toEqual({ ok: true, data: { id, status: 'approved', expense_claim_id: claim.id } })
+    // Made by this request: the employee is told once (decided_now).
+    expect(result).toEqual({ ok: true, data: { id, status: 'approved', expense_claim_id: claim.id, decided_now: true } })
     expect(await stored(id)).toEqual({ status: 'approved', decided_by: ownerId, decision_note: 'Ok', expense_claim_id: claim.id })
     // The employee is the claimant, owed on the employees' account, whoever approved.
     expect(claim).toMatchObject({
@@ -260,7 +261,9 @@ describe('approving an employee expense report over a real PostgREST', () => {
 
     const again = await decide(createToolPgClient(), id, approval({ amount: 999 }))
 
-    expect(again).toEqual(first)
+    // The same answer, less the mark of having made the decision: nobody is told twice.
+    expect(first).toMatchObject({ data: { decided_now: true } })
+    expect(again).toEqual({ ok: true, data: { id, status: 'approved', expense_claim_id: (first as { data: { expense_claim_id: string } }).data.expense_claim_id } })
     expect(await claimsOf(id)).toHaveLength(1)
     expect((await postedClaimEntries()).length).toBe(before)
   })
@@ -360,7 +363,7 @@ describe('approving an employee expense report over a real PostgREST', () => {
 
     const result = await decide(createToolPgClient(), id, { decision: 'reject', note: 'Privat inköp' })
 
-    expect(result).toEqual({ ok: true, data: { id, status: 'rejected', expense_claim_id: null } })
+    expect(result).toEqual({ ok: true, data: { id, status: 'rejected', expense_claim_id: null, decided_now: true } })
     expect(await stored(id)).toEqual({ status: 'rejected', decided_by: ownerId, decision_note: 'Privat inköp', expense_claim_id: null })
     expect(await claimsOf(id)).toEqual([])
     expect((await postedClaimEntries()).length).toBe(before)
