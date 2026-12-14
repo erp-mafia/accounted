@@ -232,6 +232,22 @@ function requestDiagnostics(url: string, baseUrl: string, viaConnector: boolean)
  */
 
 const DEFAULT_API_BASE_URL = 'https://api.test.skatteverket.se/momsdeklaration/v1'
+
+/**
+ * How long a call to API Momsdeklaration waits for Skatteverket's answer.
+ * Skatteverket gives the service a maximum response time: "Maximal svarstid
+ * (timeoutvärden) ... Tid från anrop till svar 30 sekunder ... Maximal tid för
+ * svar för att tjänsten ska räknas som tillgänglig" (Tjänstebeskrivning
+ * Momsdeklaration v1, dokumentversion 1.6, 3.4). The 30 s are counted at
+ * Skatteverket, so the wait here is 30 s and the way back: an answer given at
+ * the limit, Skatteverket's own 504 "Timeout" (4.1.1.5) among them, arrives
+ * instead of being cut off. Cut off at 15 s, a draft saved or locked between
+ * 15 and 30 s was reported as failed, and the next try met "Utkastet är låst"
+ * (409). Calls to Skatteverket's other services keep 15 s.
+ */
+export const MOMSDEKLARATION_TIMEOUT_MS = 35_000
+const SKV_TIMEOUT_MS = 15_000
+
 const MAX_REFRESH_COUNT = 10
 const TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000 // Refresh 5 min before expiry
 
@@ -836,11 +852,14 @@ async function sendSkvRequest(
 
   trace.requestSizeBytes = serializedBody === undefined ? null : Buffer.byteLength(serializedBody, 'utf8')
   trace.sent = true
+  // The Momsdeklaration base is the one a call without a base of its own
+  // goes to (getApiBaseUrl); every other service names its base.
+  const timeoutMs = effectiveBase === getApiBaseUrl() ? MOMSDEKLARATION_TIMEOUT_MS : SKV_TIMEOUT_MS
   let response = await fetch(url, {
     method,
     headers,
     body: serializedBody,
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(timeoutMs),
     // A 307/308 would resend the bearer and the gateway Client_Secret (or the
     // connector key) to the redirect target.
     redirect: 'error',

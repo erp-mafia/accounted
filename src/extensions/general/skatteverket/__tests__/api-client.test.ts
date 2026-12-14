@@ -31,7 +31,13 @@ vi.mock('../lib/oauth', () => ({
 // itself, so the writer is stubbed (transport-audit.test.ts covers the rows).
 vi.mock('../lib/audit', () => ({ writeSkatteverketAudit: vi.fn() }))
 
-import { skvRequest, skvRequestWithAuth, SkatteverketAuthError, isApigwClientRefusal } from '../lib/api-client'
+import {
+  isApigwClientRefusal,
+  MOMSDEKLARATION_TIMEOUT_MS,
+  SkatteverketAuthError,
+  skvRequest,
+  skvRequestWithAuth,
+} from '../lib/api-client'
 import { __resetSystemTokenCacheForTests } from '../lib/system-auth/token-provider'
 import { getOmbudRoleDescriptions, listOmbudGrants } from '../lib/ombud-client'
 
@@ -887,5 +893,51 @@ describe('skvRequest: rate limit under concurrency', () => {
     expect(sentAt).toHaveLength(4)
     const gaps = sentAt.slice(1).map((t, i) => t - sentAt[i])
     for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(250)
+  })
+})
+
+// Tjänstebeskrivning Momsdeklaration 1.6, 3.4: "Maximal svarstid
+// (timeoutvärden) ... Tid från anrop till svar 30 sekunder". Cut off at 15 s,
+// a draft saved or locked between 15 and 30 s was reported as failed, and the
+// next try met "Utkastet är låst" (409).
+describe('skvRequest: how long a call waits for its answer', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    // Past any send slot an earlier test reserved (the 4 calls a second limit).
+    vi.setSystemTime(Date.now() + 10 * 60_000)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** Runs a call to its end, moving the clock past the limiter's wait. */
+  async function settle<T>(call: Promise<T>): Promise<T> {
+    await vi.advanceTimersByTimeAsync(1_000)
+    return call
+  }
+
+  it('waits 35 s for API Momsdeklaration: its 30 s maximum response time and the way back', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    mockFetchStatus(200, '{}')
+
+    await settle(skvRequest(fakeSupabase, 'user-1', 'comp-1', 'PUT', '/las/165560000000/202606', AUDIT))
+
+    expect(MOMSDEKLARATION_TIMEOUT_MS).toBe(35_000)
+    expect(timeout).toHaveBeenCalledTimes(1)
+    expect(timeout).toHaveBeenLastCalledWith(35_000)
+  })
+
+  it("keeps 15 s for Skatteverket's other services, which name their own base", async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    mockFetchStatus(200, '{}')
+
+    await settle(
+      skvRequest(fakeSupabase, 'user-1', 'comp-1', 'GET', '/saldo', AUDIT, undefined, {
+        baseUrl: 'https://api.test.example/skattekonto',
+      }),
+    )
+
+    expect(timeout).toHaveBeenCalledTimes(1)
+    expect(timeout).toHaveBeenLastCalledWith(15_000)
   })
 })

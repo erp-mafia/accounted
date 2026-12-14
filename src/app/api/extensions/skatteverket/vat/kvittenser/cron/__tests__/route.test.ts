@@ -87,7 +87,7 @@ vi.mock('@/lib/company/org-number', async (importOriginal) => ({
   companyRedovisare: vi.fn().mockResolvedValue('165560000000'),
 }))
 
-import { GET } from '../route'
+import { GET, maxDuration } from '../route'
 import { createClient } from '@supabase/supabase-js'
 import { verifyCronSecret } from '@/lib/auth/cron'
 import { skvRequestWithAuth, SkatteverketAuthError } from '@/extensions/general/skatteverket/lib/api-client'
@@ -776,7 +776,11 @@ describe('VAT kvittenser cron', () => {
     expect(warnRecorder).toHaveBeenCalledWith('Failed to record the grant refusal', expect.objectContaining({ companyId: 'comp-1' }))
   })
 
-  it('starts no row after 30 s, so the slowest one (refresh 10 s, second look 1 s, call 15 s, writes, mail) ends inside the 60 s limit', async () => {
+  // Skatteverket's maximum response time is 30 s (Tjänstebeskrivning
+  // Momsdeklaration 1.6, 3.4), and the call waits 35 s for it
+  // (MOMSDEKLARATION_TIMEOUT_MS, api-client.test.ts).
+  it('starts no row after 60 s, so the slowest one (refresh 10 s, second look 1 s, call 35 s, writes, mail) ends inside the 120 s limit', async () => {
+    expect(maxDuration).toBe(120)
     // The first read takes `ms` of the run's clock.
     const slowRead = (ms: number) => async () => {
       vi.setSystemTime(Date.now() + ms)
@@ -784,11 +788,11 @@ describe('VAT kvittenser cron', () => {
     }
 
     mockCreateClient.mockReturnValueOnce(stubTwoCompanyTables())
-    mockSkvRequest.mockImplementationOnce(slowRead(29_999)).mockImplementationOnce(slowRead(0))
+    mockSkvRequest.mockImplementationOnce(slowRead(59_999)).mockImplementationOnce(slowRead(0))
     expect((await (await GET(makeRequest())).json()).processed).toBe(2)
 
     mockCreateClient.mockReturnValueOnce(stubTwoCompanyTables())
-    mockSkvRequest.mockImplementationOnce(slowRead(30_001))
+    mockSkvRequest.mockImplementationOnce(slowRead(60_001))
     expect((await (await GET(makeRequest())).json()).processed).toBe(1)
     expect(mockSkvRequest).toHaveBeenCalledTimes(3)
   })
