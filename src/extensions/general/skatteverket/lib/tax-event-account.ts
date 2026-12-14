@@ -26,11 +26,14 @@ const log = createLogger('skatteverket/tax-event-account')
  * text, moving exactly one of the accounts and debiting it (a charge). A
  * credit never decides: booked where last year's charges sit, it says nothing
  * about where the company books its charges now. A charge follows the newest
- * charge. The credit (taxEventSide) clears the charges of the year it closes, which are the
- * oldest in its window (the credit comes after the slutskattebesked, so its
- * 13 months start inside that year's charges): it follows the oldest charge,
- * so a company that moved to 2518 in the middle of a year still gets last
- * year's credit on the account last year's charges sit on. Skattekonto
+ * charge. The credit (taxEventSide) clears the charges of the year it closes, which are
+ * usually the oldest in its window (the credit comes after the slutskattebesked,
+ * so its 13 months mostly start inside that year's charges): it follows the
+ * oldest charge, so a company that moved to 2518 in the middle of a year still
+ * gets last year's credit on the account last year's charges sit on. A credit
+ * dated on a later förfallodag can fall past that year's charges; it then
+ * follows the oldest charge it sees. Each row reads the ledger as it stands:
+ * the rows of one page or batch do not see each other. Skattekonto
  * verifikat count (they are where the event is booked); a cancelled verifikat
  * (findCancelledEntryIds, or the original of a storno moved out of a locked
  * year, which stays posted), its storno and a move between the two accounts
