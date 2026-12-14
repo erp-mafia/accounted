@@ -146,7 +146,7 @@ export interface SpendRepresentationJson {
     item_id: string
     status: string
     journal_entry_id: string | null
-    /** The voucher that books it while it stands: reversed with a storno before one meal is booked by hand. */
+    /** The voucher that books it while one stands, a rättelse in its place included: reversed with a storno before one meal is booked by hand. */
     voucher_series: string | null
     voucher_number: number | null
   }> | null
