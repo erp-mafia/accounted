@@ -18,7 +18,7 @@ import { roundOre } from '@/lib/money'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { isUuid } from '@/lib/invariants/uuid'
 import { isRegisterBookedInvoiceParams } from '@/lib/invoices/register-booked-invoice-mode'
-import { isHandledElsewhere } from '@/lib/pending-operations/handled-elsewhere'
+import { handledElsewhereReason, type HandledElsewhereReason } from '@/lib/pending-operations/handled-elsewhere'
 import { closedByRefusalReason } from '@/lib/pending-operations/approval-refusal'
 import { approvalOf, type Approval } from '@/lib/pending-operations/approver'
 import { batchInOneCurrency } from '@/lib/payments/orders/batch-currency'
@@ -824,7 +824,8 @@ export type HistoryEvent =
   | { kind: 'approved'; at: string | null; by: Approval | null }
   | { kind: 'rejected'; at: string | null; category: PendingOperation['rejection_category']; reason: string | null }
   | { kind: 'expired'; at: string | null }
-  | { kind: 'handled_elsewhere'; at: string | null }
+  /** `reason`: what was done another way (lib/pending-operations/handled-elsewhere.ts). */
+  | { kind: 'handled_elsewhere'; at: string | null; reason: HandledElsewhereReason }
   | { kind: 'closed_by_refusal'; at: string | null; reason: string }
   | { kind: 'failed_partial'; at: string | null }
   | { kind: 'unknown'; at: string | null }
@@ -846,12 +847,13 @@ export function reviewHistory(
   if (slugs.length > 0) events.push({ kind: 'instructions', slugs })
   const at = op.resolved_at
   const refusal = closedByRefusalReason(op)
+  const handled = handledElsewhereReason(op)
   if (op.status === 'committed') events.push({ kind: 'approved', at, by: approvalOf(op.result_data) })
   else if (op.status === 'failed_partial') events.push({ kind: 'failed_partial', at })
   else if (op.status === 'unknown') events.push({ kind: 'unknown', at })
   else if (op.status === 'rejected') {
     if (isAutoExpired(op)) events.push({ kind: 'expired', at })
-    else if (isHandledElsewhere(op)) events.push({ kind: 'handled_elsewhere', at })
+    else if (handled) events.push({ kind: 'handled_elsewhere', at, reason: handled })
     else if (refusal) events.push({ kind: 'closed_by_refusal', at, reason: refusal })
     else events.push({ kind: 'rejected', at, category: op.rejection_category, reason: text(op.rejection_reason) })
   }
