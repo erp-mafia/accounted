@@ -26,7 +26,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import { formatAmountInput, parseAmountInput } from '@/lib/money'
 import { todayIsoStockholm } from '@/lib/dates/iso'
-import { isSupplierPaymentAccount } from '@/lib/supplier-invoices/payment-account'
+import { isSupplierPaymentAccount } from '@/lib/invoices/supplier-payment-account'
 import type { SupplierInvoice } from '@/types'
 
 interface MarkPaidPreview {

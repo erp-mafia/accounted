@@ -8671,7 +8671,7 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
   },
   // The account a supplier payment credits is where the money came from: a
   // balance-sheet account (isSupplierPaymentAccount in
-  // lib/supplier-invoices/payment-account.ts). details.payment_account.
+  // lib/invoices/supplier-payment-account.ts). details.payment_account.
   SI_PAID_ACCOUNT_NOT_ALLOWED: {
     httpStatus: 400,
     message_sv:
