@@ -110,8 +110,7 @@ describe('POST /api/salary/pay-import/preview', () => {
     const decisions = { codes: { '410': { skip: true } }, employees: { '107': { employee_id: TYPE_ID } } }
     const response = await PREVIEW(upload('/api/salary/pay-import/preview', { file: CSV, decisions: JSON.stringify(decisions) }), {} as never)
     expect(response.status).toBe(200)
-    expect(svc.previewPayImport).toHaveBeenCalledWith(supabase, {
-      companyId: 'company-1',
+    expect(svc.previewPayImport).toHaveBeenCalledWith(expect.objectContaining({ supabase, companyId: 'company-1' }), {
       text: CSV,
       decisions: { codes: { '410': { skip: true } }, employees: { '107': { employee_id: TYPE_ID, save_number: true } } },
     })
