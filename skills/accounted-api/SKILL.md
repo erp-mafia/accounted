@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 537 endpoints.
+  pagination, scopes), and all 538 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,7 +225,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 537 operations. Paths are shown without
+API version `2026-05-12`, 538 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -287,7 +287,7 @@ POST /companies/{companyId}/journal-entries/no-document-required/by-filter : Mar
 POST /companies/{companyId}/voucher-gap-explanations : Document a gap in the verifikationsserie (BFL 5 kap 6-7 §§) [scope:bookkeeping:write risk:low idempotent dry-run]
 ```
 
-### Periods and registers (79)
+### Periods and registers (80)
 
 Full detail: [references/periods.md](references/periods.md)
 
@@ -311,6 +311,7 @@ POST /companies/{companyId}/agreements/{id}/end : End a manual agreement: no mor
 GET /companies/{companyId}/compliance/check : Run a structured compliance pre-flight check [scope:compliance:read risk:low idempotent]
 GET /companies/{companyId}/deadlines : List the company's deadlines, the open ones by default [scope:reports:read risk:low idempotent]
 POST /companies/{companyId}/deadlines/{id}/complete : Tick a deadline off, or put it back on the list [scope:bookkeeping:write risk:low idempotent dry-run reversible]
+GET /companies/{companyId}/deadlines/fyllnadsinbetalning : Estimate the fyllnadsinbetalning for a räkenskapsår that has ended: the year's tax from the books against the debiterad F-skatt [scope:reports:read risk:low idempotent]
 GET /companies/{companyId}/dimensions : List dimensions (kostnadsställe/projekt) with their values [scope:dimensions:read risk:low idempotent]
 POST /companies/{companyId}/dimensions : Create a custom dimension (e.g. Avdelning, Kund, Fordon) [scope:bookkeeping:write risk:low idempotent dry-run reversible]
 PATCH /companies/{companyId}/dimensions/{id} : Rename, archive or reorder a dimension [scope:bookkeeping:write risk:low idempotent dry-run reversible]

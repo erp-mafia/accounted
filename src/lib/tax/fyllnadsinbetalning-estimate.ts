@@ -135,13 +135,15 @@ interface FiscalPeriodRow {
  * räkenskapsår that has ended whose later fyllnadsinbetalning day is still
  * ahead. Null for a form that files no INK2 (an enskild firma, a förening on
  * INK3) and when no such räkenskapsår exists; 'not_found' for a
- * fiscalPeriodId the company does not have.
+ * fiscalPeriodId the company does not have; 'not_ended' for one that has not
+ * ended yet: the books of a running year are not the year's result, and no
+ * projection of the rest of it is made.
  */
 export async function loadFyllnadsinbetalningEstimate(
   supabase: SupabaseClient,
   companyId: string,
   options: { fiscalPeriodId?: string; todayIso: string },
-): Promise<FyllnadsinbetalningEstimate | null | 'not_found'> {
+): Promise<FyllnadsinbetalningEstimate | null | 'not_found' | 'not_ended'> {
   const { data: settings, error: settingsError } = await supabase
     .from('company_settings')
     .select('entity_type, preliminary_tax_monthly, preliminary_tax_first_due_date')
@@ -167,6 +169,7 @@ export async function loadFyllnadsinbetalningEstimate(
     if (error) throw error
     if (!data) return 'not_found'
     period = data as FiscalPeriodRow
+    if (period.period_end >= options.todayIso) return 'not_ended'
     dueDates = daysOf(period)
   } else {
     const { data, error } = await supabase

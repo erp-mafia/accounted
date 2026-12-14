@@ -272,7 +272,7 @@ import {
 import { vatCheckReviewsMark } from './vat-check-reviews'
 import { vatMomsredovisningMarksMark, vatMomsredovisningMarksWithdraw } from './vat-momsredovisning-marks'
 import { agiFilingsMark } from './agi-filings'
-import { deadlinesComplete, deadlinesCreate, deadlinesDelete, deadlinesList } from './deadlines'
+import { deadlinesComplete, deadlinesCreate, deadlinesDelete, deadlinesFyllnadsinbetalningEstimate, deadlinesList } from './deadlines'
 import { byraTasksComplete, byraTasksCreate, byraTasksRemove, byraTasksUpdate } from './byra-tasks'
 import { counterpartyTemplatesRename, counterpartyTemplatesUpdate } from './counterparty-templates'
 import { arsredovisningFiles } from './arsredovisning-files'
@@ -641,6 +641,8 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   // MCP only: the dashboard removes a deadline, and adds one by hand, through the same services.
   deadlinesDelete,
   deadlinesCreate,
+  // v1 and MCP: the deadlines page reads the same estimate (GET /api/tax-deadlines/fyllnadsinbetalning).
+  deadlinesFyllnadsinbetalningEstimate,
   // byra-tasks (v1 and MCP, written directly: the dashboard's Uppgifter writes through the same service, #4166)
   byraTasksCreate,
   byraTasksUpdate,
