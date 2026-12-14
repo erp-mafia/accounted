@@ -2291,9 +2291,10 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // The unnumbered draft's split button (convention 9,
   // lib/invoices/draft-send-mode.ts): the face is the way the editor's
   // primary takes (the customer card's "Skickas som", the company's send
-  // order, e-post, else by hand), or the last mode used here; the caret lists
-  // the other ways with the editor's block reasons, then "Skapa utan att
-  // skicka" (the finalize dialog). E-post and by hand open the send dialog,
+  // order, e-post, else by hand), or "Skapa utan att skicka" when that was
+  // the last mode used here; the caret lists the other ways with the
+  // editor's block reasons, then "Skapa utan att skicka" (the finalize
+  // dialog). E-post and by hand open the send dialog,
   // which creates first; Peppol, Kivra and Billo open their own confirms, as
   // the ⋯ menu does.
   const draftSend = sendCreatesInvoice
@@ -2354,10 +2355,16 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         },
       ]
     : []
-  // Remounted when the face or what can be chosen changes (the Peppol and
-  // mailbox reads land after the page), so the face follows them.
+  // Remounted per invoice (a way picked by hand never rides the pager to the
+  // next draft) and when the face or what can be chosen changes (the Peppol
+  // and mailbox reads land after the page), so the face follows them.
   const draftSendKey = draftSend
-    ? [draftSend.face, ...draftSend.options.map((option) => `${option.channel}:${option.available}`), canWrite].join('|')
+    ? [
+        invoice.id,
+        draftSend.face,
+        ...draftSend.options.map((option) => `${option.channel}:${option.available}`),
+        canWrite,
+      ].join('|')
     : ''
   const peppolOtherWay = invoice.status === 'draft'
     ? (canWrite ? { label: t('peppol_failed_email_action'), onClick: () => openSendDialog('email') } : null)

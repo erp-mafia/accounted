@@ -10,7 +10,7 @@ import {
   type MailboxCustomerFacts,
 } from '@/lib/invoices/editor/channel'
 import { peppolSendingFromSettings } from '@/lib/invoices/editor/peppol-sending'
-import { parseSendWay, sendOrderForCustomer } from '@/lib/invoices/send-order'
+import { sendOrderForCustomer } from '@/lib/invoices/send-order'
 
 /**
  * The split button an unnumbered draft's page shows (convention 9): the face
@@ -21,11 +21,13 @@ import { parseSendWay, sendOrderForCustomer } from '@/lib/invoices/send-order'
  * way ("Skickas som"), then the company's send order, then e-post, else
  * "Markera som skickad".
  *
- * The last mode used here (user_preferences.ui_state.create_mode under
- * DRAFT_SEND_SURFACE) stands in for the editor's pick by hand, except where
- * the customer card names a way this invoice can use: the card wins there.
- * A remembered way the invoice cannot take (e-post to a customer without an
- * address) is passed over as the editor passes over a blocked pick.
+ * The send way on the face is always the one the editor's primary takes for
+ * this invoice: nothing remembered from another invoice changes it. The last
+ * mode used here (user_preferences.ui_state.create_mode under
+ * DRAFT_SEND_SURFACE) decides one thing only, whether the face sends or is
+ * "Skapa utan att skicka". The split button stores whichever option was
+ * pressed, so any stored send way reads as "send". A way picked by hand in
+ * the caret is that invoice's press only.
  */
 
 /** The ui_state.create_mode key of the draft page's split button. */
@@ -33,12 +35,6 @@ export const DRAFT_SEND_SURFACE = 'invoice_draft_send'
 
 /** Every way out the split button offers: a send way, or the create without a send. */
 export type DraftSendMode = EditorChannel | 'create'
-
-const EDITOR_CHANNELS: readonly EditorChannel[] = ['email', 'manual', 'peppol', 'kivra', 'billo']
-
-function isEditorChannel(value: unknown): value is EditorChannel {
-  return typeof value === 'string' && (EDITOR_CHANNELS as readonly string[]).includes(value)
-}
 
 /** What the invoice page knows about a saved draft's ways out. */
 export interface DraftChannelFacts {
@@ -96,7 +92,7 @@ export interface DraftSendFaceInput {
   customerWay: unknown
   /** company_settings.invoice_send_order, as stored. */
   companyOrder: unknown
-  /** The mode stored for DRAFT_SEND_SURFACE, if any. */
+  /** The mode stored for DRAFT_SEND_SURFACE, if any: only "create" changes the face. */
   remembered: string | null | undefined
 }
 
@@ -109,11 +105,7 @@ export interface DraftSendFace {
 
 export function resolveDraftSendFace(input: DraftSendFaceInput): DraftSendFace {
   const options = resolveChannelOptions(input.context)
-  const order = sendOrderForCustomer(input.customerWay, input.companyOrder)
-  const cardWay = parseSendWay(input.customerWay)
-  const cardUsable = cardWay !== null && options.some((option) => option.channel === cardWay && option.available)
-  if (cardUsable) return { face: resolveEffectiveChannel(null, input.context, order), options }
   if (input.remembered === 'create') return { face: 'create', options }
-  const remembered = isEditorChannel(input.remembered) ? input.remembered : null
-  return { face: resolveEffectiveChannel(remembered, input.context, order), options }
+  const order = sendOrderForCustomer(input.customerWay, input.companyOrder)
+  return { face: resolveEffectiveChannel(null, input.context, order), options }
 }

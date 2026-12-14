@@ -119,33 +119,39 @@ describe('resolveDraftSendFace: a blocked way is never on the face', () => {
   })
 })
 
-describe('resolveDraftSendFace: the last mode used', () => {
+describe('resolveDraftSendFace: the last mode used decides send or create, never the way', () => {
   it('is kept under its own split-button key', () => {
     expect(DRAFT_SEND_SURFACE).toBe('invoice_draft_send')
   })
 
-  it('takes the face where the card names nothing', () => {
-    expect(face({}, null, 'manual').face).toBe('manual')
-    expect(face({}, null, 'kivra').face).toBe('kivra')
+  it('puts "Skapa utan att skicka" on the face when that was the last mode used', () => {
     expect(face({}, null, 'create').face).toBe('create')
+    expect(face({}, 'kivra', 'create').face).toBe('create')
   })
 
-  it('never overrides a block: a remembered e-post to a customer without an address falls back', () => {
-    expect(face({ customer: { ...BUSINESS, email: null } }, null, 'email').face).toBe('manual')
-    expect(face({ peppolTransportAvailable: false }, null, 'peppol').face).toBe('email')
+  it('reads any stored send way as "send": the face is the editor way for this invoice', () => {
+    for (const remembered of ['email', 'manual', 'peppol', 'kivra', 'billo', 'fax', null]) {
+      expect(face({}, null, remembered).face).toBe('email')
+      expect(face({}, 'kivra', remembered).face).toBe('kivra')
+      expect(face({ customer: { ...BUSINESS, email: null } }, null, remembered).face).toBe('manual')
+    }
   })
 
-  it('gives way to the card where the card names a way the invoice can use', () => {
-    expect(face({}, 'kivra', 'manual').face).toBe('kivra')
-    expect(face({}, 'peppol', 'create').face).toBe('peppol')
+  it('marking one draft sent for a customer without an address leaves the next one, with an address, on e-post', () => {
+    // The split button stores the face that was pressed.
+    const first = face({ customer: { ...BUSINESS, email: null } }, null, null)
+    expect(first.face).toBe('manual')
+    expect(face({}, null, first.face).face).toBe('email')
   })
 
-  it('takes the face again when the card names a way the invoice cannot use', () => {
-    expect(face({ mailboxOptions: [] }, 'kivra', 'manual').face).toBe('manual')
+  it('sending one draft to a Kivra customer leaves the next one, a person with no way on the card, on e-post', () => {
+    const first = face({}, 'kivra', null)
+    expect(first.face).toBe('kivra')
+    const person = { customer_type: 'individual', org_number: null, personal_number: null, email: 'namn@example.se' }
+    expect(face({ customer: person }, null, first.face).face).toBe('email')
   })
 
-  it('ignores a stored value that is no mode', () => {
-    expect(face({}, null, 'fax').face).toBe('email')
-    expect(face({}, null, null).face).toBe('email')
+  it('follows the company order for a customer with no way on the card, whatever is stored', () => {
+    expect(face({}, null, 'manual', ['peppol', 'email']).face).toBe('peppol')
   })
 })

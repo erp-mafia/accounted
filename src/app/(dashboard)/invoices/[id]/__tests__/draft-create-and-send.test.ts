@@ -43,6 +43,9 @@ describe('the unnumbered draft page: one confirm creates and sends', () => {
     expect(face).toContain('customerWay: customer?.invoice_send_way')
     expect(face).toContain('companyOrder: companySettings?.invoice_send_order')
     expect(face).toContain('remembered: uiState?.create_mode?.[DRAFT_SEND_SURFACE]')
+    // A way picked by hand stays with its invoice: the button remounts per invoice.
+    const key = PAGE.slice(PAGE.indexOf('const draftSendKey = draftSend'), PAGE.indexOf('const peppolOtherWay'))
+    expect(key).toContain('invoice.id,')
   })
 
   it('opens the existing confirm of each way, and "Skapa utan att skicka" opens the finalize dialog', () => {
