@@ -14,6 +14,7 @@ import type { EnrichmentCompanyRole } from '@/lib/company-lookup/types'
 import {
   companyNodeKey,
   loadOwnershipTrees,
+  normalizeOwnerName,
   personNodeKey,
   refreshOwnershipTrees,
   treesToFetch,
@@ -244,6 +245,43 @@ export function mergeGroupMap(input: MergeInput): Omit<GroupMap, 'trees_due'> {
     for (const n of t.tree.nodes) addNode({ key: n.key, kind: n.kind, name: n.name, org_number: n.org_number, country: n.country })
     for (const e of t.tree.edges) {
       addSource(e.owner, e.owned, { kind: 'public', capital_pct: e.capital_pct, votes_pct: null, shares: e.shares, band: e.band, label: e.source, as_of: e.as_of, company_id: t.company_id, group_link_id: null })
+    }
+  }
+
+  // One person named twice as an owner of the same company (a filing with fewer of the names than the
+  // register of beneficial owners, often without a first name the person does not go by): every part
+  // of the shorter name is in the longer one and the last name is the same. The two become one, under
+  // the longer name. Two different people never pass: neither name holds the other's every part
+  // (Erik Johan and Erik Peter Andersson), or both state a share and the shares differ.
+  const nameParts = (key: string) => normalizeOwnerName(nodes.get(key)?.name ?? '').split(' ').filter(Boolean)
+  const sameOwner = (short: string[], long: string[]) =>
+    short.length >= 2 && short.length < long.length && short[short.length - 1] === long[long.length - 1] && short.every((p) => long.includes(p))
+  const figure = (x: GroupMapSource) => x.capital_pct ?? x.shares
+  const sharesAgree = (a: readonly GroupMapSource[], b: readonly GroupMapSource[]) => {
+    const fa = a.map(figure).find((v) => v !== null) ?? null
+    const fb = b.map(figure).find((v) => v !== null) ?? null
+    return fa === null || fb === null || fa === fb
+  }
+  const informative = (x: GroupMapSource) => (x.capital_pct !== null ? 3 : x.shares !== null ? 2 : x.band ? 1 : 0)
+  const personOwners = new Map<string, string[]>()
+  for (const e of edgeSources.values()) {
+    if (nodes.get(e.owner)?.kind === 'person') personOwners.set(e.owned, [...(personOwners.get(e.owned) ?? []), e.owner])
+  }
+  for (const [owned, owners] of personOwners) {
+    for (const short of owners) {
+      const from = edgeSources.get(`${short}>${owned}`)
+      if (!from) continue
+      const long = owners.find((o) => {
+        const other = edgeSources.get(`${o}>${owned}`)
+        return o !== short && other !== undefined && sameOwner(nameParts(short), nameParts(o)) && sharesAgree(from.sources, other.sources)
+      })
+      if (!long) continue
+      const into = edgeSources.get(`${long}>${owned}`)!
+      const merged = [...into.sources, ...from.sources]
+      // Still one public source per link: the one that says the most.
+      const publics = merged.filter((x) => x.kind === 'public').sort((a, b) => informative(b) - informative(a))
+      into.sources = [...merged.filter((x) => x.kind !== 'public'), ...publics.slice(0, 1)]
+      edgeSources.delete(`${short}>${owned}`)
     }
   }
 

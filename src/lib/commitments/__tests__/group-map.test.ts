@@ -118,6 +118,63 @@ describe('mergeGroupMap', () => {
     expect(map.edges.filter((e) => e.owner === 'person:erik exempel')).toHaveLength(2)
   })
 
+  it('makes one owner of a person the public data names twice for the same company, under the longer name', () => {
+    const map = mergeGroupMap(input({
+      trees: [tree(holding.id, [
+        { owner: 'person:anna lisa exempel', owned: 'org:5590001000', capital_pct: null, shares: 400, band: null, source: 'Minutes', as_of: '2025-09-22' },
+        { owner: 'person:anna maria lisa exempel', owned: 'org:5590001000', capital_pct: null, shares: null, band: 'Mer än 50 procent', source: 'Bolagsverket', as_of: null },
+      ], [
+        { key: 'person:anna lisa exempel', kind: 'person', name: 'Anna Lisa Exempel', org_number: null, country: null },
+        { key: 'person:anna maria lisa exempel', kind: 'person', name: 'Anna Maria Lisa Exempel', org_number: null, country: null },
+      ])],
+    }))
+    const persons = map.nodes.filter((n) => n.kind === 'person')
+    expect(persons.map((n) => n.name)).toEqual(['Anna Maria Lisa Exempel'])
+    expect(map.edges).toHaveLength(1)
+    // The source that says the most stays: the shares over the band.
+    expect(map.edges[0]!.shares).toBe(400)
+  })
+
+  it('makes one owner of a name without the first name the person does not go by', () => {
+    const map = mergeGroupMap(input({
+      trees: [tree(holding.id, [
+        { owner: 'person:emil exempel', owned: 'org:5590001000', capital_pct: 40, shares: null, band: null, source: 'Minutes', as_of: '2025-09-22' },
+        { owner: 'person:carl emil exempel', owned: 'org:5590001000', capital_pct: null, shares: null, band: 'Mer än 25 procent', source: 'Bolagsverket', as_of: null },
+      ], [
+        { key: 'person:emil exempel', kind: 'person', name: 'Emil Exempel', org_number: null, country: null },
+        { key: 'person:carl emil exempel', kind: 'person', name: 'Carl Emil Exempel', org_number: null, country: null },
+      ])],
+    }))
+    expect(map.nodes.filter((n) => n.kind === 'person').map((n) => n.name)).toEqual(['Carl Emil Exempel'])
+    expect(map.edges[0]!.capital_pct).toBe(40)
+  })
+
+  it('keeps two people apart when both state a share and the shares differ', () => {
+    const map = mergeGroupMap(input({
+      trees: [tree(holding.id, [
+        { owner: 'person:erik exempel', owned: 'org:5590001000', capital_pct: 30, shares: null, band: null, source: 'AnnualReport', as_of: null },
+        { owner: 'person:erik johan exempel', owned: 'org:5590001000', capital_pct: 20, shares: null, band: null, source: 'AnnualReport', as_of: null },
+      ], [
+        { key: 'person:erik exempel', kind: 'person', name: 'Erik Exempel', org_number: null, country: null },
+        { key: 'person:erik johan exempel', kind: 'person', name: 'Erik Johan Exempel', org_number: null, country: null },
+      ])],
+    }))
+    expect(map.nodes.filter((n) => n.kind === 'person')).toHaveLength(2)
+  })
+
+  it('keeps two people apart when neither name holds the other\'s every part', () => {
+    const map = mergeGroupMap(input({
+      trees: [tree(holding.id, [
+        { owner: 'person:erik johan exempel', owned: 'org:5590001000', capital_pct: 50, shares: null, band: null, source: 'AnnualReport', as_of: null },
+        { owner: 'person:erik peter exempel', owned: 'org:5590001000', capital_pct: 50, shares: null, band: null, source: 'AnnualReport', as_of: null },
+      ], [
+        { key: 'person:erik johan exempel', kind: 'person', name: 'Erik Johan Exempel', org_number: null, country: null },
+        { key: 'person:erik peter exempel', kind: 'person', name: 'Erik Peter Exempel', org_number: null, country: null },
+      ])],
+    }))
+    expect(map.nodes.filter((n) => n.kind === 'person')).toHaveLength(2)
+  })
+
   it('draws a group link from the company that holds it, parent above, subsidiary below', () => {
     const map = mergeGroupMap(input({
       groupLinks: [
