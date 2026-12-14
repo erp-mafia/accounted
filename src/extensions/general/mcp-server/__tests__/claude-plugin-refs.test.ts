@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { workflowSkills } from '../skills'
 import { dataResources, findCompanyScopedResource } from '../resources'
 import { toCanonicalToolName } from '../tool-namespace'
+import { AUTH_MODE_QUERY_PARAM, AUTH_MODE_REQUIRED, isEagerAuthRequested } from '../auth-mode'
 import { tools } from '../server'
 import { discoverAtoms } from '@/scripts/lib/atom-discovery'
 
@@ -104,5 +105,18 @@ describe('claude-plugin wrapper references', () => {
     expect(json(repoRoot, '.claude-plugin', 'marketplace.json').plugins[0].source.path).toBe('packages/claude-plugin')
     expect(json(repoRoot, '.agents', 'plugins', 'marketplace.json').plugins[0].source.path).toBe('./packages/claude-plugin')
     expect(json(repoRoot, '.cursor-plugin', 'marketplace.json').plugins[0].source).toBe('packages/claude-plugin')
+  })
+
+  // claude.ai installs the plugin's server as a connector and probes it
+  // without credentials: a 200 on that probe makes it "No sign-in required",
+  // and that connector never opens the sign-in, so no connection is ever
+  // made. Only the eager URL answers the probe with the 401 challenge.
+  it('bundles the eager-auth URL, so a host that probes the server sees that it needs a sign-in', () => {
+    const pluginDir = join(repoRoot, 'packages', 'claude-plugin')
+    for (const file of ['.mcp.json', 'mcp.json']) {
+      const url = JSON.parse(readFileSync(join(pluginDir, file), 'utf8')).mcpServers.accounted.url as string
+      expect(isEagerAuthRequested(new Request(url)), `${file} must carry ${AUTH_MODE_QUERY_PARAM}=${AUTH_MODE_REQUIRED}`).toBe(true)
+      expect(new URL(url).searchParams.get('tool_namespace'), `${file} must keep tool_namespace=accounted`).toBe('accounted')
+    }
   })
 })

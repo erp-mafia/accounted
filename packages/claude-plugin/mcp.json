@@ -3,7 +3,7 @@
   "mcpServers": {
     "accounted": {
       "type": "streamable-http",
-      "url": "https://app.accounted.se/api/extensions/ext/mcp-server/mcp?tool_namespace=accounted"
+      "url": "https://app.accounted.se/api/extensions/ext/mcp-server/mcp?tool_namespace=accounted&auth=required"
     }
   }
 }

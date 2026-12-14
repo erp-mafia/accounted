@@ -19,9 +19,11 @@
  * onboarding checklist, both docs pages, the website) carry the flag. Grok's
  * custom-connector dialog behaves the same way: on the lazy URL it lists
  * every tool and never starts OAuth (observed 2026-09-02), so the Grok links
- * carry the flag too.
+ * carry the flag too. So does the plugin (packages/claude-plugin): claude.ai
+ * installs its server as a connector, and on the lazy URL that connector
+ * says "No sign-in required" and never signs in.
  *
- * The bare URL keeps lazy authentication for Claude Code, the plugin, Cursor,
+ * The bare URL keeps lazy authentication for Claude Code, Cursor,
  * ChatGPT developer mode and hand-typed adds, and connector records created
  * before the flag existed are unaffected. Either way the flag only changes the
  * answer to tokenless requests: a caller that holds a token never notices it.
