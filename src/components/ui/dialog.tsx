@@ -79,9 +79,10 @@ const DialogPanel = React.forwardRef<
       style={fit.style}
       data-keyboard-fit={fit.fitted ? "" : undefined}
       // Radix focuses the first tabbable on open, which in a dialog with a
-      // help "?" after its title (convention 7) is the "?": the focus starts
-      // on the first field instead. A dialog that picks its own opening
-      // focus (prevents the event) keeps it.
+      // help "?" after its title (convention 7) is the "?": when a field
+      // follows it, the focus starts in the field instead (never on an
+      // action). A dialog that picks its own opening focus (prevents the
+      // event) keeps it.
       onOpenAutoFocus={(event) => {
         onOpenAutoFocus?.(event)
         if (!event.defaultPrevented) focusPastHelpTrigger(event)

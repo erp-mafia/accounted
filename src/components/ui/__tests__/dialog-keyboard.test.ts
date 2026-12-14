@@ -1,88 +1,80 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { focusFirst, helpTriggersLast, submitOnEnter, type EnterKeyEvent } from '../dialog-keyboard'
+import { describe, expect, it, vi } from 'vitest'
+import { openingField, submitOnEnter, type EnterKeyEvent } from '../dialog-keyboard'
 
 const read = (path: string) => readFileSync(join(__dirname, path), 'utf8')
 
-afterEach(() => {
-  vi.unstubAllGlobals()
-})
-
 /**
- * Eleven dialogs (the four verifikat rättelse dialogs, the match dialogs,
- * Koppla bank, ...) opened with the keyboard focus on the help "?" after the
- * title: Radix focuses the first tabbable, and convention 7 puts the "?"
- * there. The focus now starts on the first field.
+ * Eleven dialogs (the verifikat rättelse dialogs, Koppla bank, ...) opened
+ * with the keyboard focus on the help "?" after the title: Radix focuses the
+ * first tabbable, and convention 7 puts the "?" there. When a field follows
+ * the "?", the focus now starts in it. When an action follows it (the
+ * skattekonto double-booking guard's "Bokför ändå"), the "?" keeps the
+ * focus, so a stray Enter or Space never presses the action.
  */
-describe('helpTriggersLast', () => {
-  const element = (name: string, help = false) => ({
-    name,
-    hasAttribute: (attribute: string) => help && attribute === 'data-help-trigger',
-  })
-  const names = (order: ReturnType<typeof element>[] | null) => order?.map((e) => e.name) ?? null
-
-  it('moves the help "?" behind the first field', () => {
-    const order = helpTriggersLast([element('help', true), element('description'), element('date'), element('close')])
-    expect(names(order)).toEqual(['description', 'date', 'close', 'help'])
-  })
-
-  it('skips every help "?" in the dialog', () => {
-    const order = helpTriggersLast([element('help', true), element('field-help', true), element('amount')])
-    expect(names(order)).toEqual(['amount', 'help', 'field-help'])
-  })
-
-  it('leaves a dialog without a help "?" to Radix', () => {
-    expect(helpTriggersLast([element('tab'), element('date')])).toBeNull()
-  })
-
-  it('still focuses the "?" when it is all there is', () => {
-    expect(names(helpTriggersLast([element('help', true)]))).toEqual(['help'])
-  })
-})
-
-describe('focusFirst', () => {
-  type Fake = { tagName: string; focus: () => void; select: ReturnType<typeof vi.fn> }
-  function setup() {
-    const doc: { activeElement: unknown } = { activeElement: null }
-    vi.stubGlobal('document', doc)
-    const make = (tagName: string, shown = true): Fake => {
-      const fake: Fake = {
-        tagName,
-        select: vi.fn(),
-        focus: () => {
-          // An element that is not shown refuses the focus.
-          if (shown) doc.activeElement = fake
-        },
-      }
-      return fake
-    }
-    return { doc, make }
+describe('openingField', () => {
+  type Fake = { name: string; tagName: string; type?: string; disabled?: boolean; shown: boolean } & {
+    hasAttribute(name: string): boolean
+    getAttribute(name: string): string | null
   }
+  function element(
+    name: string,
+    tagName: string,
+    { attributes = {}, type, disabled, shown = true }: { attributes?: Record<string, string>; type?: string; disabled?: boolean; shown?: boolean } = {},
+  ): Fake {
+    return {
+      name,
+      tagName,
+      type,
+      disabled,
+      shown,
+      hasAttribute: (attribute) => attribute in attributes,
+      getAttribute: (attribute) => attributes[attribute] ?? null,
+    }
+  }
+  const help = () => element('help', 'BUTTON', { attributes: { 'data-help-trigger': '' } })
+  const text = (name: string, options: { disabled?: boolean; shown?: boolean } = {}) =>
+    element(name, 'INPUT', { type: 'text', ...options })
+  const button = (name: string) => element(name, 'BUTTON')
+  const close = () => button('close')
+  const pick = (tabbables: Fake[]) => openingField(tabbables, (e) => e.shown)?.name ?? null
 
-  it('focuses the first field and selects its text, as Radix does', () => {
-    const { doc, make } = setup()
-    const input = make('INPUT')
-    const container = make('DIV')
-    expect(focusFirst([input, make('BUTTON')], container)).toBe(input)
-    expect(doc.activeElement).toBe(input)
-    expect(input.select).toHaveBeenCalledOnce()
+  it('moves past the "?" onto the field that follows it', () => {
+    expect(pick([help(), text('description'), text('date'), button('cancel'), button('save'), close()])).toBe('description')
+    expect(pick([help(), element('notes', 'TEXTAREA'), close()])).toBe('notes')
+    expect(pick([help(), element('type', 'BUTTON', { attributes: { role: 'combobox' } }), close()])).toBe('type')
+    expect(pick([help(), element('account', 'INPUT', { type: 'text', attributes: { 'data-combobox': '' } })])).toBe('account')
   })
 
-  it('passes over a candidate that is not shown', () => {
-    const { doc, make } = setup()
-    const hidden = make('INPUT', false)
-    const button = make('BUTTON')
-    expect(focusFirst([hidden, button], make('DIV'))).toBe(button)
-    expect(doc.activeElement).toBe(button)
-    expect(button.select).not.toHaveBeenCalled()
+  it('leaves the focus on the "?" when an action follows it', () => {
+    // SkattekontoTaxDoubleDialog: the "?", a link (not a candidate), Bokför ändå, Avbryt, the X.
+    expect(pick([help(), button('book-anyway'), button('cancel'), close()])).toBeNull()
   })
 
-  it('focuses the dialog itself when nothing takes the focus', () => {
-    const { doc, make } = setup()
-    const container = make('DIV')
-    expect(focusFirst([make('INPUT', false)], container)).toBe(container)
-    expect(doc.activeElement).toBe(container)
+  it('leaves a dialog with nothing but the "?" on the "?", not on the corner X', () => {
+    expect(pick([help(), close()])).toBeNull()
+  })
+
+  it('never moves onto a tab, a checkbox, a switch or a radio', () => {
+    expect(pick([help(), element('tab', 'BUTTON', { attributes: { role: 'tab' } }), text('date'), close()])).toBeNull()
+    expect(pick([help(), element('tick', 'BUTTON', { attributes: { role: 'checkbox' } }), text('date')])).toBeNull()
+    expect(pick([help(), element('toggle', 'BUTTON', { attributes: { role: 'switch' } }), text('date')])).toBeNull()
+    expect(pick([help(), element('choice', 'INPUT', { type: 'radio' }), text('date')])).toBeNull()
+    expect(pick([help(), element('tick', 'INPUT', { type: 'checkbox' }), text('date')])).toBeNull()
+  })
+
+  it('looks past a field that is disabled or not shown to what comes next', () => {
+    expect(pick([help(), text('locked', { disabled: true }), text('date'), close()])).toBe('date')
+    expect(pick([help(), text('hidden', { shown: false }), text('date'), close()])).toBe('date')
+    expect(pick([help(), text('locked', { disabled: true }), button('save'), close()])).toBeNull()
+  })
+
+  it('leaves a dialog to Radix when its first tabbable is not the "?"', () => {
+    expect(pick([text('search'), help(), text('date')])).toBeNull()
+    expect(pick([element('tab', 'BUTTON', { attributes: { role: 'tab' } }), help(), text('date')])).toBeNull()
+    expect(pick([text('date'), close()])).toBeNull()
+    expect(pick([help(), text('date')].map((e) => (e.name === 'help' ? { ...e, shown: false } : e)))).toBeNull()
   })
 })
 

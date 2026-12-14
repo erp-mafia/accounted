@@ -8,20 +8,49 @@ import { parseTypedDate } from './typed-date'
 /** Marks the "?" that opens a help popover (components/ui/help-popover.tsx). */
 export const HELP_TRIGGER_ATTRIBUTE = 'data-help-trigger'
 
+/** Input types a line of text or a figure is typed into. */
+const TEXT_ENTRY_TYPES = new Set(['text', 'search', 'email', 'tel', 'url', 'number', 'password'])
+/** The browser's own date and time fields: an Enter there may come mid-entry. */
+const NATIVE_DATE_TYPES = new Set(['date', 'time', 'datetime-local', 'month', 'week'])
+
+/** What openingField reads of a tabbable element. */
+export interface OpeningCandidate {
+  tagName: string
+  type?: string
+  disabled?: boolean
+  hasAttribute(name: string): boolean
+  getAttribute(name: string): string | null
+}
+
 /**
- * The order to try the dialog's tabbable elements in for the opening focus,
- * or null to leave it to Radix (focus the first). A dialog header carries
- * its help "?" right after the title (design convention 7), so it is the
- * first tabbable and Radix put the focus on it instead of the first field.
- * The help triggers move behind everything else: the first field (or button)
- * gets the focus, and a dialog with nothing but the "?" still focuses it.
+ * A field the opening focus may move onto: a text-like input, a textarea, a
+ * select or a combobox. Never a button, a tab, a link, a checkbox, a switch
+ * or a radio.
  */
-export function helpTriggersLast<T extends { hasAttribute(name: string): boolean }>(
+function isField(element: OpeningCandidate): boolean {
+  const tag = element.tagName
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true
+  if (element.getAttribute('role') === 'combobox' || element.hasAttribute('data-combobox')) return true
+  return tag === 'INPUT' && TEXT_ENTRY_TYPES.has(element.type ?? 'text')
+}
+
+/**
+ * Where the opening focus goes instead of Radix's choice, or null to leave
+ * Radix's choice exactly as it is. Radix focuses the first tabbable, and in a
+ * dialog with a help "?" after its title (design convention 7) that is the
+ * "?". Only then, and only when the next shown, enabled tabbable after it is
+ * a field, the focus starts in that field. When the next one is a button, a
+ * tab or a checkbox the "?" keeps the focus: a dialog never opens on an
+ * action, where a stray Enter or Space would press it.
+ */
+export function openingField<T extends OpeningCandidate>(
   tabbables: readonly T[],
-): T[] | null {
-  const isHelp = (element: T) => element.hasAttribute(HELP_TRIGGER_ATTRIBUTE)
-  if (!tabbables.some(isHelp)) return null
-  return [...tabbables.filter((element) => !isHelp(element)), ...tabbables.filter(isHelp)]
+  shown: (element: T) => boolean,
+): T | null {
+  const candidates = tabbables.filter((element) => !element.disabled && shown(element))
+  if (!candidates[0]?.hasAttribute(HELP_TRIGGER_ATTRIBUTE)) return null
+  const next = candidates.find((element) => !element.hasAttribute(HELP_TRIGGER_ATTRIBUTE))
+  return next && isField(next) ? next : null
 }
 
 /**
@@ -44,45 +73,34 @@ function tabbablesIn(container: HTMLElement): HTMLElement[] {
   return nodes.filter((element) => element.tagName !== 'A')
 }
 
-type Focusable = Pick<HTMLElement, 'focus' | 'tagName'> & { select?: () => void }
-
-/**
- * Focuses the first candidate that takes the focus (one that is not shown
- * refuses it) and selects a text field's text, as Radix does; when none
- * takes it, the fallback (the dialog itself). Returns what got the focus.
- */
-export function focusFirst(candidates: readonly Focusable[], fallback: Focusable): Focusable {
-  const before = document.activeElement
-  for (const candidate of candidates) {
-    candidate.focus({ preventScroll: true })
-    if (document.activeElement !== before) {
-      if (candidate.tagName === 'INPUT' && typeof candidate.select === 'function') candidate.select()
-      return candidate
-    }
+/** Shown on screen, by the check Radix uses for a focus scope's edges. */
+function isShown(element: HTMLElement, container: HTMLElement): boolean {
+  if (typeof element.checkVisibility === 'function') return element.checkVisibility({ checkVisibilityCSS: true })
+  if (getComputedStyle(element).visibility === 'hidden') return false
+  for (let node: HTMLElement | null = element; node && node !== container; node = node.parentElement) {
+    if (getComputedStyle(node).display === 'none') return false
   }
-  fallback.focus({ preventScroll: true })
-  return fallback
+  return true
 }
 
 /**
- * onOpenAutoFocus of every dialog: the focus skips the help "?" and lands on
- * the first field. Radix dispatches the event on the dialog content, so
- * currentTarget is the dialog; preventing it stops Radix's own choice. A
- * dialog without a help trigger is left to Radix, unchanged.
+ * onOpenAutoFocus of every dialog: when Radix would open on the help "?" and
+ * a field follows it, the focus starts in the field, its text selected as
+ * Radix selects a first field's (openingField). Radix dispatches the event on
+ * the dialog content, so currentTarget is the dialog; preventing it stops
+ * Radix's own choice. Every other dialog is left to Radix, unchanged.
  */
 export function focusPastHelpTrigger(event: Event): void {
   const container = event.currentTarget as HTMLElement | null
-  if (!container?.querySelector(`[${HELP_TRIGGER_ATTRIBUTE}]`)) return
-  const order = helpTriggersLast(tabbablesIn(container))
-  if (!order) return
+  if (!container || !container.querySelector(`[${HELP_TRIGGER_ATTRIBUTE}]`)) return
+  const field = openingField(tabbablesIn(container), (element) => isShown(element, container))
+  if (!field) return
+  field.focus({ preventScroll: true })
+  // A field that refused the focus leaves Radix's choice in place.
+  if (document.activeElement !== field) return
   event.preventDefault()
-  focusFirst(order, container)
+  if (field instanceof HTMLInputElement) field.select()
 }
-
-/** Input types a line of text or a figure is typed into. */
-const TEXT_ENTRY_TYPES = new Set(['text', 'search', 'email', 'tel', 'url', 'number', 'password'])
-/** The browser's own date and time fields: an Enter there may come mid-entry. */
-const NATIVE_DATE_TYPES = new Set(['date', 'time', 'datetime-local', 'month', 'week'])
 
 /** What shouldSubmitOnEnter reads of the element a key was pressed in. */
 interface KeyTarget {
