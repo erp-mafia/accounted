@@ -1,7 +1,12 @@
 import { chunk } from '@/lib/utils'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
+import {
+  compareById,
+  fetchEntriesWithAccountLines,
+  fetchEntryLines,
+  type EntryLinesQuery,
+} from '@/lib/bookkeeping/entry-lines'
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 import { readSkatteverketConnection, type SkatteverketConnectionState } from '@/lib/skatteverket/connection-state'
 import { loadImportedStornoPairs } from '@/lib/skatteverket/skattekonto-cancelled-entries'
@@ -345,6 +350,13 @@ async function fetchEntryHeads(
  * All 1630 movement per journal entry in [fromDate, cutoffDate], over posted
  * + reversed entries (the ledger-balance predicate). One item per entry: an
  * entry with several 1630 lines nets them, which is also what a link settles.
+ *
+ * With a fromDate the verifikat on the account come from one
+ * get_entries_with_account_lines call (fetchEntriesWithAccountLines), which
+ * reads only the days the account moved, and their heads from one read per
+ * 100 of them. Without one, or when that call does not answer, every
+ * verifikat in the window is paged and then its lines on the account
+ * (readLedgerLinesPaged). Both give the same lines, so the same map.
  */
 async function fetchLedgerEntries(
   supabase: SupabaseClient,
@@ -353,7 +365,73 @@ async function fetchLedgerEntries(
   cutoffDate: string,
   account: SkattekontoLedgerAccount,
 ): Promise<Map<string, { head: EntryHead; amount: number }>> {
-  const lines = await fetchEntryLines<LedgerLineRow>({
+  const lines =
+    (fromDate ? await readLedgerLinesInOneCall(supabase, companyId, fromDate, cutoffDate, account) : null) ??
+    (await readLedgerLinesPaged(supabase, companyId, fromDate, cutoffDate, account))
+  const byEntry = new Map<string, { head: EntryHead; amount: number }>()
+  for (const line of lines) {
+    const head = line.journal_entries
+    if (!head) continue
+    const amount = Number(line.debit_amount || 0) - Number(line.credit_amount || 0)
+    const existing = byEntry.get(head.id)
+    if (existing) existing.amount = roundOre(existing.amount + amount)
+    else byEntry.set(head.id, { head, amount: roundOre(amount) })
+  }
+  return byEntry
+}
+
+/**
+ * The account's lines in [fromDate, cutoffDate] as readLedgerLinesPaged
+ * returns them (each with its verifikat's head, ordered by line id, so the
+ * map above is built in the same order), from one
+ * get_entries_with_account_lines call and the heads of the verifikat it
+ * names: the call does not answer reversed_by_id. Null when the call or the
+ * head read does not answer: the caller then pages, as before.
+ */
+async function readLedgerLinesInOneCall(
+  supabase: SupabaseClient,
+  companyId: string,
+  fromDate: string,
+  cutoffDate: string,
+  account: SkattekontoLedgerAccount,
+): Promise<LedgerLineRow[] | null> {
+  try {
+    const entries = await fetchEntriesWithAccountLines(supabase, companyId, {
+      start: fromDate,
+      end: cutoffDate,
+      accounts: [account],
+      statuses: LEDGER_BALANCE_STATUSES,
+      allLines: false,
+    })
+    if (!entries) return null
+    const heads = await fetchEntryHeads(supabase, companyId, entries.map((e) => e.id))
+    const lines: Array<LedgerLineRow & { id: string }> = []
+    for (const entry of entries) {
+      const head = heads.get(entry.id)
+      if (!head) continue
+      for (const line of entry.lines) {
+        lines.push({ id: line.id, debit_amount: line.debit_amount, credit_amount: line.credit_amount, journal_entries: head })
+      }
+    }
+    return lines.sort(compareById)
+  } catch (err) {
+    log.warn('skattekonto ledger not answered in one call, paging it', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return null
+  }
+}
+
+/** Every posted or reversed verifikat in the window, paged, then its lines on the account. */
+async function readLedgerLinesPaged(
+  supabase: SupabaseClient,
+  companyId: string,
+  fromDate: string | null,
+  cutoffDate: string,
+  account: SkattekontoLedgerAccount,
+): Promise<LedgerLineRow[]> {
+  return fetchEntryLines<LedgerLineRow>({
     supabase,
     entryColumns: 'id, status, voucher_number, voucher_series, entry_date, description, source_type, reverses_id, reversed_by_id',
     lineColumns: 'debit_amount, credit_amount',
@@ -367,16 +445,6 @@ async function fetchLedgerEntries(
     },
     filterLines: (q: EntryLinesQuery) => q.eq('account_number', account),
   })
-  const byEntry = new Map<string, { head: EntryHead; amount: number }>()
-  for (const line of lines) {
-    const head = line.journal_entries
-    if (!head) continue
-    const amount = Number(line.debit_amount || 0) - Number(line.credit_amount || 0)
-    const existing = byEntry.get(head.id)
-    if (existing) existing.amount = roundOre(existing.amount + amount)
-    else byEntry.set(head.id, { head, amount: roundOre(amount) })
-  }
-  return byEntry
 }
 
 /**
