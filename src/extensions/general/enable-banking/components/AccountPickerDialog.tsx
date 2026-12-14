@@ -50,7 +50,7 @@ import {
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { classifyInitialSyncError } from '@/lib/bank-sync/initial-sync-error'
-import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 
 interface AccountPickerDialogProps {
   open: boolean
@@ -306,7 +306,7 @@ export function AccountPickerDialog({
           .order('entry_date', { ascending: false })
           .limit(1)
           .maybeSingle(),
-        whereSieImportInPlace(
+        whereMigrationImportInPlace(
           supabase
             .from('sie_imports')
             .select('fiscal_year_start')

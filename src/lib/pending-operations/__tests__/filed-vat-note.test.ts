@@ -1072,6 +1072,20 @@ describe('stagedFiledVatNote: the rest of what approvals post (#4176)', () => {
     }
   })
 
+  it('an SIE file mailed to the inbox: every verifikat its proposal states, as the job prepared them', async () => {
+    // lib/import/sie-mail-proposal.ts keeps the file as bytes, not file_content,
+    // and lists every verifikat the approval adds.
+    leaf.filedPeriodVoucherWarning.mockResolvedValue(q3Warning({ ruta05: 1000 }))
+    expect(
+      await stagedNote(db().client, 'c-1', {
+        operation_type: 'import_sie',
+        params: { on_existing_year: 'append_if_imported', file_base64: Buffer.from('#FLAGGA 0\n').toString('base64'), filename: 'kassa.si' },
+        preview_data: { journal_entries: [{ entry_date: '2026-09-27', lines: sale }] },
+      }, log),
+    ).toBe(ONE_Q3('importen'))
+    expect(leaf.filedPeriodVoucherWarning).toHaveBeenLastCalledWith(expect.anything(), 'c-1', expect.objectContaining({ entry_date: '2026-09-27' }))
+  })
+
   it('a bank row split over several invoices: the samlingsverifikation and a registration as stated, a sale first as Bokför books it', async () => {
     filed.dates = new Set(['2026-09-27', '2026-09-20', '2026-09-15'])
     leaf.filedPeriodVoucherWarning.mockResolvedValue(q3Warning())

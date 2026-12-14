@@ -12,6 +12,13 @@
  *   - it has no job, or its job is a completed import (job_kind 'import').
  * job_state alone would read the few job rows a fiscal-year reset marked
  * status 'undone' as in place again, so status stays in the definition.
+ *
+ * A mailed SIE file's import (sie_imports.mailed_file, lib/import/sie-mail-proposal.ts)
+ * stands in the ledger like any other, so the import's own checks (the same
+ * file again, the years a replacement must resolve) count it. It is never a
+ * migration: a reader that asks whether the previous system's books are here
+ * (the bank sync's overlap, the migrated ledger's end, the migration wizard,
+ * Hem) asks whereMigrationImportInPlace.
  */
 
 /** The job half of the reading, as a PostgREST `or` filter. */
@@ -19,7 +26,7 @@ export const SIE_IMPORT_IN_PLACE_JOB_FILTER = 'job_state.is.null,and(job_state.e
 
 /** The filter methods the reading uses, on any query of sie_imports. */
 interface InPlaceFilter {
-  eq(column: string, value: string): InPlaceFilter
+  eq(column: string, value: string | boolean): InPlaceFilter
   or(filters: string): InPlaceFilter
 }
 
@@ -28,6 +35,14 @@ export function whereSieImportInPlace<Query>(query: Query): Query {
   return (query as unknown as InPlaceFilter)
     .eq('status', 'completed')
     .or(SIE_IMPORT_IN_PLACE_JOB_FILTER) as unknown as Query
+}
+
+/**
+ * The SIE imports in place that brought the previous system's books: every
+ * one but a mailed file's. What a migration reader gates on.
+ */
+export function whereMigrationImportInPlace<Query>(query: Query): Query {
+  return (whereSieImportInPlace(query) as unknown as InPlaceFilter).eq('mailed_file', false) as unknown as Query
 }
 
 /** The same reading of one row already read. */

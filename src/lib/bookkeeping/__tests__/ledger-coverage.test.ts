@@ -71,6 +71,29 @@ describe('ledgerCoveredThrough', () => {
     expect(recordFilters(options.filterLines!)).toEqual([['in', ['account_number', ['1686']]]])
   })
 
+  it('reads a mailed SIE file\'s verifikat on the settlement account through imported_entries, per account', async () => {
+    vi.mocked(fetchEntryLines).mockImplementation(async (options) =>
+      (options.entryTable === 'imported_entries'
+        ? [{ account_number: '1686', journal_entry: { id: 'k-1', entry_date: '2026-10-20', voucher_series: 'K', voucher_number: 7 } }]
+        : []) as never)
+    expect(await ledgerCoverage(supabase, 'company-1', ['1686'], '2026-10-01')).toEqual({
+      through: '2026-10-20',
+      source: 'mailed_file',
+      voucher: { journal_entry_id: 'k-1', voucher_label: 'K7' },
+    })
+    const mailed = vi.mocked(fetchEntryLines).mock.calls
+      .map(([options]) => options as FetchEntryLinesOptions)
+      .find((options) => options.entryTable === 'imported_entries')!
+    expect(mailed.entryTable).toBe('imported_entries')
+    expect(recordFilters(mailed.filterEntries)).toEqual([
+      ['eq', ['mailed_file', true]],
+      ['eq', ['company_id', 'company-1']],
+      ['eq', ['status', 'posted']],
+      ['gte', ['entry_date', '2026-10-01']],
+    ])
+    expect(recordFilters(mailed.filterLines!)).toEqual([['in', ['account_number', ['1686']]]])
+  })
+
   /** One voucher dated 2026-10-20 with the given lines and bank_booking_context. */
   function contextVoucher(
     lines: Array<[account: string, debit: number, credit: number]>,

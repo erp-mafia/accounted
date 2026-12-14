@@ -76,6 +76,7 @@ const CASH_ACCOUNT_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 interface MockBuilder {
   select: ReturnType<typeof vi.fn>
   eq: ReturnType<typeof vi.fn>
+  not: ReturnType<typeof vi.fn>
   or: ReturnType<typeof vi.fn>
   limit: ReturnType<typeof vi.fn>
   single: ReturnType<typeof vi.fn>
@@ -88,7 +89,7 @@ function makeSupabase(handlers: {
   period: { data: unknown; error: unknown }
   settings: { data: unknown; error: unknown }
   cashAccount?: { data: unknown; error: unknown }
-  /** journal_entries with source_type 'import' in the period (id-only, limit 1). */
+  /** The previous system's imported verifikat in the period (imported_entries, id-only, limit 1). */
   importedEntries?: { data: unknown; error: unknown }
   /** Completed sie_imports for the period (id-only, limit 1). */
   sieImports?: { data: unknown; error: unknown }
@@ -97,6 +98,7 @@ function makeSupabase(handlers: {
     const b: MockBuilder = {
       select: vi.fn(),
       eq: vi.fn(),
+      not: vi.fn(),
       or: vi.fn(),
       limit: vi.fn(),
       single: vi.fn(),
@@ -104,8 +106,9 @@ function makeSupabase(handlers: {
     }
     b.select.mockReturnValue(b)
     b.eq.mockReturnValue(b)
+    b.not.mockReturnValue(b)
     b.or.mockReturnValue(b)
-    if (table === 'journal_entries') {
+    if (table === 'imported_entries') {
       b.limit.mockResolvedValue(handlers.importedEntries ?? NO_ROWS)
     } else if (table === 'sie_imports') {
       b.limit.mockResolvedValue(handlers.sieImports ?? NO_ROWS)
@@ -624,11 +627,12 @@ describe('imported history (klarmarkera prompt)', () => {
     expect(report.holdsImportedHistory).toBe(false)
     // Both reads are scoped to this company and this period.
     const from = vi.mocked(supabase.from)
-    const entriesBuilder = from.mock.results[from.mock.calls.findIndex(([t]) => t === 'journal_entries')]
+    const entriesBuilder = from.mock.results[from.mock.calls.findIndex(([t]) => t === 'imported_entries')]
       .value as MockBuilder
     expect(entriesBuilder.eq).toHaveBeenCalledWith('company_id', 'co-1')
     expect(entriesBuilder.eq).toHaveBeenCalledWith('fiscal_period_id', 'fp-1')
-    expect(entriesBuilder.eq).toHaveBeenCalledWith('source_type', 'import')
+    // A mailed SIE file's verifikat are the books kept here: no year closed elsewhere.
+    expect(entriesBuilder.not).toHaveBeenCalledWith('mailed_file', 'is', true)
     expect(entriesBuilder.limit).toHaveBeenCalledWith(1)
     const importsBuilder = from.mock.results[from.mock.calls.findIndex(([t]) => t === 'sie_imports')]
       .value as MockBuilder
@@ -636,6 +640,7 @@ describe('imported history (klarmarkera prompt)', () => {
     expect(importsBuilder.eq).toHaveBeenCalledWith('fiscal_period_id', 'fp-1')
     expect(importsBuilder.eq).toHaveBeenCalledWith('status', 'completed')
     expect(importsBuilder.or).toHaveBeenCalledWith('job_state.is.null,and(job_state.eq.completed,job_kind.eq.import)')
+    expect(importsBuilder.eq).toHaveBeenCalledWith('mailed_file', false)
   })
 
   it('is true when the period holds an imported verifikat', async () => {

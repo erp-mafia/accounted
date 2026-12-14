@@ -374,6 +374,41 @@ describe('runOpenPaymentsSync', () => {
     }))
   })
 
+  it('links where a mailed SIE file\'s verifikat book the account read in the window, sweeping that account only', async () => {
+    // A register mails its days (lib/import/sie-mail-proposal.ts): no
+    // migration, so no year-wide overlap, but its verifikat on 1930 may book
+    // the rows read now.
+    const { supabase, calls } = stub({
+      bank_connections: [{ data: row(), error: null }],
+      transactions: [{ data: null, error: null }],
+      sie_imports: [{ data: null, error: null }],
+      imported_entries: [{ data: [{ id: 'k1' }], error: null }],
+      journal_entry_lines: [{ data: [{ id: 'l1', journal_entry_id: 'k1', account_number: '1930' }], error: null }],
+    })
+    mocks.syncAccount.mockResolvedValue({ imported: 3, duplicates: 0, errors: 0, transactionIds: ['t1'], returnedMinBookingDate: '2026-10-10', returnedMaxBookingDate: '2026-10-12', requestedFromDate: '2026-10-10', historyNarrowed: false, truncated: false })
+    const result = await run(supabase, { trigger: 'cron', unattended: true })
+    expect(result).toMatchObject({ ok: true })
+    expect(mocks.syncAccount).toHaveBeenCalledWith(supabase, expect.objectContaining({ options: expect.objectContaining({ skipAutoCategorization: true }) }))
+    expect(mocks.sweep).toHaveBeenCalledWith(supabase, expect.objectContaining({ ledgerAccounts: ['1930'] }))
+    expect(calls).toEqual(expect.arrayContaining([
+      expect.objectContaining({ table: 'imported_entries', method: 'eq', args: ['mailed_file', true] }),
+      expect.objectContaining({ table: 'journal_entry_lines', method: 'in', args: ['account_number', ['1930']] }),
+    ]))
+  })
+
+  it('reads rows as without an import where no mailed file booked the account in the window', async () => {
+    const { supabase } = stub({
+      bank_connections: [{ data: row(), error: null }],
+      transactions: [{ data: null, error: null }],
+      sie_imports: [{ data: null, error: null }],
+      imported_entries: [{ data: [], error: null }],
+    })
+    mocks.syncAccount.mockResolvedValue({ imported: 3, duplicates: 0, errors: 0, transactionIds: ['t1'], requestedFromDate: '2026-10-10', historyNarrowed: false, truncated: false })
+    await run(supabase, { trigger: 'cron', unattended: true })
+    expect(mocks.syncAccount).toHaveBeenCalledWith(supabase, expect.objectContaining({ options: {} }))
+    expect(mocks.sweep).not.toHaveBeenCalled()
+  })
+
   it('does not sweep when no completed SIE import covers the window', async () => {
     const { supabase } = stub({
       bank_connections: [{ data: row({ initial_sync_completed_at: null, last_synced_at: null, consent_attempt: { selection: { extended_history_days: 760 } } }), error: null }],
@@ -438,7 +473,9 @@ describe('runOpenPaymentsSync', () => {
       company_members: [{ data: { role: 'owner' }, error: null }],
       transactions: [{ data: null, error: null }],
       fiscal_periods: [{ data: period ? { period_start: period } : null, error: null }],
-      journal_entries: [{ data: imported, error: null }, { data: null, error: null }],
+      // The previous system's books (newest first), then a mailed SIE file's first verifikat.
+      imported_entries: [{ data: imported, error: null }, { data: null, error: null }],
+      journal_entries: [{ data: null, error: null }],
       sie_imports: [{ data: null, error: null }],
     })
     const opened = firstImport('2026-01-01')

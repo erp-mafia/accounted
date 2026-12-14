@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { SIE_IMPORT_IN_PLACE_JOB_FILTER, whereSieImportInPlace } from '../sie-import-in-place'
+import { SIE_IMPORT_IN_PLACE_JOB_FILTER, whereMigrationImportInPlace, whereSieImportInPlace } from '../sie-import-in-place'
 
 function builder() {
   const b = { eq: vi.fn(), or: vi.fn(), limit: vi.fn() }
@@ -31,5 +31,21 @@ describe('whereSieImportInPlace', () => {
     const query = builder()
     whereSieImportInPlace(query).limit(1)
     expect(query.limit).toHaveBeenCalledWith(1)
+  })
+})
+
+describe('whereMigrationImportInPlace', () => {
+  it('asks for an import in place that is no mailed SIE file\'s: a register mailing its days is no migration', () => {
+    const query = builder()
+    const result = whereMigrationImportInPlace(query)
+    expect(result).toBe(query)
+    expect(query.eq.mock.calls).toEqual([['status', 'completed'], ['mailed_file', false]])
+    expect(query.or.mock.calls).toEqual([[SIE_IMPORT_IN_PLACE_JOB_FILTER]])
+  })
+
+  it('leaves the import\'s own reading alone: a mailed file\'s import stands in the books', () => {
+    const query = builder()
+    whereSieImportInPlace(query)
+    expect(query.eq.mock.calls).not.toContainEqual(['mailed_file', false])
   })
 })

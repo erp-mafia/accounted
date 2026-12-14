@@ -17,7 +17,8 @@ import { codedRefusal } from '@/lib/errors/refusal'
 import { describeFiscalYearGap, findFiscalYearGaps, type PeriodLike } from '@/lib/bookkeeping/fiscal-year-gaps'
 import { listReconciliationAccounts } from '@/lib/reconciliation/service'
 import type { YearEndBlocker, YearEndValidation } from '@/types'
-import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { previousSystemEntries } from '@/lib/bookkeeping/imported-entries'
 import { frameworkForYear } from '@/lib/bokslut/framework-for-year'
 import { loadK3FirstYearTransition } from '@/lib/bokslut/arsredovisning/k3-first-year'
 import { loadK3DeferredTaxRefusals } from '@/lib/bokslut/arsredovisning/k3-deferred-tax'
@@ -368,7 +369,8 @@ async function startPeriodChecks(
  * Whether the period holds history imported from a previous bookkeeping
  * system: a verifikat with source_type 'import' (SIE file and provider
  * migrations alike) or a completed SIE import for the year (a balances-only
- * file brings no verifikat). Two id-only reads capped at one row.
+ * file brings no verifikat). A mailed SIE file is no previous system
+ * (imported-entries.ts). Two id-only reads capped at one row.
  *
  * Only such a year can have had its bokslut done elsewhere, so the wizard
  * prompts for Klarmarkera only then; the action itself stays reachable for
@@ -382,14 +384,11 @@ async function periodHoldsImportedHistory(
 ): Promise<boolean> {
   try {
     const [entries, imports] = await Promise.all([
-      supabase
-        .from('journal_entries')
-        .select('id')
+      previousSystemEntries(supabase, 'id')
         .eq('company_id', companyId)
         .eq('fiscal_period_id', fiscalPeriodId)
-        .eq('source_type', 'import')
         .limit(1),
-      whereSieImportInPlace(
+      whereMigrationImportInPlace(
         supabase
           .from('sie_imports')
           .select('id')

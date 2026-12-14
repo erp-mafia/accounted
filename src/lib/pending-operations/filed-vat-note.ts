@@ -80,6 +80,7 @@ import type { KontoplanAfter } from '@/lib/vat/voucher-vat-impact'
 import type { DynamicVatAccountRow } from '@/lib/reports/vat-revenue-accounts'
 import type { AccrualSchedule, EntityType, Invoice, InvoiceItem } from '@/types'
 import { verifikatBuiltAtApproval } from './built-at-approval'
+import { APPEND_IF_IMPORTED } from './inbox-proposal-actor'
 
 /**
  * What a judgement reads with: the stager's company, as the approval would
@@ -1510,6 +1511,13 @@ const PLANS: Readonly<Record<string, (op: StagedOperation) => Plan | BuiltPlan |
   import_sie: (op) => {
     const params = op.params
     const preview = op.preview_data ?? {}
+    // A mailed SIE file's proposal (lib/import/sie-mail-proposal.ts) states
+    // every verifikat its approval adds, prepared as the job prepares them,
+    // and keeps the file as bytes, not as file_content.
+    if (params?.on_existing_year === APPEND_IF_IMPORTED) {
+      const stated = Array.isArray(preview.journal_entries) ? (preview.journal_entries as unknown[]) : []
+      return statedEntries('importen', stated.map((entry) => entryPreviewPosting(entry)))
+    }
     return params ? { what: 'importen', build: (ctx) => sieImportWarnings(ctx, params, preview) } : null
   },
   // An SIE import undone: the storno of each verifikat it posted, on its own date.

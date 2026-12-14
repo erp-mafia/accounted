@@ -135,6 +135,30 @@ describe('GET /api/pending-operations', () => {
     expect(supabase.from).toHaveBeenCalledTimes(3)
   })
 
+  // Anyone can mail an SIE file to the inbox, and the proposal keeps it: a
+  // page of them with their files was more than the platform sends.
+  it('lists a proposed SIE import without its file and its account mappings', async () => {
+    const params = { filename: 'kassa.si', on_existing_year: 'append_if_imported' }
+    const mailed = {
+      id: 'operation-sie', status: 'committed', operation_type: 'import_sie', preview_data: { voucher_count: 1 },
+      params: { ...params, file_base64: 'I0ZMQUdHQSAw', mappings: [{ sourceAccount: '1910' }] },
+    }
+    const byAgent = { ...mailed, id: 'operation-agent', params: { filename: 'ar.se', file_content: '#FLAGGA 0', mappings: [] } }
+    const other = { id: 'operation-other', status: 'committed', operation_type: 'create_voucher', params: { mappings: 'kept' } }
+    enqueue({ data: [mailed, byAgent, other], count: 3 })
+    enqueue({ count: 0 })
+    enqueue({ count: 0 })
+
+    const response = await GET(
+      createMockRequest('/api/pending-operations', { searchParams: { status: 'committed' } }),
+      { params: Promise.resolve({}) },
+    )
+    const { status, body } = await parseJsonResponse<{ data: unknown[] }>(response)
+
+    expect(status).toBe(200)
+    expect(body.data).toEqual([{ ...mailed, params }, { ...byAgent, params: { filename: 'ar.se' } }, other])
+  })
+
   // crm#1923: a voucher staged into a locked period waited in the queue
   // looking approvable; approving it was refused and closed the proposal.
   it('tells the queue which waiting proposals a period lock stops, read now and not from the stored row', async () => {
