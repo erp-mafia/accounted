@@ -4,6 +4,7 @@ import {
   toBookIsMoneyIn,
   bankRowMatchHref,
   bookingWalk,
+  bookingWalkOfBack,
   buildToBookRows,
   pickToBookSuggestion,
   suggestedJournalEntryId,
@@ -304,6 +305,65 @@ describe('the filter in the address', () => {
     expect(toBookFilterOfBack('/transactions?visa=saknar-underlag')).toBeNull()
     expect(toBookFilterOfBack('/att-bokforax')).toBeNull()
     expect(toBookFilterOfBack(null)).toBeNull()
+  })
+})
+
+describe('the walk a return address gives the booking screen', () => {
+  it('walks Att bokföra under the filter its address names, as before', () => {
+    for (const f of TO_BOOK_FILTERS) expect(bookingWalkOfBack(toBookListHref(f))).toEqual({ filter: f, from: 'to_book' })
+    expect(bookingWalkOfBack('/att-bokfora?visa=nonsense')).toEqual({ filter: 'all', from: 'to_book' })
+  })
+
+  it("walks Att bokföra's rows under Alla from Bankrader, whatever its view, filter or search", () => {
+    const bankRows = { filter: 'all', from: 'bank_rows' }
+    expect(bookingWalkOfBack('/transactions')).toEqual(bankRows)
+    expect(bookingWalkOfBack('/transactions?tab=unbooked&sok=hyra')).toEqual(bankRows)
+    expect(bookingWalkOfBack('/transactions?view=history&filter=ignored')).toEqual(bankRows)
+    expect(bookingWalkOfBack('/transactions?view=inbox&highlight=tx-1&open=match')).toEqual(bankRows)
+    expect(bookingWalkOfBack('/transactions#rad')).toEqual(bankRows)
+    // Att bokföra's own filter means nothing on Bankrader: still Alla.
+    expect(bookingWalkOfBack('/transactions?visa=saknar-underlag')).toEqual(bankRows)
+  })
+
+  it('from Bankrader steps through the rows Att bokföra opens on the screen, newest first, and no other', () => {
+    const rows = buildToBookRows(
+      [
+        bank({ id: 'open', date: '2026-11-17' }),
+        bank({ id: 'kvitto', date: '2026-11-20' }),
+        bank({ id: 'faktura', date: '2026-11-19' }),
+        bank({ id: 'inv', date: '2026-11-18' }),
+      ],
+      [
+        doc({ id: 'r', bankMatchTransactionId: 'kvitto', kind: 'receipt' }),
+        doc({ id: 'f', bankMatchTransactionId: 'faktura', kind: 'supplier_invoice' }),
+        doc({ id: 'loose', date: '2026-11-21' }),
+      ],
+      [],
+      { invoices: new Map([['inv', { number: '1042' }]]) },
+    )
+    const walk = bookingWalkOfBack('/transactions?sok=hyra')
+    expect(walk && bookingWalk(rows, walk.filter)).toEqual(['kvitto', 'open'])
+  })
+
+  it('gives no walk from Hem, Verifikat or without a return address', () => {
+    expect(bookingWalkOfBack(null)).toBeNull()
+    expect(bookingWalkOfBack('')).toBeNull()
+    expect(bookingWalkOfBack('/')).toBeNull()
+    expect(bookingWalkOfBack('/?vy=borja&steg=to-book')).toBeNull()
+    expect(bookingWalkOfBack('/#decide')).toBeNull()
+    expect(bookingWalkOfBack('/bookkeeping')).toBeNull()
+    expect(bookingWalkOfBack('/bookkeeping?serie=A')).toBeNull()
+  })
+
+  it('gives no walk for a malformed or foreign address, or a page under Bankrader', () => {
+    expect(bookingWalkOfBack('transactions')).toBeNull()
+    expect(bookingWalkOfBack('/transactionsx')).toBeNull()
+    expect(bookingWalkOfBack('/transactions/tx-1')).toBeNull()
+    expect(bookingWalkOfBack('https://evil.example/transactions')).toBeNull()
+    expect(bookingWalkOfBack('//evil.example/transactions')).toBeNull()
+    expect(bookingWalkOfBack('/\\evil.example/transactions')).toBeNull()
+    expect(bookingWalkOfBack('/invoices')).toBeNull()
+    expect(bookingWalkOfBack('/att-bokforax')).toBeNull()
   })
 })
 

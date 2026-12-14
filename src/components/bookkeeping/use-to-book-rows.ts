@@ -44,6 +44,7 @@ import type { SettlementCashAccount } from '@/lib/reconciliation/suggestion-chec
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { pairsOnBankRow } from '@/lib/documents/inbox-bank-match'
+import { TO_BOOK_CACHE_PREFIX } from './to-book-cache'
 
 /**
  * The inbox rows, as Inkommande reads them (components/inkorg/use-inkorg-data.ts):
@@ -52,8 +53,8 @@ import { pairsOnBankRow } from '@/lib/documents/inbox-bank-match'
  */
 const INBOX_ITEMS_URL = '/api/extensions/ext/invoice-inbox/items?scope=inbox'
 
-const BANK_ROWS_KEY = 'to-book:bank-rows'
-const DOCUMENTS_KEY = 'to-book:documents'
+const BANK_ROWS_KEY = `${TO_BOOK_CACHE_PREFIX}bank-rows`
+const DOCUMENTS_KEY = `${TO_BOOK_CACHE_PREFIX}documents`
 
 /** The open bank rows, every page of them: the read Bankrader's Att bokföra tab makes (open_bank_rows). */
 async function readBankRows(): Promise<ToBookBankRow[]> {
@@ -101,8 +102,8 @@ async function readDocuments(): Promise<ToBookDocument[]> {
     })
 }
 
-const SUGGESTIONS_KEY = 'to-book:suggestions'
-const LEDGER_EXPLAINED_KEY = 'to-book:ledger-explained'
+const SUGGESTIONS_KEY = `${TO_BOOK_CACHE_PREFIX}suggestions`
+const LEDGER_EXPLAINED_KEY = `${TO_BOOK_CACHE_PREFIX}ledger-explained`
 const NO_SUGGESTIONS: ToBookSuggestionSources = {}
 const NO_ROWS_EXPLAINED: ReadonlySet<string> = new Set()
 const NO_READY_MATCHES: ReadyMatch[] = []
@@ -247,7 +248,7 @@ async function readLedgerExplained(): Promise<ReadonlySet<string>> {
   return explained ?? NO_ROWS_EXPLAINED
 }
 
-const READY_CHECKS_KEY = 'to-book:ready-checks'
+const READY_CHECKS_KEY = `${TO_BOOK_CACHE_PREFIX}ready-checks`
 
 /**
  * The questions the single-row doors ask before they confirm, read for the
@@ -319,7 +320,7 @@ export interface ToBookSkattekonto {
   account: SkattekontoLedgerAccount
 }
 
-const SKATTEKONTO_KEY = 'to-book:skattekonto'
+const SKATTEKONTO_KEY = `${TO_BOOK_CACHE_PREFIX}skattekonto`
 const NO_SKATTEKONTO: ToBookSkattekonto = { rows: [], account: SKATTEKONTO_ACCOUNT_DEFAULT }
 
 /**
@@ -367,6 +368,13 @@ export interface ToBookRowsRead {
   readyMatches: ReadyMatch[]
   /** The checks behind the ready-made matches are still being read. */
   readyPending: boolean
+  /**
+   * Every read that decides where a bank row opens has answered for the rows
+   * as they stand: the rows, the documents found for them, the rows'
+   * suggestions and the ledger's own answer. False while one of them is
+   * read, after the rows or the documents failed, and when nothing is read.
+   */
+  settled: boolean
 }
 
 /** Read only when nothing is cached: the booking screen steps through rows the list already read. */
@@ -376,7 +384,9 @@ const CACHED_ONLY = { revalidateIfStale: false, revalidateOnFocus: false, revali
  * Att bokföra's rows (lib/bookkeeping/to-book.ts), read once and shared: the
  * list and the booking screen it opens read the same cache, so stepping to
  * the next row needs no new read (`cachedOnly`; the screen reads the bank
- * rows again after a booking). `enabled: false` reads nothing.
+ * rows again after a booking). Opened from Bankrader, whose doors drop the
+ * cached read (to-book-cache.ts), the screen reads the rows itself.
+ * `enabled: false` reads nothing.
  */
 export function useToBookRows({ enabled = true, cachedOnly = false }: { enabled?: boolean; cachedOnly?: boolean } = {}): ToBookRowsRead {
   const options = cachedOnly ? CACHED_ONLY : undefined
@@ -437,6 +447,14 @@ export function useToBookRows({ enabled = true, cachedOnly = false }: { enabled?
   // suggestions of the rows it shows (never for the ledger's own answer,
   // which is the slow one and arrives on the rows when it comes).
   const suggestionsPending = Boolean(companyId && bankRows && bankRows.length > 0 && !suggested.data && !suggested.error)
+  const settled =
+    enabled &&
+    bankRows !== undefined &&
+    !bank.error &&
+    docs.data !== undefined &&
+    !docs.error &&
+    explained.data !== undefined &&
+    (bankRows.length === 0 || suggested.data !== undefined)
   return {
     rows,
     skattekonto,
@@ -448,5 +466,6 @@ export function useToBookRows({ enabled = true, cachedOnly = false }: { enabled?
     refreshSkattekonto: () => skv.mutate(),
     readyMatches,
     readyPending,
+    settled,
   }
 }
