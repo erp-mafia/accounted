@@ -264,3 +264,42 @@ describe('gnubok_credit_invoice: a deferred original that was never booked', () 
     expect(String(result.preview.method)).toMatch(/reverses the original JE/)
   })
 })
+
+describe('gnubok_credit_invoice: a rot, rut or grön teknik invoice in a begäran om utbetalning', () => {
+  it('says in the preview that Skatteverket must be told when a payout was decided (lag 2009:194 13 §, SKV 4533)', async () => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: original({ deduction_total: 3750 }) })
+    enqueue({ data: { accounting_method: 'cash' } })
+    enqueue({ data: [{ decided_amount: 3750, request: { status: 'paid' } }] })
+    enqueue({ data: { id: 'op-credit-5' } })
+
+    const result = (await tool().execute(
+      { invoice_id: INVOICE_ID },
+      'company-1',
+      'user-1',
+      supabase as never,
+    )) as { staged: boolean; preview: Record<string, unknown> }
+
+    expect(result.staged).toBe(true)
+    expect(String(result.preview.deduction_notice)).toContain('snarast underrätta Skatteverket')
+    expect(String(result.preview.deduction_notice)).toContain('SKV 4533')
+    expect(findCall('rot_rut_payout_request_items', 'eq')).toEqual(['invoice_id', INVOICE_ID])
+  })
+
+  it('reads no begäran and adds no notice for an invoice without a deduction', async () => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: original() })
+    enqueue({ data: { accounting_method: 'cash' } })
+    enqueue({ data: { id: 'op-credit-6' } })
+
+    const result = (await tool().execute(
+      { invoice_id: INVOICE_ID },
+      'company-1',
+      'user-1',
+      supabase as never,
+    )) as { staged: boolean; preview: Record<string, unknown> }
+
+    expect(result.preview).not.toHaveProperty('deduction_notice')
+    expect(findCall('rot_rut_payout_request_items', 'select')).toBeUndefined()
+  })
+})

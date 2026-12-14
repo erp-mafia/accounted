@@ -958,6 +958,7 @@ import type { Transaction, TransactionCategory, EntityType, VatTreatment, Mappin
 import type { ArticleType, InvoiceExtractionResult, SupplierInvoiceReverseChargeKind } from '@/types'
 import { isMatchableInvoiceStatus, isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { creditNoteRefusal } from '@/lib/invoices/credit-invoice'
+import { readCreditDeductionNotice } from '@/lib/invoices/credit-deduction-notice'
 import { noteCompletionLog } from '@/lib/extensions/completion-log'
 import { loadInvoiceTerms } from '@/lib/invoices/due-date'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
@@ -27984,7 +27985,7 @@ export const tools: McpTool[] = [
       const [{ data: inv }, settingsRead] = await Promise.all([
         supabase
           .from('invoices')
-          .select('id, invoice_number, external_invoice_number, document_type, status, invoice_date, total, currency, credited_invoice_id, deduction_reclaimed_total, journal_entry_id, paid_at, paid_amount, customer:customers(name), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total)')
+          .select('id, invoice_number, external_invoice_number, document_type, status, invoice_date, total, currency, credited_invoice_id, deduction_total, deduction_reclaimed_total, journal_entry_id, paid_at, paid_amount, customer:customers(name), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total)')
           .eq('id', id).eq('company_id', companyId).single(),
         supabase
           .from('company_settings')
@@ -28018,6 +28019,10 @@ export const tools: McpTool[] = [
         const originalLock = await checkPeriodLock(supabase, companyId, inv.invoice_date as string)
         if (originalLock.locked) throw registryError('INVOICE_CREDIT_ORIGINAL_PERIOD_LOCKED')
       }
+      // A rot, rut or grön teknik invoice in a begäran om utbetalning: the
+      // preview says what the credit means there, before the approval.
+      const deductionNotice =
+        Number(inv.deduction_total) > 0 ? await readCreditDeductionNotice(supabase, companyId, id) : null
 
       return stage({
         supabase,
@@ -28035,6 +28040,7 @@ export const tools: McpTool[] = [
           reason: reason || null,
           posts_journal_entry: postsJournalEntry,
           books_original_first: booksOriginalFirst,
+          ...(deductionNotice ? { deduction_notice: deductionNotice.message } : {}),
           method: booksOriginalFirst
             ? 'books the unbooked original first on its invoice date (as Bokför does), then creates KR- mirror invoice + reverses it (debit 30xx + 26xx, credit 1510)'
             : postsJournalEntry
