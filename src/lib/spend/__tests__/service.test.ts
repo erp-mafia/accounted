@@ -299,11 +299,22 @@ describe('providers', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps every other answer a failure: a 404 Connect states itself, a gateway page, a refused key, a wrong shape, no answer', async () => {
+  it('offers no provider, without a failure, while the connector key has no spend scope', async () => {
+    const fetchImpl = connectFetch({
+      '/providers': () =>
+        json({ error: 'This connector key does not include the spend family', code: 'CONNECTOR_SCOPE_MISSING', retryable: false }, 403),
+    })
+    expect(await listAvailableSpendProviders(ctx())).toEqual({ ok: true, data: { providers: [] } })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps every other answer a failure: a 404 Connect states itself, a gateway page, a refused key, the scope code on a 500, a wrong shape, no answer', async () => {
     const failures: Array<[Handler, string, boolean]> = [
       [() => json({ error: 'not yours', code: 'CONNECTOR_NOT_OWNED', retryable: false }, 404), 'CONNECTOR_NOT_OWNED', false],
       [() => new Response('<html><body>502 Bad Gateway</body></html>', { status: 502 }), 'HTTP_502', true],
       [() => json({ error: 'invalid key', code: 'CONNECTOR_KEY_INVALID', retryable: false }, 401), 'CONNECTOR_KEY_INVALID', false],
+      [() => json({ error: 'suspended', code: 'CONNECTOR_KEY_SUSPENDED', retryable: false }, 403), 'CONNECTOR_KEY_SUSPENDED', false],
+      [() => json({ error: 'scope check failed', code: 'CONNECTOR_SCOPE_MISSING', retryable: true }, 500), 'CONNECTOR_SCOPE_MISSING', true],
       [() => json({ providers: 'none' }), 'SPEND_CONNECT_PROTOCOL_ERROR', false],
     ]
     for (const [answer, connectCode, retryable] of failures) {
@@ -352,6 +363,19 @@ describe('starting a connection through the consent page', () => {
       code: 'SPEND_MODE_UNSUPPORTED',
       details: { mode: 'oauth' },
     })
+    expect(h.db.tables.spend_connections).toEqual([])
+  })
+
+  it('refuses every provider as not offered while the connector key has no spend scope', async () => {
+    const fetchImpl = connectFetch({
+      '/providers': () => json({ error: 'no spend scope', code: 'CONNECTOR_SCOPE_MISSING', retryable: false }, 403),
+    })
+    expect(await startSpendConnect(ctx(), { provider: 'pleo' })).toEqual({
+      ok: false,
+      code: 'SPEND_PROVIDER_UNKNOWN',
+      details: { provider: 'pleo' },
+    })
+    expect(pathsOf(fetchImpl)).toEqual(['/api/connect/spend/providers'])
     expect(h.db.tables.spend_connections).toEqual([])
   })
 
