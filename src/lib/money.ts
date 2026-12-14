@@ -94,24 +94,32 @@ function pow10(exponent: number): bigint {
  * (33.33 × 11.5 is 383.29499… as a double, 383.295 in decimals: 383.30).
  */
 export function multiplyOre(a: number, b: number): number {
-  if (!Number.isFinite(a) || !Number.isFinite(b)) return Number.NaN
+  return multiplyDivideOre(a, b, 1)
+}
+
+/**
+ * `a × b ÷ c` rounded to the öre, half away from zero, computed exactly on the
+ * decimals the three numbers are written with (multiplyOre is the case c = 1,
+ * so the two share one rounding): a share of an
+ * amount (the VAT on the capped part of a receipt) whose float product and
+ * quotient can land on the wrong side of a half öre (37,62 × 300 ÷ 304 is
+ * exactly 37,125 kr: 37,13, where the floats give 37,12). NaN when c is 0.
+ */
+export function multiplyDivideOre(a: number, b: number, c: number): number {
+  if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(c) || c === 0) return Number.NaN
   if (a === 0 || b === 0) return 0
   const [da, sa] = decimalDigits(a)
   const [db, sb] = decimalDigits(b)
-  const product = da * db
-  const scale = sa + sb
-  let ore: bigint
-  if (scale <= 2) {
-    ore = product * pow10(2 - scale)
-  } else {
-    const divisor = pow10(scale - 2)
-    ore = product / divisor
-    if ((product % divisor) * BigInt(2) >= divisor) ore += BigInt(1)
-  }
-  // Parsed from the decimal string: the nearest double to the exact öre amount.
+  const [dc, sc] = decimalDigits(c)
+  // a × b ÷ c in öre is (da × db ÷ dc) × 10^(sc - sa - sb + 2).
+  const exponent = sc - sa - sb + 2
+  const numerator = exponent >= 0 ? da * db * pow10(exponent) : da * db
+  const denominator = exponent >= 0 ? dc : dc * pow10(-exponent)
+  let ore = numerator / denominator
+  if ((numerator % denominator) * BigInt(2) >= denominator) ore += BigInt(1)
   const magnitude = Number(`${ore.toString()}e-2`)
-  // A plain 0 under half an öre, never -0, as roundOre.
-  return a < 0 !== b < 0 && magnitude !== 0 ? -magnitude : magnitude
+  const negative = (a < 0) !== (b < 0) !== (c < 0)
+  return negative && magnitude !== 0 ? -magnitude : magnitude
 }
 
 /**

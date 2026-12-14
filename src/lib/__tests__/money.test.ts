@@ -16,6 +16,7 @@ import {
   isZeroOre,
   sumOre,
   multiplyOre,
+  multiplyDivideOre,
   parseSwedishAmount,
   inferDecimalMark,
 } from '@/lib/money'
@@ -133,6 +134,31 @@ describe('multiplyOre', () => {
     expect(multiplyOre(1e-7, 1)).toBe(0)
     expect(multiplyOre(123456789.12, 9.87654321)).toBe(1219326312.31)
     expect(Number.isNaN(multiplyOre(Number.NaN, 1))).toBe(true)
+  })
+})
+
+describe('multiplyDivideOre', () => {
+  it('rounds the exact decimal quotient, half away from zero, where the floats lose the half', () => {
+    // 37.62 * 300 / 304 is exactly 37.125; in floats it rounds to 37.12.
+    expect(roundOre(37.62 * (300 / 304))).toBe(37.12)
+    expect(multiplyDivideOre(37.62, 300, 304)).toBe(37.13)
+    expect(multiplyDivideOre(43.3, 300, 350)).toBe(37.11)
+    expect(multiplyDivideOre(1, 1, 3)).toBe(0.33)
+    expect(multiplyDivideOre(2, 1, 3)).toBe(0.67)
+    expect(multiplyDivideOre(0.01, 1, 2)).toBe(0.01)
+  })
+
+  it('keeps signs, zero, exponent-written numbers, and answers NaN for a zero divisor', () => {
+    expect(multiplyDivideOre(-0.01, 1, 2)).toBe(-0.01)
+    expect(multiplyDivideOre(37.62, -300, 304)).toBe(-37.13)
+    expect(multiplyDivideOre(37.62, 300, -304)).toBe(-37.13)
+    expect(multiplyDivideOre(-37.62, -300, 304)).toBe(37.13)
+    expect(multiplyDivideOre(0, 300, 304)).toBe(0)
+    expect(Object.is(multiplyDivideOre(-1e-7, 1, 1), 0)).toBe(true)
+    expect(multiplyDivideOre(1e21, 3, 2)).toBe(1.5e21)
+    expect(multiplyDivideOre(123456789.12, 1, 1e-2)).toBe(12345678912)
+    expect(Number.isNaN(multiplyDivideOre(1, 1, 0))).toBe(true)
+    expect(Number.isNaN(multiplyDivideOre(Number.NaN, 1, 1))).toBe(true)
   })
 })
 
