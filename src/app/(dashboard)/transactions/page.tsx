@@ -143,6 +143,7 @@ import { readIsFresh, type AssistantRead } from '@/lib/agent/categorize/read-sha
 import { reviewRequired, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
 import {
   advanceSuggestionReach,
+  forgetNearSuggestions,
   nextSuggestionBatch,
   suggestionReachMarker,
   SUGGESTION_FIRST_REACH,
@@ -424,6 +425,7 @@ export default function TransactionsPage() {
   const [suggestionReach, setSuggestionReach] = useState(SUGGESTION_FIRST_REACH)
   const [suggestionsStoppedIn, setSuggestionsStoppedIn] = useState<string | null>(null)
   const suggestionRunRef = useRef<{ scope: string; controller: AbortController } | null>(null)
+  const suggestionForgetsRef = useRef(0)
   const [processingId, setProcessingId] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState('')
 
@@ -1921,6 +1923,7 @@ export default function TransactionsPage() {
     if (!companyId || !tabVisible || !suggestionBatchKey || suggestionsStoppedIn === suggestionScope) return
     const ids = suggestionBatchKey.split(',')
     const scope = suggestionScope
+    const forgetsAtSend = suggestionForgetsRef.current
     const controller = new AbortController()
     suggestionRunRef.current = { scope, controller }
     void (async () => {
@@ -1950,13 +1953,26 @@ export default function TransactionsPage() {
       if (data.salary_runs_to_book) setSalaryRunsToBook((prev) => ({ ...prev, ...data.salary_runs_to_book }))
       if (data.direct_booking) setDirectBooking(data.direct_booking)
       if (data.assistant_reads) Object.assign(assistantReadsRef.current, data.assistant_reads)
+      // A booking that made a verifikat while this batch was in flight may
+      // have changed its answers: they are shown, and its rows asked again.
+      const askedBeforeABooking = suggestionForgetsRef.current !== forgetsAtSend
       setSuggestionsAsked((prev) => {
         const next = new Set(prev)
-        for (const id of ids) next.add(id)
+        if (!askedBeforeABooking) for (const id of ids) next.add(id)
         return next
       })
     })()
   }, [companyId, suggestionBatchKey, suggestionScope, suggestionsAsked, suggestionsStoppedIn, tabVisible])
+  // A booking that made a verifikat may teach a counterpart that changes
+  // what the rows near the person are offered: those rows (at most
+  // SUGGESTION_FIRST_REACH, forgetNearSuggestions) are asked for once more,
+  // through the same one-at-a-time batches. Called once per booking, and
+  // once for a whole batch booking. The count (suggestionForgetsRef) tells a
+  // batch in flight that it was asked before the booking.
+  function askNearSuggestionsAgain() {
+    suggestionForgetsRef.current++
+    setSuggestionsAsked((prev) => forgetNearSuggestions(prev, suggestionShownIds, suggestionReach))
+  }
   // Leaving the page cancels the batch in flight.
   useEffect(() => {
     const run = suggestionRunRef
@@ -2050,6 +2066,8 @@ export default function TransactionsPage() {
     undoneIdsRef.current.delete(id)
 
     setExitingIds((prev) => new Set(prev).add(id))
+    // A batch row leaves this to the batch, which asks once for all of them.
+    if (journalEntryCreated && !silent) askNearSuggestionsAgain()
 
     if (silent) {
       // No per-row toast: fall through to the delayed state patch below.
@@ -3352,6 +3370,7 @@ export default function TransactionsPage() {
     })
     await refreshTransactions()
     bankSelection.clear()
+    askNearSuggestionsAgain()
     setTimeout(() => {
       setExitingIds((prev) => {
         const next = new Set(prev)
@@ -4321,6 +4340,8 @@ export default function TransactionsPage() {
     // only rows that actually got one are undoable. A successful flag-flip
     // row (ok, null id) has no verifikat to reverse.
     const undoableIds = tally.undoableIds
+    // The rows that made a verifikat, once for the whole batch.
+    if (undoableIds.length > 0) askNearSuggestionsAgain()
     const undoAllAction =
       undoableIds.length > 0 ? (
         <ToastAction

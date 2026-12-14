@@ -12,6 +12,29 @@ export const SUGGESTION_BATCH_SIZE = 50
 /** How many rows from the top are asked for before any scroll: the first screen and a batch beyond it. */
 export const SUGGESTION_FIRST_REACH = 2 * SUGGESTION_BATCH_SIZE
 
+/** Where the rows near the person start: the last SUGGESTION_FIRST_REACH rows of the reach. */
+function nearFrom(reach: number): number {
+  return Math.max(0, reach - SUGGESTION_FIRST_REACH)
+}
+
+/**
+ * The asked set after a booking that made a verifikat: the rows near the
+ * person (the last SUGGESTION_FIRST_REACH rows of the reach) are forgotten,
+ * so they are asked for once more and a counterpart the booking taught
+ * reaches them. The same set when none of them had been asked for.
+ */
+export function forgetNearSuggestions(
+  asked: ReadonlySet<string>,
+  shownIds: readonly string[],
+  reach: number,
+): ReadonlySet<string> {
+  const near = shownIds.slice(nearFrom(reach), reach).filter((id) => asked.has(id))
+  if (near.length === 0) return asked
+  const next = new Set(asked)
+  for (const id of near) next.delete(id)
+  return next
+}
+
 /**
  * The next batch to ask for: rows within `reach` of the top of the list that
  * have not been asked for yet, in the order the list shows them. The rows the
@@ -23,7 +46,7 @@ export function nextSuggestionBatch(
   asked: ReadonlySet<string>,
   reach: number,
 ): string[] {
-  const from = Math.max(0, reach - SUGGESTION_FIRST_REACH)
+  const from = nearFrom(reach)
   const batch: string[] = []
   for (const id of [...shownIds.slice(from, reach), ...shownIds.slice(0, from)]) {
     if (asked.has(id)) continue

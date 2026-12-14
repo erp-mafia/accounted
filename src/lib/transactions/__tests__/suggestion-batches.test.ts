@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   advanceSuggestionReach,
+  forgetNearSuggestions,
   nextSuggestionBatch,
   suggestionReachMarker,
   SUGGESTION_BATCH_SIZE,
@@ -65,6 +66,33 @@ describe('nextSuggestionBatch', () => {
     const shown = ['a', 'b', 'c', 'd']
     expect(nextSuggestionBatch(shown, new Set(['a', 'c']), 3)).toEqual(['b'])
     expect(nextSuggestionBatch(['b', 'd'], new Set(['a', 'c']), 3)).toEqual(['b', 'd'])
+  })
+})
+
+describe('forgetNearSuggestions', () => {
+  const shown = ids(1000)
+
+  it('forgets the rows near the person after a booking, so they are asked once more', () => {
+    const asked = new Set(ids(300))
+    const next = forgetNearSuggestions(asked, shown, 300)
+    // The last SUGGESTION_FIRST_REACH rows of the reach, nothing else.
+    expect(ids(SUGGESTION_FIRST_REACH, 200).every((id) => !next.has(id))).toBe(true)
+    expect(ids(200).every((id) => next.has(id))).toBe(true)
+    expect(next.size).toBe(300 - SUGGESTION_FIRST_REACH)
+    // Asked again nearest first: the next batch is the first of those rows.
+    expect(nextSuggestionBatch(shown, next, 300)).toEqual(ids(SUGGESTION_BATCH_SIZE, 200))
+  })
+
+  it('at the top of the list forgets the first rows only', () => {
+    const next = forgetNearSuggestions(new Set(ids(SUGGESTION_FIRST_REACH)), shown, SUGGESTION_FIRST_REACH)
+    expect(next.size).toBe(0)
+  })
+
+  it('is bounded by the window whatever the reach, and keeps the same set when nothing near was asked', () => {
+    const asked = new Set(ids(1000))
+    expect(asked.size - forgetNearSuggestions(asked, shown, 900).size).toBe(SUGGESTION_FIRST_REACH)
+    const elsewhere = new Set(ids(50))
+    expect(forgetNearSuggestions(elsewhere, shown, 600)).toBe(elsewhere)
   })
 })
 
@@ -135,6 +163,16 @@ describe('Bankrader asks for suggestions in batches', () => {
     expect(page).toContain('setSuggestionsStoppedIn(scope)')
     expect(page).toContain('suggestionsStoppedIn === suggestionScope')
     expect(page).toContain('!tabVisible')
+  })
+
+  it('asks the rows near the person again after a booking: once per booking, once per batch booking', () => {
+    const finish = page.slice(page.indexOf('function finishBooking('), page.indexOf('async function runCategorize('))
+    expect(finish).toContain('if (journalEntryCreated && !silent) askNearSuggestionsAgain()')
+    const batch = page.slice(page.indexOf('async function handleBatchCategorize('), page.indexOf('async function undoBatchCategorize('))
+    expect(batch.match(/askNearSuggestionsAgain\(\)/g)).toHaveLength(1)
+    expect(batch).toContain('if (undoableIds.length > 0) askNearSuggestionsAgain()')
+    // A batch asked before the booking lands without marking its rows asked.
+    expect(page).toContain('if (!askedBeforeABooking) for (const id of ids) next.add(id)')
   })
 
   it('cancels the batch in flight at the company switch, with the rest of the page state', () => {
