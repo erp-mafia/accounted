@@ -22,14 +22,19 @@ import { useCompany } from '@/contexts/CompanyContext'
 import { useBranding } from '@/lib/branding/brand-context'
 import { plannedLegalFormOfSnapshot } from '@/lib/company-lookup/entity-type-map'
 import { registryRegistrationsOf, type RegistryRegistrations } from '@/lib/company/registry-registrations'
+import { useAccounts } from '@/lib/reference-data/hooks'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { createClient } from '@/lib/supabase/client'
 import type { KuSignalTrigger } from '@/lib/tax/ku-signal'
 import type { CompanySettings } from '@/types'
 
-/** The form's answer whether the förening files an inkomstdeklaration: null when not answered. */
-function incomeReturnAnswerOf(formData: FormData): boolean | null {
-  const value = formData.get('income_return_required')
+/**
+ * The form's yes or no to a question with no assumed answer (whether the
+ * förening files an inkomstdeklaration, whether the company applies förenklad
+ * vinstmarginalbeskattning): null when not answered.
+ */
+function answerOf(formData: FormData, field: 'income_return_required' | 'vat_vmb_forenklad'): boolean | null {
+  const value = formData.get(field)
   return value === 'true' ? true : value === 'false' ? false : null
 }
 
@@ -102,6 +107,11 @@ export function TaxSettingsContent() {
   // saved setting shares shows as a fact with its date, not as a switch.
   const [registryFormLabel, setRegistryFormLabel] = useState<string | null>(null)
   const [registryRegistrations, setRegistryRegistrations] = useState<RegistryRegistrations | null>(null)
+  // A VMB account in the kontoplan (an account with the vmb momskod) is what
+  // makes the förenklad VMB question apply. Until the chart has loaded, or if
+  // it fails to, the question shows only once the company has answered it.
+  const { accounts } = useAccounts()
+  const vmbAccountsDetected = accounts.some((account) => account.default_vat_treatment === 'vmb')
   useEffect(() => {
     if (!company?.id) return
     const supabase = createClient()
@@ -184,8 +194,15 @@ export function TaxSettingsContent() {
       // inkomstdeklaration: rendered only for a form whose duty depends on its
       // income, sent only when changed.
       ...(formData.has('income_return_required') &&
-      incomeReturnAnswerOf(formData) !== (settings?.income_return_required ?? null)
-        ? { income_return_required: incomeReturnAnswerOf(formData) }
+      answerOf(formData, 'income_return_required') !== (settings?.income_return_required ?? null)
+        ? { income_return_required: answerOf(formData, 'income_return_required') }
+        : {}),
+      // The answer whether the company applies förenklad
+      // vinstmarginalbeskattning: rendered for a company with a VMB account
+      // or an answer, sent only when changed.
+      ...(formData.has('vat_vmb_forenklad') &&
+      answerOf(formData, 'vat_vmb_forenklad') !== (settings?.vat_vmb_forenklad ?? null)
+        ? { vat_vmb_forenklad: answerOf(formData, 'vat_vmb_forenklad') }
         : {}),
       // An enskild firma's byråanstånd: rendered only for helårsmoms without
       // EU trade, sent only when changed.
@@ -242,6 +259,7 @@ export function TaxSettingsContent() {
           rotRutSignalDetected={rotRutSignalDetected}
           registryFormLabel={registryFormLabel}
           registryRegistrations={registryRegistrations}
+          vmbAccountsDetected={vmbAccountsDetected}
         />
       </SettingsFormWrapper>
 

@@ -29,6 +29,7 @@ import { revenueAccountWithoutRutaFinding, vatAccountWithoutRutaFinding, runVatD
 import { listVatCheckReviews } from '@/lib/vat/check-review-store'
 import { fetchKontantmetodCutoffVatFacts } from '@/lib/vat/kontantmetod-cutoff-vat-facts'
 import { helarsmomsDecisionsNote } from '@/lib/reports/vat-skatteverket-decisions'
+import { vmbForenkladNote } from '@/lib/reports/vat-vmb-forenklad'
 import { applyVatCheckReviews, isReviewableVatCheck, type VatCheckReview, type VatCheckReviewInputs } from '@/lib/vat/check-reviews'
 import { isFilingBlocked, type RcBasisGapScan, withRcBasisGapFindings } from '@/lib/reports/vat-filing-gate'
 import { buildFiledAmounts } from '@/lib/reports/vat-manual-filing'
@@ -378,6 +379,10 @@ async function computeVatReportWithRutor(
   if (declaration.helarsmomsDecisions) {
     warnings.push(helarsmomsDecisionsNote(declaration.helarsmomsDecisions, endDate))
   }
+  // Förenklad vinstmarginalbeskattning: what ruta 07 carried in from earlier
+  // periods and on to the next, as the Moms page says it.
+  const vmbCarried = vmbForenkladNote(declaration.vmbForenklad?.groups ?? [])
+  if (vmbCarried) warnings.push(vmbCarried)
 
   const report: VatReportResult = {
     period: { type: periodType, year, period, start: startDate, end: endDate },
@@ -502,6 +507,7 @@ export async function vatFilingVerdict(
       kontantmetodCutoff: options.kontantmetodCutoff ?? declaration.kontantmetodCutoff,
       vmbOutputVatByRate: declaration.vmbOutputVatByRate,
       negativeVinstmarginal: declaration.negativeVinstmarginal,
+      vmbForenklad: declaration.vmbForenklad?.answer,
     }),
     scan,
     declaration.rcBasisByRate

@@ -184,6 +184,13 @@ export interface VatDeclarationCheckContext {
    * VMB_NEGATIVE_MARGIN; absent keeps it silent.
    */
   negativeVinstmarginal?: number
+  /**
+   * The company's answer whether it applies förenklad
+   * vinstmarginalbeskattning, as `VatDeclaration.vmbForenklad.answer` carries
+   * it: what VMB_NEGATIVE_MARGIN says about the amount left out. Absent or
+   * null: not answered.
+   */
+  vmbForenklad?: boolean | null
 }
 
 /** How many accounts REVENUE_ACCOUNT_WITHOUT_RUTA and VAT_ACCOUNT_WITHOUT_RUTA name before summarising the rest. */
@@ -599,37 +606,68 @@ function vmbBaseVatMismatchFinding(
 }
 
 /**
- * VMB_NEGATIVE_MARGIN: the books give a negative vinstmarginal for the period
- * (the VMB sales on 3211 below the purchase price of the goods sold on 4211),
- * and ruta 07 is declared as 0 kronor, as Skatteverket's Fält 07 says
- * (declareVinstmarginal). A WARNING, silent unless at least a whole krona is
- * left out: the person sees what is not declared, and checks the books, as a
- * purchase price moved to 4211 in another period than its sale gives the same
- * figure. Accounted carries nothing into a later period: ML 2023:200 20 kap.
- * 15 § lets purchases above the period's sales be added to a later period's
- * only at förenklad vinstmarginalbeskattning and the same skattesats, which
- * the books do not say.
+ * VMB_NEGATIVE_MARGIN: ruta 07 comes out below 0 and is declared as 0 kronor,
+ * as Skatteverket's Fält 07 says (declareVinstmarginal). A WARNING, silent
+ * unless at least a whole krona is left out: the person sees what is not
+ * declared, and checks the books, as a purchase price moved to 4211 in another
+ * period than its sale gives the same figure.
+ *
+ * What is left out is carried nowhere. A company that has said it applies
+ * förenklad vinstmarginalbeskattning (`vmbForenklad` true) has its excess of
+ * purchases carried into the next period before ruta 07 is floored
+ * (vmbForenkladOfPeriod, ML 2023:200 20 kap. 15 §), so for it what is left
+ * comes from a kundförlust on a VMB sale. One that has not answered is told
+ * where to answer; one that answered no is under 20 kap. 13 §.
  */
-function vmbNegativeMarginFinding(negativeVinstmarginal: number | undefined): VatDeclarationCheck | null {
+function vmbNegativeMarginFinding(
+  negativeVinstmarginal: number | undefined,
+  vmbForenklad: boolean | null | undefined,
+): VatDeclarationCheck | null {
   if (negativeVinstmarginal === undefined || !filesAmount(negativeVinstmarginal) || negativeVinstmarginal > 0) return null
   const amount = Math.trunc(Math.abs(negativeVinstmarginal)).toLocaleString('sv-SE')
+  const falt07 =
+    'Skatteverket, Fylla i momsdeklarationen, fält 07: "Beskattningsunderlaget är det belopp som momsen ' +
+    'beräknas på. Om vinstmarginalen är negativ skriver du 0 kronor."'
+  const paragraph15 =
+    'ML 20 kap. 15 §: "Om värdet av inköp av varor som avses i 14 § under en redovisningsperiod ' +
+    'överstiger värdet av försäljningar av sådana varor under perioden, får det överskjutande beloppet ' +
+    'läggas till värdet av inköpen under en efterföljande period, om beskattningsunderlaget bestäms ' +
+    'enligt 14 § första eller andra stycket och inköpen är hänförliga till samma skattesats."'
+  if (vmbForenklad === true) {
+    return {
+      code: 'VMB_NEGATIVE_MARGIN',
+      status: 'WARNING',
+      message:
+        `Ruta 07 blir negativ med ${amount} kr efter en kundförlust på en försäljning med ` +
+        'vinstmarginalbeskattning, så ruta 07 redovisas med 0 kr, som Skatteverket anger.',
+      detail:
+        `${falt07} Företaget använder förenklad vinstmarginalbeskattning, så det som periodens inköp ` +
+        `överstiger försäljningen läggs redan till nästa periods inköp, per momssats (${paragraph15}). ` +
+        'Det som återstår kommer av kundförlusten och förs inte över till en annan period.',
+      rutor: ['ruta07'],
+    }
+  }
+  const notCarried = vmbForenklad === false
+    ? 'Den negativa marginalen förs inte över till en annan period: företaget har angett att det inte ' +
+      'använder förenklad vinstmarginalbeskattning, och vid vanlig vinstmarginalbeskattning får förlusten ' +
+      'på en vara inte räknas av mot vinst på andra varor (ML 20 kap. 13 §).'
+    : 'Den negativa marginalen förs inte över till en annan period. Vid vanlig vinstmarginalbeskattning ' +
+      'får förlusten på en vara inte räknas av mot vinst på andra varor (ML 20 kap. 13 §). Vid förenklad ' +
+      `vinstmarginalbeskattning gäller ${paragraph15} Använder företaget förenklad ` +
+      'vinstmarginalbeskattning, svara ja under Inställningar → Bokföring → Moms och skatt: då lägger ' +
+      'Accounted beloppet till nästa periods inköp, per momssats.'
   return {
     code: 'VMB_NEGATIVE_MARGIN',
     status: 'WARNING',
     message:
       `Vinstmarginalen i perioden är negativ med ${amount} kr, så ruta 07 redovisas med 0 kr, som ` +
       'Skatteverket anger. Kontrollera att inköpspriset på 4211 hör till försäljningar på 3211 i samma ' +
-      'period, och att en försäljning med förlust är bokförd på 3212/4212.',
-    detail:
-      'Skatteverket, Fylla i momsdeklarationen, fält 07: "Beskattningsunderlaget är det belopp som momsen ' +
-      'beräknas på. Om vinstmarginalen är negativ skriver du 0 kronor." Den negativa marginalen förs inte ' +
-      'över till en annan period. Vid vanlig vinstmarginalbeskattning får förlusten på en vara inte räknas ' +
-      'av mot vinst på andra varor (ML 20 kap. 13 §). Vid förenklad vinstmarginalbeskattning gäller ' +
-      'ML 20 kap. 15 §: "Om värdet av inköp av varor som avses i 14 § under en redovisningsperiod ' +
-      'överstiger värdet av försäljningar av sådana varor under perioden, får det överskjutande beloppet ' +
-      'läggas till värdet av inköpen under en efterföljande period, om beskattningsunderlaget bestäms ' +
-      'enligt 14 § första eller andra stycket och inköpen är hänförliga till samma skattesats." Det ' +
-      'beloppet räknar Accounted inte in i en senare period.',
+      'period, och att en försäljning med förlust är bokförd på 3212/4212.' +
+      (vmbForenklad === false
+        ? ''
+        : ' Använder företaget förenklad vinstmarginalbeskattning, ange det under Inställningar → ' +
+          'Bokföring → Moms och skatt, så förs beloppet till nästa period.'),
+    detail: `${falt07} ${notCarried}`,
     rutor: ['ruta07'],
   }
 }
@@ -966,7 +1004,7 @@ export function runVatDeclarationChecks(
   const vmbMismatch = vmbBaseVatMismatchFinding(rutor, context.vmbOutputVatByRate)
   if (vmbMismatch) findings.push(vmbMismatch)
 
-  const vmbNegative = vmbNegativeMarginFinding(context.negativeVinstmarginal)
+  const vmbNegative = vmbNegativeMarginFinding(context.negativeVinstmarginal, context.vmbForenklad)
   if (vmbNegative) findings.push(vmbNegative)
 
   // Revenue that reaches no ruta at all is invisible to every sales check above:

@@ -683,6 +683,14 @@ export interface CompanySettings {
    * false: none.
    */
   vat_byraanstand?: boolean | null
+  /**
+   * Whether the company applies förenklad vinstmarginalbeskattning (ML
+   * 2023:200 20 kap. 14 §) on its VMB accounts: true carries a period's VMB
+   * purchases above its sales, per momssats, into the next period's purchases
+   * (20 kap. 15 §, lib/reports/vat-vmb-forenklad.ts); false does not. Null: not
+   * answered, and a negative margin is declared as 0 and shown, as with false.
+   */
+  vat_vmb_forenklad?: boolean | null
 
   // Share capital per Bolagsverket (aktiekapital note in the annual report).
   // Kvotvärde is derived as aktiekapital / antal_aktier, never stored.
@@ -4095,6 +4103,37 @@ export interface HelarsmomsDecisions {
   remainderNet: number | null
 }
 
+/**
+ * One momssats of a period under förenklad vinstmarginalbeskattning (ML
+ * 2023:200 20 kap. 14 and 15 §§, lib/reports/vat-vmb-forenklad.ts), all amounts in
+ * öre. The margin of a momssats is offset only within it, and the excess of
+ * purchases over sales is carried only into its own later margin.
+ */
+export interface VatVmbForenkladGroup {
+  /** 'sats:25', 'sats:12' or 'sats:6'; 'konto:<number>' for a VMB account that states no momssats, carried on its own. */
+  key: string
+  /** The momssats, 0.25, 0.12 or 0.06; null for an account that states none. */
+  rate: number | null
+  /** The ruta 07 accounts summed into the margin, e.g. 3211 and 4211. */
+  accounts: string[]
+  /** The period's margin as the books give it: what the accounts add to ruta 07, sales less purchases and the moms on the margin. */
+  margin: number
+  /** The earlier periods' purchases above their sales, added to this period's purchases (20 kap. 15 §). */
+  carriedIn: number
+  /** What ruta 07 takes: the margin less the excess carried in, never below 0. */
+  declared: number
+  /** This period's purchases, with the excess carried in, above its sales: added to the next period's purchases. */
+  carriedOut: number
+}
+
+/** The declaration's förenklad vinstmarginalbeskattning: see VatDeclaration.vmbForenklad. */
+export interface VatVmbForenklad {
+  /** company_settings.vat_vmb_forenklad: true applies förenklad VMB, false does not, null not answered. */
+  answer: boolean | null
+  /** Only when `answer` is true: each momssats with a margin or an excess, highest momssats first. */
+  groups?: VatVmbForenkladGroup[]
+}
+
 // VAT declaration response
 export interface VatDeclaration {
   period: {
@@ -4171,6 +4210,17 @@ export interface VatDeclaration {
    * is not negative, or on a response from an older deploy.
    */
   negativeVinstmarginal?: number
+  /**
+   * Förenklad vinstmarginalbeskattning (ML 2023:200 20 kap. 14 and 15 §§), for
+   * a company with accounts in ruta 07: its answer whether it applies it
+   * (company_settings.vat_vmb_forenklad, null when not answered), and when it
+   * does, per momssats, the margin, the excess carried in from earlier periods,
+   * what ruta 07 takes and the excess carried to the next period. Produced by
+   * `computeVatDeclaration()` (lib/reports/vat-declaration.ts), never by hand;
+   * absent for a company without VMB accounts, or on a response from an older
+   * deploy.
+   */
+  vmbForenklad?: VatVmbForenklad
   /**
    * Class 3 accounts with a balance in the period that the declaration puts in
    * no ruta: no momskod, no momssats and no fixed BAS ruta (#3387). Carried so

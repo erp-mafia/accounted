@@ -341,6 +341,28 @@ export function vmbSoldGoodsAccount(salesAccount: string): string | null {
   return VMB_SOLD_GOODS_ACCOUNT[salesAccount] ?? null
 }
 
+/** The VMB sales account a sold-goods account is costed for (4211: 3211), or null: vmbSoldGoodsAccount read back. */
+export function vmbSalesAccountOf(soldGoodsAccount: string): string | null {
+  for (const [sales, soldGoods] of Object.entries(VMB_SOLD_GOODS_ACCOUNT)) {
+    if (soldGoods === soldGoodsAccount) return sales
+  }
+  return null
+}
+
+/** The momssats BAS names a VMB sales account by: 3211 Försäljning positiv VMB 25 %. */
+const VMB_BAS_RATE: Readonly<Record<string, 0.25 | 0.12 | 0.06>> = { '3211': 0.25 }
+
+/**
+ * The momssats BAS names for a VMB sales account (3211: 0.25), or null. The
+ * momssats a margin is computed at under förenklad vinstmarginalbeskattning
+ * when the account states none of its own (vmbMarginGroups,
+ * lib/reports/vat-revenue-accounts.ts); its sold-goods account (4211) follows
+ * it.
+ */
+export function vmbBasRate(salesAccount: string): 0.25 | 0.12 | 0.06 | null {
+  return VMB_BAS_RATE[salesAccount] ?? null
+}
+
 /** BAS 3212 and 4212, the negative-margin VMB pair, which no ruta reads. */
 export function isVmbNegativeMarginAccount(accountNumber: string): boolean {
   return VMB_NEGATIVE_MARGIN_ACCOUNTS.has(accountNumber)

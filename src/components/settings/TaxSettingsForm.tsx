@@ -40,6 +40,8 @@ interface TaxSettingsFormProps {
   registryFormLabel?: string | null
   /** What the registry snapshot says about F-skatt and moms, and when it was read. */
   registryRegistrations?: RegistryRegistrations | null
+  /** Kontoplan-derived signal: an account carries the VMB momskod, so the förenklad VMB question applies. */
+  vmbAccountsDetected?: boolean
 }
 
 /**
@@ -92,6 +94,7 @@ export function TaxSettingsForm({
   rotRutSignalDetected = false,
   registryFormLabel = null,
   registryRegistrations = null,
+  vmbAccountsDetected = false,
 }: TaxSettingsFormProps) {
   const t = useTranslations('settings_tax_form')
   const [vatRegistered, setVatRegistered] = useState(settings.vat_registered ?? false)
@@ -419,6 +422,27 @@ export function TaxSettingsForm({
               </SettingsRow>
             </SettingsReveal>
           </SettingsReveal>
+
+          {/* Förenklad vinstmarginalbeskattning (ML 20 kap. 14-15 §§): asked
+              of a company with a VMB account, or one that has answered, and
+              no answer is assumed. Sent only when changed. */}
+          {(vmbAccountsDetected || settings.vat_vmb_forenklad != null) && (
+            <SettingsRow
+              label={t('vat_vmb_forenklad_label')}
+              htmlFor="vat_vmb_forenklad"
+              help={t('vat_vmb_forenklad_help')}
+            >
+              <SettingsSelect
+                id="vat_vmb_forenklad"
+                name="vat_vmb_forenklad"
+                defaultValue={String(settings.vat_vmb_forenklad ?? '')}
+              >
+                <option value="">{t('vat_vmb_forenklad_unanswered')}</option>
+                <option value="true">{t('vat_vmb_forenklad_yes')}</option>
+                <option value="false">{t('vat_vmb_forenklad_no')}</option>
+              </SettingsSelect>
+            </SettingsRow>
+          )}
         </SettingsReveal>
       </SettingsGroup>
 
