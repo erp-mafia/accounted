@@ -292,6 +292,10 @@ describe('the signatory token routes act as the sender for the company the link 
     service.pollBankFeedConsent.mockResolvedValue({ ok: true, data: { connection_id: ID, state: 'valid', status: 'pending_selection', accounts: [] } })
     expect((await poll(post(`/api/koppla/${token}/connections/${ID}/poll`, { personal_number: '199001011234' }), idParams(token, ID))).status).toBe(200)
     expect(db.payloads('bank_connect_invites', 'update')).toEqual([])
+    const chosenAgain = await select(post(`/api/koppla/${token}/connections/${ID}/select`, { accounts: [{ uid: 'A', enabled: true }], personal_number: '199001011234' }), idParams(token, ID))
+    expect(chosenAgain.status).toBe(200)
+    expect(service.selectBankFeedAccounts).toHaveBeenCalledTimes(2)
+    expect(db.payloads('bank_connect_invites', 'update')).toEqual([])
 
     // The poll saved the choice: the link has done its work.
     service.pollBankFeedConsent.mockResolvedValue({ ok: true, data: { connection_id: ID, state: 'valid', status: 'active' } })
