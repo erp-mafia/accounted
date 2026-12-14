@@ -513,9 +513,11 @@ import '@/app/api/v1/companies/[companyId]/expense-claims/route'
 import '@/app/api/v1/companies/[companyId]/expense-claims/[id]/route'
 import '@/app/api/v1/companies/[companyId]/expense-claims/payouts/route'
 
-// Deadlines: the list, and the tick that completes one or puts it back (lib/operations/deadlines.ts).
+// Deadlines: the list, the tick that completes one or puts it back, and the
+// fyllnadsinbetalning estimate (lib/operations/deadlines.ts).
 import '@/app/api/v1/companies/[companyId]/deadlines/route'
 import '@/app/api/v1/companies/[companyId]/deadlines/[id]/complete/route'
+import '@/app/api/v1/companies/[companyId]/deadlines/fyllnadsinbetalning/route'
 import '@/app/api/v1/companies/[companyId]/transactions/[id]/match-expense-payout/route'
 import '@/app/api/v1/companies/[companyId]/mileage-trips/route'
 import '@/app/api/v1/companies/[companyId]/mileage-trips/book/route'

@@ -34,6 +34,8 @@ import { vatDeadlineTickProblem } from '@/lib/vat/filing-record-store'
 import { DeadlinePrioritySchema, DeadlineTypeSchema } from '@/lib/api/schemas'
 import { defineOperation, type OperationContext, type OperationOutcome } from './types'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
+import { loadFyllnadsinbetalningEstimate, type FyllnadsinbetalningEstimate } from '@/lib/tax/fyllnadsinbetalning-estimate'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -324,5 +326,131 @@ export const deadlinesCreate = defineOperation({
     const outcome = await createDeadline(ctx, input, { dryRun })
     if (!outcome.ok || outcome.dryRun) return outcome
     return { ok: true, data: summarizeDeadline(outcome.data) }
+  },
+})
+
+const FyllnadsinbetalningEstimateSchema = z.object({
+  fiscal_year: z
+    .object({ fiscal_period_id: z.string(), name: z.string(), start: z.string(), end: z.string() })
+    .describe('The räkenskapsår the estimate is for: one that has ended.'),
+  preliminary: z.boolean().describe('True until the räkenskapsår is closed: the books as they stand.'),
+  bolagsskatt: z.number().describe('Bolagsskatt on the överskott in INK2 1.1, whole kronor.'),
+  sarskild_loneskatt: z
+    .number()
+    .nullable()
+    .describe('Särskild löneskatt on the underlag in INK2 1.4, whole kronor; null when 1.5 holds a negative underlag, which is left out.'),
+  estimated_tax: z.number().describe('bolagsskatt plus the särskild löneskatt computed.'),
+  debited_f_skatt: z
+    .object({ amount: z.number(), source: z.enum(['skattekonto', 'stated']) })
+    .nullable()
+    .describe("The year's debiterad F-skatt: from the synced skattekonto, else the monthly amount the company states; null when neither tells."),
+  remaining: z
+    .number()
+    .nullable()
+    .describe('estimated_tax less the debited F-skatt: negative when more was debited; null without a debited figure.'),
+  over_30000: z
+    .object({ amount: z.number(), due_date: z.string() })
+    .describe('Pay in by due_date (the 12th of the second month after the year, on a banking day): the part of remaining over 30 000 kr.'),
+  up_to_30000: z
+    .object({ amount: z.number(), due_date: z.string() })
+    .describe('Pay in by due_date (the 3rd of the fifth month): the rest, at most 30 000 kr.'),
+})
+
+/** The estimate on the wire: the dashboard's figures, renamed, nothing computed again. */
+function fyllnadsinbetalningWire(estimate: FyllnadsinbetalningEstimate): z.infer<typeof FyllnadsinbetalningEstimateSchema> {
+  return {
+    fiscal_year: {
+      fiscal_period_id: estimate.fiscalYear.id,
+      name: estimate.fiscalYear.name,
+      start: estimate.fiscalYear.start,
+      end: estimate.fiscalYear.end,
+    },
+    preliminary: estimate.preliminary,
+    bolagsskatt: estimate.bolagsskatt,
+    sarskild_loneskatt: estimate.sarskildLoneskatt,
+    estimated_tax: estimate.estimatedTax,
+    debited_f_skatt: estimate.debited,
+    remaining: estimate.remaining,
+    over_30000: { amount: estimate.over30k.amount, due_date: estimate.over30k.dueDate },
+    up_to_30000: { amount: estimate.rest.amount, due_date: estimate.rest.dueDate },
+  }
+}
+
+/**
+ * The fyllnadsinbetalning estimate the deadlines page shows (GitHub #3652),
+ * for agents and the API: the same loader (lib/tax/fyllnadsinbetalning-
+ * estimate.ts), so every door names the same figures. Read only: a
+ * fyllnadsinbetalning is an ordinary payment to the skattekonto, and nothing
+ * is booked or filed.
+ */
+export const deadlinesFyllnadsinbetalningEstimate = defineOperation({
+  id: 'deadlines.fyllnadsinbetalning-estimate',
+  kind: 'read',
+  scope: 'reports:read',
+  risk: 'low',
+  reversible: false,
+  docs: {
+    summary: "Estimate the fyllnadsinbetalning for a räkenskapsår that has ended: the year's tax from the books against the debiterad F-skatt.",
+    description:
+      "For an aktiebolag or ekonomisk förening: bolagsskatt on the INK2 överskott plus särskild löneskatt on its underlag, less the year's debiterad F-skatt, and what to pay in so no kostnadsränta runs: the part over 30 000 kr by the 12th of the second month after the year, the rest by the 3rd of the fifth (SFL 65 kap. 4 § andra stycket). Without fiscal_period_id, the latest räkenskapsår that has ended whose later day is still ahead. estimate is null for a form that files no INK2, and when there is no such year. The figures the deadlines page shows.",
+    useWhen: 'Asked whether, how much and by when to pay in extra to the skattekonto after a year has ended, to avoid kostnadsränta on the kvarskatt.',
+    doNotUseFor:
+      'A running year: no projection of the rest of a year is made (409). The tax itself as declared (the INK2), or what Skatteverket has decided (the skattekonto).',
+    pitfalls: [
+      'preliminary true: the books as they stand before the year is closed; the figures move with every booking.',
+      'remaining negative: more F-skatt was debited than the estimated tax; nothing to pay in.',
+      'debited_f_skatt null: neither the skattekonto nor the settings say what was debited, so remaining is null.',
+    ],
+    example: {
+      response: {
+        data: {
+          estimate: {
+            fiscal_year: { fiscal_period_id: '22222222-2222-4222-8222-222222222222', name: 'Räkenskapsår 2026', start: '2026-01-01', end: '2026-12-31' },
+            preliminary: true,
+            bolagsskatt: 103000,
+            sarskild_loneskatt: 0,
+            estimated_tax: 103000,
+            debited_f_skatt: { amount: 60000, source: 'stated' },
+            remaining: 43000,
+            over_30000: { amount: 13000, due_date: '2027-02-12' },
+            up_to_30000: { amount: 30000, due_date: '2027-05-03' },
+          },
+        },
+        meta: META,
+      },
+    },
+  },
+  input: z
+    .object({
+      fiscal_period_id: z
+        .string()
+        .uuid()
+        .optional()
+        .describe('The räkenskapsår, one that has ended. Left out: the latest ended one whose later day is still ahead.'),
+    })
+    .strict(),
+  output: z.object({
+    estimate: FyllnadsinbetalningEstimateSchema.nullable().describe(
+      'Null for a form that files no INK2, and when no räkenskapsår has ended whose later day is still ahead.',
+    ),
+  }),
+  errorCodes: ['PERIOD_NOT_FOUND', 'FYLLNADSINBETALNING_YEAR_NOT_ENDED'],
+  http: { method: 'GET', path: '/api/v1/companies/:companyId/deadlines/fyllnadsinbetalning' },
+  mcp: {
+    name: 'gnubok_get_fyllnadsinbetalning_estimate',
+    title: 'Get Fyllnadsinbetalning Estimate',
+    description:
+      'Estimate the fyllnadsinbetalning once a räkenskapsår has ended (aktiebolag, ekonomisk förening): the tax from the books against the debiterad F-skatt, and what to pay in by the 12th of the second month and the 3rd of the fifth. Read only; never a running year.',
+    visibility: 'search',
+    keywords: ['fyllnadsinbetalning', 'kvarskatt', 'kostnadsränta', 'preliminärskatt', 'f-skatt', 'bolagsskatt', 'extra inbetalning', 'skattekonto'],
+  },
+  run: async (ctx, input) => {
+    const estimate = await loadFyllnadsinbetalningEstimate(ctx.supabase, ctx.companyId, {
+      fiscalPeriodId: input.fiscal_period_id,
+      todayIso: todayIsoStockholm(),
+    })
+    if (estimate === 'not_found') return { ok: false, code: 'PERIOD_NOT_FOUND' }
+    if (estimate === 'not_ended') return { ok: false, code: 'FYLLNADSINBETALNING_YEAR_NOT_ENDED' }
+    return { ok: true, data: { estimate: estimate === null ? null : fyllnadsinbetalningWire(estimate) } }
   },
 })

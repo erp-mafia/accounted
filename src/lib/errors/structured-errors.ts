@@ -4862,6 +4862,16 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
     message_sv: 'Räkenskapsperioden kunde inte hittas.',
     message_en: 'Fiscal period not found.',
   },
+  // The fyllnadsinbetalning estimate reads a räkenskapsår that has ended
+  // (lib/tax/fyllnadsinbetalning-estimate.ts): a running year needs a
+  // projection of the rest of the year, which Accounted does not make.
+  FYLLNADSINBETALNING_YEAR_NOT_ENDED: {
+    httpStatus: 409,
+    message_sv:
+      'Räkenskapsåret har inte tagit slut. Uppskattningen av fyllnadsinbetalningen räknas för ett räkenskapsår som har tagit slut.',
+    message_en:
+      'The fiscal year has not ended. The fyllnadsinbetalning estimate is made for a fiscal year that has ended.',
+  },
   // Bokslutsdispositioner (periodiseringsfond, överavskrivningar, bolagsskatt,
   // särskild löneskatt) exist only for a form whose profile says so
   // (supportsCorporateTaxDispositions: today the aktiebolag). The wizard never

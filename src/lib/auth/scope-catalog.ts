@@ -424,6 +424,7 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_get_reconciliation_status:       'reports:read',
   gnubok_list_accrual_schedules:          'reports:read',
   gnubok_list_deadlines:                  'reports:read',
+  gnubok_get_fyllnadsinbetalning_estimate: 'reports:read',
   // Dimensions (kostnadsställe/projekt) registry: dimensions:read, which
   // reports:read and invoices:read include; the staged value-create is a
   // bookkeeping write (dimensions PR3).
