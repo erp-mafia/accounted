@@ -143,6 +143,23 @@ describe('accountVatChangeFiledWarning', () => {
     for (const read of reads) expect(read.accounts).toEqual(['3005'])
   })
 
+  it('an edit that undoes an earlier one warns too, without telling the person to change it back', async () => {
+    // The check cannot know the settings a period was filed with, so it must
+    // not call either side of the edit the wrong one.
+    const { supabase } = declarationTotals(['2026-02-14'])
+    const warning = await accountVatChangeFiledWarning(
+      supabase,
+      COMPANY,
+      log,
+      { ...SALES, default_vat_treatment: 'standard_25', default_vat_rate: 0.25 },
+      SALES,
+    )
+    expect(warning?.code).toBe('ACCOUNT_VAT_CHANGE_FILED_PERIODS')
+    expect(warning?.message_sv).toContain('Jämför momsrapporten för de perioderna med det som deklarerades.')
+    expect(warning?.message_sv).not.toMatch(/ändra tillbaka/i)
+    expect(warning?.message_en).not.toMatch(/change it back/i)
+  })
+
   it('says nothing when no filed period holds a line on the account', async () => {
     const { supabase } = declarationTotals(['2026-11-02'])
     const warning = await accountVatChangeFiledWarning(supabase, COMPANY, log, SALES, { ...SALES, default_vat_treatment: 'exempt' })
