@@ -23,8 +23,13 @@
 -- locked against writes for the check and the build, so no duplicate lands
 -- between them.
 --
--- Plain CREATE INDEX, as in 20260904001000: the table is small, so the lock
--- and the build take milliseconds.
+-- Plain CREATE INDEX, as in 20260904001000: the check and the build each
+-- read the table once under the lock, which holds inbox writes for seconds,
+-- not minutes. lock_timeout caps the wait for the lock at 5 s: past it the
+-- migration fails and runs again, rather than queueing every inbox write
+-- behind a long transaction.
+
+SELECT set_config('lock_timeout', '5s', true);
 
 DO $$
 DECLARE
