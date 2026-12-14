@@ -1,13 +1,21 @@
 name: Deploy production
 
 # Production deploys main once an hour instead of on every merge. vercel.json
-# turns off Vercel's own deploy of main (git.deploymentEnabled), and this job
-# calls the project's deploy hook when production does not serve main's commit
-# yet. Every deploy starts fresh servers, and a request on a fresh one took
-# 1.4 s (median) against 87 ms on a warm one: about 44 such requests a deploy,
-# at up to 116 deploys a day (production, 2026-12-07 to 13).
+# turns off Vercel's own deploy of main (git.deploymentEnabled). Every push to
+# main starts this job, which waits until the next :07 (UTC) and then calls the
+# project's deploy hook when production does not serve main's commit yet, so
+# all merges of an hour go out together. A push starts it because GitHub's
+# schedule is not dependable here: the hourly cron alone did not fire once in
+# the eight hours after it was added (2026-12-14), and this repo's other
+# schedules ran up to 17 hours late. The schedule stays as a backup, for a
+# failed deploy that no later merge retries, and for a merge whose message
+# says [skip ci], which starts no run.
 #
-# Deploy now, for a fix someone is waiting on:
+# Every deploy starts fresh servers, and a request on a fresh one took 1.4 s
+# (median) against 87 ms on a warm one: about 44 such requests a deploy, at up
+# to 116 deploys a day (production, 2026-12-07 to 13).
+#
+# Deploy now, for a fix someone is waiting on (a manual run does not wait):
 #   gh workflow run deploy-production.yml -R erp-mafia/accounted
 #
 # Migrations still run on every push to main (migrations-production.yml), so a
@@ -23,17 +31,22 @@ name: Deploy production
 # build of main). In a fork, or on any other branch, the job is skipped.
 
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: '7 * * * *'
   workflow_dispatch:
 
 permissions: {}
 
-# One deploy at a time; a run that queues behind another still checks whether
+# One waiting run at a time: a push while one waits for :07 queues behind it,
+# and a newer push replaces the queued one, since every run deploys main as it
+# stands when it wakes. A manual run has a group of its own, so it never waits
+# behind a run that sleeps until :07. A run that queued still checks whether
 # production has caught up before it calls the hook. The ref keeps a run
-# started on another branch from replacing main's pending run.
+# started on another branch from replacing main's queued run.
 concurrency:
-  group: deploy-production-${{ github.ref }}
+  group: deploy-production-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && 'now' || 'hourly' }}
   cancel-in-progress: false
 
 jobs:
@@ -41,7 +54,8 @@ jobs:
     name: Deploy main to production
     if: github.repository == 'erp-mafia/accounted' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # Up to an hour waiting for :07, then the deploy and its 30 minutes.
+    timeout-minutes: 110
     environment: production
     permissions:
       contents: read # compare the live commit with main
@@ -51,18 +65,40 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       ISSUE_TITLE: Production deploy is failing
-      # Main's newest commit when the run started: for a schedule, GitHub runs
-      # on the default branch's last commit.
-      MAIN_SHA: ${{ github.sha }}
     steps:
+      # A push deploys at the next :07, so the merges of an hour go out as one
+      # deploy. A manual run deploys at once, and so does the schedule, whose
+      # tick is the :07 (late or not): waiting would keep a runner asleep all day.
+      - name: Wait until the next :07
+        if: github.event_name == 'push'
+        timeout-minutes: 62
+        run: |
+          set -euo pipefail
+          now=$(date -u +%s)
+          next=$(( now / 3600 * 3600 + 7 * 60 ))
+          if [ "$next" -le "$now" ]; then next=$(( next + 3600 )); fi
+          echo "Waiting until $(date -u -d "@$next" +%H:%M) UTC."
+          sleep $(( next - now ))
+
       - name: Deploy main unless production serves it
         id: start
         timeout-minutes: 3
         env:
           HOOK_URL: ${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
+          # Main's commit when the run started; main as it stands now is read
+          # below, since merges land while a run waits for :07.
+          RUN_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           test -n "$HOOK_URL" || { echo "::error::VERCEL_DEPLOY_HOOK_URL is not set on the production environment"; exit 1; }
+          # The ref, not commits/main, which builds a diff and can time out. An
+          # error answer is printed too, so only a commit id counts.
+          MAIN_SHA=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha' 2>/dev/null || true)
+          if ! [[ "$MAIN_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::warning::Could not read main's newest commit; checking the run's own commit instead."
+            MAIN_SHA=$RUN_SHA
+          fi
+          echo "main_sha=$MAIN_SHA" >> "$GITHUB_OUTPUT"
           # What production serves; empty when it cannot be read (an error, a
           # broken deploy), and then main deploys anyway.
           live=$(curl -fsS --max-time 10 --retry 3 "$VERSION_URL" | jq -r '.id // empty' 2>/dev/null || true)
@@ -87,6 +123,8 @@ jobs:
       - name: Wait until production serves main
         if: steps.start.outputs.started == 'true'
         timeout-minutes: 33
+        env:
+          MAIN_SHA: ${{ steps.start.outputs.main_sha }}
         run: |
           set -euo pipefail
           live=""
