@@ -87,6 +87,7 @@ import {
   composeInboxAddress,
 } from './lib/inbox-provisioning'
 import { inboxAddressCarriesName } from '@/lib/documents/inbox-address'
+import { hasSIEFileExtension } from '@/lib/import/sie-file-extensions'
 import { declaredDocumentType } from '@/lib/documents/upload-types'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { toError } from '@/lib/errors/to-error'
@@ -1610,7 +1611,14 @@ export const invoiceInboxExtension: Extension = {
             { requireSubstantive: signatureImages.length > 0 },
           ))
 
-        type AttachmentResult = { attachment_id: string; inbox_item_id?: string; error?: string; duplicate?: boolean }
+        type AttachmentResult = {
+          attachment_id: string
+          inbox_item_id?: string
+          /** The proposal an SIE file became, in Att godkänna; it has no inbox item. */
+          pending_operation_id?: string
+          error?: string
+          duplicate?: boolean
+        }
         /**
          * What became of one attachment, for the mail's history event. Codes
          * only: the free-text error and the filename stay out of
@@ -1618,11 +1626,16 @@ export const invoiceInboxExtension: Extension = {
          * 'ignored' is a signature image, or a text/plain part or a part the
          * mail carries for its own sake (an invite, a mail signature) next to
          * other parts (reason says which): never downloaded, never a row.
+         * 'proposed' is an SIE file whose verifikat wait in Att godkänna.
+         * 'filed' with reason 'already_on_verifikat' is a file the company had
+         * on a verifikat before, outside the inbox: its item is booked at
+         * birth, so only the mail's history can name it.
          */
         type AttachmentOutcome = {
           id: string
-          outcome: 'filed' | 'duplicate' | 'rejected' | 'failed' | 'ignored'
+          outcome: 'filed' | 'proposed' | 'duplicate' | 'rejected' | 'failed' | 'ignored'
           inbox_item_id?: string
+          pending_operation_id?: string
           reason?: string
           mime?: string
           /** The error row this filing replaced: a redelivery's, or an overlapping delivery's (BFL 5 kap 5 §: the replacement leaves a trace). */
@@ -1827,13 +1840,16 @@ export const invoiceInboxExtension: Extension = {
           // 'duplicate_content' is a file the company already had: it joined
           // that earlier item (often booked long ago) and nothing new was
           // filed, so the mail's history must not say it was (PH 225).
+          // 'already_on_verifikat' is a file the company had outside the
+          // inbox on a verifikat: an item was filed, booked at birth, and no
+          // inbox list shows it, so the reason lets Inkommande name it.
           // The error row a filing replaced is named either way: the one a
           // redelivery took away before it started (the loop below), or the
           // one an overlapping delivery left at the key while this one was
           // reading the file (insertDeliveryItem names it on the result).
           const recordUpload = (
             attachmentId: string,
-            result: { inbox_item_id: string; skip_reason?: string | null; replaced_item_id?: string },
+            result: { inbox_item_id: string; skip_reason?: string | null; replaced_item_id?: string; already_on_verifikat?: boolean },
             replacedItemId: string | undefined = result.replaced_item_id,
           ) => {
             const duplicate = result.skip_reason === 'duplicate_delivery' || result.skip_reason === 'duplicate_content'
@@ -1846,7 +1862,11 @@ export const invoiceInboxExtension: Extension = {
               id: attachmentId,
               outcome: duplicate ? 'duplicate' : 'filed',
               inbox_item_id: result.inbox_item_id,
-              ...(result.skip_reason === 'duplicate_content' ? { reason: 'duplicate_content' } : {}),
+              ...(result.skip_reason === 'duplicate_content'
+                ? { reason: 'duplicate_content' }
+                : !duplicate && result.already_on_verifikat
+                  ? { reason: 'already_on_verifikat' }
+                  : {}),
               ...(replacedItemId ? { replaced_item_id: replacedItemId } : {}),
             })
           }
@@ -1900,13 +1920,60 @@ export const invoiceInboxExtension: Extension = {
             }
           }
 
+          // An SIE file (a cash register's or a card provider's verifikat) is
+          // no underlag to read: its verifikat become a proposal in Att
+          // godkänna, and it leaves no inbox row. One the import would not
+          // take leaves an error row that says why. False when the file is
+          // not SIE despite its name: it is then refused like any other.
+          // The sender shown is who mailed it here, also for a file inside a
+          // forwarded mail: the inner From is only text in an attachment.
+          const takeSIEFile = async (
+            attachment: { id: string; name: string; mime: string; bytes: ArrayBuffer; replacedItemId?: string },
+          ): Promise<boolean> => {
+            // Loaded here, on a mail that carries one: the import's modules
+            // are no part of the inbox's other routes.
+            const { proposeMailedSIEFile } = await import('@/lib/import/sie-mail-proposal')
+            const result = await proposeMailedSIEFile(serviceSupabase, companyId, userId, {
+              filename: attachment.name,
+              bytes: attachment.bytes,
+              emailId: email_id,
+              attachmentId: attachment.id,
+              from,
+              subject,
+            })
+            if (result.outcome === 'not_sie') return false
+            if (result.outcome === 'refused') {
+              const rejectedId = await logRejection(attachment.id, attachment.name, attachment.mime, `SIE-filen lästes inte in. ${result.message}`)
+              results.push({ attachment_id: attachment.id, error: 'SIE file refused' })
+              attachmentOutcomes.push({ id: attachment.id, outcome: 'rejected', reason: 'sie_refused', inbox_item_id: rejectedId })
+              return true
+            }
+            const duplicate = result.outcome === 'duplicate'
+            results.push({
+              attachment_id: attachment.id,
+              pending_operation_id: result.operationId,
+              ...(duplicate ? { duplicate: true } : {}),
+            })
+            attachmentOutcomes.push({
+              id: attachment.id,
+              outcome: duplicate ? 'duplicate' : 'proposed',
+              reason: 'sie_file',
+              pending_operation_id: result.operationId,
+              ...(attachment.replacedItemId ? { replaced_item_id: attachment.replacedItemId } : {}),
+            })
+            return true
+          }
+
           // A text/plain part next to any other part of the mail is the mail's
           // plain-text alternative (or an ATT00001.txt). The inbox never takes
           // it, and the rejection row it got was one line of noise per
           // forwarded mail (crm#1783). Every other part leaves a row of its
           // own (filed, duplicate, rejected or failed), so the mail stays
-          // visible; a text/plain part alone keeps its rejection row.
-          const hasNonTextPart = documentAttachments.some((att) => !isPlainTextPart(att.content_type))
+          // visible; a text/plain part alone keeps its rejection row. An SIE
+          // file is text too, and some systems declare it so: its name tells.
+          const isTextAlternative = (type: string | null | undefined, name: string | null | undefined) =>
+            isPlainTextPart(type) && !hasSIEFileExtension(name ?? '')
+          const hasNonTextPart = documentAttachments.some((att) => !isTextAlternative(att.content_type, att.filename))
           // The same for the parts a mail carries for its own sake (a calendar
           // invite, an S/MIME signature, a contact card): never a document,
           // and next to a part that can be one, their rejection row was a
@@ -1914,11 +1981,11 @@ export const invoiceInboxExtension: Extension = {
           // (crm#1809). That other part leaves a row whatever becomes of it,
           // so the mail stays visible; alone, they keep their rejection row.
           const hasDocumentPart = documentAttachments.some(
-            (att) => !isPlainTextPart(att.content_type) && !isMailMachineryPart(att.content_type),
+            (att) => !isTextAlternative(att.content_type, att.filename) && !isMailMachineryPart(att.content_type),
           )
 
           for (const att of documentAttachments) {
-            if (hasNonTextPart && isPlainTextPart(att.content_type)) {
+            if (hasNonTextPart && isTextAlternative(att.content_type, att.filename)) {
               attachmentOutcomes.push({ id: att.id, outcome: 'ignored', reason: 'text_part', mime: 'text/plain' })
               continue
             }
@@ -2069,11 +2136,13 @@ export const invoiceInboxExtension: Extension = {
                 // Same text/plain rule as the outer mail, among the forwarded
                 // mail's own parts.
                 const innerHasNonTextPart = innerAttachments.some(
-                  (inner, i) => !innerIsSignature[i] && !isPlainTextPart(inner.contentType),
+                  (inner, i) => !innerIsSignature[i] && !isTextAlternative(inner.contentType, inner.filename),
                 )
                 const innerHasDocumentPart = innerAttachments.some(
                   (inner, i) =>
-                    !innerIsSignature[i] && !isPlainTextPart(inner.contentType) && !isMailMachineryPart(inner.contentType),
+                    !innerIsSignature[i] &&
+                    !isTextAlternative(inner.contentType, inner.filename) &&
+                    !isMailMachineryPart(inner.contentType),
                 )
                 for (let i = 0; i < innerAttachments.length; i++) {
                   const inner = innerAttachments[i]
@@ -2086,7 +2155,7 @@ export const invoiceInboxExtension: Extension = {
                     attachmentOutcomes.push({ id: innerId, outcome: 'ignored', reason: 'signature_image', mime: innerType })
                     continue
                   }
-                  if (innerHasNonTextPart && isPlainTextPart(inner.contentType)) {
+                  if (innerHasNonTextPart && isTextAlternative(inner.contentType, inner.filename)) {
                     attachmentOutcomes.push({ id: innerId, outcome: 'ignored', reason: 'text_part', mime: 'text/plain' })
                     continue
                   }
@@ -2101,6 +2170,12 @@ export const invoiceInboxExtension: Extension = {
                     continue
                   }
                   if (!EMAIL_ALLOWED_MIME_TYPES.has(innerType)) {
+                    if (
+                      hasSIEFileExtension(innerName) &&
+                      (await takeSIEFile({ id: innerId, name: innerName, mime: innerType, bytes: new Uint8Array(innerBuffer).buffer }))
+                    ) {
+                      continue
+                    }
                     const rejectedId = await logRejection(innerId, innerName, innerType, rejectedTypeError(innerType, { forwarded: true }))
                     results.push({ attachment_id: innerId, error: `Unsupported type ${innerType}` })
                     attachmentOutcomes.push({ id: innerId, outcome: 'rejected', reason: 'unsupported_type', mime: innerType, inbox_item_id: rejectedId })
@@ -2139,6 +2214,20 @@ export const invoiceInboxExtension: Extension = {
               }
 
               if (!EMAIL_ALLOWED_MIME_TYPES.has(download.contentType)) {
+                // Only a file the inbox takes as nothing else: "faktura-bolaget.se"
+                // declared as a PDF is a PDF.
+                if (
+                  hasSIEFileExtension(download.filename) &&
+                  (await takeSIEFile({
+                    id: att.id,
+                    name: sanitiseFilename(download.filename, 'sie-fil.se'),
+                    mime: download.contentType,
+                    bytes: download.buffer,
+                    replacedItemId,
+                  }))
+                ) {
+                  continue
+                }
                 const rejectedId = await logRejection(att.id, download.filename, download.contentType, rejectedTypeError(download.contentType, { forwarded: false }))
                 results.push({ attachment_id: att.id, error: `Unsupported type ${download.contentType}` })
                 attachmentOutcomes.push({ id: att.id, outcome: 'rejected', reason: 'unsupported_type', mime: sanitiseMime(download.contentType), inbox_item_id: rejectedId })

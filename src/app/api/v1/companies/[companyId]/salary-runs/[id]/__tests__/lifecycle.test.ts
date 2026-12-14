@@ -126,17 +126,16 @@ describe('POST /salary-runs/:id/calculate', () => {
       total_gross: 105000, total_tax: 28500, total_net: 76500,
       total_avgifter: 32991, total_employer_cost: 137991,
     }
-    mockServiceClient.mockReturnValue(
-      createTableMockSupabase({
-        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-        salary_runs: [
-          { data: draftRun, error: null }, // pre-flight read
-          { data: advancedRun, error: null }, // status flip
-        ],
-        salary_run_employees: { data: [], error: null }, // for F-skatt scan
-        idempotency_keys: { data: null, error: null },
-      }).supabase,
-    )
+    const db = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      salary_runs: [
+        { data: draftRun, error: null }, // pre-flight read
+        { data: advancedRun, error: null }, // status flip
+      ],
+      salary_run_employees: { data: [], error: null }, // for F-skatt scan
+      idempotency_keys: { data: null, error: null },
+    })
+    mockServiceClient.mockReturnValue(db.supabase)
     mocks.runSalaryCalculation.mockResolvedValue({
       ok: true,
       run: { id: RUN_ID, status: 'draft' },
@@ -154,6 +153,8 @@ describe('POST /salary-runs/:id/calculate', () => {
     const body = await res.json()
     expect(body.data.status).toBe('review')
     expect(mocks.runSalaryCalculation).toHaveBeenCalledOnce()
+    // Not while another calculation's save holds the run.
+    expect(db.findCalls('salary_runs', 'is')).toContainEqual(['save_token', null])
   })
 
   it('returns the warnings in Swedish and in English in the same order, the F-skatt ones last in both', async () => {
@@ -202,6 +203,34 @@ describe('POST /salary-runs/:id/calculate', () => {
     expect(body.data.warnings_en[0]).toBe(lakarintyg)
     expect(body.data.warnings[2]).toContain('Frida Testsson: F-skatt ej verifierad')
     expect(body.data.warnings_en[2]).toBe(body.data.warnings[2])
+  })
+
+  it('answers taken over when another calculation began on the draft before the move to review', async () => {
+    const draftRun = { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 5, payment_date: '2026-05-25' }
+    mockServiceClient.mockReturnValue(
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        salary_runs: [
+          { data: draftRun, error: null }, // pre-flight read
+          { data: null, error: null }, // status flip: the other save holds the run
+          { data: { status: 'draft', save_token: 'save-2' }, error: null }, // the run as it is now
+        ],
+        salary_run_employees: { data: [], error: null },
+        idempotency_keys: { data: null, error: null },
+      }).supabase,
+    )
+    mocks.runSalaryCalculation.mockResolvedValue({ ok: true, run: { id: RUN_ID, status: 'draft' }, warnings: [] })
+
+    const res = await calculate(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/salary-runs/${RUN_ID}/calculate`, {
+        method: 'POST',
+      }),
+      detailParams(COMPANY_ID, RUN_ID),
+    )
+
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body.error.code).toBe('SALARY_RUN_CALCULATE_INPUT_CHANGED')
   })
 
   it('refuses to calculate a non-draft run (state-machine enforcement)', async () => {
@@ -330,10 +359,9 @@ describe('POST /salary-runs/:id/approve', () => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
         company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-        salary_runs: [
-          { data: { id: RUN_ID, status: 'review' }, error: null },
-          { data: { id: RUN_ID, status: 'approved', approved_at: '2026-05-14T12:00:00Z', approved_by: USER_ID }, error: null },
-        ],
+        salary_runs: { data: { id: RUN_ID, status: 'review' }, error: null },
+        // The move, held to the roster as checked.
+        'rpc:approve_salary_run': { data: { id: RUN_ID, status: 'approved', approved_at: '2026-05-14T12:00:00Z', approved_by: USER_ID }, error: null },
         salary_run_employees: { data: [validEmployee], error: null },
         idempotency_keys: { data: null, error: null },
       }).supabase,
@@ -450,10 +478,9 @@ describe('POST /salary-runs/:id/approve', () => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
         company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-        salary_runs: [
-          { data: { id: RUN_ID, status: 'review' }, error: null },
-          { data: { id: RUN_ID, status: 'approved', approved_at: '2026-05-14T12:00:00Z', approved_by: USER_ID }, error: null },
-        ],
+        salary_runs: { data: { id: RUN_ID, status: 'review' }, error: null },
+        // The move, held to the roster as checked.
+        'rpc:approve_salary_run': { data: { id: RUN_ID, status: 'approved', approved_at: '2026-05-14T12:00:00Z', approved_by: USER_ID }, error: null },
         salary_run_employees: { data: [zeroNetEmployee], error: null },
         idempotency_keys: { data: null, error: null },
       }).supabase,

@@ -1637,3 +1637,127 @@ describe('K3: a comparison year read from an SIE balance file (no verifikat in t
     expect(movementsOf(spec.previous!)).toEqual(movementsOf(k2))
   })
 })
+
+describe('K2: a stated comparison column (comparison-figures.ts)', () => {
+  // The books close last year on 25 000 / 10 000 / 20 000; this year's result is 5 000.
+  const booksColumn = { Aktiekapital: 25_000, BalanseratResultat: 10_000, AretsResultatEgetKapital: 20_000 }
+  const closing = { Aktiekapital: 25_000, BalanseratResultat: 30_000, AretsResultatEgetKapital: 5_000 }
+  const yearEnd = () => entry([['8999', 5_000, 0], ['2099', 0, 5_000]], { source_type: 'year_end' })
+  // The opening already holds last year's result on balanserat resultat.
+  const movedInOpening = year([tb('2081', 25_000, 25_000), tb('2098', 30_000, 30_000), tb('2099', 0, 5_000)], [yearEnd()])
+  // Accounted's own year-end: the opening keeps it on 2099, a verifikat in the year moves it.
+  const movedInYear = year(
+    [tb('2081', 25_000, 25_000), tb('2098', 10_000, 30_000), tb('2099', 20_000, 5_000)],
+    [entry([['2099', 20_000, 0], ['2098', 0, 20_000]]), yearEnd()],
+  )
+
+  function present(current: EquityYearInput, stated: Record<string, number>, books = booksColumn, closed = closing) {
+    const balance = balanceSheet(closed, stated)
+    const spec = buildEquitySpecification({
+      posts: POSTS,
+      current,
+      previous: null,
+      balanceSheet: balance,
+      comparisonStated: { books: balanceSheet(closed, books).br },
+    })
+    expect(equitySpecificationIssues(spec, balance)).toEqual([])
+    expect(spec.warnings).toEqual([])
+    return Object.fromEntries(spec.current.posts.map((post) => [post.concept, post.movements]))
+  }
+
+  it.each([
+    ['in the opening', movedInOpening],
+    ['by a verifikat in the year', movedInYear],
+  ])('disposes of the stated result and corrects balanserat resultat, a krona too (result moved %s)', (_shape, current) => {
+    for (const difference of [1, 5, 1_000]) {
+      const movements = present(current, { ...booksColumn, AretsResultatEgetKapital: 20_000 + difference })
+      expect(movements.AretsResultatEgetKapital).toEqual({ resultatdisposition: -(20_000 + difference), arets_resultat: 5_000 })
+      expect(movements.BalanseratResultat).toEqual({ resultatdisposition: 20_000 + difference, rattelse_av_fel: -difference })
+      expect(movements.Aktiekapital).toEqual({})
+    }
+  })
+
+  it.each([
+    ['in the opening', movedInOpening],
+    ['by a verifikat in the year', movedInYear],
+  ])('corrects another post on that post and keeps the disposition (result moved %s)', (_shape, current) => {
+    const one = present(current, { ...booksColumn, Aktiekapital: 25_001 })
+    expect(one.Aktiekapital).toEqual({ rattelse_av_fel: -1 })
+    expect(one.BalanseratResultat).toEqual({ resultatdisposition: 20_000 })
+
+    const moved = present(current, { Aktiekapital: 26_000, BalanseratResultat: 9_000, AretsResultatEgetKapital: 20_000 })
+    expect(moved.Aktiekapital).toEqual({ rattelse_av_fel: -1_000 })
+    expect(moved.BalanseratResultat).toEqual({ resultatdisposition: 20_000, rattelse_av_fel: 1_000 })
+    expect(moved.AretsResultatEgetKapital).toEqual({ resultatdisposition: -20_000, arets_resultat: 5_000 })
+  })
+
+  it('keeps a dividend paid straight from last year\'s result its own row, a krona too', () => {
+    // 19 999 is balanserat and 1 is a dividend through 2898; the column states the result as 21 000.
+    for (const dividend of [1, 3_000]) {
+      const split = year(
+        [tb('2081', 25_000, 25_000), tb('2098', 10_000, 30_000 - dividend), tb('2099', 20_000, 5_000)],
+        [entry([['2099', 20_000 - dividend, 0], ['2098', 0, 20_000 - dividend]]), entry([['2099', dividend, 0], ['2898', 0, dividend]]), yearEnd()],
+      )
+      const movements = present(split, { ...booksColumn, AretsResultatEgetKapital: 21_000 }, booksColumn, {
+        ...closing,
+        BalanseratResultat: 30_000 - dividend,
+      })
+      expect(movements.AretsResultatEgetKapital).toEqual({
+        resultatdisposition: -(21_000 - dividend),
+        utdelning: -dividend,
+        arets_resultat: 5_000,
+      })
+      expect(movements.BalanseratResultat).toEqual({ resultatdisposition: 21_000 - dividend, rattelse_av_fel: -1_000 })
+    }
+  })
+
+  it('makes no correction when the books already open on the stated figure', () => {
+    // A krona: the opening holds 10 001 where the books' own column says 10 000.
+    const krona = year(
+      [tb('2081', 25_000, 25_000), tb('2098', 10_001, 30_001), tb('2099', 20_000, 5_000)],
+      [entry([['2099', 20_000, 0], ['2098', 0, 20_000]]), yearEnd()],
+    )
+    const one = present(krona, { ...booksColumn, BalanseratResultat: 10_001 }, booksColumn, { ...closing, BalanseratResultat: 30_001 })
+    expect(one.BalanseratResultat).toEqual({ resultatdisposition: 20_000 })
+
+    // 2 000 kr, the result moved in the opening.
+    const opensOnStated = year([tb('2081', 25_000, 25_000), tb('2098', 32_000, 32_000), tb('2099', 0, 5_000)], [yearEnd()])
+    const more = present(opensOnStated, { ...booksColumn, BalanseratResultat: 12_000 }, booksColumn, { ...closing, BalanseratResultat: 32_000 })
+    expect(more.BalanseratResultat).toEqual({ resultatdisposition: 20_000 })
+  })
+
+  it('corrects what a hand-entered opening differs from the stated column by, a krona too, when the comparison year has no books', () => {
+    const empty = { Aktiekapital: 0, BalanseratResultat: 0, AretsResultatEgetKapital: 0 }
+    const movements = present(movedInYear, { ...booksColumn, AretsResultatEgetKapital: 20_001 }, empty)
+    expect(movements.AretsResultatEgetKapital).toEqual({ resultatdisposition: -20_001, arets_resultat: 5_000 })
+    expect(movements.BalanseratResultat).toEqual({ resultatdisposition: 20_001, rattelse_av_fel: -1 })
+    expect(movements.Aktiekapital).toEqual({})
+  })
+
+  it('disposes of a small stated result where the books had none, and of a stated loss', () => {
+    const noResult = { ...booksColumn, BalanseratResultat: 30_000, AretsResultatEgetKapital: 0 }
+    const small = present(movedInOpening, { ...noResult, AretsResultatEgetKapital: 3 }, noResult)
+    expect(small.AretsResultatEgetKapital).toEqual({ resultatdisposition: -3, arets_resultat: 5_000 })
+    expect(small.BalanseratResultat).toEqual({ resultatdisposition: 3, rattelse_av_fel: -3 })
+
+    const loss = present(movedInOpening, { ...booksColumn, BalanseratResultat: 40_000, AretsResultatEgetKapital: -10_000 })
+    expect(loss.AretsResultatEgetKapital).toEqual({ resultatdisposition: 10_000, arets_resultat: 5_000 })
+    expect(loss.BalanseratResultat).toEqual({ resultatdisposition: -10_000 })
+  })
+
+  it("leaves an unstated post's rounding krona to rounding, never to a transfer", () => {
+    // Last year closed on 10 000,50 and 20 000,50, printed 10 001 and 20 000,
+    // and a verifikat in the year moves the result.
+    const ore = year(
+      [tb('2081', 25_000, 25_000), tb('2098', 10_000.5, 30_001), tb('2099', 20_000.5, 5_000)],
+      [entry([['2099', 20_000.5, 0], ['2098', 0, 20_000.5]]), yearEnd()],
+    )
+    const books = { Aktiekapital: 25_000, BalanseratResultat: 10_001, AretsResultatEgetKapital: 20_000 }
+    const movements = present(ore, { ...books, Aktiekapital: 26_000 }, books, { ...closing, BalanseratResultat: 30_001 })
+    expect(movements.Aktiekapital).toEqual({ rattelse_av_fel: -1_000 })
+    for (const post of Object.values(movements)) {
+      expect(post).not.toHaveProperty('omforing')
+      expect(post).not.toHaveProperty('ovrigt')
+    }
+  })
+})

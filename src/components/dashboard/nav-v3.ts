@@ -234,7 +234,8 @@ export const NAV_V3_AREAS: NavV3Area[] = [
     labelKey: 'v2_purchases',
     icon: ShoppingCartIcon,
     rail: 1,
-    create: [{ href: '/supplier-invoices/new', module: 'supplier-invoices', labelKey: 'v3_create_supplier_invoice' }],
+    // The list opens its registration dialog on ?new=1; /supplier-invoices/new only redirects there.
+    create: [{ href: '/supplier-invoices?new=1', module: 'supplier-invoices', labelKey: 'v3_create_supplier_invoice' }],
     groups: [
       {
         items: [
@@ -363,6 +364,8 @@ export const NAV_V3_AREAS: NavV3Area[] = [
         items: [
           { href: '/salary', module: 'payroll', labelKey: 'v2_salary_runs', icon: BanknotesIcon },
           { href: '/salary/employees', module: 'payroll', labelKey: 'employees', icon: UsersIcon },
+          // The pay-input register: rows a time system's file, the API or an agent sent (lib/salary/pay-inputs.ts).
+          { href: '/salary/pay-inputs', module: 'payroll', labelKey: 'salary_pay_inputs', icon: QueueListIcon },
         ],
       },
     ],

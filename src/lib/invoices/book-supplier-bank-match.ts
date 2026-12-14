@@ -99,6 +99,7 @@ import {
   bookRegistrationBeforeSettlement,
   planRegistrationBeforeSettlement,
 } from '@/lib/supplier-invoices/registration-first'
+import { supplierMovedFrom } from '@/lib/bookkeeping/supplier-invoice-moved'
 import { checkAccountingMethod } from '@/lib/company/accounting-method'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
@@ -664,6 +665,9 @@ export async function bookSupplierBankMatch(
     })
     .eq('id', supplierInvoiceId)
     .eq('company_id', companyId)
+    // The supplier the payment verifikat names: an invoice moved to another
+    // supplier since it was read (Byt leverantör) is not settled by it.
+    .eq('supplier_id', invoice.supplier_id)
     .in('status', [...MATCHABLE_SUPPLIER_INVOICE_STATUSES])
     .select('id')
 
@@ -675,9 +679,25 @@ export async function bookSupplierBankMatch(
 
   if (!updatedRows || updatedRows.length === 0) {
     // CAS guard: the invoice was settled by a concurrent request between
-    // our read and write. The payment voucher we just posted belongs to no
-    // payment: release the row, cancel the voucher and document the gap
-    // (mirrors mark-paid).
+    // our read and write, or moved to another supplier. The payment voucher
+    // we just posted belongs to no payment: release the row, cancel the
+    // voucher and document the gap (mirrors mark-paid).
+    const movedTo = await supplierMovedFrom(supabase, companyId, supplierInvoiceId, invoice.supplier_id)
+    if (movedTo) {
+      await unwind('Automatiskt makulerad: fakturan bytte leverantör medan betalningen bokades', { invoice: false })
+      return {
+        ok: false,
+        code: 'SI_SUPPLIER_CHANGED',
+        details: {
+          supplier_id: movedTo,
+          planned_supplier_id: invoice.supplier_id,
+          // A registration this match booked first stands and names the
+          // supplier the invoice stands on: booked after the move, or booked
+          // before it and its text corrected by the move.
+          ...(registration.bookedHere ? { registration_journal_entry_id: registration.journalEntryId } : {}),
+        },
+      }
+    }
     await unwind('Automatiskt makulerad: dubblettbokning förhindrad av samtidighetsskydd', { invoice: false })
     return { ok: false, code: 'MATCH_SI_NOT_OPEN' }
   }

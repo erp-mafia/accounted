@@ -45,7 +45,13 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { equalOre, roundOre, sumOre } from '@/lib/money'
 import { isKronorCurrency, resolveSekAmountOrNull, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
-import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
+import {
+  compareById,
+  fetchEntriesWithAccountLines,
+  fetchEntryLines,
+  type AccountLinesEntry,
+  type EntryLinesQuery,
+} from '@/lib/bookkeeping/entry-lines'
 import { getPrimaryJournalEntryId } from '@/lib/transactions/is-booked'
 import { idsProveDistinctBookings, type TransactionIdentity } from '@/lib/transactions/external-id'
 import { BANK_LEG_ROOM_TOLERANCE, holdersOnAccount, readBankLegHolders } from '@/lib/transactions/voucher-bank-leg'
@@ -1262,6 +1268,97 @@ export interface CoveringVoucherLine {
 }
 
 /**
+ * The lines on `account` (both directions) of the company's posted verifikat
+ * of `sourceTypes` dated in [start, end], each with its verifikat attached,
+ * in line id order.
+ *
+ * A one-day window (a bank account's) is one get_entries_with_account_lines
+ * call. The call answers every source type, so the kinds are kept here: on
+ * one day that is the day's verifikat on the account. A longer window (a
+ * payment provider's account, up to the end of the next month) is paged,
+ * since the call would also return every feed-booked verifikat on the
+ * account in those weeks only for them to be dropped here, while the paged
+ * read asks the database for the covering kinds alone. The paged read is
+ * also what runs when the call does not answer (a database without the
+ * function, or any failure, its answer included): the window's verifikat,
+ * then their lines on the account, 100 verifikat at a time.
+ */
+export async function fetchCoveringVoucherLines(
+  supabase: SupabaseClient,
+  companyId: string,
+  account: string,
+  window: { start: string; end: string },
+  sourceTypes: readonly string[],
+): Promise<CoveringVoucherLine[]> {
+  if (window.start === window.end) {
+    const viaCall = await coveringVoucherLinesInOneCall(supabase, companyId, account, window, sourceTypes)
+    if (viaCall) return viaCall
+  }
+  return fetchEntryLines<CoveringVoucherLine>({
+    supabase,
+    entryColumns: 'id, entry_date, description, voucher_series, voucher_number',
+    lineColumns: 'debit_amount, credit_amount',
+    filterEntries: (q: EntryLinesQuery) =>
+      q
+        .eq('company_id', companyId)
+        .eq('status', 'posted')
+        .in('source_type', [...sourceTypes])
+        .gte('entry_date', window.start)
+        .lte('entry_date', window.end),
+    // Both directions: whether a verifikat is only a transfer here
+    // (feedBookingOnAccount) reads all its lines on the account.
+    filterLines: (q: EntryLinesQuery) => q.eq('account_number', account),
+    attachEntriesAs: 'journal_entry',
+  })
+}
+
+/** fetchCoveringVoucherLines in one call, in the paged read's shape; null when the call did not answer. */
+async function coveringVoucherLinesInOneCall(
+  supabase: SupabaseClient,
+  companyId: string,
+  account: string,
+  window: { start: string; end: string },
+  sourceTypes: readonly string[],
+): Promise<CoveringVoucherLine[] | null> {
+  try {
+    const entries: AccountLinesEntry[] | null = await fetchEntriesWithAccountLines(supabase, companyId, {
+      ...window,
+      accounts: [account],
+      statuses: ['posted'],
+      allLines: false,
+    })
+    if (!entries) return null
+    const lines: Array<CoveringVoucherLine & { id: string; journal_entry_id: string }> = []
+    for (const entry of entries) {
+      const kind = entry.source_type
+      if (kind == null || !sourceTypes.includes(kind)) continue
+      const journalEntry: CoveringVoucherLine['journal_entry'] = {
+        id: entry.id,
+        entry_date: entry.entry_date,
+        description: entry.description,
+        voucher_series: entry.voucher_series,
+        voucher_number: entry.voucher_number,
+      }
+      for (const line of entry.lines) {
+        lines.push({
+          id: line.id,
+          journal_entry_id: entry.id,
+          // A NULL amount reads as 0, as Number(null) does in every use.
+          debit_amount: line.debit_amount ?? 0,
+          credit_amount: line.credit_amount ?? 0,
+          journal_entry: journalEntry,
+        })
+      }
+    }
+    // The paged read's order: every line by id.
+    return lines.sort(compareById)
+  } catch (err) {
+    log.warn('covering verifikat not answered in one call, paging them', err)
+    return null
+  }
+}
+
+/**
  * Pure: the verifikat among `lines` (all on the row's account, inside the
  * window) whose part in the row's direction that no transaction holds is at
  * least the row's amount. A verifikat in `otherEnds` is a transfer booked
@@ -1419,26 +1516,16 @@ export async function detectCoveringVoucher(
     if (!account || !isAccountNumber(account)) return null
     const windowEnd = coveringVoucherWindowEnd(target.date, account)
     if (!windowEnd) return null
-    const sourceTypes = [...coveringVoucherSourceTypes(account)]
     const excluded = new Set(opts?.excludeJournalEntryIds ?? [])
 
     const lines = (
-      await fetchEntryLines<CoveringVoucherLine>({
+      await fetchCoveringVoucherLines(
         supabase,
-        entryColumns: 'id, entry_date, description, voucher_series, voucher_number',
-        lineColumns: 'debit_amount, credit_amount',
-        filterEntries: (q: EntryLinesQuery) =>
-          q
-            .eq('company_id', companyId)
-            .eq('status', 'posted')
-            .in('source_type', sourceTypes)
-            .gte('entry_date', target.date)
-            .lte('entry_date', windowEnd),
-        // Both directions: whether a verifikat is only a transfer here
-        // (feedBookingOnAccount) reads all its lines on the account.
-        filterLines: (q: EntryLinesQuery) => q.eq('account_number', account),
-        attachEntriesAs: 'journal_entry',
-      })
+        companyId,
+        account,
+        { start: target.date, end: windowEnd },
+        coveringVoucherSourceTypes(account),
+      )
     ).filter((l) => l.journal_entry && !excluded.has(l.journal_entry.id))
     const inRowDirection = (l: CoveringVoucherLine) => Number(amountSek > 0 ? l.debit_amount : l.credit_amount) > 0
     if (!lines.some(inRowDirection)) return null

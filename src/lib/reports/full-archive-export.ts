@@ -1215,6 +1215,8 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   { name: 'payment_orders', file: 'payment_orders.json', orderBy: 'created_at' },
   { name: 'payment_order_batches', file: 'payment_order_batches.json', orderBy: 'created_at' },
   { name: 'payment_order_events', file: 'payment_order_events.json', orderBy: 'occurred_at' },
+  // Which utlägg a bank payment paid (purpose expense_payout).
+  { name: 'payment_order_expense_claims', file: 'payment_order_expense_claims.json', orderBy: 'created_at' },
   // Who confirmed or rejected a supplier account an invoice stated, and when:
   // the payment control behind which account a supplier was paid to.
   { name: 'supplier_payee_confirmations', file: 'supplier_payee_confirmations.json', orderBy: 'decided_at' },
@@ -1390,6 +1392,7 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   // underlag behind the payslip lines whose source_pay_input_id names them.
   { name: 'salary_pay_inputs', file: 'salary_pay_inputs.json', orderBy: 'created_at' },
   { name: 'salary_pay_code_maps', file: 'salary_pay_code_maps.json', orderBy: 'created_at' },
+  { name: 'salary_payslip_checks', file: 'salary_payslip_checks.json', orderBy: 'checked_at' },
   { name: 'agi_declarations', file: 'agi_declarations.json', orderBy: 'created_at' },
   // Every AGI kvittens as received, an original's beside its correction's:
   // the filing receipts, kept as received (BFL 7 kap. 1 §).

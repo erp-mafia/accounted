@@ -45,9 +45,10 @@ registerEndpoint({
   doNotUseFor:
     'Retrying live deliveries (pending / in_flight / failed): the dispatcher is already managing them.',
   pitfalls: [
-    'Retrying a delivered delivery causes the receiver to see the event twice. Receivers MUST be idempotent (check the X-Gnubok-Delivery header).',
+    'Retrying a delivered delivery causes the receiver to see the event twice, under a new X-Gnubok-Delivery id, so deduplicating on that header does not catch it. The replay repeats the original\'s type and data.object, and no delivery carries an id of the event itself: make the handler idempotent on the event (apply the record in data.object by its id, or key work that must run once on type together with data.object).',
     'Every call queues a new delivery with its own X-Gnubok-Delivery id. Send an Idempotency-Key: a repeat with the same key answers the first call\'s webhook_delivery_id (Idempotent-Replayed: true) instead of queueing another.',
     "The webhook must be deliverable: an endpoint whose verification_status is 'pending' or 'paused' answers 409 WEBHOOK_NOT_VERIFIED until it passes POST /webhooks/{id}/verify.",
+    'A delivery is not sent again once names, addresses and other text have left its payload, which a nightly run does after it is 30 days old: 400 VALIDATION_ERROR, details.field created_at. Read the records it names instead.',
   ],
   example: {
     response: {
@@ -83,6 +84,7 @@ type OriginalDelivery = {
   previous_attributes: Record<string, unknown> | null
   api_version: string
   status: 'pending' | 'in_flight' | 'delivered' | 'failed' | 'dead'
+  personal_details_removed_at: string | null
 }
 
 export const POST = withApiV1<{ params: Promise<{ id: string }> }>(
@@ -93,7 +95,7 @@ export const POST = withApiV1<{ params: Promise<{ id: string }> }>(
     // Fetch the original delivery and its company to enforce tenancy.
     const { data: original, error: lookupErr } = await ctx.supabase
       .from('webhook_deliveries')
-      .select('id, webhook_id, company_id, event_type, payload, previous_attributes, api_version, status')
+      .select('id, webhook_id, company_id, event_type, payload, previous_attributes, api_version, status, personal_details_removed_at')
       .eq('id', id)
       .maybeSingle()
 
@@ -167,6 +169,24 @@ async function queueRedelivery(ctx: ApiV1Context, o: OriginalDelivery): Promise<
       details: {
         field: 'status',
         message: `Only dead or delivered deliveries can be retried (current: ${o.status}).`,
+      },
+    })
+  }
+
+  // Once a delivery is 30 days old, the nightly run takes names, addresses
+  // and other text out of its payload (remove_event_personal_details, which
+  // alone defines the 30 days). Sent again, the event would reach the receiver
+  // with those fields null, as if they had been cleared, so it is not sent:
+  // the records it names are read instead. Until that run the payload is
+  // whole and is sent as before, as GET /api/events serves an event in full
+  // until the same run.
+  if (o.personal_details_removed_at) {
+    return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
+      requestId: ctx.requestId,
+      details: {
+        field: 'created_at',
+        message:
+          'This delivery is more than 30 days old and names, addresses and other text have left its payload, so it is not sent again. Read the records it names instead.',
       },
     })
   }

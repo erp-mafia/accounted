@@ -10,17 +10,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { FiledVatPeriod } from '../filed-period-for-date'
-import type { VoucherImpactLine, VoucherVatDeclarationImpact } from '../voucher-vat-impact'
+import type { KontoplanAfter, VoucherImpactLine, VoucherVatDeclarationImpact } from '../voucher-vat-impact'
 
 const filed = vi.hoisted(() => ({ filedVatPeriodsOfDates: vi.fn() }))
 vi.mock('../filed-period-for-date', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../filed-period-for-date')>()),
   filedVatPeriodsOfDates: filed.filedVatPeriodsOfDates,
 }))
-const impact = vi.hoisted(() => ({ previewVoucherVatDeclaration: vi.fn() }))
+const impact = vi.hoisted(() => ({ previewVoucherVatDeclaration: vi.fn(), plainVouchersRutorChanges: vi.fn() }))
 vi.mock('../voucher-vat-impact', () => impact)
 
-import { filedPeriodVoucherWarning } from '../voucher-filed-period-warning'
+import { filedPeriodVoucherWarning, filedPeriodVouchersWarning } from '../voucher-filed-period-warning'
 
 const supabase = {} as SupabaseClient
 const Q2: FiledVatPeriod = { tax_period: '2026-Q2', period_start: '2026-04-01', period_end: '2026-06-30', filed_on: '2026-08-17' }
@@ -297,5 +297,97 @@ describe('filedPeriodVoucherWarning: a rättelse, judged as the pair it posts', 
       { ...Q2, rutor_change: { ruta48: 125, ruta49: -125 } },
       { ...Q3, rutor_change: { ruta48: -100, ruta49: 100 } },
     ])
+  })
+})
+
+describe('filedPeriodVouchersWarning: the many verifikat of one approval', () => {
+  /** The declaration's reading of each, as plainVouchersRutorChanges answers: input moms on 2641 is ruta 48, a 2650 line a momsredovisning. */
+  function readsEach() {
+    impact.plainVouchersRutorChanges.mockImplementation(
+      async (_s: unknown, _c: unknown, vouchers: ReadonlyArray<{ lines: readonly VoucherImpactLine[] }>) =>
+        vouchers.map(({ lines }) => {
+          if (lines.some((l) => l.account_number === '2650')) return null
+          const vat = lines.filter((l) => l.account_number === '2641').reduce((sum, l) => sum + l.debit_amount - l.credit_amount, 0)
+          return vat === 0 ? {} : { ruta48: vat, ruta49: -vat }
+        }),
+    )
+  }
+  const settlement = [
+    { account_number: '2641', debit_amount: 0, credit_amount: 225 },
+    { account_number: '2650', debit_amount: 225, credit_amount: 0 },
+  ]
+
+  beforeEach(readsEach)
+
+  it('reads the declaration once for every verifikat dated in a filed period, and sums them per period', async () => {
+    const filedRecord = new Map([['2026-09-27', Q3], ['2026-09-30', Q3], ['2026-06-30', Q2]])
+
+    const warning = await filedPeriodVouchersWarning(
+      supabase,
+      'c-1',
+      [
+        { entry_date: '2026-09-27', lines: purchase(125) },
+        { entry_date: '2026-09-30', lines: purchase(100) },
+        // A momsredovisning moves no ruta; a verifikat in no filed period is not read.
+        { entry_date: '2026-09-30', lines: settlement },
+        { entry_date: '2026-10-05', lines: purchase(50) },
+        { entry_date: '2026-06-30', lines: purchase(10), storno: true },
+      ],
+      filedRecord,
+    )
+
+    expect(impact.plainVouchersRutorChanges).toHaveBeenCalledTimes(1)
+    expect(impact.plainVouchersRutorChanges).toHaveBeenCalledWith(
+      supabase,
+      'c-1',
+      [
+        { entryDate: '2026-09-27', lines: purchase(125), storno: false },
+        { entryDate: '2026-09-30', lines: purchase(100), storno: false },
+        { entryDate: '2026-09-30', lines: settlement, storno: false },
+        { entryDate: '2026-06-30', lines: purchase(10), storno: true },
+      ],
+      {},
+    )
+    expect(impact.previewVoucherVatDeclaration).not.toHaveBeenCalled()
+    expect(filed.filedVatPeriodsOfDates).not.toHaveBeenCalled()
+    expect(warning?.code).toBe('VAT_PERIOD_ALREADY_FILED')
+    expect(warning?.message_sv).toBe(
+      'Bokningen ändrar underlaget för momsdeklarationer som redan är inlämnade: ' +
+        '2026-Q2 (inlämnad 2026-08-17) och 2026-Q3 (inlämnad 2026-11-11). Görs bokningen kan deklarationerna behöva rättas.',
+    )
+    expect(warning?.details.filed_periods).toEqual([
+      { ...Q2, rutor_change: { ruta48: 10, ruta49: -10 } },
+      { ...Q3, rutor_change: { ruta48: 225, ruta49: -225 } },
+    ])
+  })
+
+  it('reads the accounts by the kontoplan the approval leaves, when the caller names one', async () => {
+    const kontoplanAfter: KontoplanAfter = (rows) => [...rows]
+    await filedPeriodVouchersWarning(supabase, 'c-1', [{ entry_date: '2026-09-27', lines: purchase(125) }], new Map([['2026-09-27', Q3]]), { kontoplanAfter })
+    expect(impact.plainVouchersRutorChanges).toHaveBeenCalledWith(supabase, 'c-1', expect.any(Array), { kontoplanAfter })
+  })
+
+  it('says nothing, and reads nothing, when no verifikat lies in a filed period', async () => {
+    expect(await filedPeriodVouchersWarning(supabase, 'c-1', [{ entry_date: '2026-10-05', lines: purchase(50) }], new Map([['2026-09-27', Q3]]))).toBeNull()
+    expect(impact.plainVouchersRutorChanges).not.toHaveBeenCalled()
+  })
+
+  it('says nothing when what they post nets to nothing in the period, or the company files no momsdeklaration', async () => {
+    const filedRecord = new Map([['2026-09-27', Q3]])
+    const pair = [
+      { entry_date: '2026-09-27', lines: purchase(125) },
+      { entry_date: '2026-09-27', lines: purchase(125).map((l) => ({ ...l, debit_amount: l.credit_amount, credit_amount: l.debit_amount })) },
+    ]
+    expect(await filedPeriodVouchersWarning(supabase, 'c-1', pair, filedRecord)).toBeNull()
+
+    impact.plainVouchersRutorChanges.mockResolvedValue(null)
+    expect(await filedPeriodVouchersWarning(supabase, 'c-1', [pair[0]], filedRecord)).toBeNull()
+  })
+
+  it('throws when the declaration cannot be read, so a failure is never read as "no change"', async () => {
+    impact.plainVouchersRutorChanges.mockRejectedValue(new Error('chart unreadable'))
+    await expect(
+      filedPeriodVouchersWarning(supabase, 'c-1', [{ entry_date: '2026-09-27', lines: purchase(125) }], new Map([['2026-09-27', Q3]])),
+    ).rejects.toThrow('chart unreadable')
   })
 })

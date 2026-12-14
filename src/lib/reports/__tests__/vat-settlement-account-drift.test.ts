@@ -347,7 +347,7 @@ describe('computeSettlementAccountDrift', () => {
       throw new Error(`unexpected rpc ${fn}`)
     })
     const chain: Record<string, unknown> = {}
-    for (const m of ['select', 'eq', 'in', 'order', 'limit']) chain[m] = () => chain
+    for (const m of ['select', 'eq', 'not', 'in', 'order', 'limit']) chain[m] = () => chain
     chain.maybeSingle = async () => ({ data: options.lastImport ? { entry_date: options.lastImport } : null, error: null })
     return { supabase: { from: () => chain, rpc } as never, rpc }
   }
@@ -402,6 +402,23 @@ describe('computeSettlementAccountDrift', () => {
     const floorReads = rpc.mock.calls.filter(([fn]) => fn === 'account_ib_floor').map(([, params]) => [params.p_account_number, params.p_through])
     // Both accounts on as_of; on the cutover only 2650, whose IB is newer than the import.
     expect(floorReads).toEqual([['2650', '2026-10-26'], ['1650', '2026-10-26'], ['2650', '2025-12-31']])
+  })
+
+  it('takes the cutover from the previous system\'s last verifikat, never a mailed SIE file\'s', async () => {
+    // A register mails its days as SIE files (lib/import/sie-mail-proposal.ts):
+    // its verifikat are imports, but the books kept here, so its latest day
+    // is no cutover.
+    const { rpc } = mockSupabase({ entries: [] })
+    const chain: Record<string, ReturnType<typeof vi.fn>> = {}
+    for (const m of ['select', 'eq', 'not', 'in', 'order', 'limit']) chain[m] = vi.fn(() => chain)
+    chain.maybeSingle = vi.fn(async () => ({ data: null, error: null }))
+    const from = vi.fn(() => chain)
+
+    await computeSettlementAccountDrift({ from, rpc } as never, 'company-1', '2026-10-26')
+
+    expect(from).toHaveBeenCalledWith('imported_entries')
+    expect(chain.not).toHaveBeenCalledWith('mailed_file', 'is', true)
+    expect(chain.eq).not.toHaveBeenCalledWith('source_type', 'import')
   })
 
   it('marks a stornerad verifikat and its storno so neither is named', async () => {

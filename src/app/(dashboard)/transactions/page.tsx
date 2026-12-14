@@ -4668,7 +4668,12 @@ export default function TransactionsPage() {
           onChange={handleModeChange}
           options={[
             // With Att bokföra in the menu the name means that list: this tab is the register's unbooked rows.
-            { value: 'inbox', label: t(bookingScreen ? 'mode_inbox_unbooked' : 'mode_inbox'), count: inboxScope.inScope },
+            // The count is not known until the rows are read: a 0 then would be a claim.
+            {
+              value: 'inbox',
+              label: t(bookingScreen ? 'mode_inbox_unbooked' : 'mode_inbox'),
+              count: isLoading || (loadFailure && transactions.length === 0) ? undefined : inboxScope.inScope,
+            },
             { value: 'history', label: t('mode_all') },
             // Review tab exists only while suggestions do (or while the user is
             // standing in it after emptying the list): a permanent third tab

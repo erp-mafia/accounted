@@ -4,8 +4,9 @@
  * Bulk full-replace upsert of payroll cutover opening balances: the byrå/
  * integrator onboarding surface for mid-year migrations. ATOMIC
  * all-or-nothing: every item is validated against live state first
- * (employee exists + active, cutover >= employment_start, not locked by a
- * booked run); any failure returns the complete per-item error list with
+ * (employee exists + active, cutover >= employment_start, and after a
+ * booked run nothing but the förskott pool and the förskottsskuld changed);
+ * any failure returns the complete per-item error list with
  * ZERO writes, so the caller fixes the file and resubmits.
  */
 
@@ -37,7 +38,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/employees/opening-balances',
   summary: 'Bulk-set payroll cutover opening balances (atomic).',
   description:
-    'Upserts opening balances for up to 200 employees in one call. Validation is all-or-nothing: any invalid item (unknown/inactive employee, cutover before employment_start, locked by a booked run) fails the WHOLE request with a per-item error list and zero writes.',
+    'Upserts opening balances for up to 200 employees in one call. Validation is all-or-nothing: any invalid item (unknown/inactive employee, cutover before employment_start, a change other than the förskott pool and the förskottsskuld for an employee with a booked run) fails the WHOLE request with a per-item error list and zero writes.',
   useWhen:
     'Onboarding a whole company mid-year from another payroll system: one call per migration file instead of N sequential PUTs.',
   doNotUseFor:

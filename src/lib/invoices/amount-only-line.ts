@@ -21,7 +21,7 @@
  * service. A följesedel lists what was delivered, so it always prints the
  * quantity.
  */
-import type { ArticleType, InvoiceDocumentType } from '@/types'
+import type { ArticleType, PrintedDocumentType } from '@/types'
 
 export type AmountOnlyLineIssue = 'needs_quantity_one' | 'no_discount' | 'goods'
 
@@ -78,7 +78,7 @@ export function canMarkAmountOnly(
  */
 export function printsAmountOnly(
   item: AmountOnlyLine,
-  documentType?: InvoiceDocumentType | null,
+  documentType?: PrintedDocumentType | null,
   articleType?: ArticleType | null,
 ): boolean {
   if (documentType === 'delivery_note') return false

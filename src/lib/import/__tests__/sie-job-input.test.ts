@@ -76,6 +76,23 @@ describe('SIE durable input boundaries', () => {
     expect(whole.options).not.toHaveProperty('onlyUsedAccounts')
   })
 
+  it('seals a file that came by mail as a mailed file, and leaves every other input as it was', async () => {
+    // The database marks the import sie_imports.mailed_file from the sealed
+    // input (migration 20261214000500): a mailed register file is no migration.
+    vi.stubEnv('SIE_IMPORT_JOBS', 'true')
+    const source = '#RAR 0 20260101 20261231\n' + content
+    const submit = async (via: 'email' | 'app' | 'mcp' | null) => {
+      const { supabase, enqueueMany } = createQueuedMockSupabase()
+      enqueueMany([{ data: { id: 'period-1' } }, { data: null }, { data: { id: 'import-1', job_state: 'queued' } }])
+      await submitSIEJob(supabase as unknown as SupabaseClient, 'company-1', 'user-1', source, mappings, options, undefined,
+        'sie_file', via ? { source: 'sie', via, fetchedBy: { type: 'user', user_id: 'user-1', label: `${via}-approval` } } : undefined)
+      return vi.mocked(supabase.rpc).mock.calls[0][1].p_manifest.input
+    }
+
+    expect(await submit('email')).toMatchObject({ mailedFile: true })
+    for (const via of ['app', 'mcp', null] as const) expect(await submit(via)).not.toHaveProperty('mailedFile')
+  })
+
   it('retains an empty target for accounts the import will treat as unmapped', () => {
     const unmapped = { ...mappings[0], targetAccount: '', targetName: '' }
     expect(SIEJobMappingsSchema.parse([unmapped])).toEqual([unmapped])
@@ -108,6 +125,18 @@ describe('SIE durable input boundaries', () => {
     expect(() => validateSIEJobInput(source, year(113_000), mappings, options)).not.toThrow()
     expect(() => validateSIEJobInput(source, year(150_001), mappings, options))
       .toThrow(/^SIE-filen har 150\s001 verifikationer, fler än de 150\s000 som en import tar emot\. Hör av dig till supporten/)
+  })
+
+  it('reads a file of line separators before its vouchers in no time: anyone can mail one', () => {
+    // U+2028 and U+2029 end a line for ^ in a multiline pattern, and \s (or
+    // [^\S\r\n]) takes them too, so a pattern that let blanks run over them
+    // read 60 000 of them in seconds: every one starts a line.
+    for (const separator of [' ', ' ']) {
+      const source = '#RAR 0 20260101 20261231\n' + separator.repeat(60_000) + '\n' + content
+      const started = performance.now()
+      expect(() => validateSIEJobInput(source, parseSIEFile(source), mappings, options)).not.toThrow()
+      expect(performance.now() - started).toBeLessThan(500)
+    }
   })
 
   it('lets a line-less voucher dated outside the fiscal year through: it is skipped as empty, never posted', () => {

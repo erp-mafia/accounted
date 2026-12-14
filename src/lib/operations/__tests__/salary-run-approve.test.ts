@@ -280,7 +280,7 @@ describe("salary-runs.approve: Godkänn's payday question", () => {
 
 describe('salary-runs.approve: the commit', () => {
   it('approves the run, records the approver, and stops at approved', async () => {
-    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
     enqueueMany([
       { data: runRow() },
       { data: ROSTER },
@@ -299,14 +299,17 @@ describe('salary-runs.approve: the commit', () => {
       ok: true,
       data: { salary_run_id: RUN_ID, status: 'approved', approved_at: '2099-11-20T09:00:00Z', warnings: [] },
     })
-    expect(findCalls('salary_runs', 'update')).toEqual([[expect.objectContaining({ status: 'approved', approved_by: 'user-1' })]])
-    // Optimistic-locked on the status read: a concurrent step makes it a zero-row update.
-    expect(findCalls('salary_runs', 'eq')).toContainEqual(['status', 'review'])
+    // The move holds to the status and the roster as checked (approve_salary_run).
+    expect(supabase.rpc).toHaveBeenCalledWith(
+      'approve_salary_run',
+      expect.objectContaining({ p_salary_run_id: RUN_ID, p_from_status: 'review', p_approved_by: 'user-1' }),
+    )
+    expect(findCall('salary_runs', 'update')).toBeUndefined()
     expect(emitted).toEqual([RUN_ID])
   })
 
   it('goes through an approval by API key: the agent may approve its own proposal', async () => {
-    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([
       { data: { id: 'op-1' } }, // CAS claim
       { data: runRow({ status: 'draft' }) },
@@ -319,6 +322,6 @@ describe('salary-runs.approve: the commit', () => {
       commitMethod: 'api_key',
     })
     expect(result.status).toBe('committed')
-    expect(findCalls('salary_runs', 'eq')).toContainEqual(['status', 'draft'])
+    expect(supabase.rpc).toHaveBeenCalledWith('approve_salary_run', expect.objectContaining({ p_from_status: 'draft' }))
   })
 })

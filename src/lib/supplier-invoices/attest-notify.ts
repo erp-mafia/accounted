@@ -59,7 +59,7 @@ export async function notifyAttestersOfInvoice(
   const [{ data: invoiceRow, error: invoiceError }, { data: settingsRow }, { data: companyRow }] = await Promise.all([
     service
       .from('supplier_invoices')
-      .select('id, user_id, status, approved_at, is_credit_note, currency, total, total_sek, exchange_rate, supplier_invoice_number, arrival_number, due_date, supplier:suppliers(name)')
+      .select('id, user_id, supplier_id, status, approved_at, is_credit_note, currency, total, total_sek, exchange_rate, supplier_invoice_number, arrival_number, due_date, supplier:suppliers(name)')
       .eq('company_id', companyId)
       .eq('id', invoiceId)
       .maybeSingle(),
@@ -70,6 +70,7 @@ export async function notifyAttestersOfInvoice(
   const invoice = invoiceRow as unknown as {
     id: string
     user_id: string
+    supplier_id: string
     status: string
     approved_at: string | null
     is_credit_note: boolean
@@ -166,7 +167,7 @@ export async function askAttestersOfInvoice(
   const [{ data: invoiceRow, error: invoiceError }, { data: settingsRow, error: settingsError }] = await Promise.all([
     service
       .from('supplier_invoices')
-      .select('id, user_id, status, approved_at, is_credit_note, currency, total, total_sek, exchange_rate')
+      .select('id, user_id, supplier_id, status, approved_at, is_credit_note, currency, total, total_sek, exchange_rate')
       .eq('company_id', companyId)
       .eq('id', invoiceId)
       .maybeSingle(),

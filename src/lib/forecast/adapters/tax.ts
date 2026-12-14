@@ -36,7 +36,8 @@ import { addDaysIso, hasEnded } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
 import { resolveSkattekontoSource } from '@/lib/payments/orders/skattekonto-sources'
 import { SKATTEKONTO_CREDIT_WINDOW_DAYS, type SkattekontoCredit } from '@/lib/payments/orders/skattekonto-underway'
-import { getAgiPaymentDueDate, TAX_DEADLINE_CONFIGS, type CompanySettingsForDeadlines } from '@/lib/tax/deadline-config'
+import { getAgiPaymentDueDate, statedFSkattInstances } from '@/lib/tax/deadline-config'
+import { namesPreliminaryTax } from '@/lib/tax/skattekonto-decided-charges'
 import { getNextBankingDay } from '@/lib/tax/swedish-holidays'
 import { vatPeriodDeadline, type VatPeriodDeadline } from '@/lib/vat/filing-record-store'
 import { addMonths, monthOf, monthsBetween } from '../calendar'
@@ -114,8 +115,6 @@ export interface AgiMonthDue {
   paid: boolean
 }
 
-const PRELIMINARY_TAX = /preliminärskatt/i
-
 /** Every charge inside the horizon, each krona from one source (see the file comment). */
 export function taxCharges(input: {
   synced: boolean
@@ -148,7 +147,7 @@ export function taxCharges(input: {
   const fSkatt = roundOre(input.fSkattMonthly ?? 0)
   if (fSkatt > 0) {
     for (const due of input.fSkattDueDates.filter(inWindow)) {
-      if (upcoming.some((r) => r.due_date === due && PRELIMINARY_TAX.test(r.text))) continue
+      if (upcoming.some((r) => r.due_date === due && namesPreliminaryTax(r.text))) continue
       charges.push({ due_date: due, amount: fSkatt, kind: 'known', source: 'f_skatt', estimate: false, reference: monthOf(due), ref: null })
     }
   }
@@ -230,22 +229,20 @@ export interface LoadedTaxInputs {
 const ymd = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
-/** The F-skatt förfallodagar inside the window, as the deadline calendar places them, moved to a banking day. */
+/** The F-skatt förfallodagar inside the window, as the deadline calendar places the stated debitering, moved to a banking day. */
 export function fSkattDueDates(
   window: ForecastWindow,
   settings: Pick<TaxSettings, 'vat_registered' | 'vat_taxable_base_over_40m'> &
     Partial<Pick<TaxSettings, 'preliminary_tax_first_due_date'>>,
 ): string[] {
-  const config = TAX_DEADLINE_CONFIGS.find((c) => c.type === 'f_skatt')
-  if (!config) return []
   const generatorSettings = {
     vat_registered: settings.vat_registered === true,
     vat_taxable_base_over_40m: settings.vat_taxable_base_over_40m === true,
     preliminary_tax_first_due_date: settings.preliminary_tax_first_due_date ?? null,
-  } as CompanySettingsForDeadlines
+  }
   const years = [...new Set([Number(window.today.slice(0, 4)), Number(window.end.slice(0, 4))])]
   return years
-    .flatMap((year) => config.generateDates(year, generatorSettings))
+    .flatMap((year) => statedFSkattInstances(year, generatorSettings))
     // Local noon: the day never shifts whatever the process time zone is.
     .map((i) => ymd(getNextBankingDay(new Date(i.year, i.month, i.day, 12))))
     .filter((d) => d >= window.today && d <= window.end)

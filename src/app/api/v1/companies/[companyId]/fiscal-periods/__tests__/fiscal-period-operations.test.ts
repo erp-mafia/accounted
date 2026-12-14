@@ -601,10 +601,9 @@ describe('POST /api/v1/companies/:companyId/fiscal-periods/:id/close-external', 
     const client = makeClient({
       company_members: MEMBER,
       fiscal_periods: { data: periodRow(ENDED), error: null },
-      journal_entries: [
-        { count: 0, data: null, error: null }, // imported verifikat
-        { data: [{ id: 'je-1' }], error: null }, // every verifikat in the year
-      ],
+      // The previous system's verifikat in the year (imported_entries): none.
+      imported_entries: { count: 0, data: null, error: null },
+      journal_entries: { data: [{ id: 'je-1' }], error: null }, // every verifikat in the year
       journal_entry_lines: { count: 4, data: null, error: null }, // lines on 3xxx-8xxx
     })
     mockServiceClient.mockReturnValue(client)

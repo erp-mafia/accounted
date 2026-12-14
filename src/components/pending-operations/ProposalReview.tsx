@@ -28,6 +28,7 @@ import { foldReason } from '@/lib/pending-operations/reason-fold'
 import { resolveWalkKey, walkKeyLegend, type WalkLegendAction } from '@/lib/pending-operations/review-walk-keys'
 import { SECOND_PRESS_IDLE, SECOND_PRESS_WINDOW_MS, pressSecond, type SecondPressState } from '@/lib/pending-operations/second-press'
 import { approvalLine } from '@/lib/pending-operations/approver'
+import { ACCOUNT_EXISTS_REASON } from '@/lib/pending-operations/handled-elsewhere'
 import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
 import { useAttribution } from '@/lib/attribution/use-attribution'
 import type { PendingOperation, PendingOperationRejectionCategory } from '@/types'
@@ -462,7 +463,10 @@ export function ReviewHistory({
       case 'expired':
         return { text: t('badge_auto_expired'), sub: when(event.at) }
       case 'handled_elsewhere':
-        return { text: t('badge_handled_elsewhere'), sub: when(event.at) }
+        return {
+          text: event.reason === ACCOUNT_EXISTS_REASON ? t('badge_account_exists') : t('badge_handled_elsewhere'),
+          sub: when(event.at),
+        }
       case 'closed_by_refusal':
         return { text: t('closed_by_refusal_detail', { reason: event.reason }), sub: when(event.at) }
       case 'failed_partial':

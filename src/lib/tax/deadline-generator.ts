@@ -33,6 +33,11 @@ import {
   recordEuTradeChecks,
 } from './fiscal-year-eu-trade'
 import { adjustDeadlineToNextBankingDay } from './swedish-holidays'
+import {
+  skattekontoDecidedCharges,
+  type SkattekontoDecidedCharges,
+  type SkattekontoRowForDeadlines,
+} from './skattekonto-decided-charges'
 import { formatDateISO, parseDate } from '@/lib/calendar/utils'
 
 /**
@@ -165,6 +170,7 @@ export function toDeadlineSettings(
     // generator reads it (fetchInk3ExemptThrough).
     ink3_exempt_through: settings.ink3_exempt_through,
     tax_assessment_notices: settings.tax_assessment_notices,
+    skattekonto_charges: settings.skattekonto_charges,
     fiscal_years: settings.fiscal_years,
     salaried_employee_since: settings.salaried_employee_since,
     eu_trade_fiscal_year_ends: settings.eu_trade_fiscal_year_ends,
@@ -325,6 +331,50 @@ async function hydrateTaxAssessmentNotices(
   return settingsRows.map((settings) => ({
     ...settings,
     tax_assessment_notices: byCompany.get(settings.company_id) ?? [],
+  }))
+}
+
+/**
+ * Every company's (or one company's) skattekonto rows the deadlines read
+ * (CompanySettingsForDeadlines.skattekonto_charges): Skatteverket's kommande
+ * transaktioner, and the rows booked from `todayIso` on, so a charge booked on
+ * its own förfallodag keeps that day's row. Grouped by company and read into
+ * the decided charges; a company without rows gets empty lists.
+ */
+async function fetchSkattekontoCharges(
+  supabase: SupabaseClient,
+  todayIso: string,
+  companyId?: string,
+): Promise<Map<string, SkattekontoDecidedCharges>> {
+  const rows = await fetchAllRows<SkattekontoRowForDeadlines & { company_id: string }>(({ from, to }) => {
+    let query = supabase
+      .from('skattekonto_transactions')
+      .select('company_id, status, transaktionsdatum, forfallodatum, ranteberakningsdatum, transaktionstext, belopp_skatteverket')
+      .or(`status.eq.upcoming,transaktionsdatum.gte.${todayIso}`)
+    if (companyId) query = query.eq('company_id', companyId)
+    return query.order('id', { ascending: true }).range(from, to)
+  })
+  const rowsByCompany = new Map<string, SkattekontoRowForDeadlines[]>()
+  for (const row of rows) {
+    const companyRows = rowsByCompany.get(row.company_id)
+    if (companyRows) companyRows.push(row)
+    else rowsByCompany.set(row.company_id, [row])
+  }
+  const byCompany = new Map<string, SkattekontoDecidedCharges>()
+  for (const [id, companyRows] of rowsByCompany) byCompany.set(id, skattekontoDecidedCharges(companyRows, todayIso))
+  return byCompany
+}
+
+const NO_SKATTEKONTO_CHARGES: SkattekontoDecidedCharges = { kvarskatt: [], fSkatt: [] }
+
+async function hydrateSkattekontoCharges(
+  supabase: SupabaseClient,
+  settingsRows: DeadlineSettingsRow[],
+): Promise<DeadlineSettingsRow[]> {
+  const byCompany = await fetchSkattekontoCharges(supabase, todayIsoStockholm())
+  return settingsRows.map((settings) => ({
+    ...settings,
+    skattekonto_charges: byCompany.get(settings.company_id) ?? NO_SKATTEKONTO_CHARGES,
   }))
 }
 
@@ -530,6 +580,14 @@ export async function generateTaxDeadlinesForUser(
       ...settings,
       tax_assessment_notices: notices.map(toDeadlineNotice),
     }
+  }
+
+  // The kvarskatt and debiterad preliminärskatt Skatteverket has decided, on
+  // the synced skattekonto (DEADLINES-02): a kvarskatt nobody typed still
+  // gets its row, and the rows state Skatteverket's amounts.
+  if (settings.skattekonto_charges === undefined) {
+    const charges = await fetchSkattekontoCharges(supabase, todayIsoStockholm(), companyId)
+    settings = { ...settings, skattekonto_charges: charges.get(companyId) ?? NO_SKATTEKONTO_CHARGES }
   }
 
   // A befrielse from särskild uppgift only removes INK3 rows: read only for
@@ -1235,9 +1293,12 @@ export async function generateNewYearDeadlines(
       supabase,
       await hydrateFiscalYears(
         supabase,
-        await hydrateTaxAssessmentNotices(
+        await hydrateSkattekontoCharges(
           supabase,
-          await hydrateInk3ExemptThrough(supabase, await fetchAllDeadlineSettings(supabase)),
+          await hydrateTaxAssessmentNotices(
+            supabase,
+            await hydrateInk3ExemptThrough(supabase, await fetchAllDeadlineSettings(supabase)),
+          ),
         ),
       ),
     ),
@@ -1309,18 +1370,22 @@ export async function backfillMissingTaxDeadlines(
         .range(from, to),
     ),
   ])
-  // Fiscal years, the employee evidence and the recorded EU-trade years must
-  // be hydrated here exactly as the generator resolves them: if detection
-  // expected a räkenskapsår (an AGI row, a helårsmoms date) the generator
-  // refuses to create, or missed one it creates, the company would be
-  // regenerated every night.
+  // Fiscal years, the employee evidence, the recorded EU-trade years and the
+  // skattekonto's decided charges must be hydrated here exactly as the
+  // generator resolves them: if detection expected a räkenskapsår (an AGI
+  // row, a helårsmoms date) the generator refuses to create, or missed one it
+  // creates, the company would be regenerated every night. The charges are
+  // also how a kvarskatt a sync brought in gets its row: detection expects it.
   const allSettings = await hydrateRecordedEuTradeYears(
     supabase,
     await hydrateSalariedEmployeeSince(
       supabase,
       await hydrateFiscalYears(
         supabase,
-        await hydrateTaxAssessmentNotices(supabase, await hydrateInk3ExemptThrough(supabase, rawSettings)),
+        await hydrateSkattekontoCharges(
+          supabase,
+          await hydrateTaxAssessmentNotices(supabase, await hydrateInk3ExemptThrough(supabase, rawSettings)),
+        ),
       ),
     ),
   )

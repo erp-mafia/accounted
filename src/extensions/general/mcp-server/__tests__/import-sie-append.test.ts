@@ -7,6 +7,10 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+// The filed-momsperiod note (lib/pending-operations/filed-vat-note.ts, tested
+// there) reads the filing record at staging: stubbed, so the queued reads stay
+// the tool's own.
+vi.mock('@/lib/pending-operations/filed-vat-note', () => ({ stagedFiledVatNote: async () => null }))
 
 vi.mock('@/lib/import/sie-append', () => ({ planSIEAppend: vi.fn() }))
 vi.mock('@/lib/import/sie-jobs', async (importOriginal) => ({

@@ -27,6 +27,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { eventBus } from '@/lib/events'
 import { getActor } from '@/lib/bookkeeping/actor-context'
+import { isMissingRpcSignature } from '@/lib/bookkeeping/actor-rpc'
 import { roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -50,6 +51,7 @@ import {
   type AttestProgress,
   type AttestSource,
   type AttestStage,
+  type SupplierAttestRule,
 } from './attest-policy'
 import { canApproveSupplierInvoice, resolveUnsettledStatus } from './lifecycle'
 import {
@@ -58,6 +60,7 @@ import {
   loadAttestPolicy,
   loadAttestSubstitutes,
   loadAttestPolicyWithProjects,
+  loadAttestSuppliers,
   loadProjectNames,
   loadProjectValues,
   withAttestationStepColumns,
@@ -74,7 +77,7 @@ export { loadAttestBlockedInvoiceIds, loadAttestLimits, loadAttestPolicy, loadAt
 
 /** The invoice columns the rules and the decision read. */
 const ATTEST_INVOICE_COLUMNS =
-  'id, company_id, user_id, status, approved_at, approved_by, due_date, remaining_amount, currency, total, total_sek, exchange_rate, is_credit_note'
+  'id, company_id, user_id, supplier_id, status, approved_at, approved_by, due_date, remaining_amount, currency, total, total_sek, exchange_rate, is_credit_note'
 
 type AttestInvoiceRow = AttestInvoiceFacts & {
   id: string
@@ -871,6 +874,8 @@ export interface AttestPolicyInput {
   pre_attesters?: string[]
   /** Förattest per project (dimension 6 code); replaces every project's. Left out: as they are. */
   project_attesters?: Array<{ project: string; attesters: string[] }>
+  /** Attest per supplier, always or never; replaces every supplier's (one left out follows the threshold). Left out: as they are. */
+  supplier_rules?: Array<{ supplier_id: string; rule: SupplierAttestRule }>
 }
 
 
@@ -884,6 +889,21 @@ function projectAttestersOf(input: AttestPolicyInput['project_attesters']): Reco
     if (ids.length > 0) out[code] = ids
   }
   return out
+}
+
+/**
+ * The attest per supplier as the database keeps it ({supplier id: rule}), the
+ * last rule given for a supplier. Ids in lower case, as Postgres writes a
+ * uuid: the ruling looks the invoice's supplier up by that text.
+ */
+function supplierRulesOf(input: AttestPolicyInput['supplier_rules']): Record<string, SupplierAttestRule> | null {
+  if (!input) return null
+  return Object.fromEntries(input.map((row) => [row.supplier_id.toLowerCase(), row.rule]))
+}
+
+function sameSupplierRules(a: Readonly<Record<string, SupplierAttestRule>>, b: Readonly<Record<string, SupplierAttestRule>>): boolean {
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every((id) => b[id] === a[id])
 }
 
 function sameProjectAttesters(a: Readonly<Record<string, readonly string[]>>, b: Readonly<Record<string, readonly string[]>>): boolean {
@@ -900,12 +920,17 @@ function sameProjectAttesters(a: Readonly<Record<string, readonly string[]>>, b:
  * count (isAttestRole: one who keeps the books, or a viewer); a policy that
  * is on needs at least one attester, and two from a two-step amount. A limit
  * is for an attester. A project named for förattest must be one of the
- * company's projects (dimension 6).
+ * company's projects (dimension 6), a supplier with a rule one of its
+ * suppliers.
  *
  * The förattest goes to the database only when it changes: a save from
- * before migration 20261108180000 reached the database (none named, none
- * saved) calls the function as it was, so the policy can be saved while the
- * deploy waits for its migration.
+ * before its migration (20261108180000) reached the database (none named,
+ * none saved) calls the function as it was. The rules per supplier go with
+ * every save that gives them, so two saves at once never leave a policy
+ * neither of them sent; while the database lacks p_supplier_rules (before
+ * 20261213174500, PGRST202), a save that leaves them as they are is sent
+ * again without them. Either way the policy can be saved while the deploy
+ * waits for its migration.
  */
 export async function saveAttestPolicy(
   ctx: OperationContext,
@@ -919,10 +944,15 @@ export async function saveAttestPolicy(
   const preAttesters = input.pre_attesters ? [...new Set(input.pre_attesters)] : null
   const projectAttesters = projectAttestersOf(input.project_attesters)
   const codes = Object.keys(projectAttesters ?? {})
-  const [members, projectValues, current] = await Promise.all([
+  const supplierRules = supplierRulesOf(input.supplier_rules)
+  const supplierIds = Object.keys(supplierRules ?? {})
+  const [members, projectValues, suppliers, current] = await Promise.all([
     loadActiveAttestMembers(serviceWriter(options.writer), ctx.companyId),
     loadProjectValues(ctx.supabase, ctx.companyId, codes),
-    input.two_step_from_sek === undefined || preAttesters || projectAttesters ? loadAttestPolicy(ctx.supabase, ctx.companyId) : null,
+    loadAttestSuppliers(ctx.supabase, ctx.companyId, supplierIds),
+    input.two_step_from_sek === undefined || preAttesters || projectAttesters || supplierRules
+      ? loadAttestPolicy(ctx.supabase, ctx.companyId)
+      : null,
   ])
   const named = [...attesters, ...(preAttesters ?? []), ...Object.values(projectAttesters ?? {}).flat()]
   const outsiders = [...new Set(named.filter((id) => !members.has(id)))]
@@ -932,6 +962,15 @@ export async function saveAttestPolicy(
   const known = new Set(projectValues.map((v) => v.code))
   const unknown = codes.filter((code) => !known.has(code))
   if (unknown.length > 0) return { ok: false, code: 'ATTEST_PROJECT_NOT_FOUND', details: { projects: unknown } }
+  const ownSuppliers = new Set(suppliers.map((s) => s.id))
+  const unknownSuppliers = supplierIds.filter((id) => !ownSuppliers.has(id))
+  // A supplier deleted after its rule was saved leaves the rule behind: it is
+  // dropped, so a save that sends the policy back as read still goes through.
+  // Only a supplier the policy did not already name is refused.
+  const savedRules = current?.supplier_rules ?? {}
+  const strangerSuppliers = unknownSuppliers.filter((id) => !Object.prototype.hasOwnProperty.call(savedRules, id))
+  if (strangerSuppliers.length > 0) return { ok: false, code: 'ATTEST_SUPPLIER_NOT_FOUND', details: { supplier_ids: strangerSuppliers } }
+  for (const id of unknownSuppliers) delete supplierRules![id]
   const twoStep =
     input.two_step_from_sek === undefined
       ? current!.two_step_from_sek
@@ -964,12 +1003,14 @@ export async function saveAttestPolicy(
   const steps = {
     ...(preAttesters ? { pre_attesters: preAttesters } : {}),
     ...(projectAttesters ? { project_attesters: Object.entries(projectAttesters).map(([project, ids]) => ({ project, attesters: ids })) } : {}),
+    ...(supplierRules ? { supplier_rules: Object.entries(supplierRules).map(([supplier_id, rule]) => ({ supplier_id, rule })) } : {}),
   }
   if (options.dryRun) return { ok: true, dryRun: true, preview: { ...row, ...(limits ? { limits } : {}), ...steps } }
   const changesPre = preAttesters !== null && !sameIdSet(preAttesters, current?.pre_attesters ?? [])
   const changesProjects = projectAttesters !== null && !sameProjectAttesters(projectAttesters, current?.project_attesters ?? {})
+  const changesSuppliers = supplierRules !== null && !sameSupplierRules(supplierRules, current?.supplier_rules ?? {})
   const writer = options.writer ?? ctx.supabase
-  const { error } = await writer.rpc('save_company_attest_policy', {
+  const params = {
     p_company_id: row.company_id,
     p_enabled: row.enabled,
     p_threshold_amount: row.threshold_amount,
@@ -981,7 +1022,11 @@ export async function saveAttestPolicy(
     p_updated_by: row.updated_by,
     ...(changesPre ? { p_pre_attesters: preAttesters } : {}),
     ...(changesProjects ? { p_project_attesters: projectAttesters } : {}),
-  })
+  }
+  let { error } = await writer.rpc('save_company_attest_policy', supplierRules ? { ...params, p_supplier_rules: supplierRules } : params)
+  if (supplierRules && !changesSuppliers && isMissingRpcSignature(error)) {
+    ;({ error } = await writer.rpc('save_company_attest_policy', params))
+  }
   // A session that is not an owner or admin meets the RLS policies.
   if (error?.code === '42501') {
     return { ok: false, code: 'FORBIDDEN', messageSv: 'Bara företagets ägare eller en administratör kan ändra attestreglerna.' }

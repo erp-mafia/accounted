@@ -310,6 +310,10 @@ export const OPERATION_DOORS: Readonly<Record<string, DoorSpec>> = Object.freeze
   'employees.recurring-lines.delete': PAYROLL_RECORD,
   // The company's pay types (löneartsregister): a payroll register, like the premium rules.
   'salary.pay-types.create': PAYROLL_RECORD,
+  // OB and övertid rules: the v1 routes and the MCP tools share these ids.
+  'salary.premium-rules.create': PAYROLL_RECORD,
+  'salary.premium-rules.update': PAYROLL_RECORD,
+  'salary.premium-rules.delete': PAYROLL_RECORD,
   'salary.pay-types.update': PAYROLL_RECORD,
   'employees.worked-days.upsert': PAYROLL_RECORD,
   // The körjournal: logging a trip records underlag, like the session route
@@ -433,9 +437,6 @@ export const V1_DOORS: Readonly<Record<string, DoorSpec | OutsideDoor>> = Object
   [`DELETE ${V1}/employees/:id/absence`]: PAYROLL_RECORD,
   [`PUT ${V1}/employees/:id/opening-balances`]: PAYROLL_RECORD,
   [`PUT ${V1}/employees/opening-balances`]: PAYROLL_RECORD,
-  [`POST ${V1}/salary/premium-rules`]: PAYROLL_RECORD,
-  [`PATCH ${V1}/salary/premium-rules/:id`]: PAYROLL_RECORD,
-  [`DELETE ${V1}/salary/premium-rules/:id`]: PAYROLL_RECORD,
   [`PATCH ${V1}/salary/settings`]: SETTINGS,
   [`POST ${V1}/salary-runs/:id/payment-file`]: PAYMENTS,
   [`POST ${V1}/reconciliation/bank/run`]: BOOK_RECORD,
@@ -761,6 +762,10 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     'POST /api/import/customers/execute': INVOICING_RECORD,
     'POST /api/import/articles/execute': INVOICING_RECORD,
     'POST /api/import/suppliers/execute': BOOK_RECORD,
+    // The employee register from a file: the parse decrypts the roster to
+    // match personnummer, so both are payroll writes (requireWrite).
+    'POST /api/import/employees/parse': PAYROLL_RECORD,
+    'POST /api/import/employees/execute': PAYROLL_RECORD,
     '/api/import/registers': BOOK_RECORD,
     '/api/bank': BOOK_HOUSE,
     'PATCH /api/bank/connections/:id/ledgers': BOOK_RECORD,
@@ -847,6 +852,9 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     'POST /api/supplier-invoices/:id/bank-entered': PAYMENTS,
     'PUT /api/supplier-invoices/attest-policy': SETTINGS,
     '/api/payments': PAYMENTS,
+    // Släpp on an executed utlägg payment lets its claims be paid again:
+    // requireAdmin today, and release_expense_payout_claims asks again.
+    'POST /api/payments/orders/:id/release-claims': SETTINGS_LEDGER,
 
     // ── Payroll ────────────────────────────────────────────────────────
     '/api/salary': PAYROLL,

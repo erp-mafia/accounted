@@ -20,6 +20,7 @@ const request = () => new Request('http://localhost/api/extensions/arcim-migrati
 beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(runBokioSupplierCompletion).mockResolvedValue([])
+  vi.mocked(runInvoiceCompletion).mockResolvedValue({ companies: 0, budgetReachedAt: null, discoveryFailed: null } as never)
   vi.mocked(verifyCronSecret).mockReturnValue(null)
   vi.mocked(extensionRegistry.get).mockResolvedValue({ id: 'arcim-migration' } as never)
 })
@@ -64,7 +65,14 @@ describe('invoice completion cron', () => {
     expect(log.error).not.toHaveBeenCalled()
     expect(log.warn).toHaveBeenCalledWith('Bokio supplier completion deferred: out of time')
   })
-  it('surfaces a discovery failure instead of returning an empty successful run', async () => {
+  it('records a run whose company discovery failed as failed: 500, with the summary of the companies it still worked', async () => {
+    const summary = { companies: 2, completed: 3, budgetReachedAt: null, discoveryFailed: '57014' }
+    vi.mocked(runInvoiceCompletion).mockResolvedValue(summary as never)
+    const response = await GET(request())
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({ data: summary, supplierCompletion: [] })
+  })
+  it('surfaces a run that fails outright instead of returning an empty successful run', async () => {
     vi.mocked(runInvoiceCompletion).mockRejectedValue(new Error('database unavailable'))
     expect((await GET(request())).status).toBe(500)
   })

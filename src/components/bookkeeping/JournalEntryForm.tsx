@@ -21,6 +21,7 @@ import {
   ChatBubbleLeftIcon,
   ExclamationTriangleIcon,
   HashtagIcon,
+  InboxIcon,
   LockClosedIcon,
   SpinnerIcon,
 } from '@/components/icons'
@@ -29,6 +30,8 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
 import { JournalEntryReviewContent } from '@/components/bookkeeping/JournalEntryReviewContent'
 import DocumentUploadZone from '@/components/bookkeeping/DocumentUploadZone'
+import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookkeeping/InboxDocumentPicker'
+import UnderlagFileRow from '@/components/transactions/UnderlagFileRow'
 import { KonteringLinesEditor } from '@/components/bookkeeping/KonteringLinesEditor'
 import { LineVatCodeBadge, LineVatCodeMenu } from '@/components/bookkeeping/LineVatCodeMenu'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
@@ -58,6 +61,7 @@ import {
   formatFailedDocumentNames,
   type DocumentLinkFailure,
 } from '@/lib/documents/link-documents'
+import { underlagLinkTargets } from '@/components/transactions/review-underlag'
 import { cn, formatAmount, formatCurrency } from '@/lib/utils'
 import { POPOVER_ENTER_CLASS, POPOVER_SURFACE_CLASS } from '@/components/ui/popover-surface'
 import { roundOre, formatAmountInput } from '@/lib/money'
@@ -93,6 +97,7 @@ import type { UploadedFile } from '@/components/bookkeeping/DocumentUploadZone'
 import { CURRENCIES, type CreateJournalEntryLineInput, type FiscalPeriod, type JournalEntrySourceType, type Currency, type BookingTemplateLibrary, type BookingTemplateCategory } from '@/types'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { isSaneDateString } from '@/lib/invariants/iso-date'
 import { NEEDS_DOC_SOURCE_TYPES } from '@/lib/worklist/types'
 
 const CURRENCY_OPTIONS: { value: Currency; label: string }[] = CURRENCIES.map((c) => ({ value: c, label: c }))
@@ -190,6 +195,10 @@ interface Props {
    *  finished upload, a removal, the reset after a save), so a host dialog
    *  can show the underlag beside the rows. The form keeps the list. */
   onUploadedFilesChange?: (files: UploadedFile[]) => void
+  /** The same for the documents picked from the inbox ("Välj från
+   *  Inkorgen"), which the form links with the uploads once the verifikat
+   *  exists. */
+  onPickedInboxDocsChange?: (docs: AvailableInboxDoc[]) => void
   /** A wider surface that also takes a dropped file for the form's own
    *  upload zone (the booking screen: a drop anywhere on the page). */
   uploadDropSurfaceRef?: React.RefObject<HTMLElement | null>
@@ -254,6 +263,7 @@ export default function JournalEntryForm({
   onDuplicateMatched,
   onHasContentChange,
   onUploadedFilesChange,
+  onPickedInboxDocsChange,
   uploadDropSurfaceRef,
   beforeActions,
 }: Props) {
@@ -356,6 +366,14 @@ export default function JournalEntryForm({
   // enabled so the attempt can happen; the handlers gate on validity.
   const [showValidationHints, setShowValidationHints] = useState(false)
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([])
+  // Underlag already in the inbox, picked instead of uploaded again (the same
+  // choice a bank-row booking offers): held until the verifikat exists, then
+  // linked with the uploads, which takes the item out of the active inbox.
+  const [pickedInboxDocs, setPickedInboxDocs] = useState<AvailableInboxDoc[]>([])
+  const [inboxPickerOpen, setInboxPickerOpen] = useState(false)
+  // Finished uploads and inbox picks: what the verifikat gets as underlag.
+  const attachedUnderlagCount =
+    uploadedFiles.filter((f) => f.status === 'uploaded').length + pickedInboxDocs.length
   // "Inget underlag krävs" is offered where this form creates the verifikat
   // through the manual journal-entry door (not a draft edit, a bank row or
   // another door that answers its own way), for a source type that needs
@@ -365,7 +383,7 @@ export default function JournalEntryForm({
     !editEntryId &&
     !submitUrl &&
     NEEDS_DOC.has(effectiveSourceType) &&
-    !uploadedFiles.some((f) => f.status === 'uploaded')
+    attachedUnderlagCount === 0
   const sendNoDocRequired = offerNoDocChoice && noDocRequired
   // The receipts series (Inställningar > Bokföring, Kvitton;
   // lib/bookkeeping/receipt-voucher-series.ts): until the person picks a
@@ -377,7 +395,10 @@ export default function JournalEntryForm({
   const receiptSeriesSet = /^[A-Z]$/.test(companySettings?.receipt_voucher_series ?? '')
   const heldUnderlagIds = embedded
     ? [...(underlagDocumentIds ?? [])]
-    : uploadedFiles.flatMap((f) => (f.status === 'uploaded' && f.id ? [f.id] : []))
+    : [
+        ...uploadedFiles.flatMap((f) => (f.status === 'uploaded' && f.id ? [f.id] : [])),
+        ...pickedInboxDocs.map((d) => d.document_id),
+      ]
   const receiptUnderlagKey =
     receiptSeriesSet && showSeries && !editEntryId && !seriesPicked
       ? heldUnderlagIds.sort().slice(0, 20).join(',')
@@ -421,8 +442,11 @@ export default function JournalEntryForm({
   // month: guards against accidentally posting to the wrong month.
   const [lastPostedMonth, setLastPostedMonth] = useState<string | null>(null)
   // Per-account saldo as of entryDate, keyed by account_number.
-  // undefined = not fetched, null = fetch in flight.
-  const [accountBalances, setAccountBalances] = useState<Record<string, number | null>>({})
+  // undefined = not fetched, null = fetch in flight, 'unknown' = no balance
+  // could be read (shown as no figure, never as 0).
+  const [accountBalances, setAccountBalances] = useState<Record<string, number | null | 'unknown'>>({})
+  // The date the figures in accountBalances were read for.
+  const saldoReadFor = useRef<string | null>(null)
   // Inline account-creation: which line triggered the dialog, and what the
   // user typed in the combobox so we can prefill the dialog.
   const [creatingAccountForLine, setCreatingAccountForLine] = useState<number | null>(null)
@@ -440,13 +464,24 @@ export default function JournalEntryForm({
   const showHeaderDate = !(embedded && initialDate)
 
   const isUploading = uploadedFiles.some((f) => f.status === 'uploading')
+  const pickFromInbox = (
+    <Button
+      variant="ghost"
+      onClick={() => setInboxPickerOpen(true)}
+      disabled={!canWrite}
+      title={!canWrite ? t('read_only_tooltip') : undefined}
+    >
+      <InboxIcon className="h-4 w-4" aria-hidden="true" />
+      {t('attachments_pick_inbox')}
+    </Button>
+  )
 
   // Unsaved input is a change from how the form opened, or a file: a bank
   // row's prefilled lines or a copied verifikat are not the person's input,
   // so leaving one untouched asks nothing and offers nothing to clear.
   const contentKey = formContentKey(description, notes, lines)
   const [openedWith, setOpenedWith] = useState(contentKey)
-  const hasContent = contentKey !== openedWith || uploadedFiles.length > 0
+  const hasContent = contentKey !== openedWith || uploadedFiles.length > 0 || pickedInboxDocs.length > 0
   useUnsavedChanges(hasContent)
   useEffect(() => {
     onHasContentChange?.(hasContent)
@@ -454,6 +489,9 @@ export default function JournalEntryForm({
   useEffect(() => {
     onUploadedFilesChange?.(uploadedFiles)
   }, [uploadedFiles, onUploadedFilesChange])
+  useEffect(() => {
+    onPickedInboxDocsChange?.(pickedInboxDocs)
+  }, [pickedInboxDocs, onPickedInboxDocsChange])
 
   // Resolve + set the default voucher series for a source type from the cached
   // company config: prefer the per-source-type mapping, fall back to the legacy
@@ -704,12 +742,27 @@ export default function JournalEntryForm({
       return
     }
     const accountList = accountsKey.split(',')
-    // Carry forward any previously-known balances for these accounts so the
-    // value doesn't blank out on re-fetch; mark genuinely new accounts as
-    // loading (null).
+    // A balance the form could not read shows no figure, never 0: a 0 beside
+    // an account reads as an empty account to the person about to book
+    // against it.
+    const unknown = () => Object.fromEntries(accountList.map((a) => [a, 'unknown' as const]))
+    // A date still being typed (a cleared field, a year short of four digits)
+    // has no balance to ask for.
+    if (!isSaneDateString(entryDate)) {
+      setAccountBalances(unknown())
+      return
+    }
+    // Carry forward a balance already read on this same date (the accounts
+    // changed, the date did not) so the value doesn't blank out on re-fetch;
+    // the rest load (null). A figure read for another date never stands as
+    // this date's.
+    const sameDate = saldoReadFor.current === entryDate
     setAccountBalances((prev) => {
-      const next: Record<string, number | null> = {}
-      for (const a of accountList) next[a] = a in prev ? prev[a] : null
+      const next: Record<string, number | null | 'unknown'> = {}
+      for (const a of accountList) {
+        const known = prev[a]
+        next[a] = sameDate && typeof known === 'number' ? known : null
+      }
       return next
     })
 
@@ -718,32 +771,24 @@ export default function JournalEntryForm({
       try {
         const qs = new URLSearchParams({ accounts: accountsKey, as_of: entryDate })
         const res = await fetch(`/api/bookkeeping/account-balances?${qs}`)
+        if (cancelled) return
         if (!res.ok) {
-          // 4xx (e.g. future entryDate rejected by Zod) or 5xx: collapse the
-          // loading skeleton so the column doesn't get stuck. Saldo is a
-          // reference value, not authoritative: showing 0 here is preferable
-          // to an indefinite spinner.
-          if (cancelled) return
-          setAccountBalances((prev) => {
-            const next = { ...prev }
-            for (const a of accountList) {
-              if (next[a] == null) next[a] = 0
-            }
-            return next
-          })
+          setAccountBalances(unknown())
           return
         }
+        // balance null: no fiscal year holds the date.
         const body = (await res.json()) as {
-          data: Array<{ account_number: string; balance: number }>
+          data: Array<{ account_number: string; balance: number | null }>
         }
         if (cancelled) return
+        saldoReadFor.current = entryDate
         setAccountBalances((prev) => {
           const next = { ...prev }
-          for (const row of body.data) next[row.account_number] = row.balance
+          for (const row of body.data) next[row.account_number] = row.balance ?? 'unknown'
           return next
         })
       } catch {
-        // Reference value: failure is non-fatal, just leave previous state.
+        if (!cancelled) setAccountBalances(unknown())
       }
     }, 150)
 
@@ -1196,6 +1241,7 @@ export default function JournalEntryForm({
     setDescription('')
     setNotes('')
     setUploadedFiles([])
+    setPickedInboxDocs([])
     setLines([{ ...BLANK_LINE }, { ...BLANK_LINE }])
     setHeaderDims({})
     setEntryCurrency('SEK')
@@ -1245,8 +1291,7 @@ export default function JournalEntryForm({
       return
     }
     setShowValidationHints(false)
-    const hasDocuments = uploadedFiles.some((f) => f.status === 'uploaded')
-    if (!embedded && !bare && !hasDocuments) {
+    if (!embedded && !bare && attachedUnderlagCount === 0) {
       setShowNoDocWarning(true)
       return
     }
@@ -1491,11 +1536,12 @@ export default function JournalEntryForm({
   const linkUploadedDocuments = async (
     journalEntryId: string | undefined,
   ): Promise<DocumentLinkFailure[]> => {
-    const targets = uploadedFiles
-      .filter((f) => f.status === 'uploaded' && f.id)
-      .map((f) => ({ documentId: f.id as string, fileName: f.fileName }))
+    // Uploads, then inbox picks: a pick's inbox item goes with its document,
+    // so the link takes it out of the active inbox.
+    const targets = underlagLinkTargets({ files: uploadedFiles, inboxDocs: pickedInboxDocs })
     if (targets.length === 0) {
       setUploadedFiles([])
+      setPickedInboxDocs([])
       return []
     }
     if (!journalEntryId) {
@@ -1512,10 +1558,12 @@ export default function JournalEntryForm({
     const { failed } = await linkDocuments(targets, journalEntryId)
     if (failed.length === 0) {
       setUploadedFiles([])
+      setPickedInboxDocs([])
       return []
     }
     const failedIds = new Set(failed.map((f) => f.documentId))
     setUploadedFiles((prev) => prev.filter((f) => f.id != null && failedIds.has(f.id)))
+    setPickedInboxDocs((prev) => prev.filter((d) => failedIds.has(d.document_id)))
     return failed
   }
 
@@ -1813,7 +1861,7 @@ export default function JournalEntryForm({
         </AttnLine>
       )}
       {selectedPeriodLocked && <AttnLine>{t('review_period_locked')}</AttnLine>}
-      {uploadedFiles.filter((f) => f.status === 'uploaded').length === 0 && (
+      {attachedUnderlagCount === 0 && (
         <AttnLine>{t('no_doc_attn')}</AttnLine>
       )}
 
@@ -1824,7 +1872,7 @@ export default function JournalEntryForm({
         notes={notes || undefined}
         voucherSeries={voucherSeries}
         lines={bookedLines}
-        attachmentCount={uploadedFiles.filter((f) => f.status === 'uploaded').length}
+        attachmentCount={attachedUnderlagCount}
         showBalanceBadge
         hideDate={false}
       />
@@ -1840,7 +1888,7 @@ export default function JournalEntryForm({
           {/* No underlag attached → explicit acknowledgement, equivalent to the
               blocking "Bokför utan underlag" dialog in the non-bare flow (BFL
               5 kap 6-7 §§). With a document it's the normal create label. */}
-          {uploadedFiles.some((f) => f.status === 'uploaded')
+          {attachedUnderlagCount > 0
             ? t('review_confirm')
             : t('no_doc_confirm')}
         </Button>
@@ -2138,6 +2186,9 @@ export default function JournalEntryForm({
             if (bal === null || bal === undefined) {
               return <Skeleton className="ml-auto h-4 w-20" />
             }
+            // No balance could be read: no figure (a 0 would read as an
+            // empty account).
+            if (bal === 'unknown') return null
             // No "kr" in rows, and no wrap: a long saldo never makes its row
             // taller than two short lines. translate="no": a translated page
             // would keep a figure's old value once React updates it.
@@ -2264,13 +2315,39 @@ export default function JournalEntryForm({
       {/* Document attachments: hidden when editing a draft; underlag is
           managed from the verifikat detail page (JournalEntryAttachments). */}
       {!embedded && !editEntryId && (
-        <div>
-          <Label className="mb-2 block">{t('attachments_label')}</Label>
+        <div className="space-y-2">
+          {/* Underlag already in the inbox is picked here instead of
+              uploaded again: beside "Ladda upp" on the compact line, beside
+              the label above the dashed box. */}
+          <div className="flex items-center justify-between gap-2">
+            <Label>{t('attachments_label')}</Label>
+            {!onPage && pickFromInbox}
+          </div>
           <DocumentUploadZone
             files={uploadedFiles}
             onFilesChange={setUploadedFiles}
             dropSurfaceRef={uploadDropSurfaceRef}
             compact={onPage}
+            actions={onPage ? pickFromInbox : undefined}
+          />
+          {pickedInboxDocs.map((doc) => (
+            <UnderlagFileRow
+              key={doc.document_id}
+              name={doc.supplier_name ?? doc.file_name}
+              removeLabel={t('attachments_pick_inbox_remove')}
+              onRemove={() =>
+                setPickedInboxDocs((prev) => prev.filter((d) => d.document_id !== doc.document_id))
+              }
+            />
+          ))}
+          <InboxDocumentPicker
+            open={inboxPickerOpen}
+            onClose={() => setInboxPickerOpen(false)}
+            onSelect={(doc) =>
+              setPickedInboxDocs((prev) =>
+                prev.some((d) => d.document_id === doc.document_id) ? prev : [...prev, doc],
+              )
+            }
           />
         </div>
       )}
@@ -2339,7 +2416,7 @@ export default function JournalEntryForm({
             </>
           )}
         </div>
-        {showValidationHints && (!description || !selectedPeriod || isUploading || periodMismatch || incompleteLineCount > 0 || (!isBalanced && submittableLines.length < 2) || hasVatCodeConflict || purchaseVatPending) && (
+        {showValidationHints && (!description || !selectedPeriod || isUploading || periodMismatch || incompleteLineCount > 0 || !isBalanced || hasVatCodeConflict || purchaseVatPending) && (
           <div className="text-xs text-destructive space-y-0.5 text-right">
             {!description && <p>{t('validation_description')}</p>}
             {!selectedPeriod && <p>{t('validation_period')}</p>}
@@ -2352,6 +2429,11 @@ export default function JournalEntryForm({
             )}
             {submittableLines.length < 2 && incompleteLineCount === 0 && (
               <p>{t('validation_min_lines')}</p>
+            )}
+            {/* Complete lines whose sums differ: the press answers with the
+                difference, the figure the Differens line above shows. */}
+            {!isBalanced && submittableLines.length >= 2 && incompleteLineCount === 0 && (
+              <p>{t('validation_unbalanced', { amount: formatCurrency(Math.abs(shownBalance.difference)) })}</p>
             )}
             {hasVatCodeConflict && (
               <p>{t('validation_vat_code_conflict', { accounts: vatCodeConflicts.join(', ') })}</p>
@@ -2460,7 +2542,7 @@ export default function JournalEntryForm({
           notes={notes || undefined}
           voucherSeries={!embedded ? voucherSeries : undefined}
           lines={bookedLines}
-          attachmentCount={uploadedFiles.filter((f) => f.status === 'uploaded').length}
+          attachmentCount={attachedUnderlagCount}
           showBalanceBadge={!embedded}
           hideDate={!!embedded}
         />

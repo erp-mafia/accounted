@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react'
 import { declaredAvgifterNote, effectiveRow, effectiveRunTotals } from '@/lib/salary/effective-figures'
 import { regionalSupportForRun } from '@/lib/salary/regional-support'
 import { runRowVacation } from '@/lib/salary/run-row-vacation'
+import { pricedPayType } from '@/lib/salary/line-item-roles'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -21,6 +22,10 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { DocumentArrowDownIcon, ReceiptRefundIcon, TrashIcon } from '@/components/icons'
+import { Checkbox } from '@/components/ui/checkbox'
+import { StatusGlyph } from '@/components/ui/status-glyph'
+import type { ReviewReason, ReviewWarning } from '@/lib/salary/run-review'
+import { useRunReview } from './use-run-review'
 import { cn } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
 import type { EmployeeMasked, SalaryRunEmployee } from '@/types'
@@ -45,15 +50,17 @@ type SreWithEmployee = SalaryRunEmployee & {
 
 /**
  * How a row is paid, in the figures the next calculation uses. A draft
- * prices the employee's live pay type, rate and degree, and the row's own
- * monthly salary unless the pay type changed since the employee joined the
- * run: then the employee's (lib/salary/run-calculation.ts, base-salary-line.ts).
+ * prices the employee's live pay type (a correction the row's own:
+ * pricedPayType), rate and degree, and the row's own monthly salary unless
+ * the pay type changed since the employee joined the run: then the
+ * employee's (lib/salary/run-calculation.ts, base-salary-line.ts).
  * Past draft the row's own columns are the only figures there are.
  */
-function payBasis(sre: SalaryRunEmployee, isDraft: boolean) {
+function payBasis(sre: SalaryRunEmployee, run: RunDetail) {
+  const isDraft = run.status === 'draft'
   const employee = (sre as SreWithEmployee).employee
   const live = isDraft ? employee : undefined
-  const salaryType = live?.salary_type || sre.salary_type
+  const salaryType = pricedPayType(run, sre.salary_type, live?.salary_type) || sre.salary_type
   const typeChanged = salaryType !== sre.salary_type
   return {
     salaryType,
@@ -114,12 +121,51 @@ export function RunEmployeesTable({
   // hours, so its cell shows the timlön (crm#1337) and the column is plain
   // "Lön" once the roster has one.
   const anyHourlyInput =
-    showInputSalary && employees.some(sre => payBasis(sre, isDraft).salaryType === 'hourly')
+    showInputSalary && employees.some(sre => payBasis(sre, run).salaryType === 'hourly')
 
   // Δ vs the latest booked run: hidden on the first-ever run and before
   // calculation (gross is 0 until then, the diff would be noise).
   const previous = run.previous_run ?? null
   const showDiff = previous != null && isCalculated
+
+  // Kontroll (lib/salary/run-review.ts): while a calculated run can still be
+  // approved, each row says why its pay moved, what to look at, and whether
+  // someone checked it. Read again whenever the run's figures move.
+  const reviewable = isCalculated && (run.status === 'draft' || run.status === 'review')
+  const reviewKey = `${run.status}|${employees.map(e => `${e.employee_id}:${e.gross_salary}:${e.net_salary}`).join(',')}`
+  const { review, toggle } = useRunReview(runId, reviewable, reviewKey)
+  const reviewBy = new Map((review?.employees ?? []).map(e => [e.employee_id, e]))
+  const [checking, setChecking] = useState<string | null>(null)
+
+  function reasonText(reason: ReviewReason): string {
+    switch (reason.code) {
+      case 'new_employee': return t('review_reason_new_employee')
+      case 'salary_changed': return t('review_reason_salary_changed', { from: formatRunAmount(reason.from), to: formatRunAmount(reason.to) })
+      case 'degree_changed': return t('review_reason_degree_changed', { from: reason.from, to: reason.to })
+      case 'tax_table_changed': return t('review_reason_tax_table_changed', { from: reason.from ?? '-', to: reason.to ?? '-' })
+      case 'absence': return t('review_reason_absence', { days: reason.days, type: t(`review_absence_${reason.absence_type}`) })
+      case 'vacation': return t('review_reason_vacation', { days: reason.days })
+      case 'worked_hours': return t('review_reason_worked_hours', { hours: reason.hours.toLocaleString('sv-SE') })
+      case 'premiums': return t('review_reason_premiums', { amount: formatRunAmount(reason.amount) })
+      case 'pay_inputs': return t('review_reason_pay_inputs', { count: reason.count })
+      case 'one_off': return t('review_reason_one_off', { amount: formatRunAmount(reason.amount) })
+    }
+  }
+
+  function warningText(warning: ReviewWarning): string {
+    switch (warning.code) {
+      case 'reports_waiting': return t('review_warning_reports_waiting', { count: warning.count })
+      case 'employment_ends': return t('review_warning_employment_ends', { date: warning.date })
+      case 'negative_net': return t('review_warning_negative_net', { amount: formatRunAmount(warning.net) })
+      default: return t(`review_warning_${warning.code}`)
+    }
+  }
+
+  async function toggleChecked(employeeId: string, checked: boolean) {
+    setChecking(employeeId)
+    await toggle(employeeId, checked)
+    setChecking(null)
+  }
 
   function diffNode(sre: SalaryRunEmployee) {
     if (!previous) return null
@@ -133,13 +179,24 @@ export function RunEmployeesTable({
       )
     }
     const delta = roundOre(sre.gross_salary - prev.gross)
-    if (delta === 0) return null
-    const sign = delta > 0 ? '+' : '−'
-    return (
+    const reasons = (reviewBy.get(sre.employee_id)?.reasons ?? []).map(reasonText).join(', ')
+    if (delta === 0 && !reasons) return null
+    const sign = delta > 0 ? '+' : delta < 0 ? '−' : '±'
+    const amount = (
       <span className="text-xs text-muted-foreground tabular-nums">
         {sign}
         {formatRunAmount(Math.abs(delta))}
       </span>
+    )
+    if (!reasons) return amount
+    // Why the pay moved (the run's Kontroll), behind the same dotted
+    // underline as the avgifter note: the column keeps its width.
+    // data-ph-mask: the reasons are the employee's (sick days are health
+    // data); the tooltip itself is unmasked chrome in session replays.
+    return (
+      <InfoTooltip content={<span data-ph-mask="">{reasons}</span>} iconClassName="hidden">
+        <span className="underline decoration-dotted decoration-foreground/40 underline-offset-[3px]">{amount}</span>
+      </InfoTooltip>
     )
   }
 
@@ -190,7 +247,11 @@ export function RunEmployeesTable({
 
   return (
     <DetailSection
-      kicker={t('employees_title', { count: employees.length })}
+      kicker={
+        review
+          ? `${t('employees_title', { count: employees.length })} · ${t('review_checked', { checked: review.checked, total: review.total })}`
+          : t('employees_title', { count: employees.length })
+      }
       aside={
         isDraft && canWrite && notAdded.length > 0 ? (
           <Select
@@ -265,7 +326,7 @@ export function RunEmployeesTable({
                 // part of the pay instead of a bare 0 kr (crm#2017).
                 const vacation = runRowVacation(sre)
                 const vacationPaidOnly = vacation.accrued === 0 && vacation.paidOut !== 0
-                const basis = payBasis(sre, isDraft)
+                const basis = payBasis(sre, run)
                 const hourlyInput = showInputSalary && basis.salaryType === 'hourly'
                 const editableSalary = isDraft && canWrite && basis.salaryType === 'monthly'
                 const primaryNumber = showInputSalary ? basis.monthlySalary : sre.gross_salary
@@ -286,6 +347,7 @@ export function RunEmployeesTable({
                     })}
                   </span>
                 ) : null
+                const rowReview = reviewBy.get(sre.employee_id) ?? null
                 const removing = actionLoading === `remove-${sre.employee_id}`
                 const openClaims = openExpenseClaims?.[sre.employee_id]
                 const addingClaims = actionLoading === `expense-claims-${sre.employee_id}`
@@ -298,7 +360,29 @@ export function RunEmployeesTable({
                     className="group cursor-pointer transition-colors duration-150 hover:bg-secondary/35"
                     onClick={() => router.push(`/salary/runs/${runId}/employees/${sre.employee_id}`)}
                   >
-                    <td className={cn(TD_CLASS, 'pl-0')}>
+                    <td className={cn(TD_CLASS, 'pl-0 whitespace-nowrap')}>
+                      {rowReview && (
+                        // The Kontroll mark and what to look at, before the name.
+                        <span className="mr-2 inline-flex items-center gap-2 align-middle" onClick={e => e.stopPropagation()}>
+                          {canWrite && (
+                            <Checkbox
+                              checked={rowReview.checked != null}
+                              disabled={checking !== null}
+                              onCheckedChange={v => void toggleChecked(sre.employee_id, v === true)}
+                              aria-label={t('review_check_aria', { name })}
+                            />
+                          )}
+                          {rowReview.warnings.length > 0 && (
+                            <InfoTooltip
+                              // data-ph-mask: the warnings are the employee's (an end date, a net pay).
+                              content={<span data-ph-mask="">{rowReview.warnings.map(warningText).join(' · ')}</span>}
+                              iconClassName="hidden"
+                            >
+                              <StatusGlyph tone={rowReview.warnings.some(w => w.blocking) ? 'error' : 'warning'} />
+                            </InfoTooltip>
+                          )}
+                        </span>
+                      )}
                       <Link
                         href={`/salary/runs/${runId}/employees/${sre.employee_id}`}
                         className="font-medium hover:underline"

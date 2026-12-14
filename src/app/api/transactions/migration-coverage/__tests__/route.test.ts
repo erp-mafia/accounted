@@ -65,7 +65,8 @@ const LEDGER = {
  */
 function seedMigratedCompany(rows: ReturnType<typeof openRow>[], ledger = LEDGER) {
   setTable('sie_imports', { data: { id: 'import-1' } })
-  setTable('journal_entries', { data: [{ entry_date: COVERAGE_END }] })
+  // The previous system's verifikat (imported_entries, mailed_file not true).
+  setTable('imported_entries', { data: [{ entry_date: COVERAGE_END }] })
   setTable('rpc:get_unexplained_bank_legs_json', {
     data: ledger.lines
       .filter((l) => l.journal_entry_id !== 'A95')

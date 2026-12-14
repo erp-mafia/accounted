@@ -61,6 +61,7 @@ registerEndpoint({
     'Listing deliveries across multiple webhooks (this endpoint is single-webhook scoped).',
   pitfalls: [
     'response_body is truncated to 4 KB: receivers returning long error pages have their response truncated.',
+    'response_body becomes null once the delivery is 30 days old: a nightly run removes it with the names and other text in the delivery\'s payload. response_status and error stay.',
     'A delivery in `failed` status is non-terminal: the dispatcher will retry it at next_attempt_at. `dead` is terminal.',
   ],
   example: {

@@ -40,18 +40,28 @@
  *     belongs where it is (no bank row of its own booked there, no balance
  *     match there): a one-sided swap ('one_sided_swap'). A takes the ledger
  *     account and H takes A's old one. H's placement carried no information,
- *     so trading places loses nothing, and it is one save. This is the common
- *     shape: the busy account got 1931 because a savings account with a
- *     handful of rows took 1930.
+ *     and the trade is one save. This is the common shape: the busy account
+ *     got 1931 because a savings account with a handful of rows took 1930.
+ *     H makes room in the same way when A's rows point at the ledger account
+ *     and H points at a third one by its balance alone: the books keep the
+ *     savings account on 1940, but the bank lists it first, so it got 1930.
+ *     A move on a balance match alone waits for a person
+ *     (lib/bank-sync/ledger-from-books.ts), and A would wait with it. H's own
+ *     suggestion comes next, from A's old ledger account. Not when a row of H
+ *     matches on that one: the sweep would link it there, perhaps to the
+ *     verifikat of another bank account.
  *   - Otherwise nothing: H has evidence for where it is, which makes A's
- *     claim ambiguous; or H points at a third ledger account, and then its
- *     own suggestion comes first and frees the one A wants; or H is of
- *     another bank connection, where no single save can trade the two.
+ *     claim ambiguous; or H points at a third ledger account and does not
+ *     make room, and then its own suggestion comes first and frees the one A
+ *     wants; or H is of another bank connection, where no single save can
+ *     trade the two.
  * Two accounts pointing at the same ledger account are both left alone, and
  * so is A when another account points at the ledger account H would get.
  *
  * Pure: no Supabase, no logger, safe in the client bundle.
  */
+
+import { isCardLedgerAccount } from './card-ledger'
 
 /** Fewest matching bank rows that make transactions evidence. */
 export const MIN_TRANSACTION_HITS = 5
@@ -105,7 +115,7 @@ export interface LedgerSuggestion {
   /**
    * 'swap': two accounts each sit on the ledger account the other's evidence
    * points at. 'one_sided_swap': one account's evidence points at a ledger
-   * account whose holder has no evidence of its own, and they trade places.
+   * account that nothing ties its holder to, and they trade places.
    */
   kind: LedgerSuggestionKind
   /**
@@ -216,7 +226,9 @@ export function suggestLedgerChanges(
   const byAccount = evidenceByAccount(evidence)
   const targets = new Map<string, LedgerMove>()
   for (const account of accounts) {
-    if (!isLive(account) || account.bank_connection_id === null) continue
+    // A company card stays on the liability account it was moved to: the
+    // evidence speaks for bank accounts only.
+    if (!isLive(account) || account.bank_connection_id === null || isCardLedgerAccount(account.ledger_account)) continue
     const target = targetFor(account, byAccount.get(account.id))
     if (target) targets.set(account.id, { cashAccountId: account.id, connectionId: account.bank_connection_id, ...target })
   }
@@ -226,6 +238,23 @@ export function suggestLedgerChanges(
   for (const move of targets.values()) wanted.set(move.to, (wanted.get(move.to) ?? 0) + 1)
 
   const holderOf = new Map(accounts.map((account) => [account.ledger_account, account]))
+  /** Whether the holder of the ledger account `move` points at can take the one `move` leaves (see the header). */
+  const canMakeRoom = (holder: EvidenceCashAccount, move: LedgerMove): boolean =>
+    holder.bank_connection_id === move.connectionId &&
+    !belongsWhereItIs(holder, byAccount.get(holder.id)) &&
+    !wanted.has(move.from)
+
+  // A holder that only its balance places elsewhere makes room for the
+  // account whose rows point at its ledger account, like a holder that points
+  // nowhere, unless a row of its own matches on the one it would get. Its own
+  // claim still counts in `wanted`.
+  for (const move of [...targets.values()]) {
+    const holder = holderOf.get(move.to)
+    if (!holder || targets.get(holder.id)?.basis !== 'balance') continue
+    if ((byAccount.get(holder.id)?.hits.get(move.from) ?? 0) > 0) continue
+    if (move.basis === 'transactions' && wanted.get(move.to) === 1 && canMakeRoom(holder, move)) targets.delete(holder.id)
+  }
+
   const out: LedgerSuggestion[] = []
   const swapped = new Set<string>()
   const ordered = [...targets.values()].sort((a, b) => a.from.localeCompare(b.from) || a.cashAccountId.localeCompare(b.cashAccountId))
@@ -248,11 +277,7 @@ export function suggestLedgerChanges(
       // A holder that points at a third ledger account moves first.
       continue
     }
-    if (
-      holder.bank_connection_id === move.connectionId &&
-      !belongsWhereItIs(holder, byAccount.get(holder.id)) &&
-      !wanted.has(move.from)
-    ) {
+    if (canMakeRoom(holder, move)) {
       out.push({
         kind: 'one_sided_swap',
         moves: [

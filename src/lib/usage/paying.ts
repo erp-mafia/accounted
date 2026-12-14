@@ -4,9 +4,15 @@
  *
  *   subscription  the company's own active Stripe subscription, outside a
  *                 sandbox: billed as lines on that subscription
- *   byra          a byrå client covered by its byrå team's agreement (an
- *                 active manual team grant, lib/entitlements/team-agreement.ts):
- *                 billed to the byrå by hand, never through Stripe
+ *   byra          a byrå client covered by its byrå: by the byrå team's
+ *                 agreement (an active manual team grant,
+ *                 lib/entitlements/team-agreement.ts), billed to the byrå by
+ *                 hand, never through Stripe; or by the byrå's own
+ *                 subscription for the client companies it chose to pay for
+ *                 (lib/stripe/team-subscription.ts), billed as lines on that
+ *                 subscription where it pays or is starting
+ *                 (readByraSubscriptions) and the lines can wait for its next
+ *                 invoice (close-period.ts), and to the byrå by hand otherwise
  *   agreement     a company covered by a grant given by hand to the company
  *                 itself (manual or comp, lib/entitlements/grant-coverage.ts),
  *                 the billing page's "agreement" cover, which offers no
@@ -33,6 +39,8 @@ import { coveredByAgreement, type CoverageGrantRow } from '@/lib/entitlements/gr
 import { PAID_CAPABILITIES } from '@/lib/entitlements/keys'
 import { getTeamAgreement } from '@/lib/entitlements/team-agreement'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
+import { chunk } from '@/lib/utils'
 
 export interface SubscriptionFacts {
   isSandbox: boolean
@@ -46,6 +54,24 @@ export type CompanyPayer =
   | { kind: 'subscription'; firstChargePending?: true }
   | { kind: 'byra'; teamName: string }
   | { kind: 'agreement' }
+
+/** A byrå's own subscription that pays, or is starting, for a client the byrå chose to pay for (readByraSubscriptions). */
+export interface ByraSubscription {
+  customerId: string
+  subscriptionId: string
+  /** The price the subscription is on (team_subscriptions.stripe_price_id): Stripe holds how it renews. */
+  priceId: string | null
+  /** Trialing: its first charge waits for the end of the byrå's test. */
+  firstChargePending: boolean
+}
+
+/** The byrå that covers a client company (readByraAgreements). */
+export interface ByraCover {
+  teamId: string
+  teamName: string
+  /** Set when the byrå pays for the company on a subscription of its own that pays or is starting; the monthly close decides whether the lines go on it. */
+  subscription?: ByraSubscription
+}
 
 export function subscriptionPays(facts: SubscriptionFacts): boolean {
   return !facts.isSandbox && facts.status === 'active' && !!facts.customerId && !!facts.subscriptionId
@@ -156,15 +182,69 @@ export async function readCompanyPays(db: SupabaseClient, companyId: string): Pr
   return (await readCompanyPayer(db, companyId)) !== null
 }
 
+/** What readByraSubscriptions reads of a byrå's subscription mirror (team_subscriptions). */
+interface TeamSubscriptionRead {
+  team_id: string
+  status: string | null
+  stripe_customer_id: string | null
+  stripe_subscription_id: string | null
+  stripe_price_id: string | null
+}
+
+/**
+ * Of the byrå clients in `teamOf` (a company and the byrå team it belongs
+ * to), those the byrå pays for on a subscription of its own that pays or is
+ * starting: the byrå chose to pay for the company (byra_company_payers, the
+ * companies the subscription's quantity counts) and the subscription is
+ * active or trialing with its Stripe ids, by the rule for a company's own
+ * (subscriptionPays, subscriptionStarting). A subscription that is behind on
+ * a payment, unpaid or ended is left out. Says nothing about whether the
+ * byrå covers the company: the caller has read that. SERVICE client only:
+ * neither table is readable through a session. Throws on a failed read.
+ */
+export async function readByraSubscriptions(service: SupabaseClient, teamOf: ReadonlyMap<string, string>): Promise<Map<string, ByraSubscription>> {
+  const chosen: string[] = []
+  for (const ids of chunk([...teamOf.keys()], ID_READ_CHUNK)) {
+    const { data, error } = await service.from('byra_company_payers').select('company_id, team_id').in('company_id', ids).eq('payer', 'byra')
+    if (error) throw new Error(`byra_company_payers read failed: ${error.message}`)
+    for (const row of (data ?? []) as Array<{ company_id: string; team_id: string }>) {
+      // A choice made by a byrå the company has since left is not this byrå's.
+      if (teamOf.get(row.company_id) === row.team_id) chosen.push(row.company_id)
+    }
+  }
+  const byTeam = new Map<string, ByraSubscription>()
+  for (const ids of chunk([...new Set(chosen.map((id) => teamOf.get(id)!))], ID_READ_CHUNK)) {
+    const { data, error } = await service
+      .from('team_subscriptions')
+      .select('team_id, status, stripe_customer_id, stripe_subscription_id, stripe_price_id')
+      .in('team_id', ids)
+    if (error) throw new Error(`team_subscriptions read failed: ${error.message}`)
+    for (const row of (data ?? []) as TeamSubscriptionRead[]) {
+      const { stripe_customer_id: customerId, stripe_subscription_id: subscriptionId } = row
+      // A team is never a sandbox: the company's own flag is the caller's to read.
+      const facts: SubscriptionFacts = { isSandbox: false, status: row.status, customerId, subscriptionId }
+      if (!customerId || !subscriptionId || !(subscriptionPays(facts) || subscriptionStarting(facts))) continue
+      byTeam.set(row.team_id, { customerId, subscriptionId, priceId: row.stripe_price_id, firstChargePending: subscriptionStarting(facts) })
+    }
+  }
+  const out = new Map<string, ByraSubscription>()
+  for (const companyId of chosen) {
+    const subscription = byTeam.get(teamOf.get(companyId)!)
+    if (subscription) out.set(companyId, subscription)
+  }
+  return out
+}
+
 /**
  * The companies among `companyIds` covered by a byrå team's agreement, with
  * the byrå's name: the monthly statements' batch read of getTeamAgreement.
  * A company its byrå pays for on the byrå's own subscription (a live
- * source='byra' grant on the company) is covered by its byrå the same way.
- * Throws on a failed read (the close then stops rather than bill a byrå
- * client to nobody).
+ * source='byra' grant on the company) is covered by its byrå the same way,
+ * and the cover carries that subscription where it pays or is starting
+ * (readByraSubscriptions). Throws on a failed read (the close then stops
+ * rather than bill a byrå client to nobody).
  */
-export async function readByraAgreements(service: SupabaseClient, companyIds: string[]): Promise<Map<string, { teamId: string; teamName: string }>> {
+export async function readByraAgreements(service: SupabaseClient, companyIds: string[]): Promise<Map<string, ByraCover>> {
   const companies: Array<{ id: string; team_id: string | null }> = []
   for (let i = 0; i < companyIds.length; i += 100) {
     const { data, error } = await service.from('companies').select('id, team_id').in('id', companyIds.slice(i, i + 100))
@@ -172,7 +252,7 @@ export async function readByraAgreements(service: SupabaseClient, companyIds: st
     companies.push(...((data ?? []) as typeof companies))
   }
   const teamIds = [...new Set(companies.map((c) => c.team_id).filter((id): id is string => !!id))]
-  const out = new Map<string, { teamId: string; teamName: string }>()
+  const out = new Map<string, ByraCover>()
   if (teamIds.length === 0) return out
 
   const byraTeams = new Map<string, string>()
@@ -216,5 +296,7 @@ export async function readByraAgreements(service: SupabaseClient, companyIds: st
     const teamName = byraTeams.get(teamId)
     if (teamName !== undefined) out.set(company.id, { teamId, teamName })
   }
+  const subscriptions = await readByraSubscriptions(service, new Map([...out].map(([companyId, cover]) => [companyId, cover.teamId])))
+  for (const [companyId, subscription] of subscriptions) out.get(companyId)!.subscription = subscription
   return out
 }

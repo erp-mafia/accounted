@@ -25,6 +25,27 @@
  * them, then one update per roster row with only the computed columns. A
  * refusal therefore writes nothing.
  *
+ * The save holds to what was read. A write to an input clears the
+ * calculation before it writes (invalidate-calculation.ts), but a
+ * calculation that read the inputs before that clear used to write its
+ * breakdown back after it, and the run read as current with figures from the
+ * inputs as they were. The roster is read first, before any other input, and
+ * each roster row is written only while its updated_at is still the one read
+ * then. Every write clears again after it writes, and a clear moves
+ * updated_at (the sre_updated_at trigger): a write that lands after any read
+ * of the calculation is followed by a clear after that read, so the
+ * calculation is refused, or, when it saved first, its run is left stale
+ * until it is calculated again.
+ *
+ * And the save is one calculation's from its first write to its last. It
+ * begins (begin_salary_run_save, step 9-) only while the run is still a
+ * draft and the roster is as read, holding the run with a save token; each
+ * write names the token and is refused once another save has taken the run
+ * over, and the run totals, written last, clear it. Approval refuses a run
+ * while a save holds it: a draft approved from draft (the MCP tools) is
+ * approved before the save begins, which then refuses, or after its last
+ * write, never in between.
+ *
  * The function does NOT advance the salary_runs status. That's the route's
  * responsibility: the dashboard leaves the run in `draft` (an explicit
  * `/review` verb does the freeze), while v1 collapses calculate+review into
@@ -67,13 +88,16 @@ import {
 } from './derive-absence-line-items'
 import { isEmptyDeviationWindow, monthWindow, runDeviationWindow } from './deviation-period'
 import {
+  calendarHoursGoneWarning,
   enteredHoursReplacedWarning,
   enteredHoursWithoutDeviationsWarning,
   calendarSumToRecord,
   HOURS_FROM_CALENDAR_PARAM,
+  holdsCalendarSum,
   hoursFromCalendarOf,
   isEnteredTotal,
   type BilingualWarning,
+  type CalendarHoursGone,
   type EnteredHoursPaidWithoutDeviations,
   type EnteredHoursReplacedByCalendar,
 } from './entered-hours-warnings'
@@ -82,10 +106,13 @@ import type { MoneyLineItemType } from './account-mapping'
 import { RECURRING_TEXT_SORT_ORDER, isTextRow } from './text-rows'
 import { computePremiumLines, premiumPayBasis } from './shift-premium-engine'
 import { roundOre } from '@/lib/money'
+import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { effectiveRow } from './effective-figures'
-import { refreshRunEmployeeSalaryType, runMonthlySalaryFor } from './base-salary-line'
-import { isBaseSalaryDisplayLine, payslipLineFlags, type PayslipLineFlags } from './line-item-roles'
+import { rowsTheSwapTakesOver, rowTheSwapTakesOverMessage, runMonthlySalaryFor, swapBaseSalaryLine } from './base-salary-line'
+import { calculationClearedColumn } from './invalidate-calculation'
+import { heldToSave, heldToSaveOf, onlyOpenRuns, saveTakenOver } from './open-run'
+import { isBaseSalaryDisplayLine, payslipLineFlags, pricedPayType, type PayslipLineFlags } from './line-item-roles'
 import { loadCompanyPayTypes, pricePayInput, type PayInputPayType } from './pay-inputs'
 import { computePriorYtd, loadOpeningBalances } from './ytd'
 import { dailyDivisor, degreeAdjustedMonthlySalary, scheduledHoursPerDay } from './work-schedule'
@@ -326,6 +353,24 @@ export async function runSalaryCalculation(
   const { supabase, companyId, salaryRunId: id, log, requestId } = args
   const opLog = log.child({ salaryRunId: id })
 
+  // 0. The roster first: `salary_run_employees` joined with employees + line
+  //    items. Each row's updated_at as read here, before any other input, is
+  //    what its save holds to (step 9e), so a write that clears the
+  //    calculation after any read below is never saved over.
+  // Defense-in-depth: filter by company_id too even though salary_run_id is a
+  // foreign key. RLS already constrains the table per-company, but per
+  // CLAUDE.md every query carries the company_id filter explicitly so a
+  // future RLS lapse can't surface cross-tenant rows.
+  const { data: runEmployeesData, error: empError } = await supabase
+    .from('salary_run_employees')
+    .select('*, employee:employees(*), line_items:salary_line_items(*)')
+    .eq('salary_run_id', id)
+    .eq('company_id', companyId)
+
+  if (empError) {
+    return { ok: false, code: 'DATABASE_ERROR', details: empError }
+  }
+
   // 1. Precondition: run exists, owned by company, is in draft status.
   const { data: run, error: runError } = await supabase
     .from('salary_runs')
@@ -409,25 +454,19 @@ export async function runSalaryCalculation(
     vacationLiabilityMethodFrom((companySettings as { salary_vacation_liability_method?: unknown } | null)?.salary_vacation_liability_method) ===
     'remeasure'
 
-  // 3. Load roster: `salary_run_employees` joined with employees + line items.
-  // Defense-in-depth: filter by company_id too even though salary_run_id is a
-  // foreign key. RLS already constrains the table per-company, but per
-  // CLAUDE.md every query carries the company_id filter explicitly so a
-  // future RLS lapse can't surface cross-tenant rows.
-  const { data: runEmployeesData, error: empError } = await supabase
-    .from('salary_run_employees')
-    .select('*, employee:employees(*), line_items:salary_line_items(*)')
-    .eq('salary_run_id', id)
-    .eq('company_id', companyId)
-
-  if (empError) {
-    return { ok: false, code: 'DATABASE_ERROR', details: empError }
-  }
+  // 3. The roster, read in step 0.
   // An empty roster is valid: a registered employer must still file a
   // nolldeklaration (HU-only AGI) for months without payroll. Calculation
   // then yields all-zero totals plus a frozen calculation_params snapshot,
   // and every downstream loop simply iterates zero times.
-  const runEmployees = runEmployeesData ?? []
+  // Each employee as this run prices them: a correction keeps the pay type
+  // the corrected month was paid on (line-item-roles.ts pricedPayType), so
+  // every step below reads that one and no later move to the other pay type.
+  const runEmployees = (runEmployeesData ?? []).map((sre) =>
+    sre.employee
+      ? { ...sre, employee: { ...sre.employee, salary_type: pricedPayType(run, sre.salary_type, sre.employee.salary_type) } }
+      : sre,
+  )
   const supportAreaEmployeeIds = runEmployees
     .filter((sre) => sre.employee && worksInSupportArea(sre.employee))
     .map((sre) => sre.employee_id as string)
@@ -502,6 +541,34 @@ export async function runSalaryCalculation(
       ok: false,
       code: 'VALIDATION_ERROR',
       details: { issues: validationErrors, reason: 'employee_data_incomplete' },
+    }
+  }
+
+  // 4b. A payslip whose pay type step 9a will swap, holding a Grundlön or
+  //     Timlön row typed as pay on top under the old one: the swap would
+  //     make it the display, never paid (base-salary-line.ts
+  //     rowsTheSwapTakesOver). Refused by name, as a pay input of that kind
+  //     is (8d4). Given lines are never swapped.
+  if (!payLinesAsGiven) {
+    const takenOver = runEmployees.flatMap((sre) =>
+      sre.employee
+        ? rowsTheSwapTakesOver((sre.line_items || []) as Array<Record<string, unknown>>, sre.salary_type, sre.employee.salary_type).map(
+            (li) => ({ employee: `${sre.employee.first_name} ${sre.employee.last_name}`, line: li, message: rowTheSwapTakesOverMessage(li) }),
+          )
+        : [],
+    )
+    if (takenOver.length > 0) {
+      return {
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        details: {
+          reason: 'pay_type_swap_takes_over_line',
+          issues: takenOver.map(({ employee, message }) => `${employee}: ${message.sv}`),
+          salary_line_item_ids: takenOver.map(({ line }) => line.id),
+        },
+        messageSv: takenOver.map(({ employee, message }) => `${employee}: ${message.sv}`).join(' '),
+        messageEn: takenOver.map(({ employee, message }) => `${employee}: ${message.en}`).join(' '),
+      }
     }
   }
 
@@ -974,10 +1041,11 @@ export async function runSalaryCalculation(
   const hourlyKarensEmployees: string[] = []
   // Hourly totals entered on the run row that the calculation pays or
   // replaces by rule (8b2, entered-hours-warnings.ts), told from the sums the
-  // last calculation stored from the calendar; what this one stores, for the
-  // next (step 10).
+  // last calculation stored from the calendar, and those sums it clears
+  // because their days are gone; what this one stores, for the next (step 10).
   const enteredHoursWithoutDeviations: EnteredHoursPaidWithoutDeviations[] = []
   const enteredHoursReplaced: EnteredHoursReplacedByCalendar[] = []
+  const calendarHoursGone: CalendarHoursGone[] = []
   const storedFromCalendar = hoursFromCalendarOf(run.calculation_params)
   const hoursFromCalendar: Record<string, number> = {}
   let pricesHourlyPay = false
@@ -1015,23 +1083,26 @@ export async function runSalaryCalculation(
   const monthlyLineAmounts: Array<{ salaryRunEmployeeId: string; amount: number }> = []
   const derivedLineRows: Array<Record<string, unknown>> = []
   const lineFlagFixes: Array<{ id: string; itemType: SalaryLineItemType }> = []
-  const rosterWrites: Array<{ id: string; columns: Record<string, unknown> }> = []
+  // readAt: the row's updated_at as step 0 read it, which the write holds to (9e).
+  const rosterWrites: Array<{ id: string; readAt: string; columns: Record<string, unknown> }> = []
 
   // 8. Per-employee calculation: in memory, no reads and no writes.
   for (const sre of roster) {
     const emp = sre.employee
 
-    // 8-. The engine prices the employee's live pay type. A row whose
-    //     salary_type snapshot predates a switch between hourly and monthly
-    //     pay gets the snapshot and its Grundlön/Timlön display line brought
-    //     in line first (lib/salary/base-salary-line.ts, step 9a); the
-    //     branches below price the new line.
+    // 8-. The engine prices the employee's live pay type (on a correction
+    //     the payslip's own, step 3). A row whose salary_type snapshot
+    //     predates a switch between hourly and monthly pay gets its
+    //     Grundlön/Timlön display line brought in line first
+    //     (lib/salary/base-salary-line.ts, step 9a) and the snapshot with the
+    //     row (8g, 9e); the branches below price the new line.
     const staleSalaryType = Boolean(sre.salary_type && emp.salary_type && sre.salary_type !== emp.salary_type)
     // Given lines are never swapped: the snapshot alone follows the pay type (8g).
-    if (staleSalaryType && !payLinesAsGiven) staleSalaryTypeRows.push(sre)
+    const swapsBaseLine = staleSalaryType && !payLinesAsGiven
+    if (swapsBaseLine) staleSalaryTypeRows.push(sre)
     // The run's monthly salary under the live pay type. A row whose pay type
     // is stale never had one of its own (lib/salary/base-salary-line.ts), so
-    // it is priced from the employee's, the figure 9a writes back (crm#1337).
+    // it is priced from the employee's, the figure 9e writes back.
     const runMonthlySalary: number = staleSalaryType ? runMonthlySalaryFor(emp) : sre.monthly_salary
 
     // 8a. Derive absence line items from per-day records. The cutover karens
@@ -1130,6 +1201,13 @@ export async function runSalaryCalculation(
     //     For all employees (when premium rules exist), the same rows feed
     //     the shift-premium engine in 8z below.
     let derivedHoursWorked: number | null = null
+    // The total set on the run row. hours_worked can instead hold the
+    // calendar's sum an earlier calculation stored there (8g), which is no
+    // total: once none of its days is left in the window it pays nothing,
+    // and 8g clears it (entered-hours-warnings.ts).
+    const storedCalendarSum = holdsCalendarSum(sre, storedFromCalendar)
+    const enteredHours = storedCalendarSum ? 0 : Number(sre.hours_worked) || 0
+    let calendarSumGone = false
     // The hours step 8f prices: the period's own (calendar, or the total set
     // on the run row) and the late hours carried to the run.
     let pricedHours = 0
@@ -1152,6 +1230,7 @@ export async function runSalaryCalculation(
       const ownDays = employeeWorkedDays.filter((d) => !d.carried_to_run_id)
       const lateDays = employeeWorkedDays.filter((d) => d.carried_to_run_id)
       derivedHoursWorked = ownDays.reduce((sum, d) => roundOre(sum + Number(d.hours)), 0)
+      calendarSumGone = storedCalendarSum && derivedHoursWorked === 0
       const lateHours = lateDays.reduce((sum, d) => roundOre(sum + Number(d.hours)), 0)
       opLog.info('Derived hours_worked from calendar', {
         employeeId: emp.id,
@@ -1170,8 +1249,10 @@ export async function runSalaryCalculation(
       // One Timlön line with the total either way.
       // The rate and an account chosen on the line stay on it: the payslip
       // prints the à-pris, and the booking posts the line on its account.
-      pricedHours = roundOre((derivedHoursWorked > 0 ? derivedHoursWorked : Number(sre.hours_worked) || 0) + lateHours)
-      if (pricedHours > 0 && (emp.hourly_rate || 0) > 0) {
+      // A calendar's sum that 8g clears leaves the line showing hours no
+      // longer paid: it is refreshed too, to no hours.
+      pricedHours = roundOre((derivedHoursWorked > 0 ? derivedHoursWorked : enteredHours) + lateHours)
+      if ((pricedHours > 0 || calendarSumGone) && (emp.hourly_rate || 0) > 0) {
         const baseAmount =
           Math.round((emp.hourly_rate as number) * pricedHours * 100) / 100
         const currentLine = ((sre.line_items || []) as Array<Record<string, unknown>>).find(
@@ -1186,9 +1267,9 @@ export async function runSalaryCalculation(
             'Timlön' +
             lateDaysSuffix(
               lateDays.map((d) => d.work_date),
-              ownDays.length === 0 && !(Number(sre.hours_worked) > 0),
+              ownDays.length === 0 && !(enteredHours > 0),
             ),
-          quantity: pricedHours,
+          quantity: pricedHours > 0 ? pricedHours : null,
           unit_price: emp.hourly_rate,
           amount: baseAmount,
           ...payslipLineFlags('hourly_salary'),
@@ -1251,11 +1332,16 @@ export async function runSalaryCalculation(
     //      which the run that reads the days can pay again. Calendar days
     //      win over a total that differs, and 8g stores their sum in its
     //      place: named unless the stored figure is that sum from the last
-    //      calculation (a day corrected in the calendar since).
+    //      calculation (a day corrected in the calendar since). That sum
+    //      with none of its days left in the window is no total: unpaid and
+    //      cleared by 8g. Named when the run then pays no hours at all: late
+    //      days carried to it can be the same hours on their real dates.
     if (derivedHoursWorked !== null) pricesHourlyPay = true
+    if (calendarSumGone && pricedHours === 0) {
+      calendarHoursGone.push({ employee: employeeName, hours: roundOre(Number(sre.hours_worked)) })
+    }
     const calendarSum = calendarSumToRecord(sre, derivedHoursWorked, storedFromCalendar)
     if (calendarSum !== undefined) hoursFromCalendar[sre.id] = calendarSum
-    const enteredHours = Number(sre.hours_worked) || 0
     if (derivedHoursWorked !== null && enteredHours > 0) {
       if (isEmptyDeviationWindow(deviation)) {
         enteredHoursWithoutDeviations.push({ employee: employeeName, hours: enteredHours })
@@ -1881,19 +1967,35 @@ export async function runSalaryCalculation(
     // 8g. Queue the per-employee row. Mirrors calendar-derived hours into the
     //     hours_worked snapshot column so downstream code (reports, storno via
     //     correct/route) sees a consistent value. Only these columns are
-    //     written (step 9e): the inputs the calculation read, such as this
-    //     month's salary, keep whatever was stored meanwhile.
+    //     written (step 9e), and only onto the row as step 0 read it: an
+    //     input stored meanwhile, such as this month's salary, is kept, and
+    //     the calculation that missed it is refused.
     // Given lines: an hourly payslip's hours are the quantities on its Timlön rows.
+    // A calendar's sum whose days are all gone is cleared (8b2).
     const givenHours = payLinesAsGiven && hourlyPay ? givenBaseHours(manualRows) : null
     const snapshotHoursWorked =
       givenHours !== null
         ? givenHours
         : derivedHoursWorked !== null && derivedHoursWorked > 0
           ? derivedHoursWorked
-          : sre.hours_worked
+          : calendarSumGone
+            ? null
+            : sre.hours_worked
+    // Where they came from, written with them (entered-hours-warnings.ts): the
+    // calendar's sum, or a total given or cleared; kept hours keep their word.
+    const snapshotHoursFromCalendar =
+      givenHours !== null || calendarSumGone
+        ? false
+        : (derivedHoursWorked !== null && derivedHoursWorked > 0) || storedCalendarSum
+          ? true
+          : (sre.hours_worked_from_calendar ?? null)
     const rosterColumns = {
       salary_type: emp.salary_type,
+      // A swapped pay type's monthly salary, with the snapshot: step 9a
+      // swaps only the display line.
+      ...(swapsBaseLine ? { monthly_salary: runMonthlySalary } : {}),
       hours_worked: snapshotHoursWorked,
+      hours_worked_from_calendar: snapshotHoursFromCalendar,
       gross_salary: result.grossSalary,
       gross_deductions: result.grossDeductions,
       benefit_values: result.benefitValues,
@@ -1927,7 +2029,7 @@ export async function runSalaryCalculation(
       ytd_tax: roundOre((ytdByEmployee.get(sre.employee_id)?.tax || 0) + effectiveTax),
       ytd_net: ytdByEmployee.get(sre.employee_id)?.net === null ? null : roundOre((ytdByEmployee.get(sre.employee_id)?.net ?? 0) + effectiveNet),
     }
-    rosterWrites.push({ id: sre.id, columns: rosterColumns })
+    rosterWrites.push({ id: sre.id, readAt: sre.updated_at, columns: rosterColumns })
 
     // 8h. The engine's own 'semesterersattning' line item (derived on every
     //     calculate). Replaced by provenance, not by item_type: a
@@ -2026,41 +2128,81 @@ export async function runSalaryCalculation(
     }
   }
 
+  // 9-. The save begins (begin_salary_run_save): in one statement, while the
+  //     run is still a draft and every roster row is still as step 0 read
+  //     it, the run is held by a save token of this calculation's. A row
+  //     that moved since (an input write's clear, or another calculation of
+  //     the run that saved first), a row added or removed, or a run that left
+  //     draft (approved from draft meanwhile) refuses this calculation before
+  //     it writes anything: the clear has left the run stale, the other
+  //     calculation's figures stand, or the approved run keeps what it was
+  //     approved with. Every write below names the token (heldToSave) and is
+  //     refused once another save has taken the run over, and approval
+  //     refuses the run until the last write (10) clears the token: no
+  //     approval lands in the middle of this save. What lands on a roster
+  //     row after the begin meets the row's own save (9e).
+  const { data: saveToken, error: beginError } = await supabase.rpc('begin_salary_run_save', {
+    p_company_id: companyId,
+    p_salary_run_id: id,
+    p_roster: runEmployees.map((sre) => ({ id: sre.id, updated_at: sre.updated_at })),
+  })
+  if (beginError) {
+    return { ok: false, code: 'DATABASE_ERROR', details: beginError }
+  }
+  if (typeof saveToken !== 'string' || !saveToken) {
+    return { ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' }
+  }
+  const token: string = saveToken
+
   // 9. Write what the loop derived. Every employee was priced without a
   //    refusal, so from here the writes are the whole calculation: a handful
   //    of statements whatever the roster size, one update per roster row,
   //    and the per-employee display fixes that only touch rows when
-  //    something changed. Each write that
-  //    fails stops the calculation with DATABASE_ERROR and leaves the run in
-  //    draft without its totals, as a failure part-way through the old
-  //    per-employee loop did; the next calculation deletes and rewrites every
+  //    something changed. A failure from here on stops the calculation and
+  //    clears the run's calculation: the run can hold derived rows and
+  //    roster rows of this calculation beside an earlier one's, under an
+  //    earlier calculation's totals, so it reads stale until it is
+  //    calculated again, and the next calculation deletes and rewrites every
   //    derived row, so it repairs whatever a failed one left.
+  //    The clear holds to this save too: a save another calculation has
+  //    taken over (a later begin, finished or not) stops without it, since
+  //    the run is the other save's now.
+  const stopWriting = async (failure: RunSalaryCalculationResult): Promise<RunSalaryCalculationResult> => {
+    const takenOver = { ok: false as const, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' }
+    if (!failure.ok && saveTakenOver(failure.details)) return takenOver
+    const { error: clearError } = await heldToSave(
+      onlyOpenRuns(supabase.from('salary_run_employees').update({ ...calculationClearedColumn() })),
+      token,
+    )
+      .eq('salary_run_id', id)
+      .eq('company_id', companyId)
+    if (saveTakenOver(clearError)) return takenOver
+    return clearError ? { ok: false, code: 'DATABASE_ERROR', details: clearError } : failure
+  }
   //
-  // 9a. Stale pay-type snapshots: new Grundlön/Timlön line, old one deleted,
-  //     snapshot rewritten (lib/salary/base-salary-line.ts).
+  // 9a. Stale pay-type snapshots: old Grundlön/Timlön line deleted, new one
+  //     inserted (lib/salary/base-salary-line.ts). The snapshot itself is
+  //     rewritten with the row in 9e, still last.
   for (const sre of staleSalaryTypeRows) {
     const emp = sre.employee
     const hourly = emp.salary_type === 'hourly'
-    const { error: refreshError } = await refreshRunEmployeeSalaryType(supabase, {
+    const { error: refreshError } = await swapBaseSalaryLine(supabase, {
       companyId,
       salaryRunEmployeeId: sre.id,
       salaryType: emp.salary_type,
-      monthlySalary: runMonthlySalaryFor(emp),
       amount: hourly ? roundOre((emp.hourly_rate || 0) * (sre.hours_worked || 0)) : 0,
       quantity: hourly ? (sre.hours_worked ?? null) : null,
       unitPrice: hourly ? (emp.hourly_rate ?? null) : null,
-    })
+    }, heldToSaveOf(token))
     if (refreshError) {
-      return { ok: false, code: 'DATABASE_ERROR', details: refreshError }
+      return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: refreshError })
     }
   }
 
   // 9b. Grundlön amounts that changed. Display-only, so, as before, a failed
   //     update does not fail the calculation: the next one rewrites it.
   for (const { salaryRunEmployeeId, amount } of monthlyLineAmounts) {
-    await supabase
-      .from('salary_line_items')
-      .update({ amount })
+    await heldToSave(supabase.from('salary_line_items').update({ amount }), token)
       .eq('salary_run_employee_id', salaryRunEmployeeId)
       .eq('company_id', companyId)
       .eq('item_type', 'monthly_salary')
@@ -2068,12 +2210,13 @@ export async function runSalaryCalculation(
   //     Stored flags that were not the type's. Not display: the booking reads
   //     them, so a row that stays wrong fails the calculation.
   for (const { id: lineId, itemType } of lineFlagFixes) {
-    const { error: flagError } = await supabase
-      .from('salary_line_items')
-      .update({ ...payslipLineFlags(itemType) })
+    const { error: flagError } = await heldToSave(
+      supabase.from('salary_line_items').update({ ...payslipLineFlags(itemType) }),
+      token,
+    )
       .eq('id', lineId)
       .eq('company_id', companyId)
-    if (flagError) return { ok: false, code: 'DATABASE_ERROR', details: flagError }
+    if (flagError) return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: flagError })
   }
 
   // 9c. Delete every row the calculation derives, for the whole roster: the
@@ -2089,43 +2232,31 @@ export async function runSalaryCalculation(
     rosterRowIds.length === 0
       ? []
       : [
-          supabase
-            .from('salary_line_items')
-            .delete()
+          heldToSave(supabase.from('salary_line_items').delete(), token)
             .in('salary_run_employee_id', rosterRowIds)
             .eq('company_id', companyId)
             // Given lines: the absence and premium rows are the caller's, not derived.
             .in('item_type', payLinesAsGiven ? ['oresavrundning'] : [...DERIVED_ABSENCE_TYPES, ...DERIVED_PREMIUM_TYPES, 'oresavrundning']),
-          supabase
-            .from('salary_line_items')
-            .delete()
+          heldToSave(supabase.from('salary_line_items').delete(), token)
             .in('salary_run_employee_id', rosterRowIds)
             .eq('company_id', companyId)
             .not('source_benefit_id', 'is', null),
-          supabase
-            .from('salary_line_items')
-            .delete()
+          heldToSave(supabase.from('salary_line_items').delete(), token)
             .in('salary_run_employee_id', rosterRowIds)
             .eq('company_id', companyId)
             .not('source_recurring_line_id', 'is', null),
-          supabase
-            .from('salary_line_items')
-            .delete()
+          heldToSave(supabase.from('salary_line_items').delete(), token)
             .in('salary_run_employee_id', rosterRowIds)
             .eq('company_id', companyId)
             .not('source_pay_input_id', 'is', null),
-          supabase
-            .from('salary_line_items')
-            .delete()
+          heldToSave(supabase.from('salary_line_items').delete(), token)
             .in('salary_run_employee_id', rosterRowIds)
             .eq('company_id', companyId)
             .not('calculation_source', 'is', null),
           ...(hourlyLineRefreshIds.length === 0
             ? []
             : [
-                supabase
-                  .from('salary_line_items')
-                  .delete()
+                heldToSave(supabase.from('salary_line_items').delete(), token)
                   .in('salary_run_employee_id', hourlyLineRefreshIds)
                   .eq('company_id', companyId)
                   .eq('item_type', 'hourly_salary'),
@@ -2134,7 +2265,7 @@ export async function runSalaryCalculation(
   for (const statement of derivedRowDeletes) {
     const { error: deleteError } = await statement
     if (deleteError) {
-      return { ok: false, code: 'DATABASE_ERROR', details: deleteError }
+      return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: deleteError })
     }
   }
 
@@ -2142,9 +2273,9 @@ export async function runSalaryCalculation(
   //     order. Rows without a back-link or provenance column get NULL there,
   //     which is the column default.
   if (derivedLineRows.length > 0) {
-    const { error: insertError } = await supabase.from('salary_line_items').insert(derivedLineRows)
+    const { error: insertError } = await heldToSave(supabase.from('salary_line_items').insert(derivedLineRows), token)
     if (insertError) {
-      return { ok: false, code: 'DATABASE_ERROR', details: insertError }
+      return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: insertError })
     }
   }
 
@@ -2152,28 +2283,35 @@ export async function runSalaryCalculation(
   //     computed. Not an upsert: its insert half needs every NOT NULL
   //     column (employment_degree, monthly_salary) and its update half
   //     would then write back the values read at the start over an edit
-  //     made since. Ten at a time; the first failure in roster order is
-  //     reported and no further batch starts.
+  //     made since. Each update holds to the row's updated_at as step 0 read
+  //     it. A write to an input clears the calculation before and after it
+  //     writes (invalidate-calculation.ts), and a clear moves updated_at (the
+  //     sre_updated_at trigger), so a row cleared, edited or removed after
+  //     the read matches nothing and the calculation is refused. Ten at a
+  //     time; the first failure in roster order is reported and no further
+  //     batch starts.
   for (let offset = 0; offset < rosterWrites.length; offset += ROSTER_WRITE_CONCURRENCY) {
     const batch = rosterWrites.slice(offset, offset + ROSTER_WRITE_CONCURRENCY)
-    const results = await Promise.all(
-      batch.map(({ id: rowId, columns }) =>
-        supabase.from('salary_run_employees').update(columns).eq('id', rowId).eq('company_id', companyId),
-      ),
-    )
+    const results = await Promise.all(batch.map((write) => writeRosterRowAsRead(supabase, companyId, write, token)))
     const rosterError = results.find((r) => r.error)?.error
     if (rosterError) {
-      return { ok: false, code: 'DATABASE_ERROR', details: rosterError }
+      return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: rosterError })
+    }
+    if (results.some((r) => !r.data)) {
+      return stopWriting({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
     }
   }
 
-  // 10. Update run totals + freeze the calculation_params snapshot. The
-  //     company's calculation conventions ride along under
-  //     salary_calculation_policy so the run keeps the conventions it was
-  //     calculated with when the company changes them later.
+  // 10. Update run totals + freeze the calculation_params snapshot, the
+  //     save's last write: held to the save's token, which it clears, so the
+  //     run can be approved again. The company's calculation conventions
+  //     ride along under salary_calculation_policy so the run keeps the
+  //     conventions it was calculated with when the company changes them
+  //     later.
   const { data: updatedRun, error: updateError } = await supabase
     .from('salary_runs')
     .update({
+      save_token: null,
       total_gross: Math.round(totalGross * 100) / 100,
       total_tax: Math.round(totalTax * 100) / 100,
       total_net: Math.round(totalNet * 100) / 100,
@@ -2201,11 +2339,16 @@ export async function runSalaryCalculation(
     // intent is explicit at the SQL layer even if upstream code is later
     // refactored.
     .eq('company_id', companyId)
+    .eq('save_token', token)
     .select()
-    .single()
+    .maybeSingle()
 
   if (updateError) {
-    return { ok: false, code: 'DATABASE_ERROR', details: updateError }
+    return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: updateError })
+  }
+  if (!updatedRun) {
+    // Another calculation's save took the run over: its figures stand.
+    return { ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' }
   }
 
   // 11. Warnings: non-blocking annotations the caller should surface.
@@ -2267,6 +2410,7 @@ export async function runSalaryCalculation(
   }
   pushBilingual(enteredHoursWithoutDeviationsWarning(enteredHoursWithoutDeviations))
   pushBilingual(enteredHoursReplacedWarning(enteredHoursReplaced))
+  pushBilingual(calendarHoursGoneWarning(calendarHoursGone))
   if (unsentRegisteredLines.length > 0) {
     warnings.push(
       `Förmåner och stående lönerader läggs inte på en lönekörning vars lönerader kommer från ett annat system, och de här finns registrerade utan någon skickad rad av samma typ: ${unsentRegisteredLines.join(', ')}. ` +
@@ -2350,6 +2494,38 @@ export async function runSalaryCalculation(
     warnings,
     warningsEn: warnings.map((text, index) => englishAt.get(index) ?? text),
   }
+}
+
+/**
+ * Step 9e's write of one roster row, held to the row as the calculation read
+ * it: the update matches only while the row's updated_at is still `readAt`,
+ * and, given the save's token, only while that save still holds the run.
+ * No row back means the row was cleared, edited or removed since the read.
+ *
+ * The code can reach production before the migration that adds
+ * hours_worked_from_calendar (the migration job does not wait for the
+ * deploy). While PostgREST does not know the column, the row is written
+ * without it, as before it existed; a write that fails that way wrote nothing.
+ */
+export async function writeRosterRowAsRead(
+  supabase: SupabaseClient,
+  companyId: string,
+  write: { id: string; readAt: string; columns: Record<string, unknown> },
+  saveToken?: string,
+) {
+  const attempt = (columns: Record<string, unknown>) => {
+    const update = supabase.from('salary_run_employees').update(columns)
+    return (saveToken ? heldToSave(update, saveToken) : update)
+      .eq('id', write.id)
+      .eq('company_id', companyId)
+      .eq('updated_at', write.readAt)
+      .select('id')
+      .maybeSingle()
+  }
+  const saved = await attempt(write.columns)
+  if (!isMissingColumnError(saved.error) || !('hours_worked_from_calendar' in write.columns)) return saved
+  const { hours_worked_from_calendar: _unknownColumn, ...columns } = write.columns
+  return attempt(columns)
 }
 
 /**

@@ -22,9 +22,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre, sumOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import { hintedRefusalCode } from '@/lib/errors/get-structured-error'
 import { listExpenseClaimsAwaitingPayout } from './expense-claim-payout-state'
-import { invalidateRunCalculation } from './invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
 import { payslipLineFlags } from './line-item-roles'
+import { runNoLongerOpen, whileRunOpen } from './open-run'
 import {
   assertRunDraft,
   resolveRunEmployee,
@@ -119,16 +121,26 @@ export async function addOpenExpenseClaimsToPayslip(
   const invalidated = await invalidateRunCalculation(supabase, args.companyId, { salaryRunEmployeeId: sre.data.id })
   if (invalidated) return invalidated
 
-  const { data: created, error } = await supabase
-    .from('salary_line_items')
-    .insert(rows)
-    .select(LINE_COLUMNS)
+  // In claim id order: salary_line_items_bank_payment_hold locks each claim
+  // as its line goes in, and create_expense_payout_payment_order locks them
+  // in that order too, so the two never wait on each other in a circle.
+  const inClaimOrder = [...rows].sort((a, b) =>
+    a.source_expense_claim_id < b.source_expense_claim_id ? -1 : a.source_expense_claim_id > b.source_expense_claim_id ? 1 : 0,
+  )
+  const { data: created, error } = await whileRunOpen(supabase.from('salary_line_items').insert(inClaimOrder)).select(LINE_COLUMNS)
   if (error) {
     if ((error as { code?: string }).code === '23505') {
       return { ok: false, code: 'EXPENSE_CLAIM_ALREADY_ON_PAYSLIP' }
     }
+    const status = runNoLongerOpen(error)
+    if (status) return { ok: false, code: 'SALARY_RUN_LINE_NOT_DRAFT', details: { current_status: status } }
+    // A bank payment took one of the claims after the list was read
+    // (salary_line_items_bank_payment_hold): it is paid through the bank.
+    const hinted = hintedRefusalCode(error)
+    if (hinted) return { ok: false, code: hinted }
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
+  await invalidateRunCalculationAgain(supabase, args.companyId, { salaryRunEmployeeId: sre.data.id })
 
   const lines = (created ?? []) as unknown as ExpenseClaimLineRow[]
   return {

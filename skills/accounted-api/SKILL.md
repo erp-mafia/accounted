@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 530 endpoints.
+  pagination, scopes), and all 536 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,7 +225,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 530 operations. Paths are shown without
+API version `2026-05-12`, 536 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -607,7 +607,7 @@ GET /companies/{companyId}/cash-accounts : List bank/cash accounts with the bank
 POST /companies/{companyId}/cash-accounts : Create a bank account by hand (no bank connection), with the payee details invoices print, or a company card [scope:companies:write risk:low idempotent dry-run]
 PATCH /companies/{companyId}/cash-accounts/{id} : Edit a bank account: verifikationsserie, payee details, name, or turn it on/off [scope:companies:write risk:medium idempotent dry-run reversible]
 POST /companies/{companyId}/cash-accounts/{id}/set-primary : Make a bank account the company's primary [scope:companies:write risk:medium idempotent dry-run reversible]
-POST /companies/{companyId}/cash-accounts/change-ledgers : Change which 19xx ledger account bank accounts book on from now on [scope:companies:write risk:medium idempotent dry-run reversible]
+POST /companies/{companyId}/cash-accounts/change-ledgers : Change which ledger account bank accounts book on from now on (19xx, or a company card liability account) [scope:companies:write risk:medium idempotent dry-run reversible]
 PUT /companies/{companyId}/cash-accounts/payee-defaults : Choose which bank account invoices in a currency tell the customer to pay to [scope:companies:write risk:medium idempotent dry-run reversible]
 POST /companies/{companyId}/imports/bank : Import a bank-file (CSV / Excel / XML / CAMT053) [scope:transactions:write risk:medium idempotent]
 POST /companies/{companyId}/imports/bank/{id}/undo : Undo a bank file import: delete the rows it created that are still unbooked [scope:transactions:write risk:high idempotent dry-run]
@@ -676,7 +676,7 @@ POST /companies/{companyId}/webshop-orders/book-day : Book a store's orders and 
 GET /companies/{companyId}/webshop-orders/oss-underlag : Underlag for the OSS declaration (unionsordningen): a quarter's sales to consumers in other EU countries, per country and VAT rate, in euro [scope:reports:read risk:low idempotent]
 ```
 
-### Employees (43)
+### Employees (48)
 
 Full detail: [references/employees.md](references/employees.md)
 
@@ -708,6 +708,9 @@ GET /companies/{companyId}/mileage-trips : List körjournal trips (mileage log) 
 POST /companies/{companyId}/mileage-trips : Log a körjournal trip (mileage log entry) [scope:payroll:write risk:low idempotent dry-run]
 POST /companies/{companyId}/mileage-trips/book : Book milersättning for a period: every draft körjournal trip in it as one verifikat [scope:bookkeeping:write risk:medium idempotent dry-run]
 GET /companies/{companyId}/salary/absence-days : List every employee's absence days [scope:payroll:read risk:low idempotent]
+GET /companies/{companyId}/salary/absence-requests : List the absence employees reported that waits for a decision [scope:payroll:read risk:low idempotent]
+POST /companies/{companyId}/salary/absence-requests/{id}/decision : Approve or reject absence an employee reported [scope:payroll:write risk:medium idempotent dry-run]
+GET /companies/{companyId}/salary/cycle : The month's payroll as a checklist: what is done, what is next, who acts and by when [scope:payroll:read risk:low idempotent]
 GET /companies/{companyId}/salary/fora-report : The Fora monthly report for a payment month: each coded worker, their FOK code and the pay Fora is told about [scope:payroll:read risk:low idempotent]
 GET /companies/{companyId}/salary/pay-inputs : List the company's pay inputs [scope:payroll:read risk:low idempotent]
 PUT /companies/{companyId}/salary/pay-inputs : Send pay inputs (OB, overtime, bonus, traktamente) for any employees [scope:payroll:write risk:low idempotent dry-run reversible]
@@ -724,9 +727,11 @@ PATCH /companies/{companyId}/salary/settings : Partially update the company payr
 POST /companies/{companyId}/salary/vacation-liability/reconcile : Book the semesterlöneskuld at its computed value on a date: the difference to 2920/2940 as one verifikat [scope:payroll:write risk:medium idempotent dry-run]
 POST /companies/{companyId}/salary/vacation-year-close : Close a vacation year (semesterberedning + arsavslut) [scope:payroll:write risk:high idempotent dry-run]
 GET /companies/{companyId}/salary/worked-days : List every employee's worked days [scope:payroll:read risk:low idempotent]
+GET /companies/{companyId}/salary/worked-hours-reports : List the hours employees reported that wait for a decision [scope:payroll:read risk:low idempotent]
+POST /companies/{companyId}/salary/worked-hours-reports/{id}/decision : Approve or reject hours an employee reported [scope:payroll:write risk:medium idempotent dry-run]
 ```
 
-### Salary runs (26)
+### Salary runs (27)
 
 Full detail: [references/salary-runs.md](references/salary-runs.md)
 
@@ -755,6 +760,7 @@ POST /companies/{companyId}/salary-runs/{id}/payment-file : Generate the bank pa
 GET /companies/{companyId}/salary-runs/{id}/payment-files : List the archived bank payment files of a salary run [scope:payroll:read risk:low idempotent]
 GET /companies/{companyId}/salary-runs/{id}/payslips/{employeeId}/pdf : Download one employee's payslip as PDF [scope:payroll:read risk:low idempotent]
 POST /companies/{companyId}/salary-runs/{id}/revert : Send a salary run in review back to draft so it can be edited [scope:payroll:write risk:low idempotent dry-run reversible]
+GET /companies/{companyId}/salary-runs/{id}/review : Check a salary run before approval: what changed per employee and why, and what to look at [scope:payroll:read risk:low idempotent]
 POST /companies/{companyId}/salary-runs/{id}/send-payslips : Send the employees on an approved salary run their payslip: a secure email link, or the PDF to their Kivra or Billo mailbox [scope:payroll:write risk:medium idempotent dry-run]
 POST /companies/{companyId}/salary-runs/{id}/unapprove : Recall the approval of a salary run (approved back to review) [scope:payroll:write risk:medium idempotent dry-run reversible]
 ```

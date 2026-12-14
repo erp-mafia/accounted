@@ -1,6 +1,17 @@
 import { cn } from '@/lib/utils'
 
 /**
+ * A menu link answers its click (NavLink.tsx): while the next page loads (the
+ * `data-nav-pending` mark inside the link) or the page already showing
+ * refreshes (`data-refreshing` on the link), the row dims to half. The dim
+ * waits 150ms, so a page that opens at once never flickers, and lifts as soon
+ * as the page is there. One look for the rail, the area sidebar and the phone
+ * tab bar.
+ */
+export const NAV_LINK_BUSY_CLASS =
+  'transition-[color,background-color,opacity] duration-150 data-[refreshing]:opacity-50 data-[refreshing]:delay-150 has-[[data-nav-pending]]:opacity-50 has-[[data-nav-pending]]:delay-150'
+
+/**
  * The look of a row in the area sidebar: 30px, 6px radius, 13px in the strong ink, a 10px gap after the
  * icon, the active row on the selected wash. Shared by the area
  * rows (AreaSidebar) and the Inställningar area's section rows (SettingsRail),
@@ -12,7 +23,8 @@ export function navRowClass(active: boolean, opts?: { quiet?: boolean; disabled?
     opts?.disabled
       ? 'cursor-not-allowed text-muted-foreground/60'
       : cn(
-          'transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/70',
+          NAV_LINK_BUSY_CLASS,
+          'focus-visible:ring-2 focus-visible:ring-ring/70',
           active
             ? 'bg-secondary text-strong'
             : opts?.quiet

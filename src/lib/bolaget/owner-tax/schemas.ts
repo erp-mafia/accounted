@@ -22,7 +22,7 @@ export const K10InputsBody = z
     saved_dividend_space: AMOUNT.nullish().describe('Sparat utdelningsutrymme brought forward from your K10 for the year before.'),
     cost_basis_override: AMOUNT.nullish().describe('Your omkostnadsbelopp for the shares held at the start of the year; null clears it.'),
     payroll_base_override: AMOUNT.nullish().describe('The löneunderlag when it differs from the payroll here (subsidiaries, state-subsidised pay); null clears it.'),
-    own_pay_override: AMOUNT.nullish().describe('Your and your närståendes cash pay from the company the year before; null clears it.'),
+    own_pay_override: AMOUNT.nullish().describe('The highest cash pay you or a närstående had from the company the year before: one person\'s pay, not the sum (IL 57:16, the 50 times cap); null clears it.'),
     other_holdings_pct: z
       .number()
       .min(0)

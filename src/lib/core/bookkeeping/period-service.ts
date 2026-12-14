@@ -3,6 +3,7 @@ import { eventBus } from '@/lib/events'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { validatePeriodDuration } from '@/lib/bookkeeping/validate-period-duration'
+import { previousSystemEntries } from '@/lib/bookkeeping/imported-entries'
 import { fiscalYearName, nextFiscalYearRange, type FiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { addDaysIso, hasEnded, todayIsoStockholm } from '@/lib/dates/iso'
 import { countUnbookedBankTransactions } from '@/lib/transactions/unbooked'
@@ -474,7 +475,9 @@ export async function assertPeriodExternallyClosable(
   // bokslutsverifikat leaves 3xxx-8xxx untransferred and the next year
   // without IB (BFL 5-6 kap), with no clean way back once locked.
   // "Migrated" is read from the ledger itself. The period passes when it
-  // contains SIE-imported verifikat (source_type='import'), or when it holds
+  // contains SIE-imported verifikat (source_type='import') that no mailed SIE
+  // file brought: a cash register mailing its days books the year here
+  // (lib/bookkeeping/imported-entries.ts). Or when it holds
   // no verifikat at all (year closed elsewhere, never imported here), or
   // when its native verifikat touch balance-sheet accounts only AND the
   // next period already carries its IB. That third leg is the migrated
@@ -485,11 +488,8 @@ export async function assertPeriodExternallyClosable(
   // this leg existed the year could not be closed by any path. A native
   // balance-sheet-only year whose next period lacks IB stays refused: there
   // the normal year-end works and is what carries the balances forward.
-  const { count: importedCount, error: importedError } = await supabase
-    .from('journal_entries')
-    .select('id', { count: 'exact', head: true })
+  const { count: importedCount, error: importedError } = await previousSystemEntries(supabase, 'id', { count: 'exact', head: true })
     .eq('company_id', companyId)
-    .eq('source_type', 'import')
     .gte('entry_date', period.period_start)
     .lte('entry_date', period.period_end)
   if (importedError) {

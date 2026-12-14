@@ -15,7 +15,7 @@ import type { AccountMapping, ImportResult, MigrationDocumentation, OpeningBalan
   SIEVoucher } from './types'
 import { legacyNotices } from './notices'
 import { openingBalanceSplitRefusedNotice, type OpeningBalanceSplitRefusal } from './sie-object-balances'
-import { buildSIEVatDefaults } from './account-sync'
+import { buildSIEAccountNames, buildSIEVatDefaults } from './account-sync'
 import { isoDay, sweepBankRowsAfterSIEImport } from './sie-post-import-sweep'
 import { diagnoseUntransferredResults, learnFromCompletedSIEImport, vouchersForLearning } from './sie-import-learning'
 import { booksMatchFilePreviousYear, continuityNotices, diagnoseCarriedForwardDifferences,
@@ -86,8 +86,7 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
     })))
   }
   if (options.updateAccountNames !== false) {
-    const names = [...new Map(mappings.filter(m => m.sourceAccount === m.targetAccount && m.sourceName.trim())
-      .map(m => [m.targetAccount,m.sourceName.trim()])).entries()].map(([account_number,name]) => ({account_number,name}))
+    const names = [...buildSIEAccountNames(mappings)].map(([account_number,name]) => ({account_number,name}))
     for (let n = 0; n < names.length; n += 100) {
       if (Date.now() > deadline) return false
       if (completed.has(SIE_CHECKPOINTS.names+n/100)) continue

@@ -30,6 +30,7 @@ import type { SalaryRun } from '@/types'
 import { salaryRunStatusDisplay } from '@/lib/salary/run-status-display'
 import { AbsenceRequestsPanel } from '@/components/salary/AbsenceRequestsPanel'
 import { WorkedHoursReportsPanel } from '@/components/salary/WorkedHoursReportsPanel'
+import { PayrollCycleSection } from '@/components/salary/PayrollCycleSection'
 
 /** Runs the landing lists before the "Visa alla" line: a year of months. */
 const RUNS_SHOWN = 12
@@ -283,7 +284,15 @@ export default function SalaryPage() {
           <EmptyState icon={UsersIcon} title={t('onboarding_title')} description={t('onboarding_description')} />
         )
       ) : (
-        <div>
+        <div className="space-y-8">
+          {/* The month's payroll as a checklist (payroll plan, phase 1): what
+              is done, the step to take now, who takes it and by when. */}
+          <PayrollCycleSection
+            refreshKey={runs.map((run) => `${run.id}:${run.status}`).join(',')}
+            onStartRun={() => startRun(defaultChoice)}
+            canWrite={canWrite}
+          />
+          <div>
           {runs.length === 0 ? (
             canWrite ? (
               <div className="animate-fade-in">
@@ -383,14 +392,17 @@ export default function SalaryPage() {
               )}
             </div>
           )}
+          </div>
         </div>
       )}
 
       {/* Absence employees reported through their own login: renders only
-          while something waits for a decision. */}
-      <AbsenceRequestsPanel canWrite={canWrite} />
-      {/* Hours employees reported through their own login, likewise. */}
-      <WorkedHoursReportsPanel canWrite={canWrite} />
+          while something waits for a decision. The checklist links here. */}
+      <div id="rapporterat" className="scroll-mt-16 space-y-8 empty:hidden">
+        <AbsenceRequestsPanel canWrite={canWrite} />
+        {/* Hours employees reported through their own login, likewise. */}
+        <WorkedHoursReportsPanel canWrite={canWrite} />
+      </div>
     </div>
   )
 }

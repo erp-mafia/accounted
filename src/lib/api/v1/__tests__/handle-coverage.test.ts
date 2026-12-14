@@ -137,6 +137,7 @@ describe('path parameter typing', () => {
     expect(Object.fromEntries(Object.entries(typing).sort(([a], [b]) => a.localeCompare(b)))).toEqual({
       'accounts/:accountKey': null,
       'accounts/:number': null,
+      'absence-requests/:id': null,
       'accrual-schedules/:id': 'accrual_schedule',
       'agreements/:id': null,
       'assets/:id': 'asset',
@@ -179,6 +180,7 @@ describe('path parameter typing', () => {
       'measures/:measureId': null,
       'merges/:mergeId': null,
       'unexplained/:checkId': null,
+      'worked-hours-reports/:id': null,
       'operations/:id': 'operation',
       'owner-loans/:id': null,
       'owners/:partyId': null,

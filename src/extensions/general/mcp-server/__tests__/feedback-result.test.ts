@@ -1,19 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eventBus } from '@/lib/events/bus'
+import { getStructuredError } from '@/lib/errors/get-structured-error'
 import { tools } from '../server'
 
 /**
  * crm#1336: a relayed report becomes a support ticket whose reply is mailed
- * to the user the connection acts as. The result must tell the agent to let
- * that person know, so our reply is not a surprise.
+ * to the user the connection acts as. The tool says so before the call, sends
+ * such a report only with that person's yes (user_approved), and the result
+ * says again where the reply goes.
  */
 const feedback = tools.find((t) => t.name === 'gnubok_feedback')!
 let actor = 0
-const call = (args: Record<string, unknown>) =>
-  feedback.execute(args, 'company-a', 'user-a', {} as never, { type: 'api_key', id: `key-result-${++actor}` } as never) as Promise<{
-    recorded: boolean
-    message: string
-  }>
+type Result = { recorded: boolean; message: string }
+/** A call as an agent makes it, with exactly the arguments given. */
+const callAs = (actorId: string, args: Record<string, unknown>) =>
+  feedback.execute(args, 'company-a', 'user-a', {} as never, { type: 'api_key', id: actorId } as never) as Promise<Result>
+const bare = (args: Record<string, unknown>) => callAs(`key-result-${++actor}`, args)
+/** The same call after the person said yes. */
+const call = (args: Record<string, unknown>) => bare({ user_approved: true, ...args })
 
 describe('gnubok_feedback result: tell the user when the report goes to the team', () => {
   beforeEach(() => {
@@ -96,5 +100,91 @@ describe('gnubok_feedback result: tell the user when the report goes to the team
     const result = await call({ context: 'A tool description misled me.' })
     expect(result.message).not.toContain('Tell the user')
     expect(result.message).toContain('product-team triage')
+  })
+})
+
+describe('gnubok_feedback: a report that becomes a support case needs the person\'s yes', () => {
+  let delivered: Array<{ context: string }>
+
+  beforeEach(() => {
+    eventBus.clear()
+    vi.stubEnv('AGENT_FEEDBACK_RELAY', 'true')
+    vi.stubEnv('SUPPORT_RECIPIENT_EMAIL', 'support@example.test')
+    delivered = []
+    eventBus.on('agent.feedback', (payload) => {
+      delivered.push(payload)
+    })
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('says before the call what a report sets off, and takes the yes as a required input', () => {
+    expect(feedback.description).toContain('support case for this company')
+    expect(feedback.description).toContain('the person gets the answer by e-mail')
+    expect(feedback.description).toContain('first quote the report to them and get their yes (user_approved=true)')
+    const schema = feedback.inputSchema as { properties: Record<string, unknown>; required: string[] }
+    expect(schema.properties.user_approved).toEqual({ type: 'boolean' })
+    expect(schema.required).toEqual(['context', 'user_approved'])
+  })
+
+  it.each([
+    ['without user_approved', {}],
+    ['with user_approved false', { user_approved: false }],
+    // Only the boolean true is a yes: a client that sends strings gets no pass.
+    ['with user_approved "true"', { user_approved: 'true' }],
+  ])('refuses a report %s, and sends nothing', async (_name, approval) => {
+    const refusal = await bare({ context: 'A tool returned an empty list for a period that has sales.', ...approval }).catch((err: unknown) => err)
+    expect(refusal).toMatchObject({ code: 'FEEDBACK_NEEDS_USER_APPROVAL' })
+    expect(delivered).toEqual([])
+  })
+
+  it('tells the agent in the refusal to ask the person and call again', async () => {
+    const refusal = await bare({ context: 'A tool description misled me.' }).catch((err: unknown) => err)
+    const envelope = getStructuredError(refusal)
+    expect(envelope).toMatchObject({
+      code: 'FEEDBACK_NEEDS_USER_APPROVAL',
+      retryable: false,
+      remediation: { tool: 'gnubok_feedback', args: { user_approved: true } },
+    })
+    expect(envelope.message_en).toContain('support case with Accounted in this company\'s name')
+    expect(envelope.message_en).toContain('by e-mail to the Accounted user this connection belongs to')
+    expect(envelope.message_en).toContain('Ask the person first')
+    expect(envelope.message_en).toContain('Call again with user_approved=true only after they said yes')
+    expect(envelope.message_sv).toContain('Fråga personen först')
+  })
+
+  it('sends the same report once the person said yes: the refusal did not use up the rate limit', async () => {
+    const report = { context: 'A tool returned an empty list for a period that has sales.', suggestion: 'Say which filter emptied it.' }
+    await expect(callAs('key-asks-first', report)).rejects.toMatchObject({ code: 'FEEDBACK_NEEDS_USER_APPROVAL' })
+    const result = await callAs('key-asks-first', { ...report, user_approved: true })
+    expect(result.recorded).toBe(true)
+    expect(result.message).toContain('support case for this company')
+    expect(delivered).toHaveLength(1)
+    expect(delivered[0]).toMatchObject(report)
+  })
+
+  it('refuses praise that carries a suggestion (it is relayed too), and a neutral report', async () => {
+    await expect(bare({ context: 'Worked well.', sentiment: 'positive', suggestion: 'Add a dry run to X.' })).rejects.toMatchObject({
+      code: 'FEEDBACK_NEEDS_USER_APPROVAL',
+    })
+    await expect(bare({ context: 'The list is sorted by date.', sentiment: 'neutral' })).rejects.toMatchObject({
+      code: 'FEEDBACK_NEEDS_USER_APPROVAL',
+    })
+    expect(delivered).toEqual([])
+  })
+
+  it('takes praise without a suggestion as it is: it is only logged, never a support case', async () => {
+    const result = await bare({ context: 'Worked well.', sentiment: 'positive' })
+    expect(result.recorded).toBe(true)
+    expect(result.message).toContain('product-team triage')
+    expect(delivered).toHaveLength(1)
+  })
+
+  it('asks for no yes where no report becomes a support case (the relay is off)', async () => {
+    vi.stubEnv('AGENT_FEEDBACK_RELAY', '')
+    const result = await bare({ context: 'A tool description misled me.' })
+    expect(result.recorded).toBe(true)
+    expect(delivered).toHaveLength(1)
   })
 })

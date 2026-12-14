@@ -385,6 +385,133 @@ describe('runDocumentJobs', () => {
     await expect(run()).rejects.toThrow('claim failed: boom')
   })
 
+  describe('with workers side by side', () => {
+    /** Steps that wait until released, the way a read or a model call waits on its provider. */
+    const waitingSteps = () => {
+      let running = 0
+      let most = 0
+      const waiting: (() => void)[] = []
+      mocked(extractDocument).mockImplementation(async () => {
+        most = Math.max(most, ++running)
+        await new Promise<void>((resolve) => waiting.push(resolve))
+        running--
+        return { status: 'extracted', schemaType: 'generic', reviewFields: [] }
+      })
+      /** Releases the waiting steps, and the ones the workers start next, until none is left. */
+      const releaseAll = async () => {
+        for (;;) {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          if (waiting.length === 0) return
+          waiting.splice(0).forEach((resolve) => resolve())
+        }
+      }
+      return { most: () => most, waiting: () => waiting.length, releaseOne: () => waiting.shift()?.(), releaseAll }
+    }
+    const extracts = (n: number) => Array.from({ length: n }, (_, i) => job({ id: `job-${i + 1}`, document_id: `doc-${i + 1}`, kind: 'extract' }))
+
+    it('runs as many jobs at once as there are workers, and every due job once', async () => {
+      claim(...extracts(10))
+      const steps = waitingSteps()
+      const running = run({ workers: 4 })
+      await vi.waitFor(() => expect(steps.waiting()).toBe(4))
+      // Four claimed and running, none settled: the other six wait in the queue, unclaimed.
+      expect(due).toHaveLength(6)
+      await steps.releaseAll()
+      await expect(running).resolves.toEqual({ claimed: 10, done: 10, failed: 0 })
+      expect(steps.most()).toBe(4)
+      expect(extractDocument).toHaveBeenCalledTimes(10)
+      // Each worker's last claim found nothing due: 10 jobs and 4 empty claims.
+      expect(rpc.mock.calls.filter(([name]) => name === 'claim_document_jobs')).toHaveLength(14)
+    })
+
+    it('runs one job at a time without the option, as before', async () => {
+      claim(...extracts(3))
+      const steps = waitingSteps()
+      const running = run()
+      await vi.waitFor(() => expect(steps.waiting()).toBe(1))
+      expect(due).toHaveLength(2)
+      await steps.releaseAll()
+      await expect(running).resolves.toEqual({ claimed: 3, done: 3, failed: 0 })
+      expect(steps.most()).toBe(1)
+    })
+
+    it('stops every worker on an outage the workers meet together, before it spends the attempts of the queue', async () => {
+      const outage = { status: 'error', reason: 'provider_unavailable: 503 Bedrock is unable to process your request.' }
+      claim(...Array.from({ length: 12 }, (_, i) => job({ id: `job-${i + 1}`, document_id: `doc-${i + 1}`, kind: 'classify' })))
+      mocked(classifyDocument).mockResolvedValue(outage)
+      const summary = await run({ workers: 4 })
+      // The count is the run's, not each worker's: four workers stop when three jobs in a row have failed between them.
+      expect(summary.done).toBe(0)
+      expect(summary.claimed).toBeLessThanOrEqual(4 + 2)
+      expect(due!.length).toBeGreaterThanOrEqual(6)
+      expect(log.warn).toHaveBeenCalledWith('document jobs stopped: the reader or the model provider failed jobs in a row', expect.objectContaining({ claimed: summary.claimed }))
+    })
+
+    it('stops claiming when a claim fails, settles the job still running, then throws', async () => {
+      claim(...extracts(2))
+      const steps = waitingSteps()
+      let claims = 0
+      rpc.mockImplementation((name: string, args: { p_batch_size?: number }) => {
+        if (name !== 'claim_document_jobs') return queuedRpc(name, args)
+        // The first claim hands out a job; the second worker's claim fails while that job runs.
+        return Promise.resolve(++claims === 1 ? { data: due!.splice(0, 1), error: null } : { data: null, error: { message: 'boom' } })
+      })
+      const running = run({ workers: 2 })
+      const outcome = running.then(() => 'resolved', (err: Error) => err.message)
+      await vi.waitFor(() => expect(steps.waiting()).toBe(1))
+      expect(claims).toBe(2)
+      await steps.releaseAll()
+      await expect(outcome).resolves.toBe('claim failed: boom')
+      // The running job was settled before the run threw, and no worker claimed again after the failure.
+      expect(findCalls('document_jobs', 'update')).toEqual([[{ status: 'done', result: 'extracted generic', last_error: null, locked_at: null, locked_by: null }]])
+      expect(claims).toBe(2)
+      expect(due).toHaveLength(1)
+    })
+
+    it('stops every worker when a job throws out of its settling, and throws once the jobs still running are settled', async () => {
+      claim(...extracts(4))
+      const steps = waitingSteps()
+      const outcome = run({ workers: 2 }).then(() => 'resolved', (err: Error) => err.message)
+      await vi.waitFor(() => expect(steps.waiting()).toBe(2))
+      // Both writes that would settle the first job throw (a lost connection), so the job cannot be settled and its worker fails.
+      const from = mock.supabase.from
+      const lost = () => {
+        throw new Error('socket closed')
+      }
+      from.mockImplementationOnce(lost).mockImplementationOnce(lost)
+      steps.releaseOne()
+      await vi.waitFor(() => expect(from).toHaveBeenCalledTimes(2))
+      await steps.releaseAll()
+      await expect(outcome).resolves.toBe('socket closed')
+      // The other worker settled its job and claimed nothing after the failure.
+      expect(findCalls('document_jobs', 'update')).toEqual([[{ status: 'done', result: 'extracted generic', last_error: null, locked_at: null, locked_by: null }]])
+      expect(due).toHaveLength(2)
+    })
+
+    it('runs no more than eight jobs at once in the process, whatever the runs that overlap in it ask for', async () => {
+      claim(...extracts(14))
+      const steps = waitingSteps()
+      const both = Promise.all([run({ workers: 6 }), run({ workers: 6 })])
+      await vi.waitFor(() => expect(steps.waiting()).toBe(8))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      // Twelve workers asked; the four past the cap ended without claiming, and their jobs wait in the queue.
+      expect(steps.waiting()).toBe(8)
+      expect(due).toHaveLength(6)
+      await steps.releaseAll()
+      const [first, second] = await both
+      expect(first.claimed + second.claimed).toBe(14)
+      expect(first.done + second.done).toBe(14)
+      expect(steps.most()).toBe(8)
+    })
+
+    it('starts no job past the deadline in any worker', async () => {
+      claim(...extracts(5))
+      mocked(extractDocument).mockResolvedValue({ status: 'extracted', schemaType: 'generic', reviewFields: [] })
+      await expect(run({ workers: 4, deadlineAt: 10, now: () => 100 })).resolves.toEqual({ claimed: 0, done: 0, failed: 0 })
+      expect(rpc.mock.calls.filter(([name]) => name === 'claim_document_jobs')).toHaveLength(0)
+    })
+  })
+
   it('fails jobs abandoned on their last attempt before claiming, and reports them as an error', async () => {
     enqueue({ data: [job({ id: 'dead-1', attempts: 5 }), job({ id: 'dead-2', company_id: 'co-2', attempts: 5 })] })
     enqueue({ data: [] })

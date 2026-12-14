@@ -152,7 +152,8 @@ function toast({ ...props }: Toast) {
       ...props,
       // The one place a toast gets its time on screen: a plain confirmation
       // leaves sooner, errors and toasts with a button keep the full time
-      // (toast-duration.ts). An explicit duration from the caller wins.
+      // and get more for a long text (toast-duration.ts). An explicit
+      // duration from the caller wins.
       duration: props.duration ?? toastDurationMs({
         variant: props.variant,
         title: props.title,

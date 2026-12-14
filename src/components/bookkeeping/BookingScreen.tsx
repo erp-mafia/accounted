@@ -20,6 +20,7 @@ import { BookingChecksLine, useFigurePointing } from '@/components/bookkeeping/B
 import { useDocumentReadingFigures, useDocumentRecord } from '@/components/bookkeeping/use-document-record'
 import DocumentUploadZone from '@/components/bookkeeping/DocumentUploadZone'
 import type { UploadedFile } from '@/components/bookkeeping/DocumentUploadZone'
+import { viewableUnderlag } from '@/components/bookkeeping/underlag-pane'
 import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookkeeping/InboxDocumentPicker'
 import { useHeldUnderlag } from '@/components/transactions/use-held-underlag'
 import { bankRowInitialLines } from '@/components/transactions/bank-row-lines'
@@ -683,12 +684,13 @@ function TransactionBooking({
 
 function VoucherBooking({ onDone }: { onDone: () => void }) {
   const t = useTranslations('booking_screen')
-  // The form keeps its own upload zone and links the files after posting
-  // (as in NewJournalEntryDialog); the screen shows the first one beside it
-  // and lets a file dropped anywhere on it reach that zone.
+  // The form keeps its own upload zone and inbox picks and links them after
+  // posting (as in NewJournalEntryDialog); the screen shows the first one
+  // beside it and lets a file dropped anywhere on it reach that zone.
   const dropSurfaceRef = useRef<HTMLDivElement>(null)
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([])
-  const shown = uploadedFiles.find((f) => f.status === 'uploaded' && f.id)
+  const [pickedInboxDocs, setPickedInboxDocs] = useState<AvailableInboxDoc[]>([])
+  const shown = viewableUnderlag(uploadedFiles, pickedInboxDocs)[0]
   const record = useDocumentRecord(shown?.id ?? null)
   const reading = useDocumentReadingFigures(shown?.id ?? null)
   const figures = useMemo(() => checkFigures(reading, underlagFigures(record)), [reading, record])
@@ -708,7 +710,7 @@ function VoucherBooking({ onDone }: { onDone: () => void }) {
           shown?.id ? (
             <DocumentViewerPane
               documentId={shown.id}
-              mime={shown.file.type || null}
+              mime={shown.mime}
               fileName={shown.fileName}
               className={VIEWER_CLASS}
               highlight={figureRegion(record, pointing.figure)}
@@ -722,6 +724,7 @@ function VoucherBooking({ onDone }: { onDone: () => void }) {
               onPage
               onEntryCreated={() => onDone()}
               onUploadedFilesChange={setUploadedFiles}
+              onPickedInboxDocsChange={setPickedInboxDocs}
               uploadDropSurfaceRef={dropSurfaceRef}
               beforeActions={(draft) => <BookingChecksLine checks={bookingChecks(draft, figures)} />}
             />

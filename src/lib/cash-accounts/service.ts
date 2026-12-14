@@ -7,6 +7,7 @@ import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { syncMappedAccounts } from '@/lib/import/account-sync'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 import { ledgersWithPostedLines, pickKeeper, type TwinCandidate } from '@/lib/cash-accounts/twins'
+import { cardRowOfAccount } from '@/lib/cash-accounts/card-ledger'
 import {
   bankLedgerName,
   defaultLedgerForCurrency,
@@ -952,8 +953,15 @@ export async function resolvePsd2LedgerAccount(
       // (company_id, ledger_account) UNIQUE constraint.
       const matches = ((data ?? []) as Array<TwinCandidate & Pick<CashAccount, 'iban' | 'currency'>>)
         .filter(row => physicalAccountKey(row) === wanted && !exclude.has(row.ledger_account))
-      let match: TwinCandidate | null = matches[0] ?? null
-      if (matches.length > 1) {
+      // A company card that carries the IBAN is the account (a card the bank
+      // connection reads, lib/cash-accounts/ledger-change.ts): a renewal or a
+      // reconnect keeps it a card, whatever history a bank row left with the
+      // same IBAN holds, and on the card the account step's save holds it to
+      // (cardRowOfAccount). The database holds a member to the same rule
+      // (promote_psd2_cash_account).
+      const card = cardRowOfAccount(matches)
+      let match: TwinCandidate | null = card ?? matches[0] ?? null
+      if (!card && matches.length > 1) {
         // Twin rows left by a broken reconnect: land on the row with the
         // bookkeeping history instead of whichever PostgREST returned first.
         // A group already split across two posted ledgers has no keeper; rank

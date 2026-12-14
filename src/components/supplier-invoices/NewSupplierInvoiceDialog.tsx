@@ -35,6 +35,8 @@ interface Props {
   prefillAccount?: string | null
   /** With an inbox item: a credit note registered on its own, its read amounts put below zero. */
   asCredit?: boolean
+  /** Without an inbox item: a supplier chosen before the dialog opened (NewSupplierInvoiceForm's initialSupplierId). */
+  initialSupplierId?: string | null
 }
 
 // Width caps at the space left of a docked agent sheet so the form's right
@@ -88,6 +90,7 @@ export default function NewSupplierInvoiceDialog({
   onCreated,
   prefillAccount = null,
   asCredit = false,
+  initialSupplierId = null,
 }: Props) {
   const t = useTranslations('supplier_invoice_editor')
 
@@ -196,6 +199,7 @@ export default function NewSupplierInvoiceDialog({
                 settleWith={settleWith}
                 prefillAccount={prefillAccount}
                 asCredit={asCredit}
+                initialSupplierId={initialSupplierId}
                 onCreated={onCreated}
                 onCancel={() => onOpenChange(false)}
                 onUnderlagDocument={setUploadedDocumentId}

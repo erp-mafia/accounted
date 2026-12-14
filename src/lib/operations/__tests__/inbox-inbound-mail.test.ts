@@ -71,11 +71,13 @@ describe('inbox-items.list-inbound-mail: run', () => {
           kind_hint: 'receipt',
           tag_conflict: false,
           outcome: 'attachments',
-          attachment_count: 2,
+          attachment_count: 3,
           inbox_item_id: null,
           attachments: [
             { id: 'att-1', outcome: 'duplicate', inbox_item_id: 'item-1', reason: 'duplicate_content' },
             { id: 'att-2', outcome: 'rejected', inbox_item_id: 'item-2', reason: 'unsupported_type', mime: 'application/zip' },
+            // An SIE file: no inbox item, a proposal.
+            { id: 'att-3', outcome: 'proposed', reason: 'sie_file', pending_operation_id: 'op-1' },
           ],
           // An older event's extra key: not part of the answer.
           custom_domain: false,
@@ -106,11 +108,12 @@ describe('inbox-items.list-inbound-mail: run', () => {
         kind_hint: 'receipt',
         tag_conflict: false,
         outcome: 'attachments',
-        attachment_count: 2,
+        attachment_count: 3,
         inbox_item_id: null,
         attachments: [
-          { attachment_id: 'att-1', outcome: 'duplicate', inbox_item_id: 'item-1', reason: 'duplicate_content', mime: null },
-          { attachment_id: 'att-2', outcome: 'rejected', inbox_item_id: 'item-2', reason: 'unsupported_type', mime: 'application/zip' },
+          { attachment_id: 'att-1', outcome: 'duplicate', inbox_item_id: 'item-1', pending_operation_id: null, reason: 'duplicate_content', mime: null },
+          { attachment_id: 'att-2', outcome: 'rejected', inbox_item_id: 'item-2', pending_operation_id: null, reason: 'unsupported_type', mime: 'application/zip' },
+          { attachment_id: 'att-3', outcome: 'proposed', inbox_item_id: null, pending_operation_id: 'op-1', reason: 'sie_file', mime: null },
         ],
       },
       {

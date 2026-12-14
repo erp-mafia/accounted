@@ -745,6 +745,36 @@ describe('planRegisterUpsert: late days', () => {
     })
   })
 
+  it.each([
+    ['paid by the hour in October: refused', 'hourly', false],
+    ['paid monthly in October too: taken', 'monthly', true],
+  ] as const)(
+    "judges a late sick day carried to a correction by the pay type the corrected month was paid on, monthly, not the employee's hourly pay today (%s)",
+    async (_label, october, taken) => {
+      mock.enqueue({
+        data: [
+          BOOKED_OCTOBER,
+          { ...DRAFT_NOVEMBER, status: 'corrected' },
+          { ...DRAFT_NOVEMBER, id: 'run-nov-correction', corrects_run_id: 'run-nov' },
+        ],
+      })
+      mock.enqueue({ data: [] })
+      mock.enqueue({
+        data: [
+          { salary_run_id: 'run-nov-correction', salary_type: 'monthly', employee: { salary_type: 'hourly' } },
+          { salary_run_id: 'run-oct', salary_type: october, employee: { salary_type: 'hourly' } },
+        ],
+      })
+      mock.enqueue({ data: { status: 'generated' } }) // the period's declaration
+      mock.enqueue({ data: [{ is_completed: false }] }) // its AGI deadline
+      mock.enqueue(HAND_DEDUCTION) // the paid November's payslip
+      mock.enqueue({ data: { salary_calculation_policy: {} } })
+      const result = await upsert(['2026-10-19'], { carriedToRunId: 'run-nov-correction', absenceType: 'sick' })
+      if (taken) expect(carriedTo(result)).toEqual({ '2026-10-19': 'run-nov-correction' })
+      else expect(result).toMatchObject({ ok: false, details: { reason: 'pay_type_changed', period_salary_run: { salary_run_id: 'run-oct' } } })
+    },
+  )
+
   it('refuses late absence from a period that paid the employee nothing, and takes the hours worked then', async () => {
     mock.enqueue({ data: [BOOKED_OCTOBER, DRAFT_NOVEMBER] })
     mock.enqueue({ data: [] })

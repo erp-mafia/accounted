@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { SIEJobMappingsSchema } from '@/lib/api/schemas'
 import { isAretsResultatAccount, isResultatkonto } from '@/lib/bookkeeping/bas-data/result-accounts'
-import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 import { mappingsToMap } from '@/lib/import/account-mapper'
 import type { SIEJob } from '@/lib/import/sie-job-contract'
 import { applySIEFiscalYear, readSIEJobSource } from '@/lib/import/sie-jobs'
@@ -226,7 +226,7 @@ export async function loadBalanceFileYears(
 ): Promise<Map<string, BalanceFileYearReading>> {
   const found = new Map<string, BalanceFileYearReading>()
   if (years.length === 0) return found
-  const { data, error } = await whereSieImportInPlace(
+  const { data, error } = await whereMigrationImportInPlace(
     supabase
       .from('sie_imports')
       .select('id, company_id, fiscal_period_id, filename, job_state, manifest, file_storage_path, file_hash')

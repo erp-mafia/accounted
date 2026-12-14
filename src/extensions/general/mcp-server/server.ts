@@ -250,6 +250,8 @@ import { assessRegisteredPayee, payeeAlertWarning } from '@/lib/payments/payee-r
 import { eventBus } from '@/lib/events/bus'
 import type { EventPayload } from '@/lib/events/types'
 import { agentFeedbackRecipient, isRelayWorthy } from '@/lib/events/handlers/agent-feedback-relay-handler'
+import { registeredOfficeUnlikeRegister } from '@/lib/company/registered-office'
+import { REGISTERED_OFFICE_ORIGIN, registeredOfficeRegisterWarning } from '@/lib/company/registered-office-warning'
 import {
   explainVatTreatment,
   lineLeavesServicesAbroad,
@@ -1458,6 +1460,35 @@ function registryError(code: string): Error {
 }
 
 /**
+ * The säte an annual report prints, beside its validation: where the stored
+ * value comes from, and the register's säte when that is another one (the
+ * same warning a settings save that typed it answers). The report itself
+ * never asks the register; this one best-effort question at validation
+ * (registeredOfficeUnlikeRegister: a deadline, never a throw) is where an
+ * agent checks the document before a version is locked, and it changes
+ * nothing in the validation.
+ */
+async function registeredOfficeCheck(company: { org_number: string; registered_office: string | null }) {
+  const value = company.registered_office?.trim() || null
+  const register = await registeredOfficeUnlikeRegister(company.org_number, value)
+  return {
+    value,
+    origin: REGISTERED_OFFICE_ORIGIN,
+    ...(value && register ? { differs_from_register: registeredOfficeRegisterWarning(value, register) } : {}),
+  }
+}
+
+/**
+ * gnubok_feedback's refusal of a report that would become a support case
+ * while the call does not carry the person's yes. Both sentences and the next
+ * step are the registry's.
+ */
+function feedbackNeedsUserApproval(): Error {
+  const code = 'FEEDBACK_NEEDS_USER_APPROVAL'
+  return codedRefusal(code, getErrorEntry(code)?.message_en ?? code)
+}
+
+/**
  * gnubok_send_invoice's refusal of a document it does not email
  * (emailSendRefusal), as the agent reads it. An issued one says where to see
  * its email attempts and how it can still reach the customer.
@@ -1859,8 +1890,10 @@ export interface McpTool {
   // cost nothing in tools/list (payload-size.bench.test.ts): the unknown-
   // argument guard (arg-guard.ts) lets exactly these through: preview_token
   // on the generated staging writes (operation-tools.ts), which the dry-run
-  // answer that hands the token out announces, and a renamed argument's old
-  // spelling (gnubok_create_voucher's acknowledge_warnings). Never serialized.
+  // answer that hands the token out announces, a renamed argument's old
+  // spelling (gnubok_create_voucher's acknowledge_warnings), and the workplace
+  // fields of the two employee tools (EMPLOYEE_WORKPLACE_ARGS), which
+  // gnubok_get_employee names. Never serialized.
   undeclaredArgs?: readonly string[]
   // visibility ['app']: a tool only an MCP Apps view calls (isViewOnlyTool).
   _meta?: { ui: { resourceUri?: string; visibility?: Array<'model' | 'app'> } }
@@ -6429,6 +6462,11 @@ const GRANTS_SWITCHED_OFF_HOW =
 const INBOX_EARLIER_NAME_NOTE =
   'The address still carries an earlier company name and keeps working. An owner or admin gets one with the current name in Accounted: Inkorg, Lägg till brevlåda (the + by Brevlådor), "Skapa en med nuvarande namn". The old address keeps receiving, so suppliers can switch at their own pace. No tool changes the address.'
 
+// The employee's tjänsteställe for the AGI (fält 245, 246, 060), taken by the
+// two employee tools without being listed: gnubok_get_employee, which the
+// update tool says to call first, shows them under employment by these names.
+const EMPLOYEE_WORKPLACE_ARGS = ['workplace_street', 'workplace_city', 'workplace_several', 'arbetsstallenummer'] as const
+
 /**
  * The VOUCHER_NEEDS_CONFIRMATION codes a gnubok_create_voucher call confirms:
  * acknowledged_warnings, the one name every door uses (v1, the app, the
@@ -8857,38 +8895,38 @@ export const tools: McpTool[] = [
   {
     name: 'gnubok_feedback',
     title: 'Send Agent Feedback',
-    description: 'Report agent-side feedback: missing tool, wrong description, skill gap, or a positive signal. Goes to event_log for product-team triage. Rate-limited 1/min/key.',
+    // A report about a skill belongs here too (skill_slug); the search finds
+    // the tool by it without the description spending words on it.
+    keywords: ['skill gap', 'support', 'supportärende', 'felrapport'],
+    // What a report sets off is said here, where an agent decides to call:
+    // told only in the result, one agent filed a report the person had not
+    // agreed to and learned afterwards that it opens a support case answered
+    // by e-mail. The words are paid for on this tool (the field descriptions
+    // the field names already carry), so tools/list keeps its size.
+    description: 'Report a missing tool, misleading description or wrong result to Accounted\'s support. It becomes a support case for this company and the person gets the answer by e-mail: first quote the report to them and get their yes (user_approved=true). Bare praise is only logged.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
         context: {
           type: 'string',
-          description: 'What you tried and what blocked you or worked well. Max 2000 chars.',
+          description: 'What happened: ids, expected vs actual. Max 2000 chars.',
         },
         sentiment: {
           type: 'string',
           enum: ['positive', 'negative', 'neutral'],
           description: 'Default: negative.',
         },
-        suggestion: {
-          type: 'string',
-          description: 'Optional concrete suggestion, e.g. "add a tool for X".',
-        },
-        tool_name: {
-          type: 'string',
-          description: 'Tool it concerns.',
-        },
-        skill_slug: {
-          type: 'string',
-          description: 'Skill it concerns.',
-        },
+        suggestion: { type: 'string' },
+        tool_name: { type: 'string' },
+        skill_slug: { type: 'string' },
         upvote: {
           type: 'boolean',
-          description: 'true: the user said the community/ skill_slug worked.',
+          description: 'The user said the community/ skill_slug worked.',
         },
+        user_approved: { type: 'boolean' },
       },
-      required: ['context'],
+      required: ['context', 'user_approved'],
     },
     outputSchema: {
       type: 'object',
@@ -8909,18 +8947,46 @@ export const tools: McpTool[] = [
       if (!context) throw badArgument('context', 'context is required')
       if (context.length > 2000) throw badArgument('context', 'context is too long (max 2000 chars)')
 
-      const sentiment = ((args.sentiment as string | undefined) ?? 'negative') as 'positive' | 'negative' | 'neutral'
+      // An upvote is praise: only a sentiment the agent states makes it
+      // anything else. Left at the report's default it went to the desk as a
+      // negative report, and the person who had said "it worked" got a reply.
+      const upvote = args.upvote === true
+      const sentiment = ((args.sentiment as string | undefined) ?? (upvote ? 'positive' : 'negative')) as 'positive' | 'negative' | 'neutral'
       const suggestion = (args.suggestion as string | undefined)?.trim() || null
       const toolName = (args.tool_name as string | undefined)?.trim() || null
       const skillSlug = (args.skill_slug as string | undefined)?.trim() || null
+      if (upvote && !skillSlug?.startsWith('community/')) throw codedError('VALIDATION_ERROR', 'upvote needs the community/ skill_slug it is for')
+
+      const payload: EventPayload<'agent.feedback'> = {
+        context,
+        sentiment,
+        suggestion,
+        toolName,
+        skillSlug,
+        sessionId: actor?.sessionId ?? null,
+        actorType: actor?.type ?? 'api_key',
+        actorId: actor?.id ?? null,
+        actorLabel: actor?.label ?? null,
+        userId,
+        companyId,
+      }
+
+      // A relayed report becomes a support ticket in the company's name,
+      // answered by e-mail to the user this connection acts as (the relay's
+      // replyTo): a person who never heard of the report got our reply out of
+      // the blue (crm#1336). So it is sent only with that person's yes, and
+      // refused before anything is saved or counted, so the call that comes
+      // back with the yes does everything once. What is never relayed (praise
+      // without a suggestion, an upvote, every report where the relay is off)
+      // is only logged and needs no yes.
+      const relayed = agentFeedbackRecipient() !== null && isRelayWorthy(payload)
+      if (relayed && args.user_approved !== true) throw feedbackNeedsUserApproval()
 
       // "Fungerade det?" at the end of a community flow: a yes is the user's
       // upvote, saved like the one on the Agentinstruktioner page, before the
       // telemetry rate limit (the upsert is idempotent, and the vote must not
       // be lost to it). A no records nothing: there is no "does not work" score.
-      const upvote = args.upvote === true
-      if (upvote) {
-        if (!skillSlug?.startsWith('community/')) throw codedError('VALIDATION_ERROR', 'upvote needs the community/ skill_slug it is for')
+      if (upvote && skillSlug) {
         const saved = await recordCommunityFeedback(supabase, { companyId, userId, slug: skillSlug, vote: true })
         if (!saved) throw codedError('NOT_FOUND', `Community skill not found: ${skillSlug}`)
       }
@@ -8939,19 +9005,6 @@ export const tools: McpTool[] = [
       }
       feedbackRateLimit.set(rateKey, now)
 
-      const payload: EventPayload<'agent.feedback'> = {
-        context,
-        sentiment,
-        suggestion,
-        toolName,
-        skillSlug,
-        sessionId: actor?.sessionId ?? null,
-        actorType: actor?.type ?? 'api_key',
-        actorId: actor?.id ?? null,
-        actorLabel: actor?.label ?? null,
-        userId,
-        companyId,
-      }
       // Waited for before the answer, up to FEEDBACK_EMIT_WAIT_MS: emitted
       // after the response (after()) only, an invocation killed in between
       // lost the report although the agent had just been told it was sent.
@@ -8981,25 +9034,20 @@ export const tools: McpTool[] = [
         if (waitTimer) clearTimeout(waitTimer)
       }
 
-      // A relayed report becomes a support ticket answered by e-mail to the
-      // user this connection acts as (the relay's replyTo), so a person who
-      // never heard of the report got our reply out of the blue (crm#1336).
-      // The result tells the agent to say so; the description stays as it
-      // is, since it ships in every tools/list.
-      const relayed = agentFeedbackRecipient() !== null && isRelayWorthy(payload)
+      // The result says again where the reply goes, for the agent to pass on.
       if (!settled) {
         // Not confirmed yet: under way, never "sent".
         return {
           recorded: false,
           message: relayed
-            ? 'Being sent to the Accounted team: it was not confirmed within 10 seconds and finishes on its own, so do not send it again. Tell the user you reported this: the team may reply by e-mail to the address of the Accounted user this connection belongs to.'
+            ? 'Being sent to the Accounted team as a support case: it was not confirmed within 10 seconds and finishes on its own, so do not send it again. Tell the user: support answers by e-mail to the address of the Accounted user this connection belongs to.'
             : 'Being recorded for product-team triage: it was not confirmed within 10 seconds and finishes on its own, so do not send it again.',
         }
       }
       if (relayed) {
         return {
           recorded: true,
-          message: 'Sent to the Accounted team as a support ticket. Tell the user now that you reported this: the team may reply by e-mail to the address of the Accounted user this connection belongs to.',
+          message: 'Sent to the Accounted team as a support case for this company. Tell the user it is sent: support answers by e-mail to the address of the Accounted user this connection belongs to.',
         }
       }
       return {
@@ -9650,8 +9698,8 @@ export const tools: McpTool[] = [
         // once, in the call every session starts with.
         feedback_channel: {
           tool: 'gnubok_feedback',
-          when: 'A tool is missing, a description misled you, a result looks wrong, or something worked unusually well.',
-          include: 'context (what you tried, ids, expected vs actual), suggestion, and tool_name. Rate-limited 1/min/key: batch a session\'s findings into one call.',
+          when: 'A tool is missing, a description misled you or a result looks wrong. Ask the user first: the report becomes a support case for this company and Accounted\'s support answers them by e-mail. Quote what you will send, and send it only after their yes. Praise without a suggestion is only logged and needs no yes.',
+          include: 'context (what you tried, ids, expected vs actual), suggestion, tool_name, and user_approved=true once the user has said yes. Rate-limited 1/min/key: batch a session\'s findings into one call.',
         },
       }
     },
@@ -23243,7 +23291,7 @@ export const tools: McpTool[] = [
         throw Object.assign(
           codedRefusal('AGI_INCOMPLETE_DATA', gap.message, {
             description:
-              'details.missing_fields names what is missing. kontaktperson (namn), telefon and e-post are tax_contact_name, tax_contact_phone and tax_contact_email; set them, then stage gnubok_generate_agi again. organisationsnummer is set under Settings in the web app.',
+              'details.missing_fields names what is missing; details.invalid_fields names those of them whose value Skatteverket\'s schema refuses (the message says what is wrong). kontaktperson (namn), telefon and e-post are tax_contact_name, tax_contact_phone and tax_contact_email; set them, then stage gnubok_generate_agi again. organisationsnummer is set under Settings in the web app.',
             tool: 'gnubok_update_company_settings',
           }),
           { details: gap.toRefusalDetails() },
@@ -24552,15 +24600,16 @@ export const tools: McpTool[] = [
   {
     name: 'gnubok_create_employee',
     keywords: ['anställd', 'ny anställd', 'personal'],
+    undeclaredArgs: EMPLOYEE_WORKPLACE_ARGS,
     title: 'Create Employee',
-    description: 'Stage a new employee; once approved, attach to a salary run.',
+    description: 'Stage a new employee; once approved, add to a salary run.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
         first_name: { type: 'string' },
         last_name: { type: 'string' },
-        personnummer: { type: 'string', description: '12 digits (YYYYMMDDNNNN). Encrypted at staging.' },
+        personnummer: { type: 'string', description: 'YYYYMMDDNNNN, encrypted at staging' },
         employee_number: { type: 'string' },
         employment_type: { type: 'string', enum: ['employee', 'company_owner', 'board_member'] },
         personnel_category: { type: 'string', enum: ['arbetare', 'tjansteman'], description: 'arbetare 70xx, tjansteman 72xx (default)' },
@@ -24569,8 +24618,8 @@ export const tools: McpTool[] = [
         employment_start: { type: 'string' },
         employment_end: { type: 'string' },
         employment_degree: { type: 'number', description: '1-100 (default 100)' },
-        hours_per_week: { type: 'number', description: 'Default 40; drives hourly divisor' },
-        workdays_per_week: { type: 'number', description: 'Default 5; drives daily divisor, vacation days off' },
+        hours_per_week: { type: 'number', description: 'Default 40' },
+        workdays_per_week: { type: 'number', description: 'Default 5; sets vacation days off' },
         salary_type: { type: 'string', enum: ['monthly', 'hourly'] },
         monthly_salary: { type: 'number', description: 'Required unless salary_type is hourly, which needs hourly_rate' },
         hourly_rate: { type: 'number' },
@@ -24582,22 +24631,23 @@ export const tools: McpTool[] = [
         clearing_number: { type: 'string' },
         bank_account_number: { type: 'string' },
         vacation_rule: { type: 'string', enum: ['procentregeln', 'sammaloneregeln', 'semesterersattning', 'none'] },
-        vacation_days_per_year: { type: 'number', description: 'Paid days/year, min 25 unless rule none; keep 25 on a short week' },
-        vacation_pay_rate: { type: ['number', 'null'], description: 'CBA semesterlön fraction 0.12-0.30 (0.135 = 13.5 %); null = statutory' },
+        vacation_days_per_year: { type: 'number', description: 'Min 25 unless rule none; keep 25 on a short week' },
+        semestertillagg_rate: { type: 'number', description: 'Sammalöneregeln: of månadslön per paid day; default 0.0043' },
+        vacation_pay_rate: { type: ['number', 'null'], description: 'CBA 0.12-0.30; sammalöneregeln: of variable pay; null = statutory' },
         email: { type: 'string' },
         phone: { type: 'string' },
         address_line1: { type: 'string' },
         postal_code: { type: 'string' },
         city: { type: 'string' },
-        vaxa_stod_eligible: { type: 'boolean', description: 'Never lowers avgifter: apply to Skatteverket for the refund' },
+        vaxa_stod_eligible: { type: 'boolean', description: 'Never lowers avgifter: apply to Skatteverket for refund' },
         vaxa_stod_start: { type: 'string' },
         vaxa_stod_end: { type: 'string' },
         regional_support: { type: 'boolean', description: 'Works only at a fast driftställe in a stödområde' },
         jamkning_percentage: { type: 'number', description: 'Requires both dates' },
         jamkning_valid_from: { type: 'string' },
         jamkning_valid_to: { type: 'string' },
-        extra_tax_amount: { type: 'integer', description: 'Requested extra tax, kr per run on top of table tax' },
-        extra_tax_percentage: { type: 'number', description: 'Or requested total tax %: max(table tax, % of pay)' },
+        extra_tax_amount: { type: 'integer', description: 'Requested extra tax, kr per run' },
+        extra_tax_percentage: { type: 'number', description: 'Or total tax %: max(table tax, % of pay)' },
         default_dimensions: {
           type: 'object',
           additionalProperties: { type: 'string' },
@@ -24677,6 +24727,7 @@ export const tools: McpTool[] = [
   {
     name: 'gnubok_update_employee',
     keywords: ['anställd', 'ändra anställd', 'personal'],
+    undeclaredArgs: EMPLOYEE_WORKPLACE_ARGS,
     title: 'Update Employee',
     description: 'Stage an employee update; null clears; personnummer immutable. gnubok_get_employee first.',
     inputSchema: {
@@ -24707,17 +24758,18 @@ export const tools: McpTool[] = [
         clearing_number: { type: ['string', 'null'] },
         bank_account_number: { type: ['string', 'null'] },
         vacation_rule: { type: 'string', enum: ['procentregeln', 'sammaloneregeln', 'semesterersattning', 'none'] },
-        vacation_days_per_year: { type: 'number', description: 'Paid days/year, min 25 unless rule none; keep 25 on a short week' },
+        vacation_days_per_year: { type: 'number', description: 'Min 25 unless rule none; keep 25 on a short week' },
+        semestertillagg_rate: { type: 'number' },
         vacation_pay_rate: { type: ['number', 'null'] },
         email: { type: ['string', 'null'] },
         phone: { type: ['string', 'null'] },
         address_line1: { type: ['string', 'null'] },
         postal_code: { type: ['string', 'null'] },
         city: { type: ['string', 'null'] },
-        is_active: { type: 'boolean', description: 'false deactivates (row kept), true reactivates' },
+        is_active: { type: 'boolean', description: 'false deactivates (row kept)' },
         // The refusal (EMPLOYEE_SAMMALONEREGELN_DEGREE_CHANGED) explains it.
         sammaloneregeln_kollektivavtal_confirmed: { type: 'boolean' },
-        vaxa_stod_eligible: { type: 'boolean', description: 'Never lowers avgifter: apply to Skatteverket for the refund' },
+        vaxa_stod_eligible: { type: 'boolean', description: 'Never lowers avgifter: apply to Skatteverket for refund' },
         vaxa_stod_start: { type: ['string', 'null'] },
         vaxa_stod_end: { type: ['string', 'null'] },
         regional_support: { type: 'boolean' },
@@ -24729,7 +24781,7 @@ export const tools: McpTool[] = [
         default_dimensions: {
           type: 'object',
           additionalProperties: { type: 'string' },
-          description: 'Dims bag {sie_dim_no: kod eller namn} on salary cost lines; replaces the bag, {} clears',
+          description: 'Dims bag {sie_dim_no: kod eller namn}; replaces the bag, {} clears',
         },
       },
       required: ['employee_id'],
@@ -24779,6 +24831,13 @@ export const tools: McpTool[] = [
       if (!parsedPatch.success) {
         throw fieldValidationError('Invalid employee update', zodFieldIssues(parsedPatch.error, patch))
       }
+      // Stage the values the schema gives, as the app and v1 write them: it
+      // trims a workplace address or an employee number and uppercases a
+      // FORA id, and the database checks refuse the raw form at approval.
+      const normalised = parsedPatch.data as Record<string, unknown>
+      for (const key of Object.keys(patch)) {
+        if (key in normalised) patch[key] = normalised[key]
+      }
 
       // The executor's update in dry run: the merged-state rules every update
       // door runs (salary amount, tax table, Växa-stöd, jämkning #2058, bank
@@ -24824,7 +24883,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_set_employee_opening_balances',
     keywords: ['anställd', 'ingående saldo', 'semesterdagar'],
     title: 'Set Employee Opening Balances (Cutover)',
-    description: 'Stage payroll cutover state per employee: YTD gross/tax/net (ytd_net null = unknown), vacation pools as of vacation_as_of_date (Betalda, Sparade per år, Obetalda, Förskott, Extra betalda), semesterlöneskuld and förskottsskuld SEK, karens adjustment. Locked after a booked run.',
+    description: 'Stage payroll cutover per employee: YTD gross/tax/net (ytd_net null = unknown), vacation pools as of vacation_as_of_date, semesterlöneskuld and förskottsskuld SEK, karens. After a booked run only Förskott and förskottsskuld change; with no row cutover_date sets their year.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -30763,6 +30822,7 @@ export const tools: McpTool[] = [
           model.eligibility,
           model.company_id,
         ),
+        comparison_figures: model.comparison_figures ?? null,
       }
     },
   },
@@ -30803,6 +30863,7 @@ export const tools: McpTool[] = [
         profile: model.profile,
         eligibility: model.eligibility,
         validation: model.validation,
+        registered_office: await registeredOfficeCheck(model.report.company),
       }
     },
   },

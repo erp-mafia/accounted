@@ -8,7 +8,7 @@
  * The token IS the authentication on the public surface, so it is treated as
  * a credential: 32 random bytes, sha256-hashed at rest (the clear token exists
  * only in the URL and the mail that carried it), valid 7 days, consumed when
- * the accounts are selected. The public routes read the row with the service
+ * the account choice is saved. The public routes read the row with the service
  * role and act as the person who sent the link (bank_connections.user_id);
  * the personnummer the firmatecknare types goes to the bank and is never
  * stored.
@@ -27,9 +27,10 @@ import { createServiceClient } from '@/lib/supabase/server'
 export const BANK_CONNECT_INVITE_TTL_DAYS = 7
 
 /**
- * Selecting the accounts consumes the link, but the same sitting still has
- * calls to make: Svea's second consent, the first sync, the verification
- * form. Those follow-up routes keep answering for this long after consumption.
+ * Saving the account choice consumes the link (the select for most banks, the
+ * poll for Svea's second consent), but the same sitting still has calls to
+ * make: the first sync, the verification form. Those follow-up routes keep
+ * answering for this long after consumption.
  */
 export const CONSUMED_INVITE_GRACE_MS = 2 * 60 * 60 * 1000
 

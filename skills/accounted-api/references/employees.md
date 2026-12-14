@@ -377,6 +377,7 @@ Partial update of an employee. Only the fields supplied in the body are changed:
 - is_active only decides whether the employee is on active rosters and picked up by NEW salary runs. Reactivating does not add the employee to a salary run that already exists: add them to a draft run with POST /salary-runs/{id}/employees. A run also leaves out an employee whose employment_end is before the pay period, active or not.
 - personnummer in the body is ignored by this endpoint. To change it you must DELETE and recreate.
 - salary_type changes require the matching salary field in the same request: switching to monthly without monthly_salary returns 400.
+- A new monthly_salary also reaches the draft salary runs whose payslip still holds the old one; a salary set on a run (PATCH /salary-runs/{id}/employees/{employeeId}) is kept. A correction run keeps the monthly salary its corrected month was paid: set another one on the correction itself. Its hourly_rate and employment_degree are still read from the employee when it is calculated.
 - A cleared field is checked against the stored row: nulling monthly_salary on a monthly employee, tax_table_number on an A-skatt employee without sidoinkomst, vaxa_stod_start while Växa-stöd is on, or only one of clearing_number/bank_account_number returns 400. To end an ongoing employment set employment_end; to reopen it send employment_end: null.
 - tax_table_number changes only take effect on future salary runs; runs already in `review` or beyond use a frozen snapshot.
 - extra_tax_amount and extra_tax_percentage are exclusive: setting one while the other is stored returns 400, so send the other as null in the same PATCH. A draft run picks the change up at its next calculation.
@@ -1095,6 +1096,7 @@ Returns the opening balances set for a mid-year migration (YTD gross/tax/net, th
 **Pitfalls:**
 - 404 NOT_FOUND when no opening balances have been set: distinct from an all-zeros row.
 - locked_by_run_id names the booked run that froze the row; correcting that run unlocks it.
+- advance_only=true: the row was added after the first booked run and holds only the förskott pool and the förskottsskuld; every other figure reads as no cutover.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -1122,6 +1124,7 @@ Response `200`:
     vacation_advance_days_remaining: number,
     vacation_extra_paid_days_remaining: number,
     opening_advance_vacation_debt: number,
+    advance_only: boolean,
     locked: boolean,
     locked_by_run_id: string | null
   },
@@ -1161,7 +1164,7 @@ Example response `200`:
 **Set an employee's payroll cutover opening balances.**
 `scope:payroll:write · risk:medium · idempotent · dry-run · reversible`
 
-Full-replace upsert of the cutover state: YTD gross/tax/net for the cutover year, the vacation pools in the previous system's own terms (vacation_paid_days_remaining = Betalda, vacation_saved_days_by_year = Sparade per år, vacation_unpaid_days_remaining = Obetalda, vacation_advance_days_remaining = Förskott, vacation_extra_paid_days_remaining = Extra betalda), paid days already taken this vacation year, vacation_as_of_date (the day those pools are struck per), opening semesterlöneskuld SEK (+avgifter), opening_advance_vacation_debt (förskottsskuld SEK), and karens periods not covered by imported absence rows. cutover_date must be the first of a month in the current or previous year, on/after employment_start.
+Full-replace upsert of the cutover state: YTD gross/tax/net for the cutover year, the vacation pools in the previous system's own terms (vacation_paid_days_remaining = Betalda, vacation_saved_days_by_year = Sparade per år, vacation_unpaid_days_remaining = Obetalda, vacation_advance_days_remaining = Förskott, vacation_extra_paid_days_remaining = Extra betalda), paid days already taken this vacation year, vacation_as_of_date (the day those pools are struck per), opening semesterlöneskuld SEK (+avgifter), opening_advance_vacation_debt (förskottsskuld SEK), and karens periods not covered by imported absence rows. cutover_date must be the first of a month in the current or previous year, on/after employment_start (an advance_only row: on/after the first of its month); the stored row of a locked employee keeps its date.
 
 **Use when:** Onboarding one employee during a mid-year migration from Fortnox/Azets/Visma/etc. For whole-company onboarding, prefer the bulk PUT /employees/opening-balances.
 **Do not use for:** SIE opening balances on the LEDGER (2920/2940 arrive via the SIE import). Ongoing sick cases: import pre-cutover days via PUT /employees/{id}/absence instead.
@@ -1170,9 +1173,10 @@ Full-replace upsert of the cutover state: YTD gross/tax/net for the cutover year
 - Full replace: omitted numeric fields reset to 0 (their defaults) and an omitted vacation_as_of_date resets to null. Send the complete state every time.
 - vacation_as_of_date defaults to the day before cutover_date. Booked runs whose avvikelseperiod ends on or before it are treated as already inside the balance and not deducted again, so with salary_deviation_period = previous_month send the last day BEFORE the month the first run deducts (cutover 2026-09-01, first run deducts August: send 2026-07-31) or August's leave is never deducted.
 - ytd_net: send null when the previous system cannot export historical net pay; the payslip prints "Underlag saknas" instead of a false 0. Never send gross minus tax as net.
-- 409 OPENING_BALANCES_LOCKED once the employee has a booked run; correcting that run unlocks.
+- Once the employee has a booked run only vacation_advance_days_remaining and opening_advance_vacation_debt can change: send every other field as stored, or 409 OPENING_BALANCES_LOCKED names the ones that differ. Correcting that run unlocks everything.
+- An employee with a booked run and no row gets an advance_only row holding just the förskott pool and the förskottsskuld (every other field 0, null or {}). Its cutover_date picks the vacation year the förskott belongs to: every Förskott vacation line booked in that year counts against the pool.
 - The opening liability and the förskottsskuld are NOT booked by Accounted: they only feed the vacation-liability report (the förskottsskuld as its own row, subtracted from the net liability).
-- Extra betalda join the paid pool: the ledger's entitled days = Betalda + Extra betalda + days already taken. Obetalda lapse at the vacation-year close; Förskott days taken reduce the next year's entitlement.
+- Extra betalda join the paid pool: the ledger's entitled days = Betalda + Extra betalda + days already taken. Obetalda lapse at the vacation-year close. Förskott days taken do not reduce the next year's paid days (Semesterlagen 7 §); the pool reads 0 after the year closes.
 - YTD affects payslip display and reports only; per-month tax and avgifter caps never read it.
 
 | Parameter | In | Type | Required | Notes |
@@ -1246,6 +1250,7 @@ Response `200`:
     vacation_advance_days_remaining: number,
     vacation_extra_paid_days_remaining: number,
     opening_advance_vacation_debt: number,
+    advance_only: boolean,
     locked: boolean,
     locked_by_run_id: string | null
   },
@@ -1895,7 +1900,7 @@ Example response `200`:
 **Bulk-set payroll cutover opening balances (atomic).**
 `scope:payroll:write · risk:medium · idempotent · dry-run · reversible`
 
-Upserts opening balances for up to 200 employees in one call. Validation is all-or-nothing: any invalid item (unknown/inactive employee, cutover before employment_start, locked by a booked run) fails the WHOLE request with a per-item error list and zero writes.
+Upserts opening balances for up to 200 employees in one call. Validation is all-or-nothing: any invalid item (unknown/inactive employee, cutover before employment_start, a change other than the förskott pool and the förskottsskuld for an employee with a booked run) fails the WHOLE request with a per-item error list and zero writes.
 
 **Use when:** Onboarding a whole company mid-year from another payroll system: one call per migration file instead of N sequential PUTs.
 **Do not use for:** Single-employee corrections after go-live: PUT /employees/{id}/opening-balances. Ledger opening balances (SIE import).
@@ -2350,6 +2355,259 @@ Example response `200`:
     "request_id": "req_…",
     "api_version": "2026-05-12",
     "next_cursor": null
+  }
+}
+```
+
+---
+
+### `GET /api/v1/companies/{companyId}/salary/absence-requests`
+
+**List the absence employees reported that waits for a decision.**
+`scope:payroll:read · risk:low · idempotent`
+
+Returns the absence and vacation employees reported through their own login and that nobody has approved or rejected yet, oldest first: who, which dates, which type, hours per day and their note. Narrow with employee_id.
+
+**Use when:** Before a salary run is calculated, to see what the employees have reported and still waits for the employer; or when the person asks what is waiting for them.
+**Do not use for:** Absence already in the payroll calendar (approved or registered by the employer): accounted_list_absence. Registering absence yourself: accounted_register_absence.
+
+**Pitfalls:**
+- Only waiting requests are listed: an approved one is in the calendar, a rejected or withdrawn one is gone.
+- The person who made the report never decides it, also when they write in the company (own: true in the list). On MCP the person who approves the proposal is the one who decides.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `employee_id` | query | `string` | no | Only this employee's requests. Default: every employee's. |
+
+Response `200`:
+```ts
+{
+  data: {
+    absence_requests: { absence_request_id: string, employee_id: string, employee_name: string, date_from: string, date_to: string, absence_type: "sick" | "vacation" | "vab" | "parental" | "pregnancy" | "care_relative" | "study" | "unpaid_leave" | "other_leave", hours_per_day: number | null, note: string | null, status: "pending" | "approving", created_at: string, own: boolean }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "absence_requests": [
+      {
+        "absence_request_id": "5d2c…",
+        "employee_id": "a8f1…",
+        "employee_name": "Anna Andersson",
+        "date_from": "2026-12-21",
+        "date_to": "2026-12-23",
+        "absence_type": "vacation",
+        "hours_per_day": null,
+        "note": "Jul",
+        "status": "pending",
+        "created_at": "2026-12-10T08:12:00Z",
+        "own": false
+      }
+    ]
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/salary/absence-requests/{id}/decision`
+
+**Approve or reject absence an employee reported.**
+`scope:payroll:write · risk:medium · idempotent · dry-run`
+
+Approve writes the request's weekdays into the payroll calendar as the reported type (vacation, sick, VAB...), with the reported hours or one scheduled day each, and marks the request approved; the salary run reads them like absence the employer registered. Reject writes nothing and marks it rejected. The employee sees the decision and the note on their page. The dry run (the staging preview) checks that the request still waits and counts the days approval would write.
+
+**Use when:** The person decides on what an employee reported ("approve Anna's vacation"), or before a salary run so the reported absence is in it.
+**Do not use for:** Absence nobody reported: accounted_register_absence. Changing the dates: reject, and the employee reports again, or register the right days yourself.
+
+**Pitfalls:**
+- Approving writes the days through the payroll calendar: a date a calculated, approved, paid or booked salary run has read is refused (SALARY_REGISTER_DATES_LOCKED_BY_RUN, or SALARY_REGISTER_LATE_DAY_REFUSED for a late day), nothing is written and the report waits again. Draft runs never lock.
+- The person who made the report never decides it, also when they write in the company (own: true in the list). On MCP the person who approves the proposal is the one who decides.
+- A request someone is approving right now answers EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS; one already decided or withdrawn answers EMPLOYEE_ABSENCE_REQUEST_DECIDED.
+- Vacation is whole days: a vacation request with hours under the scheduled day is refused (ABSENCE_VACATION_WHOLE_DAYS).
+- Approving does not recalculate a draft salary run: call accounted_calculate_salary_run afterwards.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Request body:
+```ts
+{ decision: "approve" | "reject", note?: string | null }
+```
+
+Example request:
+```json
+{
+  "absence_request_id": "5d2c…",
+  "decision": "approve"
+}
+```
+
+Response `200`:
+```ts
+{
+  data: { status: "approved" | "rejected", days_registered: number, absence_request_id: string },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "absence_request_id": "5d2c…",
+    "status": "approved",
+    "days_registered": 3
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `GET /api/v1/companies/{companyId}/salary/cycle`
+
+**The month's payroll as a checklist: what is done, what is next, who acts and by when.**
+`scope:payroll:read · risk:low · idempotent`
+
+Returns the payroll month in progress: the oldest salary run of the last months whose payroll is not finished (booked with its AGI filed), else the next month with no run yet. Seven steps in order: inputs (absence, vacation and hours employees reported through their own login wait for a decision), calculate, approve (by the banking day before payday, so the pay reaches the employees on the day), pay, payslips, agi (the arbetsgivardeklaration of the payout month, with the day its tax and avgifter are due) and book. next_step is the first step not done. waiting counts what waits on the employer from the employees, and how many employees report through a login of their own.
+
+**Use when:** Running the month: start here to know what to do next, and come back after each step.
+**Do not use for:** A run's figures: accounted_get_salary_run. The list of runs: accounted_list_salary_runs.
+
+**Pitfalls:**
+- run is null when the month has no salary run yet: next_step is then inputs or calculate, and the run is created with accounted_create_salary_run.
+- A step can be done before the step listed above it (payslips sent before payment): read each step's state, not only next_step.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+
+Response `200`:
+```ts
+{
+  data: {
+    period: { period_year: number, period_month: number },
+    payment_date: string,
+    run: { salary_run_id: string, status: string, calculation: "not_calculated" | "stale" | "current" } | null,
+    steps: { key: "inputs" | "calculate" | "approve" | "pay" | "payslips" | "agi" | "book", state: "done" | "current" | "attention" | "upcoming", actor: "you" | "employees" | "accounted", due_date: string | null }[],
+    next_step: "inputs" | "calculate" | "approve" | "pay" | "payslips" | "agi" | "book" | null,
+    waiting: { absence_requests: number, worked_hours_reports: number, employees_with_login: number },
+    auto_run_date: string | null
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "period": {
+      "period_year": 2026,
+      "period_month": 12
+    },
+    "payment_date": "2026-12-23",
+    "run": {
+      "salary_run_id": "7e2a…",
+      "status": "draft",
+      "calculation": "stale"
+    },
+    "steps": [
+      {
+        "key": "inputs",
+        "state": "attention",
+        "actor": "you",
+        "due_date": "2026-12-22"
+      },
+      {
+        "key": "calculate",
+        "state": "upcoming",
+        "actor": "you",
+        "due_date": "2026-12-22"
+      },
+      {
+        "key": "approve",
+        "state": "upcoming",
+        "actor": "you",
+        "due_date": "2026-12-22"
+      },
+      {
+        "key": "pay",
+        "state": "upcoming",
+        "actor": "you",
+        "due_date": "2026-12-23"
+      },
+      {
+        "key": "payslips",
+        "state": "upcoming",
+        "actor": "you",
+        "due_date": "2026-12-23"
+      },
+      {
+        "key": "agi",
+        "state": "upcoming",
+        "actor": "you",
+        "due_date": "2027-01-18"
+      },
+      {
+        "key": "book",
+        "state": "upcoming",
+        "actor": "you",
+        "due_date": null
+      }
+    ],
+    "next_step": "inputs",
+    "waiting": {
+      "absence_requests": 2,
+      "worked_hours_reports": 0,
+      "employees_with_login": 5
+    },
+    "auto_run_date": null
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
   }
 }
 ```
@@ -3542,6 +3800,7 @@ Computes the vacation liability as of `as_of` per employee (unpaid vacation pay 
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
 | `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
 
 Request body:
 ```ts
@@ -3742,6 +4001,141 @@ Example response `200`:
     "request_id": "req_…",
     "api_version": "2026-05-12",
     "next_cursor": null
+  }
+}
+```
+
+---
+
+### `GET /api/v1/companies/{companyId}/salary/worked-hours-reports`
+
+**List the hours employees reported that wait for a decision.**
+`scope:payroll:read · risk:low · idempotent`
+
+Returns the worked hours employees reported through their own login and that nobody has approved or rejected yet, oldest day first: who, which day, hours, shift times and their note. Narrow with employee_id.
+
+**Use when:** Before a salary run is calculated for employees paid by the hour or with OB and overtime rules, to see what waits for the employer.
+**Do not use for:** Hours already in the calendar: accounted_list_worked_days. Registering hours yourself: accounted_set_worked_days.
+
+**Pitfalls:**
+- Only waiting reports are listed.
+- The person who made the report never decides it, also when they write in the company (own: true in the list). On MCP the person who approves the proposal is the one who decides.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `employee_id` | query | `string` | no | Only this employee's reports. Default: every employee's. |
+
+Response `200`:
+```ts
+{
+  data: {
+    worked_hours_reports: { worked_hours_report_id: string, employee_id: string, employee_name: string, work_date: string, hours: number, start_time: string | null, end_time: string | null, note: string | null, status: "pending" | "approving", created_at: string, own: boolean }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "worked_hours_reports": [
+      {
+        "worked_hours_report_id": "0e7b…",
+        "employee_id": "a8f1…",
+        "employee_name": "Omar Haddad",
+        "work_date": "2026-12-12",
+        "hours": 7.5,
+        "start_time": "16:00:00",
+        "end_time": "23:30:00",
+        "note": null,
+        "status": "pending",
+        "created_at": "2026-12-12T23:41:00Z",
+        "own": false
+      }
+    ]
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/salary/worked-hours-reports/{id}/decision`
+
+**Approve or reject hours an employee reported.**
+`scope:payroll:write · risk:medium · idempotent · dry-run`
+
+Approve writes the reported day into the payroll calendar (the worked-days register: hours and shift times, which hourly pay and the OB and overtime rules read) and marks the report approved. Reject writes nothing and marks it rejected. The employee sees the decision and the note. The dry run (the staging preview) checks that the report still waits.
+
+**Use when:** The person decides on hours an employee reported, or before a salary run so the reported hours are in it.
+**Do not use for:** Hours nobody reported: accounted_set_worked_days. Other hours than reported: reject, then register the right ones.
+
+**Pitfalls:**
+- Approving writes the days through the payroll calendar: a date a calculated, approved, paid or booked salary run has read is refused (SALARY_REGISTER_DATES_LOCKED_BY_RUN, or SALARY_REGISTER_LATE_DAY_REFUSED for a late day), nothing is written and the report waits again. Draft runs never lock.
+- The person who made the report never decides it, also when they write in the company (own: true in the list). On MCP the person who approves the proposal is the one who decides.
+- A report someone is approving right now answers EMPLOYEE_WORKED_HOURS_REPORT_IN_PROGRESS; one already decided or withdrawn answers EMPLOYEE_WORKED_HOURS_REPORT_DECIDED.
+- Approving does not recalculate a draft salary run: call accounted_calculate_salary_run afterwards.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Request body:
+```ts
+{ decision: "approve" | "reject", note?: string | null }
+```
+
+Example request:
+```json
+{
+  "worked_hours_report_id": "0e7b…",
+  "decision": "approve"
+}
+```
+
+Response `200`:
+```ts
+{
+  data: { status: "approved" | "rejected", days_registered: number, worked_hours_report_id: string },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "worked_hours_report_id": "0e7b…",
+    "status": "approved",
+    "days_registered": 1
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
   }
 }
 ```

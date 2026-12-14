@@ -1851,6 +1851,10 @@ function attestRuleValue(key: string, value: unknown): string {
       return `${Array.isArray(value) ? value.length : 0} st`
     case 'project_attesters':
       return value && typeof value === 'object' && !Array.isArray(value) ? `${Object.keys(value).length} projekt` : '0 projekt'
+    case 'supplier_rules': {
+      const rules = value && typeof value === 'object' && !Array.isArray(value) ? Object.values(value) : []
+      return `alltid ${rules.filter((rule) => rule === 'always').length} st, aldrig ${rules.filter((rule) => rule === 'never').length} st`
+    }
     default:
       return fmtValue(value)
   }
@@ -1865,6 +1869,7 @@ const ATTEST_POLICY_RULES: Record<string, string> = {
   two_step_from_sek: 'Två attestanter från',
   pre_attesters: 'Förattest av fakturor utan projekt',
   project_attesters: 'Förattest per projekt',
+  supplier_rules: 'Attest per leverantör',
 }
 
 /**
@@ -1879,14 +1884,17 @@ function attestPolicyAuditEvent(row: AuditLogEntry): RawBehandlingshistorikEvent
     const after = attestRuleValue(key, row.new_state?.[key])
     if (row.action === 'INSERT') {
       // A rule newer than the row (two_step_from_sek before 20261030140000) is not stated,
-      // nor a förattest nobody is named for (#192): a policy without one reads as before.
-      const unused = (key === 'pre_attesters' || key === 'project_attesters') && same(row.new_state?.[key], key === 'pre_attesters' ? [] : {})
+      // nor a förattest nobody is named for (#192), nor an attest per supplier nobody set:
+      // a policy without one reads as before.
+      const unused =
+        (key === 'pre_attesters' || key === 'project_attesters' || key === 'supplier_rules') &&
+        same(row.new_state?.[key], key === 'pre_attesters' ? [] : {})
       if (row.new_state && key in row.new_state && !unused) details.push(`${label}: ${after}`)
       continue
     }
     const before = attestRuleValue(key, row.old_state?.[key])
     const changed =
-      key === 'attesters' || key === 'pre_attesters' || key === 'project_attesters'
+      key === 'attesters' || key === 'pre_attesters' || key === 'project_attesters' || key === 'supplier_rules'
         ? !same(row.old_state?.[key], row.new_state?.[key])
         : before !== after
     if (changed) details.push(`${label}: ${before} → ${after}`)

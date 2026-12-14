@@ -367,6 +367,165 @@ describe('changeBankAccountLedgers', () => {
     expect(findCall('rpc:read_bank_configuration', 'rpc')).toBeUndefined()
   })
 
+  describe('a credit card the bank connection reads', () => {
+    // Banks hand a credit card to the connection as one more account. A
+    // company that keeps the card's debt on 2899 (the account Bokio gives a
+    // card) books its rows there, as a company card.
+    const cardAccounts = () => [account('1111'), account('2222', { name: 'Företagskort' })]
+    const cardCash = (overrides: Record<string, unknown> = {}) => [
+      cashRow('cash-a', '1111', '1930', { is_primary: true }),
+      cashRow('cash-card', '2222', '1935', overrides),
+    ]
+    const toCard = { connectionId: CONNECTION, accounts: [{ uid: '2222', ledger_account: '2899' }] }
+
+    it('previews the move onto the card ledger with its open rows, owner/admin only, and writes nothing', async () => {
+      const { ctx, saved } = setup({ accounts: cardAccounts(), cash: cardCash(), unbooked: 32 })
+
+      const outcome = await changeBankAccountLedgers(ctx, toCard, { dryRun: true })
+
+      expect(outcome).toMatchObject({
+        ok: true,
+        dryRun: true,
+        preview: { moves: [{ uid: '2222', cash_account_id: 'cash-card', from_ledger: '1935', to_ledger: '2899', unbooked_rows: 32, swapped: false }] },
+      })
+      expect(requireCompanyAdmin).toHaveBeenCalledWith(ctx, expect.stringContaining('företagskort'))
+      expect(ensureChartAccount).not.toHaveBeenCalled()
+      expect(saved()).toBeUndefined()
+    })
+
+    it('adds the card ledger to the chart, then moves the account onto it in place', async () => {
+      const { ctx, saved } = setup({ accounts: cardAccounts(), cash: cardCash() })
+
+      const outcome = await changeBankAccountLedgers(ctx, toCard)
+
+      expect(outcome.ok && !outcome.dryRun && outcome.data.moves.map((m) => [m.uid, m.from_ledger, m.to_ledger])).toEqual([['2222', '1935', '2899']])
+      expect(ensureChartAccount).toHaveBeenCalledWith(ctx.supabase, COMPANY, 'user-1', '2899', 'Företagskort')
+      expect(saved()?.p_selections).toEqual([
+        { uid: '1111', enabled: true, currency: 'SEK', ledger_account: '1930', reuse_cash_account_id: 'cash-a' },
+        // No row of this account on 2899: the save re-ledgers its own row, which becomes the card.
+        { uid: '2222', enabled: true, currency: 'SEK', ledger_account: '2899', reuse_cash_account_id: null },
+      ])
+    })
+
+    it('moves a card back onto 19xx, which makes it a bank account again', async () => {
+      const { ctx, saved } = setup({ accounts: cardAccounts(), cash: [cashRow('cash-a', '1111', '1930'), cashRow('cash-card', '2222', '2899', { kind: 'card' })] })
+
+      const outcome = await changeBankAccountLedgers(ctx, { connectionId: CONNECTION, accounts: [{ uid: '2222', ledger_account: '1935' }] })
+
+      expect(outcome.ok && !outcome.dryRun && outcome.data.moves.map((m) => [m.from_ledger, m.to_ledger])).toEqual([['2899', '1935']])
+      expect(requireCompanyAdmin).toHaveBeenCalled()
+      expect(ensureChartAccount).not.toHaveBeenCalled()
+      expect(saved()?.p_selections).toContainEqual({ uid: '2222', enabled: true, currency: 'SEK', ledger_account: '1935', reuse_cash_account_id: null })
+    })
+
+    it('refuses a member, on the dry run too', async () => {
+      requireCompanyAdmin.mockResolvedValue({ ok: false, code: 'FORBIDDEN', messageSv: 'Bara ägare' })
+      const { ctx, saved } = setup({ accounts: cardAccounts(), cash: cardCash() })
+
+      expect(await changeBankAccountLedgers(ctx, toCard, { dryRun: true })).toMatchObject({ ok: false, code: 'FORBIDDEN' })
+      expect(await changeBankAccountLedgers(ctx, toCard)).toMatchObject({ ok: false, code: 'FORBIDDEN' })
+      expect(saved()).toBeUndefined()
+    })
+
+    it('leaves a move between bank accounts open to every member, as before', async () => {
+      requireCompanyAdmin.mockResolvedValue({ ok: false, code: 'FORBIDDEN', messageSv: 'Bara ägare' })
+      const { ctx, saved } = setup({ accounts: cardAccounts(), cash: cardCash() })
+
+      expect(await changeBankAccountLedgers(ctx, { connectionId: CONNECTION, accounts: [{ uid: '2222', ledger_account: '1936' }] }))
+        .toMatchObject({ ok: true })
+      expect(requireCompanyAdmin).not.toHaveBeenCalled()
+      expect(saved()).toBeDefined()
+    })
+
+    it.each([
+      ['the primary account', { is_primary: true }, 'card_primary'],
+      ['where customers pay invoices', { invoice_payee: true }, 'card_invoice_payee'],
+    ])('never makes %s a card', async (_what, overrides, reason) => {
+      const { ctx, saved } = setup({ accounts: cardAccounts(), cash: cardCash(overrides) })
+
+      const outcome = await changeBankAccountLedgers(ctx, toCard, { dryRun: true })
+
+      expect(outcome).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason } })
+      expect(outcome.ok ? null : outcome.messageSv).toMatch(/Inget sparades/)
+      expect(saved()).toBeUndefined()
+    })
+
+    it.each([
+      ['a card read from statement files', '2222', '2899', [cashRow('cash-a', '1111', '1930'), cashRow('cash-card', '2222', '1935'), cashRow('cash-amex', null, '2899', { kind: 'card' })], /kontoutdrag/],
+      ['a bank account kept by hand', '2222', '1940', [cashRow('cash-a', '1111', '1930'), cashRow('cash-card', '2222', '2899', { kind: 'card' }), cashRow('cash-manual', null, '1940')], /bankkonto igen/],
+    ])('never moves across the kinds onto a ledger account %s holds', async (_what, uid, ledger, cash, message) => {
+      const { ctx, saved } = setup({ accounts: cardAccounts(), cash })
+
+      const outcome = await changeBankAccountLedgers(ctx, { connectionId: CONNECTION, accounts: [{ uid, ledger_account: ledger }] }, { dryRun: true })
+
+      expect(outcome).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'card_ledger_taken', ledger_account: ledger } })
+      expect(outcome.ok ? null : outcome.messageSv).toMatch(message)
+      expect(ensureChartAccount).not.toHaveBeenCalled()
+      expect(saved()).toBeUndefined()
+    })
+
+    it('never moves a card onto a liability account another card holds', async () => {
+      const { ctx, saved } = setup({
+        accounts: cardAccounts(),
+        cash: [cashRow('cash-a', '1111', '1930'), cashRow('cash-card', '2222', '2899', { kind: 'card' }), cashRow('cash-amex', null, '2890', { kind: 'card' })],
+      })
+
+      const outcome = await changeBankAccountLedgers(ctx, { connectionId: CONNECTION, accounts: [{ uid: '2222', ledger_account: '2890' }] }, { dryRun: true })
+
+      expect(outcome).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'card_ledger_taken', ledger_account: '2890' } })
+      expect(saved()).toBeUndefined()
+    })
+
+    it('moves a card onto a free liability account', async () => {
+      const { ctx, saved } = setup({
+        accounts: cardAccounts(),
+        cash: [cashRow('cash-a', '1111', '1930'), cashRow('cash-card', '2222', '2899', { kind: 'card' })],
+      })
+
+      const outcome = await changeBankAccountLedgers(ctx, { connectionId: CONNECTION, accounts: [{ uid: '2222', ledger_account: '2890' }] })
+
+      expect(outcome.ok && !outcome.dryRun && outcome.data.moves.map((m) => [m.from_ledger, m.to_ledger])).toEqual([['2899', '2890']])
+      expect(requireCompanyAdmin).toHaveBeenCalled()
+      expect(saved()?.p_selections).toContainEqual({ uid: '2222', enabled: true, currency: 'SEK', ledger_account: '2890', reuse_cash_account_id: null })
+    })
+
+    it('never makes an account without an IBAN a card: a renewed connection could not find it', async () => {
+      const { ctx, saved } = setup({
+        accounts: [account('1111'), account('2222', { iban: null })],
+        cash: [cashRow('cash-a', '1111', '1930'), cashRow('cash-card', '2222', '1935', { iban: null })],
+      })
+
+      const outcome = await changeBankAccountLedgers(ctx, toCard, { dryRun: true })
+
+      expect(outcome).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'card_without_iban', ledger_account: '2899' } })
+      expect(outcome.ok ? null : outcome.messageSv).toMatch(/IBAN/)
+      expect(saved()).toBeUndefined()
+    })
+
+    it('refuses a swap that would make a sibling a card or a bank account nobody named', async () => {
+      const { ctx, saved } = setup({
+        accounts: cardAccounts(),
+        cash: [cashRow('cash-a', '1111', '1930'), cashRow('cash-card', '2222', '2899', { kind: 'card' })],
+      })
+
+      // 1111 asks for the card's 2899: the card would trade places onto 1930.
+      const outcome = await changeBankAccountLedgers(ctx, { connectionId: CONNECTION, accounts: [{ uid: '1111', ledger_account: '2899' }] })
+
+      expect(outcome).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'swap_changes_kind', ledger_account: '1930' } })
+      expect(saved()).toBeUndefined()
+    })
+
+    it.each(['2893', '2440', '1686'])('refuses %s, neither a bank account nor a card ledger, with a sentence', async (ledger) => {
+      const { ctx, findCall } = setup({ accounts: cardAccounts(), cash: cardCash() })
+
+      const outcome = await changeBankAccountLedgers(ctx, { connectionId: CONNECTION, accounts: [{ uid: '2222', ledger_account: ledger }] })
+
+      expect(outcome).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'not_a_bank_account' } })
+      expect(outcome.ok ? null : outcome.messageSv).toContain('2890')
+      expect(findCall('rpc:read_bank_configuration', 'rpc')).toBeUndefined()
+    })
+  })
+
   it('answers 404 for a connection the company does not have', async () => {
     const { ctx } = setup({ accounts: [], cash: [], readError: { code: 'P0002', message: 'BANK_CONNECTION_NOT_FOUND' } })
 

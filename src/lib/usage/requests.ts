@@ -34,7 +34,7 @@ import { consentCovers, readOpenConsents } from './consent'
 import { countCompanyUsage, countCompanyWaitingUsage } from './counters'
 import { formatOre, USAGE_GATED_KINDS, USAGE_GAUGE_KINDS, USAGE_INVOICE_LABELS, USAGE_PRICES, type UsageKind } from './kinds'
 import { openUsageRequestedAt } from './open-request'
-import { readCompanyPayer, type CompanyPayer } from './paying'
+import { readByraSubscriptions, readCompanyPayer, type ByraSubscription, type CompanyPayer } from './paying'
 import { companyUnitPriceOre } from './peppol-addon'
 
 /** One open request per company and kind a day: the operators answer by hand. */
@@ -158,7 +158,7 @@ async function storeAndMailRequest(
   }
 
   const [facts, unitPrice] = await Promise.all([
-    readUsageFacts(service, actor.companyId, input.kind, knownPayer),
+    readUsageFacts(service, actor.companyId, input.kind, knownPayer, actor.log),
     companyUnitPriceOre(service, actor.companyId, input.kind),
   ])
 
@@ -331,7 +331,7 @@ async function sendOpenedNotice(
   try {
     const emailService = await getEmailService()
     if (!emailService.isConfigured()) return
-    const facts = await readUsageFacts(service, actor.companyId, input.kind, payer)
+    const facts = await readUsageFacts(service, actor.companyId, input.kind, payer, actor.log)
     // The price as the stop says it (gate.ts): a kind counted as a state costs per month.
     const monthly = USAGE_GAUGE_KINDS.has(input.kind)
     const price = formatOre(unitPrice)
@@ -364,6 +364,24 @@ interface UsageFacts {
   /** Documents out for signature, holding places in what is included (gate.ts). */
   waiting: number
   payer: CompanyPayer | null
+  /** For a company its byrå pays for: the byrå's own subscription, where the byrå has the company on one (readByraSubscription). */
+  byraSubscription: ByraSubscription | null
+}
+
+/**
+ * The byrå's own subscription for the company, where the byrå pays for it on
+ * one that pays or is starting (paying.ts readByraSubscriptions). Read for
+ * the mail's wording alone, so best effort: a failed read is logged and
+ * answers null, which words the line as for a byrå's agreement.
+ */
+async function readByraSubscription(service: SupabaseClient, companyId: string, teamId: string | null, log: Logger): Promise<ByraSubscription | null> {
+  if (!teamId) return null
+  try {
+    return (await readByraSubscriptions(service, new Map([[companyId, teamId]]))).get(companyId) ?? null
+  } catch (error) {
+    log.warn('byrå subscription not read for the usage mail', { companyId, error: error instanceof Error ? error.message : String(error) })
+    return null
+  }
 }
 
 /** `knownPayer` as in storeAndMailRequest: undefined reads it. */
@@ -372,6 +390,7 @@ async function readUsageFacts(
   companyId: string,
   kind: UsageKind,
   knownPayer: CompanyPayer | null | undefined,
+  log: Logger,
 ): Promise<UsageFacts> {
   const period = currentUsagePeriod()
   const once = USAGE_PRICES[kind].includedOnce !== undefined
@@ -380,15 +399,28 @@ async function readUsageFacts(
     once ? countCompanyUsage(service, companyId, kind, period, { before: true }) : Promise.resolve(0),
     countCompanyWaitingUsage(service, companyId, kind),
     knownPayer === undefined ? readCompanyPayer(service, companyId) : Promise.resolve(knownPayer),
-    service.from('companies').select('name, org_number').eq('id', companyId).maybeSingle(),
+    service.from('companies').select('name, org_number, team_id').eq('id', companyId).maybeSingle(),
   ])
-  const company = (companyRead.data ?? null) as { name: string | null; org_number: string | null } | null
-  return { company, period, once, included: includedOf(kind), used, usedBefore, waiting, payer }
+  const company = (companyRead.data ?? null) as { name: string | null; org_number: string | null; team_id?: string | null } | null
+  const byraSubscription = payer?.kind === 'byra' ? await readByraSubscription(service, companyId, company?.team_id ?? null, log) : null
+  return { company, period, once, included: includedOf(kind), used, usedBefore, waiting, payer, byraSubscription }
 }
 
-function payerLine(payer: CompanyPayer | null): string {
+/**
+ * Who pays, as support reads it. A byrå's agreement is billed by hand. A
+ * byrå's own subscription takes the lines where they can wait for its next
+ * invoice: with its first payment while that is still to come, else when it
+ * renews every month; one that renews once a year is billed by hand
+ * (close-period.ts), and this line cannot tell the two apart, so it says so.
+ */
+function payerLine(payer: CompanyPayer | null, byraSubscription: ByraSubscription | null): string {
   if (!payer) return 'ingen (provperiod eller utan abonnemang)'
-  if (payer.kind === 'byra') return `byrån ${payer.teamName}, faktureras för hand`
+  if (payer.kind === 'byra') {
+    if (!byraSubscription) return `byrån ${payer.teamName}, faktureras för hand`
+    return byraSubscription.firstChargePending
+      ? `byrån ${payer.teamName}, på byråns abonnemang, dras med dess första betalning`
+      : `byrån ${payer.teamName}, på byråns abonnemang (ett årsabonnemang faktureras för hand)`
+  }
   if (payer.kind === 'agreement') return 'eget avtal utan abonnemang, faktureras företaget för hand'
   return payer.firstChargePending ? 'eget abonnemang, dras med första betalningen när provperioden slutar' : 'eget abonnemang'
 }
@@ -413,7 +445,7 @@ function usageMail(
     // Why a company with places left was stopped: documents out for signature hold them (gate.ts).
     ...(waiting > 0 ? [['Väntar på underskrift', `${waiting} dokument, räknas mot det som ingår`] as [string, string]] : []),
     ['Pris därutöver', formatOre(unitPrice ?? 0)],
-    ['Betalas av', payerLine(facts.payer)],
+    ['Betalas av', payerLine(facts.payer, facts.byraSubscription)],
     ['Förfrågan', requestId],
   ]
   const message = input.message ?? ''

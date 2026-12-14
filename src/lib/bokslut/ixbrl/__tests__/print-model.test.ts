@@ -9,11 +9,14 @@ import { CSS } from '../document/layout'
 import {
   divideTable,
   measureMarkup,
+  narrowestTableWidth,
   pageHeight,
   paginate,
   printBlock,
   SHEET_HEIGHT,
+  TEXT_WIDTH,
   textBlocks,
+  widestWordWidth,
   type PrintBlock,
   type PrintText,
 } from '../document/print-model'
@@ -43,6 +46,7 @@ describe('the style sheet the model is measured against', () => {
     'tr.total th, tr.total td { border-top: 1px solid #000; border-bottom: 3px double #000; font-weight: bold; }',
     'tr.section th { font-weight: bold; padding-top: 0.8em; }',
     'table.ar-equity th.num { white-space: normal; }',
+    'table.ar-flerars th.num { white-space: normal; }',
     'table.ar-cols-m th, table.ar-cols-m td { font-size: 80%; }',
     'table.ar-cols-l th, table.ar-cols-l td { font-size: 65%; }',
     'table.ar-cols-xl th, table.ar-cols-xl td { font-size: 55%; }',
@@ -178,6 +182,52 @@ describe('measureMarkup', () => {
     const ten = total(measureMarkup(equityTable(posts, 'ar-equity ar-cols-xl')))
     expect(ten).toBeGreaterThan(lines(3, 6.6) + lines(1, 6.6) - 0.01)
     expect(ten).toBeLessThan(lines(5, 6.6) + lines(1, 6.6))
+  })
+
+  it('wraps the year headings of a flerårsöversikt, and counts the line the wrapped heading row takes', () => {
+    const overview = (cls: string | null, year: string): string =>
+      el(
+        'table',
+        { class: cls },
+        el('tr', {}, el('th', {}, 'Flerårsöversikt (kr)') + [1, 2, 3, 4].map(() => el('th', { class: 'num' }, year)).join('')) +
+          el('tr', {}, el('th', {}, 'Nettoomsättning') + [1, 2, 3, 4].map(() => el('td', { class: 'num' }, '1 000 000')).join('')),
+      )
+    const row = 0.95 * 12 * 1.149 + 0.3 * 0.95 * 12
+    // "Räkenskapsår" over "2025/2026": the heading row takes two lines.
+    expect(total(measureMarkup(overview('ar-flerars', 'Räkenskapsår 2025/2026')))).toBeCloseTo(2 * row + 0.95 * 12 * 1.149, 2)
+    // Years named "2025" keep one line.
+    expect(total(measureMarkup(overview('ar-flerars', '2025')))).toBeCloseTo(2 * row, 2)
+  })
+})
+
+describe('narrowestTableWidth', () => {
+  // 11.4 pt type counted bold (a tenth wider) and 0.4em of padding to each cell's right.
+  const word = (text: string): number => widestWordWidth(text) + 0.4 * 11.4
+  const table = (cls: string | null): string =>
+    el(
+      'table',
+      { class: cls },
+      el('tr', {}, el('th', {}, 'Flerårsöversikt (kr)') + el('th', { class: 'num' }, 'Räkenskapsår 2025/2026')) +
+        el('tr', {}, el('th', {}, 'Nettoomsättning') + el('td', { class: 'num' }, '1 000')),
+    )
+
+  it('counts a heading that does not wrap whole, and one that wraps at its widest word', () => {
+    expect(widestWordWidth('Räkenskapsår 2025/2026')).toBeCloseTo(69.65, 2)
+    // The label column is as wide as its widest word, "Nettoomsättning".
+    expect(narrowestTableWidth(table(null))).toBeCloseTo(word('Nettoomsättning') + 130.99, 2)
+    expect(narrowestTableWidth(table('ar-flerars'))).toBeCloseTo(word('Nettoomsättning') + word('Räkenskapsår'), 2)
+    expect(narrowestTableWidth(table('ar-equity'))).toBeCloseTo(word('Nettoomsättning') + word('Räkenskapsår'), 2)
+  })
+
+  it('counts a figure whole, though it holds spaces', () => {
+    const wide = el('table', { class: 'ar-flerars' }, el('tr', {}, el('th', {}, 'År') + el('td', { class: 'num' }, '−1 234 567 890')))
+    expect(narrowestTableWidth(wide)).toBeCloseTo(word('År') + widestWordWidth('−1 234 567 890') + 0.4 * 11.4, 2)
+  })
+
+  it('reads the first table of the markup, and the line is the sheet less margins and padding', () => {
+    expect(narrowestTableWidth(el('h3', {}, 'Rubrik') + table('ar-flerars'))).toBeCloseTo(narrowestTableWidth(table('ar-flerars')), 6)
+    expect(narrowestTableWidth(el('p', {}, 'Ingen tabell.'))).toBe(0)
+    expect(TEXT_WIDTH).toBeCloseTo(478.3, 1)
   })
 })
 

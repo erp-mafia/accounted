@@ -39,7 +39,7 @@ export interface CompanyUsageLine extends UsageLine {
 export interface CompanyUsage {
   /** YYYY-MM in Stockholm time. */
   period: string
-  /** Whether someone pays for the company (its own subscription, or its byrå's agreement): without that, nothing above the included amount can be opened (paying.ts). */
+  /** Whether someone pays for the company (its own subscription, its byrå, or an agreement of its own): without that, nothing above the included amount can be opened (paying.ts). */
   paying: boolean
   /** Nobody pays yet, but the company's subscription, started during the trial, waits for its first charge (subscriptionStarting). */
   subscription_starting: boolean

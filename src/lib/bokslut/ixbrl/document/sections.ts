@@ -13,6 +13,7 @@ import {
   type FlerarsoversiktFigure,
 } from '@/lib/bokslut/arsredovisning/flerarsoversikt-table'
 import { currentConceptTexts } from '@/lib/bokslut/arsredovisning/note-concept-texts'
+import { fiscalYearName } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { roundOre } from '@/lib/money'
 import { certificateRole } from '../certificate-role'
 import { getConcept, type TaxonomyRegistry } from '../taxonomy/registry'
@@ -23,7 +24,15 @@ import { renderDepreciationPrinciples } from './depreciation-principles'
 import { renderFixedAssetTables } from './fixed-asset-note'
 import { renderConceptTexts, textConceptContext } from './note-concepts'
 import { renderNoteFigures } from './note-figures'
-import { paginate, printBlock, textBlocks, type PrintBlock, type PrintPage, type PrintText } from './print-model'
+import {
+  paginate,
+  printBlock,
+  textBlocks,
+  widestWordWidth,
+  type PrintBlock,
+  type PrintPage,
+  type PrintText,
+} from './print-model'
 import { renderRevisorspateckning } from './revisorspateckning-section'
 import { el, escapeText, formatSekAbs, paragraphList, paragraphs } from './xml'
 
@@ -236,11 +245,17 @@ export function renderCoverPage(
  * row heading (rev 2026-08-31, sheet Förvaltningsberättelse, row 59), in
  * the place both K3 examples give it; K2's rows do not. Empty when there
  * are no rows.
+ *
+ * A column is headed by the year's name (yearHeading; "Räkenskapsår
+ * 2025/2026" for a broken year), which may wrap between its words
+ * (`table.ar-flerars th.num` in layout.ts): on one line, four such headings
+ * run past the right margin of an A4 sheet in Bolagsverket's PDF. The
+ * figures never wrap. `periods` are the years' dates, aligned with `rows`.
  */
 export function renderFlerarsoversikt(
   writer: FactWriter,
   rows: FlerarsRow[],
-  opts: { tkr?: boolean } = {},
+  opts: { tkr?: boolean; periods: ReadonlyArray<{ start: string; end: string }> },
 ): string {
   if (rows.length === 0) return ''
   const tkr = opts.tkr === true
@@ -250,7 +265,9 @@ export function renderFlerarsoversikt(
     'tr',
     {},
     el('th', {}, tkr ? 'Flerårsöversikt (tkr)' : 'Flerårsöversikt (kr)') +
-      rows.map((row) => el('th', { class: 'num' }, escapeText(row.year))).join(''),
+      rows
+        .map((row, index) => el('th', { class: 'num' }, escapeText(yearHeading(row.year, opts.periods[index]))))
+        .join(''),
   )
   const factCtx = (index: number, kind: 'period' | 'balans'): string | null => {
     const id = `${kind}${index}`
@@ -281,7 +298,29 @@ export function renderFlerarsoversikt(
           .join(''),
     )
   const figures = flerarsoversiktFigures(rows.some((row) => row.balansomslutning !== undefined))
-  return el('table', {}, header + figures.map(rowFor).join(''))
+  return el('table', { class: 'ar-flerars' }, header + figures.map(rowFor).join(''))
+}
+
+/**
+ * The widest a word of a year's name may print in its flerårsöversikt
+ * column heading, in points as the print model counts it (bold, the cells'
+ * type). Four columns of words this wide beside the K3 row headings, the
+ * widest, leave 75 pt (100 px) of the A4 line free; "Räkenskapsår", the
+ * widest word of the product's own names (fiscalYearName), is 70 pt.
+ */
+const YEAR_HEADING_WORD_LIMIT = 72
+
+/**
+ * A year's column heading in the flerårsöversikt: its name, unless the name
+ * holds a word wider than YEAR_HEADING_WORD_LIMIT. A name is whatever the
+ * year was named (such as "20221101-20231031") and a word is not divided, so
+ * such a word would push the columns past the margin; that year is headed
+ * by the product's own name for its dates instead, which fits. A year
+ * without dates keeps its name.
+ */
+export function yearHeading(name: string, period: { start: string; end: string } | undefined): string {
+  if (period === undefined || widestWordWidth(name) <= YEAR_HEADING_WORD_LIMIT) return name
+  return fiscalYearName(period.start, period.end)
 }
 
 /** Where a flerårsöversikt figure is tagged: a result over the year (period<n>), a balance at its end (balans<n>). */

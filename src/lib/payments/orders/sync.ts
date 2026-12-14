@@ -64,6 +64,7 @@ import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { UNLIMITED_RUN, type RunBudget } from '@/lib/api/run-budget'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { Transaction } from '@/types'
+import { EXPENSE_PAYOUT_DEBIT } from '@/lib/composition/expense-payout-debit'
 import { applyProviderState } from './apply-state'
 import { linkOrderToDebit, settleOrderWithDebit, withFinishedSignings } from './auto-settle'
 import { bookManualOrderDebit } from './manual-booking'
@@ -1021,7 +1022,8 @@ async function linkableDebitFor(
  * Signed orders without an invoice (skattekonto, salary, manual) nobody has
  * linked, each linked to its own debit when exactly one debit in the feed is
  * it. Books nothing but a manual payment's debit, against the account the
- * person chose for it (bookManualOrderDebit). An order is read from the day before its execution date
+ * person chose for it (bookManualOrderDebit), and an utlägg payment's, against
+ * its claims (EXPENSE_PAYOUT_DEBIT). An order is read from the day before its execution date
  * (the earliest its debit may land) until EXECUTED_ORDER_SWEEP_DAYS after.
  * Idempotent: linkOrderToDebit reads the order, its signing and the debit
  * again, and a linked order leaves the read's filter.
@@ -1069,8 +1071,10 @@ async function linkOrdersWithoutInvoiceByDebit(writer: SupabaseClient, log: Logg
           fromStatus: outcome.fromStatus,
         })
         // A manual payment's debit is booked against the account the person
-        // chose; a refusal leaves the row for a person (manual-booking.ts).
+        // chose, an utlägg payment's books its claims paid; a refusal leaves
+        // the row for a person (manual-booking.ts, EXPENSE_PAYOUT_DEBIT).
         if (order.purpose === 'manual') await bookManualOrderDebit(writer, { order, transaction: debit.transaction, log })
+        if (order.purpose === 'expense_payout') await EXPENSE_PAYOUT_DEBIT.book(writer, { order, transaction: debit.transaction, log })
       } else {
         log.info('payment order without an invoice left unlinked', { orderId: order.id, transactionId: debit.transaction.id, reason: outcome.reason })
       }

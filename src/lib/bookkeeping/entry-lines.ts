@@ -78,6 +78,11 @@ export interface FetchEntryLinesOptions {
    * null to skip reattachment entirely.
    */
   attachEntriesAs?: string | null
+  /**
+   * Where the entries are read: journal_entries, or a view of it whose id is
+   * the journal entry's (imported_entries, lib/bookkeeping/imported-entries.ts).
+   */
+  entryTable?: 'journal_entries' | 'imported_entries'
 }
 
 /** Ensure `required` columns are present in a comma-separated select list. */
@@ -191,7 +196,7 @@ export async function fetchEntryLines<TLine>(
 
   const entries = await fetchAllRows<{ id: string }>(
     ({ from, to }) =>
-      filterEntries(supabase.from('journal_entries').select(entryColumns))
+      filterEntries(supabase.from(options.entryTable ?? 'journal_entries').select(entryColumns))
         // Stable total order on the entry PK for correct paging.
         .order('id', { ascending: true })
         .range(from, to),

@@ -276,6 +276,54 @@ describe('the signatory token routes act as the sender for the company the link 
     expect(typeof consumed.consumed_at).toBe('string')
   })
 
+  it('POST select leaves the link open while Svea\'s choice waits on its second consent, and the poll that saves it consumes the link', async () => {
+    const token = freshToken()
+    db.setTable('bank_connect_invites', { data: invite() })
+    service.selectBankFeedAccounts.mockResolvedValue({
+      ok: true,
+      data: { connection: { connection_id: ID, status: 'pending' }, sync: null, sync_pending: false, attempt: { authorization_id: 'auth-2' } },
+    })
+    const chosen = await select(post(`/api/koppla/${token}/connections/${ID}/select`, { accounts: [{ uid: 'A', enabled: true }], personal_number: '199001011234' }), idParams(token, ID))
+    expect(chosen.status).toBe(200)
+    // Not saved yet: a return from the bank's page and a new choice still open the link.
+    expect(db.payloads('bank_connect_invites', 'update')).toEqual([])
+
+    // The second consent does not cover the choice: the person chooses again, through the same link.
+    service.pollBankFeedConsent.mockResolvedValue({ ok: true, data: { connection_id: ID, state: 'valid', status: 'pending_selection', accounts: [] } })
+    expect((await poll(post(`/api/koppla/${token}/connections/${ID}/poll`, { personal_number: '199001011234' }), idParams(token, ID))).status).toBe(200)
+    expect(db.payloads('bank_connect_invites', 'update')).toEqual([])
+    const chosenAgain = await select(post(`/api/koppla/${token}/connections/${ID}/select`, { accounts: [{ uid: 'A', enabled: true }], personal_number: '199001011234' }), idParams(token, ID))
+    expect(chosenAgain.status).toBe(200)
+    expect(service.selectBankFeedAccounts).toHaveBeenCalledTimes(2)
+    expect(db.payloads('bank_connect_invites', 'update')).toEqual([])
+
+    // The poll saved the choice: the link has done its work.
+    service.pollBankFeedConsent.mockResolvedValue({ ok: true, data: { connection_id: ID, state: 'valid', status: 'active' } })
+    expect((await poll(post(`/api/koppla/${token}/connections/${ID}/poll`, { personal_number: '199001011234' }), idParams(token, ID))).status).toBe(200)
+    const consumed = db.payloads('bank_connect_invites', 'update')[0] as { consumed_at: string; connection_id: string }
+    expect(consumed.connection_id).toBe(ID)
+    expect(typeof consumed.consumed_at).toBe('string')
+  })
+
+  it('POST poll writes nothing to a link already consumed', async () => {
+    const token = freshToken()
+    db.setTable('bank_connect_invites', { data: invite({ consumed_at: new Date(Date.now() - 60_000).toISOString(), connection_id: ID }) })
+    service.pollBankFeedConsent.mockResolvedValue({ ok: true, data: { connection_id: ID, state: 'valid', status: 'active' } })
+    expect((await poll(post(`/api/koppla/${token}/connections/${ID}/poll`, { personal_number: '199001011234' }), idParams(token, ID))).status).toBe(200)
+    expect(db.payloads('bank_connect_invites', 'update')).toEqual([])
+  })
+
+  it('POST select passes on the card ledger a company card keeps, and refuses a ledger that is neither', async () => {
+    const token = freshToken()
+    db.setTable('bank_connect_invites', { data: invite() })
+    service.selectBankFeedAccounts.mockResolvedValue({ ok: true, data: { connection: { connection_id: ID }, sync: null, sync_pending: true } })
+    expect((await select(post(`/api/koppla/${token}/connections/${ID}/select`, { accounts: [{ uid: 'A', enabled: true, ledger_account: '2893' }] }), idParams(token, ID))).status).toBe(400)
+    expect(service.selectBankFeedAccounts).not.toHaveBeenCalled()
+
+    expect((await select(post(`/api/koppla/${token}/connections/${ID}/select`, { accounts: [{ uid: 'A', enabled: true, ledger_account: '2899' }] }), idParams(token, ID))).status).toBe(200)
+    expect(service.selectBankFeedAccounts).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ accounts: [{ uid: 'A', enabled: true, ledgerAccount: '2899' }] }))
+  })
+
   it('POST select lives on for the first import it answers before, as on the session route', () => {
     expect(selectMaxDuration).toBe(800)
   })

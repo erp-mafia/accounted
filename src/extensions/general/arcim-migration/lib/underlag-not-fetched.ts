@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
+import { previousSystemEntries } from '@/lib/bookkeeping/imported-entries'
 
 const log = createLogger('extensions/arcim-migration/underlag-not-fetched')
 
@@ -41,11 +42,10 @@ export async function countImportedVouchersWithoutUnderlag(
       return null
     }
     if ((documented.data ?? []).length > 0) return null
-    const imported = await supabase
-      .from('journal_entries')
-      .select('id', { count: 'exact', head: true })
+    // The previous system's verifikat: a mailed SIE file's are no migration
+    // and their underlag is the file itself (imported-entries.ts).
+    const imported = await previousSystemEntries(supabase, 'id', { count: 'exact', head: true })
       .eq('company_id', companyId)
-      .eq('source_type', 'import')
       .eq('status', 'posted')
     if (imported.error) {
       log.warn('imported verifikat without underlag could not be counted', { companyId, reason: imported.error.message })

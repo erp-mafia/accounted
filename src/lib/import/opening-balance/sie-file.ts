@@ -97,7 +97,12 @@ export async function previousYearHasBookkeeping(
   return ((data as unknown[] | null) ?? []).length > 0
 }
 
-/** The latest completed import of the year, read for its stored IB. */
+/**
+ * The latest completed import of the year, read for its stored IB. A mailed
+ * SIE file's import is never it: it books no ingående balans
+ * (lib/import/sie-mail-proposal.ts), and a register mailing every day would
+ * otherwise stand in front of the year's own file.
+ */
 export async function readSIEFileOpeningBalance(
   supabase: SupabaseClient,
   companyId: string,
@@ -110,6 +115,7 @@ export async function readSIEFileOpeningBalance(
     .eq('fiscal_period_id', fiscalPeriodId)
     .eq('job_kind', 'import')
     .eq('job_state', 'completed')
+    .eq('mailed_file', false)
     .order('created_at', { ascending: false })
     .limit(1)
   if (error) throw error

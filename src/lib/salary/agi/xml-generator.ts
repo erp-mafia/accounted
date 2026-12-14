@@ -4,7 +4,7 @@ import { FilingIdentityError, isOrgNumberShaped, toRedovisare12 } from '@/lib/in
 import { truncateToWholeKronor } from '@/lib/money'
 import { escapeXml } from '@/lib/xml/escape'
 import type { EntityType } from '@/types'
-import { AGI_COMPANY_DATA_MISSING, agiCompanyDataMessages, type AgiCompanyField } from './missing-company-data'
+import { AGI_COMPANY_DATA_MISSING, AGI_CONTACT_LIMITS, agiCompanyDataMessages, type AgiCompanyField } from './missing-company-data'
 import type { AgiWorkplaceFields } from './workplace'
 
 /**
@@ -260,17 +260,25 @@ export class AGIIncompleteDataError extends Error {
     message: string,
     public readonly missingFields: string[],
     public readonly reason?: typeof AGI_COMPANY_DATA_MISSING,
+    /** Of missingFields, the ones that have a value Skatteverket's schema refuses. */
+    public readonly invalidFields: string[] = [],
   ) {
     super(message)
     this.name = 'AGIIncompleteDataError'
   }
 
   /** The details an AGI_INCOMPLETE_DATA refusal answers with on every door. */
-  toRefusalDetails(): { missing_fields: string[]; message: string; reason?: typeof AGI_COMPANY_DATA_MISSING } {
+  toRefusalDetails(): {
+    missing_fields: string[]
+    message: string
+    reason?: typeof AGI_COMPANY_DATA_MISSING
+    invalid_fields?: string[]
+  } {
     return {
       missing_fields: this.missingFields,
       message: this.message,
       ...(this.reason ? { reason: this.reason } : {}),
+      ...(this.invalidFields.length > 0 ? { invalid_fields: this.invalidFields } : {}),
     }
   }
 }
@@ -278,7 +286,9 @@ export class AGIIncompleteDataError extends Error {
 /**
  * The company data an AGI cannot be filed without, as the error naming each
  * missing field and where to fill it in (missing-company-data.ts words it);
- * null when nothing is missing.
+ * null when nothing is missing. A contact value Skatteverket's schema
+ * refuses counts as missing: Skatteverket refuses the whole file at upload
+ * (TB 1.1.18.2, 12.5.1), after the declaration was approved.
  * Generation throws it; the staging doors answer it before anyone is asked
  * to approve a generation that would fail (crm#1435).
  */
@@ -290,12 +300,44 @@ export function findMissingCompanyData(
   // previous `replace(/\D/g, '')` also swallowed letters, so a field holding
   // stray text still measured 10 digits and passed.
   if (!isOrgNumberShaped(company.orgNumber)) missing.push('organisationsnummer')
-  if (!company.contactName.trim()) missing.push('kontaktperson (namn)')
-  if (!company.contactPhone.trim()) missing.push('telefon')
-  if (!company.contactEmail.trim()) missing.push('e-post')
+  // A contact value the schema refuses is asked for again like a missing one
+  // (the whole file would be refused at upload), and named as invalid.
+  const invalid: AgiCompanyField[] = []
+  const contact = (field: AgiCompanyField, value: string, fits: (v: string) => boolean) => {
+    if (!value.trim()) missing.push(field)
+    else if (!fits(value)) {
+      missing.push(field)
+      invalid.push(field)
+    }
+  }
+  contact('kontaktperson (namn)', company.contactName, (v) => fitsXsdText(v, AGI_CONTACT_LIMITS.name))
+  contact('telefon', company.contactPhone, (v) => fitsXsdText(v, AGI_CONTACT_LIMITS.phone))
+  contact('e-post', company.contactEmail, fitsXsdEpost)
 
   if (missing.length === 0) return identitetRefusal(company.orgNumber, company.entityType)
-  return new AGIIncompleteDataError(agiCompanyDataMessages(missing).message_sv, missing, AGI_COMPANY_DATA_MISSING)
+  return new AGIIncompleteDataError(
+    agiCompanyDataMessages(missing, invalid).message_sv,
+    missing,
+    AGI_COMPANY_DATA_MISSING,
+    invalid,
+  )
+}
+
+/**
+ * XSD TEXT50 / TEXT20 (arbetsgivardeklaration_component_1.1.xsd): 1 to max
+ * characters, counted as the schema counts them (code points), with no < or
+ * > and at least one character that is not XML whitespace (the schema's \s:
+ * space, tab, CR, LF).
+ */
+function fitsXsdText(value: string, max: number): boolean {
+  return [...value].length <= max && /^[^<>]*[^<>\x20\t\n\r][^<>]*$/.test(value)
+}
+
+/** XSD EPOST: 5 to 254 characters of the schema's pattern. */
+const XSD_EPOST = /^[a-zA-Z0-9_]+([-+.'][a-zA-Z0-9_]+)*@[a-zA-Z0-9_]+([-.][a-zA-Z0-9_]+)*\.[a-zA-Z0-9_]+([-.][a-zA-Z0-9_]+)*$/
+
+function fitsXsdEpost(value: string): boolean {
+  return value.length >= AGI_CONTACT_LIMITS.emailMin && value.length <= AGI_CONTACT_LIMITS.emailMax && XSD_EPOST.test(value)
 }
 
 function assertRequiredCompanyData(company: AGICompanyData): void {
@@ -525,6 +567,7 @@ export function generateAGIXml(
 ): string {
   assertRequiredCompanyData(company)
   assertRequiredPeriod(company.periodYear, company.periodMonth)
+  assertNoNegativeTax(employees, totals)
 
   const orgIdentitet = toIdentitet(company.orgNumber, company.entityType)
   const period = `${company.periodYear}${String(company.periodMonth).padStart(2, '0')}`
@@ -1069,6 +1112,47 @@ export function planIndividuppgifter(
 // ============================================================
 // Helpers
 // ============================================================
+
+/**
+ * FK001 AvdrPrelSkatt is BELOPP10 and FK497 SummaSkatteavdr BELOPP12, both
+ * xs:long with minInclusive 0 (arbetsgivardeklaration_component_1.1.xsd): a
+ * negative tax cannot be filed, and Skatteverket refuses the whole file at
+ * upload.
+ * A negative tax on a payslip (the percentage branches on a negative
+ * taxable income, e.g. a kvittning larger than the month's pay) hands
+ * back tax already reported, which Skatteverket rules out: "Ett redovisat
+ * skatteavdrag kan aldrig betalas tillbaka från Skatteverket" (Rätta en
+ * arbetsgivardeklaration, Återkrav); the employee gets it back at the
+ * slutlig skatt. Pay overpaid in an earlier month is settled, on the same
+ * page, by a kvittning against a later month's pay or by an återkrav, which
+ * corrects the declaration of the month the wrong payment was made: "Du ska
+ * göra rättelsen för den redovisningsperiod som den felaktiga utbetalningen
+ * gjordes. Du ska bara rätta redovisad ersättning. Skatteavdraget ska inte
+ * ändras." So the declaration is refused, naming each IU by FK570 and
+ * pointing to that correction; the person running payroll decides how the
+ * run is corrected, and the figure is never changed here.
+ */
+function assertNoNegativeTax(employees: AGIEmployeeData[], totals: AGITotals): void {
+  const negative = employees.filter((e) => !e.removed && truncateToWholeKronor(e.taxWithheld) < 0)
+  if (negative.length === 0 && truncateToWholeKronor(totals.totalTax) >= 0) return
+  const named =
+    negative.length > 0
+      ? negative
+          .map((e) => `specifikationsnummer ${e.specificationNumber} (${truncateToWholeKronor(e.taxWithheld)} kr)`)
+          .join(', ')
+      : `hela lönekörningen (${truncateToWholeKronor(totals.totalTax)} kr)`
+  throw new AGIIncompleteDataError(
+    `Avdragen skatt kan inte vara negativ i arbetsgivardeklarationen (ruta 001), men lönekörningen har negativ skatt för ${named}. ` +
+      'Skatteverket: "Ett redovisat skatteavdrag kan aldrig betalas tillbaka från Skatteverket." ' +
+      'Skatt som redan dragits tillgodoförs i stället den anställda vid beslutet om slutlig skatt. ' +
+      'Har en tidigare månad fått för mycket lön kan du "kvitta löneskulden, genom att minska en senare månads löneutbetalning, ' +
+      'eller kräva tillbaka bruttoersättningen från den anställda". ' +
+      'Vid återkrav rättar du arbetsgivardeklarationen för den månaden: "Du ska göra rättelsen för den redovisningsperiod som den ' +
+      'felaktiga utbetalningen gjordes. Du ska bara rätta redovisad ersättning. Skatteavdraget ska inte ändras." ' +
+      'Ändra lönekörningen så att skatten inte blir negativ (rätta körningen om den redan är bokförd) och skapa deklarationen igen.',
+    ['avdragen skatt'],
+  )
+}
 
 // AGI amounts are stated in whole kronor with the öre dropped (öretal
 // bortfaller, SFF 2011:1261 22 kap. 1 §): truncation, never rounding.

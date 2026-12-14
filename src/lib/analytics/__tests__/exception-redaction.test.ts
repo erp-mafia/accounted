@@ -11,12 +11,18 @@
  * posthog.init is wrapped only to put a recorder after the hooks that config
  * sets: the recorder keeps what would be sent and drops it, so nothing goes
  * anywhere. client.ts and early-errors.ts are fresh per test.
+ *
+ * The page and its referrer carry a list search (?q=, lib/navigation/
+ * list-view-query.ts): the last describe follows what the SDK would send for
+ * them. Both cases share this file because posthog-js keeps the first window
+ * it finds, and the unit project does not isolate files in a worker.
  */
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
 
 interface SentEvent {
   event: string
   properties: Record<string, unknown>
+  $set_once?: Record<string, unknown>
 }
 
 interface SentException {
@@ -59,7 +65,11 @@ vi.mock('posthog-js', async (importOriginal) => {
   return { default: sdk.instance }
 })
 
-const PAGE = 'https://app.example.test/bookkeeping'
+// A verifikat search, and a referrer that is a full page load from a
+// customer search (a company switch, a row opened in a new tab).
+const PAGE = 'https://app.example.test/bookkeeping?q=Anna+Svensson&page=2'
+const REFERRER = 'https://app.example.test/customers?sort=name&q=Kalle+Karlsson'
+const SCRIPT = 'https://app.example.test/_next/static/chunks/page.js'
 
 type FakeWindow = EventTarget & {
   onerror?: (...args: unknown[]) => unknown
@@ -76,7 +86,7 @@ function fakeBrowser(): FakeWindow {
     hostname: 'app.example.test',
     pathname: '/bookkeeping',
     protocol: 'https:',
-    search: '',
+    search: '?q=Anna+Svensson&page=2',
     hash: '',
     origin: 'https://app.example.test',
   }
@@ -84,7 +94,7 @@ function fakeBrowser(): FakeWindow {
     URL: PAGE,
     readyState: 'complete',
     location,
-    referrer: '',
+    referrer: REFERRER,
     title: '',
     cookie: '',
     addEventListener: noop,
@@ -198,7 +208,7 @@ describe('exception events leave the browser redacted', () => {
     expect(typeof window.onerror).toBe('function')
 
     const thrown = new Error('no company for 800101-1234')
-    window.onerror!(`Uncaught ${thrown}`, `${PAGE}.js`, 1, 1, thrown)
+    window.onerror!(`Uncaught ${thrown}`, SCRIPT, 1, 1, thrown)
 
     await vi.waitFor(() => expect(exceptions()).toHaveLength(1))
     expect(exceptions()[0].value).not.toContain('800101-1234')
@@ -260,6 +270,27 @@ describe('exception events leave the browser redacted', () => {
 
     await vi.waitFor(() => expect(sent.some((e) => e.event === 'report_opened')).toBe(true))
     expect(sent.find((e) => e.event === 'report_opened')!.properties.report).toBe('balance_sheet')
+  })
+
+  it('sends no page address, referrer or person property with the list search in it', async () => {
+    const client = await load()
+    const posthog = await start(client)
+
+    posthog.capture('report_opened', { report: 'balance_sheet' })
+    posthog.identify('user-1')
+
+    await vi.waitFor(() => expect(sent.some((e) => e.event === '$identify')).toBe(true))
+    const everything = JSON.stringify(sent)
+    expect(everything).not.toContain('Anna')
+    expect(everything).not.toContain('Kalle')
+
+    const opened = sent.find((e) => e.event === 'report_opened')!
+    expect(opened.properties.$current_url).toBe('https://app.example.test/bookkeeping?q=<masked>&page=2')
+    expect(opened.properties.$referrer).toBe('https://app.example.test/customers?sort=name&q=<masked>')
+    expect(opened.properties.$pathname).toBe('/bookkeeping')
+    const identified = sent.find((e) => e.event === '$identify')!
+    expect(identified.$set_once?.$initial_current_url).toBe('https://app.example.test/bookkeeping?q=<masked>&page=2')
+    expect(identified.$set_once?.$initial_referrer).toBe('https://app.example.test/customers?sort=name&q=<masked>')
   })
 })
 

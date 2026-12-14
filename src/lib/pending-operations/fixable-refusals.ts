@@ -82,6 +82,11 @@ export const FIXABLE_REFUSALS: Readonly<Record<string, FixableRefusal>> = {
   // outside the proposal; once it is done the same proposal is right. The
   // link opens the import history, where Fortsätt and Ångra import are.
   SIE_IMPORT_UNFINISHED: { operationTypes: ['import_sie'], fixHref: IMPORT_HISTORY_HREF },
+  // import_sie: the fiscal year is closed, or the books are locked through a
+  // date the file reaches (planSIEAppend, lib/import/sie-append.ts). Answered
+  // after reads only, before the file is archived or a job is queued. The
+  // person unlocks, and the same proposal is right.
+  SIE_IMPORT_PERIOD_LOCKED: { operationTypes: ['import_sie'], fixHref: '/settings/bookkeeping' },
   // create_transaction: the bank account on the row's ledger_account is
   // turned off and marked to be printed on invoices, which rows never turn
   // back on (reenableIfUnused in lib/cash-accounts/service.ts). Refused in

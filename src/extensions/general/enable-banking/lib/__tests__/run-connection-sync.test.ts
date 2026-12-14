@@ -5,7 +5,7 @@
  * post-sync sweep and the persisted result.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createRowsMockSupabase, createTableMockSupabase, withImportedEntries } from '@/tests/helpers'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { StoredAccount } from '../../types'
 
@@ -239,6 +239,67 @@ describe('runConnectionSync', () => {
     })
     expect(payloads('bank_connections', 'update')).toEqual([{ last_sie_sweep: { summary: true } }])
     expect(outcome).toMatchObject({ sieOverlap: true, autoMatched: 3 })
+  })
+
+  describe('a register that mails its days as SIE files (no migration: lib/import/sie-mail-proposal.ts)', () => {
+    /** A completed import of a mailed file and its one posted verifikat, on `account` and `day`. */
+    const books = (account: string, day: string) => createRowsMockSupabase(withImportedEntries({
+      sie_imports: [{
+        id: 'mailed-1', company_id: 'company-1', status: 'completed', job_state: 'completed', job_kind: 'import',
+        mailed_file: true, fiscal_year_end: '2026-12-31',
+      }],
+      journal_entries: [{
+        id: 'k1', company_id: 'company-1', source_type: 'import', import_batch_id: 'mailed-1', status: 'posted', entry_date: day,
+      }],
+      journal_entry_lines: [
+        { id: 'l1', journal_entry_id: 'k1', account_number: account },
+        { id: 'l2', journal_entry_id: 'k1', account_number: '3001' },
+      ],
+      bank_connections: [],
+    }))
+
+    it('links instead of booking where its verifikat book an account read, in the window', async () => {
+      const { supabase } = books('1930', '2026-08-01')
+      mockSync.mockResolvedValue(result() as never)
+
+      const outcome = await runConnectionSync(input(supabase))
+
+      expect(mockSync.mock.calls[0][8]).toEqual({ skipAutoCategorization: true, strategy: 'longest' })
+      expect(mockSweep).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', expect.objectContaining({
+        dateFrom: '2026-07-01', dateTo: '2026-10-01', ledgerAccounts: ['1930', '1931'],
+      }))
+      expect(outcome.sieOverlap).toBe(true)
+    })
+
+    it('is no import of the year: on another account, or outside the window, the rows are read as without one', async () => {
+      for (const [account, day] of [['1910', '2026-08-01'], ['1930', '2026-06-30']]) {
+        vi.clearAllMocks()
+        const { supabase } = books(account, day)
+        mockSync.mockResolvedValue(result() as never)
+
+        const outcome = await runConnectionSync(input(supabase))
+
+        expect(mockSync.mock.calls[0][8]).toEqual({ strategy: 'longest' })
+        expect(mockSweep).not.toHaveBeenCalled()
+        expect(outcome.sieOverlap).toBe(false)
+      }
+    })
+
+    it('treats an unanswered check as an overlap, and says so', async () => {
+      const { supabase } = createTableMockSupabase({
+        sie_imports: { data: null },
+        imported_entries: { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+        bank_connections: { data: null },
+      })
+      mockSync.mockResolvedValue(result() as never)
+
+      const outcome = await runConnectionSync(input(supabase))
+
+      expect(outcome.sieOverlap).toBe(true)
+      expect(mockSync.mock.calls[0][8]).toEqual({ skipAutoCategorization: true, strategy: 'longest' })
+      expect(errorLog.error).toHaveBeenCalledWith('mailed SIE file overlap check failed: treating the window as covered by its verifikat',
+        expect.objectContaining({ companyId: 'company-1' }))
+    })
   })
 
   it('stores a viewer sync raw: no categorising and no sweep', async () => {

@@ -20,6 +20,7 @@ const invoice = (overrides: Partial<AttestQueueInvoice> = {}): AttestQueueInvoic
   total: 11250,
   total_sek: null,
   exchange_rate: null,
+  supplier_id: null,
   ...overrides,
 })
 
@@ -200,6 +201,75 @@ describe('loadAttestQueues', () => {
     }
     const read = new Set(inLists.filter((c) => c.args[0] === 'supplier_invoice_id').flatMap((c) => c.args[1] as string[]))
     expect(read.size).toBe(180)
+  })
+
+  describe('attest per supplier', () => {
+    const policyRow = {
+      company_id: 'c1',
+      enabled: true,
+      threshold_amount: 20000,
+      mode: 'any',
+      attesters: ['kim'],
+      preparer_may_attest: false,
+      updated_by: null,
+      updated_at: null,
+      supplier_rules: { 'sup-always': 'always', 'sup-never': 'never' },
+    }
+
+    function seedRules() {
+      const mock = createTableMockSupabase()
+      mock.setTable('company_attest_policies', { data: [policyRow] })
+      mock.setTable('company_settings', { data: [{ company_id: 'c1', accounting_method: 'accrual' }] })
+      mock.setTable('supplier_invoices', {
+        data: [
+          // Below the threshold, from a supplier set to always: waits for attest.
+          invoice({ id: 'always-small', supplier_id: 'sup-always', total: 500, remaining_amount: 500 }),
+          // Above the threshold, from a supplier set to never: ready, nobody is asked.
+          invoice({ id: 'never-large', supplier_id: 'sup-never', total: 90000, remaining_amount: 90000 }),
+          // No rule: the threshold decides.
+          invoice({ id: 'plain-small', supplier_id: 'sup-other', total: 500, remaining_amount: 500 }),
+          invoice({ id: 'plain-large', supplier_id: 'sup-other', total: 25000, remaining_amount: 25000 }),
+        ],
+      })
+      mock.setTable('supplier_payment_batch_items', { data: [] })
+      mock.setTable('payment_orders', { data: [] })
+      return mock
+    }
+
+    it('counts what the payment gate holds back: always below the threshold waits, never above it is ready', async () => {
+      const mock = seedRules()
+      const queues = await loadAttestQueues(mock.supabase as unknown as SupabaseClient, ['c1'], '2026-10-31')
+      expect(queues.get('c1')?.waiting.count).toBe(2)
+      expect(queues.get('c1')?.ready.count).toBe(2)
+      expect(mock.findCall('company_attest_policies', 'select')?.[0]).toContain('supplier_rules')
+    })
+
+    it('reads the policies without the rules until the migration that adds them has run', async () => {
+      const mock = seedRules()
+      const missing = { code: '42703', message: 'column company_attest_policies.supplier_rules does not exist' }
+      const failing: Record<string, unknown> = {
+        in: () => failing,
+        eq: () => failing,
+        then: (resolve: (value: unknown) => unknown) => resolve({ data: null, error: missing }),
+      }
+      const columnsRead: string[] = []
+      const supabase = {
+        from: (table: string) => {
+          const builder = mock.supabase.from(table) as unknown as { select: (columns: string) => unknown }
+          if (table !== 'company_attest_policies') return builder
+          return {
+            select: (columns: string) => {
+              columnsRead.push(columns)
+              return columns.includes('supplier_rules') ? failing : builder.select(columns)
+            },
+          }
+        },
+      } as unknown as SupabaseClient
+      const queues = await loadAttestQueues(supabase, ['c1'], '2026-10-31')
+      expect(queues.has('c1')).toBe(true)
+      expect(columnsRead).toHaveLength(2)
+      expect(columnsRead[1]).not.toContain('supplier_rules')
+    })
   })
 
   it('reads nothing past the policies when no company attests', async () => {

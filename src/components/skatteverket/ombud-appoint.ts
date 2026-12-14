@@ -25,6 +25,37 @@ export type OmbudLinkResult =
   | { ok: true; alreadyAppointed: boolean }
   | { ok: false; error: string | null }
 
+/** The server's answer to a link request: a link, already appointed, or why not. */
+export type OmbudLinkRequest =
+  | { ok: true; alreadyAppointed: true }
+  | { ok: true; alreadyAppointed: false; url: string; expiresOn: string | null }
+  | { ok: false; error: string | null }
+
+/**
+ * Ask the server for the deep link, without opening it. The same link serves
+ * the person at the keyboard (openOmbudDeepLink) and a firmatecknare it is
+ * sent to (the Skicka länk till firmatecknare dialog): it names the company
+ * and the app, not whoever asked for it. `expiresOn` is the yyyy-mm-dd the
+ * server counted three weeks to. `fallback` is the caller's sentence for a
+ * failure the server did not explain; without it such a failure has no message.
+ */
+export async function requestOmbudDeepLink(locale: ErrorLocale = 'sv', fallback?: string): Promise<OmbudLinkRequest> {
+  try {
+    const res = await fetch(`${BASE}/deeplink`, { method: 'POST' })
+    const body = (await res.json().catch(() => ({}))) as {
+      data?: { djuplank?: unknown; already_appointed?: unknown; expires_on?: unknown }
+      error?: unknown
+    }
+    if (res.ok && body.data?.already_appointed === true) return { ok: true, alreadyAppointed: true }
+    const url = typeof body.data?.djuplank === 'string' ? body.data.djuplank : null
+    if (!res.ok || !url) return { ok: false, error: body.error ? getErrorMessage(body, { locale, fallback }) : (fallback ?? null) }
+    const expiresOn = typeof body.data?.expires_on === 'string' ? body.data.expires_on : null
+    return { ok: true, alreadyAppointed: false, url, expiresOn }
+  } catch {
+    return { ok: false, error: fallback ?? null }
+  }
+}
+
 /**
  * Mint the deep link and open it. Call straight from a click handler: the tab
  * opens before the first await, so popup blockers allow it, and is pointed at
@@ -36,30 +67,20 @@ export async function openOmbudDeepLink(locale: ErrorLocale = 'sv'): Promise<Omb
   // pre-opened tab would never exist. The opener link is cut by hand.
   const tab = window.open('', '_blank')
   if (tab) tab.opener = null
-  try {
-    const res = await fetch(`${BASE}/deeplink`, { method: 'POST' })
-    const body = (await res.json().catch(() => ({}))) as {
-      data?: { djuplank?: unknown; already_appointed?: unknown }
-      error?: unknown
-    }
-    if (res.ok && body.data?.already_appointed === true) {
-      tab?.close()
-      return { ok: true, alreadyAppointed: true }
-    }
-    const url = typeof body.data?.djuplank === 'string' ? body.data.djuplank : null
-    if (!res.ok || !url) {
-      tab?.close()
-      return { ok: false, error: body.error ? getErrorMessage(body, { locale }) : null }
-    }
-    // A blocked pre-open means a second window.open after the await would be
-    // blocked too: navigate this tab instead so the link is never lost.
-    if (tab) tab.location.href = url
-    else window.location.assign(url)
-    return { ok: true, alreadyAppointed: false }
-  } catch {
+  const link = await requestOmbudDeepLink(locale)
+  if (!link.ok) {
     tab?.close()
-    return { ok: false, error: null }
+    return { ok: false, error: link.error }
   }
+  if (link.alreadyAppointed) {
+    tab?.close()
+    return { ok: true, alreadyAppointed: true }
+  }
+  // A blocked pre-open means a second window.open after the await would be
+  // blocked too: navigate this tab instead so the link is never lost.
+  if (tab) tab.location.href = link.url
+  else window.location.assign(link.url)
+  return { ok: true, alreadyAppointed: false }
 }
 
 /** What a check found (ombudCheckOutcome), or why it could not ask. */

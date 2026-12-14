@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createTableMockSupabase, type TableMockResult } from '@/tests/helpers'
+import { createRowsMockSupabase, createTableMockSupabase, withImportedEntries, type TableMockResult } from '@/tests/helpers'
 import { booksStartFrom, clampToBooksStart, resolveBooksStart } from '../books-start'
 
 const TODAY = '2026-11-04'
@@ -55,25 +55,45 @@ describe('resolveBooksStart', () => {
   it('reads the first period, the last imported verifikat not dated ahead of its import, and the first own verifikat', async () => {
     const { supabase, calls } = stub({
       fiscal_periods: [{ data: { period_start: '2024-01-01' }, error: null }],
-      journal_entries: [
+      imported_entries: [
         // An accrual imported in March but dated at year end is passed over.
         { data: [{ entry_date: '2026-10-31', created_at: '2026-03-02T09:00:00Z' }, { entry_date: '2026-02-27', created_at: '2026-03-02T09:00:00Z' }], error: null },
-        { data: { entry_date: '2026-05-04' }, error: null },
+        { data: null, error: null },
       ],
+      journal_entries: [{ data: { entry_date: '2026-05-04' }, error: null }],
     })
     expect(await resolveBooksStart(supabase, 'co-1', { now: NOW })).toBe('2026-02-28')
-    const importRead = calls.filter((c) => c.table === 'journal_entries')
-    expect(importRead).toEqual(expect.arrayContaining([
-      expect.objectContaining({ method: 'eq', args: ['source_type', 'import'] }),
+    expect(calls.filter((c) => c.table === 'imported_entries')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ method: 'not', args: ['mailed_file', 'is', true] }),
       expect.objectContaining({ method: 'lte', args: ['entry_date', TODAY] }),
+      expect.objectContaining({ method: 'eq', args: ['mailed_file', true] }),
+    ]))
+    expect(calls.filter((c) => c.table === 'journal_entries')).toEqual(expect.arrayContaining([
       expect.objectContaining({ method: 'not', args: ['source_type', 'in', '(import,opening_balance)'] }),
     ]))
+  })
+
+  it('counts a mailed SIE file\'s verifikat as the books kept here, never as the imported books\' end', async () => {
+    // A register has mailed its days since March (lib/import/sie-mail-proposal.ts);
+    // nothing was migrated. Read as the imported books, its November file
+    // would start the bank history on 2 November and leave the rest unread.
+    const mailedDay = (id: string, entry_date: string) => ({
+      id, company_id: 'co-1', entry_date, created_at: `${entry_date}T19:00:00Z`, status: 'posted',
+      source_type: 'import', import_batch_id: 'mailed-1',
+    })
+    const { supabase } = createRowsMockSupabase(withImportedEntries({
+      fiscal_periods: [{ company_id: 'co-1', period_start: '2026-01-01' }],
+      sie_imports: [{ id: 'mailed-1', company_id: 'co-1', mailed_file: true }],
+      journal_entries: [mailedDay('m-1', '2026-03-02'), mailedDay('m-2', '2026-11-01')],
+    }))
+    expect(await resolveBooksStart(supabase as never, 'co-1', { now: NOW })).toBe('2026-01-01')
   })
 
   it('answers the first fiscal period when nothing is imported and nothing is booked yet', async () => {
     const { supabase } = stub({
       fiscal_periods: [{ data: { period_start: '2026-01-01' }, error: null }],
-      journal_entries: [{ data: [], error: null }, { data: null, error: null }],
+      imported_entries: [{ data: [], error: null }, { data: null, error: null }],
+      journal_entries: [{ data: null, error: null }],
     })
     expect(await resolveBooksStart(supabase, 'co-1', { now: NOW })).toBe('2026-01-01')
   })
@@ -86,11 +106,17 @@ describe('resolveBooksStart', () => {
     expect(log.warn).toHaveBeenCalledWith('books start not read: the first import is not clamped', { companyId: 'co-1', read: 'fiscal_periods', message: 'timeout' })
     expect(await resolveBooksStart(stub({
       fiscal_periods: [{ data: { period_start: '2026-01-01' }, error: null }],
+      imported_entries: [{ data: null, error: { message: 'timeout' } }],
+    }).supabase, 'co-1', { now: NOW })).toBeNull()
+    expect(await resolveBooksStart(stub({
+      fiscal_periods: [{ data: { period_start: '2026-01-01' }, error: null }],
+      imported_entries: [{ data: [], error: null }, { data: null, error: null }],
       journal_entries: [{ data: null, error: { message: 'timeout' } }],
     }).supabase, 'co-1', { now: NOW })).toBeNull()
     expect(await resolveBooksStart(stub({
       fiscal_periods: [{ data: { period_start: '2026-01-01' }, error: null }],
-      journal_entries: [{ data: [], error: null }, { data: null, error: { message: 'timeout' } }],
+      imported_entries: [{ data: [], error: null }, { data: null, error: { message: 'timeout' } }],
+      journal_entries: [{ data: null, error: null }],
     }).supabase, 'co-1', { now: NOW })).toBeNull()
   })
 })

@@ -18,7 +18,7 @@ Returns the utlägg register newest first: each claim's claimant, SEK amount, VA
 **Do not use for:** Supplier invoices (GET /supplier-invoices) or salary (the payroll endpoints).
 
 **Pitfalls:**
-- A registered claim waits for a payout only while salary_run_id is null. One put on a payslip stays registered until the salary run is booked, with salary_run_id naming the run: it is paid with that salary, so never pay it out or match a bank transfer to it (409 EXPENSE_PAYOUT_ON_PAYSLIP).
+- A registered claim waits for a payout only while salary_run_id and payment_order_id are both null. One put on a payslip stays registered until the salary run is booked, with salary_run_id naming the run: it is paid with that salary, so never pay it out or match a bank transfer to it (409 EXPENSE_PAYOUT_ON_PAYSLIP). One in a bank payment (payment_order_id) is booked paid against that payment's debit with the payment's other claims; any other payout is refused (409 EXPENSE_PAYOUT_IN_BANK_PAYMENT).
 - amount_sek is gross incl. VAT: the amount owed, not the cost.
 - A claim on 2018 (enskild firma owner) is an egen insättning, not a debt; it is listed but is not normally paid back.
 - The page is in data.expense_claims with data.next_cursor; a cursor that no longer decodes starts from the first page.
@@ -35,7 +35,7 @@ Response `200`:
 ```ts
 {
   data: {
-    expense_claims: { expense_claim_id: string, handle?: string, employee_id: string | null, claimant_name: string, description: string, expense_date: string, amount_sek: number, vat_sek: number, currency: string, amount_in_currency: number | null, exchange_rate: number | null, expense_account: string, liability_account: string, document_id: string | null, status: "registered" | "paid", journal_entry_id: string | null, payout_batch_id: string | null, salary_run_id: string | null, created_at: string }[],
+    expense_claims: { expense_claim_id: string, handle?: string, employee_id: string | null, claimant_name: string, description: string, expense_date: string, amount_sek: number, vat_sek: number, currency: string, amount_in_currency: number | null, exchange_rate: number | null, expense_account: string, liability_account: string, document_id: string | null, status: "registered" | "paid", journal_entry_id: string | null, payout_batch_id: string | null, salary_run_id: string | null, payment_order_id: string | null, created_at: string }[],
     next_cursor: string | null
   },
   meta: {
@@ -73,6 +73,7 @@ Example response `200`:
         "journal_entry_id": "9c1e…",
         "payout_batch_id": null,
         "salary_run_id": null,
+        "payment_order_id": null,
         "created_at": "2026-09-01T09:12:00Z"
       }
     ],
@@ -167,6 +168,7 @@ Response `200`:
     journal_entry_id: string | null,
     payout_batch_id: string | null,
     salary_run_id: string | null,
+    payment_order_id: string | null,
     created_at: string
   },
   meta: {
@@ -202,6 +204,7 @@ Example response `200`:
     "journal_entry_id": "9c1e…",
     "payout_batch_id": null,
     "salary_run_id": null,
+    "payment_order_id": null,
     "created_at": "2026-09-01T09:12:00Z"
   },
   "meta": {
@@ -253,6 +256,7 @@ Response `200`:
     journal_entry_id: string | null,
     payout_batch_id: string | null,
     salary_run_id: string | null,
+    payment_order_id: string | null,
     created_at: string
   },
   meta: {
@@ -288,6 +292,7 @@ Example response `200`:
     "journal_entry_id": "9c1e…",
     "payout_batch_id": null,
     "salary_run_id": null,
+    "payment_order_id": null,
     "created_at": "2026-09-01T09:12:00Z"
   },
   "meta": {
@@ -2303,6 +2308,7 @@ For companies with defer_invoice_booking=true (Registrera men bokför inte): POS
 - No open fiscal year covering the invoice date answers 400 SI_BOOK_NO_FISCAL_PERIOD.
 - Booking does not attest the invoice: :approve is a separate step and may come before or after.
 - Settling an unbooked invoice (mark-paid, a bank match, a samlingsbetalning, a link to an existing verifikat) runs this step first and refuses the payment with its code when it refuses: there is no need to call it before paying, and no way to pay around it.
+- An invoice moved to another supplier (POST /supplier-invoices/{id}/change-supplier) between this step's read and its claim answers 409 SI_SUPPLIER_CHANGED with details.supplier_id: the verifikat named the old supplier and is cancelled, its number documented as a gap, and the invoice stays unbooked. Read it again and retry.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -2371,8 +2377,8 @@ Byt leverantör: for a supplier invoice registered on the wrong supplier. Only w
 - A payment recorded, or a paid or credited status, answers 409 SI_CHANGE_SUPPLIER_NOT_UNPAID; a payment file, bank payment or the inlagd-i-banken mark answers 409 SI_CHANGE_SUPPLIER_PAYMENT_UNDER_WAY.
 - A new supplier of another kind answers 409 SI_CHANGE_SUPPLIER_OTHER_KIND; one already holding the number answers 409 SI_CHANGE_SUPPLIER_DUPLICATE_NUMBER with details.existing.
 - A registration verifikat in a closed or locked period, or behind the lock date, answers 409 SI_CHANGE_SUPPLIER_PERIOD_LOCKED, also when its text needs no correction: past a lock only a credit and a new registration correct it.
-- A payment or credit that lands between staging and approval answers the refusal the approval reads: 409 SI_CHANGE_SUPPLIER_NOT_UNPAID (an attest: SI_CHANGE_SUPPLIER_ATTESTED). A change that lands after the approval read the invoice and before the move is written answers 409 SI_CHANGE_SUPPLIER_CONFLICT: read the invoice again and stage anew. A payment row, approval or payment file that lands while the invoice moves puts the old supplier back and answers its own refusal.
-- A move that cannot be put back after a refusal answers 500 SI_CHANGE_SUPPLIER_PARTIAL (a staged approval lands in failed_partial): details.supplier_id is where the invoice stands, details.refused what stopped the change. Do not retry; reload the invoice and resolve what details.refused names, or hand over to the user.
+- A payment or credit that lands between staging and approval answers the refusal the approval reads: 409 SI_CHANGE_SUPPLIER_NOT_UNPAID (an attest: SI_CHANGE_SUPPLIER_ATTESTED).
+- The move is one database transaction on the locked invoice, the verifikat text included. A change to the invoice after the approval read it answers 409 SI_CHANGE_SUPPLIER_CONFLICT (read the invoice again and stage anew); a payment row, approval, payment file or bank payment committed before the move answers its own refusal. Every refusal leaves the invoice on its supplier and the verifikat text as it was. A write that comes after the move meets the invoice on the new supplier: a payment file, a payment recorded by mark-paid or a bank match, a Bokför of the registration or a credit, worked out for the old supplier, is refused (409 SI_BATCH_PAYEE_CHANGED, 409 SI_SUPPLIER_CHANGED). A bank payment order checks its payee against the account the invoice states or the new supplier's card. An approval or the inlagd-i-banken mark carries no supplier and lands on the new one.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -2452,6 +2458,7 @@ Creates a kreditfaktura that reverses the whole original supplier invoice. When 
 - The reversal is built from the invoice's stored rows. Rows that do not add up to the invoice total, or no rows at all (typically an invoice imported from another system), return 409 SI_CREDIT_ROWS_MISMATCH with details.rows_payable_sek and details.invoice_payable_sek, on a dry run too and before anything is written. Do not retry: book the credit note as a verifikat of its own (debit 2440 by the invoice total, credit the cost accounts and 2641), then settle a still unpaid invoice against that verifikat in the app or with the MCP tool accounted_link_supplier_invoice_to_voucher.
 - Cash basis (kontantmetoden): an unpaid original gets no reversing JE; recognition waits for the refund. The credit-note row is still created so the AP audit trail stays consistent.
 - The original SI is flipped to `credited` regardless of how much of it was already paid; reconcile the bank refund via the transactions endpoints.
+- An SI moved to another supplier (POST /supplier-invoices/{id}/change-supplier) while it was credited returns 409 SI_SUPPLIER_CHANGED with details.supplier_id: the credit note named the old supplier, so it is taken back: its verifikat reversed and the credit note marked reversed, or, when no verifikat was posted, the credit note removed. A registration of the original booked first stands (details.registration_journal_entry_id). Read the SI again and retry; a credit note from an inbox item read as the old supplier's then answers SI_CREDIT_DOCUMENT_MISMATCH.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -2612,6 +2619,7 @@ Books the payment journal entry (Debit 2440 / Credit the payment account under a
 - Kontantmetoden company paying an SI that was registered on 2440 (booked at receipt, before a switch of method): the payment clears 2440 like under faktureringsmetoden, so a foreign-currency one needs amount_sek or exchange_rate_difference too. Only an SI never registered gets the cash entry (expense + ingående moms at payment).
 - Faktureringsmetoden with defer_invoice_booking (Registrera men bokför inte): an SI registered without its verifikat is booked first by the :book step (Debit cost + 2641 / Credit 2440, dated on the invoice date, periodiseringar included), then the payment clears that 2440. registration_journal_entry_id in the response names it, and the dry run returns it as registration_journal_entry. When the book step refuses (invoice date in a locked period PERIOD_LOCKED, no fiscal year SI_BOOK_NO_FISCAL_PERIOD, a locked accrual month SI_ACCRUED_COST_PERIOD_LOCKED, a partially paid SI SI_BOOK_INVALID_STATUS), the payment is refused with that code, details.registration_first is true, and nothing is booked.
 - A failure while booking changes nothing: a voucher left without its payment row or status is cancelled and its number documented as a gap (500 SI_PAID_FAILED). Retry the call.
+- An SI moved to another supplier (POST /supplier-invoices/{id}/change-supplier) between this request's read and its write returns 409 SI_SUPPLIER_CHANGED with details.supplier_id and records no payment: its verifikat named the old supplier and is cancelled, its number documented as a gap. Read the SI again and retry.
 - Cash basis (kontantmetoden) recognizes the expense + ingående moms HERE, not at :create.
 - Cash basis + öresavrundning: a SEK invoice with ore_rounding on and an öre-bearing total is paid in whole kronor, so the generated entry credits the payment account with the rounded amount and books the residual on 3740 (no VAT). amount, paid_amount and remaining_amount stay in exact öre. Invoices whose rounding is already an invoice row on 3740 have a whole-krona total and are unaffected.
 - payment_account picks the BAS account credited for the payment (the company's primary bank account when omitted, on both the accrual and the cash path). It must be active in the chart of accounts: an unknown or deactivated account returns 400 ACCOUNTS_NOT_IN_CHART and books nothing. Beyond that it is credited exactly as given, with no range check: 19xx bank or kassa is the ordinary choice, but 1630 (betald via skattekontot) and 2893 / 2018 / 2820 (someone else paid, utlägg) are equally valid, so choosing an account that does not represent where the money actually came from is the caller's error to avoid. Unlike the dashboard dialog, this endpoint does not read the company's last-used payment account: omitting the field always means the primary bank account.
@@ -2860,7 +2868,7 @@ Example response `200`:
 **Read the company's attest policy for supplier invoices.**
 `scope:suppliers:read · risk:low · idempotent`
 
-Whether the policy is on, the amount in SEK from which attest is required (null = every invoice), the attesters with their limits in SEK (limit_sek, null = no limit), mode any (one attester is enough) or all (every attester who may attest the invoice), whether the person who registered an invoice may attest it, and two_step_from_sek: from that amount two different attesters must approve. Below it one approval by an attester whose limit covers the invoice is enough; at or above it two, at least one with a covering limit, in any order. Ordered steps: with förattest (pre_attesters, project_attesters per project code of dimension 6) every project on an invoice's lines first needs one approval by its attesters (lines without a project of their own by pre_attesters), and only then do the attesters attest; one person's approval counts once per invoice, so a förattestant does not also attest it. substitutes: while a period runs, the substitute attests wherever the attester may, as them. With the policy on, an invoice that needs attest is left out of bank payments and payment files until the policy is satisfied. Kontantmetoden has no attest step and the policy does not apply there.
+Whether the policy is on, the amount in SEK from which attest is required (null = every invoice), the attesters with their limits in SEK (limit_sek, null = no limit), mode any (one attester is enough) or all (every attester who may attest the invoice), whether the person who registered an invoice may attest it, and two_step_from_sek: from that amount two different attesters must approve. Below it one approval by an attester whose limit covers the invoice is enough; at or above it two, at least one with a covering limit, in any order. Ordered steps: with förattest (pre_attesters, project_attesters per project code of dimension 6) every project on an invoice's lines first needs one approval by its attesters (lines without a project of their own by pre_attesters), and only then do the attesters attest; one person's approval counts once per invoice, so a förattestant does not also attest it. substitutes: while a period runs, the substitute attests wherever the attester may, as them. supplier_rules: a supplier set to always needs attest on every invoice whatever the amount, one set to never on none; every other supplier follows threshold_amount. With the policy on, an invoice that needs attest is left out of bank payments and payment files until the policy is satisfied. Kontantmetoden has no attest step and the policy does not apply there.
 
 **Use when:** Before attesting or preparing payments: who may attest, and why an invoice waits.
 **Do not use for:** Where one invoice's attest stands (GET /supplier-invoices/{id}/attestations).
@@ -2869,6 +2877,7 @@ Whether the policy is on, the amount in SEK from which attest is required (null 
 - A company that never saved a policy answers enabled false with no attesters.
 - With levels on (a limit or two_step_from_sek), an attest through an API key is capped by the lower of the key user's limit and the key's unattended ceiling.
 - A company without förattest and substitutes answers pre_attesters [], project_attesters [] and substitutes [].
+- A company without rules per supplier answers supplier_rules [].
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -2886,6 +2895,7 @@ Response `200`:
     two_step_from_sek: number | null,
     pre_attesters: { user_id: string, name: string | null, email: string | null }[],
     project_attesters: { project: string, project_name: string | null, attesters: { user_id: string, name: string | null, email: string | null }[] }[],
+    supplier_rules: { supplier_id: string, supplier_name: string | null, rule: "always" | "never" }[],
     substitutes: { substitute_id: string, user: { user_id: string, name: string | null, email: string | null }, substitute: { user_id: string, name: string | null, email: string | null }, starts_on: string, ends_on: string, active: boolean }[],
     updated_at: string | null
   },
@@ -2972,7 +2982,7 @@ Example response `200`:
 **Save the company's attest policy for supplier invoices.**
 `scope:suppliers:write · risk:high · idempotent · dry-run · reversible`
 
-Replaces the policy: enabled, threshold_amount (SEK, null = every invoice), mode any or all, the attesters (company members who may write, or viewers), preparer_may_attest, and optionally two_step_from_sek and limits (the attest limit per attester in SEK; both left as they are when left out), and optionally pre_attesters and project_attesters, the förattest that comes first (left as they are when left out). With it on, POST /supplier-invoices/{id}/approve only accepts the attesters (not the registrant unless preparer_may_attest) whose approval can count under their limit, approved_at is set when the policy is satisfied, and payments leave an invoice out until then (attest_required). The policy and the limits are saved together. Owners and admins only. Idempotent. Dry-runnable.
+Replaces the policy: enabled, threshold_amount (SEK, null = every invoice), mode any or all, the attesters (company members who may write, or viewers), preparer_may_attest, and optionally two_step_from_sek and limits (the attest limit per attester in SEK; both left as they are when left out), and optionally pre_attesters and project_attesters, the förattest that comes first (left as they are when left out), and optionally supplier_rules, always or never attest per supplier whatever the amount (left as they are when left out). With it on, POST /supplier-invoices/{id}/approve only accepts the attesters (not the registrant unless preparer_may_attest) whose approval can count under their limit, approved_at is set when the policy is satisfied, and payments leave an invoice out until then (attest_required). The policy and the limits are saved together. Owners and admins only. Idempotent. Dry-runnable.
 
 **Use when:** Setting up or changing who attests supplier invoices.
 **Do not use for:** Attesting an invoice (POST /supplier-invoices/{id}/approve).
@@ -2983,6 +2993,8 @@ Replaces the policy: enabled, threshold_amount (SEK, null = every invoice), mode
 - ATTEST_POLICY_TWO_STEP_NEEDS_TWO: two_step_from_sek with the policy on needs at least two attesters.
 - ATTEST_LIMIT_NOT_ATTESTER: a limit is for an attester; details.user_ids names the others.
 - ATTEST_PROJECT_NOT_FOUND: a project in project_attesters is not a code of dimension 6; details.projects names them.
+- ATTEST_SUPPLIER_NOT_FOUND: a supplier in supplier_rules is not one of the company's; details.supplier_ids names them.
+- A supplier set to never needs no attest on any invoice, however large: its invoices go straight to payment.
 - One person approves an invoice once: someone who is both förattestant and attester for an invoice gives one of the two, and the other step needs someone else.
 - Keep at least one attester without a limit (null): an invoice above every limit has nobody whose approval covers it.
 - FORBIDDEN: only an owner or admin saves the policy.
@@ -3003,7 +3015,8 @@ Request body:
   two_step_from_sek?: number | null,
   limits?: { user_id: string, max_amount_sek: number | null }[],
   pre_attesters?: string[],
-  project_attesters?: { project: string, attesters: string[] }[]
+  project_attesters?: { project: string, attesters: string[] }[],
+  supplier_rules?: { supplier_id: string, rule: "always" | "never" }[]
 }
 ```
 
@@ -3044,6 +3057,7 @@ Response `200`:
     two_step_from_sek: number | null,
     pre_attesters: { user_id: string, name: string | null, email: string | null }[],
     project_attesters: { project: string, project_name: string | null, attesters: { user_id: string, name: string | null, email: string | null }[] }[],
+    supplier_rules: { supplier_id: string, supplier_name: string | null, rule: "always" | "never" }[],
     substitutes: { substitute_id: string, user: { user_id: string, name: string | null, email: string | null }, substitute: { user_id: string, name: string | null, email: string | null }, starts_on: string, ends_on: string, active: boolean }[],
     updated_at: string | null
   },
@@ -3739,6 +3753,7 @@ Creates a payment batch: an immutable snapshot of one credit transfer per invoic
 - A Swedbank company (swedbank_signer_id set, or swedbank_ids missing) can only pay bank accounts in a file: a bankgiro or plusgiro payee is ineligible with reason swedbank_iso2_giro_payee. A Svea Bank company's LB file pays bankgiro and plusgiro only: a bank-account payee is ineligible with reason lb_bank_account_payee. Leave those invoices out (the preview already does) and create the batch with the rest.
 - A payment_date in the past is moved to today (banks reject passed execution dates). Only SEK invoices; at most 100 per batch.
 - Between two requests (dry run, then create) a supplier's bank details can change: pass expected_payees from the dry run's items (payee.fingerprint, amount) and create answers 409 SI_BATCH_PAYEE_CHANGED instead of paying a changed account. A staged MCP create is pinned this way automatically.
+- An invoice moved to another supplier (POST /supplier-invoices/{id}/change-supplier) after create read it answers 409 SI_BATCH_PAYEE_CHANGED for that invoice, with or without expected_payees: its payee was worked out for the old supplier. Preview again and create the batch from the new preview.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   AGI_COMPANY_DATA_MISSING,
+  AGI_CONTACT_LIMITS,
   agiCompanyDataMessages,
   agiCompanyFieldColumn,
   agiCompanyFieldsOf,
@@ -63,12 +64,53 @@ describe('agiCompanyDataMessages: one sentence per missing field, then where it 
   it('never names a field the refusal did not', () => {
     expect(agiCompanyDataMessages(['telefon']).message_sv).not.toMatch(/organisationsnummer|e-post|namn/i)
   })
+
+  it('says what Skatteverket refuses in a field that has a value, with the limit the check applies', () => {
+    const { message_sv, message_en } = agiCompanyDataMessages(['kontaktperson (namn)', 'telefon'], ['telefon'])
+    expect(message_sv).toBe(
+      'Namn på kontaktpersonen saknas. ' +
+        `Telefonnumret till kontaktpersonen tas inte emot av Skatteverket: det får vara högst ${AGI_CONTACT_LIMITS.phone} tecken och inte innehålla < eller >. ` +
+        CONTACT_PLACE_SV,
+    )
+    expect(message_en).toBe(
+      "The contact person's name is missing. " +
+        "Skatteverket does not accept the contact person's phone number: it may be at most 20 characters and may not contain < or >. " +
+        CONTACT_PLACE_EN,
+    )
+  })
+
+  it("keeps the schema's limits: Namn TEXT50, Telefon TEXT20, Epostadress EPOST 5 to 254", () => {
+    expect(AGI_CONTACT_LIMITS).toEqual({ name: 50, phone: 20, emailMin: 5, emailMax: 254 })
+  })
+
+  it('words a refused e-mail and name with their own rules', () => {
+    const { message_sv } = agiCompanyDataMessages(['kontaktperson (namn)', 'e-post'], ['kontaktperson (namn)', 'e-post'])
+    expect(message_sv).toContain('Namnet på kontaktpersonen tas inte emot av Skatteverket: det får vara högst 50 tecken')
+    expect(message_sv).toContain('E-postadressen till kontaktpersonen tas inte emot av Skatteverket: den får bara innehålla bokstäverna a-z (inte å, ä eller ö)')
+  })
+
+  it('words an invalid organisationsnummer as missing: its own refusal says what is wrong with it', () => {
+    expect(agiCompanyDataMessages(['organisationsnummer'], ['organisationsnummer']).message_sv).toBe(
+      `Organisationsnummer saknas. ${ORG_PLACE_SV}`,
+    )
+  })
 })
 
 describe('agiIncompleteDataMessages: the refusal worded from its details', () => {
   it('words missing company data field by field', () => {
     const details = { missing_fields: ['telefon'], message: 'gammal text', reason: AGI_COMPANY_DATA_MISSING }
     expect(agiIncompleteDataMessages(details)).toEqual(agiCompanyDataMessages(['telefon']))
+  })
+
+  it('words a value Skatteverket refuses from invalid_fields, on every door', () => {
+    const details = {
+      missing_fields: ['telefon', 'e-post'],
+      invalid_fields: ['e-post', 7],
+      message: 'gammal text',
+      reason: AGI_COMPANY_DATA_MISSING,
+    }
+    expect(agiIncompleteDataMessages(details)).toEqual(agiCompanyDataMessages(['telefon', 'e-post'], ['e-post']))
+    expect(agiIncompleteDataMessages(details)?.message_sv).toMatch(/^Telefonnummer till kontaktpersonen saknas\. E-postadressen till kontaktpersonen tas inte emot/)
   })
 
   it("passes any other refusal's own sentence through in both languages", () => {

@@ -153,6 +153,14 @@ function stornoDissolution(
   })
 }
 
+/**
+ * The first day a lock date leaves open, or null without one: the floor
+ * every month's posting date is held to (installmentEntryDate).
+ */
+export function lockDateFloorOf(lockedThrough: string | null | undefined): string | null {
+  return lockedThrough ? dayAfter(lockedThrough) : null
+}
+
 async function fetchLockDateFloor(
   supabase: SupabaseClient,
   companyId: string,
@@ -162,9 +170,7 @@ async function fetchLockDateFloor(
     .select('bookkeeping_locked_through')
     .eq('company_id', companyId)
     .maybeSingle()
-  const lockedThrough = (data as { bookkeeping_locked_through?: string | null } | null)
-    ?.bookkeeping_locked_through
-  return lockedThrough ? dayAfter(lockedThrough) : null
+  return lockDateFloorOf((data as { bookkeeping_locked_through?: string | null } | null)?.bookkeeping_locked_through)
 }
 
 /**
@@ -195,7 +201,7 @@ async function findNextOpenPeriodStart(
  * 17xx (upplupen intäkt): its months lie before the invoice, and the invoice
  * entry that clears the interim account comes after them.
  */
-function isAccruedSchedule(schedule: Pick<ScheduleRow, 'direction' | 'balance_account'>): boolean {
+export function isAccruedSchedule(schedule: Pick<ScheduleRow, 'direction' | 'balance_account'>): boolean {
   return schedule.direction === 'expense'
     ? isAccruedCostAccount(schedule.balance_account)
     : isAccruedIncomeAccount(schedule.balance_account)
@@ -308,7 +314,8 @@ async function accruedPosting(
   return { entryDate, fiscalPeriodId }
 }
 
-function dissolutionLines(
+/** The two lines a month of `schedule` posts, its P&L account against its interim account. */
+export function dissolutionLines(
   schedule: Pick<
     ScheduleRow,
     'direction' | 'balance_account' | 'target_account' | 'dimensions'

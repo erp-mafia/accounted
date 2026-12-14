@@ -4,8 +4,9 @@ import { useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { BuildingLibraryIcon } from '@/components/icons'
+import { BuildingLibraryIcon, CpuChipIcon } from '@/components/icons'
 import { AiConnectorDialog } from '@/components/onboarding/AiConnectorDialog'
+import { OtherClientDialog } from '@/components/onboarding/OtherClientDialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -68,12 +69,14 @@ export function KopplingarChips({
   skvOmbudWaiting?: boolean
 }) {
   const t = useTranslations('dashboard')
+  const tKeys = useTranslations('settings_api_keys')
   const { appName } = useBranding()
   const hasBankingExtension = ENABLED_EXTENSION_IDS.has('enable-banking')
   const skvExtension = ENABLED_EXTENSION_IDS.has('skatteverket')
   const skvCapability = useCapability(CAPABILITY.skatteverket)
   const isSandbox = useCompanyOptional()?.isSandbox ?? false
   const [connectAction, setConnectAction] = useState<ReturnType<typeof aiConnectAction> | null>(null)
+  const [otherOpen, setOtherOpen] = useState(false)
   const router = useRouter()
   // Every finished check re-renders: granted hides the chip, a wait shows it.
   const ombud = useOmbudAppointWithToasts(() => router.refresh())
@@ -111,6 +114,7 @@ export function KopplingarChips({
     // No padding of its own: Hem's section rhythm (32px) spaces it like every other block.
     <div>
       <AiConnectorDialog action={connectAction} onClose={() => setConnectAction(null)} />
+      <OtherClientDialog open={otherOpen} onClose={() => setOtherOpen(false)} />
       <ul aria-label={t('kopplingar_title')} className="flex flex-wrap items-center gap-2">
         {showAgent && (
           <Chip
@@ -139,6 +143,10 @@ export function KopplingarChips({
                       {c.name}
                     </DropdownMenuItem>
                   ))}
+                  <DropdownMenuItem onSelect={() => setOtherOpen(true)}>
+                    <CpuChipIcon className="mr-2 h-4 w-4 text-muted-foreground" aria-hidden />
+                    {tKeys('target_other')}
+                  </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             }

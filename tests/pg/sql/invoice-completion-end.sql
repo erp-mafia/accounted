@@ -72,8 +72,8 @@ BEGIN
   -- never moves the company in the queue.
   SELECT next_attempt_at INTO queued_at FROM invoice_completion_work WHERE company_id=co;
   PERFORM enqueue_invoice_completion_work();
-  ASSERT (SELECT idle_until BETWEEN now()+interval '23 hours' AND now()+interval '25 hours' AND idle_since<=now()
-    FROM invoice_completion_work WHERE company_id=co),'a company with no candidate is idle for at most 24 hours';
+  ASSERT (SELECT idle_until BETWEEN now()+interval '12 hours' AND clock_timestamp()+interval '24 hours' AND idle_since<=now()
+    FROM invoice_completion_work WHERE company_id=co),'a company with no candidate is idle for 12 to 24 hours (20261213232742)';
   ASSERT (SELECT next_attempt_at=queued_at FROM invoice_completion_work WHERE company_id=co),'the idle mark keeps the queue order';
   ASSERT (SELECT idle_until IS NULL AND next_attempt_at<=clock_timestamp() FROM invoice_completion_work WHERE company_id=co2),
     'a company with a candidate is not marked idle';

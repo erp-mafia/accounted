@@ -49,6 +49,13 @@ const ExpenseClaimOut = z.object({
     .describe(
       'The salary run whose payslip repays the claim, while its status is registered: it is paid with that salary, and a separate payout is refused. null: a registered claim still waits for a payout.',
     ),
+  payment_order_id: z
+    .string()
+    .uuid()
+    .nullable()
+    .describe(
+      'The bank payment (Betalningar) that pays the claim, while its status is registered: the claim is booked paid against that payment\'s debit, and a separate payout is refused. null: in no bank payment.',
+    ),
   created_at: z.string(),
 })
 
@@ -72,6 +79,7 @@ const EXAMPLE_CLAIM = {
   journal_entry_id: '9c1e…',
   payout_batch_id: null,
   salary_run_id: null,
+  payment_order_id: null,
   created_at: '2026-09-01T09:12:00Z',
 }
 
@@ -90,7 +98,7 @@ export const expenseClaimsList = defineOperation({
     doNotUseFor:
       'Supplier invoices (GET /supplier-invoices) or salary (the payroll endpoints).',
     pitfalls: [
-      'A registered claim waits for a payout only while salary_run_id is null. One put on a payslip stays registered until the salary run is booked, with salary_run_id naming the run: it is paid with that salary, so never pay it out or match a bank transfer to it (409 EXPENSE_PAYOUT_ON_PAYSLIP).',
+      'A registered claim waits for a payout only while salary_run_id and payment_order_id are both null. One put on a payslip stays registered until the salary run is booked, with salary_run_id naming the run: it is paid with that salary, so never pay it out or match a bank transfer to it (409 EXPENSE_PAYOUT_ON_PAYSLIP). One in a bank payment (payment_order_id) is booked paid against that payment\'s debit with the payment\'s other claims; any other payout is refused (409 EXPENSE_PAYOUT_IN_BANK_PAYMENT).',
       'amount_sek is gross incl. VAT: the amount owed, not the cost.',
       'A claim on 2018 (enskild firma owner) is an egen insättning, not a debt; it is listed but is not normally paid back.',
       'The page is in data.expense_claims with data.next_cursor; a cursor that no longer decodes starts from the first page.',
@@ -274,7 +282,7 @@ export const expenseClaimsDelete = defineOperation({
     expense_claim_id: z.string().uuid(),
     reversal_entry_id: z.string().uuid().nullable().describe('The storno verifikat, or null when no verifikat remained.'),
   }),
-  errorCodes: ['EXPENSE_CLAIM_NOT_FOUND', 'EXPENSE_CLAIM_ALREADY_PAID', 'EXPENSE_CLAIM_ON_PAYSLIP'],
+  errorCodes: ['EXPENSE_CLAIM_NOT_FOUND', 'EXPENSE_CLAIM_ALREADY_PAID', 'EXPENSE_CLAIM_ON_PAYSLIP', 'EXPENSE_CLAIM_IN_BANK_PAYMENT'],
   http: {
     method: 'DELETE',
     path: '/api/v1/companies/:companyId/expense-claims/:id',
@@ -335,6 +343,7 @@ export const expenseClaimsRecordPayout = defineOperation({
     'EXPENSE_PAYOUT_MIXED_CLAIMANTS',
     'EXPENSE_PAYOUT_MIXED_LIABILITY',
     'EXPENSE_PAYOUT_ON_PAYSLIP',
+    'EXPENSE_PAYOUT_IN_BANK_PAYMENT',
     'EXPENSE_PAYOUT_NO_FISCAL_PERIOD',
     'EXPENSE_PAYOUT_ACCOUNT_NOT_IN_CHART',
     'PERIOD_LOCKED',
@@ -403,6 +412,7 @@ export const transactionsMatchExpensePayout = defineOperation({
     'EXPENSE_PAYOUT_ALREADY_PAID',
     'EXPENSE_PAYOUT_MIXED_CLAIMANTS',
     'EXPENSE_PAYOUT_ON_PAYSLIP',
+    'EXPENSE_PAYOUT_IN_BANK_PAYMENT',
     'PERIOD_LOCKED',
   ],
   http: {

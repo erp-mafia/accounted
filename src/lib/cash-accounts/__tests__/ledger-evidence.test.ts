@@ -42,6 +42,10 @@ describe('suggestLedgerChanges: transactions', () => {
     expect(suggestLedgerChanges([account('a', '1940')], enough)).toHaveLength(1)
   })
 
+  it('says nothing for a company card the bank connection reads: it stays on its liability account', () => {
+    expect(suggestLedgerChanges([account('card', '2899')], [hits('card', '1935', 46), balance('card', '1935')])).toEqual([])
+  })
+
   it('says nothing when the rows sit on the current account', () => {
     expect(suggestLedgerChanges([account('a', '1930')], [hits('a', '1930', 80), hits('a', '1920', 2)])).toEqual([])
   })
@@ -178,6 +182,47 @@ describe('suggestLedgerChanges: who holds the ledger account', () => {
     const rows = [hits('a', '1930', 46), hits('b', '1950', 20)]
     expect(suggestLedgerChanges(accounts, rows).map((s) => [s.kind, s.moves[0].cashAccountId, s.moves[0].to])).toEqual([
       ['move', 'b', '1950'],
+    ])
+  })
+
+  it('trades places with a holder that only its balance places on a third ledger account', () => {
+    // The books keep a on 1930 and the savings account b on 1940; the
+    // allocation gave b 1930.
+    const rows = [hits('a', '1930', 46), balance('b', '1940', '2025-12-31')]
+    expect(suggestLedgerChanges([account('a', '1931'), account('b', '1930')], rows)).toEqual([
+      {
+        kind: 'one_sided_swap',
+        moves: [
+          { cashAccountId: 'a', connectionId: 'conn-1', from: '1931', to: '1930', basis: 'transactions', hits: 46, balanceDate: null },
+          { cashAccountId: 'b', connectionId: 'conn-1', from: '1930', to: '1931', basis: null, hits: 0, balanceDate: null },
+        ],
+      },
+    ])
+    // Its own move is the next suggestion, from where it landed.
+    expect(suggestLedgerChanges([account('a', '1930'), account('b', '1931')], rows).map((s) => [s.kind, s.moves[0].cashAccountId, s.moves[0].from, s.moves[0].to, s.moves[0].basis])).toEqual([
+      ['move', 'b', '1931', '1940', 'balance'],
+    ])
+  })
+
+  it.each([
+    ['a row of the holder is booked where it is', [account('a', '1931'), account('b', '1930')], [hits('a', '1930', 46), hits('b', '1930', 1), balance('b', '1940')]],
+    ['the holder is of another bank connection', [account('a', '1931'), account('b', '1930', { bank_connection_id: 'conn-2' })], [hits('a', '1930', 46), balance('b', '1940')]],
+    ['another account points at the ledger account the holder would get', [account('a', '1931'), account('b', '1930'), account('c', '1941')], [hits('a', '1930', 46), balance('b', '1940'), hits('c', '1931', 30)]],
+    ['a row of the holder matches on the ledger account it would get', [account('a', '1931'), account('b', '1930')], [hits('a', '1930', 46), hits('b', '1931', 1), balance('b', '1940')]],
+    ['two accounts point at the ledger account it holds', [account('a', '1931'), account('b', '1930'), account('c', '1941')], [hits('a', '1930', 46), balance('b', '1940'), hits('c', '1930', 30)]],
+    ['the account that wants it has no more than a balance match either', [account('a', '1931'), account('b', '1930')], [balance('a', '1930'), balance('b', '1940')]],
+  ])('lets the holder move first by its balance when %s', (_when, accounts, rows) => {
+    expect(suggestLedgerChanges(accounts, rows).map((s) => [s.kind, s.moves[0].cashAccountId, s.moves[0].to])).toEqual([
+      ['move', 'b', '1940'],
+    ])
+  })
+
+  it('keeps a balance claim standing against another account that points at the same ledger account', () => {
+    // b makes room for a, and still points at 1940: c does not get it.
+    const accounts = [account('a', '1931'), account('b', '1930'), account('c', '1941')]
+    const rows = [hits('a', '1930', 46), balance('b', '1940'), hits('c', '1940', 30)]
+    expect(suggestLedgerChanges(accounts, rows).map((s) => [s.kind, s.moves.map((m) => m.cashAccountId)])).toEqual([
+      ['one_sided_swap', ['a', 'b']],
     ])
   })
 

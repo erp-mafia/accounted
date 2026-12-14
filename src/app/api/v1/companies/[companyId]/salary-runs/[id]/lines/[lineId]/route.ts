@@ -61,6 +61,7 @@ registerEndpoint({
     'vacation_category (paid, extra_paid, saved, unpaid, advance) is only valid while item_type is vacation, and vacation_saved_year only with category saved; a patch that breaks either is refused with 400 VALIDATION_ERROR.',
     'A patch that sets amount, quantity or item_type is checked as the line will read: a 0 kr amount is refused with 400 VALIDATION_ERROR (details.field amount) on every line but a text row, except a vacation line carrying its days in quantity, and so is a sign the type cannot mean (a positive bruttolöneavdrag, a negative skattefri ersättning or förmån). For words without money use a text row.',
     'A text row (item_type text) takes description and sort_order: a non-zero amount, a quantity or a unit_price is refused with 400 VALIDATION_ERROR, and account_number in the patch is ignored (stored null). A line never changes into or out of a text row (400 VALIDATION_ERROR, details.field item_type): DELETE it and POST a new one.',
+    'On an ordinary run the payslip\'s own Grundlön or Timlön line (monthly_salary on a monthly-paid payslip, hourly_salary on an hourly-paid one) never changes item_type: 400 VALIDATION_ERROR with details.reason own_base_salary_row_kept. It shows the base pay the run prices from this run\'s salary or hours and pays nothing itself: set the salary with PATCH /salary-runs/{id}/employees/{employeeId}, the hours with PUT /employees/{id}/worked-days.',
   ],
   example: {
     request: { amount: 5500 },
@@ -176,6 +177,7 @@ registerEndpoint({
   pitfalls: [
     'Draft-only: 400 SALARY_RUN_LINE_NOT_DRAFT once the run has advanced.',
     'A line the calculation owns (absence, Övertid 50/100 % and OB rows, förmån and recurring-line rows, the engine\'s semesterersättning and öresavrundning rows) returns 400 SALARY_LINE_CALCULATED: :calculate would bring it back. Change the source (absence, worked hours, the förmån, the recurring line) instead. On a run created with external_pay_lines no förmån or recurring-line row is derived, so only the öresavrundning row and, under sammalöneregeln, the semesterlön for rörliga lönedelar paid after the semesterår or with the final pay are the calculation\'s; every other line was sent and is deleted like a manual one.',
+    'On an ordinary run the payslip\'s own Grundlön or Timlön line (monthly_salary on a monthly-paid payslip, hourly_salary on an hourly-paid one) is refused with 400 VALIDATION_ERROR and details.reason own_base_salary_row_kept: it shows the base pay the run prices from this run\'s salary or hours and pays nothing itself. Set this run\'s salary (0 for a month without one) with PATCH /salary-runs/{id}/employees/{employeeId}, an hourly payslip\'s hours with PUT /employees/{id}/worked-days. A line of the other base type, pay on top, is deleted as before.',
   ],
   example: { response: { data: null } },
   scope: 'payroll:write',

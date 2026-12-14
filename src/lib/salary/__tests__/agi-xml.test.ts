@@ -285,10 +285,12 @@ describe('generateAGIXml: Individuppgift (IU)', () => {
   })
 
   it('escapes XML special characters in contact info', () => {
-    const specialCompany = { ...company, contactName: 'A&B <Admin>' }
+    // < and > never reach the writer: the schema refuses them in Namn
+    // (TEXT50), so findMissingCompanyData stops the file first.
+    const specialCompany = { ...company, contactName: 'A&B "Admin" O\'Neil' }
     const xml = generateAGIXml(specialCompany, employees, totals)
-    expect(xml).not.toContain('A&B <Admin>')
-    expect(xml).toContain('A&amp;B &lt;Admin&gt;')
+    expect(xml).not.toContain('A&B "Admin" O\'Neil')
+    expect(xml).toContain('A&amp;B &quot;Admin&quot; O&apos;Neil')
   })
 })
 
@@ -694,6 +696,130 @@ describe('findMissingCompanyData: the check generation and staging share (crm#14
     const gap = findMissingCompanyData({ ...company, orgNumber: '420694-2069' })
     expect(gap).toBeInstanceOf(AGIIncompleteDataError)
     expect(gap?.toRefusalDetails().reason).toBeUndefined()
+  })
+})
+
+// Skatteverket's schema (arbetsgivardeklaration_component_1.1.xsd) refuses the
+// whole file over one contact value: Namn is TEXT50, Telefon TEXT20,
+// Epostadress EPOST. Every case below was checked with xmllint against it.
+describe('findMissingCompanyData: the contact as Skatteverket\'s schema takes it', () => {
+  const refusedFields = (contact: Partial<AGICompanyData>) => findMissingCompanyData({ ...company, ...contact })?.missingFields ?? []
+
+  it('takes a name of 50 characters, å, ä and ö included, and refuses one of 51', () => {
+    expect(refusedFields({ contactName: 'Åsa Öberg-Ängström ' + 'x'.repeat(31) })).toEqual([])
+    expect(refusedFields({ contactName: 'Åsa Öberg-Ängström ' + 'x'.repeat(32) })).toEqual(['kontaktperson (namn)'])
+  })
+
+  it('counts characters as the schema does, not UTF-16 code units', () => {
+    expect(refusedFields({ contactName: '\u{1F600}'.repeat(50) })).toEqual([])
+    expect(refusedFields({ contactName: '\u{1F600}'.repeat(51) })).toEqual(['kontaktperson (namn)'])
+  })
+
+  it('refuses < and > in the name and the phone, and takes &', () => {
+    expect(refusedFields({ contactName: 'Anna <Admin>' })).toEqual(['kontaktperson (namn)'])
+    expect(refusedFields({ contactPhone: '070>1234567' })).toEqual(['telefon'])
+    expect(refusedFields({ contactName: 'Anna & Bo' })).toEqual([])
+  })
+
+  it('takes a phone of 20 characters and refuses one of 21', () => {
+    expect(refusedFields({ contactPhone: '+46 70-123 45 67 891' })).toEqual([])
+    expect(refusedFields({ contactPhone: '+46 70-123 45 67 8912' })).toEqual(['telefon'])
+  })
+
+  it.each([
+    "o'neil+agi@sub.test-domain.se",
+    'ANNA_K@TEST.SE',
+    'a@b.c',
+    'a'.repeat(246) + '@test.se',
+  ])('takes the e-mail %s', (contactEmail) => {
+    expect(refusedFields({ contactEmail })).toEqual([])
+  })
+
+  it.each([
+    ['å, ä or ö', 'anna.karin@företaget.se'],
+    ['a space', 'anna karin@test.se'],
+    ['no dot in the domain', 'anna@test'],
+    ['two dots in a row', 'anna..k@test.se'],
+    ['a dot at the end', 'anna@test.se.'],
+    ['a plus in the domain', 'anna@te+st.se'],
+    ['fewer than 5 characters', 'a@b.'],
+    ['more than 254 characters', 'a'.repeat(247) + '@test.se'],
+  ])('refuses an e-mail with %s', (_case, contactEmail) => {
+    expect(refusedFields({ contactEmail })).toEqual(['e-post'])
+  })
+
+  it('names a refused value as missing and invalid, with words that say what is wrong', () => {
+    const gap = findMissingCompanyData({ ...company, contactName: 'x'.repeat(53), contactEmail: 'anna.karin@företaget.se', contactPhone: '' })
+    expect(gap?.missingFields).toEqual(['kontaktperson (namn)', 'telefon', 'e-post'])
+    expect(gap?.toRefusalDetails()).toEqual({
+      missing_fields: ['kontaktperson (namn)', 'telefon', 'e-post'],
+      invalid_fields: ['kontaktperson (namn)', 'e-post'],
+      message: gap?.message,
+      reason: 'company_data_missing',
+    })
+    expect(gap?.message).toBe(
+      'Namnet på kontaktpersonen tas inte emot av Skatteverket: det får vara högst 50 tecken och inte innehålla < eller >. ' +
+        'Telefonnummer till kontaktpersonen saknas. ' +
+        'E-postadressen till kontaktpersonen tas inte emot av Skatteverket: den får bara innehålla bokstäverna a-z (inte å, ä eller ö), ' +
+        'siffror, _, punkt och bindestreck, före @ även plus och apostrof, och vara högst 254 tecken. ' +
+        'Kontaktpersonen fylls i under Inställningar → Moms och skatt → Kontaktperson för skatteärenden.',
+    )
+  })
+
+  it('stops generation before any XML is written', () => {
+    expect(() => generateAGIXml({ ...company, contactPhone: '070-123 45 67, växel 08-123 456' }, employees, totals)).toThrow(
+      AGIIncompleteDataError,
+    )
+  })
+})
+
+describe('generateAGIXml: a negative tax is refused, never written to FK001 or FK497', () => {
+  const withTax = (specificationNumber: number, taxWithheld: number): AGIEmployeeData => ({
+    ...employees[0],
+    specificationNumber,
+    taxWithheld,
+  })
+
+  it('names every IU with a negative tax by its specifikationsnummer', () => {
+    try {
+      generateAGIXml(company, [withTax(1, 12000), withTax(2, -600), withTax(3, -45.9)], { ...totals, totalTax: 11355 })
+      throw new Error('should have thrown')
+    } catch (err) {
+      expect(err).toBeInstanceOf(AGIIncompleteDataError)
+      const refusal = err as AGIIncompleteDataError
+      expect(refusal.missingFields).toEqual(['avdragen skatt'])
+      // The quotes are Skatteverket's own (Rätta en arbetsgivardeklaration,
+      // "Så gör du om du har betalat ut för mycket ersättning" and Återkrav).
+      expect(refusal.message).toBe(
+        'Avdragen skatt kan inte vara negativ i arbetsgivardeklarationen (ruta 001), men lönekörningen har negativ skatt ' +
+          'för specifikationsnummer 2 (-600 kr), specifikationsnummer 3 (-45 kr). ' +
+          'Skatteverket: "Ett redovisat skatteavdrag kan aldrig betalas tillbaka från Skatteverket." ' +
+          'Skatt som redan dragits tillgodoförs i stället den anställda vid beslutet om slutlig skatt. ' +
+          'Har en tidigare månad fått för mycket lön kan du "kvitta löneskulden, genom att minska en senare månads löneutbetalning, ' +
+          'eller kräva tillbaka bruttoersättningen från den anställda". ' +
+          'Vid återkrav rättar du arbetsgivardeklarationen för den månaden: "Du ska göra rättelsen för den redovisningsperiod som den ' +
+          'felaktiga utbetalningen gjordes. Du ska bara rätta redovisad ersättning. Skatteavdraget ska inte ändras." ' +
+          'Ändra lönekörningen så att skatten inte blir negativ (rätta körningen om den redan är bokförd) och skapa deklarationen igen.',
+      )
+    }
+  })
+
+  it('refuses a negative FK497 even when no IU names it', () => {
+    expect(() => generateAGIXml(company, [withTax(1, 0)], { ...totals, totalTax: -600 })).toThrow(
+      /negativ skatt för hela lönekörningen \(-600 kr\)/,
+    )
+  })
+
+  it('writes 0 for less than a krona below zero: öretal bortfaller', () => {
+    const xml = generateAGIXml(company, [withTax(1, -0.5)], { ...totals, totalTax: 0 })
+    expect(xml).toContain('<gem:AvdrPrelSkatt faltkod="001">0</gem:AvdrPrelSkatt>')
+    expect(xml).not.toContain('>-')
+  })
+
+  it('leaves a borttag alone: it carries no FK001', () => {
+    const xml = generateAGIXml(company, [withTax(1, 12000), { ...withTax(2, -600), removed: true }], { ...totals, totalTax: 12000 })
+    expect(xml).toContain('<gem:Borttag faltkod="205">1</gem:Borttag>')
+    expect(xml).not.toContain('>-')
   })
 })
 

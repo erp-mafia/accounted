@@ -55,7 +55,6 @@ const rule = {
     'lib/invoices/peppol-plan-rule.ts': BEFORE_HOME,
     'lib/invoices/peppol-registration.ts': BEFORE_HOME,
     'lib/invoices/sale-first.ts': BEFORE_HOME,
-    'lib/pending-operations/resolve-handled.ts': BEFORE_HOME,
     'lib/portfolio/scope.ts': BEFORE_HOME,
     'lib/questions/fact-questions.ts': BEFORE_HOME,
     'lib/questions/list.ts': BEFORE_HOME,

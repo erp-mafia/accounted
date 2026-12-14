@@ -66,10 +66,11 @@ import { validateVacationCategoryLine } from '@/lib/salary/vacation-category'
 import { roundOre } from '@/lib/money'
 import { coerceDimensionsBag, DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
 import { isCalculatedLine, isCalculatedLineType } from '@/lib/salary/calculated-line-items'
-import { invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
-import { isBaseSalaryDisplayLine, isBaseSalaryLineType, isDeductionLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
+import { isBaseSalaryDisplayLine, isBaseSalaryLineType, isDeductionLineType, payslipLineFlags, pricedPayType } from '@/lib/salary/line-item-roles'
 import { RUN_COMPUTED_TAX_ACCOUNT_MESSAGE, isRunComputedTaxAccount } from '@/lib/salary/line-account-override'
 import { recordVariableVacationPayKollektivavtal } from '@/lib/salary/sammaloneregeln-kollektivavtal-record'
+import { runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
 import { GIVEN_VACATION_DEDUCTION_MESSAGE, isExternalPayLinesRun } from '@/lib/salary/external-pay-lines'
 import type { SalaryLineItemType } from '@/types'
 import {
@@ -357,13 +358,71 @@ export const OWN_HOURLY_SALARY_LINE_MESSAGE =
   'Timlönen för en timavlönad räknas fram av lönekörningen från de arbetade timmarna och visas på raden Timlön. ' +
   'Ändra timmarna i stället. Extra ersättning med ett annat timpris läggs som Övrigt.'
 
+/** details.reason of the refusal below, for a caller that acts on it. */
+export const OWN_BASE_SALARY_ROW_KEPT = 'own_base_salary_row_kept'
+
+/** Why the payslip's own Grundlön or Timlön row stays (ownBaseSalaryRowKept), in Swedish and English. */
+export const OWN_MONTHLY_SALARY_ROW_KEPT_MESSAGE = {
+  sv:
+    'Raden Grundlön visar grundlönen som lönekörningen räknar fram från månadslönen, och den kan inte tas bort eller byta typ. ' +
+    'Grundlönen ändras med lönen för den här lönekörningen, till 0 kr för en månad utan grundlön, och raden försvinner när lönebeskedet byter till timlön.',
+  en:
+    'The Grundlön row shows the base salary the run prices from the monthly salary, and it cannot be deleted or change type. ' +
+    "The base salary changes with this run's salary, to 0 for a month without one, and the row goes when the payslip moves to hourly pay.",
+}
+export const OWN_HOURLY_SALARY_ROW_KEPT_MESSAGE = {
+  sv:
+    'Raden Timlön visar timlönen som lönekörningen räknar fram från de arbetade timmarna, och den kan inte tas bort eller byta typ. ' +
+    'Timlönen ändras med timmarna, och raden försvinner när lönebeskedet byter till månadslön.',
+  en:
+    'The Timlön row shows the hourly pay the run prices from the hours worked, and it cannot be deleted or change type. ' +
+    'The hourly pay changes with the hours, and the row goes when the payslip moves to monthly pay.',
+}
+
+/**
+ * Refuses deleting or retyping the payslip's own Grundlön or Timlön row, the
+ * base type of the run row's pay type (salary_run_employees.salary_type). The
+ * row shows Step 1 and pays nothing itself, so taking it away changes no pay;
+ * and a change of pay type tells a row typed as pay on top under the old pay
+ * type from the display it writes by this row being there
+ * (base-salary-line.ts rowsTheSwapTakesOver). Gone by hand, such a row would
+ * become the new display at the switch and never be paid. So the line
+ * commands leave the row to the change of pay type. The caller leaves out a
+ * run whose pay lines are given: there the row is a sent line.
+ */
+async function ownBaseSalaryRowKept(
+  supabase: SupabaseClient,
+  companyId: string,
+  line: { salary_run_employee_id: string; item_type: unknown },
+): Promise<PayslipLineResult<never> | null> {
+  if (!isBaseSalaryLineType(line.item_type)) return null
+  const { data, error } = await supabase
+    .from('salary_run_employees')
+    .select('salary_type')
+    .eq('id', line.salary_run_employee_id)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error) {
+    return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
+  }
+  const salaryType = (data as { salary_type?: string | null } | null)?.salary_type
+  if (!salaryType || !isBaseSalaryDisplayLine(line.item_type, [salaryType])) return null
+  const message = line.item_type === 'monthly_salary' ? OWN_MONTHLY_SALARY_ROW_KEPT_MESSAGE : OWN_HOURLY_SALARY_ROW_KEPT_MESSAGE
+  return {
+    ok: false,
+    code: 'VALIDATION_ERROR',
+    details: { reason: OWN_BASE_SALARY_ROW_KEPT, field: 'item_type', message: message.sv, message_en: message.en },
+  }
+}
+
 /**
  * Refuses a Grundlön/Timlön row of the payslip's own pay type: Step 1 prices
  * that pay from the monthly salary or the worked hours and never reads the
  * row, so a second one would be printed and paid nothing (crm#1331). Judged
- * against the run's snapshot and the employee's current pay type, since the
- * next calculation makes the current one the payslip's. The other base type
- * is accepted: it is pay on top.
+ * against the run's snapshot and the pay type the next calculation prices
+ * (pricedPayType): on an ordinary run the employee's current one, which the
+ * next calculation makes the payslip's; on a correction the payslip's own.
+ * The other base type is accepted: it is pay on top.
  */
 async function ownBaseSalaryLineRefusal(
   supabase: SupabaseClient,
@@ -374,15 +433,20 @@ async function ownBaseSalaryLineRefusal(
   if (!isBaseSalaryLineType(itemType)) return null
   const { data, error } = await supabase
     .from('salary_run_employees')
-    .select('salary_type, employee:employees(salary_type)')
+    .select('salary_type, employee:employees(salary_type), salary_run:salary_runs(corrects_run_id)')
     .eq('id', salaryRunEmployeeId)
     .eq('company_id', companyId)
     .maybeSingle()
   if (error) {
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
-  const row = data as { salary_type?: string | null; employee?: { salary_type?: string | null } | null } | null
-  if (!isBaseSalaryDisplayLine(itemType, [row?.salary_type, row?.employee?.salary_type])) return null
+  const row = data as {
+    salary_type?: string | null
+    employee?: { salary_type?: string | null } | null
+    salary_run?: { corrects_run_id?: string | null } | null
+  } | null
+  const priced = pricedPayType(row?.salary_run ?? {}, row?.salary_type, row?.employee?.salary_type)
+  if (!isBaseSalaryDisplayLine(itemType, [row?.salary_type, priced])) return null
   return {
     ok: false,
     code: 'VALIDATION_ERROR',
@@ -572,15 +636,16 @@ export async function createPayslipLine(
     }
   }
 
-  const { data: created, error } = await supabase
-    .from('salary_line_items')
-    .insert(row)
+  const { data: created, error } = await whileRunOpen(supabase.from('salary_line_items').insert(row))
     .select(LINE_COLUMNS)
     .single()
 
   if (error) {
+    const status = runNoLongerOpen(error)
+    if (status) return { ok: false, code: 'SALARY_RUN_LINE_NOT_DRAFT', details: { current_status: status } }
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
+  await invalidateRunCalculationAgain(supabase, args.companyId, { salaryRunEmployeeId: sre.data.id })
   const line = created as unknown as SalaryLineItemRow
   const withPayType = input.pay_type_id ? { ...line, pay_type_id: input.pay_type_id } : line
   const withDimensions = ownDimensions.data ? { ...withPayType, dimensions: ownDimensions.data } : withPayType
@@ -692,9 +757,12 @@ export async function updatePayslipLine(
     return calculatedLineRefusal({ salary_line_item_id: args.lineId, item_type: loaded.data.line.item_type })
   }
   const existing = { data: loaded.data.line }
-  // Retyping a row into the payslip's own Grundlön/Timlön (an edit of that
-  // row itself keeps its type and is not judged here).
+  // The row that shows Step 1 never changes type, and no row is retyped into
+  // the payslip's own Grundlön/Timlön (an edit of a row that keeps its type is
+  // not judged here).
   if (!external && patch.item_type !== undefined && patch.item_type !== existing.data.item_type) {
+    const ownRow = await ownBaseSalaryRowKept(supabase, args.companyId, existing.data)
+    if (ownRow) return ownRow
     const ownBase = await ownBaseSalaryLineRefusal(
       supabase,
       args.companyId,
@@ -818,20 +886,23 @@ export async function updatePayslipLine(
   })
   if (invalidated) return invalidated
 
-  const { data: updated, error } = await supabase
-    .from('salary_line_items')
-    .update(updates)
-    .eq('id', args.lineId)
-    .eq('company_id', args.companyId)
+  const { data: updated, error } = await whileRunOpen(
+    supabase.from('salary_line_items').update(updates).eq('id', args.lineId).eq('company_id', args.companyId),
+  )
     .select(LINE_COLUMNS)
     .maybeSingle()
 
   if (error) {
+    const status = runNoLongerOpen(error)
+    if (status) return { ok: false, code: 'SALARY_RUN_LINE_NOT_DRAFT', details: { current_status: status } }
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
   if (!updated) {
     return { ok: false, code: 'SALARY_LINE_NOT_FOUND' }
   }
+  await invalidateRunCalculationAgain(supabase, args.companyId, {
+    salaryRunEmployeeId: existing.data.salary_run_employee_id,
+  })
   const line = updated as unknown as SalaryLineItemRow
   // The pay type and the dimensions are not among the columns read back
   // (absent until their migrations): the answer carries what the patch wrote.
@@ -865,6 +936,10 @@ export async function deletePayslipLine(
   if (existing.data.calculated) {
     return calculatedLineRefusal({ salary_line_item_id: args.lineId, item_type: existing.data.line.item_type })
   }
+  if (!isExternalPayLinesRun(gate.data)) {
+    const ownRow = await ownBaseSalaryRowKept(supabase, args.companyId, existing.data.line)
+    if (ownRow) return ownRow
+  }
 
   if (args.dryRun) {
     return { ok: true, data: { deleted: true, salary_line_item_id: args.lineId } }
@@ -875,14 +950,17 @@ export async function deletePayslipLine(
   })
   if (invalidated) return invalidated
 
-  const { error } = await supabase
-    .from('salary_line_items')
-    .delete()
-    .eq('id', args.lineId)
-    .eq('company_id', args.companyId)
+  const { error } = await whileRunOpen(
+    supabase.from('salary_line_items').delete().eq('id', args.lineId).eq('company_id', args.companyId),
+  )
 
   if (error) {
+    const status = runNoLongerOpen(error)
+    if (status) return { ok: false, code: 'SALARY_RUN_LINE_NOT_DRAFT', details: { current_status: status } }
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
+  await invalidateRunCalculationAgain(supabase, args.companyId, {
+    salaryRunEmployeeId: existing.data.line.salary_run_employee_id,
+  })
   return { ok: true, data: { deleted: true, salary_line_item_id: args.lineId } }
 }

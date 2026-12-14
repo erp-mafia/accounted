@@ -8,6 +8,7 @@ import {
   PENDING_OPERATION_TYPES,
   requiresWebApproval,
 } from '../risk-tiers'
+import { APPEND_IF_IMPORTED } from '../inbox-proposal-actor'
 
 describe('risk-tiers', () => {
   it('classifies all currently-staged op types', () => {
@@ -129,6 +130,13 @@ describe('requiresWebApproval (collections)', () => {
     expect(requiresWebApproval('collection_case_action', {})).toBe(true)
     expect(requiresWebApproval('collection_case_action', null)).toBe(true)
     expect(requiresWebApproval('send_invoice', { action: 'start' })).toBe(false)
+  })
+})
+
+describe('requiresWebApproval (an SIE import)', () => {
+  it('keeps a file that came in a mail for a person in the web UI, and an import an agent staged as it was', () => {
+    expect(requiresWebApproval('import_sie', { on_existing_year: APPEND_IF_IMPORTED })).toBe(true)
+    for (const params of [{ on_existing_year: 'append' }, {}, null]) expect(requiresWebApproval('import_sie', params)).toBe(false)
   })
 })
 

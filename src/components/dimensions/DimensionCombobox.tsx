@@ -283,6 +283,8 @@ export default function DimensionCombobox({
         disabled={disabled}
         className={`font-mono ${className ?? ''}`.trim()}
         autoComplete="off"
+        // Enter here picks a value: never a dialog's submit (components/ui/dialog-keyboard.ts).
+        data-combobox=""
         aria-describedby={showSelectedName ? selectedNameId : undefined}
       />
 

@@ -1,6 +1,6 @@
 import { cache } from 'react'
 import { getDashboardAuthContext, getDashboardCompanyRole, getDashboardSettings } from './request-context'
-import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 import { isCompanyQuestionsEnabled } from '@/lib/env/company-questions-switch'
 import type { AiClient, AiConnection } from '@/lib/onboarding/ai-clients'
 import { readAiConnection, readFirstTaskClient } from '@/lib/onboarding/ai-clients.server'
@@ -33,7 +33,7 @@ export const countTransactions = cache(async (companyId: string) => {
 
 export const countCompletedSieImports = cache(async (companyId: string) => {
   const { supabase } = await getDashboardAuthContext()
-  return whereSieImportInPlace(supabase.from('sie_imports').select('*', { count: 'exact', head: true }).eq('company_id', companyId))
+  return whereMigrationImportInPlace(supabase.from('sie_imports').select('*', { count: 'exact', head: true }).eq('company_id', companyId))
 })
 
 export const countInboxItems = cache(async (companyId: string) => {

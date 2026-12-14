@@ -9,8 +9,14 @@
  * does not say that somebody is owed a transfer: a claim on a payslip is
  * repaid by that salary run, and the payout RPC refuses it (ON_PAYSLIP).
  *
+ * A third way holds a claim too: a bank payment of it (purpose
+ * expense_payout, migration 20261213235400) from its draft until the claim is
+ * paid. Its debit books the claim paid, and no other payout may; an executed
+ * payment whose debit never books it is let go only by an owner or admin
+ * (release_expense_payout_claims).
+ *
  * The one definition (crm#1942): a claim waits for a payout when it is
- * registered and on no payslip line. Every reader that offers a payout asks
+ * registered, on no payslip line and in no live bank payment. Every reader that offers a payout asks
  * here: Att göra, the bank row suggestion, the utlägg page, the claim picker,
  * "Lägg till öppna utlägg", and the lists behind the v1 API and the MCP tools.
  *
@@ -22,6 +28,9 @@
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
+import type { ClaimBankPayment } from './expense-claim-bank-payment'
+
+export { bankPaymentLetsBankRowPay, EXPENSE_PAYOUT_MAX_CLAIMS, LIVE_BANK_PAYMENT_STATUSES, type ClaimBankPayment } from './expense-claim-bank-payment'
 
 /**
  * Claim ids per `.in()` read: the ids travel in the GET query string, and a
@@ -113,12 +122,44 @@ export async function readPayslipLinesForClaims(
   return lines
 }
 
+/**
+ * The bank payments that hold the given claims, by claim id. A claim in none
+ * has no entry. Read through expense_claim_bank_payments, which holds when a
+ * payment holds its claims (migration 20261213235400), so this list and the
+ * database's refusals never disagree. At most one row per claim, read in
+ * parts of CLAIM_ID_READ_CHUNK ids: one call for a whole register would pass
+ * the PostgREST row cap, and a hold left out reads as none.
+ */
+export async function readLiveBankPaymentsForClaims(
+  supabase: SupabaseDataClient,
+  companyId: string,
+  claimIds: string[],
+): Promise<Map<string, ClaimBankPayment>> {
+  const payments = new Map<string, ClaimBankPayment>()
+  for (const part of chunk([...new Set(claimIds)], CLAIM_ID_READ_CHUNK)) {
+    const { data, error } = await supabase.rpc('expense_claim_bank_payments', { p_company_id: companyId, p_claim_ids: part })
+    if (error) throw new Error(`Failed to read the claims' bank payments: ${error.message}`)
+    for (const row of (data ?? []) as Array<ClaimBankPayment & { expense_claim_id: string }>) {
+      payments.set(row.expense_claim_id, {
+        payment_order_id: row.payment_order_id,
+        status: row.status,
+        requested_execution_date: row.requested_execution_date,
+        matched_transaction_id: row.matched_transaction_id,
+        claim_ids: row.claim_ids ?? [],
+      })
+    }
+  }
+  return payments
+}
+
 /** What a list says about a claim's repayment, next to its status. */
 export interface ExpenseClaimPayoutState {
-  /** Registered and on no payslip line: the company still owes a transfer for it. */
+  /** Registered, on no payslip line and in no live bank payment: the company still owes a transfer for it. */
   awaits_payout: boolean
   /** The salary run that repays the claim, while it is registered and on a payslip. */
   salary_run: ClaimSalaryRun | null
+  /** The bank payment that holds the claim, while it is registered and in one. */
+  bank_payment: ClaimBankPayment | null
 }
 
 /**
@@ -131,16 +172,21 @@ export async function withExpenseClaimPayoutState<T extends { id: string; status
   claims: T[],
 ): Promise<Array<T & ExpenseClaimPayoutState>> {
   const registeredIds = claims.filter((claim) => claim.status === 'registered').map((claim) => claim.id)
-  const lines =
+  const [lines, payments] =
     registeredIds.length > 0
-      ? await readPayslipLinesForClaims(supabase, companyId, registeredIds)
-      : new Map<string, ClaimPayslipLine>()
+      ? await Promise.all([
+          readPayslipLinesForClaims(supabase, companyId, registeredIds),
+          readLiveBankPaymentsForClaims(supabase, companyId, registeredIds),
+        ])
+      : [new Map<string, ClaimPayslipLine>(), new Map<string, ClaimBankPayment>()]
   return claims.map((claim) => {
     const line = claim.status === 'registered' ? lines.get(claim.id) : undefined
+    const payment = claim.status === 'registered' ? payments.get(claim.id) : undefined
     return {
       ...claim,
-      awaits_payout: claim.status === 'registered' && !line,
+      awaits_payout: claim.status === 'registered' && !line && !payment,
       salary_run: line?.salary_run ?? null,
+      bank_payment: payment ?? null,
     }
   })
 }
@@ -157,7 +203,8 @@ export interface ExpenseClaimAwaitingPayout {
 }
 
 /**
- * Every claim that waits for a payout, oldest first: the whole company's, or
+ * Every claim that waits for a payout (registered, on no payslip, in no live
+ * bank payment), oldest first: the whole company's, or
  * one employee's. Paged past the PostgREST row cap: a claim left out here is
  * money the company owes someone.
  */
@@ -179,10 +226,10 @@ export async function listExpenseClaimsAwaitingPayout(
       .range(from, to)
   })
   if (registered.length === 0) return []
-  const lines = await readPayslipLinesForClaims(
-    supabase,
-    companyId,
-    registered.map((claim) => claim.id),
-  )
-  return registered.filter((claim) => !lines.has(claim.id))
+  const ids = registered.map((claim) => claim.id)
+  const [lines, payments] = await Promise.all([
+    readPayslipLinesForClaims(supabase, companyId, ids),
+    readLiveBankPaymentsForClaims(supabase, companyId, ids),
+  ])
+  return registered.filter((claim) => !lines.has(claim.id) && !payments.has(claim.id))
 }

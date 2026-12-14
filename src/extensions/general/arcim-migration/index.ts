@@ -116,7 +116,7 @@ import { requestCspNonce } from '@/lib/security/csp'
 import { resolveBrandByHost } from '@/lib/branding/resolve'
 import { findUnfinishedConnect } from '@/lib/providers/unfinished-connect'
 import { providerKeyUse, readProviderKeyUseFacts } from './lib/key-use'
-import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { whereMigrationImportInPlace, whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 
 const moduleLog = createLogger('extensions/arcim-migration')
 
@@ -442,7 +442,7 @@ export const arcimMigrationExtension: Extension = {
           // completed one out of the newest-10 window, and the wizard then
           // gated Visma/Bokio behind "SIE krävs först" for a company that had
           // imported. Same predicate as the /migrate guard.
-          const { data: latestCompletedSieImport } = await whereSieImportInPlace(
+          const { data: latestCompletedSieImport } = await whereMigrationImportInPlace(
             supabase
               .from('sie_imports')
               .select(SIE_IMPORT_COLUMNS)
@@ -1331,13 +1331,25 @@ export const arcimMigrationExtension: Extension = {
 
           // Check if the company already has completed SIE imports (from manual upload)
           // and which fiscal years they hold: a history longer than one run
-          // continues from the oldest year not imported yet (crm#1686).
-          const { data: completedImports, count: sieImportCount } = await whereSieImportInPlace(
-            supabase
-              .from('sie_imports')
-              .select('fiscal_year_start', { count: 'exact' })
-              .eq('company_id', companyId),
-          )
+          // continues from the oldest year not imported yet (crm#1686). A year
+          // a mailed SIE file's import holds is one of them: /sie-data reads
+          // it as imported (findOverlappingPeriodImports), one base a year.
+          // The SIE data the entities need is the previous system's books,
+          // which a mailed register file is not.
+          const [{ data: completedImports }, { count: sieImportCount }] = await Promise.all([
+            whereSieImportInPlace(
+              supabase
+                .from('sie_imports')
+                .select('fiscal_year_start')
+                .eq('company_id', companyId),
+            ).is('base_import_id', null),
+            whereMigrationImportInPlace(
+              supabase
+                .from('sie_imports')
+                .select('id', { count: 'exact', head: true })
+                .eq('company_id', companyId),
+            ),
+          ])
           const importedFiscalYears = [...new Set(
             ((completedImports ?? []) as { fiscal_year_start: string | null }[])
               .map((row) => (row.fiscal_year_start ? Number(row.fiscal_year_start.slice(0, 4)) : NaN))
@@ -1942,7 +1954,7 @@ export const arcimMigrationExtension: Extension = {
           // something against an imported chart of accounts.
           const importsEntities = importAssets
           const { count: completedSieImports } = importsEntities
-            ? await whereSieImportInPlace(
+            ? await whereMigrationImportInPlace(
                 supabase
                   .from('sie_imports')
                   .select('id', { count: 'exact', head: true })
@@ -2311,7 +2323,7 @@ export const arcimMigrationExtension: Extension = {
           try {
             const [allConsents, ledger] = await Promise.all([
               listConsents(companyId),
-              whereSieImportInPlace(
+              whereMigrationImportInPlace(
                 supabase
                   .from('sie_imports')
                   .select('imported_at, created_at')

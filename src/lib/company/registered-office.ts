@@ -3,6 +3,7 @@ import { isScbConfigured, scbConfigFromEnv } from '@/lib/parties/scb/config'
 import { isLegalPersonOrgNumber } from '@/lib/invariants/org-number'
 import type { ScbFact } from '@/lib/parties/scb/map'
 import { createLogger } from '@/lib/logger'
+import { sameRegisteredOffice } from './registered-office-warning'
 
 const log = createLogger('company.registered-office')
 
@@ -14,7 +15,9 @@ const log = createLogger('company.registered-office')
  * fillRegisteredOfficeFromRegistry for a company that has none. The postal
  * town of the registered address (TIC mostRecentRegisteredAddress, SCB
  * PostOrt) is `city` and is never used as säte: the two differ whenever the
- * post goes to another town than the municipality of the seat.
+ * post goes to another town than the municipality of the seat. A säte a
+ * person or an agent stores instead is kept, and said to differ from the
+ * register's (./registered-office-warning.ts).
  */
 
 /** SCB answers a lookup in well under a second; company creation never waits longer than this for it. */
@@ -60,6 +63,24 @@ export async function registeredOfficeFromRegistry(
   } finally {
     clearTimeout(timer)
   }
+}
+
+/**
+ * The register's säte when it is another one than `office`, else null: the
+ * two read the same (sameRegisteredOffice), `office` is blank, or the
+ * register gave no answer (registeredOfficeFromRegistry). For the places
+ * that say a typed säte differs from the register's: a settings save that
+ * changes it, and the validation of an annual report. Best effort like the
+ * lookup it makes, so it never fails or holds up what asks.
+ */
+export async function registeredOfficeUnlikeRegister(
+  orgNumber: string | null | undefined,
+  office: string | null | undefined,
+  opts: { deadlineMs?: number } = {},
+): Promise<string | null> {
+  if (!office?.trim()) return null
+  const register = await registeredOfficeFromRegistry(orgNumber, opts)
+  return register && !sameRegisteredOffice(office, register) ? register : null
 }
 
 /** What asking the register for a company's missing säte came to. */

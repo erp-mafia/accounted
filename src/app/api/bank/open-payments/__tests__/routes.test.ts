@@ -103,10 +103,21 @@ describe('open payments routes validate their bodies', () => {
     expect(service.getBankFeedBankDetails).not.toHaveBeenCalled()
   })
 
-  it('POST select needs accounts with a uid and a 19xx ledger, null allowed', async () => {
+  it('POST select needs accounts with a uid and a 19xx or card ledger, null allowed', async () => {
     expect((await select(post(`/api/bank/open-payments/connections/${ID}/select`, { accounts: [] }), params(ID))).status).toBe(400)
-    expect((await select(post(`/api/bank/open-payments/connections/${ID}/select`, { accounts: [{ uid: 'A', enabled: true, ledger_account: '3001' }] }), params(ID))).status).toBe(400)
+    for (const ledger of ['3001', '2893', '2440']) {
+      expect((await select(post(`/api/bank/open-payments/connections/${ID}/select`, { accounts: [{ uid: 'A', enabled: true, ledger_account: ledger }] }), params(ID))).status).toBe(400)
+    }
     expect(service.selectBankFeedAccounts).not.toHaveBeenCalled()
+  })
+
+  it('POST select passes on the card ledger a company card keeps through a renewal: the service decides whether it is the account\'s', async () => {
+    service.selectBankFeedAccounts.mockResolvedValue({ ok: true, data: { connection: {}, sync: null, sync_pending: true } })
+    const response = await select(post(`/api/bank/open-payments/connections/${ID}/select`, { accounts: [{ uid: 'A', enabled: true, ledger_account: '1930' }, { uid: 'C', enabled: true, ledger_account: '2899' }] }), params(ID))
+    expect(response.status).toBe(200)
+    expect(service.selectBankFeedAccounts).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      accounts: [{ uid: 'A', enabled: true, ledgerAccount: '1930' }, { uid: 'C', enabled: true, ledgerAccount: '2899' }],
+    }))
   })
 })
 
@@ -241,6 +252,14 @@ describe('open payments routes map the service answers', () => {
     const { status, body } = await parseJsonResponse<ErrorBody>(await select(post(`/api/bank/open-payments/connections/${ID}/select`, { accounts: [{ uid: 'A', enabled: true }] }), params(ID)))
     expect(status).toBe(400)
     expect(body.error.code).toBe('BANK_SELECTION_LEDGER_CONFLICT')
+  })
+
+  it('POST select answers 404 for a connection the company does not have', async () => {
+    service.selectBankFeedAccounts.mockResolvedValue({ ok: false, code: 'NOT_FOUND' })
+    const { status, body } = await parseJsonResponse<ErrorBody>(await select(post(`/api/bank/open-payments/connections/${ID}/select`, { accounts: [{ uid: 'A', enabled: true, ledger_account: '1930' }] }), params(ID)))
+    expect(status).toBe(404)
+    expect(body.error.code).toBe('NOT_FOUND')
+    expect(service.selectBankFeedAccounts).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ connectionId: ID }))
   })
 
   it('POST select lives on for the first import it answers before: the Pro-plan ceiling, not the 300 s that cut a two-year import', () => {

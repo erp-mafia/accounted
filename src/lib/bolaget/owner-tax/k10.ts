@@ -18,8 +18,10 @@
  *     owner is asked for it;
  *     for a share held only part of that year the pay paid from the day
  *     the aktiebok says it was acquired (IL 57:16 a, holding-periods.ts);
- *   - the owner's own cash pay: the payroll employees with the owner's name,
- *     and their spouse's when both are delägare;
+ *   - the cash pay of the 50 times cap: the payroll employees with the
+ *     owner's name, or with their spouse's when both are delägare and the
+ *     spouse was paid more: the highest single pay, not the sum (IL 57:16
+ *     tredje stycket, as Skatteverket's example for makar reads it);
  *   - makar: the pair an owner names (k10_owner_inputs.spouse_party_id, on
  *     both rows) share one lönebaserat utrymme (IL 57:16 andra stycket);
  *   - omkostnadsbelopp: the aktiebok prices plus ovillkorade tillskott
@@ -310,10 +312,18 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
       asOf: startDate,
       contributions: contributions.map((c) => ({ party_id: c.party_id, kind: c.kind, conditional: c.conditional, status: c.status, promised_on: c.promised_on, amount: c.amount })),
     })
+    // The 50 times cap reads the cash pay "som delägaren eller någon närstående
+    // har fått" (IL 57:16 tredje stycket): the highest single pay, never the
+    // sum. Skatteverket, Beräkna ditt gränsbelopp, "Lönebaserat utrymme för
+    // makar": "Eftersom de är närstående och Amy hade högst kontant ersättning
+    // (500 000 kronor) använder de Amys ersättning som underlag i beräkningen."
     const ownMatch = ownPayFromPayroll(payroll, name)
-    // The spouse is a närstående: their cash pay counts toward the 50 times cap too.
-    const spouseMatch = spouse ? ownPayFromPayroll(payroll, spouse.name) : { amount: 0, employees: [] }
-    const own = { amount: roundOre(ownMatch.amount + spouseMatch.amount), employees: [...ownMatch.employees, ...spouseMatch.employees] }
+    const spouseMatch = spouse ? ownPayFromPayroll(payroll, spouse.name) : null
+    const own = spouseMatch && spouseMatch.amount > ownMatch.amount ? spouseMatch : ownMatch
+    const paidPeople = [
+      { name, amount: ownMatch.amount },
+      { name: spouse?.name ?? '', amount: spouseMatch?.amount ?? 0 },
+    ].filter((p) => p.amount > 0)
     const dividend = received.get(partyId) ?? 0
     const warnings: K10OwnerView['warnings'] = []
     if (!cost.complete && ownerInputs.cost_basis_override === null && (holding?.shares ?? 0) > 0) {
@@ -321,9 +331,9 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
     }
     const boardFees = boardFeesFromPayroll(payroll, name)
     if (own.employees.length === 0 && ownerInputs.own_pay_override === null && boardFees > 0) {
-      warnings.push({ code: 'K10_OWN_PAY_BOARD_FEE', message_sv: `${name || 'Ägaren'} fick ${krText(boardFees)} i styrelsearvode genom lönekörningarna ${year - 1}. Styrelsearvode är ingen kontant lön i löneunderlaget och räknas inte i spärren på 50 gånger din eller närståendes lön (57 kap. 16-17 §§ IL). Ange din och närståendes kontanta lön om ni hade annan lön från bolaget, annars blir det lönebaserade utrymmet 0 kr.` })
+      warnings.push({ code: 'K10_OWN_PAY_BOARD_FEE', message_sv: `${name || 'Ägaren'} fick ${krText(boardFees)} i styrelsearvode genom lönekörningarna ${year - 1}. Styrelsearvode är ingen kontant lön i löneunderlaget och räknas inte i spärren på 50 gånger din eller närståendes lön (57 kap. 16-17 §§ IL). Ange den högsta kontanta lönen hos dig eller en närstående om ni hade annan lön från bolaget, annars blir det lönebaserade utrymmet 0 kr.` })
     } else if (own.employees.length === 0 && ownerInputs.own_pay_override === null && payroll.total > 0) {
-      warnings.push({ code: 'K10_OWN_PAY_UNMATCHED', message_sv: `Ingen anställd i lönekörningarna ${year - 1} har namnet ${name || 'på ägaren'}. Ange din och närståendes kontanta lön, annars blir det lönebaserade utrymmet 0 kr.` })
+      warnings.push({ code: 'K10_OWN_PAY_UNMATCHED', message_sv: `Ingen anställd i lönekörningarna ${year - 1} har namnet ${name || 'på ägaren'}. Ange den högsta kontanta lönen hos dig eller en närstående, annars blir det lönebaserade utrymmet 0 kr.` })
     }
     if (ownerInputs.payroll_base_override === null && person.shares > 0 && (salaryCost ?? 0) > 0) {
       warnings.push({ code: 'K10_PAYROLL_OUTSIDE', message_sv: `Det finns inga lönekörningar ${year - 1} i Accounted, men bokföringen har lönekostnader på ${krText(salaryCost!)} (konto 7000-7299). Ange löneunderlaget för hand, annars blir det lönebaserade utrymmet 0 kr.` })
@@ -373,7 +383,15 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
           own_pay:
             ownerInputs.own_pay_override !== null
               ? figure(ownerInputs.own_pay_override, 'owner', 'Ditt belopp')
-              : figure(own.amount, 'payroll', own.employees.length > 0 ? `Lön till ${own.employees.map((e) => e.name).join(', ')} ${year - 1}` : `Ingen lön med ditt namn ${year - 1}`),
+              : figure(
+                  own.amount,
+                  'payroll',
+                  paidPeople.length > 1
+                    ? `Den högsta av makarnas löner ${year - 1}: ${[...paidPeople].sort((a, b) => b.amount - a.amount).map((p) => `${p.name} ${krText(p.amount)}`).join(', ')}`
+                    : own.employees.length > 0
+                      ? `Lön till ${own.employees.map((e) => e.name).join(', ')} ${year - 1}`
+                      : `Ingen lön med ditt namn ${year - 1}`,
+                ),
           cost_basis:
             ownerInputs.cost_basis_override !== null
               ? figure(ownerInputs.cost_basis_override, 'owner', 'Ditt belopp')

@@ -20,11 +20,13 @@ import {
   ATTEST_COMMENT_MAX,
   ATTEST_MAX_ATTESTERS,
   ATTEST_MAX_PROJECTS,
+  ATTEST_MAX_SUPPLIER_RULES,
   ATTEST_SUBSTITUTE_MAX_DAYS,
+  SUPPLIER_ATTEST_RULES,
   attestLimitOf,
   byteOrder,
 } from '@/lib/supplier-invoices/attest-policy'
-import { loadProjectNames } from '@/lib/supplier-invoices/attest-policy-read'
+import { loadAttestSuppliers, loadProjectNames } from '@/lib/supplier-invoices/attest-policy-read'
 import {
   addAttestSubstitute,
   getSupplierInvoiceAttestState,
@@ -72,6 +74,9 @@ const PolicyOut = z.object({
   project_attesters: z
     .array(z.object({ project: z.string(), project_name: z.string().nullable(), attesters: z.array(Person) }))
     .describe('Förattest per project (dimension 6 code): every project on an invoice\'s lines needs one approval by one of its attesters before the attesters may attest.'),
+  supplier_rules: z
+    .array(z.object({ supplier_id: z.string().uuid(), supplier_name: z.string().nullable(), rule: z.enum(SUPPLIER_ATTEST_RULES) }))
+    .describe('Attest per supplier: always (every invoice from the supplier needs attest, whatever the amount) or never (none does). A supplier not listed follows threshold_amount.'),
   substitutes: z
     .array(
       z.object({
@@ -95,7 +100,8 @@ async function policyOut(ctx: { supabase: SupabaseClient; companyId: string }) {
     loadAttestSubstitutes(ctx.supabase, ctx.companyId),
   ])
   const projects = Object.entries(policy.project_attesters ?? {})
-  const [people, projectNames] = await Promise.all([
+  const supplierRules = Object.entries(policy.supplier_rules ?? {})
+  const [people, projectNames, suppliers] = await Promise.all([
     loadAttestPeople(ctx.supabase, ctx.companyId, [
       ...policy.attesters,
       ...(policy.pre_attesters ?? []),
@@ -103,7 +109,9 @@ async function policyOut(ctx: { supabase: SupabaseClient; companyId: string }) {
       ...substitutes.flatMap((s) => [s.user_id, s.substitute_user_id]),
     ]),
     loadProjectNames(ctx.supabase, ctx.companyId, projects.map(([code]) => code)),
+    loadAttestSuppliers(ctx.supabase, ctx.companyId, supplierRules.map(([id]) => id)),
   ])
+  const supplierNames = new Map(suppliers.map((s) => [s.id, s.name]))
   const person = (id: string) => people.get(id) ?? { user_id: id, name: null, email: null }
   const today = todayIsoStockholm()
   return {
@@ -117,6 +125,9 @@ async function policyOut(ctx: { supabase: SupabaseClient; companyId: string }) {
     project_attesters: projects
       .sort(([a], [b]) => byteOrder(a, b))
       .map(([project, ids]) => ({ project, project_name: projectNames.get(project) ?? null, attesters: ids.map(person) })),
+    supplier_rules: supplierRules
+      .map(([supplier_id, rule]) => ({ supplier_id, supplier_name: supplierNames.get(supplier_id) ?? null, rule }))
+      .sort((a, b) => (a.supplier_name ?? '').localeCompare(b.supplier_name ?? '', 'sv') || byteOrder(a.supplier_id, b.supplier_id)),
     substitutes: substitutes.map((s) => ({
       substitute_id: s.id,
       user: person(s.user_id),
@@ -146,7 +157,9 @@ export const supplierInvoicesAttestPolicyGet = defineOperation({
       '(pre_attesters, project_attesters per project code of dimension 6) every project on an invoice\'s lines first needs ' +
       'one approval by its attesters (lines without a project of their own by pre_attesters), and only then do the ' +
       'attesters attest; one person\'s approval counts once per invoice, so a förattestant does not also attest it. ' +
-      'substitutes: while a period runs, the substitute attests wherever the attester may, as them. With the policy on, an ' +
+      'substitutes: while a period runs, the substitute attests wherever the attester may, as them. supplier_rules: a supplier ' +
+      'set to always needs attest on every invoice whatever the amount, one set to never on none; every other supplier follows ' +
+      'threshold_amount. With the policy on, an ' +
       'invoice that needs attest is left out of bank payments and payment files until the policy is satisfied. ' +
       'Kontantmetoden has no attest step and the policy does not apply there.',
     useWhen: 'Before attesting or preparing payments: who may attest, and why an invoice waits.',
@@ -155,6 +168,7 @@ export const supplierInvoicesAttestPolicyGet = defineOperation({
       'A company that never saved a policy answers enabled false with no attesters.',
       'With levels on (a limit or two_step_from_sek), an attest through an API key is capped by the lower of the key user\'s limit and the key\'s unattended ceiling.',
       'A company without förattest and substitutes answers pre_attesters [], project_attesters [] and substitutes [].',
+      'A company without rules per supplier answers supplier_rules [].',
     ],
     example: {
       response: {
@@ -246,6 +260,18 @@ export const AttestPolicyInput = z.object({
     .max(ATTEST_MAX_PROJECTS)
     .optional()
     .describe('Förattest per project: replaces every project\'s (a project left out has none). Left out: unchanged.'),
+  supplier_rules: z
+    .array(
+      z.object({
+        supplier_id: z.string().uuid().describe('One of the company\'s suppliers.'),
+        rule: z
+          .enum(SUPPLIER_ATTEST_RULES)
+          .describe('always: every invoice from the supplier needs attest, whatever the amount; never: none does.'),
+      }),
+    )
+    .max(ATTEST_MAX_SUPPLIER_RULES)
+    .optional()
+    .describe('Attest per supplier: replaces every supplier\'s rule (a supplier left out follows threshold_amount). Left out: unchanged.'),
 })
 
 export const supplierInvoicesAttestPolicyUpdate = defineOperation({
@@ -260,6 +286,7 @@ export const supplierInvoicesAttestPolicyUpdate = defineOperation({
       'Replaces the policy: enabled, threshold_amount (SEK, null = every invoice), mode any or all, the attesters (company members ' +
       'who may write, or viewers), preparer_may_attest, and optionally two_step_from_sek and limits (the attest limit per attester in SEK; ' +
       'both left as they are when left out), and optionally pre_attesters and project_attesters, the förattest that comes first (left ' +
+      'as they are when left out), and optionally supplier_rules, always or never attest per supplier whatever the amount (left ' +
       'as they are when left out). With it on, POST /supplier-invoices/{id}/approve only accepts the attesters (not the ' +
       'registrant unless preparer_may_attest) whose approval can count under their limit, approved_at is set when the policy is ' +
       'satisfied, and payments leave an invoice out until then (attest_required). The policy and the limits are saved together. ' +
@@ -272,6 +299,8 @@ export const supplierInvoicesAttestPolicyUpdate = defineOperation({
       'ATTEST_POLICY_TWO_STEP_NEEDS_TWO: two_step_from_sek with the policy on needs at least two attesters.',
       'ATTEST_LIMIT_NOT_ATTESTER: a limit is for an attester; details.user_ids names the others.',
       'ATTEST_PROJECT_NOT_FOUND: a project in project_attesters is not a code of dimension 6; details.projects names them.',
+      'ATTEST_SUPPLIER_NOT_FOUND: a supplier in supplier_rules is not one of the company\'s; details.supplier_ids names them.',
+      'A supplier set to never needs no attest on any invoice, however large: its invoices go straight to payment.',
       'One person approves an invoice once: someone who is both förattestant and attester for an invoice gives one of the two, and the other step needs someone else.',
       'Keep at least one attester without a limit (null): an invoice above every limit has nobody whose approval covers it.',
       'FORBIDDEN: only an owner or admin saves the policy.',
@@ -314,6 +343,7 @@ export const supplierInvoicesAttestPolicyUpdate = defineOperation({
     'ATTEST_POLICY_TWO_STEP_NEEDS_TWO',
     'ATTEST_LIMIT_NOT_ATTESTER',
     'ATTEST_PROJECT_NOT_FOUND',
+    'ATTEST_SUPPLIER_NOT_FOUND',
     'FORBIDDEN',
   ],
   http: { method: 'PUT', path: '/api/v1/companies/:companyId/supplier-invoices/attest-policy' },

@@ -12,6 +12,7 @@ import { z } from 'zod'
 import { classifyError, errorResponse, getStructuredError } from '../get-structured-error'
 import { badArgument, codedRefusal } from '../refusal'
 import { userFacing } from '../user-facing'
+import { dbError } from '../db-error'
 import { JournalEntryNotFoundError } from '@/lib/bookkeeping/errors'
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
@@ -60,6 +61,18 @@ const cases: Array<[string, unknown, string]> = [
     { code: 'P0001', message: 'Cannot write to locked/closed fiscal period "2025" (is_closed=t, locked_at=2026-01-31)' },
     'PERIOD_LOCKED',
   ],
+  // Our own triggers name their refusal in the HINT (migration 20261213235400).
+  [
+    'the hold of a bank payment on its claim, through the driver wrapper',
+    dbError({ code: '23514', message: 'expense claim c-1 is paid by bank payment po-1', hint: 'expense_claim_in_bank_payment' }),
+    'EXPENSE_CLAIM_IN_BANK_PAYMENT',
+  ],
+  [
+    'an utlägg payment approved after one of its claims went',
+    { code: '23514', message: 'payment_orders: utlägg payment po-1 pays a claim that is no longer owed', hint: 'expense_payout_claim_gone' },
+    'EXPENSE_BANK_PAYMENT_CLAIM_GONE',
+  ],
+  ['a check violation with a hint of no refusal of ours', { code: '23514', message: 'new row violates check', hint: 'something else' }, 'VALIDATION_ERROR'],
 ]
 
 describe('classifyError: the same code on every door', () => {

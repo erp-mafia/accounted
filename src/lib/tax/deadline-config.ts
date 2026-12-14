@@ -9,6 +9,8 @@ import { nextFiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { isDeclaredFirstFiscalYearName } from '@/lib/company/compute-fiscal-period'
 import { getNextBankingDay, isBankingDay } from './swedish-holidays'
 import { helarsmomsHasEuTrade } from '@/lib/reports/eu-trade'
+import { formatKronor } from '@/lib/utils'
+import type { SkattekontoDecidedCharge, SkattekontoDecidedCharges } from './skattekonto-decided-charges'
 import {
   ANNUAL_MEETING_MONTHS,
   BOLAGSVERKET_FILING_MONTHS,
@@ -76,6 +78,14 @@ export interface CompanySettingsForDeadlines {
   rot_rut_payment_years?: number[]
   /** Derived from active tax_assessment_notices rows by the generator. */
   tax_assessment_notices?: TaxAssessmentNoticeForDeadline[]
+  /**
+   * Derived, NOT a company_settings column: the kvarskatt and debiterad
+   * preliminärskatt Skatteverket has decided, read from the synced
+   * skattekonto (lib/tax/skattekonto-decided-charges.ts), with their
+   * förfallodagar and amounts. Undefined = not resolved (the generator
+   * resolves it); empty lists for a company that does not sync.
+   */
+  skattekonto_charges?: SkattekontoDecidedCharges
   /**
    * Derived, NOT a company_settings column: the company's fiscal_periods.
    * Where they exist they decide which räkenskapsår there are, and the
@@ -816,38 +826,28 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
   // NOT on F-skatt approval: approval is a status with no recurring duty, and
   // Skatteverket debits nothing below 2 400 kr/år (SFL 55 kap. 2 §). The
   // monthly payment obligation exists only while an amount > 0 is debited
-  // (SFL 62 kap. 4-5 §§).
+  // (SFL 62 kap. 4-5 §§): the amount the company states, or a debit
+  // Skatteverket has decided on the synced skattekonto. A month with
+  // Skatteverket's debit takes its förfallodag and states its amount.
   {
     type: 'f_skatt',
     titleTemplate: 'Betala preliminärskatt {periodLabel}',
     description: 'Inbetalning av debiterad preliminärskatt',
-    condition: (s) => (s.preliminary_tax_monthly ?? 0) > 0,
+    condition: (s) => (s.preliminary_tax_monthly ?? 0) > 0 || (s.skattekonto_charges?.fSkatt.length ?? 0) > 0,
     priority: 'important',
     linkedReportType: null,
     generateDates: (year, settings) => {
-      // Small-company förfallodagar are the 12th, with the 17th in January
-      // and August; storföretag (VAT taxable base over SEK 40M) keep the
-      // 12th in August, January-only 17th (62 kap. 3-4 §§ SFL and
-      // Skatteverket's published storföretag calendar).
-      const storforetag = settings.vat_registered && settings.vat_taxable_base_over_40m
-      // A company whose first debitering comes later (F-skatt approved during
-      // the year) owes nothing before the first förfallodag of Skatteverket's
-      // decision. Compared by month: each month has one förfallodag, so the
-      // date's month is the first row whatever day was typed.
-      const firstMonth = settings.preliminary_tax_first_due_date?.slice(0, 7) ?? null
-      const instances: DeadlineInstance[] = []
-      for (let month = 0; month < 12; month++) {
-        const period = `${year}-${String(month + 1).padStart(2, '0')}`
-        if (firstMonth !== null && period < firstMonth) continue
-        instances.push({
-          day: month === 0 || (month === 7 && !storforetag) ? 17 : 12,
-          month,
-          year,
-          period,
-          periodLabel: getMonthLabel(month, year),
-        })
+      const byPeriod = new Map<string, DeadlineInstance>()
+      if ((settings.preliminary_tax_monthly ?? 0) > 0) {
+        for (const instance of statedFSkattInstances(year, settings)) byPeriod.set(instance.period, instance)
       }
-      return instances
+      for (const charge of settings.skattekonto_charges?.fSkatt ?? []) {
+        const { day, month, year: dueYear } = isoDateParts(charge.dueDate)
+        if (dueYear !== year) continue
+        const period = charge.dueDate.slice(0, 7)
+        byPeriod.set(period, { day, month, year, period, periodLabel: withChargeAmount(getMonthLabel(month, year), charge) })
+      }
+      return [...byPeriod.values()].sort((a, b) => (a.period < b.period ? -1 : a.period > b.period ? 1 : 0))
     },
   },
 
@@ -1095,34 +1095,13 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
       const results: DeadlineInstance[] = []
       for (const { endMonth: fyEndMonth, endYear: fyEndYear } of fiscalYearsEndingIn([year - 1, year], settings)) {
         const fyLabel = getFiscalYearLabel(fyEndMonth, fyEndYear)
-        // The month the beskattningsår of these dates ends, in fyEndYear: the
-        // grouped one for a juridisk person; a form bound to the calendar year
-        // (enskild firma, a fysisk person) keeps its own.
-        const taxYearEndMonth = boundToCalendarYear(settings)
-          ? fyEndMonth
-          : groupedBeskattningsarEndMonth(fyEndMonth)
-        // taxYearEndMonth is 1-indexed; (taxYearEndMonth - 1 + n) is the
-        // 0-indexed month n months after it, counted from fyEndYear's January.
-        // 12th of the second month after the beskattningsår (amounts over
-        // 30 000 kr): February for a calendar fiscal year.
-        const over = {
-          day: 12,
-          month: (taxYearEndMonth + 1) % 12,
-          year: fyEndYear + Math.floor((taxYearEndMonth + 1) / 12),
-        }
-        if (over.year === year) {
+        const { over30k, rest } = fyllnadsinbetalningDays(fyEndMonth, fyEndYear, settings)
+        if (over30k.year === year) {
           results.push({
-            ...over,
+            ...over30k,
             period: `${fyLabel}-over30k`,
             periodLabel: `belopp över 30 000 kr, beskattningsår ${fyLabel}`,
           })
-        }
-        // 3rd of the fifth month after the beskattningsår (the remainder):
-        // May for a calendar fiscal year.
-        const rest = {
-          day: 3,
-          month: (taxYearEndMonth + 4) % 12,
-          year: fyEndYear + Math.floor((taxYearEndMonth + 4) / 12),
         }
         if (rest.year === year) {
           results.push({
@@ -1137,28 +1116,47 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
   },
 
   // Kvarskatt: the payment date is copied exactly from the final tax notice
-  // or reassessment decision. It must not be estimated or moved to a banking
+  // or reassessment decision, or from the förfallodag of the slutlig skatt on
+  // the synced skattekonto. It must not be estimated or moved to a banking
   // day because Skatteverket has already determined the statutory due date.
+  // A notice and the skattekonto on the same day are one kvarskatt: the
+  // notice's row, with the amount the skattekonto states.
   {
     type: 'kvarskatt',
     titleTemplate: 'Kvarskatt {periodLabel}',
-    description: 'Kvarskatt enligt slutskattebesked eller omprövningsbeslut',
-    condition: (s) => (s.tax_assessment_notices?.length ?? 0) > 0,
+    description: 'Kvarskatt enligt slutskattebesked, omprövningsbeslut eller skattekontot',
+    condition: (s) => (s.tax_assessment_notices?.length ?? 0) > 0 || (s.skattekonto_charges?.kvarskatt.length ?? 0) > 0,
     priority: 'critical',
     linkedReportType: null,
     skipBankingDayAdjustment: true,
-    generateDates: (year, settings) => (settings.tax_assessment_notices ?? [])
-      .filter((notice) => Number(notice.paymentDueDate.slice(0, 4)) === year)
-      .map((notice) => ({
-        day: Number(notice.paymentDueDate.slice(8, 10)),
-        month: Number(notice.paymentDueDate.slice(5, 7)) - 1,
-        year,
-        period: `notice:${notice.id}`,
-        periodLabel: notice.decisionType === 'reassessment'
-          ? `omprövning, ${notice.fiscalPeriodName}`
-          : `slutskattebesked, ${notice.fiscalPeriodName}`,
-        taxAssessmentNoticeId: notice.id,
-      })),
+    generateDates: (year, settings) => {
+      const fromSkattekonto = new Map((settings.skattekonto_charges?.kvarskatt ?? []).map((c) => [c.dueDate, c]))
+      const notices = settings.tax_assessment_notices ?? []
+      const instances: DeadlineInstance[] = notices
+        .filter((notice) => Number(notice.paymentDueDate.slice(0, 4)) === year)
+        .map((notice) => ({
+          ...isoDateParts(notice.paymentDueDate),
+          year,
+          period: `notice:${notice.id}`,
+          periodLabel: withChargeAmount(
+            notice.decisionType === 'reassessment'
+              ? `omprövning, ${notice.fiscalPeriodName}`
+              : `slutskattebesked, ${notice.fiscalPeriodName}`,
+            fromSkattekonto.get(notice.paymentDueDate),
+          ),
+          taxAssessmentNoticeId: notice.id,
+        }))
+      const noticeDates = new Set(notices.map((notice) => notice.paymentDueDate))
+      for (const charge of fromSkattekonto.values()) {
+        if (noticeDates.has(charge.dueDate) || isoDateParts(charge.dueDate).year !== year) continue
+        instances.push({
+          ...isoDateParts(charge.dueDate),
+          period: `skattekonto-${charge.dueDate}`,
+          periodLabel: withChargeAmount('enligt skattekontot', charge),
+        })
+      }
+      return instances
+    },
   },
 
   // Kontrolluppgifter: annual income statements to Skatteverket, due 31
@@ -1474,6 +1472,120 @@ export function getRotRutBegaranLastDay(paymentYear: number): string | null {
   // Local noon: the day never shifts whatever the process time zone is.
   const due = getNextBankingDay(new Date(instance.year, instance.month, instance.day, 12))
   return `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`
+}
+
+/** A day as a deadline instance places it: 0-indexed month. */
+export interface DeadlineDay {
+  day: number
+  month: number
+  year: number
+}
+
+/**
+ * The month (1-12, in the räkenskapsår's end year) the beskattningsår of a
+ * räkenskapsår ending in `fyEndMonth` ends in, for the dates SFL 3 kap. 5 §
+ * groups: the grouped one for a juridisk person
+ * (groupedBeskattningsarEndMonth); a form bound to the calendar year
+ * (enskild firma, a fysisk person) keeps its own.
+ */
+function taxYearEndMonthOf(fyEndMonth: number, settings: { entity_type?: EntityType | string | null }): number {
+  return boundToCalendarYear(settings) ? fyEndMonth : groupedBeskattningsarEndMonth(fyEndMonth)
+}
+
+/** Day `day` of the month `monthsAfter` months after month `month1` (1-12) of `year`. */
+function dayMonthsAfter(day: number, month1: number, year: number, monthsAfter: number): DeadlineDay {
+  const index = month1 - 1 + monthsAfter
+  return { day, month: ((index % 12) + 12) % 12, year: year + Math.floor(index / 12) }
+}
+
+/**
+ * The two fyllnadsinbetalning days of the räkenskapsår ending in `fyEndMonth`
+ * (1-12) of `fyEndYear`, before the banking-day move. No kostnadsränta runs
+ * on a kvarskatt paid in by the 12th of the second month after the
+ * beskattningsår, and none on up to 30 000 kr of it paid in by the 3rd of the
+ * fifth month (SFL 65 kap. 4 § andra stycket and 6 §): the part over
+ * 30 000 kr by `over30k`, the rest by `rest`. For a juridisk person the
+ * months count from the grouped beskattningsår of SFL 3 kap. 5 §, which
+ * names 65 kap. 6 §: a räkenskapsår ending in October has the calendar year's
+ * 12 February and 3 May, as Skatteverket's tables publish them.
+ */
+export function fyllnadsinbetalningDays(
+  fyEndMonth: number,
+  fyEndYear: number,
+  settings: { entity_type?: EntityType | string | null },
+): { over30k: DeadlineDay; rest: DeadlineDay } {
+  const taxYearEndMonth = taxYearEndMonthOf(fyEndMonth, settings)
+  return {
+    over30k: dayMonthsAfter(12, taxYearEndMonth, fyEndYear, 2),
+    rest: dayMonthsAfter(3, taxYearEndMonth, fyEndYear, 5),
+  }
+}
+
+/**
+ * The first and last day (YYYY-MM-DD) of the months the debiterad F-skatt of
+ * the räkenskapsår ending in `fyEndMonth` of `fyEndYear` is paid in: "från och
+ * med beskattningsårets andra månad till och med månaden efter
+ * beskattningsårets utgång" (SFL 62 kap. 4 § första stycket), counted for a
+ * juridisk person from the grouped beskattningsår of SFL 3 kap. 5 §, which
+ * names that paragraph. A beskattningsår of twelve months.
+ */
+export function fSkattPaymentWindow(
+  fyEndMonth: number,
+  fyEndYear: number,
+  settings: { entity_type?: EntityType | string | null },
+): { from: string; to: string } {
+  const taxYearEndMonth = taxYearEndMonthOf(fyEndMonth, settings)
+  const first = dayMonthsAfter(1, taxYearEndMonth, fyEndYear, -10)
+  const last = dayMonthsAfter(1, taxYearEndMonth, fyEndYear, 1)
+  return {
+    from: isoDate(first.year, first.month + 1, 1),
+    to: isoDate(last.year, last.month + 1, lastDayOfMonth(last.year, last.month + 1)),
+  }
+}
+
+/**
+ * The F-skatt förfallodagar of `year` from the debitering the company states
+ * (preliminary_tax_monthly, preliminary_tax_first_due_date), one per month
+ * (SFL 62 kap. 4 §), before the banking-day move. The cash forecast places
+ * the stated amount on the same days (lib/forecast/adapters/tax.ts).
+ */
+export function statedFSkattInstances(
+  year: number,
+  settings: Pick<CompanySettingsForDeadlines, 'vat_registered' | 'vat_taxable_base_over_40m' | 'preliminary_tax_first_due_date'>,
+): DeadlineInstance[] {
+  // Small-company förfallodagar are the 12th, with the 17th in January
+  // and August; storföretag (VAT taxable base over SEK 40M) keep the
+  // 12th in August, January-only 17th (62 kap. 3-4 §§ SFL and
+  // Skatteverket's published storföretag calendar).
+  const storforetag = settings.vat_registered && settings.vat_taxable_base_over_40m
+  // A company whose first debitering comes later (F-skatt approved during
+  // the year) owes nothing before the first förfallodag of Skatteverket's
+  // decision. Compared by month: each month has one förfallodag, so the
+  // date's month is the first row whatever day was typed.
+  const firstMonth = settings.preliminary_tax_first_due_date?.slice(0, 7) ?? null
+  const instances: DeadlineInstance[] = []
+  for (let month = 0; month < 12; month++) {
+    const period = `${year}-${String(month + 1).padStart(2, '0')}`
+    if (firstMonth !== null && period < firstMonth) continue
+    instances.push({
+      day: month === 0 || (month === 7 && !storforetag) ? 17 : 12,
+      month,
+      year,
+      period,
+      periodLabel: getMonthLabel(month, year),
+    })
+  }
+  return instances
+}
+
+/** A YYYY-MM-DD date as a deadline instance places it (0-indexed month). */
+function isoDateParts(iso: string): { day: number; month: number; year: number } {
+  return { day: Number(iso.slice(8, 10)), month: Number(iso.slice(5, 7)) - 1, year: Number(iso.slice(0, 4)) }
+}
+
+/** A period label with the amount Skatteverket's charge states, when it states one. */
+function withChargeAmount(label: string, charge: SkattekontoDecidedCharge | undefined): string {
+  return charge?.amount != null ? `${label}: ${formatKronor(charge.amount)}` : label
 }
 
 /**

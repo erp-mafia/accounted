@@ -16,6 +16,7 @@ import { ensurePreview } from '@/lib/documents/preview'
 import { recordArkivUsage } from '@/lib/arkiv/usage'
 import { isPeriodLockRefusal } from '@/lib/documents/locked-period'
 import { createLogger } from '@/lib/logger'
+import { globalSingleton } from '@/lib/global-singleton'
 
 const log = createLogger('documents/jobs')
 
@@ -77,25 +78,55 @@ export async function enqueueMissingExtractions(supabase: SupabaseClient, limit:
  * not those documents, and a run with no count to stop it would otherwise
  * spend an attempt of every due job within minutes, so one long outage would
  * use up every job's attempts. The next tick tries again.
+ *
+ * `workers` loops do this side by side (default 1). A step waits seconds on
+ * the reader or the model, so one loop left the run idle most of its time:
+ * busy runs got through a median of 31 jobs in their three minutes (production,
+ * 2026-12-13). The loops share the deadline and the outage count, and each
+ * stops when its own claim finds nothing due. Overlapping ticks already ran
+ * jobs side by side, so nothing here is new to the claim: it skips locked rows.
+ * A failed claim or a step that throws stops every loop from claiming again;
+ * the jobs already running are settled before the run throws the first error.
+ * No loop claims while MAX_JOBS_IN_PROCESS jobs run in this process.
  */
-export async function runDocumentJobs(supabase: SupabaseClient, opts: { worker: string; deadlineAt: number; now?: () => number }): Promise<RunSummary> {
+export async function runDocumentJobs(
+  supabase: SupabaseClient,
+  opts: { worker: string; deadlineAt: number; workers?: number; now?: () => number },
+): Promise<RunSummary> {
   const now = opts.now ?? Date.now
   await failAbandonedJobs(supabase)
   const summary: RunSummary = { claimed: 0, done: 0, failed: 0 }
   const identities = new Map<string, CompanyIdentity>()
   let outagesInARow = 0
+  // The first error a loop met. A property, so the loops' writes are seen after the await below.
+  const failure: { error?: unknown } = {}
 
-  while (now() < opts.deadlineAt && outagesInARow < UNAVAILABLE_IN_A_ROW) {
-    const { data, error } = await supabase.rpc('claim_document_jobs', { p_batch_size: 1, p_worker: opts.worker })
-    if (error) throw new Error(`claim failed: ${error.message}`)
-    const job = ((data ?? []) as ClaimedJob[])[0]
-    if (!job) break
-    summary.claimed++
-    const outcome = await runClaimed(supabase, job, identities, now)
-    if ('error' in outcome) summary.failed++
-    else summary.done++
-    outagesInARow = 'error' in outcome && waitsOutOutage(outcome.error) ? outagesInARow + 1 : 0
+  const loop = async () => {
+    try {
+      while (!('error' in failure) && now() < opts.deadlineAt && outagesInARow < UNAVAILABLE_IN_A_ROW) {
+        if (inProcess.running >= MAX_JOBS_IN_PROCESS) return
+        // Taken before the claim's await, so no other loop in the process sees the slot free meanwhile.
+        inProcess.running++
+        try {
+          const { data, error } = await supabase.rpc('claim_document_jobs', { p_batch_size: 1, p_worker: opts.worker })
+          if (error) throw new Error(`claim failed: ${error.message}`)
+          const job = ((data ?? []) as ClaimedJob[])[0]
+          if (!job) return
+          summary.claimed++
+          const outcome = await runClaimed(supabase, job, identities, now)
+          if ('error' in outcome) summary.failed++
+          else summary.done++
+          outagesInARow = 'error' in outcome && waitsOutOutage(outcome.error) ? outagesInARow + 1 : 0
+        } finally {
+          inProcess.running--
+        }
+      }
+    } catch (err) {
+      if (!('error' in failure)) failure.error = err
+    }
   }
+  await Promise.all(Array.from({ length: Math.max(1, opts.workers ?? 1) }, loop))
+  if ('error' in failure) throw failure.error
   if (outagesInARow >= UNAVAILABLE_IN_A_ROW) log.warn('document jobs stopped: the reader or the model provider failed jobs in a row', { inARow: outagesInARow, ...summary })
   return summary
 }
@@ -229,6 +260,16 @@ function leftToWorker(step: OpenStep, now: number): boolean {
   if (isRunDeadlineCut(step.last_error)) return true
   return step.status === 'failed' && waitsOutOutage(step.last_error ?? '') && Date.parse(step.run_after) > now
 }
+
+/**
+ * Most document jobs running at once in one server process, across the runs
+ * that overlap in it: a tick comes every minute and a run lasts up to three,
+ * and Vercel can send overlapping ticks to the same process. A step holds its
+ * document in memory (an iPhone photo decodes to about 50 MB of pixels), so
+ * this, not the run's worker count, is what bounds the memory jobs take.
+ */
+const MAX_JOBS_IN_PROCESS = 8
+const inProcess = globalSingleton('documentJobsInProcess', () => ({ running: 0 }))
 
 /** document_jobs.max_attempts (the column default; nothing sets another). */
 const MAX_ATTEMPTS = 5

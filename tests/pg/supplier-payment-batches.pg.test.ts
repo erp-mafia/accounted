@@ -371,10 +371,12 @@ type RpcResult =
   | { ok: true; batch: Record<string, unknown> }
   | { ok: false; code: string; details?: unknown }
 
-function itemsPayload(invoiceId: string, overrides: Record<string, unknown> = {}) {
+/** One line as createSupplierPaymentBatch sends it, its payee worked out for `supplierId`. */
+function itemsPayload(invoiceId: string, supplierId: string, overrides: Record<string, unknown> = {}) {
   return [
     {
       supplier_invoice_id: invoiceId,
+      supplier_id: supplierId,
       amount: 737.5,
       payment_date: '2099-08-20',
       payee_type: 'bankgiro',
@@ -461,7 +463,7 @@ describe('create_supplier_payment_batch RPC', () => {
       const result = await callRpc(client, {
         companyId: ctx.companyId,
         batchId,
-        items: itemsPayload(ctx.invoiceId),
+        items: itemsPayload(ctx.invoiceId, ctx.supplierId),
       })
       // withUserContext rolls back, so the row count is asserted inside.
       const items = await countItems(client, batchId)
@@ -492,7 +494,7 @@ describe('create_supplier_payment_batch RPC', () => {
     const batchId = randomUUID()
 
     const refused = await withUserContext(ctx.userId, (client) =>
-      callRpc(client, { companyId: ctx.companyId, batchId, items: itemsPayload(ctx.invoiceId) }),
+      callRpc(client, { companyId: ctx.companyId, batchId, items: itemsPayload(ctx.invoiceId, ctx.supplierId) }),
     )
     expect(refused).toEqual({
       ok: false,
@@ -505,7 +507,7 @@ describe('create_supplier_payment_batch RPC', () => {
       callRpc(client, {
         companyId: ctx.companyId,
         batchId,
-        items: itemsPayload(ctx.invoiceId),
+        items: itemsPayload(ctx.invoiceId, ctx.supplierId),
         confirm: true,
       }),
     )
@@ -522,7 +524,7 @@ describe('create_supplier_payment_batch RPC', () => {
       callRpc(client, {
         companyId: ctx.companyId,
         batchId: randomUUID(),
-        items: itemsPayload(ctx.invoiceId),
+        items: itemsPayload(ctx.invoiceId, ctx.supplierId),
       }),
     )
     expect(notPayable).toEqual({
@@ -539,7 +541,7 @@ describe('create_supplier_payment_batch RPC', () => {
       callRpc(client, {
         companyId: ctx.companyId,
         batchId: randomUUID(),
-        items: itemsPayload(ctx.invoiceId),
+        items: itemsPayload(ctx.invoiceId, ctx.supplierId),
       }),
     )
     expect(excessive).toEqual({
@@ -552,7 +554,7 @@ describe('create_supplier_payment_batch RPC', () => {
       callRpc(client, {
         companyId: ctx.companyId,
         batchId: randomUUID(),
-        items: itemsPayload(randomUUID()),
+        items: itemsPayload(randomUUID(), ctx.supplierId),
       }),
     )
     expect(ghost.ok).toBe(false)
@@ -571,7 +573,7 @@ describe('create_supplier_payment_batch RPC', () => {
       callRpc(getPool() as unknown as PoolClient, {
         companyId: ctx.companyId,
         batchId,
-        items: itemsPayload(ctx.invoiceId, { payee_bankgiro: null }),
+        items: itemsPayload(ctx.invoiceId, ctx.supplierId, { payee_bankgiro: null }),
         userId: ctx.userId,
       }),
     ).rejects.toThrow(/payee_fields_match/)
@@ -591,7 +593,7 @@ describe('create_supplier_payment_batch RPC', () => {
       const resultA = await callRpc(clientA, {
         companyId: ctx.companyId,
         batchId: batchIdA,
-        items: itemsPayload(ctx.invoiceId),
+        items: itemsPayload(ctx.invoiceId, ctx.supplierId),
         userId: ctx.userId,
       })
       expect(resultA.ok).toBe(true)
@@ -603,7 +605,7 @@ describe('create_supplier_payment_batch RPC', () => {
       const pendingB = callRpc(clientB, {
         companyId: ctx.companyId,
         batchId: batchIdB,
-        items: itemsPayload(ctx.invoiceId),
+        items: itemsPayload(ctx.invoiceId, ctx.supplierId),
         userId: ctx.userId,
       })
       let settled = false
@@ -633,7 +635,7 @@ describe('create_supplier_payment_batch RPC', () => {
       const confirmed = await callRpc(getPool() as unknown as PoolClient, {
         companyId: ctx.companyId,
         batchId: randomUUID(),
-        items: itemsPayload(ctx.invoiceId),
+        items: itemsPayload(ctx.invoiceId, ctx.supplierId),
         confirm: true,
         userId: ctx.userId,
       })
@@ -656,7 +658,7 @@ describe('create_supplier_payment_batch RPC', () => {
         callRpc(client, {
           companyId: ctx.companyId,
           batchId: randomUUID(),
-          items: itemsPayload(ctx.invoiceId),
+          items: itemsPayload(ctx.invoiceId, ctx.supplierId),
         }),
       )
     } catch (err) {
@@ -669,13 +671,51 @@ describe('create_supplier_payment_batch RPC', () => {
       callRpc(client, {
         companyId: ctx.companyId,
         batchId: randomUUID(),
-        items: itemsPayload(ctx.invoiceId),
+        items: itemsPayload(ctx.invoiceId, ctx.supplierId),
         userId: stranger,
       }),
     )
     expect(spoofed.ok).toBe(true)
     if (!spoofed.ok) throw new Error('unreachable')
     expect(spoofed.batch.user_id).toBe(ctx.userId)
+  })
+
+  // Byt leverantör (change_supplier_invoice_supplier) can move an invoice
+  // between a create's plan and its RPC: the plan's payee is the old
+  // supplier's account, so the line is refused under the invoice lock.
+  it('refuses a line whose invoice moved to another supplier after its payee was worked out, and writes nothing', async () => {
+    const ctx = await seedInvoiceOnly()
+    const other = await insertSupplier(ctx.companyId, ctx.userId)
+    await getPool().query(`UPDATE public.supplier_invoices SET supplier_id = $2 WHERE id = $1`, [ctx.invoiceId, other])
+    const batchId = randomUUID()
+
+    const moved = await callRpc(getPool() as unknown as PoolClient, {
+      companyId: ctx.companyId,
+      batchId,
+      items: itemsPayload(ctx.invoiceId, ctx.supplierId),
+      userId: ctx.userId,
+    })
+
+    expect(moved).toEqual({ ok: false, code: 'supplier_changed', details: [{ id: ctx.invoiceId, supplier_id: other }] })
+    expect(await countBatches(null, batchId)).toBe(0)
+    expect(await countItems(null, batchId)).toBe(0)
+  })
+
+  it('takes a line that names no supplier as before: the code production runs until the check lands sends none', async () => {
+    const ctx = await seedInvoiceOnly()
+    const batchId = randomUUID()
+    const [line] = itemsPayload(ctx.invoiceId, ctx.supplierId)
+    const { supplier_id: _named, ...unnamed } = line!
+
+    const created = await callRpc(getPool() as unknown as PoolClient, {
+      companyId: ctx.companyId,
+      batchId,
+      items: [unnamed],
+      userId: ctx.userId,
+    })
+
+    expect(created.ok).toBe(true)
+    expect(await countItems(null, batchId)).toBe(1)
   })
 
   it('is executable by authenticated and service_role but not anon', async () => {
@@ -813,7 +853,7 @@ describe('supplier_payment_batches: INSERT locked to the RPC (#2060)', () => {
       const result = await callRpc(client, {
         companyId: ctx.companyId,
         batchId,
-        items: itemsPayload(ctx.invoiceId),
+        items: itemsPayload(ctx.invoiceId, ctx.supplierId),
       })
       const items = await countItems(client, batchId)
 

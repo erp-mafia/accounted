@@ -28,6 +28,10 @@
  * (lib/bookkeeping/sie-bank-sweep-pending.ts), every row it is about to pair
  * reads as open, so there are no rows to mark until it has run.
  *
+ * A mailed SIE file (lib/import/sie-mail-proposal.ts) is no previous system:
+ * neither its import nor its verifikat set the cut-off or mark an account
+ * (imported-entries.ts).
+ *
  * A row on a bank account counts only where the imported books booked that
  * account: a posted imported verifikat (the ones the cut-off counts) has a
  * line on the account's ledger account between the account's earliest such
@@ -54,6 +58,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { fetchMigrationCoverageEnd } from '@/lib/bookkeeping/migration-coverage-end'
 import { hasPendingSIEBankSweep } from '@/lib/bookkeeping/sie-bank-sweep-pending'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
+import { IMPORTED_ENTRIES, previousSystemOnly } from '@/lib/bookkeeping/imported-entries'
 import { importedVoucherDatedAhead } from '@/lib/bookkeeping/imported-voucher-dated-ahead'
 import { isFeedConnectorRow } from '@/lib/bookkeeping/feed-row-coverage'
 
@@ -175,13 +180,13 @@ async function rowsOnAccountsTheImportBooked(
       journal_entries?: { entry_date: string; created_at: string | null }
     }>({
       supabase,
+      entryTable: IMPORTED_ENTRIES,
       entryColumns: 'id, entry_date, created_at',
       lineColumns: 'account_number',
       filterEntries: (query: EntryLinesQuery) =>
-        query
+        previousSystemOnly(query)
           .eq('company_id', companyId)
           .eq('status', 'posted')
-          .eq('source_type', 'import')
           .not('description', 'like', 'Omföringsverifikation:%')
           .gte('entry_date', from)
           .lte('entry_date', cutoff),

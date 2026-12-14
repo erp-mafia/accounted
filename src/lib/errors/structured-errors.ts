@@ -2735,6 +2735,72 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Utbetalningen kunde inte bokföras.',
     message_en: 'The payout could not be booked.',
   },
+  EXPENSE_PAYOUT_IN_BANK_PAYMENT: {
+    httpStatus: 409,
+    message_sv:
+      'Något av utläggen betalas via banken. Det bokförs som betalt mot betalningens egen dragning från banken, tillsammans med betalningens övriga utlägg. Ska det betalas på annat sätt, avbryt betalningen under Betalningar innan den har gått till banken. Har banken redan betalat men dragningen bokförs inte, kan en ägare eller administratör släppa utläggen under Utlägg.',
+    message_en:
+      'One or more of the expense claims are being paid through the bank. They are booked as paid against that payment\'s own bank debit, together with its other claims. To pay them another way, cancel the payment under Payments before it has gone to the bank. If the bank has paid but the debit is not booked, an owner or admin can release the claims under Expenses.',
+  },
+  EXPENSE_CLAIM_IN_BANK_PAYMENT: {
+    httpStatus: 409,
+    message_sv:
+      'Utlägget betalas via banken och kan inte tas bort eller ändras. Avbryt betalningen under Betalningar först, så länge den inte har gått till banken. Har banken redan betalat kan en ägare eller administratör släppa utläggen under Utlägg.',
+    message_en:
+      'The expense claim is being paid through the bank and cannot be deleted or changed. Cancel the payment under Payments first, as long as it has not gone to the bank. If the bank has already paid, an owner or admin can release the claims under Expenses.',
+  },
+  EXPENSE_BANK_PAYMENT_ATTEST_POLICY: {
+    httpStatus: 403,
+    message_sv:
+      'Företaget attesterar leverantörsfakturor innan de betalas, och en betalning av utlägg har inget som kan attesteras. Därför går den inte att göra här. Betala i internetbanken och bokför utbetalningen under Utlägg.',
+    message_en:
+      'The company attests supplier invoices before they are paid, and a payment of expense claims has nothing to attest. So it cannot be made here. Pay it in the online bank and record the payout under Expenses.',
+    remediation: {
+      description:
+        "Ny betalning's rule (MANUAL_PAYMENT_ATTEST_POLICY): a company with faktureringsmetoden and its attest policy on gets no bank payment without an invoice, since no attester sees it. A policy that cannot be read refuses too.",
+    },
+  },
+  EXPENSE_BANK_PAYMENT_NOT_AN_EMPLOYEE: {
+    httpStatus: 422,
+    message_sv:
+      'Bara utlägg till en anställd med personalkort kan betalas via banken, till kontot på personalkortet. Betala ägarens utlägg i internetbanken och bokför utbetalningen under Utlägg.',
+    message_en:
+      "Only expense claims of an employee with an employee record can be paid through the bank, to the account on the record. Pay the owner's claims in the online bank and record the payout under Expenses.",
+  },
+  EXPENSE_BANK_PAYMENT_ALREADY_IN_PAYMENT: {
+    httpStatus: 409,
+    message_sv: 'Något av utläggen finns redan i en betalning under Betalningar.',
+    message_en: 'One or more of the expense claims are already in a payment under Payments.',
+  },
+  EXPENSE_BANK_PAYMENT_EMPLOYEE_BANK_MISSING: {
+    httpStatus: 422,
+    message_sv: 'Personalkortet saknar clearingnummer eller kontonummer. Fyll i bankuppgifterna under Anställda.',
+    message_en: 'The employee record lacks a clearing number or account number. Fill in the bank details under Employees.',
+  },
+  // The same form sent again with something changed, after a send whose answer was lost.
+  EXPENSE_BANK_PAYMENT_ALREADY_CREATED: {
+    httpStatus: 409,
+    message_sv:
+      'Betalningen är redan skapad, med de uppgifter som skickades först. Den ligger under Betalningar: avbryt den där om något ska ändras, och skapa en ny.',
+    message_en:
+      'The payment was already created, with the details sent first. It is under Payments: cancel it there if anything should change, and create a new one.',
+  },
+  // An utlägg payment approved or signed after one of its claims was removed or paid (freeze_expense_payout_payment_order).
+  EXPENSE_BANK_PAYMENT_CLAIM_GONE: {
+    httpStatus: 409,
+    message_sv: 'Ett utlägg i betalningen är borttaget eller redan betalt. Avbryt betalningen och skapa en ny från Utlägg.',
+    message_en: 'An expense claim in the payment was removed or is already paid. Cancel the payment and create a new one from Expenses.',
+  },
+  EXPENSE_BANK_PAYMENT_RELEASE_NOT_EXECUTED: {
+    httpStatus: 409,
+    message_sv: 'Bara en betalning som banken har genomfört kan släppa sina utlägg. Avbryt betalningen under Betalningar i stället.',
+    message_en: 'Only a payment the bank has executed can release its claims. Cancel the payment under Payments instead.',
+  },
+  EXPENSE_BANK_PAYMENT_RELEASE_NOTHING_HELD: {
+    httpStatus: 409,
+    message_sv: 'Betalningen håller inga obetalda utlägg längre: de är redan bokförda som betalda eller släppta.',
+    message_en: 'The payment no longer holds any unpaid claims: they are already booked as paid or released.',
+  },
   // Reclaim: Skatteverkets avslag booked back onto the customer
   ROT_RUT_RECLAIM_NO_BESLUT: {
     httpStatus: 400,
@@ -3270,8 +3336,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   INVOICE_SEND_TOO_MANY_RECIPIENTS: {
     httpStatus: 400,
-    message_sv: 'Ett fakturautskick får ha högst 20 mottagare totalt.',
-    message_en: 'An invoice email may have at most 20 recipients in total.',
+    message_sv: 'Ett mejl får ha högst 20 mottagare totalt.',
+    message_en: 'An email may have at most 20 recipients in total.',
     remediation: { description: 'Remove CC or BCC recipients before sending the invoice.' },
   },
   INVOICE_SEND_COMPANY_SETTINGS_MISSING: {
@@ -4066,8 +4132,19 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   SALES_ORDER_CUSTOMER_MISSING: {
     httpStatus: 409,
-    message_sv: 'Kundordern saknar kund. Ange en kund innan du fakturerar.',
-    message_en: 'The sales order has no customer. Set a customer before invoicing.',
+    message_sv: 'Kundordern saknar kund. Ange en kund på ordern först.',
+    message_en: 'The sales order has no customer. Set a customer on the order first.',
+  },
+  SALES_ORDER_CONFIRMATION_PDF_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Orderbekräftelsens PDF kunde inte skapas. Inget har skickats. Försök igen.',
+    message_en: 'The order confirmation PDF could not be created. Nothing was sent. Try again.',
+  },
+  // The mail provider gave no clear answer, so the email may have gone out.
+  SALES_ORDER_CONFIRMATION_UNCONFIRMED: {
+    httpStatus: 502,
+    message_sv: 'E-postleverantören gav inget säkert svar, så orderbekräftelsen kan ha kommit fram. Fråga kunden innan du skickar den igen.',
+    message_en: 'The email provider gave no clear answer, so the order confirmation may have arrived. Ask the customer before you send it again.',
   },
   SALES_ORDER_CREATE_FAILED: {
     httpStatus: 500,
@@ -4091,8 +4168,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   SALES_ORDER_CUSTOMER_VAT_CHANGED: {
     httpStatus: 409,
-    message_sv: 'Kundens momsuppgifter (kundtyp eller VAT-nummer) har ändrats sedan kundordern prissattes. Öppna och spara kundordern igen så att momssatserna kontrolleras innan du fakturerar.',
-    message_en: 'The customer VAT facts (customer type or VAT number validation) changed after the sales order was priced. Open and save the order again so the VAT rates are re-checked before invoicing.',
+    message_sv: 'Kundens momsuppgifter (kundtyp eller VAT-nummer) har ändrats sedan kundordern prissattes. Öppna och spara kundordern igen så att momssatserna kontrolleras, innan du fakturerar eller skickar en orderbekräftelse.',
+    message_en: 'The customer VAT facts (customer type or VAT number validation) changed after the sales order was priced. Open and save the order again so the VAT rates are re-checked, before you invoice it or send an order confirmation.',
   },
   INVOICE_UPDATE_DROPS_ORDER_LINK: {
     httpStatus: 409,
@@ -4640,6 +4717,12 @@ const SUPPLIER_INVOICE: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv: 'Projektet finns inte bland företagets projekt (dimension 6). Lägg upp det under Dimensioner först.',
     message_en: 'The project is not one of the company\'s projects (dimension 6). Add it under Dimensions first.',
+  },
+  // Attest per supplier.
+  ATTEST_SUPPLIER_NOT_FOUND: {
+    httpStatus: 400,
+    message_sv: 'Leverantören finns inte bland företagets leverantörer.',
+    message_en: 'The supplier is not one of the company\'s suppliers.',
   },
   ATTEST_SUBSTITUTE_NOT_MEMBER: {
     httpStatus: 400,
@@ -5340,34 +5423,6 @@ const FX: Record<string, StructuredErrorEntry> = {
     remediation: {
       description:
         'Nothing was written. Reverse the verifikat with no reversal_date (its own date) while that date is open, then run the month-end revaluation for that month end again: it reverses the other half on its own date and books a new pair. Behind the lock date or in a locked or closed year the pair stands whole and nets to zero across the month end.',
-    },
-  },
-  // A storno of half of a month end's pair the monthly revaluation could not
-  // follow (MonthlyRevaluationStornoRefusedError): details.reason.
-  FX_MONTHLY_REVALUATION_STORNO_REFUSED: {
-    httpStatus: 409,
-    message_sv:
-      'Valutaomvärderingen per månadsskifte och dess återföring makuleras bara på sitt eget datum och bara medan månadsskiftet är öppet, så att månaden kan omvärderas igen. Annars står paret kvar och tar ut varandra över månadsskiftet.',
-    message_en:
-      'A month-end currency revaluation and its återföring are reversed only on their own dates and only while the month end is open, so the month can be revalued again. Otherwise the pair stands and nets to zero across the month end.',
-    retryable: false,
-    remediation: {
-      description:
-        'Nothing was written. details.reason own_date_only: reverse it with no reversal_date, on its own date (details.entry_date), then run the month-end revaluation for that month end again. month_end_locked: the month end (details.month_end) is behind the lock date or in a locked or closed year, so the pair stands whole and needs nothing.',
-    },
-  },
-  // The year's revaluation on a day that is not the balansdag while half of a
-  // month end's pair stands alone (MonthlyRevaluationHalfStandsError).
-  FX_MONTHLY_REVALUATION_HALF_STANDS: {
-    httpStatus: 409,
-    message_sv:
-      'Valutan omvärderas inte på det datumet: ena halvan av en valutaomvärdering per månadsskifte står kvar ensam sedan den andra halvan makulerats. Makulera den på sitt eget datum först. Omvärderingen per balansdagen makulerar den själv.',
-    message_en:
-      'Currency is not revalued on that date: half of a month-end currency revaluation stands alone since the other half was reversed. Reverse it on its own date first. The revaluation on the balansdag reverses it itself.',
-    retryable: false,
-    remediation: {
-      description:
-        'Nothing was written. Reverse the verifikat in details.journal_entry_id with no reversal_date, on its own date (details.entry_date), then run the revaluation on details.closing_date again. A half is reversed off its own date only by the revaluation on the balansdag, the last day of the fiscal year: when its own date is behind the lock date, that revaluation is the way out.',
     },
   },
   FX_MONTHLY_REVALUATION_NO_PERIOD: {
@@ -6487,6 +6542,15 @@ const BANK_SELECTION: Record<string, StructuredErrorEntry> = {
     httpStatus: 403,
     message_sv: 'Bytet av bokföringskonto flyttar också betalningsuppgifterna för fakturor, och dem kan bara företagets ägare eller en administratör ändra. Inget sparades. Be en ägare eller administratör att göra bytet.',
     message_en: 'The ledger account change also moves the invoice payment details, which only the company owner or an administrator can change. Nothing was saved. Ask an owner or administrator to make the change.',
+  },  // Whether an account of a bank connection books as a company card, and on
+  // which liability account, is owner/admin only (cash_accounts_card_admin_only
+  // and promote_psd2_cash_account, 20261213190000). The ledger change refuses
+  // a member first with its own sentence; this is the database's answer to any
+  // other save that would decide it.
+  CASH_ACCOUNT_CARD_ADMIN_ONLY: {
+    httpStatus: 403,
+    message_sv: 'Bara företagets ägare eller en administratör kan göra ett konto i en bankkoppling till företagskort, flytta ett sådant kort till ett annat skuldkonto eller göra det till ett bankkonto igen. Inget sparades. Be en ägare eller administratör att göra ändringen.',
+    message_en: 'Only the company owner or an administrator can make an account of a bank connection a company card, move such a card to another liability account, or make it a bank account again. Nothing was saved. Ask an owner or administrator to make the change.',
   },
 }
 
@@ -8955,13 +9019,15 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
     message_sv: 'Fakturan ändrades medan leverantören byttes. Ladda om fakturan och försök igen.',
     message_en: 'The invoice changed while the supplier was being changed (a payment, an attest or a booking landed). Read it again and retry.',
   },
-  // The change was refused after the invoice moved, and moving it back failed.
-  SI_CHANGE_SUPPLIER_PARTIAL: {
-    httpStatus: 500,
+  // A payment, a registration or a credit worked out for the supplier an
+  // invoice had, after Byt leverantör moved it
+  // (lib/bookkeeping/supplier-invoice-moved.ts).
+  SI_SUPPLIER_CHANGED: {
+    httpStatus: 409,
     message_sv:
-      'Fakturan flyttades till en annan leverantör, men bytet kunde varken slutföras eller ångras. Ladda om fakturan och kontakta supporten innan du ändrar något mer på den.',
+      'Fakturan bytte leverantör medan den bokades. Det som bokades för den tidigare leverantören togs tillbaka och står inte på fakturan. Ladda om fakturan och försök igen.',
     message_en:
-      'The invoice moved to another supplier, but the change could neither be finished nor undone (details: supplier_id where it stands now, previous_supplier_id, refused what stopped the change, journal_entry_id when it is booked). Do not retry, a retry changes nothing. Reload the invoice and resolve what details.refused names, or hand over to the user, before any other change to it.',
+      'The invoice moved to another supplier while this booking was being made (details.supplier_id: the supplier it stands on now; details.planned_supplier_id: the one the booking named). What this request booked for the old supplier is taken back, its verifikat cancelled (reversed for a credit), and is not on the invoice. A registration it booked first stands and names the supplier the invoice stands on (details.registration_journal_entry_id). Read the invoice again and retry.',
   },
   // The credit released the invoice's underlag and it was registered again
   // (lib/supplier-invoices/released-underlag.ts): undone, the credit would
@@ -9049,6 +9115,11 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Anställd finns inte i denna lönekörning.',
     message_en: 'Employee is not part of this salary run.',
   },
+  SALARY_PAYSLIP_CHECK_NOT_REVIEWABLE: {
+    httpStatus: 409,
+    message_sv: 'Lönebeskeden kan bara bockas av som kontrollerade innan lönekörningen godkänns.',
+    message_en: 'Payslips can only be marked checked before the salary run is approved.',
+  },
   SALARY_RUN_EMPLOYEE_HAS_LATE_DAYS: {
     httpStatus: 409,
     message_sv:
@@ -9132,15 +9203,17 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     },
     retryable: false,
   },
-  // A pay input a payslip line on a run past draft still names: the run moved
-  // on between the lock check and the delete.
+  // A pay input a payslip line on a run past draft still names: a corrected
+  // run, whose line stays as it was paid while its correction reads the row
+  // (refused before anything is written, dry run included), or a run that
+  // moved on between the lock check and the delete.
   PAY_INPUT_IN_USE: {
     httpStatus: 409,
     message_sv: 'Raden i löneunderlaget används av en lönekörning som har gått vidare och kan inte tas bort.',
     message_en: 'The pay input is used by a salary run that has moved on, and cannot be deleted.',
     remediation: {
       description:
-        'A run in review, approved, paid or booked read the row. Revert the run to draft to change it, or settle a difference on the next run.',
+        'A run in review, approved, paid, booked or corrected has a payslip line made from the row (details.salary_pay_input_ids). Revert a run in review or approved to draft to change it. A corrected run keeps the line it paid: while its correction is a draft, send the row again with what is owed now, which the correction pays. Otherwise settle a difference on the next run.',
     },
     retryable: false,
   },
@@ -9844,6 +9917,22 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv: 'Lönekörningen måste vara i status draft för beräkning.',
     message_en: 'Salary run must be in draft status to calculate.',
+  },
+  // lib/salary/run-calculation.ts steps 9- and 9e: an input of the run (an
+  // employee, a payslip line, a register day, the run itself) changed after
+  // the calculation read it, or another calculation of the run saved first.
+  // Its figures were not saved as the run's.
+  SALARY_RUN_CALCULATE_INPUT_CHANGED: {
+    httpStatus: 409,
+    message_sv:
+      'Lönekörningen ändrades medan den beräknades: något den räknas på, till exempel en anställds uppgifter eller en rad på ett lönebesked, eller en annan beräkning av samma körning. Beräkna om lönekörningen.',
+    message_en:
+      "The salary run changed while it was being calculated: something it is calculated from, such as an employee's details or a payslip line, or another calculation of the same run. Calculate the run again.",
+    remediation: {
+      description:
+        'Calculate the run again: gnubok_calculate_salary_run, or POST /salary-runs/{id}/calculate with a new Idempotency-Key (this refusal is stored under the old one); a run in review goes back to draft first (gnubok_revert_salary_run or POST /salary-runs/{id}/revert). When another calculation of the run finished first its figures stand; otherwise the run reads stale until it is calculated again, and review, approval and booking refuse it.',
+      tool: 'gnubok_calculate_salary_run',
+    },
   },
   SALARY_RUN_APPROVE_NOT_REVIEW: {
     httpStatus: 400,
@@ -10660,6 +10749,32 @@ const AGENT_IDENTITY: Record<string, StructuredErrorEntry> = {
     remediation: {
       description:
         'Stop and tell the user the agent is paused; do not retry or reconnect. The person responsible for the agent resumes it under Settings in Accounted.',
+    },
+  },
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Agent feedback (the gnubok_feedback MCP tool)
+// ─────────────────────────────────────────────────────────────────
+
+const AGENT_FEEDBACK: Record<string, StructuredErrorEntry> = {
+  // A report the relay turns into a support case
+  // (lib/events/handlers/agent-feedback-relay-handler.ts) is sent only with
+  // the person's yes: the case is in their company's name and the answer is
+  // mailed to them. Praise without a suggestion is never relayed and never
+  // refused.
+  FEEDBACK_NEEDS_USER_APPROVAL: {
+    httpStatus: 409,
+    message_sv:
+      'Rapporten skickades inte. Den blir ett supportärende hos Accounted i företagets namn, och supporten svarar med e-post till den användare som anslutningen tillhör. Fråga personen först och skicka rapporten när hen har sagt ja.',
+    message_en:
+      'Not sent: the person has not agreed to this report. It becomes a support case with Accounted in this company\'s name, and support answers by e-mail to the Accounted user this connection belongs to. Ask the person first: quote the context and the suggestion you will send and say where the answer goes. Call again with user_approved=true only after they said yes.',
+    retryable: false,
+    remediation: {
+      description:
+        'Nothing was sent or saved. Quote the report to the person and ask whether to send it. On a yes, send the same call again with user_approved=true. On a no, send nothing.',
+      tool: 'gnubok_feedback',
+      args: { user_approved: true },
     },
   },
 }
@@ -14394,6 +14509,62 @@ const DB_CONFLICTS = {
       tool: 'gnubok_reverse_journal_entry',
     },
   },
+  // A storno of half of a month end's pair the monthly revaluation could not
+  // follow (MonthlyRevaluationStornoRefusedError): details.reason. Raised by
+  // commit_month_end_revaluation_half_storno (20261212160200), also inside
+  // the month run's repair, where no typed error carries it.
+  FX_MONTHLY_REVALUATION_STORNO_REFUSED: {
+    httpStatus: 409,
+    message_sv:
+      'Valutaomvärderingen per månadsskifte och dess återföring makuleras bara på sitt eget datum och bara medan månadsskiftet är öppet, så att månaden kan omvärderas igen. Annars står paret kvar och tar ut varandra över månadsskiftet. Är året redan omvärderat efter månadsskiftet, makulera först den omvärderingen.',
+    message_en:
+      'A month-end currency revaluation and its återföring are reversed only on their own dates and only while the month end is open, so the month can be revalued again. Otherwise the pair stands and nets to zero across the month end. If the year is already revalued after the month end, reverse that revaluation first.',
+    retryable: false,
+    remediation: {
+      description:
+        'Nothing was written. details.reason own_date_only: reverse it with no reversal_date, on its own date (details.entry_date), then run the month-end revaluation for that month end again. month_end_locked: the month end (details.month_end) is behind the lock date or in a locked or closed year, so the pair stands whole and needs nothing. year_revaluation_stands: the year\'s own revaluation (details.year_revaluation_id, dated details.year_revaluation_date) stands on or after the half, and the other half would be left beside it: reverse that revaluation first, as reopening the year does, then this half, and run the revaluation on the balansdag again.',
+    },
+  },
+  // The year's revaluation on a day that is not the balansdag while half of a
+  // month end's pair stands alone (MonthlyRevaluationHalfStandsError), and
+  // the same refusal where the verifikat is posted
+  // (refuse_revaluation_beside_month_end_half, 20261212160200), which any
+  // door that posts a currency revaluation meets.
+  FX_MONTHLY_REVALUATION_HALF_STANDS: {
+    httpStatus: 409,
+    message_sv:
+      'Valutan omvärderas inte på det datumet: ena halvan av en valutaomvärdering per månadsskifte står kvar ensam sedan den andra halvan makulerats. Makulera den på sitt eget datum först. Omvärderingen per balansdagen makulerar den själv.',
+    message_en:
+      'Currency is not revalued on that date: half of a month-end currency revaluation stands alone since the other half was reversed. Reverse it on its own date first. The revaluation on the balansdag reverses it itself.',
+    retryable: false,
+    remediation: {
+      description:
+        'Nothing was written. Reverse the verifikat in details.journal_entry_id with no reversal_date, on its own date (details.entry_date), then run the revaluation on details.closing_date again. A half is reversed off its own date only by the revaluation on the balansdag, the last day of the fiscal year: when its own date is behind the lock date, that revaluation is the way out.',
+    },
+  },
+  // 20261212160200 (commit_monthly_currency_revaluation,
+  // commit_month_end_revaluation_half_storno): the halves of a month end's
+  // pair left standing alone changed between the run's read and its posting.
+  // The month run and the year's revaluation read the year again first.
+  FX_MONTHLY_REVALUATION_PAIR_CHANGED: {
+    httpStatus: 409,
+    message_sv:
+      'En valutaomvärdering per månadsskifte ändrades medan valutan omvärderades, så ingenting bokfördes. Försök igen.',
+    message_en:
+      'A month-end currency revaluation changed while the currency was being revalued, so nothing was booked. Try again.',
+    retryable: true,
+  },
+  // 20261212160200 (commit_month_end_revaluation_half_storno): the half of a
+  // month end's pair is stornoed already. reverseEntry answers it as
+  // ENTRY_ALREADY_REVERSED; this is what any other door answers.
+  FX_MONTHLY_REVALUATION_HALF_STORNOED: {
+    httpStatus: 409,
+    message_sv:
+      'Den halvan av valutaomvärderingen per månadsskifte är redan makulerad, så ingenting bokfördes. Ladda om sidan.',
+    message_en:
+      'That half of the month-end currency revaluation is already reversed, so nothing was booked. Reload the page.',
+    retryable: false,
+  },
 } satisfies Record<string, StructuredErrorEntry>
 
 /**
@@ -17150,6 +17321,7 @@ const REGISTRY: Record<string, StructuredErrorEntry> = {
   ...ACCOUNT_SECURITY,
   ...SERVICE_ACCOUNT,
   ...AGENT_IDENTITY,
+  ...AGENT_FEEDBACK,
   ...ASSISTANT_CHAT,
   ...PACKAGE,
   ...GRANT,

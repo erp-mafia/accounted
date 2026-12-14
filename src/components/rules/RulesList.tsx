@@ -210,8 +210,9 @@ export default function RulesList() {
 
   // The ladder's steps first, Alla last with the whole count (V7 list toolbars).
   const filters = [
-    ...steps.map((m) => ({ value: m as Filter, label: t(`filter_${m}`), count: countFor(m) })),
-    { value: 'all' as Filter, label: t('filter_all'), count: data?.length ?? 0 },
+    // No number until the rules are read: a 0 then would be a claim.
+    ...steps.map((m) => ({ value: m as Filter, label: t(`filter_${m}`), count: data ? countFor(m) : undefined })),
+    { value: 'all' as Filter, label: t('filter_all'), count: data?.length },
   ]
 
   return (

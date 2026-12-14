@@ -194,7 +194,9 @@ function storedItem(overrides: Record<string, unknown> = {}) {
 
 type Answer = () => Response
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers })
-const page = (expenses: SpendExpense[], more = false): Answer => () => json({ expenses, more, serverTime: NOW.toISOString() })
+/** A page of waiting expenses; `nextCursor` as a service with cursors names it (left out: a service without them). */
+const page = (expenses: SpendExpense[], more = false, nextCursor?: string | null): Answer => () =>
+  json({ expenses, more, ...(nextCursor !== undefined ? { nextCursor } : {}), serverTime: NOW.toISOString() })
 const fail = (status: number, code: string, retryable: boolean, retryAfter?: string): Answer => () =>
   json({ error: 'x', code, retryable }, status, retryAfter ? { 'retry-after': retryAfter } : {})
 
@@ -472,7 +474,7 @@ describe('syncSpendConnection: receipts', () => {
     expect(db.tables.spend_connections[0]).toMatchObject({ health: 'ok', failures_in_row: 0 })
   })
 
-  it('stops paging when a page holds only expenses waiting for their receipts', async () => {
+  it('stops paging when a page holds only expenses waiting for their receipts and Connect names no cursor', async () => {
     mocks.safeFetch.mockRejectedValue(new Error('connect timeout'))
     const db = seed()
     const c = connect({ pages: [page([purchase('exp-1')], true), page([purchase('exp-2')])] })
@@ -481,6 +483,43 @@ describe('syncSpendConnection: receipts', () => {
     expect(result).toMatchObject({ received: 0, rejected: 0, deferred: 1 })
     expect(c.of('/expenses')).toHaveLength(1)
     expect(c.of('/acknowledge')).toHaveLength(0)
+  })
+
+  it("reads past a page of expenses waiting for their receipts with Connect's cursor, and answers the ones behind it", async () => {
+    mocks.safeFetch.mockImplementation(async (url: string) =>
+      url.endsWith('/file-1') ? new Response('unavailable', { status: 503 }) : new Response(new Uint8Array(PDF)),
+    )
+    const db = seed()
+    const c = connect({
+      pages: [page([purchase('exp-1')], true, 'cursor-1'), page([purchase('exp-2', { files: [receipt('file-2')] })], false, 'cursor-2')],
+    })
+    const result = await run(db, c)
+
+    expect(result).toMatchObject({ status: 'synced', received: 1, deferred: 1 })
+    // The run starts at the oldest waiting expense and reads on from where Connect said the page ended.
+    expect(c.of('/expenses').map((call) => call.body)).toEqual([{ limit: 50 }, { limit: 50, cursor: 'cursor-1' }])
+    expect((c.of('/acknowledge')[0].body.results as SpendAckResult[]).map((r) => r.externalId)).toEqual(['exp-2'])
+    const items = byExternalId(db)
+    expect(items['exp-1'].ack_outcome ?? null).toBeNull()
+    expect(items['exp-2']).toMatchObject({ ack_outcome: 'received' })
+  })
+
+  it('passes each page its cursor and stops where Connect says nothing more waits', async () => {
+    const db = seed()
+    const c = connect({ pages: [page([expense('exp-1')], true, 'c-1'), page([expense('exp-2')], true, 'c-2'), page([expense('exp-3')], false, 'c-3')] })
+    const result = await run(db, c)
+
+    expect(result.received).toBe(3)
+    expect(c.of('/expenses').map((call) => call.body.cursor ?? null)).toEqual([null, 'c-1', 'c-2'])
+  })
+
+  it("never sends an earlier page's cursor again: a page that names none is read on from the oldest waiting expense", async () => {
+    const db = seed()
+    const c = connect({ pages: [page([expense('exp-1')], true, 'c-1'), page([expense('exp-2')], true, null), page([expense('exp-3')], false)] })
+    const result = await run(db, c)
+
+    expect(result.received).toBe(3)
+    expect(c.of('/expenses').map((call) => call.body.cursor ?? null)).toEqual([null, 'c-1', null])
   })
 
   it('rejects an expense whose receipt can never be stored, and tells the provider why', async () => {
@@ -775,6 +814,76 @@ describe('syncSpendConnection: the run', () => {
       'exp-d': 'received',
       'exp-e': 'received',
     })
+  })
+
+  it('answers each expense with the export Connect named, and keeps that identity out of the stored model', async () => {
+    const db = seed()
+    const c = connect({ pages: [page([expense('exp-1', { exportRef: 'export-1' }), expense('exp-2')])] })
+    await run(db, c)
+
+    const results = c.of('/acknowledge')[0].body.results as SpendAckResult[]
+    expect(results.map((r) => ({ externalId: r.externalId, exportRef: r.exportRef }))).toEqual([
+      { externalId: 'exp-1', exportRef: 'export-1' },
+      { externalId: 'exp-2', exportRef: undefined },
+    ])
+    // Connect's older shape (no exportRef) is answered as before: the answer sent carries exactly these keys.
+    expect(Object.keys(results[1]).sort()).toEqual(['externalId', 'ledgerRef', 'ledgerUrl', 'outcome'])
+    expect(byExternalId(db)['exp-1'].expense).not.toHaveProperty('exportRef')
+  })
+
+  it('leaves an answer Connect calls stale unanswered here: the expense was exported again and that export comes next', async () => {
+    const db = seed()
+    const c = connect({
+      pages: [page([expense('exp-1', { exportRef: 'export-1' }), expense('exp-2', { exportRef: 'export-2' })])],
+      acknowledge: () => json({ accepted: 1, unknown: [], stale: ['exp-1'] }),
+    })
+    const result = await run(db, c)
+
+    // Counted as received only where Connect took the answer.
+    expect(result).toMatchObject({ received: 1, rejected: 0 })
+    expect(log.info).toHaveBeenCalledWith(
+      'spend acknowledgement named exports that were exported again since; the new export is answered when it comes',
+      { connectionId: 'conn-1', stale: 1 },
+    )
+    expect(log.warn).not.toHaveBeenCalledWith('spend acknowledgement named expenses Connect no longer holds', expect.anything())
+    const items = byExternalId(db)
+    expect(items['exp-1']).toMatchObject({ ack_outcome: null, acknowledged_at: null })
+    expect(items['exp-2']).toMatchObject({ ack_outcome: 'received' })
+  })
+
+  it('answers a rejected expense with the export Connect named, and leaves a stale rejection unanswered here', async () => {
+    const db = seed()
+    const unknownAccount = { account: '6110', amount: 125, vat: { code: 'SE25', type: 'standard' as const, rate: 0.25, amount: 25 }, dimensions: {}, description: null }
+    const c = connect({
+      pages: [
+        page([
+          purchase('exp-1', { exportRef: 'export-1', lines: [unknownAccount] }),
+          purchase('exp-2', { exportRef: 'export-2', files: [receipt('file-2', { name: 'sida.html', contentType: 'text/html' })] }),
+        ]),
+      ],
+      acknowledge: () => json({ accepted: 1, unknown: [], stale: ['exp-1'] }),
+    })
+    const result = await run(db, c)
+
+    const results = c.of('/acknowledge')[0].body.results as SpendAckResult[]
+    expect(results).toEqual([
+      expect.objectContaining({ externalId: 'exp-1', exportRef: 'export-1', outcome: 'rejected', reasonCode: 'account_unknown' }),
+      expect.objectContaining({ externalId: 'exp-2', exportRef: 'export-2', outcome: 'rejected', reasonCode: 'receipt_unusable' }),
+    ])
+    // Counted as rejected only where Connect took the answer; the stale one waits for its new export.
+    expect(result).toMatchObject({ received: 0, rejected: 1 })
+    const items = byExternalId(db)
+    expect(items['exp-1']).toMatchObject({ status: 'rejected', ack_outcome: null, acknowledged_at: null })
+    expect(items['exp-2']).toMatchObject({ status: 'rejected', ack_outcome: 'rejected' })
+  })
+
+  it('answers the rejection for a connection without its owner with the export Connect named', async () => {
+    const db = seed({ connection: { created_by: null } })
+    const c = connect({ pages: [page([purchase('exp-1', { exportRef: 'export-1' })])] })
+    await run(db, c)
+
+    const [answer] = c.of('/acknowledge')[0].body.results as SpendAckResult[]
+    expect(answer).toMatchObject({ externalId: 'exp-1', exportRef: 'export-1', outcome: 'rejected', reasonCode: 'internal_error' })
   })
 
   it('logs the expenses Connect no longer holds when it acknowledges, and leaves them unanswered here', async () => {

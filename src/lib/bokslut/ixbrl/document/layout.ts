@@ -20,6 +20,9 @@ import { el, selfClosing, escapeText, escapeAttr } from './xml'
 // the structure from plain block elements. In print a page has no padding
 // under its last element: nothing but content can reach the foot of a sheet
 // (print-model.ts measures pages against these rules; change them together).
+// A figure never wraps, nor does a column heading outside the equity table
+// and the flerårsöversikt: in those a heading may wrap between its words
+// (four years named "Räkenskapsår 2025/2026" fit an A4 sheet only so).
 export const CSS = `
 body { font-family: 'Times New Roman', Times, serif; margin: 0 auto; max-width: 46em; color: #000; }
 .ar-page { padding: 2em 2.5em; margin: 1em 0; border: 1px solid #eee; page-break-after: always; }
@@ -40,6 +43,7 @@ th.note, td.note { text-align: center; }
 td.note a { color: #000; text-decoration: none; }
 .nowrap { white-space: nowrap; }
 table.ar-equity th.num { white-space: normal; }
+table.ar-flerars th.num { white-space: normal; }
 table.ar-cols-m th, table.ar-cols-m td { font-size: 80%; }
 table.ar-cols-l th, table.ar-cols-l td { font-size: 65%; }
 table.ar-cols-xl th, table.ar-cols-xl td { font-size: 55%; }

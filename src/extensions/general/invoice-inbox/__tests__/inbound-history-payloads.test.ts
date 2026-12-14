@@ -316,6 +316,33 @@ describe('POST /inbound behandlingshistorik payloads', () => {
     ])
   })
 
+  it('records a file filed onto a document a verifikat already holds as filed, with that reason', async () => {
+    vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent(1) as never)
+    vi.mocked(fetchReceivingEmail).mockResolvedValue(mockFullEmail(1) as never)
+    vi.mocked(checkInboxUploadRateLimit).mockResolvedValue({ ok: true } as never)
+    vi.mocked(fetchInboundAttachment).mockResolvedValue({
+      buffer: new ArrayBuffer(8),
+      contentType: 'application/pdf',
+      filename: 'invoice.pdf',
+    } as never)
+    // The bytes were archived already, outside the inbox, and sit on a
+    // verifikat: the new item is booked at birth and never shows in the inbox.
+    vi.mocked(uploadAndExtract).mockResolvedValueOnce({ inbox_item_id: 'item-new', skip_reason: null, already_on_verifikat: true } as never)
+
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'inbox-1', company_id: 'company-1', status: 'active' } })
+    enqueue({ data: { created_by: 'user-owner-1' } })
+    enqueue({ data: null }) // redelivery check, attachment 0
+    vi.mocked(createClient).mockReturnValue(supabase as never)
+
+    const res = await webhookRoute.handler(createMockRequest('/inbound', { method: 'POST', body: {} }))
+    expect(res.status).toBe(200)
+
+    expect(historyPayload('InboundMailReceived')?.attachments).toEqual([
+      { id: 'att_0', outcome: 'filed', inbox_item_id: 'item-new', reason: 'already_on_verifikat' },
+    ])
+  })
+
   it('keeps the mail traceable through the Resend email id', async () => {
     vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent(1) as never)
     vi.mocked(fetchReceivingEmail).mockResolvedValue(mockFullEmail(1) as never)

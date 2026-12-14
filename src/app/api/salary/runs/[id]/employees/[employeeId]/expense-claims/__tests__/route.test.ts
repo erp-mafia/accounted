@@ -29,6 +29,7 @@ import { requireWritePermission } from '@/lib/auth/require-write'
 vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
   ...(await original<typeof import('@/lib/salary/invalidate-calculation')>()),
   invalidateRunCalculation: vi.fn(async () => null),
+  invalidateRunCalculationAgain: vi.fn(async () => undefined),
 }))
 
 const mockUser = { id: 'user-1', email: 'test@test.se' }
@@ -104,6 +105,7 @@ describe('POST /api/salary/runs/[id]/employees/[employeeId]/expense-claims', () 
         ],
       },
       { data: [] }, // nothing scheduled elsewhere
+      { data: [] }, // in no bank payment
       { data: [{ id: 'li-1', source_expense_claim_id: 'c-a', amount: 250.5 }] },
     ])
 

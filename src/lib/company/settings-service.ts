@@ -15,6 +15,11 @@
  *   - reminder thresholds strictly increasing;
  *   - org_number is writable only while no valid one is stored, then fixed
  *     (legal identifier; lib/company/org-number-rule.ts);
+ *   - a säte (registered_office) changed to another one than the register
+ *     answers is stored all the same, with a note saying so: in a dry run's
+ *     preview, outside what the preview token pins, or in the answer of the
+ *     settings page's save. The commit of a previewed change asks nothing
+ *     (lib/company/registered-office-warning.ts);
  *   - enskild firma keeps a calendar fiscal year (BFL 3 kap.);
  *   - aktiekapital and antal aktier are set together (ÅRL 5 kap 34 §);
  *   - the vacation-year basis cannot move while open vacation balances exist;
@@ -70,6 +75,12 @@ import { requireSettingsAdmin } from '@/lib/company/settings-writer'
 import { invoiceSeriesBehindMessages, readInvoiceSeries } from '@/lib/company/invoice-number-series'
 import { quoteSeriesBehindMessages, readHighestQuoteNumber } from '@/lib/company/quote-number-series'
 import { resolveOrgNumberChange } from '@/lib/company/org-number'
+import { registeredOfficeUnlikeRegister } from '@/lib/company/registered-office'
+import {
+  REGISTER_NOTES_PREVIEW_KEY,
+  registeredOfficeRegisterWarning,
+  sameRegisteredOffice,
+} from '@/lib/company/registered-office-warning'
 import { billingIdentityChanged, syncCompanyStripeIdentity } from '@/lib/stripe/customer-identity'
 import {
   checkAccountingMethodChange,
@@ -293,6 +304,7 @@ function toUpdatePayload(c: CompanySettingsChanges) {
     salary_regional_support: c.salary_regional_support,
     salary_calculation_policy: c.salary_calculation_policy,
     salary_deviation_period: c.salary_deviation_period,
+    salary_auto_run_days_before: c.salary_auto_run_days_before,
     salary_vacation_year_basis: c.salary_vacation_year_basis,
     agi_workplace_street: c.agi_workplace_street,
     agi_workplace_city: c.agi_workplace_city,
@@ -665,8 +677,28 @@ export async function updateCompanySettings(
     ...lockWarnings(oldSettings, body),
     ...reopenedFiledVatWarnings(reopenedFiledVatPeriods),
   ]
+  // A säte typed over the register's is said once, where the change is first
+  // shown: in a dry run (a staged proposal, a v1 preview), and in the answer
+  // of the settings page's save, which has no preview. The commit of a
+  // previewed change never asks: the note changes nothing in what is written,
+  // so no answer of the register, late, missing or different, can hold up or
+  // refuse an approval. At most one question per save, after the refusals
+  // above, and it gives up at the register's own deadline.
+  const asksRegister = options.dryRun === true || options.via === 'app'
+  const registerNotes = asksRegister ? await registeredOfficeNotes(oldSettings, body, orgNumberFill) : []
 
-  const payload = toUpdatePayload(body)
+  const payload: Record<string, unknown> = toUpdatePayload(body)
+  // The automatic salary run is created as the person who turned it on or
+  // changed it (lib/salary/auto-run.ts). A save that leaves the choice as it
+  // is writes neither column, so it keeps that person, and a settings page
+  // that always sends the field saves before the column's migration
+  // (20261213201000) has reached the database; turning it off forgets them.
+  if (body.salary_auto_run_days_before !== undefined) {
+    const stored = (oldSettings?.salary_auto_run_days_before as number | null | undefined) ?? null
+    const unchanged = body.salary_auto_run_days_before === stored && (stored === null || Boolean(oldSettings?.salary_auto_run_by))
+    if (unchanged) delete payload.salary_auto_run_days_before
+    else payload.salary_auto_run_by = body.salary_auto_run_days_before === null ? null : ctx.userId
+  }
 
   // Regenerate when the save touches tax-relevant fields: the statutory
   // dates are derived from them, and re-running also repairs rows created
@@ -715,6 +747,11 @@ export async function updateCompanySettings(
         deadlines_will_regenerate: willRegenerate,
         dimension_codes_will_import: turnsDimensionsOn,
         warnings: [...lockMoveWarnings, ...methodWarnings],
+        // Beside the warnings, under a key of its own that the preview token
+        // leaves out (settings.update's volatilePreviewKeys): the register
+        // may answer at one dry run and not at the next, and the pin must
+        // not read that as a change.
+        ...(registerNotes.length > 0 ? { [REGISTER_NOTES_PREVIEW_KEY]: registerNotes } : {}),
       },
     }
   }
@@ -799,7 +836,7 @@ export async function updateCompanySettings(
     }
   }
 
-  const warnings = [...lockMoveWarnings, ...methodWarnings]
+  const warnings = [...lockMoveWarnings, ...methodWarnings, ...registerNotes]
   if (methodChange.kind === 'correction') {
     const notRecorded = await recordAccountingMethodCorrection(
       ctx,
@@ -864,6 +901,29 @@ const DIMENSION_CODES_IMPORT_FAILED: OperationWarning = {
     'Dimensionerna slogs på, men koderna som redan finns på verifikationsrader kunde inte läggas in i registret. Slå av och på dimensionerna igen för att försöka på nytt.',
   message_en:
     'Dimensions were turned on, but the codes already on journal lines could not be added to the registry. Turn dimensions off and on again to retry.',
+}
+
+/**
+ * A säte typed over the register's (lib/company/registered-office-warning.ts):
+ * the save stores it and says what the register answers, so the annual
+ * report does not print a seat nobody checked against the bolagsordning.
+ * Only when the save changes the säte, since the settings page resends the
+ * stored one on every save, and only to a säte: clearing it leaves nothing
+ * to compare, and the annual report then asks for one. No answer from the
+ * register (not a legal person, no row, a failure, the deadline) is no
+ * note. The one question waits no longer than the register's deadline
+ * (REGISTERED_OFFICE_LOOKUP_DEADLINE_MS).
+ */
+async function registeredOfficeNotes(
+  oldSettings: SettingsRow | null,
+  body: CompanySettingsChanges,
+  orgNumberFill: string | null,
+): Promise<OperationWarning[]> {
+  const typed = body.registered_office?.trim()
+  if (!typed || sameRegisteredOffice(typed, oldSettings?.registered_office as string | null | undefined)) return []
+  const orgNumber = orgNumberFill ?? (oldSettings?.org_number as string | null | undefined)
+  const register = await registeredOfficeUnlikeRegister(orgNumber, typed)
+  return register ? [registeredOfficeRegisterWarning(typed, register)] : []
 }
 
 /**
