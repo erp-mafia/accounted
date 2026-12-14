@@ -15,6 +15,7 @@ import { validateBody } from '@/lib/api/validate'
 import { sparsePatchBody } from '@/lib/api/sparse-patch'
 import { UpdateAccountSchema } from '@/lib/api/schemas'
 import { deleteAccount, updateAccount } from '@/lib/bookkeeping/chart-of-accounts-service'
+import { FILED_VAT_DECLARATION_CHECK } from '@/lib/vat/account-vat-change-filed'
 import { sessionFailureResponse } from '@/lib/operations/session'
 
 export const DELETE = withRouteContext(
@@ -48,10 +49,18 @@ export const PUT = withRouteContext(
     })
     if (!validation.success) return validation.response
 
-    const outcome = await updateAccount({ supabase, companyId, userId: user.id, log }, number, validation.data)
+    const outcome = await updateAccount({ supabase, companyId, userId: user.id, log }, number, validation.data, {
+      declarationCheck: FILED_VAT_DECLARATION_CHECK,
+    })
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
-    return NextResponse.json({ data: outcome.data })
+    // A change that moves a filed momsperiod is saved and said (the edit dialog shows it).
+    return NextResponse.json({
+      data: outcome.data,
+      ...(outcome.warnings?.length
+        ? { warnings: outcome.warnings.map((w) => ({ code: w.code, message: w.message_sv })) }
+        : {}),
+    })
   },
   { requireWrite: true },
 )

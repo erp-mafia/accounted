@@ -574,3 +574,19 @@ describe('every door resolves the same treatment for the same supplier and the s
     })
   })
 })
+
+describe('MCP inbox supplier invoice: a line on a balance sheet account', () => {
+  it('stages, and names the account to the approver', async () => {
+    setUp('swedish_business', SWEDISH_EXTRACTION)
+    const { result } = await mcpStage({ line_overrides: [{ line_number: 1, account_number: '2893' }] })
+
+    expect(result.preview.compliance_warning).toEqual(expect.stringContaining('konto 2893, ett balanskonto'))
+  })
+
+  it('a cost line carries no such note', async () => {
+    setUp('swedish_business', SWEDISH_EXTRACTION)
+    const { result } = await mcpStage({ line_overrides: [{ line_number: 1, account_number: '6540' }] })
+
+    expect(result.preview.compliance_warning).toBeUndefined()
+  })
+})

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { addDaysIso, hasEnded, todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
 import { accountBalanceThrough } from '@/lib/bookkeeping/account-balance'
 import { accountRutaFor } from '@/lib/bookkeeping/import-vat-base'
@@ -206,6 +206,18 @@ export function firstBookableSettlementDate(
 ): { entry_date: string; entry_date_reason: VatSettlementDateReason | null } {
   const first = firstBookableDate(periodEnd, lockedThrough, fiscalPeriods)
   return { entry_date: first.date, entry_date_reason: first.reason }
+}
+
+/**
+ * Whether a momsredovisning for a period ending `periodEnd` would be booked
+ * before the period is over: its last day has not passed in Sweden. VAT
+ * booked in the period afterwards is not in it, and the proposal then shows
+ * it as the rest of a partly settled period. The settlement booking
+ * (bookVatSettlement) and the Moms page warn on it and neither refuses: the
+ * books accept the verifikat either way.
+ */
+export function settlementBeforePeriodEnd(periodEnd: string, today: string = todayIsoStockholm()): boolean {
+  return !hasEnded(periodEnd, today)
 }
 
 async function resolveSettlementEntryDate(

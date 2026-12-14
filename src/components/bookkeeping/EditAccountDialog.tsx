@@ -22,6 +22,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { Switch } from '@/components/ui/switch'
 import { useToast } from '@/components/ui/use-toast'
+import { TOAST_MAX_MS } from '@/components/ui/toast-duration'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { PlusIcon, XMarkIcon } from '@/components/icons'
 import DimensionCombobox from '@/components/dimensions/DimensionCombobox'
@@ -276,6 +277,13 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
         })
         return
       }
+
+      // Saved, but a momsperiod already filed reads the account differently
+      // now: the server names the periods (Swedish, like the dialog).
+      const saved = (await response.json().catch(() => null)) as { warnings?: Array<{ message?: unknown }> } | null
+      const notice = saved?.warnings?.map((w) => w.message).find((m): m is string => typeof m === 'string' && m !== '')
+      // A warning to read, not a confirmation: the full time a toast gets.
+      if (notice) toast({ title: notice, duration: TOAST_MAX_MS })
 
       onSaved()
       onOpenChange(false)

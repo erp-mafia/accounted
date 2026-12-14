@@ -14366,6 +14366,7 @@
     "vat_partly_settled_line": "{account} {side, select, debit {debit} other {credit}} {amount} kr",
     "vat_partly_settled_ways": "Book the lines as a journal entry of their own dated {date}, or reverse {count, plural, one {journal entry} other {journal entries}} {vouchers} and book the period again.",
     "vat_partly_settled_rebook": "Reverse {count, plural, one {journal entry} other {journal entries}} {vouchers} and book the period again.",
+    "vat_settlement_period_not_ended": "The period does not end until {end}. VAT booked in the period after this entry is not in it and has to be booked in an entry of its own.",
     "vat_already_booked": "The period's VAT is already booked: {count, plural, one {journal entry} other {journal entries}} <vouchers></vouchers>. Reverse {count, plural, one {it} other {them}} first if the period needs to be booked again.",
     "vat_check_review_saved": "The warning is marked as reviewed for the period. It comes back if the figures change.",
     "vat_check_review_failed": "Could not mark the warning as reviewed.",

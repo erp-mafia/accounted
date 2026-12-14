@@ -104,6 +104,7 @@ import { resolveInboxKind } from '@/lib/documents/inbox-kind'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { readDuplicateNumberHolder } from '@/lib/supplier-invoices/duplicate-lookup'
+import { balanceAccountLineWarning } from '@/lib/supplier-invoices/balance-account-lines'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import { invoiceDefaultDimensions } from '@/lib/suppliers/default-dimensions'
@@ -828,6 +829,9 @@ export async function convertInboxItemToSupplierInvoice(
     // generators apply it to every line they book.
     default_dimensions: defaultDimensions,
   }
+  // A line on a balance sheet account a purchase rarely lands on (2893, 1930),
+  // as createSupplierInvoice warns on it.
+  const lineWarning = balanceAccountLineWarning(items)
 
   if (options.dryRun) {
     // The registration verifikat as the commit posts it: the same builder
@@ -898,6 +902,7 @@ export async function convertInboxItemToSupplierInvoice(
               },
             }
           : {}),
+        ...(lineWarning ? { warnings: [lineWarning] } : {}),
       },
     }
   }
@@ -1235,10 +1240,11 @@ export async function convertInboxItemToSupplierInvoice(
       inbox_item_id: inboxItemId,
       ...(statedPeriod ? { stated_period: statedPeriod } : {}),
     },
-    ...(payeeAssessment.alert || releaseFailed || copyFailed
+    ...(payeeAssessment.alert || lineWarning || releaseFailed || copyFailed
       ? {
           warnings: [
             ...(payeeAssessment.alert ? [payeeAlertWarning(payeeAssessment.alert)] : []),
+            ...(lineWarning ? [lineWarning] : []),
             ...(releaseFailed ? [{ ...ACCRUAL_RELEASE_FAILED_WARNING }] : []),
             ...(copyFailed ? [{ ...RELEASED_UNDERLAG_COPY_FAILED_WARNING }] : []),
           ],
