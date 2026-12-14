@@ -26,7 +26,7 @@ import {
   type SwappedPayslipRow,
 } from '@/lib/salary/base-salary-line'
 import { calculationClearedColumn, invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
-import { baseSalaryLineType, payslipLineFlags } from '@/lib/salary/line-item-roles'
+import { baseSalaryLineType, payslipLineFlags, pricedPayType } from '@/lib/salary/line-item-roles'
 import { onlyOpenRuns, runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
 import { lateDayReaderRunIds, lateDaysCarriedTo } from '@/lib/salary/late-days'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
@@ -355,7 +355,8 @@ export async function setRunEmployeeSalary(
   // taken when the employee joined the run. Check against the live type, so
   // an employee moved from hourly to monthly pay since then is not refused
   // the field that matches how they are paid now (agent feedback seq 869949).
-  const salaryType = row.employee?.salary_type || row.salary_type
+  // A correction keeps the pay type its month was paid on (pricedPayType).
+  const salaryType = pricedPayType(gate.data, row.salary_type, row.employee?.salary_type) ?? row.salary_type
   const snapshotStale = salaryType !== row.salary_type
 
   // The field must match how the employee is paid: a monthly figure on an

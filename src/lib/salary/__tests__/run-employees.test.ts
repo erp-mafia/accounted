@@ -749,6 +749,43 @@ describe('setRunEmployeeSalary', () => {
     }
   })
 
+  it("sets the monthly salary on a correction's payslip paid monthly, the employee paid by the hour since, without moving it to hourly pay", async () => {
+    // The payslip is copied from the paid run, with the pay type that month was paid on.
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 3, corrects_run_id: 'run-paid' } })
+    mock.enqueue({ data: { ...SRE_ROW, hours_worked: null, employee: { salary_type: 'hourly', employment_type: 'employee' } } })
+    mock.enqueue({ data: null }) // sre update
+    mock.enqueue({ data: null }) // Grundlön line amount update
+
+    const result = await setRunEmployeeSalary(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      employeeId: EMPLOYEE_ID,
+      monthlySalary: 36000,
+    })
+
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.data).toMatchObject({ salary_type: 'monthly', previous_monthly_salary: 35000, monthly_salary: 36000 })
+    expect(mock.findCalls('salary_run_employees', 'update').map((a) => a[0])).toEqual([{ monthly_salary: 36000, calculation_breakdown: null }])
+    expect(mock.findCalls('salary_line_items', 'insert')).toHaveLength(0)
+    expect(mock.findCalls('salary_line_items', 'delete')).toHaveLength(0)
+  })
+
+  it("refuses hours on a correction's payslip paid monthly, the employee paid by the hour since", async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 3, corrects_run_id: 'run-paid' } })
+    mock.enqueue({ data: { ...SRE_ROW, hours_worked: null, employee: { salary_type: 'hourly', employment_type: 'employee' } } })
+
+    const result = await setRunEmployeeSalary(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      employeeId: EMPLOYEE_ID,
+      hoursWorked: 160,
+    })
+
+    expect(result).toMatchObject({ ok: false, code: 'SALARY_RUN_SALARY_FIELD_MISMATCH', details: { salary_type: 'monthly' } })
+    expect(mock.findCalls('salary_run_employees', 'update')).toHaveLength(0)
+    expect(mock.findCalls('salary_line_items', 'insert')).toHaveLength(0)
+  })
+
   it('rejects hours_worked on a monthly row', async () => {
     mock.enqueue({ data: { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 6 } })
     mock.enqueue({ data: { ...SRE_ROW, hours_worked: null } })
