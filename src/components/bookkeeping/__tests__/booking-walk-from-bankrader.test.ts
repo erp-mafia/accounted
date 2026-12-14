@@ -66,10 +66,13 @@ describe('the walk on the booking screen', () => {
     expect(SCREEN_SRC).not.toContain('toBookFilterOfBack')
   })
 
-  it("from Bankrader waits for the rows' reads, then keeps the walk; from Att bokföra walks at once, as before", () => {
-    expect(SCREEN_SRC).toContain('if (read.settled && !rowsSettled) setRowsSettled(true)')
-    expect(SCREEN_SRC).toContain("const filter = source && (source.from === 'to_book' || rowsSettled) ? source.filter : null")
-    expect(SCREEN_SRC).toContain("useToBookRows({ enabled: source !== null && transactionId !== null, cachedOnly: true })")
+  it('builds the walk, its neighbours and where Bokför leads from bookingWalkRows only, keeping the last settled rows from Bankrader', () => {
+    const walkHook = SCREEN_SRC.slice(SCREEN_SRC.indexOf('function useBookingWalk('), SCREEN_SRC.indexOf('function useRowProposal('))
+    expect(walkHook).toContain('if (fromBankRows && read.settled && lastSettled !== read.rows) setLastSettled(read.rows)')
+    expect(walkHook).toContain('const rows = source ? bookingWalkRows(source.from, read, lastSettled) : read.rows')
+    // Nothing in the walk reads the rows as read past bookingWalkRows.
+    expect(walkHook.match(/read\.rows/g)).toHaveLength(3)
+    expect(walkHook).not.toMatch(/const \{[^}]*\brows\b[^}]*\} = read/)
   })
 
   it('knows where a row opens only once the rows, their documents, their suggestions and the ledger have answered', () => {

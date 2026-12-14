@@ -31,7 +31,7 @@ import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { checkFigures, figureRegion, underlagFigures } from '@/lib/documents/extract/booking-figures'
 import { bookingChecks } from '@/lib/documents/extract/booking-checks'
 import { BOOKING_SCREEN_PATH, bookingScreenHref, bookingScreenOrigin } from '@/lib/bookkeeping/booking-screen'
-import { bookingWalk, bookingWalkOfBack, toBookAmountLabel, toBookScreenSubject, type ToBookRow } from '@/lib/bookkeeping/to-book'
+import { bookingWalk, bookingWalkOfBack, bookingWalkRows, toBookAmountLabel, toBookScreenSubject, type ToBookRow } from '@/lib/bookkeeping/to-book'
 import { focusKeyAction, focusPosition, neighbour } from '@/lib/inkorg/focus'
 import { isEditableTarget, isOverlayBlocking } from '@/lib/hooks/detail-pager-guards'
 import { categorizeBodyFor, type BookingProposal } from '@/lib/bookkeeping/proposal'
@@ -214,15 +214,17 @@ export function BookingScreen({ transaction, account, found, foundFailed = false
 function useBookingWalk(transactionId: string | null, back: string | null, backHref: string) {
   const router = useRouter()
   const source = bookingWalkOfBack(back)
+  const fromBankRows = source?.from === 'bank_rows'
   const read = useToBookRows({ enabled: source !== null && transactionId !== null, cachedOnly: true })
-  const { rows, refreshBankRows } = read
+  const { refreshBankRows } = read
   // Opened from Bankrader, the rows are read as the screen opens (its doors
-  // drop the cached read): the walk starts once every read that decides
-  // where a row opens has answered, so it never offers a row Att bokföra
-  // opens elsewhere, and then stays for this row, as it does from Att bokföra.
-  const [rowsSettled, setRowsSettled] = useState(false)
-  if (read.settled && !rowsSettled) setRowsSettled(true)
-  const filter = source && (source.from === 'to_book' || rowsSettled) ? source.filter : null
+  // drop the cached read), and the walk is built only from rows read while
+  // every read that decides where a row opens had answered: the last such
+  // rows are kept while the rows are read again after a booking.
+  const [lastSettled, setLastSettled] = useState<readonly ToBookRow[] | null>(null)
+  if (fromBankRows && read.settled && lastSettled !== read.rows) setLastSettled(read.rows)
+  const rows = source ? bookingWalkRows(source.from, read, lastSettled) : read.rows
+  const filter = source?.filter ?? null
   const walk = useMemo(() => (filter ? bookingWalk(rows, filter) : []), [rows, filter])
   const position = focusPosition(walk, transactionId)
   const previousId = position && transactionId ? neighbour(walk, transactionId, -1) : null

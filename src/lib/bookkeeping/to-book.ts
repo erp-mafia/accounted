@@ -486,3 +486,24 @@ export function bookingWalkOfBack(back: string | null): { filter: ToBookFilter; 
   const path = safeReturnPath(back)
   return path !== null && path.split(/[?#]/)[0] === BANK_ROWS_PATH ? { filter: 'all', from: 'bank_rows' } : null
 }
+
+const NO_ROWS: readonly ToBookRow[] = []
+
+/**
+ * The rows the booking screen's walk is built from (its position, the rows
+ * before and after, where Bokför leads). From Att bokföra: the rows as read,
+ * which the list read in full before it opened the screen. From Bankrader:
+ * only rows read while every read that decides where a row opens had
+ * answered (`settled`): the rows read now when they are, else the last rows
+ * that were, else none. Rows read since (the bank rows read again after a
+ * booking, their suggestions still out) never enter the walk, so it never
+ * steps to a row Att bokföra opens where its match is confirmed.
+ */
+export function bookingWalkRows(
+  from: BookingWalkFrom,
+  read: { rows: readonly ToBookRow[]; settled: boolean },
+  lastSettled: readonly ToBookRow[] | null,
+): readonly ToBookRow[] {
+  if (from === 'to_book') return read.rows
+  return read.settled ? read.rows : (lastSettled ?? NO_ROWS)
+}
