@@ -5,7 +5,9 @@ import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { CheckIcon, LockClosedIcon } from '@/components/icons'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
+import { useUnsavedChanges } from '@/lib/hooks/use-unsaved-changes'
 import { useSaveSettings, type SaveSettingsOptions } from '@/components/settings/use-save-settings'
+import { clickMakesSettingsDirty, inputMakesSettingsDirty } from '@/components/settings/settings-dirty'
 import { SettingsViewerScope } from '@/components/settings/SettingsRows'
 import type { CompanySettings } from '@/types'
 import { cn } from '@/lib/utils'
@@ -34,6 +36,8 @@ interface SettingsFormWrapperProps {
  * Form shell for settings sections saving to PUT /api/settings. The save
  * affordance is a sticky bar that fades in only when the form is dirty
  * (Fönster concept): a quiet page until you actually change something.
+ * While it is dirty, closing or reloading the tab asks first; a save that
+ * went through clears it.
  */
 export function SettingsFormWrapper({
   children,
@@ -49,6 +53,7 @@ export function SettingsFormWrapper({
   const [saved, setSaved] = useState(false)
   const [dirty, setDirty] = useState(false)
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useUnsavedChanges(dirty)
 
   useEffect(() => {
     return () => {
@@ -92,13 +97,15 @@ export function SettingsFormWrapper({
   return (
     <form
       onSubmit={handleSubmit}
-      onInput={() => setDirty(true)}
       // Radix Switch renders a button, so toggling it fires no form input
       // event; catch those clicks too or switch-only changes never reveal
-      // the save bar.
+      // the save bar. A control marked data-saves-itself is left out
+      // (settings-dirty.ts): its change is saved already.
+      onInput={(e) => {
+        if (inputMakesSettingsDirty(e.target)) setDirty(true)
+      }}
       onClickCapture={(e) => {
-        const el = e.target as HTMLElement
-        if (el.closest('[role="switch"]:not([disabled])')) setDirty(true)
+        if (clickMakesSettingsDirty(e.target)) setDirty(true)
       }}
       className={className}
     >
