@@ -226,6 +226,52 @@ describe('prepareKontantmetodCutoffStaging', () => {
     })
   })
 
+  it('tells a person in English that a lock state could not be read, not that the date is locked', async () => {
+    vi.mocked(checkPeriodLock).mockResolvedValue({ locked: true, reason: 'lookup_failed' })
+    const failedRead = await prepareKontantmetodCutoffStaging(makeSupabase(), 'company-1', input()).catch((err: unknown) => err)
+    expect(failedRead).toMatchObject({ code: 'KONTANTMETOD_CUTOFF_PERIOD_LOCKED' })
+    expect(kontantmetodCutoffRefusalForPerson(failedRead)).toMatchObject({
+      messageSv: expect.stringContaining('kunde inte läsas'),
+      messageEn: expect.stringMatching(/could not be read.*try again/),
+    })
+
+    vi.mocked(checkPeriodLock).mockResolvedValue({ locked: true, reason: 'company_lock_date_covers', fiscal_period_id: 'fp-1' })
+    const locked = await prepareKontantmetodCutoffStaging(makeSupabase(), 'company-1', input()).catch((err: unknown) => err)
+    expect(kontantmetodCutoffRefusalForPerson(locked)?.messageEn).toMatch(/date that is locked.* Date: 2026-12-31\.$/)
+  })
+
+  it('names in English what the nothing-to-carry answer rests on, as the Swedish does', async () => {
+    vi.mocked(assessKontantmetodCutoff).mockResolvedValue({
+      ...ASSESSMENT,
+      plans: [],
+      collection: { ...COLLECTION, undatedSettlements: ['F-2'], overpaid: ['F-3'] },
+    })
+    const refused = await prepareKontantmetodCutoffStaging(makeSupabase(), 'company-1', input()).catch((err: unknown) => err)
+    expect(kontantmetodCutoffRefusalForPerson(refused)).toMatchObject({
+      messageSv: expect.stringMatching(/saknar betalningsdatum.*betald med mer än sitt belopp.*F-3/),
+      messageEn: expect.stringMatching(
+        /^No customer or supplier invoices were unpaid.* 1 invoice has no payment date: .*2026-12-31.* 1 invoice was paid more than its amount.*: F-3\./,
+      ),
+    })
+  })
+
+  it('names an invoice that cannot be carried without its Swedish reason in English', async () => {
+    vi.mocked(assessKontantmetodCutoff).mockResolvedValue({
+      ...ASSESSMENT,
+      plans: [],
+      collection: {
+        ...COLLECTION,
+        uncarriable: [{ side: 'supplier', invoiceId: 'inv-2', reference: 'L-2', reason: 'valutakursen saknas' }],
+      },
+    })
+    const refused = await prepareKontantmetodCutoffStaging(makeSupabase(), 'company-1', input()).catch((err: unknown) => err)
+    expect(refused).toMatchObject({ code: 'KONTANTMETOD_CUTOFF_INVOICE_NOT_CARRIABLE' })
+    expect(kontantmetodCutoffRefusalForPerson(refused)).toMatchObject({
+      messageSv: expect.stringMatching(/Fakturor: L-2 \(valutakursen saknas\)\.$/),
+      messageEn: expect.stringMatching(/Invoices: L-2\.$/),
+    })
+  })
+
   it('carries nothing for a person when a read fails: that is no refusal', async () => {
     vi.mocked(assessKontantmetodCutoff).mockRejectedValue(
       new Error('Kontantmetodens bokslutsavgränsning kunde inte läsa fakturorna: statement timeout'),

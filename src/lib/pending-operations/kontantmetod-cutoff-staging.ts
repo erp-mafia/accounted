@@ -99,21 +99,41 @@ function namedReferencesEn(references: readonly string[]): string {
 
 /**
  * A coded refusal with its registry sentences for a person, naming the
- * invoices (the agent's English names the tools to call instead).
+ * invoices (the agent's English names the tools to call instead). References
+ * that carry a Swedish reason are given per language.
  */
 function refusedByCode(
   err: Error,
-  references: readonly string[],
+  references: readonly string[] | { sv: readonly string[]; en: readonly string[] },
   extra?: { sv: string; en: string },
 ): Error {
   const entry = getErrorEntry(String((err as { code?: unknown }).code))
+  const { sv: referencesSv, en: referencesEn } = 'sv' in references ? references : { sv: references, en: references }
   return withRefusalForPerson(err, {
-    messageSv: [entry?.message_sv ?? err.message, `Fakturor: ${namedReferences(references)}.`, extra?.sv]
+    messageSv: [entry?.message_sv ?? err.message, `Fakturor: ${namedReferences(referencesSv)}.`, extra?.sv]
       .filter(Boolean).join(' '),
-    messageEn: [entry?.message_en ?? err.message, `Invoices: ${namedReferencesEn(references)}.`, extra?.en]
+    messageEn: [entry?.message_en ?? err.message, `Invoices: ${namedReferencesEn(referencesEn)}.`, extra?.en]
       .filter(Boolean).join(' '),
     filedVatPeriods: [],
   })
+}
+
+/** undatedSettlementsNote in English, for a person. */
+function undatedSettlementsNoteEn(count: number, periodEnd: string): string | null {
+  if (count <= 0) return null
+  return count === 1
+    ? `1 invoice has no payment date: the cut-off assumes it had the same payment status on ${periodEnd} as today. Check against the bank that it was not paid after ${periodEnd}.`
+    : `${count} invoices have no payment date: the cut-off assumes they had the same payment status on ${periodEnd} as today. Check against the bank that none of them was paid after ${periodEnd}.`
+}
+
+/** overpaidInvoicesNote in English, for a person. */
+function overpaidInvoicesNoteEn(references: readonly string[]): string | null {
+  if (references.length === 0) return null
+  const one = references.length === 1
+  return (
+    `${one ? '1 invoice was' : `${references.length} invoices were`} paid more than ${one ? 'its' : 'their'} amount at the end of the fiscal year and ${one ? 'is' : 'are'} therefore not carried: ${namedReferencesEn(references)}. ` +
+    `Check the payments on ${one ? 'the invoice' : 'the invoices'}.`
+  )
 }
 
 /**
@@ -268,7 +288,11 @@ export async function prepareKontantmetodCutoffStaging(
             `${collection.uncarriable.slice(0, 10).map((u) => `${u.reference} (${u.reason})`).join(', ')}. Nothing was staged. ` +
             'Correct each invoice as its reason says, then stage again: a 244x row that holds the cost is moved to its cost account (gnubok_update_supplier_invoice_item_account); a 244x row beside rows that already add up to the invoice is its own skuld and has to be removed, which support does; a foreign invoice needs its exchange rate; rows that do not add up to the invoice need correcting.',
         ),
-        collection.uncarriable.map((u) => `${u.reference} (${u.reason})`),
+        // The reasons are Swedish; the registry's English names the three kinds.
+        {
+          sv: collection.uncarriable.map((u) => `${u.reference} (${u.reason})`),
+          en: collection.uncarriable.map((u) => u.reference),
+        },
       )
     }
     const legacyRefs = collection.legacyCovered.map((c) => c.reference)
@@ -328,13 +352,17 @@ export async function prepareKontantmetodCutoffStaging(
       )
     }
     const nothingNotes = [undatedNote, overpaidNote].filter((note): note is string => !!note)
+    const nothingNotesEn = [
+      undatedSettlementsNoteEn(collection.undatedSettlements.length, period.period_end),
+      overpaidInvoicesNoteEn(collection.overpaid),
+    ].filter((note): note is string => !!note)
     throw refusedInSwedish(
       new Error(
         nothingNotes.length > 0
           ? `Inga obetalda kund- eller leverantörsfakturor finns vid periodens slut. ${nothingNotes.join(' ')}`
           : 'Inga obetalda kund- eller leverantörsfakturor finns vid periodens slut',
       ),
-      'No customer or supplier invoices were unpaid at the end of the fiscal year.',
+      ['No customer or supplier invoices were unpaid at the end of the fiscal year.', ...nothingNotesEn].join(' '),
     )
   }
 
@@ -360,7 +388,14 @@ export async function prepareKontantmetodCutoffStaging(
           }
         : {
             messageSv: preflight.message_sv,
-            messageEn: `${getErrorEntry(preflight.code)?.message_en ?? preflight.message_en} Date: ${preflight.date}.`,
+            // A failed lock read or a date with no fiscal year is no lock:
+            // say what it is, as the Swedish does.
+            messageEn:
+              preflight.reason === 'lookup_failed'
+                ? preflight.message_en
+                : preflight.reason === 'no_fiscal_period'
+                  ? `The cash method year-end cut-off has to book on ${preflight.date}, and no fiscal year covers that date. Nothing was staged.`
+                  : `${getErrorEntry(preflight.code)?.message_en ?? preflight.message_en} Date: ${preflight.date}.`,
             filedVatPeriods: [],
           },
     )
