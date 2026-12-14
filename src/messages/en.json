@@ -20606,6 +20606,7 @@
     "connect_action": "Connect to Skatteverket",
     "send_intro": "Accounted can put the return as an underlag in the company's own space at Skatteverket. That is not filing: the return is filed only once an authorised representative has reviewed and signed it with e-identification on Skatteverket's Mina sidor.",
     "send_signers": "It may be signed by whoever represents the company at Skatteverket, for example a signatory who signs alone, the managing director or a tax return agent. Someone who represents several picks the company when signing in.",
+    "send_signers_ink3": "When Inkomstdeklaration 3 holds särskilda uppgifter, only a signatory who signs alone can sign it, not a tax return agent.",
     "send_audit": "Skatteverket logs every call to the service and keeps the logs for up to five years.",
     "send_replace": "Sending again replaces the earlier underlag at Skatteverket.",
     "send_action": "Send to Skatteverket",
