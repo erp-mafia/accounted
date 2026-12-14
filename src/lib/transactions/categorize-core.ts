@@ -114,7 +114,6 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { getStructuredError } from '@/lib/errors/get-structured-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
-import { afterResponse, afterResponseSettled } from '@/lib/after-response'
 import { startedAhead } from '@/lib/concurrency'
 import type {
   CreateJournalEntryLineInput,
@@ -1080,11 +1079,6 @@ export function oneClickRefusal(
   return reason ? { proposal_id: proposalId ?? null, reason } : null
 }
 
-/** The key a company's learning runs under after the answer (afterResponse). */
-function learningKey(companyId: string): string {
-  return `booking-learning:${companyId}`
-}
-
 /** The milliseconds of each phase of one booking, for the one line that times it. */
 function phaseClock() {
   const start = Date.now()
@@ -1112,10 +1106,6 @@ export async function categorizeTransaction(
   const txLog = (options.log ?? log).child({ transactionId: txId })
   const isBusiness = input.is_business
   const clock = phaseClock()
-
-  // What an earlier booking of the company in this process taught, learned
-  // after its answer (afterResponse below), is in place before this one reads.
-  await afterResponseSettled(learningKey(companyId))
 
   // The junction rows ride along on the same read: a row bulk-booked into a
   // samlingsverifikat or split over several verifikat (1:N, #1553) carries
@@ -1809,43 +1799,44 @@ export async function categorizeTransaction(
   // An unattended booking teaches nothing either: nobody chose its kontering
   // for the counterparty's next row. Nor does the payment of invoices the
   // counterpart was learned from (paysLearnedInvoices).
-  // What it teaches is for the next proposal, never this booking's books, so
-  // inside a request it is learned after the answer (afterResponse); the next
-  // booking of the company in this process waits for it before it reads.
+  // It is learned before the answer: an undo (unlearnOnReversal) can only
+  // follow the answer, so it always finds what this booking taught, and a
+  // slow learning holds this request alone, never the company's next booking.
   const counterAccount = transaction.amount < 0 ? mappingResult.debit_account : mappingResult.credit_account
-  if (!clearingBooking && !options.unattended) {
-    await afterResponse(learningKey(companyId), 'booking learning', async () => {
-      if (isClearingAccount(counterAccount) && (await paysLearnedInvoices(supabase, companyId, transaction, counterAccount))) return
-      if (isBusiness && transaction.merchant_name && !mappingResult.direction_mismatch) {
-        try {
-          // A card row teaches the 1930 placeholder, never its card ledger, so the
-          // rule replays on a bank row too (bank-leg.ts learnableBankPair).
-          const learned = learnableBankPair(mappingResult, transaction.amount)
-          await saveUserMappingRule(
-            supabase,
-            companyId,
-            transaction.merchant_name,
-            learned.debit_account,
-            learned.credit_account,
-            !isBusiness,
-            input.user_description,
-            input.template_id,
-          )
-        } catch (err) {
-          txLog.warn('failed to save mapping rule (non-critical)', err as Error)
-        }
-      }
-      try {
-        // Booked on a counterpart template: a text it does not carry yet becomes
-        // its alias instead of a second template (accounted#36).
-        await upsertCounterpartyTemplate(supabase, companyId, transaction, mappingResult, 'user_approved', {
-          bookedOnTemplateId: isBusiness ? input.counterparty_template_id : undefined,
-          vatRegistered: context.vatRegistered,
-        })
-      } catch (err) {
-        txLog.warn('failed to upsert counterparty template (non-critical)', err as Error)
-      }
-    })
+  const teaches =
+    !clearingBooking &&
+    !options.unattended &&
+    !(isClearingAccount(counterAccount) && (await paysLearnedInvoices(supabase, companyId, transaction, counterAccount)))
+  if (isBusiness && transaction.merchant_name && !mappingResult.direction_mismatch && teaches) {
+    try {
+      // A card row teaches the 1930 placeholder, never its card ledger, so the
+      // rule replays on a bank row too (bank-leg.ts learnableBankPair).
+      const learned = learnableBankPair(mappingResult, transaction.amount)
+      await saveUserMappingRule(
+        supabase,
+        companyId,
+        transaction.merchant_name,
+        learned.debit_account,
+        learned.credit_account,
+        !isBusiness,
+        input.user_description,
+        input.template_id,
+      )
+    } catch (err) {
+      txLog.warn('failed to save mapping rule (non-critical)', err as Error)
+    }
+  }
+  if (teaches) {
+    try {
+      // Booked on a counterpart template: a text it does not carry yet becomes
+      // its alias instead of a second template (accounted#36).
+      await upsertCounterpartyTemplate(supabase, companyId, transaction, mappingResult, 'user_approved', {
+        bookedOnTemplateId: isBusiness ? input.counterparty_template_id : undefined,
+        vatRegistered: context.vatRegistered,
+      })
+    } catch (err) {
+      txLog.warn('failed to upsert counterparty template (non-critical)', err as Error)
+    }
   }
   clock.lap('learn')
 
