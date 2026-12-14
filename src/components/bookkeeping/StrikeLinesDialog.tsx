@@ -69,6 +69,11 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
   const [strikeIds, setStrikeIds] = useState<Set<string>>(new Set())
   const [newLines, setNewLines] = useState<NewLine[]>([])
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // The server's refusal of the rättelse (a bank-linked account whose net
+  // would no longer match its bank row, a locked period, ...), with the
+  // lines it refused: shown under the lines until they change (design
+  // convention 17, a failed action says so where the action is).
+  const [refusal, setRefusal] = useState<{ message: string; strikeIds: Set<string>; newLines: NewLine[] } | null>(null)
   // Index of the replacement line whose combobox opened the create dialog, and
   // the search string it was showing. Null index = the dialog is closed.
   const [creatingAccountForLine, setCreatingAccountForLine] = useState<number | null>(null)
@@ -175,10 +180,14 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
   const hasChange = strikeIds.size > 0 || newLines.length > 0
   const effectiveCount = remaining.length + newLines.length
   const canSubmit = hasChange && newLinesValid && isBalanced && effectiveCount >= 2
+  // Every change to the lines makes a new Set or array, so the refusal stays only while the lines are the ones refused.
+  const refusalMessage =
+    refusal && refusal.strikeIds === strikeIds && refusal.newLines === newLines ? refusal.message : null
 
   async function handleSubmit() {
     if (!canSubmit) return
     setIsSubmitting(true)
+    setRefusal(null)
     try {
       const res = await fetch(`/api/bookkeeping/journal-entries/${entry.id}/strike-lines`, {
         method: 'POST',
@@ -208,10 +217,10 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
       onCorrected()
     } catch (err) {
       const anyErr = err as { body?: unknown; status?: number }
-      toast({
-        title: 'Kunde inte rätta verifikationen',
-        description: getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status }),
-        variant: 'destructive',
+      setRefusal({
+        message: getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status }),
+        strikeIds,
+        newLines,
       })
     } finally {
       setIsSubmitting(false)
@@ -367,6 +376,11 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
           <p className="text-sm text-destructive">
             Verifikationen måste ha minst två rader efter rättelsen. Använd Återför (storno) för att
             makulera hela verifikatet.
+          </p>
+        )}
+        {refusalMessage && (
+          <p role="alert" className="text-sm text-destructive">
+            {refusalMessage}
           </p>
         )}
 
