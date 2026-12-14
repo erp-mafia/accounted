@@ -211,6 +211,8 @@ import {
 } from '@/lib/invoices/editor/voucher-preview'
 import { isPaidAtIssueAccount, paidAtIssueBlockReason } from '@/lib/invoices/paid-at-issue'
 import { persistAndSend } from '@/lib/invoices/editor/send-sequence'
+import { preIssueRefusal } from '@/lib/invoices/editor/pre-issue-refusal'
+import { sellerAndPartiesRefusal } from '@/lib/invoices/issuable'
 import {
   continueInvoiceSeries,
   readNextNumberPreview,
@@ -2862,11 +2864,21 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     // status line does not name that lock, so the toast does.
     const issues = intent.kind === 'send' || intent.kind === 'issue_paid'
     const lock = intent.kind === 'issue_paid' ? paidDateLock : dateLock
-    if (issues && lock && data.document_type === 'invoice') {
+    // The checks before the create numbers it, in the order the invoice page
+    // asks them too (lib/invoices/editor/pre-issue-refusal.ts).
+    const refusal = issues
+      ? preIssueRefusal({
+          documentType: data.document_type,
+          dateLock: lock,
+          settingsUnknown: partiesUnknown,
+          refusalCode: sellerAndPartiesRefusal(!sellerVatMissing, partiesVerdict)?.code ?? null,
+        })
+      : null
+    if (refusal?.kind === 'date_lock') {
       if (!dateLock) {
         toast({
           title: tShell('issue_paid_blocked_title'),
-          description: tForm(`date_lock_${lock}`),
+          description: tForm(`date_lock_${refusal.lock}`),
           variant: 'destructive',
         })
       }
@@ -2875,7 +2887,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     }
     // The company's settings decide the checks below: until they have
     // loaded, nothing is issued (the create would number it first).
-    if (issues && partiesUnknown) {
+    if (refusal?.kind === 'settings_unknown') {
       toast({
         title: t('review_company_missing_title'),
         description: t('review_company_missing_description'),
@@ -2883,23 +2895,14 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       })
       return
     }
-    // The send refuses a faktura without the seller's VAT number, and the
-    // create before it would already have numbered it: stop here and say why
-    // (the status line carries the fix).
-    if (issues && sellerVatMissing) {
+    // The send refuses a faktura without the seller's VAT number, or with a
+    // missing name or address (crm#2080), and the create before it would
+    // already have numbered it: stop here and say why (the status line
+    // carries the fix).
+    if (refusal?.kind === 'refused') {
       toast({
         title: tShell('toast_cannot_send_title'),
-        description: getErrorMessage({ error: { code: 'INVOICE_SEND_VAT_NUMBER_MISSING' } }, { locale, context: 'invoice' }),
-        variant: 'destructive',
-      })
-      return
-    }
-    // The same for a missing name or address (crm#2080).
-    if (issues && (partiesVerdict === 'seller_missing' || partiesVerdict === 'buyer_missing')) {
-      const code = partiesVerdict === 'seller_missing' ? 'INVOICE_SEND_SELLER_ADDRESS_MISSING' : 'INVOICE_SEND_BUYER_ADDRESS_MISSING'
-      toast({
-        title: tShell('toast_cannot_send_title'),
-        description: getErrorMessage({ error: { code } }, { locale, context: 'invoice' }),
+        description: getErrorMessage({ error: { code: refusal.code } }, { locale, context: 'invoice' }),
         variant: 'destructive',
       })
       return

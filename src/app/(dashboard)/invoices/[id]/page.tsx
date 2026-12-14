@@ -2,7 +2,7 @@
 
 import { isOwedInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { useState, useEffect, useRef, use } from 'react'
-import { useCompanySettings } from '@/lib/reference-data/hooks'
+import { useCompanySettings, useFiscalPeriods } from '@/lib/reference-data/hooks'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
@@ -164,6 +164,11 @@ import { remindersAside, showSendToCollection } from '@/lib/collections/invoice-
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { isInvoiceOverdue, isInvoiceOwed } from '@/lib/invoices/overdue'
 import { newEditorHref } from '@/lib/invoices/editor/new-editor-params'
+import { CHANNEL_BLOCK_KEYS, isMailboxChannel, type EditorChannel } from '@/lib/invoices/editor/channel'
+import { DRAFT_SEND_SURFACE, draftChannelContext, resolveDraftSendFace } from '@/lib/invoices/draft-send-mode'
+import { preIssueRefusalText, savedDraftPreIssueRefusal } from '@/lib/invoices/editor/pre-issue-refusal'
+import { SplitButton, type SplitButtonOption } from '@/components/ui/split-button'
+import { useUiState } from '@/lib/hooks/use-ui-state'
 import { invoiceRowStatus, invoiceStatusDisplay } from '@/lib/invoices/status-display'
 import type { StatusChip } from '@/lib/status-display'
 import { DIGITAL_MAILBOX_PROVIDER_NAMES } from '@/lib/digital-mailboxes/sending-status'
@@ -298,6 +303,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const tReminders = useTranslations('reminders_setup')
   // The editor's sentence for the month's free emails sent, so both say the same.
   const tShell = useTranslations('invoice_editor_shell')
+  // The editor's sentence for settings that did not load, before a send from the split button.
+  const tEditor = useTranslations('invoice_editor')
   const tPaymentDetails = useTranslations('invoice_payment_details')
   const locale = useLocale()
   const downloadLocale: ErrorLocale = locale.startsWith('sv') ? 'sv' : 'en'
@@ -568,6 +575,10 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // Company settings from the session cache (lib/reference-data): applied
   // whenever the cached row (re)loads, no request per invoice visit.
   const { settings: companySettings } = useCompanySettings()
+  // The last-used mode of the draft's split button (convention 9).
+  const { uiState } = useUiState()
+  // The periods the checks before a send from that button read the date against.
+  const { periods: fiscalPeriods } = useFiscalPeriods()
   useEffect(() => {
     const settings = companySettings
     if (!settings) return
@@ -2225,6 +2236,12 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // obvious next step in the header, the alternatives behind a caret).
   // A credit note imported without a link names no original: no door issues it.
   const canIssueDraft = !isDeliveryNote && (!isCreditNote || !!invoice.credited_invoice_id)
+  // An unnumbered draft of a customer invoice of our own is created and sent
+  // on one confirm (SendInvoiceDialog createsInvoice): the split button
+  // below. An unnumbered credit note or a received självfaktura (neither is
+  // issued through /finalize) keeps "Granska & skapa"; quotes, proformas and
+  // följesedlar are never unnumbered drafts (isUnnumberedDraft).
+  const sendCreatesInvoice = isUnnumberedDraft && !isCreditNote && !isSelfBilled
   const showManualSendAlternative =
     !isProforma &&
     !isQuote &&
@@ -2276,6 +2293,100 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const mailboxActions =
     isRealInvoice && !isCreditNote && !isSelfBilled ? mailboxSendActions(invoice.status, mailboxView.options) : []
   const mailboxConfirmName = mailboxConfirmProvider ? DIGITAL_MAILBOX_PROVIDER_NAMES[mailboxConfirmProvider] : ''
+  // The unnumbered draft's split button (convention 9,
+  // lib/invoices/draft-send-mode.ts): the face is the way the editor's
+  // primary takes (the customer card's "Skickas som", the company's send
+  // order, e-post, else by hand), or "Skapa utan att skicka" when that was
+  // the last mode used here; the caret lists the other ways with the
+  // editor's block reasons, then "Skapa utan att skicka" (the finalize
+  // dialog). E-post and by hand open the send dialog,
+  // which creates first; Peppol, Kivra and Billo open their own confirms, as
+  // the ⋯ menu does.
+  const draftSend = sendCreatesInvoice
+    ? resolveDraftSendFace({
+        context: draftChannelContext({
+          canEmail,
+          isSandbox,
+          isCreditNote,
+          currency: invoice.currency,
+          customer,
+          peppolTransportAvailable,
+          peppolAccess,
+          mailboxOptions: mailboxView.options,
+        }),
+        customerWay: customer?.invoice_send_way,
+        companyOrder: companySettings?.invoice_send_order,
+        remembered: uiState?.create_mode?.[DRAFT_SEND_SURFACE],
+      })
+    : null
+  const draftSendLabel = (channel: EditorChannel): string =>
+    channel === 'email'
+      ? t(issuesByBooking ? 'send_via_email_and_book' : 'send_via_email')
+      : channel === 'manual'
+        ? t(issuesByBooking ? 'mark_sent_and_book' : 'mark_as_sent')
+        : channel === 'peppol'
+          ? t('send_via_peppol')
+          : t('send_via_mailbox', { provider: DIGITAL_MAILBOX_PROVIDER_NAMES[channel] })
+  // Peppol, Kivra and Billo number the draft inside their own send, so what
+  // that send would refuse after the number is taken is asked first, as the
+  // send dialog asks it (savedDraftPreIssueRefusal), and said in the editor's
+  // words where the editor says it before its confirm: a toast, nothing opened.
+  const refuseBeforeNumbering = (): boolean => {
+    const refusal = savedDraftPreIssueRefusal({ invoice, settings: companySettings, periods: fiscalPeriods })
+    if (!refusal) return false
+    const text = preIssueRefusalText(refusal, {
+      shell: (key) => tShell(key),
+      editor: (key) => tEditor(key),
+      code: (code) => getUserErrorMessage({ error: { code } }, { locale: downloadLocale, context: 'invoice' }),
+    })
+    toast({ title: text.title, description: text.message, variant: 'destructive' })
+    return true
+  }
+  const startDraftSend = (channel: EditorChannel) => {
+    if (channel === 'email' || channel === 'manual') openSendDialog(channel)
+    else if (refuseBeforeNumbering()) return
+    else if (channel === 'peppol') setShowPeppolSendDialog(true)
+    else setMailboxConfirmProvider(channel)
+  }
+  const draftSendOptions: SplitButtonOption[] = draftSend
+    ? [
+        ...draftSend.options.map((option): SplitButtonOption => {
+          const reason = option.reason
+            ? tShell(CHANNEL_BLOCK_KEYS[option.reason])
+            : isMailboxChannel(option.channel)
+              ? tShell('channel_mailbox_hint', { provider: DIGITAL_MAILBOX_PROVIDER_NAMES[option.channel] })
+              : undefined
+          return {
+            key: option.channel,
+            label: draftSendLabel(option.channel),
+            icon: canWrite ? PaperAirplaneIcon : LockClosedIcon,
+            description: reason,
+            disabled: !option.available || !canWrite || isSendingPeppol || isSendingMailbox,
+            disabledTitle: !canWrite ? t('viewer_disabled_tooltip') : reason,
+            onSelect: () => startDraftSend(option.channel),
+          }
+        }),
+        {
+          key: 'create',
+          label: tShell('action_create_without_sending'),
+          icon: canWrite ? DocumentTextIcon : LockClosedIcon,
+          disabled: isFinalizing || !canWrite,
+          disabledTitle: !canWrite ? t('viewer_disabled_tooltip') : undefined,
+          onSelect: () => void openFinalizeDialog(),
+        },
+      ]
+    : []
+  // Remounted per invoice (a way picked by hand never rides the pager to the
+  // next draft) and when the face or what can be chosen changes (the Peppol
+  // and mailbox reads land after the page), so the face follows them.
+  const draftSendKey = draftSend
+    ? [
+        invoice.id,
+        draftSend.face,
+        ...draftSend.options.map((option) => `${option.channel}:${option.available}`),
+        canWrite,
+      ].join('|')
+    : ''
   const peppolOtherWay = invoice.status === 'draft'
     ? (canWrite ? { label: t('peppol_failed_email_action'), onClick: () => openSendDialog('email') } : null)
     : { label: t('download_pdf'), onClick: () => void downloadPDF() }
@@ -2495,7 +2606,15 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
               {t(quoteInvoice ? 'quote_invoice_rest' : 'quote_create_invoice')}
             </Button>
           )}
-          {isUnnumberedDraft && canIssueDraft && (
+          {draftSend && draftSendOptions.length > 0 && (
+            <SplitButton
+              key={draftSendKey}
+              persistKey={DRAFT_SEND_SURFACE}
+              initialModeKey={draftSend.face}
+              options={draftSendOptions}
+            />
+          )}
+          {isUnnumberedDraft && canIssueDraft && !sendCreatesInvoice && (
             <Button size="toolbar"
               onClick={openFinalizeDialog}
               disabled={isFinalizing || !canWrite}
@@ -4200,6 +4319,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           }}
           invoice={invoice}
           mode={sendDialogMode}
+          // An unnumbered draft is created on the same confirm, then sent;
+          // a send that fails after the create leaves it numbered, and the
+          // page reads it again so it shows as created.
+          createsInvoice={sendCreatesInvoice}
+          onInvoiceChanged={() => void fetchInvoice()}
           onSuccess={(result) => {
             if (downloadAfterSend) {
               setDownloadAfterSend(false)
