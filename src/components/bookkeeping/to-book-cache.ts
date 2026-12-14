@@ -20,7 +20,13 @@ export function isToBookCacheKey(key: unknown): boolean {
  * without that read, so each of its doors into the booking screen drops it
  * first: the screen then steps through the rows open now, never the ones
  * that were open when Att bokföra was last read.
+ *
+ * With SWR's default revalidate the drop also clears the markers of a read
+ * still running or just finished. Kept, they would make the next screen skip
+ * its own read and then throw away the older one, as it began before the
+ * drop, so that screen would never get the rows. Nothing on Bankrader reads
+ * these keys, so no read starts here.
  */
 export function forgetToBookRows(): void {
-  void mutate(isToBookCacheKey, undefined, { revalidate: false })
+  void mutate(isToBookCacheKey, undefined)
 }

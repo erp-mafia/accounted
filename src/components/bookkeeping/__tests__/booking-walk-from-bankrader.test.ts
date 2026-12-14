@@ -41,10 +41,12 @@ describe("Att bokföra's cached read", () => {
     expect(ROWS_SRC).not.toContain("'to-book:")
   })
 
-  it('is dropped without a new read, so the next screen that reads it reads the rows as they are', () => {
+  it('is dropped with the reads in flight forgotten too, so the next screen that reads it reads the rows as they are', () => {
     forgetToBookRows()
     expect(swrMutate).toHaveBeenCalledTimes(1)
-    expect(swrMutate).toHaveBeenCalledWith(isToBookCacheKey, undefined, { revalidate: false })
+    // SWR clears a key's in-flight markers only when the mutation revalidates
+    // (its default): an options argument that turns that off must not come back.
+    expect(swrMutate.mock.calls[0]).toEqual([isToBookCacheKey, undefined])
   })
 })
 
