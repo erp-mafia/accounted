@@ -81,8 +81,12 @@ function workedWeeks(days: WorkedReport[]): Array<{ monday: string; number: numb
     .sort((a, b) => (a.monday < b.monday ? 1 : -1))
 }
 
-/** Where the page keeps, on this phone, which ended sick or vab report the person has said they are back from. */
-const BACK_KEY = 'employee-back-from'
+/**
+ * The mark the page leaves on this phone for an ended sick or vab report the
+ * person has said they are back from: one per report, and it says nothing
+ * but that. Nothing read from the phone is ever written back to it.
+ */
+const backMark = (reportId: string) => `employee-back-from:${reportId}`
 
 /** How often and how many times the receipts are read again while one is being read. */
 const READING_POLL_MS = 3_000
@@ -120,15 +124,8 @@ export function EmployeeAbsenceClient() {
    */
   const [absenceFailed, setAbsenceFailed] = useState(false)
   const today = todayIsoStockholm()
-  /** The ended sick or vab reports the person has said they are back from, kept on this phone. */
-  const [backFrom, setBackFrom] = useState<string[]>(() => {
-    try {
-      return typeof window === 'undefined' ? [] : (JSON.parse(window.localStorage.getItem(BACK_KEY) ?? '[]') as string[])
-    } catch {
-      // Unreadable or switched off: the page asks again, which is harmless.
-      return []
-    }
-  })
+  /** The ended sick or vab reports the person has said they are back from while the page was open. */
+  const [backFrom, setBackFrom] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [worked, setWorked] = useState<WorkedReport[]>([])
   const [payInputs, setPayInputs] = useState<PayInputReportsState | null>(null)
@@ -490,15 +487,23 @@ export function EmployeeAbsenceClient() {
   const awayEnded = asksToday ? absenceJustEnded(absence, today, workedDaysOf(worked)) : null
   /** A report the page itself just made, held at once: the start page never offers the same press twice. */
   const holdAbsence = (report: AbsenceReport) => setAbsence((rows) => [report, ...rows.filter((row) => row.id !== report.id)])
-  const askBack = awayEnded && !backFrom.includes(awayEnded.id) ? awayEnded : null
+  /** Said on this phone an earlier time: its mark is there. */
+  const saidBackBefore = (reportId: string): boolean => {
+    try {
+      return window.localStorage.getItem(backMark(reportId)) !== null
+    } catch {
+      // Unreadable or switched off: the page asks again, which is harmless.
+      return false
+    }
+  }
+  const askBack = awayEnded && !backFrom.includes(awayEnded.id) && !saidBackBefore(awayEnded.id) ? awayEnded : null
   const sickFrom = awayToday?.absence_type === 'sick' ? sickSince(absence, today) : null
   // A läkarintyg is asked for from the eighth day of a sick period.
   const certificateDue = sickFrom !== null && today >= addDays(sickFrom, 7)
   const sayBack = (report: AbsenceReport) => {
-    const next = [...backFrom, report.id].slice(-20)
-    setBackFrom(next)
+    setBackFrom((ids) => [...ids, report.id])
     try {
-      window.localStorage.setItem(BACK_KEY, JSON.stringify(next))
+      window.localStorage.setItem(backMark(report.id), '1')
     } catch {
       // Not kept on this phone: the page asks once more next time.
     }
