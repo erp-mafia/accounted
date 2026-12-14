@@ -1742,6 +1742,46 @@ describe('booking on the company skattekonto account', () => {
       account: '2012',
     })
   })
+
+  // The seed proposes 2518 Betald F-skatt; a company whose preliminärskatt
+  // sits on 2510 gets Skatteverket's credit of last year's charges booked
+  // there too, not on 2518 (tax-event-account.ts).
+  it("books an aktiebolag's preliminärskatt credit on 2510 when its charges sit there", async () => {
+    const { supabase, enqueue } = makeSupabase()
+    const row = makeSkvRow({
+      transaktionstext: 'Tillgodoförd debiterad preliminärskatt',
+      belopp_skatteverket: 18852,
+      transaktionsdatum: '2026-12-05',
+    })
+    enqueue({ data: SEED_RULES })
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    enqueue({ data: row })
+    enqueue({
+      data: [
+        {
+          id: 'je-1', voucher_series: 'A', voucher_number: 12, entry_date: '2026-11-12',
+          description: 'Skattekonto: Debiterad preliminärskatt', status: 'posted', source_type: 'tax_account',
+          source_id: null, reverses_id: null, correction_of_id: null,
+          lines: [{ id: 'l-1', account_number: '2510', debit_amount: 1571, credit_amount: 0 }],
+        },
+      ],
+    }) // get_entries_with_account_lines
+    enqueue({ data: [{ id: row.id }] })
+
+    const result = await bokforSkattekontoTransactionsBatch(
+      supabase as unknown as SupabaseClient,
+      'company-1',
+      'user-1',
+      [row.id],
+    )
+
+    expect(result.results[0]).toMatchObject({ id: row.id, ok: true })
+    const input = vi.mocked(createDraftEntry).mock.calls[0][3]
+    expect(input.lines).toEqual([
+      expect.objectContaining({ account_number: '1630', debit_amount: 18852, credit_amount: 0 }),
+      expect.objectContaining({ account_number: '2510', debit_amount: 0, credit_amount: 18852 }),
+    ])
+  })
 })
 
 describe('ledger plan guard (one monthly verifikat holds the rows, PH 171)', () => {
