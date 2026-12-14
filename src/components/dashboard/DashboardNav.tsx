@@ -44,7 +44,7 @@ import { AREA_SIDEBAR_ID, AreaSidebar, type AreaRow, type AreaRowGroup } from '.
 import { ShellRail, type RailEntry } from './ShellRail'
 import { useNeedCount } from './need-count'
 import { useInboxUpload } from '@/components/inkorg/UploadButton'
-import { NAV_ROW_ICON_CLASS } from './nav-row-class'
+import { NAV_LINK_BUSY_CLASS, NAV_ROW_ICON_CLASS } from './nav-row-class'
 import type { NavGateFlags } from './nav-v2'
 import { NAV_V3_AREAS, areaCreate, areaCreatePage, areaItems, createOpenForRole, gateAreas, hrefPath, resolveNavPlace, type NavAreaId, type NavV3Area, type NavV3Item } from './nav-v3'
 import { useNavRowClaim } from './nav-row-claim'
@@ -578,7 +578,8 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
                   // A tap on the tab of the page already showing, scrolled
                   // down: back to the top (the phone tab-bar convention)
                   // instead of a refresh that changes nothing visible. At the
-                  // top, NavLink refreshes and the tab dims while it runs.
+                  // top, NavLink refreshes and the tab dims while it runs, as
+                  // any tab does while the page it leads to loads.
                   if (window.scrollY < 8) return
                   if (!isCurrentPageHref(item.href, window.location.pathname, window.location.search)) return
                   e.preventDefault()
@@ -588,7 +589,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
                 className={cn(
                   'relative flex flex-col items-center justify-center flex-1 min-w-0 h-full text-xs',
                   enabled
-                    ? cn('transition-[color,opacity] duration-150 data-[refreshing]:opacity-50', item.active ? 'text-strong' : 'text-muted-foreground')
+                    ? cn(NAV_LINK_BUSY_CLASS, item.active ? 'text-strong' : 'text-muted-foreground')
                     : 'text-muted-foreground',
                 )}
               >

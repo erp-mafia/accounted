@@ -2,6 +2,7 @@
 
 import { Fragment, type ReactNode } from 'react'
 import { NavLink } from './NavLink'
+import { NAV_LINK_BUSY_CLASS } from './nav-row-class'
 import { ChevronDoubleLeftIcon, ChevronDoubleRightIcon, MagnifyingGlassIcon } from '@/components/icons'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/info-tooltip'
 import { Kbd } from '@/components/ui/count-tile'
@@ -49,9 +50,12 @@ interface ShellRailProps {
 
 // A row of the rail: 28px, a 16px icon and the name beside it in 13px/500,
 // as wide as the rail allows. The rail's own width (--rail-w, globals.css)
-// is what the longest name needs. Taller where the pointer is a finger.
-const RAIL_ROW_CLASS =
-  'flex h-7 w-full flex-shrink-0 items-center gap-2 rounded-md px-2 text-left text-[13px] font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/70 pointer-coarse:min-h-10'
+// is what the longest name needs. Taller where the pointer is a finger. A
+// row dims while the page it leads to loads, as the sidebar's rows do.
+const RAIL_ROW_CLASS = cn(
+  'flex h-7 w-full flex-shrink-0 items-center gap-2 rounded-md px-2 text-left text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/70 pointer-coarse:min-h-10',
+  NAV_LINK_BUSY_CLASS,
+)
 // A name wider than the row (another language, a white label) ends in an
 // ellipsis instead of widening the rail.
 const RAIL_LABEL_CLASS = 'min-w-0 flex-1 truncate'
