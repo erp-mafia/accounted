@@ -680,7 +680,7 @@ export function ConnectionsSettingsContent() {
             })}
           {hasSkatteverket &&
             row({
-              logo: <BuildingLibraryIcon className="h-4 w-4 text-foreground" aria-hidden="true" />,
+              logo: <ImgLogo src="/logos/skatteverket_color.svg" />,
               name: t('skatteverket'),
               help: t('skatteverket_help'),
               state: status

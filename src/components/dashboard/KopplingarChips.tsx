@@ -189,7 +189,10 @@ export function KopplingarChips({
         )}
         {showSkvChip && (
           <Chip
-            icon={<BuildingLibraryIcon className="h-[13px] w-[13px] text-muted-foreground" aria-hidden />}
+            icon={
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src="/logos/skatteverket_color.svg" alt="" className="h-[13px] w-[13px] rounded-sm dark:bg-white" />
+            }
             name={t('kopplingar_skv_short')}
             status={skvOmbudEnabled && skvOmbudWaiting ? t('kopplingar_skv_waiting') : t('kopplingar_skv_off')}
             action={skvOmbudEnabled ? (

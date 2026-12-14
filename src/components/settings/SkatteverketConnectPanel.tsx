@@ -25,7 +25,6 @@ import {
 import {
   ArrowTopRightOnSquareIcon,
   BeakerIcon,
-  BuildingLibraryIcon,
   CheckCircleIcon,
   ChevronDownIcon,
   EllipsisHorizontalIcon,
@@ -652,7 +651,8 @@ function SkatteverketPersonalConnectionCard({
   const rowLabel = secondary ? (
     <span className="flex flex-col gap-1">
       <span className="inline-flex items-center gap-2">
-        <BuildingLibraryIcon className="h-3.5 w-3.5" aria-hidden="true" />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logos/skatteverket.svg" alt="" aria-hidden="true" className="h-3.5 w-3.5 dark:invert" />
         {t('bankid_label')}
         {connectHelp ? <HelpPopover className="shrink-0">{connectHelp}</HelpPopover> : null}
       </span>
@@ -660,7 +660,8 @@ function SkatteverketPersonalConnectionCard({
     </span>
   ) : (
     <span className="inline-flex items-center gap-2">
-      <BuildingLibraryIcon className="h-3.5 w-3.5" aria-hidden="true" />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/logos/skatteverket.svg" alt="" aria-hidden="true" className="h-3.5 w-3.5 dark:invert" />
       {t('title')}
     </span>
   )

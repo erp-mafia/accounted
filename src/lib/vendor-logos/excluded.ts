@@ -4,8 +4,8 @@
  * and again by the fetcher itself, so a domain on this list never reaches
  * the network whatever path named it.
  *
- *   - Skatteverket: its API terms forbid its logo in the app (decision
- *     2026-10-13; Momsdeklaration 7.2, Ombudshantering 10).
+ *   - Skatteverket: the app carries its own file of the mark
+ *     (public/logos), shown where Skatteverket is named.
  *   - Banks: the app draws its own bank logos (lib/reconciliation/
  *     bank-logos.ts), and a bank's icon on a purchase would read as the
  *     vendor.
