@@ -94,6 +94,14 @@ import { z } from 'zod'
  * loop whose last page held only rows already read is reported `truncated`
  * too. No shape changed, and an installation that reads only `truncated`
  * keeps such a window incomplete, as after the page cap.
+ *
+ * The spend family took an export identity and a cursor without a new
+ * version (2026-12-14): `exportRef` on an offered expense and on an answer,
+ * `stale` on the acknowledgement's response, `cursor` on the expenses
+ * request and `nextCursor` on its response. All optional: an installation
+ * that sends no `exportRef` answers as before, and an older service strips
+ * the request fields and leaves the response fields out, which an
+ * installation reads as "not told".
  */
 
 export const CONTRACT_VERSION = '2026-11-30'
@@ -2864,6 +2872,22 @@ export const DELIVERY_START_OPERATIONS = ['methods', 'send'] as const satisfies 
  *   service so the provider's own deadline never lapses silently; the person
  *   exports it again and it returns under the same `externalId`, which the
  *   installation treats as the same expense.
+ * - Each export of an expense has its own `exportRef`: the same on every
+ *   `expenses` answer while that export waits, and a new one once the
+ *   person exports the expense again. The installation sends it back with
+ *   its answer. An answer that names an export which no longer waits (the
+ *   service answered it at its deadline, and the person exported the expense
+ *   again since) is not taken for the export that waits now: the service
+ *   lists its `externalId` in `stale`, and the waiting export is offered
+ *   again, so a late answer never stands for a corrected re-export. An
+ *   answer without `exportRef` answers whichever export of the expense
+ *   waits.
+ * - `expenses` answers from the oldest waiting expense. With `cursor` (the
+ *   `nextCursor` of an earlier answer) it answers only the expenses offered
+ *   after the last one of that answer, so an installation reads past the
+ *   expenses it leaves unanswered for now (a receipt it could not download
+ *   yet). It starts each run without a cursor, so those come back with fresh
+ *   links. `more` says whether expenses wait after the answer's last one.
  * - Amounts are numbers in `currency` (the wallet's), rounded to two
  *   decimals by the service, signed from the company's side: positive is
  *   money out of the wallet or owed to the person (a purchase, an utlägg),
@@ -3161,6 +3185,12 @@ export type SpendAttendee = z.infer<typeof spendAttendeeSchema>
 export const spendExpenseSchema = z.object({
   /** The provider's stable id for the expense; an expense exported again carries the same id. */
   externalId: spendRefSchema,
+  /**
+   * This export of the expense: the same on every answer while it waits, a
+   * new one when the expense is exported again. Sent back with the answer.
+   * Absent from an older service.
+   */
+  exportRef: spendRefSchema.optional(),
   /** The provider's batch the expense came in, for the installation's trail only. */
   batchRef: spendRefSchema.nullable(),
   kind: spendExpenseKindSchema,
@@ -3205,15 +3235,30 @@ export const spendExpenseSchema = z.object({
 })
 export type SpendExpense = z.infer<typeof spendExpenseSchema>
 
+/** An opaque position in the waiting expenses, as the service issued it. */
+const spendCursorSchema = z.string().regex(/^[A-Za-z0-9._~-]{1,200}$/, 'an opaque cursor the service issued')
+
 export const spendExpensesRequestSchema = z.object({
   limit: z.number().int().min(1).max(SPEND_EXPENSES_PAGE_MAX).optional(),
+  /**
+   * The `nextCursor` of an earlier answer: only the expenses offered after
+   * that answer's last one. Without it the answer starts at the oldest
+   * waiting expense. A cursor the service did not issue is refused.
+   */
+  cursor: spendCursorSchema.optional(),
 })
 export type SpendExpensesRequest = z.infer<typeof spendExpensesRequestSchema>
 
 export const spendExpensesResponseSchema = z.object({
   expenses: z.array(spendExpenseSchema).max(SPEND_EXPENSES_PAGE_MAX),
-  /** True when more expenses wait than this answer holds. */
+  /** True when more expenses wait after this answer's last one. */
   more: z.boolean(),
+  /**
+   * Where the next page starts: send it as `cursor` to read past this
+   * answer's expenses, answered or not. Null for an empty answer; absent
+   * from an older service, which has no cursor.
+   */
+  nextCursor: spendCursorSchema.nullable().optional(),
   serverTime: z.string(),
 })
 export type SpendExpensesResponse = z.infer<typeof spendExpensesResponseSchema>
@@ -3239,6 +3284,8 @@ export type SpendRejectionCode = z.infer<typeof spendRejectionCodeSchema>
 export const spendAckResultSchema = z.discriminatedUnion('outcome', [
   z.object({
     externalId: spendRefSchema,
+    /** The `exportRef` of the export this answers, as the service sent it; without it, whichever export waits. */
+    exportRef: spendRefSchema.optional(),
     outcome: z.literal('received'),
     /** The installation's own id for the expense. */
     ledgerRef: spendRefSchema,
@@ -3247,6 +3294,8 @@ export const spendAckResultSchema = z.discriminatedUnion('outcome', [
   }),
   z.object({
     externalId: spendRefSchema,
+    /** The `exportRef` of the export this answers, as the service sent it; without it, whichever export waits. */
+    exportRef: spendRefSchema.optional(),
     outcome: z.literal('rejected'),
     reasonCode: spendRejectionCodeSchema,
     /** Shown to the provider's user, in Swedish: what to fix there before exporting again. */
@@ -3264,6 +3313,12 @@ export const spendAcknowledgeResponseSchema = z.object({
   accepted: z.number().int().min(0),
   /** externalIds the service does not hold as waiting (already answered, or never offered). */
   unknown: z.array(spendRefSchema),
+  /**
+   * externalIds whose answer named an export that no longer waits: the
+   * expense was exported again since, and that export waits and is offered
+   * again. Not taken. Absent from an older service.
+   */
+  stale: z.array(spendRefSchema).optional(),
 })
 export type SpendAcknowledgeResponse = z.infer<typeof spendAcknowledgeResponseSchema>
 

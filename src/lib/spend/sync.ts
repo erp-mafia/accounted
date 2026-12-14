@@ -39,7 +39,9 @@ import { SPEND_CONNECTION_SERVER_COLUMNS, type SpendConnectionServerRow, type Sp
  *      (lib/spend/evaluate.ts), its receipts archived, and answered:
  *      received, or rejected with the Swedish reason the provider shows.
  *      An expense whose receipt could not be downloaded right now is left
- *      unanswered and comes back on the next run with a fresh link.
+ *      unanswered and comes back on the next run with a fresh link; the
+ *      run reads past it with Connect's cursor, so a page of such expenses
+ *      never holds back the ones behind it.
  *
  * A booked expense is never rewritten: a different answer for it only marks
  * it changed_after_booking for a person to look at. Nothing is booked here.
@@ -220,8 +222,16 @@ export async function evaluationContextFor(
 }
 
 function modelOf(expense: SpendExpense): SpendExpenseModel {
-  const { raw: _raw, ...model } = expense
+  const { raw: _raw, exportRef: _exportRef, ...model } = expense
   return model
+}
+
+/**
+ * Who an answer is for: the expense, and the export of it this run read when
+ * Connect named one, so a late answer never stands for a re-export.
+ */
+function answerTo(expense: SpendExpense): Pick<SpendAckResult, 'externalId' | 'exportRef'> {
+  return expense.exportRef ? { externalId: expense.externalId, exportRef: expense.exportRef } : { externalId: expense.externalId }
 }
 
 /** Where a person finds an expense in this installation, for the provider's link back. */
@@ -245,7 +255,7 @@ interface StoreContext {
 
 function rejectionAnswer(expense: SpendExpense, evaluation: SpendEvaluation): SpendAckResult {
   return {
-    externalId: expense.externalId,
+    ...answerTo(expense),
     outcome: 'rejected',
     reasonCode: evaluation.rejection!.code,
     reasonSv: evaluation.rejection!.reasonSv,
@@ -279,7 +289,7 @@ export async function storeSpendExpense(admin: SupabaseClient, expense: SpendExp
     kind: 'answer',
     itemId,
     changedAfterBooking,
-    result: { externalId: expense.externalId, outcome: 'received', ledgerRef: itemId, ledgerUrl: spendItemUrl(itemId) },
+    result: { ...answerTo(expense), outcome: 'received', ledgerRef: itemId, ledgerUrl: spendItemUrl(itemId) },
   })
 
   // A booked expense keeps what it was booked from; a different answer is a flag.
@@ -398,7 +408,7 @@ export async function storeSpendExpense(admin: SupabaseClient, expense: SpendExp
       itemId,
       changedAfterBooking: false,
       result: {
-        externalId: expense.externalId,
+        ...answerTo(expense),
         outcome: 'rejected',
         reasonCode: 'internal_error',
         reasonSv: 'Accounted kan inte spara kvittot just nu. Koppla plattformen på nytt i Accounted och exportera igen.',
@@ -443,7 +453,7 @@ export async function storeSpendExpense(admin: SupabaseClient, expense: SpendExp
       kind: 'answer',
       itemId,
       changedAfterBooking: false,
-      result: { externalId: expense.externalId, outcome: 'rejected', reasonCode: 'receipt_unusable', reasonSv },
+      result: { ...answerTo(expense), outcome: 'rejected', reasonCode: 'receipt_unusable', reasonSv },
     }
   }
   const { error: docsError } = await admin
@@ -495,9 +505,12 @@ async function sendMasterDataIfDue(
  * answer whose reply is lost leaves them marked as what Connect was told.
  * Expenses Connect no longer held (it answered them itself at its deadline,
  * or never offered them) are unmarked again: they come back only when the
- * person exports them again. Answers the ids Connect did not hold, so the
- * run counts only what Connect took. Each chunk is answered only while the
- * run still holds the lease: another run may be answering the same expenses.
+ * person exports them again. So are expenses whose answer named an export
+ * that no longer waits (stale): the person exported them again since, and
+ * Connect offers that export on a later page or run. Answers the ids Connect
+ * did not take, so the run counts only what Connect took. Each chunk is
+ * answered only while the run still holds the lease: another run may be
+ * answering the same expenses.
  */
 async function acknowledge(
   admin: SupabaseClient,
@@ -526,13 +539,22 @@ async function acknowledge(
       chunk.map((answer) => answer.result),
       options.connect,
     )
+    const stale = response.stale ?? []
     if (response.unknown.length > 0) {
       options.log.warn('spend acknowledgement named expenses Connect no longer holds', {
         connectionId: connection.id,
         unknown: response.unknown.length,
       })
-      const unknown = new Set(response.unknown)
-      const ids = chunk.filter((answer) => unknown.has(answer.result.externalId)).map((answer) => answer.itemId)
+    }
+    if (stale.length > 0) {
+      options.log.info('spend acknowledgement named exports that were exported again since; the new export is answered when it comes', {
+        connectionId: connection.id,
+        stale: stale.length,
+      })
+    }
+    if (response.unknown.length > 0 || stale.length > 0) {
+      const notTaken = new Set([...response.unknown, ...stale])
+      const ids = chunk.filter((answer) => notTaken.has(answer.result.externalId)).map((answer) => answer.itemId)
       ids.forEach((id) => unknownItems.add(id))
       if (ids.length > 0) {
         const { error } = await admin
@@ -596,6 +618,10 @@ export async function syncSpendConnection(admin: SupabaseClient, connectionId: s
     const storeContext: StoreContext = { connection, company, settings, isBookableAccount, periodCache, now, receipts: options.receipts }
 
     const maxPages = options.maxPages ?? MAX_PAGES
+    // Where the next page starts, as Connect named it: past the expenses of
+    // the pages read, answered or left waiting for a receipt. Each run starts
+    // at the oldest waiting expense, so those come back with fresh links.
+    let cursor: string | null = null
     for (let page = 0; page < maxPages; page += 1) {
       if (options.deadlineMs !== undefined && Date.now() >= options.deadlineMs) {
         result.stoppedEarly = true
@@ -603,7 +629,12 @@ export async function syncSpendConnection(admin: SupabaseClient, connectionId: s
         break
       }
       await keepLease(false)
-      const answer = await fetchSpendExpenses(connection.company_id, connection.connection_handle, { limit: SPEND_EXPENSES_PAGE_MAX }, options.connect)
+      const answer = await fetchSpendExpenses(
+        connection.company_id,
+        connection.connection_handle,
+        cursor ? { limit: SPEND_EXPENSES_PAGE_MAX, cursor } : { limit: SPEND_EXPENSES_PAGE_MAX },
+        options.connect,
+      )
       pagesRead += 1
       const answers: Array<{ itemId: string; result: SpendAckResult; changedAfterBooking: boolean }> = []
       for (const expense of answer.expenses) {
@@ -631,8 +662,13 @@ export async function syncSpendConnection(admin: SupabaseClient, connectionId: s
         else result.rejected += 1
       }
       if (result.stoppedEarly) break
-      // A page of only deferred expenses would come back unchanged: wait for the next run.
-      if (!answer.more || answers.length === 0) break
+      if (!answer.more) break
+      if (answer.nextCursor) {
+        cursor = answer.nextCursor
+        continue
+      }
+      // Without a cursor a page of only deferred expenses would come back unchanged: wait for the next run.
+      if (answers.length === 0) break
     }
   } catch (err) {
     if (err instanceof SpendLeaseLost) {
