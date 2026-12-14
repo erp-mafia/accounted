@@ -170,9 +170,12 @@ function accountRows(supabase: SupabaseClient, companyId: string, account: BankR
  * fetch: the fetch day, as bankBalanceDay. When only an older day ends on it,
  * the balance held from that day's end until the next day with rows, which
  * moved it: the day before that one, so the books are read where the balance
- * still held. A day whose rows net to zero from that balance (dayChain) moves
- * nothing and is passed over. No day ends on it: the fetch day. The bank's figure is never
- * changed, only its day. Throws on a failed read.
+ * still held. That holds only when the next day's rows began from the balance;
+ * when they did not (rows dated out of the bank's own order, or a row with no
+ * balance after it), the fetch day. A day whose rows net to zero from that
+ * balance (dayChain) moves nothing and is passed over. No day ends on it: the
+ * fetch day. The bank's figure is never changed, only its day. Throws on a
+ * failed read.
  */
 export async function bankBalanceDayOf(
   supabase: SupabaseClient,
@@ -204,12 +207,16 @@ export async function bankBalanceDayOf(
   for (const row of rows) days.set(row.date, [...(days.get(row.date) ?? []), row])
   // From the latest day back; `next` is the closest later day whose rows
   // moved the balance. A day that nets to zero from it leaves it where it was.
-  let next: string | null = null
+  const startsFrom = (starts: number[]) => starts.some((start) => equalOre(start, balance))
+  let next: { day: string; starts: number[] } | null = null
   for (const day of [...days.keys()].sort().reverse()) {
     const chain = dayChain(days.get(day)!)
-    if (chain.end !== null && equalOre(chain.end, balance)) return next === null ? byFetch : { date: addDaysIso(next, -1), type: null }
-    if (chain.closed && chain.starts.some((start) => equalOre(start, balance))) continue
-    next = day
+    if (chain.end !== null && equalOre(chain.end, balance)) {
+      if (next === null || !startsFrom(next.starts)) return byFetch
+      return { date: addDaysIso(next.day, -1), type: null }
+    }
+    if (chain.closed && startsFrom(chain.starts)) continue
+    next = { day, starts: chain.starts }
   }
   return byFetch
 }
@@ -235,7 +242,9 @@ type DayRow = { amount: number | string; balance_after: number | string | null |
  * The chain of one day's rows. `end` is the balance after the day's last row
  * (see dayEndBalance). `closed` is a day whose every balance after a row is
  * another row's start: it nets to zero and ends where it began, which its
- * rows alone cannot place; `starts` are the balances it may have begun from.
+ * rows alone cannot place. `starts` are the balances it may have begun from:
+ * for a closed day the balance before any of its rows, for any other day the
+ * balance before its first row (none when a row has no balance after it).
  */
 function dayChain(rows: ReadonlyArray<DayRow>): { end: number | null; closed: boolean; starts: number[] } {
   if (rows.length === 0) return { end: null, closed: false, starts: [] }
@@ -255,7 +264,8 @@ function dayChain(rows: ReadonlyArray<DayRow>): { end: number | null; closed: bo
     return false
   })
   if (ends.length === 0) return { end: null, closed: true, starts }
-  return { end: ends.every((end) => equalOre(end, ends[0])) ? ends[0] : null, closed: false, starts }
+  // The befores no row's after matched: where the day began.
+  return { end: ends.every((end) => equalOre(end, ends[0])) ? ends[0] : null, closed: false, starts: befores }
 }
 
 /**

@@ -503,6 +503,30 @@ describe('checkBankBalance on a balance the bank named no day for', () => {
     expect(result.check).toMatchObject({ as_of: '2026-12-07', difference: 0 })
   })
 
+  it('keeps the fetch day when the later rows did not start from the balance', async () => {
+    // The bank booked the 8th's row first and the row dated the 7th after it:
+    // the 7th ends on the balance, but the 8th never began from it.
+    const rows: BankRow[] = [
+      { date: '2026-12-07', amount: -200, balance_after: 1000 },
+      { date: '2026-12-08', amount: 500, balance_after: 1200 },
+    ]
+    const { supabase } = client({ rows })
+    bookedOn({ '2026-12-09': 1000 })
+    const result = await checkBankBalance(supabase, COMPANY, account({ balance: 1000, balance_updated_at: AT }))
+    expect(result.check).toMatchObject({ as_of: '2026-12-09', difference: 0 })
+  })
+
+  it('keeps the fetch day when a later row carries no balance of its own', async () => {
+    const rows: BankRow[] = [
+      { date: '2026-12-05', amount: 3000, balance_after: 3000 },
+      { date: '2026-12-08', amount: -500, balance_after: null },
+    ]
+    const { supabase } = client({ rows })
+    bookedOn({ '2026-12-09': 3000 })
+    const result = await checkBankBalance(supabase, COMPANY, account({ balance: 3000, balance_updated_at: AT }))
+    expect(result.check).toMatchObject({ as_of: '2026-12-09', difference: 0 })
+  })
+
   it('still has a balance for a sign-off through the fetch day when the rows date the balance earlier', async () => {
     // Read 00:30 on the 10th in Stockholm; the balance is the 8th's close.
     const at = '2026-12-09T23:30:00Z'
