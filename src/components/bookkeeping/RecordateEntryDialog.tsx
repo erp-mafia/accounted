@@ -108,7 +108,9 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
   const today = todayIsoStockholm()
   const movingIntoPast = dateChanged && newDate < today
 
-  const canSubmit = dateChanged && targetOpen && !isSubmitting
+  // previewLoading: while the check for the date on screen has not answered,
+  // `preview` still holds the previous date's answer, so nothing moves.
+  const canSubmit = dateChanged && targetOpen && !previewLoading && !isSubmitting
 
   async function handleSubmit(allowDeepChain = false) {
     if (!canSubmit) return
