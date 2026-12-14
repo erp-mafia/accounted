@@ -172,6 +172,20 @@ describe('listVoucherGaps asks the series side by side', () => {
     expect(err.message).toBe('Voucher gap check failed at detect_voucher_gaps: B timed out')
   })
 
+  it('asks no further series once one has failed; those already asked may finish', async () => {
+    const { client, calls } = makeClient({
+      voucher_sequences: [{ data: SERIES.map((voucher_series) => ({ voucher_series })) }],
+      'rpc:detect_voucher_gaps': (chain) =>
+        seriesOf(chain) === 'A' ? { error: { message: 'A timed out' } } : later(5, { data: [{ gap_start: 1, gap_end: 1 }] }),
+    })
+
+    const err = await listVoucherGaps(client as never, 'company-1', 'fp-1').catch((e) => e)
+
+    expect(err.message).toBe('Voucher gap check failed at detect_voucher_gaps: A timed out')
+    // The first six were on their way when A failed; G to J were never asked.
+    expect(calls.filter((c) => c.method === 'rpc').map((c) => (c.args[0] as { p_series: string }).p_series)).toEqual(['A', 'B', 'C', 'D', 'E', 'F'])
+  })
+
   it('throws what a series call threw when it comes first in series order', async () => {
     const dropped = new Error('fetch failed')
     const { client } = makeClient({

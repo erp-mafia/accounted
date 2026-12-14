@@ -107,22 +107,30 @@ export async function listVoucherGaps(
   // The series are asked side by side, GAP_CHECKS_AT_ONCE at a time, and the
   // answers are read in series order: the gaps come in that order, and the
   // failure reported is the first series' in that order, as when the series
-  // were asked one after another.
+  // were asked one after another. Once one has failed no further series is
+  // asked: the series are started in order, so every one not yet started
+  // comes after the failed one and its answer could not change the failure.
+  let failed = false
   const answers = await mapWithConcurrency(series, GAP_CHECKS_AT_ONCE, async (s) => {
+    if (failed) return null
     try {
       const answer = await supabase.rpc('detect_voucher_gaps', {
         p_company_id: companyId,
         p_fiscal_period_id: fiscalPeriodId,
         p_series: s,
       })
+      if (answer.error) failed = true
       return { ok: true as const, answer }
     } catch (thrown) {
+      failed = true
       return { ok: false as const, thrown }
     }
   })
   const gaps: ListedVoucherGap[] = []
   for (let i = 0; i < series.length; i++) {
     const asked = answers[i]
+    // Never reached: a series not asked comes after a failed one.
+    if (!asked) throw new VoucherGapCheckError('detect_voucher_gaps', 'series not checked')
     if (!asked.ok) throw asked.thrown
     const { data, error } = asked.answer
     if (error) throw new VoucherGapCheckError('detect_voucher_gaps', error.message)
