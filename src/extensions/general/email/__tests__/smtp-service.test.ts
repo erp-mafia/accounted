@@ -21,7 +21,8 @@ import {
  * An error built the way nodemailer's SMTP connection builds one
  * (_formatError): the step's code, the command in flight and, when the relay
  * answered, its reply and the reply's code. smtp-service-relay.test.ts gets
- * the same shapes from nodemailer itself.
+ * a MAIL FROM refusal, a refusal at the end of the data and a dropped
+ * connection from nodemailer itself.
  */
 function smtpError(message: string, props: { code?: string; command?: string; response?: string; [k: string]: unknown }): Error {
   const { response, ...rest } = props
@@ -45,7 +46,16 @@ const NO_REPLY: Array<[string, Error]> = [
   ['the socket timed out waiting for the reply', smtpError('Timeout', { code: 'ETIMEDOUT', command: 'CONN', timeoutType: 'SOCKET_TIMEOUT' })],
   ['the relay dropped the connection', smtpError('Connection closed unexpectedly', { code: 'ECONNECTION', command: 'CONN' })],
   ['the connection was reset', smtpError('read ECONNRESET', { code: 'ESOCKET', command: 'CONN', originalCode: 'ECONNRESET', syscall: 'read' })],
-  ['an error with no code or reply at all', new Error('Unexpected socket close')],
+  ['any other error, with no code or reply', new Error('any other error')],
+]
+
+// Refusals that a retry as the platform sender cannot help: nothing went out,
+// and the relay did not refuse the sender for good.
+const REFUSED_NOT_RETRIED: Array<[string, Error]> = [
+  ['a transient refusal of MAIL FROM (a rate limit)', smtpError('Mail command failed', { code: 'EENVELOPE', command: 'MAIL FROM', response: '451 4.7.1 Rate limit exceeded, try again later' })],
+  ['a refused login, before MAIL FROM', smtpError('Invalid login', { code: 'EAUTH', command: 'AUTH PLAIN', response: '535 5.7.8 Authentication credentials invalid' })],
+  ['a 421 as the relay closes the connection', smtpError('Server closed the connection', { code: 'ECONNECTION', command: 'CONN', response: '421 4.3.2 Service shutting down' })],
+  ['a failure reply left unterminated as the connection closed', smtpError('Connection closed unexpectedly', { code: 'ECONNECTION', command: 'CONN', response: '554 5.7.1 Access denied' })],
 ]
 
 const COMPANY_SENDER = { name: 'Nordvik Bygg AB', address: 'faktura@nordvik.se' }
@@ -296,19 +306,11 @@ describe('SmtpEmailService', () => {
     expect(sendMailMock).toHaveBeenCalledTimes(1)
   })
 
-  it('reports a refusal as nothing sent, without a retry, when the sender was not what the relay refused', async () => {
+  it.each(REFUSED_NOT_RETRIED)('reports nothing sent, without a retry, after %s', async (_label, refusal) => {
     configure()
-    // Transient: the relay's state (here a rate limit), not the sender.
-    const deferred = smtpError('Mail command failed', { code: 'EENVELOPE', command: 'MAIL FROM', response: '451 4.7.1 Rate limit exceeded, try again later' })
-    sendMailMock.mockRejectedValueOnce(deferred)
-    expect(await sendAsCompany()).toEqual({ success: false, provider: 'smtp', error: deferred.message, outcomeUnknown: false })
+    sendMailMock.mockRejectedValueOnce(refusal)
+    expect(await sendAsCompany()).toEqual({ success: false, provider: 'smtp', error: refusal.message, outcomeUnknown: false })
     expect(sendMailMock).toHaveBeenCalledTimes(1)
-
-    // Before MAIL FROM: the login, which would refuse the platform sender too.
-    const login = smtpError('Invalid login', { code: 'EAUTH', command: 'AUTH PLAIN', response: '535 5.7.8 Authentication credentials invalid' })
-    sendMailMock.mockRejectedValueOnce(login)
-    expect(await sendAsCompany()).toEqual({ success: false, provider: 'smtp', error: login.message, outcomeUnknown: false })
-    expect(sendMailMock).toHaveBeenCalledTimes(2)
   })
 
   it('takes the outcome from the retry once the company sender was refused', async () => {
@@ -378,8 +380,8 @@ describe('isSmtpRefusal', () => {
     expect(isSmtpRefusal(error)).toBe(false)
   })
 
-  it('reads the error shapes the tests above use as nodemailer builds them', () => {
-    for (const [, refusal] of SENDER_REFUSALS) expect(isSmtpRefusal(refusal)).toBe(true)
+  it('reads the error shapes the tests above use', () => {
+    for (const [, refusal] of [...SENDER_REFUSALS, ...REFUSED_NOT_RETRIED]) expect(isSmtpRefusal(refusal)).toBe(true)
     for (const [, error] of NO_REPLY) expect(isSmtpRefusal(error)).toBe(false)
   })
 })
