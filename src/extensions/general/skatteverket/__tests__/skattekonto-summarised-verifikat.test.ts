@@ -118,6 +118,8 @@ vi.mock('@/lib/bookkeeping/entry-lines', () => ({
       .filter(keep)
       .flatMap((entry) => linesOn1630(entry).map((l) => ({ ...l, journal_entries: entry })))
   },
+  // No get_entries_with_account_lines: the readers page through fetchEntryLines above.
+  fetchEntriesWithAccountLines: async () => null,
 }))
 
 vi.mock('@/lib/bookkeeping/ledger-balance', async (importOriginal) => {

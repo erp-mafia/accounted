@@ -24,7 +24,10 @@ import {
 import { formatCurrency } from '@/lib/utils'
 import { VAT_REFUND_ACCOUNT, VAT_ROUNDING_ACCOUNT, VAT_SETTLEMENT_ACCOUNT } from '@/lib/reports/vat-settlement'
 import { SALARY_ACCOUNTS } from '@/lib/salary/account-mapping'
-import { findAvgifterLiabilityAccount } from '@/lib/salary/agi/avgifter-liability-account'
+import {
+  findAvgifterLiabilityAccount,
+  findAvgifterLiabilityAccounts,
+} from '@/lib/salary/agi/avgifter-liability-account'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { buildRotRutPayoutLines, type RotRutPayoutLeg } from '@/lib/bookkeeping/rot-rut-entries'
@@ -234,12 +237,20 @@ async function resolveVatRefundCounterAccount(
     : { account: VAT_REFUND_ACCOUNT, label, oreRounding: gap }
 }
 
-/** The account a company's avgifter liability sits on at an event date (null: unknown). */
-type AvgifterLiabilityReader = (eventDate: string | undefined) => Promise<string | null>
+/** The account a company's avgifter liability sits on at an event date (null: unknown), memoized per date. */
+interface AvgifterLiabilityReader {
+  (eventDate: string | undefined): Promise<string | null>
+  /**
+   * Reads every one of `eventDates` not read yet in one read
+   * (findAvgifterLiabilityAccounts), so the calls after it wait for nothing:
+   * a list primes its page's dates, a single event only calls.
+   */
+  prime(eventDates: Array<string | undefined>): Promise<void>
+}
 
 function readAvgifterLiabilityAccount(supabase: SupabaseClient, companyId: string): AvgifterLiabilityReader {
   const byDate = new Map<string, Promise<string | null>>()
-  return (eventDate) => {
+  const read = (eventDate: string | undefined) => {
     const cutoffDate = eventDate ?? todayIsoStockholm()
     let pending = byDate.get(cutoffDate)
     if (!pending) {
@@ -248,6 +259,21 @@ function readAvgifterLiabilityAccount(supabase: SupabaseClient, companyId: strin
     }
     return pending
   }
+  const prime = async (eventDates: Array<string | undefined>) => {
+    const today = todayIsoStockholm()
+    const unread = [...new Set(eventDates.map((d) => d ?? today))].filter((d) => !byDate.has(d))
+    if (unread.length === 0) return
+    const all = findAvgifterLiabilityAccounts(supabase, companyId, unread)
+    for (const d of unread) {
+      const pending = all.then((accounts) => accounts.get(d) ?? null)
+      // A failed read reaches the caller through `await all` below, and
+      // whoever reads `pending` later still gets it: this only marks it handled.
+      pending.catch(() => undefined) // safe: the failure is rethrown by `await all`
+      byDate.set(d, pending)
+    }
+    await all
+  }
+  return Object.assign(read, { prime })
 }
 
 /** Whether a rule's account gives way to the one the company's avgifter liability sits on. */
@@ -589,7 +615,7 @@ export async function loadRuleContext(
       account: SKATTEKONTO_ACCOUNT_DEFAULT,
       employerRegistered: false,
       resolvePrimarySek: async () => resolveAccountRole(PINNED_JURISDICTION, 'bank'),
-      readAvgifterLiability: async () => null,
+      readAvgifterLiability: Object.assign(async () => null, { prime: async () => undefined }),
       readRotRutSetOff: async () => null,
     }
   }
@@ -719,22 +745,20 @@ export async function attachBookingSuggestions<
   }
 
   const ctx = await loadRuleContext(supabase, companyId, { account })
-  // The avgifter lookups, one per event date, at once: the context keeps
-  // them, so the rows below, which go one at a time, do not wait for each.
-  await Promise.all(
-    rows.filter(needsSuggestion).map(async (row) => {
-      const rule = matchSkattekontoRule(
-        ctx.rules,
-        row.transaktionstext,
-        ctx.entityType,
-        Number(row.belopp_skatteverket),
-        ctx.employerRegistered,
-      )
-      if (rule.kind === 'match' && followsAvgifterLiability(rule.match, rule.seedRule)) {
-        await ctx.readAvgifterLiability(row.transaktionsdatum)
-      }
-    }),
-  )
+  // The avgifter account for every event date that asks for it, in one read:
+  // the context keeps them, so the rows below, which go one at a time, wait
+  // for nothing.
+  const avgifterDates = rows.filter(needsSuggestion).flatMap((row) => {
+    const rule = matchSkattekontoRule(
+      ctx.rules,
+      row.transaktionstext,
+      ctx.entityType,
+      Number(row.belopp_skatteverket),
+      ctx.employerRegistered,
+    )
+    return rule.kind === 'match' && followsAvgifterLiability(rule.match, rule.seedRule) ? [row.transaktionsdatum] : []
+  })
+  if (avgifterDates.length > 0) await ctx.readAvgifterLiability.prime(avgifterDates)
   // One 1650 read per event date for the whole page. A suggestion posts
   // nothing, so the refunds already suggested onto 1650 are subtracted in row
   // order (the order the batch commits them): two refunds against one
