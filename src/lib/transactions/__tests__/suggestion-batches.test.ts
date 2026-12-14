@@ -62,10 +62,23 @@ describe('nextSuggestionBatch', () => {
     expect(afterLanding).toEqual(ids(SUGGESTION_BATCH_SIZE, reach - SUGGESTION_FIRST_REACH))
   })
 
-  it('fills a batch with rows that moved within the reach when answered rows left the list', () => {
-    const shown = ['a', 'b', 'c', 'd']
-    expect(nextSuggestionBatch(shown, new Set(['a', 'c']), 3)).toEqual(['b'])
+  it('asks a partial batch when the reach covers the end of the list', () => {
+    expect(nextSuggestionBatch(ids(130), new Set(ids(SUGGESTION_FIRST_REACH)), 150)).toEqual(ids(30, SUGGESTION_FIRST_REACH))
     expect(nextSuggestionBatch(['b', 'd'], new Set(['a', 'c']), 3)).toEqual(['b', 'd'])
+  })
+
+  it('waits with a partial batch whose rows all lie in the last batch of the reach, below the screen', () => {
+    // A booking shifted one unasked row into the reach at its far end.
+    const asked = new Set(ids(SUGGESTION_FIRST_REACH - 1))
+    expect(nextSuggestionBatch(ids(400), asked, SUGGESTION_FIRST_REACH)).toEqual([])
+    // Once the reach moves on, it goes out with a full batch.
+    expect(nextSuggestionBatch(ids(400), asked, SUGGESTION_FIRST_REACH + SUGGESTION_BATCH_SIZE)).toHaveLength(SUGGESTION_BATCH_SIZE)
+  })
+
+  it('asks a partial batch that holds a row above the last batch of the reach, where the person is', () => {
+    // A new row arrived at the top of the list.
+    const asked = new Set(ids(SUGGESTION_FIRST_REACH - 1, 1))
+    expect(nextSuggestionBatch(ids(400), asked, SUGGESTION_FIRST_REACH)).toEqual(['tx-0'])
   })
 })
 

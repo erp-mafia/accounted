@@ -40,6 +40,12 @@ export function forgetNearSuggestions(
  * have not been asked for yet, in the order the list shows them. The rows the
  * reach took in last come first, since that is where the person is (after a
  * jump down the list, or a link to a row far down), then the rows above them.
+ *
+ * A batch short of SUGGESTION_BATCH_SIZE is asked for only when no more rows
+ * can join it (the reach covers the end of the list) or it holds a row above
+ * the reach's last batch, where the person is. Otherwise it waits for the
+ * reach to move: a booking that shifts one row into the far end of the reach,
+ * below the screen, does not cost a call of its own.
  */
 export function nextSuggestionBatch(
   shownIds: readonly string[],
@@ -52,6 +58,10 @@ export function nextSuggestionBatch(
     if (asked.has(id)) continue
     batch.push(id)
     if (batch.length === SUGGESTION_BATCH_SIZE) break
+  }
+  if (batch.length < SUGGESTION_BATCH_SIZE && shownIds.length > reach) {
+    const upToPerson = new Set(shownIds.slice(0, Math.max(0, reach - SUGGESTION_BATCH_SIZE)))
+    if (!batch.some((id) => upToPerson.has(id))) return []
   }
   return batch
 }
