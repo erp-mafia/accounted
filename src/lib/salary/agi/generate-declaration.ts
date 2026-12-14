@@ -913,6 +913,16 @@ async function buildRunDeclarationRows(
     }
     return parsed.data
   })
+  // The roster read has no order: Postgres returns the rows as its plan
+  // meets them, and the individuppgifter follow the rows into the XML and the
+  // snapshot. Ordered by FK570 instead (one per employee of the company, the
+  // same on every correction), so the same run always gives the same
+  // declaration (storedDeclarationMatches).
+  parsedRows.sort(
+    (a, b) =>
+      (a.employee?.specification_number ?? 0) - (b.employee?.specification_number ?? 0) ||
+      a.employee_id.localeCompare(b.employee_id),
+  )
 
   // The förmånsvärde Skatteverket gets is the value AFTER what the employee
   // paid for the benefit, the same value the engine taxed
