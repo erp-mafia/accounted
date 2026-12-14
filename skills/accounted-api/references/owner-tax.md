@@ -12,7 +12,7 @@ are in SKILL.md and are not repeated per endpoint.
 **Read the K10 underlag per delägare for an inkomstår: gränsbelopp, lönebaserat utrymme, dividend and sparat utdelningsutrymme.**
 `scope:payroll:read · risk:low · idempotent`
 
-For every natural-person holder: shares at the start of the year (aktiebok), the grundbelopp (4 IBB split per share, one per owner in all: split by the holdings when the owner has kvalificerade andelar in other fåmansföretag), the lönebaserat utrymme from the payroll's cash pay the year before (50 % of the owner's share above 8 IBB, for makar on both their shares together and split per share, at most 50 times their own and närståendes pay), interest on the omkostnadsbelopp above 100 000 kr, the dividend received, and what is carried forward. Each line names its source. The 3:12 rules after SFS 2025:1361; inkomstår 2026 onward.
+For every natural-person holder: shares at the start of the year (aktiebok), the grundbelopp (4 IBB split per share, one per owner in all: split by the holdings when the owner has kvalificerade andelar in other fåmansföretag), the lönebaserat utrymme from the payroll's cash pay the year before (50 % of the owner's share above 8 IBB, for makar on both their shares together and split per share, at most 50 times the highest cash pay of the owner or a närstående, one person's and not the sum), interest on the omkostnadsbelopp above 100 000 kr, the dividend received, and what is carried forward. Each line names its source. The 3:12 rules after SFS 2025:1361; inkomstår 2026 onward.
 
 **Use when:** An owner asks how much dividend is taxed at 20 %, or prepares K10.
 **Do not use for:** Deciding a dividend (POST /dividends) or the company's own tax (INK2).

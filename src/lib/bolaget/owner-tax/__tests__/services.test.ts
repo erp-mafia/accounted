@@ -215,6 +215,67 @@ describe('loadK10Year', () => {
     expect(bo.warnings.map((w) => w.code)).not.toContain('K10_OWN_PAY_UNMATCHED')
   })
 
+  /** Anna and Bo, makar at the start of 2026, with the shares and the payroll given. */
+  function makar(shares: { anna: number; bo: number }, employees: Array<{ employee_id: string; name: string; amount: number }>) {
+    vi.mocked(loadShareRegisterData).mockResolvedValue({
+      ...registerAtStart(),
+      summary: {
+        total_shares: shares.anna + shares.bo,
+        total_votes: shares.anna + shares.bo,
+        classes: [],
+        holders: [
+          { party_id: ANNA, shares: shares.anna, votes: shares.anna, capital_pct: 0, votes_pct: 0, by_class: [], ranges: [{ share_class_id: CLASS_A, party_id: ANNA, range_start: 1, range_end: shares.anna }] },
+          { party_id: BO, shares: shares.bo, votes: shares.bo, capital_pct: 0, votes_pct: 0, by_class: [], ranges: [{ share_class_id: CLASS_A, party_id: BO, range_start: shares.anna + 1, range_end: shares.anna + shares.bo }] },
+        ],
+      },
+    } as never)
+    const total = employees.reduce((n, e) => n + e.amount, 0)
+    vi.mocked(loadPayrollCashPay).mockResolvedValue({ year: 2025, total, runs: 12, payments: [], opening_balances: [], opening_balance_amount: 0, board_fees: [], employees })
+    mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: null, own_pay_override: null, uses_basic_amount: true, spouse_party_id: BO, note: null, updated_at: '2026-10-01' }] })
+  }
+
+  it("caps makar at 50 times the higher of their pays, not the sum: Skatteverket's Amy and Gedion (IL 57:16 tredje stycket)", async () => {
+    // Beräkna ditt gränsbelopp, "Lönebaserat utrymme för makar": 4 000 000 kr paid in 2025, Amy (60 %)
+    // 500 000 and Gedion (40 %) 300 000; "Amy hade högst kontant ersättning (500 000 kronor)": at most
+    // 25 000 000 kr (50 x 500 000) each. Summed, the cap read 40 000 000.
+    makar({ anna: 600, bo: 400 }, [
+      { employee_id: 'emp-staff', name: 'Cia Berg', amount: 3_200_000 },
+      { employee_id: 'emp-anna', name: 'Anna Ek', amount: 500_000 },
+      { employee_id: 'emp-bo', name: 'Bo Ek', amount: 300_000 },
+    ])
+    const view = await loadK10Year(ctx, 2026)
+    const anna = view.owners.find((o) => o.party_id === ANNA)!
+    const bo = view.owners.find((o) => o.party_id === BO)!
+    const line = (o: typeof anna, key: string) => o.result!.lines.find((l) => l.key === key)!
+    for (const owner of [anna, bo]) {
+      expect(line(owner, 'own_pay').amount).toBe(500_000)
+      expect(line(owner, 'own_pay').detail_sv).toBe('Den högsta av makarnas löner 2025: Anna Ek 500 000 kr, Bo Ek 300 000 kr')
+      expect(line(owner, 'own_pay_cap').amount).toBe(25_000_000)
+      expect(owner.own_pay_employees.map((e) => e.employee_id)).toEqual(['emp-anna'])
+      expect(owner.warnings.map((w) => w.code)).not.toContain('K10_OWN_PAY_UNMATCHED')
+    }
+    // (4 000 000 - 644 800) x 0,5 = 1 677 600: 60 % and 40 %.
+    expect(anna.result!.wage_space).toBe(1_006_560)
+    expect(bo.result!.wage_space).toBe(671_040)
+  })
+
+  it('where the cap binds, makar get 50 times the higher pay, not 50 times the two pays together', async () => {
+    // 50/50, löneunderlag 4 000 000: 838 800 each before the cap. Pay 10 000 and 6 000: 50 x 10 000 = 500 000
+    // (the sum would allow 800 000).
+    makar({ anna: 500, bo: 500 }, [
+      { employee_id: 'emp-staff', name: 'Cia Berg', amount: 3_984_000 },
+      { employee_id: 'emp-anna', name: 'Anna Ek', amount: 10_000 },
+      { employee_id: 'emp-bo', name: 'Bo Ek', amount: 6_000 },
+    ])
+    const view = await loadK10Year(ctx, 2026)
+    expect(view.owners).toHaveLength(2)
+    for (const owner of view.owners) {
+      expect(owner.result!.lines.find((l) => l.key === 'wage_space_before_cap')!.amount).toBe(838_800)
+      expect(owner.result!.wage_space).toBe(500_000)
+      expect(owner.blankett!.fields.find((f) => f.code === '4521')!.value).toBe(500_000)
+    }
+  })
+
   it('counts only the pay paid while a share was held in the year before (57:16 a)', async () => {
     // Audit case D: every share bought 2025-07-01, payroll 1 200 000 paid evenly.
     const monthly = Array.from({ length: 12 }, (_, i) => ({ date: `2025-${String(i + 1).padStart(2, '0')}-25`, amount: 100_000 }))
