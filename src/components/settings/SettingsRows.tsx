@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 import { FIELD_CLASS } from '@/components/ui/field-classes'
 import { HelpPopover, type HelpPopoverContent } from '@/components/ui/help-popover'
 import { Input } from '@/components/ui/input'
+import { blurNumberFieldOnWheel } from '@/components/ui/number-wheel'
 import { Switch } from '@/components/ui/switch'
 import { ViewerLock } from '@/components/ui/viewer-lock'
 import { SettingsTopBarPortal, useSettingsTopBarSlots } from './SettingsTopBar'
@@ -246,11 +247,25 @@ const SETTINGS_FIELD_CLASS = cn(FIELD_CLASS, 'min-w-0 flex-1 px-2.5')
  * Boxed text input that fills the control column (read-only values render
  * disabled). A date field is the shared Input's typed date field (crm#1954):
  * the settings date fields (fiscal year, lock date) take a typed date and
- * open the calendar from its icon, like every other date in the app.
+ * open the calendar from its icon, like every other date in the app. A
+ * number field drops focus when the wheel turns over it, as the shared Input
+ * does, so scrolling the page never steps its value.
  */
-export function SettingsInput({ className, ...rest }: React.InputHTMLAttributes<HTMLInputElement>) {
-  if (rest.type === 'date') return <Input {...rest} className={cn('min-w-0 flex-1', className)} />
-  return <input {...rest} className={cn(SETTINGS_FIELD_CLASS, 'h-8 pointer-coarse:h-10', className)} />
+export function SettingsInput({ className, onWheel, ...rest }: React.InputHTMLAttributes<HTMLInputElement>) {
+  if (rest.type === 'date') {
+    return <Input {...rest} onWheel={onWheel} className={cn('min-w-0 flex-1', className)} />
+  }
+  return (
+    <input
+      {...rest}
+      // A number field never changes under the mouse wheel (ui/number-wheel.ts).
+      onWheel={(event) => {
+        blurNumberFieldOnWheel(event)
+        onWheel?.(event)
+      }}
+      className={cn(SETTINGS_FIELD_CLASS, 'h-8 pointer-coarse:h-10', className)}
+    />
+  )
 }
 
 /** Boxed textarea sibling of SettingsInput. */
