@@ -670,6 +670,13 @@ export interface CompanySettings {
    * ends on or before it. Null: no decision.
    */
   ink3_exempt_through?: string | null
+  /**
+   * A förening whose duty depends on its income (ideell förening, SFL 30 kap.
+   * 4 § 2-4): whether it files an inkomstdeklaration. False moves helårsmoms
+   * to the 26 kap. 33 § date and makes the INK3 row the särskild uppgift.
+   * Null: not answered.
+   */
+  income_return_required?: boolean | null
 
   // Share capital per Bolagsverket (aktiekapital note in the annual report).
   // Kvotvärde is derived as aktiekapital / antal_aktier, never stored.

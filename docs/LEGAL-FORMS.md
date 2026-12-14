@@ -52,6 +52,8 @@ export interface LegalFormProfile {
   filings: {
     /** The return the product prepares for the form; null when none is modelled (ideell: INK3 as an underlag, src/lib/reports/ink3). */
     incomeReturn: 'INK2' | 'NE' | 'INK3' | null
+    /** The duty to file the return depends on the form's income, so the company answers whether it files one (ideell förening: SFL 30 kap. 4 § 2-4). */
+    incomeReturnDependsOnIncome: boolean
     booksCurrentTax: boolean
     corporateTaxDispositions: boolean
     arsredovisning: boolean

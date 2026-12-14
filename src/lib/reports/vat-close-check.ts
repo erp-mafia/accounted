@@ -41,6 +41,7 @@ import { buildRangeDataStatus, type ReportDataStatusResult } from '@/lib/reports
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { getVatDeadlineForPeriod, type VatDeadlineCalculationSettings } from '@/lib/tax/deadline-config'
+import { readIncomeReturnAnswer } from '@/lib/company/income-return-answer'
 import { adjustDeadlineToNextBankingDay } from '@/lib/tax/swedish-holidays'
 import { countUnbookedBankTransactions } from '@/lib/transactions/unbooked'
 import type { KontantmetodCutoffVatFacts, MomsPeriod, VatDeclaration, VatDeclarationRutor } from '@/types'
@@ -1316,6 +1317,9 @@ export async function computeVatCloseCheck(
         fiscal_year_start_month: reportStartMonth,
         vat_has_eu_trade: euTrade,
         vat_filing_method: settings.vat_filing_method,
+        // A förening that files no inkomstdeklaration declares by the 26 kap.
+        // 33 § date, as on its deadline row (answeredIncomeReturn).
+        income_return_required: await readIncomeReturnAnswer(supabase, companyId, entityType),
       }
       deadline = computeMomsDeadline('yearly', Number(year), Number(period), deadlineSettings)
     }

@@ -6,6 +6,7 @@ import { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { filesIncomeReturn, isEntityType } from '@/lib/company/entity-type'
+import { fetchIncomeReturnAnswers, readIncomeReturnAnswer } from '@/lib/company/income-return-answer'
 import type { TaxDeadlineType, DeadlineStatus } from '@/types'
 import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { AGI_RECEIPT_STATUSES } from '@/lib/deadlines/agi-filed'
@@ -17,6 +18,7 @@ import {
   fiscalYearsEndingIn,
   getApplicableDeadlineConfigs,
   helarsmomsDeadline,
+  helarsmomsLaterDeadline,
   helarsmomsPeriodOf,
   type CompanySettingsForDeadlines,
   type DeadlineFiscalYear,
@@ -124,6 +126,7 @@ export const TAX_RELEVANT_FIELDS = [
   'punktskatt_enabled',
   'fyllnadsinbetalning_enabled',
   'ink3_exempt_through',
+  'income_return_required',
 ] as const
 
 export const DEADLINE_SETTINGS_SELECT =
@@ -167,8 +170,9 @@ export function toDeadlineSettings(
     punktskatt_enabled: settings.punktskatt_enabled ?? false,
     fyllnadsinbetalning_enabled: settings.fyllnadsinbetalning_enabled ?? false,
     // Undefined (a row read without the column) stays undefined, so the
-    // generator reads it (fetchInk3ExemptThrough).
+    // generator reads it (fetchInk3ExemptThrough, readIncomeReturnAnswer).
     ink3_exempt_through: settings.ink3_exempt_through,
+    income_return_required: settings.income_return_required,
     tax_assessment_notices: settings.tax_assessment_notices,
     skattekonto_charges: settings.skattekonto_charges,
     fiscal_years: settings.fiscal_years,
@@ -421,6 +425,18 @@ async function hydrateInk3ExemptThrough(
   }))
 }
 
+/** Every company's answer whether it files an inkomstdeklaration (CompanySettingsForDeadlines.income_return_required), in one read. */
+async function hydrateIncomeReturnRequired(
+  supabase: SupabaseClient,
+  settingsRows: DeadlineSettingsRow[],
+): Promise<DeadlineSettingsRow[]> {
+  const byCompany = await fetchIncomeReturnAnswers(supabase)
+  return settingsRows.map((settings) => ({
+    ...settings,
+    income_return_required: byCompany.get(settings.company_id) ?? null,
+  }))
+}
+
 /**
  * Decide whether a settings save should (re)generate tax deadlines.
  *
@@ -599,6 +615,16 @@ export async function generateTaxDeadlinesForUser(
       ink3_exempt_through: filesInk3
         ? (await fetchInk3ExemptThrough(supabase, companyId)).get(companyId) ?? null
         : null,
+    }
+  }
+
+  // Whether the förening files an inkomstdeklaration dates its helårsmoms and
+  // names its INK3 row (answeredIncomeReturn): read only for a form whose
+  // duty depends on its income.
+  if (settings.income_return_required === undefined) {
+    settings = {
+      ...settings,
+      income_return_required: await readIncomeReturnAnswer(supabase, companyId, settings.entity_type),
     }
   }
 
@@ -1297,7 +1323,10 @@ export async function generateNewYearDeadlines(
           supabase,
           await hydrateTaxAssessmentNotices(
             supabase,
-            await hydrateInk3ExemptThrough(supabase, await fetchAllDeadlineSettings(supabase)),
+            await hydrateIncomeReturnRequired(
+              supabase,
+              await hydrateInk3ExemptThrough(supabase, await fetchAllDeadlineSettings(supabase)),
+            ),
           ),
         ),
       ),
@@ -1384,7 +1413,10 @@ export async function backfillMissingTaxDeadlines(
         supabase,
         await hydrateSkattekontoCharges(
           supabase,
-          await hydrateTaxAssessmentNotices(supabase, await hydrateInk3ExemptThrough(supabase, rawSettings)),
+          await hydrateTaxAssessmentNotices(
+            supabase,
+            await hydrateIncomeReturnRequired(supabase, await hydrateInk3ExemptThrough(supabase, rawSettings)),
+          ),
         ),
       ),
     ),
@@ -1467,7 +1499,7 @@ export function helarsmomsSettledByOpenRows(
   const periods = fiscalYearsEndingIn([year - 2, year - 1, year, year + 1], settings).flatMap((fy) => {
     const withTrade = helarsmomsDeadline(fy, settings, true)
     if (!withTrade) return []
-    const without = helarsmomsDeadline(fy, settings, false)
+    const without = helarsmomsLaterDeadline(fy, settings)
     return [{
       key: fiscalYearEndKey(helarsmomsPeriodOf(fy, settings)),
       label: withTrade.period,

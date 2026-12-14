@@ -123,6 +123,37 @@ describe('gnubok_vat_close_check: yearly deadline and EU trade in the books', ()
   })
 })
 
+describe("gnubok_vat_close_check: a förening's answer whether it files an inkomstdeklaration", () => {
+  // SFL 26 kap. 33 b § dates only a juridisk person that "ska lämna
+  // inkomstdeklaration"; an ideell förening that has answered no declares
+  // by the 33 § date, the 26th of the second month after the year end, as
+  // its deadline row does.
+  const FORENING = { ...SETTINGS, entity_type: 'ideell_forening', company_id: 'company-1' }
+
+  it('names the 33 § date after a no', async () => {
+    const result = await computeVatCloseCheck(
+      ARGS, 'company-1', mockSupabase({ ...FORENING, income_return_required: false }, NON_EU_SERVICES),
+    )
+    expect(result.payment.deadline).toBe('2026-11-26')
+  })
+
+  it('keeps the 33 b § date after a yes or without an answer', async () => {
+    for (const answer of [true, null]) {
+      const result = await computeVatCloseCheck(
+        ARGS, 'company-1', mockSupabase({ ...FORENING, income_return_required: answer }, NON_EU_SERVICES),
+      )
+      expect(result.payment.deadline, String(answer)).toBe('2027-08-17')
+    }
+  })
+
+  it('reads no answer into an aktiebolag', async () => {
+    const result = await computeVatCloseCheck(
+      ARGS, 'company-1', mockSupabase({ ...SETTINGS, company_id: 'company-1', income_return_required: false }, NON_EU_SERVICES),
+    )
+    expect(result.payment.deadline).toBe('2027-08-17')
+  })
+})
+
 describe('euTradeInRutor', () => {
   const rutor = (values: Partial<VatDeclarationRutor>) => ({
     ruta20: 0, ruta21: 0, ruta37: 0, ruta35: 0, ruta38: 0, ruta39: 0, ...values,

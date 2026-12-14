@@ -2,7 +2,7 @@
 
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
-import { byEntityType, filesIncomeReturn, isEntityType } from '@/lib/company/entity-type'
+import { byEntityType, filesIncomeReturn, incomeReturnDependsOnIncome, isEntityType } from '@/lib/company/entity-type'
 import { Switch } from '@/components/ui/switch'
 import { HelpPopover } from '@/components/ui/help-popover'
 import {
@@ -137,6 +137,9 @@ export function TaxSettingsForm({
   // Befrielse from särskild uppgift (SKV 2501) exists for the forms that
   // file INK3.
   const filesInk3 = isEntityType(settings.entity_type) && filesIncomeReturn(settings.entity_type) === 'INK3'
+  // A form whose inkomstdeklaration depends on its income (SFL 30 kap. 4 §)
+  // answers whether it files one; no answer is assumed.
+  const answersIncomeReturn = isEntityType(settings.entity_type) && incomeReturnDependsOnIncome(settings.entity_type)
 
   return (
     <div>
@@ -536,6 +539,23 @@ export function TaxSettingsForm({
             className="max-w-44 flex-none tabular-nums"
           />
         </SettingsRow>
+        {answersIncomeReturn && (
+          <SettingsRow
+            label={t('income_return_required_label')}
+            htmlFor="income_return_required"
+            help={t('income_return_required_help')}
+          >
+            <SettingsSelect
+              id="income_return_required"
+              name="income_return_required"
+              defaultValue={String(settings.income_return_required ?? '')}
+            >
+              <option value="">{t('income_return_required_unanswered')}</option>
+              <option value="true">{t('income_return_required_yes')}</option>
+              <option value="false">{t('income_return_required_no')}</option>
+            </SettingsSelect>
+          </SettingsRow>
+        )}
         {filesInk3 && (
           <SettingsRow
             label={t('ink3_exempt_through_label')}

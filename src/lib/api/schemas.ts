@@ -4405,6 +4405,9 @@ export const UpdateSettingsSchema = z.object({
   // (SFL 33 kap. 4 §, SKV 2501): no INK3 deadline for a räkenskapsår that
   // ends on or before it.
   ink3_exempt_through: saneIsoDate.nullable().optional(),
+  // A förening whose duty to file an inkomstdeklaration depends on its
+  // income (SFL 30 kap. 4 § 2-4): whether it files one. Null: not answered.
+  income_return_required: z.boolean().nullable().optional(),
   // Share capital per Bolagsverket (annual report aktiekapital note).
   aktiekapital: z.number().int('Aktiekapital anges i hela kronor').positive('Aktiekapital måste vara större än 0').nullable().optional(),
   antal_aktier: z.number().int('Antal aktier måste vara ett heltal').positive('Antal aktier måste vara större än 0').nullable().optional(),
