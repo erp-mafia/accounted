@@ -2023,6 +2023,66 @@ describe('selectBankFeedAccounts', () => {
     expect(mocks.saveSelection).not.toHaveBeenCalled()
   })
 
+  it('holds an account to one card when two carry its IBAN, the oldest, whatever order the rows come in', async () => {
+    mocks.connect.mockReturnValue(fakeConnect())
+    mocks.readConfig.mockResolvedValue({ token: 'tok', connection: { id: CONNECTION, status: 'active', session_id: 'consent-1', bank_name: 'Danske Bank', accounts_data: stored, aggregator: 'open_payments' } })
+    mocks.saveSelection.mockResolvedValue({ status: 'active', accounts: stored })
+    const active = row({ status: 'active', accounts_data: stored })
+    const iban = ACCOUNTS[0].iban.replace(/ /g, '')
+    const newer = { id: 'cash-newer', iban, currency: 'SEK', ledger_account: '2899', created_at: '2026-06-01T00:00:00Z' }
+    const older = { id: 'cash-older', iban, currency: 'SEK', ledger_account: '2890', created_at: '2026-01-01T00:00:00Z' }
+    const picker = (cards: unknown[]) => stub({
+      bank_connections: [{ data: active, error: null }, { data: [], error: null }, { data: [], error: null }, { data: active, error: null }],
+      cash_accounts: [{ data: cards, error: null }],
+    })
+    const choose = (ledgerAccount: string) => ({ connectionId: CONNECTION, accounts: [{ uid: 'ACC003', enabled: true, ledgerAccount }] })
+
+    for (const cards of [[newer, older], [older, newer]]) {
+      mocks.saveSelection.mockClear()
+      expect(await selectBankFeedAccounts({ ...ctx, supabase: picker(cards).supabase }, choose('2890'))).toMatchObject({ ok: true })
+      expect(mocks.saveSelection).toHaveBeenLastCalledWith(expect.anything(), 'co-1', 'user-1', CONNECTION, 'tok', expect.arrayContaining([
+        { uid: 'ACC003', enabled: true, currency: 'SEK', ledger_account: '2890', reuse_cash_account_id: 'cash-older' },
+      ]))
+      mocks.saveSelection.mockClear()
+
+      expect(await selectBankFeedAccounts({ ...ctx, supabase: picker(cards).supabase }, choose('2899')))
+        .toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'card_keeps_ledger' } })
+      expect(mocks.saveSelection).not.toHaveBeenCalled()
+    }
+  })
+
+  it('for Svea refuses a card mapping the save would refuse before the second consent exists, so nobody signs for it', async () => {
+    const connect = fakeConnect({ createConsent: vi.fn().mockResolvedValue({ consentId: 'consent-2', consentStatus: 'received', validUntil: '2027-04-10' }) })
+    mocks.connect.mockReturnValue(connect)
+    const iban = ACCOUNTS[0].iban.replace(/ /g, '')
+    const listing = row({ status: 'pending_selection', bic: 'SVEASESS', accounts_data: stored, consent_attempt: { selection: { listing_only: true, extended_history_days: 365, replace_connection_id: null } } })
+    const svea = (cash: unknown[]) => stub({ bank_connections: [{ data: listing, error: null }, WRITTEN], cash_accounts: [{ data: cash, error: null }], ...orgAnswers() })
+    const choose = (ledgerAccount: string) => ({
+      connectionId: CONNECTION, accounts: [{ uid: 'ACC003', enabled: true, ledgerAccount }, { uid: 'ACC001', enabled: false, ledgerAccount: null }], method: 'qr' as const, signer, now: NOW,
+    })
+
+    // The account books on 1935: the account step does not make it a card.
+    const bank = svea([{ id: 'cash-1', iban, currency: 'SEK', ledger_account: '1935' }])
+    expect(await selectBankFeedAccounts({ ...ctx, supabase: bank.supabase }, choose('2899')))
+      .toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'not_a_bank_account' } })
+    // A company card keeps its liability account: onto 19xx is refused as well.
+    const card = svea([{ id: 'cash-card', iban, currency: 'SEK', ledger_account: '2899' }])
+    expect(await selectBankFeedAccounts({ ...ctx, supabase: card.supabase }, choose('1930')))
+      .toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'card_keeps_ledger' } })
+    expect(connect.createConsent).not.toHaveBeenCalled()
+    expect(connect.startConsentSigning).not.toHaveBeenCalled()
+    expect(bank.payload('bank_connections', 'update')).toEqual([])
+    expect(card.payload('bank_connections', 'update')).toEqual([])
+
+    // On its own liability account the card goes on to the second signing.
+    const kept = svea([{ id: 'cash-card', iban, currency: 'SEK', ledger_account: '2899' }])
+    expect(await selectBankFeedAccounts({ ...ctx, supabase: kept.supabase }, choose('2899'))).toMatchObject({ ok: true, data: { connection: { status: 'pending' } } })
+    expect(connect.createConsent).toHaveBeenCalledTimes(1)
+    expect(kept.payload('bank_connections', 'update')[0]).toMatchObject({
+      consent_attempt: expect.objectContaining({ selection: expect.objectContaining({ accounts: [{ uid: 'ACC003', enabled: true, ledger_account: '2899' }, { uid: 'ACC001', enabled: false, ledger_account: null }] }) }),
+    })
+  })
+
   it('for Svea creates the second consent as the listing consent\'s replacement and keeps the selection on the row', async () => {
     const connect = fakeConnect({ createConsent: vi.fn().mockResolvedValue({ consentId: 'consent-2', consentStatus: 'received', validUntil: '2027-04-10' }) })
     mocks.connect.mockReturnValue(connect)

@@ -85,6 +85,7 @@ interface SupabaseStub {
     /** Mirrors the picker's checkbox in that row's connection; absent = live claim. */
     enabled?: boolean
     name?: string | null
+    created_at?: string
     /** Embedded bank_connections(bank_name): names the holder in a conflict. */
     bank_connection?: { bank_name: string | null } | null
   }>
@@ -1425,6 +1426,69 @@ describe('PATCH /accounts (enable-banking)', () => {
       expect(res.status).toBe(400)
       expect((await res.json()).error).toBe('Kontot bokförs som företagskort på 2899 och byter inte bokföringskonto här.')
       expect(stub.selectionCalls).toBeUndefined()
+    })
+
+    it('saves an account a reused session lists with no ledger on the card a disconnect released, the ledger the picker starts it on', async () => {
+      mockedSync.mockResolvedValue({ requestedFromDate: '2026-01-01', historyNarrowed: false, imported: 0, duplicates: 0, errors: 0 })
+      const IBAN = 'SE0000000000000000000082'
+      const stubWith = (): SupabaseStub => ({
+        authUser: { id: 'user-1' },
+        chartAccountNumbers: ['1930', '2899'],
+        cashAccountRows: [{ id: 'cash-card', external_uid: null, bank_connection_id: null, ledger_account: '2899', iban: IBAN, currency: 'SEK' }],
+        connectionRow: { id: 'conn-1', status: 'pending_selection', accounts_data: [{ uid: 'acc-1', currency: 'SEK', enabled: true, iban: IBAN }] },
+      })
+
+      // The currency default is refused, naming the card's ledger.
+      const refused = await accountsRoute.handler(
+        makeRequest({ connection_id: 'conn-1', enabled_uids: ['acc-1'], account_mappings: [{ uid: 'acc-1', ledger_account: '1930' }] }),
+        makeContext(buildSupabase(stubWith()))
+      )
+      expect(refused.status).toBe(400)
+      expect((await refused.json()).error).toBe('Kontot bokförs som företagskort på 2899 och byter inte bokföringskonto här.')
+
+      const stub = stubWith()
+      const res = await accountsRoute.handler(
+        makeRequest({ connection_id: 'conn-1', enabled_uids: ['acc-1'], account_mappings: [{ uid: 'acc-1', ledger_account: '2899' }] }),
+        makeContext(buildSupabase(stub))
+      )
+      expect(res.status).toBe(200)
+      expect(stub.selectionCalls?.[0]?.p_selections).toEqual([expect.objectContaining({ uid: 'acc-1', ledger_account: '2899', reuse_cash_account_id: 'cash-card' })])
+    })
+
+    describe('two company cards that carry one account\'s IBAN', () => {
+      const IBAN = 'SE0000000000000000000082'
+      const newer = { id: 'cash-newer', external_uid: null, bank_connection_id: null, ledger_account: '2899', iban: IBAN, currency: 'SEK', created_at: '2026-06-01T00:00:00Z' }
+      const older = { id: 'cash-older', external_uid: null, bank_connection_id: null, ledger_account: '2890', iban: IBAN, currency: 'SEK', created_at: '2026-01-01T00:00:00Z' }
+      const stubWith = (rows: NonNullable<SupabaseStub['cashAccountRows']>): SupabaseStub => ({
+        authUser: { id: 'user-1' },
+        chartAccountNumbers: ['2890', '2899'],
+        cashAccountRows: rows,
+        connectionRow: { id: 'conn-1', status: 'active', accounts_data: [{ uid: 'acc-new', currency: 'SEK', enabled: true, iban: IBAN }] },
+      })
+
+      const orders = [{ order: 'newer first', rows: [newer, older] }, { order: 'older first', rows: [older, newer] }]
+
+      it.each(orders)('holds the account to the older card ($order)', async ({ rows }) => {
+        mockedSync.mockResolvedValue({ requestedFromDate: '2026-01-01', historyNarrowed: false, imported: 0, duplicates: 0, errors: 0 })
+        const stub = stubWith(rows)
+        const res = await accountsRoute.handler(
+          makeRequest({ connection_id: 'conn-1', enabled_uids: ['acc-new'], account_mappings: [{ uid: 'acc-new', ledger_account: '2890' }] }),
+          makeContext(buildSupabase(stub))
+        )
+        expect(res.status).toBe(200)
+        expect(stub.selectionCalls?.[0]?.p_selections).toEqual([expect.objectContaining({ uid: 'acc-new', ledger_account: '2890', reuse_cash_account_id: 'cash-older' })])
+      })
+
+      it.each(orders)('refuses the newer card\'s ledger, naming the card the account is ($order)', async ({ rows }) => {
+        const stub = stubWith(rows)
+        const res = await accountsRoute.handler(
+          makeRequest({ connection_id: 'conn-1', enabled_uids: ['acc-new'], account_mappings: [{ uid: 'acc-new', ledger_account: '2899' }] }),
+          makeContext(buildSupabase(stub))
+        )
+        expect(res.status).toBe(400)
+        expect((await res.json()).error).toBe('Kontot bokförs som företagskort på 2890 och byter inte bokföringskonto här.')
+        expect(stub.selectionCalls).toBeUndefined()
+      })
     })
 
     it('never turns a company card back into a bank account in the picker', async () => {

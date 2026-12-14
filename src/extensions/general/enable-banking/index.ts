@@ -49,7 +49,7 @@ import type { StoredAccount } from './types'
 import { createServiceClient } from '@/lib/supabase/server'
 import { attachSharedBankSession, readBankConfiguration, saveBankAccountSelection } from '@/lib/cash-accounts/configuration'
 import { physicalAccountKey } from '@/lib/cash-accounts/ledger-slots'
-import { CASH_OR_CARD_LEDGER_PATTERN, isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
+import { CASH_OR_CARD_LEDGER_PATTERN, cardLedgerOfListedAccount, cardRowOfAccount, isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { bankAccountLabel, ibanLast4, ledgerSyncedElsewhereMessage } from '@/lib/cash-accounts/selection-refusal'
 import { errorResponse } from '@/lib/errors/get-structured-error'
 import { aggregatorOf, ENABLE_BANKING_AGGREGATOR } from '@/lib/bank-sync/aggregator'
@@ -1415,7 +1415,7 @@ export const enableBankingExtension: Extension = {
         // a conflict names the bank account that holds the ledger.
         const { data: companyCashRows, error: cashReadError } = await supabase
           .from('cash_accounts')
-          .select('id, external_uid, bank_connection_id, ledger_account, iban, currency, enabled, name, bank_connection:bank_connections(bank_name)')
+          .select('id, external_uid, bank_connection_id, ledger_account, iban, currency, enabled, name, created_at, bank_connection:bank_connections(bank_name)')
           .eq('company_id', companyId)
         if (cashReadError) return errorResponse(cashReadError, log)
         // The client types the many-to-one embed as an array; PostgREST returns
@@ -1429,6 +1429,7 @@ export const enableBankingExtension: Extension = {
           currency: string
           enabled: boolean | null
           name?: string | null
+          created_at?: string | null
           bank_connection?: { bank_name: string | null } | null
         }>
 
@@ -1447,7 +1448,7 @@ export const enableBankingExtension: Extension = {
           // A company card with the account's IBAN is the account, as the
           // resolver and the database hold it (promote_psd2_cash_account).
           const row = matches.find(r => r.ledger_account === a.ledger_account)
-            ?? matches.find(r => isCardLedgerAccount(r.ledger_account)) ?? matches[0]
+            ?? cardRowOfAccount(matches) ?? matches[0]
           if (row) reuseRowByUid.set(a.uid, row)
         }
         const existingLedgerByUid = new Map(
@@ -1455,37 +1456,33 @@ export const enableBankingExtension: Extension = {
             .filter(r => r.bank_connection_id === connection.id && r.external_uid)
             .map(r => [r.external_uid as string, r.ledger_account])
         )
-        // What an account books on now: the row this connection binds it to,
-        // else (new uids after a re-authorization, a fresh connect) a company
-        // card with its IBAN, else the row its IBAN matches. A row left with
-        // the same IBAN never speaks for a bound account.
-        const cardWithIbanOf = (uid: string) => {
+        // The company card an account already is: the row this connection
+        // binds it to, else (new uids after a re-authorization, a fresh
+        // connect, a reused session) the card that carries its IBAN. A row
+        // left with the same IBAN never speaks for a bound account. The
+        // picker starts the account on the same answer (cardLedgerOfListedAccount).
+        const cardLedgerOf = (uid: string) => {
           const account = updatedAccounts.find(a => a.uid === uid)
-          const physical = account ? physicalAccountKey(account) : null
-          return physical
-            ? cashRows.find(r => physicalAccountKey(r) === physical && isCardLedgerAccount(r.ledger_account))?.ledger_account ?? null
-            : null
+          return account ? cardLedgerOfListedAccount(account, connection.id, cashRows) : null
         }
-        const currentLedgerOf = (uid: string) =>
-          existingLedgerByUid.get(uid) ?? cardWithIbanOf(uid) ?? reuseRowByUid.get(uid)?.ledger_account ?? null
-        // A card's liability account only for the account already on it: the
-        // picker never makes a card (only the ledger change does).
-        const newCardLedger = mappings.find(m => isCardLedgerAccount(m.ledger_account) && currentLedgerOf(m.uid) !== m.ledger_account)
-        if (newCardLedger) {
-          return NextResponse.json(
-            { error: `${newCardLedger.ledger_account} är ett skuldkonto för företagskort och kan inte väljas här. Välj ett konto i 1900-1999.` },
-            { status: 400 }
-          )
-        }
-        // A company card keeps its liability account here too: the picker
-        // never turns one back into a bank account.
+        // A company card keeps its liability account here: the picker never
+        // turns one back into a bank account, nor onto another card's ledger.
         const leavesCard = mappings.find(m => {
-          const current = currentLedgerOf(m.uid)
-          return m.ledger_account != null && isCardLedgerAccount(current) && current !== m.ledger_account
+          const card = cardLedgerOf(m.uid)
+          return m.ledger_account != null && card !== null && card !== m.ledger_account
         })
         if (leavesCard) {
           return NextResponse.json(
-            { error: `Kontot bokförs som företagskort på ${currentLedgerOf(leavesCard.uid)} och byter inte bokföringskonto här.` },
+            { error: `Kontot bokförs som företagskort på ${cardLedgerOf(leavesCard.uid)} och byter inte bokföringskonto här.` },
+            { status: 400 }
+          )
+        }
+        // A card's liability account only for the account already on it: the
+        // picker never makes a card (only the ledger change does).
+        const newCardLedger = mappings.find(m => isCardLedgerAccount(m.ledger_account) && cardLedgerOf(m.uid) !== m.ledger_account)
+        if (newCardLedger) {
+          return NextResponse.json(
+            { error: `${newCardLedger.ledger_account} är ett skuldkonto för företagskort och kan inte väljas här. Välj ett konto i 1900-1999.` },
             { status: 400 }
           )
         }

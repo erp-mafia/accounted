@@ -254,6 +254,14 @@ describe('open payments routes map the service answers', () => {
     expect(body.error.code).toBe('BANK_SELECTION_LEDGER_CONFLICT')
   })
 
+  it('POST select answers 404 for a connection the company does not have', async () => {
+    service.selectBankFeedAccounts.mockResolvedValue({ ok: false, code: 'NOT_FOUND' })
+    const { status, body } = await parseJsonResponse<ErrorBody>(await select(post(`/api/bank/open-payments/connections/${ID}/select`, { accounts: [{ uid: 'A', enabled: true, ledger_account: '1930' }] }), params(ID)))
+    expect(status).toBe(404)
+    expect(body.error.code).toBe('NOT_FOUND')
+    expect(service.selectBankFeedAccounts).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ connectionId: ID }))
+  })
+
   it('POST select lives on for the first import it answers before: the Pro-plan ceiling, not the 300 s that cut a two-year import', () => {
     expect(selectMaxDuration).toBe(800)
   })

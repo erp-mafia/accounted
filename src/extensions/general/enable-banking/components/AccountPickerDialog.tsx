@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useAccounts, useCompanySettings, useFiscalPeriods } from '@/lib/reference-data/hooks'
+import { useAccounts, useCashAccounts, useCompanySettings, useFiscalPeriods } from '@/lib/reference-data/hooks'
 import Link from 'next/link'
 import { useTranslations, useLocale } from 'next-intl'
 import {
@@ -38,6 +38,7 @@ import {
   resolveGapFillStart,
 } from '../lib/date-suggestions'
 import { describeClaimedElsewhere, describeMirrorCards, partitionAccounts } from '../lib/claimed-accounts'
+import { withCardLedgers } from '../lib/picker-card-ledgers'
 import { isMirrorCardAccount } from '@/lib/bank-sync/mirror-card-account'
 import { useBankLedgerSuggestions } from '@/lib/hooks/use-bank-ledger-suggestions'
 import { forgetLedgerSuggestions, relinkBankTransactions } from '@/lib/cash-accounts/ledger-suggestion-client'
@@ -144,6 +145,9 @@ export function AccountPickerDialog({
   const { periods, isLoading: periodsLoading, error: periodsError } = useFiscalPeriods()
   // Inactive accounts included: the old chart query did not filter on is_active.
   const { accounts: allAccounts, error: chartLoadError } = useAccounts(false)
+  // The company's cash rows: an account that already is a company card starts
+  // on the card's liability account, as the save holds it there.
+  const { cashAccounts } = useCashAccounts()
   const settingsLoaded = !settingsLoading && !periodsLoading && !settingsError && !periodsError
   const currentPeriodStart = useMemo(() => {
     const today = todayIsoStockholm()
@@ -242,6 +246,18 @@ export function AccountPickerDialog({
       ledgerTouched.current = new Set()
     }
   }, [open, accounts])
+
+  // An account that already is a company card books on the card's liability
+  // account, whatever the reset above put there: the save holds it to that
+  // card (withCardLedgers), and a session reused from another company lists
+  // a card a disconnect released with no ledger at all. An effect of its own,
+  // never part of the reset: the company's cash rows can arrive after the
+  // dialog opened, and a second reset would undo the ticks, the suggestions
+  // and the history window chosen meanwhile. Only card accounts change here.
+  useEffect(() => {
+    if (!open) return
+    setLedgerByUid((prev) => withCardLedgers(prev, accounts, connectionId, cashAccounts))
+  }, [open, accounts, connectionId, cashAccounts])
 
   // Preselect the ledger account the books point at. A separate effect, after
   // the reset above: the suggestions arrive after the dialog has opened, and
