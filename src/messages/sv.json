@@ -9700,6 +9700,8 @@
     "consequence_email": "Mejlas till {email}.",
     "consequence_email_book": "Mejlas till {email} och bokförs.",
     "consequence_manual": "Inget mejlas härifrån.",
+    "consequence_create": "Skapas som faktura {number}.",
+    "consequence_create_next": "Skapas med nästa lediga fakturanummer.",
     "consequence_manual_book": "Inget mejlas härifrån. Verifikationen skapas.",
     "title_email": "Skicka faktura",
     "title_quote_email": "Skicka offert",

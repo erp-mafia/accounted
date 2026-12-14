@@ -9700,6 +9700,8 @@
     "consequence_email": "Emailed to {email}.",
     "consequence_email_book": "Emailed to {email} and booked.",
     "consequence_manual": "Nothing is emailed from here.",
+    "consequence_create": "Created as invoice {number}.",
+    "consequence_create_next": "Created with the next free invoice number.",
     "consequence_manual_book": "Nothing is emailed from here. The voucher is created.",
     "title_email": "Send invoice",
     "title_quote_email": "Send quote",

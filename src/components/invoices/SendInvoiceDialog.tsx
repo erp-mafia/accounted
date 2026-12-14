@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import Link from 'next/link'
 import { useAccounts, useCashAccounts, useCompanySettings, useFiscalPeriods } from '@/lib/reference-data/hooks'
 import { foreignPayeeChoiceForDraft } from '@/lib/invoices/editor/payment-summary'
@@ -56,6 +56,11 @@ import type { Customer, EntityType } from '@/types'
 import type { InvoiceWithRelations } from '@/components/invoices/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { loadBasCatalog, type CatalogAccount } from '@/lib/bookkeeping/bas-catalog-client'
+import { createBeforeSend } from '@/lib/invoices/create-before-send'
+import { invoiceDateLock } from '@/lib/invoices/editor/details'
+import { preIssueRefusal } from '@/lib/invoices/editor/pre-issue-refusal'
+import { issuable } from '@/lib/invoices/issuable'
+import { readNextNumberPreview, type NextNumberPreview } from '@/lib/invoices/next-number-preview'
 import {
   EMAIL_PATTERN,
   exceedsInvoiceEmailRecipientLimit,
@@ -96,7 +101,26 @@ interface SendInvoiceDialogProps {
    * mail it themselves. Omitted when the caller already downloads it.
    */
   manualSuccessAction?: { label: string; onClick: () => void }
+  /**
+   * An unnumbered draft of a customer invoice: the confirm creates it first
+   * (lib/invoices/create-before-send.ts), then sends it, on one press. The
+   * dialog says which number it gets and asks the checks the send would
+   * refuse after the create (pre-issue-refusal) before anything is numbered.
+   */
+  createsInvoice?: boolean
+  /**
+   * The confirm may have changed the invoice without sending it (created but
+   * not sent, a series continued): the caller reads the invoice again.
+   */
+  onInvoiceChanged?: () => void
 }
+
+/** Refusals the dialog's body already states with their fix (the payee panel, the parties notice). */
+const REFUSALS_SHOWN_IN_BODY = new Set([
+  'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING',
+  'INVOICE_SEND_SELLER_ADDRESS_MISSING',
+  'INVOICE_SEND_BUYER_ADDRESS_MISSING',
+])
 
 export default function SendInvoiceDialog({
   open,
@@ -105,6 +129,8 @@ export default function SendInvoiceDialog({
   mode,
   onSuccess,
   manualSuccessAction,
+  createsInvoice = false,
+  onInvoiceChanged,
 }: SendInvoiceDialogProps) {
   const { toast } = useToast()
   const supabase = createClient()
@@ -115,6 +141,11 @@ export default function SendInvoiceDialog({
   const tCommon = useTranslations('common')
   const tVat = useTranslations('vat_treatment_notice')
   const tPay = useTranslations('invoice_editor_pay')
+  // The editor's sentences for the number, the checks before a create and a
+  // send that failed after it, and the invoice page's for a failed create.
+  const tShell = useTranslations('invoice_editor_shell')
+  const tEditor = useTranslations('invoice_editor')
+  const tDetail = useTranslations('invoice_detail')
   const locale = useLocale() as 'sv' | 'en'
   const isCreditNote = !!invoice.credited_invoice_id
   const isCreditRepair = isCreditNote && invoice.status === 'sent'
@@ -194,6 +225,13 @@ export default function SendInvoiceDialog({
   const [initAttempt, setInitAttempt] = useState(0)
   // A refused send says so in the footer, where the action is.
   const [submitError, setSubmitError] = useState<string | null>(null)
+  // createsInvoice: the number the invoice gets (null while it is read), the
+  // number this confirm gave it, and whether the failure above was the create.
+  const [numbering, setNumbering] = useState<NextNumberPreview | null>(null)
+  const [createdNumber, setCreatedNumber] = useState<string | null>(null)
+  const [createFailed, setCreateFailed] = useState(false)
+  // One confirm at a time: a second press while one runs does nothing.
+  const confirmingRef = useRef(false)
   // The proposed rows read as a table; "Ändra konteringen" turns them into
   // the editor. Extra copies sit behind "Fler alternativ".
   const [editingLines, setEditingLines] = useState(false)
@@ -273,6 +311,27 @@ export default function SendInvoiceDialog({
       ? invoicePartiesVerdict(invoice, invoice.customer, companySettings)
       : 'ok'
   const partiesRefused = partiesVerdict === 'seller_missing' || partiesVerdict === 'buyer_missing'
+  // The confirm still creates: an unnumbered draft this dialog has not numbered yet.
+  const createsOnConfirm = createsInvoice && !createdNumber
+  // What the send would refuse after the create had numbered the invoice,
+  // asked first in the editor's order (pre-issue-refusal): the invoice date
+  // where the send books on it, settings that did not load, and the issue
+  // step's own answer for this draft (issuable).
+  const createRefusal =
+    createsOnConfirm && isInitialized
+      ? preIssueRefusal({
+          documentType: invoice.document_type ?? 'invoice',
+          dateLock: shouldBookOnIssue
+            ? invoiceDateLock({
+                date: invoice.invoice_date,
+                lockedThrough: companySettings?.bookkeeping_locked_through,
+                periods: fiscalPeriods,
+              })
+            : null,
+          settingsUnknown: !companySettings,
+          refusalCode: companySettings ? (issuable(invoice, companySettings)?.code ?? null) : null,
+        })
+      : null
 
   useEffect(() => {
     if (!open) {
@@ -287,6 +346,9 @@ export default function SendInvoiceDialog({
       setValidatedCustomer(null)
       setPayeeRefused(false)
       setRetryAfterPayee(false)
+      setNumbering(null)
+      setCreatedNumber(null)
+      setCreateFailed(false)
       return
     }
 
@@ -412,6 +474,24 @@ export default function SendInvoiceDialog({
     }
   }, [open, mode, invoice.id])
 
+  // The number an unnumbered draft gets on this confirm, or where the series
+  // continues, read as the finalize dialog and the editor read it. Bounded:
+  // the confirm waits for the read, and one that fails leaves "Nästa lediga
+  // nummer" with the create itself as the source of truth.
+  useEffect(() => {
+    if (!open || !createsInvoice) return
+    let cancelled = false
+    fetch('/api/invoices/next-number?document_type=invoice', { signal: AbortSignal.timeout(5000) })
+      .then(async (response) => (response.ok ? readNextNumberPreview(await response.json()) : null))
+      .catch(() => null) // A preview only: the row says "Nästa lediga nummer" and the create gives the number.
+      .then((read) => {
+        if (!cancelled) setNumbering(read ?? { preview: null, continuation: null })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, createsInvoice])
+
   const proposedLines = useMemo(() => {
     if (!isInitialized || !shouldBookOnIssue) return []
 
@@ -533,8 +613,43 @@ export default function SendInvoiceDialog({
     if (mode === 'email' && attachmentsBusy) return
     if (payeeGap) return
     if (needsSwedishVatAcknowledgement && !swedishVatAcknowledged) return
+    if (createsOnConfirm && (numbering === null || createRefusal !== null)) return
+    if (confirmingRef.current) return
+    confirmingRef.current = true
     setIsSubmitting(true)
     setSubmitError(null)
+    setCreateFailed(false)
+
+    // createsInvoice: the create first, then the send below on the number it
+    // got. A press after a create whose send failed goes straight to the
+    // send (the number is known), so nothing is numbered twice.
+    let numbered: string | null = null
+    if (createsInvoice) {
+      const created = await createBeforeSend({
+        invoiceId: invoice.id,
+        invoiceNumber: createdNumber ?? invoice.invoice_number ?? null,
+        continuation: numbering?.continuation ?? null,
+        reread: readInvoiceNumber,
+      })
+      if (!created.ok) {
+        setCreateFailed(true)
+        setSubmitError(
+          getUserErrorMessage(created.error ?? new Error(`HTTP ${created.status}`), {
+            locale,
+            context: 'invoice',
+            statusCode: created.status || undefined,
+          }),
+        )
+        setIsSubmitting(false)
+        confirmingRef.current = false
+        // The series may have been saved, or another tab created it: the
+        // page shows the invoice as it stands.
+        onInvoiceChanged?.()
+        return
+      }
+      numbered = created.invoiceNumber
+      setCreatedNumber(created.invoiceNumber)
+    }
 
     try {
       const url = mode === 'email'
@@ -591,6 +706,8 @@ export default function SendInvoiceDialog({
         if (refusal?.error?.code === 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING') {
           setPayeeRefused(true)
           setIsSubmitting(false)
+          confirmingRef.current = false
+          if (numbered) onInvoiceChanged?.()
           return
         }
         throw new Error(await getResponseErrorMessage(response, 'invoice', locale))
@@ -666,9 +783,25 @@ export default function SendInvoiceDialog({
       }
     } catch (error) {
       setSubmitError(error instanceof Error ? getUserErrorMessage(error) : t('try_again'))
+      // Created but not sent: the invoice holds its number and the page shows it so.
+      if (numbered) onInvoiceChanged?.()
     }
 
     setIsSubmitting(false)
+    confirmingRef.current = false
+  }
+
+  // The invoice as it stands, for a create refused because it already holds
+  // a number (another tab, a double press): RLS and the company scope it.
+  const readInvoiceNumber = async () => {
+    if (!company?.id) return null
+    const { data } = await supabase
+      .from('invoices')
+      .select('status, invoice_number')
+      .eq('id', invoice.id)
+      .eq('company_id', company.id)
+      .maybeSingle()
+    return (data as { status: string; invoice_number: string | null } | null) ?? null
   }
 
   // The panel saved the payment details (the settings cache is refetched):
@@ -729,23 +862,77 @@ export default function SendInvoiceDialog({
     invoiceBookingMoment(companySettings) === 'payment' &&
     issueBooksDocument(invoice, companySettings)
 
-  // The footer's left (Stil v3): what the primary does, or why it failed.
+  // createsInvoice: why the confirm cannot create, in the editor's
+  // sentences. The payee panel and the parties notice in the body already
+  // say theirs, with the fix.
+  const createRefusalLine = !createRefusal
+    ? null
+    : createRefusal.kind === 'date_lock'
+      ? { title: tShell('toast_cannot_send_title'), message: tShell(`status_date_${createRefusal.lock}`) }
+      : createRefusal.kind === 'settings_unknown'
+        ? { title: tEditor('review_company_missing_title'), message: tEditor('review_company_missing_description') }
+        : REFUSALS_SHOWN_IN_BODY.has(createRefusal.code)
+          ? null
+          : {
+              title: tShell('toast_cannot_send_title'),
+              message: getUserErrorMessage({ error: { code: createRefusal.code } }, { locale, context: 'invoice' }),
+            }
+
+  // The footer's left (Stil v3): what the primary does, or why it failed. A
+  // send that failed after this confirm created the invoice says so in the
+  // editor's words: it is saved with its number and can be sent from here.
   const footerError = submitError
-    ? { title: t(isCreditNote ? 'credit_send_failed_title' : isQuote ? 'send_quote_failed_title' : 'send_failed_title'), message: submitError }
+    ? createFailed
+      ? { title: tDetail('finalize_failed_title'), message: submitError }
+      : createdNumber
+        ? { title: tShell('toast_saved_not_sent_title'), message: tShell('toast_saved_not_sent', { error: submitError }) }
+        : { title: t(isCreditNote ? 'credit_send_failed_title' : isQuote ? 'send_quote_failed_title' : 'send_failed_title'), message: submitError }
     : mode === 'email' && recipientError
       ? { title: null, message: recipientError }
-      : null
-  const consequence = !isInitialized
+      : createRefusalLine
+  const sendConsequence = !isInitialized
     ? null
     : mode === 'email'
       ? customerEmail
         ? t(shouldBookOnIssue ? 'consequence_email_book' : 'consequence_email', { email: customerEmail })
         : null
       : t(shouldBookOnIssue ? 'consequence_manual_book' : 'consequence_manual')
+  // createsInvoice: the number it gets, as the Nummer row states it.
+  const createNumber = numbering?.continuation?.number ?? numbering?.preview ?? null
+  // Convention 10, the whole outcome up front: created with its number, then
+  // where it goes, then what books. Where nothing books at the send, the
+  // editor's sentence for kontantmetoden or a deferred booking.
+  const consequence =
+    sendConsequence && createsOnConfirm
+      ? [
+          createNumber ? t('consequence_create', { number: createNumber }) : t('consequence_create_next'),
+          sendConsequence,
+          ...(shouldBookOnIssue
+            ? []
+            : [tShell(companySettings?.accounting_method === 'cash' ? 'confirm_voucher_cash' : 'confirm_voucher_deferred')]),
+        ].join(' ')
+      : sendConsequence
 
   const labelClass = 'text-[12px] font-medium leading-4 text-muted-foreground'
   const recipientRowClass = 'grid min-h-9 grid-cols-[7rem_minmax(0,1fr)_auto] items-center gap-x-4 border-b-hairline py-1.5'
   const emailTextRowClass = 'grid min-h-9 grid-cols-[7rem_minmax(0,1fr)] items-baseline gap-x-4 border-b-hairline py-2'
+  // The Nummer row of a confirm that creates: the number, or where the series
+  // continues, as the editor's confirm and the finalize dialog state it.
+  const numberRow = createsOnConfirm ? (
+    <div className={recipientRowClass}>
+      <dt className="text-muted-foreground">{tShell('confirm_row_number')}</dt>
+      <dd className="col-span-2 min-w-0 tabular-nums">
+        {numbering?.continuation
+          ? tShell('confirm_number_continues', {
+              number: numbering.continuation.number,
+              highest: numbering.continuation.highest,
+            })
+          : numbering?.preview
+            ? tShell('confirm_number_locks', { number: numbering.preview })
+            : tShell('confirm_number_next')}
+      </dd>
+    </div>
+  ) : null
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -842,6 +1029,14 @@ export default function SendInvoiceDialog({
               )
             )}
 
+            {/* A confirm that creates names the number first; by hand it is
+                the only row. data-ph-mask: the number is user data. */}
+            {mode !== 'email' && numberRow && (
+              <dl className="border-t-hairline text-[13px]" data-ph-mask="">
+                {numberRow}
+              </dl>
+            )}
+
             {/* Who gets it: the customer, then the fixed copies from the
                 settings and the customer card. Convention 7: why they are
                 fixed lives behind the "?". Under them what the email says,
@@ -849,6 +1044,7 @@ export default function SendInvoiceDialog({
             {mode === 'email' && (
               <div className="text-[13px]" data-ph-mask="">
                 <dl className="border-t-hairline">
+                  {numberRow}
                   <div className={recipientRowClass}>
                     <dt className="text-muted-foreground">{t('recipient_to_label')}</dt>
                     {/* break-all, not truncate: the whole address shows before the send. */}
@@ -990,7 +1186,9 @@ export default function SendInvoiceDialog({
                 )}
               </section>
             )}
-            {!showJournalPreview && explainText && (
+            {/* A confirm that creates says it in its consequence, in the
+                editor's sentence (convention 10), so not here as well. */}
+            {!showJournalPreview && explainText && !createsOnConfirm && (
               <p className="text-[13px] text-muted-foreground">{explainText}</p>
             )}
             {showJournalPreview && booksBeforePayment && (
@@ -1132,7 +1330,8 @@ export default function SendInvoiceDialog({
               payeeGap ||
               payeeRefused ||
               partiesRefused ||
-              (needsSwedishVatAcknowledgement && !swedishVatAcknowledged)
+              (needsSwedishVatAcknowledgement && !swedishVatAcknowledged) ||
+              (createsOnConfirm && (numbering === null || createRefusal !== null))
             }
             title={
               mode === 'email' && isSandbox
