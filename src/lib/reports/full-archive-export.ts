@@ -1801,6 +1801,10 @@ export const ARCHIVE_EXCLUDED_TABLES: Record<string, string> = {
   webhook_deliveries: 'automation delivery log',
   whatsapp_conversations:
     'WhatsApp bot conversation state (company_id is only a which-company pin); receipts live in document_attachments',
+  whatsapp_link_codes:
+    'one-time WhatsApp link codes (hashes, expire within days), secrets; the numbers they linked send receipts that live in document_attachments',
+  whatsapp_phone_links:
+    'which phone numbers send receipts to the company over WhatsApp (encrypted numbers, channel state); the receipts live in document_attachments',
   webhooks: 'automation config with signing secrets',
   woocommerce_connections: 'WooCommerce connection state (encrypted API secrets)',
   shopify_connections: 'Shopify connection state (encrypted API secrets)',

@@ -725,6 +725,48 @@ describe('POST /webhook', () => {
       expect(reply.body).toContain('Bolaget AB')
     })
 
+    it('binds a company code to the company: no person, no memberships read, the company named', async () => {
+      const { enqueue, findCall, calls } = mockSupabase()
+      enqueue({ data: null }) // no active link
+      enqueue({ data: { ok: true } }) // quota
+      enqueue({
+        data: {
+          id: 'code-2',
+          user_id: 'user-1',
+          company_id: 'company-7',
+          expires_at: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+          used_at: null,
+        },
+      }) // code lookup
+      enqueue({ data: { role: 'owner' } }) // the minter still keeps the books of company-7
+      enqueue({ data: { id: 'code-2' } }) // code claim
+      enqueue({ data: null }) // revoke by phone hash (never by user)
+      enqueue({ data: { id: 'link-10', user_id: null, company_id: 'company-7' } }) // link insert
+      enqueue({ data: { id: 'conv-10' } }) // conversation insert
+      enqueue({ data: null }) // content-free code-message row
+      enqueue({ data: { name: 'Kundens Bolag AB' } }) // company name
+
+      const response = await route.handler(
+        signedRequest(envelope({ messages: [textMessage('AC-7KP4QF7KP4')] })),
+      )
+      expect(response.status).toBe(200)
+
+      const [linkRow] = findCall('whatsapp_phone_links', 'insert') as [Record<string, unknown>]
+      expect(linkRow).toMatchObject({ user_id: null, company_id: 'company-7', created_by: 'user-1' })
+      // Of the member who made the code only their membership of company-7 is
+      // read: not their other companies, not their questions.
+      const membershipReads = calls.filter((c) => c.table === 'company_members' && c.method === 'eq' && c.args[0] === 'company_id')
+      expect(membershipReads.map((c) => c.args[1])).toEqual(['company-7'])
+      expect(calls.filter((c) => c.table === 'company_members' && c.method === 'select')).toHaveLength(1)
+
+      expect(sendTextMock).toHaveBeenCalledTimes(1)
+      const reply = sendTextMock.mock.calls[0][1]
+      expect(reply.template).toBe(TEMPLATE.m3Linked)
+      expect(reply.body).toContain('Kundens Bolag AB')
+      expect(reply.body).not.toContain('*inga frågor*')
+      expect(reply.body).not.toContain('standardföretag')
+    })
+
     it.each([
       ['names the words for the question list when the list reaches the person', 'c0000000-0000-4000-8000-000000000001', true, true],
       ['leaves the words out when the list is on for none of the person\'s companies', 'c0000000-0000-4000-8000-000000000002', false, true],

@@ -149,7 +149,9 @@ export async function askCompanyQuestion(
     stagedCount: number
   },
 ): Promise<AskCompanyQuestionOutcome> {
-  const options = await loadCompanyOptions(supabase, args.link.user_id)
+  // A company link has no person and so no companies to choose between: it
+  // gets the no-company answer below, never another company's name.
+  const options = args.link.user_id ? await loadCompanyOptions(supabase, args.link.user_id) : []
   if (options === null) return 'transient_error'
   if (options.length < 2) {
     // Genuinely degenerate (a real empty/1-length result, not a query error):
@@ -166,6 +168,8 @@ export async function askCompanyQuestion(
       .eq('conversation_id', args.conversation.id)
       .eq('processing_status', 'skipped')
       .eq('error_message', STAGED_AWAITING_COMPANY)
+    // A company link's customer has no login: the app is no help to them.
+    const noCompanyTemplate = args.link.user_id ? TEMPLATE.m19NoCompany : TEMPLATE.m19NoCompanyLink
     // One M19 per burst window (same idiom as the M17 rate-limit notice).
     const since = new Date(Date.now() - NO_OPTIONS_NOTICE_WINDOW_MS).toISOString()
     const { data: noticeSent } = await supabase
@@ -173,15 +177,15 @@ export async function askCompanyQuestion(
       .select('id')
       .eq('direction', 'outbound')
       .eq('conversation_id', args.conversation.id)
-      .eq('raw_payload->>template', TEMPLATE.m19NoCompany)
+      .eq('raw_payload->>template', noCompanyTemplate)
       .gte('created_at', since)
       .limit(1)
       .maybeSingle()
     if (!noticeSent) {
       await sendText(supabase, {
         to: args.to,
-        body: botCopy('sv').m19NoCompany(),
-        template: TEMPLATE.m19NoCompany,
+        body: args.link.user_id ? botCopy('sv').m19NoCompany() : botCopy('sv').m19NoCompanyLink(),
+        template: noCompanyTemplate,
         ...args.replyBase,
       })
     }
@@ -522,6 +526,8 @@ export async function applyCompanyChoice(
     replyBase: ReplyBase
   },
 ): Promise<CompanyChoiceResult> {
+  // A company link is never asked which company, so no choice of one is taken.
+  if (!args.link.user_id) return { ok: false, reason: 'already_applied' }
   const context = getContext(args.conversation)
   const options = context.company_options ?? []
   if (options.length === 0) return { ok: false, reason: 'already_applied' }

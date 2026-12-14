@@ -9,7 +9,10 @@ import {
   looksLikeLinkCode,
   hashLinkCode,
   mintLinkCode,
+  mintCompanyLinkCode,
+  MAX_COMPANY_CODES_PER_HOUR,
   consumeLinkCode,
+  createPhoneLink,
   lookupActiveLink,
 } from '@/extensions/general/whatsapp-inbox/lib/linking'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -49,6 +52,14 @@ describe('linking', () => {
       // 1, 0, I, O, L, U are excluded from the alphabet.
       expect(normalizeLinkCode('AC-7KP4Q1')).toBeNull()
       expect(normalizeLinkCode('AC-7KP4QO')).toBeNull()
+    })
+
+    it('reads the longer company code only with its prefix', () => {
+      expect(normalizeLinkCode('AC-7KP4QF7KP4')).toBe('AC-7KP4QF7KP4')
+      expect(normalizeLinkCode(' ac 7kp4qf7kp4 ')).toBe('AC-7KP4QF7KP4')
+      expect(normalizeLinkCode('7KP4QF7KP4')).toBeNull()
+      expect(normalizeLinkCode('AC-7KP4QF7KP')).toBeNull()
+      expect(normalizeLinkCode('AC-7KP4QF7KP1')).toBeNull()
     })
 
     it('rejects free text and wrong lengths', () => {
@@ -142,8 +153,144 @@ describe('linking', () => {
     })
   })
 
+  describe('mintLinkCode beside company codes', () => {
+    it('counts and burns only the person own codes, never a code minted for a company', async () => {
+      const { supabase, enqueue, calls } = createQueuedMockSupabase()
+      enqueue({ count: 0 })
+      enqueue({ data: null, error: null })
+      enqueue({ data: null, error: null })
+
+      await mintLinkCode(supabase as unknown as SupabaseClient, 'user-1')
+
+      const companyFilters = calls.filter(
+        (c) => c.table === 'whatsapp_link_codes' && c.method === 'is' && c.args[0] === 'company_id' && c.args[1] === null,
+      )
+      // One on the rate count, one on the burn.
+      expect(companyFilters).toHaveLength(2)
+    })
+  })
+
+  describe('mintCompanyLinkCode', () => {
+    it('mints a code for the company, valid seven days, and burns no other code', async () => {
+      const { supabase, enqueue, findCall, calls } = createQueuedMockSupabase()
+      enqueue({ count: 0 })
+      enqueue({ data: null, error: null })
+
+      const before = Date.now()
+      const minted = await mintCompanyLinkCode(supabase as unknown as SupabaseClient, {
+        userId: 'user-1',
+        companyId: 'company-1',
+      })
+
+      // Longer than a person's code: it lives for days, many at once.
+      expect(minted.code).toMatch(/^AC-[A-Z2-9]{10}$/)
+      expect(normalizeLinkCode(minted.code)).toBe(minted.code)
+      const ttlMs = new Date(minted.expiresAt).getTime() - before
+      expect(ttlMs).toBeGreaterThan(7 * 24 * 60 * 60 * 1000 - 5000)
+      expect(ttlMs).toBeLessThanOrEqual(7 * 24 * 60 * 60 * 1000 + 5000)
+
+      const [row] = findCall('whatsapp_link_codes', 'insert') as [Record<string, unknown>]
+      expect(row).toMatchObject({ user_id: 'user-1', company_id: 'company-1', code_hash: hashLinkCode(minted.code) })
+      expect(calls.some((c) => c.table === 'whatsapp_link_codes' && c.method === 'update')).toBe(false)
+    })
+
+    it('refuses past the hourly cap', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ count: MAX_COMPANY_CODES_PER_HOUR })
+      await expect(
+        mintCompanyLinkCode(supabase as unknown as SupabaseClient, { userId: 'user-1', companyId: 'company-1' }),
+      ).rejects.toBeInstanceOf(LinkCodeRateLimitError)
+    })
+  })
+
+  describe('createPhoneLink', () => {
+    it('binds a number to a company without a person, and leaves the maker own link alone', async () => {
+      const { supabase, enqueue, findCall, calls } = createQueuedMockSupabase()
+      enqueue({ data: null, error: null }) // revoke the same phone elsewhere
+      enqueue({ data: { id: 'link-9', user_id: null, company_id: 'company-1' }, error: null })
+      enqueue({ data: { id: 'conv-9' }, error: null })
+
+      const created = await createPhoneLink(supabase as unknown as SupabaseClient, {
+        userId: 'user-1',
+        phone: '46701234567',
+        companyId: 'company-1',
+      })
+
+      expect(created.conversationId).toBe('conv-9')
+      const [row] = findCall('whatsapp_phone_links', 'insert') as [Record<string, unknown>]
+      expect(row).toMatchObject({ user_id: null, company_id: 'company-1', created_by: 'user-1' })
+      // Only the phone's earlier link is revoked: never the maker's own.
+      const revokes = calls.filter((c) => c.table === 'whatsapp_phone_links' && c.method === 'update')
+      expect(revokes).toHaveLength(1)
+      expect(
+        calls.some((c) => c.table === 'whatsapp_phone_links' && c.method === 'eq' && c.args[0] === 'user_id'),
+      ).toBe(false)
+    })
+
+    it('binds a person own code to the person as before', async () => {
+      const { supabase, enqueue, findCall, calls } = createQueuedMockSupabase()
+      enqueue({ data: null, error: null })
+      enqueue({ data: null, error: null })
+      enqueue({ data: { id: 'link-1', user_id: 'user-1' }, error: null })
+      enqueue({ data: { id: 'conv-1' }, error: null })
+
+      await createPhoneLink(supabase as unknown as SupabaseClient, {
+        userId: 'user-1',
+        phone: '46701234567',
+        companyId: null,
+      })
+
+      const [row] = findCall('whatsapp_phone_links', 'insert') as [Record<string, unknown>]
+      expect(row.user_id).toBe('user-1')
+      expect(row).not.toHaveProperty('company_id')
+      expect(calls.filter((c) => c.table === 'whatsapp_phone_links' && c.method === 'update')).toHaveLength(2)
+    })
+  })
+
   describe('consumeLinkCode', () => {
     const futureExpiry = () => new Date(Date.now() + 5 * 60 * 1000).toISOString()
+
+    const companyCode = () => ({
+      id: 'code-2',
+      user_id: 'user-1',
+      company_id: 'company-1',
+      expires_at: futureExpiry(),
+      used_at: null,
+    })
+
+    it('returns the company of a code minted for one, while its minter keeps the books there', async () => {
+      const { supabase, enqueue, calls } = createQueuedMockSupabase()
+      enqueue({ data: companyCode() })
+      enqueue({ data: { role: 'member' } }) // the minter's membership of company-1
+      enqueue({ data: { id: 'code-2' } })
+
+      const result = await consumeLinkCode(supabase as unknown as SupabaseClient, 'AC-7KP4QF7KP4')
+      expect(result).toEqual({ userId: 'user-1', companyId: 'company-1' })
+      expect(
+        calls.some((c) => c.table === 'company_members' && c.method === 'eq' && c.args[0] === 'company_id' && c.args[1] === 'company-1'),
+      ).toBe(true)
+    })
+
+    it.each([
+      ['no longer a member', null],
+      ['only invoices', { role: 'invoicer' }],
+      ['only reads', { role: 'viewer' }],
+    ])('refuses a company code whose minter %s, and leaves it unclaimed', async (_name, membership) => {
+      const { supabase, enqueue, calls } = createQueuedMockSupabase()
+      enqueue({ data: companyCode() })
+      enqueue({ data: membership })
+
+      expect(await consumeLinkCode(supabase as unknown as SupabaseClient, 'AC-7KP4QF7KP4')).toBeNull()
+      expect(calls.some((c) => c.table === 'whatsapp_link_codes' && c.method === 'update')).toBe(false)
+    })
+
+    it('reports a failed membership read as transient', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: companyCode() })
+      enqueue({ data: null, error: { message: 'statement timeout' } })
+
+      expect(await consumeLinkCode(supabase as unknown as SupabaseClient, 'AC-7KP4QF7KP4')).toBe('transient_error')
+    })
 
     it('consumes a valid unused code', async () => {
       const { supabase, enqueue, findCall } = createQueuedMockSupabase()
@@ -151,7 +298,7 @@ describe('linking', () => {
       enqueue({ data: { id: 'code-1' } })
 
       const result = await consumeLinkCode(supabase as unknown as SupabaseClient, 'ac-7kp4qf')
-      expect(result).toEqual({ userId: 'user-1' })
+      expect(result).toEqual({ userId: 'user-1', companyId: null })
       const updateArgs = findCall('whatsapp_link_codes', 'update') as [Record<string, unknown>]
       expect(updateArgs[0].used_at).toBeTruthy()
     })
