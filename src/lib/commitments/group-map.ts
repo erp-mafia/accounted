@@ -244,7 +244,9 @@ export function mergeGroupMap(input: MergeInput): Omit<GroupMap, 'trees_due'> {
   for (const t of input.trees) {
     for (const n of t.tree.nodes) addNode({ key: n.key, kind: n.kind, name: n.name, org_number: n.org_number, country: n.country })
     for (const e of t.tree.edges) {
-      addSource(e.owner, e.owned, { kind: 'public', capital_pct: e.capital_pct, votes_pct: null, shares: e.shares, band: e.band, label: e.source, as_of: e.as_of, company_id: t.company_id, group_link_id: null })
+      // A register that names an owner without a count (SCB's group register) stores 0 shares: that is unknown, not none.
+      const shares = e.shares === 0 && e.capital_pct === null ? null : e.shares
+      addSource(e.owner, e.owned, { kind: 'public', capital_pct: e.capital_pct, votes_pct: null, shares, band: e.band, label: e.source, as_of: e.as_of, company_id: t.company_id, group_link_id: null })
     }
   }
 
@@ -306,6 +308,39 @@ export function mergeGroupMap(input: MergeInput): Omit<GroupMap, 'trees_due'> {
       if (entry.sources.length === 0) edgeSources.delete(k)
     }
   }
+
+  // A beneficial owner (a band from the register, no count) is about control, which runs through the
+  // company's owners: beside an owner with a known share, or a company that owns it, drawing it as one
+  // more owner would count the ownership twice. It stays when the bands are all the registers say.
+  const bandOnly = (e: { sources: GroupMapSource[] }) => e.sources.every((x) => x.kind === 'public' && x.capital_pct === null && x.shares === null && x.band !== null)
+  const into = new Map<string, string[]>()
+  for (const [key, e] of edgeSources) into.set(e.owned, [...(into.get(e.owned) ?? []), key])
+  for (const keys of into.values()) {
+    const owners = keys.map((k) => edgeSources.get(k)!)
+    const firmer = owners.some((e) => !bandOnly(e) && (e.sources.some((x) => x.capital_pct !== null || x.shares !== null || x.kind !== 'public') || nodes.get(e.owner)?.kind === 'company'))
+    if (!firmer) continue
+    for (const k of keys) if (bandOnly(edgeSources.get(k)!)) edgeSources.delete(k)
+  }
+
+  // A register that names a company's owner with no figure at all (SCB's group register names the
+  // group's top company as the owner of every company in it) says what the chain already shows: when
+  // that owner reaches the company through other links, the line would only draw it twice.
+  const figureless = (e: { sources: GroupMapSource[] }) => e.sources.every((x) => x.kind === 'public' && x.capital_pct === null && x.shares === null && !x.band)
+  const reachesWithout = (from: string, to: string, skip: string): boolean => {
+    const seen = new Set<string>([from])
+    const queue = [from]
+    while (queue.length > 0) {
+      const at = queue.shift()!
+      for (const [k, e] of edgeSources) {
+        if (k === skip || e.owner !== at || seen.has(e.owned)) continue
+        if (e.owned === to) return true
+        seen.add(e.owned)
+        queue.push(e.owned)
+      }
+    }
+    return false
+  }
+  for (const [k, e] of [...edgeSources]) if (figureless(e) && reachesWithout(e.owner, e.owned, k)) edgeSources.delete(k)
 
   let edges: GroupMapEdge[] = [...edgeSources.entries()].map(([key, e]) => {
     const sources = [...e.sources].sort((a, b) => sourceRank(a.kind) - sourceRank(b.kind))

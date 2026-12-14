@@ -35,13 +35,14 @@ const H2_CLASS = 'text-xs font-medium text-muted-foreground'
 const INSPECTOR_W = 340
 const INSPECTOR_ROOM = INSPECTOR_W + 24
 
-/** "25-50 %" or "> 50 %" from a register band; the band itself when it holds no number. */
+/** "25-50 %", "> 50 %" or "100 %" from a register band; the band itself when it holds no number. */
 function bandShort(band: string, t: ReturnType<typeof useTranslations>): string {
   // Only a band written in words ("Mer än 25 procent men högst 50 procent") has its limits in it; a bare code does not.
   if (!/procent|%/i.test(band)) return t('band')
   const nums = band.match(/\d+/g)
   if (nums && nums.length >= 2) return t('band_range', { from: nums[0], to: nums[1] })
-  if (nums && nums.length === 1) return t('band_over', { from: nums[0] })
+  // "100 %" is the whole of it; only "Mer än 25 %" is a floor.
+  if (nums && nums.length === 1) return /mer än|more than|över|over/i.test(band) ? t('band_over', { from: nums[0] }) : t('pct', { value: nums[0] })
   return t('band')
 }
 

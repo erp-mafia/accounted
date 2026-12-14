@@ -175,6 +175,56 @@ describe('mergeGroupMap', () => {
     expect(map.nodes.filter((n) => n.kind === 'person')).toHaveLength(2)
   })
 
+  it('reads a count of 0 from a register that names an owner without one as unknown', () => {
+    const map = mergeGroupMap(input({
+      trees: [tree(holding.id, [{ owner: 'org:5590002000', owned: 'org:5590001000', capital_pct: null, shares: 0, band: null, source: 'SCB', as_of: null }], [
+        { key: 'org:5590002000', kind: 'company', name: 'Moder AB', org_number: '5590002000', country: 'SE' },
+      ])],
+    }))
+    expect(map.edges[0]!.shares).toBeNull()
+  })
+
+  it('leaves out a beneficial owner beside an owner with a known share or a company that owns the company', () => {
+    const bo = { owner: 'person:erik exempel', owned: 'org:5590001000', capital_pct: null, shares: null, band: '100 %', source: 'Bolagsverket', as_of: null }
+    const nodes = [
+      { key: 'person:erik exempel', kind: 'person' as const, name: 'Erik Exempel', org_number: null, country: null },
+      { key: 'org:5590002000', kind: 'company' as const, name: 'Moder AB', org_number: '5590002000', country: 'SE' },
+    ]
+    const besideCompany = mergeGroupMap(input({ trees: [tree(holding.id, [{ owner: 'org:5590002000', owned: 'org:5590001000', capital_pct: null, shares: 0, band: null, source: 'SCB', as_of: null }, bo], nodes)] }))
+    expect(besideCompany.edges.map((e) => e.owner)).toEqual(['org:5590002000'])
+    expect(besideCompany.nodes.find((n) => n.key === 'person:erik exempel')).toBeUndefined()
+
+    const besideShare = mergeGroupMap(input({ trees: [tree(holding.id, [{ owner: 'person:anna exempel', owned: 'org:5590001000', capital_pct: 60, shares: null, band: null, source: 'AnnualReport', as_of: null }, bo], [...nodes, { key: 'person:anna exempel', kind: 'person' as const, name: 'Anna Exempel', org_number: null, country: null }])] }))
+    expect(besideShare.edges.map((e) => e.owner)).toEqual(['person:anna exempel'])
+  })
+
+  it('keeps the beneficial owners when the bands are all the registers say', () => {
+    const map = mergeGroupMap(input({
+      trees: [tree(holding.id, [
+        { owner: 'person:erik exempel', owned: 'org:5590001000', capital_pct: null, shares: null, band: 'Mer än 25 % men inte mer än 50 %', source: 'Bolagsverket', as_of: null },
+        { owner: 'person:anna exempel', owned: 'org:5590001000', capital_pct: null, shares: null, band: 'Mer än 50 % men inte mer än 75 %', source: 'Bolagsverket', as_of: null },
+      ], [
+        { key: 'person:erik exempel', kind: 'person', name: 'Erik Exempel', org_number: null, country: null },
+        { key: 'person:anna exempel', kind: 'person', name: 'Anna Exempel', org_number: null, country: null },
+      ])],
+    }))
+    expect(map.edges).toHaveLength(2)
+  })
+
+  it('leaves out a line with no figure when its owner already reaches the company through others', () => {
+    const map = mergeGroupMap(input({
+      trees: [tree(holding.id, [
+        { owner: 'org:5590001000', owned: 'org:5590003000', capital_pct: 90, shares: null, band: null, source: 'AnnualReport', as_of: null },
+        { owner: 'org:5590003000', owned: 'org:5590004000', capital_pct: 100, shares: null, band: null, source: 'AnnualReport', as_of: null },
+        { owner: 'org:5590001000', owned: 'org:5590004000', capital_pct: null, shares: 0, band: null, source: 'SCB', as_of: null },
+      ], [
+        { key: 'org:5590003000', kind: 'company', name: 'Dotter AB', org_number: '5590003000', country: 'SE' },
+        { key: 'org:5590004000', kind: 'company', name: 'Dotterdotter AB', org_number: '5590004000', country: 'SE' },
+      ])],
+    }))
+    expect(map.edges.map((e) => `${e.owner}>${e.owned}`).sort()).toEqual(['org:5590001000>org:5590003000', 'org:5590003000>org:5590004000'])
+  })
+
   it('draws a group link from the company that holds it, parent above, subsidiary below', () => {
     const map = mergeGroupMap(input({
       groupLinks: [
