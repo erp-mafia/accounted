@@ -17,7 +17,9 @@ vi.mock('@/lib/notifications/member-email', () => ({
   resolveCompanyAdminRecipients: (...args: unknown[]) => adminsMock(...args),
 }))
 
-import { newSince, runEmployeeReportsWaitingMail } from '../employee-reports-waiting-mail'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { EMPLOYEE_REPORTS_MAIL_AT_UTC, newWindow, runEmployeeReportsWaitingMail, scheduledRun } from '../employee-reports-waiting-mail'
 
 const mock = createQueuedMockSupabase()
 const client = mock.supabase as unknown as SupabaseClient
@@ -36,12 +38,33 @@ const company = (name = 'Bolaget AB', archived_at: string | null = null) => mock
 const settings = (rows: unknown[] = []) => mock.enqueue({ data: rows })
 const run = (now = TUESDAY) => runEmployeeReportsWaitingMail(client, log, now)
 
-describe('newSince', () => {
-  it('is the same time on the last working day: yesterday, Friday on a Monday, and before the holidays after them', () => {
-    expect(newSince(TUESDAY).toISOString()).toBe('2026-12-14T06:40:00.000Z')
-    expect(newSince(new Date('2026-12-14T06:40:00Z')).toISOString()).toBe('2026-12-11T06:40:00.000Z')
+describe('the window a run reads as new', () => {
+  const iso = (ms: number) => new Date(ms).toISOString()
+  const window = (now: string) => {
+    const { after, upTo } = newWindow(new Date(now))
+    return [iso(after), iso(upTo)]
+  }
+
+  it('runs from the last working day\'s scheduled moment to this one\'s: yesterday, Friday on a Monday, before the holidays after them', () => {
+    expect(window('2026-12-15T06:40:00Z')).toEqual(['2026-12-14T06:40:00.000Z', '2026-12-15T06:40:00.000Z'])
+    expect(window('2026-12-14T06:40:00Z')).toEqual(['2026-12-11T06:40:00.000Z', '2026-12-14T06:40:00.000Z'])
     // Monday 28 December: the last working day was Wednesday the 23rd.
-    expect(newSince(new Date('2026-12-28T06:40:00Z')).toISOString()).toBe('2026-12-23T06:40:00.000Z')
+    expect(window('2026-12-28T06:40:00Z')).toEqual(['2026-12-23T06:40:00.000Z', '2026-12-28T06:40:00.000Z'])
+  })
+
+  it('is the same whenever the run actually starts: late, a moment early, or again in the afternoon', () => {
+    const scheduled = window('2026-12-15T06:40:00Z')
+    expect(window('2026-12-15T06:47:31Z')).toEqual(scheduled)
+    expect(window('2026-12-15T06:39:58Z')).toEqual(scheduled)
+    expect(window('2026-12-15T15:00:00Z')).toEqual(scheduled)
+    // Well before its time it is still yesterday's run.
+    expect(scheduledRun(new Date('2026-12-15T02:00:00Z')).toISOString()).toBe('2026-12-14T06:40:00.000Z')
+  })
+
+  it('is scheduled at the time the code reads its window from', () => {
+    const vercel = JSON.parse(readFileSync(resolve(process.cwd(), 'vercel.json'), 'utf8')) as { crons: Array<{ path: string; schedule: string }> }
+    const job = vercel.crons.find((cron) => cron.path === '/api/salary/employee-reports/waiting-mail/cron')
+    expect(job?.schedule).toBe(`${EMPLOYEE_REPORTS_MAIL_AT_UTC.minute} ${EMPLOYEE_REPORTS_MAIL_AT_UTC.hour} * * 1-5`)
   })
 })
 
@@ -79,6 +102,21 @@ describe('runEmployeeReportsWaitingMail', () => {
     expect(mock.findCalls('employee_absence_requests', 'in')).toEqual([['status', ['pending', 'approving']]])
     expect(mock.findCalls('employee_worked_hours_reports', 'in')).toEqual([['status', ['pending', 'approving']]])
     expect(mock.findCalls('employee_pay_input_reports', 'in')).toEqual([['status', ['pending', 'approving']]])
+  })
+
+  it('a report made while the run was starting is new to the next run, never to both', async () => {
+    const LATE = new Date('2026-12-15T06:47:00Z')
+    const WHILE_STARTING = '2026-12-15T06:44:00Z'
+    // Today's late run sees it waiting, but it is not what is new.
+    waits([row('c1', WHILE_STARTING)])
+    expect(await run(LATE)).toMatchObject({ companies: 0, mails_sent: 0 })
+    // Tomorrow's run announces it.
+    waits([row('c1', WHILE_STARTING)])
+    company()
+    settings()
+    expect(await run(new Date('2026-12-16T06:41:00Z'))).toMatchObject({ companies: 1, mails_sent: 1 })
+    expect(sendMock).toHaveBeenCalledTimes(1)
+    expect(sendMock.mock.calls[0][0]).toMatchObject({ newCount: 1, day: '2026-12-16' })
   })
 
   it('mails nobody about reports that were waiting already at the last run', async () => {

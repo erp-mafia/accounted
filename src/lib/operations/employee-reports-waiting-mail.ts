@@ -9,7 +9,9 @@
  * in since the last working day's run, and the mail then says everything
  * that waits, by kind. So nobody is mailed about the same old report day
  * after day, and nothing is kept to know what was said: the window is read
- * off the calendar. A day the job did not run leaves that day's reports
+ * off the calendar and the job's own schedule, never off when a run happened
+ * to start, so a run that starts late neither skips a report nor announces
+ * one twice. A day the job did not run leaves that day's reports
  * unannounced; they still wait on their pages.
  *
  * A person who has switched their mail off (notification_settings
@@ -51,15 +53,29 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000
 /** Never further back than this, whatever the calendar holds. */
 const LONGEST_WINDOW_DAYS = 14
 
+/** When the job is scheduled, in UTC: the same time vercel.json and the Docker crontab hold (a test keeps them together). */
+export const EMPLOYEE_REPORTS_MAIL_AT_UTC = { hour: 6, minute: 40 } as const
+/** A run that starts this little before its time still is that time's run. */
+const EARLY_MS = 10 * 60 * 1000
+
+/** The scheduled moment the run at `now` is the run of: today's, or yesterday's for a run before it. */
+export function scheduledRun(now: Date): Date {
+  const { hour, minute } = EMPLOYEE_REPORTS_MAIL_AT_UTC
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hour, minute)
+  return new Date(now.getTime() >= today - EARLY_MS ? today : today - MS_PER_DAY)
+}
+
 /**
- * Since when a report is new to this run: the same time of day on the last
- * working day before today, which is when the run before this one was.
+ * The reports that are new to this run: made after the scheduled moment of
+ * the last working day's run, up to the scheduled moment of this one. One
+ * made after that, while this run was starting, is new to the next.
  */
-export function newSince(now: Date): Date {
-  const today = todayIsoStockholm(now)
+export function newWindow(now: Date): { after: number; upTo: number } {
+  const run = scheduledRun(now)
+  const day = todayIsoStockholm(run)
   let days = 1
-  while (days < LONGEST_WINDOW_DAYS && !isWorkday(addDaysIso(today, -days))) days += 1
-  return new Date(now.getTime() - days * MS_PER_DAY)
+  while (days < LONGEST_WINDOW_DAYS && !isWorkday(addDaysIso(day, -days))) days += 1
+  return { after: run.getTime() - days * MS_PER_DAY, upTo: run.getTime() }
 }
 
 interface WaitingRow {
@@ -93,16 +109,18 @@ export async function runEmployeeReportsWaitingMail(
   now: Date = new Date(),
 ): Promise<EmployeeReportsWaitingMailSummary> {
   const summary: EmployeeReportsWaitingMailSummary = { companies: 0, mails_sent: 0, mails_failed: 0, failed_companies: 0 }
-  const day = todayIsoStockholm(now)
+  // The day the run belongs to is its scheduled moment's, whenever it actually started.
+  const day = todayIsoStockholm(scheduledRun(now))
   if (!isWorkday(day)) return { ...summary, skipped: 'not_a_workday' }
-  const since = newSince(now).getTime()
+  const { after, upTo } = newWindow(now)
 
   const byCompany = new Map<string, { waiting: EmployeeReportsWaiting; newCount: number }>()
   for (const kind of KINDS) {
     for (const row of await waitingRows(supabase, kind)) {
       const company = byCompany.get(row.company_id) ?? { waiting: nothingWaiting(), newCount: 0 }
       company.waiting[kind.key] += 1
-      if (Date.parse(row.created_at) > since) company.newCount += 1
+      const made = Date.parse(row.created_at)
+      if (made > after && made <= upTo) company.newCount += 1
       byCompany.set(row.company_id, company)
     }
   }
