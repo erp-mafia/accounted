@@ -71,6 +71,8 @@ import { CAPABILITY } from '@/lib/entitlements/keys'
 import { isSaneDateString } from '@/lib/invariants'
 import { createLogger } from '@/lib/logger'
 import { packageStartRefusal } from '@/lib/modules/package-gate'
+import { getActor } from '@/lib/bookkeeping/actor-context'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
@@ -1234,7 +1236,7 @@ export async function decideEmployeeExpenseReport(
   const report = claimed.data
   if (claimStands(report.claim_state)) return approve()
 
-  const registered = await registerClaim(ctx, report, claim.data, stillOnTime)
+  const registered = await registerClaim(ctx, report, claim.data, stillOnTime, decision.review_shown === false)
   if (!registered.ok) {
     let released: EmployeeExpenseReportResult<DecidedReport> | null = null
     const outcome = await failedWriteOutcome({
@@ -1319,17 +1321,25 @@ async function registerClaim(
   report: DecidedReport,
   claim: RegisterExpenseClaimInput,
   stillOnTime: () => boolean,
+  /** One press on a proposed booking: the approver did not see the form. */
+  withoutReview: boolean,
 ): Promise<{ ok: true } | DecisionFailure> {
   if (!stillOnTime()) return { ok: false, code: 'EMPLOYEE_EXPENSE_REPORT_APPROVAL_TIMED_OUT' }
   try {
-    const outcome = await createExpenseClaim(ctx, {
-      ...claim,
-      employee_id: report.employee_id,
-      document_id: report.document_id ?? undefined,
-      inbox_item_id: undefined,
-      // The registration asks the same clock again right before it posts.
-      employee_expense_report: { id: report.id, claimed_at: report.decided_at ?? '', stillOnTime },
-    })
+    const register = () =>
+      createExpenseClaim(ctx, {
+        ...claim,
+        employee_id: report.employee_id,
+        document_id: report.document_id ?? undefined,
+        inbox_item_id: undefined,
+        // The registration asks the same clock again right before it posts.
+        employee_expense_report: { id: report.id, claimed_at: report.decided_at ?? '', stillOnTime },
+      })
+    // A one press is never stamped as a reviewed booking: a booking review
+    // rule that matches it refuses the registration (BOOKING_REVIEW_REQUIRED),
+    // the report is released, and the form is where it is approved.
+    const actor = withoutReview ? getActor() : undefined
+    const outcome = await (actor ? runWithActor({ ...actor, withoutReview: true }, register) : register())
     if (outcome.ok) return { ok: true }
     // The registration stopped itself at the same clock, right before it posted.
     if (outcome.code === 'EXPENSE_CLAIM_SAVE_FAILED' && !stillOnTime()) {

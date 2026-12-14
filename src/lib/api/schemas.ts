@@ -7149,6 +7149,10 @@ export const DecideEmployeeExpenseReportSchema = z.discriminatedUnion('decision'
     dimensions: CreateExpenseClaimSchema.shape.dimensions,
     reverse_charge: CreateExpenseClaimSchema.shape.reverse_charge,
     lines: CreateExpenseClaimSchema.shape.lines,
+    // False when the approver pressed once on a proposed booking, without the
+    // form: a booking review rule then stops the registration, as for every
+    // one click.
+    review_shown: z.boolean().optional(),
   }),
 ])
 

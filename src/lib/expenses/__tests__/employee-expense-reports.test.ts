@@ -52,6 +52,15 @@ vi.mock('@/lib/core/documents/document-service', () => ({
 vi.mock('@/lib/expenses/employee-receipt-rate-limit', () => ({
   checkEmployeeReceiptRateLimit: vi.fn(async () => ({ ok: true })),
 }))
+// Who is booking, and the mark a one press books under (withoutReview).
+const actorMock = vi.hoisted(() => ({ getActor: vi.fn(), runWithActor: vi.fn() }))
+vi.mock('@/lib/bookkeeping/actor-context', async (load) => ({
+  ...(await load<typeof import('@/lib/bookkeeping/actor-context')>()),
+  getActor: () => actorMock.getActor(),
+}))
+vi.mock('@/lib/bookkeeping/actor-context-node', () => ({
+  runWithActor: (actor: unknown, fn: () => Promise<unknown>) => actorMock.runWithActor(actor, fn),
+}))
 vi.mock('@/lib/expenses/expense-claim-actions', () => ({
   createExpenseClaim: vi.fn(),
 }))
@@ -1250,6 +1259,59 @@ describe('decideEmployeeExpenseReport', () => {
     expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
     // Never approved after a refusal.
     expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
+  })
+
+  describe('one press on a proposed booking (review_shown false)', () => {
+    const actor = { type: 'user', id: EMPLOYER_ID }
+    beforeEach(() => {
+      actorMock.getActor.mockReset().mockReturnValue(actor)
+      actorMock.runWithActor.mockReset().mockImplementation((_actor: unknown, fn: () => Promise<unknown>) => fn())
+    })
+
+    it('registers the claim as a booking nobody reviewed, with the same input as the form', async () => {
+      reads()
+      service.enqueue({ data: claimed })
+      registered()
+      service.enqueue({ data: approvedRow })
+      expect(await decide({ ...approval, review_shown: false })).toEqual(approved)
+      expect(actorMock.runWithActor).toHaveBeenCalledTimes(1)
+      expect(actorMock.runWithActor.mock.calls[0][0]).toEqual({ ...actor, withoutReview: true })
+      // The mark is the approval's: the claim's own input never carries it.
+      expect(vi.mocked(createExpenseClaim).mock.calls[0][1]).not.toHaveProperty('review_shown')
+      expect(vi.mocked(createExpenseClaim).mock.calls[0][1]).toMatchObject({ amount: 340, vat_amount: 19.25, expense_account: '5800' })
+    })
+
+    it('an approval made in the form is registered as the person reviewing it', async () => {
+      for (const reviewShown of [undefined, true]) {
+        reads()
+        service.enqueue({ data: claimed })
+        registered()
+        service.enqueue({ data: approvedRow })
+        expect(await decide({ ...approval, review_shown: reviewShown })).toEqual(approved)
+      }
+      expect(actorMock.runWithActor).not.toHaveBeenCalled()
+    })
+
+    it('a booking review rule that stops the one press releases the report and answers its own refusal', async () => {
+      reads()
+      service.enqueue({ data: claimed })
+      vi.mocked(createExpenseClaim).mockResolvedValueOnce({ ok: false, code: 'BOOKING_REVIEW_REQUIRED' })
+      service.enqueue({ data: { ...claimed, status: 'pending' } })
+      expect(await decide({ ...approval, review_shown: false })).toEqual({ ok: false, code: 'BOOKING_REVIEW_REQUIRED' })
+      // Claimed, then released: the report waits again, for the form.
+      expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
+      expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
+    })
+
+    it('registers plainly where no actor is bound (a door without one)', async () => {
+      actorMock.getActor.mockReturnValue(undefined)
+      reads()
+      service.enqueue({ data: claimed })
+      registered()
+      service.enqueue({ data: approvedRow })
+      expect(await decide({ ...approval, review_shown: false })).toEqual(approved)
+      expect(actorMock.runWithActor).not.toHaveBeenCalled()
+    })
   })
 
   it('a registration whose answer was lost approves the report: the database releases none that a registered claim names', async () => {

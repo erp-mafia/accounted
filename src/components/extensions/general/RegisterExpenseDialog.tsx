@@ -39,6 +39,7 @@ import {
 import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
 import type { InvoiceExtractionResult } from '@/types'
 import type { ReceiptReadingKept } from '@/lib/expenses/employee-expense-reports'
+import { employeeReportOpensWith } from '@/lib/expenses/employee-report-opens-with'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 
 // Who paid for the underlag out of their own pocket. The account rule (2893
@@ -178,15 +179,21 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
     setEmployeeName(reportEmployeeName)
     setDimensions({})
     if (reportId) {
-      // What it was for is the employee's own words. The date and the amount
-      // are the report's own, which the server kept from the reading only
-      // when they held (a day that exists and is not after today, an amount
-      // in kronor): never the reading's raw ones. The approver checks them
-      // against the receipt, and states them where the report has none.
-      // A report made with the receipt alone opens with the seller's name, as an inbox item does.
-      setDescription(reportDescription || data?.supplier?.name?.trim() || '')
-      setExpenseDate(reportDate || todayIsoStockholm())
-      setAmountInput(reportAmount != null && reportAmount > 0 ? formatAmountInput(reportAmount) : '')
+      // What a report opens with has one definition, which the booking
+      // proposed on the approver's row is made of too
+      // (lib/expenses/employee-report-opens-with.ts). The approver checks it
+      // against the receipt, and states what the report has none of.
+      const opens = employeeReportOpensWith({
+        description: reportDescription || null,
+        expense_date: reportDate || null,
+        amount_sek: reportAmount,
+        reading: (data ?? null) as ReceiptReadingKept | null,
+      })
+      setDescription(opens.description)
+      setExpenseDate(opens.expenseDate ?? todayIsoStockholm())
+      setAmountInput(opens.amount !== null ? formatAmountInput(opens.amount) : '')
+      setVatInput(opens.vatAmount != null && opens.vatAmount > 0 ? formatAmountInput(opens.vatAmount) : opens.vatAmount === 0 ? '0' : '')
+      setVatCase(opens.vatCase)
     }
   }, [open, item.id, data, readCurrency, reportId, reportEmployeeId, reportEmployeeName, reportDescription, reportDate, reportAmount])
 
