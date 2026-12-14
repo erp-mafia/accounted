@@ -20549,6 +20549,21 @@
     "switch_replaced": "Fetching has stopped: replaced by the new connection",
     "import_statements": "Import bank statements"
   },
+  "income_tax_filing": {
+    "title": "The income tax return at Skatteverket",
+    "intro": "This shows what Skatteverket has registered for the financial year. Skatteverket updates the status once a night.",
+    "roles": "The status can be fetched by whoever is sole signatory, managing director, tax return agent or read-only agent for the company at Skatteverket, through their own Skatteverket connection.",
+    "never_checked": "The status has not been fetched from Skatteverket yet.",
+    "none_listed": "Skatteverket has no return registered for the financial year.",
+    "status_with_date": "{status} {date}",
+    "status_sent_out": "Return form sent out",
+    "status_filed": "Return filed",
+    "status_final_tax": "Final tax decided",
+    "checked_at": "Fetched from Skatteverket {time}.",
+    "check_action": "Fetch status",
+    "check_failed": "The status could not be fetched.",
+    "connect_action": "Connect to Skatteverket"
+  },
   "skv_signing": {
     "awaiting_title": "Waiting for signature",
     "awaiting_description": "The declaration is locked at Skatteverket but not filed. It is filed only when you sign it with BankID on Skatteverket's site.",
