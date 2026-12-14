@@ -20603,7 +20603,21 @@
     "checked_at": "Hämtad från Skatteverket {time}.",
     "check_action": "Hämta status",
     "check_failed": "Statusen kunde inte hämtas.",
-    "connect_action": "Anslut till Skatteverket"
+    "connect_action": "Anslut till Skatteverket",
+    "send_intro": "Accounted kan lägga deklarationen som ett underlag i företagets eget utrymme hos Skatteverket. Det är ingen inlämning: deklarationen är inlämnad först när en behörig företrädare har granskat och skrivit under den med e-legitimation på Skatteverkets Mina sidor.",
+    "send_signers": "Skriva under får den som är behörig företrädare för företaget hos Skatteverket, till exempel firmatecknare som tecknar firman ensam, vd eller deklarationsombud. Den som företräder flera väljer företaget när den loggar in.",
+    "send_audit": "Skatteverket loggar varje anrop till tjänsten och sparar loggarna i upp till fem år.",
+    "send_replace": "Skickar du igen ersätter det nya underlaget det förra hos Skatteverket.",
+    "send_action": "Skicka till Skatteverket",
+    "send_failed": "Underlaget kunde inte skickas.",
+    "saved_at": "Underlaget sparades i företagets eget utrymme hos Skatteverket {time}. Deklarationen är inte inlämnad förrän den är underskriven.",
+    "sign_purpose": "Länken öppnar Skatteverkets Mina sidor. Där loggar en behörig företrädare in med e-legitimation, granskar underlaget och skriver under deklarationen.",
+    "sign_action": "Granska och skriv under på Mina sidor",
+    "no_link": "Skatteverket skickade ingen länk. Logga in på Mina sidor hos Skatteverket för att granska och skriva under deklarationen.",
+    "stale": "Bokföringen har ändrats sedan underlaget skickades. Skicka igen så att Skatteverket får de nya uppgifterna innan deklarationen skrivs under.",
+    "last_attempt_not_saved": "Det senaste försöket {time} sparades inte hos Skatteverket.",
+    "confirm_title": "Skicka igen?",
+    "confirm_action": "Skicka igen"
   },
   "skv_signing": {
     "awaiting_title": "Väntar på signering",
