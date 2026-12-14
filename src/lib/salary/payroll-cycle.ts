@@ -10,8 +10,10 @@
  *   calculate  the run is calculated on its current inputs
  *   approve    the run is approved; by the banking day before payday, so the
  *              pay can reach the employees on the day
+ *   payslips   the payslips are sent, before the pay: an employee who sees a
+ *              missed sick day or travel compensation on the payslip can say
+ *              so while the run can still be unapproved and calculated again
  *   pay        the net pay is paid out (paid_at)
- *   payslips   the payslips are sent
  *   agi        the arbetsgivardeklaration for the payout month is filed
  *              (agiPeriodFiled), the tax and avgifter paid by its day
  *   book       the run is booked
@@ -29,7 +31,7 @@ import { getAgiPaymentDueDate } from '@/lib/tax/deadline-config'
 import { runCalculationState, type RunCalculationState } from './calculation-state'
 import { defaultRunPaymentDate, nextRunPeriod, type RunPeriod } from './next-run-period'
 
-export const CYCLE_STEP_KEYS = ['inputs', 'calculate', 'approve', 'pay', 'payslips', 'agi', 'book'] as const
+export const CYCLE_STEP_KEYS = ['inputs', 'calculate', 'approve', 'payslips', 'pay', 'agi', 'book'] as const
 export type CycleStepKey = (typeof CYCLE_STEP_KEYS)[number]
 
 /** done; current: the step to take now; attention: waits on someone and holds the month up; upcoming: later. */
@@ -154,8 +156,9 @@ export function buildPayrollCycle(facts: CycleFacts): PayrollCycle {
     book: 'you',
   }
 
-  // The order a run moves in: payslips and AGI follow approval, booking
-  // follows payment; each may be done before the step listed above it.
+  // The order a run moves in: payslips, pay and AGI follow approval, booking
+  // follows payment; each may be done before the step listed above it (the
+  // pay never waits for the payslips).
   const nextStep = CYCLE_STEP_KEYS.find((key) => !done[key]) ?? null
   const steps: CycleStep[] = CYCLE_STEP_KEYS.map((key) => {
     let state: CycleStepState

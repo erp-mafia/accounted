@@ -78,6 +78,23 @@ describe('buildPayrollCycle', () => {
     expect(stateOf(cycle).approve).toBe('attention')
   })
 
+  it('approved: the payslips come before the pay, which never waits for them', () => {
+    const approved = run({ status: 'approved', calculation_params: {} })
+    const cycle = buildPayrollCycle(facts({ runs: [approved] }))
+    expect(cycle.steps.map((s) => s.key)).toEqual(['inputs', 'calculate', 'approve', 'payslips', 'pay', 'agi', 'book'])
+    expect(cycle.next_step).toBe('payslips')
+    expect(stateOf(cycle)).toMatchObject({ approve: 'done', payslips: 'current', pay: 'upcoming' })
+
+    const sent = buildPayrollCycle(facts({ runs: [{ ...approved, payslips: { sent: 4, failed: 0 } }] }))
+    expect(sent.next_step).toBe('pay')
+    expect(stateOf(sent)).toMatchObject({ payslips: 'done', pay: 'current' })
+
+    // Paid before the payslips went out: the pay is done, the payslips are next.
+    const paidFirst = buildPayrollCycle(facts({ today: '2026-12-23', runs: [{ ...approved, status: 'paid' }] }))
+    expect(stateOf(paidFirst)).toMatchObject({ pay: 'done', payslips: 'current' })
+    expect(paidFirst.next_step).toBe('payslips')
+  })
+
   it('after payment: payslips, AGI and booking remain, in that order', () => {
     const cycle = buildPayrollCycle(facts({ today: '2026-12-28', runs: [run({ status: 'paid', calculation_params: {}, payslips: { sent: 4, failed: 0 } })] }))
     expect(stateOf(cycle)).toMatchObject({ approve: 'done', pay: 'done', payslips: 'done', agi: 'current', book: 'upcoming' })
