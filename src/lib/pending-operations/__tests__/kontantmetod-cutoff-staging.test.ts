@@ -34,7 +34,7 @@ const PERIOD = {
   is_closed: false, locked_at: null,
 }
 
-function makeSupabase(rows: Record<string, unknown> = {}, errors: Record<string, { message: string }> = {}) {
+function makeSupabase(rows: Record<string, unknown> = {}, errors: Record<string, { message: string; code?: string }> = {}) {
   const tables: Record<string, unknown> = {
     fiscal_periods: PERIOD,
     company_settings: { accounting_method: 'cash', entity_type: 'enskild_firma' },
@@ -127,6 +127,14 @@ describe('prepareKontantmetodCutoffStaging', () => {
   it('is null for a period that is not the company\'s', async () => {
     expect(await prepareKontantmetodCutoffStaging(makeSupabase(), 'company-2', input())).toBeNull()
     expect(await prepareKontantmetodCutoffStaging(makeSupabase({ fiscal_periods: null }), 'company-1', input())).toBeNull()
+    expect(assessKontantmetodCutoff).not.toHaveBeenCalled()
+  })
+
+  // An agent that passes a period's name or year gets PERIOD_NOT_FOUND from
+  // the MCP tool, which points it to the period list, not "something went wrong".
+  it('is null for a period id that is no uuid', async () => {
+    const notUuid = { message: 'invalid input syntax for type uuid: "2025"', code: '22P02' }
+    expect(await prepareKontantmetodCutoffStaging(makeSupabase({}, { fiscal_periods: notUuid }), 'company-1', input())).toBeNull()
     expect(assessKontantmetodCutoff).not.toHaveBeenCalled()
   })
 

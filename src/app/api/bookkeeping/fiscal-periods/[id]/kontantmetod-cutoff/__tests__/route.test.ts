@@ -63,7 +63,7 @@ beforeEach(() => {
   requireAuthMock.mockResolvedValue({ user: { id: 'user-1', email: 'anna@example.se' }, supabase: mockSupabase, error: null })
   requireWritePermissionMock.mockResolvedValue({ ok: true })
   prepareMock.mockResolvedValue(PREPARED)
-  insertMock.mockResolvedValue({ row: { id: 'op-9' } })
+  insertMock.mockResolvedValue({ row: { id: 'op-9', created_at: '2026-12-15T10:00:00.123456+00:00' } })
   supersedeMock.mockResolvedValue([])
 })
 
@@ -125,7 +125,7 @@ describe('POST /api/bookkeeping/fiscal-periods/:id/kontantmetod-cutoff', () => {
     expect(supersedeMock).toHaveBeenCalledWith(
       serviceClient,
       'company-1',
-      { id: 'op-9', operationType: 'post_kontantmetod_cutoff', params: PREPARED.params, batchId: null },
+      { id: 'op-9', operationType: 'post_kontantmetod_cutoff', params: PREPARED.params, batchId: null, createdAt: '2026-12-15T10:00:00.123456+00:00' },
       { stager: { userId: 'user-1', actorType: 'user', actorId: null }, actorLabel: 'anna@example.se', channel: 'app' },
     )
   })

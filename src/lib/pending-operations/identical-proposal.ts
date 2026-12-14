@@ -61,12 +61,16 @@ export interface StagedProposal {
   params: Record<string, unknown>
   /** Set inside gnubok_stage_across_companies: a batch is its own proposal. */
   batchId: string | null
+  /** The row's created_at: only a twin staged before it is superseded. */
+  createdAt: string
 }
 
 /**
  * Reject the stager's older open operations that hold exactly `staged`'s
  * proposal: same company, type, stager and batch, identical params. Returns
  * the ids actually rejected (CAS on 'pending': one approved meanwhile stays).
+ * Only older ones: two twins staged at the same moment would otherwise each
+ * reject the other and leave none waiting.
  */
 export async function supersedeIdenticalProposals(
   supabase: SupabaseClient,
@@ -85,6 +89,7 @@ export async function supersedeIdenticalProposals(
       .eq('status', 'pending')
       .eq('user_id', stager.userId)
       .neq('id', staged.id)
+      .lt('created_at', staged.createdAt)
     // A key is its id, whichever type its older proposals carry (transaction-claims.ts).
     query = stager.actorId
       ? query.eq('actor_id', stager.actorId)

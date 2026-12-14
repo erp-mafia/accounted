@@ -76,7 +76,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       await supersedeIdenticalProposals(
         service,
         companyId,
-        { id: row.id, operationType: 'post_kontantmetod_cutoff', params: prepared.params, batchId: null },
+        { id: row.id, operationType: 'post_kontantmetod_cutoff', params: prepared.params, batchId: null, createdAt: row.created_at },
         { stager: { userId: user.id, actorType: 'user', actorId: null }, actorLabel: user.email ?? null, channel: 'app' },
       )
       return NextResponse.json({ data: { operation_id: row.id } })

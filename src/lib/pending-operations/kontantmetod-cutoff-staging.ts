@@ -180,6 +180,9 @@ export async function prepareKontantmetodCutoffStaging(
       .maybeSingle(),
   ])
 
+  // An id that is no uuid names no period (Postgres 22P02): the agent is sent
+  // to list the periods, as before the move.
+  if (periodError?.code === '22P02') return null
   // A failed read is no answer: neither "no such period" nor "not the cash method".
   if (periodError || settingsError) {
     throw new Error(

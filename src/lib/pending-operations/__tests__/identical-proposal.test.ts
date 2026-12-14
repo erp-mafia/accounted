@@ -4,17 +4,34 @@ import { supersedeIdenticalProposals } from '../identical-proposal'
 
 const STAGER = { userId: 'user-1', actorType: 'api_key', actorId: 'key-1' }
 const REPLACEMENT = { stager: STAGER, actorLabel: 'Claude (Anthropic)', channel: 'mcp' as const }
+const CREATED = '2026-12-15T10:00:00.123456+00:00'
 
 beforeEach(() => vi.clearAllMocks())
 
 describe('supersedeIdenticalProposals', () => {
+  // Two identical cut-offs staged at the same moment (two tabs, or an agent's
+  // parallel calls): each looking at every twin would reject the other and
+  // leave none waiting. Only a twin staged before this one is its to reject.
+  it('looks only at twins staged before this one', async () => {
+    const { supabase, findCalls } = createQueuedMockSupabase()
+
+    await supersedeIdenticalProposals(
+      supabase as never,
+      'company-1',
+      { id: 'op-new', operationType: 'post_kontantmetod_cutoff', params: { fiscal_period_id: 'fp-1' }, batchId: null, createdAt: CREATED },
+      REPLACEMENT,
+    )
+
+    expect(findCalls('pending_operations', 'lt')).toEqual([['created_at', CREATED]])
+  })
+
   it('reads nothing for a type where two identical proposals can be two real events', async () => {
     const { supabase, findCalls } = createQueuedMockSupabase()
 
     const ids = await supersedeIdenticalProposals(
       supabase as never,
       'company-1',
-      { id: 'op-new', operationType: 'create_voucher', params: { lines: [] }, batchId: null },
+      { id: 'op-new', operationType: 'create_voucher', params: { lines: [] }, batchId: null, createdAt: CREATED },
       REPLACEMENT,
     )
 
@@ -28,7 +45,7 @@ describe('supersedeIdenticalProposals', () => {
     await supersedeIdenticalProposals(
       supabase as never,
       'company-1',
-      { id: 'op-new', operationType: 'import_sie', params: {}, batchId: null },
+      { id: 'op-new', operationType: 'import_sie', params: {}, batchId: null, createdAt: CREATED },
       { ...REPLACEMENT, stager: { ...STAGER, actorType: 'mcp_oauth' } },
     )
 
@@ -46,7 +63,7 @@ describe('supersedeIdenticalProposals', () => {
     const ids = await supersedeIdenticalProposals(
       supabase as never,
       'company-1',
-      { id: 'op-new', operationType: 'import_sie', params: { filename: 'a.se', mappings: { '1930': '1930' }, note: undefined }, batchId: null },
+      { id: 'op-new', operationType: 'import_sie', params: { filename: 'a.se', mappings: { '1930': '1930' }, note: undefined }, batchId: null, createdAt: CREATED },
       REPLACEMENT,
     )
 
@@ -59,7 +76,7 @@ describe('supersedeIdenticalProposals', () => {
     await supersedeIdenticalProposals(
       supabase as never,
       'company-1',
-      { id: 'op-new', operationType: 'reverse_entry', params: { entry_id: 'e-1' }, batchId: 'batch-1' },
+      { id: 'op-new', operationType: 'reverse_entry', params: { entry_id: 'e-1' }, batchId: 'batch-1', createdAt: CREATED },
       REPLACEMENT,
     )
     expect(findCall('pending_operations', 'is')).toBeUndefined()
@@ -68,7 +85,7 @@ describe('supersedeIdenticalProposals', () => {
     await supersedeIdenticalProposals(
       other.supabase as never,
       'company-1',
-      { id: 'op-new', operationType: 'reverse_entry', params: { entry_id: 'e-1' }, batchId: null },
+      { id: 'op-new', operationType: 'reverse_entry', params: { entry_id: 'e-1' }, batchId: null, createdAt: CREATED },
       REPLACEMENT,
     )
     expect(other.findCalls('pending_operations', 'is')).toContainEqual(['batch_id', null])
@@ -91,7 +108,7 @@ describe('supersedeIdenticalProposals', () => {
     const ids = await supersedeIdenticalProposals(
       supabase as never,
       'company-1',
-      { id: 'op-new', operationType, params, batchId: null },
+      { id: 'op-new', operationType, params, batchId: null, createdAt: CREATED },
       REPLACEMENT,
     )
 
@@ -107,7 +124,7 @@ describe('supersedeIdenticalProposals', () => {
       supersedeIdenticalProposals(
         supabase as never,
         'company-1',
-        { id: 'op-new', operationType: 'reverse_entry', params: { entry_id: 'e-1' }, batchId: null },
+        { id: 'op-new', operationType: 'reverse_entry', params: { entry_id: 'e-1' }, batchId: null, createdAt: CREATED },
         REPLACEMENT,
       ),
     ).resolves.toEqual([])

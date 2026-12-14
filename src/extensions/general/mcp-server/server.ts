@@ -3202,7 +3202,7 @@ async function stagePendingOperation(
   const supersededTwins = await supersedeIdenticalProposals(
     supabase,
     companyId,
-    { id: data.id, operationType, params, batchId: currentStagingBatchId() },
+    { id: data.id, operationType, params, batchId: currentStagingBatchId(), createdAt: data.created_at },
     { stager, actorLabel: actor.label, channel: 'mcp' },
   )
 
