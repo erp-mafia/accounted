@@ -118,6 +118,57 @@ beforeEach(() => {
 })
 
 describe('planSupplierSettlement: what every door refuses', () => {
+  it('a resultatkonto as the payment account: 3740 would book the payment as income', async () => {
+    const { outcome, db } = await plan(invoice(), { paymentAccount: '3740', paymentDate: '2026-05-12' })
+
+    expect(outcome).toEqual({
+      ok: false,
+      code: 'SI_PAID_ACCOUNT_NOT_ALLOWED',
+      details: { payment_account: '3740' },
+    })
+    expect(db.supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('refuses every class from 3 to 8, and a class-9 account', async () => {
+    for (const account of ['3001', '4010', '5410', '6570', '7010', '8410', '9000']) {
+      expect((await plan(invoice(), { paymentAccount: account, paymentDate: '2026-05-12' })).outcome).toMatchObject({
+        ok: false,
+        code: 'SI_PAID_ACCOUNT_NOT_ALLOWED',
+      })
+    }
+  })
+
+  it('refuses 2440 itself: crediting the debt it clears leaves it open on a paid invoice', async () => {
+    expect((await plan(invoice(), { paymentAccount: '2440', paymentDate: '2026-05-12' })).outcome).toMatchObject({
+      ok: false,
+      code: 'SI_PAID_ACCOUNT_NOT_ALLOWED',
+    })
+  })
+
+  it('takes any balance-sheet account: bank, the tax account, and a debt when someone else paid', async () => {
+    for (const account of ['1930', '1910', '1630', '2893', '2018', '2820']) {
+      const { outcome } = await plan(invoice(), { paymentAccount: account, paymentDate: '2026-05-12' })
+      expect(outcome).toMatchObject({ ok: true, plan: { paymentAccount: account } })
+    }
+  })
+
+  it('edited rows still name any account: an ackord settles 2440 against 3995', async () => {
+    const db = client()
+    db.enqueue({ data: { accounting_method: 'accrual', last_supplier_payment_account: '1931' } })
+    db.enqueue({ data: [{ account_number: '2440' }, { account_number: '3995' }] })
+    db.enqueue({ data: [{ id: 'fp-1' }] })
+
+    const outcome = await planSupplierSettlement(db.ctx, invoice(), {
+      paymentDate: '2026-05-12',
+      lines: [
+        { account_number: '2440', debit_amount: 1000, credit_amount: 0 },
+        { account_number: '3995', debit_amount: 0, credit_amount: 1000 },
+      ],
+    })
+
+    expect(outcome).toMatchObject({ ok: true, plan: { linesPeriodId: 'fp-1', newStatus: 'paid' } })
+  })
+
   it('an amount above what is owed: 1500 on a remaining 1000 clears nothing', async () => {
     const { outcome, db } = await plan(invoice(), { amount: 1500, paymentDate: '2026-05-12' })
 

@@ -550,20 +550,37 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices/:id/mark-paid', ()
     it('an account outside the chart returns 400 and books nothing', async () => {
       const { supabase, calls } = accrualClient()
       mockServiceClient.mockReturnValue(supabase)
-      mockPaymentEntry.mockRejectedValueOnce(new AccountsNotInChartError(['9999']))
+      mockPaymentEntry.mockRejectedValueOnce(new AccountsNotInChartError(['1999']))
 
       const res = await markPaid(
-        makeRequest({ payment_date: '2026-05-12', payment_account: '9999' }),
+        makeRequest({ payment_date: '2026-05-12', payment_account: '1999' }),
         detailParams(),
       )
 
       expect(res.status).toBe(400)
       const body = await res.json()
       expect(body.error.code).toBe('ACCOUNTS_NOT_IN_CHART')
-      expect(body.error.details.account_numbers).toEqual(['9999'])
+      expect(body.error.details.account_numbers).toEqual(['1999'])
       // Strict-mode: no status flip, no payment row.
       expect(calls.some((c) => c.table === 'supplier_invoices' && c.method === 'update')).toBe(false)
       expect(calls.some((c) => c.table === 'supplier_invoice_payments' && c.method === 'insert')).toBe(false)
+    })
+
+    it('a resultatkonto returns 400 SI_PAID_ACCOUNT_NOT_ALLOWED and books nothing', async () => {
+      const { supabase, calls } = accrualClient()
+      mockServiceClient.mockReturnValue(supabase)
+
+      const res = await markPaid(
+        makeRequest({ payment_date: '2026-05-12', payment_account: '3740' }),
+        detailParams(),
+      )
+
+      expect(res.status).toBe(400)
+      const body = await res.json()
+      expect(body.error.code).toBe('SI_PAID_ACCOUNT_NOT_ALLOWED')
+      expect(body.error.details.payment_account).toBe('3740')
+      expect(mockPaymentEntry).not.toHaveBeenCalled()
+      expect(calls.some((c) => c.table === 'supplier_invoices' && c.method === 'update')).toBe(false)
     })
   })
 })

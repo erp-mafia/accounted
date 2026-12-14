@@ -154,6 +154,13 @@ describe('GET /api/supplier-invoices/[id]/mark-paid/preview', () => {
     expect((await parseJsonResponse<{ error: { code: string } }>(ahead)).body.error.code).toBe('PAYMENT_DATE_IN_FUTURE')
   })
 
+  it('refuses a resultatkonto as the payment account, as the POST refuses it', async () => {
+    enqueue({ data: roundedInvoice() })
+    const res = await GET(makeReq('amount=1234.56&payment_account=3740'), createMockRouteParams({ id: 'si-1' }))
+    expect(res.status).toBe(400)
+    expect((await parseJsonResponse<{ error: { code: string } }>(res)).body.error.code).toBe('SI_PAID_ACCOUNT_NOT_ALLOWED')
+  })
+
   it('shows the rows beside a bank row that may be this payment: the duplicate warning is the POST\'s', async () => {
     enqueue({ data: roundedInvoice({ registration_journal_entry_id: 'je-reg' }) })
     enqueue({ data: { accounting_method: 'accrual' } })
