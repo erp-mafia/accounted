@@ -9034,7 +9034,7 @@
     "finalize_dialog_number_label": "Fakturanummer",
     "finalize_dialog_desc": "Ett fakturanummer tilldelas och utkastet blir en faktura. Du kan skicka eller makulera den efteråt, men inte längre ta bort den.",
     "finalize_dialog_cancel": "Avbryt",
-    "finalize_dialog_confirm": "Granska & skapa",
+    "finalize_dialog_confirm": "Skapa faktura",
     "finalize_dialog_confirm_continue": "Fortsätt på {number}",
     "finalize_series_continues": "Det finns redan fakturor med nummer upp till {highest}, så fakturan får {number} och nummerserien fortsätter därifrån.",
     "finalized_toast_title": "Faktura skapad",

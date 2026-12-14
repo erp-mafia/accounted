@@ -9034,7 +9034,7 @@
     "finalize_dialog_number_label": "Invoice number",
     "finalize_dialog_desc": "An invoice number is assigned and the draft becomes an invoice. You can send or cancel it afterwards, but can no longer delete it.",
     "finalize_dialog_cancel": "Cancel",
-    "finalize_dialog_confirm": "Review & create",
+    "finalize_dialog_confirm": "Create invoice",
     "finalize_dialog_confirm_continue": "Continue at {number}",
     "finalize_series_continues": "Invoices numbered up to {highest} already exist, so this invoice gets {number} and the number series continues from there.",
     "finalized_toast_title": "Invoice created",
