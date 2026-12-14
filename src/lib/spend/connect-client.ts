@@ -170,7 +170,7 @@ export function sendSpendMasterData(
 export function fetchSpendExpenses(
   companyId: string,
   handle: string,
-  input: { limit?: number } = {},
+  input: { limit?: number; cursor?: string } = {},
   deps: SpendConnectDeps = {},
 ): Promise<SpendExpensesResponse> {
   return call<SpendExpensesResponse>('expenses', input, { companyId, handle }, deps)
