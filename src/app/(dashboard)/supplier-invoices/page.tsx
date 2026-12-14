@@ -500,6 +500,9 @@ export default function SupplierInvoicesPage() {
       return
     }
     if (invoiceId) {
+      // The rows on screen do not hold the invoice just registered, so they
+      // are not kept for the way back from it (lib/lists/last-read.ts).
+      wholeReadOnScreen.current = false
       router.push(`/supplier-invoices/${invoiceId}`)
       return
     }
