@@ -629,6 +629,12 @@ const LEDGER_SCAN_SANCTIONED = new Set([
   // from generateTrialBalance, and the resultatavslut is read on purpose as
   // the year's result (ÅRL 6 kap. 2 §, K3 6.3).
   'lib/bokslut/arsredovisning/equity-specification.ts',
+  // Lists each verifikat that books a result on a share-sale account, one
+  // sale per verifikat, for INK2S 4.7 (the company answers per sale). It
+  // leaves out the resultatavslut (result_closing_entry_ids) and the opening
+  // balance as the 'exclude-final' trial balance does, and blocks the file
+  // when the verifikat do not add up to that trial balance.
+  'lib/reports/ink2/share-sales.ts',
   // Recognises the year's deferred tax voucher by its accounts, the shape
   // commit_deferred_tax pins (a posted year_end voucher on 8940, 2240 and
   // 1370 only); it reads no amounts.

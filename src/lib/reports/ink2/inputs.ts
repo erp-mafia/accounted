@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
+import { isShareSaleAnswer, SHARE_SALE_ANSWERS, type ShareSaleAnswer } from './share-sale-answers'
 
 /**
  * What an aktiebolag or ekonomisk förening states for its INK2 that the books
@@ -38,6 +39,10 @@ export const INK2_INPUT_CODES = {
   '8026': { kind: 'amount', min: 0, max: MAX_AMOUNT },
   // 4.21 Pensionskostnader, Numeriskt_A.
   '8022': { kind: 'amount', min: -MAX_AMOUNT, max: MAX_AMOUNT },
+  // 4.7 e Kapitalvinst för beskattningsåret and 4.7 f Kapitalförlust som ska
+  // dras av, Numeriskt_B: confirmed when a share sale is taxed (./share-sales).
+  '7658': { kind: 'amount', min: 0, max: MAX_AMOUNT },
+  '7757': { kind: 'amount', min: 0, max: MAX_AMOUNT },
   // 1.16 Underlag för skattereduktion gåva (INK2, 2026P4 on, Numeriskt_10):
   // "Underlaget får uppgå till högst 800 000 kronor för ett kalenderår."
   '1581': {
@@ -70,19 +75,34 @@ export type Ink2FieldValues = Partial<Record<Ink2InputCode, true | number>>
 
 export interface Ink2DeclarationInputs {
   fieldValues: Ink2FieldValues
+  /**
+   * What each share sale sold, by the verifikat's journal entry id
+   * (ink2_declaration_inputs.share_sales, INK2S 4.7 and 4.8 a/c).
+   */
+  shareSales: Readonly<Record<string, ShareSaleAnswer>>
 }
 
-export const EMPTY_INK2_INPUTS: Ink2DeclarationInputs = { fieldValues: {} }
+export const EMPTY_INK2_INPUTS: Ink2DeclarationInputs = { fieldValues: {}, shareSales: {} }
 
 export const Ink2InputsBodySchema = z
   .object({
     // The codes to set, and null for a code to clear; codes left out keep their saved value.
-    field_values: z.record(
-      z.string().regex(FIELD_CODE, 'Fältkoden ska vara fyra siffror.'),
-      z.union([z.literal(true), z.number().int(), z.null()]),
-    ),
+    field_values: z
+      .record(
+        z.string().regex(FIELD_CODE, 'Fältkoden ska vara fyra siffror.'),
+        z.union([z.literal(true), z.number().int(), z.null()]),
+      )
+      .optional(),
+    // What a share sale sold, by the verifikat's journal entry id, and null to
+    // clear an answer; sales left out keep their saved answer.
+    share_sales: z
+      .record(z.string().uuid('Försäljningen anges med verifikatets id.'), z.union([z.enum(SHARE_SALE_ANSWERS), z.null()]))
+      .optional(),
   })
   .strict()
+  .refine((body) => body.field_values !== undefined || body.share_sales !== undefined, {
+    message: 'Ange field_values eller share_sales.',
+  })
 
 export type Ink2InputsBody = z.infer<typeof Ink2InputsBodySchema>
 
@@ -135,24 +155,36 @@ export function validateInk2Inputs(values: Record<string, true | number>): Ink2I
  * The answer to whether the årsbokslut or årsredovisning was prepared with an
  * uppdragstagare: true (8040), false (8041) or null when not answered.
  */
-export function preparedWithUppdragstagare(inputs: Ink2DeclarationInputs): boolean | null {
+export function preparedWithUppdragstagare(inputs: Pick<Ink2DeclarationInputs, 'fieldValues'>): boolean | null {
   return upplysningAnswer(inputs.fieldValues, 'uppdragstagare')
 }
 
 /** The answer to whether the årsredovisning has been föremål för revision: true (8044), false (8045) or null. */
-export function auditedAnswer(inputs: Ink2DeclarationInputs): boolean | null {
+export function auditedAnswer(inputs: Pick<Ink2DeclarationInputs, 'fieldValues'>): boolean | null {
   return upplysningAnswer(inputs.fieldValues, 'revision')
 }
 
-function parseRow(row: { field_values: unknown } | null): Ink2DeclarationInputs {
-  if (!row || !row.field_values || typeof row.field_values !== 'object') return EMPTY_INK2_INPUTS
+/** The saved answers per share sale; an answer this version does not know is left out. */
+function parseShareSales(value: unknown): Record<string, ShareSaleAnswer> {
+  const answers: Record<string, ShareSaleAnswer> = {}
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return answers
+  for (const [entryId, answer] of Object.entries(value as Record<string, unknown>)) {
+    if (isShareSaleAnswer(answer)) answers[entryId] = answer
+  }
+  return answers
+}
+
+function parseRow(row: { field_values: unknown; share_sales?: unknown } | null): Ink2DeclarationInputs {
+  if (!row) return EMPTY_INK2_INPUTS
   const fieldValues: Ink2FieldValues = {}
-  for (const [code, value] of Object.entries(row.field_values as Record<string, unknown>)) {
-    if (code in INK2_INPUT_CODES && (value === true || typeof value === 'number')) {
-      fieldValues[code as Ink2InputCode] = value
+  if (row.field_values && typeof row.field_values === 'object') {
+    for (const [code, value] of Object.entries(row.field_values as Record<string, unknown>)) {
+      if (code in INK2_INPUT_CODES && (value === true || typeof value === 'number')) {
+        fieldValues[code as Ink2InputCode] = value
+      }
     }
   }
-  return { fieldValues }
+  return { fieldValues, shareSales: parseShareSales(row.share_sales) }
 }
 
 /**
@@ -171,23 +203,31 @@ function storedValues(row: { field_values: unknown } | null): Record<string, tru
 /** Postgres and PostgREST codes for a table that is not there yet: code ships before its migration. */
 const MISSING_TABLE = new Set(['42P01', 'PGRST205', '42703'])
 
+/** Postgres's code for a column that is not there yet (share_sales, 20261214113917). */
+const MISSING_COLUMN = '42703'
+
 /** The company's inputs for the räkenskapsår; the empty set when nothing is saved yet. */
 export async function loadInk2Inputs(
   supabase: SupabaseClient,
   companyId: string,
   fiscalPeriodId: string,
 ): Promise<Ink2DeclarationInputs> {
-  const { data, error } = await supabase
-    .from('ink2_declaration_inputs')
-    .select('field_values')
-    .eq('company_id', companyId)
-    .eq('fiscal_period_id', fiscalPeriodId)
-    .maybeSingle()
+  const read = (columns: string) =>
+    supabase
+      .from('ink2_declaration_inputs')
+      .select(columns)
+      .eq('company_id', companyId)
+      .eq('fiscal_period_id', fiscalPeriodId)
+      .maybeSingle()
+  let { data, error } = await read('field_values, share_sales')
+  // Before the share_sales column reaches the database the other inputs
+  // still read: the sales are then unanswered.
+  if (error?.code === MISSING_COLUMN) ({ data, error } = await read('field_values'))
   if (error) {
     if (error.code && MISSING_TABLE.has(error.code)) return EMPTY_INK2_INPUTS
     throw new Error(`Failed to load INK2 inputs: ${error.message}`)
   }
-  return parseRow(data as { field_values: unknown } | null)
+  return parseRow(data as { field_values: unknown; share_sales?: unknown } | null)
 }
 
 /** The saved values with `patch` applied: a value sets its code, null clears it, the rest stay. */
@@ -210,45 +250,78 @@ export type Ink2InputsPatchResult =
   | { ok: true; inputs: Ink2DeclarationInputs }
   | { ok: false; reason: 'invalid'; issues: Ink2InputIssue[] }
   | { ok: false; reason: 'conflict' }
+  /** Answers about share sales before the share_sales column reaches the database. */
+  | { ok: false; reason: 'not_ready' }
+
+/** The saved answers with `patch` applied: an answer sets its sale, null clears it, the rest stay. */
+export function applyShareSalesPatch(
+  saved: Readonly<Record<string, ShareSaleAnswer>>,
+  patch: Readonly<Record<string, ShareSaleAnswer | null>>,
+): Record<string, ShareSaleAnswer> {
+  const next: Record<string, ShareSaleAnswer> = { ...saved }
+  for (const [entryId, answer] of Object.entries(patch)) {
+    // The column keys a verifikat by its id as Postgres writes a uuid: lower case.
+    const key = entryId.toLowerCase()
+    if (answer === null) delete next[key]
+    else next[key] = answer
+  }
+  return next
+}
 
 /**
- * Apply `patch` to the räkenskapsår's inputs, in the caller's name. The
- * codes a caller leaves out keep their value, so the year-end card and the
- * INK2 page each write only their own codes. The write is conditional on the
- * row read (updated_at, or no row yet), so a write that landed in between is
- * re-read and the patch applied again, never overwritten from a stale copy.
- * The rules are checked on the result: at most one box of a pair.
+ * Apply `patch` (field codes) and `shareSalesPatch` (answers per share sale)
+ * to the räkenskapsår's inputs, in the caller's name. The codes and sales a
+ * caller leaves out keep their value, so the year-end card and the INK2 page
+ * each write only their own. The write is conditional on the row read
+ * (updated_at, or no row yet), so a write that landed in between is re-read
+ * and the patch applied again, never overwritten from a stale copy. The rules
+ * are checked on the result: at most one box of a pair. share_sales is
+ * written only by a patch that answers a sale, so the other inputs save
+ * before its column reaches the database.
  */
 export async function patchInk2Inputs(
   supabase: SupabaseClient,
   companyId: string,
   fiscalPeriodId: string,
   userId: string,
-  patch: Ink2InputsBody['field_values'],
+  patch: Readonly<Record<string, true | number | null>>,
+  shareSalesPatch: Readonly<Record<string, ShareSaleAnswer | null>> = {},
 ): Promise<Ink2InputsPatchResult> {
+  const answersSales = Object.keys(shareSalesPatch).length > 0
+  let columns = 'field_values, share_sales'
   for (let attempt = 0; attempt < PATCH_ATTEMPTS; attempt++) {
-    const { data: row, error: readError } = await supabase
-      .from('ink2_declaration_inputs')
-      .select('field_values, updated_at')
-      .eq('company_id', companyId)
-      .eq('fiscal_period_id', fiscalPeriodId)
-      .maybeSingle()
+    const readRow = () =>
+      supabase
+        .from('ink2_declaration_inputs')
+        .select(`${columns}, updated_at`)
+        .eq('company_id', companyId)
+        .eq('fiscal_period_id', fiscalPeriodId)
+        .maybeSingle()
+    let { data: row, error: readError } = await readRow()
+    if (readError?.code === MISSING_COLUMN && columns !== 'field_values') {
+      if (answersSales) return { ok: false, reason: 'not_ready' }
+      columns = 'field_values'
+      ;({ data: row, error: readError } = await readRow())
+    }
     if (readError) throw new Error(`Failed to load INK2 inputs: ${readError.message}`)
-    const current = row as { field_values: unknown; updated_at: string } | null
+    const current = row as { field_values: unknown; share_sales?: unknown; updated_at: string } | null
     const next = applyInk2InputsPatch(storedValues(current), patch)
     // The rules hold for the codes this version knows; an unknown stored one rides along.
     const issues = validateInk2Inputs(
       Object.fromEntries(Object.entries(next).filter(([code]) => code in INK2_INPUT_CODES)),
     )
     if (issues.length > 0) return { ok: false, reason: 'invalid', issues }
+    const values = answersSales
+      ? { field_values: next, share_sales: applyShareSalesPatch(parseShareSales(current?.share_sales), shareSalesPatch) }
+      : { field_values: next }
 
     if (!current) {
       const { data, error } = await supabase
         .from('ink2_declaration_inputs')
-        .insert({ company_id: companyId, fiscal_period_id: fiscalPeriodId, field_values: next, updated_by: userId })
-        .select('field_values')
+        .insert({ company_id: companyId, fiscal_period_id: fiscalPeriodId, ...values, updated_by: userId })
+        .select(columns)
         .single()
-      if (!error) return { ok: true, inputs: parseRow(data as { field_values: unknown }) }
+      if (!error) return { ok: true, inputs: parseRow(data as unknown as { field_values: unknown; share_sales?: unknown }) }
       // Another write created the row first: read it and apply the patch to it.
       if (error.code === '23505') continue
       throw error
@@ -256,13 +329,13 @@ export async function patchInk2Inputs(
 
     const { data, error } = await supabase
       .from('ink2_declaration_inputs')
-      .update({ field_values: next, updated_by: userId })
+      .update({ ...values, updated_by: userId })
       .eq('company_id', companyId)
       .eq('fiscal_period_id', fiscalPeriodId)
       .eq('updated_at', current.updated_at)
-      .select('field_values')
+      .select(columns)
     if (error) throw error
-    const written = (data ?? []) as Array<{ field_values: unknown }>
+    const written = (data ?? []) as unknown as Array<{ field_values: unknown; share_sales?: unknown }>
     if (written.length === 1) return { ok: true, inputs: parseRow(written[0]) }
     // Another write changed the row since it was read: read it again.
   }

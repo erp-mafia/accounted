@@ -61,7 +61,7 @@ describe('patchInk2DeclarationInputs', () => {
     enqueue({ data: null }) // read: no row
     enqueue({ data: { field_values: { '8040': true } } }) // insert
     const outcome = await patchInk2DeclarationInputs(ctx, PERIOD.id, { field_values: { '8040': true, '8041': null } })
-    expect(outcome).toEqual({ ok: true, data: { fieldValues: { '8040': true } } })
+    expect(outcome).toEqual({ ok: true, data: { fieldValues: { '8040': true }, shareSales: {} } })
     expect(findCall('ink2_declaration_inputs', 'insert')?.[0]).toEqual({
       company_id: 'company-1',
       fiscal_period_id: PERIOD.id,
@@ -76,7 +76,7 @@ describe('patchInk2DeclarationInputs', () => {
     enqueue({ data: { field_values: { '8041': true, '8045': true, '9999': 7 }, updated_at: 't1' } })
     enqueue({ data: [{ field_values: { '8040': true, '8045': true, '9999': 7 } }] })
     const outcome = await patchInk2DeclarationInputs(ctx, PERIOD.id, { field_values: { '8040': true, '8041': null } })
-    expect(outcome).toEqual({ ok: true, data: { fieldValues: { '8040': true, '8045': true } } })
+    expect(outcome).toEqual({ ok: true, data: { fieldValues: { '8040': true, '8045': true }, shareSales: {} } })
     expect(findCall('ink2_declaration_inputs', 'update')?.[0]).toEqual({
       field_values: { '8045': true, '9999': 7, '8040': true },
       updated_by: 'user-1',
@@ -91,7 +91,7 @@ describe('patchInk2DeclarationInputs', () => {
     enqueue({ data: { field_values: { '8040': true }, updated_at: 't2' } })
     enqueue({ data: [{ field_values: { '8040': true, '8045': true } }] })
     const outcome = await patchInk2DeclarationInputs(ctx, PERIOD.id, { field_values: { '8045': true } })
-    expect(outcome).toEqual({ ok: true, data: { fieldValues: { '8040': true, '8045': true } } })
+    expect(outcome).toEqual({ ok: true, data: { fieldValues: { '8040': true, '8045': true }, shareSales: {} } })
     expect(findCalls('ink2_declaration_inputs', 'update')[1]?.[0]).toEqual({
       field_values: { '8040': true, '8045': true },
       updated_by: 'user-1',
@@ -105,7 +105,7 @@ describe('patchInk2DeclarationInputs', () => {
     enqueue({ data: { field_values: { '8045': true }, updated_at: 't1' } })
     enqueue({ data: [{ field_values: { '8045': true, '8040': true } }] })
     const outcome = await patchInk2DeclarationInputs(ctx, PERIOD.id, { field_values: { '8040': true } })
-    expect(outcome).toEqual({ ok: true, data: { fieldValues: { '8045': true, '8040': true } } })
+    expect(outcome).toEqual({ ok: true, data: { fieldValues: { '8045': true, '8040': true }, shareSales: {} } })
   })
 
   it('answers CONFLICT when other writes keep landing', async () => {
@@ -118,5 +118,61 @@ describe('patchInk2DeclarationInputs', () => {
       ok: false,
       code: 'CONFLICT',
     })
+  })
+
+  it('saves answers per share sale under the lower-case verifikat id, keeping the saved answers and codes', async () => {
+    periodAndForm()
+    enqueue({
+      data: { field_values: { '8041': true }, share_sales: { 'aa000000-0000-4000-8000-000000000001': 'naringsbetingad' }, updated_at: 't1' },
+    })
+    enqueue({
+      data: [
+        {
+          field_values: { '8041': true },
+          share_sales: {
+            'aa000000-0000-4000-8000-000000000001': 'naringsbetingad',
+            'bb000000-0000-4000-8000-00000000000b': 'kapitalplacering',
+          },
+        },
+      ],
+    })
+    const outcome = await patchInk2DeclarationInputs(ctx, PERIOD.id, {
+      share_sales: { 'BB000000-0000-4000-8000-00000000000B': 'kapitalplacering' },
+    })
+    expect(outcome).toEqual({
+      ok: true,
+      data: {
+        fieldValues: { '8041': true },
+        shareSales: {
+          'aa000000-0000-4000-8000-000000000001': 'naringsbetingad',
+          'bb000000-0000-4000-8000-00000000000b': 'kapitalplacering',
+        },
+      },
+    })
+    expect(findCall('ink2_declaration_inputs', 'update')?.[0]).toEqual({
+      field_values: { '8041': true },
+      share_sales: {
+        'aa000000-0000-4000-8000-000000000001': 'naringsbetingad',
+        'bb000000-0000-4000-8000-00000000000b': 'kapitalplacering',
+      },
+      updated_by: 'user-1',
+    })
+  })
+
+  it('answers CONFLICT for a share sale answer before the share_sales column is migrated, and saves field codes without it', async () => {
+    periodAndForm()
+    enqueue({ data: null, error: { code: '42703', message: 'column ink2_declaration_inputs.share_sales does not exist' } })
+    expect(
+      await patchInk2DeclarationInputs(ctx, PERIOD.id, { share_sales: { 'aa000000-0000-4000-8000-000000000001': 'annat' } }),
+    ).toMatchObject({ ok: false, code: 'CONFLICT' })
+
+    reset()
+    periodAndForm()
+    enqueue({ data: null, error: { code: '42703', message: 'column ink2_declaration_inputs.share_sales does not exist' } })
+    enqueue({ data: { field_values: {}, updated_at: 't1' } })
+    enqueue({ data: [{ field_values: { '8040': true } }] })
+    const outcome = await patchInk2DeclarationInputs(ctx, PERIOD.id, { field_values: { '8040': true } })
+    expect(outcome).toEqual({ ok: true, data: { fieldValues: { '8040': true }, shareSales: {} } })
+    expect(findCall('ink2_declaration_inputs', 'update')?.[0]).toEqual({ field_values: { '8040': true }, updated_by: 'user-1' })
   })
 })
