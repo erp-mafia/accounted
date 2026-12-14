@@ -291,6 +291,10 @@
     {
       "path": "/api/health/cron-runs/cron",
       "schedule": "7-59/10 * * * *"
+    },
+    {
+      "path": "/api/commitments/group-map/prefetch/cron",
+      "schedule": "23 * * * *"
     }
   ]
 }
