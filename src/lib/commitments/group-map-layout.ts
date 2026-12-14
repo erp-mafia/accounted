@@ -27,7 +27,7 @@ const TRACK = 16
 const LABEL_RISE = 22
 /** Lines into one card closer than this put every other share a row higher, so two never overlap. */
 const LABEL_ROOM = 64
-const LABEL_STEP = 16
+const LABEL_STEP = 18
 
 export interface LayoutNode {
   key: string
