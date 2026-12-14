@@ -77,6 +77,10 @@ describe('the walk on the booking screen', () => {
     expect(walkHook).not.toMatch(/const \{[^}]*\brows\b[^}]*\} = read/)
   })
 
+  it("keeps J, K and Esc off a row opened with an account or a proposal picked in Bankrader's picker", () => {
+    expect(SCREEN_SRC).toContain('const [touched, setTouched] = useState(account !== null || picked)')
+  })
+
   it('knows where a row opens only once the rows, their documents, their suggestions and the ledger have answered', () => {
     const settled = ROWS_SRC.slice(ROWS_SRC.indexOf('const settled ='), ROWS_SRC.indexOf('return {', ROWS_SRC.indexOf('const settled =')))
     for (const part of [

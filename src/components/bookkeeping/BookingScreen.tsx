@@ -104,8 +104,9 @@ export function BookingScreen({ transaction, account, found, foundFailed = false
 
   // Opened from Att bokföra or Bankrader: the screen steps through Att
   // bokföra's bank rows (J, K, Esc) until the person types, and Bokför opens
-  // the next one.
-  const [touched, setTouched] = useState(false)
+  // the next one. A row opened with an account or a proposal already picked
+  // (Bankrader's picker) counts as typed in: a key must not drop that pick.
+  const [touched, setTouched] = useState(account !== null || picked)
   const walk = useBookingWalk(transaction && !transaction.journal_entry_id && canWrite ? transaction.id : null, back, backHref)
   const walking = walk.position !== null
   useEffect(() => {
