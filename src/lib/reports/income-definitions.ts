@@ -23,7 +23,9 @@
  *     booked; a closed year's filed figures come from
  *     gnubok_preview_arsredovisning.
  *   - Rounding. The income statement is exact to the öre; the årsredovisning
- *     rounds to whole kronor and INK2R truncates them (SFL 22 kap. 1 §).
+ *     rounds to whole kronor and INK2R truncates them (SKV 294: "Samtliga
+ *     belopp i räkenskapsschemats balans- och resultaträkning ska anges i
+ *     hela kronor").
  *
  * Account numbers are strings; ranges compare lexicographically, exactly as
  * the K2 mapper always has.

@@ -50,6 +50,7 @@ import { isForeignHolder } from './foreign-holders'
 import { ku31Statements, type KuStatementsPdfData } from './ku-statements'
 import { loadKuBorttag, loadKuWithdrawals, recordKuFile, type KuCarried, type KuWithdrawal } from './ku-file-identifiers'
 import { buildKu31Xml, KU31_INCOME_YEAR, KU31_SCHEMA_VERSION, validateKu31File, type Ku31FileInput, type Ku31Recipient } from './ku31-xml'
+import { loadRegisteredRepayments, registeredRepaymentSv } from './repayment-reporting'
 
 export const KU31_PROGRAM_NAME = 'Accounted'
 
@@ -102,6 +103,13 @@ export interface Ku31Status {
   contact: { name: string | null; phone: string | null; email: string | null }
   last_generated_at: string | null
   blockers: Ku31Blocker[]
+  /**
+   * What the file leaves out without blocking it: a minskning av
+   * aktiekapitalet för återbetalning registered in the year, which
+   * Skatteverket wants on KU31 (without indragning) or KU32 (inlösen) and
+   * Accounted does not report yet (KU31_REPAYMENT_NOT_INCLUDED).
+   */
+  warnings: Ku31Blocker[]
   ready: boolean
 }
 
@@ -146,10 +154,11 @@ async function yearRecipients(ctx: OperationContext, dividends: readonly Dividen
 }
 
 export async function loadKu31Status(ctx: OperationContext, year: number): Promise<Ku31Status> {
-  const [all, settings, derivation] = await Promise.all([
+  const [all, settings, derivation, repayments] = await Promise.all([
     loadDividends(ctx.supabase, ctx.companyId),
     loadKu31Settings(ctx, year),
     famansDerivationFor(ctx, year),
+    loadRegisteredRepayments(ctx, year),
   ])
   const ofYear = all.filter((d) => yearOf(d) === year)
   const reportable = ofYear.filter((d) => d.status === 'booked' || d.status === 'paid')
@@ -244,6 +253,7 @@ export async function loadKu31Status(ctx: OperationContext, year: number): Promi
     contact: { name: settings?.contact_name ?? null, phone: settings?.contact_phone ?? null, email: settings?.contact_email ?? null },
     last_generated_at: settings?.last_generated_at ?? null,
     blockers,
+    warnings: repayments.map((r) => ({ code: 'KU31_REPAYMENT_NOT_INCLUDED', message_sv: registeredRepaymentSv(r) })),
     ready: blockers.length === 0,
   }
 }

@@ -17,12 +17,14 @@ import {
 } from '@/components/reports/DeclarationRutaRow'
 import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import { Ink2ConfirmedFigures } from '@/components/reports/Ink2ConfirmedFigures'
+import { Ink2ShareSales } from '@/components/reports/Ink2ShareSales'
 import {
   ink2PensionTaxRows,
   ink2ResultRows,
   ink2sBuildingRows,
   ink2sDeficitRows,
   ink2sSchablonintaktRows,
+  ink2sShareSaleRows,
   ink2sSplitAdjustmentRows,
   type INK2Declaration,
 } from '@/lib/reports/ink2/types'
@@ -36,6 +38,7 @@ import { downloadFile, RENDERED_DOWNLOAD_TIMEOUT_MS } from '@/lib/browser/downlo
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { DeclarationWarnings } from '@/components/reports/DeclarationWarnings'
 import { Ink2OutsideFileNotice } from '@/components/reports/Ink2OutsideFileNotice'
+import { IncomeTaxSkatteverketStatus } from '@/components/reports/IncomeTaxSkatteverketStatus'
 
 export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodId: string; ownerTaxHref?: string | null }) {
   const t = useTranslations('reports')
@@ -157,6 +160,10 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
 
       {/* Warnings */}
       <DeclarationWarnings warnings={data.warnings} companyInfo={data.companyInfo} />
+
+      {/* What Skatteverket has registered for the year (Inkomstdeklaration
+          2-4 API): nothing renders while that API is off here. */}
+      <IncomeTaxSkatteverketStatus periodId={periodId} />
 
       {/* Assets section */}
       <section>
@@ -294,8 +301,11 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
             Här fylls bara de punkter som visas nedan i: årets resultat, de
             justeringar som sparats i bokslutet (nedskrivningar av finansiella
             tillgångar på 4.3b och utdelningar på 4.5b), schablonintäkten på
-            periodiseringsfonder (punkt 4.6a) och uppräkningen av återförda
-            fonder som sattes av före 2021 (punkt 4.6d). Schablonintäkten räknas
+            periodiseringsfonder (punkt 4.6a), uppräkningen av återförda
+            fonder som sattes av före 2021 (punkt 4.6d) och försäljningar av
+            aktier och andelar (punkt 4.7 a, b, e och f samt 4.8 a och c för en
+            handelsbolagsandel) efter vad företaget angett att det sålde.
+            Schablonintäkten räknas
             på fonderna vid årets ingång, även för brutet, förkortat och förlängt
             räkenskapsår. När en av dem inte kan räknas ut står det som en
             varning ovan. Punkt 4.14a är det underskott som angetts i
@@ -359,6 +369,9 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
               {ink2sSplitAdjustmentRows(data.ink2s).filter((row) => row.code === '4.6d').map((row) => (
                 <DeclarationRutaRow key={row.field} code={row.code} label={row.label} amount={row.amount} />
               ))}
+              {ink2sShareSaleRows(data.ink2s).map((row) => (
+                <DeclarationRutaRow key={row.field} code={row.code} label={row.label} amount={row.amount} />
+              ))}
               {ink2sBuildingRows(data.ink2s).map((row) => (
                 <DeclarationRutaRow key={row.field} code="4.9" label={row.label} amount={row.amount} />
               ))}
@@ -379,6 +392,15 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
               ))}
             </tfoot>
           </Table>
+          {(data.shareSales?.sales.length ?? 0) > 0 && (
+            <div className="mt-6 text-sm text-muted-foreground">
+              <Ink2ShareSales
+                periodId={data.fiscalYear.id}
+                shareSales={data.shareSales}
+                onSaved={() => setRetryKey((key) => key + 1)}
+              />
+            </div>
+          )}
           <div className="mt-6 text-sm text-muted-foreground">
             <Ink2ConfirmedFigures
               periodId={data.fiscalYear.id}

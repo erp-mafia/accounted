@@ -1,5 +1,6 @@
 import type { ArsredovisningUpplysningar } from './arsredovisning-upplysningar'
 import type { Ink2ConfirmedFigure } from './confirmed-figures'
+import type { Ink2ShareSales } from './share-sales'
 import type { EntityType } from '@/types'
 
 /**
@@ -128,6 +129,12 @@ export interface INK2SRutor {
   '7754': number  // 4.5c Andra ej skattepliktiga intäkter
   '7654': number  // 4.6a Schablonintäkt på periodiseringsfonder vid beskattningsårets ingång
   '7673': number  // 4.6d Uppräknat belopp vid återföring av periodiseringsfond
+  '7755': number  // 4.7a Avyttring av delägarrätter: bokförd vinst
+  '7656': number  // 4.7b Avyttring av delägarrätter: bokförd förlust
+  '7658': number  // 4.7e Kapitalvinst för beskattningsåret
+  '7757': number  // 4.7f Kapitalförlust som ska dras av
+  '7758': number  // 4.8a Andel i handelsbolag: bokförd intäkt/vinst (a sold andel)
+  '7660': number  // 4.8c Andel i handelsbolag: bokförd kostnad/förlust (a sold andel)
   '7763': number  // 4.14a Outnyttjat underskott från föregående beskattningsår
   '7671': number  // 4.14b Reduktion av outnyttjat underskott: beloppsspärr, ackord eller konkurs
   '7672': number  // 4.14c Reduktion av outnyttjat underskott: koncernbidragsspärr m.m. (även i punkt 1.2, INK2 7114)
@@ -180,6 +187,27 @@ export function ink2sSplitAdjustmentRows(
     ['7652', '4.3b', 'Nedskrivning av finansiella tillgångar'],
     ['7753', '4.5b', 'Utdelning'],
     ['7673', '4.6d', 'Uppräknat belopp vid återföring av periodiseringsfond'],
+  ] as const)
+    .filter(([field]) => ink2s[field] > 0)
+    .map(([field, code, label]) => ({ field, code, label, amount: ink2s[field] }))
+}
+
+/**
+ * INK2S 4.7 a, b, e and f and 4.8 a and c as the form names them
+ * (Skatteverket's labels, Swedish in every locale): the sales of aktier,
+ * andra delägarrätter and handelsbolagsandelar (./share-sales); only the rows
+ * with an amount.
+ */
+export function ink2sShareSaleRows(
+  ink2s: Pick<INK2SRutor, '7755' | '7656' | '7658' | '7757' | '7758' | '7660'>,
+): { field: '7755' | '7656' | '7658' | '7757' | '7758' | '7660'; code: string; label: string; amount: number }[] {
+  return ([
+    ['7755', '4.7a', 'Avyttring av delägarrätter: bokförd vinst'],
+    ['7656', '4.7b', 'Avyttring av delägarrätter: bokförd förlust'],
+    ['7658', '4.7e', 'Kapitalvinst för beskattningsåret'],
+    ['7757', '4.7f', 'Kapitalförlust som ska dras av'],
+    ['7758', '4.8a', 'Andel i handelsbolag: bokförd intäkt/vinst'],
+    ['7660', '4.8c', 'Andel i handelsbolag: bokförd kostnad/förlust'],
   ] as const)
     .filter(([field]) => ink2s[field] > 0)
     .map(([field, code, label]) => ({ field, code, label, amount: ink2s[field] }))
@@ -303,6 +331,12 @@ export interface INK2Declaration {
    * proposal from the books and the confirmed amount, which alone is filed.
    */
   confirmedFigures: Ink2ConfirmedFigure[]
+  /**
+   * INK2S 4.7 (and 4.8 a/c): each verifikat that books a result on a
+   * share-sale account, with the company's answer to what was sold, and 4.7 e
+   * and f to confirm when a sale is taxed (./share-sales).
+   */
+  shareSales: Ink2ShareSales
   /** The SKV269 edition whose field table the file follows, e.g. '2026P4' (field-table.ts). */
   fieldTableEdition: string
   warnings: string[]

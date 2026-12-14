@@ -30,7 +30,11 @@ vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => {
 })
 
 import type { ExtensionContext } from '@/lib/extensions/types'
+import { RAML_UTKAST_GET } from '@/tests/fixtures/skatteverket-momsdeklaration'
 import { skatteverketExtension } from '../index'
+import { asSkvUnavailable } from '../lib/api-client'
+import { VAT_LOCKED_UNANSWERED_SV } from '../lib/vat-submit'
+import { NO_ANSWER } from './skv-no-answer-fixture'
 
 /** The write-role gate reads company_members; this caller is a member. */
 function memberSupabase() {
@@ -126,6 +130,45 @@ describe('direct VAT declaration lock audit', () => {
 
     expect(response.status).toBe(409)
     expect(mockWriteSkatteverketAudit).not.toHaveBeenCalled()
+    expect(ctx.settings.set).not.toHaveBeenCalled()
+  })
+
+  // MOMS-08: the chain's lock step. A lock with no answer in time may have
+  // been made; GET /utkast says whether it was (`last`).
+  it('a lock with no answer in time, made all the same, says so and where to sign: 504, nothing stored', async () => {
+    mockSkvRequest
+      .mockRejectedValueOnce(asSkvUnavailable(NO_ANSWER[0][1]())) // las: no answer
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ...RAML_UTKAST_GET, last: true }) }) // utkast read
+    const ctx = makeContext()
+    const response = await lockRoute().handler(
+      new Request(
+        'https://test.local/api/extensions/ext/skatteverket/declaration/lock?redovisare=165560000000&redovisningsperiod=202606',
+        { method: 'PUT' },
+      ),
+      ctx,
+    )
+
+    expect(response.status).toBe(504)
+    await expect(response.json()).resolves.toEqual({ error: VAT_LOCKED_UNANSWERED_SV, locked_without_link: true })
+    expect(mockSkvRequest.mock.calls[1].slice(3, 5)).toEqual(['GET', '/utkast/165560000000/202606'])
+    expect(ctx.settings.set).not.toHaveBeenCalled()
+  })
+
+  it('a lock with no answer in time, not made, answers as before: Skatteverket did not answer', async () => {
+    mockSkvRequest
+      .mockRejectedValueOnce(asSkvUnavailable(NO_ANSWER[0][1]())) // las: no answer
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => RAML_UTKAST_GET }) // utkast read: not locked
+    const ctx = makeContext()
+    const response = await lockRoute().handler(
+      new Request(
+        'https://test.local/api/extensions/ext/skatteverket/declaration/lock?redovisare=165560000000&redovisningsperiod=202606',
+        { method: 'PUT' },
+      ),
+      ctx,
+    )
+
+    expect(response.status).toBe(503)
+    await expect(response.json()).resolves.toMatchObject({ code: 'SKATTEVERKET_UNAVAILABLE' })
     expect(ctx.settings.set).not.toHaveBeenCalled()
   })
 })

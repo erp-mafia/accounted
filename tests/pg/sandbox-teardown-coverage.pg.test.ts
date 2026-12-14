@@ -42,6 +42,9 @@ const LATE_DAYS =
 const PAY_INPUTS =
   'a pay input names its pay type (never deleted, only switched off) and, when late, the later salary run that pays it (20261211130000); both go in the same companies cascade, where the NO ACTION check runs after the cascade removed the referrer'
 
+const PAY_INPUT_REPORTS =
+  'a tillägg an employee reported names its pay type (never deleted, only switched off; 20261214153917); both go in the same companies cascade, where the NO ACTION check runs after the cascade removed the referrer'
+
 const REFUSED_ON_PURPOSE: Record<string, string> = {
   'arsredovisning_submissions.annual_report_version_id':
     'a filing sent to Bolagsverket; its WORM trail outranks a demo teardown',
@@ -82,6 +85,7 @@ const REFUSED_ON_PURPOSE: Record<string, string> = {
   'salary_worked_days.carried_to_run_id': LATE_DAYS,
   'salary_pay_inputs.carried_to_run_id': PAY_INPUTS,
   'salary_pay_inputs.pay_type_id': PAY_INPUTS,
+  'employee_pay_input_reports.pay_type_id': PAY_INPUT_REPORTS,
   'share_register_events.counterparty_party_id': BOLAGET_REGISTERS,
   'share_register_events.from_party_id': BOLAGET_REGISTERS,
   'share_register_events.share_class_id': BOLAGET_REGISTERS,

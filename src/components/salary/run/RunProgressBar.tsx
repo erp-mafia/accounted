@@ -13,6 +13,10 @@ interface RunProgressBarProps {
   // rail only knows generated/submitted and would mark the step done before
   // Skatteverket has the signed declaration.
   agiState: AgiFilingState
+  // Skicka lönebesked is the page's next step (lib/salary/payslips/send-first.ts).
+  // Otherwise the payslips that are not done never name the current step on a
+  // phone: the page's button is the pay, the booking or the AGI.
+  payslipsFirst: boolean
 }
 
 const STATUS_RANK: Record<string, number> = {
@@ -33,7 +37,7 @@ const STATUS_RANK: Record<string, number> = {
  */
 export function RunProgressBar(props: RunProgressBarProps) {
   const t = useTranslations('salary_run')
-  const { run, isCalculated, agiState } = props
+  const { run, isCalculated, agiState, payslipsFirst } = props
   const rank = STATUS_RANK[run.status] ?? 0
   const deliveries = run.payslip_deliveries_summary
 
@@ -65,15 +69,18 @@ export function RunProgressBar(props: RunProgressBarProps) {
       label: t('rail_approve'),
       state: rank > 1 ? 'done' : run.status === 'review' && calculationDone ? 'active' : 'upcoming',
     },
-    {
-      key: 'pay',
-      label: t('rail_pay'),
-      state: rank > 2 ? 'done' : run.status === 'approved' ? 'active' : 'upcoming',
-    },
+    // Payslips before the pay (lib/salary/payroll-cycle.ts): sent first, an
+    // employee can point out a missed sick day before the money leaves. The
+    // pay is open from approval all the same and never waits for them.
     {
       key: 'payslips',
       label: t('rail_payslips'),
       state: payslipsDone ? 'done' : payslipsAvailable ? 'active' : 'upcoming',
+    },
+    {
+      key: 'pay',
+      label: t('rail_pay'),
+      state: rank > 2 ? 'done' : run.status === 'approved' ? 'active' : 'upcoming',
     },
     {
       key: 'book',
@@ -88,7 +95,9 @@ export function RunProgressBar(props: RunProgressBarProps) {
   ]
 
   const doneCount = steps.filter(s => s.state === 'done').length
-  const activeStep = steps.find(s => s.state === 'active')
+  const activeStep = payslipsFirst
+    ? steps.find(s => s.key === 'payslips')
+    : (steps.find(s => s.state === 'active' && s.key !== 'payslips') ?? steps.find(s => s.state === 'active'))
 
   // The one exception line, if any. A payslip that failed to go out is the
   // employer's to resend; an AGI parked at Skatteverket waits on something

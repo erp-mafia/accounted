@@ -265,6 +265,15 @@ export function filesIncomeReturn(entityType: EntityType): LegalFormProfile['fil
 }
 
 /**
+ * Whether the form's duty to file an inkomstdeklaration depends on its income
+ * (SFL 30 kap. 4 § 2-4), so the company answers whether it files one
+ * (company_settings.income_return_required): an ideell förening.
+ */
+export function incomeReturnDependsOnIncome(entityType: EntityType): boolean {
+  return legalFormProfile(entityType).filings.incomeReturnDependsOnIncome
+}
+
+/**
  * The company-law act the form is registered under: 'ABL', 'EFL' (an
  * ekonomisk förening or a bostadsrättsförening) or null. Its year-end duties
  * are on the deadline list whether or not the product prepares the documents.

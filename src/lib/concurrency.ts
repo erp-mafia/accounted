@@ -31,3 +31,17 @@ export async function mapWithConcurrency<T, R>(
   await Promise.all(workers)
   return out
 }
+
+/**
+ * A read started before its turn, by code that starts independent reads side
+ * by side and still takes their answers in its own order: when an earlier
+ * answer returns first and this one is never awaited, its failure is dropped
+ * instead of surfacing as an unhandled rejection. Awaiting it still throws.
+ */
+export function startedAhead<T>(read: Promise<T>): Promise<T> {
+  read.catch(() => {
+    // Safe: whoever awaits the read gets this same rejection. The handler only
+    // keeps a read nobody reaches from failing the process as unhandled.
+  })
+  return read
+}

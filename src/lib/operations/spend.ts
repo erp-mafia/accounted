@@ -22,6 +22,7 @@ import { stagedTitle } from '@/lib/pending-operations/staged-title'
 // and the Connect transport, which the registry's importers do not need.
 const service = () => import('@/lib/spend/service')
 const booking = () => import('@/lib/spend/book-item')
+const linking = () => import('@/lib/spend/link-entry')
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -426,12 +427,12 @@ export const spendItemBook = defineOperation({
     description:
       'Posts the expense as one verifikat (source_type spend_item, dated the expense date) through the bookkeeping engine: each line\'s account debited with the net, Swedish input VAT on 2641 from the receipt, reverse charge on 2645 and 2614 with the basis pair for reverse codes, and the counter side the kind names (the wallet account for card spend, the utlägg account for an utlägg). The lines are the server\'s, from the stored expense and the connection\'s settings, never the caller\'s. The receipts that arrived with it are linked as underlag. Refused when the expense is booked, rejected, no_entry, changed since expected_raw_sha256 (or its lines since expected_lines_sha256), flagged for review without acknowledge_review, or the date is locked. Dry-runnable.',
     useWhen: 'An expense is ready, or in review and a person has read its reasons.',
-    doNotUseFor: 'Wallet top-ups or reimbursements paid outside the platform (no_entry: book them from the bank row) or a corrected expense (a storno does not release it: book the correction as a journal entry).',
+    doNotUseFor: 'Wallet top-ups or reimbursements paid outside the platform (no_entry: book them from the bank row) or an expense whose verifikat a storno reversed (book it again as a journal entry and link that: POST /spend/items/{itemId}/link-voucher).',
     pitfalls: [
       'Pass expected_raw_sha256 from the expense you reviewed: a newer export answers 409 SPEND_ITEM_CHANGED instead of booking different figures.',
       'Without a receipt no input VAT is booked: the gross goes to cost (ML 13 kap 31 §).',
-      'Representation with Swedish VAT on its receipt answers 409 SPEND_ITEM_REPRESENTATION_VAT: the deduction is capped per person and occasion (ML 13 kap 24-25 §§), so book it as a journal entry instead.',
-      'Reverse charge answers 409 SPEND_ITEM_REVERSE_CHARGE_HELD while the receipt has not arrived, or when one expense mixes purchases and refunds under a reverse code: wait for the receipt, or book it as a journal entry.',
+      'Representation with Swedish VAT on its receipt answers 409 SPEND_ITEM_REPRESENTATION_VAT: the deduction is capped per person and occasion (ML 13 kap 24-25 §§), so book it as a journal entry and link that to the expense (POST /spend/items/{itemId}/link-voucher).',
+      'Reverse charge answers 409 SPEND_ITEM_REVERSE_CHARGE_HELD while the receipt has not arrived, or when one expense mixes purchases and refunds under a reverse code: wait for the receipt, or book it as a journal entry and link that to the expense.',
       'A private purchase or a cash withdrawal needs debit_account: the receivable (1685 from an owner in an AB), the eget uttag (2013 in an EF), or what the company decides.',
       'A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing.',
     ],
@@ -497,6 +498,111 @@ export const spendItemBook = defineOperation({
     },
   },
   run: async (ctx, input, { dryRun }) => (await booking()).bookSpendItem(ctx, input, { dryRun }),
+})
+
+export const spendItemLinkVoucher = defineOperation({
+  id: 'spend.item-link-voucher',
+  kind: 'write',
+  scope: 'bookkeeping:write',
+  risk: 'medium',
+  reversible: false,
+  docs: {
+    summary: 'Close a spend expense with a verifikat a person booked by hand, its receipts becoming that verifikat\'s underlag.',
+    description:
+      'Links the expense to a posted verifikat the company booked itself (by hand, from the inbox, imported, or a rättelse of one of those), for an expense Kortköp does not book: representation with Swedish VAT (SPEND_ITEM_REPRESENTATION_VAT), reverse charge waiting for its receipt (SPEND_ITEM_REVERSE_CHARGE_HELD), or an expense whose verifikat a plain storno reversed. The expense then reads booked. No verifikat changes: the link is recorded on the expense with who and when, and the receipts that came with the expense become the verifikat\'s underlag (one the reversed verifikat holds is copied byte for byte and stays there too). Nothing here computes VAT: the verifikat books what the person decided. Refused when the verifikat is not posted, was not booked by hand, is linked to another expense, sits before the storno that released the expense, a receipt is another verifikat\'s underlag, the verifikat\'s period is locked, or no line carries the expense amount (unless confirm_amount_difference). Dry-runnable.',
+    useWhen: 'An expense waits with SPEND_ITEM_REPRESENTATION_VAT or SPEND_ITEM_REVERSE_CHARGE_HELD and a person booked it as a journal entry, or its Kortköp verifikat was reversed with storno and a person booked it again.',
+    doNotUseFor: 'An expense Kortköp books itself (POST /spend/items/{itemId}/book), or one a rättelse corrected: the rättelse books it already.',
+    pitfalls: [
+      'Book the verifikat first (POST /journal-entries), then link it: the link never posts anything.',
+      'After a storno, book the new verifikat after the storno, in the same series and fiscal year: one before it answers 409 SPEND_LINK_ENTRY_BEFORE_STORNO.',
+      'A verifikat with no line of the expense amount answers 409 SPEND_LINK_AMOUNT_DIFFERS: compare them, then send confirm_amount_difference.',
+      'Pass expected_raw_sha256 and expected_current_entry_id from the expense you reviewed: a newer export, or a link made since, answers 409 SPEND_ITEM_CHANGED.',
+    ],
+    example: {
+      request: { journal_entry_id: '9a0b…', expected_raw_sha256: '3f9a…' },
+      response: {
+        data: {
+          item_id: '7c1e…',
+          journal_entry_id: '9a0b…',
+          voucher_series: 'A',
+          voucher_number: 43,
+          entry_date: '2026-10-14',
+          linked_documents: 1,
+          copied_documents: 0,
+          released_entry_id: null,
+        },
+        meta: META,
+      },
+    },
+  },
+  input: z.object({
+    item_id: z.string().uuid(),
+    journal_entry_id: z.string().uuid().describe('The posted verifikat a person booked for the expense.'),
+    expected_raw_sha256: z.string().regex(/^[0-9a-f]{64}$/).optional().describe('raw_sha256 of the expense you reviewed. Refused if it changed since.'),
+    expected_current_entry_id: z
+      .string()
+      .uuid()
+      .nullable()
+      .optional()
+      .describe('The verifikat the expense was linked to when you reviewed it (a reversed one, or null for none). Refused if that changed since.'),
+    confirm_amount_difference: z.boolean().optional().describe('Link a verifikat with no line of the expense amount; a person compared them.'),
+  }),
+  output: z.object({
+    item_id: z.string().uuid(),
+    journal_entry_id: z.string().uuid(),
+    voucher_series: z.string().nullable(),
+    voucher_number: z.number().nullable(),
+    entry_date: z.string(),
+    linked_documents: z.number(),
+    copied_documents: z.number(),
+    released_entry_id: z.string().uuid().nullable(),
+  }),
+  errorCodes: [
+    'SPEND_ITEM_NOT_FOUND',
+    'SPEND_ITEM_ALREADY_BOOKED',
+    'SPEND_ITEM_NOT_BOOKABLE',
+    'SPEND_ITEM_NOT_RECEIVED',
+    'SPEND_ITEM_CHANGED',
+    'SPEND_LINK_ENTRY_NOT_FOUND',
+    'SPEND_LINK_ENTRY_NOT_POSTED',
+    'SPEND_LINK_ENTRY_NOT_HAND_BOOKED',
+    'SPEND_LINK_ENTRY_CORRECTED',
+    'SPEND_LINK_ENTRY_TAKEN',
+    'SPEND_LINK_ENTRY_BEFORE_STORNO',
+    'SPEND_LINK_RECEIPT_CONFLICT',
+    'SPEND_LINK_AMOUNT_DIFFERS',
+    'PERIOD_LOCKED',
+    'SPEND_LINK_FAILED',
+    'SPEND_READ_FAILED',
+  ],
+  http: { method: 'POST', path: '/api/v1/companies/:companyId/spend/items/:itemId/link-voucher', pathParams: { itemId: 'item_id' } },
+  mcp: {
+    name: 'gnubok_link_spend_item_to_voucher',
+    title: 'Link Card Expense To Voucher',
+    description:
+      'Stage closing a card or spend platform expense with a verifikat a person booked by hand (representation with Swedish VAT, reverse charge without its receipt, or after a storno): the expense reads booked, its receipts become underlag. No verifikat changes. Approval links it.',
+    keywords: ['koppla verifikat', 'kortköp', 'pleo', 'representation', 'omvänd moms', 'storno', 'företagskort', 'spend'],
+    stage: {
+      pendingType: 'link_spend_item_to_voucher',
+      title: (input) => stagedTitle('link_spend_item_to_voucher')`Koppla verifikat till utgift (${String(input.item_id ?? '').slice(0, 8)})`,
+      // The approver saw this version of the expense, linked as it was: the commit links only that.
+      pinParams: (input, preview) => {
+        // The difference is confirmed only as the preview showed it: a
+        // verifikat that matched when staged and no longer does at approval
+        // (an inline rättelse in between) is refused, not linked unseen.
+        const { confirm_amount_difference: confirmed, ...rest } = input as Record<string, unknown>
+        return {
+          ...rest,
+          ...(confirmed === true && preview.amount_matches === false ? { confirm_amount_difference: true } : {}),
+          ...(typeof preview.raw_sha256 === 'string' ? { expected_raw_sha256: preview.raw_sha256 } : {}),
+          ...('current_entry_id' in preview
+            ? { expected_current_entry_id: typeof preview.current_entry_id === 'string' ? preview.current_entry_id : null }
+            : {}),
+        }
+      },
+    },
+  },
+  run: async (ctx, input, { dryRun }) => (await linking()).linkSpendItemToVoucher(ctx, input, { dryRun }),
 })
 
 export const spendItemsBook = defineOperation({
@@ -611,6 +717,7 @@ export const SPEND_OPERATIONS_LIST = [
   spendItemsList,
   spendItemGet,
   spendItemBook,
+  spendItemLinkVoucher,
   spendItemsBook,
   spendFetch,
 ] as const

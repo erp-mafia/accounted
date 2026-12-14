@@ -18,6 +18,7 @@ import { isAccountNumber } from '@/lib/invariants'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { useSpendKindText, useSpendReasonText } from './reason-text'
+import SpendVoucherPicker from './SpendVoucherPicker'
 import type { SpendItemDetailJson } from './types'
 
 interface Props {
@@ -36,7 +37,10 @@ const SECTION = 'font-sans text-xs font-medium text-muted-foreground'
  * it books as. Booking is confirmed here, up front (convention 10): the
  * outcome sentence says what the click does, and the request pins the
  * version shown (expected_raw_sha256), so a newer export can never be
- * booked unseen.
+ * booked unseen. An expense Kortköp does not book (representation with
+ * Swedish VAT, reverse charge without its receipt) or whose verifikat a
+ * storno reversed is closed by linking the verifikat a person booked by hand
+ * (SpendVoucherPicker).
  */
 export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }: Props) {
   const t = useTranslations('spend')
@@ -51,6 +55,7 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
   const [acknowledgedVersion, setAcknowledgedVersion] = useState<string | null>(null)
   const [debitAccount, setDebitAccount] = useState('')
   const [booking, setBooking] = useState(false)
+  const [linking, setLinking] = useState(false)
 
   const load = useCallback(async () => {
     setLoadFailed(false)
@@ -66,6 +71,7 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
 
   useEffect(() => {
     if (open) void load()
+    else setLinking(false)
   }, [open, load])
 
   const item = detail?.item ?? null
@@ -81,6 +87,11 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
   const bookable =
     !!item && !booked && (item.status === 'ready' || item.status === 'review') && item.ack_outcome === 'received' && proposesEntry
   const debitAccountValid = isAccountNumber(debitAccount)
+  // A verifikat booked by hand may close it: held here, or released by a storno.
+  const link = detail?.link ?? null
+  const linkable = canWrite && link?.linkable === true
+  const released = link?.released_entry_id ? link.entry : null
+  const linkedByHand = booked && !released && link?.entry && link.entry.source_type !== 'spend_item' ? link.entry : null
   const canBook =
     canWrite &&
     bookable &&
@@ -295,15 +306,35 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
               </label>
             ) : null}
 
-            {booked ? (
+            {linking && linkable ? (
+              <SpendVoucherPicker
+                itemId={item.id}
+                rawSha256={item.raw_sha256}
+                currentEntryId={item.journal_entry_id ?? null}
+                amount={item.amount}
+                currency={item.currency}
+                onCancel={() => setLinking(false)}
+                onStale={() => void load()}
+                onLinked={() => {
+                  setLinking(false)
+                  onBooked()
+                }}
+              />
+            ) : released ? (
+              <AttnLine>{t('released_outcome', { voucher: released.voucher_number ? formatVoucher(released) : '' })}</AttnLine>
+            ) : booked ? (
               <p className="text-[13px]">
-                {t('booked_outcome')}{' '}
+                {linkedByHand
+                  ? t('linked_outcome', { voucher: linkedByHand.voucher_number ? formatVoucher(linkedByHand) : '' })
+                  : t('booked_outcome')}{' '}
                 <Link href={`/bookkeeping/${item.journal_entry_id}`} className="underline decoration-border underline-offset-4 hover:text-foreground">
                   {t('open_voucher')}
                 </Link>
               </p>
             ) : canBook ? (
               <p className="text-[13px] text-muted-foreground">{t('confirm_outcome')}</p>
+            ) : linkable && !bookable ? (
+              <p className="text-[13px] text-muted-foreground">{t('link_hint_held')}</p>
             ) : null}
           </div>
         )}
@@ -316,11 +347,16 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
               </a>
             </Button>
           ) : null}
-          {bookable ? (
+          {linkable && !linking ? (
+            <Button variant={bookable ? 'outline' : 'default'} onClick={() => setLinking(true)}>
+              {t('link_button')}
+            </Button>
+          ) : null}
+          {bookable && !linking ? (
             <Button onClick={() => void book()} disabled={!canBook} loading={booking}>
               {t('book_button')}
             </Button>
-          ) : (
+          ) : linking ? null : (
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               {t('close')}
             </Button>

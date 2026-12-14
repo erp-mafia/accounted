@@ -8,8 +8,14 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { parseDecimalInput } from '@/lib/money'
-import { PAY_TYPE_ITEM_TYPES, type PayTypeItemType } from '@/lib/salary/pay-type-item-types'
+import {
+  employeeReportableProblem,
+  isEmployeeReportableItemType,
+  PAY_TYPE_ITEM_TYPES,
+  type PayTypeItemType,
+} from '@/lib/salary/pay-type-item-types'
 
 /** The form as typed: strings until saved. */
 export interface PayTypeDraft {
@@ -18,6 +24,8 @@ export interface PayTypeDraft {
   item_type: PayTypeItemType
   account_number: string
   default_unit_price: string
+  /** Employees may report it through their own login (only a line type they may report, with a price). */
+  employee_reportable: boolean
 }
 
 export const EMPTY_PAY_TYPE_DRAFT: PayTypeDraft = {
@@ -26,12 +34,18 @@ export const EMPTY_PAY_TYPE_DRAFT: PayTypeDraft = {
   item_type: 'other',
   account_number: '',
   default_unit_price: '',
+  employee_reportable: false,
 }
 
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$/
 const ACCOUNT_RE = /^[0-9]{4}$/
 
-type DraftField = 'code' | 'name' | 'account_number' | 'default_unit_price'
+type DraftField = 'code' | 'name' | 'account_number' | 'default_unit_price' | 'reportable_price'
+
+/** Whether the draft opens the pay type to employees: only on a line type they may report. */
+function opensToEmployees(draft: PayTypeDraft): boolean {
+  return draft.employee_reportable && isEmployeeReportableItemType(draft.item_type)
+}
 
 /** The fields the form refuses before it asks the server. */
 export function payTypeDraftErrors(draft: PayTypeDraft): DraftField[] {
@@ -41,6 +55,16 @@ export function payTypeDraftErrors(draft: PayTypeDraft): DraftField[] {
   if (draft.account_number.trim() !== '' && !ACCOUNT_RE.test(draft.account_number.trim())) errors.push('account_number')
   if (draft.default_unit_price.trim() !== '' && parseDecimalInput(draft.default_unit_price) === null) {
     errors.push('default_unit_price')
+  }
+  // An employee reports a quantity: the run multiplies it by this price.
+  if (
+    opensToEmployees(draft) &&
+    employeeReportableProblem({
+      item_type: draft.item_type,
+      default_unit_price: parseDecimalInput(draft.default_unit_price),
+    }) !== null
+  ) {
+    errors.push('reportable_price')
   }
   return errors
 }
@@ -55,6 +79,7 @@ export function payTypeRequestBody(draft: PayTypeDraft, creating: boolean): Reco
     item_type: draft.item_type,
     account_number: account === '' ? null : account,
     default_unit_price: price === '' ? null : parseDecimalInput(price),
+    employee_reportable: opensToEmployees(draft),
   }
 }
 
@@ -176,11 +201,25 @@ export function PayTypeDialog({
                 onChange={(e) => patch({ default_unit_price: e.target.value })}
                 placeholder={t('unit_price_placeholder')}
                 inputMode="decimal"
-                aria-invalid={errorFor('default_unit_price') || undefined}
+                aria-invalid={errorFor('default_unit_price') || errorFor('reportable_price') || undefined}
                 className="tabular-nums"
               />
             </div>
           </div>
+
+          {isEmployeeReportableItemType(draft.item_type) && (
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-0.5">
+                <Label htmlFor={`${id}-reportable`}>{t('field_employee_reportable')}</Label>
+                <p className="text-xs text-muted-foreground">{t('employee_reportable_help')}</p>
+              </div>
+              <Switch
+                id={`${id}-reportable`}
+                checked={draft.employee_reportable}
+                onCheckedChange={(checked) => patch({ employee_reportable: checked })}
+              />
+            </div>
+          )}
 
           {attempted && errors.length > 0 ? (
             <p className="text-xs text-destructive" aria-live="polite">

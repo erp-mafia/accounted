@@ -26,12 +26,18 @@ import { PRE_APPROVAL_STATUSES } from './calculation-state'
 import { runDeviationWindow, type RunDeviationSource } from './deviation-period'
 import type { ResolvedEmployment } from './employee-logins'
 import { withEmployeeNames } from './employee-names'
-import { approvalWriteWindow, failedWriteOutcome } from './report-claim'
+import {
+  approvalWriteWindow,
+  failedWriteOutcome,
+  refusalCodeIn,
+  reportDecisionParams,
+  withdrawOwnReport,
+  type ReportDecisionStep,
+  type ReportResult,
+} from './report-claim'
 import { listWorkedDays, upsertWorkedDays, type WorkedDayInput } from './worked-days'
 
-export type WorkedHoursReportResult<T> =
-  | { ok: true; data: T }
-  | { ok: false; code: string; details?: Record<string, unknown> }
+export type WorkedHoursReportResult<T> = ReportResult<T>
 
 /** approving: claimed by an approver while the day is written (decideWorkedHoursReport). */
 export type WorkedHoursReportStatus = 'pending' | 'approving' | 'approved' | 'rejected' | 'withdrawn'
@@ -148,32 +154,11 @@ export async function withdrawWorkedHoursReport(
   userId: string,
   reportId: string,
 ): Promise<WorkedHoursReportResult<{ id: string }>> {
-  const { data, error } = await service
-    .from('employee_worked_hours_reports')
-    .update({ status: 'withdrawn' })
-    .eq('id', reportId)
-    .eq('company_id', employment.companyId)
-    .eq('employee_id', employment.employeeId)
-    .eq('requested_by', userId)
-    .eq('status', 'pending')
-    .select('id')
-    .maybeSingle()
-  if (error) return { ok: false, code: 'INTERNAL_ERROR' }
-  if (data) return { ok: true, data: { id: (data as { id: string }).id } }
-
-  const { data: existing, error: readError } = await service
-    .from('employee_worked_hours_reports')
-    .select('id')
-    .eq('id', reportId)
-    .eq('company_id', employment.companyId)
-    .eq('employee_id', employment.employeeId)
-    .eq('requested_by', userId)
-    .maybeSingle()
-  if (readError) return { ok: false, code: 'INTERNAL_ERROR' }
-  return {
-    ok: false,
-    code: existing ? 'EMPLOYEE_WORKED_HOURS_REPORT_DECIDED' : 'EMPLOYEE_WORKED_HOURS_REPORT_NOT_FOUND',
-  }
+  return withdrawOwnReport(
+    () => service.from('employee_worked_hours_reports'),
+    { reportId, companyId: employment.companyId, employeeId: employment.employeeId, userId },
+    { decided: 'EMPLOYEE_WORKED_HOURS_REPORT_DECIDED', notFound: 'EMPLOYEE_WORKED_HOURS_REPORT_NOT_FOUND' },
+  )
 }
 
 /**
@@ -229,8 +214,7 @@ interface DecidedReport {
 
 /** The registry code a refusal of decide_employee_worked_hours_report names first in its message. */
 export function workedHoursDecisionRefusalCode(error: { message?: string } | null): string {
-  const message = error?.message ?? ''
-  for (const code of [
+  return refusalCodeIn(error, [
     'EMPLOYEE_WORKED_HOURS_REPORT_NOT_FOUND',
     'EMPLOYEE_WORKED_HOURS_REPORT_IN_PROGRESS',
     'EMPLOYEE_WORKED_HOURS_REPORT_DECIDED',
@@ -238,31 +222,14 @@ export function workedHoursDecisionRefusalCode(error: { message?: string } | nul
     'EMPLOYEE_WORKED_HOURS_REPORT_OWN',
     'EMPLOYEE_WORKED_HOURS_REPORT_DAY_NOT_EMPLOYED',
     'FORBIDDEN',
-  ]) {
-    if (message.includes(code)) return code
-  }
-  return 'INTERNAL_ERROR'
+  ])
 }
 
 async function decisionStep(
   service: SupabaseClient,
-  args: {
-    companyId: string
-    reportId: string
-    userId: string
-    action: 'claim' | 'approve' | 'release' | 'reject'
-    claimedAt?: string | null
-    note?: string | null
-  },
+  step: ReportDecisionStep,
 ): Promise<WorkedHoursReportResult<DecidedReport>> {
-  const { data, error } = await service.rpc('decide_employee_worked_hours_report', {
-    p_company_id: args.companyId,
-    p_report_id: args.reportId,
-    p_actor: args.userId,
-    p_action: args.action,
-    p_claimed_at: args.claimedAt ?? null,
-    p_note: args.note?.trim() ? args.note.trim() : null,
-  })
+  const { data, error } = await service.rpc('decide_employee_worked_hours_report', reportDecisionParams(step))
   if (error || !data) return { ok: false, code: workedHoursDecisionRefusalCode(error) }
   return { ok: true, data: data as DecidedReport }
 }

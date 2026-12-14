@@ -168,6 +168,19 @@ describe('loadK10Year', () => {
     expect(anna.result).toMatchObject({ capital_interest: 46_200, wage_space: 0, total_limit: 193_440 + 46_200 + 100_000 })
   })
 
+  it('names a minskning för återbetalning registered in the year: the underlag does not count it yet', async () => {
+    expect((await loadK10Year(ctx, 2026)).owners[0]!.warnings.map((w) => w.code)).not.toContain('K10_REPAYMENT_NOT_INCLUDED')
+    // With indragning of 100 shares: an inlösen, KU32, and the gain treated as utdelning (IL 57:2).
+    mock.setTable('capital_changes', { data: [{ id: 'cc-1', registered_on: '2026-09-15', share_count: 100, share_capital_amount: 2_500 }] })
+    const anna = (await loadK10Year(ctx, 2026)).owners[0]!
+    const w = anna.warnings.find((x) => x.code === 'K10_REPAYMENT_NOT_INCLUDED')!
+    expect(w.message_sv).toContain('Bolaget registrerade 2026-09-15 en minskning av aktiekapitalet för återbetalning med 2 500 kr.')
+    expect(w.message_sv).toContain('"Till avyttring räknas även inlösen av delägarrätter och fordringsrätter."')
+    expect(w.message_sv).toContain('57 kap. 2 § IL')
+    // The figures are unchanged: a warning only.
+    expect(anna.result).toMatchObject({ dividend: 60_000, saved_space_carried_forward: 261_040 })
+  })
+
   it('splits the grundbelopp by the holdings in other fåmansföretag, and asks for them after an old "used elsewhere"', async () => {
     mock.setTable('k10_owner_inputs', { data: [{ party_id: ANNA, saved_dividend_space: 0, cost_basis_override: null, payroll_base_override: null, own_pay_override: null, other_holdings_pct: 90, uses_basic_amount: true, note: null, updated_at: null }] })
     // 60 % here and 90 % elsewhere: 322 400 x 60 / 150.
@@ -274,6 +287,50 @@ describe('loadK10Year', () => {
       expect(owner.result!.wage_space).toBe(500_000)
       expect(owner.blankett!.fields.find((f) => f.code === '4521')!.value).toBe(500_000)
     }
+  })
+
+  describe('the takbelopp is shared in the närståendekrets, per company and year (IL 57:20 a)', () => {
+    /** Makar 50/50 (gränsbelopp 375 000 each: 161 200 + 213 800) with the 2026 dividends given. */
+    async function makarWithDividends(anna: number, bo: number) {
+      makar({ anna: 500, bo: 500 }, [{ employee_id: 'emp-anna', name: 'Anna Ek', amount: 1_500_000 }])
+      vi.mocked(loadDistributions).mockResolvedValue(
+        new Map([['div-1', [{ party_id: ANNA, share_count: 500, amount: anna, by_class: [] }, { party_id: BO, share_count: 500, amount: bo, by_class: [] }]]]),
+      )
+      const view = await loadK10Year(ctx, 2026)
+      return { anna: view.owners.find((o) => o.party_id === ANNA)!, bo: view.owners.find((o) => o.party_id === BO)! }
+    }
+    const shared = (o: { warnings: Array<{ code: string; message_sv: string }> }) => o.warnings.find((w) => w.code === 'K10_SERVICE_CEILING_SHARED')
+
+    it('warns both makar when their dividend in tjänst together passes 90 IBB, without splitting it', async () => {
+      // 5 000 000 - 375 000 = 4 625 000 and 4 000 000 - 375 000 = 3 625 000 in tjänst: 8 250 000 > 7 506 000.
+      const { anna, bo } = await makarWithDividends(5_000_000, 4_000_000)
+      expect(anna.result!.dividend_service).toBe(4_625_000)
+      expect(bo.result!.dividend_service).toBe(3_625_000)
+      for (const [owner, other] of [[anna, 'Bo Ek'], [bo, 'Anna Ek']] as const) {
+        const w = shared(owner)!
+        expect(w.message_sv).toContain(`Du och ${other}`)
+        expect(w.message_sv).toContain('sammanlagt 8 250 000 kr')
+        expect(w.message_sv).toContain('7 506 000 kr för 2026')
+        expect(w.message_sv).toContain('per år och företag (57 kap. 20 a § IL)')
+      }
+      // Each underlag still states its own figures: the split is not guessed.
+      expect(anna.blankett!.fields.find((f) => f.code === '4526')!.value).toBe(4_625_000)
+    })
+
+    it('says nothing when both pass the gränsbelopp but stay under the takbelopp together', async () => {
+      const { anna, bo } = await makarWithDividends(1_000_000, 1_000_000)
+      expect(anna.result!.dividend_service).toBe(625_000)
+      expect(shared(anna)).toBeUndefined()
+      expect(shared(bo)).toBeUndefined()
+    })
+
+    it('says nothing when only one of them takes dividend in tjänst, even above the takbelopp', async () => {
+      const { anna, bo } = await makarWithDividends(9_000_000, 100_000)
+      expect(anna.result!.dividend_service).toBe(7_506_000)
+      expect(bo.result!.dividend_service).toBe(0)
+      expect(shared(anna)).toBeUndefined()
+      expect(shared(bo)).toBeUndefined()
+    })
   })
 
   it('counts only the pay paid while a share was held in the year before (57:16 a)', async () => {

@@ -20,6 +20,7 @@ import { FilingIdentityError } from '@/lib/invariants/org-number'
 import { DEDUCTION_TYPE_LABELS, deductionKindsOf, type HusDeductionType } from '@/lib/bookkeeping/rot-rut-rules'
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { createLogger } from '@/lib/logger'
 
 /**
  * Shared service behind the rot/rut payout-file API routes and the MCP tool
@@ -127,6 +128,33 @@ interface ActiveItemRow {
  * begäran read could make an invoice already requested look requestable.
  * Each read orders on a unique tail (id) so pages never skip or repeat a row.
  */
+const log = createLogger('invoices/rot-rut-service')
+
+/**
+ * The verifikat lines of an invoice's payments, embedded in every invoice
+ * read the begäran evaluates: paidToKassaAccount (rot-rut-file.ts) warns
+ * when a payment was booked to a kassa account.
+ */
+const PAYMENT_LINES_EMBED =
+  'payments:invoice_payments(journal_entry:journal_entries(lines:journal_entry_lines(account_number, debit_amount)))'
+
+/**
+ * The company's 12-digit identity for the buyer check (checkClaimBuyer), or
+ * null when it cannot be read: the check is then left to Skatteverket's
+ * e-tjänst, and nothing else waits on it.
+ */
+async function ownIdentityForBuyerCheck(supabase: SupabaseClient, companyId: string): Promise<string | null> {
+  try {
+    return await companyRedovisare(supabase, companyId)
+  } catch (error) {
+    log.warn('rot/rut buyer check: company identity unreadable, left to the e-tjänst', {
+      companyId,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return null
+  }
+}
+
 async function fetchDeductionCandidates(
   supabase: SupabaseClient,
   companyId: string,
@@ -142,7 +170,7 @@ async function fetchDeductionCandidates(
       ({ from, to }) =>
         supabase
           .from('invoices')
-          .select('*, items:invoice_items(*, article:articles(type)), customer:customers(id, name)')
+          .select(`*, items:invoice_items(*, article:articles(type)), customer:customers(id, name), ${PAYMENT_LINES_EMBED}`)
           .eq('company_id', companyId)
           .eq('document_type', 'invoice')
           .in('status', CANDIDATE_STATUSES)
@@ -158,7 +186,7 @@ async function fetchDeductionCandidates(
         supabase
           .from('invoices')
           .select(
-            '*, items:invoice_items(*, article:articles(type)), customer:customers(id, name), deduction_lines:invoice_items!inner(deduction_type)',
+            `*, items:invoice_items(*, article:articles(type)), customer:customers(id, name), deduction_lines:invoice_items!inner(deduction_type), ${PAYMENT_LINES_EMBED}`,
           )
           .eq('company_id', companyId)
           .eq('document_type', 'invoice')
@@ -278,6 +306,7 @@ export async function listRotRutCandidates(
 > {
   const fetched = await fetchDeductionCandidates(supabase, companyId)
   if (!fetched.ok) return fetched
+  const utforare = await ownIdentityForBuyerCheck(supabase, companyId)
 
   const eligible: RotRutCandidateSummary[] = []
   const blocked: RotRutBlockedSummary[] = []
@@ -302,7 +331,7 @@ export async function listRotRutCandidates(
       continue
     }
 
-    const result = evaluateInvoiceForFile(type, invoice, { today })
+    const result = evaluateInvoiceForFile(type, invoice, { today, utforare })
 
     // Wrong-type next: even when the invoice sits in an in-flight begäran,
     // the useful fact under THIS type is that it belongs to the other list
@@ -362,6 +391,7 @@ export async function listGronTeknikCandidates(
 > {
   const fetched = await fetchDeductionCandidates(supabase, companyId)
   if (!fetched.ok) return fetched
+  const utforare = await ownIdentityForBuyerCheck(supabase, companyId)
 
   const eligible: GronTeknikCandidateSummary[] = []
   const blocked: RotRutBlockedSummary[] = []
@@ -382,7 +412,7 @@ export async function listGronTeknikCandidates(
       continue
     }
 
-    const result = evaluateGronTeknikClaim(invoice, { today })
+    const result = evaluateGronTeknikClaim(invoice, { today, utforare })
     if (!result.ok) {
       blocked.push(blockedSummary(invoice, result.blocker))
       continue
@@ -511,7 +541,7 @@ export async function createRotRutPayoutRequest(
 
   const { data: invoices, error: invoicesError } = await supabase
     .from('invoices')
-    .select('*, items:invoice_items(*, article:articles(type))')
+    .select(`*, items:invoice_items(*, article:articles(type)), ${PAYMENT_LINES_EMBED}`)
     .eq('company_id', companyId)
     .eq('document_type', 'invoice')
     .in('id', params.invoiceIds)
@@ -541,6 +571,9 @@ export async function createRotRutPayoutRequest(
     if (!redovisare) return { ok: false, code: 'ROT_RUT_COMPANY_ORG_NUMBER_INVALID' }
     utforare = redovisare
   }
+  // A V6 file (made before 2027-01-01) names no utförare and reads no
+  // identity: the buyer check against the utförare runs from the V1.1 file
+  // on, and the e-tjänst runs it on every begäran.
   let file: BuildRotRutFileResult | BuildGronTeknikFileResult
   if (params.type === 'gron_teknik') {
     // Read above: a grön teknik file always names the company.

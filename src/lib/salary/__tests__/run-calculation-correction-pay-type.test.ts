@@ -53,6 +53,7 @@ const BASE_TABLES: Record<string, Row[]> = {
   // What the Kontroll reads besides the run (run-review.ts).
   employee_absence_requests: [],
   employee_worked_hours_reports: [],
+  employee_pay_input_reports: [],
   salary_payslip_checks: [],
 }
 

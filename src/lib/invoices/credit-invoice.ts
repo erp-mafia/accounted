@@ -64,6 +64,7 @@ import { bookInvoice } from './book-service'
 import { noFiscalYearRefusal } from './invoice-date-period-refusal'
 import { archiveIssuedInvoicePdf, restoreUnbookedDraft, type IssuePartialFailure } from './issue-and-book-invoice'
 import { recordManualInvoiceDelivery } from './invoice-deliveries'
+import { readCreditDeductionNotice, type CreditDeductionNotice } from './credit-deduction-notice'
 import { isCreditableInvoiceStatus } from '@/lib/bookkeeping/creditable-statuses'
 import {
   creditsCoverInvoice,
@@ -568,6 +569,8 @@ export type CreditInvoiceResult =
       partialFailures: IssuePartialFailure[]
       /** The original's own verifikat when the credit booked it first (accounted#45). */
       originalJournalEntryId?: string
+      /** What the credit means for the begäran om utbetalning that carries the original, if one does. */
+      deductionNotice?: CreditDeductionNotice
     }
   | {
       ok: false
@@ -963,12 +966,18 @@ async function issueCreated(
     }
   }
 
+  // A rot, rut or grön teknik original in a begäran om utbetalning: what the
+  // credit means there (credit-deduction-notice.ts). Advice only, after the credit.
+  const deductionNotice =
+    Number(creditNote.deduction_total) > 0 ? await readCreditDeductionNotice(supabase, companyId, originalId) : null
+
   return {
     ok: true,
     creditNoteId: creditNote.id,
     journalEntryId: issued.journalEntryId,
     partialFailures: issued.partialFailures,
     ...(issued.originalJournalEntryId ? { originalJournalEntryId: issued.originalJournalEntryId } : {}),
+    ...(deductionNotice ? { deductionNotice } : {}),
   }
 }
 

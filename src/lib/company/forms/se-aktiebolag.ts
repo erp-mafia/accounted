@@ -28,6 +28,7 @@ export const SE_AKTIEBOLAG: LegalFormProfile = {
   },
   filings: {
     incomeReturn: 'INK2',
+    incomeReturnDependsOnIncome: false,
     booksCurrentTax: true,
     corporateTaxDispositions: true,
     arsredovisning: true,

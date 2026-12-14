@@ -42,6 +42,7 @@ export const SE_EKONOMISK_FORENING: LegalFormProfile = {
   },
   filings: {
     incomeReturn: 'INK2',
+    incomeReturnDependsOnIncome: false,
     booksCurrentTax: true,
     corporateTaxDispositions: true,
     arsredovisning: true,

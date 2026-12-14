@@ -29,12 +29,12 @@ export const salaryCycleGet = defineOperation({
   docs: {
     summary: "The month's payroll as a checklist: what is done, what is next, who acts and by when.",
     description:
-      "Returns the payroll month in progress: the oldest salary run of the last months whose payroll is not finished (booked with its AGI filed), else the next month with no run yet. Seven steps in order: inputs (absence, vacation and hours employees reported through their own login wait for a decision), calculate, approve (by the banking day before payday, so the pay reaches the employees on the day), pay, payslips, agi (the arbetsgivardeklaration of the payout month, with the day its tax and avgifter are due) and book. next_step is the first step not done. waiting counts what waits on the employer from the employees, and how many employees report through a login of their own.",
+      "Returns the payroll month in progress: the oldest salary run of the last months whose payroll is not finished (booked with its AGI filed), else the next month with no run yet. Seven steps in order: inputs (absence, vacation and hours employees reported through their own login wait for a decision), calculate, approve (by the banking day before payday, so the pay reaches the employees on the day), payslips (sent before the pay, so an employee can point out a missed day while the run can still be unapproved), pay, agi (the arbetsgivardeklaration of the payout month, with the day its tax and avgifter are due) and book. next_step is the first step not done. waiting counts what waits on the employer from the employees, and how many employees report through a login of their own.",
     useWhen: 'Running the month: start here to know what to do next, and come back after each step.',
     doNotUseFor: "A run's figures: gnubok_get_salary_run. The list of runs: gnubok_list_salary_runs.",
     pitfalls: [
       'run is null when the month has no salary run yet: next_step is then inputs or calculate, and the run is created with gnubok_create_salary_run.',
-      'A step can be done before the step listed above it (payslips sent before payment): read each step\'s state, not only next_step.',
+      'A step can be done before the step listed above it (paid before the payslips went out; the pay never waits for them): read each step\'s state, not only next_step.',
     ],
     example: {
       request: {},
@@ -47,13 +47,13 @@ export const salaryCycleGet = defineOperation({
             { key: 'inputs', state: 'attention', actor: 'you', due_date: '2026-12-22' },
             { key: 'calculate', state: 'upcoming', actor: 'you', due_date: '2026-12-22' },
             { key: 'approve', state: 'upcoming', actor: 'you', due_date: '2026-12-22' },
-            { key: 'pay', state: 'upcoming', actor: 'you', due_date: '2026-12-23' },
             { key: 'payslips', state: 'upcoming', actor: 'you', due_date: '2026-12-23' },
+            { key: 'pay', state: 'upcoming', actor: 'you', due_date: '2026-12-23' },
             { key: 'agi', state: 'upcoming', actor: 'you', due_date: '2027-01-18' },
             { key: 'book', state: 'upcoming', actor: 'you', due_date: null },
           ],
           next_step: 'inputs',
-          waiting: { absence_requests: 2, worked_hours_reports: 0, employees_with_login: 5 },
+          waiting: { absence_requests: 2, worked_hours_reports: 0, pay_input_reports: 0, employees_with_login: 5 },
           auto_run_date: null,
         },
         meta: META,
@@ -76,6 +76,10 @@ export const salaryCycleGet = defineOperation({
     waiting: z.object({
       absence_requests: z.number().int(),
       worked_hours_reports: z.number().int(),
+      pay_input_reports: z
+        .number()
+        .int()
+        .describe('Tillägg (restid, mattillägg) employees reported through their own login, waiting for a decision.'),
       employees_with_login: z.number().int(),
     }),
     auto_run_date: z
@@ -89,7 +93,7 @@ export const salaryCycleGet = defineOperation({
     name: 'gnubok_get_payroll_cycle',
     title: 'Get Payroll Cycle',
     description:
-      "The month's payroll as a checklist: inputs, calculate, approve, pay, payslips, AGI, book; each done or not, who acts and by when, and the next step. Start a payroll month here.",
+      "The month's payroll as a checklist: inputs, calculate, approve, payslips, pay, AGI, book; each done or not, who acts and by when, and the next step. Start a payroll month here.",
     keywords: ['lönekörning', 'månadens lön', 'löneprocess', 'nästa steg lön', 'checklista lön', 'när ska lönen godkännas', 'agi senast'],
   },
   run: async (ctx) => {

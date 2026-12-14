@@ -4862,6 +4862,16 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
     message_sv: 'Räkenskapsperioden kunde inte hittas.',
     message_en: 'Fiscal period not found.',
   },
+  // The fyllnadsinbetalning estimate reads a räkenskapsår that has ended
+  // (lib/tax/fyllnadsinbetalning-estimate.ts): a running year needs a
+  // projection of the rest of the year, which Accounted does not make.
+  FYLLNADSINBETALNING_YEAR_NOT_ENDED: {
+    httpStatus: 409,
+    message_sv:
+      'Räkenskapsåret har inte tagit slut. Uppskattningen av fyllnadsinbetalningen räknas för ett räkenskapsår som har tagit slut.',
+    message_en:
+      'The fiscal year has not ended. The fyllnadsinbetalning estimate is made for a fiscal year that has ended.',
+  },
   // Bokslutsdispositioner (periodiseringsfond, överavskrivningar, bolagsskatt,
   // särskild löneskatt) exist only for a form whose profile says so
   // (supportsCorporateTaxDispositions: today the aktiebolag). The wizard never
@@ -5944,6 +5954,23 @@ const TAX_DECL: Record<string, StructuredErrorEntry> = {
     httpStatus: 422,
     message_sv: 'SRU-filen kan inte laddas ner förrän deklarationen stämmer med bokföringen. Orsaken står i INK2-deklarationens varningar.',
     message_en: 'The INK2 SRU file is refused until the declaration ties to the books. details.reason and the INK2 warnings name the cause.',
+  },
+  // The declaration as XBRL for Skatteverket's API Inkomstdeklaration 2-4 (lib/reports/income-tax-xbrl).
+  TAX_DECL_XBRL_REFUSED: {
+    httpStatus: 422,
+    // The refusal names each cause: a blocker of the declaration, or a figure the taxonomy does not take.
+    thrown_message_sv: true,
+    message_sv: 'Underlaget till Skatteverket kan inte skapas förrän deklarationen är rättad.',
+    message_en:
+      "The XBRL underlag for Skatteverket is refused until the declaration ties to the books and every figure fits Skatteverket's taxonomy. The thrown reasons name each cause.",
+  },
+  TAX_DECL_XBRL_PERIOD_NOT_SUPPORTED: {
+    httpStatus: 422,
+    // The refusal names the räkenskapsår's end and the first one taken.
+    thrown_message_sv: true,
+    message_sv: 'Underlaget till Skatteverkets API skapas inte för det här räkenskapsåret. Lämna deklarationen med SRU-filen i stället.',
+    message_en:
+      "The räkenskapsår uses a taxonomy version Accounted does not write, so no XBRL underlag is built; file the SRU file through Skatteverket's filöverföring instead.",
   },
   // INK3 underlag for ideell förening (lib/reports/ink3, product decisions on #47).
   TAX_DECL_INK3_WRONG_LEGAL_FORM: {
@@ -9713,6 +9740,76 @@ const SALARY: Record<string, StructuredErrorEntry> = {
       'Dagen i tidrapporten ligger utanför anställningen, före startdatumet eller efter slutdatumet. Avslå tidrapporten, eller ändra anställningens datum först.',
     message_en:
       'The day in the time report is outside the employment, before its start date or after its end date. Reject the time report, or change the employment dates first.',
+  },
+  // Tillägg an employee reports through their own login
+  // (lib/salary/pay-input-reports.ts).
+  EMPLOYEE_PAY_INPUT_CLOSED: {
+    httpStatus: 409,
+    message_sv: 'Din arbetsgivare tar inte emot tillägg här just nu.',
+    message_en: 'Your employer does not take allowances here right now.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Rapporten finns inte.',
+    message_en: 'Report not found.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_IN_PROGRESS: {
+    httpStatus: 409,
+    message_sv: 'Rapporten godkänns just nu. Försök igen om en stund.',
+    message_en: 'The report is being approved right now. Try again shortly.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_DECIDED: {
+    httpStatus: 409,
+    message_sv: 'Rapporten är redan hanterad.',
+    message_en: 'The report has already been handled.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_REGISTERED: {
+    httpStatus: 409,
+    message_sv: 'Tillägget från rapporten finns redan i löneunderlaget, så den kan inte avslås. Godkänn den igen när datumet går att skriva.',
+    message_en: 'The allowance from the report is already in the pay inputs, so it cannot be rejected. Approve it again once the date can be written.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_KEPT: {
+    httpStatus: 409,
+    message_sv:
+      'Tillägget finns redan i löneunderlaget med ett annat antal än i rapporten och gick inte att skriva om. Det befintliga behölls. Godkänn rapporten igen när datumet går att skriva.',
+    message_en:
+      'The allowance is already in the pay inputs with another quantity than the report and could not be rewritten. The existing one was kept. Approve the report again once the date can be written.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_OWN: {
+    httpStatus: 403,
+    message_sv:
+      'Du kan inte godkänna eller avslå din egen rapport. Be någon annan som sköter lönen, eller lägg in tillägget direkt på lönebeskedet.',
+    message_en:
+      'You cannot approve or reject your own report. Ask someone else who runs payroll, or add the allowance directly on the payslip.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_OUTSIDE_EMPLOYMENT: {
+    httpStatus: 400,
+    message_sv: 'Dagen ligger utanför din anställning, före startdatumet eller efter slutdatumet. Kontakta din arbetsgivare om datumen är fel.',
+    message_en: 'The day is outside your employment, before its start date or after its end date. Contact your employer if the dates are wrong.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_PAY_TYPE_CLOSED: {
+    httpStatus: 400,
+    message_sv: 'Din arbetsgivare tar inte emot det tillägget här längre. Ladda om sidan och välj ett annat.',
+    message_en: 'Your employer no longer takes that allowance here. Reload the page and choose another.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_PAY_TYPE_REFUSED: {
+    httpStatus: 409,
+    message_sv:
+      'Lönearten i rapporten är avstängd eller saknar à-pris, så tillägget kan inte läggas i löneunderlaget. Slå på den och ange ett à-pris under Lönearter, eller avslå rapporten.',
+    message_en:
+      'The pay type in the report is switched off or has no unit price, so the allowance cannot go into the pay inputs. Switch it on and set a unit price under Pay types, or reject the report.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_APPROVAL_TIMED_OUT: {
+    httpStatus: 503,
+    message_sv: 'Godkännandet tog för lång tid och avbröts innan tillägget skrevs i löneunderlaget. Försök igen om ett par minuter.',
+    message_en: 'The approval took too long and was stopped before the allowance was written to the pay inputs. Try again in a couple of minutes.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_DAY_NOT_EMPLOYED: {
+    httpStatus: 409,
+    message_sv:
+      'Dagen i rapporten ligger utanför anställningen, före startdatumet eller efter slutdatumet. Avslå rapporten, eller ändra anställningens datum först.',
+    message_en:
+      'The day in the report is outside the employment, before its start date or after its end date. Reject the report, or change the employment dates first.',
   },
   EMPLOYEE_DUPLICATE_PERSONNUMMER: {
     httpStatus: 409,
@@ -14108,13 +14205,13 @@ const SPEND: Record<string, StructuredErrorEntry> = {
   },
   SPEND_ITEM_REPRESENTATION_VAT: {
     httpStatus: 409,
-    message_sv: 'Representation med svensk moms bokförs inte från Kortköp än: momsavdraget är begränsat per person och tillfälle (ML 13 kap 24-25 §§). Bokför utgiften som ett verifikat med kvittot.',
-    message_en: 'Representation with Swedish VAT is not booked from card spend yet: the VAT deduction is capped per person and occasion (ML 13 kap 24-25 §§). Book the expense as a journal entry with its receipt.',
+    message_sv: 'Representation med svensk moms bokförs inte från Kortköp än: momsavdraget är begränsat per person och tillfälle (ML 13 kap 24-25 §§). Bokför utgiften som ett verifikat och koppla verifikatet till utgiften, så blir kvittot dess underlag.',
+    message_en: 'Representation with Swedish VAT is not booked from card spend yet: the VAT deduction is capped per person and occasion (ML 13 kap 24-25 §§). Book the expense as a journal entry and link it to the expense, and its receipt becomes the entry\'s documentation.',
   },
   SPEND_ITEM_REVERSE_CHARGE_HELD: {
     httpStatus: 409,
-    message_sv: 'Utgiften har omvänd moms och bokförs inte från Kortköp än: kvittot har inte kommit, eller utgiften blandar köp och återbetalning. Vänta på kvittot, eller bokför utgiften som ett verifikat med underlaget.',
-    message_en: 'The expense has reverse-charge VAT and is not booked from card spend yet: the receipt has not arrived, or the expense mixes purchases and refunds. Wait for the receipt, or book the expense as a journal entry with its documentation.',
+    message_sv: 'Utgiften har omvänd moms och bokförs inte från Kortköp än: kvittot har inte kommit, eller utgiften blandar köp och återbetalning. Vänta på kvittot, eller bokför utgiften som ett verifikat och koppla verifikatet till utgiften.',
+    message_en: 'The expense has reverse-charge VAT and is not booked from card spend yet: the receipt has not arrived, or the expense mixes purchases and refunds. Wait for the receipt, or book the expense as a journal entry and link it to the expense.',
   },
   SPEND_DEBIT_ACCOUNT_REQUIRED: {
     httpStatus: 400,
@@ -14137,6 +14234,53 @@ const SPEND: Record<string, StructuredErrorEntry> = {
     httpStatus: 500,
     message_sv: 'Utgiften kunde inte bokföras. Se efter i Kortköp om den står som bokförd innan du försöker igen.',
     message_en: 'The expense could not be booked. Check in Kortköp whether it shows as booked before you try again.',
+  },
+  // Linking an expense to a verifikat booked by hand (lib/spend/link-entry.ts).
+  SPEND_LINK_ENTRY_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Verifikatet hittades inte i företaget.',
+    message_en: 'The voucher was not found in the company.',
+  },
+  SPEND_LINK_ENTRY_NOT_POSTED: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet är inte bokfört: det är ett utkast, makulerat eller har vänts med storno. Koppla ett bokfört verifikat.',
+    message_en: 'The voucher is not posted: it is a draft, cancelled or reversed. Link a posted voucher.',
+  },
+  SPEND_LINK_ENTRY_NOT_HAND_BOOKED: {
+    httpStatus: 409,
+    message_sv: 'Bara ett verifikat som bokförts för hand, från inkorgen eller importerats kan kopplas till en utgift. Verifikat från fakturor, lön, banken, en storno eller en annan utgift bokför något annat.',
+    message_en: 'Only a voucher booked by hand, from the inbox or imported can be linked to an expense. Vouchers from invoices, payroll, the bank, a reversal or another expense book something else.',
+  },
+  SPEND_LINK_ENTRY_CORRECTED: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet har rättats eller backats med en storno och bokför inte längre köpet ensamt. Koppla rättelsen i stället, eller bokför ett nytt verifikat.',
+    message_en: 'The voucher has been corrected or reversed and no longer books the purchase on its own. Link the correction instead, or book a new voucher.',
+  },
+  SPEND_LINK_ENTRY_TAKEN: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet, eller ett verifikat det rättar eller rättas av, är redan kopplat till en annan utgift. Ett köp bokför en utgift.',
+    message_en: 'The voucher, or a voucher it corrects or is corrected by, is already linked to another expense. One purchase books one expense.',
+  },
+  SPEND_LINK_ENTRY_BEFORE_STORNO: {
+    httpStatus: 409,
+    message_sv: 'Utgiftens verifikat har vänts med storno. Koppla ett verifikat i samma serie och räkenskapsår som stornon, bokfört efter den.',
+    message_en: 'The expense\'s voucher was reversed. Link a voucher in the same series and fiscal year as the reversal, booked after it.',
+  },
+  SPEND_LINK_RECEIPT_CONFLICT: {
+    httpStatus: 409,
+    message_sv: 'Ett kvitto till utgiften är redan underlag till ett annat verifikat, eller har strukits från det här. Kontrollera att du valt rätt verifikat.',
+    message_en: 'A receipt of the expense is already the documentation of another voucher, or was struck from this one. Check that you chose the right voucher.',
+  },
+  SPEND_LINK_AMOUNT_DIFFERS: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet har ingen rad med utgiftens belopp. Jämför dem och bekräfta om det ändå är rätt verifikat.',
+    message_en: 'The voucher has no line with the expense amount. Compare them and confirm if it is still the right voucher.',
+  },
+  SPEND_LINK_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Utgiften kunde inte kopplas till verifikatet. Försök igen.',
+    message_en: 'The expense could not be linked to the voucher. Try again.',
+    retryable: true,
   },
 }
 

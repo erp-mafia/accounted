@@ -34,7 +34,15 @@
  *   - kvalificerade andelar (IL 57:4): the owner's answer; unanswered, an
  *     owner who (or whose spouse) had cash pay from the company the year
  *     before counts as qualified, and otherwise the PDF waits for the
- *     answer. No K10 for shares that are not qualified.
+ *     answer. No K10 for shares that are not qualified;
+ *   - the takbelopp (90 IBB) is for the owner and the närstående in the
+ *     same närståendekrets together, per company and year (IL 57:20 a):
+ *     each underlag gives its owner the whole of it, so makar who both take
+ *     dividend in tjänst and together pass it are warned, without a split
+ *     being guessed;
+ *   - a minskning av aktiekapitalet för återbetalning registered in the
+ *     year is not counted yet: each owner's underlag says so, with
+ *     Skatteverket's rule (../capital/repayment-reporting.ts).
  *
  * Only natural persons file K10; a company holder is left out. The
  * computation is k10-math.ts. Names and masked identities only.
@@ -45,13 +53,14 @@ import { loadContributions } from '../capital/contributions'
 import { listLedgerDividendPayouts, loadDistributions, loadDividends, type LedgerPayout } from '../capital/dividends'
 import { deriveFamansforetag } from '../capital/famans'
 import { loadKu31Settings } from '../capital/ku31'
+import { loadRegisteredRepayments, registeredRepaymentSv } from '../capital/repayment-reporting'
 import { loadRegisterParties } from '../people'
 import { loadShareRegisterData } from '../share-register'
 import { COST_BASIS_GAP_TEXT_SV, costBasisFromRegister, type CostBasisResult } from './cost-basis'
 import { holdingPeriodsInYear, transfersOutInYear } from './holding-periods'
 import { k10Blankett, type K10Blankett } from './k10-blankett'
 import { computeK10, payrollShareOf, type K10Figure, type K10HoldingPayroll, type K10Input, type K10Result, type K10Spouse } from './k10-math'
-import { K10_FIRST_YEAR, k10Parameters, supportedK10Years, type K10Parameters } from './k10-parameters'
+import { K10_FIRST_YEAR, k10Parameters, serviceCeiling, supportedK10Years, type K10Parameters } from './k10-parameters'
 import { accountRangeBalance, accountRangeMovement } from './ledger'
 import { ownerTaxFailure } from './loans'
 import { boardFeesFromPayroll, evenlyPaidFrom, loadPayrollCashPay, ownPayFromPayroll, payrollPaidFrom, type PayrollYear } from './payroll'
@@ -226,7 +235,7 @@ function payrollDetail(payroll: PayrollYear): string {
 export async function loadK10Year(ctx: OperationContext, year: number): Promise<K10YearView> {
   const params = k10Parameters(year)
   const startDate = `${year - 1}-12-31`
-  const [register, dividends, inputs, payroll, contributions, ku31, unlinkedPayouts] = await Promise.all([
+  const [register, dividends, inputs, payroll, contributions, ku31, unlinkedPayouts, repayments] = await Promise.all([
     // Who owned the shares at the start of the year, by the day each event happened (IL 57:11).
     loadShareRegisterData(ctx, startDate, { days: 'event' }),
     loadDividends(ctx.supabase, ctx.companyId),
@@ -235,6 +244,8 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
     loadContributions(ctx),
     loadKu31Settings(ctx, year),
     listLedgerDividendPayouts(ctx.supabase, ctx.companyId, year),
+    // A minskning för återbetalning registered in the year: not in the underlag yet (OWNER-08).
+    loadRegisteredRepayments(ctx, year),
   ])
 
   const ofYear = dividends.filter((d) => (d.status === 'booked' || d.status === 'paid') && Number(d.payment_date.slice(0, 4)) === year)
@@ -368,6 +379,7 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
         : ownPayAmount > 0
           ? { value: true, source: 'pay' }
           : { value: null, source: null }
+    for (const r of repayments) warnings.push({ code: 'K10_REPAYMENT_NOT_INCLUDED', message_sv: registeredRepaymentSv(r) })
     if (qualified.value === null && person.shares > 0) {
       warnings.push({ code: 'K10_QUALIFIED_UNANSWERED', message_sv: `Svara om dina aktier är kvalificerade andelar (57 kap. 4 § IL): K10 gäller bara kvalificerade andelar, och underlaget kan skrivas ut när frågan är besvarad.` })
     }
@@ -433,6 +445,24 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
       // Shares that are not qualified get no K10: nothing to check in its figures.
       warnings: result ? warnings : [],
     })
+  }
+  // The takbelopp is shared in the närståendekrets, per company and year (IL 57:20 a). Skatteverket,
+  // Utdelning från ditt fåmansföretag: "Den innebär att du och dina närstående inte ska betala skatt
+  // för mer än 90 inkomstbasbelopp som inkomst av tjänst. Det kallas takbelopp för utdelning och
+  // regeln gäller per år och företag." How makar split it is theirs to settle: only the fact is told.
+  if (params) {
+    const ceiling = serviceCeiling(params)
+    for (const owner of owners) {
+      const spouse = owner.spouse ? owners.find((o) => o.party_id === owner.spouse!.party_id) : undefined
+      if (!owner.result || !spouse?.result) continue
+      const together = roundOre(owner.result.dividend_service + spouse.result.dividend_service)
+      if (owner.result.dividend_service > 0 && spouse.result.dividend_service > 0 && together > ceiling) {
+        owner.warnings.push({
+          code: 'K10_SERVICE_CEILING_SHARED',
+          message_sv: `Du och ${spouse.name || 'din make eller maka'} tar båda upp utdelning från bolaget i tjänst, sammanlagt ${krText(together)} i underlagen. Takbeloppet, 90 inkomstbasbelopp (${krText(ceiling)} för ${year}), gäller för er tillsammans per år och företag (57 kap. 20 a § IL), men varje underlag här räknar med hela takbeloppet. Ni får sammanlagt ta upp högst ${krText(ceiling)} i tjänst (p. 2.3); resten av utdelningen tas upp som inkomst av kapital (p. 2.9).`,
+        })
+      }
+    }
   }
   owners.sort((a, b) => b.shares_at_start - a.shares_at_start || a.name.localeCompare(b.name, 'sv'))
 

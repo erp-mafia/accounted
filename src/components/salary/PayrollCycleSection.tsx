@@ -68,7 +68,8 @@ export function PayrollCycleSection({
   )
   const doneCount = cycle.steps.filter((s) => s.state === 'done').length
   const runHref = cycle.run ? `/salary/runs/${cycle.run.salary_run_id}` : null
-  const reports = cycle.waiting.absence_requests + cycle.waiting.worked_hours_reports
+  const reports =
+    cycle.waiting.absence_requests + cycle.waiting.worked_hours_reports + cycle.waiting.pay_input_reports
 
   const sentence = (step: CycleStep): string => {
     const date = step.due_date ? formatDate(step.due_date) : ''

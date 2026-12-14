@@ -83,6 +83,7 @@ import {
   payslipSendRequest,
   type PayslipSendChannel,
 } from '@/lib/salary/payslips/channel-options'
+import { payslipsComeFirst } from '@/lib/salary/payslips/send-first'
 import type { SalaryRunEmployee } from '@/types'
 
 /** Anchor of the AGI section, the target of a booked run's header action. */
@@ -1183,13 +1184,34 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
     else void handleSendPayslips('email')
   }
 
-  // While the bank pays out an approved run, the payslips are the one thing
-  // that can be done (they are open from Godkänd on): the step bar offers
-  // them until they have gone out.
-  const sendPayslipsStep =
-    hasEmailSend && (run.payslip_deliveries_summary?.sent ?? 0) === 0
-      ? { key: 'payslips-send', label: t('action_send_payslips'), onClick: startPayslipSend }
-      : null
+  // The payslips go out before the pay: the step bar's button on an approved
+  // run until a send has been made (lib/salary/payslips/send-first.ts), so an
+  // employee can point out a missed sick day before the money leaves. The pay
+  // sits beside it and never waits for them.
+  const payslipsFirst = payslipsComeFirst({
+    status: run.status,
+    deliveries: run.payslip_deliveries_summary,
+    canSendEmail: hasEmailSend,
+    employeeCount: employees.length,
+  })
+  const sendPayslipsStep = payslipsFirst
+    ? { key: 'payslips-send', label: t('action_send_payslips'), onClick: startPayslipSend }
+    : null
+
+  // How an approved run is paid: Betala via banken, or Markera som betald
+  // (Fortsätt for a run that pays out nothing). None while a bank payment is
+  // under way, since the run moves to paid by itself once the bank has
+  // executed every payment, or while the way to pay is not known yet.
+  const payStep =
+    run.status !== 'approved'
+      ? null
+      : noPayout
+        ? { key: 'paid', label: t('action_continue'), onClick: handleMarkPaid }
+        : payViaBankFirst
+          ? { key: 'pay_bank', label: tBank('pay_button'), onClick: () => setPayDialogOpen(true) }
+          : inBankPayment || !bankPaymentsKnown
+            ? null
+            : { key: 'paid', label: t('action_mark_paid'), onClick: handleMarkPaid }
 
   // ...and says what follows: the day the bank executes the run's payments,
   // after which the run is paid by itself, booked and declared; and the day
@@ -1239,22 +1261,15 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
               onClick: () => handleCalculate({ fromReview: true }),
             }
         : run.status === 'approved'
-          ? noPayout
-            ? { key: 'paid', label: t('action_continue'), onClick: handleMarkPaid }
-            : payViaBankFirst
-              ? { key: 'pay_bank', label: tBank('pay_button'), onClick: () => setPayDialogOpen(true) }
-              : // A bank payment is under way: the run moves to paid by itself
-                // once the bank has executed every payment.
-                inBankPayment
-                ? sendPayslipsStep
-                : !bankPaymentsKnown
-                  ? null
-                  : { key: 'paid', label: t('action_mark_paid'), onClick: handleMarkPaid }
+          ? sendPayslipsStep ?? payStep
           : run.status === 'paid'
             ? { key: 'book', label: t('action_book'), onClick: handleBook }
             : run.status === 'booked' && agiState !== 'signed'
               ? { key: 'agi', label: t('action_submit_agi'), onClick: scrollToAgi }
               : null
+  // Beside Skicka lönebesked, the pay as the bar's second button: it is open
+  // from approval and never waits for the payslips.
+  const secondaryAction = sendPayslipsStep ? payStep : null
 
   const previewEntries = preview
     ? [preview.salaryEntry, preview.avgifterEntry, preview.vacationEntry, preview.pensionEntry].filter((entry) => entry != null)
@@ -1320,7 +1335,9 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       {!payViaBankFirst && paymentFile}
     </>
   )
-  const payIsCurrent = run.status === 'approved'
+  // While the payslips come first the payment waits below the employees,
+  // the step bar keeping its button beside Skicka lönebesked.
+  const payIsCurrent = run.status === 'approved' && !payslipsFirst
 
   // Filing: the AGI once the run is booked (the header's Lämna in AGI), then
   // the tax payment (skatt + arbetsgivaravgifter) once the AGI is generated.
@@ -1392,7 +1409,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         // The run is a guided sequence: its one next step sits in the fixed
         // bar at the bottom of the page (V7 long processes), not in the top bar.
         primaryAction={null}
-        onMarkPaid={run.status === 'approved' && !noPayout && primaryAction?.key !== 'paid' ? handleMarkPaid : null}
+        onMarkPaid={run.status === 'approved' && !noPayout && payStep?.key !== 'paid' ? handleMarkPaid : null}
         onPreview={handlePreview}
         onRevert={() => handleAction('revert')}
         onUnapprove={handleUnapprove}
@@ -1423,7 +1440,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
 
       {/* The month's steps as a flat rail: where the run stands and what the
           stage means. Actions live in the header. */}
-      <RunProgressBar run={run} isCalculated={isCalculated} agiState={agiState} />
+      <RunProgressBar run={run} isCalculated={isCalculated} agiState={agiState} payslipsFirst={payslipsFirst} />
 
       {/* The step the run is in comes first, right under the rail: paying an
           approved run, the AGI and the tax payment of a booked one. Paid, the
@@ -1471,14 +1488,25 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       {!payIsCurrent && payPanels}
 
       {/* The step's bar: the one next step for the run's status (Beräkna,
-          Till granskning, Godkänn, Betala, Bokför, Lämna in AGI), fixed to
-          the bottom. Everything else stays in the top bar's menu. */}
+          Till granskning, Godkänn, Skicka lönebesked, Betala, Bokför, Lämna
+          in AGI), fixed to the bottom; before the payslips have gone out the
+          pay is beside it. Everything else stays in the top bar's menu. */}
       {(primaryAction || waitingNote) && (
         <StepBar note={waitingNote}>
           {run.status === 'draft' && canWrite && (
             <Button variant="outline" onClick={() => setImportOpen(true)} disabled={!!actionLoading}>
               <ArrowUpTrayIcon className="h-4 w-4" aria-hidden="true" />
               {tImport('run_button')}
+            </Button>
+          )}
+          {secondaryAction && (
+            <Button
+              variant="outline"
+              onClick={secondaryAction.onClick}
+              disabled={!!actionLoading}
+              loading={actionLoading === secondaryAction.key}
+            >
+              {secondaryAction.label}
             </Button>
           )}
           {primaryAction && (

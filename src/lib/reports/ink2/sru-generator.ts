@@ -128,6 +128,13 @@ function generateBlanketterSru(declaration: INK2Declaration, now: Date, orgNumbe
     '7754',
     '7654',
     '7673',
+    // 4.7 a, b, e, f and 4.8 a, c: share sales (./share-sales).
+    '7755',
+    '7656',
+    '7658',
+    '7757',
+    '7758',
+    '7660',
     '7666',
     '7765',
     '7763',

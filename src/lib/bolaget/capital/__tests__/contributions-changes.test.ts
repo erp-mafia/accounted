@@ -226,6 +226,22 @@ describe('createCapitalChange', () => {
       ['notice', '2026-07-07'],
     ])
   })
+
+  it("minskning för återbetalning: warns that KU31 or KU32 and the K10 lines are not made for it, quoting Skatteverket's rule", async () => {
+    // Without indragning (only the kvotvärde is lowered): utdelning, KU31.
+    const kvot = await createCapitalChange(ctx, { kind: 'minskning', decided_on: '2026-06-30', decided_by: 'extra_stamma', share_count: 0, share_capital_amount: 5_000, purpose: 'aterbetalning' }, { dryRun: false })
+    const w = kvot.ok && !kvot.dryRun ? kvot.warnings?.find((x) => x.code === 'CAPITAL_REPAYMENT_NOT_REPORTED') : undefined
+    expect(w?.message_sv).toContain('Skatteverket: "Utdelning inkluderar även utbetalning till aktieägarna vid minskning av aktiekapitalet')
+    expect(w?.message_sv).toContain('Den hör alltså till KU31 och till ägarnas K10, men Accounted tar ännu inte med den där')
+    expect(w?.message_en).toContain('KU31')
+    // With indragning: inlösen, KU32; the preview says it before anything is saved.
+    const drawn = await createCapitalChange(ctx, { kind: 'minskning', decided_on: '2026-06-30', decided_by: 'extra_stamma', share_count: 100, purpose: 'aterbetalning' }, { dryRun: true })
+    const previewWarnings = drawn.ok && drawn.dryRun ? (drawn.preview.warnings as string[]) : []
+    expect(previewWarnings.some((t) => t.includes('"Till avyttring räknas även inlösen av delägarrätter och fordringsrätter."') && t.includes('KU32'))).toBe(true)
+    // A minskning that covers a loss pays nobody: no such warning.
+    const loss = await createCapitalChange(ctx, { kind: 'minskning', decided_on: '2026-06-30', decided_by: 'extra_stamma', share_count: 0, share_capital_amount: 5_000, purpose: 'forlusttackning' }, { dryRun: false })
+    expect(loss.ok && !loss.dryRun ? (loss.warnings ?? []).map((x) => x.code) : ['refused']).not.toContain('CAPITAL_REPAYMENT_NOT_REPORTED')
+  })
 })
 
 describe('bookCapitalChange', () => {
@@ -309,6 +325,19 @@ describe('bookCapitalChange', () => {
     expect(lines(1)).toEqual([
       ['2081', 2_500, 0],
       ['2091', 0, 2_500],
+    ])
+  })
+
+  it('the registration of a minskning för återbetalning warns that KU31 or KU32 and K10 are not made for it', async () => {
+    const repayment = nyemission({ kind: 'minskning', share_count: 0, premium_amount: 0, purpose: 'aterbetalning', target_account: '2890' })
+    mock.setTable('capital_changes', (chain) => (chain.some((c) => c.method === 'update') ? { data: [{ id: CHANGE }] } : { data: repayment }))
+    const preview = await bookCapitalChange(ctx, { capital_change_id: CHANGE, step: 'registration', date: '2026-10-01' }, { dryRun: true })
+    expect(preview.ok && preview.dryRun ? preview.preview.warnings : null).toEqual([expect.stringContaining('KU31')])
+    const booked = await bookCapitalChange(ctx, { capital_change_id: CHANGE, step: 'registration', date: '2026-10-01' }, { dryRun: false })
+    expect(booked).toMatchObject({ ok: true, data: { status: 'registered' }, warnings: [{ code: 'CAPITAL_REPAYMENT_NOT_REPORTED' }] })
+    expect(lines(0)).toEqual([
+      ['2081', 2_500, 0],
+      ['2890', 0, 2_500],
     ])
   })
 

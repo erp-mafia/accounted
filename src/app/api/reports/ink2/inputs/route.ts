@@ -28,9 +28,12 @@ export const GET = withRouteContext('report.ink2.inputs.get', async (request, { 
 /**
  * PATCH /api/reports/ink2/inputs?period_id=…
  *
- * Sets or clears the given codes; the codes left out keep their saved value.
- * Body: { field_values: { "8040": true, "8041": null } }. 409 CONFLICT when
- * other writes kept landing between the read and the write. Dashboard-only
+ * Sets or clears the given codes and share sale answers; the codes and sales
+ * left out keep their saved value. Body: { field_values: { "8040": true,
+ * "8041": null } } and/or { share_sales: { "<journal entry id>":
+ * "kapitalplacering" } } (INK2S 4.7: what each sale sold, null to clear).
+ * 409 CONFLICT when other writes kept landing between the read and the
+ * write. Dashboard-only
  * in this step: v1 and MCP read the declaration (session-route-parity: gap).
  */
 export const PATCH = withRouteContext(

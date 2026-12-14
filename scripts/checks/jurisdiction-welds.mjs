@@ -79,6 +79,9 @@ export const SE_PACK_TERRITORY = [
   // Income tax returns and their SRU files.
   'lib/reports/ink2/',
   'lib/reports/ink3/',
+  // The same returns as XBRL for Skatteverket's API Inkomstdeklaration 2-4,
+  // keyed by their SRU field codes (7011, 7012 the räkenskapsår).
+  'lib/reports/income-tax-xbrl/',
   'lib/reports/ne-bilaga/',
   'lib/reports/sru/',
   'lib/reports/sru-encoding.ts',

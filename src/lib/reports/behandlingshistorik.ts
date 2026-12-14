@@ -473,6 +473,8 @@ const SETTINGS_FIELDS: Record<string, string> = {
   preliminary_tax_monthly: 'Preliminärskatt per månad',
   preliminary_tax_first_due_date: 'Första förfallodag för debiterad preliminärskatt',
   ink3_exempt_through: 'Befrielse från särskild uppgift till och med',
+  income_return_required: 'Ska lämna inkomstdeklaration',
+  vat_byraanstand: 'Byråanstånd för helårsmoms',
   agi_workplace_street: 'Tjänsteställe för arbetsgivardeklarationen, gatuadress',
   agi_workplace_city: 'Tjänsteställe för arbetsgivardeklarationen, ort',
   entity_type: 'Företagsform',

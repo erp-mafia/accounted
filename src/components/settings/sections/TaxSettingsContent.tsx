@@ -27,6 +27,12 @@ import { createClient } from '@/lib/supabase/client'
 import type { KuSignalTrigger } from '@/lib/tax/ku-signal'
 import type { CompanySettings } from '@/types'
 
+/** The form's answer whether the förening files an inkomstdeklaration: null when not answered. */
+function incomeReturnAnswerOf(formData: FormData): boolean | null {
+  const value = formData.get('income_return_required')
+  return value === 'true' ? true : value === 'false' ? false : null
+}
+
 export function TaxSettingsContent() {
   const { settings, isLoading, updateSettings, refetch } = useSettings()
   const { company } = useCompany()
@@ -173,6 +179,19 @@ export function TaxSettingsContent() {
       ...(formData.has('ink3_exempt_through') &&
       ((formData.get('ink3_exempt_through') as string) || null) !== (settings?.ink3_exempt_through ?? null)
         ? { ink3_exempt_through: (formData.get('ink3_exempt_through') as string) || null }
+        : {}),
+      // The same for the answer whether the förening files an
+      // inkomstdeklaration: rendered only for a form whose duty depends on its
+      // income, sent only when changed.
+      ...(formData.has('income_return_required') &&
+      incomeReturnAnswerOf(formData) !== (settings?.income_return_required ?? null)
+        ? { income_return_required: incomeReturnAnswerOf(formData) }
+        : {}),
+      // An enskild firma's byråanstånd: rendered only for helårsmoms without
+      // EU trade, sent only when changed.
+      ...(formData.has('vat_byraanstand') &&
+      (formData.get('vat_byraanstand') === 'true') !== (settings?.vat_byraanstand ?? false)
+        ? { vat_byraanstand: formData.get('vat_byraanstand') === 'true' }
         : {}),
       kontrolluppgifter_enabled: formData.get('kontrolluppgifter_enabled') === 'true',
       rot_rut_enabled: formData.get('rot_rut_enabled') === 'true',

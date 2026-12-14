@@ -563,6 +563,7 @@ const RECEIPTS_AND_DOCUMENTS: PackageDoors = {
     'PATCH /api/spend/connections/:id/settings',
     'POST /api/spend/fetch',
     'POST /api/spend/items/:id/book',
+    'POST /api/spend/items/:id/link-voucher',
     'POST /api/spend/items/book',
     'POST /api/v1/companies/:companyId/inbox-items/:id/stamp',
     'op:inbox-items.delete',
@@ -576,6 +577,7 @@ const RECEIPTS_AND_DOCUMENTS: PackageDoors = {
     'op:spend.disconnect',
     'op:spend.fetch',
     'op:spend.item-book',
+    'op:spend.item-link-voucher',
     'op:spend.items-book',
     'op:spend.update-settings',
     'mcp:gnubok_bulk_book_inbox_items',
@@ -624,6 +626,7 @@ const PAYROLL: PackageDoors = {
   continue: [
     'POST /api/salary/absence-requests/:id/decision',
     'POST /api/salary/worked-hours-reports/:id/decision',
+    'POST /api/salary/pay-input-reports/:id/decision',
     'DELETE /api/salary/employees/:id/absence-login',
     'POST /api/salary/employees',
     // The employee register read from a file: employees made and updated like POST/PATCH above.

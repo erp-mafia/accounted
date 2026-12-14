@@ -304,3 +304,29 @@ describe('evaluateGronTeknikClaim', () => {
     })
   })
 })
+
+describe("evaluateGronTeknikClaim: Skatteverket's e-tjänst checks", () => {
+  it('refuses a buyer who does not turn 18 in the payment year', () => {
+    // Skatteverket's test identity born 2012-12-12.
+    const young = gronInvoice({ deduction_personnummer_encrypted: encryptPersonnummer('201212121212') })
+    expect(evaluateGronTeknikClaim(young, { today: TODAY })).toMatchObject({ ok: false, blocker: { code: 'BUYER_UNDER_18' } })
+  })
+
+  it("refuses a buyer whose personnummer is the utförare's own", () => {
+    expect(evaluateGronTeknikClaim(gronInvoice(), { today: TODAY, utforare: PNR })).toMatchObject({
+      ok: false,
+      blocker: { code: 'BUYER_IS_UTFORARE' },
+    })
+  })
+
+  it('warns when the payment was booked to a kassa account (IL 67 kap. 42 §)', () => {
+    const paidInCash = { payments: [{ journal_entry: { lines: [{ account_number: '1911', debit_amount: 43500 }] } }] }
+    const cash = gronInvoice(paidInCash as unknown as Partial<Invoice>)
+    const result = evaluateGronTeknikClaim(cash, { today: TODAY })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.warnings).toEqual([expect.stringContaining('kassakonto (191x)')])
+    expect(result.value.warnings[0]).toContain('42 §')
+  })
+})
+

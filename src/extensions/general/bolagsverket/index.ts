@@ -12,22 +12,9 @@ import {
   isBolagsverketEnvironment,
   bolagsverketErrorDetail,
 } from './lib/client'
-import {
-  ACTIVE_SUBMISSION_STATUSES,
-  applyHandelse,
-  BolagsverketSubmissionError,
-  checkArsredovisningFilable,
-  checkFilingPreflight,
-  ensureSubscription,
-  handleWebhook,
-  loadVersionSignatureEvidence,
-  MAX_HANDLING_BYTES,
-  getOrgnr,
-  settleStaleSending,
-  submitArsredovisning,
-  submitRevisionsberattelse,
-  type SubmitResult,
-} from './lib/submission-service'
+import { BolagsverketSubmissionError, MAX_HANDLING_BYTES } from './lib/submission-error'
+import type { SubmitResult } from './lib/submission-service'
+import { ACTIVE_SUBMISSION_STATUSES } from '@/lib/bokslut/arsredovisning/bolagsverket-submissions'
 import type { BolagsverketEnvironment, HandelseMeddelande } from './types'
 import { stockholmYearMonth } from '@/lib/dates/iso'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
@@ -62,6 +49,21 @@ import type {
  * Self-hosted installs without a certificate can skip this extension entirely
  * and file manually with the downloaded .xhtml.
  */
+
+// lib/init registers every extension for every route that emits an event or
+// reads a registry (an MCP call among them), and the submission flow brings
+// the iXBRL generator and its taxonomies: the largest part of what loading
+// this extension would cost. Load it on the first call that needs it instead;
+// concurrent callers share one import, a failed one is retried.
+type SubmissionService = typeof import('./lib/submission-service')
+let submissionServiceModule: Promise<SubmissionService> | null = null
+function submissionService(): Promise<SubmissionService> {
+  submissionServiceModule ??= import('./lib/submission-service').catch((err: unknown) => {
+    submissionServiceModule = null
+    throw err
+  })
+  return submissionServiceModule
+}
 
 /** Roles allowed to file/poll: the dispatcher itself only authenticates. */
 const WRITE_ROLES = new Set(['owner', 'admin', 'member'])
@@ -325,6 +327,7 @@ async function submitParsedArsredovisning(ctx: FilingContext, parsed: SubmitBody
     )
   }
   const client = await clientFor(ctx)
+  const { submitArsredovisning } = await submissionService()
   return submitArsredovisning(
     { supabase: ctx.supabase, client, appUrl, log: ctx.log },
     {
@@ -395,6 +398,7 @@ const filingServices: BolagsverketFilingServices = {
         fiscalPeriodId: input.fiscal_period_id,
         annualReportVersionId: input.annual_report_version_id,
       }
+      const { checkArsredovisningFilable, checkFilingPreflight, loadVersionSignatureEvidence } = await submissionService()
       const { versionRow } = await checkArsredovisningFilable(ctx.supabase, params)
       const signatures = await loadVersionSignatureEvidence(ctx.supabase, params)
       await checkFilingPreflight(ctx.supabase, params, versionRow, signatures)
@@ -485,6 +489,7 @@ async function pollHandelser(
       }
       if (appUrl) {
         try {
+          const { ensureSubscription } = await submissionService()
           subscriptionUrl = (
             await ensureSubscription({ supabase: ctx.supabase, client, appUrl, log: ctx.log }, ctx.companyId, ctx.userId, orgnr)
           ).url
@@ -511,6 +516,7 @@ async function pollHandelser(
   // In the order Bolagsverket numbered them (nr, per company), so a
   // registrerad listed before its inkommen still lands last.
   const meddelanden = [...(svar.meddelanden ?? [])].sort((a, b) => a.nr - b.nr)
+  const { applyHandelse } = await submissionService()
   for (const message of meddelanden) {
     await applyHandelse(ctx.supabase, message, [ctx.companyId], ctx.log, [client.environment])
   }
@@ -550,6 +556,7 @@ export const bolagsverketExtension: Extension = {
       handler: async (_request, ctx) => {
         try {
           const client = await clientFor(ctx)
+          const { getOrgnr } = await submissionService()
           const orgnr = await getOrgnr(ctx.supabase, ctx.companyId)
           const data = await client.getGrunduppgifter(orgnr)
           return NextResponse.json({ data })
@@ -564,6 +571,7 @@ export const bolagsverketExtension: Extension = {
       handler: async (_request, ctx) => {
         try {
           const client = await clientFor(ctx)
+          const { getOrgnr } = await submissionService()
           const orgnr = await getOrgnr(ctx.supabase, ctx.companyId)
           const data = await client.getArendestatus(orgnr)
           return NextResponse.json({ data })
@@ -580,6 +588,7 @@ export const bolagsverketExtension: Extension = {
         const fiscalPeriodId = url.searchParams.get('fiscal_period_id')
         // A sending whose request was cut off reads as unknown, never as a
         // filing still on its way.
+        const { settleStaleSending } = await submissionService()
         await settleStaleSending(ctx.supabase, ctx.companyId, ctx.log)
         let query = ctx.supabase
           .from('arsredovisning_submissions')
@@ -660,6 +669,7 @@ export const bolagsverketExtension: Extension = {
         }
         try {
           const client = await clientFor(ctx)
+          const { submitRevisionsberattelse } = await submissionService()
           const result = await submitRevisionsberattelse(
             { supabase: ctx.supabase, client, appUrl, log: ctx.log },
             {
@@ -702,6 +712,7 @@ export const bolagsverketExtension: Extension = {
           return NextResponse.json({ ok: false, reason: 'invalid json' }, { status: 400 })
         }
         const serviceClient = createServiceClientNoCookies()
+        const { handleWebhook } = await submissionService()
         const result = await handleWebhook(
           serviceClient,
           message,
@@ -730,6 +741,7 @@ export const bolagsverketExtension: Extension = {
           parsed = {}
         }
         try {
+          const { getOrgnr, settleStaleSending } = await submissionService()
           await settleStaleSending(ctx.supabase, ctx.companyId, ctx.log)
           const client = await clientFor(ctx)
           const orgnr = await getOrgnr(ctx.supabase, ctx.companyId)

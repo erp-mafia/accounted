@@ -64,8 +64,8 @@ interface RunHeaderProps {
   // one has nothing worth previewing.
   isCalculated: boolean
   // The single "forward" step for the current status (Beräkna, Till
-  // granskning, Godkänn, Betala via banken or Markera som betald, Bokför,
-  // Lämna in AGI): the one
+  // granskning, Godkänn, Skicka lönebesked, Betala via banken or Markera som
+  // betald, Bokför, Lämna in AGI): the one
   // default button in the header. Everything else lives behind the ⋯ menu,
   // the payslip send included.
   primaryAction?: { key: string; label: string; onClick: () => void } | null

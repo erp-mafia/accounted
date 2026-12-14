@@ -40,6 +40,7 @@ import { lockingVersion } from '@/lib/bokslut/arsredovisning/flow/state'
 import { BolagsverketApiError, BolagsverketClient, bolagsverketErrorDetail, extractFelkod } from './client'
 import type { ExtensionLogger } from '@/lib/extensions/types'
 import { noticeFirstProdFiling } from './first-filing-notice'
+import { BolagsverketSubmissionError, MAX_HANDLING_BYTES } from './submission-error'
 import type {
   ArsredovisningSubmission,
   HandelseMeddelande,
@@ -49,24 +50,11 @@ import type {
 } from '../types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 
-/**
- * Domain error carrying a structured-error registry code
- * (lib/errors/structured-errors.ts). index.ts maps it through
- * errorResponseFromCode for the canonical envelope.
- */
-export class BolagsverketSubmissionError extends Error {
-  constructor(
-    public readonly code: string,
-    message: string,
-    public readonly details?: Record<string, unknown>,
-  ) {
-    super(message)
-    this.name = 'BolagsverketSubmissionError'
-  }
-}
-
 /** Statuses that mean "Bolagsverket currently holds an open filing for this period" (defined in core). */
 export { ACTIVE_SUBMISSION_STATUSES }
+
+/** Defined beside the extension's entry, which needs them without loading this module. */
+export { BolagsverketSubmissionError, MAX_HANDLING_BYTES }
 
 export function hashPnr(companyId: string, pnr: string, secret: string): string {
   return createHmac('sha256', secret)
@@ -727,9 +715,6 @@ export interface SubmitRevisionsberattelseParams {
   acceptedAvtalstextAndrad?: string
   ignoreWarnings?: boolean
 }
-
-/** Bolagsverket's maximum document size (felkod 5006). */
-export const MAX_HANDLING_BYTES = 5 * 1024 * 1024
 
 /**
  * What a revisionsberättelse file must look like before it is sent: XHTML

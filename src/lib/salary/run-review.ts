@@ -290,7 +290,7 @@ export async function loadRunReview(supabase: SupabaseClient, companyId: string,
   const employeeIds = roster.map((r) => r.employee_id)
   const sreIds = roster.map((r) => r.id)
 
-  const [uncalculated, previous, lines, absence, worked, absenceReports, hourReports, checks] = await Promise.all([
+  const [uncalculated, previous, lines, absence, worked, absenceReports, hourReports, payInputReports, checks] = await Promise.all([
     fetchAllRows<{ employee_id: string }>(({ from, to }) =>
       supabase
         .from('salary_run_employees')
@@ -358,12 +358,17 @@ export async function loadRunReview(supabase: SupabaseClient, companyId: string,
       .eq('company_id', companyId)
       .in('status', ['pending', 'approving']),
     supabase
+      .from('employee_pay_input_reports')
+      .select('employee_id')
+      .eq('company_id', companyId)
+      .in('status', ['pending', 'approving']),
+    supabase
       .from('salary_payslip_checks')
       .select('employee_id, checked_at, checked_by, checked_net')
       .eq('company_id', companyId)
       .eq('salary_run_id', runId),
   ])
-  for (const r of [absenceReports, hourReports, checks]) if (r.error) throw r.error
+  for (const r of [absenceReports, hourReports, payInputReports, checks]) if (r.error) throw r.error
 
   const uncalculatedIds = new Set(uncalculated.map((r) => r.employee_id))
   const sreToEmployee = new Map(roster.map((r) => [r.id, r.employee_id]))
@@ -395,7 +400,7 @@ export async function loadRunReview(supabase: SupabaseClient, companyId: string,
   }
   const hoursBy = worked
   const reportsBy = new Map<string, number>()
-  for (const r of [...((absenceReports.data ?? []) as Array<{ employee_id: string }>), ...((hourReports.data ?? []) as Array<{ employee_id: string }>)]) {
+  for (const r of [absenceReports, hourReports, payInputReports].flatMap((reports) => (reports.data ?? []) as Array<{ employee_id: string }>)) {
     reportsBy.set(r.employee_id, (reportsBy.get(r.employee_id) ?? 0) + 1)
   }
   const checksBy = new Map(((checks.data ?? []) as Array<{ employee_id: string; checked_at: string; checked_by: string | null; checked_net: number }>).map((c) => [c.employee_id, c]))

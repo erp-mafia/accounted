@@ -1232,6 +1232,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
           vatAccountsWithoutRuta: data.vatAccountsWithoutRuta,
           kontantmetodCutoff: data.kontantmetodCutoff,
           vmbOutputVatByRate: data.vmbOutputVatByRate,
+          negativeVinstmarginal: data.negativeVinstmarginal,
         }),
         rcBasisScan,
         data.rcBasisByRate

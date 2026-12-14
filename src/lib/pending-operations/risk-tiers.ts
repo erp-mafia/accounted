@@ -96,6 +96,10 @@ const RISK_TIERS = {
   // disconnecting only stops the delivery.
   book_spend_item: 'high',
   book_spend_items: 'high',
+  // Linking an expense to a verifikat booked by hand posts nothing and
+  // changes no verifikat; its receipts become underlag, which stays for good
+  // once linked (as link_document_to_voucher), so a person confirms the pair.
+  link_spend_item_to_voucher: 'medium',
   update_spend_settings: 'medium',
   disconnect_spend_connection: 'medium',
   // Collections: a customer's claim goes to, or a decision is sent to, the

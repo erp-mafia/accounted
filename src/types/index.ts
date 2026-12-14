@@ -670,6 +670,19 @@ export interface CompanySettings {
    * ends on or before it. Null: no decision.
    */
   ink3_exempt_through?: string | null
+  /**
+   * A förening whose duty depends on its income (ideell förening, SFL 30 kap.
+   * 4 § 2-4): whether it files an inkomstdeklaration. False moves helårsmoms
+   * to the 26 kap. 33 § date and makes the INK3 row the särskild uppgift.
+   * Null: not answered.
+   */
+  income_return_required?: boolean | null
+  /**
+   * An enskild firma's byrå has byråanstånd for its helårsmoms (SFL 36 kap.
+   * 6 §): without EU trade it is due 26 June instead of 12 May. Null or
+   * false: none.
+   */
+  vat_byraanstand?: boolean | null
 
   // Share capital per Bolagsverket (aktiekapital note in the annual report).
   // Kvotvärde is derived as aktiekapital / antal_aktier, never stored.
@@ -4150,6 +4163,15 @@ export interface VatDeclaration {
    */
   vmbOutputVatByRate?: { r25: number; r12: number; r6: number }
   /**
+   * The negative vinstmarginal of the period (below 0, in öre) that ruta 07
+   * does not carry: Skatteverket's "Om vinstmarginalen är negativ skriver du 0
+   * kronor" (Fylla i momsdeklarationen, Fält 07), so rutor.ruta07 holds 0.
+   * Feeds VMB_NEGATIVE_MARGIN. Produced by `declareVinstmarginal()`
+   * (lib/reports/vat-declaration.ts), never by hand; absent when the margin
+   * is not negative, or on a response from an older deploy.
+   */
+  negativeVinstmarginal?: number
+  /**
    * Class 3 accounts with a balance in the period that the declaration puts in
    * no ruta: no momskod, no momssats and no fixed BAS ruta (#3387). Carried so
    * a caller that reads the declaration over HTTP can hand
@@ -5901,6 +5923,8 @@ export interface SalaryPayType {
   account_number: string | null
   default_unit_price: number | null
   is_active: boolean
+  /** Employees may report quantities of it through their own login (lib/salary/pay-input-reports.ts). */
+  employee_reportable: boolean
   created_at: string
   updated_at: string
 }

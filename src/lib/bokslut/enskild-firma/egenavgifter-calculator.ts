@@ -144,9 +144,25 @@ function categoryNotes(
   ]
 }
 
-/** Socialavgiftslagen 3 kap. 14 §, as Skatteverket words it. */
+/**
+ * R42 under 1 000 kr gives R43 0. No egenavgifter or särskild löneskatt are
+ * taken then (socialavgiftslagen 3 kap. 14 §: "Inga egenavgifter skall betalas
+ * om avgiftsunderlaget understiger 1 000 kronor"; lag 1990:659 2 §: "Skatt
+ * betalas inte då skatteunderlaget understiger 1 000 kronor"), and R43 only
+ * covers the year's avgifter (inkomstskattelagen 16 kap. 29 §: "ett belopp som
+ * sätts av för att täcka egenavgifterna för beskattningsåret"; Skatteverket's
+ * NE guide: "I ruta R43 gör du avdrag för de avgifter som du ska betala för
+ * beskattningsåret"). Skatteverket's NE instruction for R42, on its page
+ * "NE-bilaga vid avslutad näringsverksamhet" (the NE that reconciles
+ * egenavgifter after a closure), says it outright: "Om summan är mindre än
+ * 1 000 kronor: ... Du behöver inte göra något schablonavdrag i ruta 43. Om
+ * summan är 1 000 kronor eller mera: gör ett schablonavdrag i ruta 43."
+ */
+export const AVGIFT_FLOOR_KR = 1_000
+
+/** Why R43 is 0 under AVGIFT_FLOOR_KR, in Skatteverket's words. */
 export const EGENAVGIFTER_UNDER_1000 =
-  'Skatteverket: "Du betalar inte egenavgifter om avgiftsunderlaget understiger 1 000 kronor." Avgiftsunderlaget är i regel överskottet före avdraget (R42). Schablonavdraget i R43 stäms av nästa år mot de egenavgifter som faktiskt tas ut (R40 och R41).'
+  'R42 är under 1 000 kr, så R43 är 0. Skatteverket: "Du betalar inte egenavgifter om avgiftsunderlaget understiger 1 000 kronor", och särskild löneskatt tas inte heller ut då (lag 1990:659 2 §). Skatteverkets anvisning till ruta 42: "Om summan är mindre än 1 000 kronor: ... Du behöver inte göra något schablonavdrag i ruta 43."'
 
 export interface EgenavgifterInput {
   /**
@@ -195,10 +211,12 @@ export function calculateEgenavgifter(input: EgenavgifterInput): EfDeclarationIt
   // just under a whole krona and take the schablonavdrag a krona low (#2597).
   const r42 = roundOre(input.surplusBeforeEgenavgifter)
   const netSurplus = Math.max(0, r42)
+  // Under 1 000 kr nothing is taken, so nothing is deducted (EGENAVGIFTER_UNDER_1000).
+  const belowAvgiftFloor = netSurplus > 0 && netSurplus < AVGIFT_FLOOR_KR
   // Öre dropped (the NE-bilaga takes hela kronor), computed in integer öre so float noise
   // cannot lose a krona.
-  const schablonavdrag = wholeKronaPercentage(netSurplus, Math.round(rates.schablon * 100))
-  const estimatedEgenavgifter = Math.round(netSurplus * rates.avgifter)
+  const schablonavdrag = belowAvgiftFloor ? 0 : wholeKronaPercentage(netSurplus, Math.round(rates.schablon * 100))
+  const estimatedEgenavgifter = belowAvgiftFloor ? 0 : Math.round(netSurplus * rates.avgifter)
 
   const warnings: string[] = categoryNotes(category, source, input.birthYearRow)
   if (category === 'full' && netSurplus > 40_000) {
@@ -208,7 +226,7 @@ export function calculateEgenavgifter(input: EgenavgifterInput): EfDeclarationIt
   }
   if (r42 <= 0) {
     warnings.push('Inget överskott att beräkna egenavgifter på.')
-  } else if (r42 < 1_000 && (category === 'full' || category === 'pensioner')) {
+  } else if (belowAvgiftFloor && rates.avgifter > 0) {
     warnings.push(EGENAVGIFTER_UNDER_1000)
   }
 
@@ -227,7 +245,9 @@ export function calculateEgenavgifter(input: EgenavgifterInput): EfDeclarationIt
   return {
     kind: 'egenavgifter',
     label: 'Egenavgifter: schablonavdrag',
-    description: `Schablonavdrag ${Math.round(rates.schablon * 100)} % av överskottet före avdrag för egenavgifter (NE R42). Fylls i i R43. Faktiska avgifter beräknas av Skatteverket.`,
+    description: belowAvgiftFloor
+      ? 'Överskottet före avdrag för egenavgifter (NE R42) är under 1 000 kr: inga egenavgifter eller särskild löneskatt tas ut, så R43 är 0.'
+      : `Schablonavdrag ${Math.round(rates.schablon * 100)} % av överskottet före avdrag för egenavgifter (NE R42). Fylls i i R43. Faktiska avgifter beräknas av Skatteverket.`,
     amount: schablonavdrag,
     ne_ruta: 'R43',
     computation: computation as unknown as Record<string, unknown>,

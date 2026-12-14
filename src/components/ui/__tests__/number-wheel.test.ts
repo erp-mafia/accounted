@@ -35,16 +35,17 @@ describe('bare number inputs carry the wheel guard', () => {
     expect(settingsInput).toContain('onWheel?.(event)')
   })
 
-  it('every bare number input in the invoice editor has it: the row quantity and the row price', () => {
+  it('the invoice editor has no bare number input left: the row quantity and the row price are text fields the wheel cannot step', () => {
     const source = read('src/components/invoices/InvoiceEditor.tsx')
     // A bare <input ...> element (lower case: not the shared Input), up to the end of its opening tag.
     const bareNumberInputs = (source.match(/<input\b[\s\S]*?\/>/g) ?? []).filter((tag) => tag.includes('type="number"'))
-    expect(bareNumberInputs.length).toBeGreaterThanOrEqual(2)
-    for (const tag of bareNumberInputs) {
-      expect(tag).toContain('onWheel={blurNumberFieldOnWheel}')
-    }
-    expect(bareNumberInputs.some((tag) => tag.includes('.quantity`'))).toBe(true)
-    expect(bareNumberInputs.some((tag) => tag.includes('.unit_price`'))).toBe(true)
+    expect(bareNumberInputs).toEqual([])
+    // The row quantity and price are RowNumberInput, a text field
+    // (lib/invoices/editor/row-number.ts): no wheel step, so no guard to carry.
+    const rowNumberInput = read('src/components/invoices/RowNumberInput.tsx')
+    expect(rowNumberInput).toContain('type="text"')
+    expect(rowNumberInput).not.toContain('type="number"')
+    expect(source.match(/<RowNumberInput\b/g) ?? []).toHaveLength(2)
   })
 
   it('the article form relies on SettingsInput for it and keeps no copy of its own', () => {

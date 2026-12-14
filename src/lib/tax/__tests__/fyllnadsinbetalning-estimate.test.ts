@@ -98,6 +98,19 @@ describe('loadFyllnadsinbetalningEstimate', () => {
       .toBe('not_found')
   })
 
+  it('answers not_ended for a räkenskapsår that has not ended: no estimate for a running year', async () => {
+    const { supabase } = createTableMockSupabase({
+      company_settings: { data: { entity_type: 'aktiebolag' } },
+      fiscal_periods: { data: { id: 'fy-2027', name: '2027', period_start: '2027-01-01', period_end: '2027-12-31' } },
+    } as never)
+    expect(await loadFyllnadsinbetalningEstimate(supabase as never, 'company-1', { fiscalPeriodId: 'fy-2027', todayIso: '2027-01-20' }))
+      .toBe('not_ended')
+    // Its last day itself is not past either.
+    expect(await loadFyllnadsinbetalningEstimate(supabase as never, 'company-1', { fiscalPeriodId: 'fy-2027', todayIso: '2027-12-31' }))
+      .toBe('not_ended')
+    expect(ink2Mock).not.toHaveBeenCalled()
+  })
+
   it('takes the latest ended year with a day still ahead, and the F-skatt the skattekonto debits for it', async () => {
     const { supabase } = createTableMockSupabase({
       company_settings: { data: { entity_type: 'aktiebolag', preliminary_tax_monthly: 9000, preliminary_tax_first_due_date: null } },

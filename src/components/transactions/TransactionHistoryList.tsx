@@ -22,6 +22,7 @@ import {
   bankRowMatchesHistoryFilter,
   skattekontoRowMatchesHistoryFilter,
 } from '@/lib/transactions/history-filter'
+import { bankRowMatchesSearch, rowSearchQuery, skattekontoRowMatchesSearch } from '@/lib/transactions/row-search'
 import {
   ArrowsRightLeftIcon,
   BuildingLibraryIcon,
@@ -98,6 +99,10 @@ interface TransactionHistoryListProps {
   /** The last page could not be read: the button says so and becomes the retry. */
   loadMoreFailed?: boolean
   onLoadMore?: () => void
+  /** "Sök i alla": pages until every row is loaded, so a search covers them all. */
+  onLoadAll?: () => void
+  /** The pages for "Sök i alla" are being read. */
+  isLoadingAll?: boolean
   /** Whose giro number a row that names nobody shows (lib/transactions/giro-counterparty, crm#1204). */
   giroCounterpartyFor?: (transaction: TransactionWithInvoice) => GiroCounterparty | null
 }
@@ -135,12 +140,16 @@ export default function TransactionHistoryList({
   isLoadingMore,
   loadMoreFailed = false,
   onLoadMore,
+  onLoadAll,
+  isLoadingAll = false,
   giroCounterpartyFor,
 }: TransactionHistoryListProps) {
   const t = useTranslations('tx_history')
   const tCommon = useTranslations('common')
 
-  // Which chip shows which row: lib/transactions/history-filter.
+  // Which chip shows which row: lib/transactions/history-filter. The search
+  // finds a row as the inbox's does (lib/transactions/row-search).
+  const query = rowSearchQuery(searchTerm)
   const bankFiltered = transactions.filter((tx) => {
     if (
       sourceFilter.startsWith('acct:') &&
@@ -149,13 +158,12 @@ export default function TransactionHistoryList({
       return false
     }
     if (sourceFilter === 'bank:other' && tx.cash_account_id != null) return false
-    const matchesSearch = tx.description.toLowerCase().includes(searchTerm.toLowerCase())
-    return matchesSearch && bankRowMatchesHistoryFilter(tx, filter)
+    return bankRowMatchesSearch(tx, query) && bankRowMatchesHistoryFilter(tx, filter)
   })
 
   const skvFiltered = skvRows.filter((r) => {
     if (!skattekontoRowMatchesHistoryFilter(r, filter)) return false
-    return r.transaktionstext.toLowerCase().includes(searchTerm.toLowerCase())
+    return skattekontoRowMatchesSearch(r, query)
   })
 
   const merged: HistoryRow[] = []
@@ -180,6 +188,13 @@ export default function TransactionHistoryList({
 
   const filtered = merged
 
+  // Older bank rows are still unread (Ladda fler pages them): the scopes
+  // the pagination can change. Under a search, the list says what the search
+  // covered and offers the rest, instead of "nothing matches" about rows it
+  // has not read.
+  const pagesLeft = !!hasMore && sourceFilter !== 'skatteverket' && filter !== 'ignored'
+  const searchIsPartial = !!query && pagesLeft && !!onLoadAll
+
   const FILTERS: Array<{ key: HistoryFilter; labelKey: string }> = [
     { key: 'all', labelKey: 'filter_all' },
     { key: 'business', labelKey: 'filter_business' },
@@ -198,7 +213,7 @@ export default function TransactionHistoryList({
         />
       </div>
 
-      {filtered.length === 0 && searchTerm ? (
+      {filtered.length === 0 && searchIsPartial ? null : filtered.length === 0 && query ? (
         // No hits for the search: one muted line in the list, not a block.
         <div className="flex flex-wrap items-center gap-x-3 py-3 text-[13px] text-muted-foreground">
           <span>{t('empty_search')}</span>
@@ -272,13 +287,35 @@ export default function TransactionHistoryList({
         </div>
       )}
 
+      {searchIsPartial && (
+        // Where the first row would be when nothing matched, under the hits
+        // otherwise: one muted line, as the no-hits line.
+        <div className="flex flex-wrap items-center gap-x-3 py-3 text-[13px] text-muted-foreground">
+          <span className="tabular-nums" role={loadMoreFailed && !isLoadingAll ? 'alert' : undefined}>
+            {loadMoreFailed && !isLoadingAll
+              ? t('load_more_failed')
+              : filtered.length === 0
+                ? t('search_partial_none', { count: transactions.length })
+                : t('search_partial', { count: transactions.length })}
+          </span>
+          <Button variant="link" onClick={onLoadAll} loading={isLoadingAll}>
+            {isLoadingAll ? t('loading_more') : loadMoreFailed ? tCommon('retry') : t('search_all')}
+          </Button>
+          {filtered.length === 0 && onClearSearch && (
+            <Button variant="link" onClick={onClearSearch}>
+              {tCommon('clear_search')}
+            </Button>
+          )}
+        </div>
+      )}
+
       {/* Pagination pages BANK rows: keep it reachable whenever more exist,
           even when the current page has no rows matching an acct:/bank:other
           scope (filtered.length would hide the only way to older matches),
           and drop it for the skattekonto scope and under Ignorerade (the page
           loads every ignored row of the period) where it cannot change the
-          visible list. */}
-      {hasMore && onLoadMore && !searchTerm && sourceFilter !== 'skatteverket' && filter !== 'ignored' && (
+          visible list. Under a search, Sök i alla above stands in for it. */}
+      {pagesLeft && onLoadMore && !query && (
         <div className="flex flex-col items-center gap-2">
           {loadMoreFailed && !isLoadingMore && (
             <p role="alert" className="text-[13px] text-muted-foreground">

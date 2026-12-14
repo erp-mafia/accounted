@@ -11,7 +11,8 @@ import { recordGrantRefusal } from '@/extensions/general/skatteverket/lib/grant-
 import { recordVatFilingConfirmed } from '@/lib/vat/filing-record-store'
 import { hasCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
-import { readVatFilings, vatFilingAfterLock, vatLockOf } from '@/lib/skatteverket/inlamnat'
+import { readVatFilings, vatFilingAfterLock, vatLockOf, type VatFiling } from '@/lib/skatteverket/inlamnat'
+import { vatDraftPastRetention } from '@/lib/skatteverket/vat-draft-retention'
 import { formatPeriodLabel } from '@/lib/reports/period-dates'
 import type { VatPeriodType } from '@/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
@@ -21,7 +22,8 @@ import { createLogger } from '@/lib/logger'
 import { companyRedovisare } from '@/lib/company/org-number'
 import { sameOrgNumber } from '@/lib/invariants/org-number'
 
-export const maxDuration = 60
+// Room for a row started at the end of TIME_BUDGET_MS (below).
+export const maxDuration = 180
 
 // The structured logger, not console: third-party error strings pass its
 // redaction, and log.error is the level that reaches error tracking
@@ -46,6 +48,12 @@ const log = createLogger('vat-kvittenser-cron')
  * lib/skatteverket/inlamnat.ts): /inlamnat lists every filing of the period,
  * so a correction locked over a filed period meets the earlier filing on
  * every read until someone signs it, and was taken for signed by it.
+ *
+ * Skatteverket deletes a draft nobody signs or works on within 30 days
+ * (Tjänstebeskrivning 2.2). A lock older than that, still unsigned, is asked
+ * about at GET /utkast; on Skatteverket's 404 the state becomes
+ * 'draft_expired': the Moms page stops offering its dead signing link and
+ * says to send the declaration again, and this cron stops polling it.
  *
  * Per-row errors are logged and skipped: one expired token must not block
  * other companies' reconciliation.
@@ -130,18 +138,20 @@ export const GET = withCronContext('cron.skatteverket_vat_kvittenser', async () 
 
   const startTime = Date.now()
   // The slowest row is a token refresh (10 s before it is given up), a second
-  // look at the stored token after a refresh race (1 s), the Skatteverket
-  // call (15 s), the writes and a mail: started at 30 s it still ends inside
-  // the route's 60 s. At 50 s it could be cut off between the state write and
-  // the mail.
-  const TIME_BUDGET_MS = 30_000
+  // look at the stored token after a refresh race (1 s), two Skatteverket
+  // calls (/utkast for a lock past the 30 days, then /inlamnat: 35 s each,
+  // Skatteverket's 30 s maximum response time and the way back,
+  // MOMSDEKLARATION_TIMEOUT_MS), the writes and a mail: about 90 s, so a row
+  // started at 60 s still ends inside the route's 180 s. Later, it could be
+  // cut off between the state write and the mail.
+  const TIME_BUDGET_MS = 60_000
   // The cron's schedule (vercel.json): every two hours, at half past.
   const CRON_INTERVAL_MS = 2 * 60 * 60 * 1000
 
   type Result = {
     companyId: string
     period: string
-    status: 'signed' | 'still_pending' | 'state_changed' | 'no_token' | 'expired_token' | 'error'
+    status: 'signed' | 'still_pending' | 'draft_deleted' | 'state_changed' | 'no_token' | 'expired_token' | 'error'
     error?: string
   }
   const results: Result[] = []
@@ -205,6 +215,38 @@ export const GET = withCronContext('cron.skatteverket_vat_kvittenser', async () 
         continue
       }
 
+      // Skatteverket deletes a draft nobody signs or works on within 30 days,
+      // and takes one out of Eget utrymme when it is signed (Tjänstebeskrivning
+      // 2.2). A lock past the 30 days is asked about at GET /utkast first: a
+      // 404 there means signed or deleted, and /inlamnat, read after it, says
+      // which. Read the other way round, a signature made between the two
+      // reads looked like a deletion. While the draft is there the lock stays,
+      // link and all: sending again would meet "Utkastet är låst" (409).
+      const lock = vatLockOf(state)
+      let draftGone = false
+      if (vatDraftPastRetention(lock?.lockedAt ?? readAt)) {
+        const draft = await skvRequestWithAuth(
+          resolved.auth,
+          'GET',
+          `/utkast/${redovisare}/${period}`,
+          {
+            endpoint: 'declaration/draft/read',
+            companyId,
+            userId: auditUserIdFor(resolved.auth),
+            agRegistreradId: redovisare,
+            redovisningsperiod: period,
+            okStatuses: [404],
+          }
+        )
+        if (draft.status === 404) {
+          draftGone = true
+        } else if (!draft.ok) {
+          tally(unchecked.skatteverketErrors, String(draft.status), companyId)
+          results.push({ companyId, period, status: 'error', error: `utkast ${draft.status}` })
+          continue
+        }
+      }
+
       const response = await skvRequestWithAuth(
         resolved.auth,
         'GET',
@@ -221,22 +263,50 @@ export const GET = withCronContext('cron.skatteverket_vat_kvittenser', async () 
         }
       )
 
-      if (response.status === 404) {
-        results.push({ companyId, period, status: 'still_pending' })
+      // Every filing of the period (404: none); only one made after the lock
+      // is this declaration's signature. Anything earlier (the filing a
+      // correction corrects) leaves the declaration waiting for its signature.
+      let filed: VatFiling | null = null
+      if (response.status !== 404) {
+        if (!response.ok) {
+          const text = await response.text().catch(() => '')
+          tally(unchecked.skatteverketErrors, String(response.status), companyId)
+          results.push({ companyId, period, status: 'error', error: `${response.status}: ${text}` })
+          continue
+        }
+        filed = lock ? vatFilingAfterLock(readVatFilings(await response.json()), lock) : null
+      }
+      if (!filed && draftGone) {
+        // Gone unsigned: the signing link leads nowhere. The state keeps the
+        // lock's facts without the link, and this cron reads only locked
+        // states, so it is not asked about again; the Moms page says to send
+        // the declaration again (lib/submission-state.ts, expiredLockOf).
+        const nowIso = new Date().toISOString()
+        const { signeringsLank: _deadLink, ...unsigned } = state
+        const retired = await writeStateIfUnchanged(supabase, companyId, key, readAt, {
+          ...unsigned,
+          status: 'draft_expired',
+          expiredAt: nowIso,
+          updatedAt: nowIso,
+        })
+        if (retired.error) {
+          log.error('Failed to persist expired state', {
+            companyId,
+            period,
+            message: retired.error.message,
+            code: retired.error.code,
+          })
+          results.push({
+            companyId,
+            period,
+            status: 'error',
+            error: `Failed to persist expired state: ${getUserErrorMessage(retired.error)}`,
+          })
+        } else {
+          results.push({ companyId, period, status: retired.written ? 'draft_deleted' : 'state_changed' })
+        }
         continue
       }
-      if (!response.ok) {
-        const text = await response.text().catch(() => '')
-        tally(unchecked.skatteverketErrors, String(response.status), companyId)
-        results.push({ companyId, period, status: 'error', error: `${response.status}: ${text}` })
-        continue
-      }
-
-      // Every filing of the period; only one made after the lock is this
-      // declaration's signature. Anything earlier (the filing a correction
-      // corrects) leaves the declaration waiting for its signature.
-      const lock = vatLockOf(state)
-      const filed = lock ? vatFilingAfterLock(readVatFilings(await response.json()), lock) : null
       if (!filed) {
         results.push({ companyId, period, status: 'still_pending' })
         continue
@@ -245,34 +315,17 @@ export const GET = withCronContext('cron.skatteverket_vat_kvittenser', async () 
       // Flip the stored state so the panel shows "inlämnad" instead of a
       // stale "awaiting signature" view, with Skatteverket's kvittensnummer
       // and filing time. Keep the row (unlike AGI, the VAT panel reads it for
-      // kvittens display on revisit).
-      //
-      // Compare-and-set on the row as this run read it (updated_at moves on
-      // every write): the state written here is that snapshot with the status
-      // changed, and the read is up to a run old. A write without the guard
-      // put the old draft back over whatever the user or the panel's own
-      // check had stored meanwhile (a new lock with a new signing link, the
-      // signed state with its kvittens).
-      const flip = supabase
-        .from('extension_data')
-        .update({
-          value: JSON.stringify({
-            ...state,
-            status: 'signed',
-            kvittensnummer: filed.kvittensnummer,
-            filedAt: filed.filedAt,
-            updatedAt: new Date().toISOString(),
-          }),
-        })
-        .eq('company_id', companyId)
-        .eq('extension_id', 'skatteverket')
-        .eq('key', key)
-      const { data: flipped, error: updateError } = await (readAt === null
-        ? flip.is('updated_at', null)
-        : flip.eq('updated_at', readAt)
-      ).select('id')
+      // kvittens display on revisit). Written over the row as this run read
+      // it only (writeStateIfUnchanged).
+      const flip = await writeStateIfUnchanged(supabase, companyId, key, readAt, {
+        ...state,
+        status: 'signed',
+        kvittensnummer: filed.kvittensnummer,
+        filedAt: filed.filedAt,
+        updatedAt: new Date().toISOString(),
+      })
 
-      if (!updateError && (flipped ?? []).length === 0) {
+      if (!flip.error && !flip.written) {
         // Someone wrote the state after this run read it. Whoever did owns
         // it now (the panel's check records the filing itself): nothing is
         // completed or mailed from the old snapshot, and the next run reads
@@ -281,21 +334,21 @@ export const GET = withCronContext('cron.skatteverket_vat_kvittenser', async () 
         continue
       }
 
-      if (updateError) {
+      if (flip.error) {
         // The row is still draft_locked, so the next run retries it. Skip
         // the deadline completion and the notification: doing them now
         // would double-fire when the retry succeeds.
         log.error('Failed to persist signed state', {
           companyId,
           period,
-          message: updateError.message,
-          code: updateError.code,
+          message: flip.error.message,
+          code: flip.error.code,
         })
         results.push({
           companyId,
           period,
           status: 'error',
-          error: `Failed to persist signed state: ${getUserErrorMessage(updateError)}`,
+          error: `Failed to persist signed state: ${getUserErrorMessage(flip.error)}`,
         })
         continue
       }
@@ -419,6 +472,7 @@ export const GET = withCronContext('cron.skatteverket_vat_kvittenser', async () 
 
   const signed = results.filter((r) => r.status === 'signed').length
   const stillPending = results.filter((r) => r.status === 'still_pending').length
+  const draftsDeleted = results.filter((r) => r.status === 'draft_deleted').length
   const expired = results.filter((r) => r.status === 'expired_token').length
   const errors = results.filter((r) => r.status === 'error').length
   const stateChanged = results.filter((r) => r.status === 'state_changed').length
@@ -452,6 +506,7 @@ export const GET = withCronContext('cron.skatteverket_vat_kvittenser', async () 
     processed: results.length,
     signed,
     stillPending,
+    draftsDeleted,
     stateChanged,
     expired,
     errors,
@@ -465,11 +520,42 @@ export const GET = withCronContext('cron.skatteverket_vat_kvittenser', async () 
     processed: results.length,
     signed,
     stillPending,
+    draftsDeleted,
     expired,
     errors,
     results,
   })
 })
+
+/**
+ * Write a period's submission state over the row as this run read it, and
+ * only that: compare-and-set on updated_at, which moves on every write. The
+ * read is up to a run old, and a write without the guard put the old draft
+ * back over whatever the user or the panel's own check had stored meanwhile
+ * (a new lock with a new signing link, the signed state with its kvittens).
+ * Not written and no error: someone wrote the row since. An error leaves the
+ * row as it was, for the next run.
+ */
+async function writeStateIfUnchanged(
+  supabase: ReturnType<typeof createServiceRoleClient>,
+  companyId: string,
+  key: string,
+  readAt: string | null,
+  state: Record<string, unknown>,
+): Promise<{ written: boolean; error: { message: string; code?: string } | null }> {
+  const update = supabase
+    .from('extension_data')
+    .update({ value: JSON.stringify(state) })
+    .eq('company_id', companyId)
+    .eq('extension_id', 'skatteverket')
+    .eq('key', key)
+  const { data, error } = await (readAt === null
+    ? update.is('updated_at', null)
+    : update.eq('updated_at', readAt)
+  ).select('id')
+  if (error) return { written: false, error }
+  return { written: (data ?? []).length > 0, error: null }
+}
 
 /**
  * The period as the mail names it ("juni 2026", "kvartal 2 2026", "helår

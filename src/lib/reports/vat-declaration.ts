@@ -928,6 +928,29 @@ export function applyCustomerLossVatAdjustment<T extends { ruta05: number; ruta0
 }
 
 /**
+ * Ruta 07 as it is declared. Ruta 07 is the beskattningsunderlag at
+ * vinstmarginalbeskattning, read from the books as the VMB sales less the
+ * purchase price of the goods sold (3211 less 4211), and that can come out
+ * below 0. Skatteverket: "Beskattningsunderlaget är det belopp som momsen
+ * beräknas på. Om vinstmarginalen är negativ skriver du 0 kronor." (Fylla i
+ * momsdeklarationen, Fält 07). So a negative ruta 07 is set to 0, and the
+ * margin it held is returned (0 when none) for VMB_NEGATIVE_MARGIN to show.
+ *
+ * It is not carried into another period here: a loss on one item may be set
+ * off against other goods only under förenklad vinstmarginalbeskattning (ML
+ * 2023:200 20 kap. 13 §), and only then may purchases above the period's sales
+ * be added to the purchases of a later period, at the same skattesats
+ * (20 kap. 15 §), which the books do not say. Run after every adjustment of
+ * ruta 07 (applyCustomerLossVatAdjustment).
+ */
+export function declareVinstmarginal(rutor: VatDeclarationRutor): number {
+  if (rutor.ruta07 >= 0) return 0
+  const negative = rutor.ruta07
+  rutor.ruta07 = 0
+  return negative
+}
+
+/**
  * PostgREST's "table not in the schema cache" and Postgres' undefined_table:
  * a deployment that serves before the invoice_write_offs migration applied.
  */
@@ -1172,6 +1195,8 @@ export async function computeVatDeclaration(
     ? await fetchRcDeductionShareStated(supabase, companyId, start, end)
     : false
   applyCustomerLossVatAdjustment(rutor, customerLoss)
+  // A negative vinstmarginal is declared as 0 in ruta 07 (declareVinstmarginal).
+  const negativeVinstmarginal = declareVinstmarginal(rutor)
 
   // Compute per-rate base amounts from individual revenue accounts. The
   // company's own accounts carry their rate on the konto itself, so they land
@@ -1245,6 +1270,9 @@ export async function computeVatDeclaration(
     // The VMB moms on 2616/2626/2636, for VMB_BASE_VAT_MISMATCH: see
     // VatDeclaration.vmbOutputVatByRate.
     vmbOutputVatByRate: vmbOutputVatByRate(totals, dynamicVatAccounts),
+    // The negative margin ruta 07 does not carry, for VMB_NEGATIVE_MARGIN: see
+    // VatDeclaration.negativeVinstmarginal.
+    ...(negativeVinstmarginal < 0 ? { negativeVinstmarginal } : {}),
     // Class 3 balances that reach no ruta, for REVENUE_ACCOUNT_WITHOUT_RUTA:
     // see VatDeclaration.revenueAccountsWithoutRuta.
     revenueAccountsWithoutRuta: revenueAccountsWithoutRuta(totals, dynamicVatAccounts, customerLoss),

@@ -13,6 +13,7 @@ import {
   filesIncomeReturn,
   hasK3ArsredovisningDocument,
   hasOwners,
+  incomeReturnDependsOnIncome,
   isEntityTypeCreatable,
   legalFormGlossary,
   legalFormProfile,
@@ -48,6 +49,7 @@ function leaves(profile: LegalFormProfile): Record<string, unknown> {
     'equity.maintenanceFund': profile.equity.maintenanceFund,
     'equity.shareRegister': profile.equity.shareRegister,
     'filings.incomeReturn': profile.filings.incomeReturn,
+    'filings.incomeReturnDependsOnIncome': profile.filings.incomeReturnDependsOnIncome,
     'filings.booksCurrentTax': profile.filings.booksCurrentTax,
     'filings.corporateTaxDispositions': profile.filings.corporateTaxDispositions,
     'filings.arsredovisning': profile.filings.arsredovisning,
@@ -125,6 +127,12 @@ describe('legal forms: capability readers', () => {
     expect(filesIncomeReturn('aktiebolag')).toBe('INK2')
     expect(filesIncomeReturn('enskild_firma')).toBe('NE')
     expect(filesIncomeReturn('ideell_forening')).toBe('INK3')
+    // SFL 30 kap. 4 §: an ideell förening files only as its income says
+    // (2-4); an aktiebolag or ekonomisk förening whatever its income (1).
+    expect(incomeReturnDependsOnIncome('ideell_forening')).toBe(true)
+    for (const form of ['aktiebolag', 'ekonomisk_forening', 'bostadsrattsforening', 'enskild_firma'] as const) {
+      expect(incomeReturnDependsOnIncome(form), form).toBe(false)
+    }
     expect(booksCurrentTax('aktiebolag')).toBe(true)
     expect(booksCurrentTax('ideell_forening')).toBe(false)
     expect(supportsCorporateTaxDispositions('aktiebolag')).toBe(true)

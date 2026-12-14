@@ -390,6 +390,17 @@ describe('POST /api/bolaget/capital/contributions and /changes', () => {
     const res = await postChangeBook(req(`/api/bolaget/capital/changes/${CHANGE}/book`, { step: 'registration', date: '2026-10-01' }), idParams(CHANGE))
     expect(res.status).toBe(409)
   })
+
+  it('answers the warnings of a registration, so the page shows that KU31 or KU32 is not made for a repayment', async () => {
+    const warning = { code: 'CAPITAL_REPAYMENT_NOT_REPORTED', message_sv: 'Lämna den själv.', message_en: 'Report it yourself.' }
+    vi.mocked(bookCapitalChange).mockResolvedValueOnce({ ok: true, data: { capital_change_id: CHANGE, step: 'registration', journal_entry_id: ENTRY, status: 'registered' }, warnings: [warning] })
+    const res = await postChangeBook(req(`/api/bolaget/capital/changes/${CHANGE}/book`, { step: 'registration', date: '2026-10-01' }), idParams(CHANGE))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ data: { capital_change_id: CHANGE, step: 'registration', journal_entry_id: ENTRY, status: 'registered' }, warnings: [warning] })
+    vi.mocked(bookCapitalChange).mockResolvedValueOnce({ ok: true, data: { capital_change_id: CHANGE, step: 'payment', journal_entry_id: ENTRY, status: 'decided' } })
+    const plain = await postChangeBook(req(`/api/bolaget/capital/changes/${CHANGE}/book`, { step: 'payment', date: '2026-10-01' }), idParams(CHANGE))
+    expect((await plain.json()).warnings).toEqual([])
+  })
 })
 
 // SFL 34 kap. 3 §: each recipient is informed of the kontrolluppgift by 31 January.
