@@ -12,6 +12,11 @@ interface BulkSelectionBarProps {
   /** The noun after the count, e.g. "fakturor valda". */
   countLabel: string
   /**
+   * What the selection comes to, e.g. "21 223 kr", shown after the count.
+   * Masked in session replays like the list's own amounts.
+   */
+  amountLabel?: string
+  /**
    * "Markera alla (N)": shown while something visible is still unpicked.
    * Leave it out for a list whose select-all lives elsewhere.
    */
@@ -34,6 +39,7 @@ export function BulkSelectionBar({
   selection,
   selectableCount,
   countLabel,
+  amountLabel,
   selectAllLabel,
   clearLabel,
   busy = false,
@@ -46,6 +52,12 @@ export function BulkSelectionBar({
     <FloatingBulkBar ref={barRef}>
       <span className="whitespace-nowrap">
         <strong className="font-semibold tabular-nums">{count}</strong> {countLabel}
+        {amountLabel && (
+          <>
+            <span aria-hidden="true" className="text-muted-foreground"> · </span>
+            <strong className="rr-mask font-semibold tabular-nums">{amountLabel}</strong>
+          </>
+        )}
       </span>
       {children}
       {/* Hidden when everything visible is picked: "Markera alla" would do nothing. */}
