@@ -11043,6 +11043,7 @@
     "validation_uploading": "Wait until files have finished uploading",
     "validation_incomplete_lines": "All lines with an amount must have an account (and vice versa)",
     "validation_min_lines": "At least two lines with account and amount are required",
+    "validation_unbalanced": "Debit and credit do not balance: difference {amount}",
     "review_title": "Review journal entry",
     "review_title_with_voucher": "Review journal entry ({voucher})",
     "review_warning": "A journal entry is created and cannot be edited afterwards. Corrections are made via storno.",

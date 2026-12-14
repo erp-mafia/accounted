@@ -11043,6 +11043,7 @@
     "validation_uploading": "Vänta tills filerna laddats upp",
     "validation_incomplete_lines": "Alla rader med belopp måste ha ett konto (och tvärtom)",
     "validation_min_lines": "Minst två rader med konto och belopp krävs",
+    "validation_unbalanced": "Debet och kredit går inte jämnt ut: differens {amount}",
     "review_title": "Granska verifikation",
     "review_title_with_voucher": "Granska verifikation ({voucher})",
     "review_warning": "En verifikation skapas och kan inte ändras efteråt. Korrigeringar görs genom storno.",
