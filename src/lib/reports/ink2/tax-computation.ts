@@ -10,6 +10,12 @@ export type Ink2sComputationKey =
   | 'non_taxable'
   | 'schablon'
   | 'fund_reversal'
+  | 'share_booked_gain'
+  | 'share_booked_loss'
+  | 'share_taxable_gain'
+  | 'share_deductible_loss'
+  | 'partnership_booked_gain'
+  | 'partnership_booked_loss'
   | 'building_plus'
   | 'building_minus'
   | 'deficit_brought'
@@ -42,8 +48,9 @@ type AdjustmentField = Exclude<keyof INK2SRutor, '7011' | '7012' | '7650' | '775
  * The INK2S adjustments in the order and with the signs the INK2 engine adds
  * them into 4.15/4.16 (ink2-engine.ts, taxableResult): the result, plus the
  * booked tax and the costs that are not deductible, minus the income that is
- * not taxable, plus schablonintäkt, uppräkning and the 4.9 net, minus the
- * underskott brought forward, plus its two reductions.
+ * not taxable, plus schablonintäkt and uppräkning, the share sales (4.7 a
+ * and 4.8 a minus, 4.7 b and 4.8 c plus, 4.7 e plus, 4.7 f minus), the 4.9
+ * net, minus the underskott brought forward, plus its two reductions.
  */
 const ADJUSTMENTS: readonly { field: AdjustmentField; key: Ink2sComputationKey; point: string; sign: '+' | '-' }[] = [
   { field: '7651', key: 'booked_tax', point: '4.3a', sign: '+' },
@@ -53,6 +60,12 @@ const ADJUSTMENTS: readonly { field: AdjustmentField; key: Ink2sComputationKey; 
   { field: '7754', key: 'non_taxable', point: '4.5c', sign: '-' },
   { field: '7654', key: 'schablon', point: '4.6a', sign: '+' },
   { field: '7673', key: 'fund_reversal', point: '4.6d', sign: '+' },
+  { field: '7755', key: 'share_booked_gain', point: '4.7a', sign: '-' },
+  { field: '7656', key: 'share_booked_loss', point: '4.7b', sign: '+' },
+  { field: '7658', key: 'share_taxable_gain', point: '4.7e', sign: '+' },
+  { field: '7757', key: 'share_deductible_loss', point: '4.7f', sign: '-' },
+  { field: '7758', key: 'partnership_booked_gain', point: '4.8a', sign: '-' },
+  { field: '7660', key: 'partnership_booked_loss', point: '4.8c', sign: '+' },
   { field: '7666', key: 'building_plus', point: '4.9', sign: '+' },
   { field: '7765', key: 'building_minus', point: '4.9', sign: '-' },
   { field: '7763', key: 'deficit_brought', point: '4.14a', sign: '-' },

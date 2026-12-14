@@ -34,7 +34,8 @@ import { isPensionCostAccount } from './pension-cost-accounts'
  *     names them.
  */
 
-export type Ink2ConfirmedFigureCode = '1581' | '8020' | '8021' | '8026' | '8022'
+/** 7658 and 7757 (4.7 e and f) are confirmed with the share sales (./share-sales), not in ink2ConfirmedFigures. */
+export type Ink2ConfirmedFigureCode = '1581' | '8020' | '8021' | '8026' | '8022' | '7658' | '7757'
 
 export interface Ink2ConfirmedFigure {
   code: Ink2ConfirmedFigureCode
