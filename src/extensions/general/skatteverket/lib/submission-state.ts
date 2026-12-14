@@ -3,7 +3,8 @@
  * `submission_<YYYYMM>`), as the lock step writes it: the one-click chain
  * (vat-submit.ts, also behind an approved submit_vat_declaration in
  * /pending) and the step-by-step lock route. The kvittens cron flips it to
- * 'signed' once Skatteverket has the filing.
+ * 'signed' once Skatteverket has the filing, or to 'draft_expired' once
+ * Skatteverket has deleted the unsigned draft.
  *
  * Read back for the Moms page: a declaration locked for signing elsewhere
  * (approved in /pending, or before a reload) showed nothing there, so nobody
@@ -17,8 +18,20 @@ export interface AwaitingSignature {
   updatedAt: string | null
 }
 
-/** The period's signing link while its declaration waits for a signature, else null. */
-export function awaitingSignatureOf(raw: unknown): AwaitingSignature | null {
+/**
+ * A locked declaration Skatteverket deleted unsigned: it keeps a draft nobody
+ * signs or works on for 30 days (Tjänstebeskrivning 2.2), and the kvittens
+ * cron stores 'draft_expired' once Skatteverket answers GET /utkast with 404.
+ * Its signing link leads nowhere; the declaration has to be sent again.
+ */
+export interface ExpiredLock {
+  /** When the declaration was locked, ISO 8601, when the state says. */
+  lockedAt: string | null
+  /** When the deletion was seen, ISO 8601. */
+  expiredAt: string | null
+}
+
+function readState(raw: unknown): Record<string, unknown> | null {
   let state: unknown = raw
   if (typeof raw === 'string') {
     try {
@@ -30,10 +43,26 @@ export function awaitingSignatureOf(raw: unknown): AwaitingSignature | null {
     }
   }
   if (state == null || typeof state !== 'object') return null
-  const { status, signeringsLank, updatedAt } = state as Record<string, unknown>
+  return state as Record<string, unknown>
+}
+
+const isoOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null)
+
+/** The period's signing link while its declaration waits for a signature, else null. */
+export function awaitingSignatureOf(raw: unknown): AwaitingSignature | null {
+  const state = readState(raw)
+  if (!state) return null
+  const { status, signeringsLank, updatedAt } = state
   if (status !== 'draft_locked') return null
   // Rendered as a link: only Skatteverket's https address, never a stored
   // value that could carry another scheme.
   if (typeof signeringsLank !== 'string' || !signeringsLank.startsWith('https://')) return null
   return { signeringsLank, updatedAt: typeof updatedAt === 'string' ? updatedAt : null }
+}
+
+/** The period's locked declaration that Skatteverket deleted unsigned, else null. */
+export function expiredLockOf(raw: unknown): ExpiredLock | null {
+  const state = readState(raw)
+  if (!state || state.status !== 'draft_expired') return null
+  return { lockedAt: isoOrNull(state.lockedAt), expiredAt: isoOrNull(state.expiredAt) }
 }

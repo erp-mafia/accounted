@@ -636,9 +636,13 @@ function SkatteverketPanelInner({
     let ignore = false
     fetch(`/api/extensions/ext/skatteverket/declaration/signing?redovisningsperiod=${storedStatePeriod}`)
       .then((res) => (res.ok ? res.json() : null))
-      .then((json: { data?: { signeringsLank?: unknown } | null } | null) => {
+      .then((json: { data?: { signeringsLank?: unknown } | null; expired?: unknown } | null) => {
+        if (ignore) return
         const link = json?.data?.signeringsLank
-        if (!ignore && typeof link === 'string') setSigneringslank((current) => current ?? link)
+        if (typeof link === 'string') setSigneringslank((current) => current ?? link)
+        // Skatteverket deleted the locked draft unsigned after 30 days: its
+        // link leads nowhere, and the declaration is sent again from here.
+        else if (json?.expired) setNotice((current) => current ?? { kind: 'info', text: tSigning('draft_expired_notice') })
       })
       .catch(() => {
         // Best effort: without the stored state the panel shows what it did before.
@@ -646,7 +650,7 @@ function SkatteverketPanelInner({
     return () => {
       ignore = true
     }
-  }, [hasSkvCapability, storedStatePeriod])
+  }, [hasSkvCapability, storedStatePeriod, tSigning])
 
   const handleDeleteDraft = async () => {
     setActionLoading('delete')
