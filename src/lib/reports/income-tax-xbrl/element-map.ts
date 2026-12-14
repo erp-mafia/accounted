@@ -1,4 +1,5 @@
 import ink2Elements from './generated/ink2-elements.json'
+import ink3Elements from './generated/ink3-elements.json'
 
 /**
  * The XBRL element each inkomstdeklaration field code is filed under, per
@@ -26,10 +27,23 @@ export type IncomeTaxForm = 'INK2' | 'INK3'
  *          eller negativt värde anges", Guide till taxonomin för
  *          Inkomstdeklaration 2, 2026-08-31, 2.1.3)
  *   minus  the minus box of such a pair
- *   true   "8040 (ja), 8041 (nej)": the ja box, a boolean true
+ *   true   "8040 (ja), 8041 (nej)": the ja box, a boolean true; also a lone
+ *          ja box ("8854 (ja)")
  *   false  the nej box, a boolean false
+ *   member the box of one value of an enumeration (INK3SUF's ändamål): the
+ *          element's value is that domain member's QName
  */
-export type FieldCodeRole = 'value' | 'plus' | 'minus' | 'true' | 'false'
+export type FieldCodeRole = 'value' | 'plus' | 'minus' | 'true' | 'false' | 'member'
+
+/** A box filed into an element, with its own limits where its part of the form has others. */
+export interface IncomeTaxXbrlCode {
+  code: string
+  role: FieldCodeRole
+  /** For role member: the domain member, "prefix:Name". */
+  member?: string
+  min?: number | null
+  max?: number | null
+}
 
 export interface IncomeTaxXbrlElement {
   /** The element's name, e.g. 'Nettoomsattning'. */
@@ -38,9 +52,10 @@ export interface IncomeTaxXbrlElement {
   prefix: string
   /** The workbook's Radrubrik: the form's wording, Swedish in every locale. */
   label: string
-  /** The XBRL datatype, e.g. 'xbrli:monetaryItemType'. */
+  /** The XBRL datatype, e.g. 'xbrli:monetaryItemType'; '' for a tuple. */
   datatype: string
-  periodType: 'duration' | 'instant'
+  /** Null for a tuple. */
+  periodType: 'duration' | 'instant' | null
   balance: 'debit' | 'credit' | null
   /** The workbook's Min värde and Max värde. */
   min: number | null
@@ -49,15 +64,25 @@ export interface IncomeTaxXbrlElement {
   mandatory: boolean
   /** The workbook's Fältkod as printed; 'PersOrgNr' for the organisationsnummer. */
   faltkod: string | null
-  codes: ReadonlyArray<{ code: string; role: FieldCodeRole }>
+  codes: readonly IncomeTaxXbrlCode[]
   /** The workbook's Regel as printed. */
   rule: string | null
   /** "Får ej förekomma om <element> finns med och den <> 0": that element. */
   excludedWhenNonZero: string | null
   /** The totals the element is a term of (Summeringsterm; Operator plus is 1, minus is -1). */
   summations: ReadonlyArray<{ total: string; weight: 1 | -1 }>
-  /** The workbook rows the element is on: two for AretsResultat, the form's only repeat. */
+  /** The workbook rows the element is on: two for INK2's AretsResultat and for nine INK3 elements. */
   rows: readonly number[]
+  /** A tuple's members, by element name. */
+  members?: readonly string[]
+  /** The tuple the element is a member of. */
+  tuple?: string
+  /** An enumeration's domain members ("prefix:Name"), each with its form label and the box that picks it. */
+  enumeration?: ReadonlyArray<{ member: string; label: string; code: string | null }>
+  /** The longest text the element takes (Max värde "N tecken"). */
+  maxLength?: number
+  /** Regel "Obligatorisk i tuple". */
+  requiredInTuple?: true
 }
 
 export interface IncomeTaxXbrlTaxonomy {
@@ -70,7 +95,7 @@ export interface IncomeTaxXbrlTaxonomy {
   namespaces: Readonly<Record<string, string>>
   elements: readonly IncomeTaxXbrlElement[]
   /** A field code's element and how the code is filed into it. */
-  byCode: ReadonlyMap<string, { element: IncomeTaxXbrlElement; role: FieldCodeRole }>
+  byCode: ReadonlyMap<string, { element: IncomeTaxXbrlElement } & IncomeTaxXbrlCode>
   byName: ReadonlyMap<string, IncomeTaxXbrlElement>
 }
 
@@ -81,6 +106,7 @@ interface RawElementMap {
 
 const ELEMENT_MAPS: Partial<Record<IncomeTaxForm, RawElementMap>> = {
   INK2: ink2Elements as unknown as RawElementMap,
+  INK3: ink3Elements as unknown as RawElementMap,
 }
 
 const built = new Map<string, IncomeTaxXbrlTaxonomy>()
@@ -92,9 +118,9 @@ export function incomeTaxXbrlTaxonomy(form: IncomeTaxForm, version: string): Inc
   if (cached) return cached
   const raw = ELEMENT_MAPS[form]?.versions[version]
   if (!raw) return null
-  const byCode = new Map<string, { element: IncomeTaxXbrlElement; role: FieldCodeRole }>()
+  const byCode = new Map<string, { element: IncomeTaxXbrlElement } & IncomeTaxXbrlCode>()
   for (const element of raw.elements) {
-    for (const { code, role } of element.codes) byCode.set(code, { element, role })
+    for (const code of element.codes) byCode.set(code.code, { element, ...code })
   }
   const taxonomy: IncomeTaxXbrlTaxonomy = {
     form,

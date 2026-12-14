@@ -17,6 +17,7 @@ import {
 } from '../generate-income-tax-xbrl-map'
 
 const INK2 = FORMS.find((spec) => spec.form === 'INK2')!
+const INK3 = FORMS.find((spec) => spec.form === 'INK3')!
 
 describe('parseFaltkod', () => {
   it('reads the four forms the workbook uses', () => {
@@ -35,6 +36,7 @@ describe('parseFaltkod', () => {
       { code: '8040', role: 'true' },
       { code: '8041', role: 'false' },
     ])
+    expect(parseFaltkod('8854 (ja)', 'x')).toEqual([{ code: '8854', role: 'true' }])
     expect(parseFaltkod('PersOrgNr', 'x')).toEqual([])
   })
 
@@ -114,6 +116,32 @@ describe('checkAgainstPackage', () => {
       element.faltkod = '7411'
     })
     await expect(checkAgainstPackage(pkg, INK2, '2024-09-12', broken)).rejects.toThrow(/Fältkod against .*reference-faltkod\.xml/)
+  })
+
+  describe('INK3, with tuples and enumerations', () => {
+    let ink3Sheet: ElementOut[]
+    beforeAll(() => {
+      ink3Sheet = readFormSheet(INK3, '2026-08-31')
+    })
+
+    it('passes the sheet as Skatteverket publishes it, binding the ändamål members\' prefix too', async () => {
+      const { namespaces } = await checkAgainstPackage(pkg, INK3, '2026-08-31', ink3Sheet)
+      expect(Object.keys(namespaces)).toEqual(['se-cd-base', 'se-gen-base', 'se-ink3-ext', 'se-mem-base', 'se-tax-base'])
+    })
+
+    it('stops when a tuple lists a member its content model does not hold', async () => {
+      const broken = structuredClone(ink3Sheet)
+      broken.find((element) => element.name === 'FastighetensUthyrdaDelTuple')!.members!.push('Medlemsavgifter')
+      await expect(checkAgainstPackage(pkg, INK3, '2026-08-31', broken)).rejects.toThrow(/the tuple FastighetensUthyrdaDelTuple does not hold Medlemsavgifter/)
+    })
+
+    it('stops when an enumeration offers a value its definition linkbase does not', async () => {
+      const broken = structuredClone(ink3Sheet)
+      broken
+        .find((element) => element.name === 'ForeningensEllerTrossamfundetsAndamalEnligtStadgarnaList')!
+        .enumeration!.push({ member: 'se-mem-base:IdrottMember2', label: 'Idrott', code: null })
+      await expect(checkAgainstPackage(pkg, INK3, '2026-08-31', broken)).rejects.toThrow(/members of ForeningensEllerTrossamfundetsAndamalEnligtStadgarnaList against its definition linkbase/)
+    })
   })
 
   it('stops on a version the package has no entry point for', async () => {
