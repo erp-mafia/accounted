@@ -12,6 +12,7 @@ import { useTranslations } from 'next-intl'
 import type { BokslutReadinessReport } from '@/lib/bokslut/readiness-aggregator'
 import { BokslutChecklist } from './BokslutChecklist'
 import { K3TransitionCard } from './K3TransitionCard'
+import { KontantmetodCutoffAction } from './KontantmetodCutoffAction'
 
 interface PreflightStepProps {
   report: BokslutReadinessReport | null
@@ -65,6 +66,9 @@ export function PreflightStep({ report, isLoading, error, onRetry, onContinue }:
   // strings: fall back so blockers never disappear, just without links.
   const blockerItems: DisplayBlocker[] =
     report.blockerItems ?? report.blockers.map((message) => ({ code: null, message }))
+  // The cut-off can name several things left to do, each its own row; one
+  // proposal settles what the rule can, so the action sits on the first.
+  const cutoffActionIndex = blockerItems.findIndex((b) => b.code === 'KONTANTMETOD_CUTOFF_REQUIRED')
 
   return (
     <div className="space-y-8">
@@ -89,6 +93,7 @@ export function PreflightStep({ report, isLoading, error, onRetry, onContinue }:
               key={`${blocker.code ?? 'blocker'}-${i}`}
               blocker={blocker}
               periodId={report.period.id}
+              withCutoffAction={i === cutoffActionIndex}
             />
           ))}
         </section>
@@ -154,7 +159,16 @@ export function PreflightStep({ report, isLoading, error, onRetry, onContinue }:
  * remedy. periodId scopes links into period-oriented lists (the verifikat
  * list's gap rows) to the räkenskapsår this preflight is for.
  */
-function BlockerRow({ blocker, periodId }: { blocker: DisplayBlocker; periodId: string }) {
+function BlockerRow({
+  blocker,
+  periodId,
+  withCutoffAction,
+}: {
+  blocker: DisplayBlocker
+  periodId: string
+  /** The kontantmetoden cut-off's proposal button, on its first row. */
+  withCutoffAction: boolean
+}) {
   const t = useTranslations('year_end_preflight')
   let href: string | null = null
   let actionLabel: string | null = null
@@ -187,6 +201,15 @@ function BlockerRow({ blocker, periodId }: { blocker: DisplayBlocker; periodId: 
     // the two things the message says to change.
     href = '/settings/bookkeeping'
     actionLabel = t('open_bookkeeping_settings')
+  }
+
+  if (withCutoffAction) {
+    return (
+      <div className="border-b-hairline px-1 py-3 text-[13px] leading-5 last:border-b-0">
+        <p>{blocker.message}</p>
+        <KontantmetodCutoffAction periodId={periodId} />
+      </div>
+    )
   }
 
   return (

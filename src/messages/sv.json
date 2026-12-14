@@ -18383,7 +18383,13 @@
     "too_large_title": "Filen är för stor"
   },
   "year_end_preflight": {
-    "open_bookkeeping_settings": "Öppna bokföringsinställningar"
+    "open_bookkeeping_settings": "Öppna bokföringsinställningar",
+    "cutoff_stage": "Förbered avgränsningen",
+    "cutoff_staging": "Förbereder…",
+    "cutoff_staged": "Förslaget väntar under Att godkänna. Inget är bokfört förrän du godkänner det.",
+    "cutoff_review": "Granska och godkänn",
+    "cutoff_stage_anyway": "Förbered ändå",
+    "cutoff_failed": "Avgränsningen kunde inte förberedas. Försök igen."
   },
   "bokslut_checklist": {
     "heading": "Bokslutschecklista",
