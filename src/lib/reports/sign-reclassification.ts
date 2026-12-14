@@ -13,7 +13,8 @@
  * k2-mapper.ts) and the INK2R räkenskapsschema (lib/reports/ink2/ink2-engine
  * .ts). Only the rule table is shared. Each consumer applies it with its own
  * arithmetic, because the iXBRL path sums in exact öre while INK2R works in
- * kronor and truncates per SFL 22 kap. 1 §.
+ * whole kronor and truncates (SKV 294: "Samtliga belopp i räkenskapsschemats
+ * balans- och resultaträkning ska anges i hela kronor").
  *
  * Labels and warnings stay Swedish: these surface on Skatteverket and
  * Bolagsverket forms.

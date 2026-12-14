@@ -144,10 +144,9 @@ export function buildBalanceSheetPdfModel(report: BalanceSheetReport): BalanceSh
 
 /**
  * ÅRL 3 kap / K2 / K3 require balansräkningen to balance. Compare rounded
- * to whole kronor: matches SFL 22:1's truncation convention for statutory
- * reports and is immune to floating-point accumulation across hundreds of
- * ledger lines (öresavrundning noise under half a krona is never a real
- * accounting error). The on-screen view still surfaces a "Balanserar ej"
+ * to whole kronor, which is immune to floating-point accumulation across
+ * hundreds of ledger lines (öresavrundning noise under half a krona is never
+ * a real accounting error). The on-screen view still surfaces a "Balanserar ej"
  * warning at öre precision so users can diagnose smaller discrepancies.
  */
 export function balanceSheetImbalanceKronor(report: BalanceSheetReport): number {

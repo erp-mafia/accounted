@@ -124,8 +124,10 @@ const SIGN_RECLASSIFICATION_ROUTES: Record<
 
 /**
  * Slack allowed before a difference counts as a real disagreement. Every INK2
- * field is truncated to whole kronor per SFL 22 kap. 1 §, so a few öre of
- * truncation residual can accumulate across the form legitimately.
+ * field is in whole kronor with the öre truncated ("Ange belopp i hela
+ * kronor"), so a few öre of truncation residual can accumulate across the
+ * form legitimately (SKV 294: "Bortse från eventuella avrundningsfel som
+ * därvid kan uppstå").
  */
 const ROUNDING_TOLERANCE_KR = 2
 
