@@ -2748,8 +2748,32 @@ describe('gnubok_create_supplier_invoice_from_inbox: begränsat momsavdrag per l
       { inbox_item_id: 'inbox-lease', line_overrides: lineOverrides, ...extra },
       'company-1', 'user-1', supabase,
     )) as { staged: boolean; preview: Record<string, unknown> }
-    return { result, params: inserts[0]?.params as StagedParams & { items: Array<{ vat_deduction_share?: number }> } }
+    return {
+      result,
+      params: inserts[0]?.params as StagedParams & { items: Array<{ vat_deduction_share?: number }> },
+      previewData: inserts[0]?.preview_data as Record<string, unknown> | undefined,
+    }
   }
+
+  it('tells the agent when the personbil leasing line deducts all its moms, and still stages it, a company rule too', async () => {
+    const { result, params, previewData } = await stage(accounts)
+
+    expect(result.staged).toBe(true)
+    expect(params.items[0]).toMatchObject({ line_total: 14055, vat_amount: 3513.75 })
+    expect(result.preview.personbil_full_vat).toMatchObject({
+      lines: [1],
+      note: expect.stringContaining('vat_deduction_share 0.5'),
+    })
+    // Advice only: a compliance_warning would make a company rule refuse the invoice.
+    expect(previewData).not.toHaveProperty('compliance_warning')
+  })
+
+  it('says nothing about the personbil once the leasing line deducts half', async () => {
+    const { result, previewData } = await stage([{ ...accounts[0], vat_deduction_share: 0.5 }, accounts[1], accounts[2]])
+
+    expect(result.preview).not.toHaveProperty('personbil_full_vat')
+    expect(String(previewData?.compliance_warning ?? '')).not.toContain('personbil')
+  })
 
   it('deducts half the leasing line\'s moms and books the rest on its cost account, as the web editor does', async () => {
     const { result, params } = await stage([

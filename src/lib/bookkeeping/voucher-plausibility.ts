@@ -64,6 +64,11 @@ export const VOUCHER_WARNING_CODES = [
   // charge, or it is declared in a box the seller's region cannot have
   // (lib/vat/voucher-foreign-seller-warning.ts).
   'FOREIGN_SELLER_REVERSE_CHARGE',
+  // More input VAT than half the moms on leasing or hiring a personbil
+  // allows (personbilVatAboveHalf, ML 2023:200 13 kap. 21 och 22 §§).
+  'PERSONBIL_VAT_ABOVE_HALF',
+  // The verifikat is dated after today in Sweden (./voucher-dated-ahead.ts).
+  'VOUCHER_DATED_AHEAD',
 ] as const
 
 export type VoucherWarningCode = (typeof VOUCHER_WARNING_CODES)[number]
@@ -307,4 +312,62 @@ export function checkVoucherPlausibility(lines: readonly PlausibilityLine[]): Vo
   }
 
   return warnings
+}
+
+/**
+ * The rule on the moms of leasing or hiring a personbil, as every warning
+ * about it states it (ML 2023:200 13 kap. 21-23 §§): this file's
+ * PERSONBIL_VAT_ABOVE_HALF and the MCP supplier invoice and bank row notes.
+ */
+export const PERSONBIL_VAT_RULE = {
+  sv:
+    'Av momsen på själva hyran är högst hälften avdragsgill (ML 13 kap. 22 §), men momsen på driften, som service och drivmedel, får dras av helt (23 §). ' +
+    'Hela momsen på hyran gäller bara när fordonet hyrs ut vidare eller används i taxitrafik, för transport av avlidna eller i skattepliktig körkortsutbildning (21 §), eller när det inte är en personbil eller motorcykel.',
+  en:
+    'Of the VAT on the hire itself at most half is deductible (ML 13 kap. 22 §), but the VAT on running costs such as service and fuel may be deducted in full (23 §). ' +
+    'All the VAT on the hire is deductible only when the vehicle is hired out again or used as a taxi, for transporting the dead or in taxable driving instruction (21 §), or when it is not a passenger car or motorcycle.',
+} as const
+
+/**
+ * A verifikat that deducts more than half the moms on leasing or hiring a
+ * personbil. Hiring a personbil or motorcykel gives at most half the moms on
+ * the hire (ML 2023:200 13 kap. 22 §), all of it only when it is hired out
+ * again, used as a taxi, for transporting the dead or in taxable driving
+ * instruction (21 §), and the moms on running costs in full (23 §): a
+ * warning the person confirms, never a refusal.
+ *
+ * The ceiling is half the moms on the personbil rows plus the most moms the
+ * other costs can carry (25 %), so only input VAT above both is warned: a
+ * verifikat that halved the moms and put the rest on the cost account stays
+ * quiet, and so does one beside costs without moms (a miss). It can warn
+ * when a running cost (a service fee on the leasing invoice) is booked on the
+ * personbil account with its full moms: the text names that case, and the
+ * person confirms it. Reverse charge and import are left out: their
+ * deduction follows other rows. The personbil accounts come from the caller
+ * (./personbil-accounts.ts, read from the booking templates), so the pages
+ * that read this file's codes do not load the templates.
+ */
+export function personbilVatAboveHalf(
+  lines: readonly PlausibilityLine[],
+  isPersonbilAccount: (account: string) => boolean,
+): VoucherWarning | null {
+  const personbilBase = sum(lines, isPersonbilAccount, 'net_debit')
+  if (personbilBase <= 0) return null
+  const hasReverseChargeOrImport = lines.some(
+    (l) => isReverseChargeOutputVat(l.account_number) || isImportOutputVat(l.account_number) || isReverseChargeInputVat(l.account_number),
+  )
+  if (hasReverseChargeOrImport) return null
+  const inputVat = sum(lines, (a) => isInputVat(a) && !isReverseChargeInputVat(a), 'net_debit')
+  const otherCostBase = sum(lines, (a) => isCostBase(a) && !isPersonbilAccount(a), 'net_debit')
+  const ceiling = roundOre(netVat(personbilBase, MAX_VAT_RATE) / 2 + Math.max(netVat(otherCostBase, MAX_VAT_RATE), 0))
+  if (inputVat <= ceiling + RATIO_TOLERANCE_KR) return null
+  const accounts = accountsWhere(lines, (l) => isPersonbilAccount(l.account_number) && Number(l.debit_amount) > 0)
+  return {
+    code: 'PERSONBIL_VAT_ABOVE_HALF',
+    message_sv:
+      `Verifikationen drar av mer än hälften av momsen på leasing eller hyra av personbil på ${accounts.join(', ')} (ingående moms ${kr(inputVat)}). ${PERSONBIL_VAT_RULE.sv}`,
+    message_en:
+      `The voucher deducts more than half the VAT on leasing or hiring a passenger car on ${accounts.join(', ')} (input VAT ${kr(inputVat)}). ${PERSONBIL_VAT_RULE.en}`,
+    details: { accounts, input_vat: inputVat, personbil_base: personbilBase, deductible_ceiling: ceiling },
+  }
 }

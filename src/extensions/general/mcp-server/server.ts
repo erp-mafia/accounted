@@ -531,6 +531,7 @@ import { VAT_ROUNDING_ACCOUNT } from '@/lib/reports/vat-settlement'
 import { previewVoucherVatDeclaration } from '@/lib/vat/voucher-vat-impact'
 import { FOREIGN_SELLER_VAT_NOTE, FOREIGN_SELLER_VAT_RATE_WARNING, swedishVatNumberAbroadNote } from '@/lib/vat/reverse-charge-box'
 import { runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
+import { PERSONBIL_VAT_RULE, personbilVatAboveHalf } from '@/lib/bookkeeping/voucher-plausibility'
 import { foreignSellerVoucherWarnings } from '@/lib/vat/voucher-foreign-seller-warning'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import {
@@ -577,7 +578,7 @@ import {
   resolveSupplierInvoiceReverseChargeKind,
   supplierInvoicePayableTotal,
 } from '@/lib/supplier-invoices/create'
-import { deductStagedLines, shareStagedReverseChargeLines } from '@/lib/supplier-invoices/limited-deduction'
+import { deductStagedLines, isPersonbilLeaseOrHireAccount, personbilRowDeductsAllVat, shareStagedReverseChargeLines } from '@/lib/supplier-invoices/limited-deduction'
 import { reverseChargeDeductionRowConflict, slpBaseSek } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
 import { inferVatTreatment } from '@/lib/supplier-invoices/form-payload'
 import { OperationError, throwOutcomeFailure } from '@/lib/operations/errors'
@@ -10695,7 +10696,10 @@ export const tools: McpTool[] = [
       // and counts in that currency once the account's own row is linked to
       // the verifikat, so the approver and the agent are told to link it.
       const currencyLegsNote = currencyCounterLegsNote(preview.currency_counter_legs ?? [])
-      const complianceNote = [foreignSellerVatNote, currencyLegsNote, attachNote].filter((note): note is string => !!note).join(' ')
+      // Leasing or hire of a personbil booked with all its moms as ingående
+      // moms: the approver reads the rule, as the typed doors confirm it.
+      const personbilVatNote = personbilVatAboveHalf(preview.lines, isPersonbilLeaseOrHireAccount)?.message_sv
+      const complianceNote = [foreignSellerVatNote, currencyLegsNote, personbilVatNote, attachNote].filter((note): note is string => !!note).join(' ')
 
       // Resolve-don't-select: codes AND natural-language names resolve against
       // the registry in one pass (zero queries when untagged; free-text
@@ -21298,6 +21302,21 @@ export const tools: McpTool[] = [
         : 0
       const [slpDebit, slpCredit] = generateSlpLines(slpBase)
 
+      // A personbil leasing or hire line that deducts all its moms, sent
+      // without vat_deduction_share (personbilRowDeductsAllVat): the agent is
+      // told, never refused, because the full deduction is right for a car
+      // hired out again, a taxi and a few more (ML 2023:200 13 kap. 21 §).
+      // Not in compliance_warning: a company rule refuses every staging that
+      // carries one (supplier_invoice_operation_unfit), and this is advice.
+      const personbilFullVatLines = vatIsCost || noDeductibleSellerVat
+        ? []
+        : readLineItems
+            .filter((line) => personbilRowDeductsAllVat(
+              { account_number: line.account_number, vat_deduction_share: lineDeductionShares.get(line.line_number) },
+              line.vat_amount,
+            ))
+            .map((line) => line.line_number)
+
       const previewData = {
         inbox_item_id: inboxItemId,
         supplier_id: supplierId,
@@ -21423,6 +21442,14 @@ export const tools: McpTool[] = [
               limited_vat_deduction: {
                 lines: limitedVatDeduction,
                 note: 'Begränsat momsavdrag: on these lines only deductible_vat is booked as ingående moms; vat_as_cost is added to the line amount on its cost account. The payable stays the invoice total.',
+              },
+            }
+          : {}),
+        ...(personbilFullVatLines.length > 0
+          ? {
+              personbil_full_vat: {
+                lines: personbilFullVatLines,
+                note: `Line ${personbilFullVatLines.join(', ')} leases or hires a passenger car and deducts all its moms. ${PERSONBIL_VAT_RULE.en} To deduct half, stage again with line_overrides vat_deduction_share 0.5 on that line.`,
               },
             }
           : {}),

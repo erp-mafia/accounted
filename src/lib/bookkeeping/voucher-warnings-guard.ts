@@ -1,9 +1,10 @@
 /**
  * The confirm-before-posting guard for typed verifikat: the plausibility
- * checks (voucher-plausibility.ts), the duplicate checks
- * (voucher-duplicate-check.ts) and the blocks' own warnings
- * (voucher-block-warnings.ts: the moms of a period already declared) as one
- * answer every typed door gives the same way.
+ * checks (voucher-plausibility.ts, with more input VAT than leasing or
+ * hiring a personbil allows), a date after today (voucher-dated-ahead.ts),
+ * the duplicate checks (voucher-duplicate-check.ts) and the blocks' own
+ * warnings (voucher-block-warnings.ts: the moms of a period already
+ * declared) as one answer every typed door gives the same way.
  *
  * Without an acknowledgement covering every warning the door refuses with
  * VOUCHER_NEEDS_CONFIRMATION (409) and details.warnings. The person reads them
@@ -21,7 +22,9 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { VOUCHER_BLOCK_WARNINGS } from '@/lib/composition/voucher-block-warnings'
-import { checkVoucherPlausibility, type PlausibilityLine, type VoucherWarning } from './voucher-plausibility'
+import { isPersonbilLeaseOrHireAccount } from './personbil-accounts'
+import { checkVoucherPlausibility, personbilVatAboveHalf, type PlausibilityLine, type VoucherWarning } from './voucher-plausibility'
+import { voucherDatedAheadWarning } from './voucher-dated-ahead'
 import { detectVoucherDuplicates } from './voucher-duplicate-check'
 
 export interface VoucherWarningsGuardInput {
@@ -48,6 +51,15 @@ export interface VoucherWarningsGuardOptions {
   /** A draft being committed is never its own duplicate. */
   excludeJournalEntryId?: string
   /**
+   * The advice for a person at the voucher (default true): a date after
+   * today, and more input VAT than leasing or hiring a personbil allows. The
+   * v1 commit passes false: an integration posts on the date and the VAT its
+   * own system gives the entry (a salary on its payday, a car hire firm's
+   * full deduction), with no person there to confirm it, so either warning
+   * would stop it outright.
+   */
+  personAdvice?: boolean
+  /**
    * Warnings the door judged itself, confirmed like every other (a rättelse
    * moved out of a locked period that changes VAT, lib/vat/moved-correction-vat.ts).
    */
@@ -66,6 +78,15 @@ export async function runVoucherWarningsGuard(
   options: VoucherWarningsGuardOptions = {},
 ): Promise<VoucherWarningsGuardResult> {
   const warnings = checkVoucherPlausibility(input.lines)
+  if (options.personAdvice !== false) {
+    const personbil = personbilVatAboveHalf(input.lines, isPersonbilLeaseOrHireAccount)
+    if (personbil) warnings.push(personbil)
+    // A rättelse sent without its own date posts on its original's.
+    const datedAhead = voucherDatedAheadWarning(input.entry_date || input.replaces?.entry_date || '', {
+      replacesEntryDate: input.replaces?.entry_date ?? null,
+    })
+    if (datedAhead) warnings.push(datedAhead)
+  }
   if (options.checkDuplicates !== false) {
     try {
       warnings.push(...(await detectVoucherDuplicates(supabase, companyId, input, { excludeJournalEntryId: options.excludeJournalEntryId })))

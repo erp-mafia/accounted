@@ -77,6 +77,7 @@ import {
   invoicedRowVat,
   isPersonbilLeaseOrHireAccount,
   limitedDeductionApplies,
+  personbilRowDeductsAllVat,
   reverseChargeDeductionRow,
 } from '@/lib/supplier-invoices/limited-deduction'
 import { reverseChargeDeductionRowConflict } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
@@ -104,7 +105,7 @@ import {
   ReusedReferenceSentence,
   duplicateNumberSentence,
 } from '@/components/supplier-invoices/DuplicateWarnings'
-import { InputVatRowHint, RowsCarryNoVatLine } from '@/components/supplier-invoices/VatGuidanceLines'
+import { InputVatRowHint, PersonbilFullVatRowHint, RowsCarryNoVatLine } from '@/components/supplier-invoices/VatGuidanceLines'
 import { PayerChoiceSelect } from '@/components/expenses/PayerChoiceSelect'
 import { ExpenseClaimantFields } from '@/components/expenses/ExpenseClaimantFields'
 import { isPersonPayer } from '@/lib/expenses/payer'
@@ -1310,6 +1311,14 @@ export default function NewSupplierInvoiceForm({
   function inputVatRowHintVisible(index: number): boolean {
     const item = watchedItems?.[index]
     return vatGuidance && !!item && isInputVatAccountRow(item)
+  }
+
+  // A personbil leasing or hire row that deducts all its moms (no share
+  // given): a caption under it says half is the rule. It informs and never
+  // blocks: the full deduction is right for a car hired out again or a taxi.
+  function personbilFullVatHintVisible(index: number): boolean {
+    const item = watchedItems?.[index]
+    return vatGuidance && !!item && personbilRowDeductsAllVat(item, invoicedRowVat(item))
   }
 
   function toggleLimitedDeduction(index: number) {
@@ -2760,7 +2769,8 @@ export default function NewSupplierInvoiceForm({
                             (dimensionsEnabled && isDimOpen(index)) ||
                             slpRowVisible(index) ||
                             isLimitedDeductionOpen(index) ||
-                            inputVatRowHintVisible(index)
+                            inputVatRowHintVisible(index) ||
+                            personbilFullVatHintVisible(index)
                             ? 'border-0'
                             : 'border-b-hairline',
                           settledFields.has('items') && 'prefill-settle',
@@ -2928,10 +2938,10 @@ export default function NewSupplierInvoiceForm({
                           </span>
                         </td>
                       </tr>
-                      {inputVatRowHintVisible(index) && (
+                      {(inputVatRowHintVisible(index) || personbilFullVatHintVisible(index)) && (
                         <tr className={cn((canUseAccrual && isAccrualOpen(index)) || (dimensionsEnabled && isDimOpen(index)) || slpRowVisible(index) || isLimitedDeductionOpen(index) ? 'border-0' : 'border-b-hairline')}>
                           <td colSpan={vatColsVisible ? 6 : 4} className="pb-2">
-                            <InputVatRowHint />
+                            {inputVatRowHintVisible(index) ? <InputVatRowHint /> : <PersonbilFullVatRowHint />}
                           </td>
                         </tr>
                       )}

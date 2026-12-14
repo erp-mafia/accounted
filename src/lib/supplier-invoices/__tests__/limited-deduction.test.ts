@@ -19,6 +19,7 @@ import {
   limitedDeductionApplies,
   reverseChargeDeductionRow,
   shareStagedReverseChargeLines,
+  personbilRowDeductsAllVat,
   type LimitedDeductionRow,
 } from '../limited-deduction'
 import {
@@ -374,3 +375,19 @@ describe('under reverse charge', () => {
     expect(deductibleRowVat(reverseChargeDeductionRow({ amount: -100, reverse_charge_rate: 0.25 }), 0)).toBe(0)
   })
 })
+
+describe('personbilRowDeductsAllVat', () => {
+  it('finds a personbil leasing or hire row with moms and no share', () => {
+    expect(personbilRowDeductsAllVat({ account_number: '5615' }, 250)).toBe(true)
+    expect(personbilRowDeductsAllVat({ account_number: '5820', vat_deduction_share: null }, 125)).toBe(true)
+  })
+
+  it('leaves a row with a share, a row without moms and any other account alone', () => {
+    expect(personbilRowDeductsAllVat({ account_number: '5615', vat_deduction_share: 0.5 }, 250)).toBe(false)
+    expect(personbilRowDeductsAllVat({ account_number: '5615', vat_deduction_share: 1 }, 250)).toBe(false)
+    expect(personbilRowDeductsAllVat({ account_number: '5615' }, 0)).toBe(false)
+    expect(personbilRowDeductsAllVat({ account_number: '5611' }, 250)).toBe(false)
+    expect(personbilRowDeductsAllVat({ account_number: null }, 250)).toBe(false)
+  })
+})
+

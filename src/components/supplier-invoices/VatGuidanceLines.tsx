@@ -30,3 +30,16 @@ export function InputVatRowHint() {
   const t = useTranslations('supplier_invoice_editor')
   return <p className="text-xs text-muted-foreground">{t('row_input_vat_hint')}</p>
 }
+
+/**
+ * Under a personbil leasing or hire row that deducts all its moms
+ * (personbilRowDeductsAllVat): as a rule only half is deductible (ML
+ * 2023:200 13 kap. 22 §), and the row's %-button books the rest as cost. It
+ * informs and never blocks.
+ */
+export function PersonbilFullVatRowHint() {
+  const t = useTranslations('supplier_invoice_editor')
+  // The row table is wider than a phone and scrolls sideways: the caption
+  // wraps inside the visible part so its last words (the %-button) are read.
+  return <p className="max-w-[20rem] text-xs text-muted-foreground sm:max-w-none">{t('row_personbil_full_vat_hint')}</p>
+}

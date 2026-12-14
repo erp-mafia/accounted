@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { booksPurchase, checkVoucherPlausibility, movesOnlyBetweenOwnAccounts, type PlausibilityLine } from '../voucher-plausibility'
+import { booksPurchase, checkVoucherPlausibility, movesOnlyBetweenOwnAccounts, personbilVatAboveHalf, type PlausibilityLine } from '../voucher-plausibility'
+import { isPersonbilLeaseOrHireAccount } from '../personbil-accounts'
 
 const D = (account_number: string, amount: number): PlausibilityLine => ({ account_number, debit_amount: amount, credit_amount: 0 })
 const C = (account_number: string, amount: number): PlausibilityLine => ({ account_number, debit_amount: 0, credit_amount: amount })
@@ -159,3 +160,42 @@ describe('movesOnlyBetweenOwnAccounts', () => {
     expect(movesOnlyBetweenOwnAccounts([D('6570', 99), C('1930', 99)])).toBe(false)
   })
 })
+
+describe('personbilVatAboveHalf', () => {
+  const personbil = (lines: PlausibilityLine[]) => personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
+
+  it('warns when a personbil lease deducts all its moms', () => {
+    const warning = personbil([D('5615', 1000), D('2641', 250), C('2440', 1250)])
+    expect(warning).toMatchObject({ code: 'PERSONBIL_VAT_ABOVE_HALF', details: { accounts: ['5615'], input_vat: 250, personbil_base: 1000 } })
+    expect(warning?.message_sv).toContain('mer än hälften av momsen på leasing eller hyra av personbil på 5615')
+    expect(warning?.message_sv).toContain('ML 13 kap. 22 §')
+    // A running cost on the same invoice keeps its full moms (23 §), and a motorcykel is hired like a personbil.
+    expect(warning?.message_sv).toContain('(23 §)')
+    expect(warning?.message_sv).toContain('inte är en personbil eller motorcykel')
+    expect(warning?.message_en).toContain('(21 §)')
+  })
+
+  it('warns about a car hired on 5820 beside a cost whose own moms fits', () => {
+    expect(personbil([D('5820', 1000), D('6110', 400), D('2641', 350), C('1930', 1750)])?.code).toBe('PERSONBIL_VAT_ABOVE_HALF')
+  })
+
+  it('leaves a lease alone that halved the moms and put the rest on the cost account', () => {
+    expect(personbil([D('5615', 1125), D('2641', 125), C('2440', 1250)])).toBeNull()
+    expect(personbil([D('5615', 1125), D('6110', 400), D('2641', 225), C('1930', 1750)])).toBeNull()
+  })
+
+  it('leaves a lease with no moms deducted, a credit note and a voucher without a personbil alone', () => {
+    expect(personbil([D('5615', 1250), C('2440', 1250)])).toBeNull()
+    expect(personbil([D('2440', 1250), C('5615', 1000), C('2641', 250)])).toBeNull()
+    expect(personbil([D('6540', 400), D('2641', 100), C('1930', 500)])).toBeNull()
+  })
+
+  it('leaves reverse charge to its own rows', () => {
+    expect(personbil([D('5615', 1000), D('2645', 250), C('2614', 250), C('2440', 1000)])).toBeNull()
+  })
+
+  it('is not part of the plain plausibility checks, which do not know the personbil accounts', () => {
+    expect(codes([D('5615', 1000), D('2641', 250), C('2440', 1250)])).toEqual([])
+  })
+})
+
