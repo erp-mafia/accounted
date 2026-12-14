@@ -110,3 +110,15 @@ describe.each(RECORDS)('$page', ({ page, store, fetch, paths }) => {
     expect(src).toContain(`keepsLastRead(window.location.pathname, ${paths})`)
   })
 })
+
+// Kunder and Leverantörer find a party by org number, personnummer or e-mail:
+// their search text stays out of the address, where it would travel in the
+// page's own requests and in what is recorded about the page.
+describe.each(['src/app/(dashboard)/customers/page.tsx', 'src/app/(dashboard)/suppliers/page.tsx'])('%s', (page) => {
+  it('keeps its search out of the address', () => {
+    const src = read(page)
+    expect(src).not.toContain('useListViewAddress(')
+    expect(src).not.toContain('readListSearch(')
+    expect(src).toContain("const [searchTerm, setSearchTerm] = useState('')")
+  })
+})

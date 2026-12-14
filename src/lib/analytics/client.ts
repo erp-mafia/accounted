@@ -97,8 +97,8 @@ export const REPLAY_SAMPLE_RATE = 0.7
  *   - org_number, personnummer, personal_number: a sole trader's org number
  *     is the owner's personnummer (#58);
  *   - q (LIST_SEARCH_KEY, lib/navigation/list-view-query.ts): the search text
- *     the lists keep in their address (Kunder finds a customer by org number,
- *     personnummer or e-mail, the verifikat list by name and amount).
+ *     the invoice, article and verifikat lists keep in their address, which
+ *     can hold a customer's name or number.
  * The SDK masks them (mask_personal_data_properties with
  * custom_personal_data_properties) in $current_url, the initial and session
  * entry URL, the heatmap and web vitals URLs and session replay's page

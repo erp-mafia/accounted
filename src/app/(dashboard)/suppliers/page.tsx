@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from 'react'
 import dynamic from 'next/dynamic'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useRouter } from 'next/navigation'
 import { useTranslations, useLocale } from 'next-intl'
 import { useSuppliers } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
@@ -22,8 +22,6 @@ import Link from 'next/link'
 import { cn } from '@/lib/utils'
 import { formatOrgNumberDisplay, stripOrgNumberFormatting } from '@/lib/invariants/org-number'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
-import { useListViewAddress } from '@/lib/hooks/use-list-view-address'
-import { readListSearch } from '@/lib/navigation/list-view-query'
 import type { Supplier, SupplierType, CreateSupplierInput } from '@/types'
 import { dominantPartyType, partyTypeSuffix } from '@/lib/parties/list-type-suffix'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -72,11 +70,7 @@ export default function SuppliersPage() {
   // the rows on screen and says so in one line above them.
   const loadFailed = Boolean(suppliersError) && suppliers.length === 0
   const refreshFailed = Boolean(suppliersError) && suppliers.length > 0
-  // The search opens from the address and the address follows it (?q=), so
-  // Back from a supplier shows the list as it was.
-  const searchParams = useSearchParams()
-  const [searchTerm, setSearchTerm] = useState(() => readListSearch(searchParams))
-  useListViewAddress('/suppliers', { q: searchTerm })
+  const [searchTerm, setSearchTerm] = useState('')
   const [visibleCount, setVisibleCount] = useState(SHOW_MORE_STEP)
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
