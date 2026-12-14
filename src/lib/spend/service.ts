@@ -128,16 +128,20 @@ export async function listSpendConnections(
 /**
  * The providers Connect offers this company. A Connect without the spend
  * family (an older or self-hosted deploy) answers the path with the site's
- * own not-found page, a 404 without Connect's envelope (HTTP_404): it offers
- * no provider, which is an answer, not a failure. Connect states its own
- * refusals in an envelope, so a 404 that carries one, and every other
- * failure, still throws.
+ * own not-found page, a 404 without Connect's envelope (HTTP_404). A Connect
+ * that has the family refuses a connector key without the spend scope
+ * (CONNECTOR_SCOPE_MISSING): the family is not switched on for this
+ * installation. Either way it offers no provider, which is an answer, not a
+ * failure. Connect states its other refusals in an envelope, so a 404 that
+ * carries one, and every other failure, still throws.
  */
+const NO_SPEND_FAMILY_CODES: ReadonlySet<string> = new Set(['HTTP_404', 'CONNECTOR_SCOPE_MISSING'])
+
 async function offeredSpendProviders(companyId: string): Promise<SpendProvider[]> {
   try {
     return (await listSpendProviders(companyId, connectDeps)).providers
   } catch (err) {
-    if (err instanceof SpendConnectError && err.code === 'HTTP_404') return []
+    if (err instanceof SpendConnectError && NO_SPEND_FAMILY_CODES.has(err.code)) return []
     throw err
   }
 }
