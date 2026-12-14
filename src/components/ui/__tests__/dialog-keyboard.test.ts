@@ -111,12 +111,13 @@ describe('the dialog wiring', () => {
  */
 describe('submitOnEnter', () => {
   type Props = { type?: string; value?: string; form?: unknown; isContentEditable?: boolean }
-  function element(tagName: string, attributes: Record<string, string> = {}, props: Props = {}) {
+  function element(tagName: string, attributes: Record<string, string> = {}, props: Props = {}, inKonteringRows = false) {
     return {
       tagName,
       ...props,
       getAttribute: (name: string) => attributes[name] ?? null,
       hasAttribute: (name: string) => name in attributes,
+      closest: (selector: string) => (inKonteringRows && selector === '[data-kontering-lines]' ? {} : null),
     }
   }
   const textField = (value = '') => element('INPUT', {}, { type: 'text', value })
@@ -204,7 +205,19 @@ describe('submitOnEnter', () => {
     expect(press(tab, { metaKey: true }).submitted).toBe(true)
     expect(press(element('INPUT', {}, { type: 'checkbox' }), { ctrlKey: true }).submitted).toBe(true)
     expect(press(element('INPUT', {}, { type: 'checkbox' })).submitted).toBe(false)
+    // The app's Checkbox (Radix) prevents Enter itself, so Ctrl or Cmd with Enter does nothing there.
+    expect(press(element('BUTTON', { role: 'checkbox' }), { metaKey: true, defaultPrevented: true }).submitted).toBe(false)
     expect(press(element('A'), { metaKey: true }).submitted).toBe(false)
+  })
+
+  it('leaves plain Enter in the kontering rows to the editor, and books from there on Ctrl or Cmd', () => {
+    // An amount or a description in a row of Markera som betald, or of the edit grid of Registrera betalning.
+    const amount = element('INPUT', {}, { type: 'text', value: '-500' }, true)
+    expect(press(amount)).toEqual({ submitted: false, prevented: false })
+    expect(press(amount, { metaKey: true })).toEqual({ submitted: true, prevented: true })
+    expect(press(amount, { ctrlKey: true })).toEqual({ submitted: true, prevented: true })
+    // The payment date above the rows still books on Enter.
+    expect(press(dateField('2026-10-23')).submitted).toBe(true)
   })
 
   it('ignores a key from outside the dialog that reached it through React (a nested dialog, a portaled list)', () => {
@@ -229,6 +242,11 @@ describe('the five everyday dialogs take Enter', () => {
   it('the payment dialog never books past its duplicate warning on Enter', () => {
     const source = read('../../invoices/PaymentBookingDialog.tsx')
     expect(source).toContain("const canSubmit = !showsDuplicates && tab === 'new' && isBalanced && isInitialized && !isSubmitting")
+  })
+
+  it('marks the rows of both kontering editors', () => {
+    expect(read('../../bookkeeping/KonteringLinesEditor.tsx')).toContain('data-kontering-lines=""')
+    expect(read('../../bookkeeping/PaymentPreviewLinesCard.tsx')).toContain('<div data-kontering-lines="" className="space-y-2">')
   })
 
   it('the date field and the comboboxes without a combobox role are marked', () => {

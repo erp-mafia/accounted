@@ -122,7 +122,15 @@ interface KeyTarget {
   isContentEditable?: boolean
   getAttribute(name: string): string | null
   hasAttribute(name: string): boolean
+  closest(selector: string): unknown
 }
+
+/**
+ * Marks the rows of a kontering editor (KonteringLinesEditor, the edit grid
+ * of PaymentPreviewLinesCard): plain Enter there is the editor's own (it
+ * moves on, a figure settles) and never books the dialog around it.
+ */
+const KONTERING_LINES_SELECTOR = '[data-kontering-lines]'
 
 /** What shouldSubmitOnEnter reads of a key event: a React keyboard event on the dialog fits. */
 export interface EnterKeyEvent {
@@ -164,8 +172,9 @@ function ownsEnter(element: KeyTarget): boolean {
 
 /**
  * Whether a keydown in a dialog that is not a <form> should press its
- * primary. Enter does in a one-line field; Ctrl or Cmd with Enter does from
- * anywhere in the dialog (a tab, a checkbox, a button). Never when the key
+ * primary. Enter does in a one-line field of the dialog's own, not in the
+ * rows of a kontering editor; Ctrl or Cmd with Enter does from anywhere in
+ * the dialog (a tab, a button, a kontering row). Never when the key
  * was handled already (a combobox picked an option), during IME
  * composition, with Shift or Alt, from an element that owns Enter
  * (ownsEnter), or from outside the dialog's own DOM: a portaled companion
@@ -181,6 +190,7 @@ export function shouldSubmitOnEnter(event: EnterKeyEvent): boolean {
   if (!event.currentTarget.contains(event.target as Node)) return false
   if (ownsEnter(element)) return false
   if (event.ctrlKey || event.metaKey) return true
+  if (element.closest(KONTERING_LINES_SELECTOR)) return false
   return element.tagName === 'INPUT' && TEXT_ENTRY_TYPES.has(element.type ?? 'text')
 }
 
