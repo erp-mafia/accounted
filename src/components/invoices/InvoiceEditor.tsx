@@ -16,7 +16,7 @@ import { z } from 'zod'
 import { format } from 'date-fns'
 import { POPOVER_SURFACE_CLASS, POPOVER_ENTER_CLASS } from '@/components/ui/popover-surface'
 import { Input } from '@/components/ui/input'
-import { blurNumberFieldOnWheel } from '@/components/ui/number-wheel'
+import { RowNumberInput } from '@/components/invoices/RowNumberInput'
 import { TagInput } from '@/components/ui/tag-input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -5204,18 +5204,24 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                   (rowErrors?.quantity || rowErrors?.unit) && 'border-destructive',
                                 )}
                               >
-                                <input
-                                  type="number"
-                                  step="0.01"
-                                  inputMode="decimal"
-                                  onWheel={blurNumberFieldOnWheel}
-                                  {...register(`items.${index}.quantity`, {
-                                    valueAsNumber: true,
-                                    onChange: () => followQuantity(index),
-                                  })}
-                                  aria-label={t('quantity_label')}
-                                  aria-invalid={rowErrors?.quantity ? true : undefined}
-                                  className={cn(QTY_UNIT_INPUT_CLASS, 'w-0 flex-1 pl-2 pr-1 text-right')}
+                                <Controller
+                                  name={`items.${index}.quantity`}
+                                  control={control}
+                                  render={({ field: quantityField }) => (
+                                    <RowNumberInput
+                                      ref={quantityField.ref}
+                                      name={quantityField.name}
+                                      value={quantityField.value}
+                                      onValueChange={(value) => {
+                                        quantityField.onChange(value)
+                                        followQuantity(index)
+                                      }}
+                                      onBlur={quantityField.onBlur}
+                                      aria-label={t('quantity_label')}
+                                      aria-invalid={rowErrors?.quantity ? true : undefined}
+                                      className={cn(QTY_UNIT_INPUT_CLASS, 'w-0 flex-1 pl-2 pr-1 text-right')}
+                                    />
+                                  )}
                                 />
                                 <Controller
                                   name={`items.${index}.unit`}
@@ -5242,18 +5248,24 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                 />
                               </div>
                               )}
-                              <input
-                                type="number"
-                                step="any"
-                                inputMode="decimal"
-                                onWheel={blurNumberFieldOnWheel}
-                                {...register(`items.${index}.unit_price`, { valueAsNumber: true })}
-                                aria-label={t('unit_price_label')}
-                                aria-invalid={rowErrors?.unit_price ? true : undefined}
-                                className={cn(
-                                  CELL_INPUT_CLASS,
-                                  'w-full text-right tabular-nums',
-                                  rowErrors?.unit_price && 'border-destructive',
+                              <Controller
+                                name={`items.${index}.unit_price`}
+                                control={control}
+                                render={({ field: priceField }) => (
+                                  <RowNumberInput
+                                    ref={priceField.ref}
+                                    name={priceField.name}
+                                    value={priceField.value}
+                                    onValueChange={priceField.onChange}
+                                    onBlur={priceField.onBlur}
+                                    aria-label={t('unit_price_label')}
+                                    aria-invalid={rowErrors?.unit_price ? true : undefined}
+                                    className={cn(
+                                      CELL_INPUT_CLASS,
+                                      'w-full text-right tabular-nums',
+                                      rowErrors?.unit_price && 'border-destructive',
+                                    )}
+                                  />
                                 )}
                               />
                               {showVatColumn && (
