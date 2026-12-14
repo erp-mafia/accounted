@@ -30,6 +30,7 @@ import type { SalaryRun } from '@/types'
 import { salaryRunStatusDisplay } from '@/lib/salary/run-status-display'
 import { AbsenceRequestsPanel } from '@/components/salary/AbsenceRequestsPanel'
 import { WorkedHoursReportsPanel } from '@/components/salary/WorkedHoursReportsPanel'
+import { PayInputReportsPanel } from '@/components/salary/PayInputReportsPanel'
 import { PayrollCycleSection } from '@/components/salary/PayrollCycleSection'
 
 /** Runs the landing lists before the "Visa alla" line: a year of months. */
@@ -402,6 +403,8 @@ export default function SalaryPage() {
         <AbsenceRequestsPanel canWrite={canWrite} />
         {/* Hours employees reported through their own login, likewise. */}
         <WorkedHoursReportsPanel canWrite={canWrite} />
+        {/* Tillägg (restid, mattillägg) employees reported, likewise. */}
+        <PayInputReportsPanel canWrite={canWrite} />
       </div>
     </div>
   )

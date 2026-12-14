@@ -8,7 +8,7 @@ function facts(overrides: Partial<CycleFacts> = {}): CycleFacts {
     today: '2026-12-10',
     payDay: 25,
     runs: [],
-    waiting: { absence_requests: 0, worked_hours_reports: 0, employees_with_login: 0 },
+    waiting: { absence_requests: 0, worked_hours_reports: 0, pay_input_reports: 0, employees_with_login: 0 },
     taxSettings: SMALL,
     ...overrides,
   }
@@ -44,15 +44,24 @@ describe('buildPayrollCycle', () => {
   it('reports waiting on the employer hold the inputs step, whoever else reports', () => {
     const cycle = buildPayrollCycle(facts({
       runs: [run()],
-      waiting: { absence_requests: 2, worked_hours_reports: 1, employees_with_login: 4 },
+      waiting: { absence_requests: 2, worked_hours_reports: 1, pay_input_reports: 0, employees_with_login: 4 },
     }))
     const inputs = cycle.steps.find((s) => s.key === 'inputs')!
     expect(inputs).toMatchObject({ state: 'attention', actor: 'you' })
     expect(cycle.next_step).toBe('inputs')
   })
 
+  it('a tillägg waiting on the employer holds the inputs step too', () => {
+    const cycle = buildPayrollCycle(facts({
+      runs: [run()],
+      waiting: { absence_requests: 0, worked_hours_reports: 0, pay_input_reports: 1, employees_with_login: 4 },
+    }))
+    expect(cycle.steps.find((s) => s.key === 'inputs')).toMatchObject({ state: 'attention', actor: 'you' })
+    expect(cycle.next_step).toBe('inputs')
+  })
+
   it('with nothing waiting and employees reporting themselves, the inputs are theirs', () => {
-    const cycle = buildPayrollCycle(facts({ runs: [run()], waiting: { absence_requests: 0, worked_hours_reports: 0, employees_with_login: 3 } }))
+    const cycle = buildPayrollCycle(facts({ runs: [run()], waiting: { absence_requests: 0, worked_hours_reports: 0, pay_input_reports: 0, employees_with_login: 3 } }))
     expect(cycle.steps.find((s) => s.key === 'inputs')).toMatchObject({ state: 'done', actor: 'employees' })
   })
 

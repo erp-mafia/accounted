@@ -233,6 +233,16 @@ export function sumOre(values: readonly number[]): number {
 }
 
 /**
+ * At most two decimals, as a numeric(_, 2) column keeps them: a value with
+ * more would be stored rounded, different from the one sent. Compares within
+ * a millionth of an öre, so binary representation (1.13 * 100 is
+ * 112.99999999999999) does not refuse a value typed with two decimals.
+ */
+export function atMostTwoDecimals(value: number): boolean {
+  return Math.abs(value * 100 - Math.round(value * 100)) < 1e-6
+}
+
+/**
  * Parse a decimal number a person typed or pasted into a form field, as
  * written: no rounding. Returns null when the text is not one unambiguous
  * number, so a caller can tell "nothing usable typed" from zero. For money use

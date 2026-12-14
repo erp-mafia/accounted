@@ -4,12 +4,13 @@ import {
   ApiPayInputsUpsertSchema,
   deletePayInputs,
   OWN_HOURLY_SALARY_INPUT_MESSAGE,
+  PAY_INPUT_CLAIM_HEADER,
   PAY_INPUT_ITEM_TYPES,
   pricePayInput,
   upsertPayInputs,
   type ApiPayInputsUpsert,
 } from '../pay-inputs'
-import { createPayrollFakeDb, type Row } from './payroll-fake-db'
+import { createPayrollFakeDb, type PayrollFakeDbOptions, type Row } from './payroll-fake-db'
 import { draftRun, employee, rosterRow } from './payroll-fixtures'
 
 const C = 'company-inputs'
@@ -113,7 +114,7 @@ function payType(id: string, overrides: Row = {}): Row {
 }
 
 /** A booked October (window October) and a November draft with Anna on it. */
-function seed(extra: Partial<Record<string, Row[]>> = {}) {
+function seed(extra: Partial<Record<string, Row[]>> = {}, options: PayrollFakeDbOptions = {}) {
   const anna = employee(C, 'emp-anna', { first_name: 'Anna', employee_number: 'A-17' })
   const bo = employee(C, 'emp-bo', { first_name: 'Bo', employee_number: '18' })
   return createPayrollFakeDb({
@@ -149,7 +150,7 @@ function seed(extra: Partial<Record<string, Row[]>> = {}) {
     salary_pay_inputs: [],
     salary_line_items: [],
     ...extra,
-  } as Record<string, Row[]>)
+  } as Record<string, Row[]>, options)
 }
 
 function request(overrides: Partial<ApiPayInputsUpsert> = {}): ApiPayInputsUpsert {
@@ -304,6 +305,69 @@ describe('upsertPayInputs', () => {
     const db = seed()
     await upsertPayInputs(db.supabase as never, { companyId: C, request: request() })
     expect(db.rows('salary_run_employees').find((row) => row.id === 'sre-nov-anna')?.calculation_breakdown).toBeNull()
+  })
+
+  describe("an employee's approved report: the claim and the minute it has", () => {
+    const reported = request({
+      source: 'anstalld',
+      rows: [{ employee_id: 'emp-anna', pay_type_code: 'OB1', date: '2026-11-14', quantity: 2.5, external_ref: 'report-1' }],
+    })
+    const claim = { reportId: 'report-1', claimedAt: '2026-11-14T10:00:00.123456+00:00' }
+
+    it('names the claim in its header, so the database lets the write through only while it holds', async () => {
+      const db = seed()
+      const named: string[][] = []
+      const supabase = {
+        ...db.supabase,
+        from: (table: string) => {
+          const builder = db.supabase.from(table) as unknown as { setHeader: (n: string, v: string) => unknown }
+          const setHeader = builder.setHeader.bind(builder)
+          builder.setHeader = (name, value) => {
+            named.push([table, name, value])
+            return setHeader(name, value)
+          }
+          return builder
+        },
+      }
+      const result = await upsertPayInputs(supabase as never, { companyId: C, request: reported, reportClaim: claim })
+      expect(result.ok).toBe(true)
+      expect(named).toContainEqual(['salary_pay_inputs', PAY_INPUT_CLAIM_HEADER, 'report-1 2026-11-14T10:00:00.123456+00:00'])
+      expect(db.rows('salary_pay_inputs')).toEqual([
+        expect.objectContaining({ source: 'anstalld', external_ref: 'report-1', quantity: 2.5 }),
+      ])
+    })
+
+    it('answers PAY_INPUTS_CLAIM_LOST when the database refuses the write for a claim that is gone', async () => {
+      const db = seed({}, {
+        failOn: ({ table, op }) =>
+          table === 'salary_pay_inputs' && op === 'upsert'
+            ? { code: '55P03', message: "EMPLOYEE_PAY_INPUT_REPORT_CLAIM_LOST: the approval's claim on the report is no longer held" }
+            : false,
+      })
+      const result = await upsertPayInputs(db.supabase as never, { companyId: C, request: reported, reportClaim: claim })
+      expect(result).toEqual({ ok: false, code: 'PAY_INPUTS_CLAIM_LOST' })
+      expect(db.rows('salary_pay_inputs')).toEqual([])
+    })
+
+    it('writes nothing, not even a cleared calculation, once the minute has passed', async () => {
+      const db = seed()
+      const result = await upsertPayInputs(db.supabase as never, { companyId: C, request: reported, stillOnTime: () => false })
+      expect(result).toEqual({ ok: false, code: 'PAY_INPUTS_WRITE_TOO_LATE' })
+      expect(db.rows('salary_pay_inputs')).toEqual([])
+      expect(db.rows('salary_run_employees').find((row) => row.id === 'sre-nov-anna')?.calculation_breakdown).not.toBeNull()
+    })
+
+    it('asks again after clearing the calculation, and sends no write when the minute ran out meanwhile', async () => {
+      const db = seed()
+      const answers = [true, false]
+      const result = await upsertPayInputs(db.supabase as never, {
+        companyId: C,
+        request: reported,
+        stillOnTime: () => answers.shift() ?? false,
+      })
+      expect(result).toEqual({ ok: false, code: 'PAY_INPUTS_WRITE_TOO_LATE' })
+      expect(db.rows('salary_pay_inputs')).toEqual([])
+    })
   })
 })
 

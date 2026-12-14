@@ -876,6 +876,9 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     // An employee's reported hours: approving registers a payroll day, like
     // POST /api/salary/employees/:id/worked-hours.
     '/api/salary/worked-hours-reports': PAYROLL_RECORD,
+    // An employee's reported tillägg: approving writes a pay input, like
+    // PUT /api/salary/pay-inputs.
+    '/api/salary/pay-input-reports': PAYROLL_RECORD,
     '/api/salary/runs/:id/payment': PAYMENTS,
     // The vacation liability method: requireAdmin today.
     'POST /api/salary/vacation-liability/method': SETTINGS,

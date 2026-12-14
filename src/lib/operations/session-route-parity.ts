@@ -60,7 +60,7 @@ const V = '/api/v1/companies/:companyId'
 const AUTH = 'auth, password or session management'
 const PREFS = 'per-user UI preference or notice state'
 const PRIVILEGE = 'grants access or mints credentials (privilege escalation)'
-const EMPLOYEE_SELF = "an employee's own absence or worked-hours report through their own login; no API key or agent acts for an employee"
+const EMPLOYEE_SELF = "an employee's own absence, worked-hours or tillägg report through their own login; no API key or agent acts for an employee"
 const OAUTH_CONNECT = 'third-party OAuth/consent connect runs in the browser'
 const ASSISTANT = 'in-app assistant runtime; external agents are the API customer'
 const CRON = 'machine endpoint: cron receiver'
@@ -90,6 +90,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/account/employments/:id/absence-requests/:requestId': uiOnly(EMPLOYEE_SELF),
   'POST /api/account/employments/:id/worked-hours': uiOnly(EMPLOYEE_SELF),
   'DELETE /api/account/employments/:id/worked-hours/:reportId': uiOnly(EMPLOYEE_SELF),
+  'POST /api/account/employments/:id/pay-input-reports': uiOnly(EMPLOYEE_SELF),
+  'DELETE /api/account/employments/:id/pay-input-reports/:reportId': uiOnly(EMPLOYEE_SELF),
   'POST /api/auth/anonymous': uiOnly(AUTH),
   'POST /api/auth/email-hook': machine('machine endpoint: Supabase auth email hook'),
   'POST /api/auth/heartbeat': uiOnly(AUTH),
@@ -897,6 +899,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/salary/employees/:id/absence-login': uiOnly(PRIVILEGE),
   'POST /api/salary/absence-requests/:id/decision': covered([`POST ${V}/salary/absence-requests/:id/decision`, 'gnubok_decide_absence_request']),
   'POST /api/salary/worked-hours-reports/:id/decision': covered([`POST ${V}/salary/worked-hours-reports/:id/decision`, 'gnubok_decide_worked_hours_report']),
+  'POST /api/salary/pay-input-reports/:id/decision': gap(
+    'P2',
+    'deciding a tillägg an employee reported through their own login; the pay input itself is written through PUT .../salary/pay-inputs',
+  ),
   'POST /api/salary/employees/:id/benefits': covered([`POST ${V}/employees/:id/benefits`, 'gnubok_add_employee_benefit']),
   'PATCH /api/salary/employees/:id/benefits/:benefitId': covered([`PATCH ${V}/employees/:id/benefits/:benefitId`, 'gnubok_update_employee_benefit']),
   'DELETE /api/salary/employees/:id/benefits/:benefitId': covered([`DELETE ${V}/employees/:id/benefits/:benefitId`, 'gnubok_delete_employee_benefit']),
@@ -1340,5 +1346,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * (POST /api/sales-orders/:id/confirmation/send), new and dashboard first.
  * 163 -> 164: preparing an employee's utlägg as one bank payment
  * (POST /api/payments/orders/expense-payout), dashboard first.
+ * 164 -> 165: approving a tillägg an employee reported through their own
+ * login (POST /api/salary/pay-input-reports/:id/decision), dashboard first
+ * as the worked-hours decision was; the pay input itself is written through
+ * PUT .../salary/pay-inputs.
  */
-export const GAP_CEILING = 164
+export const GAP_CEILING = 165
