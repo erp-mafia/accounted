@@ -9,9 +9,9 @@ import { getPool, runAsServiceRole } from '@/tests/pg/setup'
  * webhook_deliveries_webhook_id_fkey (ON DELETE SET NULL) detaches every
  * delivery from the deleted webhook, the delivered and dead ones included,
  * and a delivered or dead delivery stays exactly as it was apart from that
- * reference, its updated_at included. Nothing else may detach a finished
- * delivery: not while its webhook exists, and not together with another
- * change.
+ * reference, its updated_at included (the time it finished). Nothing else
+ * may detach a finished delivery: not while its webhook exists, not together
+ * with another change, and not by moving it to another webhook.
  */
 
 type Status = 'pending' | 'in_flight' | 'delivered' | 'failed' | 'dead'
@@ -120,10 +120,28 @@ describe('deleting a webhook keeps its deliveries (pg)', () => {
     expect(await stored(delivered)).toEqual({ webhook_id: null, rest: before.rest })
   })
 
+  it('stamps updated_at on the write that finishes a delivery, and not on the detach after it', async () => {
+    const webhookId = await insertWebhook()
+    const attempt = await insertDelivery(webhookId, 'in_flight')
+    const queuedAt = String((await stored(attempt)).rest.updated_at)
+
+    // As the dispatcher gives up on it.
+    await getPool().query(
+      `UPDATE public.webhook_deliveries SET status = 'dead', error = 'attempts_exhausted' WHERE id = $1`,
+      [attempt],
+    )
+    const diedAt = String((await stored(attempt)).rest.updated_at)
+    expect(Date.parse(diedAt)).toBeGreaterThan(Date.parse(queuedAt))
+
+    expect(await deleteWebhook(webhookId)).toBe(1)
+    expect((await stored(attempt)).rest.updated_at).toBe(diedAt)
+  })
+
   it('never detaches a finished delivery from a webhook that exists, or with another change', async () => {
     const webhookId = await insertWebhook()
     const delivered = await insertDelivery(webhookId, 'delivered')
     const dead = await insertDelivery(webhookId, 'dead')
+    const other = await insertWebhook()
     const before = await stored(delivered)
 
     for (const id of [delivered, dead]) {
@@ -138,13 +156,22 @@ describe('deleting a webhook keeps its deliveries (pg)', () => {
       ),
     ).rejects.toMatchObject({ code: '23514' })
     // Not in the statement that deletes the webhook either, where the trigger
-    // already sees the webhook gone.
+    // already sees the webhook gone: neither another change with the detach,
+    // nor a move to another webhook.
     await expect(
       getPool().query(
         `WITH gone AS (DELETE FROM public.webhooks WHERE id = $1 RETURNING id)
          UPDATE public.webhook_deliveries SET webhook_id = NULL, payload = '{"forged": true}'
           WHERE id = $2 AND EXISTS (SELECT 1 FROM gone)`,
         [webhookId, delivered],
+      ),
+    ).rejects.toMatchObject({ code: '23514' })
+    await expect(
+      getPool().query(
+        `WITH gone AS (DELETE FROM public.webhooks WHERE id = $1 RETURNING id)
+         UPDATE public.webhook_deliveries SET webhook_id = $3
+          WHERE id = $2 AND EXISTS (SELECT 1 FROM gone)`,
+        [webhookId, delivered, other],
       ),
     ).rejects.toMatchObject({ code: '23514' })
 
@@ -162,10 +189,14 @@ describe('deleting a webhook keeps its deliveries (pg)', () => {
     await expect(
       getPool().query(`UPDATE public.webhook_deliveries SET payload = '{"forged": true}' WHERE id = $1`, [delivered]),
     ).rejects.toMatchObject({ code: '23514' })
-    // The reference does not come back, to the same or another webhook.
+    // The reference does not come back, to the same or another webhook, and
+    // there is no second detach.
     const other = await insertWebhook()
     await expect(
       getPool().query(`UPDATE public.webhook_deliveries SET webhook_id = $2 WHERE id = $1`, [delivered, other]),
+    ).rejects.toMatchObject({ code: '23514' })
+    await expect(
+      getPool().query(`UPDATE public.webhook_deliveries SET webhook_id = NULL WHERE id = $1`, [delivered]),
     ).rejects.toMatchObject({ code: '23514' })
     await expect(getPool().query(`DELETE FROM public.webhook_deliveries WHERE id = $1`, [delivered])).rejects.toMatchObject(
       { code: '23514' },
