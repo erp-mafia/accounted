@@ -7,7 +7,7 @@ import { ReminderChannelError, type ReminderChannel } from '../channel'
  * false) left nothing behind. Anything else may have gone out, so it is
  * marked outcome unknown: a thrown send, a failure the service says may
  * have been sent (no answer, a server error after the provider took it),
- * and one from a service that cannot tell (SMTP says nothing either way).
+ * and one from a service that cannot tell.
  */
 export function createEmailReminderChannel(service: EmailService): ReminderChannel {
   return {
