@@ -4,8 +4,9 @@
  * `bookPaidSalaryRun` is the booking core of the dashboard's
  * `POST /api/salary/runs/{id}/book` route and the v1 :book verb (whose dry
  * run is `previewPaidSalaryRunBooking`): load the paid run + roster, refuse
- * a payment date in a locked period with PERIOD_LOCKED before anything is
- * posted, handle the nollkörning branch (zero-amount runs post nothing: the
+ * a payment date in a locked period with PERIOD_LOCKED (in no fiscal year
+ * with NO_OPEN_PERIOD_FOR_DATE) before anything is posted, handle the
+ * nollkörning branch (zero-amount runs post nothing: the
  * engine forbids zero vouchers), otherwise post 2-4 verifikationer via
  * `createSalaryRunEntries()`, advance `paid` → `booked`, emit
  * `salary_run.booked`, and sync the vacation ledger (non-fatal).
@@ -341,6 +342,12 @@ export function isNollkorning(run: Record<string, unknown>): boolean {
  * answers with the period instead of an engine error, and before the MCP
  * walk has advanced the run's status. A nollkörning posts nothing, so no
  * period stands in its way.
+ *
+ * NO_OPEN_PERIOD_FOR_DATE, likewise before anything moves, when no fiscal
+ * year covers the payment date (next year's first run, booked before that
+ * year exists): the verifikat has no period to post in
+ * (createSalaryRunEntries), and the person creates the year first. This used
+ * to surface as a 500 SALARY_RUN_BOOK_FAILED from the posting.
  */
 async function bookingPeriodRefusal(
   supabase: SupabaseClient,
@@ -350,6 +357,9 @@ async function bookingPeriodRefusal(
   if (isNollkorning(run)) return null
   const paymentDate = run.payment_date as string
   const verdict = await checkPeriodLock(supabase, companyId, paymentDate)
+  if (verdict.reason === 'no_fiscal_period') {
+    return { ok: false, code: 'NO_OPEN_PERIOD_FOR_DATE', details: { date: paymentDate } }
+  }
   if (!verdict.locked) return null
   return {
     ok: false,
@@ -795,8 +805,8 @@ export interface AdvanceAndBookData extends BookedRunData {
  *     force-approve semantics)
  *   - a negative net pay is refused at every status (negativeNetPayees), as
  *     the staging refused it: its verifikat would not balance
- * A payment date in a locked period, or one still ahead without
- * confirmPaymentDateAhead, is refused before any status moves. The move to
+ * A payment date in a locked period or in no fiscal year, or one still ahead
+ * without confirmPaymentDateAhead, is refused before any status moves. The move to
  * approved is approveRunAsChecked, held to the roster read here, which is the
  * roster the booking posts: a clear or a calculation that lands in between
  * refuses it, and a run the walk took from draft goes back to draft.

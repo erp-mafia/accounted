@@ -270,6 +270,21 @@ describe('advanceAndBookSalaryRun', () => {
     expect(createSalaryRunEntries).not.toHaveBeenCalled()
   })
 
+  // The MCP door: the walk used to take the run to paid, fail inside the
+  // posting (no period to post in) and answer a 500.
+  it('refuses a payment date no fiscal year covers with NO_OPEN_PERIOD_FOR_DATE before any status moves', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([{ data: makeRun({ status: 'review' }) }, { data: [makeSre()] }])
+    vi.mocked(checkPeriodLock).mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
+
+    const result = await advanceAndBookSalaryRun(supabase as never, ARGS)
+
+    expect(result).toEqual({ ok: false, code: 'NO_OPEN_PERIOD_FOR_DATE', details: { date: '2026-06-25' } })
+    expect(findCall('salary_runs', 'update')).toBeUndefined()
+    expect(supabase.rpc).not.toHaveBeenCalled()
+    expect(createSalaryRunEntries).not.toHaveBeenCalled()
+  })
+
   it('needs no bank details for an employee with nothing to pay out', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([
@@ -702,6 +717,17 @@ describe('previewPaidSalaryRunBooking', () => {
     const result = await previewPaidSalaryRunBooking(supabase as never, ARGS)
 
     expect(result).toEqual({ ok: false, code: 'SALARY_RUN_BOOK_NOT_PAID', details: { current_status: 'review' } })
+  })
+
+  // The v1 dry run used to answer ok for a booking that then failed.
+  it('answers NO_OPEN_PERIOD_FOR_DATE like the booking does when no fiscal year covers the payment date', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: makeRun({ status: 'paid' }) })
+    vi.mocked(checkPeriodLock).mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
+
+    const result = await previewPaidSalaryRunBooking(supabase as never, ARGS)
+
+    expect(result).toEqual({ ok: false, code: 'NO_OPEN_PERIOD_FOR_DATE', details: { date: '2026-06-25' } })
   })
 })
 

@@ -67,6 +67,7 @@ vi.mock('../vacation-liability-remeasure', async (importOriginal) => ({
 
 import { cancelDraftEntry, commitEntry, createDraftEntry } from '@/lib/bookkeeping/engine'
 import { MandatoryDimensionMissingError } from '@/lib/bookkeeping/dimension-errors'
+import { NoOpenPeriodForDateError } from '@/lib/bookkeeping/errors'
 import {
   buildSalaryRunEntryLines,
   createSalaryRunEntries,
@@ -2063,9 +2064,19 @@ describe('salary entries under the remeasure method (semesterlöneskuld at its c
 
   it('a remeasurement that cannot be computed refuses the booking before anything posts', async () => {
     remeasure.plan.mockResolvedValue({ ok: false, code: 'VALIDATION_ERROR' })
-    await expect(createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', remeasureRun())).rejects.toThrow(
-      'Ingen räkenskapsperiod täcker 2026-06-25',
-    )
+    // No fiscal year covers the payment date: a typed refusal every door
+    // answers 400 (create the year first), not a plain error that read as a 500.
+    const refusal = createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', remeasureRun())
+    await expect(refusal).rejects.toBeInstanceOf(NoOpenPeriodForDateError)
+    await expect(refusal).rejects.toMatchObject({ code: 'NO_OPEN_PERIOD_FOR_DATE', date: '2026-06-25' })
+    expect(fake.ledger).toHaveLength(0)
+  })
+
+  it('a remeasurement whose read fails stays a server failure and posts nothing', async () => {
+    remeasure.plan.mockResolvedValue({ ok: false, code: 'INTERNAL_ERROR' })
+    const failure = createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', remeasureRun())
+    await expect(failure).rejects.toThrow('Semesterlöneskulden kunde inte räknas om. Försök igen.')
+    await expect(failure).rejects.not.toBeInstanceOf(NoOpenPeriodForDateError)
     expect(fake.ledger).toHaveLength(0)
   })
 })
