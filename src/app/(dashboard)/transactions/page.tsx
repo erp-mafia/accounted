@@ -5493,6 +5493,7 @@ export default function TransactionsPage() {
           onUnderlagChange={handleUnderlagChanged}
           onProposalChange={handleReviewProposalChange}
           activateOnBooking={quickReview ? activationFor(reviewChoices, quickReview.transaction.id, quickReview.proposal) : null}
+          paidOutSales={quickReview ? (templateSuggestions[quickReview.transaction.id] ?? []).some((p) => p.source === 'clearing') : false}
         />
       )}
 

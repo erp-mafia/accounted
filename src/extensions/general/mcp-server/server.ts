@@ -764,8 +764,10 @@ import { CannotReverseStornoError, CorrectionChainTooDeepError, MeaninglessCorre
 import { correctionChainDepth, CORRECTION_CHAIN_GUARD_DEPTH } from '@/lib/core/bookkeeping/correction-chain'
 import { voucherOwnerOrNull } from '@/lib/core/bookkeeping/voucher-owner'
 import { negatesOriginal } from '@/lib/core/bookkeeping/correction-shape'
-import { getSuggestedCategories, buildMerchantHistory, merchantHistoryFor } from '@/lib/transactions/category-suggestions'
+import { getSuggestedCategories, buildMerchantHistory, merchantHistoryFor, type SuggestedCategory } from '@/lib/transactions/category-suggestions'
 import { proposeForTransactions } from '@/lib/transactions/propose'
+import { groupForAccount } from '@/lib/bookkeeping/template-groups'
+import { getDefaultAccountForCategory } from '@/lib/bookkeeping/category-mapping'
 import { isAutoLearnedMappingRule, mappingRulesBesideSwitchedOff, mappingRulesRead } from '@/lib/bookkeeping/mapping-engine'
 import {
   findSalaryRunPayouts,
@@ -781,7 +783,7 @@ import {
   stripeManagedPaymentsProposal,
 } from './stripe-sales'
 import { precedentLinesProposal, withPrecedentLines } from './precedent-lines'
-import { businessAccount, categorizeArgsFor, OWN_TRANSFER_HINT_SV, reverseChargeBoxDispute, reverseChargeBoxNumber, whyTextSv } from '@/lib/bookkeeping/proposal'
+import { booksRevenue, businessAccount, categorizeArgsFor, OWN_TRANSFER_HINT_SV, reverseChargeBoxDispute, reverseChargeBoxNumber, whyTextSv } from '@/lib/bookkeeping/proposal'
 import { reviewRequired } from '@/lib/transactions/direct-booking'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 import type { RepresentationVatBreakdownEntry } from '@/lib/transactions/representation-vat-override'
@@ -15176,6 +15178,18 @@ export const tools: McpTool[] = [
         })
         if (payment.direction_mismatch) shown.direction_mismatch = true
         else delete shown.direction_mismatch
+      }
+      // A row a payout's clearing proposal leads is money already booked as
+      // sales (leadWithClearing): the categories and the learned counterpart
+      // never offer it as revenue either. A category without an account books
+      // its default one.
+      for (const tx of transactions as Transaction[]) {
+        if (!(proposed[tx.id] ?? []).some((p) => p.source === 'clearing')) continue
+        suggestions[tx.id] = (suggestions[tx.id] as SuggestedCategory[]).filter(
+          (s) => groupForAccount(s.account ?? (entityType ? getDefaultAccountForCategory(s.category, entityType) : null)) !== 'revenue',
+        )
+        const cpMatch = counterpartyMatches.get(tx.id)
+        if (cpMatch && booksRevenue(cpMatch.template)) delete counterpartyResult[tx.id]
       }
       // A catalog template that names the skattekonto (1630) books the
       // company's skattekonto account (2012 for an enskild firma that runs it
