@@ -98,7 +98,7 @@ const SPARE = 16
 const FONT = { header: 0.8, h1: 1.6, h2: 1.25, h3: 1.05, h4: 1, cell: 0.95 }
 
 /** The width text has on a page: the sheet (595 pt) less the converter's margins and the page's 2.5em on each side. */
-const TEXT_WIDTH = 595 - 2 * 28.35 - 2 * 2.5 * EM
+export const TEXT_WIDTH = 595 - 2 * 28.35 - 2 * 2.5 * EM
 /**
  * The width a line is counted to hold when a page is filled: a fiftieth is
  * left unused, so a line is counted full a little early and never late.
@@ -169,6 +169,14 @@ const TABLE_FONT = new Map<string, number>([
   ['ar-cols-l', 0.65],
   ['ar-cols-xl', 0.55],
 ])
+
+/**
+ * The tables whose column headings wrap between their words, the equity
+ * table and the flerårsöversikt (`table.ar-equity th.num` and
+ * `table.ar-flerars th.num` are `white-space: normal`). Every other column
+ * heading is nowrap, as the figures are (`th.num, td.num`).
+ */
+const WRAPPING_HEADINGS = ['ar-equity', 'ar-flerars']
 
 // ---- reading the generated markup -------------------------------------------
 
@@ -292,26 +300,24 @@ function linesWithWrappingLabels(rows: readonly Element[][], font: number, lineW
   )
 }
 
+/** The column of each cell of a row: the label column (0) first, then one per figure column. */
+function columnsOf(cells: readonly Element[]): number[] {
+  let column = 0
+  return cells.map((cell) => (hasClass(cell, 'num') ? (column += 1) : 0))
+}
+
 /**
- * Lines per row of a table whose column headings wrap (the equity table):
- * how wide each column prints follows the auto table layout of the
- * converter's WebKit (AutoTableLayout). A column is at least as wide as its
- * widest figure (a figure never wraps) or its longest word. When the line
- * holds more, each column in turn, from the first, takes the share of what is
- * left that its content's width on one line is of the remaining columns', and
- * never less than its least; what that gives beyond the line is then taken
- * back from the last column first, from each in proportion to what it has
- * beyond its least. Every width is counted bold, with the padding to the
- * cell's right.
+ * Each column's width at its least and on one line, counted bold, with the
+ * padding to the cell's right. A column is at least as wide as its widest
+ * figure (a figure never wraps), its widest heading where the headings do
+ * not wrap (WRAPPING_HEADINGS), and its longest word.
  */
-function linesWithWrappingHeadings(rows: readonly Element[][], font: number, lineWidth: number): number[] {
+function columnWidths(
+  rows: readonly Element[][],
+  font: number,
+  headingsWrap: boolean,
+): { least: number[]; full: number[] } {
   const pad = 0.4 * font
-  const figure = (cell: Element): boolean => cell.tag === 'td' && hasClass(cell, 'num')
-  // The label column first, then one per figure column.
-  const columnsOf = (cells: readonly Element[]): number[] => {
-    let column = 0
-    return cells.map((cell) => (hasClass(cell, 'num') ? (column += 1) : 0))
-  }
   const least: number[] = []
   const full: number[] = []
   for (const cells of rows) {
@@ -320,12 +326,32 @@ function linesWithWrappingHeadings(rows: readonly Element[][], font: number, lin
       const lines = forcedLines(cell.children)
       const whole = Math.max(0, ...lines.map((line) => textWidth(line, font) * BOLD))
       const words = lines.flatMap((line) => line.split(' '))
-      const narrowest = figure(cell) ? whole : Math.max(0, ...words.map((word) => textWidth(word, font) * BOLD))
+      const unbroken = hasClass(cell, 'num') && (cell.tag === 'td' || !headingsWrap)
+      const narrowest = unbroken ? whole : Math.max(0, ...words.map((word) => textWidth(word, font) * BOLD))
       const column = columns[index]
       least[column] = Math.max(least[column] ?? 0, narrowest + pad)
       full[column] = Math.max(full[column] ?? 0, whole + pad)
     })
   }
+  return { least, full }
+}
+
+/**
+ * Lines per row of a table whose column headings wrap (the equity table, the
+ * flerårsöversikt): how wide each column prints follows the auto table
+ * layout of the converter's WebKit (AutoTableLayout). A column is at least as
+ * wide as its widest figure (a figure never wraps) or its longest word. When
+ * the line holds more, each column in turn, from the first, takes the share
+ * of what is left that its content's width on one line is of the remaining
+ * columns', and never less than its least; what that gives beyond the line
+ * is then taken back from the last column first, from each in proportion to
+ * what it has beyond its least. Every width is counted bold, with the
+ * padding to the cell's right.
+ */
+function linesWithWrappingHeadings(rows: readonly Element[][], font: number, lineWidth: number): number[] {
+  const pad = 0.4 * font
+  const figure = (cell: Element): boolean => cell.tag === 'td' && hasClass(cell, 'num')
+  const { least, full } = columnWidths(rows, font, true)
   const count = Math.max(least.length, full.length)
   const leastOf = (column: number): number => least[column] ?? 0
   const fullOf = (column: number): number => full[column] ?? 0
@@ -364,7 +390,8 @@ function linesWithWrappingHeadings(rows: readonly Element[][], font: number, lin
   })
 }
 
-function tableBox(table: Element, lineWidth: number): PrintBox {
+/** The rows of a table, in a tbody or not. */
+function rowsOf(table: Element): Element[] {
   const rows: Element[] = []
   const collect = (node: Node): void => {
     if (!isElement(node)) return
@@ -372,13 +399,23 @@ function tableBox(table: Element, lineWidth: number): PrintBox {
     else node.children.forEach(collect)
   }
   table.children.forEach(collect)
+  return rows
+}
 
-  const cellsOf = (row: Element): Element[] =>
-    row.children.filter((cell): cell is Element => isElement(cell) && (cell.tag === 'th' || cell.tag === 'td'))
-  const font = ([...TABLE_FONT].find(([name]) => hasClass(table, name))?.[1] ?? FONT.cell) * EM
+const cellsOf = (row: Element): Element[] =>
+  row.children.filter((cell): cell is Element => isElement(cell) && (cell.tag === 'th' || cell.tag === 'td'))
+
+/** The type size of a table's cells, in points. */
+const cellFont = (table: Element): number =>
+  ([...TABLE_FONT].find(([name]) => hasClass(table, name))?.[1] ?? FONT.cell) * EM
+
+const headingsWrap = (table: Element): boolean => WRAPPING_HEADINGS.some((name) => hasClass(table, name))
+
+function tableBox(table: Element, lineWidth: number): PrintBox {
+  const rows = rowsOf(table)
+  const font = cellFont(table)
   const cells = rows.map(cellsOf)
-  // `table.ar-equity th.num { white-space: normal; }`: there a column heading wraps too.
-  const rowLines = hasClass(table, 'ar-equity')
+  const rowLines = headingsWrap(table)
     ? linesWithWrappingHeadings(cells, font, lineWidth)
     : linesWithWrappingLabels(cells, font, lineWidth)
   let height = 0
@@ -390,6 +427,37 @@ function tableBox(table: Element, lineWidth: number): PrintBox {
     if (hasClass(row, 'section')) height += 0.8 * font
   }
   return { top: 0, height, bottom: 1.2 * EM }
+}
+
+/**
+ * The narrowest the first table of a piece of markup can print, in points:
+ * each column at its least (columnWidths), side by side. The converter
+ * divides no figure and no heading that does not wrap, so a table narrowest
+ * wider than the line (TEXT_WIDTH) runs past the right margin of the sheet.
+ */
+export function narrowestTableWidth(markup: string): number {
+  const find = (nodes: readonly Node[]): Element | undefined => {
+    for (const node of nodes) {
+      if (!isElement(node)) continue
+      const table = node.tag === 'table' ? node : find(node.children)
+      if (table) return table
+    }
+    return undefined
+  }
+  const table = find(parse(markup))
+  if (!table) return 0
+  const { least } = columnWidths(rowsOf(table).map(cellsOf), cellFont(table), headingsWrap(table))
+  return least.reduce((sum, width) => sum + width, 0)
+}
+
+/**
+ * The width of the widest word of a text in a table cell's type, counted
+ * bold, in points. Words are divided at ordinary white space only: a
+ * no-break space is part of its word.
+ */
+export function widestWordWidth(text: string): number {
+  const font = FONT.cell * EM
+  return Math.max(0, ...text.split(/[ \t\r\n]+/).map((word) => textWidth(word, font) * BOLD))
 }
 
 /**
