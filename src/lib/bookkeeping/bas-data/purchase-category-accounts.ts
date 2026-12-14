@@ -167,3 +167,15 @@ export const SE_PURCHASE_CATEGORY_PACK: PurchaseCategoryAccountPack = {
   accountsFor: (code) => SE_PURCHASE_CATEGORY_ACCOUNTS[code] ?? NONE,
   categoriesFor: sePurchaseCategoriesForAccount,
 }
+
+/**
+ * Representation accounts (BAS 6070-6072 extern, 7630-7632 intern): the VAT
+ * base is capped per person and occasion (ML 13 kap 24-25 §§), which the
+ * coding alone cannot say. The chart's two representation purchase
+ * categories name them. Read by Kortköp (lib/spend) and by an agent's
+ * representation booking (lib/transactions/representation-vat-override.ts).
+ */
+export const REPRESENTATION_ACCOUNTS: ReadonlySet<string> = new Set([
+  ...SE_PURCHASE_CATEGORY_PACK.accountsFor('expense.representation.client'),
+  ...SE_PURCHASE_CATEGORY_PACK.accountsFor('expense.representation.staff'),
+])

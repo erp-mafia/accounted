@@ -30,9 +30,23 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { fiscalYearStartMonthFor } from '@/lib/company/fiscal-year'
 import { eventBus } from '@/lib/events'
-import { buildMappingResultFromCategory } from '@/lib/bookkeeping/category-mapping'
+import { buildMappingResultFromCategory, getCategoryAccountMapping } from '@/lib/bookkeeping/category-mapping'
 import { applyAccountOverride } from '@/lib/bookkeeping/account-override'
 import { applyVatAmountOverride } from '@/lib/bookkeeping/vat-amount-override'
+import { modelReadingOf, type DocumentReadingRow } from '@/lib/documents/model-reading'
+import { isAgentReading } from '@/lib/documents/reading/resolve'
+import {
+  applyRepresentationVat,
+  editedReadingReceipt,
+  representationNotApplicable,
+  representationReceiptVat,
+  type RepresentationReceiptVat,
+  type RepresentationVatApplied,
+  type RepresentationVatBreakdownEntry,
+  type RepresentationVatRefusal,
+} from './representation-vat-override'
+import { vatTreatmentForRegistration } from '@/lib/bookkeeping/vat-registration'
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import {
   getTemplateById,
   buildMappingResultFromTemplate,
@@ -172,8 +186,20 @@ export interface CategorizeInput {
    * at the dashboard, whose review shows the box.
    */
   reverse_charge_kind?: ReverseChargeKind
-  /** The underlag's actual VAT when it differs from rate × belopp (e.g. dricks). */
+  /**
+   * The underlag's actual VAT when it differs from rate × belopp (e.g. dricks).
+   * Beside representation_participants: the deductible VAT claimed, at most
+   * the rule's figure.
+   */
   vat_amount?: number
+  /**
+   * The agent doors: everyone who ate at a representation meal, the host
+   * and colleagues included. The VAT line is then held to the deductible part
+   * (lib/transactions/representation-vat-override.ts); absent, nothing changes.
+   */
+  representation_participants?: number
+  /** The receipt's Swedish VAT per rate, for the rule beside representation_participants. */
+  representation_vat_breakdown?: RepresentationVatBreakdownEntry[]
   /** Business-side account replacing the category's (applyAccountOverride). */
   account_override?: string
   /** Bag for the business lines of the verifikat; wins over a learned template bag. */
@@ -321,6 +347,8 @@ export interface CategorizePreview {
    * account's own row is linked to the verifikat (guardCounterLegs).
    */
   currency_counter_legs?: CurrencyCounterLeg[]
+  /** How the VAT line of a representation meal was held to the rule (representation_participants). */
+  representation?: RepresentationVatApplied
 }
 
 /**
@@ -591,6 +619,12 @@ export interface CategorizeMappingOptions {
    * is the one a single row's review carries: the review names the account's box.
    */
   statedReverseChargeBox?: StatedReverseChargeBox
+  /**
+   * The receipt's VAT as read off the underlag read as a Swedish bill, for a
+   * representation head count (representationReceiptFromUnderlag). Absent,
+   * a head count deducts nothing and is refused.
+   */
+  representationReceipt?: RepresentationReceiptVat
 }
 
 /** See CategorizeMappingOptions.statedReverseChargeBox. */
@@ -752,7 +786,13 @@ export async function buildCategorizeMapping(
   context: CategorizeContext,
   options: CategorizeMappingOptions,
 ): Promise<
-  | { ok: true; mappingResult: MappingResult; settlementAccount: string; currencyCounterLegs: CurrencyCounterLeg[] }
+  | {
+      ok: true
+      mappingResult: MappingResult
+      settlementAccount: string
+      currencyCounterLegs: CurrencyCounterLeg[]
+      representation?: RepresentationVatApplied
+    }
   | CategorizeRefusal
 > {
   const isBusiness = input.is_business
@@ -821,9 +861,10 @@ export async function buildCategorizeMapping(
     const skattekontoAccount = await templateSkattekontoAccountFor(supabase, companyId, template)
     mappingResult = buildMappingResultFromTemplate(template, transaction, entityType, vatRegistered, skattekontoAccount)
     bookedByTemplate = { by: { template_id: template.id }, moms: momsKindOfTreatment(template.vat_treatment) }
-    if (input.vat_amount != null) {
+    if (input.vat_amount != null && input.representation_participants == null) {
       // The underlag's moms replaces the template's rate-based line; the
-      // helper refuses a treatment it cannot apply to.
+      // helper refuses a treatment it cannot apply to. Beside a head count it
+      // is the deduction claimed, held to the rule below instead.
       try {
         mappingResult = applyVatAmountOverride(mappingResult, transaction, template.vat_treatment, input.vat_amount)
       } catch (err) {
@@ -835,6 +876,9 @@ export async function buildCategorizeMapping(
       }
     }
   } else {
+    // Beside a head count, vat_amount is the deduction claimed: the line is
+    // built at the rate and held to the rule below.
+    const builderVatAmount = input.representation_participants == null ? input.vat_amount : undefined
     try {
       mappingResult = buildMappingResultFromCategory(
         finalCategory,
@@ -842,12 +886,12 @@ export async function buildCategorizeMapping(
         isBusiness,
         entityType,
         input.vat_treatment,
-        input.vat_amount,
+        builderVatAmount,
         vatRegistered,
         input.reverse_charge_kind,
       )
     } catch (err) {
-      if (input.vat_amount == null) throw err
+      if (builderVatAmount == null) throw err
       return refuse('TX_CATEGORIZE_INVALID_VAT_AMOUNT', {
         vat_amount: input.vat_amount,
         vat_treatment: input.vat_treatment ?? null,
@@ -939,6 +983,43 @@ export async function buildCategorizeMapping(
         message: { sv: err instanceof Error ? err.message : String(err) },
       })
     }
+  }
+
+  // A representation meal with its head count (representation_participants):
+  // the VAT line is held to the deductible part on the account the booking
+  // lands on, so after any account_override. Absent, nothing here runs.
+  let representation: RepresentationVatApplied | undefined
+  if (input.representation_participants != null) {
+    const notApplicable = !isBusiness
+      ? representationNotApplicable('private')
+      : input.clearing_ref
+        ? representationNotApplicable('clearing')
+        : input.counterparty_template_id
+          ? representationNotApplicable('counterparty_template')
+          : null
+    const capped = notApplicable ?? applyRepresentationVat({
+      mappingResult,
+      transaction,
+      // The treatment the VAT line was built at: the template's, or the
+      // category's as buildMappingResultFromCategory resolved it.
+      treatment: template
+        ? vatTreatmentForRegistration(template.vat_treatment, vatRegistered)
+        : (getCategoryAccountMapping(
+          finalCategory,
+          transaction.amount,
+          isBusiness,
+          entityType,
+          input.vat_treatment,
+          vatRegistered,
+        ).vatTreatment as VatTreatment | null),
+      participants: input.representation_participants,
+      receipt: options.representationReceipt,
+      breakdown: input.representation_vat_breakdown,
+      vatAmount: input.vat_amount,
+    })
+    if (!capped.ok) return refuse(capped.code, capped.details, { message: capped.message })
+    mappingResult = capped.mappingResult
+    representation = capped.applied
   }
 
   // A reverse-charge purchase, read on the set the builder booked and the
@@ -1044,7 +1125,13 @@ export async function buildCategorizeMapping(
         },
     })
   }
-  return { ok: true, mappingResult: guarded.mappingResult, settlementAccount, currencyCounterLegs: guarded.currencyLegs }
+  return {
+    ok: true,
+    mappingResult: guarded.mappingResult,
+    settlementAccount,
+    currencyCounterLegs: guarded.currencyLegs,
+    ...(representation ? { representation } : {}),
+  }
 }
 
 // ── The service ──────────────────────────────────────────────────────
@@ -1228,8 +1315,11 @@ export async function categorizeTransaction(
     let rcCheck: DecisionCheck | null = null
     const underlagRow = options.pinDocumentId ? { ...transaction, document_id: options.pinDocumentId } : transaction
     const { documents: underlagDocuments, readError: underlagReadError } = await categorizeUnderlagDocuments(supabase, companyId, underlagRow, input, dryRun)
-    // An underlag that could not be read is not one without the seller's VAT: a reverse charge waits for it.
-    if (underlagReadError && input.vat_treatment === 'reverse_charge') return refuseFor('INTERNAL_ERROR', undefined, { cause: underlagReadError })
+    // An underlag that could not be read is not one without the seller's VAT: a reverse charge waits for it, and so
+    // does a representation head count, which computes only on a bill read as Swedish.
+    if (underlagReadError && (input.vat_treatment === 'reverse_charge' || input.representation_participants != null)) {
+      return refuseFor('INTERNAL_ERROR', undefined, { cause: underlagReadError })
+    }
     const [doc] = underlagDocuments
     if (doc) {
       const ex = doc.reading
@@ -1244,6 +1334,15 @@ export async function categorizeTransaction(
         currency,
         matches_row_amount: amountAgreesForMatch(total, currency ?? 'SEK', null, transaction.amount, rowCurrency, transaction.amount),
       }
+    }
+    // A representation head count computes only on a receipt read as a
+    // Swedish bill, and never beyond the VAT it shows.
+    let representationReceipt: RepresentationReceiptVat | undefined
+    if (input.representation_participants != null) {
+      const read = await representationReceiptFromUnderlag(supabase, companyId, underlagDocuments)
+      if ('readError' in read) return refuseFor('INTERNAL_ERROR', undefined, { cause: read.readError })
+      if (!read.ok) return refuseFor(read.code, read.details, { message: read.message })
+      representationReceipt = read.receipt
     }
     if (underlag && input.vat_treatment === 'reverse_charge') {
       // Stated foreign on at least one document: what the approver reads (a 25 % charge, a Swedish number abroad).
@@ -1344,6 +1443,7 @@ export async function categorizeTransaction(
       log: txLog,
       loadChart: options.loadChart,
       statedReverseChargeBox,
+      ...(representationReceipt ? { representationReceipt } : {}),
     })
     if (!mapped.ok) return { ...mapped, transaction }
     const { mappingResult, settlementAccount } = mapped
@@ -1552,6 +1652,7 @@ export async function categorizeTransaction(
         transaction,
         ...(input.reverse_charge_kind ? { reverse_charge_kind: input.reverse_charge_kind } : {}),
         ...(currencyCounterLegs.length > 0 ? { currency_counter_legs: currencyCounterLegs } : {}),
+        ...(kontering.representation ? { representation: kontering.representation } : {}),
       },
     }
   }
@@ -2059,6 +2160,10 @@ export interface CategorizeMatchedTransactionOpts {
   vatTreatment?: VatTreatment
   reverseChargeKind?: ReverseChargeKind
   vatAmount?: number
+  /** The staged representation_participants (CategorizeInput). */
+  representationParticipants?: number
+  /** The staged representation_vat_breakdown (CategorizeInput). */
+  representationVatBreakdown?: RepresentationVatBreakdownEntry[]
   notes?: string
   /** Book over a detected possible duplicate (the staged allow_duplicate). */
   allowDuplicate?: boolean
@@ -2097,6 +2202,8 @@ export function categorizeInputFromStaged(opts: CategorizeMatchedTransactionOpts
     vat_treatment: opts.vatTreatment,
     reverse_charge_kind: opts.reverseChargeKind,
     vat_amount: opts.vatAmount,
+    ...(opts.representationParticipants != null ? { representation_participants: opts.representationParticipants } : {}),
+    ...(opts.representationVatBreakdown != null ? { representation_vat_breakdown: opts.representationVatBreakdown } : {}),
     account_override: opts.accountOverride,
     dimensions: opts.dimensions,
     notes: opts.notes,
@@ -2570,6 +2677,118 @@ type UnderlagReading =
   | (ChargedVatReading & { totals?: { total?: number; vatAmount?: number } | null; invoice?: { currency?: string } | null; supplier?: SellerIdentity | null })
   | null
 
+/** One underlag a booking anchors: an inbox item's also names its matched supplier card (supplierId). */
+interface UnderlagDocument {
+  id: string
+  reading: UnderlagReading
+  supplierId?: string | null
+}
+
+/** A read currency as a code: trimmed and upper case ("sek " is kronor). */
+function readCurrencyCode(currency: unknown): string {
+  return typeof currency === 'string' ? currency.trim().toUpperCase() : ''
+}
+
+/** An ISO 4217 code's shape; "kr", which DKK, NOK and ISK print too, is no code. */
+const CURRENCY_CODE_RE = /^[A-Z]{3}$/
+
+/**
+ * What a reading says about where a bill is from: kronor, from abroad (a
+ * currency code other than kronor, or a seller abroad by `region`), or
+ * unread (no currency, or one that is no code, such as "kr").
+ */
+function readingOrigin(reading: NonNullable<UnderlagReading>, region: SellerRegion | null): 'kronor' | 'foreign' | 'unread' {
+  const code = readCurrencyCode(reading.invoice?.currency)
+  const kronor = code.length > 0 && isKronorCurrency(code)
+  if ((!kronor && CURRENCY_CODE_RE.test(code)) || region === 'eu' || region === 'non_eu') return 'foreign'
+  return kronor ? 'kronor' : 'unread'
+}
+
+/**
+ * The model's own reading of a document: the copy kept when an edited
+ * reading replaced it (model_reading, while it belongs to the current
+ * extraction), else the document's own reading when a model wrote it
+ * (modelReadingOf). Null when there is none, or when what is left is an
+ * agent's reading itself.
+ */
+async function modelReadingBeside(
+  supabase: SupabaseClient,
+  companyId: string,
+  documentId: string,
+): Promise<{ ok: true; reading: NonNullable<UnderlagReading> | null } | { ok: false; readError: unknown }> {
+  const { data, error } = await supabase
+    .from('document_attachments')
+    .select('id, extracted_data, extracted_at, extraction_model, model_reading')
+    .eq('id', documentId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error) return { ok: false, readError: error }
+  const model = modelReadingOf(data as DocumentReadingRow | null)
+  if (!model || isAgentReading(model.extracted_data)) return { ok: true, reading: null }
+  return { ok: true, reading: model.extracted_data as NonNullable<UnderlagReading> }
+}
+
+/**
+ * The receipt a representation head count computes on: an underlag read as a
+ * Swedish bill (its currency read as kronor, no seller abroad by its reading
+ * or, for an inbox item, its supplier card, read as inboxItemSellerRegion
+ * reads it), with its VAT read. Any underlag read as a bill from abroad (a
+ * currency code other than kronor, a seller abroad) refuses: foreign VAT is
+ * never deductible (ML 13 kap 4 §). A row with none read as Swedish is refused
+ * too: with no receipt there is no deduction, and a currency that is no code
+ * ("kr") is a reading to correct, not a bill from abroad. The reading is held
+ * to the model's own reading of the same document wherever one is left
+ * (editedReadingReceipt), whatever door edited it (an agent, a person, an API
+ * key): a person decides where they differ, and a deduction that rests on an
+ * edited reading alone says so. A reading with no model reading beside it is
+ * taken as read, unless an agent wrote it.
+ */
+async function representationReceiptFromUnderlag(
+  supabase: SupabaseClient,
+  companyId: string,
+  documents: UnderlagDocument[],
+): Promise<{ ok: true; receipt: RepresentationReceiptVat } | RepresentationVatRefusal | { ok: false; readError: unknown }> {
+  let receipt: RepresentationReceiptVat | null = null
+  let swedish = false
+  for (const one of documents) {
+    if (!one.reading) continue
+    const region = one.supplierId !== undefined
+      ? await inboxItemSellerRegion(supabase, companyId, { extracted_data: one.reading, matched_supplier_id: one.supplierId })
+      : purchaseSellerRegion(one.reading.supplier ?? null)
+    const origin = readingOrigin(one.reading, region)
+    if (origin === 'foreign') return representationNotApplicable('foreign_vat')
+    if (origin === 'unread') continue
+    swedish = true
+    if (receipt) continue
+    const read = representationReceiptVat(one.reading)
+    if (!read) continue
+    const model = await modelReadingBeside(supabase, companyId, one.id)
+    if (!model.ok) return model
+    const agent = isAgentReading(one.reading)
+    if (!model.reading && !agent) {
+      receipt = read
+      continue
+    }
+    // The model reading a bill from abroad where the reading used reads kronor: a person decides.
+    if (model.reading && readingOrigin(model.reading, purchaseSellerRegion(model.reading.supplier ?? null)) === 'foreign') {
+      return representationNotApplicable('reading_disagrees', { model_reading: 'foreign' })
+    }
+    const held = editedReadingReceipt(
+      read,
+      model.reading ? representationReceiptVat(model.reading) : null,
+      agent ? 'agent_reading' : 'edited_reading',
+    )
+    if (!held.ok) return held
+    receipt = held.receipt
+  }
+  if (!receipt) {
+    return representationNotApplicable('no_underlag', {
+      underlag: swedish ? 'vat_unread' : documents.length > 0 ? 'unread' : 'none',
+    })
+  }
+  return { ok: true, receipt }
+}
+
 /**
  * The documents a single categorize reads as the purchase's underlag, the
  * row's own first: on a preview, the row's document; for a reverse charge,
@@ -2584,16 +2803,21 @@ async function categorizeUnderlagDocuments(
   supabase: SupabaseClient,
   companyId: string,
   transaction: Pick<Transaction, 'id' | 'document_id'>,
-  input: Pick<CategorizeInput, 'vat_treatment' | 'inbox_item_id'>,
+  input: Pick<CategorizeInput, 'vat_treatment' | 'inbox_item_id' | 'representation_participants'>,
   dryRun: boolean,
-): Promise<{ documents: Array<{ id: string; reading: UnderlagReading }>; readError: unknown }> {
+): Promise<{ documents: UnderlagDocument[]; readError: unknown }> {
   const reverseCharge = input.vat_treatment === 'reverse_charge'
-  const documents: Array<{ id: string; reading: UnderlagReading }> = []
+  // A representation head count is held to a Swedish bill (ML 13 kap 4 §) at
+  // the approval as at the preview, on every underlag the booking anchors.
+  const representation = input.representation_participants != null
+  const documents: UnderlagDocument[] = []
   let readError: unknown = null
-  const add = (id: string | null | undefined, reading: unknown) => {
-    if (id && !documents.some((one) => one.id === id)) documents.push({ id, reading: (reading ?? null) as UnderlagReading })
+  const add = (id: string | null | undefined, reading: unknown, supplierId?: string | null) => {
+    if (id && !documents.some((one) => one.id === id)) {
+      documents.push({ id, reading: (reading ?? null) as UnderlagReading, ...(supplierId !== undefined ? { supplierId } : {}) })
+    }
   }
-  if (transaction.document_id && (dryRun || reverseCharge)) {
+  if (transaction.document_id && (dryRun || reverseCharge || representation)) {
     const { data: doc, error } = await supabase
       .from('document_attachments')
       .select('id, extracted_data')
@@ -2603,30 +2827,30 @@ async function categorizeUnderlagDocuments(
     readError ||= error
     if (doc) add(doc.id as string, doc.extracted_data)
   }
-  if (!reverseCharge) return { documents, readError }
+  if (!reverseCharge && !representation) return { documents, readError }
   if (input.inbox_item_id) {
     const { data: item, error } = await supabase
       .from('invoice_inbox_items')
-      .select('document_id, extracted_data')
+      .select('document_id, extracted_data, matched_supplier_id')
       .eq('id', input.inbox_item_id)
       .eq('company_id', companyId)
       .is('created_journal_entry_id', null)
       .is('created_supplier_invoice_id', null)
       .maybeSingle()
     readError ||= error
-    const one = item as { document_id?: string | null; extracted_data?: unknown } | null
-    add(one?.document_id, one?.extracted_data)
+    const one = item as { document_id?: string | null; extracted_data?: unknown; matched_supplier_id?: string | null } | null
+    add(one?.document_id, one?.extracted_data, one?.matched_supplier_id ?? null)
   }
   const { data: matched, error } = await supabase
     .from('invoice_inbox_items')
-    .select('document_id, extracted_data')
+    .select('document_id, extracted_data, matched_supplier_id')
     .eq('company_id', companyId)
     .eq('matched_transaction_id', transaction.id)
     .is('created_journal_entry_id', null)
     .is('created_supplier_invoice_id', null)
   readError ||= error
-  for (const one of (Array.isArray(matched) ? matched : []) as Array<{ document_id?: string | null; extracted_data?: unknown }>) {
-    add(one.document_id, one.extracted_data)
+  for (const one of (Array.isArray(matched) ? matched : []) as Array<{ document_id?: string | null; extracted_data?: unknown; matched_supplier_id?: string | null }>) {
+    add(one.document_id, one.extracted_data, one.matched_supplier_id ?? null)
   }
   return { documents, readError }
 }

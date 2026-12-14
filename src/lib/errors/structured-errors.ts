@@ -1378,6 +1378,27 @@ const TRANSACTIONS: Record<string, StructuredErrorEntry> = {
     message_en:
       "The learned template's VAT is unknown: earlier bookings carried VAT that is not 25, 12 or 6 % of the amount. Book on its account (account_override with a category) with vat_treatment and the document's vat_amount instead of counterparty_template_id.",
   },
+  TX_CATEGORIZE_REPRESENTATION_NOT_APPLICABLE: {
+    httpStatus: 400,
+    message_sv:
+      'Antalet deltagare gäller bara ett köp i kronor med ett läst svenskt kvitto, bokfört på ett representationskonto med svensk moms. Utländsk moms dras aldrig av: en nota från utlandet bokförs utan antalet deltagare, med momsbehandlingen undantagen (exempt).',
+    message_en:
+      'representation_participants applies only to a purchase in kronor with a Swedish receipt read, booked on a representation account with Swedish VAT. Foreign VAT is never deductible: book a bill from abroad without representation_participants, with vat_treatment "exempt".',
+  },
+  TX_CATEGORIZE_REPRESENTATION_RATE_UNSUPPORTED: {
+    httpStatus: 400,
+    message_sv:
+      'Kvittot visar en momssats som inte är svensk (25, 12 eller 6 %). Utländsk moms dras aldrig av: kontrollera kvittot, och bokför en nota från utlandet utan antalet deltagare, med momsbehandlingen undantagen (exempt).',
+    message_en:
+      'The receipt shows a rate that is not Swedish (25, 12 or 6 %). Foreign VAT is never deductible: check the receipt, and book a bill from abroad without representation_participants, with vat_treatment "exempt".',
+  },
+  TX_CATEGORIZE_REPRESENTATION_VAT_ABOVE_CAP: {
+    httpStatus: 400,
+    message_sv:
+      'Momsen är högre än det som får dras av för representationen med det antalet deltagare (ML 13 kap 24-25 §§). Bokför utan eget momsbelopp så bokförs den avdragsgilla delen.',
+    message_en:
+      'The VAT is more than the representation deduction allows for that number of participants (ML 13 kap 24-25 §§). Book without vat_amount to book the deductible part.',
+  },
   TRANSACTION_TITLE_LOCKED: {
     httpStatus: 409,
     message_sv:

@@ -167,6 +167,14 @@ export async function applyCompanyGrant(
     log.info('grant did not apply: the booking attaches a document', { operationId })
     return { applied: false, reason: 'document_attach' }
   }
+  // A representation meal staged with its head count waits for a person: the
+  // deduction rests on who took part and why, which a rule never covers, and
+  // the claim does not read the head count or the receipt's VAT per rate.
+  const stagedParams = staged?.operation_type === 'categorize_transaction' ? (staged.params as Record<string, unknown> | null) : null
+  if (stagedParams?.representation_participants != null || stagedParams?.representation_vat_breakdown != null) {
+    log.info('grant did not apply: the booking states a representation head count', { operationId })
+    return { applied: false, reason: 'representation' }
+  }
 
   let claim: ClaimResult
   try {
