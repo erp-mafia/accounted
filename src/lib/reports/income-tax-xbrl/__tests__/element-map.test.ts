@@ -29,7 +29,7 @@ function periodEnds(period: string): [string, string] {
 describe('the generated maps', () => {
   it('are what the generator derives from the committed official files', async () => {
     const files = await buildIncomeTaxXbrlFiles()
-    expect(Object.keys(files).sort()).toEqual(['ink2-elements.json', 'taxonomy-periods.json'])
+    expect(Object.keys(files).sort()).toEqual(['ink2-elements.json', 'ink3-elements.json', 'taxonomy-periods.json'])
     for (const [name, json] of Object.entries(files)) {
       expect(readFileSync(join(process.cwd(), OUT_DIR, name), 'utf8'), name).toBe(json)
     }
@@ -72,7 +72,6 @@ describe('the INK2 element map', () => {
   it('holds the two versions the INK2 engine files for: 2024-09-12 and 2026-08-31', () => {
     expect(incomeTaxXbrlVersions('INK2')).toEqual(['2024-09-12', '2026-08-31'])
     expect(incomeTaxXbrlTaxonomy('INK2', '2022-09-12')).toBeNull()
-    expect(incomeTaxXbrlTaxonomy('INK3', '2026-08-31')).toBeNull()
   })
 
   // The SKV269 field tables (lib/reports/ink2/field-table.ts) are every code

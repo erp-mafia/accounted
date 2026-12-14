@@ -75,7 +75,7 @@ const USAGE_PERIODS: SourceFile = {
 }
 
 export interface FormSpec {
-  form: 'INK2'
+  form: 'INK2' | 'INK3'
   /** The entry point's name in the package manifest after the version, e.g. "[2026-08-31] Inkomstdeklaration 2". */
   entryPointName: string
   workbook: SourceFile
@@ -99,6 +99,21 @@ export const FORMS: readonly FormSpec[] = [
     versions: ['2024-09-12', '2026-08-31'],
     outFile: 'ink2-elements.json',
   },
+  {
+    form: 'INK3',
+    entryPointName: 'Inkomstdeklaration 3',
+    workbook: {
+      title: 'INK3 alla versioner - Presentation av taxonomins innehåll och utformning v1.1',
+      url: `${PORTAL}ink3-alla-versioner---presentation-av-taxonomins-innehll-och-utformning-v11`,
+      file: `${REFERENCE_DIR}/ink3-alla-versioner---presentation-av-taxonomins-innehll-och-utformning-v11.xlsx`,
+      fetchedAt: '2026-12-09',
+    },
+    // Every INK3 version there is (Användningsperioder v1.2: 2024P4 to
+    // 2026P3 and 2026P4 on); the INK3 engine's field tables (2025P4, 2026P4)
+    // fall in the two.
+    versions: ['2024-09-12', '2026-08-31'],
+    outFile: 'ink3-elements.json',
+  },
 ]
 
 // ---------------------------------------------------------------------------
@@ -110,15 +125,18 @@ export interface ElementOut {
   prefix: string
   /** The workbook's Radrubrik: the form's own wording. */
   label: string
+  /** The XBRL datatype; '' for a tuple, which has none. */
   datatype: string
-  periodType: 'duration' | 'instant'
+  /** Null for a tuple, which has no context. */
+  periodType: 'duration' | 'instant' | null
   balance: 'debit' | 'credit' | null
   min: number | null
   max: number | null
   mandatory: boolean
   /** The workbook's Fältkod, verbatim; null for none. */
   faltkod: string | null
-  codes: Array<{ code: string; role: FieldCodeRole }>
+  /** The boxes filed into the element; min and max on a box whose row has other limits than the element's first. */
+  codes: Array<{ code: string; role: FieldCodeRole; member?: string; min?: number | null; max?: number | null }>
   /** The workbook's Regel, whitespace collapsed; null for none. */
   rule: string | null
   /** "Får ej förekomma om <element> finns med och den <> 0": that element's name. */
@@ -127,6 +145,16 @@ export interface ElementOut {
   summations: Array<{ total: string; weight: 1 | -1 }>
   /** The workbook rows (1-based) the element is on. */
   rows: number[]
+  /** A tuple's members, by element name, in the workbook's order. */
+  members?: string[]
+  /** The tuple the element is a member of. */
+  tuple?: string
+  /** An enumeration's domain members ("prefix:Name"), each with its form label and the box that picks it. */
+  enumeration?: Array<{ member: string; label: string; code: string | null }>
+  /** Max värde "N tecken": the longest text the element takes. */
+  maxLength?: number
+  /** Regel "Obligatorisk i tuple". */
+  requiredInTuple?: true
 }
 
 interface VersionOut {
@@ -224,6 +252,8 @@ export function parseFaltkod(text: string, where: string): Array<{ code: string;
       ...signed[2].split('/').map((code) => ({ code, role: 'minus' as const })),
     ]
   }
+  const lone = text.match(/^(\d+) \(ja\)$/)
+  if (lone) return [{ code: lone[1], role: 'true' }]
   const boolean = text.match(/^(\d+) \(ja\), (\d+) \(nej\)$/)
   if (boolean) {
     return [
@@ -239,24 +269,32 @@ const MANDATORY_RULES = new Set([
   'ÅÅÅÅ-MM-DD (obligatoriskt fält)',
 ])
 const EXCLUSION_RULE = /^Får ej förekomma om (.+) finns med och den <> 0\.$/
+const REQUIRED_IN_TUPLE = 'Obligatorisk i tuple'
 
 function parseLimit(text: string, where: string): number | null {
   if (text === '') return null
-  const value = Number(text.replace(/[\s,]/g, ''))
-  if (!Number.isSafeInteger(value)) throw new Error(`${where}: limit "${text}" is not a whole number`)
+  const plain = text.replace(/[\s,]/g, '')
+  if (!/^-?\d+(\.\d+)?$/.test(plain)) throw new Error(`${where}: limit "${text}" is not a number`)
+  const value = Number(plain)
+  if (Number.isInteger(value) && !Number.isSafeInteger(value)) throw new Error(`${where}: limit "${text}" is out of range`)
   return value
 }
 
 interface WorkbookRow {
   row: number
+  /** The Radrubrik column the label is in: deeper rows sit inside a tuple or under an enumeration. */
+  level: number
+  /** An element, a tuple, or an enumeration's domain member (abstract, with the box that picks it). */
+  kind: 'item' | 'tuple' | 'member'
   name: string
   prefix: string
   label: string
   datatype: string
-  periodType: 'duration' | 'instant'
+  periodType: 'duration' | 'instant' | null
   balance: 'debit' | 'credit' | null
   min: number | null
   max: number | null
+  maxLength: number | null
   faltkod: string
   rule: string
   summationGroup: string
@@ -287,26 +325,44 @@ function readWorkbookSheet(workbook: XLSX.WorkBook, sheet: string, file: string)
     const name = cell(row, col.name)
     if (name === '') return
     const where = `${file} ${sheet} row ${index + 2}`
-    if (cell(row, col.abstract) === 'true') return
-    if (cell(row, col.abstract) !== 'false') throw new Error(`${where}: Abstrakt is "${cell(row, col.abstract)}"`)
-    if (cell(row, col.type) !== 'item') throw new Error(`${where}: Typ "${cell(row, col.type)}" is not item`)
+    const abstract = cell(row, col.abstract)
+    if (abstract !== 'true' && abstract !== 'false') throw new Error(`${where}: Abstrakt is "${abstract}"`)
+    const typ = cell(row, col.type)
+    if (typ !== 'item' && typ !== 'tuple') throw new Error(`${where}: Typ "${typ}"`)
+    const datatype = cell(row, col.datatype)
+    // An abstract row is a heading, except an enumeration's domain member,
+    // which carries the box that picks it (INK3SUF's ändamål).
+    const kind = typ === 'tuple' ? 'tuple' : abstract === 'false' ? 'item' : datatype === 'nonnum:domainItemType' ? 'member' : null
+    if (kind === null) return
+    if (kind === 'tuple' && abstract !== 'false') throw new Error(`${where}: an abstract tuple`)
     // Radrubrik is indented over the columns before Elementnamn: the first one filled.
     let label = ''
-    for (let c = 0; c < col.name && label === ''; c++) label = cell(row, c)
+    let level = -1
+    for (let c = 0; c < col.name && label === ''; c++) {
+      label = cell(row, c)
+      level = c
+    }
     const periodType = cell(row, col.periodType)
-    if (periodType !== 'duration' && periodType !== 'instant') throw new Error(`${where}: Periodtyp "${periodType}"`)
+    if (kind === 'tuple' ? periodType !== '' : periodType !== 'duration' && periodType !== 'instant') {
+      throw new Error(`${where}: Periodtyp "${periodType}"`)
+    }
     const balance = cell(row, col.balance)
     if (balance !== '' && balance !== 'debit' && balance !== 'credit') throw new Error(`${where}: Saldo "${balance}"`)
+    const max = cell(row, col.max)
+    const maxLength = max.match(/^(\d+) tecken$/)
     out.push({
       row: index + 2,
+      level,
+      kind,
       name,
       prefix: cell(row, col.prefix),
       label,
-      datatype: cell(row, col.datatype),
-      periodType,
+      datatype,
+      periodType: periodType === '' ? null : (periodType as 'duration' | 'instant'),
       balance: balance === '' ? null : balance,
       min: parseLimit(cell(row, col.min), where),
-      max: parseLimit(cell(row, col.max), where),
+      max: maxLength ? null : parseLimit(max, where),
+      maxLength: maxLength ? Number(maxLength[1]) : null,
       faltkod: cell(row, col.faltkod),
       rule: cell(row, col.rule),
       summationGroup: cell(row, col.summationGroup),
@@ -316,13 +372,37 @@ function readWorkbookSheet(workbook: XLSX.WorkBook, sheet: string, file: string)
   return out
 }
 
-/** The sheet's elements, one per element name: a name on two rows (AretsResultat) must say the same on both. */
+/**
+ * The sheet's elements, one per element name. A name on two rows says the
+ * same on both, but its boxes and totals may differ by part of the form:
+ * AretsResultat is INK2R 3.26/3.27 and INK2S 4.1/4.2 with the same boxes,
+ * and INK3's Medlemsavgifter is 8640 on INK3SUF and 8650 on INK3R. A tuple's
+ * members are the rows below it at a deeper Radrubrik level; an
+ * enumeration's domain members are the abstract rows below the List item,
+ * each with the box that picks it.
+ */
 function elementsOfSheet(rows: readonly WorkbookRow[], where: string): ElementOut[] {
   const byName = new Map<string, ElementOut>()
   const totals = new Map<string, string>() // Summeringsterm → the element that is the total
   const terms: Array<{ name: string; group: string; weight: 1 | -1 }> = []
+  let tuple: { name: string; level: number } | null = null
+  let enumeration: { element: ElementOut; level: number } | null = null
   for (const row of rows) {
     const at = `${where} row ${row.row}`
+    if (tuple && row.level <= tuple.level) tuple = null
+    if (enumeration && row.level <= enumeration.level) enumeration = null
+    if (row.kind === 'member') {
+      if (!enumeration) throw new Error(`${at}: the domain member ${row.name} is under no enumeration`)
+      const member = `${row.prefix}:${row.name}`
+      const codes = parseFaltkod(row.faltkod, at)
+      if (codes.length > 1 || codes.some((code) => code.role !== 'value')) throw new Error(`${at}: a domain member's Fältkod "${row.faltkod}"`)
+      enumeration.element.enumeration!.push({ member, label: row.label, code: codes[0]?.code ?? null })
+      for (const { code } of codes) enumeration.element.codes.push({ code, role: 'member', member })
+      continue
+    }
+    if (row.rule !== '' && !MANDATORY_RULES.has(row.rule) && row.rule !== 'true/false' && row.rule !== REQUIRED_IN_TUPLE && !EXCLUSION_RULE.test(row.rule)) {
+      throw new Error(`${at}: Regel "${row.rule}" has a form the generator does not read`)
+    }
     const element: ElementOut = {
       name: row.name,
       prefix: row.prefix,
@@ -339,9 +419,11 @@ function elementsOfSheet(rows: readonly WorkbookRow[], where: string): ElementOu
       excludedWhenNonZero: null,
       summations: [],
       rows: [row.row],
-    }
-    if (row.rule !== '' && !MANDATORY_RULES.has(row.rule) && row.rule !== 'true/false' && !EXCLUSION_RULE.test(row.rule)) {
-      throw new Error(`${at}: Regel "${row.rule}" has a form the generator does not read`)
+      ...(row.kind === 'tuple' ? { members: [] } : {}),
+      ...(tuple ? { tuple: tuple.name } : {}),
+      ...(row.datatype === 'enum:enumerationItemType' ? { enumeration: [] } : {}),
+      ...(row.maxLength !== null ? { maxLength: row.maxLength } : {}),
+      ...(row.rule === REQUIRED_IN_TUPLE ? { requiredInTuple: true as const } : {}),
     }
     if (row.summationGroup !== '') {
       if (row.operator === '') {
@@ -357,28 +439,46 @@ function elementsOfSheet(rows: readonly WorkbookRow[], where: string): ElementOu
     } else if (row.operator !== '') {
       throw new Error(`${at}: Operator without Summeringsterm`)
     }
+    if (tuple) byName.get(tuple.name)!.members!.push(row.name)
     const earlier = byName.get(row.name)
     if (!earlier) {
       byName.set(row.name, element)
-      continue
+    } else {
+      const same = (keys: Array<keyof ElementOut>) => keys.every((key) => JSON.stringify(earlier[key]) === JSON.stringify(element[key]))
+      if (row.kind !== 'item' || !same(['prefix', 'datatype', 'periodType', 'balance', 'mandatory', 'rule', 'tuple'])) {
+        throw new Error(`${at}: ${row.name} is also on row ${earlier.rows[0]} and the two rows differ`)
+      }
+      // INK3S takes a negative outnyttjat underskott, INK3K does not: the
+      // limits then go with each box, and the element keeps the widest.
+      if (!same(['min', 'max'])) {
+        for (const code of earlier.codes) {
+          if (code.min === undefined) Object.assign(code, { min: earlier.min, max: earlier.max })
+        }
+        for (const code of element.codes) Object.assign(code, { min: element.min, max: element.max })
+        earlier.min = earlier.min === null || element.min === null ? null : Math.min(earlier.min, element.min)
+        earlier.max = earlier.max === null || element.max === null ? null : Math.max(earlier.max, element.max)
+      }
+      earlier.rows.push(row.row)
+      if (element.faltkod !== earlier.faltkod) earlier.faltkod = [earlier.faltkod, element.faltkod].filter(Boolean).join('; ')
+      for (const code of element.codes) {
+        if (!earlier.codes.some((known) => known.code === code.code && known.role === code.role)) earlier.codes.push(code)
+      }
     }
-    const same = (keys: Array<keyof ElementOut>) => keys.every((key) => JSON.stringify(earlier[key]) === JSON.stringify(element[key]))
-    if (!same(['prefix', 'datatype', 'periodType', 'balance', 'min', 'max', 'mandatory', 'faltkod', 'codes', 'rule'])) {
-      throw new Error(`${at}: ${row.name} is also on row ${earlier.rows[0]} and the two rows differ`)
-    }
-    earlier.rows.push(row.row)
+    if (row.kind === 'tuple') tuple = { name: row.name, level: row.level }
+    if (row.datatype === 'enum:enumerationItemType') enumeration = { element: byName.get(row.name)!, level: row.level }
   }
   for (const term of terms) {
     const total = totals.get(term.group)
     if (!total) throw new Error(`${where}: Summeringsterm "${term.group}" has no total`)
-    byName.get(term.name)!.summations.push({ total, weight: term.weight })
+    const summations = byName.get(term.name)!.summations
+    if (!summations.some((sum) => sum.total === total && sum.weight === term.weight)) summations.push({ total, weight: term.weight })
   }
   // "Får ej förekomma om <Radrubrik> finns med och den <> 0": the Radrubrik
   // names exactly one element of the sheet.
   for (const row of rows) {
     const match = row.rule.match(EXCLUSION_RULE)
     if (!match) continue
-    const named = [...new Set(rows.filter((other) => other.label === match[1]).map((other) => other.name))]
+    const named = [...new Set(rows.filter((other) => other.kind === 'item' && other.label === match[1]).map((other) => other.name))]
     if (named.length !== 1) throw new Error(`${where} row ${row.row}: "${match[1]}" names ${named.length} elements`)
     byName.get(row.name)!.excludedWhenNonZero = named[0]
   }
@@ -403,6 +503,12 @@ interface ElementDecl {
   periodType: string | null
   balance: string | null
   abstract: boolean
+  substitutionGroup: string | null
+  /** An enumeration's domain and the role of its member list (enum:domain, enum:linkrole). */
+  enumDomain: string | null
+  enumLinkrole: string | null
+  /** A tuple's content model: the element refs ("prefix:Name") of its sequence. */
+  members: string[]
 }
 
 interface SchemaDoc {
@@ -435,7 +541,8 @@ function parseSchema(path: string, xsd: string): SchemaDoc {
   const bindings = new Map<string, string>()
   for (const [, name, uri] of schemaTag[1].matchAll(/xmlns:([\w.-]+)="([^"]*)"/g)) bindings.set(name, uri)
   const decls = new Map<string, ElementDecl>()
-  for (const [, attrs] of xsd.matchAll(/<xsd:element ([^>]*?)\/?>/g)) {
+  for (const match of xsd.matchAll(/<xsd:element ((?:(?!\/>)[^>])*name="[^"]+"[^>]*?)(\/>|>([\s\S]*?)<\/xsd:element>)/g)) {
+    const attrs = match[1]
     const name = attrOf(attrs, 'name')
     if (!name) continue
     decls.set(name, {
@@ -444,6 +551,10 @@ function parseSchema(path: string, xsd: string): SchemaDoc {
       periodType: attrOf(attrs, 'xbrli:periodType'),
       balance: attrOf(attrs, 'xbrli:balance'),
       abstract: attrOf(attrs, 'abstract') === 'true',
+      substitutionGroup: attrOf(attrs, 'substitutionGroup'),
+      enumDomain: attrOf(attrs, 'enum:domain'),
+      enumLinkrole: attrOf(attrs, 'enum:linkrole'),
+      members: [...(match[3] ?? '').matchAll(/<xsd:element ([^>]*?)\/>/g)].map(([, member]) => attrOf(member, 'ref') ?? '').filter(Boolean),
     })
   }
   const linkbases: SchemaDoc['linkbases'] = []
@@ -535,12 +646,68 @@ export async function checkAgainstPackage(
     namespaces[element.prefix] = schema.targetNamespace
     const decl = schema.decls.get(element.name)
     if (!decl) throw new Error(`${where}: ${element.prefix}:${element.name} is not declared in ${schema.path}`)
-    const found = { id: decl.id, type: decl.type, periodType: decl.periodType, balance: decl.balance, abstract: decl.abstract }
-    const expected = { id: `${element.prefix}_${element.name}`, type: element.datatype, periodType: element.periodType, balance: element.balance, abstract: false }
+    const found = {
+      id: decl.id,
+      type: decl.type,
+      periodType: decl.periodType,
+      balance: decl.balance,
+      abstract: decl.abstract,
+      tuple: decl.substitutionGroup === 'xbrli:tuple',
+    }
+    const expected = {
+      id: `${element.prefix}_${element.name}`,
+      type: element.datatype === '' ? null : element.datatype,
+      periodType: element.periodType,
+      balance: element.balance,
+      abstract: false,
+      tuple: element.members !== undefined,
+    }
     if (JSON.stringify(found) !== JSON.stringify(expected)) {
       throw new Error(`${where}: ${element.name} is declared ${JSON.stringify(found)}, the workbook says ${JSON.stringify(expected)}`)
     }
   }
+  // A tuple holds its workbook members (its content model may name more,
+  // e.g. an enumeration's domain), and an enumeration offers exactly the
+  // workbook's domain members: the definition linkbase's arcs in its role.
+  const definitions = await Promise.all(
+    linkbaseOfRole(schemas, 'http://www.xbrl.org/2003/role/definitionLinkbaseRef').map(async (path) => ({ path, linkbase: await zipText(zip, path) })),
+  )
+  for (const element of elements) {
+    const decl = schemaOfPrefix(element.prefix)!.decls.get(element.name)!
+    if (element.members) {
+      const prefixOf = (name: string) => elements.find((candidate) => candidate.name === name)?.prefix
+      const missing = element.members.filter((name) => !decl.members.includes(`${prefixOf(name)}:${name}`))
+      if (missing.length > 0) throw new Error(`${where}: the tuple ${element.name} does not hold ${missing.join(', ')}`)
+    }
+    if (element.enumeration) {
+      if (!decl.enumLinkrole) throw new Error(`${where}: ${element.name} is declared without an enum:linkrole`)
+      const offered: string[] = []
+      for (const { path, linkbase } of definitions) {
+        const locs = linkbaseLocators(linkbase, path, schemas)
+        for (const [, linkAttrs, body] of linkbase.matchAll(/<link:definitionLink ([^>]*?)>([\s\S]*?)<\/link:definitionLink>/g)) {
+          if (attrOf(linkAttrs, 'xlink:role') !== decl.enumLinkrole) continue
+          for (const [, arcAttrs] of body.matchAll(/<link:definitionArc ([^>]*?)\/?>/g)) {
+            if (attrOf(arcAttrs, 'xlink:arcrole') !== 'http://xbrl.org/int/dim/arcrole/domain-member') continue
+            const to = locs.get(attrOf(arcAttrs, 'xlink:to') ?? '')
+            if (to) offered.push(to.replace('_', ':'))
+          }
+        }
+      }
+      sameSet(element.enumeration.map((value) => value.member), offered, `${where}: the members of ${element.name} against its definition linkbase`)
+    }
+  }
+
+  // An enumeration's value is its member's QName, so the member's prefix is
+  // one the instance declares too.
+  for (const element of elements) {
+    for (const { member } of element.enumeration ?? []) {
+      const prefix = member.split(':')[0]
+      const schema = schemaOfPrefix(prefix)
+      if (!schema) throw new Error(`${where}: no schema of the entry point declares the namespace of ${prefix}`)
+      namespaces[prefix] = schema.targetNamespace
+    }
+  }
+
   const ids = elements.map((element) => `${element.prefix}_${element.name}`)
   // A linkbase points at "<prefix>_<name>" ids; the id's own declaration says whether it is abstract.
   const declById = new Map<string, ElementDecl>()
