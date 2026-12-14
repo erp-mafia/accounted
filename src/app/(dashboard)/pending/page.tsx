@@ -150,7 +150,7 @@ import type { ReminderBatchDialog as ReminderBatchDialogType } from '@/component
 import { REMINDER_BATCH_TYPE } from '@/lib/reminders/batch'
 import { reminderRunItems, wantsReminderBatchReview } from '@/lib/reminders/batch-dialog'
 import { dailyBatchTypeOf, pendingDailyBatchTypeOf, type DailyBatchType } from '@/lib/pending-operations/daily-batches'
-import { isHandledElsewhere } from '@/lib/pending-operations/handled-elsewhere'
+import { ACCOUNT_EXISTS_REASON, handledElsewhereReason, isHandledElsewhere } from '@/lib/pending-operations/handled-elsewhere'
 import { AVTAL_ACCEPTED_PREFIX, KONTROLL_WARNINGS_CONFIRMED } from '@/lib/bokslut/arsredovisning/bolagsverket-filing-types'
 import { matchedRuleId, walkDecisionOf, walkStreak } from '@/lib/pending-operations/walk-streak'
 import {
@@ -2250,7 +2250,9 @@ export default function PendingOperationsPage() {
                       <span className="mt-0.5 shrink-0 text-xs text-muted-foreground">{t('badge_approved')}</span>
                     ) : isHandledElsewhere(op) ? (
                       // Closed by the system, nobody's verdict: muted text like the normal outcome.
-                      <span className="mt-0.5 shrink-0 text-xs text-muted-foreground">{t('badge_handled_elsewhere')}</span>
+                      <span className="mt-0.5 shrink-0 text-xs text-muted-foreground">
+                        {handledElsewhereReason(op) === ACCOUNT_EXISTS_REASON ? t('badge_account_exists') : t('badge_handled_elsewhere')}
+                      </span>
                     ) : (
                       <Badge
                         variant={
@@ -2578,7 +2580,9 @@ export default function PendingOperationsPage() {
                     detailOp.status === 'pending' ? undefined : (
                       <div className="space-y-2 text-[13px]">
                         {isHandledElsewhere(detailOp) && (
-                          <p className="text-muted-foreground">{t('handled_elsewhere_detail')}</p>
+                          <p className="text-muted-foreground">
+                            {handledElsewhereReason(detailOp) === ACCOUNT_EXISTS_REASON ? t('account_exists_detail') : t('handled_elsewhere_detail')}
+                          </p>
                         )}
                         {detailOp.status === 'rejected' && detailOp.rejection_category && detailOp.rejection_category !== 'expired' && !isHandledElsewhere(detailOp) && (
                           <p className="break-words text-muted-foreground" data-ph-mask="">

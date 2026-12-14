@@ -8,7 +8,7 @@ vi.mock('@/lib/processing-history/append', () => ({
 }))
 
 import { resolveHandledProposals } from '../resolve-handled'
-import { isHandledElsewhere, HANDLED_ELSEWHERE_REASON } from '../handled-elsewhere'
+import { ACCOUNT_EXISTS_REASON, handledElsewhereReason, isHandledElsewhere, HANDLED_ELSEWHERE_REASON } from '../handled-elsewhere'
 
 const { supabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 
@@ -100,6 +100,124 @@ describe('resolveHandledProposals', () => {
     expect(findCalls('pending_operations', 'in')).toContainEqual(['id', ['ready-2']])
   })
 
+  it('closes a match or link only when a posted verifikat books the row through its pointer or a bank_line link', async () => {
+    enqueue({
+      data: [
+        { id: 'tx-1', is_booked: true, journal_entry_id: 'je-1' },
+        { id: 'tx-2', is_booked: true, journal_entry_id: null },
+        { id: 'tx-3', is_booked: true, journal_entry_id: 'je-reversed' },
+        { id: 'tx-4', is_booked: false, journal_entry_id: null },
+      ],
+    })
+    enqueue({
+      data: [
+        // The pointer's own verifikat, posted: both gates refuse the row.
+        { transaction_id: 'tx-1', via: 'pointer', journal_entry_id: 'je-1' },
+        // A bank_line link to a live verifikat: both gates refuse the row.
+        { transaction_id: 'tx-2', via: 'link', journal_entry_id: 'je-2' },
+        // A pointer at a reversed verifikat whose correction stands: the link
+        // core lets that pointer be linked again, so it decides nothing.
+        { transaction_id: 'tx-3', via: 'pointer', journal_entry_id: 'je-correction' },
+      ],
+    })
+    enqueue({ data: [{ id: 'match-1' }, { id: 'batch-1' }] })
+
+    const closed = await resolveHandledProposals(supabase as never, 'company-1', [
+      op({ id: 'match-1', operation_type: 'match_transaction_invoice', params: { transaction_id: 'tx-1', invoice_id: 'inv-1' } }),
+      op({ id: 'batch-1', operation_type: 'match_batch_allocate', params: { transaction_id: 'tx-2', allocations: [] } }),
+      op({ id: 'link-1', operation_type: 'link_transaction_journal_entry', params: { transaction_id: 'tx-3', journal_entry_id: 'je-9' } }),
+      op({ id: 'link-2', operation_type: 'link_transaction_journal_entry', params: { transaction_id: 'tx-4', journal_entry_id: 'je-9' } }),
+    ])
+
+    expect(closed).toEqual(['match-1', 'batch-1'])
+    // The anchors are read for the booked rows alone, pointer and link only.
+    expect(findCalls('bank_row_anchors', 'in')).toEqual([
+      ['transaction_id', ['tx-1', 'tx-2', 'tx-3']],
+      ['via', ['pointer', 'link']],
+    ])
+    expect(findCalls('bank_row_anchors', 'eq')).toEqual([['company_id', 'company-1']])
+    expect(findCalls('pending_operations', 'in')).toEqual([['id', ['match-1', 'batch-1']]])
+    const [update] = findCalls('pending_operations', 'update')
+    expect(update[0]).toMatchObject({ result_data: { auto_rejected: true, reason: HANDLED_ELSEWHERE_REASON } })
+  })
+
+  it('leaves a match whose row is booked only through a payment row, while a categorize of a booked row closes', async () => {
+    enqueue({ data: [{ id: 'tx-1', is_booked: true, journal_entry_id: null }, { id: 'tx-2', is_booked: true, journal_entry_id: 'je-2' }] })
+    enqueue({ data: [] })
+    enqueue({ data: [{ id: 'op-2' }] })
+
+    const closed = await resolveHandledProposals(supabase as never, 'company-1', [
+      op({ id: 'match-1', operation_type: 'match_transaction_invoice', params: { transaction_id: 'tx-1', invoice_id: 'inv-1' } }),
+      op({ id: 'op-2', params: { transaction_id: 'tx-2', category: 'expense_office' } }),
+    ])
+
+    expect(closed).toEqual(['op-2'])
+    expect(findCalls('pending_operations', 'in')).toEqual([['id', ['op-2']]])
+  })
+
+  it('reads no anchors when no row a match or link needs is booked', async () => {
+    enqueue({ data: [{ id: 'tx-1', is_booked: false, journal_entry_id: null }] })
+
+    const closed = await resolveHandledProposals(supabase as never, 'company-1', [
+      op({ id: 'link-1', operation_type: 'link_transaction_journal_entry', params: { transaction_id: 'tx-1', journal_entry_id: 'je-1' } }),
+    ])
+
+    expect(closed).toEqual([])
+    expect(findCalls('bank_row_anchors', 'select')).toEqual([])
+    expect(findCalls('pending_operations', 'update')).toEqual([])
+  })
+
+  it('closes a create_account whose number is an active account in the chart, saying the account exists', async () => {
+    enqueue({ data: [{ account_number: '5410' }] })
+    enqueue({ data: [{ id: 'acc-1' }] })
+
+    const closed = await resolveHandledProposals(supabase as never, 'company-1', [
+      // Trimmed as the commit trims it.
+      op({ id: 'acc-1', operation_type: 'create_account', params: { account_number: ' 5410 ' } }),
+      // Not in the active chart (absent, or deactivated): stays.
+      op({ id: 'acc-2', operation_type: 'create_account', params: { account_number: '6570' } }),
+      // No account number: the commit's own refusal, never read here.
+      op({ id: 'acc-3', operation_type: 'create_account', params: { account_number: '54' } }),
+    ])
+
+    expect(closed).toEqual(['acc-1'])
+    expect(findCalls('transactions', 'select')).toEqual([])
+    expect(findCalls('chart_of_accounts', 'eq')).toEqual([
+      ['company_id', 'company-1'],
+      ['is_active', true],
+    ])
+    expect(findCalls('chart_of_accounts', 'in')).toEqual([['account_number', ['5410', '6570']]])
+    const [update] = findCalls('pending_operations', 'update')
+    expect(update[0]).toMatchObject({
+      status: 'rejected',
+      rejection_category: 'superseded',
+      result_data: { auto_rejected: true, reason: ACCOUNT_EXISTS_REASON },
+    })
+    expect(findCalls('pending_operations', 'in')).toEqual([['id', ['acc-1']]])
+    expect(mockAppendProcessingHistory.mock.calls[0][0]).toMatchObject({
+      aggregateId: 'acc-1',
+      payload: { operation_type: 'create_account', reason: ACCOUNT_EXISTS_REASON },
+    })
+  })
+
+  it('closes a booked row and an existing account in one sweep, each with its own reason', async () => {
+    enqueue({ data: [{ id: 'tx-1', is_booked: true, journal_entry_id: 'je-1' }] })
+    enqueue({ data: [{ account_number: '1930' }] })
+    enqueue({ data: [{ id: 'op-1' }] })
+    enqueue({ data: [{ id: 'acc-1' }] })
+
+    const closed = await resolveHandledProposals(supabase as never, 'company-1', [
+      op({}),
+      op({ id: 'acc-1', operation_type: 'create_account', params: { account_number: '1930' } }),
+    ])
+
+    expect(closed).toEqual(['op-1', 'acc-1'])
+    expect(findCalls('pending_operations', 'update').map(([payload]) => (payload as { result_data: unknown }).result_data)).toEqual([
+      { auto_rejected: true, reason: HANDLED_ELSEWHERE_REASON },
+      { auto_rejected: true, reason: ACCOUNT_EXISTS_REASON },
+    ])
+  })
+
   it('leaves every proposal alone when no row is booked: unbooked, missing and ignored rows decide nothing', async () => {
     enqueue({ data: [{ id: 'tx-1', is_booked: false }] })
 
@@ -145,5 +263,13 @@ describe('isHandledElsewhere', () => {
     expect(isHandledElsewhere({ status: 'rejected', result_data: { auto_rejected: true, reason: 'expired' } })).toBe(false)
     expect(isHandledElsewhere({ status: 'rejected', result_data: { rejected_by: 'user-1' } })).toBe(false)
     expect(isHandledElsewhere({ status: 'pending', result_data: null })).toBe(false)
+  })
+
+  it('names what was done another way: the bank row booked, or the account added', () => {
+    expect(handledElsewhereReason({ status: 'rejected', result_data: { auto_rejected: true, reason: HANDLED_ELSEWHERE_REASON } })).toBe('already_booked')
+    expect(handledElsewhereReason({ status: 'rejected', result_data: { auto_rejected: true, reason: ACCOUNT_EXISTS_REASON } })).toBe('account_exists')
+    expect(isHandledElsewhere({ status: 'rejected', result_data: { auto_rejected: true, reason: ACCOUNT_EXISTS_REASON } })).toBe(true)
+    expect(handledElsewhereReason({ status: 'rejected', result_data: { reason: ACCOUNT_EXISTS_REASON } })).toBe(null)
+    expect(handledElsewhereReason({ status: 'committed', result_data: { auto_rejected: true, reason: HANDLED_ELSEWHERE_REASON } })).toBe(null)
   })
 })

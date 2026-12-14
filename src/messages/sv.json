@@ -1892,6 +1892,8 @@
     "approving_count": "{count, plural, one {Godkänner # förslag…} other {Godkänner # förslag…}}",
     "badge_handled_elsewhere": "Redan bokförd",
     "handled_elsewhere_detail": "Transaktionen bokfördes på annat sätt innan förslaget godkändes, så förslaget stängdes automatiskt. Inget bokfördes av förslaget.",
+    "badge_account_exists": "Kontot finns redan",
+    "account_exists_detail": "Kontot finns redan i kontoplanen, så förslaget stängdes automatiskt. Förslaget ändrade ingenting.",
     "duplicate_matched": "Matchad mot verifikat {voucher}",
     "badge_approved": "Godkänd",
     "badge_rejected": "Avvisad",

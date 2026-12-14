@@ -1892,6 +1892,8 @@
     "approving_count": "{count, plural, one {Approving # proposal…} other {Approving # proposals…}}",
     "badge_handled_elsewhere": "Already booked",
     "handled_elsewhere_detail": "The transaction was booked another way before the proposal was approved, so the proposal was closed automatically. The proposal booked nothing.",
+    "badge_account_exists": "Account already exists",
+    "account_exists_detail": "The account is already in the chart of accounts, so the proposal was closed automatically. The proposal changed nothing.",
     "duplicate_matched": "Matched to voucher {voucher}",
     "badge_approved": "Approved",
     "badge_rejected": "Rejected",

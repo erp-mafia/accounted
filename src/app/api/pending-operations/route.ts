@@ -62,9 +62,10 @@ export const GET = withRouteContext(
         .order('id', { ascending: order === 'asc' })
         .range(offset, offset + limit - 1)
 
-    // The queue never shows a proposal whose bank row is already booked
-    // another way: those on this page are closed first, and the page is read
-    // again without them (lib/pending-operations/resolve-handled.ts).
+    // The queue never shows a proposal whose work was done another way (its
+    // bank row booked, its account added): those on this page are closed
+    // first, and the page is read again without them
+    // (lib/pending-operations/resolve-handled.ts).
     let firstRead: Awaited<ReturnType<typeof readList>> | null = null
     if (status === 'pending') {
       firstRead = await readList()

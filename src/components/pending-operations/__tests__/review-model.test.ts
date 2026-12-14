@@ -569,7 +569,10 @@ describe('reviewHistory', () => {
     expect(reviewHistory(expired).at(-1)).toEqual({ kind: 'expired', at })
     expect(
       reviewHistory(op({ status: 'rejected', resolved_at: at, result_data: { auto_rejected: true, reason: 'already_booked' } })).at(-1),
-    ).toEqual({ kind: 'handled_elsewhere', at })
+    ).toEqual({ kind: 'handled_elsewhere', at, reason: 'already_booked' })
+    expect(
+      reviewHistory(op({ status: 'rejected', resolved_at: at, result_data: { auto_rejected: true, reason: 'account_exists' } })).at(-1),
+    ).toEqual({ kind: 'handled_elsewhere', at, reason: 'account_exists' })
     expect(reviewHistory(op({ status: 'failed_partial', resolved_at: at })).at(-1)).toEqual({ kind: 'failed_partial', at })
   })
 })
