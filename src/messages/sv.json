@@ -26392,7 +26392,8 @@
     "away_lost": "Anmälan togs bort men den nya gick inte att skicka. Du är inte anmäld just nu: anmäl dig igen.",
     "away_period": "Anmälan gäller {period}.",
     "away_open_report": "Visa anmälan",
-    "week_holiday": "helgdag"
+    "week_holiday": "helgdag",
+    "away_unknown": "Vi fick inget svar. Titta under Det du har skickat in om din anmälan står kvar, och anmäl dig igen om den saknas."
   },
   "employee_expenses": {
     "mode": "Utlägg",

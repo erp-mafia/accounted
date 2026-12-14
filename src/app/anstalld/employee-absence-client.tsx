@@ -17,10 +17,11 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { INBOX_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
+import { isSwedishHolidayISO } from '@/lib/tax/swedish-holidays'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { absenceCovering, absenceJustEnded, reportAbsence, sickSince, withdrawAbsence, type AbsenceReport } from './absence'
 import { AwayScreen } from './away-screen'
-import { addDays, dayInWords, daysBetween, isoWeekNumber, mondayOf } from './days'
+import { addDays, dayInWords, daysBetween, isoWeekNumber, isWeekend, mondayOf } from './days'
 import { EmployeePayInputSection, type PayInputReportsState } from './employee-pay-input-section'
 import { LeaveScreen } from './leave-screen'
 import { BackRow, BottomBar, PHONE_BAR_ROOM, PHONE_BUTTON, PHONE_LEAD, PHONE_PRESS, PHONE_TEXT, PhoneNotice, PhoneScreen, PhoneTitle, QuietRow } from './phone'
@@ -473,7 +474,10 @@ export function EmployeeAbsenceClient() {
 
   // ---- sick or vab: for today, and a question the day after ----
   const awayToday = absenceCovering(absence, today)
-  const awayEnded = absenceFailed ? null : absenceJustEnded(absence, today, workedDaysOf(worked))
+  // Asked on a working day only: on a weekend or a public holiday "no" would
+  // not mean still sick, and the days it reports are not days of work.
+  const asksToday = !absenceFailed && !isWeekend(today) && !isSwedishHolidayISO(today)
+  const awayEnded = asksToday ? absenceJustEnded(absence, today, workedDaysOf(worked)) : null
   /** A report the page itself just made, held at once: the start page never offers the same press twice. */
   const holdAbsence = (report: AbsenceReport) => setAbsence((rows) => [report, ...rows.filter((row) => row.id !== report.id)])
   const askBack = awayEnded && !backFrom.includes(awayEnded.id) ? awayEnded : null
@@ -734,6 +738,7 @@ export function EmployeeAbsenceClient() {
             absence={absence}
             period={absencePeriod}
             onReported={holdAbsence}
+            onWithdrawn={(report) => setAbsence((rows) => rows.filter((row) => row.id !== report.id))}
             onSent={(message) => home(message)}
             onChanged={reload}
             onOpenReport={(report) => go({ name: 'absence', id: report.id })}

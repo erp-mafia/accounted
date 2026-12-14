@@ -26392,7 +26392,8 @@
     "away_lost": "The report was removed but the new one could not be sent. You are not reported right now: report again.",
     "away_period": "The report is for {period}.",
     "away_open_report": "Show the report",
-    "week_holiday": "public holiday"
+    "week_holiday": "public holiday",
+    "away_unknown": "We got no answer. Look under What you have sent in to see whether your report stands, and report again if it is missing."
   },
   "employee_expenses": {
     "mode": "Expenses",

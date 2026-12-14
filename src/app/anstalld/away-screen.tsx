@@ -26,6 +26,7 @@ export function AwayScreen({
   absence,
   period,
   onReported,
+  onWithdrawn,
   onSent,
   onChanged,
   onOpenReport,
@@ -40,6 +41,8 @@ export function AwayScreen({
   period: (report: AbsenceReport) => string
   /** A report was made: the page holds it at once, before it reads again. */
   onReported: (report: AbsenceReport) => void
+  /** A report was withdrawn: the page drops it at once, so nothing here acts on it again. */
+  onWithdrawn: (report: AbsenceReport) => void
   /** Something was sent or undone: back to the start page, which reads again. */
   onSent: (message: string) => void
   /** Something changed while the screen stays: the page reads again. */
@@ -78,9 +81,12 @@ export function AwayScreen({
     try {
       const result = await withdrawAbsence(employmentId, whole.id)
       if (!result.ok) return setProblem(refusalText(result))
+      onWithdrawn(whole)
       onSent(t('away_undone'))
     } catch (error) {
+      // No answer: whether it was withdrawn is not known here. The page reads again and shows what stands.
       setProblem(getErrorMessage(error, { locale }))
+      onChanged()
     } finally {
       setBusy(false)
     }
@@ -91,7 +97,9 @@ export function AwayScreen({
    * one with the hours away. A report is never changed, so it is withdrawn
    * and made again; when the new one is refused, the whole day is reported
    * again, and when that cannot be done either the page says there is no
-   * report left.
+   * report left. A step that gets no answer at all may or may not have
+   * happened: nothing more is sent then, the page reads again what stands,
+   * and says to check it.
    */
   const partOfDay = async (whole: AbsenceReport) => {
     const hours = parseDecimalInput(hoursAway)
@@ -103,30 +111,22 @@ export function AwayScreen({
       const withdrawn = await withdrawAbsence(employmentId, whole.id)
       if (!withdrawn.ok) return setProblem(refusalText(withdrawn))
       // From here the day has no report until one of the two below is in.
-      const again = async (hoursPerDay: number | null) => {
-        try {
-          return await reportAbsence(employmentId, { ...day, hours_per_day: hoursPerDay })
-        } catch {
-          // No answer: taken as not made, and the next step says so.
-          return null
-        }
-      }
-      const part = await again(hours)
-      if (part?.ok) {
+      onWithdrawn(whole)
+      const part = await reportAbsence(employmentId, { ...day, hours_per_day: hours })
+      if (part.ok) {
         onReported(part.report)
         return onSent(t('away_part_sent', { hours }))
       }
-      const restored = await again(null)
-      if (restored?.ok) onReported(restored.report)
-      setProblem(
-        restored?.ok
-          ? t('away_part_kept', { reason: part ? refusalText(part) : t('failed') })
-          : t('away_lost'),
-      )
+      // Refused, so it was not made: the whole day is reported again.
+      const restored = await reportAbsence(employmentId, { ...day, hours_per_day: null })
+      if (restored.ok) onReported(restored.report)
+      setProblem(restored.ok ? t('away_part_kept', { reason: refusalText(part) }) : t('away_lost'))
       onChanged()
-    } catch (error) {
-      // The withdraw itself got no answer: the report stands as it was.
-      setProblem(getErrorMessage(error, { locale }))
+    } catch {
+      // A step got no answer, so it may or may not have happened: nothing more
+      // is sent on a guess. The page reads again, and the person is told to check.
+      setProblem(t('away_unknown'))
+      onChanged()
     } finally {
       setBusy(false)
     }

@@ -260,7 +260,8 @@ export function WeekScreen({
                   )}
                   {hours !== null && <div className={cn('mt-3', PHONE_TEXT)}>{t('week_day_total', { hours })}</div>}
                   <div className="mt-1">
-                    {hours !== null && index < 5 && <QuietRow onClick={() => copyToWeekdays(day)}>{t('week_copy')}</QuietRow>}
+                    {/* Not while the page cannot tell which days the person is reported away for. */}
+                    {hours !== null && index < 5 && prefill && <QuietRow onClick={() => copyToWeekdays(day)}>{t('week_copy')}</QuietRow>}
                     <QuietRow
                       onClick={() => {
                         setHoursOnlyFor((all) => ({ ...all, [day]: !all[day] }))
