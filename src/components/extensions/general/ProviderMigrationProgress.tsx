@@ -7,6 +7,7 @@ import { Progress } from '@/components/ui/progress'
 import { AttnLine } from '@/components/ui/attn-line'
 import { failureEndsPolling } from '@/lib/http/failed-request'
 import { migrationProgress, migrationIssueKind, migrationJobErrorMessageKey, migrationRefusalMessageValues, migrationRefusals, type ProviderMigrationStatus } from '@/lib/providers/migration-contract'
+import { migrationStatusPollDelay } from '@/lib/providers/migration-status-poll'
 import ProviderMigrationIssues, { migrationProviderName } from './ProviderMigrationIssues'
 
 const ROOT = '/api/extensions/ext/arcim-migration/migration-jobs'
@@ -30,7 +31,17 @@ export default function ProviderMigrationProgress({ jobId, onResult, onReconnect
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     let lastNudge = 0
+    // Reads made so far: quick for the first minute, then slower
+    // (lib/providers/migration-status-poll.ts).
+    let polls = 0
+    let reading = false
+    // A finished job, one waiting for the person, or an answer that stays the same: no more reads.
+    let done = false
     async function poll() {
+      // A hidden tab reads nothing and arms no timer: showing it again reads at once (below).
+      if (document.visibilityState !== 'visible') return
+      reading = true
+      polls += 1
       try {
         const response = await fetch(`${ROOT}?jobId=${encodeURIComponent(jobId)}`, { signal: controller.signal, cache: 'no-store' })
         if (!response.ok) throw Object.assign(new Error('status unavailable'), { status: response.status })
@@ -39,10 +50,11 @@ export default function ProviderMigrationProgress({ jobId, onResult, onReconnect
         setStatus(data.data)
         setDisconnected(null)
         if (data.data.job.state === 'completed') {
+          done = true
           onResultRef.current(data.data)
           return
         }
-        if (data.data.job.state === 'needs_attention') return
+        if (data.data.job.state === 'needs_attention') { done = true; return }
         // Cron remains authoritative. This nudge also allows local development
         // to make progress without a hosted scheduler.
         if (Date.now() - lastNudge > 30_000) {
@@ -53,13 +65,29 @@ export default function ProviderMigrationProgress({ jobId, onResult, onReconnect
       } catch (failure) {
         if (controller.signal.aborted) return
         // A refused session or a job the server does not know answers the same again: stop asking.
-        if (failureEndsPolling(failure)) { setDisconnected('stopped'); return }
+        if (failureEndsPolling(failure)) { done = true; setDisconnected('stopped'); return }
         setDisconnected('retrying')
+      } finally {
+        reading = false
       }
-      if (!controller.signal.aborted) timer = setTimeout(() => { void poll() }, 2500)
+      if (!controller.signal.aborted) {
+        timer = setTimeout(() => { timer = undefined; void poll() }, migrationStatusPollDelay(polls))
+      }
     }
+    // Back in view: read now instead of at the next timer, unless a read is
+    // already on its way or there is nothing left to ask.
+    function onVisibilityChange() {
+      if (document.visibilityState !== 'visible' || reading || done || controller.signal.aborted) return
+      if (timer) { clearTimeout(timer); timer = undefined }
+      void poll()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
     void poll()
-    return () => { controller.abort(); if (timer) clearTimeout(timer) }
+    return () => {
+      controller.abort()
+      if (timer) clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
   }, [jobId, refresh])
 
   const act = useCallback(async (action: 'retry' | 'accept') => {
