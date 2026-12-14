@@ -128,6 +128,7 @@ import { DocumentViewButton } from '@/components/bookkeeping/DocumentViewButton'
 import { AccrualLineInfo, useInvoiceAccrualSchedules } from '@/components/bookkeeping/AccrualLineInfo'
 import { DetailPager } from '@/components/common/DetailPager'
 import { listContextKey } from '@/lib/navigation/list-context'
+import { useListReturnHref } from '@/lib/hooks/use-detail-pager'
 import {
   Dialog,
   DialogContent,
@@ -304,6 +305,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   }
 
   const [invoice, setInvoice] = useState<InvoiceWithRelations | null>(null)
+  // The list this invoice was opened from, as it was then (its view, search
+  // and sort): where the top bar's link back and a removal lead. The plain
+  // list when the invoice was reached some other way.
+  const listKind = invoice?.document_type === 'quote' ? 'quotes' : 'invoices'
+  const listHref = useListReturnHref(listContextKey(listKind, company?.id), `/${listKind}`, id)
   // The rows' periodisering schedules, for "Ändra periodisering".
   const accrualSchedules = useInvoiceAccrualSchedules(
     { invoiceId: id },
@@ -1929,13 +1935,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             }
       )
 
-      router.push(
-        invoice.credited_invoice_id
-          ? `/invoices/${invoice.credited_invoice_id}`
-          : (invoice.document_type || 'invoice') === 'quote'
-            ? '/quotes'
-            : '/invoices',
-      )
+      router.push(invoice.credited_invoice_id ? `/invoices/${invoice.credited_invoice_id}` : listHref)
     } catch (error) {
       toast({
         title: t('cancel_failed_title'),
@@ -2389,7 +2389,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       <RecordHeader
         parent={{
           label: tInvoices(invoice.document_type === 'quote' ? 'title_quotes' : 'title'),
-          href: invoice.document_type === 'quote' ? '/quotes' : '/invoices',
+          href: listHref,
         }}
         title={title}
         mask
@@ -2853,7 +2853,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                             // the way deleting a draft returns to its list.
                             onSelect={() =>
                               void updateStatus('cancelled').then((ok) => {
-                                if (ok && isQuote) router.push('/quotes')
+                                if (ok && isQuote) router.push(listHref)
                               })
                             }
                             disabled={isUpdating || !canWrite}

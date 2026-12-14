@@ -5,7 +5,7 @@ import { useCompanySettings, useCustomers } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import dynamic from 'next/dynamic'
 import { useLocale, useTranslations } from 'next-intl'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { PageHeaderActions } from '@/components/ui/page-header-actions'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
@@ -16,6 +16,8 @@ import { TD_CLASS, SHOW_MORE_STEP, ShowMoreFooter, SortableTh } from '@/componen
 import { AttnLine } from '@/components/ui/attn-line'
 import { ListPageSkeleton } from '@/components/common/ListPageSkeleton'
 import { useUrlSort } from '@/lib/hooks/use-url-sort'
+import { useListViewAddress } from '@/lib/hooks/use-list-view-address'
+import { readListSearch } from '@/lib/navigation/list-view-query'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { LockClosedIcon, PlusIcon, UsersIcon } from '@/components/icons'
@@ -93,7 +95,11 @@ function CustomersPageInner() {
   // the rows on screen and says so in one line above them.
   const loadFailed = Boolean(customersError) && customers.length === 0
   const refreshFailed = Boolean(customersError) && customers.length > 0
-  const [searchTerm, setSearchTerm] = useState('')
+  // The search opens from the address and the address follows it (?q=, as
+  // the sort keeps ?sort=), so Back from a customer shows the list as it was.
+  const searchParams = useSearchParams()
+  const [searchTerm, setSearchTerm] = useState(() => readListSearch(searchParams))
+  useListViewAddress('/customers', { q: searchTerm })
   const [visibleCount, setVisibleCount] = useState(SHOW_MORE_STEP)
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [isCreating, setIsCreating] = useState(false)

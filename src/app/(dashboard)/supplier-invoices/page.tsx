@@ -68,12 +68,14 @@ import {
   isAwaitingAttestInList,
   isOutstandingInList,
   isToPayInList,
+  DEFAULT_SUPPLIER_INVOICE_LIST_TAB,
   listTabFromParam,
   SUPPLIER_INVOICE_LIST_TABS,
   type SupplierInvoiceListTab as ListTab,
 } from '@/lib/supplier-invoices/list-tabs'
 import { supplierInvoiceMatchesSearch } from '@/lib/supplier-invoices/list-search'
 import {
+  SUPPLIER_INVOICE_LIST_SORT_COLUMNS,
   sortSupplierInvoiceList,
   type SupplierInvoiceListSort,
   type SupplierInvoiceListSortColumn,
@@ -87,6 +89,8 @@ import {
 import { useUiState } from '@/lib/hooks/use-ui-state'
 import { persistUiState } from '@/lib/ui-state/client'
 import { listContextKey, writeListContext } from '@/lib/navigation/list-context'
+import { listSortKeys, readListSearch, readListSort } from '@/lib/navigation/list-view-query'
+import { useListViewAddress } from '@/lib/hooks/use-list-view-address'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import type { SupplierInvoice } from '@/types'
 import { useCompanySettings } from '@/components/settings/useSettings'
@@ -296,7 +300,11 @@ export default function SupplierInvoicesPage() {
     accountingMethod: companySettings ? (companySettings.accounting_method ?? null) : undefined,
   })
   const reskontraLine = reskontraTie ? <ReskontraTieSentence tie={reskontraTie} ledger="supplier" /> : null
-  const [searchTerm, setSearchTerm] = useState('')
+  // The search and the sort open from the address as the tab does
+  // (lib/navigation/list-view-query.ts), so Back from an invoice, its link
+  // back here and a reload show the list as it was. Read once, on mount;
+  // from then on the state is the view and the address follows it (listHref).
+  const [searchTerm, setSearchTerm] = useState(() => readListSearch(searchParams))
   // The list draws its first 100 rows and more on request, as the invoice
   // list does. It drew every row: 8 500 for the largest register in
   // production, each with its links, chips and checkboxes, on every render
@@ -305,7 +313,9 @@ export default function SupplierInvoicesPage() {
   const [visibleCount, setVisibleCount] = useState(SHOW_MORE_STEP)
   const resetPaging = () => setVisibleCount(SHOW_MORE_STEP)
   // null = the API's default order (förfallodatum stigande).
-  const [sort, setSort] = useState<SupplierInvoiceListSort | null>(null)
+  const [sort, setSort] = useState<SupplierInvoiceListSort | null>(() =>
+    readListSort(searchParams, SUPPLIER_INVOICE_LIST_SORT_COLUMNS),
+  )
   // The extra columns this person switched on, stored on the person
   // (ui_state.si_columns), so the choice follows them to every company.
   const { uiState } = useUiState()
@@ -327,6 +337,16 @@ export default function SupplierInvoicesPage() {
   const [groupMode, setGroupMode] = useState<GroupMode>(() => {
     const param = searchParams.get('group')
     return param && GROUP_MODES.includes(param as never) ? (param as GroupMode) : 'none'
+  })
+  // The address follows the view with the History API, the way the verifikat
+  // list does it: no navigation and no server render per search, tab or sort.
+  // Each default owns the address without its key; ?new= and ?inbox_item_id=
+  // (the register dialog) stay as they are.
+  const listHref = useListViewAddress('/supplier-invoices', {
+    tab: activeTab === DEFAULT_SUPPLIER_INVOICE_LIST_TAB ? null : activeTab,
+    group: groupMode === 'none' ? null : groupMode,
+    q: searchTerm,
+    ...listSortKeys(sort),
   })
   // Fiscal-year scope (convention 8): null = all years.
   // The year is app-wide context (the sidebar); "all years" lists everything.
@@ -574,23 +594,19 @@ export default function SupplierInvoicesPage() {
     return `${meta?.label ?? key} (${count})`
   }
 
+  // The grouping reaches the address (?group=) through useListViewAddress above.
   const updateGroup = (mode: GroupMode) => {
     setGroupMode(mode)
     resetPaging()
-    const params = new URLSearchParams(searchParams.toString())
-    // Flat is the default, so it owns the URL-less state; every other mode
-    // is written out so it round-trips through reload and back-navigation.
-    if (mode === 'none') params.delete('group')
-    else params.set('group', mode)
-    const qs = params.toString()
-    router.replace(qs ? `/supplier-invoices?${qs}` : '/supplier-invoices', { scroll: false })
   }
 
   // Detail-pager context: the list as rendered (filtered + sectioned +
-  // sorted), written when the user navigates into a row.
+  // sorted), written when the user navigates into a row. The list's own
+  // address rides along for the invoice's link back here.
   const rememberListContext = () => {
     writeListContext(listContextKey('supplier-invoices', company?.id), {
       ids: orderedInvoices.map((inv) => inv.id),
+      href: listHref,
     })
   }
 

@@ -97,6 +97,7 @@ import { SupplierInvoiceAttestPanel, useSupplierInvoiceAttest } from '@/componen
 import { useAttestPolicyOn } from '@/components/supplier-invoices/use-attest-policy-on'
 import { isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { listContextKey } from '@/lib/navigation/list-context'
+import { useListReturnHref } from '@/lib/hooks/use-detail-pager'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import type { SupplierInvoice, SupplierInvoiceItem, SupplierInvoicePayment } from '@/types'
 import type { AvailableInboxDoc } from '@/lib/documents/inbox-available'
@@ -263,6 +264,10 @@ export default function SupplierInvoiceDetailPage() {
   const params = useParams()
   const router = useRouter()
   const company = useCompanyOptional()?.company ?? null
+  // The list this invoice was opened from, as it was then (its tab, search
+  // and sort): where the top bar's link back and a deletion lead. The plain
+  // list when the invoice was reached some other way.
+  const listHref = useListReturnHref(listContextKey('supplier-invoices', company?.id), '/supplier-invoices', invoiceIdParam)
   const { toast } = useToast()
   const t = useTranslations('supplier_invoice_detail')
   const locale = useLocale()
@@ -606,7 +611,7 @@ export default function SupplierInvoiceDetailPage() {
           toast({ title: t('delete_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
         } else {
           toast({ title: t('deleted_title') })
-          router.push('/supplier-invoices')
+          router.push(listHref)
           return
         }
       } catch (err) {
@@ -1014,7 +1019,7 @@ export default function SupplierInvoiceDetailPage() {
           The sidebar says where we are, so there is no back link; the
           prev/next pager sits in the bar. */}
       <RecordHeader
-        parent={{ label: tList('title'), href: '/supplier-invoices' }}
+        parent={{ label: tList('title'), href: listHref }}
         title={title}
         mask
         help={

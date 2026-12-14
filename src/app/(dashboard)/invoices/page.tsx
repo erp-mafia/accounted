@@ -85,6 +85,7 @@ import {
   type InvoiceRegisterCoverage,
 } from '@/lib/reports/invoice-register-coverage'
 import {
+  INVOICE_LIST_SORT_COLUMNS,
   sortInvoiceList,
   type InvoiceListSort,
   type InvoiceListSortColumn,
@@ -105,6 +106,8 @@ import {
   type RotRutListState,
 } from '@/lib/invoices/rot-rut-list-status'
 import { listContextKey, writeListContext } from '@/lib/navigation/list-context'
+import { listSortKeys, readListSearch, readListSort } from '@/lib/navigation/list-view-query'
+import { useListViewAddress } from '@/lib/hooks/use-list-view-address'
 import {
   ArrowPathRoundedSquareIcon,
   BellAlertIcon,
@@ -357,8 +360,12 @@ export default function InvoicesPage() {
   } | null>(null)
   // The scope the rows on screen were read for: another year is another read.
   const loadedScope = useRef<string | null>(null)
-  const [searchTerm, setSearchTerm] = useState('')
-  const [sort, setSort] = useState<InvoiceListSort | null>(null)
+  // The view (search, sort, status, grouping, ROT/RUT) opens from the address
+  // (lib/navigation/list-view-query.ts), so Back from an invoice, its link
+  // back here and a reload show the list as it was. Read once, on mount; from
+  // then on the state is the view and the address follows it (listHref below).
+  const [searchTerm, setSearchTerm] = useState(() => readListSearch(searchParams))
+  const [sort, setSort] = useState<InvoiceListSort | null>(() => readListSort(searchParams, INVOICE_LIST_SORT_COLUMNS))
   const [activeTab, setActiveTab] = useState<ListTab>(() => {
     // Deep links from the worklist and older bookmarks: ?status= / ?tab=.
     const param = searchParams.get('status') ?? searchParams.get('tab')
@@ -376,6 +383,18 @@ export default function InvoicesPage() {
   const [rotRutFilter, setRotRutFilter] = useState<RotRutListFilter>(
     () => parseRotRutListFilter(searchParams.get('rotrut')) ?? 'all',
   )
+  // The address follows the view with the History API, the way the verifikat
+  // list does it: no navigation and no server render per search, view or
+  // sort. Each default owns the address without its key; ?tab= is the older
+  // spelling of ?status=, read on arrival and written as status.
+  const listHref = useListViewAddress(listPath, {
+    status: activeTab === 'all' ? null : activeTab,
+    tab: null,
+    group: groupMode === 'none' ? null : groupMode,
+    rotrut: rotRutFilter === 'all' ? null : rotRutFilter,
+    q: searchTerm,
+    ...listSortKeys(sort),
+  })
   const [visibleCount, setVisibleCount] = useState(SHOW_MORE_STEP)
   // Fiscal-year scope (convention 8): null = all years.
   // The year is app-wide context (the sidebar); "all years" lists everything.
@@ -904,10 +923,12 @@ export default function InvoicesPage() {
   }
 
   // Detail-pager context: the FULL grouped list (not the visible slice), so
-  // prev/next on the detail page can walk past the paging boundary.
+  // prev/next on the detail page can walk past the paging boundary. The
+  // list's own address rides along for the invoice's link back here.
   const rememberListContext = () => {
     writeListContext(listContextKey(variant, company?.id), {
       ids: flatRows.map((entry) => entry.row.id),
+      href: listHref,
     })
   }
 
@@ -956,40 +977,22 @@ export default function InvoicesPage() {
     resetPaging()
   }
 
-  // Write the active view back to the URL (?status=) so views are shareable
-  // and survive back-navigation; the mount parser above already reads it.
-  // replace, not push: filter flips shouldn't stack history entries.
+  // The view, the grouping and the ROT/RUT filter reach the address through
+  // useListViewAddress above (?status=, ?group=, ?rotrut=), replaced in place:
+  // filter flips stack no history entries.
   const updateTab = (tab: ListTab) => {
     setActiveTab(tab)
     resetPaging()
-    const params = new URLSearchParams(searchParams.toString())
-    params.delete('tab')
-    if (tab === 'all') params.delete('status')
-    else params.set('status', tab)
-    const qs = params.toString()
-    router.replace(qs ? `${listPath}?${qs}` : listPath, { scroll: false })
   }
 
   const updateGroup = (mode: GroupMode) => {
     setGroupMode(mode)
     resetPaging()
-    const params = new URLSearchParams(searchParams.toString())
-    // Flat is the default, so it owns the URL-less state; every other mode
-    // is written out so it round-trips through reload and back-navigation.
-    if (mode === 'none') params.delete('group')
-    else params.set('group', mode)
-    const qs = params.toString()
-    router.replace(qs ? `${listPath}?${qs}` : listPath, { scroll: false })
   }
 
   const updateRotRut = (filter: RotRutListFilter) => {
     setRotRutFilter(filter)
     resetPaging()
-    const params = new URLSearchParams(searchParams.toString())
-    if (filter === 'all') params.delete('rotrut')
-    else params.set('rotrut', filter)
-    const qs = params.toString()
-    router.replace(qs ? `${listPath}?${qs}` : listPath, { scroll: false })
   }
 
   // Bulk Bokför eligibility. Kontantmetoden books at payment, so no row is
