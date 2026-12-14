@@ -350,6 +350,44 @@ describe('listRotRutCandidates', () => {
     expect(result.eligible.map((e) => e.invoice_id)).toEqual(['inv-old', 'inv-new'])
   })
 
+  it("reads each invoice's payment verifikat lines, for the kassa warning", async () => {
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([{ data: [] }, { data: [] }, { data: [] }])
+    await listRotRutCandidates(supabase as unknown as SupabaseClient, 'company-1', 'rot', TODAY)
+
+    const selects = findCalls('invoices', 'select')
+    expect(selects).toHaveLength(2)
+    for (const [columns] of selects) {
+      expect(columns).toContain('payments:invoice_payments(journal_entry:journal_entries(lines:journal_entry_lines(account_number, debit_amount)))')
+    }
+  })
+
+  it("blocks a buyer whose personnummer is the sole trader's own, from the company's identity", async () => {
+    const invoice = makeRotRow()
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [invoice] },
+      { data: [] },
+      { data: [] },
+      { data: { org_number: PNR, entity_type: 'enskild_firma' } }, // company_settings: the utförare's identity
+    ])
+    const result = await listRotRutCandidates(supabase as unknown as SupabaseClient, 'company-1', 'rot', TODAY)
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.eligible).toHaveLength(0)
+    expect(result.blocked).toEqual([expect.objectContaining({ invoice_id: invoice.id, code: 'BUYER_IS_UTFORARE' })])
+  })
+
+  it('lists the invoice when the identity cannot be read: the e-tjänst checks it', async () => {
+    const invoice = makeRotRow()
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([{ data: [invoice] }, { data: [] }, { data: [] }, { data: null, error: { message: 'boom' } }])
+    const result = await listRotRutCandidates(supabase as unknown as SupabaseClient, 'company-1', 'rot', TODAY)
+
+    expect(result.ok && result.eligible.map((row) => row.invoice_id)).toEqual([invoice.id])
+  })
+
   it('propagates a database error', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([{ data: null, error: { message: 'boom' } }])

@@ -117,7 +117,7 @@ export function buildGronTeknikFile(params: {
     const block = (code: RotRutBlocker['code'], message: string) =>
       blockers.push({ invoice_id: invoice.id, invoice_number: invoice.invoice_number ?? null, code, message })
 
-    const result = evaluateGronTeknikClaim(invoice, { today })
+    const result = evaluateGronTeknikClaim(invoice, { today, utforare: params.utforare })
     if (!result.ok) {
       blockers.push(result.blocker)
       continue
