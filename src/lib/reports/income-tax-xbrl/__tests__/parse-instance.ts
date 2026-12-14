@@ -18,6 +18,8 @@ export interface ParsedFact {
   prefix: string
   name: string
   contextRef: string
+  /** The tuple ("{namespace}Name") the fact is a member of; null for a fact of its own. */
+  tuple: string | null
   unitRef: string | null
   decimals: string | null
   value: string
@@ -69,20 +71,32 @@ export function parseInstance(xml: string): ParsedInstance {
   for (const unit of (root['xbrli:unit'] ?? []) as Array<Record<string, unknown>>) units[String(unit['@id'])] = text(unit['xbrli:measure'])
   const schemaRefs = ((root['link:schemaRef'] ?? []) as Array<Record<string, unknown>>).map((ref) => String(ref['@xlink:href']))
   const facts: ParsedFact[] = []
-  for (const [key, value] of Object.entries(root)) {
-    if (key.startsWith('@') || key.startsWith('xbrli:') || key.startsWith('link:') || key === '#text') continue
+  // A node without a contextRef is a tuple: its children are its members.
+  const visit = (key: string, value: unknown, tuple: string | null) => {
     const [prefix, name] = key.split(':')
+    const concept = `{${namespaces[prefix]}}${name}`
     for (const node of (Array.isArray(value) ? value : [value]) as Array<Record<string, unknown>>) {
+      if (node && typeof node === 'object' && node['@contextRef'] === undefined) {
+        for (const [memberKey, member] of Object.entries(node)) {
+          if (!memberKey.startsWith('@') && memberKey !== '#text') visit(memberKey, member, concept)
+        }
+        continue
+      }
       facts.push({
-        concept: `{${namespaces[prefix]}}${name}`,
+        concept,
         prefix,
         name,
         contextRef: String(node['@contextRef']),
+        tuple,
         unitRef: node['@unitRef'] === undefined ? null : String(node['@unitRef']),
         decimals: node['@decimals'] === undefined ? null : String(node['@decimals']),
         value: text(node),
       })
     }
+  }
+  for (const [key, value] of Object.entries(root)) {
+    if (key.startsWith('@') || key.startsWith('xbrli:') || key.startsWith('link:') || key === '#text') continue
+    visit(key, value, null)
   }
   return { namespaces, schemaRefs, contexts, units, facts }
 }
@@ -99,7 +113,7 @@ export function factLines(instance: ParsedInstance): string[] {
       if (!context) throw new Error(`${fact.name}: no context ${fact.contextRef}`)
       const period = 'instant' in context.period ? `@${context.period.instant}` : `${context.period.startDate}..${context.period.endDate}`
       const unit = fact.unitRef === null ? '' : ` ${instance.units[fact.unitRef]} decimals=${fact.decimals}`
-      return `${fact.concept} ${period}${unit} = ${fact.value}`
+      return `${fact.tuple ? `${fact.tuple} > ` : ''}${fact.concept} ${period}${unit} = ${fact.value}`
     })
     .sort()
 }

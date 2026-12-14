@@ -2,8 +2,8 @@ import { toRedovisare12 } from '@/lib/invariants/org-number'
 import { upplysningarBoxes } from '@/lib/reports/ink2/sru-generator'
 import type { INK2Declaration } from '@/lib/reports/ink2/types'
 import { sruSubmitterAddressProblem } from '@/lib/reports/sru/submitter-address'
-import { escapeXml } from '@/lib/xml/escape'
-import { incomeTaxXbrlTaxonomy, type IncomeTaxXbrlElement, type IncomeTaxXbrlTaxonomy } from './element-map'
+import { incomeTaxXbrlTaxonomy, type IncomeTaxForm, type IncomeTaxXbrlTaxonomy } from './element-map'
+import { writeInstance, type InstanceFact } from './instance'
 import { TAXONOMY_USAGE_PERIODS, taxonomyFor } from './taxonomy'
 
 /**
@@ -62,12 +62,16 @@ export class IncomeTaxXbrlPeriodNotSupportedError extends Error {
   constructor(
     readonly raTom: string,
     readonly taxonomyVersion: string | null,
+    form: IncomeTaxForm = 'INK2',
   ) {
-    const from = TAXONOMY_USAGE_PERIODS.filter((row) => row.blankett === 'INK2' && incomeTaxXbrlTaxonomy('INK2', row.taxonomyVersion))
+    const from = TAXONOMY_USAGE_PERIODS.filter((row) => row.blankett === form && incomeTaxXbrlTaxonomy(form, row.taxonomyVersion))
       .map((row) => row.rakenskapsarSlutarFrom)
       .sort()[0]
     super(
-      `Räkenskapsåret slutar ${raTom}, och underlaget till Skatteverkets API skapas för räkenskapsår som slutar ${from} eller senare. Lämna deklarationen med SRU-filen i Skatteverkets e-tjänst Filöverföring i stället.`,
+      `Räkenskapsåret slutar ${raTom}, och underlaget till Skatteverkets API skapas för räkenskapsår som slutar ${from} eller senare. ${
+        // INK3 has no SRU file: Filöverföring takes only its bilagor.
+        form === 'INK2' ? 'Lämna deklarationen med SRU-filen i Skatteverkets e-tjänst Filöverföring i stället.' : 'Lämna deklarationen i Skatteverkets e-tjänst i stället.'
+      }`,
     )
     this.name = 'IncomeTaxXbrlPeriodNotSupportedError'
   }
@@ -112,14 +116,6 @@ function declarationBoxes(declaration: INK2Declaration): Box[] {
   for (const code of upplysningarBoxes(declaration)) boxes.push({ blankett: 'INK2S', code, value: 'X' })
   return boxes
 }
-
-interface Fact {
-  element: IncomeTaxXbrlElement
-  value: string
-}
-
-const PERIOD_CONTEXT = 'period0'
-const BALANCE_CONTEXT = 'balans0'
 
 /** YYYYMMDD of the SRU file as YYYY-MM-DD. */
 function isoDate(sruDate: string): string {
@@ -188,7 +184,7 @@ export function buildInk2Xbrl(declaration: INK2Declaration): string {
 
   // The facts in the workbook's order: the mandatory ones always, an amount
   // other than 0 (as the SRU file), a ticked box as its boolean.
-  const facts: Fact[] = []
+  const facts: InstanceFact[] = []
   const valueOf = new Map<string, number>()
   for (const element of taxonomy.elements) {
     if (element.mandatory) {
@@ -248,64 +244,5 @@ export function buildInk2Xbrl(declaration: INK2Declaration): string {
     }
   }
 
-  return instance(taxonomy, orgNumber, start, end, facts)
-}
-
-function instance(taxonomy: IncomeTaxXbrlTaxonomy, orgNumber: string, start: string, end: string, facts: readonly Fact[]): string {
-  const prefixes = [...new Set(facts.map((fact) => fact.element.prefix))].sort()
-  const namespaces: Array<[string, string]> = [
-    ['xbrli', 'http://www.xbrl.org/2003/instance'],
-    ['link', 'http://www.xbrl.org/2003/linkbase'],
-    ['xlink', 'http://www.w3.org/1999/xlink'],
-    ['iso4217', 'http://www.xbrl.org/2003/iso4217'],
-    ...prefixes.map((prefix): [string, string] => [prefix, taxonomy.namespaces[prefix]]),
-  ]
-  const entity = [
-    '    <xbrli:entity>',
-    `      <xbrli:identifier scheme="http://www.skatteverket.se">${escapeXml(orgNumber)}</xbrli:identifier>`,
-    '    </xbrli:entity>',
-  ]
-  const lines = [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    `<xbrli:xbrl ${namespaces.map(([prefix, uri]) => `xmlns:${prefix}="${escapeXml(uri)}"`).join(' ')}>`,
-    `  <link:schemaRef xlink:type="simple" xlink:href="${escapeXml(taxonomy.entryPoint)}"/>`,
-    `  <xbrli:context id="${PERIOD_CONTEXT}">`,
-    ...entity,
-    '    <xbrli:period>',
-    `      <xbrli:startDate>${start}</xbrli:startDate>`,
-    `      <xbrli:endDate>${end}</xbrli:endDate>`,
-    '    </xbrli:period>',
-    '  </xbrli:context>',
-  ]
-  if (facts.some((fact) => fact.element.periodType === 'instant')) {
-    lines.push(
-      `  <xbrli:context id="${BALANCE_CONTEXT}">`,
-      ...entity,
-      '    <xbrli:period>',
-      `      <xbrli:instant>${end}</xbrli:instant>`,
-      '    </xbrli:period>',
-      '  </xbrli:context>',
-    )
-  }
-  if (facts.some((fact) => fact.element.datatype === 'xbrli:monetaryItemType')) {
-    lines.push('  <xbrli:unit id="SEK">', '    <xbrli:measure>iso4217:SEK</xbrli:measure>', '  </xbrli:unit>')
-  }
-  for (const { element, value } of facts) {
-    const tag = `${element.prefix}:${element.name}`
-    const context = element.periodType === 'instant' ? BALANCE_CONTEXT : PERIOD_CONTEXT
-    switch (element.datatype) {
-      case 'xbrli:monetaryItemType':
-        lines.push(`  <${tag} contextRef="${context}" unitRef="SEK" decimals="0">${value}</${tag}>`)
-        break
-      case 'xbrli:stringItemType':
-      case 'xbrli:dateItemType':
-      case 'xbrli:booleanItemType':
-        lines.push(`  <${tag} contextRef="${context}">${escapeXml(value)}</${tag}>`)
-        break
-      default:
-        throw new Error(`${element.name} has the datatype ${element.datatype}, which the INK2 instance does not write`)
-    }
-  }
-  lines.push('</xbrli:xbrl>', '')
-  return lines.join('\n')
+  return writeInstance(taxonomy, orgNumber, start, end, facts)
 }
