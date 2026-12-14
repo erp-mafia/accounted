@@ -16,11 +16,18 @@ vi.mock('@/lib/reports/ink2/ink2-engine', () => ({
   generateINK2Declaration: (...args: unknown[]) => generateMock(...args),
 }))
 
+const generateInk3Mock = vi.fn()
+vi.mock('@/lib/reports/ink3/ink3-engine', () => ({
+  generateInk3Underlag: (...args: unknown[]) => generateInk3Mock(...args),
+}))
+
 const buildXbrlMock = vi.fn()
+const buildInk3XbrlMock = vi.fn()
 const packageMock = vi.fn()
 vi.mock('@/lib/reports/income-tax-xbrl', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/reports/income-tax-xbrl')>()),
   buildInk2Xbrl: (...args: unknown[]) => buildXbrlMock(...args),
+  buildInk3Xbrl: (...args: unknown[]) => buildInk3XbrlMock(...args),
   buildIncomeTaxPackage: (...args: unknown[]) => packageMock(...args),
 }))
 
@@ -78,8 +85,18 @@ describe('buildIncomeTaxUnderlag', () => {
     expect(generateMock).toHaveBeenCalledWith(CTX.supabase, 'company-1', 'fp-1')
   })
 
-  it('has no writer for an INK3 yet', async () => {
-    await expect(buildIncomeTaxUnderlag(CTX, { ...YEAR, form: 'INK3' })).rejects.toThrow(/INK3/)
+  it("builds an INK3 from the förening's INK3 underlag, inside the same lease", async () => {
+    const underlag = { companyInfo: { companyName: 'Testföreningen', orgNumber: null } }
+    generateInk3Mock.mockResolvedValue(underlag)
+    buildInk3XbrlMock.mockReturnValue('<ink3/>')
+
+    await expect(buildIncomeTaxUnderlag(CTX, { ...YEAR, form: 'INK3' })).resolves.toEqual({
+      xbrl: '<ink3/>',
+      companyName: 'Testföreningen',
+    })
+    expect(leaseMock).toHaveBeenCalledWith(CTX.supabase, 'company-1', 'report_export', expect.any(Function))
+    expect(generateInk3Mock).toHaveBeenCalledWith(CTX.supabase, 'company-1', 'fp-1')
+    expect(buildInk3XbrlMock).toHaveBeenCalledWith(underlag)
     expect(generateMock).not.toHaveBeenCalled()
   })
 })

@@ -55,10 +55,12 @@ import type {
 /**
  * INK3 underlag (Inkomstdeklaration 3, ideell förening): per-ruta values for
  * INK3R (balance sheet and both income statement columns), INK3S and
- * INK3SUF, for the user to type into Skatteverket's e-tjänst. Nothing is
- * filed from here and no SRU file is built (product decision 2026-10-15,
- * delivery path (a)); the `filing` map is the shape an SRU bilaga would
- * reuse later.
+ * INK3SUF, for the user to type into Skatteverket's e-tjänst. Where
+ * Skatteverket's Inkomstdeklaration 2-4 API is switched on, the skatteverket
+ * extension also sends it as XBRL (buildInk3Xbrl) to the förening's eget
+ * utrymme, for a representative to sign on Mina sidor. No SRU file is built
+ * (product decision 2026-10-15, delivery path (a)); the `filing` map is the
+ * shape an SRU bilaga would reuse later.
  *
  * What is filled from the books and what is the user's:
  *   - INK3R balance sheet (5.1-5.21): the closed books, BAS INK3R coupling,
