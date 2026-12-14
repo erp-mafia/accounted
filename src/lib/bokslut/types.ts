@@ -1,3 +1,4 @@
+import type { Ink2ShareSales } from '@/lib/reports/ink2/share-sales'
 import type { CreateJournalEntryLineInput, EntityType } from '@/types'
 import type { DeferredTaxSnapshot } from './tax-provision/deferred-tax-service'
 import type { TaxAdjustmentSums } from '@/lib/reports/tax-adjustments'
@@ -166,4 +167,6 @@ export interface DispositionsProposal {
   deferredTax?: DeferredTaxSnapshot
   /** Forms with corporate tax: what the bolagsskatt preview is computed from. */
   taxBasis?: BolagsskattBasis
+  /** INK2 forms with share sales in the year: each sale and the answer to what was sold (INK2S 4.7). */
+  shareSales?: Ink2ShareSales
 }

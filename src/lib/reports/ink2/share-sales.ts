@@ -3,8 +3,9 @@ import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { roundOre, sumOre, truncateToWholeKronor } from '@/lib/money'
 import type { TrialBalanceRow } from '@/types'
+import type { TaxAdjustmentItem } from '@/lib/reports/tax-adjustments'
 import type { Ink2ConfirmedFigure } from './confirmed-figures'
-import type { Ink2FieldValues } from './inputs'
+import { loadInk2Inputs, type Ink2FieldValues } from './inputs'
 import { fileInEtjanstInstead } from './filing-path'
 import { isShareSaleAccount, shareSaleRow, type ShareSaleAnswer } from './share-sale-answers'
 
@@ -212,6 +213,31 @@ export interface ShareSaleContext {
   dividends: number
 }
 
+/**
+ * What the year's tax adjustments hold that the share sales' warnings read:
+ * the manual 4.3c and 4.5c (a sale entered there counts twice) and the 4.5b
+ * dividends. The declaration and the bokslut read it the same way.
+ */
+export function shareSaleContextFrom(adjustments: { items?: readonly TaxAdjustmentItem[]; dividends?: number }): ShareSaleContext {
+  return {
+    manualAdjustments: sumOre(
+      (adjustments.items ?? [])
+        .filter((item) => item.source === 'manual' && item.included && item.adjustmentType !== 'deficit_carryforward')
+        .map((item) => item.amount),
+    ),
+    dividends: adjustments.dividends ?? 0,
+  }
+}
+
+/**
+ * How the share sales move the taxable result (4.15 less 4.16), whole
+ * kronor: 4.7 a and 4.8 a minus, 4.7 b and 4.8 c plus, 4.7 e plus, 4.7 f
+ * minus. The declaration and the bokslut's bolagsskatt add the same figure.
+ */
+export function shareSaleTaxEffect(rutor: ShareSaleRutor): number {
+  return -rutor['7755'] + rutor['7656'] + rutor['7658'] - rutor['7757'] - rutor['7758'] + rutor['7660']
+}
+
 const VOUCHERS_NAMED = 5
 
 /** An öre amount in a Swedish sentence: 125,50. */
@@ -362,3 +388,33 @@ export function ink2ShareSales(
 
   return { shareSales: { sales, figures, lossNotDeducted }, rutor, blockers, warnings }
 }
+
+/**
+ * The share sales as the bokslut's tax reads them, before the declaration
+ * exists: the same sales, answers and 4.7 e and f (a proposal where none is
+ * confirmed) the declaration files, so the bolagsskatt booked on 8910 is the
+ * tax on the 1.1 the declaration will carry. Reads nothing more when no
+ * share-sale account moved in `preClosingRows` (the 'exclude-final' trial
+ * balance).
+ */
+export async function loadShareSalesForTax(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: { id: string; opening_balance_entry_id?: string | null },
+  preClosingRows: readonly TrialBalanceRow[],
+  context: ShareSaleContext,
+): Promise<{ taxEffect: number; shareSales: Ink2ShareSales; unanswered: number; warnings: string[] }> {
+  const booked = await loadBookedShareSales(supabase, companyId, period, preClosingRows)
+  if (booked.sales.length === 0) {
+    return { taxEffect: 0, shareSales: { sales: [], figures: [], lossNotDeducted: 0 }, unanswered: 0, warnings: [] }
+  }
+  const inputs = await loadInk2Inputs(supabase, companyId, period.id)
+  const result = ink2ShareSales(booked, inputs.shareSales, inputs.fieldValues, context)
+  return {
+    taxEffect: shareSaleTaxEffect(result.rutor),
+    shareSales: result.shareSales,
+    unanswered: result.shareSales.sales.filter((sale) => sale.answer === null).length,
+    warnings: result.warnings,
+  }
+}
+

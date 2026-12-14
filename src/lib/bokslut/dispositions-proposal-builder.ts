@@ -38,6 +38,7 @@ import { formatCurrency } from '@/lib/utils'
 import { roundOre, sumOre } from '@/lib/money'
 import type { EntityType } from '@/types'
 import { generateINK2Declaration } from '@/lib/reports/ink2/ink2-engine'
+import { loadShareSalesForTax, shareSaleContextFrom, type Ink2ShareSales } from '@/lib/reports/ink2/share-sales'
 import { priorYearDeficit, priorYearDeficitWarning } from '@/lib/reports/ink2/prior-year-deficit'
 import { schablonintaktForTaxYear } from '@/lib/reports/ink2/schablonintakt'
 import {
@@ -65,6 +66,17 @@ export interface DispositionState {
   existingFonder: ExistingFond[]
   /** INK2S 4.9: book depreciation on fast egendom against its tax plan. */
   buildingTaxAdjustment: number
+  /**
+   * INK2S 4.7 and 4.8 a/c: how the year's share sales move the taxable
+   * result, as the declaration files them (lib/reports/ink2/share-sales).
+   * Absent for a form that does not file INK2.
+   */
+  shareSaleTaxEffect?: number
+  /** The share sales and their answers, for the step to ask the questions. */
+  shareSales?: Ink2ShareSales
+  /** Sales whose answer is missing: their booked result is taxed as it stands until answered. */
+  shareSalesUnanswered?: number
+  shareSaleWarnings?: string[]
   /** First day of the fiscal year: the 4.6d uppräkning rule reads it. */
   periodStart: string
   /** Last day of the fiscal year: with periodStart, the length the 4.6a schablonintäkt is adjusted for. */
@@ -87,6 +99,11 @@ export async function loadDispositionState(
     loadBuildingTaxAdjustment(supabase, companyId, period),
   ])
   const heldFonder = existingFonder.some((fond) => fond.opening_balance > 0)
+  // INK2S 4.7 and 4.8 a/c from the trial balance readYearResult read: journal
+  // lines are read only when a share-sale account moved.
+  const shares = form && usesInk2(form)
+    ? await loadShareSalesForTax(supabase, companyId, period, result.rows ?? [], shareSaleContextFrom(taxAdjustments))
+    : null
   return {
     fiscalPeriodId: period.id,
     fiscalYear: parseInt(period.period_end.slice(0, 4), 10),
@@ -95,6 +112,14 @@ export async function loadDispositionState(
     bookedTax,
     existingFonder,
     buildingTaxAdjustment: Math.trunc(buildingTax.net),
+    ...(shares
+      ? {
+          shareSaleTaxEffect: shares.taxEffect,
+          shareSales: shares.shareSales,
+          shareSalesUnanswered: shares.unanswered,
+          shareSaleWarnings: shares.warnings,
+        }
+      : {}),
     periodStart: period.period_start,
     periodEnd: period.period_end,
     taxYears: heldFonder ? await loadTaxYearSpans(supabase, companyId) : [],
@@ -218,6 +243,7 @@ export function avsattningDisposition(
     + (options.uppraekningAmount ?? 0)
     + taxAdjustments.nonDeductibleExpenses - taxAdjustments.nonTaxableIncome
     + state.buildingTaxAdjustment
+    + (state.shareSaleTaxEffect ?? 0)
     - (taxAdjustments.deficitCarryforward ?? 0)
   return proposeAvsattning({
     skattemassigtResultatBeforeAvsattning: base,
@@ -251,6 +277,8 @@ export function bolagsskattDisposition(
       uppraekningPeriodiseringsfond: options.uppraekningAmount ?? 0,
       // INK2S 4.9, the same figure the declaration files.
       other: state.buildingTaxAdjustment,
+      // INK2S 4.7 and 4.8 a/c, the same figure the declaration files.
+      shareSales: state.shareSaleTaxEffect ?? 0,
     },
   })
 }
@@ -468,6 +496,12 @@ export async function buildDispositionsProposal(
   const { taxAdjustments, bookedTax } = state
   const dividendQuestion = dividendConfirmationWarning(taxAdjustments)
   if (dividendQuestion) warnings.push(dividendQuestion)
+  if (state.shareSalesUnanswered) {
+    warnings.push(
+      'Bokföringen visar försäljningar av aktier eller andelar där det inte är angivet vad som såldes (punkt 4.7). Bolagsskatten räknar med det bokförda resultatet för dem tills varje försäljning är besvarad under Försäljning av aktier och andelar: Skatteverket tar inte upp en vinst på näringsbetingade aktier, och en förlust på kapitalplaceringsaktier dras bara av mot vinster på delägarrätter (SKV 294).',
+    )
+  }
+  warnings.push(...(state.shareSaleWarnings ?? []))
   // The tax this step books rests on 4.14 a too: the same reminder as the
   // declaration's when it is empty, the register has no row for the year,
   // and last year ended in an underskott.
@@ -666,6 +700,7 @@ export async function buildDispositionsProposal(
     warnings,
     ...(deferred ? { deferredTax: deferred.snapshot } : {}),
     taxBasis,
+    ...(state.shareSales && state.shareSales.sales.length > 0 ? { shareSales: state.shareSales } : {}),
   }
 }
 
