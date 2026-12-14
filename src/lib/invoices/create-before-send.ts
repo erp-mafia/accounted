@@ -76,3 +76,25 @@ export async function createBeforeSend(
     ? { ok: false, stage: 'finalize', status: 200, error: null }
     : { ok: false, stage: 'finalize', status: finalized.status, error: finalized.error }
 }
+
+/**
+ * The number a press creates from: the one an earlier press of this confirm
+ * got (its send failed), else the invoice row's. Known means the press goes
+ * straight to the send, so a retry never asks for a number again.
+ */
+export function numberBeforeCreate(gotHere: string | null, onRow: string | null | undefined): string | null {
+  return gotHere ?? onRow ?? null
+}
+
+/**
+ * Which line the confirm's footer gives a failure: the create's own
+ * ("Kunde inte skapa fakturan"), a send after this confirm gave the invoice
+ * its number ("Sparad men inte skickad", it can be sent from here), or the
+ * plain send's.
+ */
+export type ConfirmFailure = 'create_failed' | 'saved_not_sent' | 'send_failed'
+
+export function confirmFailure(failedAt: 'create' | 'send', gotHere: string | null): ConfirmFailure {
+  if (failedAt === 'create') return 'create_failed'
+  return gotHere ? 'saved_not_sent' : 'send_failed'
+}

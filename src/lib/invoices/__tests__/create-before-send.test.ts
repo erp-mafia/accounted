@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createBeforeSend, type CreateBeforeSendInput } from '@/lib/invoices/create-before-send'
+import {
+  confirmFailure,
+  createBeforeSend,
+  numberBeforeCreate,
+  type CreateBeforeSendInput,
+} from '@/lib/invoices/create-before-send'
 
 interface Call {
   url: string
@@ -136,5 +141,45 @@ describe('createBeforeSend', () => {
       ok: false,
       stage: 'finalize',
     })
+  })
+})
+
+describe('numberBeforeCreate and confirmFailure: what a press creates from, and what its footer says', () => {
+  it('a press creates from the number an earlier press got, else the row', () => {
+    expect(numberBeforeCreate(null, null)).toBeNull()
+    expect(numberBeforeCreate(null, undefined)).toBeNull()
+    expect(numberBeforeCreate(null, '1043')).toBe('1043')
+    expect(numberBeforeCreate('1043', null)).toBe('1043')
+  })
+
+  it('names the failure by where it happened', () => {
+    expect(confirmFailure('create', null)).toBe('create_failed')
+    expect(confirmFailure('create', '1043')).toBe('create_failed')
+    expect(confirmFailure('send', '1043')).toBe('saved_not_sent')
+    // A numbered draft that only sends: the plain send's line.
+    expect(confirmFailure('send', null)).toBe('send_failed')
+  })
+
+  it('a press that creates and whose send fails, then a second press: one finalize, then the send alone', async () => {
+    const { fetchImpl, calls } = stubFetch([{ json: { data: { invoice_number: '1043' } } }])
+    let gotHere: string | null = null
+
+    // First press: created, then (in the dialog) the send fails.
+    const first = await createBeforeSend(input({ invoiceNumber: numberBeforeCreate(gotHere, null) }), fetchImpl)
+    expect(first).toEqual({ ok: true, invoiceNumber: '1043', created: true })
+    if (first.ok) gotHere = first.invoiceNumber
+    expect(confirmFailure('send', gotHere)).toBe('saved_not_sent')
+
+    // Second press, before the page has read the invoice again.
+    const second = await createBeforeSend(input({ invoiceNumber: numberBeforeCreate(gotHere, null) }), fetchImpl)
+    expect(second).toEqual({ ok: true, invoiceNumber: '1043', created: false })
+    expect(calls.filter((c) => c.url.endsWith('/finalize'))).toHaveLength(1)
+  })
+
+  it('a create that fails says so, and nothing was numbered', async () => {
+    const { fetchImpl } = stubFetch([{ status: 400, json: { error: { code: 'INVOICE_CUSTOMER_MISSING' } } }])
+    const result = await createBeforeSend(input({ invoiceNumber: numberBeforeCreate(null, null) }), fetchImpl)
+    expect(result.ok).toBe(false)
+    expect(confirmFailure('create', null)).toBe('create_failed')
   })
 })

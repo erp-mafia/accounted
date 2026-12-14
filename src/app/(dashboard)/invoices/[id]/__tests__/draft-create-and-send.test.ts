@@ -91,7 +91,7 @@ describe('the send dialog creates before it sends', () => {
   })
 
   it('sends a retry on the number the first press got', () => {
-    expect(confirm).toContain('invoiceNumber: createdNumber ?? invoice.invoice_number ?? null')
+    expect(confirm).toContain('invoiceNumber: numberBeforeCreate(createdNumber, invoice.invoice_number)')
     expect(confirm).toContain('if (confirmingRef.current) return')
   })
 
@@ -111,7 +111,8 @@ describe('the send dialog creates before it sends', () => {
   })
 
   it('says a send that failed after the create in the editor words, in the footer', () => {
-    expect(DIALOG).toContain("title: tShell('toast_saved_not_sent_title'), message: tShell('toast_saved_not_sent', { error: submitError })")
+    expect(DIALOG).toContain("confirmFailure(createFailed ? 'create' : 'send', createdNumber)")
+    expect(DIALOG).toContain("failure === 'saved_not_sent'\n        ? { title: tShell('toast_saved_not_sent_title'), message: tShell('toast_saved_not_sent', { error: submitError }) }")
     expect(DIALOG).toContain("tDetail('finalize_failed_title')")
   })
 

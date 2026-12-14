@@ -56,7 +56,7 @@ import type { Customer, EntityType } from '@/types'
 import type { InvoiceWithRelations } from '@/components/invoices/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { loadBasCatalog, type CatalogAccount } from '@/lib/bookkeeping/bas-catalog-client'
-import { createBeforeSend } from '@/lib/invoices/create-before-send'
+import { confirmFailure, createBeforeSend, numberBeforeCreate } from '@/lib/invoices/create-before-send'
 import { preIssueRefusalText, savedDraftPreIssueRefusal } from '@/lib/invoices/editor/pre-issue-refusal'
 import { readNextNumberPreview, type NextNumberPreview } from '@/lib/invoices/next-number-preview'
 import {
@@ -621,7 +621,7 @@ export default function SendInvoiceDialog({
     if (createsInvoice) {
       const created = await createBeforeSend({
         invoiceId: invoice.id,
-        invoiceNumber: createdNumber ?? invoice.invoice_number ?? null,
+        invoiceNumber: numberBeforeCreate(createdNumber, invoice.invoice_number),
         continuation: numbering?.continuation ?? null,
         reread: readInvoiceNumber,
       })
@@ -894,10 +894,11 @@ export default function SendInvoiceDialog({
   // The footer's left (Stil v3): what the primary does, or why it failed. A
   // send that failed after this confirm created the invoice says so in the
   // editor's words: it is saved with its number and can be sent from here.
+  const failure = submitError ? confirmFailure(createFailed ? 'create' : 'send', createdNumber) : null
   const footerError: FooterLine | null = submitError
-    ? createFailed
+    ? failure === 'create_failed'
       ? { title: tDetail('finalize_failed_title'), message: submitError }
-      : createdNumber
+      : failure === 'saved_not_sent'
         ? { title: tShell('toast_saved_not_sent_title'), message: tShell('toast_saved_not_sent', { error: submitError }) }
         : { title: t(isCreditNote ? 'credit_send_failed_title' : isQuote ? 'send_quote_failed_title' : 'send_failed_title'), message: submitError }
     : mode === 'email' && recipientError
