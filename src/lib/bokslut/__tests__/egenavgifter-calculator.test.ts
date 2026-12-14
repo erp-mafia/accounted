@@ -133,18 +133,39 @@ describe('egenavgift category from the birth year (Skatteverket, Avgift och scha
   })
 })
 
-describe('egenavgifter under 1 000 kr (socialavgiftslagen 3 kap. 14 §)', () => {
-  it("quotes Skatteverket's sentence when R42 is under 1 000 kr, and leaves R43 to the avstämning", () => {
+describe('R42 under 1 000 kr: no avgifter, so R43 is 0 (SAL 3 kap. 14 §, lag 1990:659 2 §)', () => {
+  it("makes no schablonavdrag and quotes Skatteverket's NE instruction", () => {
     const r = calculateEgenavgifter({ surplusBeforeEgenavgifter: 999, category: 'full' })
-    expect(r.amount).toBe(249)
+    expect(r.amount).toBe(0)
+    expect(r.computation).toMatchObject({ schablonavdrag: 0, estimatedEgenavgifter: 0, netSurplusForSchablon: 999 })
     expect(r.warnings).toContain(EGENAVGIFTER_UNDER_1000)
+    expect(EGENAVGIFTER_UNDER_1000).toContain('Du behöver inte göra något schablonavdrag i ruta 43')
+    expect(r.description).toMatch(/under 1 000 kr/)
   })
 
-  it('says nothing from 1 000 kr, at a loss, for passive or for none', () => {
-    expect(calculateEgenavgifter({ surplusBeforeEgenavgifter: 1_000, category: 'full' }).warnings).not.toContain(EGENAVGIFTER_UNDER_1000)
+  it('reads "mindre än 1 000 kronor" to the öre: 999,99 kr still gives 0', () => {
+    expect(calculateEgenavgifter({ surplusBeforeEgenavgifter: 999.99, category: 'full' }).amount).toBe(0)
+  })
+
+  it('takes the schablonavdrag again from 1 000 kr', () => {
+    const r = calculateEgenavgifter({ surplusBeforeEgenavgifter: 1_000, category: 'full' })
+    expect(r.amount).toBe(250)
+    expect(r.warnings).not.toContain(EGENAVGIFTER_UNDER_1000)
+  })
+
+  it('holds for pensioner and passive too (särskild löneskatt: "Skatt betalas inte då skatteunderlaget understiger 1 000 kronor")', () => {
+    for (const category of ['pensioner', 'passive'] as const) {
+      const r = calculateEgenavgifter({ surplusBeforeEgenavgifter: 500, category })
+      expect(r.amount).toBe(0)
+      expect(r.warnings).toContain(EGENAVGIFTER_UNDER_1000)
+      expect(r.description).toMatch(/särskild löneskatt/)
+    }
+  })
+
+  it('says nothing at a loss or for none, where R43 is 0 anyway', () => {
     expect(calculateEgenavgifter({ surplusBeforeEgenavgifter: 0, category: 'full' }).warnings).not.toContain(EGENAVGIFTER_UNDER_1000)
-    expect(calculateEgenavgifter({ surplusBeforeEgenavgifter: 500, category: 'passive' }).warnings).not.toContain(EGENAVGIFTER_UNDER_1000)
-    expect(calculateEgenavgifter({ surplusBeforeEgenavgifter: 500, category: 'none' }).warnings).not.toContain(EGENAVGIFTER_UNDER_1000)
-    expect(calculateEgenavgifter({ surplusBeforeEgenavgifter: 500, category: 'pensioner' }).warnings).toContain(EGENAVGIFTER_UNDER_1000)
+    const none = calculateEgenavgifter({ surplusBeforeEgenavgifter: 500, category: 'none' })
+    expect(none.amount).toBe(0)
+    expect(none.warnings).not.toContain(EGENAVGIFTER_UNDER_1000)
   })
 })
