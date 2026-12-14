@@ -164,11 +164,14 @@ function accountRows(supabase: SupabaseClient, companyId: string, account: BankR
  * balance the bank named no day for: that one is dated by the bank's own rows
  * when they show it. A booked balance read late on a day can be the close of
  * the day before although the day's rows have already come; dated by the
- * fetch, those rows then count on the book side only. The day is the latest
- * day through the fetch, at most ROW_DAY_MAX_LAG_DAYS back, whose rows end on
- * exactly that balance (dayEndBalance): the balance after that day's last row
- * is the balance the bank reported, so the books are read at its end. No day
- * ends on it: the fetch day, as bankBalanceDay. The bank's figure is never
+ * fetch, those rows then count on the book side only. The rows read are those
+ * from the fetch day back ROW_DAY_MAX_LAG_DAYS. When the latest day with rows
+ * ends on exactly that balance (dayEndBalance), the balance holds through the
+ * fetch: the fetch day, as bankBalanceDay. When only an older day ends on it,
+ * the balance held from that day's end until the next day with rows, which
+ * moved it: the day before that one, so the books are read where the balance
+ * still held. A day whose rows net to zero from that balance (dayChain) moves
+ * nothing and is passed over. No day ends on it: the fetch day. The bank's figure is never
  * changed, only its day. Throws on a failed read.
  */
 export async function bankBalanceDayOf(
@@ -199,9 +202,14 @@ export async function bankBalanceDayOf(
   }
   const days = new Map<string, DatedRow[]>()
   for (const row of rows) days.set(row.date, [...(days.get(row.date) ?? []), row])
+  // From the latest day back; `next` is the closest later day whose rows
+  // moved the balance. A day that nets to zero from it leaves it where it was.
+  let next: string | null = null
   for (const day of [...days.keys()].sort().reverse()) {
-    const end = dayEndBalance(days.get(day)!)
-    if (end !== null && equalOre(end, balance)) return { date: day, type: null }
+    const chain = dayChain(days.get(day)!)
+    if (chain.end !== null && equalOre(chain.end, balance)) return next === null ? byFetch : { date: addDaysIso(next, -1), type: null }
+    if (chain.closed && chain.starts.some((start) => equalOre(start, balance))) continue
+    next = day
   }
   return byFetch
 }
@@ -401,10 +409,16 @@ export async function checkBankBalance(
   options: { on?: string } = {},
 ): Promise<BankBalanceCheckResult> {
   const reported = await reportedBalance(supabase, companyId, account)
+  // How far the bank's history reaches: the day the balance was read for
+  // (its own day, else the fetch), even when its rows date it earlier.
+  const reached =
+    reported !== null && account.balance_updated_at != null
+      ? bankBalanceDay(account.balance_updated_at, account.balance_reference).date
+      : null
   const claim =
     options.on === undefined || reported?.date === options.on
       ? reported
-      : await rowBalanceOn(supabase, companyId, account, options.on, reported?.date ?? null)
+      : await rowBalanceOn(supabase, companyId, account, options.on, reached)
   if (claim === null) {
     return { check: null, refusal: 'NO_BANK_BALANCE' }
   }
