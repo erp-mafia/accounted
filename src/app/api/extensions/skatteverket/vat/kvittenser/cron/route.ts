@@ -21,7 +21,8 @@ import { createLogger } from '@/lib/logger'
 import { companyRedovisare } from '@/lib/company/org-number'
 import { sameOrgNumber } from '@/lib/invariants/org-number'
 
-export const maxDuration = 60
+// Room for a row started at the end of TIME_BUDGET_MS (below).
+export const maxDuration = 120
 
 // The structured logger, not console: third-party error strings pass its
 // redaction, and log.error is the level that reaches error tracking
@@ -131,10 +132,11 @@ export const GET = withCronContext('cron.skatteverket_vat_kvittenser', async () 
   const startTime = Date.now()
   // The slowest row is a token refresh (10 s before it is given up), a second
   // look at the stored token after a refresh race (1 s), the Skatteverket
-  // call (15 s), the writes and a mail: started at 30 s it still ends inside
-  // the route's 60 s. At 50 s it could be cut off between the state write and
-  // the mail.
-  const TIME_BUDGET_MS = 30_000
+  // call (35 s: Skatteverket's 30 s maximum response time and the way back,
+  // MOMSDEKLARATION_TIMEOUT_MS), the writes and a mail: under a minute, so a
+  // row started at 60 s still ends inside the route's 120 s. Later, it could
+  // be cut off between the state write and the mail.
+  const TIME_BUDGET_MS = 60_000
   // The cron's schedule (vercel.json): every two hours, at half past.
   const CRON_INTERVAL_MS = 2 * 60 * 60 * 1000
 

@@ -58,6 +58,8 @@ vi.mock('@/lib/extensions/context-factory', () => ({
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { skatteverketExtension } from '../index'
 import { SkatteverketAuthError, asSkvUnavailable } from '../lib/api-client'
+import { VAT_LOCKED_UNANSWERED_SV } from '../lib/vat-submit'
+import { RAML_UTKAST_GET } from '@/tests/fixtures/skatteverket-momsdeklaration'
 import { NO_ANSWER } from './skv-no-answer-fixture'
 import { vatDeclarationFixture } from './vat-declaration-fixture'
 
@@ -397,6 +399,40 @@ describe('commitSubmitVatDeclaration', () => {
     const result = await commitSubmitVatDeclaration({}, 'user-1', 'company-1', VAT_PARAMS)
 
     expect(result).toMatchObject({ ok: false, code: 'SKATTEVERKET_SUBMIT_REJECTED', http_status: 502, recoverable: false })
+    expect(result.details).toMatchObject({ stage: 'lock', draft_saved: true, locked_without_link: true })
+  })
+
+  // MOMS-08: a lock with no answer in time that Skatteverket made all the
+  // same (GET /utkast answers `last` true). An approval given again would
+  // meet the lock, so the operation is consumed, and says where to sign.
+  it.each(NO_ANSWER)('a lock with no answer (%s), made all the same → consumed, saying where to sign', async (_label, platform) => {
+    mockSkvRequest
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) }) // utkast
+      .mockRejectedValueOnce(asSkvUnavailable(platform())) // las: no answer
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ...RAML_UTKAST_GET, last: true }) }) // utkast read
+
+    const result = await commitSubmitVatDeclaration({}, 'user-1', 'company-1', VAT_PARAMS)
+
+    expect(result).toMatchObject({
+      ok: false, code: 'SKATTEVERKET_SUBMIT_REJECTED', http_status: 504, recoverable: false,
+      error: VAT_LOCKED_UNANSWERED_SV,
+      details: { stage: 'lock', draft_saved: true, locked_without_link: true },
+    })
+    expect(mockSkvRequest.mock.calls[2].slice(3, 5)).toEqual(['GET', '/utkast/165560000000/202503'])
+  })
+
+  it.each(NO_ANSWER)('a lock with no answer (%s), not made → the no-answer answer, the operation is kept', async (_label, platform) => {
+    mockSkvRequest
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) }) // utkast
+      .mockRejectedValueOnce(asSkvUnavailable(platform())) // las: no answer
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => RAML_UTKAST_GET }) // utkast read: not locked
+
+    const result = await commitSubmitVatDeclaration({}, 'user-1', 'company-1', VAT_PARAMS)
+
+    expect(result).toEqual({
+      ok: false, code: 'SKATTEVERKET_UNAVAILABLE', http_status: 503, recoverable: true,
+      error: 'Skatteverket svarade inte i tid. Försök igen om en stund.',
+    })
   })
 
   it.each(NO_ANSWER)('%s → the one no-answer answer, retryable, the operation is kept', async (_label, platform) => {

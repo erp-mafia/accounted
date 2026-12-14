@@ -45,7 +45,13 @@ import {
   resolveRedovisare,
   type VatDeclarationPrep,
 } from './lib/declaration-prep'
-import { readVatDeclarationForFiling, submitVatDeclarationChain, vatDeclarationIncompleteFailure } from './lib/vat-submit'
+import {
+  lockVatDraft,
+  readVatDeclarationForFiling,
+  submitVatDeclarationChain,
+  VAT_LOCKED_UNANSWERED_SV,
+  vatDeclarationIncompleteFailure,
+} from './lib/vat-submit'
 import { readVatRefusal, SKV_SERVICE_FAILING_SV, type VatRefusal, type VatRefusalStep } from './lib/vat-refusal'
 import { awaitingSignatureOf } from './lib/submission-state'
 import { lockedSubmissionState } from './lib/vat-lock-state'
@@ -1744,16 +1750,13 @@ export const skatteverketExtension: Extension = {
         try {
           const { redovisare, redovisningsperiod } = await parseQueryParams(request, ctx)
 
-          // 'declaration/lock' with outcome 'ok' is read by the reset
-          // guards: never relabel it.
-          const response = await skvRequest(
-            ctx.supabase,
-            ctx.userId,
-            ctx.companyId,
-            'PUT',
-            `/las/${redovisare}/${redovisningsperiod}`,
-            { endpoint: 'declaration/lock', agRegistreradId: redovisare, redovisningsperiod }
-          )
+          // The chain's lock step (lib/vat-submit.ts): a lock that got no
+          // answer in time, but was made, has no signing link to hand over.
+          const lock = await lockVatDraft(ctx, redovisare, redovisningsperiod)
+          if (lock.kind === 'locked_unanswered') {
+            return NextResponse.json({ error: VAT_LOCKED_UNANSWERED_SV, locked_without_link: true }, { status: 504 })
+          }
+          const response = lock.response
 
           if (!response.ok) return vatRefusalResponse(response, 'lock')
 
@@ -1877,6 +1880,7 @@ export const skatteverketExtension: Extension = {
                 error: result.error,
                 stage: result.stage,
                 draft_saved: result.draftSaved,
+                ...(result.lockedWithoutLink ? { locked_without_link: true } : {}),
                 kontrollResultat: result.kontrollresultat,
                 ...(result.completenessChecks
                   ? { code: 'VAT_DECLARATION_INCOMPLETE', completeness_checks: result.completenessChecks }
@@ -3521,9 +3525,13 @@ async function commitSubmitVatDeclaration(
       // Skatteverket's own answer rides along in fields (status, kod, its
       // messages, the boxes it names), so the approver and the stored
       // operation say why, not only that it was refused (crm#1866).
+      // A declaration locked without a signing link (locked_without_link)
+      // carries no answer of Skatteverket's, so it is consumed below: an
+      // approval given again would meet the lock.
       const details = {
         stage: result.stage,
         draft_saved: result.draftSaved,
+        ...(result.lockedWithoutLink ? { locked_without_link: true } : {}),
         ...(result.skv ?? {}),
         ...(result.kontrollresultat ? { kontrollresultat: result.kontrollresultat } : {}),
       }
