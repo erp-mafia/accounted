@@ -189,6 +189,8 @@ const DateInput = React.forwardRef<HTMLInputElement, Omit<InputProps, "type">>(f
         {...(controlled ? { value: typing ?? current } : { defaultValue })}
         ref={setRefs}
         type="text"
+        // A dialog's Enter waits while the text is not a settled date (components/ui/dialog-keyboard.ts).
+        data-date-field=""
         disabled={disabled}
         readOnly={readOnly}
         aria-invalid={showInvalid ? true : ariaInvalid}

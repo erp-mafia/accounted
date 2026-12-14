@@ -25,6 +25,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { submitOnEnter } from '@/components/ui/dialog-keyboard'
 import { useToast } from '@/components/ui/use-toast'
 import { formatCurrency } from '@/lib/utils'
 import { roundOre, parseDecimalInput } from '@/lib/money'
@@ -287,7 +288,7 @@ export function AddPayslipLineDialog({
         if (!next && !submitting) reset()
       }}
     >
-      <DialogContent size="form">
+      <DialogContent size="form" onKeyDown={(e) => submitOnEnter(e, handleAdd, !submitting)}>
         <DialogHeader>
           <DialogTitle>{t('add_line')}</DialogTitle>
           <DialogDescription>{t('add_line_help')}</DialogDescription>

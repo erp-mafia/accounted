@@ -1,8 +1,9 @@
 /**
  * The keyboard path through a dialog (components/ui/dialog.tsx): where the
- * focus lands when it opens. Plain functions, so they are tested without a
- * DOM or Radix.
+ * focus lands when it opens, and Enter in a dialog that is not a form. Plain
+ * functions, so they are tested without a DOM or Radix.
  */
+import { parseTypedDate } from './typed-date'
 
 /** Marks the "?" that opens a help popover (components/ui/help-popover.tsx). */
 export const HELP_TRIGGER_ATTRIBUTE = 'data-help-trigger'
@@ -76,4 +77,96 @@ export function focusPastHelpTrigger(event: Event): void {
   if (!order) return
   event.preventDefault()
   focusFirst(order, container)
+}
+
+/** Input types a line of text or a figure is typed into. */
+const TEXT_ENTRY_TYPES = new Set(['text', 'search', 'email', 'tel', 'url', 'number', 'password'])
+/** The browser's own date and time fields: an Enter there may come mid-entry. */
+const NATIVE_DATE_TYPES = new Set(['date', 'time', 'datetime-local', 'month', 'week'])
+
+/** What shouldSubmitOnEnter reads of the element a key was pressed in. */
+interface KeyTarget {
+  tagName: string
+  type?: string
+  value?: string
+  form?: unknown
+  isContentEditable?: boolean
+  getAttribute(name: string): string | null
+  hasAttribute(name: string): boolean
+}
+
+/** What shouldSubmitOnEnter reads of a key event: a React keyboard event on the dialog fits. */
+export interface EnterKeyEvent {
+  key: string
+  altKey: boolean
+  ctrlKey: boolean
+  metaKey: boolean
+  shiftKey: boolean
+  defaultPrevented: boolean
+  nativeEvent: { isComposing?: boolean; keyCode?: number }
+  target: EventTarget | null
+  currentTarget: { contains(other: Node | null): boolean }
+}
+
+/**
+ * Whether Enter in this element belongs to the element, not to the dialog:
+ * a textarea (a new line), a select or a combobox (picking an option:
+ * AccountCombobox and DimensionCombobox, which have no combobox role, carry
+ * data-combobox), a link, an
+ * editable region, a field of a form inside the dialog (that form's submit),
+ * a browser date field, and the shared date field while its text is not yet
+ * a settled date: its own Enter settles it (components/ui/typed-date.ts), and
+ * the caller holds the date from before until the next render.
+ */
+function ownsEnter(element: KeyTarget): boolean {
+  const tag = element.tagName
+  if (tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'A' || element.isContentEditable) return true
+  if (element.getAttribute('role') === 'combobox' || element.hasAttribute('data-combobox')) return true
+  const autocomplete = element.getAttribute('aria-autocomplete')
+  if (autocomplete && autocomplete !== 'none') return true
+  const popup = element.getAttribute('aria-haspopup')
+  if (popup && popup !== 'false') return true
+  if (element.form) return true
+  if (tag !== 'INPUT') return false
+  if (NATIVE_DATE_TYPES.has(element.type ?? '')) return true
+  const text = element.value ?? ''
+  return element.hasAttribute('data-date-field') && parseTypedDate(text) !== text
+}
+
+/**
+ * Whether a keydown in a dialog that is not a <form> should press its
+ * primary. Enter does in a one-line field; Ctrl or Cmd with Enter does from
+ * anywhere in the dialog (a tab, a checkbox, a button). Never when the key
+ * was handled already (a combobox picked an option), during IME
+ * composition, with Shift or Alt, from an element that owns Enter
+ * (ownsEnter), or from outside the dialog's own DOM: a portaled companion
+ * (a combobox list, a help popover) or a nested dialog, whose keys reach the
+ * dialog through React.
+ */
+export function shouldSubmitOnEnter(event: EnterKeyEvent): boolean {
+  if (event.key !== 'Enter' || event.defaultPrevented || event.altKey || event.shiftKey) return false
+  // 229 is the composing key code Safari and Android keyboards send with the Enter that ends a composition.
+  if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return false
+  const element = event.target as unknown as KeyTarget | null
+  if (!element || typeof element.tagName !== 'string' || typeof element.getAttribute !== 'function') return false
+  if (!event.currentTarget.contains(event.target as Node)) return false
+  if (ownsEnter(element)) return false
+  if (event.ctrlKey || event.metaKey) return true
+  return element.tagName === 'INPUT' && TEXT_ENTRY_TYPES.has(element.type ?? 'text')
+}
+
+/**
+ * onKeyDown for a dialog whose primary is a button, not a form submit: Enter
+ * presses it (shouldSubmitOnEnter). `enabled` is the condition that enables
+ * the primary, so a disabled or running primary stays inert; the Enter is
+ * the dialog's either way and goes no further.
+ */
+export function submitOnEnter(
+  event: EnterKeyEvent & { preventDefault(): void },
+  submit: () => void,
+  enabled: boolean,
+): void {
+  if (!shouldSubmitOnEnter(event)) return
+  event.preventDefault()
+  if (enabled) submit()
 }

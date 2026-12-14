@@ -330,6 +330,8 @@ export default function AccountCombobox({ value, accounts, onChange, onCommit, o
     placeholder,
     autoComplete: 'off',
     disabled,
+    // Enter here picks or commits an account: never a dialog's submit (components/ui/dialog-keyboard.ts).
+    'data-combobox': '',
     'aria-describedby': showSelectedName || showInlineName ? selectedNameId : undefined,
     title: showInlineName ? inlineName : undefined,
     className: flat
