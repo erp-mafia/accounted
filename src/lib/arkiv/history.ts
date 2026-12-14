@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { STRUCTURED_MIME_TYPES } from '@/lib/documents/read/types'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 
 /**
  * What has happened to a company's documents, as one list: arrivals, reads,
@@ -162,9 +163,13 @@ export async function listArchiveHistory(supabase: SupabaseClient, companyId: st
   const names = new Map<string, string>()
   for (const e of events) if (e.document?.file_name && !names.has(e.document.id)) names.set(e.document.id, e.document.file_name)
   if (ids.length) {
-    const { data, error } = await supabase.from('document_attachments').select('id, file_name, mime_type').in('id', ids.slice(0, 1000))
+    // In slices (readInSlices): the ids travel in the GET query string, and a
+    // history naming several hundred documents made one URL the gateway refused.
+    const { data, error } = await readInSlices<{ id: string; file_name: string; mime_type: string | null }>(ids, (slice) =>
+      supabase.from('document_attachments').select('id, file_name, mime_type').in('id', slice),
+    )
     if (error) throw new Error(`history read failed: ${error.message}`)
-    for (const d of (data ?? []) as Array<{ id: string; file_name: string; mime_type: string | null }>) {
+    for (const d of data) {
       names.set(d.id, d.file_name)
       if (d.mime_type && STRUCTURED.has(d.mime_type)) structuredDocs.add(d.id)
     }
