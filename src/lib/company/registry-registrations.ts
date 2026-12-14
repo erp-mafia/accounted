@@ -40,3 +40,19 @@ export function registrationShownAsFact(
 ): boolean {
   return saved === true && registry === true
 }
+
+/**
+ * Whether the registry names a registration the saved setting says the
+ * company lacks: the register says yes, the setting says no. The switch stays
+ * the person's (registrationShownAsFact keeps it), but everything that reads
+ * the setting acts on the "no": an invoice gets no VAT and says the company is
+ * not VAT-registered, or leaves out its F-skatt. So the places that read the
+ * setting say what the register says. Only the register's yes counts, for the
+ * reason above: its "no" may be a flag it never gave.
+ */
+export function registrationMissingFromSetting(
+  saved: boolean | null | undefined,
+  registry: boolean | null | undefined,
+): boolean {
+  return saved === false && registry === true
+}

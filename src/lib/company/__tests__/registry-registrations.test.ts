@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { registrationShownAsFact, registryRegistrationsOf } from '../registry-registrations'
+import { registrationMissingFromSetting, registrationShownAsFact, registryRegistrationsOf } from '../registry-registrations'
 
 describe('registryRegistrationsOf', () => {
   it('reads both flags and prefers the column date', () => {
@@ -43,5 +43,28 @@ describe('registrationShownAsFact', () => {
     expect(registrationShownAsFact(true, null)).toBe(false)
     expect(registrationShownAsFact(null, true)).toBe(false)
     expect(registrationShownAsFact(undefined, undefined)).toBe(false)
+  })
+})
+
+describe('registrationMissingFromSetting', () => {
+  it('flags a registration the register names and the saved setting denies', () => {
+    // A momsregistrerad enskild firma whose switch has been off since signup:
+    // the refreshed snapshot says vat true, the setting says false.
+    expect(registrationMissingFromSetting(false, true)).toBe(true)
+  })
+
+  it('says nothing when the two agree', () => {
+    expect(registrationMissingFromSetting(true, true)).toBe(false)
+    expect(registrationMissingFromSetting(false, false)).toBe(false)
+  })
+
+  it("never reads the register's no as an answer, since a missing flag is stored as false", () => {
+    expect(registrationMissingFromSetting(true, false)).toBe(false)
+  })
+
+  it('says nothing when either side is not known', () => {
+    expect(registrationMissingFromSetting(false, null)).toBe(false)
+    expect(registrationMissingFromSetting(null, true)).toBe(false)
+    expect(registrationMissingFromSetting(undefined, true)).toBe(false)
   })
 })

@@ -76,6 +76,16 @@ export function EditorStatusLine<TStep>({
         {t('status_payee_missing')} {t('status_payee_ask_admin')}
       </AttnLine>
     )
+  } else if (status.kind === 'registry_vat_registered') {
+    content = canEditTaxSettings ? (
+      <AttnLine action={{ label: t('status_registry_vat_open'), href: '/settings/tax' }}>
+        {t('status_registry_vat')}
+      </AttnLine>
+    ) : (
+      <AttnLine>
+        {t('status_registry_vat')} {t('status_registry_vat_ask_admin')}
+      </AttnLine>
+    )
   } else if (status.kind === 'preview_failed') {
     content = <AttnLine>{t('status_preview_failed')}</AttnLine>
   } else if (status.kind === 'split') {
