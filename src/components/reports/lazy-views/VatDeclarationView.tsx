@@ -39,6 +39,7 @@ import { useReportRowExpansion } from '@/components/reports/ReportRowExpansion'
 import { VatFilingStatusCard } from '@/components/reports/VatFilingStatusCard'
 import { VatFiledChangesLine } from '@/components/reports/VatFiledChangesLine'
 import { VatHelarsmomsDecisionsLine } from '@/components/reports/VatHelarsmomsDecisionsLine'
+import { VatVmbForenkladLine } from '@/components/reports/VatVmbForenkladLine'
 import { VatMarkEarlierFiledDialog, useEarlierVatPeriods } from '@/components/reports/VatMarkEarlierFiledDialog'
 import { PayDeclarationViaBankButton } from '@/components/payments/PayDeclarationViaBankButton'
 import { VatChecksCard } from '@/components/reports/VatChecksCard'
@@ -1233,6 +1234,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
           kontantmetodCutoff: data.kontantmetodCutoff,
           vmbOutputVatByRate: data.vmbOutputVatByRate,
           negativeVinstmarginal: data.negativeVinstmarginal,
+          vmbForenklad: data.vmbForenklad?.answer,
         }),
         rcBasisScan,
         data.rcBasisByRate
@@ -1704,6 +1706,13 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                       </tr>
                     </tfoot>
                   </Table>
+
+                  {/* Förenklad vinstmarginalbeskattning: what ruta 07 took in
+                      from earlier periods' purchases and carries on to the
+                      next period, with ML 20 kap. 15 §. Here and not on the
+                      ruta 07 row, which hides itself at 0, the very period an
+                      excess makes. */}
+                  {data.vmbForenklad?.groups && <VatVmbForenkladLine groups={data.vmbForenklad.groups} />}
 
                   {/* Omvänd skattskyldighet (inköp) */}
                   {/* Non-zero, not positive, and the same test in all three

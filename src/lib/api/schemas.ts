@@ -4410,6 +4410,10 @@ export const UpdateSettingsSchema = z.object({
   income_return_required: z.boolean().nullable().optional(),
   // An enskild firma's byråanstånd for its helårsmoms (SFL 36 kap. 6 §).
   vat_byraanstand: z.boolean().nullable().optional(),
+  // Whether the company applies förenklad vinstmarginalbeskattning (ML 20
+  // kap. 14 §): true carries a VMB excess into the next period's ruta 07
+  // (20 kap. 15 §). Null: not answered.
+  vat_vmb_forenklad: z.boolean().nullable().optional(),
   // Share capital per Bolagsverket (annual report aktiekapital note).
   aktiekapital: z.number().int('Aktiekapital anges i hela kronor').positive('Aktiekapital måste vara större än 0').nullable().optional(),
   antal_aktier: z.number().int('Antal aktier måste vara ett heltal').positive('Antal aktier måste vara större än 0').nullable().optional(),

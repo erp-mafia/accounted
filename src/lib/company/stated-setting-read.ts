@@ -11,13 +11,18 @@
  * - vat_byraanstand: whether an enskild firma's byrå has byråanstånd for its
  *   helårsmoms (./vat-byraanstand.ts, SFL 36 kap. 6 §).
  *
+ * The momsdeklaration reads one more the same way:
+ * - vat_vmb_forenklad: whether the company applies förenklad
+ *   vinstmarginalbeskattning (./vat-vmb-forenklad.ts, ML 20 kap. 14 §), which
+ *   decides whether a VMB excess is carried into ruta 07 of the next period.
+ *
  * Each answer keeps its own literal select, so the schema guard
  * (tests/schema/no-phantom-columns.test.ts) checks the column; what they
  * share is here.
  */
 
-/** The answers read beside DEADLINE_SETTINGS_SELECT, while their migrations may still be on their way. */
-export type StatedSettingColumn = 'income_return_required' | 'vat_byraanstand'
+/** The answers read while their migrations may still be on their way. */
+export type StatedSettingColumn = 'income_return_required' | 'vat_byraanstand' | 'vat_vmb_forenklad'
 
 /**
  * Every company's stored answer in `column` from `read` (its rows, every

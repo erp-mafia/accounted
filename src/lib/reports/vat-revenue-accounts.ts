@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { ACCOUNT_TO_BOX, BOX_LABELS, isDeclarationVatAccount, isRevenueAccountReadByNumber, vmbSoldGoodsAccount, type MomsBox } from '@/lib/vat/moms-box-mapping'
+import { ACCOUNT_TO_BOX, BOX_LABELS, isDeclarationVatAccount, isRevenueAccountReadByNumber, vmbBasRate, vmbSalesAccountOf, vmbSoldGoodsAccount, type MomsBox } from '@/lib/vat/moms-box-mapping'
 import { isAccountVatBox, isVatBoxAccount, vatBoxRutaMapping } from '@/lib/vat/account-vat-box'
 import {
   defaultRateForVatTreatment,
@@ -9,6 +9,7 @@ import {
   resolveVatTreatmentRuta,
   type AccountVatRutaMapping,
 } from '@/lib/vat/account-vat-treatment'
+import type { VmbMarginGroup, VmbRate } from './vat-vmb-forenklad'
 
 const TAXABLE_RATES = [0.25, 0.12, 0.06]
 export const RUTA_05_EXCLUDED_ACCOUNTS = new Set([
@@ -301,4 +302,27 @@ function addVmbSoldGoodsAccounts(result: DynamicVatAccounts): void {
     result.mappingByAccount.set(soldGoods, { box: 'ruta07', side: 'credit' })
     result.accounts.push(soldGoods)
   }
+}
+
+/**
+ * Each ruta 07 account's margin group under förenklad vinstmarginalbeskattning
+ * (./vat-vmb-forenklad.ts): margins are set off, and an excess carried, only
+ * within one momssats (ML 2023:200 20 kap. 14 and 15 §§). The momssats set on
+ * the account (`statedRate`) counts, else the one BAS names it by (vmbBasRate,
+ * 3211: 25 %), else the account is a group of its own. A sold-goods account
+ * (4211) joins the group of the sales account it is costed for.
+ */
+export function vmbMarginGroups(
+  ruta07Accounts: readonly string[],
+  statedRate: (account: string) => VmbRate | null,
+): Map<string, VmbMarginGroup> {
+  const groupOf = (salesAccount: string): VmbMarginGroup => {
+    const rate = statedRate(salesAccount) ?? vmbBasRate(salesAccount)
+    return rate === null
+      ? { key: `konto:${salesAccount}`, rate: null }
+      : { key: `sats:${Math.round(rate * 100)}`, rate }
+  }
+  const groups = new Map<string, VmbMarginGroup>()
+  for (const account of ruta07Accounts) groups.set(account, groupOf(vmbSalesAccountOf(account) ?? account))
+  return groups
 }
