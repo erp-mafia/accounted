@@ -15,9 +15,38 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
 import type { AccountEditDeclarationCheck } from '@/lib/bookkeeping/chart-of-accounts-service'
 import { isBasRevenueAccount } from '@/lib/bookkeeping/result-account-ranges'
-import { declarationReadingOfAccount, type DynamicVatAccountRow } from '@/lib/reports/vat-revenue-accounts'
+import {
+  dynamicVatAccountsFromRows,
+  vmbMarginGroups,
+  type DynamicVatAccountRow,
+} from '@/lib/reports/vat-revenue-accounts'
+import { vatRutaContributions } from '@/lib/reports/vat-declaration'
+import { isVmbRate } from '@/lib/reports/vat-vmb-forenklad'
 import type { OperationWarning } from '@/lib/operations/types'
 import { filedVatPeriodsWithAccountLines, type FiledVatPeriod } from './filed-period-for-date'
+
+/**
+ * How the momsdeklaration files one account, as a key two readings compare
+ * by: each ruta and side its balance lands in, read through the fold the
+ * filed rutor are made of (vatRutaContributions over the account's own
+ * classification), and for a ruta 07 account the momssats group förenklad
+ * VMB sets its margin off in (vmbMarginGroups, with the account's own
+ * momssats read as fetchVmbStatedRates reads it). A momssats that only
+ * splits ruta 05 into the breakdown's base25/12/6 files nothing, so it is not
+ * in the key, and a momskod that lands the account where BAS already put it
+ * changes nothing.
+ */
+export function declarationReadingOfAccount(row: DynamicVatAccountRow): string {
+  const account = row.account_number
+  const lands = vatRutaContributions(new Map([[account, { debit: 0, credit: 1 }]]), dynamicVatAccountsFromRows([row]))
+    .filter((contribution) => contribution.account_number === account)
+    .map((contribution) => `${contribution.box}:${contribution.side}`)
+  const rate = row.default_vat_rate === null ? null : Number(row.default_vat_rate)
+  const vmbGroup = lands.some((landing) => landing.startsWith('ruta07:'))
+    ? (vmbMarginGroups([account], (asked) => (asked === account && isVmbRate(rate) ? rate : null)).get(account)?.key ?? null)
+    : null
+  return JSON.stringify([lands, vmbGroup])
+}
 
 /**
  * Whether an edit sends a field the declaration reads the account by: its

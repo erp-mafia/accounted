@@ -212,8 +212,9 @@ export function firstBookableSettlementDate(
  * Whether a momsredovisning for a period ending `periodEnd` would be booked
  * before the period is over: its last day has not passed in Sweden. VAT
  * booked in the period afterwards is not in it, and the proposal then shows
- * it as the rest of a partly settled period. Every door warns on it and none
- * refuses: the books accept the verifikat either way.
+ * it as the rest of a partly settled period. The settlement booking
+ * (bookVatSettlement) and the Moms page warn on it and neither refuses: the
+ * books accept the verifikat either way.
  */
 export function settlementBeforePeriodEnd(periodEnd: string, today: string = todayIsoStockholm()): boolean {
   return !hasEnded(periodEnd, today)

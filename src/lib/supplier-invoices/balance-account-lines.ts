@@ -32,12 +32,14 @@ export function balanceAccountLineWarning(
     code: 'SI_LINE_ON_BALANCE_ACCOUNT',
     message_sv:
       `Fakturan har rader på konto ${listed(accounts, 'och')}, ${many ? 'balanskonton' : 'ett balanskonto'} som en ` +
-      'leverantörsfaktura sällan bokförs på (fordringar, kassa och bank, eget kapital och skulder). Ett inköp bokförs ' +
+      'leverantörsfaktura sällan bokförs på (fordringar, kortfristiga placeringar, kassa och bank, eget kapital och ' +
+      'skulder). Ett inköp bokförs ' +
       'normalt som en kostnad eller som en tillgång som köps in (anläggningstillgång, lager eller förutbetald kostnad). ' +
       'Kontrollera att kontot är rätt.',
     message_en:
       `The invoice has lines on account ${listed(accounts, 'and')}, ${many ? 'balance sheet accounts' : 'a balance sheet account'} ` +
-      'a supplier invoice is rarely booked on (receivables, cash and bank, equity and liabilities). A purchase is ' +
+      'a supplier invoice is rarely booked on (receivables, short-term investments, cash and bank, equity and ' +
+      'liabilities). A purchase is ' +
       'normally booked as a cost or as an asset bought (fixed asset, inventory or prepaid cost). Check that the ' +
       'account is right.',
   }

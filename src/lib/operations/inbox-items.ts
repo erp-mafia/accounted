@@ -25,6 +25,7 @@ import {
   UpdateInboxItemFieldsSchema,
 } from '@/lib/documents/inbox-item-actions'
 import { accrualSuggestionForReading } from './stated-period-defaults'
+import { previewWarningsNote } from './preview-warnings-note'
 import {
   convertInboxItemToSupplierInvoice,
   stagedConversionParams,
@@ -729,8 +730,13 @@ export const inboxItemsConvertToSupplierInvoice = defineOperation({
       })`,
     pinParams: stagedConversionParams,
     preview: stagedConversionPreview,
-    // The 202 says whether the invoice date's period is open, as the MCP tool's staging does.
-    extras: (_input, preview) => (typeof preview.invoice_date === 'string' ? { periodDate: preview.invoice_date } : {}),
+    // The 202 says whether the invoice date's period is open, as the MCP tool's
+    // staging does, and the card carries the dry run's warnings (a line on a
+    // balance sheet account).
+    extras: (_input, preview) => ({
+      ...previewWarningsNote(preview),
+      ...(typeof preview.invoice_date === 'string' ? { periodDate: preview.invoice_date } : {}),
+    }),
   },
   run: async (ctx, { inbox_item_id, ...body }, { dryRun }) => {
     // The cross-field rules (treatment vs VAT rate, periodisering dates) are
@@ -764,6 +770,7 @@ export const inboxItemsConvertToSupplierInvoice = defineOperation({
         inbox_item_id: outcome.data.inbox_item_id,
         ...(outcome.data.stated_period ? { stated_period: outcome.data.stated_period } : {}),
       },
+      ...(outcome.warnings && outcome.warnings.length > 0 ? { warnings: outcome.warnings } : {}),
     }
   },
 })

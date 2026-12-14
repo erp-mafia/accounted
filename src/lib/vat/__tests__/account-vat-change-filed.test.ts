@@ -14,8 +14,9 @@ vi.mock('@/lib/reports/vat-declaration', async (importOriginal) => ({
 
 const { listVatFilings } = await import('../filing-record-store')
 const { fetchVatAccountTotals } = await import('@/lib/reports/vat-declaration')
-const { accountVatChangeFiledWarning, editTouchesDeclarationReading } = await import('../account-vat-change-filed')
-const { declarationReadingOfAccount } = await import('@/lib/reports/vat-revenue-accounts')
+const { accountVatChangeFiledWarning, declarationReadingOfAccount, editTouchesDeclarationReading } = await import(
+  '../account-vat-change-filed'
+)
 
 const COMPANY = '00000000-0000-4000-8000-00000000c001'
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), child: vi.fn() } as never
@@ -84,6 +85,35 @@ describe('declarationReadingOfAccount', () => {
   it('stays when a cost account without a momskod gets another booking rate', () => {
     const cost = { ...SALES, account_number: '5410', account_name: 'Förbrukningsinventarier', account_class: 5, default_vat_rate: 0.25 }
     expect(declarationReadingOfAccount(cost)).toBe(declarationReadingOfAccount({ ...cost, default_vat_rate: 0.12 }))
+  })
+
+  it('stays when a momskod lands the account in the ruta BAS already reads it in', () => {
+    const bas3001 = { ...SALES, account_number: '3001', account_name: 'Försäljning inom Sverige, 25 % moms', default_vat_rate: 0.25 }
+    expect(declarationReadingOfAccount(bas3001)).toBe(
+      declarationReadingOfAccount({ ...bas3001, default_vat_treatment: 'standard_25' }),
+    )
+    const vat2611 = { ...SALES, account_number: '2611', account_name: 'Utgående moms 25 %', account_class: 2 }
+    expect(declarationReadingOfAccount(vat2611)).toBe(declarationReadingOfAccount({ ...vat2611, vat_box: '10' }))
+  })
+
+  it('stays when only the momssats of a ruta 05 account changes: the rate splits no filed ruta', () => {
+    const sales = { ...SALES, account_number: '3010', default_vat_treatment: 'standard_25', default_vat_rate: 0.25 }
+    expect(declarationReadingOfAccount(sales)).toBe(declarationReadingOfAccount({ ...sales, default_vat_rate: 0.12 }))
+  })
+
+  it('moves when a momskod sends the account to another ruta', () => {
+    const bas3001 = { ...SALES, account_number: '3001', account_name: 'Försäljning inom Sverige, 25 % moms', default_vat_rate: 0.25 }
+    expect(declarationReadingOfAccount(bas3001)).not.toBe(
+      declarationReadingOfAccount({ ...bas3001, default_vat_treatment: 'export_goods', default_vat_rate: 0 }),
+    )
+    const vat2611 = { ...SALES, account_number: '2611', account_name: 'Utgående moms 25 %', account_class: 2 }
+    expect(declarationReadingOfAccount(vat2611)).not.toBe(declarationReadingOfAccount({ ...vat2611, vat_box: '30' }))
+  })
+
+  it('moves when the momssats of a VMB account moves its margin to another group', () => {
+    const vmb = { ...SALES, account_number: '3211', account_name: 'Försäljning positiv VMB 25 %', default_vat_treatment: 'vmb', default_vat_rate: 0.25 }
+    expect(declarationReadingOfAccount(vmb)).toContain('ruta07')
+    expect(declarationReadingOfAccount(vmb)).not.toBe(declarationReadingOfAccount({ ...vmb, default_vat_rate: 0.12 }))
   })
 })
 
