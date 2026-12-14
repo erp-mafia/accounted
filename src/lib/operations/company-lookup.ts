@@ -46,7 +46,9 @@ const RegisteredCompany = z.object({
     .nullable()
     .describe('The räkenskapsår of the latest closed period, as MM-DD; null before the first one closes.'),
   registration_date: z.string().nullable().describe('YYYY-MM-DD the company was registered.'),
-  sni_codes: z.array(z.object({ code: z.string(), name: z.string() })).describe('Industry codes (SNI 2007), in the register\'s order.'),
+  sni_codes: z
+    .array(z.object({ code: z.string(), name: z.string() }))
+    .describe('Industry codes in the register\'s order: SNI 2025, or SNI 2007 for a company the register lists no SNI 2025 code for.'),
 })
 
 type RegisteredCompanyOut = z.infer<typeof RegisteredCompany>

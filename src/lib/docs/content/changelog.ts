@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Company lookup: SNI 2025 codes (2026-12)
+
+- **Fix: \`sni_codes\` lists the company's SNI 2025 codes** (2026-12-14). \`POST /companies/{companyId}/company-lookup\` and the MCP tool \`gnubok_lookup_company\` read only the SNI 2007 codes from the register, so a company that changed its codes after SNI 2025 replaced SNI 2007 got its old ones back. \`sni_codes\` now holds the SNI 2025 codes in the register's rank order, and the SNI 2007 codes only for a company the register lists no SNI 2025 code for. The shape is unchanged; the API version date is unchanged.
+
 ### Webhooks: deleting a webhook that has delivered events (2026-12)
 
 - **Fix: \`DELETE /webhooks/{id}\` deletes a webhook that has delivered events** (2026-12-14). As soon as one delivery to the webhook was \`delivered\` or \`dead\`, the delete answered \`400 VALIDATION_ERROR\` and the webhook stayed. It now answers \`204\`, and every delivery to the webhook is kept without its reference to the webhook, as the endpoint's reference says. Nothing else on the wire changed.

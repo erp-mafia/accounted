@@ -182,6 +182,24 @@ describe('TIC company profile (fetchCompanyProfile service)', () => {
     vi.clearAllMocks()
   })
 
+  it('carries the SNI 2025 codes when the document also lists the old SNI 2007 ones', async () => {
+    mockSearch.mockResolvedValue({
+      ...mockDoc,
+      sniCodes: [
+        { rank: 1, sni_2007Code: '62010', sni_2007Name: 'Dataprogrammering', sni_2007Section: 'J' },
+        { rank: 2, sni_2025Code: '85510', sni_2025Name: 'Sport- och fritidsutbildning', sni_2025Section: 'Q' },
+        { rank: 1, sni_2025Code: '62100', sni_2025Name: 'Dataprogrammering', sni_2025Section: 'K' },
+      ],
+    })
+    mockKeptSupplementary()
+
+    const data = await fetchProfile('556036-0793')
+    expect(data.sniCodes).toEqual([
+      { code: '62100', name: 'Dataprogrammering' },
+      { code: '85510', name: 'Sport- och fritidsutbildning' },
+    ])
+  })
+
   it('returns full profile on happy path', async () => {
     mockSearch.mockResolvedValue(mockDoc)
     mockKeptSupplementary()

@@ -69,11 +69,17 @@ export interface TICCompanyDocument {
   // Top-level fields the Lens search index already returns alongside the
   // company core. /lookup reads these directly instead of fanning out to
   // dedicated v2 endpoints: saves 5 calls per invocation.
+  // One entry per code in the classification it is registered in: SNI 2007
+  // entries carry sni_2007*, SNI 2025 entries sni_2025*, each list ranked
+  // from 1. Read through currentSniCodes (lib/sni-codes.ts).
   sniCodes?: Array<{
     rank?: number
     sni_2007Code?: string
     sni_2007Name?: string
     sni_2007Section?: string
+    sni_2025Code?: string
+    sni_2025Name?: string
+    sni_2025Section?: string
   }>
   bankAccounts?: Array<{
     accountNumber?: string | number

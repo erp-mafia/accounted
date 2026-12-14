@@ -10,6 +10,7 @@ import {
 import type { TICCompanyProfile, TICFinancialReportSummary } from './tic-types'
 import { pickCompanyName, registrationDateToMs } from './lookup'
 import { isLensDocumentCeased } from './lens-status'
+import { currentSniCodes } from './sni-codes'
 import type { TicCallContext } from '@/lib/tic-budget/budget'
 
 /**
@@ -99,13 +100,7 @@ export async function buildCompanyProfile(
       bic: null,
     }))
 
-  // SNI codes from search-doc (`sniCodes` array with `sni_2007Code`).
-  const sniCodes = (doc.sniCodes ?? [])
-    .filter((s) => s.sni_2007Code)
-    .map((s) => ({
-      code: s.sni_2007Code ?? '',
-      name: s.sni_2007Name ?? '',
-    }))
+  const sniCodes = currentSniCodes(doc.sniCodes)
 
   const email = doc.emailAddresses?.[0]?.emailAddress ?? null
 
