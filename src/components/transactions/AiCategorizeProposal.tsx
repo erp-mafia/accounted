@@ -11,6 +11,7 @@ import { useAssistantReadsAvailable } from '@/contexts/CompanyContext'
 import { getAccountName } from '@/lib/bookkeeping/client-account-names'
 import { firstSentence, readLeavesMomsUnknown, type AssistantRead } from '@/lib/agent/categorize/read-shape'
 import { UNKNOWN_VAT_REVIEW_TREATMENT } from '@/lib/bookkeeping/proposal'
+import { groupForAccount } from '@/lib/bookkeeping/template-groups'
 import type { ReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
 import type { TransactionCategory, VatTreatment } from '@/types'
 
@@ -66,6 +67,12 @@ interface Props {
   onProposal?: (meta: AiProposalMeta) => void
   /** The stored read the list already has: shown at once, no fetch. */
   initial?: AssistantRead | null
+  /**
+   * The row's money is already booked as revenue (a clearing proposal: a
+   * payout of sales booked on 1686): a pick that books it as revenue again
+   * is neither shown nor taken.
+   */
+  hideRevenuePick?: boolean
 }
 
 /** The pick a read carries, complete enough to open a review on; null when the assistant found nothing. */
@@ -83,6 +90,11 @@ export function pickFromRead(read: AssistantRead): AssistantPick | null {
     category: read.category,
     label,
   }
+}
+
+/** The pick books the row as revenue (a class 3 account). */
+export function picksRevenue(pick: Pick<AssistantPick, 'account'>): boolean {
+  return groupForAccount(pick.account) === 'revenue'
 }
 
 /** Where the read came from, for the calibration sample logged on book. */
@@ -123,6 +135,7 @@ export default function AiCategorizeProposal({
   onTake,
   onProposal,
   initial = null,
+  hideRevenuePick = false,
 }: Props) {
   const t = useTranslations('tx_quick_review')
   const { identity } = useAgentSheet()
@@ -170,9 +183,10 @@ export default function AiCategorizeProposal({
     // Only a pick with something behind it (a candidate, or a confident model
     // read) fills the dialog on its own; a low guess waits for the person.
     if (!autoApply || takenRef.current === pick.account || read.confidence < 0.5) return
+    if (hideRevenuePick && picksRevenue(pick)) return
     takenRef.current = pick.account
     onTake(pick, { auto: true })
-  }, [state, autoApply, onTake, onProposal])
+  }, [state, autoApply, hideRevenuePick, onTake, onProposal])
 
   const line = LINE_CLASS
   const mark = <AgentAvatar avatarId={identity.avatarId} size="xs" className="h-4 w-4 flex-none" alt="" />
@@ -194,6 +208,8 @@ export default function AiCategorizeProposal({
       {expanded ? t('ai_less') : t('ai_more')}
     </button>
   ) : null
+
+  if (pick && hideRevenuePick && picksRevenue(pick)) return null
 
   if (!pick) {
     return (

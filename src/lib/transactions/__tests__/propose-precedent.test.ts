@@ -326,6 +326,21 @@ describe('switch on: the earlier booking leads where no rule proposes', () => {
   it('a clearing proposal still leads above it', async () => {
     // Money in: the rows a clearing proposer is asked about.
     const payout = bankRow('tx-nordverk', 'Nordverk', { amount: 500 })
+    const transfer = earlier([line('1930', 500, 0), line('2893', 0, 500)], { amount: 500 })
+    const clearing: BookingProposal = {
+      ...accountProposal({ id: 'clearing:pos:card', source: 'clearing', account: '1686', label: 'Kort från kassan', category: 'income_other', vat_treatment: 'exempt', amount: 500, confidence: 0.9 }),
+      requires_review: true,
+    }
+    clearingPropose.mockResolvedValue(new Map([['tx-nordverk', clearing]]))
+    const { list } = await propose({ booked: { Nordverk: [transfer] } }, [payout])
+    expect(list.map((p) => [p.source, p.template_id])).toEqual([
+      ['clearing', 'clearing:pos:card'],
+      ['precedent', 'precedent:2893'],
+    ])
+  })
+
+  it('an earlier booking as revenue leaves a row a clearing proposal leads: the money is already booked as sales', async () => {
+    const payout = bankRow('tx-nordverk', 'Nordverk', { amount: 500 })
     const sale = earlier([line('1930', 500, 0), line('3001', 0, 400), line('2611', 0, 100)], { amount: 500 })
     const clearing: BookingProposal = {
       ...accountProposal({ id: 'clearing:pos:card', source: 'clearing', account: '1686', label: 'Kort från kassan', category: 'income_other', vat_treatment: 'exempt', amount: 500, confidence: 0.9 }),
@@ -333,10 +348,7 @@ describe('switch on: the earlier booking leads where no rule proposes', () => {
     }
     clearingPropose.mockResolvedValue(new Map([['tx-nordverk', clearing]]))
     const { list } = await propose({ booked: { Nordverk: [sale] } }, [payout])
-    expect(list.map((p) => [p.source, p.template_id])).toEqual([
-      ['clearing', 'clearing:pos:card'],
-      ['precedent', 'precedent:3001'],
-    ])
+    expect(list.map((p) => [p.source, p.template_id])).toEqual([['clearing', 'clearing:pos:card']])
   })
 
   it('asks the books once for all the rows, and only about rows no rule answers', async () => {
