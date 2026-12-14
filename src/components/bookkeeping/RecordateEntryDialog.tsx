@@ -10,6 +10,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog'
+import { submitOnEnter } from '@/components/ui/dialog-keyboard'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
@@ -107,7 +108,9 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
   const today = todayIsoStockholm()
   const movingIntoPast = dateChanged && newDate < today
 
-  const canSubmit = dateChanged && targetOpen && !isSubmitting
+  // previewLoading: while the check for the date on screen has not answered,
+  // `preview` still holds the previous date's answer, so nothing moves.
+  const canSubmit = dateChanged && targetOpen && !previewLoading && !isSubmitting
 
   async function handleSubmit(allowDeepChain = false) {
     if (!canSubmit) return
@@ -162,7 +165,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="form">
+      <DialogContent size="form" onKeyDown={(e) => submitOnEnter(e, () => void handleSubmit(), canSubmit)}>
         <DialogHeader>
           {/* Convention 7: the how-it-works copy lives behind the "?", not in
               the dialog flow. */}

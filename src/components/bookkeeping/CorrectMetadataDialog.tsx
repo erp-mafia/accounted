@@ -10,6 +10,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog'
+import { submitOnEnter } from '@/components/ui/dialog-keyboard'
 import { Button } from '@/components/ui/button'
 import RattelseExplainer from '@/components/bookkeeping/RattelseExplainer'
 import { Input } from '@/components/ui/input'
@@ -116,7 +117,7 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="confirm">
+      <DialogContent size="confirm" onKeyDown={(e) => submitOnEnter(e, handleSubmit, hasChange && !isSubmitting)}>
         <DialogHeader>
           {/* Convention 7: the how-it-works copy lives behind the "?", not in
               the dialog flow. */}

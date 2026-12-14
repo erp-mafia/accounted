@@ -281,7 +281,11 @@ export function KonteringLinesEditor({
   }
 
   return (
-    <div className={cn('space-y-2', KONTERING_ICON_WIDTH_CLASS, extraColumn && KONTERING_EXTRA_CONTAINER_CLASS)}>
+    <div
+      // Plain Enter in the rows stays the editor's own: a dialog's Enter never books from here (components/ui/dialog-keyboard.ts).
+      data-kontering-lines=""
+      className={cn('space-y-2', KONTERING_ICON_WIDTH_CLASS, extraColumn && KONTERING_EXTRA_CONTAINER_CLASS)}
+    >
       {header && (
         <div
           aria-hidden="true"

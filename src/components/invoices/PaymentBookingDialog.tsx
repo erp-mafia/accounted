@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { submitOnEnter } from '@/components/ui/dialog-keyboard'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -368,6 +369,10 @@ export default function PaymentBookingDialog({
 
   const handleSubmit = () => submit(false)
   const handleForceSubmit = () => submit(true)
+  // Enter presses the primary (submitOnEnter); past the duplicate warning
+  // only a press of "Bokför ändå" books.
+  const showsDuplicates = !!duplicateCandidates && duplicateCandidates.length > 0
+  const canSubmit = !showsDuplicates && tab === 'new' && isBalanced && isInitialized && !isSubmitting
 
   const handleLinkExisting = (transactionId: string) => {
     onOpenChange(false)
@@ -376,7 +381,7 @@ export default function PaymentBookingDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="wide">
+      <DialogContent size="wide" onKeyDown={(e) => submitOnEnter(e, handleSubmit, canSubmit)}>
         <DialogHeader>
           <DialogTitle>
             {/* data-ph-mask: the invoice number is user data */}
