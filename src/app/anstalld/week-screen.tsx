@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ChevronLeftIcon, ChevronRightIcon } from '@/components/icons'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { roundOre } from '@/lib/money'
+import { isSwedishHolidayISO } from '@/lib/tax/swedish-holidays'
 import { cn } from '@/lib/utils'
 import { addDays, dayInWords, isoWeekNumber, mondayOf } from './days'
 import { BottomBar, PHONE_BUTTON, PHONE_FIELD, PHONE_LEAD, PHONE_PRESS, PHONE_TEXT, PhoneNotice, PhoneTitle, QuietRow } from './phone'
@@ -15,9 +17,12 @@ import { draftFromEarlier, draftHours, emptyDay, needsRest, reportOf, reportWork
 const RESTS = [0, 30, 45, 60]
 
 /**
- * The week's worked time on one screen. Each day opens filled in as the
- * same weekday was last reported, so a week like the last one is confirmed
- * with one press, and only a day that differs is touched. A day is filled
+ * The week's worked time on one screen. In this week, each day opens filled
+ * in as the same weekday was last reported, so a week like the last one is
+ * confirmed with one press, and only a day that differs is touched. Nothing
+ * is filled in for a day the person did not ordinarily work: a public
+ * holiday, a day with an absence report, a day in an earlier week (what was
+ * left unreported there was left on purpose). A day is filled
  * in by when the person began and ended and how long the break was: the
  * hours are counted. Days already sent are shown as sent; days that have not
  * come yet cannot be sent. Each day is one report to the employer
@@ -29,6 +34,7 @@ export function WeekScreen({
   today,
   reports,
   away,
+  prefill,
   monday: openOn,
   onSent,
   onChanged,
@@ -38,8 +44,10 @@ export function WeekScreen({
   today: string
   /** The person's own worked-time reports, as the page read them. */
   reports: WorkedReport[]
-  /** The days the person is reported away for the whole day, with what the absence is called: such a day opens as a day off. */
+  /** The days an absence report stands for, whole or part, with what the absence is called: such a day opens as a day off. */
   away: Record<string, string>
+  /** Whether days may open filled in: not while the page could not read the absence reports. */
+  prefill: boolean
   /** The Monday of the week to open on; this week when absent. */
   monday?: string
   /** The week was sent: back to the start page. */
@@ -59,15 +67,17 @@ export function WeekScreen({
   const [problems, setProblems] = useState<string[]>([])
 
   const days = Array.from({ length: 7 }, (_, index) => addDays(monday, index))
-  // A day the person is reported away for is not filled in as worked: they say so themselves if they did work.
-  const draftOf = (day: string): DayDraft => edited[day] ?? (away[day] ? emptyDay() : draftFromEarlier(reports, day))
+  // Only this week opens filled in, and never a day the person is reported
+  // away for or a public holiday: they say so themselves if they did work.
+  const fillsIn = (day: string) => prefill && monday === mondayOf(today) && !away[day] && !isSwedishHolidayISO(day)
+  const draftOf = (day: string): DayDraft => edited[day] ?? (fillsIn(day) ? draftFromEarlier(reports, day) : emptyDay())
   const change = (day: string, patch: Partial<DayDraft>) => setEdited((all) => ({ ...all, [day]: { ...draftOf(day), ...patch } }))
   /** The days of this week that can be sent now: not sent already, not ahead of today, and counted. */
   const ready = days
     .filter((day) => day <= today && !reportOf(reports, day))
     .map((day) => ({ day, draft: draftOf(day), hours: draftHours(draftOf(day)) }))
     .filter((entry): entry is { day: string; draft: DayDraft; hours: number } => entry.hours !== null)
-  const total = Math.round(ready.reduce((sum, entry) => sum + entry.hours, 0) * 100) / 100
+  const total = roundOre(ready.reduce((sum, entry) => sum + entry.hours, 0))
   const prefilled = days.some((day) => !edited[day] && day <= today && !reportOf(reports, day) && draftHours(draftOf(day)) !== null)
   const weekendShown = weekendOpen || days.slice(5).some((day) => reportOf(reports, day) || draftHours(draftOf(day)) !== null || needsRest(draftOf(day)))
 
@@ -113,7 +123,10 @@ export function WeekScreen({
     const draft = draftOf(from)
     setEdited((all) => {
       const next = { ...all }
-      for (const day of days.slice(0, 5)) if (day !== from && day <= today && !reportOf(reports, day)) next[day] = { ...draft }
+      for (const day of days.slice(0, 5)) {
+        // Not a day already sent, a day to come, a day the person is reported away for, or a public holiday.
+        if (day !== from && day <= today && !reportOf(reports, day) && !away[day] && !isSwedishHolidayISO(day)) next[day] = { ...draft }
+      }
       return next
     })
     setOpen(null)
@@ -182,7 +195,7 @@ export function WeekScreen({
                           ? t('week_times', { start: draft.start, end: draft.end })
                           : hours !== null
                             ? t('row_hours', { hours })
-                            : (away[day] ?? t('week_off'))}
+                            : (away[day] ?? (isSwedishHolidayISO(day) ? t('week_holiday') : t('week_off')))}
                 </span>
                 <span className="shrink-0 text-right text-sm tabular-nums text-muted-foreground">
                   {sent ? (sent.status === 'approved' ? t('status_approved') : t('week_sent')) : !ahead && hours !== null && draft.start ? t('row_hours', { hours }) : ''}

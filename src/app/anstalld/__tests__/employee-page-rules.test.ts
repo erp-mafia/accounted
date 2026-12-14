@@ -51,8 +51,12 @@ describe('a day of worked time', () => {
     expect(draftHours({ start: '08:00', end: '12:15', rest: 0, hoursOnly: '' })).toBe(4.25)
   })
 
-  it('takes an end at or before the start as the next day: a night shift', () => {
+  it('takes an end before the start as the next day: a night shift', () => {
     expect(draftHours({ start: '22:00', end: '06:00', rest: 30, hoursOnly: '' })).toBe(7.5)
+  })
+
+  it('takes the same time twice as no shift, never as a whole day and night', () => {
+    expect(draftHours({ start: '08:00', end: '08:00', rest: 30, hoursOnly: '' })).toBeNull()
   })
 
   it('does not count times until the break is said, and says so', () => {
@@ -137,10 +141,24 @@ describe('sick or vab, and the question the day after', () => {
 
   it('asks about a report that ended yesterday, or before a weekend, and not one long past', () => {
     expect(absenceJustEnded([monday], '2026-12-15')?.id).toBe(monday.id)
-    // Sick on Friday, opened on Monday.
+    // Sick on Friday, opened on Monday; sick on Thursday, opened on Monday.
     const friday = away({ date_from: '2026-12-11', date_to: '2026-12-11' })
     expect(absenceJustEnded([friday], '2026-12-14')?.id).toBe(friday.id)
-    expect(absenceJustEnded([friday], '2026-12-15')).toBeNull()
+    const thursday = away({ date_from: '2026-12-10', date_to: '2026-12-10' })
+    expect(absenceJustEnded([thursday], '2026-12-14')?.id).toBe(thursday.id)
+    expect(absenceJustEnded([thursday], '2026-12-15')).toBeNull()
+  })
+
+  it('asks nothing when the days since are accounted for: another absence, or worked time reported', () => {
+    // On vacation today, after a sick Friday.
+    const friday = away({ date_from: '2026-12-11', date_to: '2026-12-11' })
+    const vacation = away({ date_from: '2026-12-14', date_to: '2026-12-18', absence_type: 'vacation' })
+    expect(absenceJustEnded([friday, vacation], '2026-12-14')).toBeNull()
+    // Sick on Wednesday, worked on Thursday, asked on Friday: the person has been back.
+    const wednesday = away({ date_from: '2026-12-16', date_to: '2026-12-16' })
+    expect(absenceJustEnded([wednesday], '2026-12-18', ['2026-12-17'])).toBeNull()
+    // Worked time on a day before the report ended says nothing about being back.
+    expect(absenceJustEnded([wednesday], '2026-12-17', ['2026-12-15'])?.id).toBe(wednesday.id)
   })
 
   it('asks nothing while a report covers today, and asks about the latest when several ended', () => {

@@ -21,24 +21,25 @@ export interface AbsenceReport {
   created_at: string
 }
 
-type Answer = { ok: true } | { ok: false; body: unknown; status: number }
+type Refused = { ok: false; body: unknown; status: number }
 
 const url = (employmentId: string) => `/api/account/employments/${employmentId}/absence-requests`
 
 export async function reportAbsence(
   employmentId: string,
   report: { date_from: string; date_to: string; absence_type: AbsenceType; hours_per_day: number | null; note?: string | null },
-): Promise<Answer> {
+): Promise<{ ok: true; report: AbsenceReport } | Refused> {
   const res = await fetch(url(employmentId), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ note: null, ...report }),
   })
-  if (res.ok) return { ok: true }
-  return { ok: false, body: await res.json().catch(() => null), status: res.status }
+  const body = (await res.json().catch(() => null)) as { data?: AbsenceReport } | null
+  if (res.ok && body?.data) return { ok: true, report: body.data }
+  return { ok: false, body, status: res.status }
 }
 
-export async function withdrawAbsence(employmentId: string, reportId: string): Promise<Answer> {
+export async function withdrawAbsence(employmentId: string, reportId: string): Promise<{ ok: true } | Refused> {
   const res = await fetch(`${url(employmentId)}/${reportId}`, { method: 'DELETE' })
   if (res.ok) return { ok: true }
   return { ok: false, body: await res.json().catch(() => null), status: res.status }
@@ -52,16 +53,29 @@ export function absenceCovering(reports: AbsenceReport[], day: string): AbsenceR
   return reports.find((report) => stands(report) && sickOrVab(report) && report.date_from <= day && day <= report.date_to) ?? null
 }
 
+/** The absence that stands for the day, of any kind. */
+const awayOn = (reports: AbsenceReport[], day: string): boolean =>
+  reports.some((report) => stands(report) && report.date_from <= day && day <= report.date_to)
+
 /**
- * The sick or vab report that ended on one of the last few days, when none
- * covers today: the person may be back, or still away. Three days back, so a
- * weekend between is bridged.
+ * The sick or vab report that ended on one of the last few days, when the
+ * person may be back or still away: the page then asks. Four days back, so
+ * a Thursday is asked about on the Monday. Nothing is asked when the days
+ * since are accounted for already: an absence of any kind stands for today
+ * or a day between, or a day since has worked time reported (the person has
+ * evidently been back). So answering "still away" can report every day
+ * since the report ended without writing over anything.
  */
-export function absenceJustEnded(reports: AbsenceReport[], today: string): AbsenceReport | null {
-  if (absenceCovering(reports, today)) return null
-  const earliest = addDays(today, -3)
-  const ended = reports.filter((report) => stands(report) && sickOrVab(report) && report.date_to < today && report.date_to >= earliest)
-  return ended.sort((a, b) => (a.date_to < b.date_to ? 1 : -1))[0] ?? null
+export function absenceJustEnded(reports: AbsenceReport[], today: string, workedDays: readonly string[] = []): AbsenceReport | null {
+  const earliest = addDays(today, -4)
+  const ended = reports
+    .filter((report) => stands(report) && sickOrVab(report) && report.date_to < today && report.date_to >= earliest)
+    .sort((a, b) => (a.date_to < b.date_to ? 1 : -1))[0]
+  if (!ended) return null
+  for (let day = addDays(ended.date_to, 1); day <= today; day = addDays(day, 1)) {
+    if (awayOn(reports, day) || workedDays.includes(day)) return null
+  }
+  return ended
 }
 
 /**

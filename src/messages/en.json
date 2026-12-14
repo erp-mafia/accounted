@@ -26386,7 +26386,13 @@
     "week_withdraw": "Undo this day",
     "week_total": "{count, plural, one {# day} other {# days}} to send, {hours} h.",
     "week_nothing": "Nothing to send yet.",
-    "week_send": "Right, send to {company}"
+    "week_send": "Right, send to {company}",
+    "away_part_invalid": "Give hours between 0 and 24.",
+    "away_part_kept": "That could not be changed: {reason} Your report for the whole day stands.",
+    "away_lost": "The report was removed but the new one could not be sent. You are not reported right now: report again.",
+    "away_period": "The report is for {period}.",
+    "away_open_report": "Show the report",
+    "week_holiday": "public holiday"
   },
   "employee_expenses": {
     "mode": "Expenses",

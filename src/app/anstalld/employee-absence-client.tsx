@@ -16,6 +16,7 @@ import { signOutAndNavigate } from '@/lib/auth/session-client'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { INBOX_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { roundOre } from '@/lib/money'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { absenceCovering, absenceJustEnded, reportAbsence, sickSince, withdrawAbsence, type AbsenceReport } from './absence'
 import { AwayScreen } from './away-screen'
@@ -26,7 +27,7 @@ import { BackRow, BottomBar, PHONE_BAR_ROOM, PHONE_BUTTON, PHONE_LEAD, PHONE_PRE
 import { ReceiptScreen } from './receipt-screen'
 import { loadExpenseReports, readingNow, sendReceipt, shownAmount, withdrawReceipt, type ExpenseReport, type ReceiptRefusal } from './receipts'
 import { WeekScreen } from './week-screen'
-import type { WorkedReport } from './worked'
+import { workedDaysOf, type WorkedReport } from './worked'
 
 interface Employment {
   id: string
@@ -74,7 +75,7 @@ function workedWeeks(days: WorkedReport[]): Array<{ monday: string; number: numb
       monday,
       number: isoWeekNumber(monday),
       days: inWeek,
-      hours: Math.round(inWeek.reduce((sum, day) => sum + Number(day.hours), 0) * 100) / 100,
+      hours: roundOre(inWeek.reduce((sum, day) => sum + Number(day.hours), 0)),
       sentAt: inWeek.reduce((latest, day) => (day.created_at > latest ? day.created_at : latest), ''),
     }))
     .sort((a, b) => (a.monday < b.monday ? 1 : -1))
@@ -112,6 +113,12 @@ export function EmployeeAbsenceClient() {
   // What the person has sent in, by kind. A kind that could not be read is
   // left out of the list: the rest of the page works without it.
   const [absence, setAbsence] = useState<AbsenceReport[]>([])
+  /**
+   * The absence reports could not be read. The page then does not know
+   * whether the person is reported away: nothing is said with one press and
+   * no day of the week opens filled in until they are read.
+   */
+  const [absenceFailed, setAbsenceFailed] = useState(false)
   const today = todayIsoStockholm()
   /** The ended sick or vab reports the person has said they are back from, kept on this phone. */
   const [backFrom, setBackFrom] = useState<string[]>(() => {
@@ -190,6 +197,7 @@ export function EmployeeAbsenceClient() {
     ])
     if (seq !== loadSeq.current) return
     setAbsence(absenceBody?.data ?? [])
+    setAbsenceFailed(absenceBody === null)
     setWorked(workedBody?.data ?? [])
     setPayInputs(payBody ? { reports: payBody.data, payTypes: payBody.pay_types, failed: false } : { reports: [], payTypes: [], failed: true })
     // The receipts as they were read, unless the page changed one meanwhile: the next read has those.
@@ -465,7 +473,9 @@ export function EmployeeAbsenceClient() {
 
   // ---- sick or vab: for today, and a question the day after ----
   const awayToday = absenceCovering(absence, today)
-  const awayEnded = absenceJustEnded(absence, today)
+  const awayEnded = absenceFailed ? null : absenceJustEnded(absence, today, workedDaysOf(worked))
+  /** A report the page itself just made, held at once: the start page never offers the same press twice. */
+  const holdAbsence = (report: AbsenceReport) => setAbsence((rows) => [report, ...rows.filter((row) => row.id !== report.id)])
   const askBack = awayEnded && !backFrom.includes(awayEnded.id) ? awayEnded : null
   const sickFrom = awayToday?.absence_type === 'sick' ? sickSince(absence, today) : null
   // A läkarintyg is asked for from the eighth day of a sick period.
@@ -490,6 +500,7 @@ export function EmployeeAbsenceClient() {
         absence_type: report.absence_type,
         hours_per_day: null,
       })
+      if (result.ok) holdAbsence(result.report)
       setNotice(result.ok ? t('sent_to', { company }) : getErrorMessage(result.body, { statusCode: result.status, locale }))
       reload()
     } catch (error) {
@@ -498,10 +509,10 @@ export function EmployeeAbsenceClient() {
       setBusy(false)
     }
   }
-  /** The days of a whole-day absence that stands, with what it is called: the week of worked time opens those as days off. */
+  /** The days an absence that stands covers, whole or part, with what it is called: the week of worked time fills none of them in. */
   const awayDays: Record<string, string> = {}
   for (const report of absence) {
-    if (report.status === 'withdrawn' || report.status === 'rejected' || report.hours_per_day !== null) continue
+    if (report.status === 'withdrawn' || report.status === 'rejected') continue
     for (const day of daysBetween(report.date_from, report.date_to)) awayDays[day] = typeLabel(report.absence_type)
   }
   const shownAbsence = screen.name === 'absence' ? (absence.find((report) => report.id === screen.id) ?? null) : null
@@ -580,8 +591,16 @@ export function EmployeeAbsenceClient() {
             </div>
           )}
 
-          {/* Then where being sick or home with a sick child stands: today, or whether the person is back. */}
-          {!waitingQuestion && awayToday && (
+          {/* Where being sick or home with a sick child stands: today, or whether the person is back. Shown beside a receipt's question, never instead of it. */}
+          {absenceFailed && (
+            <PhoneNotice alert>
+              {tAbsence('load_failed')}
+              <Button size="lg" variant="outline" className={cn(PHONE_BUTTON, 'mt-3')} onClick={reload}>
+                {t('retry')}
+              </Button>
+            </PhoneNotice>
+          )}
+          {awayToday && (
             <div className="mt-4 animate-rise rounded-lg border-hairline p-4">
               <div className="text-base font-medium text-strong">{awayToday.absence_type === 'vab' ? t('away_today_vab') : t('away_today_sick')}</div>
               <div className={PHONE_LEAD}>{t('away_card_lead')}</div>
@@ -593,7 +612,7 @@ export function EmployeeAbsenceClient() {
               )}
             </div>
           )}
-          {!waitingQuestion && askBack && (
+          {askBack && (
             <div className="mt-4 animate-rise rounded-lg border-hairline p-4">
               <div className="text-base font-medium text-strong">{t('back_title')}</div>
               <div className={PHONE_LEAD}>
@@ -613,7 +632,7 @@ export function EmployeeAbsenceClient() {
           )}
 
           <div className="mt-5 flex flex-col gap-2">
-            {!awayToday && (
+            {!awayToday && !absenceFailed && (
               <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'away' })}>
                 {t('action_sick')}
               </Button>
@@ -713,7 +732,11 @@ export function EmployeeAbsenceClient() {
             company={company}
             today={today}
             absence={absence}
+            period={absencePeriod}
+            onReported={holdAbsence}
             onSent={(message) => home(message)}
+            onChanged={reload}
+            onOpenReport={(report) => go({ name: 'absence', id: report.id })}
             onOtherDay={(kind) => go({ name: 'leave', kind })}
           />
         </PhoneScreen>
@@ -784,6 +807,7 @@ export function EmployeeAbsenceClient() {
             today={today}
             reports={worked}
             away={awayDays}
+            prefill={!absenceFailed}
             monday={screen.monday}
             onSent={(message) => home(message)}
             onChanged={reload}

@@ -1,4 +1,4 @@
-import { parseDecimalInput } from '@/lib/money'
+import { parseDecimalInput, roundOre } from '@/lib/money'
 import { addDays, minutesOf } from './days'
 
 /**
@@ -35,30 +35,34 @@ export interface DayDraft {
 
 export const emptyDay = (): DayDraft => ({ start: '', end: '', rest: null, hoursOnly: '' })
 
-const round2 = (value: number) => Math.round(value * 100) / 100
-
 /**
  * The hours a filled-in day comes to: the time between start and end less
- * the break (an end at or before the start is the next day), or the hours
- * given alone. Null for a day off, and for a day that is not ready: times
- * without a break said, or hours that are none.
+ * the break (an end before the start is the next day), or the hours given
+ * alone, in hundredths of an hour. Null for a day off, and for a day that is
+ * not ready: times without a break said, the same time twice, or hours that
+ * are none.
  */
 export function draftHours(draft: DayDraft): number | null {
   if (draft.start && draft.end) {
     if (draft.rest === null) return null
     const span = minutesOf(draft.end) - minutesOf(draft.start)
+    // The same time twice is no shift: it is not taken as a whole day and night.
+    if (span === 0) return null
     const minutes = (span > 0 ? span : span + 24 * 60) - draft.rest
-    return minutes > 0 ? round2(minutes / 60) : null
+    return minutes > 0 ? roundOre(minutes / 60) : null
   }
   if (draft.hoursOnly.trim() === '') return null
   const hours = parseDecimalInput(draft.hoursOnly)
-  return hours !== null && hours > 0 && hours <= 24 ? round2(hours) : null
+  return hours !== null && hours > 0 && hours <= 24 ? roundOre(hours) : null
 }
 
 /** Times are given but the break is not said yet: the day cannot be counted. */
 export const needsRest = (draft: DayDraft): boolean => !!draft.start && !!draft.end && draft.rest === null
 
 const stands = (report: WorkedReport) => report.status === 'pending' || report.status === 'approving' || report.status === 'approved'
+
+/** The days that have a report that stands. */
+export const workedDaysOf = (reports: WorkedReport[]): string[] => reports.filter(stands).map((report) => report.work_date)
 
 /** The report that stands for the day, if any: a day is reported once. */
 export function reportOf(reports: WorkedReport[], day: string): WorkedReport | null {

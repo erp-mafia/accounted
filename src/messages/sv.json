@@ -26386,7 +26386,13 @@
     "week_withdraw": "Ångra den här dagen",
     "week_total": "{count, plural, one {# dag} other {# dagar}} att skicka, {hours} tim.",
     "week_nothing": "Inget att skicka än.",
-    "week_send": "Stämmer, skicka till {company}"
+    "week_send": "Stämmer, skicka till {company}",
+    "away_part_invalid": "Ange timmar mellan 0 och 24.",
+    "away_part_kept": "Det gick inte att ändra: {reason} Din anmälan för hela dagen står kvar.",
+    "away_lost": "Anmälan togs bort men den nya gick inte att skicka. Du är inte anmäld just nu: anmäl dig igen.",
+    "away_period": "Anmälan gäller {period}.",
+    "away_open_report": "Visa anmälan",
+    "week_holiday": "helgdag"
   },
   "employee_expenses": {
     "mode": "Utlägg",
