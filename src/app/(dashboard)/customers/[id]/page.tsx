@@ -175,7 +175,10 @@ export default function CustomerDetailPage({
   }, [id])
 
   async function fetchCustomer() {
-    setIsLoading(true)
+    // The skeleton is for the first load and for another customer. A refetch
+    // after an edit, an archive or restore, a merge or a party fact
+    // reconciles behind the card on screen, as the invoice page does.
+    if (!customer || customer.id !== id) setIsLoading(true)
     setRevealedPersonalNumber(null)
     try {
       const response = await fetch(`/api/customers/${id}`)
