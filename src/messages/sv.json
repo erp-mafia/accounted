@@ -22961,6 +22961,7 @@
     "digital_error_untimed": "Senaste kontakten med {provider} misslyckades. Vi försöker igen automatiskt.",
     "digital_sending": "Utskick av fakturor och lönebesked",
     "digital_sending_aria": "Utskick av fakturor och lönebesked via {provider}",
+    "digital_sending_price": "{price} per utskick, exkl. moms, faktureras i efterskott.",
     "digital_sending_failed": "Utskicken kunde inte ändras",
     "digital_sending_pending_title": "Väntar på {provider}",
     "digital_sending_pending": "Företaget skickar redan via {provider} genom en annan tjänst. Vi har bett {provider} om att Accounted också får skicka, och slår på utskicken så fort de godkänner.{provider, select, Kivra { Det brukar gå fort under kontorstid.} other {}}",
