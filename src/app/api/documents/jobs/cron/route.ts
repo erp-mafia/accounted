@@ -9,8 +9,8 @@ import { withAiDeadline } from '@/lib/ai/call-limit'
  * GET /api/documents/jobs/cron
  * Arkiv phase 3 worker, every minute: queues extract jobs for admitted
  * documents that never had one, then claims due document jobs (read,
- * classify, extract) one at a time and runs them until none is due or the
- * time budget is spent. Ticks may overlap; the claim skips locked rows, so no
+ * classify, extract) and runs them, WORKERS side by side, until none is due or
+ * the time budget is spent. Ticks may overlap; the claim skips locked rows, so no
  * job runs twice.
  */
 export const maxDuration = 300
@@ -30,6 +30,12 @@ const TIME_BUDGET_MS = 180_000
  * the 30 days to 2026-11-12, with nothing but the kill to stop it).
  */
 const MODEL_STOP_MS = 280_000
+/**
+ * Jobs run side by side in one run. A step mostly waits on the reader or the model, so one at a time left the run
+ * idle: busy runs got through a median of 31 jobs (p90 91) in their 180 s (production, 2026-12-13). The run's peak
+ * memory was at most 1.23 GB of the 2 GB provisioned over the week before; four documents at once keep it inside.
+ */
+const WORKERS = 4
 
 export const GET = withCronContext('documents.jobs', async (_request, ctx) => {
   const supabase = createServiceRoleClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
@@ -49,6 +55,7 @@ export const GET = withCronContext('documents.jobs', async (_request, ctx) => {
       runDocumentJobs(supabase, {
         worker: `cron:${process.env.VERCEL_DEPLOYMENT_ID ?? 'local'}`,
         deadlineAt: ctx.startedAt + TIME_BUDGET_MS,
+        workers: WORKERS,
       }),
     )
     ctx.log.info('document jobs', { backfilled, ...summary })
