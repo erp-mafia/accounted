@@ -113,6 +113,13 @@ interface SendInvoiceDialogProps {
   onInvoiceChanged?: () => void
 }
 
+/** The footer's left when the primary cannot go or did not: what, why, and the way to fix it where there is one. */
+interface FooterLine {
+  title: string | null
+  message: string
+  fix?: { label: string; href: string } | null
+}
+
 /** Refusals the dialog's body already states with their fix (the payee panel, the parties notice). */
 const REFUSALS_SHOWN_IN_BODY = new Set([
   'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING',
@@ -855,16 +862,39 @@ export default function SendInvoiceDialog({
   const createRefusalLine =
     !createRefusal || (createRefusal.kind === 'refused' && REFUSALS_SHOWN_IN_BODY.has(createRefusal.code))
       ? null
-      : preIssueRefusalText(createRefusal, {
-          shell: (key) => tShell(key),
-          editor: (key) => tEditor(key),
-          code: (code) => getUserErrorMessage({ error: { code } }, { locale, context: 'invoice' }),
-        })
+      : preIssueRefusalText(
+          createRefusal,
+          {
+            shell: (key) => tShell(key),
+            editor: (key) => tEditor(key),
+            code: (code) => getUserErrorMessage({ error: { code } }, { locale, context: 'invoice' }),
+          },
+          { withFix: true },
+        )
+  // The way forward beside it, as the editor's status line offers it: the
+  // date is changed in the invoice's editor, the VAT number under Moms och
+  // skatt by an owner or administrator (anyone else is asked to get it added).
+  const createRefusalFix =
+    createRefusalLine?.fix === 'date'
+      ? { label: tShell('status_date_fix'), href: `/invoices/${invoice.id}/edit` }
+      : createRefusalLine?.fix === 'seller_vat' && isCompanyAdmin
+        ? { label: tShell('status_seller_vat_add'), href: '/settings/tax' }
+        : null
+  const createRefusalFooter = createRefusalLine
+    ? {
+        title: createRefusalLine.title,
+        message:
+          createRefusalLine.fix === 'seller_vat' && !isCompanyAdmin
+            ? `${createRefusalLine.message} ${tShell('status_seller_vat_ask_admin')}`
+            : createRefusalLine.message,
+        fix: createRefusalFix,
+      }
+    : null
 
   // The footer's left (Stil v3): what the primary does, or why it failed. A
   // send that failed after this confirm created the invoice says so in the
   // editor's words: it is saved with its number and can be sent from here.
-  const footerError = submitError
+  const footerError: FooterLine | null = submitError
     ? createFailed
       ? { title: tDetail('finalize_failed_title'), message: submitError }
       : createdNumber
@@ -872,7 +902,7 @@ export default function SendInvoiceDialog({
         : { title: t(isCreditNote ? 'credit_send_failed_title' : isQuote ? 'send_quote_failed_title' : 'send_failed_title'), message: submitError }
     : mode === 'email' && recipientError
       ? { title: null, message: recipientError }
-      : createRefusalLine
+      : createRefusalFooter
   const sendConsequence = !isInitialized
     ? null
     : mode === 'email'
@@ -1287,6 +1317,17 @@ export default function SendInvoiceDialog({
           {footerError ? (
             <DialogConsequence role="alert" className="text-destructive">
               {footerError.title && <span className="font-medium">{footerError.title}.</span>} {footerError.message}
+              {footerError.fix && (
+                <>
+                  {' '}
+                  <Link
+                    href={footerError.fix.href}
+                    className="font-medium text-strong underline decoration-foreground/25 underline-offset-[3px] hover:decoration-foreground/60"
+                  >
+                    {footerError.fix.label}
+                  </Link>
+                </>
+              )}
             </DialogConsequence>
           ) : (
             consequence && (

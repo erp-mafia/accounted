@@ -135,4 +135,22 @@ describe('preIssueRefusalText: the editor sentences', () => {
       message: 'code:INVOICE_SEND_BUYER_ADDRESS_MISSING',
     })
   })
+
+  it('with a fix asked for, names it: the date, and the VAT number in the status line sentence', () => {
+    expect(preIssueRefusalText({ kind: 'date_lock', lock: 'locked_period' }, words, { withFix: true })).toEqual({
+      title: 'shell:toast_cannot_send_title',
+      message: 'shell:status_date_locked_period',
+      fix: 'date',
+    })
+    expect(preIssueRefusalText({ kind: 'refused', code: 'INVOICE_SEND_VAT_NUMBER_MISSING' }, words, { withFix: true })).toEqual({
+      title: 'shell:toast_cannot_send_title',
+      message: 'shell:status_seller_vat_missing',
+      fix: 'seller_vat',
+    })
+    // Without a place for a link the VAT refusal keeps its full sentence, which names where to add it.
+    expect(preIssueRefusalText({ kind: 'refused', code: 'INVOICE_SEND_VAT_NUMBER_MISSING' }, words)).toEqual({
+      title: 'shell:toast_cannot_send_title',
+      message: 'code:INVOICE_SEND_VAT_NUMBER_MISSING',
+    })
+  })
 })

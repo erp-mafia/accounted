@@ -64,10 +64,12 @@ export function savedDraftPreIssueRefusal(input: {
   })
 }
 
-/** The refusal as a person reads it: a title and the sentence under it. */
+/** The refusal as a person reads it: a title, the sentence under it, and the way to fix it where one is shown. */
 export interface PreIssueRefusalText {
   title: string
   message: string
+  /** With a fix asked for: the invoice date (its editor) or the company's VAT number (Moms och skatt). */
+  fix?: 'date' | 'seller_vat'
 }
 
 /** The translators the text is read through. */
@@ -84,13 +86,28 @@ export interface PreIssueRefusalWords {
  * The editor's sentences for a refusal: a date lock as its status line says
  * it, unloaded settings as its toast does, an issue refusal by its code,
  * each under "Fakturan kan inte skickas än" where the editor puts that title.
+ * `withFix` (a place that can show a link beside the sentence): the date lock
+ * and the missing VAT number name their fix, and the VAT number is said in
+ * the status line's short sentence, as the editor says it beside its link.
  */
-export function preIssueRefusalText(refusal: PreIssueRefusal, words: PreIssueRefusalWords): PreIssueRefusalText {
+export function preIssueRefusalText(
+  refusal: PreIssueRefusal,
+  words: PreIssueRefusalWords,
+  options: { withFix?: boolean } = {},
+): PreIssueRefusalText {
+  const withFix = options.withFix === true
   if (refusal.kind === 'date_lock') {
-    return { title: words.shell('toast_cannot_send_title'), message: words.shell(`status_date_${refusal.lock}`) }
+    return {
+      title: words.shell('toast_cannot_send_title'),
+      message: words.shell(`status_date_${refusal.lock}`),
+      ...(withFix ? { fix: 'date' as const } : {}),
+    }
   }
   if (refusal.kind === 'settings_unknown') {
     return { title: words.editor('review_company_missing_title'), message: words.editor('review_company_missing_description') }
+  }
+  if (withFix && refusal.code === 'INVOICE_SEND_VAT_NUMBER_MISSING') {
+    return { title: words.shell('toast_cannot_send_title'), message: words.shell('status_seller_vat_missing'), fix: 'seller_vat' }
   }
   return { title: words.shell('toast_cannot_send_title'), message: words.code(refusal.code) }
 }

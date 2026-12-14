@@ -98,9 +98,16 @@ describe('the send dialog creates before it sends', () => {
   it('reads the editor checks through the shared code and the issue step', () => {
     const refusal = DIALOG.slice(DIALOG.indexOf('const createRefusal ='), DIALOG.indexOf('useEffect(() => {\n    if (!open) {'))
     expect(refusal).toContain('savedDraftPreIssueRefusal({ invoice, settings: companySettings, periods: fiscalPeriods })')
-    expect(DIALOG).toContain('preIssueRefusalText(createRefusal, {')
+    expect(DIALOG).toMatch(/preIssueRefusalText\(\s*createRefusal,/)
     expect(EDITOR).toContain('preIssueRefusal({')
     expect(EDITOR).toContain('sellerAndPartiesRefusal(!sellerVatMissing, partiesVerdict)')
+  })
+
+  it('offers the fix beside a date lock or a missing VAT number, as the editor status line does', () => {
+    expect(DIALOG).toContain("{ label: tShell('status_date_fix'), href: `/invoices/${invoice.id}/edit` }")
+    expect(DIALOG).toContain("{ label: tShell('status_seller_vat_add'), href: '/settings/tax' }")
+    expect(DIALOG).toContain("tShell('status_seller_vat_ask_admin')")
+    expect(DIALOG).toContain('{ withFix: true }')
   })
 
   it('says a send that failed after the create in the editor words, in the footer', () => {
