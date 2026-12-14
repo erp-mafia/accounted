@@ -197,7 +197,14 @@ export function skattekontoPaymentsCovering(
   const afterFetch = orders.filter(
     (order) => order.status === 'executed' && order.executed_at !== null && Date.parse(order.executed_at) > fetchedAtMs,
   )
-  const notCredited = credits ? executedNotYetCredited(orders, credits, nowMs).filter((order) => !afterFetch.includes(order)) : []
+  // Which deposits the saldo holds, by Skatteverket's own date: the saldo
+  // fetched on a day holds every deposit booked on or before that day, and none
+  // booked after it. When our sync stored the row says nothing about that: a
+  // read between a sync's row writes and its new snapshot pairs an old saldo
+  // with newer rows, and a row a sync skipped can be stored a sync later.
+  const fetchDay = todayIsoStockholm(new Date(fetchedAtMs))
+  const inSaldo = credits?.filter((credit) => credit.transaktionsdatum <= fetchDay) ?? null
+  const notCredited = inSaldo ? executedNotYetCredited(orders, inSaldo, nowMs).filter((order) => !afterFetch.includes(order)) : []
   return sumOre([...underway, ...afterFetch, ...notCredited].map((order) => Number(order.amount)))
 }
 

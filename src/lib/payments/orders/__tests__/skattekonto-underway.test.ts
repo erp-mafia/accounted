@@ -248,9 +248,12 @@ describe('skattekontoPaymentsCovering: an executed payment Skatteverket has not 
     expect(covering(paid, FETCHED_AFTER, NOW_10TH, [])).toBe(36012)
   })
 
-  it('stops covering once Skatteverket has booked a deposit of the same amount on or after the bank day', () => {
+  it('stops covering once a saldo fetched on or after the deposit\'s day holds a deposit of the same amount', () => {
     const booked = [{ transaktionsdatum: '2026-12-14', belopp_skatteverket: '36012.00' }]
-    expect(covering(paid, FETCHED_AFTER, Date.parse('2026-12-14T12:00:00Z'), booked)).toBe(0)
+    const now = Date.parse('2026-12-14T12:00:00Z')
+    expect(covering(paid, Date.parse('2026-12-14T08:00:00Z'), now, booked)).toBe(0)
+    // The saldo from the 10th is older than the deposit: the payment still covers.
+    expect(covering(paid, FETCHED_AFTER, now, booked)).toBe(36012)
   })
 
   it('does not take a deposit of another amount, a charge, or one booked before the bank day for it', () => {
@@ -288,5 +291,15 @@ describe('skattekontoPaymentsCovering: an executed payment Skatteverket has not 
 
   it('without a snapshot still counts no executed payment', () => {
     expect(covering(paid, null, NOW_10TH, [])).toBe(0)
+  })
+
+  it('takes a deposit as in the saldo by Skatteverket\'s date, not by when the sync stored it', () => {
+    const nowLater = Date.parse('2026-12-14T12:00:00Z')
+    const deposit = { transaktionsdatum: '2026-12-13', belopp_skatteverket: '36012.00' }
+    // An old saldo, fetched the day before the deposit was booked, read beside newer rows: not in it.
+    expect(covering(paid, Date.parse('2026-12-12T08:00:00Z'), nowLater, [deposit])).toBe(36012)
+    // A saldo fetched on or after the deposit's day holds it, even when a later sync stored the row.
+    expect(covering(paid, Date.parse('2026-12-13T08:00:00Z'), nowLater, [deposit])).toBe(0)
+    expect(covering(paid, Date.parse('2026-12-14T08:00:00Z'), nowLater, [deposit])).toBe(0)
   })
 })

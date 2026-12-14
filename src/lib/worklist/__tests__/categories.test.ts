@@ -1601,6 +1601,19 @@ describe('listSkattekontoPaymentDue', () => {
     expect(due).toMatchObject({ charge: 40000, balance: 36076, amount: 3924 })
   })
 
+  it('never asks for a debt a payment settled when its deposit is newer than the saldo read: the next snapshot shows it', async () => {
+    // A read between the sync's row writes and its new snapshot: the old saldo
+    // lacks the deposit the new rows already hold.
+    // The saldo was fetched the day before; the deposit is booked today.
+    const fetchedAt = Date.now() - 86400_000
+    enqueue({ data: [] })
+    enqueue({ data: { value: { saldo: { saldoSkatteverket: -12345 }, fetchedAt } } })
+    enqueue({ data: [{ amount: '12345.00', status: 'executed', executed_at: new Date(Date.now() - 3 * 86400_000).toISOString(), signing: null }] })
+    enqueue({ data: [{ transaktionsdatum: todayIsoStockholm(), belopp_skatteverket: '12345.00' }] })
+    await expect(listSkattekontoPaymentDue(supabase, COMPANY, TODAY)).resolves.toBeNull()
+    expect(findCalls('skattekonto_transactions', 'select')).toContainEqual(['transaktionsdatum, belopp_skatteverket'])
+  })
+
   it('never asks again for a charge a bank payment on its way covers', async () => {
     enqueue({
       data: [{ transaktionsdatum: '2026-09-12', forfallodatum: '2026-09-12', belopp_skatteverket: -1000 }],
