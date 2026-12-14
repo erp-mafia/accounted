@@ -32,6 +32,7 @@ import type { AbsenceType } from './absence-types'
 import { lateDayReaderRunIds } from './late-days'
 import { loadRunAbsence } from './derive-absence-line-items'
 import { loadRunWorkedHours } from './worked-days'
+import { pricedPayType } from './line-item-roles'
 
 export type ReviewReason =
   | { code: 'new_employee' }
@@ -103,6 +104,7 @@ export interface ReviewEmployeeFacts {
     bank_account_number: string | null
     email: string | null
     f_skatt_status: string | null
+    /** The pay type the payslip is priced on (pricedPayType): on a correction the payslip's own. */
     salary_type: string | null
     tax_table_number: number | null
     is_sidoinkomst: boolean | null
@@ -245,6 +247,7 @@ type RosterRow = {
   employment_degree: number | null
   tax_table_number: number | null
   hours_worked: number | null
+  salary_type: string | null
   employee: (ReviewEmployeeFacts['employee'] & { first_name: string; last_name: string }) | null
 }
 
@@ -277,7 +280,7 @@ export async function loadRunReview(supabase: SupabaseClient, companyId: string,
     supabase
       .from('salary_run_employees')
       .select(
-        'id, employee_id, gross_salary, net_salary, tax_withheld, tax_withheld_override, monthly_salary, employment_degree, tax_table_number, hours_worked, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status, salary_type, tax_table_number, is_sidoinkomst, jamkning_percentage, employment_end)',
+        'id, employee_id, gross_salary, net_salary, tax_withheld, tax_withheld_override, monthly_salary, employment_degree, tax_table_number, hours_worked, salary_type, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status, salary_type, tax_table_number, is_sidoinkomst, jamkning_percentage, employment_end)',
       )
       .eq('company_id', companyId)
       .eq('salary_run_id', runId)
@@ -414,7 +417,11 @@ export async function loadRunReview(supabase: SupabaseClient, companyId: string,
         hours_worked: row.hours_worked,
         calculated: !uncalculatedIds.has(row.employee_id),
       },
-      employee: row.employee,
+      // Paid the way the calculation prices the payslip: a correction on the
+      // pay type its month was paid on, not the employee's today (pricedPayType).
+      employee: row.employee
+        ? { ...row.employee, salary_type: pricedPayType(run, row.salary_type, row.employee.salary_type) }
+        : null,
       previous: previous?.byEmployee.get(row.employee_id) ?? null,
       lines: linesBy.get(row.employee_id) ?? [],
       absence: types ? [...types].map(([absence_type, dates]) => ({ absence_type, days: dates.size })) : [],
