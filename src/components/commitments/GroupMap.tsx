@@ -658,6 +658,11 @@ export function GroupMap() {
                     </span>
                   </div>
                 ))}
+                {layout.loose && (
+                  <span className="absolute -translate-y-1/2 whitespace-nowrap text-xs text-muted-foreground" style={{ left: layout.loose.x, top: layout.loose.y }}>
+                    {t('loose_caption')}
+                  </span>
+                )}
                 <svg className="pointer-events-none absolute inset-0 text-foreground" width={layout.width} height={layout.height} aria-hidden="true">
                   {[...layout.edges]
                     .sort((a, b) => Number(lit?.edges.has(a.key) ?? false) - Number(lit?.edges.has(b.key) ?? false))
