@@ -19,6 +19,7 @@ import {
   listOwnEmployeeExpenseReports,
   listPendingEmployeeExpenseReports,
   answerEmployeeExpenseReport,
+  employeeExpenseDecisionNotice,
   employeeExpenseQuestion,
   employeeReceiptKind,
   MAX_OPEN_EMPLOYEE_EXPENSE_REPORTS,
@@ -541,6 +542,77 @@ describe('employeeExpenseQuestion', () => {
   })
 })
 
+describe('employeeExpenseDecisionNotice', () => {
+  const decided = {
+    status: 'approved',
+    decision_note: null,
+    description: null,
+    amount_sek: '445.00',
+    stated_amount_sek: null,
+    reading: { supplier: { name: 'Taxi Stockholm' } },
+    login_id: LOGIN_ID,
+    expense_claim_id: CLAIM_ID,
+  }
+  const read = (report: unknown, login: unknown = { email: ' anna@example.se ' }, company: unknown = { name: 'Bolaget AB' }, claim: unknown = { amount_sek: '459.00' }) => {
+    mock.enqueue({ data: report })
+    mock.enqueue({ data: login })
+    mock.enqueue({ data: company })
+    if ((report as { expense_claim_id?: string | null } | null)?.expense_claim_id) mock.enqueue({ data: claim })
+  }
+  const notice = () => employeeExpenseDecisionNotice(client, COMPANY_ID, REPORT_ID)
+
+  it('tells an approval to the address of the employee\'s own login, with the amount that was registered', async () => {
+    read(decided)
+    expect(await notice()).toEqual({
+      to: 'anna@example.se',
+      companyName: 'Bolaget AB',
+      decision: 'approved',
+      // No words of the employee's own: the seller on the receipt names it.
+      what: 'Taxi Stockholm',
+      // The approver registered 459, not the 445 that was read.
+      amount: 459,
+      note: null,
+    })
+    expect(mock.findCalls('employee_logins', 'eq')).toEqual([['id', LOGIN_ID], ['company_id', COMPANY_ID]])
+    expect(mock.findCalls('expense_claims', 'eq')).toEqual([['id', CLAIM_ID], ['company_id', COMPANY_ID]])
+  })
+
+  it('tells a rejection with the employer\'s own words, the employee\'s words for the expense and the amount on the report', async () => {
+    read({ ...decided, status: 'rejected', decision_note: ' Kvittot går inte att läsa. ', description: 'Lunch med kund', stated_amount_sek: '495.00', expense_claim_id: null })
+    expect(await notice()).toEqual({
+      to: 'anna@example.se',
+      companyName: 'Bolaget AB',
+      decision: 'rejected',
+      what: 'Lunch med kund',
+      amount: 495,
+      note: 'Kvittot går inte att läsa.',
+    })
+  })
+
+  it('tells nothing of a report that is not decided, is not there, or whose login has no address', async () => {
+    for (const status of ['pending', 'approving', 'withdrawn']) {
+      mock.enqueue({ data: { ...decided, status } })
+      expect(await notice()).toBeNull()
+    }
+    mock.enqueue({ data: null })
+    expect(await notice()).toBeNull()
+    read(decided, { email: null })
+    expect(await notice()).toBeNull()
+    read(decided, null)
+    expect(await notice()).toBeNull()
+  })
+
+  it('tells nothing on a guess: a read that fails ends it', async () => {
+    mock.enqueue({ data: null, error: { message: 'boom' } })
+    expect(await notice()).toBeNull()
+    mock.enqueue({ data: decided })
+    mock.enqueue({ data: null, error: { message: 'boom' } })
+    mock.enqueue({ data: { name: 'Bolaget AB' } })
+    mock.enqueue({ data: { amount_sek: '459.00' } })
+    expect(await notice()).toBeNull()
+  })
+})
+
 describe('answerEmployeeExpenseReport', () => {
   const asked = { ...storedRow, description: null, stated_amount_sek: null, reading: null }
   const answer = (said: { description?: string; stated_amount_sek?: number }) =>
@@ -1051,7 +1123,8 @@ describe('decideEmployeeExpenseReport', () => {
   it('rejects a pending report through the locked decision, with the note, and registers nothing', async () => {
     service.enqueue({ data: { ...claimed, status: 'rejected' } })
     const result = await decide({ decision: 'reject', note: ' Privat inköp ' })
-    expect(result).toEqual({ ok: true, data: { id: REPORT_ID, status: 'rejected', expense_claim_id: null } })
+    // Made by this request: the employee is told once.
+    expect(result).toEqual({ ok: true, data: { id: REPORT_ID, status: 'rejected', expense_claim_id: null, decided_now: true } })
     expect(service.supabase.rpc).toHaveBeenCalledTimes(1)
     expect(service.supabase.rpc).toHaveBeenCalledWith(...step('reject', { p_note: 'Privat inköp' }))
     expect(createExpenseClaim).not.toHaveBeenCalled()
@@ -1276,7 +1349,7 @@ describe('decideEmployeeExpenseReport', () => {
       service.enqueue(refusedBy('EMPLOYEE_EXPENSE_REPORT_IN_PROGRESS'))
       // This request made the approval; the database names the colleague, whose registration stands.
       service.enqueue({ data: { ...approvedRow, decided_by: USER_ID, approved_now: true } })
-      expect(await decide(approval)).toEqual({ ok: true, data: { ...approved.data, others_figures: true } })
+      expect(await decide(approval)).toEqual({ ok: true, data: { ...approved.data, others_figures: true, decided_now: true } })
       expect(createExpenseClaim).not.toHaveBeenCalled()
     })
 
@@ -1287,7 +1360,7 @@ describe('decideEmployeeExpenseReport', () => {
       service.enqueue({ data: { ...approvedRow, claim_state: 'used', decided_by: USER_ID, approved_now: true } })
       expect(await decide(approval)).toEqual({
         ok: true,
-        data: { ...approved.data, verifikat_missing: true, others_figures: true },
+        data: { ...approved.data, verifikat_missing: true, others_figures: true, decided_now: true },
       })
       logged.mockRestore()
     })

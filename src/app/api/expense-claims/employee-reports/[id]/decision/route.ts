@@ -1,9 +1,11 @@
-import { NextResponse } from 'next/server'
+import { after, NextResponse } from 'next/server'
+import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { createServiceClient } from '@/lib/supabase/server'
 import { validateBody } from '@/lib/api/validate'
 import { DecideEmployeeExpenseReportSchema } from '@/lib/api/schemas'
-import { decideEmployeeExpenseReport } from '@/lib/expenses/employee-expense-reports'
+import { decideEmployeeExpenseReport, employeeExpenseDecisionNotice } from '@/lib/expenses/employee-expense-reports'
+import { sendEmployeeExpenseDecisionMail } from '@/lib/email/send-employee-expense-decision'
 import { sessionFailureResponse } from '@/lib/operations/session'
 
 type Params = { params: Promise<{ id: string }> }
@@ -27,6 +29,9 @@ type Params = { params: Promise<{ id: string }> }
  * again). One report becomes at most one claim, also when this is called
  * twice or an earlier call lost its answer. See
  * lib/expenses/employee-expense-reports.ts.
+ *
+ * The employee is told by mail, once, by the call that made the decision,
+ * after it has answered: the mail never delays or fails a decision.
  */
 // The approval claim lapses after 2 minutes, after which a colleague may take
 // it over or reject the report; the database refuses a claim registered for
@@ -52,6 +57,13 @@ export const POST = withRouteContext<Params>(
       { reportId: id, decision: validation.data },
     )
     if (!result.ok) return sessionFailureResponse(result, log, requestId)
+    if (result.data.decided_now) {
+      // On a client of its own: the request's is gone by then.
+      after(async () => {
+        const notice = await employeeExpenseDecisionNotice(createServiceClientNoCookies(), companyId, id)
+        if (notice) await sendEmployeeExpenseDecisionMail({ companyId, ...notice, log })
+      })
+    }
     return NextResponse.json({ data: result.data })
   },
   { requireWrite: true, uuidParams: { id: 'EMPLOYEE_EXPENSE_REPORT_NOT_FOUND' } },

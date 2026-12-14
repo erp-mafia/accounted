@@ -922,6 +922,71 @@ export async function listPendingEmployeeExpenseReports(
   )
 }
 
+/** What the employee is told about a decision on a report of theirs, and where. */
+export interface EmployeeExpenseDecisionNotice {
+  /** The address of the employee's own login. */
+  to: string
+  companyName: string
+  decision: 'approved' | 'rejected'
+  /** What the report says it is: the employee's own words, else the seller on the receipt. */
+  what: string | null
+  /** The amount that was registered (approved), or the one on the report. */
+  amount: number | null
+  /** The employer's own words with the decision. */
+  note: string | null
+}
+
+/**
+ * What to tell the employee about a decided report: read from the report
+ * itself, the login that made it, the company and, for an approval, the
+ * claim it became. Null for a report that is not decided, and when anything
+ * of it cannot be read: a notice is never sent on a guess. Server only
+ * (the service client), after the decision.
+ */
+export async function employeeExpenseDecisionNotice(
+  service: SupabaseClient,
+  companyId: string,
+  reportId: string,
+): Promise<EmployeeExpenseDecisionNotice | null> {
+  const { data: report, error } = await service
+    .from('employee_expense_reports')
+    .select('status, decision_note, description, amount_sek, stated_amount_sek, reading, login_id, expense_claim_id')
+    .eq('id', reportId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error || !report) return null
+  const row = report as {
+    status: EmployeeExpenseReportStatus
+    decision_note: string | null
+    description: string | null
+    amount_sek: number | string | null
+    stated_amount_sek: number | string | null
+    reading: ReceiptReadingKept | null
+    login_id: string
+    expense_claim_id: string | null
+  }
+  if (row.status !== 'approved' && row.status !== 'rejected') return null
+
+  const [login, company, claim] = await Promise.all([
+    service.from('employee_logins').select('email').eq('id', row.login_id).eq('company_id', companyId).maybeSingle(),
+    service.from('companies').select('name').eq('id', companyId).maybeSingle(),
+    row.expense_claim_id
+      ? service.from('expense_claims').select('amount_sek').eq('id', row.expense_claim_id).eq('company_id', companyId).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+  ])
+  const to = (login.data as { email?: string | null } | null)?.email?.trim()
+  if (login.error || company.error || claim.error || !to) return null
+  const registered = (claim.data as { amount_sek?: number | string | null } | null)?.amount_sek ?? null
+  return {
+    to,
+    companyName: (company.data as { name?: string | null } | null)?.name?.trim() || '',
+    decision: row.status,
+    what: row.description ?? row.reading?.supplier?.name ?? null,
+    amount: amountOf(registered) ?? amountOf(row.stated_amount_sek) ?? amountOf(row.amount_sek),
+    note: row.decision_note?.trim() || null,
+  }
+}
+
 /**
  * Where the registration of a report's expense claim stands
  * (employee_expense_report_claim_state). used: a claim row that has no posted
@@ -1027,6 +1092,11 @@ export interface DecidedEmployeeExpenseReport {
    * ones this request carried were not used.
    */
   others_figures?: true
+  /**
+   * This request made the decision: the employee is told once. Absent on a
+   * repeat that finds the report approved already.
+   */
+  decided_now?: true
 }
 
 type DecisionFailure = Extract<OperationOutcome<never>, { ok: false }>
@@ -1094,7 +1164,7 @@ export async function decideEmployeeExpenseReport(
   if (decision.decision === 'reject') {
     const rejected = await step('reject', { note: decision.note })
     if (!rejected.ok) return rejected
-    return { ok: true, data: { id: rejected.data.id, status: 'rejected', expense_claim_id: null } }
+    return { ok: true, data: { id: rejected.data.id, status: 'rejected', expense_claim_id: null, decided_now: true } }
   }
 
   // Approves the report, or finds it approved. The database names the person
@@ -1127,6 +1197,7 @@ export async function decideEmployeeExpenseReport(
         ...(approved.data.claim_state === 'used' ? { verifikat_missing: true as const } : {}),
         // This request made the approval, with the figures of the person whose registration stands.
         ...(own ? {} : { others_figures: true as const }),
+        ...(approved.data.approved_now === true ? { decided_now: true as const } : {}),
       },
     }
   }

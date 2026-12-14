@@ -7,6 +7,19 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextResponse } from 'next/server'
+
+// What the route leaves to run once it has answered (after): kept, so a test runs it by hand.
+const afterMock = vi.hoisted(() => vi.fn())
+vi.mock('next/server', async (load) => ({ ...(await load<typeof import('next/server')>()), after: afterMock }))
+const mailClient = { tag: 'mail-client' }
+vi.mock('@/lib/auth/api-keys', () => ({
+  createServiceClientNoCookies: vi.fn(() => mailClient),
+}))
+const noticeMock = vi.fn()
+const sendMailMock = vi.fn()
+vi.mock('@/lib/email/send-employee-expense-decision', () => ({
+  sendEmployeeExpenseDecisionMail: (...args: unknown[]) => sendMailMock(...args),
+}))
 import { createMockRequest, createQueuedMockSupabase, parseJsonResponse } from '@/tests/helpers'
 
 const { supabase, reset } = createQueuedMockSupabase()
@@ -32,6 +45,7 @@ vi.mock('@/lib/supabase/server', () => ({
 const decideMock = vi.fn()
 vi.mock('@/lib/expenses/employee-expense-reports', () => ({
   decideEmployeeExpenseReport: (...args: unknown[]) => decideMock(...args),
+  employeeExpenseDecisionNotice: (...args: unknown[]) => noticeMock(...args),
 }))
 
 import { POST } from '../route'
@@ -165,6 +179,40 @@ describe('POST /api/expense-claims/employee-reports/[id]/decision', () => {
     expect((decideMock.mock.calls[0] as [unknown, unknown, { decision: unknown }])[2].decision).toEqual({
       decision: 'reject',
       note: 'Privat inköp',
+    })
+  })
+
+  describe('telling the employee', () => {
+    const told = { to: 'anna@example.se', companyName: 'Bolaget AB', decision: 'approved', what: 'Taxi Stockholm', amount: 459, note: null }
+
+    it('mails the employee once the decision has answered, when this request made it', async () => {
+      decideMock.mockResolvedValue({ ok: true, data: { id: REPORT_ID, status: 'approved', expense_claim_id: CLAIM_ID, decided_now: true } })
+      noticeMock.mockResolvedValue(told)
+      expect((await POST(post(approval), params)).status).toBe(200)
+      // Nothing is read or sent before the answer.
+      expect(noticeMock).not.toHaveBeenCalled()
+      expect(afterMock).toHaveBeenCalledTimes(1)
+      await (afterMock.mock.calls[0][0] as () => Promise<void>)()
+      // On a client of its own, for this company and this report.
+      expect(noticeMock).toHaveBeenCalledWith(mailClient, 'company-1', REPORT_ID)
+      expect(sendMailMock).toHaveBeenCalledTimes(1)
+      expect(sendMailMock.mock.calls[0][0]).toMatchObject({ companyId: 'company-1', ...told })
+    })
+
+    it('mails nothing for a repeat that finds the report approved already, or for a refusal', async () => {
+      decideMock.mockResolvedValueOnce({ ok: true, data: { id: REPORT_ID, status: 'approved', expense_claim_id: CLAIM_ID } })
+      expect((await POST(post(approval), params)).status).toBe(200)
+      decideMock.mockResolvedValueOnce({ ok: false, code: 'EMPLOYEE_EXPENSE_REPORT_DECIDED' })
+      expect((await POST(post({ decision: 'reject' }), params)).status).toBe(409)
+      expect(afterMock).not.toHaveBeenCalled()
+    })
+
+    it('mails nothing when there is nothing to tell (no address, or the report could not be read)', async () => {
+      decideMock.mockResolvedValue({ ok: true, data: { id: REPORT_ID, status: 'rejected', expense_claim_id: null, decided_now: true } })
+      noticeMock.mockResolvedValue(null)
+      expect((await POST(post({ decision: 'reject' }), params)).status).toBe(200)
+      await (afterMock.mock.calls[0][0] as () => Promise<void>)()
+      expect(sendMailMock).not.toHaveBeenCalled()
     })
   })
 })
