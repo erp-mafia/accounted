@@ -4024,7 +4024,7 @@
   },
   "tax_assessment_notices": {
     "title": "Slutskattebesked och kvarskatt",
-    "description": "Lägg in det exakta betalningsdatum som står på slutskattebeskedet eller omprövningsbeslutet. Datumet kopieras till dina deadlines utan att beräknas eller flyttas.",
+    "description": "Lägg in det exakta betalningsdatum som står på slutskattebeskedet eller omprövningsbeslutet. Datumet kopieras till dina deadlines utan att beräknas eller flyttas. Är skattekontot kopplat till Skatteverket läggs kvarskatten dit av sig själv, med Skatteverkets datum och belopp.",
     "load_failed": "Kunde inte läsa de inlagda betalningsdatumen",
     "fiscal_period": "Räkenskapsår",
     "decision_type": "Typ av beslut",

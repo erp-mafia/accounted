@@ -399,6 +399,80 @@ describe('long-tail opt-in deadlines', () => {
     }])
   })
 
+  describe('from the synced skattekonto (DEADLINES-02)', () => {
+    const kvarskatt = { kvarskatt: [{ dueDate: '2027-03-12', amount: 55130 }], fSkatt: [] }
+
+    it('gives a kvarskatt nobody typed its row, on Skatteverket\'s förfallodag with the amount', () => {
+      const config = getConfig('kvarskatt')
+      const settings = makeSettings({ skattekonto_charges: kvarskatt })
+      expect(config.condition(settings)).toBe(true)
+      const [instance] = config.generateDates(2027, settings)
+      expect(instance).toMatchObject({ day: 12, month: 2, year: 2027, period: 'skattekonto-2027-03-12' })
+      expect(instance.periodLabel).toMatch(/^enligt skattekontot: 55\s130\skr$/)
+      expect(instance.taxAssessmentNoticeId).toBeUndefined()
+      expect(config.generateDates(2026, settings)).toEqual([])
+    })
+
+    it('says no amount when the skattekonto does not settle one', () => {
+      const settings = makeSettings({ skattekonto_charges: { kvarskatt: [{ dueDate: '2027-03-12', amount: null }], fSkatt: [] } })
+      expect(getConfig('kvarskatt').generateDates(2027, settings)[0].periodLabel).toBe('enligt skattekontot')
+    })
+
+    it('makes one row of a notice and the skattekonto on the same day: the notice\'s, with the amount', () => {
+      const settings = makeSettings({
+        tax_assessment_notices: [{ id: 'notice-1', fiscalPeriodName: '2025', decisionType: 'final', paymentDueDate: '2027-03-12' }],
+        skattekonto_charges: kvarskatt,
+      })
+      const instances = getConfig('kvarskatt').generateDates(2027, settings)
+      expect(instances).toHaveLength(1)
+      expect(instances[0]).toMatchObject({ period: 'notice:notice-1', taxAssessmentNoticeId: 'notice-1' })
+      expect(instances[0].periodLabel).toMatch(/^slutskattebesked, 2025: 55\s130\skr$/)
+    })
+
+    it('keeps both when the notice and the skattekonto name different days', () => {
+      const settings = makeSettings({
+        tax_assessment_notices: [{ id: 'notice-1', fiscalPeriodName: '2025', decisionType: 'final', paymentDueDate: '2027-03-26' }],
+        skattekonto_charges: kvarskatt,
+      })
+      expect(getConfig('kvarskatt').generateDates(2027, settings).map((i) => i.period)).toEqual([
+        'notice:notice-1',
+        'skattekonto-2027-03-12',
+      ])
+    })
+
+    it('gives F-skatt rows to a company that typed no amount, only for the months Skatteverket debits', () => {
+      const config = getConfig('f_skatt')
+      const settings = makeSettings({
+        preliminary_tax_monthly: null,
+        skattekonto_charges: { kvarskatt: [], fSkatt: [{ dueDate: '2027-01-18', amount: 9627 }, { dueDate: '2027-02-12', amount: 9627 }] },
+      })
+      expect(config.condition(settings)).toBe(true)
+      const instances = config.generateDates(2027, settings)
+      expect(instances.map(({ day, month, period }) => ({ day, month, period }))).toEqual([
+        { day: 18, month: 0, period: '2027-01' },
+        { day: 12, month: 1, period: '2027-02' },
+      ])
+      expect(instances[0].periodLabel).toMatch(/^januari 2027: 9\s627\skr$/)
+    })
+
+    it('states Skatteverket\'s amount and förfallodag on the month it debits, and keeps the stated months', () => {
+      const settings = makeSettings({
+        preliminary_tax_monthly: 5000,
+        skattekonto_charges: { kvarskatt: [], fSkatt: [{ dueDate: '2027-02-12', amount: 9627 }] },
+      })
+      const instances = getConfig('f_skatt').generateDates(2027, settings)
+      expect(instances).toHaveLength(12)
+      expect(instances[1].periodLabel).toMatch(/^februari 2027: 9\s627\skr$/)
+      expect(instances[2]).toMatchObject({ day: 12, month: 2, period: '2027-03', periodLabel: 'mars 2027' })
+    })
+
+    it('still needs a debit for F-skatt rows: no stated amount and no skattekonto debit gives none', () => {
+      const settings = makeSettings({ preliminary_tax_monthly: null, skattekonto_charges: { kvarskatt: [], fSkatt: [] } })
+      expect(getConfig('f_skatt').condition(settings)).toBe(false)
+      expect(getConfig('kvarskatt').condition(settings)).toBe(false)
+    })
+  })
+
   it('OSS: quarterly, last day of the month after the quarter, opt-in, no banking-day shift', () => {
     const config = getConfig('oss_quarterly')
     expect(config.condition(makeSettings())).toBe(false)

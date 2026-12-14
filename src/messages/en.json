@@ -4024,7 +4024,7 @@
   },
   "tax_assessment_notices": {
     "title": "Final tax notices and remaining tax",
-    "description": "Enter the exact payment date printed on the final tax notice or reassessment decision. The date is copied to your deadlines without calculation or adjustment.",
+    "description": "Enter the exact payment date printed on the final tax notice or reassessment decision. The date is copied to your deadlines without calculation or adjustment. When the skattekonto is connected to Skatteverket, the remaining tax is added on its own, with Skatteverket's date and amount.",
     "load_failed": "Could not read the payment dates you have entered",
     "fiscal_period": "Fiscal year",
     "decision_type": "Decision type",
