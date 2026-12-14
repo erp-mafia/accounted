@@ -308,12 +308,13 @@ describe('providers', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps every other answer a failure: a 404 Connect states itself, a gateway page, a refused key, a wrong shape, no answer', async () => {
+  it('keeps every other answer a failure: a 404 Connect states itself, a gateway page, a refused key, the scope code on a 500, a wrong shape, no answer', async () => {
     const failures: Array<[Handler, string, boolean]> = [
       [() => json({ error: 'not yours', code: 'CONNECTOR_NOT_OWNED', retryable: false }, 404), 'CONNECTOR_NOT_OWNED', false],
       [() => new Response('<html><body>502 Bad Gateway</body></html>', { status: 502 }), 'HTTP_502', true],
       [() => json({ error: 'invalid key', code: 'CONNECTOR_KEY_INVALID', retryable: false }, 401), 'CONNECTOR_KEY_INVALID', false],
       [() => json({ error: 'suspended', code: 'CONNECTOR_KEY_SUSPENDED', retryable: false }, 403), 'CONNECTOR_KEY_SUSPENDED', false],
+      [() => json({ error: 'scope check failed', code: 'CONNECTOR_SCOPE_MISSING', retryable: true }, 500), 'CONNECTOR_SCOPE_MISSING', true],
       [() => json({ providers: 'none' }), 'SPEND_CONNECT_PROTOCOL_ERROR', false],
     ]
     for (const [answer, connectCode, retryable] of failures) {
