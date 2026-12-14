@@ -7,11 +7,12 @@ import { INBOUND_MAIL_HISTORY_DEFAULT_DAYS, readInboundMailHistory, type Inbound
 /**
  * What the company's inbox address received and did not keep, for the line
  * at the top of Inkommande: a file the company already had (it joined the
- * earlier copy and nothing new was filed), the files past a mail's
- * attachment cap, and the mails refused whole (the inbox's upload limit, or
- * a mail sent to too many inboxes at once). Every other outcome leaves a row
- * a person sees: a filed item, or an error row for a rejected or failed
- * attachment and for an empty mail.
+ * earlier copy and nothing new was filed, or a verifikat held it outside the
+ * inbox and the item filed for it was booked at birth), the files past a
+ * mail's attachment cap, and the mails refused whole (the inbox's upload
+ * limit, or a mail sent to too many inboxes at once). Every other outcome
+ * leaves a row a person sees: a filed item, or an error row for a rejected or
+ * failed attachment and for an empty mail.
  *
  * Read from the received-mail history (./inbound-mail-history.ts) and the
  * AttachmentsTruncated events the inbound webhook appends. Both carry ids and
@@ -116,6 +117,19 @@ function fail(what: string, error: { message: string }): never {
 const attachmentsOf = (mail: InboundMailHistoryRow): AttachmentOutcome[] =>
   Array.isArray(mail.attachments) ? (mail.attachments as AttachmentOutcome[]) : []
 
+/**
+ * How a mailed file turns out to be one the company already had, or null: it
+ * joined the earlier copy's item ('joined'), or a verifikat held the document
+ * outside the inbox and the item filed for it was booked at birth
+ * ('on_verifikat'). Either way the outcome names the item to read.
+ */
+const alreadyHad = (a: AttachmentOutcome): 'joined' | 'on_verifikat' | null => {
+  if (!a.inbox_item_id) return null
+  if (a.outcome === 'duplicate' && a.reason === 'duplicate_content') return 'joined'
+  if (a.outcome === 'filed' && a.reason === 'already_on_verifikat') return 'on_verifikat'
+  return null
+}
+
 /** A part read out of a forwarded .eml is `<attachment id>#<n>`: the attachment the mail carried. */
 const topLevelId = (id: string): string => id.split('#')[0]
 
@@ -156,7 +170,7 @@ export async function readUnsavedArrivals(
     ...new Set(
       mails.flatMap((mail) =>
         attachmentsOf(mail)
-          .filter((a) => a.outcome === 'duplicate' && a.reason === 'duplicate_content' && !!a.inbox_item_id)
+          .filter((a) => alreadyHad(a) !== null)
           .map((a) => a.inbox_item_id as string),
       ),
     ),
@@ -189,10 +203,12 @@ export async function readUnsavedArrivals(
       continue
     }
     attachmentsOf(mail).forEach((attachment, index) => {
-      if (attachment.outcome !== 'duplicate' || attachment.reason !== 'duplicate_content' || !attachment.inbox_item_id) return
-      const earlierItem = items.get(attachment.inbox_item_id) ?? null
-      // Joined an item of this very mail: sent twice in one mail, or delivered again.
-      if (earlierItem?.resend_email_id === mail.email_id) return
+      const had = alreadyHad(attachment)
+      if (had === null) return
+      const earlierItem = items.get(attachment.inbox_item_id as string) ?? null
+      // Joined an item of this very mail: sent twice in one mail, or delivered
+      // again. An item filed onto a verifikat's document is this mail's own.
+      if (had === 'joined' && earlierItem?.resend_email_id === mail.email_id) return
       pending.push({
         ...base,
         key: `${mail.event_id}:${index}`,

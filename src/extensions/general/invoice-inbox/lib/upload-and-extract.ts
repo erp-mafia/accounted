@@ -835,13 +835,14 @@ async function processArchivedDocumentInner(
 
   if (inserted?.filed) return filedDeliveryResult(doc.id, inserted.filed, inserted.replacedItemId)
   const inbox = (queued ?? inserted?.inbox) as InsertedInboxItem
-  if (doc.deduplicated) {
-    // Filed for a document the company already had (no item on it yet): when a
-    // verifikat holds that document, the item is booked at birth instead of
-    // waiting in Behöver dig beside a booked underlag (the worklist badge and
-    // the MCP list already count it handled).
-    await stampNewInboxItemIfDocumentLinked(supabase, companyId, doc.id)
-  }
+  // Filed for a document the company already had (no item on it yet): when a
+  // verifikat holds that document, the item is booked at birth instead of
+  // waiting in Behöver dig beside a booked underlag (the worklist badge and
+  // the MCP list already count it handled). No inbox list shows it then, so
+  // the answer says so: the mail's history names the file and its verifikat.
+  const alreadyOnVerifikat = doc.deduplicated
+    ? (await stampNewInboxItemIfDocumentLinked(supabase, companyId, doc.id)) !== null
+    : false
 
   // The extension yielded to us (extractionOwner); put the outcome where it
   // would have written it, so the document row tells the same story.
@@ -896,6 +897,7 @@ async function processArchivedDocumentInner(
     skip_reason: skipReason,
     page_count: pageCount,
     ...(inserted?.replacedItemId ? { replaced_item_id: inserted.replacedItemId } : {}),
+    ...(alreadyOnVerifikat ? { already_on_verifikat: true as const } : {}),
   }
 }
 

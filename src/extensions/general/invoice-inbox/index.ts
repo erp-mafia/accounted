@@ -1627,6 +1627,9 @@ export const invoiceInboxExtension: Extension = {
          * mail carries for its own sake (an invite, a mail signature) next to
          * other parts (reason says which): never downloaded, never a row.
          * 'proposed' is an SIE file whose verifikat wait in Att godkänna.
+         * 'filed' with reason 'already_on_verifikat' is a file the company had
+         * on a verifikat before, outside the inbox: its item is booked at
+         * birth, so only the mail's history can name it.
          */
         type AttachmentOutcome = {
           id: string
@@ -1837,13 +1840,16 @@ export const invoiceInboxExtension: Extension = {
           // 'duplicate_content' is a file the company already had: it joined
           // that earlier item (often booked long ago) and nothing new was
           // filed, so the mail's history must not say it was (PH 225).
+          // 'already_on_verifikat' is a file the company had outside the
+          // inbox on a verifikat: an item was filed, booked at birth, and no
+          // inbox list shows it, so the reason lets Inkommande name it.
           // The error row a filing replaced is named either way: the one a
           // redelivery took away before it started (the loop below), or the
           // one an overlapping delivery left at the key while this one was
           // reading the file (insertDeliveryItem names it on the result).
           const recordUpload = (
             attachmentId: string,
-            result: { inbox_item_id: string; skip_reason?: string | null; replaced_item_id?: string },
+            result: { inbox_item_id: string; skip_reason?: string | null; replaced_item_id?: string; already_on_verifikat?: boolean },
             replacedItemId: string | undefined = result.replaced_item_id,
           ) => {
             const duplicate = result.skip_reason === 'duplicate_delivery' || result.skip_reason === 'duplicate_content'
@@ -1856,7 +1862,11 @@ export const invoiceInboxExtension: Extension = {
               id: attachmentId,
               outcome: duplicate ? 'duplicate' : 'filed',
               inbox_item_id: result.inbox_item_id,
-              ...(result.skip_reason === 'duplicate_content' ? { reason: 'duplicate_content' } : {}),
+              ...(result.skip_reason === 'duplicate_content'
+                ? { reason: 'duplicate_content' }
+                : !duplicate && result.already_on_verifikat
+                  ? { reason: 'already_on_verifikat' }
+                  : {}),
               ...(replacedItemId ? { replaced_item_id: replacedItemId } : {}),
             })
           }

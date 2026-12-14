@@ -38,7 +38,7 @@ const InboundMailAttachmentOut = z.object({
     .string()
     .nullable()
     .describe('The staged SIE import the attachment became (proposed) or joined (duplicate).'),
-  reason: z.string().nullable().describe('Why, for a rejected, ignored or duplicate attachment: e.g. unsupported_type, too_large, sie_refused, signature_image, duplicate_content.'),
+  reason: z.string().nullable().describe('Why, for a rejected, ignored or duplicate attachment: e.g. unsupported_type, too_large, sie_refused, signature_image, duplicate_content. A filed attachment carries already_on_verifikat when a verifikat already held the file: its item was booked at once.'),
   mime: z.string().nullable(),
 })
 
