@@ -18,6 +18,8 @@ import { isInvoicerPagePath, isInvoicerRole } from '@/lib/auth/invoicer-role'
 /**
  * The pages a person can start on, each the page its area's menu button
  * opens (components/dashboard/nav-v3.ts), and the nav label it goes by.
+ * Nyckeltal is the one menu row among them: the overview of the company,
+ * which people asked to land on.
  */
 export const START_PAGES = [
   { id: 'todo', path: '/', labelKey: 'v2_todo' },
@@ -26,6 +28,7 @@ export const START_PAGES = [
   { id: 'supplier_invoices', path: '/supplier-invoices', labelKey: 'supplier_invoices' },
   { id: 'invoices', path: '/invoices', labelKey: 'invoices' },
   { id: 'reports', path: '/reports/resultatrapport', labelKey: 'reports' },
+  { id: 'kpi', path: '/kpi', labelKey: 'kpi' },
 ] as const
 
 export type StartPage = (typeof START_PAGES)[number]
