@@ -7,7 +7,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import { SpinnerIcon, XMarkIcon } from '@/components/icons'
 import AgentAvatar from './AgentAvatar'
 import { collapsedStatusLabel } from './agent-status'
-import { AGENT_FAB_PROPS } from '@/components/ui/fab-clearance'
+import { AGENT_FAB_PROPS, FAB_ABOVE_BOTTOM_BAR_CLASS } from '@/components/ui/fab-clearance'
 import { routeToIntent } from '@/lib/agent/intents/route-mapping'
 import { useAssistantAvailable, useCapability } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
@@ -239,13 +239,16 @@ export default function AgentTrigger({ hidden = false }: { hidden?: boolean }) {
       // Desktop: standard 20px lift, no mobile nav to worry about, except when
       // the page shows a bottom action bar (an element carrying
       // data-page-bottom-bar, see ui/fab-clearance.ts): lift above it so the FAB
-      // never covers the bar's primary button. The marker is read with :has(),
-      // so a bar only has to render the attribute. It used to be expected on
-      // <body>, which nothing set, so the lift never happened (crm#1841).
+      // never covers the bar's primary button, above all of it where the bulk
+      // bar wraps (it publishes --page-bottom-bar-h). The marker is read with
+      // :has(), so a bar only has to render the attribute. It used to be
+      // expected on <body>, which nothing set, so the lift never happened
+      // (crm#1841).
       // A phone lifts the collapsed handle the same way: the bars sit on the
       // bottom nav there (StepBar, the Börja step bar) or float 1.5rem above
       // it (the bulk bar, 3.5rem tall on a touch screen), and each keeps its
-      // primary on its lowest line, so 5.5rem above the nav clears it.
+      // primary on its lowest line, so 5.5rem above the nav clears it; a bulk
+      // bar that wraps is taller and lifts it 0.5rem above its height.
       // z-[45]: above the DialogVeil (z-40) so the assistant can be OPENED
       // while a non-modal dialog (booking, invoice) holds the page inert, but
       // below dialog content (z-50). Under a true modal dialog Radix sets
@@ -255,7 +258,7 @@ export default function AgentTrigger({ hidden = false }: { hidden?: boolean }) {
       // non-modal dialog (DialogContent treats this as inside).
       data-agent-ui=""
       {...AGENT_FAB_PROPS}
-      className={`fixed right-4 z-[45] ${visibilityClass} h-12 max-w-[calc(100vw-2rem)] items-stretch rounded-pop bg-foreground text-background shadow-float bottom-[calc(var(--bottom-nav-h)+1rem)] md:bottom-4 max-md:[body:has([data-page-bottom-bar])_&]:bottom-[calc(var(--bottom-nav-h)+5.5rem)] md:[body:has([data-page-bottom-bar])_&]:bottom-20`}
+      className={`fixed right-4 z-[45] ${visibilityClass} h-12 max-w-[calc(100vw-2rem)] items-stretch rounded-pop bg-foreground text-background shadow-float bottom-[calc(var(--bottom-nav-h)+1rem)] md:bottom-4 max-md:[body:has([data-page-bottom-bar])_&]:bottom-[calc(var(--bottom-nav-h)+max(5.5rem,calc(var(--page-bottom-bar-h,0px)+2rem)))] ${FAB_ABOVE_BOTTOM_BAR_CLASS}`}
     >
       <button
         onClick={handleClick}
