@@ -19,6 +19,8 @@ export interface FakeVoucher {
   status?: string
   /** Default 'manual'. */
   source_type?: string
+  /** A mailed SIE file's verifikat (source_type 'import'), as imported_entries says. */
+  mailed_file?: boolean
   /**
    * The bank or feed rows the voucher was made to book, each with the account
    * it settles on and its amount. Default []: written by hand. Bulk book and

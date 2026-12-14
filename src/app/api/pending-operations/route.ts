@@ -11,6 +11,18 @@ import { resolveHandledProposals } from '@/lib/pending-operations/resolve-handle
 import type { PendingOperation } from '@/types'
 
 /**
+ * A proposed SIE import without its file and its account mappings: the
+ * approval reads them from the row, no view shows them, and a page of mailed
+ * files (lib/import/sie-mail-proposal.ts) would be more than the platform
+ * sends in one answer.
+ */
+function withoutFile(op: PendingOperation): PendingOperation {
+  if (op.operation_type !== 'import_sie' || !op.params) return op
+  const { file_base64: _bytes, file_content: _text, mappings: _mappings, ...params } = op.params
+  return { ...op, params }
+}
+
+/**
  * GET /api/pending-operations
  *
  * List pending operations for the authenticated user.
@@ -113,6 +125,6 @@ export const GET = withRouteContext(
       ? await withPayeeAccountsInFull(supabase, companyId, locked)
       : locked
 
-    return NextResponse.json({ data: listed, count, counts })
+    return NextResponse.json({ data: listed.map(withoutFile), count, counts })
   },
 )

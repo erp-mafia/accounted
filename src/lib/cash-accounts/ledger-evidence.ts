@@ -61,6 +61,8 @@
  * Pure: no Supabase, no logger, safe in the client bundle.
  */
 
+import { isCardLedgerAccount } from './card-ledger'
+
 /** Fewest matching bank rows that make transactions evidence. */
 export const MIN_TRANSACTION_HITS = 5
 /** How many times the rows of any other ledger account the winner needs. */
@@ -224,7 +226,9 @@ export function suggestLedgerChanges(
   const byAccount = evidenceByAccount(evidence)
   const targets = new Map<string, LedgerMove>()
   for (const account of accounts) {
-    if (!isLive(account) || account.bank_connection_id === null) continue
+    // A company card stays on the liability account it was moved to: the
+    // evidence speaks for bank accounts only.
+    if (!isLive(account) || account.bank_connection_id === null || isCardLedgerAccount(account.ledger_account)) continue
     const target = targetFor(account, byAccount.get(account.id))
     if (target) targets.set(account.id, { cashAccountId: account.id, connectionId: account.bank_connection_id, ...target })
   }

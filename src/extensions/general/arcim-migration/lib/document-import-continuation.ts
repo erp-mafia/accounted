@@ -67,7 +67,7 @@ import {
   type DocumentImportRunFacts,
   type DocumentImportRunSummary,
 } from './document-import-run'
-import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 import { UNDERLAG_IMPORT_PROVIDERS } from '@/lib/providers/underlag-import'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 
@@ -194,7 +194,7 @@ async function driverContext(
       .select('id, provider, created_at')
       .eq('company_id', row.company_id)
       .eq('status', 1),
-    whereSieImportInPlace(
+    whereMigrationImportInPlace(
       supabase
         .from('sie_imports')
         .select('imported_at, created_at')

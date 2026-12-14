@@ -445,6 +445,7 @@ describe('stripe POST /backfill', () => {
       { data: [ACTIVE] }, // the company's first connected Stripe account: this one
       { data: null }, // no SIE migration
       { data: [{ id: 'je-13', entry_date: '2026-10-17' }] }, // hand-entered vouchers from the 17th
+      { data: [] }, // no mailed SIE file's verifikat on the account (imported_entries)
       { data: [{ id: 'line-1', journal_entry_id: 'je-13', account_number: '1686' }] }, // its 1686 leg
     )
     enqueue({ data: [] }) // cursor update (session client)
@@ -482,6 +483,7 @@ describe('stripe POST /backfill', () => {
       { data: [ACTIVE] }, // the connections: a balance that names none is the first account's
       { data: null }, // no SIE migration
       { data: [{ id: 'je-20', entry_date: '2026-10-20' }] }, // a hand-entered voucher from the 17th on
+      { data: [] }, // no mailed SIE file's verifikat on the account (imported_entries)
       { data: [{ id: 'line-1', journal_entry_id: 'je-20', account_number: '1943' }] }, // its 1943 leg
     )
     enqueue({ data: [] }) // cursor update (session client)
@@ -518,6 +520,7 @@ describe('stripe POST /backfill', () => {
       },
       { data: null }, // no SIE migration
       { data: [{ id: 'je-21', entry_date: '2026-10-21' }] }, // a hand-entered voucher from the 17th on
+      { data: [] }, // no mailed SIE file's verifikat on the account (imported_entries)
       { data: [{ id: 'line-1', journal_entry_id: 'je-21', account_number: '1931' }] }, // its 1931 leg
     )
     enqueue({ data: [] }) // cursor update (session client)

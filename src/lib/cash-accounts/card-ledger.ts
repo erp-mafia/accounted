@@ -15,10 +15,11 @@
  * CHECK cash_accounts_card_shape, so a cash account on any of these ledgers
  * is a card and nothing else.
  *
- * Pure and dependency free: the server (manage.ts) and the add-card dialog
- * share it.
+ * Pure: the server (manage.ts, the bank feeds' account saves) and the
+ * client (the add-card dialog, the Enable Banking account picker) share it.
  */
 import type { CashAccount } from '@/types'
+import { physicalAccountKey } from '@/lib/cash-accounts/ledger-slots'
 
 /** The ledgers a card may book on; mirrors the cash_accounts_card_shape CHECK. */
 export const CARD_LEDGER_PATTERN = /^(248\d|289[0469])$/
@@ -40,6 +41,13 @@ export const CARD_LEDGER_ORDER: readonly string[] = [
   '2896',
   ...Array.from({ length: 10 }, (_, n) => `248${n}`),
 ]
+
+/**
+ * The ledgers a picker offers for a card: the four 289x accounts and the
+ * first kontokredit. The add-card dialog and the ledger rows of a bank
+ * connection (a credit card the bank connection reads) list these.
+ */
+export const OFFERED_CARD_LEDGERS: readonly string[] = CARD_LEDGER_ORDER.slice(0, 5)
 
 /** A ledger a company card may book on (a string, never a number). */
 export function isCardLedgerAccount(account: string | null | undefined): account is string {
@@ -108,4 +116,61 @@ export function suggestCardLedger(input: {
     ? skippedOf(firstUsed)
     : null
   return { ledger: unused, skipped }
+}
+
+/** What the card rules below read of a cash_accounts row. */
+export interface CardRowCandidate {
+  id: string
+  ledger_account: string
+  created_at?: string | null
+  iban?: string | null
+  currency?: string | null
+  bank_connection_id?: string | null
+  external_uid?: string | null
+}
+
+/**
+ * The company card an account is, among the rows that carry its IBAN and
+ * currency (`rows`, as the caller found them): a card the bank connection
+ * reads keeps its liability account through a renewal, a reconnect or a
+ * session reused from another company, whatever a bank row left with the
+ * same IBAN holds. Two cards on one account rank as twin rows without
+ * history do (lib/cash-accounts/twins.ts pickKeeper; a card is never the
+ * primary): the oldest, then the lowest id, never the order a query
+ * returned them in. Null when no card carries it.
+ *
+ * One answer for the ledger a renewal offers (resolvePsd2LedgerAccount), the
+ * card the account step's save holds the account to (lib/bank-feed/service.ts,
+ * the Enable Banking accounts save) and the one the Enable Banking picker
+ * starts on (cardLedgerOfListedAccount), so the ledger offered is the one the
+ * save keeps.
+ */
+export function cardRowOfAccount<T extends CardRowCandidate>(rows: readonly T[]): T | null {
+  const cards = rows.filter((row) => isCardLedgerAccount(row.ledger_account))
+  return [...cards].sort((a, b) => (a.created_at ?? '').localeCompare(b.created_at ?? '') || a.id.localeCompare(b.id))[0] ?? null
+}
+
+/**
+ * The liability account of the company card an account a bank connection
+ * lists already is, or null for a bank account. The row the connection binds
+ * the account to decides. An account it binds no row to yet (new uids after
+ * a re-authorization, a fresh connect, a session reused from another company,
+ * which lists it with no ledger) is the card that carries its IBAN and
+ * currency (cardRowOfAccount). A row left with the same IBAN never speaks
+ * for a bound account.
+ *
+ * The Enable Banking accounts save holds an account to it (a card keeps its
+ * liability account there, and nothing becomes a card), and its picker starts
+ * the account on it, so the picker never offers a save the server refuses.
+ */
+export function cardLedgerOfListedAccount(
+  account: { uid: string; iban?: string | null; currency?: string | null },
+  connectionId: string,
+  rows: readonly CardRowCandidate[],
+): string | null {
+  const bound = rows.find((row) => row.bank_connection_id === connectionId && row.external_uid === account.uid)
+  if (bound) return isCardLedgerAccount(bound.ledger_account) ? bound.ledger_account : null
+  const physical = physicalAccountKey(account)
+  if (physical === null) return null
+  return cardRowOfAccount(rows.filter((row) => physicalAccountKey(row) === physical))?.ledger_account ?? null
 }

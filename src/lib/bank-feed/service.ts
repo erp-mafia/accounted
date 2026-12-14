@@ -72,6 +72,7 @@ import { aggregatorOf, AGGREGATOR_SESSION_NAMESPACE, LIVE_CONNECTION_STATUSES, O
 import { disconnectBankConnection, readBankConfiguration, saveBankAccountSelection, type BankAccountSelection } from '@/lib/cash-accounts/configuration'
 import { resolvePsd2LedgerAccount } from '@/lib/cash-accounts/service'
 import { normalizeIban, physicalAccountKey } from '@/lib/cash-accounts/ledger-slots'
+import { cardRowOfAccount, isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { mapWithConcurrency } from '@/lib/concurrency'
 import { endOfDayIsoStockholm } from '@/lib/dates/iso'
 import { hasErrorEntry } from '@/lib/errors/structured-errors'
@@ -1401,6 +1402,75 @@ async function anotherAttemptAtAccountStep(ctx: OperationContext, connection: { 
   return Boolean(error) || (data ?? []).length > 0
 }
 
+/** A company cash row as the account step reads it. */
+interface AccountStepCashRow {
+  id: string
+  iban: string | null
+  currency: string
+  ledger_account: string
+  bank_connection_id?: string | null
+  external_uid?: string | null
+  created_at?: string | null
+}
+
+/** The company's cash rows: an account already synced before (by another feed or connection) keeps its row and history when its IBAN matches. */
+async function readAccountStepCashRows(ctx: OperationContext): Promise<{ ok: true; rows: AccountStepCashRow[] } | Failure> {
+  const { data, error } = await ctx.supabase
+    .from('cash_accounts')
+    .select('id, iban, currency, ledger_account, bank_connection_id, external_uid, created_at')
+    .eq('company_id', ctx.companyId)
+  if (error) return databaseFailure(error)
+  return { ok: true, rows: (data ?? []) as AccountStepCashRow[] }
+}
+
+/**
+ * The account step's rule for a company card: a card's liability account
+ * only for the account that already books there, as a renewal keeps it, and
+ * a card keeps it. The account step never makes an account a card or a bank
+ * account again; the ledger change does (lib/cash-accounts/ledger-change.ts).
+ * What an account books on now is the row this connection binds it to. An
+ * account it binds no row to yet (a renewal or a reconnect is a new
+ * connection) goes by its stored ledger, else by the card that carries its
+ * IBAN and currency (cardRowOfAccount, the card the renewal's suggestion
+ * names too). A row left with the same IBAN never speaks for a bound account.
+ *
+ * Asked by the save, and for Svea before the second consent is signed too,
+ * so a mapping the save would refuse is refused before anyone signs.
+ */
+function cardMappingRefusal(
+  connectionId: string,
+  existing: readonly BankFeedAccount[],
+  selection: readonly SelectionInput[],
+  rows: readonly AccountStepCashRow[],
+): Failure | null {
+  const boundRow = (uid: string) => rows.find((r) => r.bank_connection_id === connectionId && r.external_uid === uid)
+  const sameAccountRows = (uid: string) => {
+    const physical = physicalAccountKey(existing.find((e) => e.uid === uid) ?? {})
+    return physical === null ? [] : rows.filter((r) => physicalAccountKey(r) === physical)
+  }
+  const newCard = selection.find((a) => {
+    if (!a.ledgerAccount || !isCardLedgerAccount(a.ledgerAccount)) return false
+    const bound = boundRow(a.uid)
+    if (bound) return bound.ledger_account !== a.ledgerAccount
+    if (existing.find((e) => e.uid === a.uid)?.ledger_account === a.ledgerAccount) return false
+    return !sameAccountRows(a.uid).some((r) => r.ledger_account === a.ledgerAccount)
+  })
+  if (newCard) return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'ledger_account', reason: 'not_a_bank_account' } }
+  const cardLedgerOf = (uid: string) => {
+    const bound = boundRow(uid)
+    if (bound) return isCardLedgerAccount(bound.ledger_account) ? bound.ledger_account : null
+    const ledger = existing.find((e) => e.uid === uid)?.ledger_account
+    if (isCardLedgerAccount(ledger)) return ledger
+    return cardRowOfAccount(sameAccountRows(uid))?.ledger_account ?? null
+  }
+  const leavesCard = selection.find((a) => {
+    const card = a.ledgerAccount ? cardLedgerOf(a.uid) : null
+    return card !== null && card !== a.ledgerAccount
+  })
+  if (leavesCard) return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'ledger_account', reason: 'card_keeps_ledger' } }
+  return null
+}
+
 async function saveSelection(
   ctx: OperationContext,
   row: Row,
@@ -1422,7 +1492,7 @@ async function saveSelection(
   if (selection.some((a) => !existing.some((e) => e.uid === a.uid))) {
     return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'accounts', reason: 'unknown_account' } }
   }
-  if (selection.some((a) => a.ledgerAccount && !LEDGER.test(a.ledgerAccount))) {
+  if (selection.some((a) => a.ledgerAccount && !LEDGER.test(a.ledgerAccount) && !isCardLedgerAccount(a.ledgerAccount))) {
     return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'ledger_account', reason: 'not_a_bank_account' } }
   }
   const enabled = existing.filter((a) => byUid.get(a.uid)?.enabled === true)
@@ -1432,14 +1502,11 @@ async function saveSelection(
   const explicit = enabled.map((a) => byUid.get(a.uid)?.ledgerAccount).filter((l): l is string => Boolean(l))
   if (new Set(explicit).size !== explicit.length) return { ok: false, code: 'BANK_SELECTION_LEDGER_CONFLICT' }
 
-  // The company's cash rows: an account already synced before (by another
-  // feed or connection) keeps its row and history when its IBAN matches.
-  const { data: cashRows, error: cashError } = await ctx.supabase
-    .from('cash_accounts')
-    .select('id, iban, currency, ledger_account')
-    .eq('company_id', ctx.companyId)
-  if (cashError) return databaseFailure(cashError)
-  const rows = (cashRows ?? []) as Array<{ id: string; iban: string | null; currency: string; ledger_account: string }>
+  const cash = await readAccountStepCashRows(ctx)
+  if (!cash.ok) return cash
+  const rows = cash.rows
+  const refused = cardMappingRefusal(connection.id, existing, selection, rows)
+  if (refused) return refused
 
   // Selected accounts claim their BAS numbers first. An unselected account
   // keeps the number it already had only while no selected account wants it
@@ -1625,6 +1692,14 @@ export async function selectBankFeedAccounts(
     }
     const ibans = chosen.map((a) => normalizeIban(existing.find((e) => e.uid === a.uid)?.iban)).filter((iban): iban is string => Boolean(iban))
     if (ibans.length !== chosen.length) return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'accounts', reason: 'iban_missing' } }
+    // The card rule of the save, asked before anyone signs: refused only at
+    // the save, after the second signing, the person would have signed for a
+    // choice that cannot be saved, and a signatory's link is spent by then.
+    // The save asks again, as the second consent lists the accounts anew.
+    const cash = await readAccountStepCashRows(ctx)
+    if (!cash.ok) return cash
+    const refused = cardMappingRefusal(row.id, existing, input.accounts, cash.rows)
+    if (refused) return refused
     // The second signing is started the way the first was: on the bank's
     // page when that is the only way it signs and the browser said where
     // to come back to, else with the person's method. The bank's details

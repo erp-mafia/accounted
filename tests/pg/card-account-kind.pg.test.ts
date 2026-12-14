@@ -3,8 +3,9 @@
  * 20261028090000_cash_accounts_card_kind).
  *
  *   - the shape CHECKs: a card books on 2480-2489 / 2890 / 2894 / 2896 / 2899
- *     only (2893 refused), is never a payee or the primary and carries no
- *     IBAN or bank connection; a bank row never books on a 2xxx account;
+ *     only (2893 refused) and is never a payee or the primary (since
+ *     20261213190000 it may carry an IBAN and a bank connection); a bank row
+ *     never books on a 2xxx account;
  *   - the NULL-row fallback counts banks only: a company with one 1940 bank
  *     account and a card books an unbound row on 1940, in
  *     bank_anchor_settlement_account, capture_bank_booking_context and
@@ -92,14 +93,12 @@ describe('cash_accounts card shape', () => {
     })
   })
 
-  it('refuses a card with an IBAN or from a bank feed', async () => {
+  // Migration 20261213190000: a credit card the bank connection reads is a
+  // card too (tests/pg/bank-fed-company-card.pg.test.ts).
+  it('lets a card carry an IBAN and come from a bank feed', async () => {
     const { companyId } = await seedCompany()
-    await expect(insertCard({ companyId, iban: 'SE4550000000058398257466' })).rejects.toMatchObject({
-      constraint: 'cash_accounts_card_shape',
-    })
-    await expect(insertCard({ companyId, ledgerAccount: '2899', source: 'enable_banking' })).rejects.toMatchObject({
-      constraint: 'cash_accounts_card_shape',
-    })
+    await expect(insertCard({ companyId, iban: 'SE4550000000058398257466' })).resolves.toBeTruthy()
+    await expect(insertCard({ companyId, ledgerAccount: '2899', source: 'enable_banking' })).resolves.toBeTruthy()
   })
 
   it('refuses card fields and 2xxx ledgers on a bank row', async () => {

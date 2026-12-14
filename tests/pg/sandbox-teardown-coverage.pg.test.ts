@@ -111,6 +111,8 @@ const CONDITIONAL_DELETE_GUARDS: Record<string, string> = {
   guard_sie_held_lines: 'only while an SIE import hold is active; the teardown clears import_hold first',
   lock_cash_history_for_journal_line: 'takes a lock; raises only on lock contention',
   guard_bank_configuration_writer: 'takes the company cash-account lock; raises only on contention',
+  cash_accounts_card_admin_only:
+    'end-user JWT only, and only for a session that is not owner or admin; the cron runs as service_role and cascades run at trigger depth > 1',
   guard_bank_provider_session_claim: 'takes the bank session lock; raises only on a started revocation for INSERT/UPDATE',
   expense_claim_bank_payment_hold:
     'refuses only a claim a live expense_payout payment order holds; a sandbox company holds no payment order (the service refuses it)',

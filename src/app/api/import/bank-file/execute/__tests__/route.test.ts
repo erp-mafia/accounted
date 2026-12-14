@@ -148,6 +148,7 @@ describe('POST /api/import/bank-file/execute (SIE overlap)', () => {
   it('runs no sweep and keeps categorization when there is no SIE overlap', async () => {
     enqueue({ data: { id: 'import-1' } }) // upsert
     enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: [] }) // cash_accounts: no account chosen, so every bank account is asked for a mailed SIE file's verifikat; none
     enqueue({ data: null }) // status update
     enqueue({ data: [{ id: 't-1' }] }) // imported tx for event
 
@@ -164,6 +165,32 @@ describe('POST /api/import/bank-file/execute (SIE overlap)', () => {
     // "undo this import" action can scope its bulk delete exactly.
     expect(ingestOptions.bankFileImportId).toBe('import-1')
     expect(sweepMock).not.toHaveBeenCalled()
+  })
+
+  it('suppresses auto-categorization and sweeps where a mailed SIE file booked the file\'s account in its dates', async () => {
+    // A register mails its days as SIE files (lib/import/sie-mail-proposal.ts):
+    // no migration, but its verifikat on this account may book these rows.
+    enqueue({ data: { account_number: '1930' } }) // chart_of_accounts: active 1930
+    enqueue({ data: { id: 'import-1' } }) // upsert
+    enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: [{ id: 'k1' }] }) // imported_entries: a mailed file's verifikat in the dates
+    enqueue({ data: [{ id: 'l1', journal_entry_id: 'k1', account_number: '1930' }] }) // its line on the file's account
+    enqueue({ data: null }) // status update
+    enqueue({ data: null }) // sie_sweep stamp update
+    enqueue({ data: [{ id: 't-1' }] }) // imported tx for event
+
+    const request = createMockRequest('/api/import/bank-file/execute', {
+      method: 'POST',
+      body: makeBody({ settlement_account: '1930' }),
+    })
+    const response = await POST(request, emptyParams)
+
+    expect(response.status).toBe(200)
+    const ingestOptions = ingestMock.mock.calls[0][4] as Record<string, unknown>
+    expect(ingestOptions.skipAutoCategorization).toBe(true)
+    expect(sweepMock).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', { dateFrom: '2025-01-05', dateTo: '2025-03-10' })
+    expect(findCall('imported_entries', 'eq')).toEqual(['mailed_file', true])
+    expect(findCall('journal_entry_lines', 'in')).toEqual(['journal_entry_id', ['k1']])
   })
 
   // The response says WHY rows were skipped (the split by reason). The per-row
@@ -183,6 +210,7 @@ describe('POST /api/import/bank-file/execute (SIE overlap)', () => {
     }))
     enqueue({ data: { id: 'import-1' } }) // upsert
     enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: [] }) // cash_accounts: no account chosen, so every bank account is asked for a mailed SIE file's verifikat; none
     enqueue({ data: null }) // status update
 
     const request = createMockRequest('/api/import/bank-file/execute', {
@@ -239,6 +267,7 @@ describe('POST /api/import/bank-file/execute (settlement account)', () => {
     enqueue({ data: { account_number: '1940' } }) // chart_of_accounts: active 1940
     enqueue({ data: { id: 'import-1' } }) // upsert
     enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: [] }) // imported_entries: no mailed SIE file booked the account in the file's dates
     enqueue({ data: null }) // status update
     enqueue({ data: [{ id: 't-1' }] }) // imported tx for event
 
@@ -265,6 +294,7 @@ describe('POST /api/import/bank-file/execute (settlement account)', () => {
       enqueue({ data: { id: 'card-1', currency: 'SEK', enabled: true, name: 'Eurocard Företag' } }) // the card
       enqueue({ data: { id: 'import-1' } }) // upsert
       enqueue({ data: null }) // sie_imports overlap: none
+      enqueue({ data: [] }) // imported_entries: no mailed SIE file booked the account in the file's dates
       enqueue({ data: null }) // status update
       enqueue({ data: [{ id: 't-1' }] }) // imported tx for event
 
@@ -366,6 +396,7 @@ describe('POST /api/import/bank-file/execute (settlement account)', () => {
       enqueue({ data: { currency: 'EUR' } }) // cash_accounts: read again by the import
       enqueue({ data: { id: 'import-1' } }) // upsert
       enqueue({ data: null }) // sie_imports overlap: none
+      enqueue({ data: [] }) // imported_entries: no mailed SIE file booked the account in the file's dates
       enqueue({ data: null }) // status update
       enqueue({ data: [{ id: 't-1' }] }) // imported tx for event
 
@@ -499,6 +530,7 @@ describe('POST /api/import/bank-file/execute (settlement account)', () => {
     enqueue({ data: { account_number: '1910' } }) // chart_of_accounts: active 1910
     enqueue({ data: { id: 'import-1' } }) // upsert
     enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: [] }) // imported_entries: no mailed SIE file booked the account in the file's dates
     enqueue({ data: null }) // status update
     enqueue({ data: [{ id: 't-1' }] }) // imported tx for event
 
@@ -584,6 +616,7 @@ describe('POST /api/import/bank-file/execute (the file names its own account, cr
     enqueue({ data: { account_number: '1931' } }) // chart_of_accounts
     enqueue({ data: { id: 'import-1' } }) // bank_file_imports upsert
     enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: [] }) // imported_entries: no mailed SIE file booked the account in the file's dates
     enqueue({ data: null }) // status update
     enqueue({ data: [{ id: 't-1' }] }) // imported tx for event
 
@@ -701,6 +734,7 @@ describe('POST /api/import/bank-file/execute (a file in several currencies)', ()
     enqueue({ data: null }) // cash_accounts: none on 1932 yet
     enqueue({ data: { id: 'import-1' } }) // upsert
     enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: [] }) // imported_entries: no mailed SIE file booked the account in the file's dates
     enqueue({ data: null }) // status update
 
     const request = createMockRequest('/api/import/bank-file/execute', {
@@ -775,6 +809,7 @@ describe('POST /api/import/bank-file/execute (a file in several currencies)', ()
     enqueue({ data: { currency: 'SEK' } }) // cash_accounts: 1935 is in SEK
     enqueue({ data: { id: 'import-1' } }) // upsert
     enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: [] }) // imported_entries: no mailed SIE file booked the account in the file's dates
     enqueue({ data: null }) // status update
 
     const request = createMockRequest('/api/import/bank-file/execute', {
@@ -851,6 +886,7 @@ describe('POST /api/import/bank-file/execute (a file in several currencies)', ()
     enqueue({ data: { currency: 'EUR' } })
     enqueue({ data: { id: 'import-1' } }) // upsert
     enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: [] }) // imported_entries: no mailed SIE file booked the account in the file's dates
 
     const request = createMockRequest('/api/import/bank-file/execute', {
       method: 'POST',
@@ -884,6 +920,7 @@ describe('POST /api/import/bank-file/execute (row fields)', () => {
   it('hands ingest every field the parser read, the counterparty as merchant_name', async () => {
     enqueue({ data: { id: 'import-1' } }) // upsert
     enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: [] }) // cash_accounts: no account chosen, so every bank account is asked for a mailed SIE file's verifikat; none
     enqueue({ data: null }) // status update
     enqueue({ data: [{ id: 't-1' }] }) // imported tx for event
 
@@ -930,6 +967,7 @@ describe('POST /api/import/bank-file/execute (arrival)', () => {
   function execute(arrivalAnswers: Array<{ data?: unknown; error?: unknown }> = []) {
     enqueue({ data: { id: IMPORT_ID } }) // bank_file_imports upsert
     enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: [] }) // cash_accounts: no account chosen, so every bank account is asked for a mailed SIE file's verifikat; none
     enqueue({ data: null }) // bank_file_imports status update
     enqueue({ data: [{ id: 't-1' }, { id: 't-2' }] }) // imported tx for event
     for (const answer of arrivalAnswers) enqueue(answer)
@@ -1003,6 +1041,7 @@ describe('POST /api/import/bank-file/execute (the active company switched in ano
     ingestMock.mockResolvedValue(emptyIngestResult())
     enqueue({ data: { id: 'import-1' } }) // upsert
     enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: [] }) // cash_accounts: no account chosen, so every bank account is asked for a mailed SIE file's verifikat; none
     enqueue({ data: null }) // status update
     enqueue({ data: [{ id: 't-1' }, { id: 't-2' }] }) // imported tx for event
 

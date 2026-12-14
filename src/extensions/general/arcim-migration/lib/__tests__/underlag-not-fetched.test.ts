@@ -22,6 +22,12 @@ describe('countImportedVouchersWithoutUnderlag', () => {
     expect(db.findCalls('journal_entries', 'eq')).toEqual(expect.arrayContaining([
       ['company_id', 'company-1'], ['source_type', 'import'], ['status', 'posted'],
     ]))
+    // The count is of the previous system's verifikat: a mailed SIE file's
+    // are the books kept here, and their underlag is the file itself.
+    expect(db.findCall('imported_entries', 'not')).toEqual(['mailed_file', 'is', true])
+    expect(db.findCalls('imported_entries', 'eq')).toEqual(expect.arrayContaining([
+      ['company_id', 'company-1'], ['status', 'posted'],
+    ]))
     // The document read joins on the verifikat's own documents.
     expect(db.findCall('journal_entries', 'select')?.[0]).toContain(
       'document_attachments!document_attachments_journal_entry_id_fkey!inner(id)')

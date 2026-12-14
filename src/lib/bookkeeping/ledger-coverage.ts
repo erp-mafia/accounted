@@ -9,7 +9,7 @@
  * external_id dedup cannot see that, because a voucher made outside the feed
  * has no external_id.
  *
- * Two kinds of voucher say the books already hold the money:
+ * Three kinds of voucher say the books already hold the money:
  * - the migrated ledger (fetchMigrationCoverageEnd): every affärshändelse up
  *   to the last imported voucher is in it, on whatever account the old system
  *   used (seen: Stripe and POS sales migrated on 1510/1580/1930, never 1686);
@@ -17,6 +17,11 @@
  *   samlingsverifikat for a range of Stripe sales on 1686. Counted even when
  *   a feed row was later linked to it: linking does not make it a feed
  *   booking.
+ * - a mailed SIE file's verifikat on the connector's settlement account
+ *   (lib/import/sie-mail-proposal.ts): a register or a card provider mails
+ *   its days, and a person approved them. Counted per account, as a
+ *   hand-entered voucher is: it is no migration (imported-entries.ts), so it
+ *   never stands for every account.
  * A voucher the booking of a feed row created (bank_transaction), an invoice
  * payment or a single booked order is one movement, not the period, and is
  * left out: it would floor a backfill on one sale. So is a manual voucher's
@@ -49,23 +54,24 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { feedBookingOnAccount, type BookedFromRow } from '@/lib/bookkeeping/feed-booking-on-account'
 import { fetchMigrationCoverageEnd } from '@/lib/bookkeeping/migration-coverage-end'
+import { IMPORTED_ENTRIES, mailedFilesOnly } from '@/lib/bookkeeping/imported-entries'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 
 /** The kind of voucher that says the books already hold a day. */
-export type LedgerCoverageSource = 'migrated_ledger' | 'manual_voucher'
+export type LedgerCoverageSource = 'migrated_ledger' | 'manual_voucher' | 'mailed_file'
 
 export interface LedgerCoverage {
   /** The latest day on or after `fromDay` that the books already hold. */
   through: string
   /**
    * What is dated that day: the migrated ledger's last imported voucher, or a
-   * hand-entered voucher on the settlement account. On a tie the hand-entered
-   * one, which can be named.
+   * hand-entered or mailed file's voucher on the settlement account. On a tie
+   * the voucher on the account, which can be named.
    */
   source: LedgerCoverageSource
   /**
-   * The hand-entered voucher dated `through`, when it is the source. It sets
-   * the day; an earlier one may be the voucher that holds an earlier row.
+   * The voucher on the account dated `through`, when it is the source. It
+   * sets the day; an earlier one may be the voucher that holds an earlier row.
    */
   voucher?: { journal_entry_id: string; voucher_label: string }
 }
@@ -76,10 +82,10 @@ export interface LedgerCoverage {
  * refusal built on it names the day and its source, so nobody has to probe
  * day by day for the boundary (crm#1901).
  *
- * Throws when the hand-entered vouchers cannot be read: the caller must not
- * guess the floor. The migration end reads a failure before any voucher is
- * read as "no migration" (fetchMigrationCoverageEnd), which leaves the
- * backfill as it was before.
+ * Throws when the hand-entered or mailed vouchers cannot be read: the caller
+ * must not guess the floor. The migration end reads a failure before any
+ * voucher is read as "no migration" (fetchMigrationCoverageEnd), which leaves
+ * the backfill as it was before.
  */
 export async function ledgerCoverage(
   supabase: SupabaseClient,
@@ -94,7 +100,8 @@ export async function ledgerCoverage(
     voucher_number?: number | null
     bank_booking_context?: BookedFromRow[] | null
   }
-  const [migratedThrough, handLines] = await Promise.all([
+  type MailedEntry = { id: string; entry_date: string; voucher_series?: string | null; voucher_number?: number | null }
+  const [migratedThrough, handLines, mailedLines] = await Promise.all([
     fetchMigrationCoverageEnd(supabase, companyId),
     settlementAccounts.length === 0
       ? Promise.resolve([])
@@ -112,6 +119,21 @@ export async function ledgerCoverage(
               .eq('company_id', companyId)
               .eq('status', 'posted')
               .eq('source_type', 'manual')
+              .gte('entry_date', fromDay),
+          filterLines: (q: EntryLinesQuery) => q.in('account_number', [...settlementAccounts]),
+          attachEntriesAs: 'journal_entry',
+        }),
+    settlementAccounts.length === 0
+      ? Promise.resolve([])
+      : fetchEntryLines<{ account_number: string; journal_entry: MailedEntry }>({
+          supabase,
+          entryTable: IMPORTED_ENTRIES,
+          entryColumns: 'entry_date, voucher_series, voucher_number',
+          lineColumns: 'account_number',
+          filterEntries: (q: EntryLinesQuery) =>
+            mailedFilesOnly(q)
+              .eq('company_id', companyId)
+              .eq('status', 'posted')
               .gte('entry_date', fromDay),
           filterLines: (q: EntryLinesQuery) => q.in('account_number', [...settlementAccounts]),
           attachEntriesAs: 'journal_entry',
@@ -155,6 +177,18 @@ export async function ledgerCoverage(
       latest = {
         through: day,
         source: 'manual_voucher',
+        voucher: { journal_entry_id: entry.id, voucher_label: formatVoucher(entry) },
+      }
+    }
+  }
+  for (const line of mailedLines) {
+    const entry = line.journal_entry
+    const day = entry?.entry_date
+    if (!day) continue
+    if (latest === null || day > latest.through || (day === latest.through && latest.source === 'migrated_ledger')) {
+      latest = {
+        through: day,
+        source: 'mailed_file',
         voucher: { journal_entry_id: entry.id, voucher_label: formatVoucher(entry) },
       }
     }

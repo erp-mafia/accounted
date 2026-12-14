@@ -47,6 +47,7 @@ import { fetchEntriesWithAccountLines } from '@/lib/bookkeeping/entry-lines'
 import { findOpeningBalanceFloor, LEDGER_BALANCE_STATUSES } from '@/lib/bookkeeping/ledger-balance'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { VAT_REFUND_ACCOUNT, VAT_SETTLEMENT_ACCOUNT } from '@/lib/reports/vat-settlement'
+import { previousSystemEntries } from '@/lib/bookkeeping/imported-entries'
 
 /** Days a period's net may lie on 2650/1650 before Skatteverket has charged or paid it. */
 export const SETTLEMENT_WINDOW_DAYS = 150
@@ -263,11 +264,9 @@ export async function computeSettlementAccountDrift(
       statuses: LEDGER_BALANCE_STATUSES,
       allLines: false,
     }),
-    supabase
-      .from('journal_entries')
-      .select('entry_date')
+    // The previous system's last verifikat: a mailed SIE file is no cutover (imported-entries.ts).
+    previousSystemEntries(supabase, 'entry_date')
       .eq('company_id', companyId)
-      .eq('source_type', 'import')
       .in('status', ['posted', 'reversed'])
       .order('entry_date', { ascending: false })
       .limit(1)

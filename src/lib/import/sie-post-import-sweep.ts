@@ -8,6 +8,7 @@ import {
 } from '@/lib/reconciliation/unattended-sweep'
 import { PENDING_WINDOW_MS, isBankSweepPending } from '@/lib/bookkeeping/sie-bank-sweep-pending'
 import { moveBankAccountsToBooksLedgers } from '@/lib/bank-sync/ledger-from-books'
+import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import type { SIEJob } from './sie-job-contract'
 import { runsSIEJobs } from './sie-jobs'
 
@@ -56,7 +57,7 @@ export const SIE_BANK_SWEEP_MAX_ATTEMPTS = 5
 
 export type SIEBankSweepJob = Pick<
   SIEJob,
-  'id' | 'company_id' | 'user_id' | 'execution_actor_id' | 'job_state' | 'job_kind'
+  'id' | 'company_id' | 'user_id' | 'execution_actor_id' | 'job_state' | 'job_kind' | 'mailed_file'
 > & {
   /** Read only for its sealed fiscal year, when the columns below are empty. */
   manifest?: SIEJob['manifest'] | null
@@ -68,7 +69,7 @@ export type SIEBankSweepJob = Pick<
 
 export interface SIEBankSweepReceipt extends SieSweepSummary {
   /** Why no matcher run was needed; absent when the sweep ran. */
-  skipped?: 'no_unlinked_bank_rows' | 'no_fiscal_year'
+  skipped?: 'no_unlinked_bank_rows' | 'no_fiscal_year' | 'no_verifikat'
 }
 
 /** PostgREST hands dates over as 'YYYY-MM-DD'; a direct pg client hands over a Date. */
@@ -125,7 +126,9 @@ export async function sweepBankRowsAfterSIEImport(
 
     const year = fiscalYearOf(job)
     let receipt: SIEBankSweepReceipt
-    if (!year) {
+    if (job.mailed_file === true) {
+      receipt = await sweepAfterMailedFile(supabase, job, year)
+    } else if (!year) {
       receipt = emptyReceipt('no_fiscal_year', null)
     } else {
       // Most imports land in a company with no unlinked bank rows at all
@@ -194,6 +197,36 @@ export async function sweepBankRowsAfterSIEImport(
 }
 
 /**
+ * The sweep after a mailed SIE file's import (lib/import/sie-mail-proposal.ts):
+ * no migration, so neither the whole year nor a move of a bank account onto
+ * the ledger account the books use, which is the migrated ledger's evidence.
+ * Only the accounts its verifikat book, between its first and last day: a
+ * bank row already there that one of them books is linked to it (or
+ * proposed), never left to be booked a second time.
+ */
+async function sweepAfterMailedFile(
+  supabase: SupabaseClient,
+  job: SIEBankSweepJob,
+  year: { start: string; end: string } | null,
+): Promise<SIEBankSweepReceipt> {
+  const lines = await fetchEntryLines<{ account_number: string; journal_entries?: { entry_date: string } }>({
+    supabase,
+    entryColumns: 'id, entry_date',
+    lineColumns: 'account_number',
+    filterEntries: (query: EntryLinesQuery) =>
+      query.eq('company_id', job.company_id).eq('import_batch_id', job.id).eq('status', 'posted'),
+  })
+  const days = lines.map((line) => line.journal_entries?.entry_date).filter((day): day is string => !!day).sort()
+  if (days.length === 0) return emptyReceipt('no_verifikat', year)
+  const window = { dateFrom: days[0], dateTo: days[days.length - 1] }
+  const result = await runUnattendedReconciliationSweep(supabase, job.company_id, job.execution_actor_id ?? job.user_id, {
+    ...window,
+    ledgerAccounts: [...new Set(lines.map((line) => line.account_number))],
+  })
+  return toSweepSummary(result, window)
+}
+
+/**
  * The sealed manifest is the fallback source of the fiscal year (fiscalYearOf):
  * read it for one pending row whose year columns are empty. Null when that
  * read fails: the row keeps no receipt and the next cron run nominates it
@@ -246,7 +279,7 @@ export async function runPendingSIEBankSweeps(
     // only when its fiscal-year columns are empty.
     const { data, error } = await supabase
       .from('sie_imports')
-      .select('id, company_id, user_id, execution_actor_id, job_state, job_kind, fiscal_year_start, fiscal_year_end, bank_sweep')
+      .select('id, company_id, user_id, execution_actor_id, job_state, job_kind, mailed_file, fiscal_year_start, fiscal_year_end, bank_sweep')
       .eq('job_state', 'completed')
       .eq('job_kind', 'import')
       .gte('imported_at', since)

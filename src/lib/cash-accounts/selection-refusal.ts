@@ -15,6 +15,8 @@
  * Pure: no Supabase, no logger.
  */
 
+import { CASH_OR_CARD_LEDGER_PATTERN } from '@/lib/cash-accounts/card-ledger'
+
 export interface RefusedCashAccount {
   id: string
   ledger_account: string
@@ -34,7 +36,8 @@ export interface SelectionRefusalDetail {
   dependencies: string[]
 }
 
-const BAS_LEDGER = /^19[0-9]{2}$/
+/** A bank account's 19xx ledger, or a company card's liability account (a card the bank connection reads). */
+const BAS_LEDGER = CASH_OR_CARD_LEDGER_PATTERN
 
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined

@@ -950,6 +950,32 @@ export function createTableMockSupabase(
 }
 
 /**
+ * The tables with the view imported_entries added as the database derives it
+ * (migration 20261214000500): the journal_entries of source_type 'import',
+ * each with the mailed_file of its batch in sie_imports, null without one.
+ * A view row reads every other column through its verifikat, so a test that
+ * changes a verifikat changes the view too, and journal_entries itself gets
+ * no mailed_file: a filter on the wrong table finds nothing. An sie_imports
+ * row without mailed_file gets the column's default, false. For
+ * createRowsMockSupabase.
+ */
+export function withImportedEntries(
+  tables: Record<string, Record<string, unknown>[]>,
+): Record<string, Record<string, unknown>[]> {
+  const batches = new Map<unknown, Record<string, unknown>>()
+  for (const batch of tables.sie_imports ?? []) {
+    batch.mailed_file ??= false
+    batches.set(batch.id, batch)
+  }
+  const imported = (tables.journal_entries ?? [])
+    .filter((entry) => entry.source_type === 'import')
+    .map((entry) => Object.create(entry, {
+      mailed_file: { value: batches.get(entry.import_batch_id)?.mailed_file ?? null, enumerable: true },
+    }) as Record<string, unknown>)
+  return { ...tables, imported_entries: imported }
+}
+
+/**
  * createTableMockSupabase answering from rows: every read applies the chain's
  * eq/neq/in/lt/lte/gt/gte/is/contains/or/order/limit/range to the table's rows, so a door gets what
  * a real query would return whichever way it asks. For a test of a rule across
@@ -1025,6 +1051,9 @@ export function createRowsMockSupabase(
         // .not(column, 'in', '(a,b)'): PostgREST's list form.
         const listed = String(args[2]).replace(/^\(|\)$/g, '').split(',')
         out = out.filter((row) => !listed.includes(String(row[column])))
+      } else if (method === 'not' && args[1] === 'is' && args[2] === true) {
+        // .not(column, 'is', true): IS NOT TRUE, which a NULL passes.
+        out = out.filter((row) => row[column] !== true)
       }
       else if (method === 'lt') out = out.filter((row) => String(row[column]) < String(value))
       else if (method === 'lte') out = out.filter((row) => String(row[column]) <= String(value))

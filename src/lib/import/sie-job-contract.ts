@@ -133,6 +133,12 @@ export interface SIEJob {
   supersedes_import_id: string | null
   /** The import this batch appends to (issue #108); null for every import. */
   base_import_id?: string | null
+  /**
+   * The import of an SIE file mailed to the inbox address
+   * (lib/import/sie-mail-proposal.ts): it adds to the books kept here and is
+   * never a migration (lib/bookkeeping/imported-entries.ts).
+   */
+  mailed_file?: boolean
   file_storage_path: string
   file_hash: string
   prepared_through: number

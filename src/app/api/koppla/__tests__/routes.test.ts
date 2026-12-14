@@ -313,6 +313,17 @@ describe('the signatory token routes act as the sender for the company the link 
     expect(db.payloads('bank_connect_invites', 'update')).toEqual([])
   })
 
+  it('POST select passes on the card ledger a company card keeps, and refuses a ledger that is neither', async () => {
+    const token = freshToken()
+    db.setTable('bank_connect_invites', { data: invite() })
+    service.selectBankFeedAccounts.mockResolvedValue({ ok: true, data: { connection: { connection_id: ID }, sync: null, sync_pending: true } })
+    expect((await select(post(`/api/koppla/${token}/connections/${ID}/select`, { accounts: [{ uid: 'A', enabled: true, ledger_account: '2893' }] }), idParams(token, ID))).status).toBe(400)
+    expect(service.selectBankFeedAccounts).not.toHaveBeenCalled()
+
+    expect((await select(post(`/api/koppla/${token}/connections/${ID}/select`, { accounts: [{ uid: 'A', enabled: true, ledger_account: '2899' }] }), idParams(token, ID))).status).toBe(200)
+    expect(service.selectBankFeedAccounts).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ accounts: [{ uid: 'A', enabled: true, ledgerAccount: '2899' }] }))
+  })
+
   it('POST select lives on for the first import it answers before, as on the session route', () => {
     expect(selectMaxDuration).toBe(800)
   })
