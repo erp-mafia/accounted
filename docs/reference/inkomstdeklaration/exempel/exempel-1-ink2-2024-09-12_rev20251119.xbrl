@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xbrli:xbrl xmlns:se-ink2-rink2="http://www.skatteverket.se/se/fr/tax/ink2/rink2/2024-09-12" xmlns:se-ink2-finko="http://www.skatteverket.se/se/fr/tax/ink2/finko/2024-09-12" xmlns:nonnum="http://www.xbrl.org/dtr/type/non-numeric" xmlns:se-tax-base="http://www.taxonomier.se/se/fr/tax-base/2022-09-12" xmlns:se-cd-base="http://www.taxonomier.se/se/fr/cd-base/2021-10-31" xmlns:enum="http://xbrl.org/2014/extensible-enumerations" xmlns:se-mem-base="http://www.taxonomier.se/se/fr/mem-base/2021-10-31" xmlns:link="http://www.xbrl.org/2003/linkbase" xmlns:se-misc-role="http://www.taxonomier.se/se/fr/shared/role/misc-role/2021-10-31" xmlns:num="http://www.xbrl.org/dtr/type/numeric" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:se-ink2-ext="http://www.skatteverket.se/se/fr/tax/ink2-ext/2024-09-12" xmlns:iso4217="http://www.xbrl.org/2003/iso4217" xmlns:se-leg-role="http://www.taxonomier.se/se/fr/shared/role/leg-role/2021-10-31" xmlns:se-gen-base="http://www.taxonomier.se/se/fr/gen-base/2021-10-31" xmlns:ref="http://www.xbrl.org/2004/ref" xmlns:se-gen-base-rbas2024="http://www.taxonomier.se/se/fr/shared/reference/bas2024/gen-base/2021-10-31" xmlns:se-std-role="http://www.taxonomier.se/se/fr/shared/role/std-role/2021-10-31" xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <link:schemaRef xlink:type="simple" xlink:href="http://xbrl.taxonomier.se/se/fr/tax/ink2/rink2/2024-09-12/se-ink2-rink2-2024-09-12.xsd"/>
+  <xbrli:context id="PERIOD0">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://www.skatteverket.se">5564323419</xbrli:identifier>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:startDate>2024-01-01</xbrli:startDate>
+      <xbrli:endDate>2024-12-31</xbrli:endDate>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:context id="BALANS0">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://www.skatteverket.se">5564323419</xbrli:identifier>
+    </xbrli:entity>
+    <xbrli:period>
+      <xbrli:instant>2024-12-31</xbrli:instant>
+    </xbrli:period>
+  </xbrli:context>
+  <xbrli:unit id="SEK">
+    <xbrli:measure>iso4217:SEK</xbrli:measure>
+  </xbrli:unit>
+  <se-cd-base:Organisationsnummer contextRef="PERIOD0">5564323419</se-cd-base:Organisationsnummer>
+  <se-cd-base:RakenskapsarForstaDag contextRef="PERIOD0">2024-01-01</se-cd-base:RakenskapsarForstaDag>
+  <se-cd-base:RakenskapsarSistaDag contextRef="PERIOD0">2024-12-31</se-cd-base:RakenskapsarSistaDag>
+  <se-tax-base:OverskottAvNaringsverksamhet decimals="0" contextRef="PERIOD0" unitRef="SEK">677000</se-tax-base:OverskottAvNaringsverksamhet>
+  <se-tax-base:PositivtUnderlagForSarskildLoneskattPaPensionskostnader decimals="0" contextRef="PERIOD0" unitRef="SEK">169000</se-tax-base:PositivtUnderlagForSarskildLoneskattPaPensionskostnader>
+  <se-tax-base:UnderlagForFastighetsavgiftForSmahusAgarlagenhet decimals="0" contextRef="PERIOD0" unitRef="SEK">1500000</se-tax-base:UnderlagForFastighetsavgiftForSmahusAgarlagenhet>
+  <se-gen-base:ByggnaderMark decimals="0" contextRef="BALANS0" unitRef="SEK">3200000</se-gen-base:ByggnaderMark>
+  <se-gen-base:MaskinerInventarierOvrigaMateriellaAnlaggningstillgangar decimals="0" contextRef="BALANS0" unitRef="SEK">500000</se-gen-base:MaskinerInventarierOvrigaMateriellaAnlaggningstillgangar>
+  <se-gen-base:AndelarKoncernforetag decimals="0" contextRef="BALANS0" unitRef="SEK">300000</se-gen-base:AndelarKoncernforetag>
+  <se-gen-base:LagerFardigaVarorHandelsvaror decimals="0" contextRef="BALANS0" unitRef="SEK">250000</se-gen-base:LagerFardigaVarorHandelsvaror>
+  <se-gen-base:Kundfordringar decimals="0" contextRef="BALANS0" unitRef="SEK">80000</se-gen-base:Kundfordringar>
+  <se-gen-base:KassaBank decimals="0" contextRef="BALANS0" unitRef="SEK">150000</se-gen-base:KassaBank>
+  <se-gen-base:BundetEgetKapital decimals="0" contextRef="BALANS0" unitRef="SEK">25000</se-gen-base:BundetEgetKapital>
+  <se-gen-base:FrittEgetKapital decimals="0" contextRef="BALANS0" unitRef="SEK">2130000</se-gen-base:FrittEgetKapital>
+  <se-gen-base:Periodiseringsfonder decimals="0" contextRef="BALANS0" unitRef="SEK">100000</se-gen-base:Periodiseringsfonder>
+  <se-gen-base:OvrigaLangfristigaSkulderKreditinstitut decimals="0" contextRef="BALANS0" unitRef="SEK">2000000</se-gen-base:OvrigaLangfristigaSkulderKreditinstitut>
+  <se-gen-base:CheckrakningskreditKortfristig decimals="0" contextRef="BALANS0" unitRef="SEK">30000</se-gen-base:CheckrakningskreditKortfristig>
+  <se-gen-base:Leverantorsskulder decimals="0" contextRef="BALANS0" unitRef="SEK">45000</se-gen-base:Leverantorsskulder>
+  <se-gen-base:Skatteskulder decimals="0" contextRef="BALANS0" unitRef="SEK">150000</se-gen-base:Skatteskulder>
+  <se-gen-base:Nettoomsattning decimals="0" contextRef="PERIOD0" unitRef="SEK">3900000</se-gen-base:Nettoomsattning>
+  <se-gen-base:ForandringLagerProdukterIArbeteFardigaVarorPagaendeArbetenAnnansRakning decimals="0" contextRef="PERIOD0" unitRef="SEK">23000</se-gen-base:ForandringLagerProdukterIArbeteFardigaVarorPagaendeArbetenAnnansRakning>
+  <se-gen-base:HandelsvarorKostnader decimals="0" contextRef="PERIOD0" unitRef="SEK">2100000</se-gen-base:HandelsvarorKostnader>
+  <se-gen-base:OvrigaExternaKostnader decimals="0" contextRef="PERIOD0" unitRef="SEK">225000</se-gen-base:OvrigaExternaKostnader>
+  <se-gen-base:Personalkostnader decimals="0" contextRef="PERIOD0" unitRef="SEK">600000</se-gen-base:Personalkostnader>
+  <se-gen-base:AvskrivningarNedskrivningarMateriellaImmateriellaAnlaggningstillgangar decimals="0" contextRef="PERIOD0" unitRef="SEK">215000</se-gen-base:AvskrivningarNedskrivningarMateriellaImmateriellaAnlaggningstillgangar>
+  <se-gen-base:RantekostnaderLiknandeResultatposter decimals="0" contextRef="PERIOD0" unitRef="SEK">65000</se-gen-base:RantekostnaderLiknandeResultatposter>
+  <se-gen-base:ErhallnaKoncernbidrag decimals="0" contextRef="PERIOD0" unitRef="SEK">50000</se-gen-base:ErhallnaKoncernbidrag>
+  <se-gen-base:ForandringPeriodiseringsfondAvsattning decimals="0" contextRef="PERIOD0" unitRef="SEK">100000</se-gen-base:ForandringPeriodiseringsfondAvsattning>
+  <se-gen-base:SkattPeriodensResultatOvrigaSkattekostnader decimals="0" contextRef="PERIOD0" unitRef="SEK">147000</se-gen-base:SkattPeriodensResultatOvrigaSkattekostnader>
+  <se-gen-base:AretsResultat decimals="0" contextRef="PERIOD0" unitRef="SEK">521000</se-gen-base:AretsResultat>
+  <se-gen-base:SkattPeriodensResultatInteSkattemassigtAvdragsgill decimals="0" contextRef="PERIOD0" unitRef="SEK">147000</se-gen-base:SkattPeriodensResultatInteSkattemassigtAvdragsgill>
+  <se-gen-base:AndraBokfordaKostnaderInteSkattemassigtAvdragsgilla decimals="0" contextRef="PERIOD0" unitRef="SEK">10000</se-gen-base:AndraBokfordaKostnaderInteSkattemassigtAvdragsgilla>
+  <se-gen-base:AndraBokfordaIntakterInteSkattepliktiga decimals="0" contextRef="PERIOD0" unitRef="SEK">1000</se-gen-base:AndraBokfordaIntakterInteSkattepliktiga>
+  <se-tax-base:OverskottEllerUnderskott decimals="0" contextRef="PERIOD0" unitRef="SEK">677000</se-tax-base:OverskottEllerUnderskott>
+  <se-tax-base:PeriodensBegardaOchTidigarePeriodersMedgivnaVardeminskningsavdragSomFinnsVidPeriodensUtgangAvseendeByggnader decimals="0" contextRef="BALANS0" unitRef="SEK">80000</se-tax-base:PeriodensBegardaOchTidigarePeriodersMedgivnaVardeminskningsavdragSomFinnsVidPeriodensUtgangAvseendeByggnader>
+  <se-gen-base:Pensionskostnader decimals="0" contextRef="PERIOD0" unitRef="SEK">169000</se-gen-base:Pensionskostnader>
+  <se-gen-base:UppdragstagareRedovisningskonsultBitrattUpprattandeArsredovisning contextRef="PERIOD0">true</se-gen-base:UppdragstagareRedovisningskonsultBitrattUpprattandeArsredovisning>
+  <se-gen-base:ArsredovisningForemalRevision contextRef="PERIOD0">false</se-gen-base:ArsredovisningForemalRevision>
+</xbrli:xbrl>
