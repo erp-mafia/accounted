@@ -6171,20 +6171,18 @@ const isoWeekdayArray = z
   .max(7)
   .refine((days) => new Set(days).size === days.length, 'Samma veckodag angiven flera gånger')
 
-const twoDecimals = (v: number) => Math.round(v * 100) === v * 100
-
-const premiumPercent = z.number().min(0).max(500).refine(twoDecimals, 'Max två decimaler')
+const premiumPercent = z.number().min(0).max(500).refine(atMostTwoDecimals, 'Max två decimaler')
 const premiumMonthlyDivisor = z
   .number()
   .min(1, 'Delaren måste vara minst 1')
   .max(10000)
-  .refine(twoDecimals, 'Max två decimaler')
-const premiumSekPerHour = z.number().min(0).max(10000).refine(twoDecimals, 'Max två decimaler')
+  .refine(atMostTwoDecimals, 'Max två decimaler')
+const premiumSekPerHour = z.number().min(0).max(10000).refine(atMostTwoDecimals, 'Max två decimaler')
 const premiumHourlyDivisor = z
   .number()
   .min(1, 'Delaren måste vara minst 1')
   .max(1000)
-  .refine(twoDecimals, 'Max två decimaler')
+  .refine(atMostTwoDecimals, 'Max två decimaler')
 
 const SHIFT_PREMIUM_SCOPE_MESSAGE = 'Välj antingen alla anställda eller minst en namngiven anställd'
 
