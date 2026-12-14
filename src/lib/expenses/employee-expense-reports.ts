@@ -697,23 +697,26 @@ export async function readEmployeeExpenseReceipt(
     })
   }
   const figures = reading ? receiptFigures(reading) : { amount: null, date: null }
-  const save = (values: Record<string, unknown>) =>
-    service
-      .from('employee_expense_reports')
-      .update({ ...values, read_at: new Date().toISOString() })
-      .eq('id', args.reportId)
-      .eq('company_id', args.companyId)
-      .eq('status', 'pending')
-      .is('read_at', null)
-  const { error } = await save({
-    reading,
-    ...(figures.amount !== null ? { amount_sek: figures.amount } : {}),
-    ...(figures.date !== null ? { expense_date: figures.date } : {}),
-  })
+  // Each write is a literal payload (tests/schema reads them statically). A
+  // figure the reading did not give is written as it is on a report not yet
+  // read: empty.
+  const { error } = await service
+    .from('employee_expense_reports')
+    .update({ reading, amount_sek: figures.amount, expense_date: figures.date, read_at: new Date().toISOString() })
+    .eq('id', args.reportId)
+    .eq('company_id', args.companyId)
+    .eq('status', 'pending')
+    .is('read_at', null)
   if (!error) return
   log.warn('the reading of a receipt could not be saved on its report', { report_id: args.reportId, error: error.message })
   // The wait ends all the same: the report is marked read, with nothing read.
-  const { error: endError } = await save({})
+  const { error: endError } = await service
+    .from('employee_expense_reports')
+    .update({ read_at: new Date().toISOString() })
+    .eq('id', args.reportId)
+    .eq('company_id', args.companyId)
+    .eq('status', 'pending')
+    .is('read_at', null)
   if (endError) {
     log.warn('a report could not be marked read after its reading failed to save', { report_id: args.reportId, error: endError.message })
   }

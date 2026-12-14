@@ -897,9 +897,10 @@ describe('readEmployeeExpenseReceipt', () => {
     mock.enqueue({ data: null })
     await readEmployeeExpenseReceipt(client, args(), reader)
     const payloads = mock.findCalls('employee_expense_reports', 'update').map(([payload]) => payload)
+    // The figures are written as they are on a report not yet read: empty.
     expect(payloads).toEqual([
-      { reading: null, read_at: expect.any(String) },
-      { reading: null, read_at: expect.any(String) },
+      { reading: null, amount_sek: null, expense_date: null, read_at: expect.any(String) },
+      { reading: null, amount_sek: null, expense_date: null, read_at: expect.any(String) },
     ])
   })
 
@@ -911,6 +912,8 @@ describe('readEmployeeExpenseReceipt', () => {
     expect(payload).toEqual({
       reading: { ...kept, invoice: { invoiceDate: '2026-12-06', currency: 'EUR' } },
       read_at: expect.any(String),
+      // Not kronor: the amount stays empty, for the approver to state.
+      amount_sek: null,
       expense_date: '2026-12-06',
     })
   })
