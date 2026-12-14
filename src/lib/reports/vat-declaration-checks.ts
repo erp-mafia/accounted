@@ -65,6 +65,7 @@ export interface VatDeclarationCheck {
     | 'OUTPUT_VAT_WITHOUT_SALES_BASE'
     | 'SALES_OUTPUT_VAT_SHORTFALL'
     | 'VMB_BASE_VAT_MISMATCH'
+    | 'VMB_NEGATIVE_MARGIN'
     | 'REVENUE_ACCOUNT_WITHOUT_RUTA'
     | 'VAT_ACCOUNT_WITHOUT_RUTA'
     | 'KONTANTMETOD_CUTOFF_INCOMPLETE'
@@ -104,6 +105,7 @@ export const VAT_DECLARATION_CHECK_CODES = [
   'OUTPUT_VAT_WITHOUT_SALES_BASE',
   'SALES_OUTPUT_VAT_SHORTFALL',
   'VMB_BASE_VAT_MISMATCH',
+  'VMB_NEGATIVE_MARGIN',
   'REVENUE_ACCOUNT_WITHOUT_RUTA',
   'VAT_ACCOUNT_WITHOUT_RUTA',
 ] as const satisfies ReadonlyArray<VatDeclarationCheck['code']>
@@ -175,6 +177,13 @@ export interface VatDeclarationCheckContext {
    * VMB_BASE_VAT_MISMATCH; absent keeps it silent.
    */
   vmbOutputVatByRate?: { r25: number; r12: number; r6: number }
+  /**
+   * The negative vinstmarginal ruta 07 does not carry, as
+   * `declareVinstmarginal()` (lib/reports/vat-declaration.ts) returns it, or as
+   * `VatDeclaration.negativeVinstmarginal` carries it over HTTP. Feeds
+   * VMB_NEGATIVE_MARGIN; absent keeps it silent.
+   */
+  negativeVinstmarginal?: number
 }
 
 /** How many accounts REVENUE_ACCOUNT_WITHOUT_RUTA and VAT_ACCOUNT_WITHOUT_RUTA name before summarising the rest. */
@@ -590,6 +599,42 @@ function vmbBaseVatMismatchFinding(
 }
 
 /**
+ * VMB_NEGATIVE_MARGIN: the books give a negative vinstmarginal for the period
+ * (the VMB sales on 3211 below the purchase price of the goods sold on 4211),
+ * and ruta 07 is declared as 0 kronor, as Skatteverket's Fält 07 says
+ * (declareVinstmarginal). A WARNING, silent unless at least a whole krona is
+ * left out: the person sees what is not declared, and checks the books, as a
+ * purchase price moved to 4211 in another period than its sale gives the same
+ * figure. Accounted carries nothing into a later period: ML 2023:200 20 kap.
+ * 15 § lets purchases above the period's sales be added to a later period's
+ * only at förenklad vinstmarginalbeskattning and the same skattesats, which
+ * the books do not say.
+ */
+function vmbNegativeMarginFinding(negativeVinstmarginal: number | undefined): VatDeclarationCheck | null {
+  if (negativeVinstmarginal === undefined || !filesAmount(negativeVinstmarginal) || negativeVinstmarginal > 0) return null
+  const amount = Math.trunc(Math.abs(negativeVinstmarginal)).toLocaleString('sv-SE')
+  return {
+    code: 'VMB_NEGATIVE_MARGIN',
+    status: 'WARNING',
+    message:
+      `Vinstmarginalen i perioden är negativ med ${amount} kr, så ruta 07 redovisas med 0 kr, som ` +
+      'Skatteverket anger. Kontrollera att inköpspriset på 4211 hör till försäljningar på 3211 i samma ' +
+      'period, och att en försäljning med förlust är bokförd på 3212/4212.',
+    detail:
+      'Skatteverket, Fylla i momsdeklarationen, fält 07: "Beskattningsunderlaget är det belopp som momsen ' +
+      'beräknas på. Om vinstmarginalen är negativ skriver du 0 kronor." Den negativa marginalen förs inte ' +
+      'över till en annan period. Vid vanlig vinstmarginalbeskattning får förlusten på en vara inte räknas ' +
+      'av mot vinst på andra varor (ML 20 kap. 13 §). Vid förenklad vinstmarginalbeskattning gäller ' +
+      'ML 20 kap. 15 §: "Om värdet av inköp av varor som avses i 14 § under en redovisningsperiod ' +
+      'överstiger värdet av försäljningar av sådana varor under perioden, får det överskjutande beloppet ' +
+      'läggas till värdet av inköpen under en efterföljande period, om beskattningsunderlaget bestäms ' +
+      'enligt 14 § första eller andra stycket och inköpen är hänförliga till samma skattesats." Det ' +
+      'beloppet räknar Accounted inte in i en senare period.',
+    rutor: ['ruta07'],
+  }
+}
+
+/**
  * Run all local checks against a calculated VatDeclarationRutor.
  *
  * `accountTotals` is optional and only sharpens `RC_INPUT_VAT_MISMATCH`: with it
@@ -597,7 +642,7 @@ function vmbBaseVatMismatchFinding(
  * accounts, without it against the ruta 48 aggregate (see there).
  *
  * `context` is optional and only feeds `REVENUE_ACCOUNT_WITHOUT_RUTA`,
- * `VAT_ACCOUNT_WITHOUT_RUTA`, `VMB_BASE_VAT_MISMATCH` and the kontantmetoden
+ * `VAT_ACCOUNT_WITHOUT_RUTA`, `VMB_BASE_VAT_MISMATCH`, `VMB_NEGATIVE_MARGIN` and the kontantmetoden
  * cut-off findings, which need facts the rutor cannot carry.
  * Every other check reads the rutor alone.
  *
@@ -921,6 +966,9 @@ export function runVatDeclarationChecks(
   const vmbMismatch = vmbBaseVatMismatchFinding(rutor, context.vmbOutputVatByRate)
   if (vmbMismatch) findings.push(vmbMismatch)
 
+  const vmbNegative = vmbNegativeMarginFinding(context.negativeVinstmarginal)
+  if (vmbNegative) findings.push(vmbNegative)
+
   // Revenue that reaches no ruta at all is invisible to every sales check above:
   // it is missing from rutor 05-08 while its output VAT sits in rutor 10-12, so
   // the binary pair clears and the proportional one only gets MORE lenient.
@@ -1080,7 +1128,7 @@ export function passedVatDeclarationChecks(
     { group: 'ruta49', codes: ['SUMMA_MOMS_DRIFT'], checked: true },
     {
       group: 'sales',
-      codes: ['TAXABLE_SALES_WITHOUT_OUTPUT', 'OUTPUT_VAT_WITHOUT_SALES_BASE', 'SALES_OUTPUT_VAT_SHORTFALL', 'VMB_BASE_VAT_MISMATCH'],
+      codes: ['TAXABLE_SALES_WITHOUT_OUTPUT', 'OUTPUT_VAT_WITHOUT_SALES_BASE', 'SALES_OUTPUT_VAT_SHORTFALL', 'VMB_BASE_VAT_MISMATCH', 'VMB_NEGATIVE_MARGIN'],
       checked: anyFiled(SALES_BASE_RUTOR) || anyFiled(SALES_OUTPUT_RUTOR),
     },
     {

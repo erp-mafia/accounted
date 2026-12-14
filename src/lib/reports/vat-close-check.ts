@@ -500,6 +500,7 @@ export async function vatFilingVerdict(
       vatAccountsWithoutRuta: declaration.vatAccountsWithoutRuta,
       kontantmetodCutoff: options.kontantmetodCutoff ?? declaration.kontantmetodCutoff,
       vmbOutputVatByRate: declaration.vmbOutputVatByRate,
+      negativeVinstmarginal: declaration.negativeVinstmarginal,
     }),
     scan,
     declaration.rcBasisByRate
