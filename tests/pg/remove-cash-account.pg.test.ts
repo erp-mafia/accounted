@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { getClient } from './setup'
+import { getClient, getPool } from './setup'
 import { insertAuthUser, insertCompanyMember, seedCompany } from './fixtures'
 
 /**
@@ -343,6 +343,111 @@ describe('remove_cash_account: what the books keep', () => {
     expect(rows[chosenSent]).toEqual({ account: null, details: printed })
     expect(rows[draft]).toEqual({ account: null, details: null })
     expect(rows[draftOnDefault]).toEqual({ account: null, details: null })
+  })
+
+  // 20261214130000: an invoice issued while the account goes keeps the default it printed.
+  it('waits for an invoice being issued on the default, and freezes its details once it is issued', async () => {
+    // Committed fixtures: two connections take part.
+    const pool = getPool()
+    const payee = randomUUID()
+    await pool.query(
+      `INSERT INTO cash_accounts(id,company_id,ledger_account,currency,name,iban,source,is_primary,enabled,invoice_payee,bankgiro)
+       VALUES ($1,$2,'1932','SEK','Konto 1932','SE000000000000000001932','enable_banking',false,true,true,'5050-1055')`,
+      [payee, owner.companyId],
+    )
+    await pool.query("INSERT INTO invoice_payee_defaults(company_id, currency, cash_account_id) VALUES ($1, 'SEK', $2)", [owner.companyId, payee])
+    const printed = (await pool.query('SELECT public.cash_account_payee_json($1) AS j', [payee])).rows[0].j
+    const customer = randomUUID()
+    await pool.query(`INSERT INTO customers(id,company_id,user_id,name,customer_type) VALUES ($1,$2,$3,'PG customer','swedish_business')`,
+      [customer, owner.companyId, owner.userId])
+    const draft = randomUUID()
+    await pool.query(
+      `INSERT INTO invoices(id,company_id,user_id,customer_id,invoice_number,invoice_date,due_date,status,currency,
+         subtotal,vat_amount,total,paid_amount,remaining_amount,vat_treatment)
+       VALUES ($1,$2,$3,$4,'PG-RACE','2026-06-01','2026-07-01','draft','SEK',100,25,125,0,125,'standard_25')`,
+      [draft, owner.companyId, owner.userId, customer],
+    )
+
+    const issuer = await getClient()
+    const remover = await getClient()
+    try {
+      // The issue flips the draft to sent and has not committed yet.
+      await issuer.query('BEGIN')
+      await issuer.query("UPDATE invoices SET status = 'sent' WHERE id = $1", [draft])
+
+      await remover.query('BEGIN')
+      await remover.query("SELECT set_config('request.jwt.claim.sub',$1,true), set_config('request.jwt.claims',$2,true)", [
+        owner.userId,
+        JSON.stringify({ sub: owner.userId, role: 'authenticated' }),
+      ])
+      await remover.query('SET LOCAL ROLE authenticated')
+      let done = false
+      const removal = remover
+        .query('SELECT remove_cash_account($1,$2,null,false) AS result', [owner.companyId, payee])
+        .then((r) => { done = true; return r.rows[0].result })
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      // The removal waits for the issue in flight.
+      expect(done).toBe(false)
+      await issuer.query('COMMIT')
+      expect(await removal).toMatchObject({ ok: true, dry_run: false })
+      await remover.query('COMMIT')
+    } finally {
+      await issuer.query('ROLLBACK').catch(() => undefined)
+      await remover.query('ROLLBACK').catch(() => undefined)
+      issuer.release()
+      remover.release()
+    }
+    const row = (await pool.query('SELECT status, payment_details FROM invoices WHERE id = $1', [draft])).rows[0]
+    expect(row).toEqual({ status: 'sent', payment_details: printed })
+  })
+
+  // 20261216150000: an issue pins the default it printed, and is refused when it moved on.
+  it('an issue pins the default it printed and is refused once the default changed or went', async () => {
+    const first = await cashAccount('1933', { invoice_payee: true, bankgiro: '5050-1055' })
+    const second = await cashAccount('1934', { invoice_payee: true, bankgiro: '5050-2066' })
+    await client.query("INSERT INTO invoice_payee_defaults(company_id, currency, cash_account_id) VALUES ($1, 'SEK', $2)", [owner.companyId, first])
+    const printed = (await client.query('SELECT public.cash_account_payee_json($1) AS j', [first])).rows[0].j
+    const customer = randomUUID()
+    await client.query(`INSERT INTO customers(id,company_id,user_id,name,customer_type) VALUES ($1,$2,$3,'PG customer','swedish_business')`,
+      [customer, owner.companyId, owner.userId])
+    const draft = async (n: string) => {
+      const id = randomUUID()
+      await client.query(
+        `INSERT INTO invoices(id,company_id,user_id,customer_id,invoice_number,invoice_date,due_date,status,currency,
+           subtotal,vat_amount,total,paid_amount,remaining_amount,vat_treatment)
+         VALUES ($1,$2,$3,$4,$5,'2026-06-01','2026-07-01','draft','SEK',100,25,125,0,125,'standard_25')`,
+        [id, owner.companyId, owner.userId, customer, n],
+      )
+      return id
+    }
+    const issuePinned = (id: string) => client.query(
+      "UPDATE invoices SET status = 'sent', payment_cash_account_id = $2, payment_details = $3 WHERE id = $1",
+      [id, first, JSON.stringify(printed)],
+    )
+
+    const kept = await draft('PG-PIN-1')
+    await issuePinned(kept)
+    expect((await client.query('SELECT status, payment_cash_account_id FROM invoices WHERE id=$1', [kept])).rows[0])
+      .toEqual({ status: 'sent', payment_cash_account_id: first })
+
+    // The default moved to another account after the render.
+    const switched = await draft('PG-PIN-2')
+    await client.query("UPDATE invoice_payee_defaults SET cash_account_id = $2 WHERE company_id = $1 AND currency = 'SEK'", [owner.companyId, second])
+    await client.query('SAVEPOINT s1')
+    await expect(issuePinned(switched)).rejects.toThrow('INVOICE_PAYEE_CHANGED')
+    await client.query('ROLLBACK TO SAVEPOINT s1')
+
+    // No default any more (the removal ran first).
+    const gone = await draft('PG-PIN-3')
+    await client.query("DELETE FROM invoice_payee_defaults WHERE company_id = $1 AND currency = 'SEK'", [owner.companyId])
+    await client.query('SAVEPOINT s2')
+    await expect(issuePinned(gone)).rejects.toThrow('INVOICE_PAYEE_CHANGED')
+    await client.query('ROLLBACK TO SAVEPOINT s2')
+    expect((await client.query('SELECT status, payment_cash_account_id, payment_details FROM invoices WHERE id = ANY($1) ORDER BY invoice_number', [[switched, gone]])).rows)
+      .toEqual([
+        { status: 'draft', payment_cash_account_id: null, payment_details: null },
+        { status: 'draft', payment_cash_account_id: null, payment_details: null },
+      ])
   })
 
   it('posted lines on its ledger stay, counted in the dry run', async () => {

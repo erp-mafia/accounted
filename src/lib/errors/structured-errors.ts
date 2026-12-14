@@ -520,6 +520,12 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
       resource: 'Accounted://period/active',
     },
   },
+  INVOICE_PAYEE_CHANGED: {
+    httpStatus: 409,
+    message_sv: 'Fakturans betalkonto ändrades eller togs bort medan fakturan skickades. Inget skickades och fakturan är kvar som utkast. Skicka igen så används det konto som gäller nu.',
+    message_en: "The invoice's payment account changed or was removed while it was being sent. Nothing was sent and the invoice is still a draft. Send it again to use the account that applies now.",
+    retryable: true,
+  },
   JOURNAL_ENTRY_NOT_FOUND: {
     httpStatus: 404,
     message_sv: 'Verifikationen kunde inte hittas.',
