@@ -297,6 +297,7 @@ export const k10Get = defineOperation({
       'applies false: the aktiebok holds no shares at the start of the year, or the company is not a fåmansföretag (confirmed under KU31, or as the aktiebok suggests): owners is empty.',
       'result null: the owner answered that the shares are not kvalificerade andelar (IL 57:4).',
       'The takbelopp (90 IBB) is shared by the owner and the närstående in the same närståendekrets, per company and year (IL 57:20 a); each underlag gives its owner the whole of it. K10_SERVICE_CEILING_SHARED: makar who both take dividend in tjänst together pass it.',
+      'K10_REPAYMENT_NOT_INCLUDED: a minskning av aktiekapitalet för återbetalning registered in the year is not in the underlag yet.',
     ],
     example: { response: { data: { income_year: 2026, supported: true, owners: [{ party_id: '9c1e…', name: 'Anna Ek', result: { total_limit: 750000, saved_space_carried_forward: 650000 } }] }, meta: META } },
   },

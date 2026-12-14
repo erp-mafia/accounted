@@ -177,6 +177,9 @@ const Ku31StatusOut = z.object({
   contact: z.object({ name: z.string().nullable(), phone: z.string().nullable(), email: z.string().nullable() }),
   last_generated_at: z.string().nullable(),
   blockers: z.array(z.object({ code: z.string(), message_sv: z.string(), party_id: z.string().optional() })),
+  warnings: z
+    .array(z.object({ code: z.string(), message_sv: z.string() }))
+    .describe('What the file leaves out without blocking it. KU31_REPAYMENT_NOT_INCLUDED: a minskning av aktiekapitalet för återbetalning registered in the year, which Skatteverket wants on KU31 (without indragning) or KU32 (inlösen); Accounted does not report it yet.'),
   ready: z.boolean(),
 })
 
@@ -637,6 +640,7 @@ export const capitalChangesCreate = defineOperation({
       'The allotment must add up to share_count.',
       'Fondemission and minskning shares are entered in the aktiebok after registration.',
       'CAPITAL_BOARD_APPROVAL_MISSING: a nyemission the board decided enters the aktiebok only with stamma_approved_on (ABL 13:32); record it without allotments until then.',
+      'CAPITAL_REPAYMENT_NOT_REPORTED (warning): a minskning för återbetalning is reported to Skatteverket, on KU31 without indragning of shares (utdelning) or on KU32 with it (inlösen); Accounted makes neither, nor the K10 lines, yet.',
     ],
     example: { request: { kind: 'nyemission', decided_on: '2026-09-01', decided_by: 'extra_stamma', share_count: 100, price_per_share: 1000, allotments: [{ party_id: '9c1e…', share_count: 100 }] }, response: { data: { capital_change_id: '5e6f…', kind: 'nyemission', share_capital_amount: 2500, premium_amount: 97500, share_register_event_ids: ['7a2b…'] }, meta: META } },
   },
@@ -711,7 +715,7 @@ export const capitalChangesBook = defineOperation({
       'step payment (nyemission only): D bank / K 2082 Ej registrerat aktiekapital, 2087 Bunden överkursfond (the part the decision put there) and 2097 Fri överkursfond. step registration on the Bolagsverket registration day: nyemission D 2082 / K 2081 (13:29; payment must be booked first, 13:28), fondemission D the fund / K 2081 (12:10), minskning D 2081 / K 2091 or 2890 (20:20). Dry-runnable.',
     useWhen: 'The subscription money came in, or Bolagsverket registered the change.',
     doNotUseFor: 'Recording the decision (POST /capital-changes).',
-    pitfalls: ['CAPITAL_CHANGE_NOT_PAID: book the payment before the registration.'],
+    pitfalls: ['CAPITAL_CHANGE_NOT_PAID: book the payment before the registration.', 'CAPITAL_REPAYMENT_NOT_REPORTED (warning) on the registration of a minskning för återbetalning: KU31 or KU32 and the K10 lines for it are not made by Accounted yet.'],
     example: { request: { capital_change_id: '5e6f…', step: 'registration', date: '2026-10-01' }, response: { data: { capital_change_id: '5e6f…', step: 'registration', journal_entry_id: '7a2b…', status: 'registered' }, meta: META } },
   },
   input: CapitalChangeBookBody.extend({ capital_change_id: UUID }).strict(),
