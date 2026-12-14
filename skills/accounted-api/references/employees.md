@@ -2524,7 +2524,7 @@ Response `200`:
     run: { salary_run_id: string, status: string, calculation: "not_calculated" | "stale" | "current" } | null,
     steps: { key: "inputs" | "calculate" | "approve" | "payslips" | "pay" | "agi" | "book", state: "done" | "current" | "attention" | "upcoming", actor: "you" | "employees" | "accounted", due_date: string | null }[],
     next_step: "inputs" | "calculate" | "approve" | "payslips" | "pay" | "agi" | "book" | null,
-    waiting: { absence_requests: number, worked_hours_reports: number, employees_with_login: number },
+    waiting: { absence_requests: number, worked_hours_reports: number, pay_input_reports: number, employees_with_login: number },
     auto_run_date: string | null
   },
   meta: {
@@ -2601,6 +2601,7 @@ Example response `200`:
     "waiting": {
       "absence_requests": 2,
       "worked_hours_reports": 0,
+      "pay_input_reports": 0,
       "employees_with_login": 5
     },
     "auto_run_date": null
@@ -2949,7 +2950,7 @@ Response `200`:
 ```ts
 {
   data: {
-    pay_types: { code: string, name: string, item_type: "monthly_salary" | "hourly_salary" | "overtime" | "overtime_50" | "overtime_100" | "ob_weekday_evening" | "ob_weekend" | "ob_night" | "ob_holiday" | "bonus" | "commission" | "gross_deduction_pension" | "gross_deduction_other" | "benefit_car" | "benefit_housing" | "benefit_meals" | "benefit_wellness" | "benefit_bike" | "benefit_other" | "sick_karens" | "sick_day2_14" | "sick_day15_plus" | "vab" | "parental_leave" | "vacation" | "semesterersattning" | "traktamente_taxfree" | "traktamente_taxable" | "mileage_taxfree" | "mileage_taxable" | "expense_reimbursement" | "net_deduction_advance" | "net_deduction_union" | "net_deduction_benefit_payment" | "net_deduction_other" | "correction" | "other", account_number: string | null, default_unit_price: number | null, is_active: boolean, pay_type_id: string, created_at: string, updated_at: string }[]
+    pay_types: { code: string, name: string, item_type: "monthly_salary" | "hourly_salary" | "overtime" | "overtime_50" | "overtime_100" | "ob_weekday_evening" | "ob_weekend" | "ob_night" | "ob_holiday" | "bonus" | "commission" | "gross_deduction_pension" | "gross_deduction_other" | "benefit_car" | "benefit_housing" | "benefit_meals" | "benefit_wellness" | "benefit_bike" | "benefit_other" | "sick_karens" | "sick_day2_14" | "sick_day15_plus" | "vab" | "parental_leave" | "vacation" | "semesterersattning" | "traktamente_taxfree" | "traktamente_taxable" | "mileage_taxfree" | "mileage_taxable" | "expense_reimbursement" | "net_deduction_advance" | "net_deduction_union" | "net_deduction_benefit_payment" | "net_deduction_other" | "correction" | "other", account_number: string | null, default_unit_price: number | null, is_active: boolean, employee_reportable: boolean, pay_type_id: string, created_at: string, updated_at: string }[]
   },
   meta: {
     request_id: string,
@@ -2976,6 +2977,7 @@ Example response `200`:
         "account_number": null,
         "default_unit_price": 38.5,
         "is_active": true,
+        "employee_reportable": false,
         "created_at": "2026-12-09T08:00:00Z",
         "updated_at": "2026-12-09T08:00:00Z"
       }
@@ -3006,6 +3008,7 @@ Adds a pay type: a code (what another system sends), a name for the payslip, the
 - A payslip line copies the pay type's type, name, account and price when it is added: a later change reaches only lines added afterwards, never a booked run.
 - A code that exists already, in any case, answers 409 PAY_TYPE_CODE_TAKEN with details.pay_type_id.
 - An account that is not active in the chart, or one in 2710-2739, answers VALIDATION_ERROR on account_number.
+- employee_reportable true needs item_type other and a default_unit_price above 0 (VALIDATION_ERROR otherwise): an employee reports a quantity, priced at the pay type's price.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -3021,7 +3024,8 @@ Request body:
   item_type: "monthly_salary" | "hourly_salary" | "overtime" | "overtime_50" | "overtime_100" | "ob_weekday_evening" | "ob_weekend" | "ob_night" | "ob_holiday" | "bonus" | "commission" | "gross_deduction_pension" | "gross_deduction_other" | "benefit_car" | "benefit_housing" | "benefit_meals" | "benefit_wellness" | "benefit_bike" | "benefit_other" | "sick_karens" | "sick_day2_14" | "sick_day15_plus" | "vab" | "parental_leave" | "vacation" | "semesterersattning" | "traktamente_taxfree" | "traktamente_taxable" | "mileage_taxfree" | "mileage_taxable" | "expense_reimbursement" | "net_deduction_advance" | "net_deduction_union" | "net_deduction_benefit_payment" | "net_deduction_other" | "correction" | "other",
   account_number?: string | null,
   default_unit_price?: number | null,
-  is_active?: boolean
+  is_active?: boolean,
+  employee_reportable?: boolean
 }
 ```
 
@@ -3039,7 +3043,7 @@ Response `200`:
 ```ts
 {
   data: {
-    pay_type: { code: string, name: string, item_type: "monthly_salary" | "hourly_salary" | "overtime" | "overtime_50" | "overtime_100" | "ob_weekday_evening" | "ob_weekend" | "ob_night" | "ob_holiday" | "bonus" | "commission" | "gross_deduction_pension" | "gross_deduction_other" | "benefit_car" | "benefit_housing" | "benefit_meals" | "benefit_wellness" | "benefit_bike" | "benefit_other" | "sick_karens" | "sick_day2_14" | "sick_day15_plus" | "vab" | "parental_leave" | "vacation" | "semesterersattning" | "traktamente_taxfree" | "traktamente_taxable" | "mileage_taxfree" | "mileage_taxable" | "expense_reimbursement" | "net_deduction_advance" | "net_deduction_union" | "net_deduction_benefit_payment" | "net_deduction_other" | "correction" | "other", account_number: string | null, default_unit_price: number | null, is_active: boolean, pay_type_id: string, created_at: string, updated_at: string }
+    pay_type: { code: string, name: string, item_type: "monthly_salary" | "hourly_salary" | "overtime" | "overtime_50" | "overtime_100" | "ob_weekday_evening" | "ob_weekend" | "ob_night" | "ob_holiday" | "bonus" | "commission" | "gross_deduction_pension" | "gross_deduction_other" | "benefit_car" | "benefit_housing" | "benefit_meals" | "benefit_wellness" | "benefit_bike" | "benefit_other" | "sick_karens" | "sick_day2_14" | "sick_day15_plus" | "vab" | "parental_leave" | "vacation" | "semesterersattning" | "traktamente_taxfree" | "traktamente_taxable" | "mileage_taxfree" | "mileage_taxable" | "expense_reimbursement" | "net_deduction_advance" | "net_deduction_union" | "net_deduction_benefit_payment" | "net_deduction_other" | "correction" | "other", account_number: string | null, default_unit_price: number | null, is_active: boolean, employee_reportable: boolean, pay_type_id: string, created_at: string, updated_at: string }
   },
   meta: {
     request_id: string,
@@ -3065,6 +3069,7 @@ Example response `200`:
       "account_number": null,
       "default_unit_price": 38.5,
       "is_active": true,
+      "employee_reportable": false,
       "created_at": "2026-12-09T08:00:00Z",
       "updated_at": "2026-12-09T08:00:00Z"
     }
@@ -3092,6 +3097,7 @@ Changes a pay type's name, account, default unit price or active switch (is_acti
 - A payslip line copies the pay type's type, name, account and price when it is added: a later change reaches only lines added afterwards, never a booked run.
 - Changing item_type once a payslip line uses the pay type answers 409 PAY_TYPE_IN_USE.
 - A switched-off pay type cannot be named on a new line (PAY_TYPE_INACTIVE); lines that already name it keep it.
+- employee_reportable true needs item_type other and a default_unit_price above 0 (VALIDATION_ERROR otherwise): an employee reports a quantity, priced at the pay type's price.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -3107,7 +3113,8 @@ Request body:
   item_type?: "monthly_salary" | "hourly_salary" | "overtime" | "overtime_50" | "overtime_100" | "ob_weekday_evening" | "ob_weekend" | "ob_night" | "ob_holiday" | "bonus" | "commission" | "gross_deduction_pension" | "gross_deduction_other" | "benefit_car" | "benefit_housing" | "benefit_meals" | "benefit_wellness" | "benefit_bike" | "benefit_other" | "sick_karens" | "sick_day2_14" | "sick_day15_plus" | "vab" | "parental_leave" | "vacation" | "semesterersattning" | "traktamente_taxfree" | "traktamente_taxable" | "mileage_taxfree" | "mileage_taxable" | "expense_reimbursement" | "net_deduction_advance" | "net_deduction_union" | "net_deduction_benefit_payment" | "net_deduction_other" | "correction" | "other",
   account_number?: string | null,
   default_unit_price?: number | null,
-  is_active?: boolean
+  is_active?: boolean,
+  employee_reportable?: boolean
 }
 ```
 
@@ -3123,7 +3130,7 @@ Response `200`:
 ```ts
 {
   data: {
-    pay_type: { code: string, name: string, item_type: "monthly_salary" | "hourly_salary" | "overtime" | "overtime_50" | "overtime_100" | "ob_weekday_evening" | "ob_weekend" | "ob_night" | "ob_holiday" | "bonus" | "commission" | "gross_deduction_pension" | "gross_deduction_other" | "benefit_car" | "benefit_housing" | "benefit_meals" | "benefit_wellness" | "benefit_bike" | "benefit_other" | "sick_karens" | "sick_day2_14" | "sick_day15_plus" | "vab" | "parental_leave" | "vacation" | "semesterersattning" | "traktamente_taxfree" | "traktamente_taxable" | "mileage_taxfree" | "mileage_taxable" | "expense_reimbursement" | "net_deduction_advance" | "net_deduction_union" | "net_deduction_benefit_payment" | "net_deduction_other" | "correction" | "other", account_number: string | null, default_unit_price: number | null, is_active: boolean, pay_type_id: string, created_at: string, updated_at: string }
+    pay_type: { code: string, name: string, item_type: "monthly_salary" | "hourly_salary" | "overtime" | "overtime_50" | "overtime_100" | "ob_weekday_evening" | "ob_weekend" | "ob_night" | "ob_holiday" | "bonus" | "commission" | "gross_deduction_pension" | "gross_deduction_other" | "benefit_car" | "benefit_housing" | "benefit_meals" | "benefit_wellness" | "benefit_bike" | "benefit_other" | "sick_karens" | "sick_day2_14" | "sick_day15_plus" | "vab" | "parental_leave" | "vacation" | "semesterersattning" | "traktamente_taxfree" | "traktamente_taxable" | "mileage_taxfree" | "mileage_taxable" | "expense_reimbursement" | "net_deduction_advance" | "net_deduction_union" | "net_deduction_benefit_payment" | "net_deduction_other" | "correction" | "other", account_number: string | null, default_unit_price: number | null, is_active: boolean, employee_reportable: boolean, pay_type_id: string, created_at: string, updated_at: string }
   },
   meta: {
     request_id: string,
@@ -3149,6 +3156,7 @@ Example response `200`:
       "account_number": null,
       "default_unit_price": 38.5,
       "is_active": true,
+      "employee_reportable": false,
       "created_at": "2026-12-09T08:00:00Z",
       "updated_at": "2026-12-09T08:00:00Z"
     }

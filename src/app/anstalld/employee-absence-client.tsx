@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -24,7 +24,9 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { formatDate } from '@/lib/utils'
 import { parseDecimalInput } from '@/lib/money'
+import type { NamedPayInputReportRow, ReportablePayType } from '@/lib/salary/pay-input-reports'
 import { EmployeeWorkedHoursSection } from './employee-worked-hours-section'
+import { EmployeePayInputSection, type PayInputReportsState } from './employee-pay-input-section'
 import { OwnReportsList, type OwnReport } from './own-reports-list'
 
 interface Employment {
@@ -42,8 +44,9 @@ interface AbsenceReport extends OwnReport {
 }
 
 /**
- * The employee's own page: report absence or worked hours to the employer
- * and see what was reported and decided. Reads and writes only through
+ * The employee's own page: report absence, worked hours or tillägg to the
+ * employer and see what was reported and decided. Tillägg shows only when
+ * the employer opened a pay type to employees. Reads and writes only through
  * /api/account/employments, which answers for the signed-in person alone.
  */
 export function EmployeeAbsenceClient() {
@@ -64,7 +67,11 @@ export function EmployeeAbsenceClient() {
   const [submitting, setSubmitting] = useState(false)
   const [formMessage, setFormMessage] = useState<{ text: string; sent: boolean } | null>(null)
   const [withdrawingId, setWithdrawingId] = useState<string | null>(null)
-  const [mode, setMode] = useState<'absence' | 'worked'>('absence')
+  const [mode, setMode] = useState<'absence' | 'worked' | 'pay'>('absence')
+  const [payInputs, setPayInputs] = useState<PayInputReportsState | null>(null)
+  // Only the latest load sets the tillägg: a slow load for an employer the
+  // person has since switched away from must not bring its list back.
+  const payInputSeq = useRef(0)
 
   // Vacation is whole days (Semesterlagen 3 a §): no hours to give.
   const isVacation = absenceType === 'vacation'
@@ -93,9 +100,30 @@ export function EmployeeAbsenceClient() {
     }
   }, [])
 
+  const loadPayInputs = useCallback(async (employmentId: string) => {
+    const seq = ++payInputSeq.current
+    try {
+      const res = await fetch(`/api/account/employments/${employmentId}/pay-input-reports`)
+      if (!res.ok) throw new Error(String(res.status))
+      const body = (await res.json()) as { data: NamedPayInputReportRow[]; pay_types: ReportablePayType[] }
+      if (seq === payInputSeq.current) setPayInputs({ reports: body.data, payTypes: body.pay_types, failed: false })
+    } catch {
+      // Said in the tillägg part when it shows; the rest of the page carries on.
+      if (seq === payInputSeq.current) {
+        setPayInputs((current) => (current ? { ...current, failed: true } : current))
+      }
+    }
+  }, [])
+
   useEffect(() => {
     void loadEmployments()
   }, [loadEmployments])
+
+  useEffect(() => {
+    if (!selectedId) return
+    setPayInputs(null)
+    void loadPayInputs(selectedId)
+  }, [selectedId, loadPayInputs])
 
   useEffect(() => {
     if (!selectedId) return
@@ -188,6 +216,10 @@ export function EmployeeAbsenceClient() {
   }
 
   const selected = employments.find((e) => e.id === selectedId) ?? employments[0]
+  // Tillägg are offered while the employer has opened a pay type, or the
+  // person has reports of their own to follow.
+  const offersPayInputs = !!payInputs && (payInputs.payTypes.length > 0 || payInputs.reports.length > 0)
+  const shownMode = mode === 'pay' && !offersPayInputs ? 'absence' : mode
 
   return (
     <StandalonePage width="form">
@@ -216,16 +248,24 @@ export function EmployeeAbsenceClient() {
 
       <SegmentedControl
         className="mt-5"
-        value={mode}
+        value={shownMode}
         onChange={setMode}
         aria-label={t('mode_label')}
         options={[
           { value: 'absence', label: t('mode_absence') },
           { value: 'worked', label: t('mode_worked') },
+          ...(offersPayInputs ? [{ value: 'pay' as const, label: t('mode_pay') }] : []),
         ]}
       />
 
-      {mode === 'worked' ? (
+      {shownMode === 'pay' && payInputs ? (
+        <EmployeePayInputSection
+          key={selected.id}
+          employmentId={selected.id}
+          state={payInputs}
+          reload={() => loadPayInputs(selected.id)}
+        />
+      ) : shownMode === 'worked' ? (
         <EmployeeWorkedHoursSection key={selected.id} employmentId={selected.id} />
       ) : (
         <>

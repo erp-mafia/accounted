@@ -45,7 +45,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { applyListPage } from '@/lib/api/v1/pagination'
 import { DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
-import { roundOre } from '@/lib/money'
+import { atMostTwoDecimals, roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import type { SalaryLineItemType } from '@/types'
@@ -58,6 +58,7 @@ import { isBaseSalaryDisplayLine, isDeductionLineType } from './line-item-roles'
 import { onlyOpenRuns } from './open-run'
 import { PAY_TYPE_ITEM_TYPES } from './pay-type-item-types'
 import { checkRegisterRangeDelete, loadRegisterRuns, planRegisterUpsert } from './register-locks'
+import { namingReportClaim, type ReportClaim } from './report-claim'
 import { validatePayslipLineContent } from './text-rows'
 
 export type PayInputResult<T> =
@@ -69,6 +70,13 @@ export const PAY_INPUTS_MAX_ROWS = 1000
 
 /** The source a row carries when the sender names none. */
 export const DEFAULT_PAY_INPUT_SOURCE = 'api'
+
+/**
+ * The request header an approval of an employee's pay-input report names its
+ * claim in (./report-claim.ts). The trigger salary_pay_inputs_report_claim_held
+ * lets the write through only while that claim is still the report's.
+ */
+export const PAY_INPUT_CLAIM_HEADER = 'x-accounted-pay-input-claim'
 
 /**
  * Line types the calculation owns or prices by its own rules, which a pay
@@ -102,11 +110,6 @@ export const PAY_INPUT_ITEM_TYPES: readonly SalaryLineItemType[] = PAY_TYPE_ITEM
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD date format')
 
-/** At most two decimals: the columns are numeric(_, 2), and a rounded value would differ from the sent one. */
-function hasTwoDecimals(value: number): boolean {
-  return Math.abs(value * 100 - Math.round(value * 100)) < 1e-6
-}
-
 export const PayInputSourceSchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9._-]{0,39}$/, 'Lower-case letters, digits, dot, dash or underscore, at most 40 characters')
@@ -135,20 +138,20 @@ export const ApiPayInputRowSchema = z
       .number()
       .finite()
       .refine((n) => n !== 0, 'quantity cannot be 0')
-      .refine(hasTwoDecimals, 'At most two decimals')
+      .refine(atMostTwoDecimals, 'At most two decimals')
       .optional()
       .describe('Hours, days or pieces. Without amount the row is priced at quantity x unit_price, else x the pay type\'s default price.'),
     unit_price: z
       .number()
       .finite()
       .nonnegative()
-      .refine(hasTwoDecimals, 'At most two decimals')
+      .refine(atMostTwoDecimals, 'At most two decimals')
       .optional()
       .describe('Price per unit in SEK. Default: the pay type\'s default price.'),
     amount: z
       .number()
       .finite()
-      .refine(hasTwoDecimals, 'At most two decimals')
+      .refine(atMostTwoDecimals, 'At most two decimals')
       .optional()
       .describe('A fixed amount in SEK, used as sent; a deduction is negative.'),
     description: z.string().trim().min(1).max(200).optional().describe('Payslip text. Default: the pay type\'s name.'),
@@ -221,7 +224,8 @@ export interface PayInputPayType {
   is_active: boolean
 }
 
-function numberOrNull(value: number | string | null | undefined): number | null {
+/** A numeric column as PostgREST answers it, a number or a string, as a number; null when none. */
+export function numberOrNull(value: number | string | null | undefined): number | null {
   if (value === null || value === undefined) return null
   const n = Number(value)
   return Number.isFinite(n) ? n : null
@@ -684,6 +688,14 @@ export async function upsertPayInputs(
     request: ApiPayInputsUpsert
     /** Validate only: the would-be rows and how many a replace deletes, nothing written. */
     dryRun?: boolean
+    /**
+     * Asked right before the write is sent (and before the calculations are
+     * cleared): false stops it with PAY_INPUTS_WRITE_TOO_LATE. An approval's
+     * window (./report-claim.ts approvalWriteWindow).
+     */
+    stillOnTime?: () => boolean
+    /** The approval claim the write names (PAY_INPUT_CLAIM_HEADER); refused as PAY_INPUTS_CLAIM_LOST once it is gone. */
+    reportClaim?: ReportClaim
   },
 ): Promise<
   PayInputResult<{
@@ -815,6 +827,9 @@ export async function upsertPayInputs(
     }
   }
 
+  const tooLate = { ok: false as const, code: 'PAY_INPUTS_WRITE_TOO_LATE' }
+  if (args.stillOnTime && !args.stillOnTime()) return tooLate
+
   // Clear the calculation of every draft run the write reaches, then write.
   const spans = new Map<string, { from: string; to: string }>()
   const widen = (employeeId: string, date: string) => {
@@ -834,7 +849,8 @@ export async function upsertPayInputs(
     if (invalidated) return invalidated
   }
 
-  const { data, error } = await supabase
+  if (args.stillOnTime && !args.stillOnTime()) return tooLate
+  const write = supabase
     .from('salary_pay_inputs')
     .upsert(
       resolved.map((row) => ({
@@ -856,7 +872,14 @@ export async function upsertPayInputs(
     .select(
       'id, employee_id, pay_type_id, input_date, quantity, unit_price, amount, description, dimensions, source, external_ref, carried_to_run_id, created_at, updated_at',
     )
-  if (error) return internal(error)
+  const { data, error } = await namingReportClaim(write, PAY_INPUT_CLAIM_HEADER, args.reportClaim)
+  if (error) {
+    // salary_pay_inputs_report_claim_held: the approval's claim is no longer the report's.
+    if ((error as { message?: string }).message?.includes('EMPLOYEE_PAY_INPUT_REPORT_CLAIM_LOST')) {
+      return { ok: false, code: 'PAY_INPUTS_CLAIM_LOST' }
+    }
+    return internal(error)
+  }
 
   const removed = await deleteRows(
     supabase,

@@ -626,6 +626,7 @@ const PAYROLL: PackageDoors = {
   continue: [
     'POST /api/salary/absence-requests/:id/decision',
     'POST /api/salary/worked-hours-reports/:id/decision',
+    'POST /api/salary/pay-input-reports/:id/decision',
     'DELETE /api/salary/employees/:id/absence-login',
     'POST /api/salary/employees',
     // The employee register read from a file: employees made and updated like POST/PATCH above.

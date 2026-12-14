@@ -4,9 +4,9 @@
  * Löner and by the operation salary.cycle.get (v1 and MCP), so a person and
  * an agent see the same steps.
  *
- *   inputs     what the month's pay is built from: absence, vacation and
- *              hours employees report through their own login wait for the
- *              employer's decision here
+ *   inputs     what the month's pay is built from: absence, vacation, hours
+ *              and tillägg employees report through their own login wait
+ *              for the employer's decision here
  *   calculate  the run is calculated on its current inputs
  *   approve    the run is approved; by the banking day before payday, so the
  *              pay can reach the employees on the day
@@ -57,7 +57,12 @@ export interface PayrollCycle {
   /** The first step not done, or null when the month is finished. */
   next_step: CycleStepKey | null
   /** What waits on the employer from the employees, and how many employees report themselves. */
-  waiting: { absence_requests: number; worked_hours_reports: number; employees_with_login: number }
+  waiting: {
+    absence_requests: number
+    worked_hours_reports: number
+    pay_input_reports: number
+    employees_with_login: number
+  }
   /** The day the month's run is created by itself (lib/salary/auto-run.ts), while it has none; else null. */
   auto_run_date: string | null
 }
@@ -120,7 +125,8 @@ export function buildPayrollCycle(facts: CycleFacts): PayrollCycle {
     ? runCalculationState({ status: open.status, calculation_params: open.calculation_params }, roster)
     : 'not_calculated'
 
-  const reports = facts.waiting.absence_requests + facts.waiting.worked_hours_reports
+  const reports =
+    facts.waiting.absence_requests + facts.waiting.worked_hours_reports + facts.waiting.pay_input_reports
   const status = open?.status ?? null
   const done: Record<CycleStepKey, boolean> = {
     // Decided reports are in the calendar; the inputs are settled once the run
@@ -212,7 +218,7 @@ export async function loadPayrollCycle(
   const today = todayIsoStockholm(now)
   const since = addDaysIso(today, -CYCLE_LOOKBACK_DAYS)
 
-  const [settingsResult, runsResult, absence, hours, logins] = await Promise.all([
+  const [settingsResult, runsResult, absence, hours, payInputs, logins] = await Promise.all([
     supabase
       .from('company_settings')
       // Every column: the automatic run's (migration 20261213201000) is read
@@ -238,6 +244,13 @@ export async function loadPayrollCycle(
     count(
       supabase
         .from('employee_worked_hours_reports')
+        .select('id', { count: 'exact', head: true })
+        .eq('company_id', companyId)
+        .in('status', ['pending', 'approving']),
+    ),
+    count(
+      supabase
+        .from('employee_pay_input_reports')
         .select('id', { count: 'exact', head: true })
         .eq('company_id', companyId)
         .in('status', ['pending', 'approving']),
@@ -315,7 +328,12 @@ export async function loadPayrollCycle(
     today,
     payDay: settings?.salary_pay_day ?? null,
     runs,
-    waiting: { absence_requests: absence, worked_hours_reports: hours, employees_with_login: logins },
+    waiting: {
+      absence_requests: absence,
+      worked_hours_reports: hours,
+      pay_input_reports: payInputs,
+      employees_with_login: logins,
+    },
     taxSettings: {
       vat_registered: settings?.vat_registered === true,
       vat_taxable_base_over_40m: settings?.vat_taxable_base_over_40m === true,

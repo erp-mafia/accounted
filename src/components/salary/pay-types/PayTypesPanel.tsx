@@ -30,6 +30,7 @@ function draftFrom(payType: SalaryPayType): PayTypeDraft {
     item_type: payType.item_type as PayTypeItemType,
     account_number: payType.account_number ?? '',
     default_unit_price: payType.default_unit_price === null ? '' : String(payType.default_unit_price),
+    employee_reportable: payType.employee_reportable,
   }
 }
 
@@ -123,6 +124,7 @@ export function PayTypesPanel() {
     const parts = [payType.code, payType.name, tLine(`li_${payType.item_type}`)]
     if (payType.account_number) parts.push(t('account_part', { account: payType.account_number }))
     if (payType.default_unit_price !== null) parts.push(formatCurrency(payType.default_unit_price))
+    if (payType.employee_reportable) parts.push(t('state_employee_reportable'))
     if (!payType.is_active) parts.push(t('state_off'))
     return parts.join(' · ')
   }

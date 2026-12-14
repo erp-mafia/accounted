@@ -9714,6 +9714,76 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_en:
       'The day in the time report is outside the employment, before its start date or after its end date. Reject the time report, or change the employment dates first.',
   },
+  // Tillägg an employee reports through their own login
+  // (lib/salary/pay-input-reports.ts).
+  EMPLOYEE_PAY_INPUT_CLOSED: {
+    httpStatus: 409,
+    message_sv: 'Din arbetsgivare tar inte emot tillägg här just nu.',
+    message_en: 'Your employer does not take allowances here right now.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Rapporten finns inte.',
+    message_en: 'Report not found.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_IN_PROGRESS: {
+    httpStatus: 409,
+    message_sv: 'Rapporten godkänns just nu. Försök igen om en stund.',
+    message_en: 'The report is being approved right now. Try again shortly.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_DECIDED: {
+    httpStatus: 409,
+    message_sv: 'Rapporten är redan hanterad.',
+    message_en: 'The report has already been handled.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_REGISTERED: {
+    httpStatus: 409,
+    message_sv: 'Tillägget från rapporten finns redan i löneunderlaget, så den kan inte avslås. Godkänn den igen när datumet går att skriva.',
+    message_en: 'The allowance from the report is already in the pay inputs, so it cannot be rejected. Approve it again once the date can be written.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_KEPT: {
+    httpStatus: 409,
+    message_sv:
+      'Tillägget finns redan i löneunderlaget med ett annat antal än i rapporten och gick inte att skriva om. Det befintliga behölls. Godkänn rapporten igen när datumet går att skriva.',
+    message_en:
+      'The allowance is already in the pay inputs with another quantity than the report and could not be rewritten. The existing one was kept. Approve the report again once the date can be written.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_OWN: {
+    httpStatus: 403,
+    message_sv:
+      'Du kan inte godkänna eller avslå din egen rapport. Be någon annan som sköter lönen, eller lägg in tillägget direkt på lönebeskedet.',
+    message_en:
+      'You cannot approve or reject your own report. Ask someone else who runs payroll, or add the allowance directly on the payslip.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_OUTSIDE_EMPLOYMENT: {
+    httpStatus: 400,
+    message_sv: 'Dagen ligger utanför din anställning, före startdatumet eller efter slutdatumet. Kontakta din arbetsgivare om datumen är fel.',
+    message_en: 'The day is outside your employment, before its start date or after its end date. Contact your employer if the dates are wrong.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_PAY_TYPE_CLOSED: {
+    httpStatus: 400,
+    message_sv: 'Din arbetsgivare tar inte emot det tillägget här längre. Ladda om sidan och välj ett annat.',
+    message_en: 'Your employer no longer takes that allowance here. Reload the page and choose another.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_PAY_TYPE_REFUSED: {
+    httpStatus: 409,
+    message_sv:
+      'Lönearten i rapporten är avstängd eller saknar à-pris, så tillägget kan inte läggas i löneunderlaget. Slå på den och ange ett à-pris under Lönearter, eller avslå rapporten.',
+    message_en:
+      'The pay type in the report is switched off or has no unit price, so the allowance cannot go into the pay inputs. Switch it on and set a unit price under Pay types, or reject the report.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_APPROVAL_TIMED_OUT: {
+    httpStatus: 503,
+    message_sv: 'Godkännandet tog för lång tid och avbröts innan tillägget skrevs i löneunderlaget. Försök igen om ett par minuter.',
+    message_en: 'The approval took too long and was stopped before the allowance was written to the pay inputs. Try again in a couple of minutes.',
+  },
+  EMPLOYEE_PAY_INPUT_REPORT_DAY_NOT_EMPLOYED: {
+    httpStatus: 409,
+    message_sv:
+      'Dagen i rapporten ligger utanför anställningen, före startdatumet eller efter slutdatumet. Avslå rapporten, eller ändra anställningens datum först.',
+    message_en:
+      'The day in the report is outside the employment, before its start date or after its end date. Reject the report, or change the employment dates first.',
+  },
   EMPLOYEE_DUPLICATE_PERSONNUMMER: {
     httpStatus: 409,
     message_sv: 'En anställd med samma personnummer finns redan.',

@@ -245,6 +245,8 @@ const RETAINED = new Set([
   'employee_absence_requests.requested_by',
   'employee_worked_hours_reports.decided_by',
   'employee_worked_hours_reports.requested_by',
+  'employee_pay_input_reports.decided_by',
+  'employee_pay_input_reports.requested_by',
   'employee_logins.invited_by',
   'employee_logins.revoked_by',
   'employee_logins.user_id',
