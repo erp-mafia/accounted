@@ -88,13 +88,16 @@ import {
 } from './derive-absence-line-items'
 import { isEmptyDeviationWindow, monthWindow, runDeviationWindow } from './deviation-period'
 import {
+  calendarHoursGoneWarning,
   enteredHoursReplacedWarning,
   enteredHoursWithoutDeviationsWarning,
   calendarSumToRecord,
   HOURS_FROM_CALENDAR_PARAM,
+  holdsCalendarSum,
   hoursFromCalendarOf,
   isEnteredTotal,
   type BilingualWarning,
+  type CalendarHoursGone,
   type EnteredHoursPaidWithoutDeviations,
   type EnteredHoursReplacedByCalendar,
 } from './entered-hours-warnings'
@@ -103,6 +106,7 @@ import type { MoneyLineItemType } from './account-mapping'
 import { RECURRING_TEXT_SORT_ORDER, isTextRow } from './text-rows'
 import { computePremiumLines, premiumPayBasis } from './shift-premium-engine'
 import { roundOre } from '@/lib/money'
+import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { effectiveRow } from './effective-figures'
 import { rowsTheSwapTakesOver, rowTheSwapTakesOverMessage, runMonthlySalaryFor, swapBaseSalaryLine } from './base-salary-line'
@@ -1030,10 +1034,11 @@ export async function runSalaryCalculation(
   const hourlyKarensEmployees: string[] = []
   // Hourly totals entered on the run row that the calculation pays or
   // replaces by rule (8b2, entered-hours-warnings.ts), told from the sums the
-  // last calculation stored from the calendar; what this one stores, for the
-  // next (step 10).
+  // last calculation stored from the calendar, and those sums it clears
+  // because their days are gone; what this one stores, for the next (step 10).
   const enteredHoursWithoutDeviations: EnteredHoursPaidWithoutDeviations[] = []
   const enteredHoursReplaced: EnteredHoursReplacedByCalendar[] = []
+  const calendarHoursGone: CalendarHoursGone[] = []
   const storedFromCalendar = hoursFromCalendarOf(run.calculation_params)
   const hoursFromCalendar: Record<string, number> = {}
   let pricesHourlyPay = false
@@ -1188,6 +1193,13 @@ export async function runSalaryCalculation(
     //     For all employees (when premium rules exist), the same rows feed
     //     the shift-premium engine in 8z below.
     let derivedHoursWorked: number | null = null
+    // The total set on the run row. hours_worked can instead hold the
+    // calendar's sum an earlier calculation stored there (8g), which is no
+    // total: once none of its days is left in the window it pays nothing,
+    // and 8g clears it (entered-hours-warnings.ts).
+    const storedCalendarSum = holdsCalendarSum(sre, storedFromCalendar)
+    const enteredHours = storedCalendarSum ? 0 : Number(sre.hours_worked) || 0
+    let calendarSumGone = false
     // The hours step 8f prices: the period's own (calendar, or the total set
     // on the run row) and the late hours carried to the run.
     let pricedHours = 0
@@ -1210,6 +1222,7 @@ export async function runSalaryCalculation(
       const ownDays = employeeWorkedDays.filter((d) => !d.carried_to_run_id)
       const lateDays = employeeWorkedDays.filter((d) => d.carried_to_run_id)
       derivedHoursWorked = ownDays.reduce((sum, d) => roundOre(sum + Number(d.hours)), 0)
+      calendarSumGone = storedCalendarSum && derivedHoursWorked === 0
       const lateHours = lateDays.reduce((sum, d) => roundOre(sum + Number(d.hours)), 0)
       opLog.info('Derived hours_worked from calendar', {
         employeeId: emp.id,
@@ -1228,8 +1241,10 @@ export async function runSalaryCalculation(
       // One Timlön line with the total either way.
       // The rate and an account chosen on the line stay on it: the payslip
       // prints the à-pris, and the booking posts the line on its account.
-      pricedHours = roundOre((derivedHoursWorked > 0 ? derivedHoursWorked : Number(sre.hours_worked) || 0) + lateHours)
-      if (pricedHours > 0 && (emp.hourly_rate || 0) > 0) {
+      // A calendar's sum that 8g clears leaves the line showing hours no
+      // longer paid: it is refreshed too, to no hours.
+      pricedHours = roundOre((derivedHoursWorked > 0 ? derivedHoursWorked : enteredHours) + lateHours)
+      if ((pricedHours > 0 || calendarSumGone) && (emp.hourly_rate || 0) > 0) {
         const baseAmount =
           Math.round((emp.hourly_rate as number) * pricedHours * 100) / 100
         const currentLine = ((sre.line_items || []) as Array<Record<string, unknown>>).find(
@@ -1244,9 +1259,9 @@ export async function runSalaryCalculation(
             'Timlön' +
             lateDaysSuffix(
               lateDays.map((d) => d.work_date),
-              ownDays.length === 0 && !(Number(sre.hours_worked) > 0),
+              ownDays.length === 0 && !(enteredHours > 0),
             ),
-          quantity: pricedHours,
+          quantity: pricedHours > 0 ? pricedHours : null,
           unit_price: emp.hourly_rate,
           amount: baseAmount,
           ...payslipLineFlags('hourly_salary'),
@@ -1309,11 +1324,16 @@ export async function runSalaryCalculation(
     //      which the run that reads the days can pay again. Calendar days
     //      win over a total that differs, and 8g stores their sum in its
     //      place: named unless the stored figure is that sum from the last
-    //      calculation (a day corrected in the calendar since).
+    //      calculation (a day corrected in the calendar since). That sum
+    //      with none of its days left in the window is no total: unpaid and
+    //      cleared by 8g. Named when the run then pays no hours at all: late
+    //      days carried to it can be the same hours on their real dates.
     if (derivedHoursWorked !== null) pricesHourlyPay = true
+    if (calendarSumGone && pricedHours === 0) {
+      calendarHoursGone.push({ employee: employeeName, hours: roundOre(Number(sre.hours_worked)) })
+    }
     const calendarSum = calendarSumToRecord(sre, derivedHoursWorked, storedFromCalendar)
     if (calendarSum !== undefined) hoursFromCalendar[sre.id] = calendarSum
-    const enteredHours = Number(sre.hours_worked) || 0
     if (derivedHoursWorked !== null && enteredHours > 0) {
       if (isEmptyDeviationWindow(deviation)) {
         enteredHoursWithoutDeviations.push({ employee: employeeName, hours: enteredHours })
@@ -1943,19 +1963,31 @@ export async function runSalaryCalculation(
     //     input stored meanwhile, such as this month's salary, is kept, and
     //     the calculation that missed it is refused.
     // Given lines: an hourly payslip's hours are the quantities on its Timlön rows.
+    // A calendar's sum whose days are all gone is cleared (8b2).
     const givenHours = payLinesAsGiven && hourlyPay ? givenBaseHours(manualRows) : null
     const snapshotHoursWorked =
       givenHours !== null
         ? givenHours
         : derivedHoursWorked !== null && derivedHoursWorked > 0
           ? derivedHoursWorked
-          : sre.hours_worked
+          : calendarSumGone
+            ? null
+            : sre.hours_worked
+    // Where they came from, written with them (entered-hours-warnings.ts): the
+    // calendar's sum, or a total given or cleared; kept hours keep their word.
+    const snapshotHoursFromCalendar =
+      givenHours !== null || calendarSumGone
+        ? false
+        : (derivedHoursWorked !== null && derivedHoursWorked > 0) || storedCalendarSum
+          ? true
+          : (sre.hours_worked_from_calendar ?? null)
     const rosterColumns = {
       salary_type: emp.salary_type,
       // A swapped pay type's monthly salary, with the snapshot: step 9a
       // swaps only the display line.
       ...(swapsBaseLine ? { monthly_salary: runMonthlySalary } : {}),
       hours_worked: snapshotHoursWorked,
+      hours_worked_from_calendar: snapshotHoursFromCalendar,
       gross_salary: result.grossSalary,
       gross_deductions: result.grossDeductions,
       benefit_values: result.benefitValues,
@@ -2370,6 +2402,7 @@ export async function runSalaryCalculation(
   }
   pushBilingual(enteredHoursWithoutDeviationsWarning(enteredHoursWithoutDeviations))
   pushBilingual(enteredHoursReplacedWarning(enteredHoursReplaced))
+  pushBilingual(calendarHoursGoneWarning(calendarHoursGone))
   if (unsentRegisteredLines.length > 0) {
     warnings.push(
       `Förmåner och stående lönerader läggs inte på en lönekörning vars lönerader kommer från ett annat system, och de här finns registrerade utan någon skickad rad av samma typ: ${unsentRegisteredLines.join(', ')}. ` +
@@ -2460,20 +2493,31 @@ export async function runSalaryCalculation(
  * it: the update matches only while the row's updated_at is still `readAt`,
  * and, given the save's token, only while that save still holds the run.
  * No row back means the row was cleared, edited or removed since the read.
+ *
+ * The code can reach production before the migration that adds
+ * hours_worked_from_calendar (the migration job does not wait for the
+ * deploy). While PostgREST does not know the column, the row is written
+ * without it, as before it existed; a write that fails that way wrote nothing.
  */
-export function writeRosterRowAsRead(
+export async function writeRosterRowAsRead(
   supabase: SupabaseClient,
   companyId: string,
   write: { id: string; readAt: string; columns: Record<string, unknown> },
   saveToken?: string,
 ) {
-  const update = supabase.from('salary_run_employees').update(write.columns)
-  return (saveToken ? heldToSave(update, saveToken) : update)
-    .eq('id', write.id)
-    .eq('company_id', companyId)
-    .eq('updated_at', write.readAt)
-    .select('id')
-    .maybeSingle()
+  const attempt = (columns: Record<string, unknown>) => {
+    const update = supabase.from('salary_run_employees').update(columns)
+    return (saveToken ? heldToSave(update, saveToken) : update)
+      .eq('id', write.id)
+      .eq('company_id', companyId)
+      .eq('updated_at', write.readAt)
+      .select('id')
+      .maybeSingle()
+  }
+  const saved = await attempt(write.columns)
+  if (!isMissingColumnError(saved.error) || !('hours_worked_from_calendar' in write.columns)) return saved
+  const { hours_worked_from_calendar: _unknownColumn, ...columns } = write.columns
+  return attempt(columns)
 }
 
 /**

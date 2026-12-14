@@ -15,6 +15,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
+import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { degreeAdjustedMonthlySalary } from '@/lib/salary/work-schedule'
 import { runDeviationWindow } from '@/lib/salary/deviation-period'
 import { HOURS_WORKED_MAX, SALARY_OVERRIDE_MAX } from '@/lib/api/schemas'
@@ -32,6 +33,7 @@ import { lateDayReaderRunIds, lateDaysCarriedTo } from '@/lib/salary/late-days'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { findRosterClashes, readSiblingRuns, rosterClashDetails } from '@/lib/salary/extra-runs'
 import { isExternalPayLinesRun } from '@/lib/salary/external-pay-lines'
+import { withoutCalendarSum } from '@/lib/salary/entered-hours-warnings'
 
 export type RunEmployeeResult<T> =
   | { ok: true; data: T }
@@ -498,12 +500,14 @@ export async function setRunEmployeeSalary(
   // no-phantom-columns scanner can resolve every column statically. The
   // row's calculation goes in the same statement: a calculation that ran
   // since the clear above saved the row, and an approval must not take the
-  // new salary with the old figures.
-  const { error: updError } = hasHours
+  // new salary with the old figures. Hours written here are entered, also
+  // when they equal the calendar's sum a calculation stored before
+  // (entered-hours-warnings.ts).
+  let { error: updError } = hasHours
     ? await whileRunOpen(
         supabase
           .from('salary_run_employees')
-          .update({ hours_worked: hours, ...calculationClearedColumn() })
+          .update({ hours_worked: hours, hours_worked_from_calendar: false, ...calculationClearedColumn() })
           .eq('id', row.id)
           .eq('company_id', args.companyId),
       )
@@ -514,6 +518,22 @@ export async function setRunEmployeeSalary(
           .eq('id', row.id)
           .eq('company_id', args.companyId),
       )
+  // The code can reach production before the migration that adds
+  // hours_worked_from_calendar (the migration job does not wait for the
+  // deploy): until then the hours are written without it, as before. The
+  // refused write wrote nothing. The run's record is then all that says a
+  // row's hours are the calendar's sum, so it stops naming this row: the
+  // total written here is entered, also one equal to that sum.
+  if (hasHours && isMissingColumnError(updError)) {
+    ;({ error: updError } = await whileRunOpen(
+      supabase
+        .from('salary_run_employees')
+        .update({ hours_worked: hours, ...calculationClearedColumn() })
+        .eq('id', row.id)
+        .eq('company_id', args.companyId),
+    ))
+    if (!updError) await forgetCalendarSum(supabase, args.companyId, args.salaryRunId, row.id)
+  }
 
   if (updError) {
     const status = runNoLongerOpen(updError)
@@ -557,6 +577,36 @@ export async function setRunEmployeeSalary(
 
   await invalidateRunCalculationAgain(supabase, args.companyId, { salaryRunEmployeeId: row.id })
   return { ok: true, data }
+}
+
+/**
+ * Drop one payslip from the run's record of the calendar sums its calculation
+ * stored (entered-hours-warnings.ts), held to the run as read: a run written
+ * in between (a calculation saving its own record) is left as it is. Best
+ * effort, after the hours are written: if it misses, the next calculation
+ * names the hours it does not pay, and a total entered again is paid.
+ */
+async function forgetCalendarSum(
+  supabase: SupabaseClient,
+  companyId: string,
+  salaryRunId: string,
+  salaryRunEmployeeId: string,
+): Promise<void> {
+  const { data: run } = await supabase
+    .from('salary_runs')
+    .select('calculation_params, updated_at')
+    .eq('id', salaryRunId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  const read = run as { calculation_params?: unknown; updated_at?: string } | null
+  const calculationParams = withoutCalendarSum(read?.calculation_params, salaryRunEmployeeId)
+  if (!read?.updated_at || !calculationParams) return
+  await supabase
+    .from('salary_runs')
+    .update({ calculation_params: calculationParams })
+    .eq('id', salaryRunId)
+    .eq('company_id', companyId)
+    .eq('updated_at', read.updated_at)
 }
 
 /**
