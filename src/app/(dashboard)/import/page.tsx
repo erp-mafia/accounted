@@ -1800,9 +1800,9 @@ const FILE_IMPORTS = [
 // The systems with a shortcut on the move row, and their marks. A system
 // without an entry (WINT) is reached through "Annat system": whether it is
 // offered is the server's to say, and the migration's own picker asks it.
-const MOVE_SHORTCUT_MARKS: Partial<Record<string, string | null>> = {
+const MOVE_SHORTCUT_MARKS: Partial<Record<string, string>> = {
   fortnox: '/logos/fortnox.svg',
-  visma: null,
+  visma: '/logos/visma.jpeg',
   bokio: '/logos/bokio.png',
   bjornlunden: '/logos/bjornlunden.png',
   briox: '/logos/Briox_logo.png',
