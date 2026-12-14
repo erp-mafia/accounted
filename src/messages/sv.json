@@ -6450,7 +6450,7 @@
     "connect_requires_connector_key": "Anslutning till Skatteverket kräver en connector-nyckel eller egna API-uppgifter",
     "connect_requires_subscription": "Anslutning till Skatteverket kräver ett abonnemang",
     "scope_momsdeklaration": "Momsdeklaration",
-    "scope_inkforetag": "Företagsinformation",
+    "scope_inkforetag": "Inkomstdeklaration 2-4",
     "scope_ska": "Skattekonto: saldo & transaktioner",
     "scope_skahmst": "Skattekonto: filuttag via E-transport",
     "scope_skattekonto": "Skattekonto",

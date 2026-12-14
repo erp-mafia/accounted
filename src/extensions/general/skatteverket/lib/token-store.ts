@@ -170,6 +170,30 @@ export async function getTokens(
 }
 
 /**
+ * The scope Skatteverket granted the user's stored token for the company, as
+ * the token answer stated it (oauth.ts stores `data.scope`; a refresh keeps
+ * the stored one). Null when there is no row or no scope was recorded: then
+ * nobody can tell, and the call itself is the test. Skatteverket drops a
+ * scope its client is not registered for without an error, so this is the
+ * only place a missing one shows before a call is refused: "Svaret
+ * innehåller också det eller de scope du har begärt. Det är bra om du
+ * verifierar att det stämmer med anropet du skickade." (skatteverket.se,
+ * Authorization Code Grant). Throws when the row could not be read.
+ */
+export async function getStoredScope(userId: string, companyId: string): Promise<string | null> {
+  const db = getServiceClient()
+  const { data, error } = await db
+    .from('skatteverket_tokens')
+    .select('scope')
+    .eq('user_id', userId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error) throw new Error(`Failed to read the Skatteverket token scope: ${error.message}`)
+  const scope = (data as { scope?: unknown } | null)?.scope
+  return typeof scope === 'string' && scope.trim() !== '' ? scope : null
+}
+
+/**
  * Delete stored tokens (disconnect from Skatteverket). `onlyRowId` deletes
  * that stored token and nothing stored after it: a verdict about one token
  * (Skatteverket answering it is revoked) must not delete the token another

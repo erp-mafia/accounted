@@ -6450,7 +6450,7 @@
     "connect_requires_connector_key": "Connecting to Skatteverket requires a connector key or your own API credentials",
     "connect_requires_subscription": "Connecting to Skatteverket requires a subscription",
     "scope_momsdeklaration": "VAT declaration",
-    "scope_inkforetag": "Company information",
+    "scope_inkforetag": "Income tax return (Inkomstdeklaration 2-4)",
     "scope_ska": "Tax account: balance & transactions",
     "scope_skahmst": "Tax account: file export via E-transport",
     "scope_skattekonto": "Tax account",

@@ -78,6 +78,33 @@ describe('getTokens', () => {
   })
 })
 
+// The scope Skatteverket granted, read before an Inkomstdeklaration 2-4 call
+// so a token without inkforetag is refused with words, not a 403.
+describe('getStoredScope', () => {
+  async function freshWithRow(row: unknown) {
+    await mockSelectReturning(row)
+    vi.resetModules()
+    return (await import('../lib/token-store')).getStoredScope
+  }
+
+  it('answers the granted scope as stored', async () => {
+    const read = await freshWithRow({ data: { scope: 'momsdeklaration inkforetag' }, error: null })
+    await expect(read('user-1', 'comp-1')).resolves.toBe('momsdeklaration inkforetag')
+  })
+
+  it('answers null when there is no row or nothing was recorded', async () => {
+    const none = await freshWithRow({ data: null, error: null })
+    await expect(none('user-1', 'comp-1')).resolves.toBeNull()
+    const blank = await freshWithRow({ data: { scope: ' ' }, error: null })
+    await expect(blank('user-1', 'comp-1')).resolves.toBeNull()
+  })
+
+  it('throws when the row could not be read: "could not check" is not "no scope"', async () => {
+    const failing = await freshWithRow({ data: null, error: { message: 'connection reset' } })
+    await expect(failing('user-1', 'comp-1')).rejects.toThrow(/connection reset/)
+  })
+})
+
 // Export-ensure: getTokens itself is the only exported symbol we need to
 // verify the new behavior. The full storeTokens flow (DELETE+INSERT, SELECT
 // failure handling per commit 8865f61) is exercised by integration tests
