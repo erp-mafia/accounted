@@ -6,7 +6,7 @@ export interface PayImportPreviewData {
   file: { format: 'paxml' | 'csv'; version: string | null; program: string | null; transactions: number }
   filename: string | null
   plan: PayImportPlan
-  /** Per employee id: what the pay inputs come to, on pay types that exist. */
+  /** Per employee id: what the pay inputs come to. */
   amounts: Record<string, number>
   /** A register's refusal of the plan (a salary run's lock), in its own sentence. */
   refusal: { code: string; message: string | null } | null

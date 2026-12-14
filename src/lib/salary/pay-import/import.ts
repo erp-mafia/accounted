@@ -8,8 +8,10 @@
  * holds on the file's dates is said before anything is written. The commit
  * then, in order:
  *
- *   1. asks the dry runs again (worked days, absence, pay inputs on pay
- *      types that exist); a refusal stops it before anything is written;
+ *   1. asks the dry runs again (worked days, absence, the new pay types, and
+ *      the pay inputs, those on a new pay type priced on it as it will be
+ *      created); a refusal stops it before anything is written, the choices
+ *      in step 2 included: a pay type is never deleted;
  *   2. keeps the person's choices: new pay types, the code mappings for the
  *      sender, the employee numbers the file taught;
  *   3. writes the pay inputs (the sender's whole truth for the file's dates:
@@ -25,7 +27,7 @@ import { roundOre } from '@/lib/money'
 import type { OperationContext } from '@/lib/operations/types'
 import { upsertAbsenceRange } from '../absence'
 import type { PayTypeItemType } from '../pay-type-item-types'
-import { createSalaryPayType } from '../pay-types'
+import { createSalaryPayType, type SalaryPayTypePreview } from '../pay-types'
 import {
   deletePayInputs,
   loadCompanyPayTypes,
@@ -35,7 +37,14 @@ import {
 } from '../pay-inputs'
 import { upsertWorkedDays, WORKED_DAYS_RANGE_MAX_DAYS } from '../worked-days'
 import { codeKey } from './codes'
-import { planPayImport, type CodeDecision, type EmployeeDecision, type PayImportPlan, type PlanEmployee } from './plan'
+import {
+  planPayImport,
+  type CodeDecision,
+  type CodeResolution,
+  type EmployeeDecision,
+  type PayImportPlan,
+  type PlanEmployee,
+} from './plan'
 import { payFileSource, readPayFile } from './read-file'
 import type { ParsedPayFile } from './types'
 
@@ -51,7 +60,7 @@ export interface PayImportPreview {
   plan: PayImportPlan
   /** The registers' answer to the plan, when nothing blocks it: a lock a run holds, a price missing. */
   refusal: Failure | null
-  /** What each employee's pay inputs come to, priced as the run will price them (pay types that exist). */
+  /** What each employee's pay inputs come to, priced as the run will price them. */
   amounts: Record<string, number>
 }
 
@@ -68,11 +77,11 @@ export interface PayImportResult {
 type Context = Pick<OperationContext, 'supabase' | 'companyId' | 'log'>
 
 /**
- * Most register calls one file may take: an absence range or a chunk of an
- * employee's worked days is one call, checked against the register locks
- * one after the other, in the preview and again in the commit. A month for a
- * large staff takes a few dozen; a file that splits its absence into
- * thousands of separate days is refused, not walked.
+ * Most register calls one file may take: an absence range, a chunk of an
+ * employee's worked days or a new pay type is one call, checked one after
+ * the other, in the preview and again in the commit. A month for a large
+ * staff takes a few dozen; a file that splits its absence into thousands of
+ * separate days is refused, not walked.
  */
 export const PAY_IMPORT_MAX_REGISTER_CALLS = 500
 
@@ -138,7 +147,9 @@ async function loadPlanInput(
     return { ok: false, code: 'PAY_IMPORT_TOO_MANY_ROWS', details: { rows: plan.pay_inputs.length, max_rows: PAY_INPUTS_MAX_ROWS } }
   }
   const registerCalls =
-    plan.absence.length + plan.worked.reduce((n, e) => n + Math.ceil(e.days.length / WORKED_DAYS_RANGE_MAX_DAYS), 0)
+    plan.absence.length +
+    plan.worked.reduce((n, e) => n + Math.ceil(e.days.length / WORKED_DAYS_RANGE_MAX_DAYS), 0) +
+    plan.codes.filter((code) => code.resolution?.kind === 'create').length
   if (registerCalls > PAY_IMPORT_MAX_REGISTER_CALLS) {
     return {
       ok: false,
@@ -165,13 +176,18 @@ function chunks<T>(list: readonly T[], size: number): T[][] {
   return out
 }
 
-/** The plan's writes asked as dry runs. Pay inputs on a pay type still to be created are left out: it does not exist yet. */
-async function dryRun(
-  supabase: SupabaseClient,
-  companyId: string,
-  plan: PayImportPlan,
-  creating: ReadonlySet<string>,
-): Promise<{ refusal: Failure | null; amounts: Record<string, number> }> {
+/** The pay type a code's choice creates: the commit's create and the dry run's ask the same. */
+function newPayTypeInput(r: Extract<CodeResolution, { kind: 'create' }>) {
+  return { code: r.code, name: r.name, item_type: r.item_type as PayTypeItemType, default_unit_price: r.default_unit_price ?? null }
+}
+
+/**
+ * The plan's writes asked as dry runs. The new pay types are asked one after
+ * the other, as the commit creates them, and the pay inputs on them are
+ * priced on each as it will be stored.
+ */
+async function dryRun(ctx: Context, plan: PayImportPlan): Promise<{ refusal: Failure | null; amounts: Record<string, number> }> {
+  const { supabase, companyId } = ctx
   for (const employee of plan.worked) {
     for (const days of chunks(employee.days, WORKED_DAYS_RANGE_MAX_DAYS)) {
       const result = await upsertWorkedDays(supabase, { companyId, employeeId: employee.employee_id, days, dryRun: true })
@@ -191,22 +207,32 @@ async function dryRun(
     })
     if (!result.ok) return { refusal: { ...result, details: { ...result.details, employee_id: group.employee_id } }, amounts: {} }
   }
-  const rows = plan.pay_inputs.filter((row) => !creating.has(codeKey(row.pay_type_code)))
+  const newPayTypes: SalaryPayTypePreview[] = []
+  for (const code of plan.codes) {
+    const r = code.resolution
+    if (r?.kind !== 'create') continue
+    // An earlier choice in the file creates the code first: the commit's create of this one is refused.
+    if (newPayTypes.some((payType) => codeKey(payType.code) === codeKey(r.code))) {
+      return { refusal: { ok: false, code: 'PAY_TYPE_CODE_TAKEN', details: { code: r.code, pay_type_code: r.code } }, amounts: {} }
+    }
+    const checked = await createSalaryPayType(ctx, newPayTypeInput(r), { dryRun: true })
+    if (!checked.ok) return { refusal: { ok: false, code: checked.code, details: { ...checked.details, pay_type_code: r.code } }, amounts: {} }
+    if (checked.dryRun) newPayTypes.push(checked.preview.pay_type as SalaryPayTypePreview)
+  }
   const amounts: Record<string, number> = {}
-  if (rows.length > 0 && plan.window) {
+  if (plan.pay_inputs.length > 0 && plan.window) {
     const result = await upsertPayInputs(supabase, {
       companyId,
-      request: { source: plan.source, rows, replace: plan.window },
+      request: { source: plan.source, rows: plan.pay_inputs, replace: plan.window },
       dryRun: true,
+      newPayTypes,
     })
     if (!result.ok) return { refusal: result, amounts: {} }
     for (const row of result.data.rows as PayInputPreview[]) {
       amounts[row.employee_id] = roundOre((amounts[row.employee_id] ?? 0) + row.amount)
     }
   } else if (plan.window) {
-    // No row to price: every row of the sender's in the window goes, by the
-    // delete or by the replace on pay types still to be created, whose rows
-    // no stored row can match. Asked as the delete.
+    // No pay input: every row of the sender's in the window goes. Asked as the delete.
     const result = await deletePayInputs(supabase, {
       companyId,
       source: plan.source,
@@ -219,22 +245,16 @@ async function dryRun(
   return { refusal: null, amounts }
 }
 
-function creatingCodes(plan: PayImportPlan): Set<string> {
-  const out = new Set<string>()
-  for (const code of plan.codes) if (code.resolution?.kind === 'create') out.add(codeKey(code.resolution.code))
-  return out
-}
-
 export async function previewPayImport(
-  supabase: SupabaseClient,
-  args: { companyId: string; text: string; decisions?: PayImportDecisions },
+  ctx: Context,
+  args: { text: string; decisions?: PayImportDecisions },
 ): Promise<{ ok: true; data: PayImportPreview } | Failure> {
   const read = readFile(args.text)
   if (!read.ok) return read
-  const loaded = await loadPlanInput(supabase, args.companyId, read.file, args.decisions)
+  const loaded = await loadPlanInput(ctx.supabase, ctx.companyId, read.file, args.decisions)
   if (!loaded.ok) return loaded
   const { plan } = loaded
-  const checked = plan.blocking.length === 0 ? await dryRun(supabase, args.companyId, plan, creatingCodes(plan)) : { refusal: null, amounts: {} }
+  const checked = plan.blocking.length === 0 ? await dryRun(ctx, plan) : { refusal: null, amounts: {} }
   return {
     ok: true,
     data: {
@@ -266,7 +286,7 @@ export async function commitPayImport(
   }
 
   // 1. Every register's own checks, before anything is written.
-  const checked = await dryRun(supabase, companyId, plan, creatingCodes(plan))
+  const checked = await dryRun(ctx, plan)
   if (checked.refusal) return checked.refusal
 
   // 2. The person's choices.
@@ -275,12 +295,7 @@ export async function commitPayImport(
   for (const code of plan.codes) {
     const r = code.resolution
     if (r?.kind !== 'create') continue
-    const outcome = await createSalaryPayType(ctx, {
-      code: r.code,
-      name: r.name,
-      item_type: r.item_type as PayTypeItemType,
-      default_unit_price: r.default_unit_price ?? null,
-    })
+    const outcome = await createSalaryPayType(ctx, newPayTypeInput(r))
     if (!outcome.ok) return { ok: false, code: outcome.code, details: { ...outcome.details, pay_type_code: r.code } }
     if (outcome.dryRun) continue
     createdIds.set(code.key, outcome.data.pay_type.id)

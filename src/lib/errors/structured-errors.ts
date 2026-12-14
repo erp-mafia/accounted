@@ -9307,7 +9307,7 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_en: 'The file gives more rows than can be read in at once. Split it by month.',
     remediation: {
       description:
-        'details.rows and details.max_rows (pay inputs), or details.register_calls and details.max_register_calls (absence ranges and worked-day chunks). Export a shorter period.',
+        'details.rows and details.max_rows (pay inputs), or details.register_calls and details.max_register_calls (absence ranges, worked-day chunks and new pay types). Export a shorter period.',
     },
     retryable: false,
   },

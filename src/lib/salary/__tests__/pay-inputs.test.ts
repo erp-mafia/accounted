@@ -248,6 +248,46 @@ describe('upsertPayInputs', () => {
     expect(db.rows('salary_pay_inputs')).toEqual([expect.objectContaining({ employee_id: 'emp-anna', pay_type_id: 'pt-mer', quantity: 10 })])
   })
 
+  it('judges rows on a pay type the caller creates before the write on a dry run, as the write will, and never writes one', async () => {
+    const db = seed({
+      employees: [
+        employee(C, 'emp-anna', { first_name: 'Anna', employee_number: 'A-17' }),
+        employee(C, 'emp-bo', { first_name: 'Bo', employee_number: '18', salary_type: 'hourly', monthly_salary: 0, hourly_rate: 200 }),
+      ],
+    })
+    const newPayTypes = [{ code: 'TIM', name: 'Timlön', item_type: 'hourly_salary', account_number: null, default_unit_price: 200, is_active: true }]
+    const anna = { employee_number: 'A-17', pay_type_code: 'TIM', date: '2026-11-14', quantity: 10 }
+
+    const priced = await upsertPayInputs(db.supabase as never, { companyId: C, request: request({ rows: [anna] }), dryRun: true, newPayTypes })
+    expect(priced).toMatchObject({ ok: true, data: { count: 1, rows: [{ employee_id: 'emp-anna', pay_type_code: 'TIM', amount: 2000, description: 'Timlön' }] } })
+
+    const hourly = await upsertPayInputs(db.supabase as never, {
+      companyId: C,
+      request: request({ rows: [anna, { ...anna, employee_number: '18', pay_type_code: 'tim' }] }),
+      dryRun: true,
+      newPayTypes,
+    })
+    expect(hourly).toMatchObject({
+      ok: false,
+      code: 'PAY_INPUT_ROWS_REFUSED',
+      details: { rows: [{ index: 1, field: 'pay_type_code', reason: 'pay_type_not_allowed', message: OWN_HOURLY_SALARY_INPUT_MESSAGE }] },
+    })
+
+    // A new row on a date the booked October read is late on the new pay type too.
+    const late = await upsertPayInputs(db.supabase as never, {
+      companyId: C,
+      request: request({ rows: [{ ...anna, date: '2026-10-20' }] }),
+      dryRun: true,
+      newPayTypes,
+    })
+    expect(late).toMatchObject({ ok: false, code: 'SALARY_REGISTER_DATES_LOCKED_BY_RUN', details: { reason: 'late_day_needs_later_run' } })
+
+    // Without a dry run the pay type does not exist: the write names it unknown.
+    const written = await upsertPayInputs(db.supabase as never, { companyId: C, request: request({ rows: [anna] }), newPayTypes })
+    expect(written).toMatchObject({ ok: false, code: 'PAY_INPUT_ROWS_REFUSED', details: { rows: [{ reason: 'pay_type_unknown' }] } })
+    expect(db.rows('salary_pay_inputs')).toHaveLength(0)
+  })
+
   it("with replace, deletes the source's other rows in the window and nothing else", async () => {
     const db = seed({
       salary_pay_inputs: [

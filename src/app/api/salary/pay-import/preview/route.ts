@@ -26,7 +26,7 @@ export const POST = withRouteContext(
     const form = await readPayImportForm(request)
     if (!form.ok) return errorResponseFromCode(form.code, log, { requestId, details: form.details })
 
-    const result = await previewPayImport(supabase, { companyId, text: form.text, decisions: form.decisions })
+    const result = await previewPayImport({ supabase, companyId, log }, { text: form.text, decisions: form.decisions })
     if (!result.ok) {
       const details = result.code === 'INTERNAL_ERROR' ? undefined : result.details
       return errorResponseFromCode(result.code, log, { requestId, details })
