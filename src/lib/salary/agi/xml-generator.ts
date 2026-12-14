@@ -4,7 +4,7 @@ import { FilingIdentityError, isOrgNumberShaped, toRedovisare12 } from '@/lib/in
 import { truncateToWholeKronor } from '@/lib/money'
 import { escapeXml } from '@/lib/xml/escape'
 import type { EntityType } from '@/types'
-import { AGI_COMPANY_DATA_MISSING, agiCompanyDataMessages, type AgiCompanyField } from './missing-company-data'
+import { AGI_COMPANY_DATA_MISSING, AGI_CONTACT_LIMITS, agiCompanyDataMessages, type AgiCompanyField } from './missing-company-data'
 import type { AgiWorkplaceFields } from './workplace'
 
 /**
@@ -260,17 +260,25 @@ export class AGIIncompleteDataError extends Error {
     message: string,
     public readonly missingFields: string[],
     public readonly reason?: typeof AGI_COMPANY_DATA_MISSING,
+    /** Of missingFields, the ones that have a value Skatteverket's schema refuses. */
+    public readonly invalidFields: string[] = [],
   ) {
     super(message)
     this.name = 'AGIIncompleteDataError'
   }
 
   /** The details an AGI_INCOMPLETE_DATA refusal answers with on every door. */
-  toRefusalDetails(): { missing_fields: string[]; message: string; reason?: typeof AGI_COMPANY_DATA_MISSING } {
+  toRefusalDetails(): {
+    missing_fields: string[]
+    message: string
+    reason?: typeof AGI_COMPANY_DATA_MISSING
+    invalid_fields?: string[]
+  } {
     return {
       missing_fields: this.missingFields,
       message: this.message,
       ...(this.reason ? { reason: this.reason } : {}),
+      ...(this.invalidFields.length > 0 ? { invalid_fields: this.invalidFields } : {}),
     }
   }
 }
@@ -278,7 +286,9 @@ export class AGIIncompleteDataError extends Error {
 /**
  * The company data an AGI cannot be filed without, as the error naming each
  * missing field and where to fill it in (missing-company-data.ts words it);
- * null when nothing is missing.
+ * null when nothing is missing. A contact value Skatteverket's schema
+ * refuses counts as missing: Skatteverket refuses the whole file at upload
+ * (TB 1.1.18.2, 12.5.1), after the declaration was approved.
  * Generation throws it; the staging doors answer it before anyone is asked
  * to approve a generation that would fail (crm#1435).
  */
@@ -290,12 +300,44 @@ export function findMissingCompanyData(
   // previous `replace(/\D/g, '')` also swallowed letters, so a field holding
   // stray text still measured 10 digits and passed.
   if (!isOrgNumberShaped(company.orgNumber)) missing.push('organisationsnummer')
-  if (!company.contactName.trim()) missing.push('kontaktperson (namn)')
-  if (!company.contactPhone.trim()) missing.push('telefon')
-  if (!company.contactEmail.trim()) missing.push('e-post')
+  // A contact value the schema refuses is asked for again like a missing one
+  // (the whole file would be refused at upload), and named as invalid.
+  const invalid: AgiCompanyField[] = []
+  const contact = (field: AgiCompanyField, value: string, fits: (v: string) => boolean) => {
+    if (!value.trim()) missing.push(field)
+    else if (!fits(value)) {
+      missing.push(field)
+      invalid.push(field)
+    }
+  }
+  contact('kontaktperson (namn)', company.contactName, (v) => fitsXsdText(v, AGI_CONTACT_LIMITS.name))
+  contact('telefon', company.contactPhone, (v) => fitsXsdText(v, AGI_CONTACT_LIMITS.phone))
+  contact('e-post', company.contactEmail, fitsXsdEpost)
 
   if (missing.length === 0) return identitetRefusal(company.orgNumber, company.entityType)
-  return new AGIIncompleteDataError(agiCompanyDataMessages(missing).message_sv, missing, AGI_COMPANY_DATA_MISSING)
+  return new AGIIncompleteDataError(
+    agiCompanyDataMessages(missing, invalid).message_sv,
+    missing,
+    AGI_COMPANY_DATA_MISSING,
+    invalid,
+  )
+}
+
+/**
+ * XSD TEXT50 / TEXT20 (arbetsgivardeklaration_component_1.1.xsd): 1 to max
+ * characters, counted as the schema counts them (code points), with no < or
+ * > and at least one character that is not XML whitespace (the schema's \s:
+ * space, tab, CR, LF).
+ */
+function fitsXsdText(value: string, max: number): boolean {
+  return [...value].length <= max && /^[^<>]*[^<>\x20\t\n\r][^<>]*$/.test(value)
+}
+
+/** XSD EPOST: 5 to 254 characters of the schema's pattern. */
+const XSD_EPOST = /^[a-zA-Z0-9_]+([-+.'][a-zA-Z0-9_]+)*@[a-zA-Z0-9_]+([-.][a-zA-Z0-9_]+)*\.[a-zA-Z0-9_]+([-.][a-zA-Z0-9_]+)*$/
+
+function fitsXsdEpost(value: string): boolean {
+  return value.length >= AGI_CONTACT_LIMITS.emailMin && value.length <= AGI_CONTACT_LIMITS.emailMax && XSD_EPOST.test(value)
 }
 
 function assertRequiredCompanyData(company: AGICompanyData): void {
