@@ -336,6 +336,9 @@ export default function NewSupplierInvoiceForm({
   const defaultDimsPickedRef = useRef(false)
   const [defaultDimsFromSupplier, setDefaultDimsFromSupplier] = useState(false)
   const [showNewSupplier, setShowNewSupplier] = useState(false)
+  // The form's own box: "Ny leverantör" opens over it, so an invoice shown
+  // beside the form stays readable while the card is typed from it.
+  const formRootRef = useRef<HTMLDivElement>(null)
   const [isCreatingSupplier, setIsCreatingSupplier] = useState(false)
   const [pendingSupplierSelect, setPendingSupplierSelect] = useState<string | null>(null)
   const [newSupplier, setNewSupplier] = useState<NewSupplierForm>(EMPTY_NEW_SUPPLIER)
@@ -2182,7 +2185,7 @@ export default function NewSupplierInvoiceForm({
   // item's min-width:auto lets the kontering table's min-w force the whole
   // column wider than small viewports and the dialog clips it.
   return (
-    <div className={bare ? 'relative min-w-0' : 'relative min-w-0 max-w-2xl'}>
+    <div ref={formRootRef} className={bare ? 'relative min-w-0' : 'relative min-w-0 max-w-2xl'}>
       {/* In bare (dialog) mode the dialog renders the title. */}
       {!bare && (
         <div className="mb-6 flex items-center gap-4">
@@ -3317,7 +3320,8 @@ export default function NewSupplierInvoiceForm({
 
       {/* New supplier dialog */}
       <Dialog open={showNewSupplier} onOpenChange={setShowNewSupplier}>
-        <DialogContent size="confirm">
+        {/* Movable: the card is checked against the invoice it covers. */}
+        <DialogContent size="confirm" movable={{ over: formRootRef }}>
           <DialogHeader>
             <DialogTitle>{t('new_supplier_dialog_title')}</DialogTitle>
           </DialogHeader>
