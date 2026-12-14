@@ -48,6 +48,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { SalaryCalculationPolicySchema } from './calculation-policy'
 import { runDeviationWindow, type DateWindow } from './deviation-period'
+import { pricedPayType } from './line-item-roles'
 import {
   CALENDAR_PRICED_ABSENCE_TYPES,
   FRANVARO_ABSENCE_TYPES,
@@ -880,8 +881,8 @@ async function checkLaterRun(
   }
   const payslip = args.payslips.get(target.id)
   if (!payslip) return invalid('employee_not_on_run')
-  // The employee's own pay type, as the calculation prices it, else the payslip's.
-  const payType = payslip.employee?.salary_type ?? payslip.salary_type ?? null
+  // The pay type the calculation prices the payslip on (a correction's own).
+  const payType = pricedPayType(target, payslip.salary_type, payslip.employee?.salary_type)
 
   // What a late day settles is what its own period paid: a full monthly
   // salary to deduct from, or hours never paid. The payslip of the run that

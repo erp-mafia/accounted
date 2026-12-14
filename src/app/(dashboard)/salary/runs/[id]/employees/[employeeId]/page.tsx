@@ -28,7 +28,7 @@ import {
   mealBenefitSchablonFromRunParams,
 } from '@/lib/salary/manual-payslip-lines'
 import { comparePayslipLines, isTextRow } from '@/lib/salary/text-rows'
-import { isBaseSalaryDisplayLine, isBaseSalaryLineType } from '@/lib/salary/line-item-roles'
+import { isBaseSalaryDisplayLine, isBaseSalaryLineType, pricedPayType } from '@/lib/salary/line-item-roles'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { hasCustomDeviationWindow, isEmptyDeviationWindow } from '@/lib/salary/deviation-period'
 import { payslipCalendarWindow } from '@/lib/salary/payslip-calendar'
@@ -338,7 +338,8 @@ export default function SalaryRunEmployeeDetailPage({
   ]
   // Hourly: a total on the run row with no calendar days is what the
   // calculation prices, so the calendar takes no worked hours meanwhile.
-  const isHourly = employee.salary_type === 'hourly'
+  // The pay type is the one the calculation prices (a correction's own).
+  const isHourly = pricedPayType(run, runEmployee.salary_type, employee.salary_type) === 'hourly'
   const workedHoursFromTotal = isHourly && calendarHours === 0 && (Number(runEmployee.hours_worked) || 0) > 0
   const absenceCounts = [
     { label: t('sick_days'), days: liveCounts?.sick ?? runEmployee.sick_days },
@@ -480,7 +481,7 @@ export default function SalaryRunEmployeeDetailPage({
         kicker={t('time_absence_title')}
         help={
           <HelpPopover>
-            {employee.salary_type === 'hourly'
+            {isHourly
               ? t('calendar_hint_hourly')
               : t('calendar_hint_monthly')}
           </HelpPopover>
@@ -499,7 +500,7 @@ export default function SalaryRunEmployeeDetailPage({
         <SalaryCalendar
           key={calendarKey}
           employeeId={employee.id}
-          salaryType={employee.salary_type}
+          salaryType={isHourly ? 'hourly' : 'monthly'}
           periodStart={calendarWindow.start}
           periodEnd={calendarWindow.end}
           hoursPerWeek={employee.hours_per_week}

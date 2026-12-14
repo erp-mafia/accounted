@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react'
 import { declaredAvgifterNote, effectiveRow, effectiveRunTotals } from '@/lib/salary/effective-figures'
 import { regionalSupportForRun } from '@/lib/salary/regional-support'
 import { runRowVacation } from '@/lib/salary/run-row-vacation'
+import { pricedPayType } from '@/lib/salary/line-item-roles'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -49,15 +50,17 @@ type SreWithEmployee = SalaryRunEmployee & {
 
 /**
  * How a row is paid, in the figures the next calculation uses. A draft
- * prices the employee's live pay type, rate and degree, and the row's own
- * monthly salary unless the pay type changed since the employee joined the
- * run: then the employee's (lib/salary/run-calculation.ts, base-salary-line.ts).
+ * prices the employee's live pay type (a correction the row's own:
+ * pricedPayType), rate and degree, and the row's own monthly salary unless
+ * the pay type changed since the employee joined the run: then the
+ * employee's (lib/salary/run-calculation.ts, base-salary-line.ts).
  * Past draft the row's own columns are the only figures there are.
  */
-function payBasis(sre: SalaryRunEmployee, isDraft: boolean) {
+function payBasis(sre: SalaryRunEmployee, run: RunDetail) {
+  const isDraft = run.status === 'draft'
   const employee = (sre as SreWithEmployee).employee
   const live = isDraft ? employee : undefined
-  const salaryType = live?.salary_type || sre.salary_type
+  const salaryType = pricedPayType(run, sre.salary_type, live?.salary_type) || sre.salary_type
   const typeChanged = salaryType !== sre.salary_type
   return {
     salaryType,
@@ -118,7 +121,7 @@ export function RunEmployeesTable({
   // hours, so its cell shows the timlön (crm#1337) and the column is plain
   // "Lön" once the roster has one.
   const anyHourlyInput =
-    showInputSalary && employees.some(sre => payBasis(sre, isDraft).salaryType === 'hourly')
+    showInputSalary && employees.some(sre => payBasis(sre, run).salaryType === 'hourly')
 
   // Δ vs the latest booked run: hidden on the first-ever run and before
   // calculation (gross is 0 until then, the diff would be noise).
@@ -323,7 +326,7 @@ export function RunEmployeesTable({
                 // part of the pay instead of a bare 0 kr (crm#2017).
                 const vacation = runRowVacation(sre)
                 const vacationPaidOnly = vacation.accrued === 0 && vacation.paidOut !== 0
-                const basis = payBasis(sre, isDraft)
+                const basis = payBasis(sre, run)
                 const hourlyInput = showInputSalary && basis.salaryType === 'hourly'
                 const editableSalary = isDraft && canWrite && basis.salaryType === 'monthly'
                 const primaryNumber = showInputSalary ? basis.monthlySalary : sre.gross_salary

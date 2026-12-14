@@ -112,7 +112,7 @@ import { effectiveRow } from './effective-figures'
 import { rowsTheSwapTakesOver, rowTheSwapTakesOverMessage, runMonthlySalaryFor, swapBaseSalaryLine } from './base-salary-line'
 import { calculationClearedColumn } from './invalidate-calculation'
 import { heldToSave, heldToSaveOf, onlyOpenRuns, saveTakenOver } from './open-run'
-import { isBaseSalaryDisplayLine, payslipLineFlags, type PayslipLineFlags } from './line-item-roles'
+import { isBaseSalaryDisplayLine, payslipLineFlags, pricedPayType, type PayslipLineFlags } from './line-item-roles'
 import { loadCompanyPayTypes, pricePayInput, type PayInputPayType } from './pay-inputs'
 import { computePriorYtd, loadOpeningBalances } from './ytd'
 import { dailyDivisor, degreeAdjustedMonthlySalary, scheduledHoursPerDay } from './work-schedule'
@@ -459,7 +459,14 @@ export async function runSalaryCalculation(
   // nolldeklaration (HU-only AGI) for months without payroll. Calculation
   // then yields all-zero totals plus a frozen calculation_params snapshot,
   // and every downstream loop simply iterates zero times.
-  const runEmployees = runEmployeesData ?? []
+  // Each employee as this run prices them: a correction keeps the pay type
+  // the corrected month was paid on (line-item-roles.ts pricedPayType), so
+  // every step below reads that one and no later move to the other pay type.
+  const runEmployees = (runEmployeesData ?? []).map((sre) =>
+    sre.employee
+      ? { ...sre, employee: { ...sre.employee, salary_type: pricedPayType(run, sre.salary_type, sre.employee.salary_type) } }
+      : sre,
+  )
   const supportAreaEmployeeIds = runEmployees
     .filter((sre) => sre.employee && worksInSupportArea(sre.employee))
     .map((sre) => sre.employee_id as string)
@@ -1083,9 +1090,10 @@ export async function runSalaryCalculation(
   for (const sre of roster) {
     const emp = sre.employee
 
-    // 8-. The engine prices the employee's live pay type. A row whose
-    //     salary_type snapshot predates a switch between hourly and monthly
-    //     pay gets its Grundlön/Timlön display line brought in line first
+    // 8-. The engine prices the employee's live pay type (on a correction
+    //     the payslip's own, step 3). A row whose salary_type snapshot
+    //     predates a switch between hourly and monthly pay gets its
+    //     Grundlön/Timlön display line brought in line first
     //     (lib/salary/base-salary-line.ts, step 9a) and the snapshot with the
     //     row (8g, 9e); the branches below price the new line.
     const staleSalaryType = Boolean(sre.salary_type && emp.salary_type && sre.salary_type !== emp.salary_type)

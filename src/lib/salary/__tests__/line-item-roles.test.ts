@@ -21,7 +21,7 @@ import type { SalaryLineItemType } from '@/types'
 import { calculateSalary, type CalculationLineItem, type SalaryCalculationInput } from '../calculation-engine'
 import { TAX_FREE_REIMBURSEMENT_TYPES } from '../account-mapping'
 import { BENEFIT_ITEM_TYPES } from '../benefit-payments'
-import { PAYSLIP_LINE_ROLES, isBaseSalaryDisplayLine, lineTypesWithRole, payslipLineFlags, type PayslipLineRole } from '../line-item-roles'
+import { PAYSLIP_LINE_ROLES, isBaseSalaryDisplayLine, lineTypesWithRole, payslipLineFlags, pricedPayType, type PayslipLineRole } from '../line-item-roles'
 import { PAY_INPUT_ITEM_TYPES, pricePayInput } from '../pay-inputs'
 import {
   OWN_HOURLY_SALARY_LINE_MESSAGE,
@@ -261,6 +261,21 @@ describe('isBaseSalaryDisplayLine', () => {
     expect(isBaseSalaryDisplayLine('hourly_salary', ['monthly', 'hourly'])).toBe(true)
     expect(isBaseSalaryDisplayLine('hourly_salary', [null, undefined])).toBe(true)
     expect(isBaseSalaryDisplayLine('bonus', [])).toBe(false)
+  })
+})
+
+describe('pricedPayType', () => {
+  it("prices an ordinary draft on the employee's pay type today, and a correction on its payslip's own", () => {
+    expect(pricedPayType({ corrects_run_id: null }, 'monthly', 'hourly')).toBe('hourly')
+    expect(pricedPayType({}, 'hourly', 'monthly')).toBe('monthly')
+    expect(pricedPayType({ corrects_run_id: 'run-paid' }, 'monthly', 'hourly')).toBe('monthly')
+    expect(pricedPayType({ corrects_run_id: 'run-paid' }, 'hourly', 'monthly')).toBe('hourly')
+  })
+
+  it('falls back to the one pay type it knows', () => {
+    expect(pricedPayType({ corrects_run_id: null }, 'monthly', null)).toBe('monthly')
+    expect(pricedPayType({ corrects_run_id: 'run-paid' }, null, 'hourly')).toBe('hourly')
+    expect(pricedPayType({}, undefined, undefined)).toBeNull()
   })
 })
 
