@@ -3,7 +3,14 @@
 import { useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import CustomerForm from '@/components/customers/CustomerForm'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  holdEscapeWhileUnsaved,
+  useEditedSinceOpen,
+} from '@/components/ui/dialog'
 import { LoadError } from '@/components/ui/empty-state'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
@@ -27,23 +34,36 @@ interface EditCustomerDialogProps {
  * never a list row a host happens to hold: the form saves every field, so a
  * column missing from its starting values would be cleared
  * (lib/customers/customer-form-initial-data.ts).
+ *
+ * The X always closes it. Esc and a click beside it close it only until
+ * something is changed (useEditedSinceOpen: the form opens filled, so
+ * "has content" cannot tell), the convention of the other form dialogs.
  */
 export function EditCustomerDialog({ customerId, open, onOpenChange, onSaved }: EditCustomerDialogProps) {
   const t = useTranslations('customer_detail')
+  const { edited, editProps } = useEditedSinceOpen()
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="wide">
+      <DialogContent
+        size="wide"
+        onEscapeKeyDown={(e) => holdEscapeWhileUnsaved(e, edited())}
+        onInteractOutside={(e) => {
+          if (edited()) e.preventDefault()
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t('edit_dialog_title')}</DialogTitle>
         </DialogHeader>
         {/* Mounted only while the dialog is open, and once per customer, so it
             starts empty every time and never saves one card's values to another. */}
-        <EditCustomerBody
-          key={customerId}
-          customerId={customerId}
-          onClose={() => onOpenChange(false)}
-          onSaved={onSaved}
-        />
+        <div className="contents" {...editProps}>
+          <EditCustomerBody
+            key={customerId}
+            customerId={customerId}
+            onClose={() => onOpenChange(false)}
+            onSaved={onSaved}
+          />
+        </div>
       </DialogContent>
     </Dialog>
   )
