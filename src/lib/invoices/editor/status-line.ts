@@ -29,6 +29,14 @@ export type EditorStatusLine<TStep> =
   | { kind: 'parties_missing'; verdict: 'seller_missing' | 'buyer_missing'; customerId: string | null }
   /** A faktura whose payment details print nothing the customer can pay to. */
   | { kind: 'payee_missing' }
+  /**
+   * The register says the company is momsregistrerad while its setting says
+   * no (registrationMissingFromSetting), so the document charges no VAT and
+   * says the company is not VAT-registered. Not a blocker: the setting is the
+   * person's to change. After a failed preview (a stale PDF on screen) and
+   * before a page split.
+   */
+  | { kind: 'registry_vat_registered' }
   /** The last preview request failed; the previous render stays on screen. */
   | { kind: 'preview_failed' }
   /** The PDF has more than one page: the count and the probable cause. */
@@ -57,6 +65,12 @@ export interface StatusLineInput<TStep extends { kind: string }> {
   sellerVatMissing?: boolean
   /** invoicePartiesVerdict refuses the send: who is missing, and the customer to add an address to. */
   partiesMissing?: { verdict: 'seller_missing' | 'buyer_missing'; customerId: string | null } | null
+  /**
+   * The register says momsregistrerad and the setting says no
+   * (registrationMissingFromSetting, lib/company/registry-registrations.ts),
+   * for a document that would otherwise state it charges no VAT.
+   */
+  registryVatRegistered?: boolean
 }
 
 // A note this long fills a third of a page or more on its own: the likeliest
@@ -95,6 +109,7 @@ export function resolveEditorStatusLine<TStep extends { kind: string }>(
   // without bank details is complete.
   if (input.documentType === 'invoice' && input.missing.includes('payee')) return { kind: 'payee_missing' }
   if (input.previewFailed) return { kind: 'preview_failed' }
+  if (input.registryVatRegistered) return { kind: 'registry_vat_registered' }
   if (input.pageCount !== null && input.pageCount > 1) {
     return {
       kind: 'split',

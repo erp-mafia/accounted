@@ -26,6 +26,26 @@ describe('resolveEditorStatusLine', () => {
     expect(resolveEditorStatusLine(input())).toEqual({ kind: 'none' })
   })
 
+  it('says when the register calls the company momsregistrerad and the setting does not', () => {
+    expect(resolveEditorStatusLine(input({ registryVatRegistered: true }))).toEqual({ kind: 'registry_vat_registered' })
+  })
+
+  it('puts what blocks the send and a failed preview before the register disagreement, and the disagreement before a page split', () => {
+    expect(
+      resolveEditorStatusLine(input({ registryVatRegistered: true, missing: ['payee'] })),
+    ).toEqual({ kind: 'payee_missing' })
+    expect(
+      resolveEditorStatusLine(input({ registryVatRegistered: true, nextStep: { kind: 'customer' } })),
+    ).toEqual({ kind: 'step', step: { kind: 'customer' } })
+    // A failed refresh keeps the previous PDF on screen: that says so first.
+    expect(resolveEditorStatusLine(input({ registryVatRegistered: true, previewFailed: true }))).toEqual({
+      kind: 'preview_failed',
+    })
+    expect(resolveEditorStatusLine(input({ registryVatRegistered: true, pageCount: 2 }))).toEqual({
+      kind: 'registry_vat_registered',
+    })
+  })
+
   it('names the first missing field before anything else', () => {
     expect(
       resolveEditorStatusLine(input({ nextStep: { kind: 'customer' }, missing: ['customer', 'payee'], pageCount: 2 })),

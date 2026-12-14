@@ -16,7 +16,11 @@ import {
 } from '@/components/settings/SettingsRows'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { useFormat } from '@/lib/hooks/use-format'
-import { registrationShownAsFact, type RegistryRegistrations } from '@/lib/company/registry-registrations'
+import {
+  registrationMissingFromSetting,
+  registrationShownAsFact,
+  type RegistryRegistrations,
+} from '@/lib/company/registry-registrations'
 import { formatAmount } from '@/lib/utils'
 import type { KuSignalTrigger } from '@/lib/tax/ku-signal'
 import { kontrolluppgifterOutsideAccounted } from '@/lib/tax/kontrolluppgifter-outside-accounted'
@@ -64,6 +68,27 @@ function RegistryFact({ readAt, onChange }: { readAt: string | null; onChange: (
         </button>
       </SettingsRowEnd>
     </>
+  )
+}
+
+/**
+ * A registration the register names while the switch above says no
+ * (registrationMissingFromSetting): said under the switch with the snapshot's
+ * date, since invoices act on the switch. The switch stays the person's to set.
+ */
+function RegistryDisagreement({
+  messageKey,
+  readAt,
+}: {
+  messageKey: 'registry_says_vat' | 'registry_says_f_skatt'
+  readAt: string | null
+}) {
+  const t = useTranslations('settings_tax_form')
+  const { formatDateLong } = useFormat()
+  return (
+    <SettingsRowNote className="basis-full text-attn">
+      {readAt ? t(`${messageKey}_dated`, { date: formatDateLong(readAt) }) : t(messageKey)}
+    </SettingsRowNote>
   )
 }
 
@@ -185,6 +210,9 @@ export function TaxSettingsForm({
             />
           )}
           <input type="hidden" name="f_skatt" value={fSkatt ? 'true' : 'false'} />
+          {registrationMissingFromSetting(fSkatt, registryRegistrations?.fTax) && (
+            <RegistryDisagreement messageKey="registry_says_f_skatt" readAt={registryRegistrations?.readAt ?? null} />
+          )}
         </SettingsRow>
 
         <SettingsRow
@@ -213,6 +241,9 @@ export function TaxSettingsForm({
             />
           )}
           <input type="hidden" name="vat_registered" value={vatRegistered ? 'true' : 'false'} />
+          {registrationMissingFromSetting(vatRegistered, registryRegistrations?.vat) && (
+            <RegistryDisagreement messageKey="registry_says_vat" readAt={registryRegistrations?.readAt ?? null} />
+          )}
         </SettingsRow>
 
         {/* Momsbefriad (ML 18 kap.): only for a seller outside the VAT

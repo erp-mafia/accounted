@@ -289,6 +289,7 @@ import {
 import { addDaysIso, todayIsoStockholm, invoiceDueDate } from '@/lib/dates/iso'
 import { consumerInvoiceTerms } from '@/lib/invoices/consumer-credit'
 import { lineQuantityIssue } from '@/lib/invoices/line-quantity'
+import { registrationMissingFromSetting, registryRegistrationsOf } from '@/lib/company/registry-registrations'
 
 const currencies: readonly Currency[] = CURRENCIES
 
@@ -875,6 +876,10 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     typeof initialOreRounding === 'boolean' ? initialOreRounding : true,
   )
   const [vatRegistered, setVatRegistered] = useState<boolean>(companySettings?.vat_registered ?? true)
+  // What the register said about moms at the company's last lookup, read only
+  // for a company whose setting says it is not VAT-registered, so the status
+  // line can say when the two disagree. The stored snapshot only: no registry call.
+  const [registryVat, setRegistryVat] = useState<boolean | null>(null)
   const [numberPreview, setNumberPreview] = useState<string | null>(null)
   // Set when the series already has a higher number (an import): the confirm
   // continues the series on this number instead.
@@ -1904,6 +1909,27 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // editor's lifetime; setValue is stable (react-hook-form).
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companySettings])
+
+  useEffect(() => {
+    if (vatRegistered || !company?.id) {
+      setRegistryVat(null)
+      return
+    }
+    let cancelled = false
+    ;(async () => {
+      const { data } = await supabase
+        .from('companies')
+        .select('registration:tic_snapshot->registration')
+        .eq('id', company.id)
+        .maybeSingle()
+      if (!cancelled) setRegistryVat(registryRegistrationsOf(data)?.vat ?? null)
+    })()
+    return () => {
+      cancelled = true
+    }
+    // supabase is a stable reference from createClient() at top of component
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vatRegistered, company?.id])
 
   // First-invoice detection (issue #520): captured at page load so the
   // post-create flow can offer the logo prompt for genuinely first-time
@@ -3950,6 +3976,10 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     hasDeduction: hasAnyDeduction,
     dateLock,
     sellerVatMissing,
+    registryVatRegistered:
+      !isSelfBilled &&
+      watchDocumentType !== 'delivery_note' &&
+      registrationMissingFromSetting(vatRegistered, registryVat),
     partiesMissing:
       partiesVerdict === 'seller_missing' || partiesVerdict === 'buyer_missing'
         ? { verdict: partiesVerdict, customerId: selectedCustomer?.id ?? null }
