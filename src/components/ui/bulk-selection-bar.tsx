@@ -34,6 +34,12 @@ interface BulkSelectionBarProps {
  * The bulk bar of a list on useBulkSelection: the pruned count, the list's
  * actions, "Markera alla" while there is more to pick, and "Rensa". Renders
  * nothing while nothing is selected.
+ *
+ * Below md (a phone) the actions are one group after the count. A bar that
+ * fits stays one row; one that does not moves the group under the count and
+ * wraps it within the bar (as wide as its content, at most the screen), so
+ * nothing sits off screen behind a sideways scroll. From md up the group is
+ * `display: contents` and the bar is the one row it always was.
  */
 export function BulkSelectionBar({
   selection,
@@ -49,7 +55,7 @@ export function BulkSelectionBar({
   const count = selection.selectedIds.size
   if (count === 0) return null
   return (
-    <FloatingBulkBar ref={barRef}>
+    <FloatingBulkBar ref={barRef} className="max-md:w-max max-md:flex-wrap">
       <span className="whitespace-nowrap">
         <strong className="font-semibold tabular-nums">{count}</strong> {countLabel}
         {amountLabel && (
@@ -59,16 +65,18 @@ export function BulkSelectionBar({
           </>
         )}
       </span>
-      {children}
-      {/* Hidden when everything visible is picked: "Markera alla" would do nothing. */}
-      {selectAllLabel && selectableCount > 0 && !selection.allSelected && (
-        <button type="button" className={QUIET_LINK_CLASS} onClick={selection.selectAll} disabled={busy}>
-          {selectAllLabel}
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 max-md:whitespace-normal md:contents">
+        {children}
+        {/* Hidden when everything visible is picked: "Markera alla" would do nothing. */}
+        {selectAllLabel && selectableCount > 0 && !selection.allSelected && (
+          <button type="button" className={QUIET_LINK_CLASS} onClick={selection.selectAll} disabled={busy}>
+            {selectAllLabel}
+          </button>
+        )}
+        <button type="button" className={QUIET_LINK_CLASS} onClick={selection.clear} disabled={busy}>
+          {clearLabel}
         </button>
-      )}
-      <button type="button" className={QUIET_LINK_CLASS} onClick={selection.clear} disabled={busy}>
-        {clearLabel}
-      </button>
+      </div>
     </FloatingBulkBar>
   )
 }
