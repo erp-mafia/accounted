@@ -125,11 +125,16 @@ export function EmployeeAbsenceClient() {
   // Only the latest load sets the lists: a slow one for an employer the
   // person has since switched away from must not bring its lists back.
   const loadSeq = useRef(0)
+  /** Raised whenever the page itself changes the receipts: a read that started before then is dropped. */
+  const receiptsEpoch = useRef(0)
 
   // ---- the screens, one step of history each: the phone's own back goes to the start page ----
   const [screen, setScreen] = useState<Screen>({ name: 'home' })
   const screenRef = useRef<Screen>({ name: 'home' })
+  /** The person has moved between screens: from then on the focus follows the screen. */
+  const [moved, setMoved] = useState(false)
   const show = (next: Screen) => {
+    if (next.name !== screenRef.current.name) setMoved(true)
     screenRef.current = next
     setScreen(next)
   }
@@ -160,6 +165,7 @@ export function EmployeeAbsenceClient() {
 
   const loadSent = useCallback(async (employment: { id: string; expenses?: boolean }) => {
     const seq = ++loadSeq.current
+    const epoch = receiptsEpoch.current
     const read = async <T,>(path: string): Promise<T | null> => {
       try {
         const res = await fetch(`/api/account/employments/${employment.id}/${path}`)
@@ -181,7 +187,8 @@ export function EmployeeAbsenceClient() {
     setAbsenceRead(absenceBody ? 'read' : 'failed')
     setWorked(workedBody?.data ?? [])
     setPayInputs(payBody ? { reports: payBody.data, payTypes: payBody.pay_types, failed: false } : { reports: [], payTypes: [], failed: true })
-    if (receiptRows) setReceipts(receiptRows)
+    // The receipts as they were read, unless the page changed one meanwhile: the next read has those.
+    if (receiptRows && epoch === receiptsEpoch.current) setReceipts(receiptRows)
   }, [])
 
   useEffect(() => {
@@ -232,8 +239,6 @@ export function EmployeeAbsenceClient() {
       : 'tooLarge' in refusal
         ? tExpenses('form_receipt_too_large', { megabytes: refusal.tooLarge })
         : getErrorMessage(refusal.body, { statusCode: refusal.status, locale })
-  /** Raised whenever the page itself changes the receipts: a read that started before then is dropped. */
-  const receiptsEpoch = useRef(0)
   const keep = (report: ExpenseReport) => {
     receiptsEpoch.current += 1
     setReceipts((rows) => [report, ...rows.filter((row) => row.id !== report.id)])
@@ -261,7 +266,11 @@ export function EmployeeAbsenceClient() {
       setCurrent({ reportId: sent.report.id, file, sending: false, refusal: null })
       if (replaces?.status === 'pending') {
         // The picture that could not be read: its report goes, the new one stands.
-        const withdrawn = await withdrawReceipt(selected.id, replaces.id)
+        // The new receipt is in whatever becomes of this: a withdraw that fails,
+        // or gets no answer, is said beside it and never as "not sent".
+        const withdrawn = await withdrawReceipt(selected.id, replaces.id).catch(
+          (error: unknown): { ok: false; refusal: ReceiptRefusal } => ({ ok: false, refusal: { message: getErrorMessage(error, { locale }) } }),
+        )
         if (withdrawn.ok) {
           receiptsEpoch.current += 1
           setReceipts((rows) => rows.filter((row) => row.id !== replaces.id))
@@ -484,7 +493,7 @@ export function EmployeeAbsenceClient() {
       )}
 
       {screen.name === 'home' && (
-        <PhoneScreen key="home">
+        <PhoneScreen key="home" focus={moved}>
           <PhoneTitle title={t('hello', { name: selected.employee_name.split(' ')[0] })} lead={<span data-ph-mask="">{company}</span>} />
 
           {employments.length > 1 && (
@@ -585,7 +594,7 @@ export function EmployeeAbsenceClient() {
       )}
 
       {screen.name === 'receipt' && (
-        <PhoneScreen key="receipt">
+        <PhoneScreen key="receipt" focus={moved}>
           <BackRow label={t('back_start')} onClick={() => home()} />
           <ReceiptScreen
             key={current.reportId ?? 'new'}
@@ -612,7 +621,7 @@ export function EmployeeAbsenceClient() {
       )}
 
       {screen.name === 'absence' && (
-        <PhoneScreen key="absence">
+        <PhoneScreen key="absence" focus={moved}>
           <BackRow label={t('back_start')} onClick={() => home()} />
           <PhoneTitle title={screen.type === 'vacation' ? t('action_leave') : t('action_sick')} />
           <EmployeeAbsenceSection
@@ -627,7 +636,7 @@ export function EmployeeAbsenceClient() {
       )}
 
       {screen.name === 'worked' && (
-        <PhoneScreen key="worked">
+        <PhoneScreen key="worked" focus={moved}>
           <BackRow label={t('back_start')} onClick={() => home()} />
           <PhoneTitle title={t('action_time')} />
           <EmployeeWorkedHoursSection key={selected.id} employmentId={selected.id} />
@@ -635,7 +644,7 @@ export function EmployeeAbsenceClient() {
       )}
 
       {screen.name === 'pay' && payInputs && (
-        <PhoneScreen key="pay">
+        <PhoneScreen key="pay" focus={moved}>
           <BackRow label={t('back_start')} onClick={() => home()} />
           <PhoneTitle title={t('action_pay')} />
           <EmployeePayInputSection key={selected.id} employmentId={selected.id} state={payInputs} reload={async () => reload()} />

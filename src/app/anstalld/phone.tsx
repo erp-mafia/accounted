@@ -1,6 +1,6 @@
 'use client'
 
-import { useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowLeftIcon } from '@/components/icons'
 import { cn } from '@/lib/utils'
@@ -29,9 +29,22 @@ export const PHONE_LEAD = 'text-base text-muted-foreground'
 /** A row that is pressed says so: a finger gets no hover. */
 export const PHONE_PRESS = 'transition-colors duration-150 hover:bg-secondary/35 active:bg-secondary/60'
 
-/** One screen of the page: it settles in when it is opened. Keyed by the screen, so each one enters. */
-export function PhoneScreen({ children }: { children: ReactNode }) {
-  return <div className="animate-rise">{children}</div>
+/**
+ * One screen of the page: it settles in when it is opened. Keyed by the
+ * screen, so each one enters. `focus`: the person came here from another
+ * screen, so the keyboard and a screen reader start at this one, not at a
+ * button that is gone.
+ */
+export function PhoneScreen({ children, focus }: { children: ReactNode; focus?: boolean }) {
+  const screen = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (focus) screen.current?.focus({ preventScroll: true })
+  }, [focus])
+  return (
+    <div ref={screen} tabIndex={-1} className="animate-rise outline-none">
+      {children}
+    </div>
+  )
 }
 
 /** A screen's heading and the one line under it. */
