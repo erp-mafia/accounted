@@ -609,7 +609,10 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
       )
 
     if (result.dryRun) {
-      const warnings = await advice(result.preview, result.preview.verifikat ? [result.preview.verifikat] : [])
+      const warnings = [
+        ...result.warnings,
+        ...(await advice(result.preview, result.preview.verifikat ? [result.preview.verifikat] : [])),
+      ]
       return dryRunPreview(result.preview, { requestId: ctx.requestId, log: ctx.log, ...(warnings.length > 0 ? { warnings } : {}) })
     }
 

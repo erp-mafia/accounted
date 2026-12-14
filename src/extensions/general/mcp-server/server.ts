@@ -241,6 +241,7 @@ import { loadOpenPaymentInstructions } from '@/lib/supplier-invoices/lifecycle-s
 import { releasedForRegistration } from '@/lib/supplier-invoices/released-underlag'
 import { readAttestHold, type AttestHold } from '@/lib/supplier-invoices/attest-hold'
 import { loadAttestPolicyOn } from '@/lib/supplier-invoices/attest-policy-read'
+import { balanceAccountLineWarning } from '@/lib/supplier-invoices/balance-account-lines'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/payments/batch-eligibility'
 import { isToPayInList, type ListTabInvoice } from '@/lib/supplier-invoices/list-tabs'
 import { SETTLED_SUPPLIER_INVOICE_STATUSES } from '@/lib/supplier-invoices/stages'
@@ -21478,6 +21479,8 @@ export const tools: McpTool[] = [
       const complianceNotes = [
         payeeAssessment.alert ? payeeAlertWarning(payeeAssessment.alert).message_sv : null,
         referenceReuse?.message_sv ?? null,
+        // A line on a balance sheet account a purchase rarely lands on (2893, 1930).
+        balanceAccountLineWarning(lineItems)?.message_sv ?? null,
         reverseChargeOverridden
           ? `Leverantören är ${supplierType === 'eu_business' ? 'ett företag i ett annat EU-land' : 'ett företag utanför EU'}, så köp från den bokförs normalt med omvänd skattskyldighet (beräknad moms på 2645 och 2614). `
             + `Momsbehandlingen är ändå satt till ${vatTreatment}, vilket bara stämmer när köpet inte omfattas av omvänd skattskyldighet, till exempel en momsfri finansiell tjänst eller försäkring, en persontransport eller en leverantör som tar ut svensk moms.`

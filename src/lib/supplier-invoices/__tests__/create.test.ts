@@ -113,6 +113,33 @@ describe('createSupplierInvoice dry run', () => {
     expectNothingWritten()
   })
 
+  it('warns, and still previews, when a line is on a balance sheet account a purchase rarely lands on', async () => {
+    setTable('company_settings', { data: { accounting_method: 'accrual', vat_registered: true } })
+
+    const result = await createSupplierInvoice(
+      ctx(),
+      body({
+        items: [
+          { description: 'Material', amount: 1000, account_number: '4010', vat_rate: 0.25 },
+          { description: 'Lån', amount: 500, account_number: '2893', vat_rate: 0 },
+        ],
+      }),
+      { dryRun: true },
+    )
+
+    if (!result.ok || !result.dryRun) throw new Error(`expected a dry-run preview: ${JSON.stringify(result)}`)
+    expect(result.warnings.map((w) => w.code)).toEqual(['SI_LINE_ON_BALANCE_ACCOUNT'])
+    expect(result.warnings[0]!.message_sv).toContain('konto 2893')
+    expectNothingWritten()
+  })
+
+  it('has no warning for an invoice of cost lines', async () => {
+    setTable('company_settings', { data: { accounting_method: 'accrual', vat_registered: true } })
+    const result = await createSupplierInvoice(ctx(), body(), { dryRun: true })
+    if (!result.ok || !result.dryRun) throw new Error('expected a dry-run preview')
+    expect(result.warnings).toEqual([])
+  })
+
   it('would not create a registration verifikat under kontantmetoden', async () => {
     setTable('company_settings', { data: { accounting_method: 'cash', vat_registered: true } })
 

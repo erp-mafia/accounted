@@ -288,6 +288,29 @@ export function dynamicVatAccountsFromRows(rows: readonly DynamicVatAccountRow[]
 }
 
 /**
+ * How the momsdeklaration reads one account, as a key two readings compare
+ * by: whether its own settings classify it, the ruta and side its balance
+ * feeds, the momssats it is counted at, and whether it is left unclassified.
+ * The resolution dynamicVatAccountsFromRows applies, for one row. A kontoplan
+ * edit that changes the key moves the declaration of every period the account
+ * has lines in, the periods already filed included.
+ */
+export function declarationReadingOfAccount(row: DynamicVatAccountRow): string {
+  const read = dynamicVatAccountsFromRows([row])
+  const account = row.account_number
+  const mapping = read.mappingByAccount.get(account)
+  return JSON.stringify([
+    read.explicitAccounts.has(account),
+    mapping ? [mapping.box, mapping.side] : null,
+    read.rateByAccount.get(account) ?? null,
+    read.staticRateByAccount.get(account) ?? null,
+    read.rcBasisRateByAccount.get(account) ?? null,
+    read.unconfiguredRevenueAccounts.has(account),
+    read.unconfiguredVatAccounts.has(account),
+  ])
+}
+
+/**
  * Ruta 07 is the margin, not the sale: a VMB sales account in ruta 07 brings
  * the BAS account its sold goods are costed on (3211: 4211, vmbSoldGoodsAccount)
  * into the same ruta on the credit side, so the purchase price lowers the box.

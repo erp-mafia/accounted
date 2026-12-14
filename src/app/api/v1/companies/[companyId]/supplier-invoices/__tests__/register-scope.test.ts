@@ -107,7 +107,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   keyWith(REGISTER_KEY)
   withInvoice(REGISTERED_ROW)
-  mockCreate.mockResolvedValue({ ok: true, dryRun: true, preview: { would_create_registration_journal_entry: false } })
+  mockCreate.mockResolvedValue({ ok: true, dryRun: true, preview: { would_create_registration_journal_entry: false }, warnings: [] })
 })
 
 describe('POST /supplier-invoices with a register-only key', () => {

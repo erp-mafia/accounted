@@ -110,6 +110,7 @@ import {
   archiveSelfBillingDocument,
   SELF_BILL_DOCUMENT_ARCHIVE_FAILED_WARNING,
 } from '@/lib/supplier-invoices/self-billing/archive'
+import { balanceAccountLineWarning } from '@/lib/supplier-invoices/balance-account-lines'
 
 export type CreateSupplierInvoiceInput = z.infer<typeof CreateSupplierInvoiceSchema>
 
@@ -237,6 +238,8 @@ export type CreateSupplierInvoiceResult =
        * the preview: the v1 dry run answers the preview as it always did.
        */
       selfBillingSnapshot: SelfBillingSnapshot | null
+      /** What the registration would warn about from its lines alone (a line on a balance sheet account). */
+      warnings: SupplierInvoiceWarning[]
     }
   | CreatedSupplierInvoice
   | CreateSupplierInvoiceFailure
@@ -871,6 +874,8 @@ export async function createSupplierInvoice(
     vat_amount_sek: vatAmountSek,
     total_sek: totalSek,
   } = supplierInvoiceSekAmounts(fx.rate, { subtotal, vatAmount, total })
+  // A line on a balance sheet account a purchase rarely lands on (2893, 1930).
+  const lineWarning = balanceAccountLineWarning(items)
 
   if (dryRun) {
     // The verifikat the commit would post, from the commit's own builders,
@@ -945,6 +950,7 @@ export async function createSupplierInvoice(
         verifikat: verifikat.verifikat,
       },
       selfBillingSnapshot,
+      warnings: lineWarning ? [lineWarning] : [],
     }
   }
 
@@ -992,6 +998,7 @@ export async function createSupplierInvoice(
   const warnings: SupplierInvoiceWarning[] = []
   // Only an invoice someone will pay: a privately paid one is settled here.
   if (payeeAssessment.alert && !paidPrivately) warnings.push(payeeAlertWarning(payeeAssessment.alert))
+  if (lineWarning) warnings.push(lineWarning)
   if (!reverseCharge && items.some((i) => /^607\d$/.test(i.account_number) && i.vat_amount > 0)) {
     warnings.push({
       code: 'REPRESENTATION_VAT_CAP',

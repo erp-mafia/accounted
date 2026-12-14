@@ -15,6 +15,8 @@
  * record for that day.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { mapWithConcurrency } from '@/lib/concurrency'
+import { fetchVatAccountTotals } from '@/lib/reports/vat-declaration'
 import type { VatFilingRecord } from './filing-record'
 import { listVatFilings } from './filing-record-store'
 
@@ -78,4 +80,32 @@ export function distinctFiledVatPeriods(found: ReadonlyMap<string, FiledVatPerio
     if (!byPeriod.has(period.tax_period)) byPeriod.set(period.tax_period, period)
   }
   return [...byPeriod.values()].sort((a, b) => a.period_start.localeCompare(b.period_start))
+}
+
+/**
+ * The filed periods whose declaration reads a line on `accountNumber`,
+ * earliest first, each range once: what a change to how the declaration
+ * reads the account reaches (./account-vat-change-filed.ts). Asked of the
+ * declaration's own totals per filed period (fetchVatAccountTotals), so a
+ * momsredovisning or another verifikat the rutor leave out does not count.
+ * Throws when a read fails.
+ */
+export async function filedVatPeriodsWithAccountLines(
+  supabase: SupabaseClient,
+  companyId: string,
+  accountNumber: string,
+): Promise<FiledVatPeriod[]> {
+  const periods = new Map<string, FiledVatPeriod>()
+  for (const { tax_period, period_start, period_end, filed_on } of await listVatFilings(supabase, companyId)) {
+    const key = `${period_start}:${period_end}`
+    if (!periods.has(key)) periods.set(key, { tax_period, period_start, period_end, filed_on })
+  }
+  const holding = await mapWithConcurrency([...periods.values()], 4, async (period) => {
+    const { totals } = await fetchVatAccountTotals(supabase, companyId, period.period_start, period.period_end, [accountNumber])
+    const sums = totals.get(accountNumber)
+    return sums && (sums.debit !== 0 || sums.credit !== 0) ? period : null
+  })
+  return holding
+    .filter((period): period is FiledVatPeriod => period !== null)
+    .sort((a, b) => a.period_start.localeCompare(b.period_start))
 }

@@ -25,9 +25,11 @@ import { SetOssAccountCountriesSchema } from '@/lib/api/schemas'
 import { ACCOUNT_VAT_TREATMENTS } from '@/lib/vat/account-vat-treatment'
 import { ACCOUNT_VAT_BOXES } from '@/lib/vat/account-vat-box'
 import { ossAccountCountriesTitle, setOssAccountCountries } from '@/lib/vat/oss-account-countries'
+import { FILED_VAT_DECLARATION_CHECK } from '@/lib/vat/account-vat-change-filed'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { defineOperation } from './types'
 import { stagedTitle, mapTitleText, titleWithin } from '@/lib/pending-operations/staged-title'
+import { previewWarningsNote } from './preview-warnings-note'
 
 const Account = z.object({
   id: z.string().uuid(),
@@ -168,6 +170,7 @@ export const accountsUpdate = defineOperation({
       'At least one field must be sent: an empty body returns 400 ACCOUNT_NOTHING_TO_UPDATE.',
       'default_vat_treatment must fit the class (400 ACCOUNT_VAT_TREATMENT_CLASS); null restores the BAS mapping.',
       'vat_box only fits 26xx VAT accounts other than 2650; null restores the BAS momsruta.',
+      'The momsdeklaration reads an account by its settings as they are now, filed periods included: when a change of default_vat_treatment, default_vat_rate, vat_box or the name of a sales account (class 3) changes how it is read while the account has lines in a period already filed, the dry run\'s preview.warnings and the answer\'s warnings carry ACCOUNT_VAT_CHANGE_FILED_PERIODS naming those periods. The change is saved anyway.',
     ],
     example: {
       request: { account_name: 'Verktyg och inventarier' },
@@ -204,9 +207,15 @@ export const accountsUpdate = defineOperation({
       'Stage an edit to a kontoplan account (name, description, VAT, vat_box, SRU, is_active).',
     visibility: 'default',
     keywords: ['kontoplan', 'ändra konto', 'baskonto'],
-    stage: { pendingType: 'update_account', title: (input) => stagedTitle('update_account')`Uppdatera konto ${String(input.account_number)}` },
+    stage: {
+      pendingType: 'update_account',
+      title: (input) => stagedTitle('update_account')`Uppdatera konto ${String(input.account_number)}`,
+      // A change that moves a filed momsperiod (preview.warnings) goes on the approval card.
+      extras: (_input, preview) => previewWarningsNote(preview),
+    },
   },
-  run: (ctx, { account_number, ...changes }, { dryRun }) => updateAccount(ctx, account_number, changes, { dryRun }),
+  run: (ctx, { account_number, ...changes }, { dryRun }) =>
+    updateAccount(ctx, account_number, changes, { dryRun, declarationCheck: FILED_VAT_DECLARATION_CHECK }),
 })
 
 export const accountsDelete = defineOperation({
