@@ -157,6 +157,22 @@ function refusedByInsertPolicy(): Error {
   )
 }
 
+const UPLOAD_CONFLICT = { data: null, error: { message: 'BOKIO_UPLOAD_IDENTITY_CONFLICT', code: 'P0001' } }
+
+/**
+ * record_bokio_upload as the database runs it for an upload an earlier run
+ * recorded: that same document again is accepted while it is on a verifikat
+ * (refused as invalid once its link is gone), any other is refused.
+ */
+function keepsRecordedDocument(supabase: SupabaseClient, recordedDocumentId: string, opts: { unlinked?: boolean } = {}) {
+  vi.mocked(supabase.rpc).mockImplementation((async (_fn: string, args: { p_document_id: string }) =>
+    args.p_document_id !== recordedDocumentId
+      ? UPLOAD_CONFLICT
+      : opts.unlinked
+        ? { data: null, error: { message: 'BOKIO_UPLOAD_INVALID', code: 'P0001' } }
+        : { data: null, error: null }) as never)
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   // Default: a Bokio consent.
@@ -372,9 +388,7 @@ describe('importProviderDocuments', () => {
         vouchers: [reversedCopy, ...GNUBOK_VOUCHERS],
       })
       // The database keeps an upload's first document and refuses the new one.
-      vi.mocked(supabase.rpc).mockResolvedValue(
-        { data: null, error: { message: 'BOKIO_UPLOAD_IDENTITY_CONFLICT', code: 'P0001' } } as never,
-      )
+      keepsRecordedDocument(supabase, 'earlier-doc')
 
       const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
 
@@ -389,9 +403,7 @@ describe('importProviderDocuments', () => {
         existing: [{ ...ARCHIVED, journal_entry_id: 'je-reversed' }, { ...ARCHIVED, id: 'live-doc' }],
         vouchers: [reversedCopy, ...GNUBOK_VOUCHERS],
       })
-      vi.mocked(supabase.rpc).mockResolvedValue(
-        { data: null, error: { message: 'BOKIO_UPLOAD_IDENTITY_CONFLICT', code: 'P0001' } } as never,
-      )
+      keepsRecordedDocument(supabase, 'earlier-doc')
       mockDownload.mockRejectedValue(rateLimited())
 
       const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
@@ -410,6 +422,144 @@ describe('importProviderDocuments', () => {
       expect(result.failedSamples).toEqual([
         { uploadId: 'up-1', kind: 'voucher', label: 'V33', date: '2021-03-01', journalEntryId: 'je-1' },
       ])
+    })
+
+    // Bokio moves an upload onto the verifikat that corrects the one it was
+    // first on, and a storno correction carries the first file onto its
+    // correction. The record keeps naming that first document, which stays
+    // where it is, and the database refuses any other document for it.
+    describe('listed on another verifikat than the one its recorded file is on', () => {
+      const onFirstVerifikat = { ...ARCHIVED, journal_entry_id: 'je-first' }
+
+      it('is archived on this verifikat too and counts as linked, not failed', async () => {
+        const supabase = wireRecorded({ existing: [onFirstVerifikat] })
+        keepsRecordedDocument(supabase, 'earlier-doc')
+
+        const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+        expect(result).toMatchObject({ linked: 1, skipped: 0, failed: 0, failedSamples: [] })
+        expect(mockUpload).toHaveBeenCalledTimes(1)
+        expect(mockUpload.mock.calls[0][4]).toMatchObject({ journal_entry_id: 'je-1', idempotency_key: 'je-1' })
+        // Recorded as its first document again: the record stays as it is.
+        expect(supabase.rpc).toHaveBeenCalledWith('record_bokio_upload', {
+          p_company_id: COMPANY, p_consent_id: 'c1', p_upload_id: 'up-1', p_document_id: 'earlier-doc',
+        })
+        // How it came in is still kept for the new copy.
+        expect(mockRecordDocumentArrival).toHaveBeenCalledTimes(1)
+        expect(mockRecordDocumentArrival.mock.calls[0][1]).toMatchObject({
+          documentId: 'doc-1',
+          sourceMeta: { provider: 'bokio', provider_attachment_id: 'up-1', journal_entry_id: 'je-1' },
+        })
+      })
+
+      it('is archived on the live copy when a storno correction carries the recorded file and the migration ran again', async () => {
+        // The reversed copy holds no file: the correction (no source ref) has it.
+        const reversedCopy = { ...GNUBOK_VOUCHERS[0], id: 'je-reversed', status: 'reversed' }
+        const supabase = wireRecorded({
+          existing: [{ ...ARCHIVED, journal_entry_id: 'je-correction' }],
+          vouchers: [reversedCopy, ...GNUBOK_VOUCHERS],
+        })
+        keepsRecordedDocument(supabase, 'earlier-doc')
+
+        const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+        expect(result).toMatchObject({ linked: 1, failed: 0 })
+        expect(mockUpload.mock.calls[0][4]).toMatchObject({ journal_entry_id: 'je-1' })
+      })
+
+      it('is already there on the next run, without a download or a failure', async () => {
+        const supabase = wireRecorded({
+          existing: [onFirstVerifikat, { ...ARCHIVED, id: 'copy-here', journal_entry_id: 'je-1' }],
+        })
+        keepsRecordedDocument(supabase, 'earlier-doc')
+        mockDownload.mockRejectedValue(rateLimited())
+
+        const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+        expect(result).toMatchObject({ linked: 0, skipped: 1, failed: 0, failedSamples: [] })
+        expect(mockDownload).not.toHaveBeenCalled()
+        expect(supabase.rpc).toHaveBeenCalledWith('record_bokio_upload', {
+          p_company_id: COMPANY, p_consent_id: 'c1', p_upload_id: 'up-1', p_document_id: 'earlier-doc',
+        })
+      })
+
+      it('is already there in a year locked since, not reported as locked', async () => {
+        const supabase = wireRecorded({
+          existing: [onFirstVerifikat, { ...ARCHIVED, id: 'copy-here', journal_entry_id: 'je-1' }],
+          periods: [{ ...PERIODS[0], is_closed: true }],
+        })
+        keepsRecordedDocument(supabase, 'earlier-doc')
+
+        const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+        expect(result).toMatchObject({ skipped: 1, locked: 0, failed: 0 })
+        expect(mockDownload).not.toHaveBeenCalled()
+      })
+
+      // A reset or undone year, or a duplicate taken off its verifikat, leaves
+      // the recorded document without a link; its record stays.
+      describe('when the recorded file has left its verifikat', () => {
+        const unlinked = { ...ARCHIVED, journal_entry_id: null }
+
+        it('is archived on this verifikat and counts as linked, not failed', async () => {
+          const supabase = wireRecorded({ existing: [unlinked] })
+          keepsRecordedDocument(supabase, 'earlier-doc', { unlinked: true })
+
+          const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+          expect(result).toMatchObject({ linked: 1, failed: 0, failedSamples: [] })
+          expect(mockUpload.mock.calls[0][4]).toMatchObject({ journal_entry_id: 'je-1' })
+          // Not the unlinked document: the database would refuse it as invalid.
+          expect(supabase.rpc).toHaveBeenCalledWith('record_bokio_upload', {
+            p_company_id: COMPANY, p_consent_id: 'c1', p_upload_id: 'up-1', p_document_id: 'doc-1',
+          })
+          expect(mockRecordDocumentArrival).toHaveBeenCalledTimes(1)
+        })
+
+        it('is already there on the next run, without a download or a failure', async () => {
+          const supabase = wireRecorded({ existing: [unlinked, { ...ARCHIVED, id: 'copy-here', journal_entry_id: 'je-1' }] })
+          keepsRecordedDocument(supabase, 'earlier-doc', { unlinked: true })
+          mockDownload.mockRejectedValue(rateLimited())
+
+          const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+          expect(result).toMatchObject({ linked: 0, skipped: 1, failed: 0 })
+          expect(mockDownload).not.toHaveBeenCalled()
+        })
+
+        it('still counts as failed when it held other content', async () => {
+          const supabase = wireRecorded({ existing: [{ ...unlinked, sha256_hash: 'sha-OTHER-CONTENT' }] })
+          keepsRecordedDocument(supabase, 'earlier-doc', { unlinked: true })
+
+          const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+          expect(result).toMatchObject({ linked: 0, failed: 1 })
+        })
+      })
+
+      it('still counts as failed when the recorded file holds other content', async () => {
+        const supabase = wireRecorded({ existing: [{ ...onFirstVerifikat, sha256_hash: 'sha-OTHER-CONTENT' }] })
+        keepsRecordedDocument(supabase, 'earlier-doc')
+
+        const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+        expect(result).toMatchObject({ linked: 0, failed: 1 })
+        expect(mockRecordDocumentArrival).not.toHaveBeenCalled()
+      })
+
+      it('still counts as failed when the database holds a record this run did not read', async () => {
+        // The same file sits on another verifikat, but the listing knew of no
+        // record for the upload: nothing tells which document the database keeps.
+        const supabase = wireBokio({ existingAttachments: [onFirstVerifikat] })
+        vi.mocked(supabase.rpc).mockResolvedValue(UPLOAD_CONFLICT as never)
+
+        const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+        expect(result).toMatchObject({ linked: 0, failed: 1 })
+        expect(supabase.rpc).toHaveBeenCalledWith('record_bokio_upload', {
+          p_company_id: COMPANY, p_consent_id: 'c1', p_upload_id: 'up-1', p_document_id: 'doc-1',
+        })
+      })
     })
   })
 
@@ -1493,12 +1643,12 @@ describe('importProviderDocuments', () => {
     // The run before the re-run recorded each Bokio upload against the file
     // it put on the first copy, and record_bokio_upload keeps that document:
     // the live copy's document for the same upload is refused as a conflict
-    // (#51). The file is on the live verifikat by then, so it is not a failure.
+    // (#51). The file is on the live verifikat by then, so the upload is
+    // recorded as the first copy's document again and nothing failed.
     describe('a Bokio upload recorded against its file on the reversed copy (#51)', () => {
       const bokioLive = { ...liveCopy, source_voucher_series: 'V', source_voucher_number: 33 }
       const bokioFirstCopy = { ...bokioLive, id: 'je-first-copy', status: 'reversed' }
       const onFirstCopy = { id: 'earlier-run', sha256_hash: 'sha-PDFBYTES', journal_entry_id: 'je-first-copy', upload_source: 'api' }
-      const conflict = { data: null, error: { message: 'BOKIO_UPLOAD_IDENTITY_CONFLICT', code: 'P0001' } }
 
       function wireBokioResync(existingAttachments: ExistingAttachment[]) {
         mockFetchUploads.mockResolvedValue([UPLOAD] as never)
@@ -1509,19 +1659,22 @@ describe('importProviderDocuments', () => {
           fiscal_periods: PERIODS,
           journal_entries: [bokioFirstCopy, bokioLive],
           document_attachments: existingAttachments,
+          // What the run before the re-run recorded: the file on the first copy.
+          migration_source_records: [{ id: 'record-1', source_id: 'up-1', target_id: 'earlier-run' }],
         })
       }
 
       it('links the file to the live copy and counts it linked, not failed', async () => {
         const supabase = wireBokioResync([onFirstCopy])
-        vi.mocked(supabase.rpc).mockResolvedValue(conflict as never)
+        keepsRecordedDocument(supabase, 'earlier-run')
 
         const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
 
         expect(result).toMatchObject({ provider: 'bokio', linked: 1, skipped: 0, failed: 0 })
         expect(mockUpload.mock.calls[0][4]).toMatchObject({ journal_entry_id: 'je-live' })
+        // Recorded as the document on the first copy again, which the database keeps.
         expect(supabase.rpc).toHaveBeenCalledWith('record_bokio_upload', {
-          p_company_id: COMPANY, p_consent_id: 'c1', p_upload_id: 'up-1', p_document_id: 'doc-1',
+          p_company_id: COMPANY, p_consent_id: 'c1', p_upload_id: 'up-1', p_document_id: 'earlier-run',
         })
         expect(mockRecordDocumentArrival).toHaveBeenCalledTimes(1)
       })
@@ -1531,7 +1684,7 @@ describe('importProviderDocuments', () => {
           onFirstCopy,
           { id: 'live-doc', sha256_hash: 'sha-PDFBYTES', journal_entry_id: 'je-live', upload_source: 'api' },
         ])
-        vi.mocked(supabase.rpc).mockResolvedValue(conflict as never)
+        keepsRecordedDocument(supabase, 'earlier-run')
 
         const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
 
@@ -1539,11 +1692,11 @@ describe('importProviderDocuments', () => {
         expect(mockUpload).not.toHaveBeenCalled()
       })
 
-      it('still counts a conflict as failed when no reversed copy holds the same file', async () => {
+      it('still counts a conflict as failed when the recorded file holds other content', async () => {
         const supabase = wireBokioResync([
           { ...onFirstCopy, sha256_hash: 'sha-OTHER-CONTENT' },
         ])
-        vi.mocked(supabase.rpc).mockResolvedValue(conflict as never)
+        keepsRecordedDocument(supabase, 'earlier-run')
 
         const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
 

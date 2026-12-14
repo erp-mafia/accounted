@@ -1347,29 +1347,37 @@ export async function importProviderDocuments(
         : seenAttachments.get(attachmentKey(row.sha256_hash, journalEntryId))
     return documentId ? { documentId, sha256: row.sha256_hash } : null
   }
-  // Content an earlier run archived on a copy a re-run migration has since
-  // reversed (#51). The run before the re-run recorded each Bokio upload
-  // against that document, and record_bokio_upload keeps an upload's first
-  // document, so it refuses the live copy's document for the same upload.
-  const reversedEntryIds = new Set(vouchers.filter((voucher) => !isLiveCopy(voucher)).map((voucher) => voucher.id))
-  const contentOnReversedCopy = new Set(
-    existingAttachments
-      .filter((row) => row.journal_entry_id != null && reversedEntryIds.has(row.journal_entry_id))
-      .map((row) => row.sha256_hash),
-  )
-  const recordUpload = async (uploadId: string, documentId: string, sha256: string) => {
+  /**
+   * Tells the database which document holds this Bokio upload, `documentId`
+   * being the file on the verifikat at hand. record_bokio_upload keeps the
+   * first document an upload was recorded against, for good
+   * (supplier-invoice completion takes it), and refuses any other. The same
+   * upload comes back on another verifikat when Bokio lists it under another
+   * verifikat than before (one that corrects the first), when a re-run
+   * migration reversed the first copy (#51), or when a storno correction
+   * carried the first file onto its correction. This verifikat then holds
+   * its own copy (the same content may back several verifikat), and the
+   * upload is recorded as its first document again, which holds the same
+   * file. A record this run does not know, or other content under the same
+   * upload id, is still refused and counts as failed.
+   */
+  const recordUpload = async (attachment: ProviderAttachment, documentId: string, sha256: string) => {
     if (provider !== 'bokio') return
+    const recorded = attachment.recordedDocumentId ? existingById.get(attachment.recordedDocumentId) : undefined
+    const sameFile = recorded?.sha256_hash === sha256
+    // The database accepts the first document again while it is on a verifikat.
+    const firstDocument = sameFile && recorded?.journal_entry_id ? recorded.id : null
     const { error } = await supabase.rpc('record_bokio_upload', {
-      p_company_id: companyId, p_consent_id: consentId, p_upload_id: uploadId, p_document_id: documentId,
+      p_company_id: companyId,
+      p_consent_id: consentId,
+      p_upload_id: attachment.id,
+      p_document_id: firstDocument ?? documentId,
     })
     if (!error) return
-    // The file is on its live verifikat already; the upload keeps naming the
-    // same content on the reversed copy. Counting it failed would make every
-    // run after a re-run report these files as missing.
-    if (error.message?.includes('BOKIO_UPLOAD_IDENTITY_CONFLICT') && contentOnReversedCopy.has(sha256)) {
-      log.info('bokio upload keeps its document on the reversed copy', { uploadId, documentId })
-      return
-    }
+    // The first document has left its verifikat (a reset or undone year, a
+    // duplicate taken off): the database accepts no document for the upload
+    // any more, and this verifikat holds the same file.
+    if (sameFile && !firstDocument && error.message?.includes('BOKIO_UPLOAD_IDENTITY_CONFLICT')) return
     throw new Error('BOKIO_UPLOAD_MAPPING_FAILED')
   }
 
@@ -1424,7 +1432,7 @@ export async function importProviderDocuments(
     try {
       const recorded = recordedOn(attachment, journalEntryId)
       if (recorded) {
-        await recordUpload(attachment.id, recorded.documentId, recorded.sha256)
+        await recordUpload(attachment, recorded.documentId, recorded.sha256)
         return true
       }
       const { bytes } = await withUnauthorizedRefresh(() =>
@@ -1433,7 +1441,7 @@ export async function importProviderDocuments(
       const sha256 = await computeSHA256(bytes)
       const archivedId = seenAttachments.get(attachmentKey(sha256, journalEntryId))
       if (!archivedId) return false
-      await recordUpload(attachment.id, archivedId, sha256)
+      await recordUpload(attachment, archivedId, sha256)
       return true
     } catch (error) {
       if (stopsTheSweep(error)) throw error
@@ -1947,7 +1955,7 @@ export async function importProviderDocuments(
       if (recorded) {
         // Recorded again all the same: a supplier invoice that came in since
         // gets its document from this record.
-        await recordUpload(attachment.id, recorded.documentId, recorded.sha256)
+        await recordUpload(attachment, recorded.documentId, recorded.sha256)
         result.skipped++
         return
       }
@@ -1955,7 +1963,7 @@ export async function importProviderDocuments(
 
       const sha256 = await computeSHA256(bytes)
       if (seenAttachments.has(attachmentKey(sha256, journalEntryId))) {
-        await recordUpload(attachment.id, seenAttachments.get(attachmentKey(sha256, journalEntryId))!, sha256)
+        await recordUpload(attachment, seenAttachments.get(attachmentKey(sha256, journalEntryId))!, sha256)
         result.skipped++
         return
       }
@@ -1997,7 +2005,7 @@ export async function importProviderDocuments(
       )
 
       seenAttachments.set(attachmentKey(sha256, journalEntryId), document.id)
-      await recordUpload(attachment.id, document.id, sha256)
+      await recordUpload(attachment, document.id, sha256)
       // How it came in: the provider's file, fetched by the migration. The
       // document is its own original; best effort, never fails the sweep.
       await recordDocumentArrival(supabase, {
