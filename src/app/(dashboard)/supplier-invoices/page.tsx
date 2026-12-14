@@ -91,6 +91,7 @@ import { persistUiState } from '@/lib/ui-state/client'
 import { listContextKey, writeListContext } from '@/lib/navigation/list-context'
 import { listSortKeys, readListSearch, readListSort } from '@/lib/navigation/list-view-query'
 import { useListViewAddress } from '@/lib/hooks/use-list-view-address'
+import { createLastRead, lastReadKey } from '@/lib/lists/last-read'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import type { SupplierInvoice } from '@/types'
 import { useCompanySettings } from '@/components/settings/useSettings'
@@ -255,6 +256,17 @@ const EXTRA_COLUMN_CHOOSER_CLASS = 'hidden @min-[1260px]:inline-flex'
 /** For what an extra column replaces where it shows. */
 const WHERE_EXTRA_COLUMNS_SHOW_HIDDEN_CLASS = '@min-[1260px]:hidden'
 
+/**
+ * The list as it stood when it last read the whole register, per company
+ * (lib/lists/last-read.ts; the register is read whole, whatever the year): a
+ * revisit, Back from an invoice included, paints it at once and
+ * fetchInvoices reads again behind it.
+ */
+const supplierInvoiceListLastRead = createLastRead<{
+  invoices: ListInvoice[]
+  payeeMarkers: Map<string, PayeeAlertMarker>
+}>()
+
 export default function SupplierInvoicesPage() {
   const t = useTranslations('supplier_invoices')
   const tCommon = useTranslations('common')
@@ -265,8 +277,12 @@ export default function SupplierInvoicesPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const company = useCompanyOptional()?.company ?? null
-  const [invoices, setInvoices] = useState<ListInvoice[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+  // The list as this tab last showed it for the same company: its rows and
+  // markers are the state the list opens with, and the first read
+  // reconciles behind them instead of from a skeleton.
+  const [lastRead] = useState(() => (company ? supplierInvoiceListLastRead.get(lastReadKey(company.id)) : null))
+  const [invoices, setInvoices] = useState<ListInvoice[]>(() => lastRead?.invoices ?? [])
+  const [isLoading, setIsLoading] = useState(lastRead === null)
   // The last read failed. With no rows on screen the list says so in place
   // of them; rows already on screen stay, with one line above them.
   const [loadFailed, setLoadFailed] = useState(false)
@@ -277,7 +293,7 @@ export default function SupplierInvoicesPage() {
   // way, or its read failed with only the open invoices on screen), a search
   // claims nothing about the settled ones: no hidden-hits count, no "no
   // match".
-  const [wholeRegisterLoaded, setWholeRegisterLoaded] = useState(false)
+  const [wholeRegisterLoaded, setWholeRegisterLoaded] = useState(lastRead !== null)
   const loadSeq = useRef(0)
   // ?tab= opens a status tab directly: the Att göra row and the byrå client
   // list link to Att betala (to_pay) and the attest queue (registered).
@@ -457,7 +473,7 @@ export default function SupplierInvoicesPage() {
 
   // Invoices whose stated bank details hold their payment back: a marker per
   // row (lib/payments/payee-alerts.ts). Marker data only: the list renders without it.
-  const [payeeMarkers, setPayeeMarkers] = useState<Map<string, PayeeAlertMarker>>(new Map())
+  const [payeeMarkers, setPayeeMarkers] = useState<Map<string, PayeeAlertMarker>>(() => lastRead?.payeeMarkers ?? new Map())
   async function fetchPayeeMarkers() {
     try {
       setPayeeMarkers(await fetchPayeeAlertMarkers())
@@ -473,6 +489,14 @@ export default function SupplierInvoicesPage() {
     // only to decide skeleton vs background refresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // The list as it stands once the whole register is on screen, kept for its
+  // next visit (supplierInvoiceListLastRead): never the open invoices alone,
+  // a failed read or an empty list, which opens as before.
+  useEffect(() => {
+    if (!company || isLoading || loadFailed || historyPending || !wholeRegisterLoaded || invoices.length === 0) return
+    supplierInvoiceListLastRead.set(lastReadKey(company.id), { invoices, payeeMarkers })
+  }, [company, isLoading, loadFailed, historyPending, wholeRegisterLoaded, invoices, payeeMarkers])
 
   // Mirrors the old standalone page's post-create navigation: inbox
   // conversions land back in the inbox, a created invoice opens its detail

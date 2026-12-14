@@ -107,6 +107,7 @@ import {
 } from '@/lib/invoices/rot-rut-list-status'
 import { listContextKey, writeListContext } from '@/lib/navigation/list-context'
 import { listSortKeys, readListSearch, readListSort } from '@/lib/navigation/list-view-query'
+import { createLastRead, lastReadKey } from '@/lib/lists/last-read'
 import { useListViewAddress } from '@/lib/hooks/use-list-view-address'
 import {
   ArrowPathRoundedSquareIcon,
@@ -261,6 +262,26 @@ async function fetchPeppolFailedInvoiceIds(): Promise<string[]> {
   return Array.isArray(body.data) ? body.data.filter((id): id is string => typeof id === 'string') : []
 }
 
+/** What the list asks the company as a whole (fetchInvoices, registerFacts). */
+type RegisterFacts = {
+  anyRow: boolean
+  anyPastDue: boolean
+  deductionLines: Array<Pick<ListInvoice, 'deduction_lines'>>
+}
+
+/**
+ * The list as it stood when it last finished reading, per company, kind and
+ * fiscal year (lib/lists/last-read.ts): a revisit, Back from an invoice
+ * included, paints it at once and fetchInvoices reads again behind it.
+ */
+const invoiceListLastRead = createLastRead<{
+  invoices: ListInvoice[]
+  peppolFailedIds: ReadonlySet<string>
+  collectionCases: ReadonlyMap<string, ListCollectionCase>
+  collectionAttention: { all: ReadonlySet<string>; failed: ReadonlySet<string> }
+  registerFacts: RegisterFacts | null
+}>()
+
 export default function InvoicesPage() {
   // 'invoices' (default) or 'quotes': /quotes renders this same component
   // inside InvoiceListVariantProvider. A quote is not an invoice, so the two
@@ -271,8 +292,22 @@ export default function InvoicesPage() {
   const listTabs: readonly ListTab[] = isQuotesList ? QUOTE_LIST_TABS : INVOICE_LIST_TABS
   // The Swedish calendar day Förfallna and the overdue count read (lib/invoices/overdue.ts).
   const today = todayIsoStockholm()
+  const { company, isSandbox } = useCompany()
+  // Fiscal-year scope (convention 8): null = all years.
+  // The year is app-wide context (the sidebar); "all years" lists everything.
+  const { period: fyPeriod, ready: fyReady } = useFiscalScope()
+  // The rows are read for this scope: the chosen fiscal year, or every year.
+  const scopeKey = fyPeriod ? `${fyPeriod.period_start}..${fyPeriod.period_end}` : 'all'
+  // The list as this tab last showed it for the same company, kind and year:
+  // its rows, chips and company facts are the state the list opens with, and
+  // the first read reconciles behind them instead of from a skeleton.
+  const [lastRead] = useState(() =>
+    company && fyReady ? invoiceListLastRead.get(lastReadKey(company.id, variant, scopeKey)) : null,
+  )
   // Open collection cases per invoice: the chips and the "Hos inkasso" view.
-  const [collectionCases, setCollectionCases] = useState<ReadonlyMap<string, ListCollectionCase>>(() => new Map())
+  const [collectionCases, setCollectionCases] = useState<ReadonlyMap<string, ListCollectionCase>>(
+    () => lastRead?.collectionCases ?? new Map(),
+  )
   const inCollectionIds = useMemo(
     () => new Set([...collectionCases].filter(([, c]) => c.inCollection).map(([id]) => id)),
     [collectionCases],
@@ -280,10 +315,9 @@ export default function InvoicesPage() {
   // Collection cases a person must look at (collection_attention_case_ids):
   // the Att göra row lands on "Hos inkasso", so they are listed there too.
   // `failed` holds the refused handovers, which have no open case to chip.
-  const [collectionAttention, setCollectionAttention] = useState<{ all: ReadonlySet<string>; failed: ReadonlySet<string> }>(() => ({
-    all: new Set(),
-    failed: new Set(),
-  }))
+  const [collectionAttention, setCollectionAttention] = useState<{ all: ReadonlySet<string>; failed: ReadonlySet<string> }>(
+    () => lastRead?.collectionAttention ?? { all: new Set(), failed: new Set() },
+  )
   // Collections in play for the company (offered, or something open): the
   // list then shows Förfallna and Hos inkasso as visible views and an
   // administrator can send from Förfallna. Nothing changes while collections
@@ -299,7 +333,6 @@ export default function InvoicesPage() {
           collectionAttention: collectionAttention.all,
           today,
         })
-  const { company, isSandbox } = useCompany()
   // Bokför och skicka emails the customers: never from a sandbox, and only with the plan's email sending.
   const canEmail = useEmailSending() && !isSandbox
   // The invoicing-only role reaches the invoice list, not the reminder
@@ -309,10 +342,10 @@ export default function InvoicesPage() {
   const { canWrite } = useCanWrite()
   const router = useRouter()
   const searchParams = useSearchParams()
-  const [invoices, setInvoices] = useState<ListInvoice[]>([])
+  const [invoices, setInvoices] = useState<ListInvoice[]>(() => lastRead?.invoices ?? [])
   // Issued invoices whose latest Peppol delivery failed: the
   // "Peppol misslyckades" chip. Same definition as the Att göra row.
-  const [peppolFailedIds, setPeppolFailedIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [peppolFailedIds, setPeppolFailedIds] = useState<ReadonlySet<string>>(() => lastRead?.peppolFailedIds ?? new Set())
   // Settings-driven gates from the session-cached settings row
   // (lib/reference-data), derived instead of copied into state.
   const { settings: companySettings } = useCompanySettings()
@@ -335,7 +368,7 @@ export default function InvoicesPage() {
   // The invoices "Bokför och skicka" / "Skicka" was opened for, fixed while its
   // dialog is open: the selection and the list change under it as they go out.
   const [bulkSendInvoices, setBulkSendInvoices] = useState<BulkSendInvoice[] | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
+  const [isLoading, setIsLoading] = useState(lastRead === null)
   // The last read failed. With no rows on screen the list says so in place
   // of them; rows already on screen stay, with one line above them.
   const [loadFailed, setLoadFailed] = useState(false)
@@ -353,13 +386,12 @@ export default function InvoicesPage() {
   // any invoice past due (Dröjsmålsränta), and the deduction invoices of
   // every year (the ROT/RUT action and its dialog). Null until read, and
   // never read when all years are loaded: the rows answer it then.
-  const [registerFacts, setRegisterFacts] = useState<{
-    anyRow: boolean
-    anyPastDue: boolean
-    deductionLines: Array<Pick<ListInvoice, 'deduction_lines'>>
-  } | null>(null)
+  const [registerFacts, setRegisterFacts] = useState<RegisterFacts | null>(() => lastRead?.registerFacts ?? null)
   // The scope the rows on screen were read for: another year is another read.
-  const loadedScope = useRef<string | null>(null)
+  const loadedScope = useRef<string | null>(lastRead ? scopeKey : null)
+  // The scope of the last complete read on screen, set when its rows land:
+  // what the list keeps them under for its next visit (invoiceListLastRead).
+  const rowsReadFor = useRef<string | null>(lastRead ? scopeKey : null)
   // The view (search, sort, status, grouping, ROT/RUT) opens from the address
   // (lib/navigation/list-view-query.ts), so Back from an invoice, its link
   // back here and a reload show the list as it was. Read once, on mount; from
@@ -396,12 +428,7 @@ export default function InvoicesPage() {
     ...listSortKeys(sort),
   })
   const [visibleCount, setVisibleCount] = useState(SHOW_MORE_STEP)
-  // Fiscal-year scope (convention 8): null = all years.
-  // The year is app-wide context (the sidebar); "all years" lists everything.
-  const { period: fyPeriod, ready: fyReady } = useFiscalScope()
   const emptyYear = useEmptyYearOffer(fyPeriod?.id ?? null)
-  // The rows are read for this scope: the chosen fiscal year, or every year.
-  const scopeKey = fyPeriod ? `${fyPeriod.period_start}..${fyPeriod.period_end}` : 'all'
   const { toast } = useToast()
   const supabase = createClient()
   const t = useTranslations('invoices')
@@ -744,6 +771,7 @@ export default function InvoicesPage() {
       }
       const allRows = await allRowsPromise
       if (!isCurrent()) return
+      rowsReadFor.current = scopeKey
       setInvoices(withDeductionFacts(allRows, facts))
       setLoadFailed(false)
       setOlderRows(null)
@@ -770,6 +798,21 @@ export default function InvoicesPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fyReady, scopeKey])
+
+  // The list as it stands once a read is complete, kept for its next visit
+  // (invoiceListLastRead) under the scope its rows were read for: never a
+  // partial or failed read, and never an empty list, which opens as before.
+  useEffect(() => {
+    const readFor = rowsReadFor.current
+    if (!company || !readFor || isLoading || loadFailed || olderRows !== null || invoices.length === 0) return
+    invoiceListLastRead.set(lastReadKey(company.id, variant, readFor), {
+      invoices,
+      peppolFailedIds,
+      collectionCases,
+      collectionAttention,
+      registerFacts,
+    })
+  }, [company, variant, isLoading, loadFailed, olderRows, invoices, peppolFailedIds, collectionCases, collectionAttention, registerFacts])
 
   const normalizedSearch = searchTerm.trim().toLocaleLowerCase('sv-SE')
   // Search + fiscal-year scope, before the status view: the per-view counts
