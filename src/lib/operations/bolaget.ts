@@ -236,6 +236,7 @@ const BoOut = z.object({
     }),
   ),
   differs: z.boolean().describe('The proposal names other persons than those confirmed: a new assessment is due.'),
+  register_empty: z.boolean().describe('The aktiebok holds no shares yet: the conclusion no_beneficial_owner is refused until it does.'),
   filing_url: z.string(),
 })
 

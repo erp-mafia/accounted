@@ -528,6 +528,11 @@ export function CapitalEvents() {
   const statusLabel = (status: string) => t(`status_${status}`)
 
   /** What keeps the KU31 file from being made, as one sentence (convention 6); the rows keep their own chips. */
+  /** No payout without a recipient, no dividend to report and nothing filed to take back: the server's KU31_NO_RECIPIENTS case. */
+  function ku31NothingToFile(status: Ku31Status): boolean {
+    return status.ledger_payouts.length === 0 && !status.recipients.some((r) => r.reported) && !(status.withdrawals ?? []).some((w) => !w.never_filed)
+  }
+
   function ku31Attention(status: Ku31Status): string {
     const gaps = filingGaps(status.blockers, KU31_GAP_KEYS, status.income_year, { KU31_UNBOOKED_DIVIDEND: status.unbooked_dividends, KU31_LEDGER_PAYOUT: status.ledger_payouts.length })
     return t('ku31_blocked', { list: filingGapList(gaps, (key, values) => t(key, values), locale) })
@@ -695,7 +700,13 @@ export function CapitalEvents() {
           <LoadError onRetry={() => void loadKu31()} />
         ) : ku31 && (
           <div className="space-y-4">
-            <p className="text-[13px] text-muted-foreground">{t('ku31_deadline', { date: formatDate(ku31.deadline) })}</p>
+            {/* Nothing to report and nothing filed to take back (the KU31_NO_RECIPIENTS rule): no deadline, gaps or file, one line.
+                The fåmansföretag answer and the contact person stay: KU20 reads them from here too. */}
+            {ku31NothingToFile(ku31) ? (
+              <p className="text-[13px] text-muted-foreground">{t('ku31_nothing', { year: ku31.income_year })}</p>
+            ) : (
+              <p className="text-[13px] text-muted-foreground">{t('ku31_deadline', { date: formatDate(ku31.deadline) })}</p>
+            )}
             {ku31.ledger_payouts.length > 0 && (
               <div className="space-y-2">
                 <h3 className={PREVIEW_LABEL_CLASS}>{t('ku31_ledger_heading')}</h3>
@@ -765,7 +776,7 @@ export function CapitalEvents() {
 </div>
             )}
             <KuWithdrawals withdrawals={ku31.withdrawals ?? []} canAdmin={Boolean(data?.can_download_ku31)} onChanged={() => void loadKu31()} />
-            {ku31.blockers.length > 0 && (
+            {ku31.blockers.length > 0 && !ku31NothingToFile(ku31) && (
               <AttnLine
                 action={
                   canWrite && ku31.ledger_payouts.length > 0
@@ -782,7 +793,11 @@ export function CapitalEvents() {
               <div className="space-y-1 sm:col-span-2">
                 <Label htmlFor="cap-famans">{t('ku31_famans_question')}</Label>
                 <p className="text-xs text-muted-foreground">
-                  {ku31.famansforetag_derivation.derived ? t('ku31_famans_suggest_yes', { pct: ku31.famansforetag_derivation.top_four_votes_pct }) : t('ku31_famans_suggest_no', { pct: ku31.famansforetag_derivation.top_four_votes_pct })}
+                  {ku31.famansforetag_derivation.holders === 0
+                    ? t('ku31_famans_suggest_empty')
+                    : ku31.famansforetag_derivation.derived
+                      ? t('ku31_famans_suggest_yes', { pct: ku31.famansforetag_derivation.top_four_votes_pct })
+                      : t('ku31_famans_suggest_no', { pct: ku31.famansforetag_derivation.top_four_votes_pct })}
                 </p>
                 <SettingsSelect id="cap-famans" value={ku31Form.famansforetag || 'unanswered'} onChange={(e) => setKu31Form({ ...ku31Form, famansforetag: e.target.value === 'unanswered' ? '' : e.target.value })} wrapperClassName="max-w-sm" disabled={!canWrite}>
                   <option value="unanswered">{t('ku31_famans_unanswered')}</option>
@@ -816,7 +831,7 @@ export function CapitalEvents() {
                     {t('ku31_download')}
                   </a>
                 </Button>
-              ) : (
+              ) : ku31NothingToFile(ku31) ? null : (
                 <Button variant="outline" disabled>
                   <ArrowDownTrayIcon className="h-4 w-4" />
                   {t('ku31_download')}
@@ -831,9 +846,9 @@ export function CapitalEvents() {
                   </a>
                 </Button>
               )}
-              {!data?.can_download_ku31 && <span className="text-xs text-muted-foreground">{t('ku31_admin_only')}</span>}
+              {!data?.can_download_ku31 && !ku31NothingToFile(ku31) && <span className="text-xs text-muted-foreground">{t('ku31_admin_only')}</span>}
             </div>
-            <p className="max-w-[760px] text-xs text-muted-foreground">{t('ku31_how_to_file')}</p>
+            {!ku31NothingToFile(ku31) && <p className="max-w-[760px] text-xs text-muted-foreground">{t('ku31_how_to_file')}</p>}
           </div>
         )}
       </section>
