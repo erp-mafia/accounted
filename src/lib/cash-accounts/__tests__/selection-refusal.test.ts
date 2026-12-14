@@ -39,11 +39,19 @@ describe('parseSelectionRefusalDetail', () => {
     })
   })
 
+  it('reads a detail on a company card\'s liability account (a card the bank connection reads)', () => {
+    expect(parsed({ ledger_account: '2899' }, { ledger_account: '2899', name: 'Företagskort' })).toMatchObject({
+      ledger_account: '2899',
+      cash_account: { id: '7a0f0c1e-0000-4000-8000-000000000001', ledger_account: '2899', name: 'Företagskort' },
+    })
+  })
+
   it.each([
     ['no detail', null],
     ['a plain sentence', 'Failing row contains (...)'],
     ['broken JSON', '{"ledger_account":'],
     ['a ledger outside class 19', detail({ ledger_account: '2440' })],
+    ['a 289x ledger no card books on', detail({ ledger_account: '2893' })],
     ['no cash account', JSON.stringify({ ledger_account: '1930' })],
     ['a cash account without id', detail({}, { id: null })],
   ])('ignores %s', (_label, raw) => {

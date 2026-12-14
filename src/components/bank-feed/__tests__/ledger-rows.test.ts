@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ledgerChoices, ledgersHeldElsewhere, syncedAccountsOf, type CashAccountRowLike } from '../ledger-rows'
+import { cardLedgerChoices, ledgerChoices, ledgersHeldByOtherRows, ledgersHeldElsewhere, syncedAccountsOf, type CashAccountRowLike } from '../ledger-rows'
 
 function row(id: string, overrides: Partial<CashAccountRowLike> = {}): CashAccountRowLike {
   return {
@@ -53,6 +53,48 @@ describe('ledgerChoices', () => {
   it('leaves out an account another connection syncs onto, but always keeps the current one, named when the chart lacks it', () => {
     const choices = ledgerChoices('1937', chart, new Set(['1930', '1937']), name).map((c) => [c.account_number, c.account_name])
     expect(choices).toEqual([['1910', 'Kassa'], ['1931', 'Bankkonto SEK'], ['1937', 'Namn 1937']])
+  })
+
+  it('leaves a card\'s own liability account to the card choices', () => {
+    expect(ledgerChoices('2899', chart, new Set(), name).map((c) => c.account_number)).toEqual(['1910', '1930', '1931'])
+  })
+})
+
+describe('cardLedgerChoices', () => {
+  const withCards = [...chart, { account_number: '2890', account_name: 'Övriga kortfristiga skulder' }]
+
+  it('offers the card liability accounts the add-card dialog offers, named by the chart or the fallback', () => {
+    expect(cardLedgerChoices('1935', withCards, new Set(), name).map((c) => [c.account_number, c.account_name])).toEqual([
+      ['2890', 'Övriga kortfristiga skulder'],
+      ['2899', 'Namn 2899'],
+      ['2894', 'Namn 2894'],
+      ['2896', 'Namn 2896'],
+      ['2480', 'Namn 2480'],
+    ])
+  })
+
+  it('leaves out one another row holds and keeps the card\'s own, also one not offered', () => {
+    expect(cardLedgerChoices('2485', withCards, new Set(['2890', '2485']), name).map((c) => c.account_number))
+      .toEqual(['2485', '2899', '2894', '2896', '2480'])
+  })
+
+  it('offers the first free card ledger when other rows hold every offered one', () => {
+    const offered = new Set(['2890', '2899', '2894', '2896', '2480'])
+    expect(cardLedgerChoices('1935', withCards, offered, name).map((c) => c.account_number)).toEqual(['2481'])
+    expect(cardLedgerChoices('2899', withCards, new Set(['2890', '2894', '2896', '2480', '2481']), name).map((c) => c.account_number))
+      .toEqual(['2899', '2482'])
+    expect(cardLedgerChoices('1935', withCards, new Set([...offered, ...Array.from({ length: 10 }, (_, n) => `248${n}`)]), name)).toEqual([])
+  })
+})
+
+describe('ledgersHeldByOtherRows', () => {
+  it('counts every row outside the connection, a card read from statement files included', () => {
+    const rows = [
+      row('a', { ledger_account: '1930' }),
+      row('b', { bank_connection_id: 'conn-2', ledger_account: '1940', enabled: false }),
+      row('e', { bank_connection_id: null, external_uid: null, ledger_account: '2890' }),
+    ]
+    expect([...ledgersHeldByOtherRows('conn-1', rows)].sort()).toEqual(['1940', '2890'])
   })
 })
 

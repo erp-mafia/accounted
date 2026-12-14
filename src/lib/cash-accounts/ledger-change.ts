@@ -36,6 +36,18 @@
  *     (lib/cash-accounts/move-twins.ts).
  * A dry run answers the moves with their counts and writes nothing.
  *
+ * A synced account may also move onto a company card's liability account
+ * (2480-2489, 2890, 2894, 2896, 2899, lib/cash-accounts/card-ledger.ts):
+ * banks hand a credit card to the connection as one more account, and a
+ * company that keeps the card's debt on 2890 or 2899 books it there. The
+ * account then is a company card (cash_accounts kind 'card'; the save sets
+ * the kind from the ledger), and moving it back onto 19xx makes it a bank
+ * account again. Only an owner or admin decides that, as for a card added by
+ * hand. The primary account, an account customers pay invoices to and an
+ * account without an IBAN never become a card, a sibling never trades places
+ * across the two kinds, and the chart row the card ledger needs is added
+ * before the save.
+ *
  * An account no bank connection holds (a payment service, a currency account,
  * an account fed by statement files) has no selection to save:
  * changeUnconnectedAccountLedger re-ledgers its row in place by the same
@@ -46,6 +58,7 @@
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { requireCompanyAdmin } from '@/lib/operations/access'
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
+import { CARD_LEDGER_RANGE_TEXT, isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { isCashAccountBusy, retryWhileCashAccountBusy } from '@/lib/bookkeeping/cash-account-busy'
 import { eventBus } from '@/lib/events/bus'
 import { hasErrorEntry } from '@/lib/errors/structured-errors'
@@ -132,6 +145,8 @@ interface CashRow {
   external_uid: string | null
   iban: string | null
   currency: string
+  is_primary?: boolean | null
+  invoice_payee?: boolean | null
 }
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
@@ -188,8 +203,14 @@ export async function changeBankAccountLedgers(
   const requests = input.accounts
   if (requests.length === 0) return invalid('none_given')
   if (requests.length > MAX_ACCOUNTS) return invalid('too_many')
-  if (requests.some((r) => !isCashLedger(r.ledger_account))) {
-    return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'ledger_account', reason: 'not_a_bank_account' } }
+  if (requests.some((r) => !isCashLedger(r.ledger_account) && !isCardLedgerAccount(r.ledger_account))) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      messageSv: `Ett bankkonto bokförs på ett konto i 1900-1999 och ett kreditkort på ${CARD_LEDGER_RANGE_TEXT}.`,
+      messageEn: 'A bank account books on an account in 1900-1999 and a credit card on 2480-2489, 2890, 2894, 2896 or 2899.',
+      details: { field: 'ledger_account', reason: 'not_a_bank_account' },
+    }
   }
   if (new Set(requests.map((r) => r.uid)).size !== requests.length) return invalid('duplicate_account')
   if (new Set(requests.map((r) => r.ledger_account)).size !== requests.length) {
@@ -218,7 +239,7 @@ export async function changeBankAccountLedgers(
 
   const { data: cashData, error: cashError } = await ctx.supabase
     .from('cash_accounts')
-    .select('id, ledger_account, bank_connection_id, external_uid, iban, currency')
+    .select('id, ledger_account, bank_connection_id, external_uid, iban, currency, is_primary, invoice_payee')
     .eq('company_id', ctx.companyId)
   if (cashError) return saveFailure(cashError)
   const cashRows = (cashData ?? []) as CashRow[]
@@ -273,6 +294,9 @@ export async function changeBankAccountLedgers(
     return saveFailure(error)
   }
 
+  const cardRefusal = await refuseCardMove(ctx, moves, cashRows)
+  if (cardRefusal) return cardRefusal
+
   // A move onto a ledger account another row keeps carries the account's
   // invoice payee details to that row (crm#1445), and where customers are
   // told to pay is owner/admin only (cash_accounts_payee_admin_only). A member
@@ -296,6 +320,18 @@ export async function changeBankAccountLedgers(
   // The rows this move will put on one account that no import compared,
   // planned while the accounts are still apart (lib/cash-accounts/move-twins.ts).
   const twinPlans = await planMoveTwins(ctx, connection.id, moves, cashRows)
+
+  // A card ledger the chart lacks is added first, as when a card is added by
+  // hand: the save adds 19xx bank accounts only. Kept if the save refuses.
+  try {
+    for (const move of moves) {
+      if (isCardLedgerAccount(move.to_ledger)) {
+        await ensureChartAccount(ctx.supabase, ctx.companyId, ctx.userId, move.to_ledger, move.name ?? 'Företagskort')
+      }
+    }
+  } catch (error) {
+    return saveFailure(error)
+  }
 
   const selections: BankAccountSelection[] = stored.map((account) => {
     const currency = (account.currency ?? 'SEK').toUpperCase()
@@ -411,6 +447,89 @@ async function applyMoveTwins(ctx: OperationContext, connectionId: string, plans
       })
     }
   }
+}
+
+const CARD_ADMIN_MESSAGE = 'Bara företagets ägare eller en administratör kan bokföra ett konto i bankkopplingen som företagskort.'
+
+/**
+ * The refusal for a move that turns a synced account into a company card or
+ * back, or moves a card between liability accounts, or null when there is
+ * none. Who: an owner or admin, as for a card added by hand
+ * (lib/cash-accounts/manage.ts); the database holds the same rule
+ * (cash_accounts_card_admin_only, promote_psd2_cash_account). Which: the
+ * account's own row moves in place onto a ledger account no other row holds
+ * (the save would otherwise take that row over: a card read from statement
+ * files would become this account, or a row left behind would keep the
+ * card's IBAN), an account that becomes a card carries an IBAN (a renewed
+ * connection finds the card by it), it is neither the primary nor where
+ * customers pay invoices (a card is never either, cash_accounts_card_shape),
+ * and no sibling trades places across the two kinds, which would make an
+ * account nobody named a card or a bank account.
+ */
+async function refuseCardMove(ctx: OperationContext, moves: LedgerChangeMove[], cashRows: CashRow[]): Promise<Failure | null> {
+  const kindChanges = (move: LedgerChangeMove) => isCardLedgerAccount(move.to_ledger) !== isCardLedgerAccount(move.from_ledger)
+  const cardMoves = moves.filter((move) => isCardLedgerAccount(move.to_ledger) || isCardLedgerAccount(move.from_ledger))
+  if (cardMoves.length === 0) return null
+  const denied = await requireCompanyAdmin(ctx, CARD_ADMIN_MESSAGE)
+  if (denied) return denied
+  for (const move of cardMoves) {
+    const becomesCard = isCardLedgerAccount(move.to_ledger)
+    if (move.swapped && kindChanges(move)) {
+      return {
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        messageSv: `Ett annat konto i samma bankkoppling bokförs på det kontot, och bytet skulle göra det till ${becomesCard ? 'ett företagskort' : 'ett bankkonto'}. Byt det kontot för sig först. Inget sparades.`,
+        messageEn: `Another account of the same bank connection books on that account, and the change would make it ${becomesCard ? 'a company card' : 'a bank account'}. Change that account on its own first. Nothing was saved.`,
+        details: { field: 'ledger_account', reason: 'swap_changes_kind', ledger_account: move.to_ledger },
+      }
+    }
+    // A sibling that trades places is the swap rule's, above or below. Any
+    // other row on the ledger account would be taken over, a card moving
+    // between liability accounts included.
+    const holder = cashRows.find((r) => r.ledger_account === move.to_ledger && !moves.some((m) => m.cash_account_id === r.id))
+    if (holder) {
+      return {
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        messageSv: becomesCard
+          ? `Ett annat konto bokförs redan på ${move.to_ledger}, till exempel ett kort som läses från kontoutdrag. Välj ett annat skuldkonto. Inget sparades.`
+          : `Ett annat konto bokförs redan på ${move.to_ledger}. Välj ett ledigt konto i 1900-1999 för att göra kortet till ett bankkonto igen. Inget sparades.`,
+        messageEn: becomesCard
+          ? `Another account already books on ${move.to_ledger}, for example a card read from statement files. Choose another liability account. Nothing was saved.`
+          : `Another account already books on ${move.to_ledger}. Choose a free account in 1900-1999 to make the card a bank account again. Nothing was saved.`,
+        details: { field: 'ledger_account', reason: 'card_ledger_taken', ledger_account: move.to_ledger },
+      }
+    }
+    if (!becomesCard) continue
+    const row = move.cash_account_id ? cashRows.find((r) => r.id === move.cash_account_id) : undefined
+    if (!row) return invalid('not_synced', { uid: move.uid })
+    // A renewed connection, or one that takes over from another bank feed,
+    // finds a card's row by its IBAN. Without one the card would land on a
+    // new 19xx account then, so the account stays a bank account.
+    if (kindChanges(move) && !row.iban && !move.iban_last4) {
+      return {
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        messageSv: 'Kontot saknar IBAN, och när bankkopplingen förnyas känns ett kort igen på sitt IBAN. Därför kan kontot inte bokföras som företagskort. Inget sparades.',
+        messageEn: 'The account has no IBAN, and a renewed bank connection recognises a card by its IBAN. So the account cannot be booked as a company card. Nothing was saved.',
+        details: { field: 'ledger_account', reason: 'card_without_iban', ledger_account: move.to_ledger },
+      }
+    }
+    if (row.is_primary || row.invoice_payee) {
+      return {
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        messageSv: row.is_primary
+          ? 'Det primära bankkontot kan inte bokföras som företagskort. Gör ett annat konto primärt under Konton och saldo först. Inget sparades.'
+          : 'Ett konto som kunder betalar fakturor till kan inte bokföras som företagskort. Välj ett annat betalkonto för fakturorna först. Inget sparades.',
+        messageEn: row.is_primary
+          ? 'The primary bank account cannot be booked as a company card. Make another account primary under Accounts and balances first. Nothing was saved.'
+          : 'An account customers pay invoices to cannot be booked as a company card. Choose another payment account for invoices first. Nothing was saved.',
+        details: { field: 'ledger_account', reason: row.is_primary ? 'card_primary' : 'card_invoice_payee', ledger_account: move.to_ledger },
+      }
+    }
+  }
+  return null
 }
 
 const PAYEE_DEPENDENCIES = ['invoice-configuration', 'invoice-default']

@@ -87,6 +87,8 @@ import {
 } from '@/lib/documents/inbox-kind'
 import { newEditorHref } from '@/lib/invoices/editor/new-editor-params'
 import BookDirectlyDialog from '@/components/extensions/general/BookDirectlyDialog'
+import { planVatCode } from '@/components/inkorg/plan-vat-code'
+import { useBookingPlan } from '@/components/inkorg/use-booking-plan'
 import RegisterExpenseDialog, { type ExpensePayer } from '@/components/extensions/general/RegisterExpenseDialog'
 import { PayerChoiceSelect, type PayerChoice } from '@/components/expenses/PayerChoiceSelect'
 import NewSupplierInvoiceDialog from '@/components/supplier-invoices/NewSupplierInvoiceDialog'
@@ -275,8 +277,10 @@ interface InboxAddress {
 // at read time, and the filed item ids are what the panel links to.
 interface InboundMailAttachment {
   id: string
-  outcome: 'filed' | 'duplicate' | 'rejected' | 'failed' | 'ignored'
+  outcome: 'filed' | 'proposed' | 'duplicate' | 'rejected' | 'failed' | 'ignored'
   inbox_item_id?: string
+  /** The proposal in Att godkänna an SIE file became, or that a copy of one joined. */
+  pending_operation_id?: string
   reason?: string
   mime?: string
 }
@@ -543,6 +547,15 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
   const [isRotating, setIsRotating] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
   const [bookDirectOpen, setBookDirectOpen] = useState(false)
+  // Bokför direkt opens with the omvänd moms the purchase carries, read for
+  // each opening: a reading or a category corrected in between changes it.
+  const [bookDirectRead, setBookDirectRead] = useState(0)
+  const { bookingPlan: bookDirectPlan, pending: bookDirectPlanPending } = useBookingPlan(
+    selected?.id ?? '',
+    bookDirectOpen && selected !== null,
+    `${selected?.id}:${bookDirectRead}`,
+    {},
+  )
   // "Vem betalade?" answered with a person: the utlägg confirm step.
   const [registerExpensePayer, setRegisterExpensePayer] = useState<ExpensePayer | null>(null)
   // The layout computes the Utlägg nav gate (hasExpenseClaims) on the server;
@@ -1996,7 +2009,10 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
               onArkivMore={(q) => setArkivDecision(decisionDocumentFor(q))}
               onArkivAnswered={() => void fetchArkivQuestions()}
               onDelete={() => handleDelete(selected.id)}
-              onBookDirect={() => setBookDirectOpen(true)}
+              onBookDirect={() => {
+                setBookDirectRead((n) => n + 1)
+                setBookDirectOpen(true)
+              }}
               onCreateSupplierInvoice={() => setCreateSupplierInvoiceAs('invoice')}
               onRegisterCredit={() => setCreateSupplierInvoiceAs('credit')}
               onRegisterExpense={(payer) => setRegisterExpensePayer(payer)}
@@ -2072,6 +2088,8 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
         item={selected}
         docUrl={docUrl}
         docMime={docMime}
+        purchaseVatCode={planVatCode(bookDirectPlan?.plan ?? null)}
+        purchaseVatPending={bookDirectPlanPending}
         onSuccess={async () => {
           await Promise.all([fetchItems(), handleSelect(selected.id)])
         }}
@@ -2184,7 +2202,7 @@ function InboundMailRow({
         .map((tag) => `${mail.inbox_local_part}${tag ? `+${tag}` : ''}@${domain}`)
         .join(', ')
     : t('inbound_mail_former_address')
-  const counts = { filed: 0, duplicate: 0, rejected: 0, failed: 0, ignored: 0 }
+  const counts = { filed: 0, proposed: 0, duplicate: 0, rejected: 0, failed: 0, ignored: 0 }
   for (const a of mail.attachments ?? []) {
     // A text/plain part, or a calendar invite or mail signature, next to the
     // mail's other parts is ignored too, but it is no signature image and
@@ -2200,6 +2218,7 @@ function InboundMailRow({
   else if (mail.outcome === 'fan_out_capped') parts.push(t('inbound_outcome_fan_out_capped'))
   else {
     if (counts.filed > 0) parts.push(t('inbound_outcome_filed', { count: counts.filed }))
+    if (counts.proposed > 0) parts.push(t('inbound_outcome_proposed', { count: counts.proposed }))
     if (counts.duplicate > 0) parts.push(t('inbound_outcome_duplicate', { count: counts.duplicate }))
     if (counts.rejected > 0) parts.push(t('inbound_outcome_rejected', { count: counts.rejected }))
     if (counts.failed > 0) parts.push(t('inbound_outcome_failed', { count: counts.failed }))
@@ -2236,6 +2255,11 @@ function InboundMailRow({
             {openable.length === 1 ? t('inbound_open') : t('inbound_open_nth', { n: i + 1 })}
           </button>
         ))}
+        {(mail.attachments ?? []).some((a) => a.pending_operation_id) && (
+          <Link href="/pending" className={cn(QUIET_LINK_CLASS, 'underline')}>
+            {t('inbound_open_proposals')}
+          </Link>
+        )}
       </div>
       {mail.tag_conflict && <AttnLine>{t('inbound_tag_conflict')}</AttnLine>}
     </li>

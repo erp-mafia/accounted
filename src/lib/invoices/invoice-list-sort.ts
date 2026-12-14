@@ -5,7 +5,9 @@ import type { InvoiceListRow } from './invoice-list-row'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { effectiveInvoiceStatus } from './overdue'
 
-export type InvoiceListSortColumn = 'number' | 'customer' | 'due' | 'amount' | 'status'
+/** The columns the list sorts on, as ?sort= names them. */
+export const INVOICE_LIST_SORT_COLUMNS = ['number', 'customer', 'due', 'amount', 'status'] as const
+export type InvoiceListSortColumn = (typeof INVOICE_LIST_SORT_COLUMNS)[number]
 export type InvoiceListSortDirection = 'asc' | 'desc'
 
 /** What the sort reads off a list row: any shape that carries these sorts the same way. */

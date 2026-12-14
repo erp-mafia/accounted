@@ -35,6 +35,7 @@ const NOT_ON_THE_API: Record<string, string> = {
   salary_payslip_show_breakdown: 'payroll: PATCH /salary/settings',
   salary_calculation_policy: 'payroll: PATCH /salary/settings (merged, not replaced)',
   salary_deviation_period: 'payroll: PATCH /salary/settings',
+  salary_auto_run_days_before: "payroll: the month's draft run created by itself, in the name of whoever turns it on; dashboard first, so a key does not start runs in its owner's name unasked",
   salary_regional_support: 'payroll: dashboard switch only so far (PH 208); the PATCH /salary/settings door is a follow-up',
   agi_workplace_street: "payroll: the company's tjänsteställe for the AGI (fält 245), dashboard first under Lön; employees answer through the employee doors",
   agi_workplace_city: "payroll: the company's tjänsteställe for the AGI (fält 246), dashboard first under Lön; employees answer through the employee doors",
@@ -118,6 +119,17 @@ describe('settings operations: field split', () => {
     expect(field.safeParse(false).success).toBe(true)
     expect(field.safeParse('no').success).toBe(false)
     expect(field.description).toMatch(/personnummer/i)
+  })
+
+  it('lets the API and MCP read and write the plain invoice email', () => {
+    expect(keys(settingsUpdate.input)).toContain('invoice_email_simple')
+    expect(toSettingsResource('c1', { invoice_email_simple: true } as never).invoice_email_simple).toBe(true)
+    // A row read before the column exists reports it as unset.
+    expect(toSettingsResource('c1', {} as never).invoice_email_simple).toBeNull()
+    const field = (settingsUpdate.input as unknown as z.ZodObject<z.ZodRawShape>).shape.invoice_email_simple as z.ZodType
+    expect(field.safeParse(true).success).toBe(true)
+    expect(field.safeParse('yes').success).toBe(false)
+    expect(field.description).toMatch(/payment link/i)
   })
 
   it('lets the API and MCP read and write the first förfallodag of debiterad preliminärskatt, in the tax profile', () => {

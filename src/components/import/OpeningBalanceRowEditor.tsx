@@ -9,7 +9,8 @@ import { openingBalanceAmountText, openingBalanceDraftAmount } from '@/lib/impor
 import Fuse, { type IFuseOptions } from 'fuse.js'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { POPOVER_SURFACE_CLASS, POPOVER_ENTER_CLASS } from '@/components/ui/popover-surface'
+import { AnchoredDropdownPanel } from '@/components/bookkeeping/AnchoredDropdownPanel'
+import { useAnchoredDropdown } from '@/components/bookkeeping/use-anchored-dropdown'
 import { ExclamationTriangleIcon, PlusIcon, ScaleIcon, TrashIcon } from '@/components/icons'
 import { cn, formatAmount } from '@/lib/utils'
 import { getBasLoaded } from '@/lib/bookkeeping/bas-lazy'
@@ -74,6 +75,10 @@ function getBalanceFuse(): Fuse<BASReferenceAccount> | null {
   return balanceFuseInstance
 }
 
+/** Room for account number and name: the field itself is four digits wide. */
+const SUGGESTIONS_MIN_WIDTH = 384
+const NO_SUGGESTIONS: BASReferenceAccount[] = []
+
 type AmountField = 'debit_amount' | 'credit_amount'
 
 let idCounter = 0
@@ -115,6 +120,62 @@ function dedupeRows(initialRows: EditableRow[]): EditableRow[] {
 }
 
 /**
+ * A row's account number and its suggestions. The table scrolls sideways and
+ * would cut the list off, so the list floats over it from this field.
+ */
+function AccountNumberField({
+  value,
+  suggestions,
+  onChange,
+  onFocus,
+  onBlur,
+  onSelect,
+}: {
+  value: string
+  /** Empty while another row is being typed in. */
+  suggestions: BASReferenceAccount[]
+  onChange: (value: string) => void
+  onFocus: () => void
+  onBlur: () => void
+  onSelect: (account: BASReferenceAccount) => void
+}) {
+  const fieldRef = useRef<HTMLDivElement>(null)
+  const isOpen = suggestions.length > 0
+  const dropdown = useAnchoredDropdown(fieldRef, isOpen, SUGGESTIONS_MIN_WIDTH)
+  return (
+    <div ref={fieldRef}>
+      <Input
+        value={value}
+        onChange={(e) => onChange(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        placeholder="1930"
+        className="h-8 font-mono tabular-nums w-20"
+        maxLength={4}
+      />
+      {isOpen && (
+        <AnchoredDropdownPanel dropdown={dropdown}>
+          {suggestions.map((item) => (
+            <button
+              key={item.account_number}
+              type="button"
+              className="flex items-baseline gap-2 w-full px-3 py-1.5 text-left text-sm hover:bg-secondary/60 transition-colors"
+              onMouseDown={(e) => {
+                e.preventDefault()
+                onSelect(item)
+              }}
+            >
+              <span className="font-mono text-muted-foreground tabular-nums">{item.account_number}</span>
+              <span className="min-w-0 break-words">{item.account_name}</span>
+            </button>
+          ))}
+        </AnchoredDropdownPanel>
+      )}
+    </div>
+  )
+}
+
+/**
  * The opening-balance line grid: editable account / debet / kredit rows with
  * BAS autocomplete, a live debit-credit balance check, blocking of resultat-
  * konton (class 3-8), and a "round to 2099" auto-balance for sub-1-SEK drift.
@@ -130,7 +191,6 @@ export default function OpeningBalanceRowEditor({
   const [rows, setRows] = useState<EditableRow[]>(() => dedupeRows(initialRows))
   const [activeAutocomplete, setActiveAutocomplete] = useState<string | null>(null)
   const [autocompleteQuery, setAutocompleteQuery] = useState('')
-  const autocompleteRef = useRef<HTMLDivElement>(null)
   const [amountDraft, setAmountDraft] = useState<{ rowId: string; field: AmountField; text: string } | null>(null)
   const t = useTranslations('import')
   const tCommon = useTranslations('common')
@@ -307,11 +367,11 @@ export default function OpeningBalanceRowEditor({
                   row.validation_errors.length > 0 && 'bg-destructive/5',
                 )}
               >
-                <td className="px-3 py-1.5 relative">
-                  <Input
+                <td className="px-3 py-1.5">
+                  <AccountNumberField
                     value={row.account_number}
-                    onChange={(e) => {
-                      const val = e.target.value.replace(/[^0-9]/g, '').slice(0, 4)
+                    suggestions={activeAutocomplete === row.id ? autocompleteResults : NO_SUGGESTIONS}
+                    onChange={(val) => {
                       updateRow(row.id, { account_number: val })
                       setActiveAutocomplete(row.id)
                       setAutocompleteQuery(val)
@@ -320,41 +380,11 @@ export default function OpeningBalanceRowEditor({
                       setActiveAutocomplete(row.id)
                       setAutocompleteQuery(row.account_number)
                     }}
-                    onBlur={() => {
-                      // Delay to allow click on autocomplete items
-                      setTimeout(() => setActiveAutocomplete(null), 200)
-                    }}
-                    placeholder="1930"
-                    className="h-8 font-mono tabular-nums w-20"
-                    maxLength={4}
+                    // Only this row's list: the field that took the focus may
+                    // be another row's, with its own list just opened.
+                    onBlur={() => setActiveAutocomplete((active) => (active === row.id ? null : active))}
+                    onSelect={(account) => selectAutocompleteItem(row.id, account)}
                   />
-                  {/* Autocomplete dropdown */}
-                  {activeAutocomplete === row.id && autocompleteResults.length > 0 && (
-                    <div
-                      ref={autocompleteRef}
-                      className={cn(
-                        'absolute z-50 top-full left-3 mt-1 w-72 max-h-48 overflow-y-auto',
-                        POPOVER_SURFACE_CLASS,
-                        POPOVER_ENTER_CLASS,
-                      )}
-                    >
-                      {autocompleteResults.map((item) => (
-                        <button
-                          key={item.account_number}
-                          className="flex items-center gap-2 w-full px-3 py-1.5 text-left text-sm hover:bg-secondary/60 transition-colors"
-                          onMouseDown={(e) => {
-                            e.preventDefault()
-                            selectAutocompleteItem(row.id, item)
-                          }}
-                        >
-                          <span className="font-mono text-muted-foreground tabular-nums">
-                            {item.account_number}
-                          </span>
-                          <span className="truncate">{item.account_name}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
                 </td>
                 <td className="px-3 py-1.5">
                   <div className="flex items-center gap-2">

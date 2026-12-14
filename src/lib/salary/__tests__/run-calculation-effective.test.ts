@@ -10,7 +10,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
 import { createLogger } from '@/lib/logger'
 
 vi.mock('../payroll-config', async (importOriginal) => {
@@ -23,6 +23,7 @@ vi.mock('../tax-tables', async (importOriginal) => {
 })
 vi.mock('../derive-absence-line-items', () => ({
   loadRunAbsence: vi.fn().mockResolvedValue(new Map()),
+  loadVacationWeekRows: vi.fn().mockResolvedValue(new Map()),
   deriveEmployeeAbsence: vi.fn().mockReturnValue({
     lineItems: [],
     aggregated: { sickDays: 0, vabDays: 0, parentalDays: 0 },
@@ -46,6 +47,10 @@ import { validateRunForApproval, type ApprovalRosterRow } from '../approve-run'
 
 const RUN_ID = '11111111-1111-4111-8111-111111111111'
 const COMPANY_ID = '22222222-2222-4222-8222-222222222222'
+/** The roster row's updated_at as the calculation reads it. */
+const READ_AT = '2026-09-20T08:00:00.123456+00:00'
+/** The save token begin_salary_run_save answers. */
+const SAVE_TOKEN = '11111111-2222-4333-8444-555555555555'
 
 const RUN = {
   id: RUN_ID,
@@ -91,6 +96,7 @@ function rosterRow(overrides: Record<string, unknown> = {}) {
     hours_worked: null,
     tax_withheld_override: null,
     avgifter_amount_override: null,
+    updated_at: READ_AT,
     line_items: [],
     employee: EMPLOYEE,
     ...overrides,
@@ -121,11 +127,50 @@ function engineResult(overrides: Record<string, unknown> = {}) {
   }
 }
 
-function client(roster: unknown[], lineItemsRead: unknown = []) {
+/** The id a chain's .eq('id', ...) names. */
+const idOf = (calls: { method: string; args: unknown[] }[]) =>
+  calls.find((c) => c.method === 'eq' && c.args[0] === 'id')?.args[1] ?? null
+
+/**
+ * The roster as read, and each roster write answered with its row: the row
+ * is still as the calculation read it. `changed` answers it with nothing, as
+ * a row cleared or edited since the read would.
+ */
+function rosterTable(roster: unknown[], changed = false) {
+  return (calls: { method: string; args: unknown[] }[]) =>
+    calls.some((c) => c.method === 'update')
+      ? { data: changed ? null : { id: idOf(calls) } }
+      : { data: roster }
+}
+
+/**
+ * salary_runs: the open runs as a list to a refused calculation's clear
+ * (invalidateRunCalculation reads them by status), every other await by
+ * `answer`.
+ */
+function runTable(answer: TableMockResolver = () => ({ data: RUN })): TableMockResolver {
+  return (calls) =>
+    calls.some((c) => c.method === 'in' && c.args[0] === 'status') ? { data: [RUN] } : answer(calls)
+}
+
+/**
+ * begin_salary_run_save: the run held by SAVE_TOKEN. `refused` answers null,
+ * as for a roster that changed since the read.
+ */
+function beginSave(refused = false): TableMockResolver {
+  return () => ({ data: refused ? null : SAVE_TOKEN })
+}
+
+function client(
+  roster: unknown[],
+  lineItemsRead: unknown = [],
+  options: { changed?: boolean; changedBeforeTheSave?: boolean } = {},
+) {
   return createTableMockSupabase({
-    salary_runs: [{ data: RUN }, { data: RUN }],
+    'rpc:begin_salary_run_save': beginSave(options.changedBeforeTheSave),
+    salary_runs: runTable(),
     company_settings: { data: null },
-    salary_run_employees: [{ data: roster }, { data: null }],
+    salary_run_employees: rosterTable(roster, options.changed),
     shift_premium_rules: { data: [] },
     employee_benefits: { data: [] },
     employee_recurring_lines: { data: [] },
@@ -248,6 +293,91 @@ describe('runSalaryCalculation: förhöjt skatteavdrag (SFL 11 kap. 22 §)', () 
   })
 })
 
+describe('runSalaryCalculation: regionalt stöd per employee', () => {
+  beforeEach(() => {
+    vi.mocked(calculateSalary).mockReset()
+    vi.mocked(calculateSalary).mockReturnValue(engineResult() as never)
+  })
+
+  const roster = (ticks: Array<boolean | undefined>) =>
+    ticks.map((regional_support, i) =>
+      rosterRow({
+        id: `sre-${i + 1}`,
+        employee_id: `emp-${i + 1}`,
+        employee: { ...EMPLOYEE, id: `emp-${i + 1}`, ...(regional_support === undefined ? {} : { regional_support }) },
+      }),
+    )
+  async function snapshot(enabled: boolean, ticks: Array<boolean | undefined>) {
+    const mock = client(roster(ticks))
+    mock.setTable('company_settings', { data: { salary_regional_support: enabled } })
+    const result = await calculate(mock)
+    if (!result.ok) throw new Error('calculation failed')
+    return {
+      params: runTotalsWrite(mock).calculation_params as Record<string, unknown>,
+      warnings: result.warnings,
+      english: result.warningsEn ?? [],
+    }
+  }
+  const aboutSupport = (warnings: string[]) => warnings.filter((w) => w.startsWith('Regionalt stöd'))
+
+  it('freezes who works in the stödområde beside the company setting', async () => {
+    const { params, warnings } = await snapshot(true, [true, false])
+    expect(params).toMatchObject({ salary_regional_support: true, salary_regional_support_employee_ids: ['emp-1'] })
+    expect(aboutSupport(warnings)).toEqual([])
+  })
+
+  it('warns when the company has it on and nobody in the run is ticked', async () => {
+    const { params, warnings, english } = await snapshot(true, [false, false])
+    expect(params).toMatchObject({ salary_regional_support: true, salary_regional_support_employee_ids: [] })
+    expect(aboutSupport(warnings)).toHaveLength(1)
+    expect(english.filter((w) => w.startsWith('Regional support is on'))).toHaveLength(1)
+  })
+
+  it('leaves the snapshot and the warnings as they were when the company has it off', async () => {
+    const { params, warnings } = await snapshot(false, [true, false])
+    expect(params).not.toHaveProperty('salary_regional_support')
+    expect(params).not.toHaveProperty('salary_regional_support_employee_ids')
+    expect(aboutSupport(warnings)).toEqual([])
+  })
+
+  describe('in a correction', () => {
+    async function correction(ticks: boolean[], correctedParams: Record<string, unknown>, enabled = true) {
+      const mock = client(roster(ticks))
+      mock.setTable('company_settings', { data: { salary_regional_support: enabled } })
+      const corrected = { calculation_params: correctedParams, rows: ticks.map((_, i) => ({ employee_id: `emp-${i + 1}` })) }
+      const run = { ...RUN, is_correction: true, corrects_run_id: 'run-0' }
+      // The run, the chain of corrected runs (late-days.ts), then the rest.
+      mock.setTable(
+        'salary_runs',
+        runTable((calls) =>
+          calls.some((c) => c.method === 'eq' && c.args[1] === 'run-0')
+            ? { data: { id: 'run-0', corrects_run_id: null, ...corrected } }
+            : { data: run },
+        ),
+      )
+      const result = await calculate(mock)
+      if (!result.ok) throw new Error(`calculation failed: ${JSON.stringify(result)}`)
+      return result.warnings.filter((w) => w.startsWith('Avdraget för regionalt stöd'))
+    }
+    const on = (ids: string[]) => ({ salary_regional_support: true, salary_regional_support_employee_ids: ids })
+
+    it('names an employee who counted in the corrected run and is no longer ticked', async () => {
+      const warnings = await correction([false, true], on(['emp-1', 'emp-2']))
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toContain('Test Testsson. ')
+    })
+
+    it('says nothing when the same employees count', async () => {
+      expect(await correction([false, true], on(['emp-2']))).toEqual([])
+    })
+  })
+
+  it('counts everybody while the employees have no such column yet', async () => {
+    const { params } = await snapshot(true, [undefined, undefined])
+    expect(params.salary_regional_support_employee_ids).toEqual(['emp-1', 'emp-2'])
+  })
+})
+
 describe('runSalaryCalculation: a stale salary_type snapshot (agent feedback seq 869949)', () => {
   beforeEach(() => {
     vi.mocked(calculateSalary).mockReset()
@@ -270,21 +400,22 @@ describe('runSalaryCalculation: a stale salary_type snapshot (agent feedback seq
           (c.table === 'salary_run_employees' && c.method === 'update'),
       )
       .map((c) => `${c.table}.${c.method}`)
-    // New Grundlön first, then the stale Timlön goes, then the snapshot,
-    // then the monthly branch prices the new line; the calculated row last.
-    expect(order.slice(0, 4)).toEqual([
-      'salary_line_items.insert',
+    // The stale Timlön goes first, then the new Grundlön, then the monthly
+    // branch prices the new line; the snapshot comes last, with the
+    // calculated row, in the one write that holds to the row as read.
+    expect(order.slice(0, 3)).toEqual([
       'salary_line_items.delete',
-      'salary_run_employees.update',
+      'salary_line_items.insert',
       'salary_line_items.update',
     ])
+    expect(order.filter((write) => write === 'salary_run_employees.update')).toHaveLength(1)
     expect(order.at(-1)).toBe('salary_run_employees.update')
     expect(mock.findCall('salary_line_items', 'insert')?.[0]).toMatchObject({
       item_type: 'monthly_salary',
       description: 'Grundlön',
     })
     expect(mock.findCalls('salary_line_items', 'in')[1]).toEqual(['item_type', ['hourly_salary']])
-    expect(mock.findCalls('salary_run_employees', 'update')[0][0]).toEqual({ salary_type: 'monthly', monthly_salary: 30000 })
+    expect(rosterWrite(mock)).toMatchObject({ salary_type: 'monthly', monthly_salary: 30000 })
     expect(mock.findCall('salary_line_items', 'update')?.[0]).toEqual({ amount: 30000 })
     // The engine priced the live pay type, and the row write keeps the
     // snapshot in line with it.
@@ -303,7 +434,7 @@ describe('runSalaryCalculation: a stale salary_type snapshot (agent feedback seq
 
     expect(result.ok).toBe(true)
     expect(vi.mocked(calculateSalary).mock.calls[0][0]).toMatchObject({ salaryType: 'monthly', monthlySalary: 30000 })
-    expect(mock.findCalls('salary_run_employees', 'update')[0][0]).toEqual({ salary_type: 'monthly', monthly_salary: 30000 })
+    expect(rosterWrite(mock)).toMatchObject({ salary_type: 'monthly', monthly_salary: 30000 })
     expect(mock.findCall('salary_line_items', 'update')?.[0]).toEqual({ amount: 30000 })
   })
 
@@ -317,7 +448,7 @@ describe('runSalaryCalculation: a stale salary_type snapshot (agent feedback seq
     const result = await calculate(mock)
 
     expect(result.ok).toBe(true)
-    expect(mock.findCalls('salary_run_employees', 'update')[0][0]).toEqual({ salary_type: 'hourly', monthly_salary: 0 })
+    expect(rosterWrite(mock)).toMatchObject({ salary_type: 'hourly', monthly_salary: 0 })
     expect(vi.mocked(calculateSalary).mock.calls[0][0]).toMatchObject({ salaryType: 'hourly', monthlySalary: 0 })
   })
 
@@ -329,6 +460,8 @@ describe('runSalaryCalculation: a stale salary_type snapshot (agent feedback seq
 
     expect(result.ok).toBe(true)
     expect(vi.mocked(calculateSalary).mock.calls[0][0]).toMatchObject({ salaryType: 'monthly', monthlySalary: 25000 })
+    // The run's own salary is an input: the row write leaves it as stored.
+    expect(rosterWrite(mock)).not.toHaveProperty('monthly_salary')
   })
 
   it('leaves the base line alone when the snapshot matches the employee', async () => {
@@ -382,5 +515,54 @@ describe('runSalaryCalculation: a personnummer that cannot be read', () => {
     if (!result.ok) return
     expect(result.warnings.some((warning) => warning.includes('Personnumret'))).toBe(false)
     expect(rosterWrite(mock).calculation_breakdown).toEqual({ steps: STEPS })
+  })
+})
+
+describe('runSalaryCalculation: the save holds to the roster row as it was read', () => {
+  beforeEach(() => {
+    vi.mocked(calculateSalary).mockReset()
+    vi.mocked(calculateSalary).mockReturnValue(engineResult() as never)
+  })
+
+  it('begins the save with the row as read, writes it only while its updated_at is the one read, and ends the save last', async () => {
+    const mock = client([rosterRow()])
+
+    const result = await calculate(mock)
+
+    expect(result.ok).toBe(true)
+    expect(mock.supabase.rpc).toHaveBeenCalledWith('begin_salary_run_save', {
+      p_company_id: COMPANY_ID,
+      p_salary_run_id: RUN_ID,
+      p_roster: [{ id: 'sre-1', updated_at: READ_AT }],
+    })
+    expect(mock.findCalls('salary_run_employees', 'eq')).toContainEqual(['updated_at', READ_AT])
+    // Every write names the save; the run totals, last, hold to it and end it.
+    expect(mock.findCalls('salary_run_employees', 'setHeader')).toContainEqual(['x-accounted-salary-save', SAVE_TOKEN])
+    expect(mock.findCalls('salary_runs', 'eq')).toContainEqual(['save_token', SAVE_TOKEN])
+    expect(runTotalsWrite(mock)).toMatchObject({ save_token: null })
+    const writes = mock.calls.filter((c) => ['update', 'insert', 'delete'].includes(c.method)).map((c) => c.table)
+    expect(writes.at(-1)).toBe('salary_runs')
+  })
+
+  it('is refused before it writes anything when the roster changed between the read and the save', async () => {
+    const mock = client([rosterRow()], [], { changedBeforeTheSave: true })
+
+    const result = await calculate(mock)
+
+    expect(result).toEqual({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
+    expect(runTotalsWrite(mock)).toBeUndefined()
+    expect(mock.findCalls('salary_run_employees', 'update')).toEqual([])
+    expect(mock.findCalls('salary_line_items', 'insert')).toEqual([])
+  })
+
+  it('is refused when the row changed after the read, clears the run and leaves its totals alone', async () => {
+    const mock = client([rosterRow()], [], { changed: true })
+
+    const result = await calculate(mock)
+
+    expect(result).toEqual({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
+    expect(runTotalsWrite(mock)).toBeUndefined()
+    // The whole run reads stale: no row is left with a breakdown over old totals.
+    expect(mock.payloads('salary_run_employees', 'update').at(-1)).toEqual({ calculation_breakdown: null })
   })
 })

@@ -15,6 +15,12 @@ const inArg = (chain: Chain, column: string): unknown[] | undefined =>
 const likeArg = (chain: Chain, column: string): unknown =>
   chain.find((call) => call.method === 'like' && call.args[0] === column)?.args[1]
 
+/** The rows as the database answers them: only the columns the read asks for. */
+const selected = (chain: Chain, rows: Array<Record<string, unknown>>) => {
+  const columns = String(chain.find((call) => call.method === 'select')?.args[0]).split(', ')
+  return rows.map((row) => Object.fromEntries(columns.filter((column) => column in row).map((column) => [column, row[column]])))
+}
+
 const ORDER = {
   id: 'o1',
   platform: 'shopify',
@@ -33,6 +39,8 @@ const ORDER = {
   is_paid: true,
   paid_date: '2026-08-15',
   order_date: '2026-08-15',
+  ships_nothing: false,
+  ships_everything: true,
 }
 
 // A refund in Q3 of a sale booked in Q2.
@@ -79,6 +87,7 @@ function mockSupabase(
   linkedEntries: Array<{ id: string; entry_date: string }> = [{ id: 'e0', entry_date: '2026-05-10' }],
   rules: unknown[] = [],
   quarterRows: unknown[] = [],
+  markedByHand: Array<Record<string, unknown>> = [],
 ) {
   const mock = createTableMockSupabase({
     chart_of_accounts: (chain: Chain) =>
@@ -86,8 +95,8 @@ function mockSupabase(
     webshop_store_settings: { data: [{ country_account_rules: rules }] },
     'rpc:get_entries_with_account_lines': entriesAnswer,
     webshop_orders: (chain: Chain) => {
-      if (inArg(chain, 'journal_entry_id')) return { data: [ORDER, REFUND] }
-      if (inArg(chain, 'manually_booked_journal_entry_id')) return { data: [] }
+      if (inArg(chain, 'journal_entry_id')) return { data: selected(chain, [ORDER, REFUND]) }
+      if (inArg(chain, 'manually_booked_journal_entry_id')) return { data: selected(chain, markedByHand) }
       if (inArg(chain, 'id')) return { data: [{ id: 'o0', journal_entry_id: 'e0', manually_booked_journal_entry_id: null }] }
       // The quarter's rows to other EU countries: the paid read.
       if (inArg(chain, 'customer_country') && chain.some((call) => call.method === 'gte' && call.args[0] === 'paid_date')) {
@@ -136,7 +145,7 @@ describe('generateOssUnderlag', () => {
       p_all_lines: false,
     })
     expect(result.rows).toEqual([
-      { country: 'DE', vat_rate: 19, net_eur: 88.25, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 1, voucher_count: 0, rate_mismatch: false },
+      { country: 'DE', supply: 'goods', vat_rate: 19, net_eur: 88.25, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 1, voucher_count: 0, rate_mismatch: false },
     ])
     expect(result.corrections).toEqual([
       // -38 / 10.9 at the Q2 rate.
@@ -149,6 +158,27 @@ describe('generateOssUnderlag', () => {
     expect(fetchEcbEuroRate.mock.calls).toEqual([
       ['SEK', '2026-06-30'],
       ['SEK', '2026-09-30'],
+    ])
+  })
+
+  it('reads goods or services on an order marked as booked by hand too', async () => {
+    const marked = (id: string, entryId: string, answer: Record<string, unknown>) => ({
+      ...ORDER, id, order_number: `#${id}`, journal_entry_id: null, manually_booked_journal_entry_id: entryId, manually_booked_at: '2026-08-16T10:00:00Z', ...answer,
+    })
+    const { supabase } = mockSupabase(
+      { data: ['e3', 'e4'].map((id) => ({ ...ENTRIES[0], id, source_type: 'manual', source_id: null })) },
+      SHARED_CHART,
+      [],
+      [],
+      [],
+      [marked('o3', 'e3', {}), marked('o4', 'e4', { ships_nothing: true, ships_everything: false })],
+    )
+
+    const result = await generateOssUnderlag(supabase as never, 'company-1', 2026, 3)
+
+    expect(result.rows.map((row) => [row.country, row.supply, row.vat_sek, row.order_count])).toEqual([
+      ['DE', 'goods', 190, 1],
+      ['DE', 'services', 190, 1],
     ])
   })
 
@@ -187,7 +217,7 @@ describe('generateOssUnderlag', () => {
     // 2650 never holds OSS VAT, whatever its row says; 2672 names no country yet.
     expect((findCall('rpc:get_entries_with_account_lines', 'rpc')?.[0] as { p_accounts: string[] }).p_accounts).toEqual(['2670', '2671', '3149', '3150'])
     expect(result.rows).toEqual([
-      { country: 'DE', vat_rate: 19, net_eur: 88.25, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 0, voucher_count: 1, rate_mismatch: false },
+      { country: 'DE', supply: null, vat_rate: 19, net_eur: 88.25, vat_eur: 16.77, net_sek: 1000, vat_sek: 190, order_count: 0, voucher_count: 1, rate_mismatch: false },
     ])
     expect(result.corrections).toEqual([
       { country: 'DE', period: { year: 2026, quarter: 2, label: 'Q2 2026' }, vat_eur: -8.72, vat_sek: -95, refund_count: 0, voucher_count: 1 },
@@ -256,7 +286,7 @@ describe('generateOssUnderlag', () => {
     expect(result.corrections).toHaveLength(1)
   })
 
-  it('looks for the quarter\'s unbooked EU orders among Shopify and WooCommerce rows to other EU countries', async () => {
+  it('looks for the quarter\'s unbooked EU orders among Shopify, WooCommerce and api rows to other EU countries', async () => {
     const { supabase, findCalls } = mockSupabase({ data: ENTRIES })
 
     await generateOssUnderlag(supabase as never, 'company-1', 2026, 3)
@@ -265,7 +295,7 @@ describe('generateOssUnderlag', () => {
     expect(countries).toContain('DE')
     expect(countries).not.toContain('SE')
     const platforms = findCalls('webshop_orders', 'in').find((args) => args[0] === 'platform')?.[1] as string[]
-    expect([...platforms].sort()).toEqual(['shopify', 'woocommerce'])
+    expect([...platforms].sort()).toEqual(['api', 'shopify', 'woocommerce'])
     // Paid in the quarter, or (unpaid) ordered in it.
     expect(findCalls('webshop_orders', 'gte')).toEqual([['paid_date', '2026-07-01'], ['order_date', '2026-07-01']])
     expect(findCalls('webshop_orders', 'lte')).toEqual([['paid_date', '2026-09-30'], ['order_date', '2026-09-30']])
@@ -295,6 +325,17 @@ describe('generateOssUnderlag: unbooked WooCommerce orders', () => {
 
     const warning = result.warnings.find((w) => w.code === 'unbooked_orders')
     expect(warning?.order_numbers).toEqual(['#2001', '#3001'])
+  })
+
+  it('warns about an unbooked order sent over the API with a taxed country in another EU country', async () => {
+    const { supabase } = mockSupabase({ data: ENTRIES }, SHARED_CHART, undefined, [], [
+      unbooked({ id: 'a1', platform: 'api', order_number: 'A-4001', customer_country_taxed: true }),
+    ])
+
+    const result = await generateOssUnderlag(supabase as never, 'company-1', 2026, 3)
+
+    const warning = result.warnings.find((w) => w.code === 'unbooked_orders')
+    expect(warning?.order_numbers).toEqual(['A-4001'])
   })
 })
 

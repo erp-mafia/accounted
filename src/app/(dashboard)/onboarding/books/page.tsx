@@ -53,6 +53,8 @@ export default async function BooksPage({
       .select('id, job_state, job_kind')
       .eq('company_id', companyId)
       .not('job_state', 'is', null)
+      // A mailed SIE file is no move of the books (lib/import/sie-mail-proposal.ts).
+      .eq('mailed_file', false)
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle(),

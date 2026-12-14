@@ -24,6 +24,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { effectiveNetPayout } from './payment/effective-net'
+import { isAdvanceOnlyOpening } from './opening-row'
 
 /**
  * Run statuses whose amounts count toward an employee's YTD.
@@ -80,7 +81,10 @@ export interface OpeningBalanceRow extends OpeningBalanceYtdRow {
 }
 
 /**
- * Every cutover opening balance on a roster.
+ * Every cutover opening balance on a roster. An advance_only row (only the
+ * förskott, added after the first booked run, migration 20261213190500) is
+ * no cutover: it carries no YTD and no karens adjustment, and its
+ * cutover_date must not hide the runs booked before it from the YTD.
  *
  * Throws on a read error rather than returning nothing: an empty result is
  * indistinguishable from "nobody has a cutover balance", which would drop
@@ -94,15 +98,17 @@ export async function loadOpeningBalances(
   employeeIds: string[],
 ): Promise<OpeningBalanceRow[]> {
   if (employeeIds.length === 0) return []
-  return (await fetchAllRows(({ from, to }) =>
+  const rows = (await fetchAllRows(({ from, to }) =>
     supabase
       .from('employee_opening_balances')
-      .select('employee_id, cutover_date, ytd_gross, ytd_tax, ytd_net, karens_periods_adjustment')
+      // Every column: advance_only may not exist yet (lib/salary/opening-row.ts).
+      .select('*')
       .eq('company_id', companyId)
       .in('employee_id', employeeIds)
       .order('id')
       .range(from, to),
-  )) as unknown as OpeningBalanceRow[]
+  )) as unknown as Array<OpeningBalanceRow & { advance_only?: boolean | null }>
+  return rows.filter((row) => !isAdvanceOnlyOpening(row))
 }
 
 /**

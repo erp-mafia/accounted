@@ -23,6 +23,8 @@ import { formatAmountInput } from '@/lib/money'
 import {
   DigitalMailboxApiError,
   DIGITAL_MAILBOX_TIMEOUT_MS,
+  accessRequestError,
+  accessRequestOutcome,
   createTokenCache,
   isDigitalMailboxApiError,
   providerRequest,
@@ -465,15 +467,63 @@ export class BilloSenderClient implements MailboxSender {
     )
   }
 
+  /**
+   * Billo answers 409 when the organisationsnummer is already a tenant outside
+   * this client's scope (the company sends through another service). Retrying
+   * never changes that: access to the existing tenant is asked for instead
+   * (request_access), Billo approves or rejects it, and checkSenderRequest
+   * follows it up.
+   */
   async registerSender(company: { orgNumber: string; name: string }): Promise<SenderRegistration> {
     const vat = swedishVatNumber(company.orgNumber)
     if (!vat) throw new DigitalMailboxApiError(PROVIDER, 'rejected', 'company organisationsnummer is not valid')
-    const res = await this.post('/v1/tenant', { name: company.name, company_id: [{ name: company.name, orgnr: vat }] }, 'tenant registration')
+    let res
+    try {
+      res = await this.post('/v1/tenant', { name: company.name, company_id: [{ name: company.name, orgnr: vat }] }, 'tenant registration')
+    } catch (err) {
+      if (isDigitalMailboxApiError(err) && err.kind === 'conflict') return this.requestAccess(vat)
+      throw err
+    }
     const tenantRef = res.headers.get('billo-objkey')?.trim()
     if (!tenantRef) throw new DigitalMailboxApiError(PROVIDER, 'unavailable', 'tenant registration answered no billo-objkey')
     // The token's scope names the tenants it may send for: ask for a new one.
     this.tokens.invalidate()
     return { status: 'active', tenantRef }
+  }
+
+  /** Ask Billo for access to the tenant that already holds the organisationsnummer. Asking again answers the same request. */
+  private async requestAccess(vat: string): Promise<SenderRegistration> {
+    let res
+    try {
+      res = await this.post('/v1/tenant/request_access', { vat_number: vat }, 'tenant access request')
+    } catch (err) {
+      throw accessRequestError(PROVIDER, err)
+    }
+    const key = (res.json as { request_key?: unknown } | null)?.request_key
+    const requestRef = typeof key === 'string' ? key.trim() : ''
+    if (!requestRef) throw new DigitalMailboxApiError(PROVIDER, 'unavailable', 'tenant access request answered no request_key')
+    // The request may join the client's scope only in a token issued after it, as Kivra's does: ask for a new one.
+    this.tokens.invalidate()
+    return this.requestOutcome(res.json, requestRef)
+  }
+
+  async checkSenderRequest(requestRef: string): Promise<SenderRegistration> {
+    const res = await withToken(this.tokens, (token) =>
+      providerRequest(PROVIDER, {
+        method: 'GET',
+        url: `${this.hosts.sender}/v1/tenant/request_access/${encodeURIComponent(requestRef)}`,
+        headers: bearer(token),
+        description: 'tenant access request status',
+      }),
+    )
+    return this.requestOutcome(res.json, requestRef)
+  }
+
+  /** An approved request's tenant joins the scope only in a new token. */
+  private requestOutcome(body: unknown, requestRef: string): SenderRegistration {
+    const registration = accessRequestOutcome(body, requestRef, 'approved')
+    if (registration.status === 'active') this.tokens.invalidate()
+    return registration
   }
 
   async isReachable(tenantRef: string, recipient: MailboxRecipient): Promise<boolean> {

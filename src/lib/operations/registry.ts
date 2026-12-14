@@ -87,6 +87,21 @@ import {
   employeesWorkedDaysUpsert,
 } from './salary-employee-setup'
 import { salaryPayInputsDelete, salaryPayInputsList, salaryPayInputsUpsert } from './salary-pay-inputs'
+import {
+  salaryAbsenceRequestsDecide,
+  salaryAbsenceRequestsList,
+  salaryWorkedHoursReportsDecide,
+  salaryWorkedHoursReportsList,
+} from './salary-employee-reports'
+import {
+  salaryPremiumRulesCreate,
+  salaryPremiumRulesDelete,
+  salaryPremiumRulesList,
+  salaryPremiumRulesUpdate,
+  salaryRunsDelete,
+} from './salary-premium-rules'
+import { salaryCycleGet } from './salary-cycle'
+import { salaryRunsReviewGet } from './salary-run-review'
 import { salaryPayTypesCreate, salaryPayTypesList, salaryPayTypesUpdate } from './salary-pay-types'
 import { salaryRunsPaymentFilesList } from './salary-payment-files'
 import { salaryRunsPrepareBankPayment } from './salary-run-bank-payment'
@@ -295,7 +310,7 @@ import {
   posSalesUpdateSettings,
   posSalesVenuesList,
 } from './pos-sales'
-import { webshopOrdersBook, webshopOrdersBookDay, webshopOrdersCreateInvoice, webshopOrdersGet, webshopOrdersList, webshopOrdersOssUnderlag } from './webshop-orders'
+import { webshopOrdersBook, webshopOrdersBookDay, webshopOrdersCreateInvoice, webshopOrdersGet, webshopOrdersImport, webshopOrdersList, webshopOrdersOssUnderlag } from './webshop-orders'
 import { SPEND_OPERATIONS_LIST } from './spend'
 import { COLLECTIONS_OPERATION_LIST } from './collections'
 import { PACKAGE_OPERATIONS } from './packages'
@@ -416,6 +431,21 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   salaryPayInputsList,
   salaryPayInputsUpsert,
   salaryPayInputsDelete,
+  // salary-employee-reports (what employees report through their own login)
+  salaryAbsenceRequestsList,
+  salaryAbsenceRequestsDecide,
+  salaryWorkedHoursReportsList,
+  salaryWorkedHoursReportsDecide,
+  // salary-premium-rules (OB and övertid rules; deleting a draft run)
+  salaryPremiumRulesList,
+  salaryPremiumRulesCreate,
+  salaryPremiumRulesUpdate,
+  salaryPremiumRulesDelete,
+  salaryRunsDelete,
+  // salary-cycle (the month's payroll as a checklist)
+  salaryCycleGet,
+  // salary-run-review (Kontroll before approval)
+  salaryRunsReviewGet,
   // invoice-booking
   invoicesBook,
   invoicesBulkBook,
@@ -656,10 +686,12 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   posSalesDayBook,
   posSalesClearingBalance,
   posSalesFetch,
-  // webshop-orders (Shopify, WooCommerce, Zettle): read the synced rows, book one with the caller's lines,
-  // book a day and payment method as one verifikat, and the OSS underlag the booked orders add up to
+  // webshop-orders (Shopify, WooCommerce, Zettle, and stores that send their own): read the rows, send a
+  // store's orders and refunds (v1 only), book one with the caller's lines, book a day and payment method as
+  // one verifikat, and the OSS underlag the booked orders add up to
   webshopOrdersList,
   webshopOrdersGet,
+  webshopOrdersImport,
   webshopOrdersBook,
   webshopOrdersCreateInvoice,
   webshopOrdersBookDay,

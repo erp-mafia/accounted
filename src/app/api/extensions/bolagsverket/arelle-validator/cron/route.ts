@@ -18,9 +18,12 @@ export const maxDuration = 300
  * refuses this application's token, every filing stops with
  * BOLAGSVERKET_ARELLE_UNAVAILABLE; this run then fails with what is wrong
  * (token missing, token mismatch, unreachable, unavailable, unexpected
- * answer). A failed run is logged at error level for the error tracker, and
- * the cron watch (lib/cron/watch.ts) mails it to the team with that text, at
- * most once per 6 hours while it lasts.
+ * answer). It fails as well when the validator runs an older rule than this
+ * application expects (outdated): that stops no filing, but leaves filing to
+ * the older rule until the validator is deployed. A failed run is logged at
+ * error level for the error tracker, and the cron watch (lib/cron/watch.ts)
+ * mails it to the team with that text, at most once per 6 hours while it
+ * lasts.
  *
  * Quiet where there is nothing to watch: without the extension (the
  * wrapper's skip), without connected filing released, or without a

@@ -11,6 +11,15 @@ import type { NoteEntry } from './types'
  * the ställda säkerheter / eventualförpliktelser / koncern notes already
  * have their own fields.
  */
+/**
+ * Said to an agent before it proposes a note of its own for a K2 year, where
+ * none of this applies: the K2 notes are built from the form's own set
+ * (buildK2Noter), they feed the iXBRL filing, and stored overrides are read
+ * only when the year is reported under K3 (build-data.ts).
+ */
+export const K2_NOTES_ARE_FIXED =
+  'K2: a note of your own cannot be added and the text of a note cannot be rewritten. The notes are the ones the K2 form defines, filled from the books and the disclosure fields (the iXBRL filing is built from them), and note_overrides is read only under K3. What a note cannot hold goes in the förvaltningsberättelse texts: description (allmänt om verksamheten) or important_events (väsentliga händelser under räkenskapsåret).'
+
 export const EDITABLE_NOTE_KEYS = [
   'redovisningsprinciper',
   'vasentliga_handelser_efter_balansdagen',

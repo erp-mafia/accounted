@@ -3,6 +3,7 @@
 import * as React from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { holdEscapeWhileUnsaved, useEditedSinceOpen } from '@/components/ui/dialog'
 import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
 
 /**
@@ -15,7 +16,11 @@ import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverH
  * footer over the hairline with Avbryt beside it; it submits the form inside
  * through the `form` attribute, so the form keeps its own validation and
  * submit handler and only gives up its submit row (it takes `formId`).
- * Esc, the X, Avbryt and a click on the veil close it. A refused or failed
+ * The X and Avbryt always close it. Esc and a click on the veil close it
+ * only until something is typed or picked in it (useEditedSinceOpen, the
+ * form dialogs' convention): the form is mounted only while the drawer is
+ * open, so a stray press would throw the half-filled record away. A
+ * refused or failed
  * create says so in the footer, beside the primary (`error`), so the drawer
  * never just stops spinning.
  */
@@ -45,13 +50,24 @@ export function CreateDrawer({
   children: React.ReactNode
 }) {
   const t = useTranslations('common')
+  const { edited, editProps } = useEditedSinceOpen()
   return (
     <SlideOver open={open} onOpenChange={onOpenChange}>
-      <SlideOverContent aria-describedby={undefined}>
+      <SlideOverContent
+        aria-describedby={undefined}
+        onEscapeKeyDown={(e) => holdEscapeWhileUnsaved(e, edited())}
+        onInteractOutside={(e) => {
+          if (edited()) e.preventDefault()
+        }}
+      >
         <SlideOverHeader title={title} />
         {/* p-6: the forms were written for the dialog's 24px inset and bleed
             their footers by that much. */}
-        <SlideOverBody className="p-6">{children}</SlideOverBody>
+        <SlideOverBody className="p-6">
+          <div className="contents" {...editProps}>
+            {children}
+          </div>
+        </SlideOverBody>
         {formId && submitLabel && (
           <SlideOverFooter>
             {error ? (

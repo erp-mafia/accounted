@@ -126,7 +126,7 @@ describe('GET /api/bank/open-payments/unended-consents/cron', () => {
     expect(body).toEqual({ skipped: false, held: 5, attempted: 5, ended: 1, alreadyEnded: 3, kept: 1, busy: 0, errored: 0, deferred: 0 })
 
     // Every held removed connection of every company, read once.
-    expect(db.findCall('bank_connections', 'not')).toEqual(['consent_attempt->>unended_consent_id', 'is', null])
+    expect(db.findCall('bank_connections', 'or')).toEqual(['consent_attempt->>listing_consent_id.not.is.null,consent_attempt->>unended_consent_id.not.is.null'])
     expect(db.findCalls('bank_connections', 'eq')).toEqual(expect.arrayContaining([['aggregator', 'open_payments'], ['status', 'revoked']]))
     // Asked under each row's own company; one ended earlier is not asked again.
     expect(revoke).toHaveBeenCalledWith('company-1', expect.objectContaining({ consentId: 'consent-a' }))
@@ -154,6 +154,16 @@ describe('GET /api/bank/open-payments/unended-consents/cron', () => {
     const next = database([held(REFUSED, 'consent-b')])
     expect((await parseJsonResponse<Summary>(await GET(createCronRequest(PATH, 'Bearer secret')))).body).toMatchObject({ kept: 0, ended: 1 })
     expect(next.cleared()).toEqual([REFUSED])
+  })
+
+  it('ends both consents of a connection removed during Svea\'s second signing, and keeps only the one not ended', async () => {
+    claims()
+    const revoke = connectAnswering({ 'consent-second': new ProviderUnavailableError('bank down', { code: 'CONNECTOR_AIS_PROVIDER_FAILED' }) })
+    const both = { ...held(ENDS, 'consent-second'), consent_attempt: { method: 'qr', listing_consent_id: 'consent-listing', unended_consent_id: 'consent-second' } }
+    const db = database([both as unknown as ReturnType<typeof held>])
+    expect((await parseJsonResponse<Summary>(await GET(createCronRequest(PATH, 'Bearer secret')))).body).toMatchObject({ held: 1, attempted: 1, ended: 1, kept: 1 })
+    expect(revoke.mock.calls.map(([, input]) => input.consentId).sort()).toEqual(['consent-listing', 'consent-second'])
+    expect(db.payloads('bank_connections', 'update')).toEqual([{ consent_attempt: { method: 'qr', unended_consent_id: 'consent-second' } }])
   })
 
   it('one failing row does not stop the others', async () => {

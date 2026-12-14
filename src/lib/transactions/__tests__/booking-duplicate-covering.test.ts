@@ -10,11 +10,13 @@
  * synthetic.
  */
 import { describe, it, expect } from 'vitest'
+import { createLedgerFakeDb } from '@/tests/ledger-fake-db'
 import {
   coveringVoucherSourceTypes,
   coveringVoucherWindowEnd,
   detectBookingDuplicate,
   detectCoveringVoucher,
+  fetchCoveringVoucherLines,
   pickCoveringVoucher,
   type BookingTarget,
   type CoveringVoucherLine,
@@ -55,9 +57,27 @@ function matches(row: Row, [op, column, value]: Filter): boolean {
   }
 }
 
+/**
+ * How the database answers get_entries_with_account_lines: 'answer' with the
+ * port of the function (tests/ledger-fake-db.ts) over the same tables,
+ * 'missing' as a database without the function (the helper's null), 'fail'
+ * with any other error. The last two leave the window to the paged read.
+ */
+type CallMode = 'answer' | 'missing' | 'fail'
+
 /** In-memory tables behind a PostgREST-shaped builder; records every query. */
-function makeDb(tables: Record<string, Row[]>, opts: { failTables?: string[]; failWhen?: (table: string, filters: Filter[]) => boolean } = {}) {
-  const queries: { table: string; filters: Filter[] }[] = []
+function makeDb(
+  tables: Record<string, Row[]>,
+  opts: { failTables?: string[]; failWhen?: (table: string, filters: Filter[]) => boolean; call?: CallMode } = {},
+) {
+  const queries: { table: string; filters: Filter[]; args?: Record<string, unknown> }[] = []
+  const ledger = createLedgerFakeDb({ companyId: COMPANY, tables })
+  const rpc = (name: string, args: Record<string, unknown>) => {
+    queries.push({ table: `rpc:${name}`, filters: [], args })
+    if (opts.call === 'missing') return Promise.resolve({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' } })
+    if (opts.call === 'fail') return Promise.resolve({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    return ledger.supabase.rpc(name, args)
+  }
   const from = (table: string) => {
     const filters: Filter[] = []
     queries.push({ table, filters })
@@ -103,7 +123,7 @@ function makeDb(tables: Record<string, Row[]>, opts: { failTables?: string[]; fa
     })
     return chain
   }
-  return { client: { from } as never, queries }
+  return { client: { from, rpc } as never, queries }
 }
 
 const COMPANY = 'co-1'
@@ -142,7 +162,7 @@ const heldRows: Row[] = [
   { id: 'tx-held-2', company_id: COMPANY, journal_entry_id: 'je-a13', amount: 49, currency: 'SEK', cash_account_id: STRIPE_CA, date: '2026-10-17' },
 ]
 
-function a13Db(extra: Partial<Record<string, Row[]>> = {}, opts: { failTables?: string[] } = {}) {
+function a13Db(extra: Partial<Record<string, Row[]>> = {}, opts: Parameters<typeof makeDb>[1] = {}) {
   return makeDb(
     {
       cash_accounts: cashAccounts,
@@ -264,6 +284,26 @@ describe('detectCoveringVoucher', () => {
     const lines = queries.find((q) => q.table === 'journal_entry_lines')!.filters
     expect(lines).toContainEqual(['eq', 'account_number', '1686'])
     expect(lines).not.toContainEqual(['gt', 'debit_amount', 0])
+    // A window of several days is never the one call: it would answer every
+    // kind of verifikat on the account in those weeks.
+    expect(queries.some((q) => q.table === 'rpc:get_entries_with_account_lines')).toBe(false)
+  })
+
+  it('makes the one call only for a one-day window', async () => {
+    for (const window of [
+      { start: '2026-10-08', end: '2026-11-30' },
+      { start: '2026-10-17', end: '2026-10-18' },
+    ]) {
+      const { client, queries } = a13Db()
+      const lines = await fetchCoveringVoucherLines(client, COMPANY, '1686', window, ['manual', 'import'])
+      expect(lines.map((l) => l.journal_entry.id)).toEqual(['je-a13'])
+      expect(queries.some((q) => q.table === 'rpc:get_entries_with_account_lines')).toBe(false)
+      expect(queries.some((q) => q.table === 'journal_entries')).toBe(true)
+    }
+    const oneDay = a13Db()
+    const lines = await fetchCoveringVoucherLines(oneDay.client, COMPANY, '1686', { start: '2026-10-17', end: '2026-10-17' }, ['manual', 'import'])
+    expect(lines.map((l) => l.journal_entry.id)).toEqual(['je-a13'])
+    expect(oneDay.queries.map((q) => q.table)).toEqual(['rpc:get_entries_with_account_lines'])
   })
 
   it('counts a bank_line slice as held, like a pointer', async () => {
@@ -315,19 +355,31 @@ describe('detectCoveringVoucher', () => {
       journal_entries: [
         entry({ id: 'je-day', entry_date: '2026-09-20', description: 'Samlingsverifikation 2026-09-20 Swish' }),
         entry({ id: 'je-later', entry_date: '2026-09-21', description: 'Leverantörsbetalning' }),
+        // An imported verifikat on 1930 is the old system's booking of one movement.
+        entry({ id: 'je-imported', entry_date: '2026-09-22', source_type: 'import', description: 'Swish 2026-09-22' }),
       ],
-      journal_entry_lines: [line('l1', 'je-day', '1930', 600), line('l2', 'je-later', '1930', 5000)],
+      journal_entry_lines: [line('l1', 'je-day', '1930', 600), line('l2', 'je-later', '1930', 5000), line('l3', 'je-imported', '1930', 900)],
       transactions: [],
       transaction_voucher_links: [],
     }
     const swish: BookingTarget = { id: 'tx-swish', date: '2026-09-20', amount: 50, currency: 'SEK', cash_account_id: BANK_CA }
     const { client, queries } = makeDb(tables)
     expect((await detectCoveringVoucher(client, COMPANY, swish))?.journal_entry_id).toBe('je-day')
-    const entries = queries.find((q) => q.table === 'journal_entries')!.filters
-    expect(entries).toContainEqual(['in', 'source_type', ['manual']])
-    expect(entries).toContainEqual(['lte', 'entry_date', '2026-09-20'])
+    expect(queries.find((q) => q.table === 'rpc:get_entries_with_account_lines')?.args).toMatchObject({
+      p_start: '2026-09-20',
+      p_end: '2026-09-20',
+      p_accounts: ['1930'],
+    })
     // The day after holds nothing: the later hand voucher is another payment.
     expect(await detectCoveringVoucher(makeDb(tables).client, COMPANY, { ...swish, date: '2026-09-19' })).toBeNull()
+    expect(await detectCoveringVoucher(makeDb(tables).client, COMPANY, { ...swish, date: '2026-09-22' })).toBeNull()
+    // The paged read asks for the same: the row day, hand-entered only.
+    const paged = makeDb(tables, { call: 'missing' })
+    expect((await detectCoveringVoucher(paged.client, COMPANY, swish))?.journal_entry_id).toBe('je-day')
+    const entries = paged.queries.find((q) => q.table === 'journal_entries')!.filters
+    expect(entries).toContainEqual(['in', 'source_type', ['manual']])
+    expect(entries).toContainEqual(['lte', 'entry_date', '2026-09-20'])
+    expect(await detectCoveringVoucher(makeDb(tables, { call: 'missing' }).client, COMPANY, { ...swish, date: '2026-09-22' })).toBeNull()
   })
 
   it('leaves out the vouchers of the same bulk run', async () => {
@@ -564,5 +616,189 @@ describe('detectBookingDuplicate falls through to the covering samlingsverifikat
     const candidate = await detectBookingDuplicate(client, COMPANY, stripeRow())
     expect(candidate?.journal_entry_id).toBe('je-twin')
     expect(candidate?.covering).toBeUndefined()
+  })
+})
+
+/**
+ * The window is read in one get_entries_with_account_lines call, or paged
+ * when the call does not answer. Both run here over the same books: every
+ * kind of verifikat the read keeps or leaves out, on a provider account and
+ * a bank account, and they must answer alike.
+ */
+describe('the one call answers what the paged read answered', () => {
+  const busy = (): Record<string, Row[]> => ({
+    cash_accounts: cashAccounts,
+    journal_entries: [
+      entry({ id: 'je-k', entry_date: '2026-10-08', voucher_number: 11 }),
+      entry({ id: 'je-c', entry_date: '2026-11-30', voucher_number: 12, source_type: 'import', description: 'Stripe november' }),
+      entry({ id: 'je-x', entry_date: '2026-12-01', voucher_number: 13 }),
+      entry({ id: 'je-b', entry_date: '2026-10-07', voucher_number: 14 }),
+      entry({ id: 'je-r', entry_date: '2026-10-20', voucher_number: 15, status: 'reversed' }),
+      entry({ id: 'je-d', entry_date: '2026-10-20', voucher_number: 0, status: 'draft' }),
+      entry({ id: 'je-v', entry_date: '2026-10-20', voucher_number: 16, status: 'cancelled' }),
+      entry({ id: 'je-t', entry_date: '2026-10-20', voucher_number: 17, source_type: 'bank_transaction' }),
+      entry({ id: 'je-n', entry_date: '2026-10-20', voucher_number: 18, source_type: null }),
+      entry({ id: 'je-o', entry_date: '2026-10-20', voucher_number: 19, company_id: 'co-2' }),
+      entry({ id: 'je-6', entry_date: '2026-10-21', voucher_number: 20 }),
+      entry({ id: 'je-a', entry_date: '2026-10-31', voucher_number: 21, description: null }),
+      entry({ id: 'je-h', entry_date: '2026-10-15', voucher_number: 22 }),
+      entry({ id: 'je-s', entry_date: '2026-10-25', voucher_number: 23, voucher_series: 'B', description: 'Stripe avgifter oktober' }),
+      entry({
+        id: 'je-p',
+        entry_date: '2026-11-25',
+        voucher_number: 24,
+        description: 'Stripe utbetalning',
+        bank_booking_context: [{ transaction_id: 'tx-payout-bank', settlement_account: '1930', amount: 800, currency: 'SEK' }],
+      }),
+      entry({ id: 'je-bank-day', entry_date: '2026-10-08', voucher_number: 25, description: 'Swish 2026-10-08' }),
+      entry({ id: 'je-bank-import', entry_date: '2026-10-08', voucher_number: 26, source_type: 'import' }),
+      entry({ id: 'je-bank-next', entry_date: '2026-10-09', voucher_number: 27 }),
+      // Two hand-entered verifikat on 1930 on 20 October, whose line ids run
+      // against their own ids.
+      entry({ id: 'je-bank-a', entry_date: '2026-10-20', voucher_number: 28 }),
+      entry({ id: 'je-bank-z', entry_date: '2026-10-20', voucher_number: 29 }),
+    ],
+    // Line ids out of id order, several lines of one verifikat on the account,
+    // both directions, and amounts as PostgREST may send them (text).
+    journal_entry_lines: [
+      line('l-90', 'je-k', '1686', 500),
+      line('l-10', 'je-k', '3001', 0, 400),
+      line('l-11', 'je-k', '2611', 0, 100),
+      { ...line('l-80', 'je-c', '1686', 0), debit_amount: '1200.00', credit_amount: '0.00' },
+      line('l-05', 'je-c', '1686', 0, 50),
+      line('l-06', 'je-c', '3001', 0, 1150),
+      line('l-70', 'je-x', '1686', 999),
+      line('l-71', 'je-b', '1686', 999),
+      line('l-72', 'je-r', '1686', 999),
+      line('l-73', 'je-d', '1686', 999),
+      line('l-74', 'je-v', '1686', 999),
+      line('l-75', 'je-t', '1686', 999),
+      line('l-76', 'je-n', '1686', 999),
+      line('l-77', 'je-o', '1686', 999),
+      line('l-60', 'je-6', '6570', 120),
+      line('l-61', 'je-6', '1930', 0, 120),
+      line('l-52', 'je-a', '1686', 200),
+      line('l-51', 'je-a', '1686', 100),
+      line('l-50', 'je-a', '3001', 0, 300),
+      line('l-40', 'je-h', '1686', 147),
+      line('l-41', 'je-h', '3001', 0, 147),
+      line('l-31', 'je-s', '6570', 256.15),
+      line('l-30', 'je-s', '1686', 0, 256.15),
+      line('l-21', 'je-p', '1930', 800),
+      line('l-20', 'je-p', '1686', 0, 800),
+      line('l-03', 'je-bank-day', '1930', 600),
+      line('l-02', 'je-bank-import', '1930', 700),
+      line('l-01', 'je-bank-next', '1930', 5000),
+      line('l-99', 'je-bank-a', '1930', 300),
+      line('l-08', 'je-bank-z', '1930', 0, 40),
+      // The verifikat of 20 October the read leaves out, on 1930 too.
+      line('l-82', 'je-r', '1930', 0, 999),
+      line('l-83', 'je-d', '1930', 0, 999),
+      line('l-84', 'je-v', '1930', 0, 999),
+      line('l-85', 'je-t', '1930', 0, 999),
+      line('l-86', 'je-n', '1930', 0, 999),
+      line('l-87', 'je-o', '1930', 0, 999),
+    ],
+    transactions: [
+      { id: 'tx-h1', company_id: COMPANY, journal_entry_id: 'je-h', amount: 73.5, currency: 'SEK', cash_account_id: STRIPE_CA, date: '2026-10-15' },
+      { id: 'tx-h2', company_id: COMPANY, journal_entry_id: 'je-h', amount: 73.5, currency: 'SEK', cash_account_id: STRIPE_CA, date: '2026-10-15' },
+      feedTx('tx-fee', -151.27, '2026-11-20', 'fee'),
+    ],
+    transaction_voucher_links: [],
+  })
+
+  const onStripe = (id: string, date: string, amount: number): BookingTarget => stripeRow({ id, date, amount })
+  const onBank = (id: string, date: string, amount: number): BookingTarget => ({ id, date, amount, currency: 'SEK', cash_account_id: BANK_CA })
+  const cases: Array<{ row: BookingTarget; exclude?: string[]; picks: string | null }> = [
+    { row: onStripe('tx-1', '2026-10-08', 49), picks: 'je-k' },
+    { row: onStripe('tx-2', '2026-10-16', 49), picks: 'je-a' },
+    { row: onStripe('tx-3', '2026-10-16', 400), picks: 'je-c' },
+    { row: onStripe('tx-4', '2026-10-16', -100), picks: 'je-s' },
+    { row: onStripe('tx-fee', '2026-11-20', -151.27), picks: null },
+    { row: onStripe('tx-5', '2026-11-20', -800), picks: 'je-p' },
+    { row: onStripe('tx-6', '2026-12-01', 49), picks: 'je-x' },
+    { row: onStripe('tx-7', '2026-10-14', 10), picks: 'je-a' },
+    { row: onStripe('tx-8', '2026-10-08', 49), exclude: ['je-k'], picks: 'je-a' },
+    { row: onStripe('tx-9', '2026-10-08', 5000), picks: null },
+    { row: onBank('tx-b1', '2026-10-08', 50), picks: 'je-bank-day' },
+    { row: onBank('tx-b2', '2026-10-08', 650), picks: null },
+    { row: onBank('tx-b3', '2026-10-09', 50), picks: 'je-bank-next' },
+    { row: onBank('tx-b4', '2026-11-25', 500), picks: 'je-p' },
+    { row: onBank('tx-b5', '2026-10-20', 250), picks: 'je-bank-a' },
+    { row: onBank('tx-b6', '2026-10-20', -30), picks: 'je-bank-z' },
+    { row: onBank('tx-b7', '2026-10-20', -500), picks: null },
+  ]
+
+  it.each(cases.map((c) => [c.row.id, c.row.date, c.row.amount, c] as const))(
+    'row %s of %s for %d kr: the same candidate either way',
+    async (_id, _date, _amount, { row, exclude, picks }) => {
+      const opts = exclude ? { excludeJournalEntryIds: exclude } : undefined
+      const viaCall = makeDb(busy())
+      const answered = await detectCoveringVoucher(viaCall.client, COMPANY, row, opts)
+      const paged = await detectCoveringVoucher(makeDb(busy(), { call: 'missing' }).client, COMPANY, row, opts)
+      const afterFailure = await detectCoveringVoucher(makeDb(busy(), { call: 'fail' }).client, COMPANY, row, opts)
+
+      expect(answered?.journal_entry_id ?? null).toBe(picks)
+      expect(answered).toEqual(paged)
+      expect(afterFailure).toEqual(paged)
+      // A bank row's one-day window is the one call and nothing else; a
+      // provider row's weeks are paged.
+      const calls = viaCall.queries.filter((q) => q.table === 'rpc:get_entries_with_account_lines')
+      const linesRead = viaCall.queries.some((q) => q.table === 'journal_entry_lines')
+      if (row.cash_account_id === BANK_CA) {
+        expect(calls).toHaveLength(1)
+        expect(linesRead).toBe(false)
+      } else {
+        expect(calls).toHaveLength(0)
+        expect(linesRead).toBe(true)
+      }
+    },
+  )
+
+  /** The lines as PostgREST's select gives them on the paged read (the in-memory tables answer whole rows). */
+  const asSelected = (lines: CoveringVoucherLine[]) =>
+    lines.map((l) => {
+      const { id, journal_entry_id } = l as CoveringVoucherLine & { id: string; journal_entry_id: string }
+      const { id: entryId, entry_date, description, voucher_series, voucher_number } = l.journal_entry
+      return {
+        debit_amount: l.debit_amount,
+        credit_amount: l.credit_amount,
+        id,
+        journal_entry_id,
+        journal_entry: { id: entryId, entry_date, description, voucher_series, voucher_number },
+      }
+    })
+
+  it.each([
+    ['1686', '2026-10-08', ['manual', 'import']],
+    ['1686', '2026-10-31', ['manual', 'import']],
+    ['1686', '2026-11-30', ['manual', 'import']],
+    ['1686', '2026-10-20', ['manual', 'import']],
+    ['1930', '2026-10-08', ['manual']],
+    ['1930', '2026-10-20', ['manual']],
+    ['1930', '2026-11-25', ['manual']],
+  ] as const)('reads the same lines on %s on %s either way, in line id order', async (account, day, kinds) => {
+    const window = { start: day, end: day }
+    const viaCall = makeDb(busy())
+    const answered = await fetchCoveringVoucherLines(viaCall.client, COMPANY, account, window, kinds)
+    const paged = await fetchCoveringVoucherLines(makeDb(busy(), { call: 'missing' }).client, COMPANY, account, window, kinds)
+
+    expect(viaCall.queries.map((q) => q.table)).toEqual(['rpc:get_entries_with_account_lines'])
+    expect(asSelected(answered)).toEqual(asSelected(paged))
+    expect(answered.map((l) => Object.keys(l).sort())).toEqual(
+      answered.map(() => ['credit_amount', 'debit_amount', 'id', 'journal_entry', 'journal_entry_id']),
+    )
+    const ids = answered.map((l) => (l as CoveringVoucherLine & { id: string }).id)
+    expect(ids).toEqual([...ids].sort())
+  })
+
+  it('reads the day it was asked for, and nothing outside it', async () => {
+    const day = { start: '2026-10-20', end: '2026-10-20' }
+    const lines = await fetchCoveringVoucherLines(makeDb(busy()).client, COMPANY, '1930', day, ['manual'])
+    // The posted hand-entered verifikat on 1930 that day, with their legs
+    // there; never another company's, a reversed, draft or cancelled one, a
+    // feed booking, one without a kind, or a leg on another account.
+    expect(lines.map((l) => l.journal_entry.id)).toEqual(['je-bank-z', 'je-bank-a'])
+    expect(lines.map((l) => (l as CoveringVoucherLine & { id: string }).id)).toEqual(['l-08', 'l-99'])
   })
 })

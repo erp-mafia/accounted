@@ -529,3 +529,18 @@ describe("a recurring schedule's lines for the next invoice only", () => {
     expect(html).not.toContain('Engångsrader')
   })
 })
+
+describe("an employee's friskvård on an expense claim", () => {
+  it('states what the person has used and the limit in kronor, also for a receipt in another currency', () => {
+    const html = render('create_expense_claim', {
+      claimant_name: 'Anna Svensson',
+      currency: 'EUR',
+      friskvard_allowance: { year: 2026, limit_sek: 5000, used_before_sek: 3000, used_after_sek: 4130.5, over_limit: false },
+    }).replace(/\s/g, ' ')
+    for (const text of ['Friskvård under året', 'Registrerat sedan tidigare (kr)', '3 000', 'Med det här utlägget (kr)', '4 130,5', 'Skattefritt per år (kr)', '5 000']) {
+      expect(html).toContain(text)
+    }
+    expect(html).not.toContain('EUR 3')
+    expect(html).not.toContain('2 026')
+  })
+})

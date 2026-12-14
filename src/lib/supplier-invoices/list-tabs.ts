@@ -24,7 +24,7 @@ export type SupplierInvoiceListTab = (typeof SUPPLIER_INVOICE_LIST_TABS)[number]
  * The view the list opens on: Att hantera, what is left to handle (crm#2249).
  * Paid and credited invoices stay one choice away, under Alla.
  */
-const DEFAULT_SUPPLIER_INVOICE_LIST_TAB: SupplierInvoiceListTab = 'outstanding'
+export const DEFAULT_SUPPLIER_INVOICE_LIST_TAB: SupplierInvoiceListTab = 'outstanding'
 
 /**
  * The view a ?tab= value opens: the tab it names, else the default. The links

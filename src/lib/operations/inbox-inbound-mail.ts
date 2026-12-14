@@ -28,13 +28,17 @@ const InboundMailAttachmentOut = z.object({
   outcome: z
     .string()
     .describe(
-      'filed: a new inbox item; duplicate: the same file was already in the inbox, nothing new was filed (inbox_item_id is that item); rejected: type or size refused; failed: our side, the mail may be sent again; ignored: a signature image or a mail part.',
+      'filed: a new inbox item; proposed: an SIE file whose vouchers wait for a person to approve them (pending_operation_id); duplicate: the same file was already in the inbox, or already waits as a proposal, nothing new was filed (inbox_item_id or pending_operation_id is the earlier one); rejected: type or size refused; failed: our side, the mail may be sent again; ignored: a signature image or a mail part.',
     ),
   inbox_item_id: z
     .string()
     .nullable()
     .describe('The inbox item the attachment filed, joined (duplicate) or left as an error row (rejected, failed).'),
-  reason: z.string().nullable().describe('Why, for a rejected, ignored or duplicate attachment: e.g. unsupported_type, too_large, signature_image, duplicate_content.'),
+  pending_operation_id: z
+    .string()
+    .nullable()
+    .describe('The staged SIE import the attachment became (proposed) or joined (duplicate).'),
+  reason: z.string().nullable().describe('Why, for a rejected, ignored or duplicate attachment: e.g. unsupported_type, too_large, sie_refused, signature_image, duplicate_content. A filed attachment carries already_on_verifikat when a verifikat already held the file: its item was booked at once.'),
   mime: z.string().nullable(),
 })
 
@@ -87,6 +91,7 @@ function inboundMailOut(row: InboundMailHistoryRow): InboundMail {
       attachment_id: textOrNull(attachment.id) ?? '',
       outcome: textOrNull(attachment.outcome) ?? 'unknown',
       inbox_item_id: textOrNull(attachment.inbox_item_id),
+      pending_operation_id: textOrNull(attachment.pending_operation_id),
       reason: textOrNull(attachment.reason),
       mime: textOrNull(attachment.mime),
     })),
@@ -101,10 +106,11 @@ export const inboxItemsListInboundMail = defineOperation({
   reversible: false,
   docs: {
     summary: 'List the mails the company\'s inbox addresses received, newest first, with what became of each.',
-    description: `The rows of the Inkomna mejl panel in the Inkorg: one per mail and inbox received in the last days (default ${INBOUND_MAIL_HISTORY_DEFAULT_DAYS}, at most ${INBOUND_MAIL_HISTORY_MAX_DAYS}), at most ${INBOUND_MAIL_HISTORY_LIMIT}, newest first. Each says what the mail became (outcome) and, per attachment, whether it was filed, a duplicate of a file already in the inbox, rejected, failed or ignored, with the inbox item it filed or joined. has_more is true when the window held more mails than were returned. No sender, subject or full address is kept.`,
+    description: `The rows of the Inkomna mejl panel in the Inkorg: one per mail and inbox received in the last days (default ${INBOUND_MAIL_HISTORY_DEFAULT_DAYS}, at most ${INBOUND_MAIL_HISTORY_MAX_DAYS}), at most ${INBOUND_MAIL_HISTORY_LIMIT}, newest first. Each says what the mail became (outcome) and, per attachment, whether it was filed, proposed (an SIE file that waits for approval), a duplicate of a file already in the inbox, rejected, failed or ignored, with the inbox item or proposal it became or joined. has_more is true when the window held more mails than were returned. No sender, subject or full address is kept.`,
     useWhen: 'A mail sent to the inbox address does not show as an inbox item: check whether it arrived and what became of it.',
     doNotUseFor: 'The inbox items themselves (GET /inbox-items) or the document archive (GET /documents).',
     pitfalls: [
+      'An SIE file that was proposed leaves no inbox item: its proposal is pending_operation_id. One the import would not take is rejected with the reason sie_refused, and its error row says why.',
       'A mail whose attachments were all duplicates arrived but filed no new inbox item: its attachments name the existing item in inbox_item_id.',
       'No row for a mail means it never reached Accounted (wrong address, or stopped before delivery), not that it was rejected: rejections are rows too.',
       'One mail sent to two inboxes is two rows with the same email_id.',
@@ -131,7 +137,7 @@ export const inboxItemsListInboundMail = defineOperation({
               attachment_count: 1,
               inbox_item_id: null,
               attachments: [
-                { attachment_id: 'b41c…', outcome: 'duplicate', inbox_item_id: '1b2c…', reason: 'duplicate_content', mime: null },
+                { attachment_id: 'b41c…', outcome: 'duplicate', inbox_item_id: '1b2c…', pending_operation_id: null, reason: 'duplicate_content', mime: null },
               ],
             },
           ],
@@ -162,7 +168,7 @@ export const inboxItemsListInboundMail = defineOperation({
     name: 'gnubok_list_inbound_mail',
     title: 'List Inbound Mail',
     description:
-      'Mails received at the company inbox address, newest first (default 30 days): per attachment filed, duplicate (already in the inbox, no new item), rejected, failed or ignored. Use when a sent mail is not among the inbox items.',
+      'Mails received at the company inbox address, newest first (default 30 days): per attachment filed, proposed (an SIE file awaiting approval), duplicate (already in the inbox, no new item), rejected, failed or ignored. Use when a sent mail is not among the inbox items.',
     keywords: [
       'inkomna mejl',
       'mejl',

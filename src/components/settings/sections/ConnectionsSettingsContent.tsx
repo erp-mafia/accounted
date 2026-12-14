@@ -58,7 +58,7 @@ import {
   SettingsSectionHeader,
 } from '@/components/settings/SettingsRows'
 import { copyInboxAddress, type AddressCopyState } from '@/components/extensions/general/inbox-address-copy'
-import { useCompany } from '@/contexts/CompanyContext'
+import { useCompany, useInboxHref } from '@/contexts/CompanyContext'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { createClient } from '@/lib/supabase/client'
 import { fetchPaymentsAvailability } from '@/components/payments/payments-client'
@@ -190,6 +190,7 @@ export function ConnectionsSettingsContent() {
   const tNav = useTranslations('settings_nav')
   const tIntro = useTranslations('settings_intro')
   const { company, isSandbox, role, entitlementState } = useCompany()
+  const inboxPageHref = useInboxHref()
   const companyId = company?.id ?? null
   // A switch starts on the account type the Enable Banking row read under (a sole trader's private one).
   const soleTrader = company ? usesPersonnummerAsOrgNumber(company.entity_type) : false
@@ -764,7 +765,7 @@ export function ConnectionsSettingsContent() {
                   )}
                 </Button>
                 <Button variant="outline" asChild>
-                  <Link href="/e/general/invoice-inbox">{t('open')}</Link>
+                  <Link href={inboxPageHref}>{t('open')}</Link>
                 </Button>
               </SettingsRowEnd>
             </SettingsRow>
@@ -774,7 +775,7 @@ export function ConnectionsSettingsContent() {
               name: t('inbox_address'),
               help: t('inbox_address_help'),
               state: t('inbox_address_off'),
-              href: '/e/general/invoice-inbox',
+              href: inboxPageHref,
               connected: false,
             })
           ))}

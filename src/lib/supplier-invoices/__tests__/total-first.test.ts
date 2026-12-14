@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest'
 import {
   invoiceTotalsCrosscheck,
   isInputVatAccountRow,
-  isWholeKronaRoundingOf,
   rowNetFromInvoiceTotals,
   rowsAgainstInvoiceTotals,
   totalFirstFill,
   vatGuidanceApplies,
 } from '../total-first'
 import { supplierInvoiceEditorAmounts } from '../editor-amounts'
+import { isWholeKronaRoundingOf } from '@/lib/bookkeeping/invoice-rounding'
 import { bookLimitedDeduction } from '../limited-deduction'
 import { roundOre } from '@/lib/money'
 

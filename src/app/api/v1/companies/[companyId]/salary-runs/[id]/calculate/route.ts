@@ -41,6 +41,9 @@ const SalaryRunCalculated = z.object({
   total_avgifter: z.number(),
   total_employer_cost: z.number(),
   warnings: z.array(z.string()),
+  warnings_en: z
+    .array(z.string())
+    .describe('The same warnings in the same order, in English where a warning has an English text; the others repeat the Swedish one.'),
 })
 
 registerEndpoint({
@@ -49,7 +52,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/salary-runs/:id/calculate',
   summary: 'Calculate a draft salary run and advance it to review.',
   description:
-    'Runs the per-employee payroll calculation (tax withholding, employer contributions, vacation accrual) for every employee on a draft run, persists the line items + run totals + calculation_params snapshot, then promotes status from draft to review in a single atomic verb. Returns the updated run plus a `warnings` array surfacing non-blocking issues (Skatteverket tax-table fallback, läkarintyg day-8 transition, Försäkringskassan day-15 transition, F-skatt not-verified employees). Strict-mode: any failure (validation, tax-table unavailable, DB error) aborts before the status flip: the run stays in draft.',
+    'Runs the per-employee payroll calculation (tax withholding, employer contributions, vacation accrual) for every employee on a draft run, persists the line items + run totals + calculation_params snapshot, then promotes status from draft to review in a single atomic verb. Returns the updated run plus a `warnings` array surfacing non-blocking issues (Skatteverket tax-table fallback, läkarintyg day-8 transition, Försäkringskassan day-15 transition, F-skatt not-verified employees), in Swedish, and `warnings_en`, the same list in English where a warning has an English text. Strict-mode: any failure (validation, tax-table unavailable, DB error) aborts before the status flip: the run stays in draft.',
   useWhen:
     'You have a draft salary run with employees added and want to compute the numbers + freeze them for approval. This is the first lifecycle verb after creating a run.',
   doNotUseFor:
@@ -58,6 +61,7 @@ registerEndpoint({
     'Run must be in `draft` status: calculate on a non-draft run returns 400 SALARY_RUN_CALCULATE_NOT_DRAFT.',
     'Salary run must have at least one employee: empty runs return 400 SALARY_RUN_NO_EMPLOYEES.',
     'If Skatteverket\'s tax-table API is down and local fallback is missing the required table, calculate returns 503 SALARY_RUN_TAX_TABLE_MISSING. Retry is safe; the operation is idempotent at the helper level.',
+    'A run whose payment date falls in a year Skatteverket has not published tax tables for yet returns 409 SALARY_RUN_TAX_TABLE_NOT_PUBLISHED (details.paymentYear). They usually come in December of the year before, and the calculation works as soon as they are out: send that attempt with a new Idempotency-Key, the refusal is cached under the old one. Do not move the payment date to get around it.',
     'Vacation lines without an amount are priced here (semestertillägg, semesterlöneavdrag and semesterlön, or the deduction for unpaid days). When the days cannot be priced from the law and the data (procentregeln without the previous year in Accounted, hourly pay on sammalöneregeln, hourly förskott, vacation pay already paid as semesterersättning) calculate returns 400 SALARY_RUN_VACATION_PAY_UNDETERMINED with details.issues naming each employee and why; put the amount on the vacation line or change its category, then calculate again. Never estimate the base.',
     'On a run created with external_pay_lines nothing is priced or derived but the öresavrundning and, under sammalöneregeln, the semesterlön of the rörliga lönedelar paid after the semesterår, or with the final pay (a run whose period end is on or after the employee\'s employment_end: set it before calculating the final pay), which is not sent unless a central kollektivavtal has it paid with the salary (then as a semesterersattning line with settles_variable_vacation_pay: true): a vacation line without an amount records the days only (send the semesterlön as its amount), and registered absence deducts nothing. Such absence still sets the AGI frånvarouppgifter and, for hourly pay on procentregeln, the semesterlönegrundande hours, which are valued at the employee\'s timlön: without one the calculation returns 400 VALIDATION_ERROR (details.reason absence_input_incomplete). For hourly pay on procentregeln a negative sick_day2_14, sick_day15_plus, vab or parental_leave line, or negative sick_karens lines that together exceed the positive sick_day2_14 lines (the day 1-14 sjuklön it comes off; a positive sick_karens line, a repaid karensavdrag, is not counted; the part of the karensavdrag the month\'s sjuklön does not cover comes off the following sick days of the sjuklöneperiod, or of a new one begun within five calendar days after it ended, on next month\'s run too, and otherwise lapses; checked per payslip), is refused with 400 VALIDATION_ERROR (details.reason hourly_absence_deduction, every such employee and line named in details.issues): the Timlön lines carry the hours worked only, so such a deduction means the absent hours were paid as Timlön and stay in the underlag. The sjuklön on lost OB and overtime goes on sick_day2_14 lines too, never as an ob_* or overtime line (not refused, but those count as vacation basis). Sjuklön overpaid for a month already paid out is offset as gross_deduction_other on this run, also after a year end, where the offset is lawful (lag om arbetsgivares kvittningsrätt), and is otherwise reclaimed from the employee outside the payroll with the pay corrected in that month\'s AGI and the skatteavdrag unchanged; a correction run of that month suits only an error found before it was paid and declared.',
     'A run whose payment date falls in a year Accounted has no payroll rates for yet returns 409 SALARY_PAYROLL_CONFIG_MISSING (details.paymentYear). The year\'s rates ship once they are officially set; do not move the payment date to get around it.',
@@ -78,6 +82,11 @@ registerEndpoint({
         total_employer_cost: 137991,
         warnings: [
           'Läkarintyg krävs från och med dag 8: Anna Andersson. Kontrollera att läkarintyg finns innan lönekörningen godkänns.',
+          'Lönen räknas på timmarna i kalendern, inte på det totala antalet timmar som angetts: Anna Andersson (120 tim i kalendern, 160 tim angivna). Det angivna antalet har ersatts av kalenderns. Stämmer inte kalendern, rätta den och beräkna om.',
+        ],
+        warnings_en: [
+          'Läkarintyg krävs från och med dag 8: Anna Andersson. Kontrollera att läkarintyg finns innan lönekörningen godkänns.',
+          "Pay is calculated from the hours in the calendar, not from the total entered: Anna Andersson (120 h in the calendar, 160 h entered). The entered total has been replaced by the calendar's. If the calendar is wrong, correct it and recalculate.",
         ],
       },
       meta: { request_id: 'req_…', api_version: '2026-05-12' },
@@ -155,7 +164,6 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       return v1ErrorResponseFromCode(result.code, ctx.log, {
         requestId: ctx.requestId,
         details: result.details,
-        status: result.status,
         ...(result.messageSv ? { messageSv: result.messageSv } : {}),
         ...(result.messageEn ? { messageEn: result.messageEn } : {}),
       })
@@ -194,6 +202,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       .eq('company_id', ctx.companyId!)
       .eq('id', salaryRunId)
       .eq('status', 'draft')
+      // Not while another calculation's save holds the run.
+      .is('save_token', null)
       .select('id, status, period_year, period_month, total_gross, total_tax, total_net, total_avgifter, total_employer_cost')
       .maybeSingle()
 
@@ -201,6 +211,19 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       return v1ErrorResponse(advanceErr, ctx.log, { requestId: ctx.requestId })
     }
     if (!advancedRun) {
+      // Another calculation's save began on the draft after this one saved:
+      // the run's figures are that one's, so this one is answered as taken
+      // over (calculate again), not as a run that left draft.
+      const { data: now } = await ctx.supabase
+        .from('salary_runs')
+        .select('status, save_token')
+        .eq('company_id', ctx.companyId!)
+        .eq('id', salaryRunId)
+        .maybeSingle()
+      const held = now as { status?: string; save_token?: string | null } | null
+      if (held?.status === 'draft' && held.save_token) {
+        return v1ErrorResponseFromCode('SALARY_RUN_CALCULATE_INPUT_CHANGED', ctx.log, { requestId: ctx.requestId })
+      }
       // Race: status transitioned between the helper completing and the
       // status UPDATE. The most likely cause is a concurrent v1 call also
       // doing :calculate; both will have re-run the math, the second one
@@ -215,6 +238,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       {
         ...(advancedRun as Record<string, unknown>),
         warnings: [...result.warnings, ...fskattWarnings],
+        warnings_en: [...(result.warningsEn ?? result.warnings), ...fskattWarnings],
       },
       { requestId: ctx.requestId },
     )

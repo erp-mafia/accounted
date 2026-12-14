@@ -196,7 +196,9 @@ function BankConnectDialogInner({ session, onClose, onConnected }: { session: Ba
   return (
     <>
       <Dialog open onOpenChange={(next) => !next && requestClose()}>
-        <DialogContent size="form">
+        {/* radixOpeningFocus: also a step of the onboarding journey, which
+            keeps the opening it has. */}
+        <DialogContent size="form" radixOpeningFocus>
           <DialogHeader>
             {position && (
               <p className="text-xs tabular-nums text-muted-foreground" data-ph-unmask="">

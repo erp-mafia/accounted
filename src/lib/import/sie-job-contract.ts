@@ -14,6 +14,14 @@ export const SIE_LIMITS = Object.freeze({
   chunkVouchers: 200,
   chunkLines: 2_000,
   chunkBytes: 1024 * 1024,
+  // One voucher. It is never split between chunks, so a voucher over the chunk
+  // budget travels alone in its own, and these bound it. They are the
+  // source's own verifikationer, which the SIE format does not limit: the
+  // database writes 20 000 rows in about five times the time of a full chunk
+  // of small vouchers, inside import_sie_chunk's 30 s. save_sie_import_chunk
+  // holds the same row limit, and a byte cap with room for jsonb's spacing.
+  voucherLines: 20_000,
+  voucherBytes: 8 * 1024 * 1024,
 })
 
 /** The source ordinals of the two entries a job writes after the file's vouchers. */
@@ -125,6 +133,12 @@ export interface SIEJob {
   supersedes_import_id: string | null
   /** The import this batch appends to (issue #108); null for every import. */
   base_import_id?: string | null
+  /**
+   * The import of an SIE file mailed to the inbox address
+   * (lib/import/sie-mail-proposal.ts): it adds to the books kept here and is
+   * never a migration (lib/bookkeeping/imported-entries.ts).
+   */
+  mailed_file?: boolean
   file_storage_path: string
   file_hash: string
   prepared_through: number
@@ -153,17 +167,31 @@ export function hashSIEPayload(value: unknown): string {
 }
 
 /**
- * One entry is larger than a chunk may carry (2 000 lines or 1 MB with the
- * array brackets): chunkSIEEntries refuses it, failing the whole job.
+ * One entry is larger than a voucher may be (SIE_LIMITS.voucherLines and
+ * voucherBytes, with the array brackets): chunkSIEEntries refuses it, failing
+ * the whole job.
  */
 export function exceedsSIEEntryLimits(
   entry: { lines: unknown[] },
   entryBytes: number = Buffer.byteLength(JSON.stringify(entry), 'utf8'),
 ): boolean {
-  return entry.lines.length > SIE_LIMITS.chunkLines || entryBytes + 2 > SIE_LIMITS.chunkBytes
+  return entry.lines.length > SIE_LIMITS.voucherLines || entryBytes + 2 > SIE_LIMITS.voucherBytes
 }
 
-/** Include the brackets and separators in the actual UTF-8 request budget. */
+/**
+ * The refusal of such an entry. It names the voucher and its rows, and says
+ * the limit is the voucher's: "2 000 rader eller 1 MB" alone was read as a
+ * limit on the file.
+ */
+export function sieEntryTooLargeSentence(sourceId: string, lines: number): string {
+  return `SIE-verifikation ${sourceId} är för stor: den har ${lines.toLocaleString('sv-SE')} rader. ` +
+    `En enskild verifikation får ha högst ${SIE_LIMITS.voucherLines.toLocaleString('sv-SE')} rader och ta högst 8 MB.`
+}
+
+/**
+ * Include the brackets and separators in the actual UTF-8 request budget. An
+ * entry over the chunk budget is never split: it is a chunk of its own.
+ */
 export function* chunkSIEEntries<T extends { sourceId: string; lines: unknown[] }>(
   entries: Iterable<T>,
 ): Generator<T[]> {
@@ -173,7 +201,7 @@ export function* chunkSIEEntries<T extends { sourceId: string; lines: unknown[] 
   for (const entry of entries) {
     const entryBytes = Buffer.byteLength(JSON.stringify(entry), 'utf8')
     if (exceedsSIEEntryLimits(entry, entryBytes)) {
-      throw new Error(`SIE-verifikation ${entry.sourceId} överskrider gränsen på 2 000 rader eller 1 MB.`)
+      throw new Error(sieEntryTooLargeSentence(entry.sourceId, entry.lines.length))
     }
     const separator = chunk.length > 0 ? 1 : 0
     if (chunk.length && (chunk.length >= SIE_LIMITS.chunkVouchers ||

@@ -40,6 +40,14 @@ vi.mock('@/lib/salary/expense-claim-lines', () => ({
   findPayslipLineForClaim: (...args: unknown[]) => findPayslipLineForClaimMock(...args),
 }))
 
+// A claim in a live bank payment (migration 20261213235400): the delete
+// guard's lookup is mocked for the same reason; in none by default.
+const readLiveBankPaymentsMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => new Map()))
+vi.mock('@/lib/salary/expense-claim-payout-state', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/salary/expense-claim-payout-state')>()),
+  readLiveBankPaymentsForClaims: (...args: unknown[]) => readLiveBankPaymentsMock(...args),
+}))
+
 // The receipts series reads its setting and the underlag itself
 // (lib/bookkeeping/receipt-voucher-series, tested there); blank by default.
 const resolveReceiptSeriesMock = vi.fn()
@@ -51,12 +59,13 @@ vi.mock('@/lib/bookkeeping/receipt-voucher-series', async (importOriginal) => ({
 import { registerExpenseClaim, createPayoutBatch, deleteExpenseClaim } from '../expense-claims-service'
 import { claimExpenseAccount, receiptCostSplit } from '../receipt-rows'
 import { readingRowsPerRate } from '@/lib/supplier-invoices/reading-rate-rows'
-import { invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 
 // The step every input write takes has its own suite (invalidate-calculation.test.ts).
 vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
   ...(await original<typeof import('@/lib/salary/invalidate-calculation')>()),
   invalidateRunCalculation: vi.fn(async () => null),
+  invalidateRunCalculationAgain: vi.fn(async () => undefined),
 }))
 
 const { supabase, enqueue, reset, findCall, findCalls } = createQueuedMockSupabase()
@@ -879,6 +888,28 @@ describe('deleteExpenseClaim', () => {
     findPayslipLineForClaimMock.mockResolvedValue(null)
   })
 
+  it('refuses a claim in a live bank payment, before any storno', async () => {
+    enqueue({ data: { id: 'c1', status: 'registered', journal_entry_id: 'je-1' } })
+    readLiveBankPaymentsMock.mockResolvedValueOnce(
+      new Map([['c1', { payment_order_id: 'po-1', status: 'approved', requested_execution_date: '2026-06-25', matched_transaction_id: null }]]),
+    )
+
+    const result = await deleteExpenseClaim(sb, COMPANY, USER, 'c1')
+    expect(result).toMatchObject({ ok: false, code: 'IN_BANK_PAYMENT' })
+    expect(readLiveBankPaymentsMock).toHaveBeenCalledWith(sb, COMPANY, ['c1'])
+    expect(reverseEntryMock).not.toHaveBeenCalled()
+    expect(findCall('expense_claims', 'delete')).toBeUndefined()
+  })
+
+  it('refuses when the bank payment lookup fails: an unknown answer never deletes', async () => {
+    enqueue({ data: { id: 'c1', status: 'registered', journal_entry_id: 'je-1' } })
+    readLiveBankPaymentsMock.mockRejectedValueOnce(new Error('boom'))
+
+    const result = await deleteExpenseClaim(sb, COMPANY, USER, 'c1')
+    expect(result).toEqual({ ok: false, code: 'DELETE_FAILED', detail: 'boom' })
+    expect(reverseEntryMock).not.toHaveBeenCalled()
+  })
+
   it('refuses a claim scheduled on a payslip that has left draft, before any storno', async () => {
     enqueue({ data: { id: 'c1', status: 'registered', journal_entry_id: 'je-1' } })
     findPayslipLineForClaimMock.mockResolvedValue({
@@ -911,6 +942,8 @@ describe('deleteExpenseClaim', () => {
     const result = await deleteExpenseClaim(sb, COMPANY, USER, 'c1')
     expect(result).toEqual({ ok: true, reversal_entry_id: 'je-storno' })
     expect(invalidateRunCalculation).toHaveBeenCalledWith(sb, COMPANY, { salaryRunId: 'run-1' })
+    // And again once the line is gone.
+    expect(invalidateRunCalculationAgain).toHaveBeenCalledWith(sb, COMPANY, { salaryRunId: 'run-1' })
     expect(findCall('salary_line_items', 'delete')).toBeTruthy()
     expect(findCall('salary_line_items', 'eq')).toEqual(['id', 'li-1'])
     expect(findCall('expense_claims', 'delete')).toBeTruthy()
@@ -943,6 +976,17 @@ describe('deleteExpenseClaim', () => {
     expect(result).toEqual({ ok: true, reversal_entry_id: 'je-storno' })
     expect(reverseEntryMock).toHaveBeenCalledWith(sb, COMPANY, USER, 'je-1', undefined, { expenseClaimRemoval: true })
     expect(findCall('expense_claims', 'delete')).toBeTruthy()
+  })
+
+  it('names a bank payment that took the claim during the storno, rather than a failed delete', async () => {
+    // The payment was made between the check and the delete: the hold refuses
+    // the delete, and the payment's approval refuses the stornoed claim.
+    enqueue({ data: { id: 'c1', status: 'registered', journal_entry_id: 'je-1' } })
+    enqueue({ data: { status: 'posted', reversed_by_id: null } }) // entry status
+    enqueue({ data: null, error: { code: '23514', message: 'expense claim c1 is paid by bank payment po-1', hint: 'expense_claim_in_bank_payment' } })
+
+    const result = await deleteExpenseClaim(sb, COMPANY, USER, 'c1')
+    expect(result).toEqual({ ok: false, code: 'IN_BANK_PAYMENT', detail: 'expense claim c1 is paid by bank payment po-1' })
   })
 
   // After a rättelse the claim names the corrected verifikat (correctEntry

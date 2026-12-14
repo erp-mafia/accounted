@@ -1,7 +1,7 @@
 import { chunk } from '@/lib/utils'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
-import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { fetchAllRows, PAGE_SIZE } from '@/lib/supabase/fetch-all'
 
 const log = createLogger('bookkeeping/entry-lines')
 
@@ -78,6 +78,11 @@ export interface FetchEntryLinesOptions {
    * null to skip reattachment entirely.
    */
   attachEntriesAs?: string | null
+  /**
+   * Where the entries are read: journal_entries, or a view of it whose id is
+   * the journal entry's (imported_entries, lib/bookkeeping/imported-entries.ts).
+   */
+  entryTable?: 'journal_entries' | 'imported_entries'
 }
 
 /** Ensure `required` columns are present in a comma-separated select list. */
@@ -150,6 +155,28 @@ export async function fetchLinesByEntryIds<TLine extends { id?: unknown }>(
 }
 
 /**
+ * The entry with every one of its lines. A `lines:journal_entry_lines(...)`
+ * embed holds at most {@link PAGE_SIZE} lines and says nothing about the rest,
+ * so a full embed is read again, page by page. An entry with fewer lines is
+ * returned as it is, without a query: nearly all of them.
+ *
+ * Whatever writes from an entry's lines (a storno, a rättelse) reads through
+ * this: a cut that happens to balance posts as half a storno, and nothing
+ * refuses it. `lineColumns` are the embed's own.
+ */
+export async function withAllLines<TEntry extends { id: string; lines?: unknown[] | null }>(
+  supabase: SupabaseClient,
+  entry: TEntry,
+  lineColumns = '*'
+): Promise<TEntry> {
+  if ((entry.lines?.length ?? 0) < PAGE_SIZE) return entry
+  const lines = await fetchLinesByEntryIds<{ id?: unknown; sort_order?: number | null }>(
+    supabase, [entry.id], lineColumns)
+  // Array sort is stable: lines with the same sort_order stay in id order.
+  return { ...entry, lines: lines.sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)) }
+}
+
+/**
  * Fetch journal_entry_lines whose parent journal_entries match
  * `filterEntries`, with the parent entry reattached to each line. See the
  * module docstring for why this replaces the `journal_entries!inner` embed.
@@ -169,7 +196,7 @@ export async function fetchEntryLines<TLine>(
 
   const entries = await fetchAllRows<{ id: string }>(
     ({ from, to }) =>
-      filterEntries(supabase.from('journal_entries').select(entryColumns))
+      filterEntries(supabase.from(options.entryTable ?? 'journal_entries').select(entryColumns))
         // Stable total order on the entry PK for correct paging.
         .order('id', { ascending: true })
         .range(from, to),

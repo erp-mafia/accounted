@@ -26,7 +26,7 @@ import {
 } from '@/lib/onboarding/checklist'
 import { persistUiState } from '@/lib/ui-state/client'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
-import { useAssistantAvailable, useCompanyOptional } from '@/contexts/CompanyContext'
+import { useAssistantAvailable, useCompanyOptional, useInboxHref } from '@/contexts/CompanyContext'
 import { ADD_COMPANY_HREF } from '@/components/settings/company-deletion'
 import { PROVIDER_DISPLAY_NAMES } from '@/lib/providers/unfinished-connect'
 import type { UnfinishedMove } from '@/lib/onboarding-books/move-stop'
@@ -125,6 +125,7 @@ export default function NewUserChecklist({
   // member still gets every step as plain navigation: see
   // canRecordInitialSetup.
   const companyContext = useCompanyOptional()
+  const inboxPageHref = useInboxHref()
   const canRecord = canRecordInitialSetup(companyContext?.role)
   const companyId = companyContext?.company?.id ?? null
   const [state, setState] = useState(initialState)
@@ -312,7 +313,7 @@ export default function NewUserChecklist({
   }
   const goReceipts = () => {
     captureSetup('onboarding_setup_step_started', { step: 'receipts' })
-    router.push('/e/general/invoice-inbox')
+    router.push(inboxPageHref)
   }
   // Product call 2026-08-27: the closing CTA is "Anslut till Claude".
   // A user who finishes the hosted onboarding lands in Claude with everything

@@ -22,6 +22,7 @@ import {
 import { getBoxForAccount } from '@/lib/vat/moms-box-mapping'
 import { rcBasisAccountRate } from '@/lib/reports/vat-filing-gate'
 import { roundOre } from '@/lib/money'
+import { accountClass } from '@/lib/invariants/account-number'
 
 /**
  * The momskod of a konteringsrad in the manual verifikat form (crm#1096).
@@ -47,8 +48,9 @@ import { roundOre } from '@/lib/money'
  * inside the verifikat (2645 = 26x4, 45xx = 4598), so a momskod never changes
  * an amount the user typed or the balance. An ordinary domestic purchase has
  * no base ruta (its 2641 line is its whole declaration effect) and its moms
- * line changes what the verifikat pays, so it stays a line the user types,
- * as before.
+ * line changes what the verifikat pays, so it is never generated here: the
+ * same menu splits the row into the net and an ordinary 2641 row instead
+ * (./voucher-line-domestic-vat.ts).
  *
  * The v1 voucher API and the MCP tool create_voucher take the same momskod
  * as a line's vat_code, expanded here by expandVoucherLineVatCodes.
@@ -410,6 +412,66 @@ export function groupVoucherLinesWithVatCodes<T extends VoucherVatCodeLine>(
 /** The accounts a code generates on a line of this rule, whatever its amount. */
 function vatCodeAccounts(rule: VoucherLineVatCodeRule, code: VoucherLineVatCode): string[] {
   return vatCodeLinesForLine({ debit_amount: '1', credit_amount: '' }, rule, code).map((l) => l.account_number)
+}
+
+/** The momskod a purchase carries, and the accounts (number prefixes) that hold no such purchase. */
+export interface PurchaseVatCode {
+  code: VoucherLineVatCode
+  notOnAccounts: readonly string[]
+}
+
+/**
+ * A debit that can hold a part of the purchase on an account that takes no
+ * momskod: an asset or a prepaid cost (class 1, the money accounts aside) or a
+ * personnel cost (class 7).
+ */
+function holdsPartWithoutVatCode(line: VoucherVatCodeLine): boolean {
+  const cls = accountClass(line.account_number)
+  return (cls === 1 || cls === 7) && !PURCHASE_SETTLEMENT_ACCOUNT.test(line.account_number) && parseAmount(line.debit_amount) > 0
+}
+
+/** A form line that may be the purchase's own cost row, the one the editor opened with. */
+export interface PurchaseVatCodeLine extends VoucherVatCodeLine {
+  role?: string
+}
+
+/**
+ * The lines with the momskod the purchase carries (omvänd moms on a service
+ * from a seller abroad) on its cost row, where the person has not chosen one,
+ * and on the ordinary cost accounts typed beside it: a cost split on two
+ * accounts is one purchase, declared whole, so those rows follow the cost
+ * row's own choice too. Laid over the lines when they are read, never stored.
+ *
+ * All or nothing: once any line declares a purchase abroad, the server's check
+ * (lib/vat/voucher-foreign-seller-warning.ts) asks no more. So where the cost
+ * row itself takes none (goods, a hotel, a prepaid cost on 17xx), or a part of
+ * the purchase is typed on an account that takes none (11 of 12 months on
+ * 1710), no row gets one and the check asks about the whole purchase. A
+ * cost on an account with a box of its own (4535) whose moms the person typed
+ * beside it is declared already and gets no second one. Without a cost row (a
+ * template, rows typed from nothing) the lines are left as they are.
+ */
+export function withPurchaseVatCode<T extends PurchaseVatCodeLine>(
+  lines: T[],
+  purchase: PurchaseVatCode | null,
+  rowOf: VoucherVatCodeRowLookup = () => undefined,
+): T[] {
+  const cost = purchase ? lines.find((line) => line.role === 'cost') : undefined
+  if (!purchase || !cost) return lines
+  const ruleOf = (line: T) => vatCodeRuleForAccount(line.account_number, rowOf(line.account_number))
+  const holdsService = (line: T) => !purchase.notOnAccounts.some((prefix) => line.account_number.startsWith(prefix))
+  const costRule = ruleOf(cost)
+  if (costRule.mode === 'none' || cost.vat_code === null || (!cost.vat_code && !holdsService(cost))) return lines
+  if (!cost.vat_code && lines.some(holdsPartWithoutVatCode)) return lines
+  // A cost moved to an account with a box of its own (4531) declares the purchase there, so the rest follows it.
+  const code = cost.vat_code ?? (costRule.mode === 'fixed' ? costRule.code : purchase.code)
+  const typed = new Set(lines.map((line) => line.account_number))
+  const declaredByHand = costRule.mode === 'fixed' && vatCodeAccounts(costRule, costRule.code).some((account) => typed.has(account))
+  return lines.map((line) => {
+    if (line.vat_code !== undefined) return line
+    const takes = line === cost ? !declaredByHand : !line.role && ruleOf(line).mode === 'free' && holdsService(line)
+    return takes ? { ...line, vat_code: code } : line
+  })
 }
 
 /** Every account a chosen momskod generates while another line books it by hand. */

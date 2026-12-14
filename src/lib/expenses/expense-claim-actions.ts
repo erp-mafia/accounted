@@ -26,13 +26,23 @@
  * operation that could never commit is refused at staging, not at approval.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
+import {
+  countsAsFriskvard,
+  friskvardAfter,
+  friskvardSentences,
+  type FriskvardAllowance,
+  type FriskvardAllowanceAfter,
+} from '@/lib/expenses/friskvard-allowance'
+import { readFriskvardAllowance } from '@/lib/expenses/friskvard-allowance-read'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { decodeDefaultCursor, encodeDefaultCursor } from '@/lib/api/v1/pagination'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import { bankRowRefusalCode, decideBankRowRebooking, type GatedBankRow } from '@/lib/transactions/is-booked'
 import { findPayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
 import {
+  bankPaymentLetsBankRowPay,
+  readLiveBankPaymentsForClaims,
   readPayslipLinesForClaims,
   withExpenseClaimPayoutState,
   type ExpenseClaimPayoutState,
@@ -86,6 +96,8 @@ export interface ExpenseClaimPublic {
   payout_batch_id: string | null
   /** The salary run that repays the claim, while it is registered and on a payslip. */
   salary_run_id: string | null
+  /** The bank payment that pays the claim, while it is registered and in one. */
+  payment_order_id: string | null
   created_at: string
 }
 
@@ -114,6 +126,7 @@ export function toPublicClaim(
     journal_entry_id: row.journal_entry_id ?? null,
     payout_batch_id: row.payout_batch_id ?? null,
     salary_run_id: row.salary_run?.salary_run_id ?? null,
+    payment_order_id: row.bank_payment?.payment_order_id ?? null,
     created_at: row.created_at ?? '',
   }
 }
@@ -286,6 +299,37 @@ async function checkUnderlag(ctx: OperationContext, input: RegisterExpenseClaimI
 }
 
 /**
+ * What an employee's utlägg on 7699 does to the year's friskvårdsbidrag
+ * (friskvard-allowance.ts). Null for any other claim, and for a year whose
+ * figures are not loaded. `unregisteredSek` is the part the register does not
+ * hold yet: the claim's amount before it is registered, 0 after. The claim is
+ * right whatever this reads, so a failed read is logged and stops neither the
+ * preview nor the answer of a posted claim.
+ */
+async function friskvardOf(
+  ctx: OperationContext,
+  claim: { employeeId: string | null; claimantName: string; expenseAccount: string; expenseDate: string },
+  unregisteredSek: number,
+): Promise<{ allowance: FriskvardAllowanceAfter; warnings: OperationWarning[] } | null> {
+  if (!claim.employeeId || !countsAsFriskvard(claim.expenseAccount, claim.employeeId)) return null
+  let registered: FriskvardAllowance | null
+  try {
+    registered = await readFriskvardAllowance(ctx.supabase, ctx.companyId, {
+      employeeId: claim.employeeId,
+      year: Number(claim.expenseDate.slice(0, 4)),
+    })
+  } catch (err) {
+    ctx.log.error('friskvård allowance not read for an expense claim', err as Error, { employee_id: claim.employeeId })
+    return null
+  }
+  if (!registered) return null
+  const allowance = friskvardAfter(registered, unregisteredSek)
+  if (!allowance.over_limit) return { allowance, warnings: [] }
+  const { sv, en } = friskvardSentences(allowance, claim.claimantName, claim.expenseDate)
+  return { allowance, warnings: [{ code: 'FRISKVARD_LIMIT_EXCEEDED', message_sv: sv, message_en: en }] }
+}
+
+/**
  * Register a claim and post its verifikat. On success answers the claim row
  * as stored (the dashboard reads it raw; the operation maps it).
  */
@@ -322,6 +366,16 @@ export async function createExpenseClaim(
       if (unresolvable.length > 0) {
         return { ok: false, code: 'ACCOUNTS_NOT_IN_CHART', error: new AccountsNotInChartError(unresolvable) }
       }
+      const friskvard = await friskvardOf(
+        ctx,
+        {
+          employeeId: plan.employeeId,
+          claimantName: plan.claimantName,
+          expenseAccount: input.expense_account,
+          expenseDate: input.expense_date,
+        },
+        plan.amountSek,
+      )
       return {
         ok: true,
         dryRun: true,
@@ -351,13 +405,26 @@ export async function createExpenseClaim(
             total_debit: totalDebit,
             total_credit: totalCredit,
           },
+          ...(friskvard ? { friskvard_allowance: friskvard.allowance } : {}),
+          ...(friskvard?.warnings.length ? { warnings: friskvard.warnings } : {}),
         },
       }
     }
 
     const result = await registerExpenseClaim(supabase, companyId, userId, input)
     if (!result.ok) return registerFailure(ctx, result)
-    return { ok: true, data: result.claim, created: true }
+    const { claim } = result
+    const friskvard = await friskvardOf(
+      ctx,
+      {
+        employeeId: claim.employee_id,
+        claimantName: claim.claimant_name,
+        expenseAccount: claim.expense_account,
+        expenseDate: claim.expense_date,
+      },
+      0,
+    )
+    return { ok: true, data: claim, created: true, ...(friskvard?.warnings.length ? { warnings: friskvard.warnings } : {}) }
   } catch (err) {
     if (err instanceof BookingReviewRequiredError) return { ok: false, code: 'BOOKING_REVIEW_REQUIRED' }
     ctx.log.error('failed to register expense claim', err as Error)
@@ -373,6 +440,7 @@ const DELETE_CODES: Record<string, string> = {
   NOT_FOUND: 'EXPENSE_CLAIM_NOT_FOUND',
   ALREADY_PAID: 'EXPENSE_CLAIM_ALREADY_PAID',
   ON_PAYSLIP: 'EXPENSE_CLAIM_ON_PAYSLIP',
+  IN_BANK_PAYMENT: 'EXPENSE_CLAIM_IN_BANK_PAYMENT',
   DELETE_FAILED: 'EXPENSE_CLAIM_DELETE_FAILED',
 }
 
@@ -395,6 +463,15 @@ async function previewDeletion(
   if (error) return failed(error)
   if (!claim) return { ok: false, code: 'EXPENSE_CLAIM_NOT_FOUND' }
   if (claim.status === 'paid') return { ok: false, code: 'EXPENSE_CLAIM_ALREADY_PAID' }
+
+  const bankPayment = (await readLiveBankPaymentsForClaims(supabase, companyId, [claimId])).get(claimId)
+  if (bankPayment) {
+    return {
+      ok: false,
+      code: 'EXPENSE_CLAIM_IN_BANK_PAYMENT',
+      details: { payment_order_id: bankPayment.payment_order_id, payment_order_status: bankPayment.status },
+    }
+  }
 
   const payslip = await findPayslipLineForClaim(supabase, companyId, claimId)
   if (payslip && payslip.run_status !== 'draft') {
@@ -491,6 +568,7 @@ const PAYOUT_CODES: Record<CreatePayoutBatchFailureCode, string> = {
   TX_CURRENCY: 'EXPENSE_PAYOUT_MATCH_CURRENCY',
   TX_AMOUNT_MISMATCH: 'EXPENSE_PAYOUT_MATCH_AMOUNT',
   ON_PAYSLIP: 'EXPENSE_PAYOUT_ON_PAYSLIP',
+  IN_BANK_PAYMENT: 'EXPENSE_PAYOUT_IN_BANK_PAYMENT',
   BATCH_INSERT_FAILED: 'EXPENSE_PAYOUT_FAILED',
 }
 
@@ -556,6 +634,20 @@ async function previewPayout(
         claim_id: onPayslip,
         ...(run ? { salary_run_id: run.salary_run_id, salary_run_status: run.status } : {}),
       },
+    }
+  }
+
+  const bankPayments = await readLiveBankPaymentsForClaims(supabase, companyId, claimIds)
+  const inBankPayment = claimIds.find((id) => {
+    const payment = bankPayments.get(id)
+    return payment !== undefined && !bankPaymentLetsBankRowPay(payment, transaction?.transaction_id ?? null, claimIds)
+  })
+  if (inBankPayment) {
+    const payment = bankPayments.get(inBankPayment)!
+    return {
+      ok: false,
+      code: 'EXPENSE_PAYOUT_IN_BANK_PAYMENT',
+      details: { claim_id: inBankPayment, payment_order_id: payment.payment_order_id, payment_order_status: payment.status },
     }
   }
 

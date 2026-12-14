@@ -42,10 +42,13 @@ import { validateBalanceContinuity } from '@/lib/reports/continuity-check'
 import {
   assessKontantmetodCutoff,
   legacyKontantmetodVandningWarning,
+  overpaidInvoicesNote,
   rowlessSupplierInvoicesMessage,
+  uncarriableInvoicesMessage,
   undatedSettlementsNote,
   type KontantmetodCutoffAssessment,
 } from './kontantmetod-cutoff'
+import { namedReferences } from './kontantmetod-cutoff-texts'
 import {
   ARETS_RESULTAT_ACCOUNTS,
   fiscalYearLockedToCalendar,
@@ -85,15 +88,6 @@ import type {
   SequenceMismatch,
 } from '@/types'
 import { hasEnded, todayIsoStockholm } from '@/lib/dates/iso'
-
-/** At most this many invoice references are named in one readiness message. */
-const CUTOFF_REFERENCES_NAMED = 10
-
-function namedReferences(references: readonly string[]): string {
-  const shown = references.slice(0, CUTOFF_REFERENCES_NAMED).join(', ')
-  const rest = references.length - Math.min(references.length, CUTOFF_REFERENCES_NAMED)
-  return rest > 0 ? `${shown} och ${rest} till` : shown
-}
 
 /**
  * The year-end blockers of a kontantmetoden cut-off (BFL 5 kap 2 §), one per
@@ -139,6 +133,8 @@ export function kontantmetodCutoffBlockers(
         'Förhandsgranska och bokför avgränsningen innan bokslut.',
     )
   }
+  const uncarriable = uncarriableInvoicesMessage(collection.uncarriable)
+  if (uncarriable) push(uncarriable)
   if (collection.rowlessSupplierInvoices.length > 0) {
     push(rowlessSupplierInvoicesMessage(collection.rowlessSupplierInvoices))
   }
@@ -731,6 +727,12 @@ export async function validateYearEndReadiness(
           period.period_end,
         )
         if (undatedNote) warnings.push(undatedNote)
+
+        // A warning too: nothing is owed on an invoice paid beyond its
+        // amount, so nothing is carried, but a payment registered twice is
+        // for the user to check.
+        const overpaidNote = overpaidInvoicesNote(assessment.collection.overpaid)
+        if (overpaidNote) warnings.push(overpaidNote)
 
         // An earlier year end (or this one) closed with a legacy cut-off with
         // vändning: its figures stand, and its vändningar must not be stornoed.

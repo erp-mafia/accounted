@@ -19,7 +19,11 @@
  *     and built on a line type a pay input may carry (PAY_INPUT_ITEM_TYPES):
  *     never one the calculation owns (absence, OB and overtime by rule,
  *     whose hours go to the absence and worked-hours registers), nor
- *     Grundlön, vacation or a förmån repayment, which have their own paths;
+ *     Grundlön, vacation or a förmån repayment, which have their own paths.
+ *     Nor Timlön for an employee paid by the hour: the run prices their
+ *     timlön from the worked hours and reads no Timlön row as pay
+ *     (line-item-roles.ts), so the row would be printed and never paid. On a
+ *     monthly-paid employee's payslip a Timlön row is mertid, pay on top;
  *   - a row is priced like a payslip line naming a pay type
  *     (payslip-lines.ts): its amount as sent, else quantity x its unit_price,
  *     else x the pay type's default price, a deduction stored negative; the
@@ -43,12 +47,15 @@ import { applyListPage } from '@/lib/api/v1/pagination'
 import { DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import type { SalaryLineItemType } from '@/types'
 import { DERIVED_ABSENCE_TYPES, DERIVED_PREMIUM_TYPES } from './calculated-line-items'
+import { PRE_APPROVAL_STATUSES } from './calculation-state'
 import { employeeNumberKey } from './employee-number'
-import { invalidateRunCalculation } from './invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
 import { CarriedToRunIdSchema } from './late-days'
-import { isDeductionLineType } from './line-item-roles'
+import { isBaseSalaryDisplayLine, isDeductionLineType } from './line-item-roles'
+import { onlyOpenRuns } from './open-run'
 import { PAY_TYPE_ITEM_TYPES } from './pay-type-item-types'
 import { checkRegisterRangeDelete, loadRegisterRuns, planRegisterUpsert } from './register-locks'
 import { validatePayslipLineContent } from './text-rows'
@@ -281,17 +288,25 @@ export const PayInputPreviewSchema = z.object({
 
 export type PayInputPriceRefusal = 'pay_type_not_allowed' | 'price_missing' | 'amount_sign'
 
+export const OWN_HOURLY_SALARY_INPUT_MESSAGE =
+  'Lönearten är byggd på Timlön, och för en timavlönad räknar lönekörningen fram timlönen från de arbetade timmarna. ' +
+  'Skicka timmarna som arbetade timmar i stället. Ersättning med ett annat timpris skickas på en löneart byggd på Övrigt.'
+
 /**
  * What a payslip line made from the input pays: its amount as sent, else
  * quantity x (its unit_price, else the pay type's default price), a
  * deduction stored negative, as payslip-lines.ts prices a line naming a pay
  * type. Refused when the pay type's line type is not one a pay input may
- * carry, when there is no price to multiply by, and when the amount has a
- * sign the line type cannot mean. Pure.
+ * carry, or is the employee's own base pay (Timlön for an hourly employee,
+ * which Step 1 prices from the worked hours and never reads from a row),
+ * when there is no price to multiply by, and when the amount has a sign the
+ * line type cannot mean. Pure.
  */
 export function pricePayInput(
   input: { quantity: number | null; unit_price: number | null; amount: number | null },
   payType: Pick<PayInputPayType, 'item_type' | 'default_unit_price'>,
+  /** The employee's pay type (employees.salary_type): it decides whether a Timlön row is pay on top or the base. */
+  salaryType: string,
 ):
   | { ok: true; itemType: SalaryLineItemType; quantity: number | null; unitPrice: number | null; amount: number }
   | { ok: false; reason: PayInputPriceRefusal; message: string } {
@@ -302,6 +317,11 @@ export function pricePayInput(
       reason: 'pay_type_not_allowed',
       message: `Lönearten är byggd på radtypen ${itemType}, som lönekörningen räknar fram själv eller har en egen väg in. Använd en löneart på en annan radtyp.`,
     }
+  }
+  // monthly_salary is refused above, so this is Timlön on an hourly payslip,
+  // which the calculation drops as the display of Step 1 (calculation-engine.ts).
+  if (isBaseSalaryDisplayLine(itemType, [salaryType])) {
+    return { ok: false, reason: 'pay_type_not_allowed', message: OWN_HOURLY_SALARY_INPUT_MESSAGE }
   }
   const unitPrice = input.unit_price ?? numberOrNull(payType.default_unit_price)
   let amount: number
@@ -346,16 +366,23 @@ export async function loadCompanyPayTypes(
   }
 }
 
-/** Every employee of the company, inactive ones included: their id and number. */
+/** The employee columns a pay input reads: who, by which number, and the pay type that prices it. */
+interface PayInputEmployee {
+  id: string
+  employee_number: string | null
+  salary_type: string
+}
+
+/** Every employee of the company, inactive ones included: their id, number and pay type. */
 async function loadCompanyEmployees(
   supabase: SupabaseClient,
   companyId: string,
-): Promise<{ ok: true; employees: Array<{ id: string; employee_number: string | null }> } | { ok: false; error: unknown }> {
+): Promise<{ ok: true; employees: PayInputEmployee[] } | { ok: false; error: unknown }> {
   try {
-    const employees = await fetchAllRows<{ id: string; employee_number: string | null }>(({ from, to }) =>
+    const employees = await fetchAllRows<PayInputEmployee>(({ from, to }) =>
       supabase
         .from('employees')
-        .select('id, employee_number')
+        .select('id, employee_number, salary_type')
         .eq('company_id', companyId)
         .order('id', { ascending: true })
         .range(from, to),
@@ -432,11 +459,12 @@ function naturalKey(row: { employeeId: string; date: string; payTypeId: string; 
  */
 function resolveRows(
   rows: readonly ApiPayInputRow[],
-  employees: ReadonlyArray<{ id: string; employee_number: string | null }>,
+  employees: readonly PayInputEmployee[],
   payTypes: readonly PayInputPayType[],
   replace: { from: string; to: string } | undefined,
 ): { resolved: ResolvedRow[]; problems: PayInputRowProblem[] } {
   const employeeIds = new Set(employees.map((e) => e.id))
+  const salaryTypeOf = new Map(employees.map((e) => [e.id, e.salary_type]))
   const byNumber = new Map<string, string>()
   for (const e of employees) if (e.employee_number) byNumber.set(employeeNumberKey(e.employee_number), e.id)
   const byCode = new Map(payTypes.map((p) => [p.code.toLowerCase(), p]))
@@ -489,6 +517,7 @@ function resolveRows(
     const price = pricePayInput(
       { quantity: row.quantity ?? null, unit_price: row.unit_price ?? null, amount: row.amount ?? null },
       payType,
+      salaryTypeOf.get(employeeId) as string,
     )
     if (!price.ok) {
       problems.push({
@@ -556,13 +585,57 @@ async function loadWindowRows(
   }
 }
 
+/** A line made from a pay input, with the status of the run it is on. */
+interface DerivedLine {
+  source_pay_input_id: string
+  salary_run_employee: { salary_run: { status: string } | null } | null
+}
+
+/**
+ * Refuses removing an input a payslip line on a run past review names: that
+ * line is what the run approved, paid or booked, and keeps its input (the
+ * NO ACTION key from salary_line_items.source_pay_input_id), since the line
+ * delete leaves it (onlyOpenRuns). The register locks refuse most such
+ * removals already; this one is a corrected run's, whose correction reads the
+ * row in its place while its own line still says what was paid. Judged
+ * before any write, read in id slices (read-in-slices.ts), so a dry run
+ * answers what the write would, and a replace writes none of its rows.
+ */
+async function inUseRefusal(
+  supabase: SupabaseClient,
+  companyId: string,
+  ids: readonly string[],
+): Promise<{ ok: false; code: string; details: Record<string, unknown> } | null> {
+  const read = await readInSlices<DerivedLine>(ids, async (slice) => ({
+    data: await fetchAllRows<DerivedLine>(
+      ({ from, to }) =>
+        supabase
+          .from('salary_line_items')
+          .select('source_pay_input_id, salary_run_employee:salary_run_employees(salary_run:salary_runs(status))')
+          .eq('company_id', companyId)
+          .in('source_pay_input_id', slice)
+          .order('id', { ascending: true })
+          .range(from, to) as unknown as PromiseLike<{ data: DerivedLine[] | null; error: { message: string } | null }>,
+    ),
+    error: null,
+  }))
+  if (read.error) return internal(read.error)
+  const open: readonly string[] = PRE_APPROVAL_STATUSES
+  const inUse = new Set(
+    read.data
+      .filter((line) => !open.includes(line.salary_run_employee?.salary_run?.status ?? ''))
+      .map((line) => line.source_pay_input_id),
+  )
+  return inUse.size > 0 ? { ok: false, code: 'PAY_INPUT_IN_USE', details: { salary_pay_input_ids: Array.from(inUse) } } : null
+}
+
 /**
  * Remove rows the register no longer holds: first the lines draft runs
  * derived from them (the next calculation would drop them anyway, and the
  * NO ACTION key keeps an input a line still names), then the rows. A line
  * on a run past draft keeps its input: the database refuses (23503,
- * PAY_INPUT_IN_USE), which the lock check before this already rules out
- * unless the run moved on in between.
+ * PAY_INPUT_IN_USE), which the checks before this (register-locks.ts,
+ * inUseRefusal) rule out unless the run moved on in between.
  */
 async function deleteRows(
   supabase: SupabaseClient,
@@ -574,11 +647,11 @@ async function deleteRows(
   // A bounded IN list per statement.
   for (let offset = 0; offset < ids.length; offset += 200) {
     const chunk = ids.slice(offset, offset + 200)
-    const { error: lineError } = await supabase
-      .from('salary_line_items')
-      .delete()
-      .eq('company_id', companyId)
-      .in('source_pay_input_id', chunk)
+    // A line on a run past review since the lock check stays (onlyOpenRuns),
+    // and the key then refuses its input as above.
+    const { error: lineError } = await onlyOpenRuns(
+      supabase.from('salary_line_items').delete().eq('company_id', companyId).in('source_pay_input_id', chunk),
+    )
     if (lineError) return internal(lineError)
     const { data, error } = await supabase
       .from('salary_pay_inputs')
@@ -708,6 +781,12 @@ export async function upsertPayInputs(
     for (const id of checked.carriedReaderRunIds) readers.add(id)
     readerRunIds.set(employeeId, readers)
   }
+  const staleInUse = await inUseRefusal(
+    supabase,
+    companyId,
+    staleRows.map((row) => row.id),
+  )
+  if (staleInUse) return staleInUse
 
   const carryOf = (row: ResolvedRow) =>
     carriedTo.get(naturalKey({ employeeId: row.employeeId, date: row.date, payTypeId: row.payType.id, externalRef: row.externalRef })) ??
@@ -784,6 +863,15 @@ export async function upsertPayInputs(
     companyId,
     staleRows.map((row) => row.id),
   )
+  // The rows are written whatever the delete answered.
+  for (const [employeeId, span] of spans) {
+    await invalidateRunCalculationAgain(
+      supabase,
+      companyId,
+      { employeeId, payInputs: span },
+      { employeeId, salaryRunIds: Array.from(readerRunIds.get(employeeId) ?? []) },
+    )
+  }
   if (!removed.ok) return removed
 
   const codes = new Map(payTypesLoad.payTypes.map((p) => [p.id, p.code]))
@@ -831,6 +919,12 @@ export async function deletePayInputs(
     if (!checked.ok) return { ...checked, details: { ...checked.details, employee_id: employeeId } }
     readers.set(employeeId, checked.carriedReaderRunIds)
   }
+  const inUse = await inUseRefusal(
+    supabase,
+    args.companyId,
+    window.rows.map((row) => row.id),
+  )
+  if (inUse) return inUse
   if (args.dryRun) return { ok: true, data: { deleted_count: window.rows.length } }
 
   for (const [employeeId, dates] of byEmployee) {
@@ -847,6 +941,15 @@ export async function deletePayInputs(
     args.companyId,
     window.rows.map((row) => row.id),
   )
+  // A delete that failed part-way can have removed rows.
+  for (const [employeeId, dates] of byEmployee) {
+    await invalidateRunCalculationAgain(
+      supabase,
+      args.companyId,
+      { employeeId, payInputs: { from: dates[0], to: dates[dates.length - 1] } },
+      { employeeId, salaryRunIds: readers.get(employeeId) ?? [] },
+    )
+  }
   if (!removed.ok) return removed
   return { ok: true, data: { deleted_count: removed.deleted } }
 }

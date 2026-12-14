@@ -92,6 +92,7 @@ vi.mock('@/lib/events', async (importOriginal) => ({
 vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
   ...(await original<typeof import('@/lib/salary/invalidate-calculation')>()),
   invalidateRunCalculation: vi.fn(async () => null),
+  invalidateRunCalculationAgain: vi.fn(async () => undefined),
 }))
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
@@ -440,7 +441,7 @@ describe('POST /salary-runs/:id/send-payslips', () => {
         ok: false,
         code: 'USAGE_LIMIT_REACHED',
         details: { kind: 'kivra_send', period: '2026-11', used: 0, included: 0, requested: 2, unit_price_ore: 300 },
-        messageSv: 'Utskick till Kivra kostar 3,00 kr st. Begär det under Inställningar, Abonnemang, Användning, så öppnar vi.',
+        messageSv: 'Utskick till Kivra kostar 3,00 kr st. En ägare eller administratör öppnar det under Inställningar, Abonnemang, Användning.',
       })
       const c = client()
       mockServiceClient.mockReturnValue(c)

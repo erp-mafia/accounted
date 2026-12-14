@@ -77,6 +77,21 @@ describe('commitPendingOperation: credit_invoice through creditInvoice', () => {
     )
   })
 
+  it('passes on what the credit means for the begäran om utbetalning that carries the invoice', async () => {
+    mockCreditInvoice.mockResolvedValue({
+      ok: true,
+      creditNoteId: 'cn-1',
+      journalEntryId: 'je-1',
+      partialFailures: [],
+      deductionNotice: { code: 'ROT_RUT_PAYOUT_DECIDED', message: 'Underrätta Skatteverket (SKV 4533).' },
+    })
+
+    const result = await commit({ invoice_id: 'inv-1' })
+
+    expect(result.status).toBe('committed')
+    expect(result.data).toMatchObject({ deduction_notice: 'Underrätta Skatteverket (SKV 4533).' })
+  })
+
   it('a refused verifikat rejects the operation: nothing posted, the original untouched', async () => {
     mockCreditInvoice.mockResolvedValue({
       ok: false,

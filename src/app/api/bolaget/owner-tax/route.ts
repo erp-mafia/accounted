@@ -28,9 +28,10 @@ async function fiscalYearEndingIn(ctx: Parameters<typeof operationContext>[0], y
  * data for an inkomstår: the K10 underlag per delägare, the owner loan
  * register (reconciled today), the 21:10 special list and the ÅRL 5:18
  * note of the year, the KU20 status, and whether the caller may download
- * KU20 (an owner or admin: the file carries personnummer). Names and masked
- * identities only; where a KU20 recipient lives goes to an owner or admin
- * only (ku20StatusForMember), like the address in the share register.
+ * KU20 and the K10 SRU files (an owner or admin: the files carry
+ * personnummer). Names and masked identities only; where a KU20 recipient
+ * lives goes to an owner or admin only (ku20StatusForMember), like the
+ * address in the share register.
  *
  * ku20_people: each KU20 recipient's name, masked identity, postal address
  * and masked foreign TIN, for an owner or admin only (empty for others), so
@@ -62,6 +63,7 @@ export const GET = withRouteContext('bolaget.owner_tax_get', async (request, ctx
       ku20_people: ku20People,
       board_note: boardNote,
       can_download_ku20: isAdmin,
+      can_download_k10_sru: isAdmin,
     },
   })
 })

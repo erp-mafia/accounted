@@ -98,6 +98,9 @@ export interface NarrativeOverrides {
   /** K3: the comparison year's movements in equity that an SIE balance file
    *  cannot show, per post and row in whole kronor (balance-file-equity.ts). */
   previous_year_equity_movements: PreviousYearEquityMovements
+  /** K2: the comparison figures stated in place of the books', by K2
+   *  concept, whole kronor as printed (comparison-figures.ts). */
+  comparison_figures: Record<string, number>
 }
 
 /**
@@ -150,6 +153,8 @@ export interface NarrativeRow {
   flerarsoversikt_tkr?: boolean
   /** Absent until the column's migration has run (NEWER_COLUMNS). */
   previous_year_equity_movements?: PreviousYearEquityMovements
+  /** Absent until the column's migration has run (NEWER_COLUMNS). */
+  comparison_figures?: Record<string, number>
   updated_at: string
 }
 
@@ -182,6 +187,8 @@ const NEWER_COLUMNS: Array<{ column: string; needs: (payload: Record<string, unk
   { column: 'flerarsoversikt_tkr', needs: (payload) => payload.flerarsoversikt_tkr === true },
   // A save that names the stated movements needs the column, as above.
   { column: 'previous_year_equity_movements', needs: (payload) => 'previous_year_equity_movements' in payload },
+  // A save that names the stated comparison figures needs the column, as above.
+  { column: 'comparison_figures', needs: (payload) => 'comparison_figures' in payload },
 ]
 
 const newerColumns = (count: number): string[] => NEWER_COLUMNS.slice(0, count).map((newer) => newer.column)

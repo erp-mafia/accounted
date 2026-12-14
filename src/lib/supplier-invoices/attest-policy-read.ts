@@ -20,6 +20,7 @@ import {
   type AttestLimits,
   type AttestPolicy,
   type AttestSubstitution,
+  type SupplierAttestRule,
 } from './attest-policy'
 import { companyAttestsSupplierInvoices } from './lifecycle'
 
@@ -30,6 +31,10 @@ export const POLICY_COLUMNS = 'company_id, enabled, threshold_amount, mode, atte
  * POLICY_COLUMNS until that migration has run.
  */
 const POLICY_STEP_COLUMNS = `${POLICY_COLUMNS}, pre_attesters, project_attesters, company_attest_substitutes(user_id, substitute_user_id)`
+/** The same with the attest per supplier (migration 20261213174500); POLICY_STEP_COLUMNS until that migration has run. */
+const POLICY_SUPPLIER_COLUMNS = `${POLICY_STEP_COLUMNS}, supplier_rules`
+/** POLICY_COLUMNS with the attest per supplier, for a read of many companies' policies at once (withPolicySupplierColumns). */
+const POLICY_COLUMNS_WITH_SUPPLIER_RULES = `${POLICY_COLUMNS}, supplier_rules`
 
 export interface PolicyRow {
   company_id: string
@@ -41,6 +46,7 @@ export interface PolicyRow {
   two_step_from_sek?: number | string | null
   pre_attesters?: string[] | null
   project_attesters?: Record<string, string[]> | null
+  supplier_rules?: Record<string, string> | null
   /** The substitutions running today, embedded (loadAttestPolicy). */
   company_attest_substitutes?: AttestSubstitution[] | null
   updated_by: string | null
@@ -60,16 +66,27 @@ function toProjectAttesters(value: unknown): Record<string, string[]> {
   return out
 }
 
+/** The attest per supplier as saved: supplier id to always or never, nothing else. */
+function toSupplierRules(value: unknown): Record<string, SupplierAttestRule> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const out: Record<string, SupplierAttestRule> = {}
+  for (const [supplierId, rule] of Object.entries(value as Record<string, unknown>)) {
+    if (rule === 'always' || rule === 'never') out[supplierId] = rule
+  }
+  return out
+}
+
 /**
- * The policy row as the rules read it. The förattest fields are set only
- * when the row names someone for them, so a company without förattest reads
- * exactly the policy it read before #192.
+ * The policy row as the rules read it. The förattest fields and the rules
+ * per supplier are set only when the row has some, so a company without them
+ * reads exactly the policy it read before #192.
  */
 export function toPolicy(row: PolicyRow | null): AttestPolicy {
   if (!row) return NO_ATTEST_POLICY
   const substitutes = (row.company_attest_substitutes ?? []).map((s) => ({ user_id: s.user_id, substitute_user_id: s.substitute_user_id }))
   const preAttesters = row.pre_attesters ?? []
   const projectAttesters = toProjectAttesters(row.project_attesters)
+  const supplierRules = toSupplierRules(row.supplier_rules)
   return {
     enabled: row.enabled === true,
     threshold_amount: toAmount(row.threshold_amount),
@@ -80,6 +97,7 @@ export function toPolicy(row: PolicyRow | null): AttestPolicy {
     ...(preAttesters.length > 0 ? { pre_attesters: preAttesters } : {}),
     ...(Object.keys(projectAttesters).length > 0 ? { project_attesters: projectAttesters } : {}),
     ...(substitutes.length > 0 ? { substitutes } : {}),
+    ...(Object.keys(supplierRules).length > 0 ? { supplier_rules: supplierRules } : {}),
     updated_by: row.updated_by,
     updated_at: row.updated_at,
   }
@@ -100,18 +118,24 @@ function isMissingStepSchema(error: { code?: string } | null | undefined): boole
   return isMissingColumnError(error) || error?.code === 'PGRST200' || isMissingTableError(error)
 }
 
-/** The policy row with its förattest and today's substitutions, or the row as it was before them. */
+/**
+ * The policy row with its förattest, today's substitutions and the rules per
+ * supplier, or the row as it was before each of them: the newest columns
+ * first, then without the rules per supplier, then the row before #192.
+ */
 async function loadPolicyRow(supabase: SupabaseClient, companyId: string, today: string): Promise<PolicyRow | null> {
-  const withSteps = await supabase
-    .from('company_attest_policies')
-    .select(POLICY_STEP_COLUMNS)
-    .eq('company_id', companyId)
-    .lte('company_attest_substitutes.starts_on', today)
-    .gte('company_attest_substitutes.ends_on', today)
-    .maybeSingle()
-  if (!isMissingStepSchema(withSteps.error)) {
-    if (withSteps.error) throw withSteps.error
-    return withSteps.data as unknown as PolicyRow | null
+  for (const columns of [POLICY_SUPPLIER_COLUMNS, POLICY_STEP_COLUMNS]) {
+    const withSteps = await supabase
+      .from('company_attest_policies')
+      .select(columns)
+      .eq('company_id', companyId)
+      .lte('company_attest_substitutes.starts_on', today)
+      .gte('company_attest_substitutes.ends_on', today)
+      .maybeSingle()
+    if (!isMissingStepSchema(withSteps.error)) {
+      if (withSteps.error) throw withSteps.error
+      return withSteps.data as unknown as PolicyRow | null
+    }
   }
   const { data, error } = await supabase.from('company_attest_policies').select(POLICY_COLUMNS).eq('company_id', companyId).maybeSingle()
   if (error) throw error
@@ -201,6 +225,31 @@ export async function loadProjectValues(supabase: SupabaseClient, companyId: str
       return (part ? query.in('code', part) : query).order('code', { ascending: true }).range(from, to)
     })
     values.push(...rows)
+  }
+  return values
+}
+
+/** A supplier as the attest per supplier picks it. */
+export interface AttestSupplierValue {
+  id: string
+  name: string
+  /** Archived: kept for its rule, not offered for a new one. */
+  archived: boolean
+}
+
+/**
+ * The company's suppliers, by name; only `ids` when given. Throws on a
+ * failed read.
+ */
+export async function loadAttestSuppliers(supabase: SupabaseClient, companyId: string, ids?: readonly string[]): Promise<AttestSupplierValue[]> {
+  if (ids && ids.length === 0) return []
+  const values: AttestSupplierValue[] = []
+  for (const part of ids ? chunk([...new Set(ids)], 150) : [null]) {
+    const rows = await fetchAllRows<{ id: string; name: string | null; archived_at: string | null }>(({ from, to }) => {
+      const query = supabase.from('suppliers').select('id, name, archived_at').eq('company_id', companyId)
+      return (part ? query.in('id', part) : query).order('name', { ascending: true }).order('id', { ascending: true }).range(from, to)
+    })
+    values.push(...rows.map((row) => ({ id: row.id, name: row.name ?? '', archived: row.archived_at !== null })))
   }
   return values
 }
@@ -295,7 +344,7 @@ export async function loadAttestBlockedInvoiceIds(
   const accountingMethod = (settings as { accounting_method?: string | null } | null)?.accounting_method ?? null
   const { data, error } = await supabase
     .from('supplier_invoices')
-    .select('id, user_id, approved_at, is_credit_note, currency, total, total_sek, exchange_rate')
+    .select('id, user_id, supplier_id, approved_at, is_credit_note, currency, total, total_sek, exchange_rate')
     .eq('company_id', companyId)
     .in('id', [...invoiceIds])
   if (error) throw error
@@ -322,6 +371,15 @@ export async function loadCompanyAttestsSupplierInvoices(supabase: SupabaseClien
   ])
   if (error || policyOn === null) return true
   return companyAttestsSupplierInvoices((data as { accounting_method?: string | null } | null)?.accounting_method ?? null, policyOn)
+}
+
+/**
+ * Read policy rows (POLICY_COLUMNS) with the attest per supplier, or without
+ * it until the migration that adds it has run: then no policy has any.
+ */
+export async function withPolicySupplierColumns<T extends { error: { code?: string } | null }>(read: (columns: string) => PromiseLike<T>): Promise<T> {
+  const withRules = await read(POLICY_COLUMNS_WITH_SUPPLIER_RULES)
+  return isMissingColumnError(withRules.error) ? read(POLICY_COLUMNS) : withRules
 }
 
 /** The columns of a decision the rules read; ATTESTATION_STEP_COLUMNS adds the step and the substitute (migration 20261108180000). */

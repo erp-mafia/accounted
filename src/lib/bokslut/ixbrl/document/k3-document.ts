@@ -282,7 +282,10 @@ export function generateK3IxbrlDocument(input: IxbrlArsredovisningInput): Genera
         ),
       )
     }
-    const flerars = renderFlerarsoversikt(writer, fb.flerarsoversikt, { tkr: fb.flerarsoversiktTkr })
+    const flerars = renderFlerarsoversikt(writer, fb.flerarsoversikt, {
+      tkr: fb.flerarsoversiktTkr,
+      periods: fb.flerarsPerioder,
+    })
     if (flerars) blocks.push(printBlock(flerars))
     if (k3.equity.placement === 'management_report') {
       blocks.push(...renderEquity(writer, registry, input, k3.equity, ctx, opening, warnings))

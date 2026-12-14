@@ -130,15 +130,6 @@ async function createCompanyFromOnboardingImpl(params: {
         p_entity_type: entityType,
         p_team_id: params.teamId,
       })
-  // When the row is created under the service role (brand-signup path below),
-  // rollback must also run under the service role: `companies` has RLS and no
-  // FOR DELETE policy, so a cookie-session rollback of a service-created
-  // company deletes nothing and strands a member-less orphan on the brand's
-  // team. Stays null on the normal path, where the session client is correct.
-  // Once the rollback delete lands, user_preferences.active_company_id (which
-  // the RPC set) auto-clears via its ON DELETE SET NULL FK, so no dangling
-  // active company survives.
-  let rollbackClient: SupabaseClient | undefined
   // The brand-signup path below puts the company on the brand's byrå team.
   let homedOnBrandTeam = false
 
@@ -161,7 +152,6 @@ async function createCompanyFromOnboardingImpl(params: {
       (await isEmailOnBrandAllowlist(hostBrand.id, user.email))
     ) {
       const serviceClient = createServiceClient()
-      rollbackClient = serviceClient
       homedOnBrandTeam = true
       createCompanyRow = () =>
         serviceClient.rpc('create_company_for_brand_signup', {
@@ -203,7 +193,6 @@ async function createCompanyFromOnboardingImpl(params: {
       applyDerivedProfile: (teamRow as { kind?: string } | null)?.kind !== 'byra' && profilesApplyOnSignup(),
     },
     createCompanyRow,
-    rollbackClient,
   )
   if (created.error !== undefined) {
     return { error: created.error }

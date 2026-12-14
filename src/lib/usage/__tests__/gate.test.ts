@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
+import { createTableMockSupabase } from '@/tests/helpers'
 
 const countMock = vi.hoisted(() => vi.fn())
 const waitingMock = vi.hoisted(() => vi.fn())
@@ -52,14 +52,14 @@ describe('usageGateRefusal', () => {
     expect(await usageGateRefusal(db(), COMPANY, 'peppol_send', { env: BILLED, period: '2026-11' })).toBeNull()
   })
 
-  it('stops the first send above what is included until the charge is open, with the numbers and where to ask for more', async () => {
+  it('stops the first send above what is included until the charge is open, with the numbers, who opens more and where', async () => {
     countMock.mockResolvedValue(10)
     expect(await usageGateRefusal(db(), COMPANY, 'peppol_send', { env: BILLED, period: '2026-11' })).toEqual({
       ok: false,
       code: 'USAGE_LIMIT_REACHED',
       details: { kind: 'peppol_send', period: '2026-11', used: 10, included: 10, requested: 1, unit_price_ore: 200 },
       messageSv:
-        'Månadens 10 e-fakturor via Peppol som ingår är använda. Fler kostar 2,00 kr st. Begär fler under Inställningar, Abonnemang, Användning, så öppnar vi.',
+        'Månadens 10 e-fakturor via Peppol som ingår är använda. Fler kostar 2,00 kr st. En ägare eller administratör öppnar fler under Inställningar, Abonnemang, Användning.',
     })
   })
 
@@ -125,7 +125,7 @@ describe('usageGateRefusal without a subscription of its own', () => {
     })
   })
 
-  it('treats a subscription started during the trial as paying: open, the extra goes ahead; not open, it asks for more', async () => {
+  it('treats a subscription started during the trial as paying: open, the extra goes ahead; not open, it can be opened', async () => {
     signings(2, 1)
     // Started during the product trial: Stripe holds it trialing until the deferred first charge.
     const starting = { ...ACTIVE, status: 'trialing' }
@@ -154,7 +154,7 @@ describe('usageGateRefusal for signed documents, included once', () => {
       ok: false,
       code: 'USAGE_LIMIT_REACHED',
       details: { kind: 'signing', period: '2026-12', used: 3, included: 3, requested: 1, unit_price_ore: 1000 },
-      messageSv: 'De 3 signeringar som ingår är använda. Fler kostar 10,00 kr st. Begär fler under Inställningar, Abonnemang, Användning, så öppnar vi.',
+      messageSv: 'De 3 signeringar som ingår är använda. Fler kostar 10,00 kr st. En ägare eller administratör öppnar fler under Inställningar, Abonnemang, Användning.',
     })
     expect(countMock).toHaveBeenCalledWith(expect.anything(), COMPANY, 'signing', '2026-12', { before: true })
   })
@@ -174,7 +174,7 @@ describe('usageGateRefusal for signed documents, included once', () => {
       code: 'USAGE_LIMIT_REACHED',
       details: { kind: 'signing', period: '2026-11', used: 0, waiting: 3, included: 3, requested: 1, unit_price_ore: 1000 },
       messageSv:
-        'De 3 signeringar som ingår är använda eller upptagna av 3 dokument som väntar på underskrift. Fler kostar 10,00 kr st. Begär fler under Inställningar, Abonnemang, Användning, så öppnar vi. Ett dokument som avböjs, avbryts eller går ut lämnar tillbaka sin plats.',
+        'De 3 signeringar som ingår är använda eller upptagna av 3 dokument som väntar på underskrift. Fler kostar 10,00 kr st. En ägare eller administratör öppnar fler under Inställningar, Abonnemang, Användning. Ett dokument som avböjs, avbryts eller går ut lämnar tillbaka sin plats.',
     })
     expect(waitingMock).toHaveBeenCalledWith(expect.anything(), COMPANY, 'signing')
   })
@@ -221,7 +221,7 @@ describe('usageGateRefusal for Kivra', () => {
       ok: false,
       code: 'USAGE_LIMIT_REACHED',
       details: { kind: 'kivra_send', period: '2026-12', used: 0, included: 0, requested: 1, unit_price_ore: 300 },
-      messageSv: 'Utskick till Kivra kostar 3,00 kr st. Begär det under Inställningar, Abonnemang, Användning, så öppnar vi.',
+      messageSv: 'Utskick till Kivra kostar 3,00 kr st. En ägare eller administratör öppnar det under Inställningar, Abonnemang, Användning.',
     })
   })
 
@@ -235,7 +235,7 @@ describe('usageGateRefusal for Kivra', () => {
 
   // The billing page shows a company whose paid keys are granted by hand as
   // covered and offers no subscription to start, so the stop must not send it there.
-  it('lets a company covered by an agreement of its own ask for Kivra, and send once it is opened', async () => {
+  it('lets a company covered by an agreement of its own open Kivra, and send once it is open', async () => {
     countMock.mockResolvedValue(0)
     const env = { USAGE_BILLING_KINDS: 'kivra_send' }
     const cancelled = { ...ACTIVE, status: 'canceled' }
@@ -244,7 +244,7 @@ describe('usageGateRefusal for Kivra', () => {
       ok: false,
       code: 'USAGE_LIMIT_REACHED',
       details: { kind: 'kivra_send', period: '2026-11', used: 0, included: 0, requested: 1, unit_price_ore: 300 },
-      messageSv: 'Utskick till Kivra kostar 3,00 kr st. Begär det under Inställningar, Abonnemang, Användning, så öppnar vi.',
+      messageSv: 'Utskick till Kivra kostar 3,00 kr st. En ägare eller administratör öppnar det under Inställningar, Abonnemang, Användning.',
     })
     const open = [{ company_id: COMPANY, kind: 'kivra_send', unit_price_ore: 300, included: 0, accepted_by: 'u1', accepted_at: '2026-11-28T08:00:00Z' }]
     expect(await usageGateRefusal(db(open, cancelled, comp), COMPANY, 'kivra_send', { env })).toBeNull()
@@ -259,63 +259,28 @@ describe('usageGateRefusal for Kivra', () => {
   })
 })
 
-describe('usageGateRefusal with a request that waits for us', () => {
+describe('usageGateRefusal with an unanswered request', () => {
   const env = { USAGE_BILLING_KINDS: 'kivra_send' }
   const waits = { usage_requests: { data: [{ created_at: '2026-11-26T15:40:50Z' }] } }
 
-  it('says since when the request waits instead of telling the company to ask', async () => {
+  // A company with a payer opens the charge itself, so a request from before
+  // that was possible is nothing to wait on: the refusal says where to open.
+  it('tells a company with a payer who opens it and where, never that a request waits, and reads no request for it', async () => {
     countMock.mockResolvedValue(0)
-    expect(await usageGateRefusal(db([], ACTIVE, waits), COMPANY, 'kivra_send', { env, period: '2026-12' })).toEqual({
-      ok: false,
-      code: 'USAGE_LIMIT_REACHED',
-      details: { kind: 'kivra_send', period: '2026-12', used: 0, included: 0, requested: 1, unit_price_ore: 300, requested_at: '2026-11-26T15:40:50Z' },
-      messageSv: 'Utskick till Kivra kostar 3,00 kr st. Er förfrågan från 26 nov. 2026 väntar på att vi öppnar.',
-      messageEn: 'The included amount is used up. More cost a fee each. Your request from Nov 26, 2026 is waiting for us to open it.',
-    })
-  })
-
-  // An operator opens the charge and marks the request by hand: one left
-  // unmarked must not come back as waiting when the price is raised later.
-  it('counts a request from before the charge was opened as answered', async () => {
-    countMock.mockResolvedValue(0)
-    const cheaper = { company_id: COMPANY, kind: 'kivra_send', unit_price_ore: 200, included: 0, accepted_by: 'u1', accepted_at: '2026-12-08T19:23:33Z' }
-    const { supabase, findCall } = createTableMockSupabase({
-      usage_consents: { data: [cheaper] },
+    const mock = createTableMockSupabase({
+      usage_consents: { data: [] },
       company_subscriptions: { data: ACTIVE },
       company_settings: { data: { is_sandbox: false } },
+      ...waits,
     })
-    const refusal = await usageGateRefusal(supabase as unknown as SupabaseClient, COMPANY, 'kivra_send', { env })
-    expect(refusal).toMatchObject({ code: 'USAGE_LIMIT_REACHED' })
-    expect(refusal?.details).not.toHaveProperty('requested_at')
-    expect(findCall('usage_requests', 'gte')).toEqual(['created_at', '2026-12-08T19:23:33Z'])
-  })
-
-  it('counts a request from before a charge that was closed again as answered, and a later one as waiting', async () => {
-    countMock.mockResolvedValue(0)
-    const closed = { company_id: COMPANY, kind: 'kivra_send', unit_price_ore: 300, included: 0, accepted_by: 'u1', accepted_at: '2026-12-08T19:23:33Z', revoked_at: '2026-12-09T08:00:00Z' }
-    const asked = (created_at: string) => ({ company_id: COMPANY, kind: 'kivra_send', created_at, handled_at: null })
-    const refusal = async (requests: Array<Record<string, unknown>>) => {
-      const { supabase } = createRowsMockSupabase({
-        usage_consents: [closed],
-        company_subscriptions: [{ company_id: COMPANY, ...ACTIVE }],
-        company_settings: [{ company_id: COMPANY, is_sandbox: false }],
-        usage_requests: requests,
-      })
-      return usageGateRefusal(supabase as unknown as SupabaseClient, COMPANY, 'kivra_send', { env })
-    }
-    const before = await refusal([asked('2026-11-26T15:40:50Z')])
-    expect(before).toMatchObject({ code: 'USAGE_LIMIT_REACHED' })
-    expect(before?.details).not.toHaveProperty('requested_at')
-    const after = await refusal([asked('2026-11-26T15:40:50Z'), asked('2026-12-10T09:00:00Z')])
-    expect(after?.details).toMatchObject({ requested_at: '2026-12-10T09:00:00Z' })
-  })
-
-  it('refuses as before when the request cannot be read', async () => {
-    countMock.mockResolvedValue(0)
-    const down = { usage_requests: { data: null, error: { message: 'down', code: '57P03' } } }
-    const refusal = await usageGateRefusal(db([], ACTIVE, down), COMPANY, 'kivra_send', { env })
-    expect(refusal).toMatchObject({ code: 'USAGE_LIMIT_REACHED', messageSv: expect.stringContaining('Begär det under') })
-    expect(refusal?.details).not.toHaveProperty('requested_at')
+    const refusal = await usageGateRefusal(mock.supabase as unknown as SupabaseClient, COMPANY, 'kivra_send', { env, period: '2026-12' })
+    expect(refusal).toEqual({
+      ok: false,
+      code: 'USAGE_LIMIT_REACHED',
+      details: { kind: 'kivra_send', period: '2026-12', used: 0, included: 0, requested: 1, unit_price_ore: 300 },
+      messageSv: 'Utskick till Kivra kostar 3,00 kr st. En ägare eller administratör öppnar det under Inställningar, Abonnemang, Användning.',
+    })
+    expect(mock.tables()).not.toContain('usage_requests')
   })
 
   it('goes ahead once the charge is open, whatever the request says', async () => {
@@ -333,33 +298,32 @@ describe('usageGateRefusal with a request that waits for us', () => {
 })
 
 describe('usageLimitReachedMessage', () => {
-  it('names the Stockholm day a request was made, and keeps how a place comes back', () => {
+  it('says who opens the charge and where, and keeps how a place comes back', () => {
     expect(
-      usageLimitReachedMessage({
-        kind: 'signing',
-        period: '2026-12',
-        used: 2,
-        waiting: 1,
-        included: 3,
-        requested: 1,
-        unit_price_ore: 1000,
-        // 00:30 on 1 December in Stockholm.
-        requested_at: '2026-11-30T23:30:00Z',
-      }),
+      usageLimitReachedMessage({ kind: 'signing', period: '2026-12', used: 2, waiting: 1, included: 3, requested: 1, unit_price_ore: 1000 }),
     ).toBe(
-      'De 3 signeringar som ingår är använda eller upptagna av 1 dokument som väntar på underskrift. Fler kostar 10,00 kr st. Er förfrågan från 1 dec. 2026 väntar på att vi öppnar. Ett dokument som avböjs, avbryts eller går ut lämnar tillbaka sin plats.',
+      'De 3 signeringar som ingår är använda eller upptagna av 1 dokument som väntar på underskrift. Fler kostar 10,00 kr st. En ägare eller administratör öppnar fler under Inställningar, Abonnemang, Användning. Ett dokument som avböjs, avbryts eller går ut lämnar tillbaka sin plats.',
     )
+  })
+
+  // The gate does not know who is asking: the sentence must be true for a member, an agent and an owner alike.
+  it('promises nothing on our part and tells nobody that they can open it themselves: an owner or an admin does', () => {
+    for (const included of [0, 3]) {
+      const message = usageLimitReachedMessage({ kind: 'kivra_send', period: '2026-12', used: included, included, requested: 1, unit_price_ore: 300 })
+      expect(message).not.toMatch(/öppnar vi|Begär|Öppna /)
+      expect(message).toContain('En ägare eller administratör öppnar')
+    }
   })
 
   it('names the units of each kind', () => {
     expect(
       usageLimitReachedMessage({ kind: 'bank_payment', period: '2026-11', used: 10, included: 10, requested: 2, unit_price_ore: 200 }),
-    ).toMatch(/^Månadens 10 bankbetalningar som ingår är använda\. Fler kostar 2,00 kr st\. Begär fler/)
+    ).toMatch(/^Månadens 10 bankbetalningar som ingår är använda\. Fler kostar 2,00 kr st\. En ägare eller administratör öppnar fler/)
   })
 
   it('says a bank account costs per month, not per month used', () => {
     expect(usageLimitReachedMessage({ kind: 'bank_account', period: '2026-11', used: 2, included: 2, requested: 1, unit_price_ore: 2000 })).toBe(
-      'De 2 kopplade bankkonton som ingår är använda. Fler kostar 20,00 kr st i månaden. Begär fler under Inställningar, Abonnemang, Användning, så öppnar vi.',
+      'De 2 kopplade bankkonton som ingår är använda. Fler kostar 20,00 kr st i månaden. En ägare eller administratör öppnar fler under Inställningar, Abonnemang, Användning.',
     )
   })
 })

@@ -8,7 +8,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createRowsMockSupabase, type TableMockResolver } from '@/tests/helpers'
+import { createRowsMockSupabase, withImportedEntries, type TableMockResolver } from '@/tests/helpers'
 import { findPreviousSystemRows, markPreviousSystemRows } from '@/lib/transactions/previous-system-rows'
 
 const COMPANY = 'company-1'
@@ -63,6 +63,8 @@ interface Seed {
   imported?: boolean
   /** The import's own columns beside its id (job state, imported_at, the bank sweep receipt). */
   importRow?: Row
+  /** More sie_imports rows: a mailed SIE file's import beside the migration. */
+  moreImports?: Row[]
   entries?: Row[]
   /** The imported verifikat's lines: which ledger accounts the old books booked. */
   lines?: Row[]
@@ -71,9 +73,9 @@ interface Seed {
   links?: Partial<Record<'transaction_voucher_links' | 'invoice_payments' | 'supplier_invoice_payments', Row[]>>
 }
 
-function seed({ rows = [], imported = true, importRow = {}, entries, lines = [], cashAccounts = [], links = {} }: Seed) {
-  const mock = createRowsMockSupabase({
-    sie_imports: imported ? [{ id: 'import-1', company_id: COMPANY, status: 'completed', ...importRow }] : [],
+function seed({ rows = [], imported = true, importRow = {}, moreImports = [], entries, lines = [], cashAccounts = [], links = {} }: Seed) {
+  const mock = createRowsMockSupabase(withImportedEntries({
+    sie_imports: [...(imported ? [{ id: 'import-1', company_id: COMPANY, status: 'completed', ...importRow }] : []), ...moreImports],
     journal_entries: entries ?? [
       { id: 'e-1', company_id: COMPANY, entry_date: '2026-05-01', status: 'posted', source_type: 'import', description: 'Hyra' },
       { id: 'e-2', company_id: COMPANY, entry_date: CUTOFF, status: 'posted', source_type: 'import', description: 'Bankavgift' },
@@ -84,7 +86,7 @@ function seed({ rows = [], imported = true, importRow = {}, entries, lines = [],
     transaction_voucher_links: links.transaction_voucher_links ?? [],
     invoice_payments: links.invoice_payments ?? [],
     supplier_invoice_payments: links.supplier_invoice_payments ?? [],
-  })
+  }))
   mock.setTable('transactions', writeTo(rows))
   return { ...mock, client: mock.supabase as unknown as SupabaseClient }
 }
@@ -362,6 +364,53 @@ describe('rows on a bank account the imported books never booked', () => {
     })
 
     expect((await findPreviousSystemRows(client, COMPANY)).ids).toEqual([])
+  })
+
+  it('a register\'s mailed SIE files move neither the cut-off nor the accounts the old books booked', async () => {
+    // The register mails its days from October (lib/import/sie-mail-proposal.ts):
+    // its verifikat book 1930 and 1931, but they are the books kept here.
+    const mailed = { id: 'mailed-1', company_id: COMPANY, status: 'completed', job_state: 'completed', job_kind: 'import', mailed_file: true, bank_sweep: { state: 'done' } }
+    const { client } = seed({
+      rows: [
+        tx('on-1930', '2026-06-01', { cash_account_id: 'ca-1930' }),
+        tx('october-1930', '2026-10-14', { cash_account_id: 'ca-1930' }),
+        tx('on-1931', '2026-06-02', { cash_account_id: 'ca-1931' }),
+      ],
+      moreImports: [mailed],
+      entries: [
+        ...entries,
+        { id: 'm-1', company_id: COMPANY, entry_date: '2026-10-20', status: 'posted', source_type: 'import', description: 'Dagskassa', import_batch_id: 'mailed-1' },
+      ],
+      lines: [
+        ...lines,
+        { id: 'l-m1', journal_entry_id: 'm-1', account_number: '1930' },
+        { id: 'l-m2', journal_entry_id: 'm-1', account_number: '1931' },
+      ],
+      cashAccounts: accounts,
+    })
+
+    await expect(findPreviousSystemRows(client, COMPANY)).resolves.toEqual({
+      cutoff: CUTOFF,
+      ids: ['on-1930'],
+      first_date: '2026-06-01',
+      last_date: '2026-06-01',
+      accounts: [{ cash_account_id: 'ca-1930', count: 1 }],
+    })
+  })
+
+  it('has no cut-off when the only import is a mailed file', async () => {
+    const { client } = seed({
+      imported: false,
+      rows: [tx('on-1930', '2026-10-14', { cash_account_id: 'ca-1930' })],
+      moreImports: [{ id: 'mailed-1', company_id: COMPANY, status: 'completed', job_state: 'completed', job_kind: 'import', mailed_file: true, bank_sweep: { state: 'done' } }],
+      entries: [
+        { id: 'm-1', company_id: COMPANY, entry_date: '2026-10-20', status: 'posted', source_type: 'import', description: 'Dagskassa', import_batch_id: 'mailed-1' },
+      ],
+      lines: [{ id: 'l-m1', journal_entry_id: 'm-1', account_number: '1930' }],
+      cashAccounts: accounts,
+    })
+
+    expect((await findPreviousSystemRows(client, COMPANY)).cutoff).toBeNull()
   })
 
   it('marks only the rows it offers', async () => {

@@ -5,6 +5,7 @@ import {
   type Currency,
   type Invoice,
   type InvoicePaymentAccount,
+  type PrintedInvoice,
 } from '@/types'
 import { formatIbanGroups } from '@/lib/company/connection-iban'
 
@@ -25,25 +26,37 @@ export const PAYMENT_FIELDS: readonly (keyof InvoicePaymentAccount)[] = [
 ]
 
 /**
- * Currencies whose domestic banking systems do not use IBAN. A payment
- * account in one of these may be identified by bank_code + account number +
- * BIC instead of an IBAN (USD: ABA routing number, GBP: sort code). Any
- * other non-SEK currency still requires IBAN. Extend here (and the
- * bank_code label map) when a non-IBAN currency is added to Currency.
+ * Currencies whose domestic banking systems do not use IBAN, and what each
+ * one calls its routing identifier: the label key, the name a message uses
+ * and an example in the form banks write it. A payment account in one of
+ * these may be identified by bank_code + account number + BIC instead of an
+ * IBAN. Any other non-SEK currency still requires IBAN. Extend here when a
+ * non-IBAN currency is added to Currency.
  */
-export const NON_IBAN_CURRENCIES: readonly Currency[] = ['USD', 'GBP']
+const BANK_CODES = {
+  USD: { labelKey: 'routing_number', name: 'routing number', example: '021000021' },
+  GBP: { labelKey: 'sort_code', name: 'sort code', example: '12-34-56' },
+  AUD: { labelKey: 'bsb', name: 'BSB', example: '123-456' },
+} as const satisfies Partial<Record<Currency, { labelKey: string; name: string; example: string }>>
 
-export function isNonIbanCurrency(currency: Currency): boolean {
+type NonIbanCurrency = keyof typeof BANK_CODES
+
+export const NON_IBAN_CURRENCIES = Object.keys(BANK_CODES) as readonly Currency[]
+
+export function isNonIbanCurrency(currency: Currency): currency is NonIbanCurrency {
   return NON_IBAN_CURRENCIES.includes(currency)
 }
 
 /** The routing identifier's name per currency, for labels and messages. */
-export function bankCodeLabelKey(currency: Currency): 'routing_number' | 'sort_code' | 'bank_code' {
-  switch (currency) {
-    case 'USD': return 'routing_number'
-    case 'GBP': return 'sort_code'
-    default: return 'bank_code'
-  }
+export function bankCodeLabelKey(
+  currency: Currency,
+): (typeof BANK_CODES)[NonIbanCurrency]['labelKey'] | 'bank_code' {
+  return isNonIbanCurrency(currency) ? BANK_CODES[currency].labelKey : 'bank_code'
+}
+
+/** An example routing identifier in the currency, for a form's placeholder. */
+export function bankCodeExample(currency: Currency): string | undefined {
+  return isNonIbanCurrency(currency) ? BANK_CODES[currency].example : undefined
 }
 
 /** True when a foreign account is fully identified WITHOUT an IBAN. */
@@ -166,13 +179,15 @@ export function hasUsableInvoicePaymentAccount(
 }
 
 export function invoiceRequiresPaymentAccount(
-  invoice: Pick<Invoice, 'credited_invoice_id' | 'document_type'> & Partial<Pick<Invoice, 'total'>>,
+  invoice: Pick<PrintedInvoice, 'credited_invoice_id' | 'document_type'> & Partial<Pick<Invoice, 'total'>>,
 ): boolean {
   return !isCreditNoteDocument(invoice)
     && invoice.document_type !== 'delivery_note'
     && invoice.document_type !== 'proforma'
-    // A quote (offert) is never a payment request: nothing to pay to.
+    // A quote (offert) or an order confirmation is never a payment request:
+    // nothing to pay to.
     && invoice.document_type !== 'quote'
+    && invoice.document_type !== 'order_confirmation'
 }
 
 export function hasRequiredInvoicePaymentAccount(
@@ -209,10 +224,10 @@ export function describeMissingInvoicePaymentAccount(
   // account for EUR" sent people looking for an account in EUR. Name the
   // setting and each step on the way there.
   const routingSv = isNonIbanCurrency(currency)
-    ? ` (eller ${currency === 'USD' ? 'routing number' : 'sort code'}, kontonummer och BIC)`
+    ? ` (eller ${BANK_CODES[currency].name}, kontonummer och BIC)`
     : ''
   const routingEn = isNonIbanCurrency(currency)
-    ? ` (or its ${currency === 'USD' ? 'routing number' : 'sort code'}, account number and BIC)`
+    ? ` (or its ${BANK_CODES[currency].name}, account number and BIC)`
     : ''
   return {
     sv: `Fakturan är i ${currency}, men inget bankkonto är valt för ${currency}. Det kan vara företagets vanliga konto i SEK: kunden betalar till kontots IBAN. Gå till Inställningar → Försäljning → Fakturor, Bankkonton för kundfakturor: fyll i kontots IBAN${routingSv} om det saknas, lägg till ${currency} under Lägg till valuta och välj kontot som Standard ${currency}. Försök sedan igen.`,

@@ -5,6 +5,7 @@ import type { Company, CompanyRole, Team } from '@/types'
 import { CAPABILITY, type CapabilityKey } from '@/lib/entitlements/keys'
 import type { EntitlementState } from '@/lib/entitlements/has-capability'
 import type { OfferedCompany } from '@/lib/company-lookup/engagements'
+import { inboxHref } from '@/lib/inkorg/flag'
 
 /** The user's byrå team membership (teams.kind = 'byra'), when any (WL-08). */
 export interface ByraTeamRef {
@@ -131,6 +132,13 @@ interface CompanyContextValue {
    */
   bookingScreen?: boolean
   /**
+   * Whether the active company's inbox is the new Inkorg page, as the layout
+   * read the rollout for the menu (isInkorgV2Enabled, lib/inkorg/flag.ts).
+   * Absent reads as no: links lead to the workspace, whose route sends a
+   * company on the new page on to it.
+   */
+  inkorgV2?: boolean
+  /**
    * Whether this user sees the send order on Utskick without a saved order,
    * as the layout read INVOICE_SEND_ORDER_USER_IDS
    * (lib/invoices/send-order-rollout.ts). Absent reads as no.
@@ -146,6 +154,16 @@ const CompanyContext = createContext<CompanyContextValue | null>(null)
  */
 export function useBookingScreenEnabled(): boolean {
   return useContext(CompanyContext)?.bookingScreen === true
+}
+
+/**
+ * Where the active company's inbox lives (inboxHref): the address the menu's
+ * Inkommande row leads to, so a link elsewhere opens the inbox without the
+ * redirect between its two addresses. The workspace outside a
+ * CompanyProvider and while the layout did not say.
+ */
+export function useInboxHref(): string {
+  return inboxHref(useContext(CompanyContext)?.inkorgV2 === true)
 }
 
 /** Whether the send order on Utskick is switched on for this user. Off outside a CompanyProvider. */

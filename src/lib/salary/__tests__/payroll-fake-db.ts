@@ -16,7 +16,20 @@
  *     row without one of them writes NULL (supabase-js `defaultToNull`);
  *     `undefined` values are dropped like JSON drops them;
  *   - an upsert checks NOT NULL on the proposed row before it resolves the
- *     conflict, so a partial upsert payload fails as it does in Postgres.
+ *     conflict, so a partial upsert payload fails as it does in Postgres;
+ *   - salary_run_employees.updated_at is stamped on insert and on every
+ *     update of the row, changed or not (UPDATED_AT_TABLES);
+ *   - approve_salary_run moves a run to approved only while no
+ *     calculation's save holds it and its roster is the one the approval
+ *     checked, and begin_salary_run_save holds a draft whose roster is as
+ *     read with a new save token (FUNCTIONS, the migrations' own rules);
+ *   - a write to a run's roster rows or payslip lines that names a hold in
+ *     its x-accounted-salary-run-open header is refused ('refuse') or left
+ *     out ('skip') for a row whose run is past review, a payslip line held
+ *     that way clears its roster row's calculation, and a write that names a
+ *     save in x-accounted-salary-save is refused once the run's save token
+ *     is another (OPEN_RUN_HOLD_TABLES, the salary_run_employees_while_open
+ *     and salary_line_items_while_open triggers).
  *
  * Every executed statement is recorded in `queries`, which is what the
  * query-count measurements read.
@@ -54,6 +67,9 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     },
     salary_runs: { table: 'salary_runs', kind: 'one', localKey: 'salary_run_id', foreignKey: 'id' },
   },
+  salary_runs: {
+    salary_run_employees: { table: 'salary_run_employees', kind: 'many', localKey: 'id', foreignKey: 'salary_run_id' },
+  },
   salary_line_items: {
     salary_run_employees: {
       table: 'salary_run_employees',
@@ -77,7 +93,21 @@ const NOT_NULL: Record<string, string[]> = {
   salary_line_items: ['salary_run_employee_id', 'company_id', 'item_type', 'description', 'amount'],
 }
 
+/**
+ * Tables whose updated_at Postgres keeps: NOT NULL DEFAULT now(), and a BEFORE
+ * UPDATE trigger that stamps every updated row whether or not a value changed
+ * (sre_updated_at, 20260414120000_salary_module.sql). The calculation saves a
+ * roster row only while its updated_at is the one it read, so the fake keeps
+ * it as well, from a clock that moves on with every stamp.
+ */
+const UPDATED_AT_TABLES = new Set(['salary_run_employees'])
+
 const MAX_ROWS = 1000
+
+/** Tables whose writes a request can hold to their run being before approval (lib/salary/open-run.ts). */
+const OPEN_RUN_HOLD_TABLES = new Set(['salary_run_employees', 'salary_line_items'])
+const OPEN_RUN_HEADER = 'x-accounted-salary-run-open'
+const SAVE_HEADER = 'x-accounted-salary-save'
 
 interface SelectItem {
   kind: 'star' | 'column' | 'embed'
@@ -197,21 +227,46 @@ function wire<T>(value: T): T {
 }
 
 export interface QueryRecord {
+  /** The table, or for a function call (op 'rpc') the function's name. */
   table: string
-  op: 'select' | 'insert' | 'update' | 'upsert' | 'delete'
+  op: 'select' | 'insert' | 'update' | 'upsert' | 'delete' | 'rpc'
   rows: number
 }
 
 export interface PayrollFakeDbOptions {
-  /** Answer this statement with a database error instead of running it. */
-  failOn?: (query: { table: string; op: QueryRecord['op'] }) => boolean
-  /** Called as each statement starts: a test can change rows in between. */
-  beforeStatement?: (query: { table: string; op: QueryRecord['op'] }) => void
+  /**
+   * Answer this statement with a database error instead of running it: an
+   * injected failure for true, or the error given (PostgREST's PGRST204 for a
+   * column it does not know, say). A write's statement comes with its values.
+   */
+  failOn?: (query: {
+    table: string
+    op: QueryRecord['op']
+    values?: Row | Row[]
+  }) => boolean | { code: string; message: string }
+  /**
+   * Called as each statement starts: a test can change rows in between. A
+   * returned promise holds the statement until it settles, so another
+   * session's whole write can land at that point.
+   */
+  beforeStatement?: (query: { table: string; op: QueryRecord['op'] }) => void | Promise<void>
 }
 
 export function createPayrollFakeDb(seed: Record<string, Row[]>, options: PayrollFakeDbOptions = {}) {
+  let ticks = 0
+  let saveTokens = 0
+  const now = () => new Date(Date.UTC(2026, 0, 1) + ++ticks).toISOString()
+  /** What the database's default and trigger do to updated_at. */
+  const stamp = (table: string, row: Row, written: 'inserted' | 'updated') => {
+    if (!UPDATED_AT_TABLES.has(table)) return
+    if (written === 'updated' || row.updated_at == null) row.updated_at = now()
+  }
+
   const tables: Record<string, Row[]> = {}
-  for (const [name, rows] of Object.entries(seed)) tables[name] = rows.map((row) => wire(row))
+  for (const [name, rows] of Object.entries(seed)) {
+    tables[name] = rows.map((row) => wire(row))
+    for (const row of tables[name]) stamp(name, row, 'inserted')
+  }
   const queries: QueryRecord[] = []
   let sequence = 0
   const nextId = (table: string) => {
@@ -265,6 +320,53 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
     let range: [number, number] | null = null
     let limit: number | null = null
     let single: 'single' | 'maybeSingle' | null = null
+    const headers: Record<string, string> = {}
+
+    /**
+     * The request's holds on this write's rows (the triggers): an error that
+     * refuses the whole statement, the rows a 'skip' leaves out, and the
+     * roster rows whose calculation a held payslip line clears.
+     */
+    const holds = (rows: Row[]) => {
+      const open = headers[OPEN_RUN_HEADER] === 'refuse' || headers[OPEN_RUN_HEADER] === 'skip' ? headers[OPEN_RUN_HEADER] : null
+      const save = headers[SAVE_HEADER] ?? null
+      const closed = new Set<Row>()
+      const parents = new Set<string>()
+      if (!OPEN_RUN_HOLD_TABLES.has(table) || (!open && !save)) return { error: null, closed, parents }
+      for (const row of rows) {
+        const sreId = table === 'salary_line_items' ? (row.salary_run_employee_id as string) : null
+        const runId =
+          table === 'salary_run_employees'
+            ? row.salary_run_id
+            : (tables.salary_run_employees ?? []).find((sre) => sre.id === sreId)?.salary_run_id
+        const run = (tables.salary_runs ?? []).find((candidate) => candidate.id === runId)
+        if (!run) continue
+        if (save && run.save_token !== save) {
+          return { error: { code: 'PT409', message: 'SALARY_RUN_SAVE_TAKEN_OVER', hint: null }, closed, parents }
+        }
+        if (open && run.status !== 'draft' && run.status !== 'review') {
+          if (open === 'refuse') {
+            return { error: { code: 'PT409', message: 'SALARY_RUN_NOT_OPEN', hint: run.status as string }, closed, parents }
+          }
+          closed.add(row)
+          continue
+        }
+        if (open && sreId) parents.add(sreId)
+      }
+      return { error: null, closed, parents }
+    }
+    const refused = (error: Row) => {
+      queries.push({ table, op, rows: 0 })
+      return { data: null, error }
+    }
+    /** What the line trigger does to the roster row of a held line: its calculation goes. */
+    const clearParents = (parents: Set<string>) => {
+      for (const sre of tables.salary_run_employees ?? []) {
+        if (!parents.has(sre.id as string)) continue
+        sre.calculation_breakdown = null
+        stamp('salary_run_employees', sre, 'updated')
+      }
+    }
 
     const rowMatches = (row: Row) =>
       filters.every((filter) =>
@@ -281,10 +383,13 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
     }
 
     const execute = () => {
-      options.beforeStatement?.({ table, op })
-      if (options.failOn?.({ table, op })) {
+      const failure = options.failOn?.({ table, op, ...(payload === null ? {} : { values: payload }) })
+      if (failure) {
         queries.push({ table, op, rows: 0 })
-        return { data: null, error: { code: 'XX000', message: `injected failure: ${op} ${table}` } }
+        return {
+          data: null,
+          error: failure === true ? { code: 'XX000', message: `injected failure: ${op} ${table}` } : failure,
+        }
       }
       if (op === 'select') {
         const items = selectItems ?? [{ kind: 'star' as const, name: '*' }]
@@ -317,7 +422,10 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
       }
 
       if (op === 'insert' || op === 'upsert') {
-        const proposed = proposedRows(payload as Row | Row[])
+        const allProposed = proposedRows(payload as Row | Row[])
+        const held = holds(allProposed)
+        if (held.error) return refused(held.error)
+        const proposed = allProposed.filter((row) => !held.closed.has(row))
         for (const row of proposed) {
           const violation = notNullViolation(table, row)
           if (violation) {
@@ -334,31 +442,43 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
               : undefined
           if (existing) {
             Object.assign(existing, row)
+            stamp(table, existing, 'updated')
             written.push(existing)
           } else {
             const inserted = { ...row, id: row.id ?? nextId(table) }
+            stamp(table, inserted, 'inserted')
             store.push(inserted)
             written.push(inserted)
           }
         }
+        clearParents(held.parents)
         queries.push({ table, op, rows: written.length })
         return selectItems ? shape(written.map((row) => wire(row))) : { data: null, error: null }
       }
 
       if (op === 'update') {
         const patch = wire(payload as Row)
-        const updated = store.filter(rowMatches)
-        for (const row of updated) Object.assign(row, patch)
+        const held = holds(store.filter(rowMatches))
+        if (held.error) return refused(held.error)
+        const updated = store.filter(rowMatches).filter((row) => !held.closed.has(row))
+        for (const row of updated) {
+          Object.assign(row, patch)
+          stamp(table, row, 'updated')
+        }
+        clearParents(held.parents)
         queries.push({ table, op, rows: updated.length })
         return selectItems ? shape(updated.map((row) => wire(row))) : { data: null, error: null }
       }
 
       // In place: several statements against one table may be in flight at
       // once, as against the real database.
-      const removed = store.filter(rowMatches)
+      const heldDelete = holds(store.filter(rowMatches))
+      if (heldDelete.error) return refused(heldDelete.error)
+      const removed = store.filter(rowMatches).filter((row) => !heldDelete.closed.has(row))
       for (let i = store.length - 1; i >= 0; i--) {
         if (removed.includes(store[i])) store.splice(i, 1)
       }
+      clearParents(heldDelete.parents)
       queries.push({ table, op, rows: removed.length })
       return selectItems ? shape(removed.map((row) => wire(row))) : { data: null, error: null }
     }
@@ -424,8 +544,13 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
         single = 'maybeSingle'
         return builder
       },
+      setHeader(name: string, value: string) {
+        headers[name.toLowerCase()] = value
+        return builder
+      },
       then(onFulfilled: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) {
         return Promise.resolve()
+          .then(() => options.beforeStatement?.({ table, op }))
           .then(execute)
           .then(onFulfilled, onRejected)
       },
@@ -437,16 +562,124 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
     return builder
   }
 
-  const supabase = { from } as unknown as SupabaseClient
+  /**
+   * The database functions the salary paths call, each the rule of its
+   * migration over these tables. A set-returning function answers its rows.
+   */
+  const FUNCTIONS: Record<string, (args: Row) => unknown> = {
+    // 20261213213500_approve_salary_run_as_checked.sql
+    approve_salary_run(args) {
+      const run = (tables.salary_runs ?? []).find(
+        (candidate) =>
+          candidate.id === args.p_salary_run_id &&
+          candidate.company_id === args.p_company_id &&
+          candidate.status === args.p_from_status &&
+          ['draft', 'review'].includes(args.p_from_status as string) &&
+          candidate.save_token == null,
+      )
+      if (!run) return []
+      const roster = (tables.salary_run_employees ?? []).filter(
+        (row) => row.salary_run_id === run.id && row.company_id === args.p_company_id,
+      )
+      const checkedAt = new Map(
+        ((args.p_roster ?? []) as Array<{ id: string; updated_at: string }>).map((row) => [row.id, row.updated_at]),
+      )
+      const asChecked =
+        roster.length === checkedAt.size &&
+        roster.every((row) => row.calculation_breakdown != null && checkedAt.get(row.id as string) === row.updated_at)
+      if (!asChecked) return []
+      Object.assign(run, { status: 'approved', approved_by: args.p_approved_by, approved_at: now() })
+      return [run]
+    },
+    // 20261213220000_salary_run_writes_while_open.sql: the new save token, null when refused.
+    begin_salary_run_save(args) {
+      const run = (tables.salary_runs ?? []).find(
+        (candidate) =>
+          candidate.id === args.p_salary_run_id && candidate.company_id === args.p_company_id && candidate.status === 'draft',
+      )
+      if (!run) return null
+      const roster = (tables.salary_run_employees ?? []).filter(
+        (row) => row.salary_run_id === run.id && row.company_id === args.p_company_id,
+      )
+      const readAt = new Map(
+        ((args.p_roster ?? []) as Array<{ id: string; updated_at: string }>).map((row) => [row.id, row.updated_at]),
+      )
+      if (roster.length !== readAt.size || roster.some((row) => readAt.get(row.id as string) !== row.updated_at)) return null
+      saveTokens += 1
+      run.save_token = `save-${String(saveTokens).padStart(4, '0')}`
+      return run.save_token
+    },
+    // 20261213235400_payment_orders_expense_payout.sql: the live bank
+    // payments of utlägg (expense-claim-payout-state.ts). The fixture holds
+    // no payment orders, so no claim is in one.
+    expense_claim_bank_payments() {
+      return []
+    },
+  }
+  /** The functions above that return a set of rows; the others return one value. */
+  const SET_RETURNING = new Set(['approve_salary_run', 'expense_claim_bank_payments'])
 
-  /** Stored rows of one table, as a read would return them. */
-  const rows = (table: string): Row[] => (tables[table] ?? []).map((row) => wire(row))
+  const rpc = (fn: string, args: Row = {}) => {
+    let single: 'single' | 'maybeSingle' | null = null
+    const execute = () => {
+      const failure = options.failOn?.({ table: fn, op: 'rpc' })
+      if (failure) {
+        queries.push({ table: fn, op: 'rpc', rows: 0 })
+        return { data: null, error: failure === true ? { code: 'XX000', message: `injected failure: rpc ${fn}` } : failure }
+      }
+      const call = FUNCTIONS[fn]
+      if (!call) throw new Error(`payroll-fake-db: no function ${fn}`)
+      const answer = call(wire(args))
+      if (!SET_RETURNING.has(fn)) {
+        queries.push({ table: fn, op: 'rpc', rows: answer == null ? 0 : 1 })
+        return { data: answer == null ? null : wire(answer), error: null }
+      }
+      const rows = (answer as Row[]).map((row) => wire(row))
+      queries.push({ table: fn, op: 'rpc', rows: rows.length })
+      if (!single) return { data: rows, error: null }
+      if (rows.length === 1) return { data: rows[0], error: null }
+      if (rows.length === 0 && single === 'maybeSingle') return { data: null, error: null }
+      return { data: null, error: { code: 'PGRST116', message: `expected one row, got ${rows.length}` } }
+    }
+    const builder: Record<string, unknown> = {
+      single() {
+        single = 'single'
+        return builder
+      },
+      maybeSingle() {
+        single = 'maybeSingle'
+        return builder
+      },
+      then(onFulfilled: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) {
+        return Promise.resolve()
+          .then(() => options.beforeStatement?.({ table: fn, op: 'rpc' }))
+          .then(execute)
+          .then(onFulfilled, onRejected)
+      },
+    }
+    return builder
+  }
+
+  const supabase = { from, rpc } as unknown as SupabaseClient
+
+  /**
+   * Stored rows of one table, as a read would return them, less the fake
+   * clock: what a test compares is the data, and the statements the code
+   * under test sends see updated_at as Postgres keeps it.
+   */
+  const rows = (table: string): Row[] =>
+    (tables[table] ?? []).map((row) => {
+      const copy = wire(row)
+      if (UPDATED_AT_TABLES.has(table)) delete copy.updated_at
+      return copy
+    })
 
   /** Change one stored row, as another session's write would. */
   const edit = (table: string, id: string, patch: Row) => {
     const row = (tables[table] ?? []).find((candidate) => candidate.id === id)
     if (!row) throw new Error(`payroll-fake-db: no ${table} row ${id}`)
     Object.assign(row, wire(patch))
+    stamp(table, row, 'updated')
   }
 
   return { supabase, queries, rows, edit }

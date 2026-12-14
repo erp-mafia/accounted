@@ -184,7 +184,7 @@ describe('advanceAndBookSalaryRun', () => {
     enqueueMany([
       { data: makeRun({ status: 'review' }) },
       { data: [makeSre({ employee: { ...makeSre().employee, clearing_number: null } })] },
-      { data: { id: 'run-1' } }, // review → approved
+      { data: { id: 'run-1' } }, // review → approved (approve_salary_run)
       { data: { id: 'run-1' } }, // approved → paid
       { data: BOOKING_CLAIM }, // claim_salary_run_booking
       { data: null }, // personnel category stamp
@@ -200,6 +200,11 @@ describe('advanceAndBookSalaryRun', () => {
       expect(result.data.warnings.some((w) => w.includes('Bankuppgifter saknas'))).toBe(true)
     }
     expect(createSalaryRunEntries).toHaveBeenCalledTimes(1)
+    // Approved through the move that holds to the roster this walk read and books.
+    expect(supabase.rpc).toHaveBeenCalledWith(
+      'approve_salary_run',
+      expect.objectContaining({ p_salary_run_id: 'run-1', p_from_status: 'review', p_approved_by: 'user-1' }),
+    )
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'salary_run.approved' }),
     )
@@ -278,7 +283,7 @@ describe('advanceAndBookSalaryRun', () => {
           }),
         ],
       },
-      { data: { id: 'run-1' } }, // review → approved
+      { data: { id: 'run-1' } }, // review → approved (approve_salary_run)
       { data: { id: 'run-1' } }, // approved → paid
       { data: BOOKING_CLAIM }, // claim_salary_run_booking
       { data: null }, // personnel category stamp
@@ -332,7 +337,7 @@ describe('advanceAndBookSalaryRun', () => {
     enqueueMany([
       { data: makeRun({ status: 'review' }) },
       { data: [makeSre()] },
-      { data: { id: 'run-1' } }, // review → approved
+      { data: { id: 'run-1' } }, // review → approved (approve_salary_run)
       { data: { id: 'run-1' } }, // approved → paid
       { data: BOOKING_CLAIM }, // claim_salary_run_booking
       { data: null }, // personnel category stamp
@@ -376,7 +381,7 @@ describe('advanceAndBookSalaryRun: a booking that does not complete', () => {
     enqueueMany([
       { data: makeRun({ status: 'review', approved_by: null, approved_at: null, paid_at: null }) },
       { data: [makeSre()] },
-      { data: { id: 'run-1' } }, // review → approved
+      { data: { id: 'run-1' } }, // review → approved (approve_salary_run)
       { data: { id: 'run-1' } }, // approved → paid
       { data: BOOKING_CLAIM }, // claim_salary_run_booking
       { data: null }, // personnel category stamp
@@ -1334,7 +1339,7 @@ describe('salary run booking with the payment date still ahead (crm#1216)', () =
     enqueueMany([
       { data: makeRun({ status: 'review', payment_date: AHEAD }) },
       { data: [makeSre()] },
-      { data: { id: 'run-1' } }, // review → approved
+      { data: { id: 'run-1' } }, // review → approved (approve_salary_run)
       { data: { id: 'run-1' } }, // approved → paid
       { data: BOOKING_CLAIM },
       { data: null },

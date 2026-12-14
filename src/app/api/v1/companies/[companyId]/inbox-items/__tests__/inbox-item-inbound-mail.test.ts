@@ -143,7 +143,7 @@ describe('GET /api/v1/companies/:companyId/inbox-items/inbound-mail', () => {
         attachment_count: 1,
         inbox_item_id: null,
         attachments: [
-          { attachment_id: 'att-1', outcome: 'duplicate', inbox_item_id: ITEM_ID, reason: 'duplicate_content', mime: null },
+          { attachment_id: 'att-1', outcome: 'duplicate', inbox_item_id: ITEM_ID, pending_operation_id: null, reason: 'duplicate_content', mime: null },
         ],
       },
     ])

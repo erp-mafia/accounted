@@ -1,10 +1,10 @@
 /**
- * A company that already sends through Kivra via another service: Kivra
- * answers the sender registration 409, Accounted asks for access to the
- * existing sender, and sending switches on when Kivra accepts, from the
- * admin's switch or the cron. Kivra's flow: POST /v2/tenant answers 409,
- * POST /v2/tenant/request_access, then GET /v2/tenant/request_access/{key}
- * until it is accepted or rejected.
+ * A company that already sends through Kivra or Billo via another service:
+ * the provider answers the sender registration 409, Accounted asks for access
+ * to the existing sender, and sending switches on when the provider accepts,
+ * from the admin's switch or the cron. The flow, the same at both: POST
+ * tenant answers 409, POST tenant/request_access, then GET
+ * tenant/request_access/{key} until it is accepted or rejected.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -183,12 +183,26 @@ describe('activateSending for a company that is a Kivra sender through another s
     expect(upsertConnection).not.toHaveBeenCalled()
   })
 
-  it('keeps a conflict that is not Kivra refusing the access request a failure to retry', async () => {
-    getDigitalMailboxProviders.mockReturnValue({ kivra: null, billo: { sender: { registerSender } } })
-    getConnection.mockResolvedValue(row({ provider: 'billo' }))
-    registerSender.mockRejectedValue(new DigitalMailboxApiError('billo', 'conflict', 'tenant registration answered 409', 409))
+  it('records a request at Billo as waiting, for a company with no Billo row yet', async () => {
+    getDigitalMailboxProviders.mockReturnValue({ kivra: null, billo: { sender: { registerSender, checkSenderRequest } } })
+    getConnection.mockResolvedValue(null)
+    writesOnto(row({ provider: 'billo', receive_state: 'off', provider_meta: {} }))
+    registerSender.mockResolvedValue({ status: 'pending', requestRef: 'req-b' })
 
     const outcome = await activateSending(service, { companyId: COMPANY, userId: 'admin-1', provider: 'billo', log })
+
+    expect(outcome.ok && summariseConnection(outcome.data).send_request).toBe('pending')
+    expect(upsertConnection.mock.calls[0]!.slice(1, 3)).toEqual([COMPANY, 'billo'])
+    expect(upsertConnection.mock.calls[0]![3]).toEqual({
+      provider_meta: { sender_request: { ref: 'req-b', status: 'pending', requested_at: expect.any(String), requested_by: 'admin-1' } },
+    })
+  })
+
+  it('keeps a conflict that is not a refused access request a failure to retry', async () => {
+    getConnection.mockResolvedValue(row())
+    registerSender.mockRejectedValue(new DigitalMailboxApiError('kivra', 'conflict', 'tenant registration answered 409', 409))
+
+    const outcome = await activateSending(service, { companyId: COMPANY, userId: 'admin-1', provider: 'kivra', log })
 
     expect(outcome).toMatchObject({ ok: false, code: 'DIGITAL_MAILBOX_PROVIDER_FAILED' })
   })

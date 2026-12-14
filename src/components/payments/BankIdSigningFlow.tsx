@@ -18,7 +18,7 @@ import { BankMark } from '@/components/banks/BankMark'
 import { PsuAuthoriserField } from '@/components/bankid/PsuAuthoriserField'
 import { normalizePsuAuthoriserId, takesPsuAuthoriserId } from '@/lib/bank-feed/psu-authoriser'
 import type { PaymentSigningReturn } from '@/lib/payments/orders/return-url'
-import { followUpDelayMs, keepsAccountHolderSigns, PAYMENT_ORDER_STATUS_BADGE, PERMANENT_SIGNING_FAILURES, saysAccountHolderSigns, signsAnew } from './payment-order-status'
+import { asksForPersonalNumber, followUpDelayMs, keepsAccountHolderSigns, PAYMENT_ORDER_STATUS_BADGE, PERMANENT_SIGNING_FAILURES, refusalAsksForNumber, saysAccountHolderSigns, signsAnew } from './payment-order-status'
 import { VerificationStateText } from './VerificationStateText'
 import { verificationStep } from '@/lib/payments/orders/readiness'
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
@@ -128,6 +128,8 @@ interface BankIdSigningFlowProps {
   orders: SigningOrderSummary[]
   /** The person has a BankID login on file (availability.signer_known); otherwise a personnummer is typed. */
   signerKnown: boolean
+  /** Payments from the paying account are signed by the company's owner alone (ownerMustSignFor): asked for a number, the flow says whose. */
+  ownerMustSign?: boolean
   /** Rendered in the footer next to the flow's own buttons (the dialog's close button). */
   closeButton: React.ReactNode
   /** Called the first time payments were sent to the bank, whatever the bank then answers. */
@@ -222,6 +224,7 @@ function resumedView(batchId: string): SigningView {
 export function BankIdSigningFlow({
   orders,
   signerKnown,
+  ownerMustSign = false,
   closeButton,
   onSentToBank,
   onStageChange,
@@ -328,8 +331,10 @@ export function BankIdSigningFlow({
   }, [])
   const total = useMemo(() => orders.reduce((sum, o) => sum + Number(o.amount), 0), [orders])
   const currency = orders[0]?.currency ?? 'SEK'
+  /** The server answered a start that it needs a number: the field is shown whatever the flow was told. */
+  const [numberRequired, setNumberRequired] = useState(false)
   // The other signatory is named by their own number, whoever holds the screen.
-  const needsPersonalNumber = !signerKnown || second !== null
+  const needsPersonalNumber = asksForPersonalNumber({ signerKnown, secondSignature: second !== null, numberRequired })
   const typedNumber = personalNumber.trim() || null
   // The paying account's bank is known by name here: Nordea gets the optional
   // Corporate Netbank logon id, sent with each call of this signing, never kept.
@@ -344,6 +349,21 @@ export function BankIdSigningFlow({
   }
   const psuAuthoriserField = asksPsuAuthoriserId && (
     <PsuAuthoriserField value={psuAuthoriserId} onChange={setPsuAuthoriserId} invalid={psuAuthoriserIdInvalid} disabled={busy} />
+  )
+  // The personnummer field: on the method step when the flow asks (needsPersonalNumber), and on the retry
+  // of a signing the server refused for a number (numberRequired), which keeps its signing as the target.
+  const personalNumberField = (
+    <label className="block space-y-2 text-[13px]">
+      <span className="text-muted-foreground">{t(second ? 'second_signer_personal_number_label' : 'personal_number_label')}</span>
+      <Input
+        inputMode="numeric"
+        autoComplete="off"
+        value={personalNumber}
+        onChange={(e) => setPersonalNumber(e.target.value)}
+        placeholder="ÅÅÅÅMMDD-NNNN"
+        className="w-[200px] tabular-nums"
+      />
+    </label>
   )
 
   const fail = useCallback(
@@ -422,6 +442,12 @@ export function BankIdSigningFlow({
         }
         return
       }
+      // Asked for a number it did not ask for: back to the step with the field,
+      // the signing kept, so a retry of a BankID that ended unsigned stays one.
+      if (refusalAsksForNumber(code)) {
+        setNumberRequired(true)
+        setStage('method')
+      }
       const overCap = allowanceRefusalOf(error)
       if (overCap) setAllowance(overCap)
       else if (code === 'PAYMENT_COMPANY_VERIFICATION_REQUIRED') {
@@ -474,6 +500,8 @@ export function BankIdSigningFlow({
       adoptMethod(chosen, view)
       applyView(view)
     } catch (error) {
+      // Asked for a number it did not ask for: the field shows on this retry, which keeps its signing.
+      if (refusalAsksForNumber(error instanceof PaymentsClientError ? error.code : null)) setNumberRequired(true)
       const overCap = allowanceRefusalOf(error)
       // The bank takes no more BankID on the payments: the same start would only be refused again.
       const left = signingOfRefusedStart(error)
@@ -700,19 +728,8 @@ export function BankIdSigningFlow({
           {t('sign_summary', { count: orders.length, total: formatCurrency(total, currency) })}
           {!isKronorCurrency(currency) && <> {t('sign_abroad_note')}</>}
         </p>
-        {needsPersonalNumber && (
-          <label className="block space-y-2 text-[13px]">
-            <span className="text-muted-foreground">{t(second ? 'second_signer_personal_number_label' : 'personal_number_label')}</span>
-            <Input
-              inputMode="numeric"
-              autoComplete="off"
-              value={personalNumber}
-              onChange={(e) => setPersonalNumber(e.target.value)}
-              placeholder="ÅÅÅÅMMDD-NNNN"
-              className="w-[200px] tabular-nums"
-            />
-          </label>
-        )}
+        {needsPersonalNumber && ownerMustSign && !second && <p className="text-[13px] leading-relaxed">{t('signing_account_holder_signs')}</p>}
+        {needsPersonalNumber && personalNumberField}
         {psuAuthoriserField}
         {second && canSendLink && (
           <p className="text-xs text-muted-foreground">
@@ -839,6 +856,12 @@ export function BankIdSigningFlow({
               <AttnLine>
                 {permanent && failure ? (providerCodeText(t, failure) ?? t('signing_failed_permanent', { code: failure })) : (providerCodeText(t, failure) ?? t('signing_failed'))}
               </AttnLine>
+            )}
+            {signableAgain && numberRequired && (
+              <div className="space-y-2 text-left">
+                {ownerMustSign && !second && <p className="text-[13px] leading-relaxed">{t('signing_account_holder_signs')}</p>}
+                {personalNumberField}
+              </div>
             )}
             {signableAgain && psuAuthoriserField && <div className="text-left">{psuAuthoriserField}</div>}
             {signableAgain && redirect && (

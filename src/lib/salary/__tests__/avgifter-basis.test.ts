@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { declaredAvgifterForRun } from '@/lib/salary/declared-avgifter'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { generateAvgifterBasis } from '../avgifter-basis'
 
 const h = vi.hoisted(() => ({ rows: [] as unknown[] }))
@@ -94,6 +95,32 @@ describe('generateAvgifterBasis', () => {
     const { rows } = await report()
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ category: 'standard', basis: 60000, amount: 18852, employeeCount: 2 })
+  })
+})
+
+describe('generateAvgifterBasis: regionalt stöd', () => {
+  it('takes off the avdrag for the employees the run names, and asks for whose each row is', async () => {
+    const run = {
+      ...RUN,
+      calculation_params: { ...PARAMS, salary_regional_support: true, salary_regional_support_employee_ids: ['inside'] },
+    }
+    let selected = ''
+    const builder: Record<string, unknown> = {}
+    for (const method of ['eq', 'order', 'range']) builder[method] = () => builder
+    builder.select = (columns: string) => {
+      selected = columns
+      return builder
+    }
+    vi.mocked(fetchAllRows).mockImplementationOnce(async (query) => {
+      void query({ from: 0, to: 999 })
+      return [
+        row({ id: 'a', employee_id: 'inside', salary_run: run }),
+        row({ id: 'b', employee_id: 'outside', salary_run: run }),
+      ] as never
+    })
+    const { totals } = await generateAvgifterBasis({ from: () => builder } as unknown as SupabaseClient, 'c', 2026)
+    expect(totals).toEqual({ totalBasis: 60000, totalAmount: 18852 - 3000, regionalSupportDeduction: 3000 })
+    expect(selected).toMatch(/\bemployee_id\b/)
   })
 })
 

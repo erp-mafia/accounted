@@ -141,6 +141,43 @@ describe.each([
   })
 })
 
+/**
+ * The create drawer (Ny kund, Ny leverantör, Ny artikel, a manual bank row,
+ * an invite, a dimension value) and the customer card's edit dialog threw a
+ * half-filled form away on a stray Escape or a click on the veil. Both now
+ * hold Escape and the outside click once something changed, and close on
+ * them while untouched, as before; the X (and Avbryt) always close.
+ */
+describe.each([
+  ['CreateDrawer', '../create-drawer.tsx'],
+  ['EditCustomerDialog', '../../customers/EditCustomerDialog.tsx'],
+])('%s Escape and outside-click wiring', (_name, path) => {
+  const source = readFileSync(join(__dirname, path), 'utf8')
+
+  it('tracks edits since it opened around the form', () => {
+    expect(source).toContain('useEditedSinceOpen()')
+    expect(source).toContain('<div className="contents" {...editProps}>')
+  })
+
+  it('holds Escape once something changed', () => {
+    expect(source).toContain('onEscapeKeyDown={(e) => holdEscapeWhileUnsaved(e, edited())}')
+  })
+
+  it('holds a click outside once something changed, and only then', () => {
+    expect(source).toMatch(/onInteractOutside=\{\(e\) => \{\s*if \(edited\(\)\) e\.preventDefault\(\)\s*\}\}/)
+    expect(source).not.toContain('onInteractOutside={(e) => e.preventDefault()}')
+    expect(source).not.toContain('onPointerDownOutside')
+  })
+})
+
+describe('CreateDrawer close buttons', () => {
+  const source = readFileSync(join(__dirname, '../create-drawer.tsx'), 'utf8')
+
+  it('closes on Avbryt whatever was typed', () => {
+    expect(source).toContain('onClick={() => onOpenChange(false)}')
+  })
+})
+
 describe('NewJournalEntryDialog Escape wiring', () => {
   const source = readFileSync(
     join(__dirname, '../../bookkeeping/NewJournalEntryDialog.tsx'),

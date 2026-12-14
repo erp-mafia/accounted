@@ -51,6 +51,7 @@ const row = (overrides: Partial<ListAttestRow> = {}): ListAttestRow => ({
   total_sek: null,
   exchange_rate: null,
   due_date: '2026-12-15',
+  supplier_id: 'sup-1',
   ...overrides,
 })
 
@@ -86,6 +87,18 @@ describe('listAttestOf', () => {
 
   it('says an invoice below the threshold needs no attest', () => {
     expect(listAttestOf(company(), row({ total: 999 }))).toEqual({ kind: 'below_threshold' })
+  })
+
+  it('says the policy asks no attest for a supplier set to never, not that it is below the threshold', () => {
+    const policy: AttestPolicy = { ...POLICY, supplier_rules: { 'sup-1': 'never' } }
+    expect(listAttestOf(company({ policy }), row({ total: 90000 }))).toEqual({ kind: 'supplier_never' })
+    expect(listAttestOf(company({ policy }), row({ total: 999 }))).toEqual({ kind: 'supplier_never' })
+    expect(listAttestLine({ kind: 'supplier_never' }, 'registered')?.waits).toBe(false)
+  })
+
+  it('waits on a supplier set to always, below the threshold too', () => {
+    const policy: AttestPolicy = { ...POLICY, supplier_rules: { 'sup-1': 'always' } }
+    expect(listAttestOf(company({ policy }), row({ total: 100 }))).toEqual({ kind: 'waiting', on: ['kim', 'robin'] })
   })
 
   it('says who rejected it while the rejection is the latest decision', () => {

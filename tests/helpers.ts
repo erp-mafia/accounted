@@ -950,6 +950,32 @@ export function createTableMockSupabase(
 }
 
 /**
+ * The tables with the view imported_entries added as the database derives it
+ * (migration 20261214000500): the journal_entries of source_type 'import',
+ * each with the mailed_file of its batch in sie_imports, null without one.
+ * A view row reads every other column through its verifikat, so a test that
+ * changes a verifikat changes the view too, and journal_entries itself gets
+ * no mailed_file: a filter on the wrong table finds nothing. An sie_imports
+ * row without mailed_file gets the column's default, false. For
+ * createRowsMockSupabase.
+ */
+export function withImportedEntries(
+  tables: Record<string, Record<string, unknown>[]>,
+): Record<string, Record<string, unknown>[]> {
+  const batches = new Map<unknown, Record<string, unknown>>()
+  for (const batch of tables.sie_imports ?? []) {
+    batch.mailed_file ??= false
+    batches.set(batch.id, batch)
+  }
+  const imported = (tables.journal_entries ?? [])
+    .filter((entry) => entry.source_type === 'import')
+    .map((entry) => Object.create(entry, {
+      mailed_file: { value: batches.get(entry.import_batch_id)?.mailed_file ?? null, enumerable: true },
+    }) as Record<string, unknown>)
+  return { ...tables, imported_entries: imported }
+}
+
+/**
  * createTableMockSupabase answering from rows: every read applies the chain's
  * eq/neq/in/lt/lte/gt/gte/is/contains/or/order/limit/range to the table's rows, so a door gets what
  * a real query would return whichever way it asks. For a test of a rule across
@@ -1025,6 +1051,9 @@ export function createRowsMockSupabase(
         // .not(column, 'in', '(a,b)'): PostgREST's list form.
         const listed = String(args[2]).replace(/^\(|\)$/g, '').split(',')
         out = out.filter((row) => !listed.includes(String(row[column])))
+      } else if (method === 'not' && args[1] === 'is' && args[2] === true) {
+        // .not(column, 'is', true): IS NOT TRUE, which a NULL passes.
+        out = out.filter((row) => row[column] !== true)
       }
       else if (method === 'lt') out = out.filter((row) => String(row[column]) < String(value))
       else if (method === 'lte') out = out.filter((row) => String(row[column]) <= String(value))
@@ -1110,6 +1139,23 @@ export function isIdempotencyClaim(call: { table: string; method?: string; args?
 /** The `rpc` calls a route made itself: every call but the idempotency claim. */
 export function routeRpcCalls(rpc: { mock: { calls: unknown[][] } }): unknown[][] {
   return rpc.mock.calls.filter(([name]) => name !== IDEMPOTENCY_CLAIM_RPC)
+}
+
+/**
+ * The read RPCs a route's preview reaches: STABLE SQL that writes nothing, so
+ * "the route wrote nothing" leaves them out too. expense_claim_bank_payments
+ * is which utlägg a bank payment holds (lib/salary/expense-claim-payout-state.ts).
+ */
+export const ROUTE_READ_RPCS: ReadonlySet<string> = new Set(['expense_claim_bank_payments'])
+
+/** A recorded rpc call that only reads, in the hand-rolled shape (name first). */
+export function isRouteReadRpc(call: { args?: unknown[] }): boolean {
+  return ROUTE_READ_RPCS.has(String(call.args?.[0]))
+}
+
+/** The `rpc` calls a route made that could write: no idempotency claim, no read. */
+export function routeWriteRpcCalls(rpc: { mock: { calls: unknown[][] } }): unknown[][] {
+  return routeRpcCalls(rpc).filter(([name]) => !ROUTE_READ_RPCS.has(String(name)))
 }
 
 /**
@@ -1371,6 +1417,18 @@ export function testRoutes(extension: Extension): TestExtensionRoute[] {
 // ============================================================
 // Payment files: the paying account
 // ============================================================
+
+/**
+ * A Swedish IBAN at a bank, told by its three-digit bank code, over a made-up
+ * account number. The check digits are worked out here (ISO 7064 mod 97-10,
+ * SE as 2814), so no valid account number is written in a test
+ * (check:guards, identity-in-tests).
+ */
+export function makeSwedishIban(bankCode: string, accountNumber = '1234567890'): string {
+  const bban = `${bankCode}${accountNumber.padStart(17, '0')}`
+  const checkDigits = 98 - Number(BigInt(`${bban}281400`) % BigInt(97))
+  return `SE${String(checkDigits).padStart(2, '0')}${bban}`
+}
 
 /**
  * A cash account as the payment-file rule reads it (lib/payments/

@@ -95,6 +95,8 @@ export const ACCOUNT_ROLES = [
    * for a sale until its payout reaches the bank.
    */
   'payment_provider_balance',
+  /** Exercise and wellness the employer pays for its staff (in Sweden friskvård). */
+  'staff_wellness',
 ] as const
 
 export type AccountRole = (typeof ACCOUNT_ROLES)[number]

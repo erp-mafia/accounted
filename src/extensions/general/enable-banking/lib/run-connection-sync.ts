@@ -35,7 +35,8 @@ import { chunk } from '@/lib/utils'
 import type { Transaction } from '@/types'
 import { syncAccountTransactions, type IngestFn, type SyncOptions, type SyncResult } from './sync'
 import type { StoredAccount } from '../types'
-import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { mailedFileSyncOverlap } from '@/lib/bookkeeping/imported-entries'
 
 const errorLog = createLogger('enable-banking/run-connection-sync')
 
@@ -117,7 +118,7 @@ export async function runConnectionSync(input: ConnectionSyncInput): Promise<Con
   const { supabase, companyId, userId, connection, accounts, fromDate, toDate, log } = input
   const rawInsertOnly = input.rawInsertOnly === true
 
-  const { data: sieImport, error: sieOverlapError } = await whereSieImportInPlace(
+  const { data: sieImport, error: sieOverlapError } = await whereMigrationImportInPlace(
     supabase
       .from('sie_imports')
       .select('id')
@@ -137,11 +138,23 @@ export async function runConnectionSync(input: ConnectionSyncInput): Promise<Con
       message: sieOverlapError.message,
     })
   }
-  const sieOverlap = Boolean(sieImport) || Boolean(sieOverlapError)
+  // A mailed SIE file is no migration (whereMigrationImportInPlace leaves its
+  // import out), but its verifikat on these accounts in the window may book
+  // the rows read now: the same suppression and sweep, for that window only.
+  const mailedOverlap = !sieImport && !sieOverlapError &&
+    await mailedFileSyncOverlap(supabase, companyId, accounts.map((a) => a.ledger_account), { fromDate, toDate }, errorLog)
+  const sieOverlap = Boolean(sieImport) || Boolean(sieOverlapError) || mailedOverlap
   if (sieImport) {
     log.info('SIE import overlap detected: suppressing auto-categorization', {
       connectionId: connection.id,
       sieImportId: sieImport.id,
+      fromDate,
+      toDate,
+    })
+  }
+  if (mailedOverlap) {
+    log.info('mailed SIE file overlap detected: suppressing auto-categorization', {
+      connectionId: connection.id,
       fromDate,
       toDate,
     })

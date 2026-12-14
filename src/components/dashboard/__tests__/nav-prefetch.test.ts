@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import { isCurrentPageHref, shouldWarmNavRoute } from '../nav-prefetch'
+import { NAV_LINK_BUSY_CLASS, navRowClass } from '../nav-row-class'
 
 describe('shouldWarmNavRoute', () => {
   it('warms other internal routes, ignoring query and hash', () => {
@@ -52,6 +53,46 @@ describe('NavLink refreshes the page already showing', () => {
     expect(source).toMatch(/onClick\?\.\(e\)/)
     expect(source).toMatch(/isCurrentPageHref\(href, window\.location\.pathname, window\.location\.search\)/)
     expect(source).toMatch(/router\.refresh\(\)/)
+  })
+})
+
+describe('a menu link answers its click while the page loads or refreshes', () => {
+  const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '..', file), 'utf8')
+
+  it('marks itself pending from inside the Link, where useLinkStatus can read it', () => {
+    const source = read('NavLink.tsx')
+    const open = source.indexOf('<IntentLink')
+    const mark = source.indexOf('<NavLinkPending />')
+    const close = source.indexOf('</IntentLink>')
+    expect(open).toBeGreaterThan(-1)
+    expect(mark).toBeGreaterThan(open)
+    expect(close).toBeGreaterThan(mark)
+    expect(source).toContain('const { pending } = useLinkStatus()')
+    expect(source).toContain('data-nav-pending')
+  })
+
+  it('dims on either, after 150ms so a fast page change never flickers', () => {
+    const tokens = NAV_LINK_BUSY_CLASS.split(' ')
+    for (const token of [
+      'data-[refreshing]:opacity-50',
+      'data-[refreshing]:delay-150',
+      'has-[[data-nav-pending]]:opacity-50',
+      'has-[[data-nav-pending]]:delay-150',
+      'duration-150',
+    ]) {
+      expect(tokens).toContain(token)
+    }
+    expect(NAV_LINK_BUSY_CLASS).toMatch(/transition-\[[^\]]*opacity[^\]]*\]/)
+  })
+
+  it('is the one look of the sidebar rows, the rail rows and the phone tab bar', () => {
+    for (const active of [true, false]) {
+      const row = navRowClass(active).split(' ')
+      for (const token of NAV_LINK_BUSY_CLASS.split(' ')) expect(row).toContain(token)
+    }
+    expect(navRowClass(false, { disabled: true })).not.toContain('opacity-50')
+    expect(read('ShellRail.tsx')).toMatch(/const RAIL_ROW_CLASS = cn\([^)]*NAV_LINK_BUSY_CLASS/)
+    expect(read('DashboardNav.tsx')).toContain("cn(NAV_LINK_BUSY_CLASS, item.active ? 'text-strong' : 'text-muted-foreground')")
   })
 })
 

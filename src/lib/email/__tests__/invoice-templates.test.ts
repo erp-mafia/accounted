@@ -10,6 +10,7 @@ import {
   invoiceEmailMessage,
 } from '../invoice-templates'
 import { makeCustomer, makeInvoice, makeCompanySettings } from '@/tests/helpers'
+import type { PrintedInvoice } from '@/types'
 
 const company = makeCompanySettings({
   company_name: 'Acme AB',
@@ -505,6 +506,74 @@ describe('invoice email templates', () => {
       expect(
         invoiceEmailMessage({ invoice: numbered, customer: svCustomer, company, overrides: { body: 'Faktura {fakturanummer} bifogad.' } }),
       ).toBe('Faktura F-2026-7 bifogad.')
+    })
+  })
+
+  // An order confirmation is not a payment request either: the mail names the
+  // order, the delivery it asks for and its sum.
+  describe('order confirmation (orderbekräftelse)', () => {
+    const confirmation: PrintedInvoice = {
+      ...makeInvoice({
+        invoice_number: 'OR-7',
+        invoice_date: '2026-09-02',
+        due_date: '2026-09-02',
+        delivery_date: '2026-09-20',
+        currency: 'SEK',
+        total: 12500,
+      }),
+      document_type: 'order_confirmation',
+    }
+    const svCustomer = makeCustomer({ name: 'Kund AB', customer_type: 'swedish_business', email: 'kund@example.se', language: 'sv' })
+    const enCustomer = makeCustomer({ name: 'Buyer Ltd', customer_type: 'swedish_business', email: 'buyer@example.com', language: 'en' })
+    const sv = { invoice: confirmation, customer: svCustomer, company, replyTo: 'order@acme.se' }
+
+    it('is named an order confirmation in the subject, in both languages', () => {
+      expect(generateInvoiceEmailSubject(sv)).toBe('Orderbekräftelse OR-7 från Acme AB')
+      expect(generateInvoiceEmailSubject({ ...sv, customer: enCustomer })).toBe('Order confirmation OR-7 from Acme AB')
+    })
+
+    it('states the order and asks for no payment, in the HTML and the text alike', () => {
+      for (const mail of [generateInvoiceEmailHtml(sv), generateInvoiceEmailText(sv)]) {
+        expect(mail).toContain('Tack för din beställning! Bifogat hittar du vår orderbekräftelse.')
+        expect(mail).toContain('Ordernummer:')
+        expect(mail).toContain('Orderdatum:')
+        expect(mail).toContain('Önskad leverans:')
+        expect(mail).toContain('2026-09-20')
+        expect(mail).toContain('Summa:')
+        expect(mail).toContain('Har du frågor om ordern?')
+        expect(mail).not.toContain('Förfallodatum')
+        expect(mail).not.toContain('Att betala')
+        expect(mail).not.toContain('Betalningsinformation')
+        expect(mail).not.toContain('faktura')
+      }
+    })
+
+    it('leaves out the seller\'s VAT number, as its PDF does; the quote keeps it', () => {
+      const seller = makeCompanySettings({ company_name: 'Acme AB' })
+      const quote: PrintedInvoice = { ...confirmation, document_type: 'quote' }
+      for (const generate of [generateInvoiceEmailHtml, generateInvoiceEmailText]) {
+        expect(generate({ ...sv, company: seller })).not.toContain(seller.vat_number)
+        expect(generate({ ...sv, company: seller, invoice: quote })).toContain(seller.vat_number)
+      }
+    })
+
+    it('leaves the delivery row out of an order without one', () => {
+      const noDelivery = { ...sv, invoice: { ...confirmation, delivery_date: null } }
+      for (const mail of [generateInvoiceEmailHtml(noDelivery), generateInvoiceEmailText(noDelivery)]) {
+        expect(mail).not.toContain('Önskad leverans')
+        expect(mail).not.toContain('Förfallodatum')
+      }
+    })
+
+    it('takes this send\'s own text, never the company\'s invoice texts', () => {
+      const own = makeCompanySettings({
+        company_name: 'Acme AB',
+        invoice_email_texts: { sv: { subject: 'Faktura från oss', body: 'Här är fakturan.' } },
+      })
+      expect(generateInvoiceEmailSubject({ ...sv, company: own })).toBe('Orderbekräftelse OR-7 från Acme AB')
+      expect(invoiceEmailMessage({ ...sv, company: own })).toBe('Tack för din beställning! Bifogat hittar du vår orderbekräftelse.')
+      expect(generateInvoiceEmailText({ ...sv, company: own, overrides: { body: 'Vi har tagit emot ordern.' } }))
+        .toContain('Vi har tagit emot ordern.')
     })
   })
 
@@ -1113,5 +1182,106 @@ describe('resend copy (crm#1339)', () => {
     expect(generateInvoiceEmailSubject(data)).toBe('Faktura 1042 från Acme AB')
     expect(generateInvoiceEmailHtml(data)).not.toContain('kopia')
     expect(generateInvoiceEmailText(data)).not.toContain('kopia')
+  })
+})
+
+describe('plain invoice email (invoice_email_simple)', () => {
+  const customer = makeCustomer({ name: 'Erik Andersson', customer_type: 'individual', email: 'erik@example.se', language: 'sv' })
+  const simple = makeCompanySettings({
+    ...company,
+    bankgiro: '123-4567',
+    invoice_email_simple: true,
+    invoice_email_texts: { sv: { body: 'Se bifogad faktura.' } },
+  })
+  const data = { invoice, customer, company: simple, replyTo: 'faktura@example.se' }
+
+  // What the customer reads: tags dropped, whitespace collapsed.
+  const read = (html: string) =>
+    html.replace(/<head>[\s\S]*<\/head>/, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+
+  it('is only the greeting, the message, the sign-off and the company details', () => {
+    expect(read(generateInvoiceEmailHtml(data))).toBe(
+      'Hej Erik, Se bifogad faktura. Med vänliga hälsningar, Acme AB Org.nr: 556677-8899 | VAT: SE556677889901 | Innehar F-skattsedel',
+    )
+    expect(generateInvoiceEmailText(data)).toBe(
+      'Hej Erik,\n\nSe bifogad faktura.\n\nMed vänliga hälsningar,\nAcme AB\n\nOrg.nr: 556677-8899 | VAT: SE556677889901 | Innehar F-skattsedel\n',
+    )
+  })
+
+  it('has one font, one text size and one text colour, and no table or heading', () => {
+    const html = generateInvoiceEmailHtml(data)
+    expect(html.match(/font-family:/g)).toHaveLength(1)
+    expect(html.match(/font-size:/g)).toHaveLength(1)
+    expect(html.match(/[^-]color:/g)).toHaveLength(1)
+    expect(html).not.toMatch(/<table|<h1|<h2|text-align/)
+  })
+
+  it('keeps the subject and follows the customer language', () => {
+    expect(generateInvoiceEmailSubject(data)).toBe('Faktura 1042 från Acme AB')
+    const english = { ...data, customer: makeCustomer({ ...customer, language: 'en' }) }
+    const html = generateInvoiceEmailHtml(english)
+    expect(html).toContain('<html lang="en">')
+    expect(read(html)).toContain('Hi Erik, Thank you for your business. Attached you will find your invoice. Kind regards, Acme AB')
+  })
+
+  it('keeps the pay-online button of an invoice with a payment link, with the link escaped', () => {
+    const linked = { ...data, invoice: makeInvoice({ ...invoice, payment_link_url: 'https://pay.example.com/x?a=1&b="2"' }) }
+    const html = generateInvoiceEmailHtml(linked)
+    expect(html).toContain('href="https://pay.example.com/x?a=1&amp;b=&quot;2&quot;"')
+    expect(html).toContain('Betala online')
+    expect(generateInvoiceEmailText(linked)).toContain('Betala online: https://pay.example.com/x?a=1&b="2"')
+  })
+
+  it('never asks the customer of an Autogiro invoice to pay online', () => {
+    const debited = {
+      ...data,
+      invoice: makeInvoice({ ...invoice, autogiro_payer_number: '556677', payment_link_url: 'https://pay.example.com/x' }),
+    }
+    for (const email of [generateInvoiceEmailHtml(debited), generateInvoiceEmailText(debited)]) {
+      expect(email).not.toContain('Betala online')
+      expect(email).not.toContain('pay.example.com')
+    }
+  })
+
+  it('leaves out a sole trader\'s number when the company hides it from private customers', () => {
+    const soleTrader = { ...simple, entity_type: 'enskild_firma' as const, org_number: '900101-1234', vat_registered: false, vat_number: null }
+    const hidden = { ...data, company: makeCompanySettings({ ...soleTrader, invoice_show_org_number: false }) }
+    const shown = { ...data, company: makeCompanySettings({ ...soleTrader, invoice_show_org_number: true }) }
+    for (const generate of [generateInvoiceEmailHtml, generateInvoiceEmailText]) {
+      expect(generate(shown)).toContain('900101-1234')
+      expect(generate(hidden)).not.toContain('900101-1234')
+    }
+  })
+
+  it('uses the text typed for this send, and escapes it', () => {
+    const typed = { ...data, overrides: { body: 'Hej igen <b>du</b>\nRad 2' } }
+    expect(generateInvoiceEmailHtml(typed)).toContain('Hej igen &lt;b&gt;du&lt;/b&gt;<br>Rad 2')
+  })
+
+  it('still says that a resend is a copy', () => {
+    const copy = { ...data, copyOf: { sentAt: '2026-05-23T10:00:00Z' } }
+    const notice = 'Det här är en kopia av faktura 1042 som skickades 2026-05-23.'
+    expect(read(generateInvoiceEmailHtml(copy))).toContain(`Hej Erik, ${notice} Se bifogad faktura.`)
+    expect(generateInvoiceEmailText(copy)).toContain(notice)
+  })
+
+  it('leaves credit notes, quotes, proformas and delivery notes as they are', () => {
+    const full = makeCompanySettings({ ...simple, invoice_email_simple: false })
+    const others = [
+      makeInvoice({ ...invoice, credited_invoice_id: 'inv-orig' }),
+      ...(['quote', 'proforma', 'delivery_note'] as const).map((document_type) => makeInvoice({ ...invoice, document_type })),
+    ]
+    for (const other of others) {
+      expect(generateInvoiceEmailHtml({ ...data, invoice: other })).toBe(generateInvoiceEmailHtml({ ...data, invoice: other, company: full }))
+      expect(generateInvoiceEmailText({ ...data, invoice: other })).toBe(generateInvoiceEmailText({ ...data, invoice: other, company: full }))
+    }
+  })
+
+  it('sends the full email when the setting is off or not read yet', () => {
+    for (const value of [false, undefined]) {
+      const html = generateInvoiceEmailHtml({ ...data, company: makeCompanySettings({ ...simple, invoice_email_simple: value }) })
+      expect(html).toContain('Betalningsinformation')
+      expect(html).toContain('Att betala:')
+    }
   })
 })

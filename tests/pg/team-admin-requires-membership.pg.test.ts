@@ -42,6 +42,8 @@ async function countOf(sql: string, params: unknown[]): Promise<number> {
 }
 
 const RLS_REFUSAL = { code: '42501', message: expect.stringMatching(/row-level security/) }
+// No session adds a team member, an owner's or an admin's either (members-added-by-the-server.pg.test.ts).
+const MEMBER_REFUSAL = { code: '42501' }
 
 interface Seeded {
   teamId: string
@@ -160,7 +162,7 @@ describe('a team creator who is not a member', () => {
         s.teamId,
         s.creatorId,
       ]),
-    ).rejects.toMatchObject(RLS_REFUSAL)
+    ).rejects.toMatchObject(MEMBER_REFUSAL)
 
     expect(
       await countOf(`SELECT 1 FROM public.team_members WHERE team_id = $1 AND user_id = $2`, [s.teamId, s.creatorId]),
@@ -186,7 +188,7 @@ describe('a team creator who is not a member', () => {
         teamId,
         creatorId,
       ]),
-    ).rejects.toMatchObject(RLS_REFUSAL)
+    ).rejects.toMatchObject(MEMBER_REFUSAL)
     expect(await countOf(`SELECT 1 FROM public.team_members WHERE team_id = $1`, [teamId])).toBe(0)
   })
 
@@ -268,33 +270,6 @@ describe('team members keep their access', () => {
           expect({ table, seen: (seen.rowCount ?? 0) > 0 }).toEqual({ table, seen: true })
         }
       })
-    }
-  })
-
-  it("the owner and an admin add a new admin, who becomes admin of the team's live client", async () => {
-    // The positive control for the refused self-insert above: the same
-    // INSERT passes the policy for a real owner or admin, and the INSERT
-    // sync still copies the new admin into the team's companies.
-    const s = await seedByra()
-    for (const inserterId of [s.ownerId, s.adminId]) {
-      const newAdminId = await insertAuthUser()
-      expect(
-        await commitAs(inserterId, `INSERT INTO public.team_members (team_id, user_id, role) VALUES ($1, $2, 'admin')`, [
-          s.teamId,
-          newAdminId,
-        ]),
-      ).toBe(1)
-
-      const { rows: teamRows } = await getPool().query<{ role: string }>(
-        `SELECT role FROM public.team_members WHERE team_id = $1 AND user_id = $2`,
-        [s.teamId, newAdminId],
-      )
-      expect(teamRows).toEqual([{ role: 'admin' }])
-      const { rows: companyRows } = await getPool().query<{ role: string; source: string }>(
-        `SELECT role, source FROM public.company_members WHERE company_id = $1 AND user_id = $2`,
-        [s.companyId, newAdminId],
-      )
-      expect(companyRows).toEqual([{ role: 'admin', source: 'team' }])
     }
   })
 

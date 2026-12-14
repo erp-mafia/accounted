@@ -12,6 +12,7 @@ import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-
 import type { ErrorLocale } from '@/lib/errors/get-error-message'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import {
+  AGI_CONTACT_LIMITS,
   agiCompanyFieldColumn,
   type AgiCompanyField,
   type AgiCompanyFieldColumn,
@@ -25,11 +26,15 @@ const FIELD_LABEL_KEY = {
   'e-post': 'fix_contact_email_label',
 } as const satisfies Record<AgiCompanyField, string>
 
-const FIELD_INPUT: Record<AgiCompanyField, { type: string; autoComplete: string; inputMode?: 'tel' | 'email' | 'numeric' }> = {
+// The contact fields stop at the length Skatteverket's schema takes.
+const FIELD_INPUT: Record<
+  AgiCompanyField,
+  { type: string; autoComplete: string; inputMode?: 'tel' | 'email' | 'numeric'; maxLength?: number }
+> = {
   organisationsnummer: { type: 'text', autoComplete: 'off', inputMode: 'numeric' },
-  'kontaktperson (namn)': { type: 'text', autoComplete: 'name' },
-  telefon: { type: 'tel', autoComplete: 'tel', inputMode: 'tel' },
-  'e-post': { type: 'email', autoComplete: 'email', inputMode: 'email' },
+  'kontaktperson (namn)': { type: 'text', autoComplete: 'name', maxLength: AGI_CONTACT_LIMITS.name },
+  telefon: { type: 'tel', autoComplete: 'tel', inputMode: 'tel', maxLength: AGI_CONTACT_LIMITS.phone },
+  'e-post': { type: 'email', autoComplete: 'email', inputMode: 'email', maxLength: AGI_CONTACT_LIMITS.emailMax },
 }
 
 /**
@@ -95,6 +100,7 @@ export function AgiCompanyDataFix({ fields, onSaved }: { fields: AgiCompanyField
             type={FIELD_INPUT[field].type}
             autoComplete={FIELD_INPUT[field].autoComplete}
             inputMode={FIELD_INPUT[field].inputMode}
+            maxLength={FIELD_INPUT[field].maxLength}
             spellCheck={false}
             placeholder={
               field === 'organisationsnummer'

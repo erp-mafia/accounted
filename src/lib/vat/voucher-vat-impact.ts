@@ -43,7 +43,13 @@ import {
   vatRutaContributions,
   type MomsredovisningDetection,
 } from '@/lib/reports/vat-declaration'
-import { fetchDynamicVatAccounts, type DynamicVatAccounts } from '@/lib/reports/vat-revenue-accounts'
+import {
+  dynamicVatAccountsFromRows,
+  fetchDynamicVatAccountRows,
+  fetchDynamicVatAccounts,
+  type DynamicVatAccountRow,
+  type DynamicVatAccounts,
+} from '@/lib/reports/vat-revenue-accounts'
 import { vatPeriodHolding } from '@/lib/reports/vat-settlement'
 import { filedVatPeriodsOfDates } from './filed-period-for-date'
 
@@ -265,70 +271,65 @@ function filedNote(period: VoucherVatPeriod | null): string {
     : ''
 }
 
-/**
- * The impact itself, from what the async loader read. Pure, so every branch
- * is testable without a database.
- */
-export function voucherVatDeclarationImpact(input: {
+type ImpactInput = {
   lines: readonly VoucherImpactLine[]
   entryDate: string
   isOpeningBalance: boolean
   vatPeriod: VoucherVatPeriod | null
   taxAccounts: readonly string[]
   dynamicVatAccounts?: Pick<DynamicVatAccounts, 'mappingByAccount' | 'explicitAccounts'>
-}): VoucherVatDeclarationImpact {
-  const { lines, entryDate, isOpeningBalance, vatPeriod } = input
-  const base = { status: 'ok' as const, vat_period: vatPeriod }
+  /** A storno of a posted verifikat (reverses_id set), whose momsredovisning shape the SQL reads the other way round. */
+  storno?: boolean
+}
 
+/** What the declaration reads of a verifikat: whether it counts it, why not, and the rutor it moves. */
+type VoucherDeclarationReading = Pick<VoucherVatDeclarationImpact, 'counted' | 'excluded_as' | 'rutor_change'>
+
+/**
+ * The reading itself, without the sentence that says it: what
+ * plainVouchersRutorChanges asks of thousands of verifikat at once. Pure.
+ */
+function voucherDeclarationReading(input: ImpactInput): VoucherDeclarationReading {
+  const { lines, entryDate, isOpeningBalance, vatPeriod } = input
   // An opening balance is never a shape (the SQL keeps every IB chain member
   // out of them); it counts only when it is the period's first carrier.
   if (isOpeningBalance) {
-    if (vatPeriod && entryDate <= vatPeriod.start) {
-      return {
-        ...base,
-        counted: false,
-        excluded_as: 'opening_balance',
-        rutor_change: {},
-        summary: `Ingår inte i momsdeklarationen${inPeriod(vatPeriod)}: en ingående balans på momsperiodens första dag bär bara tidigare perioder.`,
-      }
-    }
-    const change = rutorChangeOfLines(lines, input.dynamicVatAccounts)
-    return {
-      ...base,
-      counted: null,
-      excluded_as: null,
-      rutor_change: change,
-      summary: Object.keys(change).length === 0
-        ? 'Påverkar ingen ruta i momsdeklarationen.'
-        : `En ingående balans inne i momsperioden räknas i momsdeklarationen${inPeriod(vatPeriod)} bara om inget annat verifikat i perioden är daterat före den. Räknas den: ${describeChange(change)}.${filedNote(vatPeriod)}`,
-    }
+    return vatPeriod && entryDate <= vatPeriod.start
+      ? { counted: false, excluded_as: 'opening_balance', rutor_change: {} }
+      : { counted: null, excluded_as: null, rutor_change: rutorChangeOfLines(lines, input.dynamicVatAccounts) }
   }
+  const shape = momsredovisningShapeOfLines(lines, input.taxAccounts, { storno: input.storno === true })
+  return shape
+    ? { counted: false, excluded_as: shape, rutor_change: {} }
+    : { counted: true, excluded_as: null, rutor_change: rutorChangeOfLines(lines, input.dynamicVatAccounts) }
+}
 
-  const shape = momsredovisningShapeOfLines(lines, input.taxAccounts)
-  if (shape) {
-    return {
-      ...base,
-      counted: false,
-      excluded_as: shape,
-      rutor_change: {},
-      summary: shape === 'net_account_shape'
-        ? `Ingår inte i momsdeklarationen${inPeriod(vatPeriod)}: verifikatet har en rad på ett momsdeklarationskonto och en på 2650/1650 och räknas därför som momsredovisning. Ingen ruta ändras.`
-        : shape === 'tax_account_shape'
-          ? `Ingår inte i momsdeklarationen${inPeriod(vatPeriod)}: verifikatet flyttar bara moms mellan momskonton och skattekontot och räknas därför som momsredovisning. Ingen ruta ändras.`
-          : `Ingår inte i momsdeklarationen${inPeriod(vatPeriod)}: verifikatet nollställer utgående moms mot ingående moms och räknas därför som momsredovisning. Ingen ruta ändras.`,
-    }
+/** The reading in one Swedish sentence, for the approver. */
+function readingSummary(reading: VoucherDeclarationReading, vatPeriod: VoucherVatPeriod | null): string {
+  const change = reading.rutor_change
+  switch (reading.excluded_as) {
+    case 'opening_balance':
+      return `Ingår inte i momsdeklarationen${inPeriod(vatPeriod)}: en ingående balans på momsperiodens första dag bär bara tidigare perioder.`
+    case 'net_account_shape':
+      return `Ingår inte i momsdeklarationen${inPeriod(vatPeriod)}: verifikatet har en rad på ett momsdeklarationskonto och en på 2650/1650 och räknas därför som momsredovisning. Ingen ruta ändras.`
+    case 'tax_account_shape':
+      return `Ingår inte i momsdeklarationen${inPeriod(vatPeriod)}: verifikatet flyttar bara moms mellan momskonton och skattekontot och räknas därför som momsredovisning. Ingen ruta ändras.`
+    case 'moms_clearing_shape':
+      return `Ingår inte i momsdeklarationen${inPeriod(vatPeriod)}: verifikatet nollställer utgående moms mot ingående moms och räknas därför som momsredovisning. Ingen ruta ändras.`
   }
+  if (Object.keys(change).length === 0) return 'Påverkar ingen ruta i momsdeklarationen.'
+  return reading.counted === null
+    ? `En ingående balans inne i momsperioden räknas i momsdeklarationen${inPeriod(vatPeriod)} bara om inget annat verifikat i perioden är daterat före den. Räknas den: ${describeChange(change)}.${filedNote(vatPeriod)}`
+    : `Ändrar momsdeklarationen${inPeriod(vatPeriod)}: ${describeChange(change)}.${filedNote(vatPeriod)}`
+}
 
-  const change = rutorChangeOfLines(lines, input.dynamicVatAccounts)
-  return {
-    ...base,
-    counted: true,
-    excluded_as: null,
-    rutor_change: change,
-    summary: Object.keys(change).length === 0
-      ? 'Påverkar ingen ruta i momsdeklarationen.'
-      : `Ändrar momsdeklarationen${inPeriod(vatPeriod)}: ${describeChange(change)}.${filedNote(vatPeriod)}`,
-  }
+/**
+ * The impact itself, from what the async loader read. Pure, so every branch
+ * is testable without a database.
+ */
+export function voucherVatDeclarationImpact(input: ImpactInput): VoucherVatDeclarationImpact {
+  const reading = voucherDeclarationReading(input)
+  return { status: 'ok', vat_period: input.vatPeriod, ...reading, summary: readingSummary(reading, input.vatPeriod) }
 }
 
 /** The VAT period of `entryDate` for a company filing `momsPeriod`. */
@@ -363,6 +364,85 @@ function isMomsPeriod(value: unknown): value is MomsPeriod {
 }
 
 /**
+ * The kontoplan's VAT classification as the approval being judged leaves it
+ * (an SIE import that sets reviewed momskoder on the accounts it books on),
+ * from its rows as they are now.
+ */
+export type KontoplanAfter = (rows: readonly DynamicVatAccountRow[]) => DynamicVatAccountRow[]
+
+/** The company's VAT registration and cadence, as the impact reads them. Throws when the read fails. */
+async function readVatSettings(
+  supabase: SupabaseClient,
+  companyId: string,
+): Promise<{ vat_registered?: boolean | null; moms_period?: unknown } | null> {
+  const { data, error } = await supabase
+    .from('company_settings')
+    .select('vat_registered, moms_period')
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error) throw new Error(error.message)
+  return (data ?? null) as { vat_registered?: boolean | null; moms_period?: unknown } | null
+}
+
+/**
+ * What a verifikat's lines are read by: the skattekonto accounts of the SQL
+ * that decides the shapes, and the company's own account classification.
+ * Throws when a read fails.
+ */
+async function readImpactAccounts(
+  supabase: SupabaseClient,
+  companyId: string,
+  kontoplanAfter?: KontoplanAfter,
+): Promise<{ taxAccounts: string[]; dynamicVatAccounts: DynamicVatAccounts }> {
+  const [taxAccountsResult, dynamicVatAccounts] = await Promise.all([
+    supabase.rpc('skattekonto_shape_accounts', { p_company_id: companyId }),
+    kontoplanAfter
+      ? fetchDynamicVatAccountRows(supabase, companyId).then((rows) => dynamicVatAccountsFromRows(kontoplanAfter(rows)))
+      : fetchDynamicVatAccounts(supabase, companyId),
+  ])
+  if (taxAccountsResult.error) throw new Error(taxAccountsResult.error.message)
+  const taxAccounts = taxAccountsResult.data
+  if (!Array.isArray(taxAccounts) || !taxAccounts.every((a) => typeof a === 'string')) {
+    throw new Error('skattekonto_shape_accounts returned no account list')
+  }
+  return { taxAccounts, dynamicVatAccounts }
+}
+
+/**
+ * What the declaration reads of each of the many verifikat one approval
+ * posts (an SIE file's vouchers, the stornos of an import), with the
+ * company's setup read once for all of them: the rutor each moves when the
+ * declaration counts it, null for one it leaves out (a momsredovisning).
+ * Plain verifikat only, neither an ingående balans nor a rättelse: an
+ * ingående balans is never a change one can name (previewVoucherVatDeclaration
+ * leaves it out or decides it at posting), and a rättelse is judged as the
+ * pair it posts (./voucher-filed-period-warning.ts). Null when the company
+ * files no momsdeklaration. Throws when a read fails.
+ */
+export async function plainVouchersRutorChanges(
+  supabase: SupabaseClient,
+  companyId: string,
+  vouchers: ReadonlyArray<{ entryDate: string; lines: readonly VoucherImpactLine[]; storno?: boolean }>,
+  options: { kontoplanAfter?: KontoplanAfter } = {},
+): Promise<Array<Partial<Record<RutaKey, number>> | null> | null> {
+  if ((await readVatSettings(supabase, companyId))?.vat_registered === false) return null
+  const { taxAccounts, dynamicVatAccounts } = await readImpactAccounts(supabase, companyId, options.kontoplanAfter)
+  return vouchers.map((voucher) => {
+    // The VAT period decides only an ingående balans and the sentence: neither is asked here.
+    const reading = voucherDeclarationReading({
+      lines: voucher.lines,
+      entryDate: voucher.entryDate,
+      isOpeningBalance: false,
+      vatPeriod: null,
+      taxAccounts,
+      dynamicVatAccounts,
+      storno: voucher.storno === true,
+    })
+    return reading.counted === true ? reading.rutor_change : null
+  })
+}
+
+/**
  * Read what the impact needs (the company's VAT settings and filing record,
  * its skattekonto accounts from the SQL that decides the shapes, its own
  * account classification) and compute it. Read-only, and it never throws: a failed
@@ -379,13 +459,7 @@ export async function previewVoucherVatDeclaration(
   },
 ): Promise<VoucherVatDeclarationImpact> {
   try {
-    const { data: settings, error: settingsError } = await supabase
-      .from('company_settings')
-      .select('vat_registered, moms_period')
-      .eq('company_id', companyId)
-      .maybeSingle()
-    if (settingsError) throw new Error(settingsError.message)
-    const row = (settings ?? null) as { vat_registered?: boolean | null; moms_period?: unknown } | null
+    const row = await readVatSettings(supabase, companyId)
     if (row?.vat_registered === false) {
       return {
         status: 'not_vat_registered',
@@ -397,18 +471,12 @@ export async function previewVoucherVatDeclaration(
       }
     }
 
-    const [taxAccountsResult, dynamicVatAccounts, vatPeriod] = await Promise.all([
-      supabase.rpc('skattekonto_shape_accounts', { p_company_id: companyId }),
-      fetchDynamicVatAccounts(supabase, companyId),
+    const [{ taxAccounts, dynamicVatAccounts }, vatPeriod] = await Promise.all([
+      readImpactAccounts(supabase, companyId),
       isMomsPeriod(row?.moms_period)
         ? vatPeriodOfDate(supabase, companyId, row.moms_period, input.entryDate)
         : Promise.resolve(null),
     ])
-    if (taxAccountsResult.error) throw new Error(taxAccountsResult.error.message)
-    const taxAccounts = taxAccountsResult.data
-    if (!Array.isArray(taxAccounts) || !taxAccounts.every((a) => typeof a === 'string')) {
-      throw new Error('skattekonto_shape_accounts returned no account list')
-    }
 
     return voucherVatDeclarationImpact({
       lines: input.lines,

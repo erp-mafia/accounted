@@ -144,6 +144,13 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   delete_worked_days: 'warning_delete_worked_days',
   set_pay_inputs: 'warning_set_pay_inputs',
   delete_pay_inputs: 'warning_delete_pay_inputs',
+  decide_absence_request: 'warning_decide_absence_request',
+  decide_worked_hours_report: 'warning_decide_worked_hours_report',
+  create_premium_rule: 'warning_create_premium_rule',
+  update_premium_rule: 'warning_update_premium_rule',
+  delete_premium_rule: 'warning_delete_premium_rule',
+  delete_salary_run: 'warning_delete_salary_run',
+  reconcile_vacation_liability: 'warning_reconcile_vacation_liability',
   add_employee_benefit: 'warning_add_employee_benefit',
   update_employee_benefit: 'warning_update_employee_benefit',
   delete_employee_benefit: 'warning_delete_employee_benefit',
@@ -321,6 +328,11 @@ export function singleActionWarning(
   }
   if (operationType === 'convert_invoice' && (params?.percent !== undefined || params?.amount !== undefined)) {
     return t('warning_convert_invoice_partial')
+  }
+  // An import into an existing year (a top-up, or a file mailed to the inbox)
+  // adds verifikat only: no fiscal year and no ingående balans.
+  if (operationType === 'import_sie' && params?.on_existing_year) {
+    return t('warning_import_sie_append')
   }
   const ledger = registerBookedLedgerOf(operationType, params)
   if (ledger) return t(REGISTER_BOOKED_SENTENCE_KEYS[ledger])

@@ -421,8 +421,8 @@ describe('prepareSIEOpeningBalance (resumable job path): the split never fails a
     expect(result?.prepared.lines.filter((l) => Object.keys(l.dimensions).length > 0)).toHaveLength(2)
   })
 
-  it('books the IB per account, flagged, when the split is over the 2 000-line entry limit', async () => {
-    const objects = SIE_LIMITS.chunkLines + 1
+  it('books the IB per account, flagged, when the split is over the entry line limit', async () => {
+    const objects = SIE_LIMITS.voucherLines + 1
     const result = await prepareSIEOpeningBalance(
       supabase as unknown as SupabaseClient, 'co-1', (split) => ibInput(split, objects), true, prepare,
     )

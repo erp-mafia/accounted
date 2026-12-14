@@ -74,6 +74,28 @@ export function K10UnderlagPDF({ data }: { data: K10PdfData }) {
             <Text style={{ width: '40%' }}>{l.detail_sv}</Text>
           </View>
         ))}
+        {owner.blankett ? (
+          <View>
+            <Text style={styles.section}>Till blankett K10 ({owner.blankett.blankett}), hela kronor</Text>
+            <View style={styles.headRow}>
+              <Text style={{ width: '10%' }}>Punkt</Text>
+              <Text style={{ width: '12%' }}>Fältkod</Text>
+              <Text style={{ width: '58%' }}>Text</Text>
+              <Text style={{ width: '20%', textAlign: 'right' }}>Belopp</Text>
+            </View>
+            {owner.blankett.fields.map((f) => (
+              <View key={f.code} style={styles.row} wrap={false}>
+                <Text style={{ width: '10%' }}>{f.point ?? ''}</Text>
+                <Text style={{ width: '12%' }}>{f.code}</Text>
+                <Text style={{ width: '58%' }}>{f.label_sv}</Text>
+                <Text style={{ width: '20%', textAlign: 'right' }}>{f.code === '4531' || f.code === '4532' ? SEK.format(f.value).replace(/\u00a0/g, ' ') : amount(f.value, 'sek')}</Text>
+              </View>
+            ))}
+            {owner.blankett.owner_completes_sv.map((text) => (
+              <Text key={text} style={styles.note}>{text}</Text>
+            ))}
+          </View>
+        ) : null}
         {owner.warnings.length > 0 ? (
           <View>
             <Text style={styles.section}>Att kontrollera</Text>

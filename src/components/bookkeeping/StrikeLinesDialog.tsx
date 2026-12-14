@@ -9,6 +9,7 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -69,6 +70,16 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
   const [strikeIds, setStrikeIds] = useState<Set<string>>(new Set())
   const [newLines, setNewLines] = useState<NewLine[]>([])
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // The server's refusal of the rättelse (a bank-linked account whose net
+  // would no longer match its bank row, a locked period, ...), said in the
+  // footer (design convention 17, a failed action says so where the action
+  // is). shownWith: the lines on screen when the refusal arrived; it stays
+  // until they change after that, so lines edited while the request ran
+  // never hide that the save failed.
+  const [refusal, setRefusal] = useState<{
+    message: string
+    shownWith: { strikeIds: Set<string>; newLines: NewLine[] } | null
+  } | null>(null)
   // Index of the replacement line whose combobox opened the create dialog, and
   // the search string it was showing. Null index = the dialog is closed.
   const [creatingAccountForLine, setCreatingAccountForLine] = useState<number | null>(null)
@@ -175,10 +186,19 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
   const hasChange = strikeIds.size > 0 || newLines.length > 0
   const effectiveCount = remaining.length + newLines.length
   const canSubmit = hasChange && newLinesValid && isBalanced && effectiveCount >= 2
+  // A refusal that just arrived is pinned to the lines on screen now (state
+  // adjusted during render). Every change to the lines makes a new Set or
+  // array, so it shows until the lines change after it arrived.
+  if (refusal && refusal.shownWith === null) setRefusal({ message: refusal.message, shownWith: { strikeIds, newLines } })
+  const refusalMessage =
+    refusal && (refusal.shownWith === null || (refusal.shownWith.strikeIds === strikeIds && refusal.shownWith.newLines === newLines))
+      ? refusal.message
+      : null
 
   async function handleSubmit() {
     if (!canSubmit) return
     setIsSubmitting(true)
+    setRefusal(null)
     try {
       const res = await fetch(`/api/bookkeeping/journal-entries/${entry.id}/strike-lines`, {
         method: 'POST',
@@ -208,10 +228,9 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
       onCorrected()
     } catch (err) {
       const anyErr = err as { body?: unknown; status?: number }
-      toast({
-        title: 'Kunde inte rätta verifikationen',
-        description: getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status }),
-        variant: 'destructive',
+      setRefusal({
+        message: getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status }),
+        shownWith: null,
       })
     } finally {
       setIsSubmitting(false)
@@ -371,6 +390,12 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
         )}
 
         <DialogFooter>
+          {refusalMessage && (
+            <DialogConsequence role="alert" className="text-destructive">
+              {/* data-ph-mask: the server's sentence can name accounts and amounts */}
+              <span data-ph-mask="">{refusalMessage}</span>
+            </DialogConsequence>
+          )}
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             Avbryt
           </Button>

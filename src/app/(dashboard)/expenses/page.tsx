@@ -5,6 +5,7 @@ import { isEntityType, ownerSettlementAccount } from '@/lib/company/entity-type'
 import { useTranslations } from 'next-intl'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
 import {
   ArrowUpTrayIcon,
   ChevronLeftIcon,
@@ -49,6 +50,7 @@ import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookkeeping/InboxDocumentPicker'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
+import { FriskvardAllowanceNote } from '@/components/expenses/FriskvardAllowanceNote'
 import { useAccounts, useBookingTemplates, useCompanySettings, useEmployees } from '@/lib/reference-data/hooks'
 import type { BookingTemplateWithUsage } from '@/lib/reference-data/fetchers'
 import { TemplateForm } from '@/components/settings/TemplateForm'
@@ -62,6 +64,7 @@ import { useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { formatAmountInput } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
+import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
@@ -83,6 +86,9 @@ import { INBOX_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
 import { CURRENCIES, type BookingTemplateLibrary } from '@/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 
+// The bank payment dialog and the payments client it uses load when it opens.
+const PayExpensesViaBankDialog = dynamic(() => import('@/components/expenses/PayExpensesViaBankDialog'), { ssr: false })
+
 interface ExpenseClaim {
   id: string
   employee_id: string | null
@@ -97,10 +103,15 @@ interface ExpenseClaim {
   liability_account: string
   status: 'registered' | 'paid'
   created_at: string
-  /** Registered and on no payslip: the server's answer (lib/salary/expense-claim-payout-state.ts). */
+  /** Registered, on no payslip and in no bank payment: the server's answer (lib/salary/expense-claim-payout-state.ts). */
   awaits_payout: boolean
   /** The salary run that repays the claim, while it is registered and on a payslip. */
   salary_run: { salary_run_id: string; payment_date: string } | null
+  /**
+   * The bank payment that holds the claim, while it is registered and in one;
+   * executed: the bank has paid and the debit has not booked the claim yet.
+   */
+  bank_payment?: { payment_order_id: string; requested_execution_date: string; status: string; claim_ids?: string[] } | null
   journal_entry_id: string | null
   document: { id: string; file_name: string | null } | null
   batch: { id: string; payout_date: string } | null
@@ -205,8 +216,13 @@ export default function ExpenseClaimsPage() {
   const [creating, setCreating] = useState(false)
   const [step, setStep] = useState<1 | 2>(1)
   const [paying, setPaying] = useState(false)
+  const [payingViaBank, setPayingViaBank] = useState(false)
+  /** Whether the company pays through the bank from Accounted; null until read, false when it cannot be read. */
+  const [bankPaymentsAvailable, setBankPaymentsAvailable] = useState<boolean | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [deleting, setDeleting] = useState<ExpenseClaim | null>(null)
+  /** Släpp: the claim whose executed bank payment an owner or admin lets its claims go. */
+  const [releasing, setReleasing] = useState<ExpenseClaim | null>(null)
 
   // Create form
   const [description, setDescription] = useState('')
@@ -370,11 +386,34 @@ export default function ExpenseClaimsPage() {
     selectedClaims.length > 0 &&
     new Set(selectedClaims.map(expenseClaimantKey)).size === 1 &&
     new Set(selectedClaims.map((c) => c.liability_account)).size === 1
+  // An employee's claims can be paid through the bank, to the account on the
+  // employee card; an owner has no card (lib/expenses/bank-payment.ts).
+  const selectionPaysViaBank = selectionValid && selectedClaims.every((c) => c.employee_id !== null)
+
+  useEffect(() => {
+    if (!canWrite) return
+    let cancelled = false
+    fetch('/api/payments/availability')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!cancelled) setBankPaymentsAvailable(json?.data?.available === true)
+      })
+      .catch(() => {
+        // Without an answer Betala via banken stays away; Betala ut still books a payout.
+        if (!cancelled) setBankPaymentsAvailable(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [canWrite])
 
   // Entity type drives the owner liability account (AB creditor vs enskild
   // firma egen insättning); the server resolves the same way and is the
   // authority. Outside a provider we fall back to AB's 2893.
-  const entityType = useCompanyOptional()?.company?.entity_type ?? null
+  const companyContext = useCompanyOptional()
+  const entityType = companyContext?.company?.entity_type ?? null
+  // Only an owner or admin releases the claims of an executed bank payment (the route requires it too).
+  const isAdmin = companyContext?.role === 'owner' || companyContext?.role === 'admin'
   const ownerLiability = isEntityType(entityType) ? ownerSettlementAccount(entityType, 'contribution') : '2893'
   const liabilityAccount = claimant === OWNER_VALUE ? ownerLiability : '2820'
   const parsedAmount = parseFloat(amount) || 0
@@ -1064,6 +1103,31 @@ export default function ExpenseClaimsPage() {
     }
   }
 
+  async function handleRelease() {
+    const payment = releasing?.bank_payment
+    if (!payment) return
+    setSubmitting(true)
+    try {
+      const res = await fetch(`/api/payments/orders/${payment.payment_order_id}/release-claims`, { method: 'POST' })
+      if (res.ok) {
+        toast({ title: t('released') })
+        setReleasing(null)
+        await load()
+      } else {
+        const result = await res.json().catch(() => null)
+        toast({
+          title: t('release_failed'),
+          description: getErrorMessage(result, { statusCode: res.status }),
+          variant: 'destructive',
+        })
+      }
+    } catch {
+      toast({ title: t('release_failed'), variant: 'destructive' })
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   async function handlePayout() {
     setSubmitting(true)
     try {
@@ -1174,6 +1238,11 @@ export default function ExpenseClaimsPage() {
             onClick={() => setPaying(true)}
           >
             {t('payout_action', { count: selected.size, total: formatCurrency(selectedTotal) })}
+          </Button>
+        )}
+        {canWrite && bankPaymentsAvailable && selectionPaysViaBank && (
+          <Button size="toolbar" variant="outline" onClick={() => setPayingViaBank(true)}>
+            {t('pay_via_bank_action')}
           </Button>
         )}
       </div>
@@ -1287,6 +1356,33 @@ export default function ExpenseClaimsPage() {
                     >
                       {t('status_on_salary_run', { date: formatDate(c.salary_run.payment_date) })}
                     </Link>
+                  ) : c.bank_payment ? (
+                    <>
+                      <Link
+                        href="/payments"
+                        className={`${QUIET_LINK_CLASS} whitespace-nowrap tabular-nums`}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {t(c.bank_payment.status === 'executed' ? 'status_bank_paid_unbooked' : 'status_in_bank_payment', {
+                          date: formatDate(c.bank_payment.requested_execution_date),
+                        })}
+                      </Link>
+                      {/* The bank has paid and its debit has not booked the
+                          claims: an owner or admin may let them go, to book
+                          the payout another way. */}
+                      {c.bank_payment.status === 'executed' && isAdmin && (
+                        <button
+                          type="button"
+                          className={`${QUIET_LINK_CLASS} ml-2`}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setReleasing(c)
+                          }}
+                        >
+                          {t('release_action')}
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <span className="text-xs text-muted-foreground">{t(`status_${c.status}`)}</span>
                   )}
@@ -2001,6 +2097,13 @@ export default function ExpenseClaimsPage() {
                 </tbody>
               </table>
               </div>
+              <FriskvardAllowanceNote
+                employeeId={claimant === OWNER_VALUE ? null : claimant}
+                employeeName={claimantDisplay}
+                expenseAccount={claimExpenseAccount(editorRows, expenseAccount)}
+                expenseDate={expenseDate}
+                amountSek={isLedgerCurrency(currency) ? parsedAmount : null}
+              />
               <p className="text-xs text-muted-foreground">
                 {t('preview_summary', {
                   name: claimantDisplay,
@@ -2135,6 +2238,31 @@ export default function ExpenseClaimsPage() {
         </DialogContent>
       </Dialog>
 
+      {/* Släpp: an executed bank payment lets its claims go */}
+      <Dialog open={!!releasing} onOpenChange={(open) => !open && !submitting && setReleasing(null)}>
+        <DialogContent size="confirm">
+          <DialogHeader>
+            <DialogTitle>{t('release_title')}</DialogTitle>
+            <DialogDescription>
+              {releasing?.bank_payment &&
+                t('release_help', {
+                  count: releasing.bank_payment.claim_ids?.length || 1,
+                  name: releasing.claimant_name,
+                  date: formatDate(releasing.bank_payment.requested_execution_date),
+                })}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setReleasing(null)} disabled={submitting}>
+              {t('form_cancel')}
+            </Button>
+            <Button type="button" variant="destructive" onClick={handleRelease} loading={submitting}>
+              {t('release_confirm')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Payout dialog */}
       <Dialog open={paying} onOpenChange={(open) => !open && !submitting && setPaying(false)}>
         <DialogContent size="confirm">
@@ -2189,6 +2317,23 @@ export default function ExpenseClaimsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Betala via banken: one bank payment of the picked claims, approved
+          and signed under Betalningar. Mounted only while open, so each
+          opening gets its own idempotency key. */}
+      {payingViaBank && selectionPaysViaBank && (
+        <PayExpensesViaBankDialog
+          open={payingViaBank}
+          onOpenChange={setPayingViaBank}
+          onCreated={() => {
+            setSelected(new Set())
+            void load()
+          }}
+          claimIds={selectedClaims.map((c) => c.id)}
+          claimantName={selectedClaims[0]?.claimant_name ?? ''}
+          total={selectedTotal}
+        />
+      )}
     </div>
   )
 }

@@ -364,7 +364,14 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // (lib/salary/pay-inputs.ts): one statement for every row of a request,
 // mapped from the resolved rows like the worked-days upsert, so a retry
 // converges in one write. Its columns are literals in that one mapping.
-const UNRESOLVED_CEILING = 468
+// 470 (2026-12-13): +2 for the attest per supplier's policy reads
+// (lib/supplier-invoices/attest-policy-read.ts loadPolicyRow, and
+// attest-queues.ts through withPolicySupplierColumns): each tries the
+// columns with supplier_rules, then the same constant without it when
+// PostgREST answers 42703, because Vercel ships before migration
+// 20261213174500 runs. Both column lists are constants in
+// attest-policy-read.ts.
+const UNRESOLVED_CEILING = 470
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change

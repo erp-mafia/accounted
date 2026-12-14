@@ -28,7 +28,7 @@ import { isLegalPersonOrgNumber, normalizeOrgNumber, orgNumberKey } from '@/lib/
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { Logger } from '@/lib/logger'
 import { BILLO_ALREADY_ENROLLED, type BilloProvider } from './billo'
-import { isDigitalMailboxApiError } from './http'
+import { SENDER_ELSEWHERE, isDigitalMailboxApiError } from './http'
 import {
   SENDER_REQUEST_KEY,
   connectionError,
@@ -45,7 +45,7 @@ import {
   type SenderRequest,
 } from './connections'
 import { orgNumberFromVatNumber } from './identifiers'
-import { KIVRA_SENDER_ELSEWHERE, type KivraProvider } from './kivra'
+import type { KivraProvider } from './kivra'
 import { getDigitalMailboxProviders, isDigitalMailboxEnabled } from './providers'
 import { DIGITAL_MAILBOX_PROVIDERS, type DigitalMailboxProviderId, type MailboxSender, type SenderRegistration } from './types'
 
@@ -565,7 +565,7 @@ export async function activateSending(
     const reason = errorReason(err)
     args.log.warn('digital mailbox sender registration failed', { companyId: args.companyId, provider: args.provider, reason })
     // The company sends through another service and the provider would not take the access request: retrying will not help.
-    const elsewhere = isDigitalMailboxApiError(err) && err.kind === 'conflict' && err.providerCode === KIVRA_SENDER_ELSEWHERE
+    const elsewhere = isDigitalMailboxApiError(err) && err.kind === 'conflict' && err.providerCode === SENDER_ELSEWHERE
     return { ok: false, code: elsewhere ? 'DIGITAL_MAILBOX_SENDER_ELSEWHERE' : 'DIGITAL_MAILBOX_PROVIDER_FAILED', reason }
   }
   const connection = await recordSenderRegistration(service, {
@@ -595,7 +595,7 @@ async function recordSenderRegistration(
     requestedBy: string | null
     /**
      * Write only onto the row as `existing` was read (the cron): an admin who
-     * switched sending off while Kivra answered has dropped the request, and
+     * switched sending off while the provider answered has dropped the request, and
      * an acceptance must not switch it back on. Null when the row moved on.
      */
     onlyIfUnchanged?: boolean
@@ -640,7 +640,7 @@ export interface SenderRequestSweep {
 /**
  * The cron's follow-up of access requests that wait for the provider: an
  * accepted one switches sending on, as if the admin had switched it on then.
- * Kivra has no webhook for these, so asking is the only way to learn.
+ * Neither provider has a webhook for these, so asking is the only way to learn.
  */
 export async function checkPendingSenderRequests(
   service: SupabaseClient,
@@ -674,7 +674,7 @@ export async function checkPendingSenderRequests(
         requestedBy: request.requested_by,
         onlyIfUnchanged: true,
       })
-      // The row changed while Kivra answered (switched off, or written by another run): the next run asks again.
+      // The row changed while the provider answered (switched off, or written by another run): the next run asks again.
       if (!written) continue
       if (registration.status === 'active') summary.activated++
       else summary.rejected++

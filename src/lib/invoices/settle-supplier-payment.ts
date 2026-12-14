@@ -48,6 +48,7 @@ import {
   planRegistrationBeforeSettlement,
   type RegistrationFirstPlan,
 } from '@/lib/supplier-invoices/registration-first'
+import { supplierMovedFrom } from '@/lib/bookkeeping/supplier-invoice-moved'
 import type { CreateJournalEntryInput, CreateJournalEntryLineInput, Supplier, SupplierInvoice, SupplierInvoiceItem } from '@/types'
 
 /**
@@ -413,10 +414,11 @@ export async function bookSupplierSettlement(
     return { ok: false, code: 'SI_PAID_FAILED', details: withRegistration({ reason: 'payment_record_insert_failed' }) }
   }
 
-  // Only if the status is still payable and nothing was paid since the plan
-  // read the invoice: a concurrent settle, part payment or credit loses here,
-  // never after it. payment_order rows the insert settled follow the row's
-  // delete (unsettle_payment_order_on_supplier_payment_delete).
+  // Only if the status is still payable, nothing was paid since the plan read
+  // the invoice and it still stands on the supplier the payment verifikat
+  // names: a concurrent settle, part payment, credit or Byt leverantör loses
+  // here, never after it. payment_order rows the insert settled follow the
+  // row's delete (unsettle_payment_order_on_supplier_payment_delete).
   const { data: updated, error: updateError } = await supabase
     .from('supplier_invoices')
     .update({
@@ -428,21 +430,26 @@ export async function bookSupplierSettlement(
     })
     .eq('id', invoice.id)
     .eq('company_id', companyId)
+    .eq('supplier_id', invoice.supplier_id)
     .in('status', [...MATCHABLE_SUPPLIER_INVOICE_STATUSES])
     .eq('paid_amount', invoice.paid_amount)
     .select('id')
 
   if (updateError || !updated || updated.length === 0) {
     if (updateError) log.error('supplier invoice update failed', updateError)
+    const movedTo = updateError ? null : await supplierMovedFrom(supabase, companyId, invoice.id, invoice.supplier_id)
     await cancelOrphanedPaymentEntry(
       supabase, companyId, userId, journalEntryId,
       updateError
         ? 'Automatiskt makulerad: fakturauppdatering misslyckades efter bokförd betalning'
-        : 'Automatiskt makulerad: dubblettbokning förhindrad av samtidighetsskydd',
+        : movedTo
+          ? 'Automatiskt makulerad: fakturan bytte leverantör medan betalningen bokades'
+          : 'Automatiskt makulerad: dubblettbokning förhindrad av samtidighetsskydd',
     )
     await removeSupplierInvoicePaymentRow(supabase, companyId, recorded.id)
-    return updateError
-      ? { ok: false, code: 'SI_PAID_FAILED', details: withRegistration({ reason: 'si_update_failed' }) }
+    if (updateError) return { ok: false, code: 'SI_PAID_FAILED', details: withRegistration({ reason: 'si_update_failed' }) }
+    return movedTo
+      ? { ok: false, code: 'SI_SUPPLIER_CHANGED', details: withRegistration({ supplier_id: movedTo, planned_supplier_id: invoice.supplier_id }) }
       : { ok: false, code: 'SI_PAID_ALREADY', details: withRegistration({ reason: 'race' }) }
   }
 

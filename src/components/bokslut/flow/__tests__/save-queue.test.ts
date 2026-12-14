@@ -150,3 +150,20 @@ describe('sendFlowSave', () => {
     expect(flowSaves('p1')).toBe(NO_FLOW_SAVES)
   })
 })
+
+describe('sendFlowSave: comparison figures', () => {
+  it('shows every post a save sent until the read, not only the last save’s', async () => {
+    const readBack = vi.fn(async () => {})
+    const first = sendFlowSave('p-cf', 'narrative', { comparison_figures: { Nettoomsattning: 200 } }, { save: async () => true, readBack })
+    const second = sendFlowSave('p-cf', 'narrative', { comparison_figures: { Aktiekapital: 300 } }, {
+      save: async () => true,
+      readBack,
+    })
+    expect(flowSaves('p-cf').sent.narrative.comparison_figures).toEqual({ Nettoomsattning: 200, Aktiekapital: 300 })
+    // A later value of a post replaces the earlier one; removal is sent as null.
+    const third = sendFlowSave('p-cf', 'narrative', { comparison_figures: { Nettoomsattning: null } }, { save: async () => true, readBack })
+    expect(flowSaves('p-cf').sent.narrative.comparison_figures).toEqual({ Nettoomsattning: null, Aktiekapital: 300 })
+    await Promise.all([first, second, third])
+    expect(flowSaves('p-cf')).toBe(NO_FLOW_SAVES)
+  })
+})

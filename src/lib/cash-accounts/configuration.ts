@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { buildSIEAccountRows } from '@/lib/import/account-sync'
 import { bankLedgerName } from '@/lib/cash-accounts/ledger-slots'
+import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { hasErrorEntry } from '@/lib/errors/structured-errors'
 import { userFacing } from '@/lib/errors/user-facing'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -144,7 +145,12 @@ export async function disconnectBankConnection(
   return data
 }
 
-/** Bank display names stay on cash rows; chart rows retain BAS names. */
+/**
+ * Bank display names stay on cash rows; chart rows retain BAS names. Only
+ * 19xx bank accounts: a company card's liability account is a chart row of
+ * its own kind, added before the save (lib/cash-accounts/ledger-change.ts),
+ * and the selection RPCs refuse any other chart row.
+ */
 export function buildBankChartAccounts(
   companyId: string, userId: string, selections: Array<{ currency: string; ledger_account?: string }>,
 ) {
@@ -152,7 +158,7 @@ export function buildBankChartAccounts(
   // cash_accounts; the chart keeps BAS names or the existing currency label.
   return buildSIEAccountRows(companyId, userId, selections.flatMap(selection => {
     const ledger = selection.ledger_account
-    if (!ledger) return []
+    if (!ledger || !isCashLedger(ledger)) return []
     return [{ sourceAccount: ledger, targetAccount: ledger,
       sourceName: bankLedgerName(selection.currency),
       targetName: bankLedgerName(selection.currency),

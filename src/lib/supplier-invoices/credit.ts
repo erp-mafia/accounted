@@ -75,6 +75,7 @@ import { checkAccountingMethod } from '@/lib/company/accounting-method'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { bookSupplierInvoice } from './book-service'
+import { supplierMovedFrom } from '@/lib/bookkeeping/supplier-invoice-moved'
 import { creditNoteSelfBillingSnapshot, type SelfBillingSnapshot } from './self-billing/snapshot'
 import { archiveSelfBillingDocument, SELF_BILL_DOCUMENT_ARCHIVE_FAILED_WARNING } from './self-billing/archive'
 
@@ -574,6 +575,10 @@ export async function creditSupplierInvoice(
   if (booksOriginalFirst) {
     const booked = await bookSupplierInvoice(ctx, original.id)
     if (!booked.ok) {
+      // The original moved to another supplier while it was booked: Bokför
+      // took its verifikat back, and this credit was worked out for the old
+      // supplier too.
+      if (booked.code === 'SI_SUPPLIER_CHANGED') return { ok: false, code: booked.code, details: booked.details }
       // A concurrent Bokför got there first: the credit reverses that verifikat.
       if (booked.code !== 'SI_BOOK_ALREADY_BOOKED') return originalBookingRefusal(original.id, booked)
     } else if (!booked.dryRun) {
@@ -711,12 +716,15 @@ export async function creditSupplierInvoice(
   }
 
   // Flip the original. The status guard keeps two concurrent credits from
-  // both landing: the loser takes its own verifikat back and bows out.
+  // both landing, and the supplier guard keeps a credit note made out to the
+  // supplier the original had from crediting it once Byt leverantör moved it:
+  // the loser takes its own verifikat back and bows out.
   const { data: flipped, error: flipError } = await supabase
     .from('supplier_invoices')
     .update({ status: 'credited', remaining_amount: 0 })
     .eq('id', original.id)
     .eq('company_id', companyId)
+    .eq('supplier_id', original.supplier_id)
     .not('status', 'in', '(credited,reversed)')
     .select('id')
     .maybeSingle()
@@ -733,10 +741,13 @@ export async function creditSupplierInvoice(
     })
   }
   if (!flipped) {
-    log.warn('credit: race, the original was credited meanwhile; rolling back', {
-      supplierInvoiceId,
-      creditNoteId: creditNote.id,
-    })
+    const movedTo = await supplierMovedFrom(supabase, companyId, original.id, original.supplier_id)
+    log.warn(
+      movedTo
+        ? 'credit: the original moved to another supplier meanwhile; rolling back'
+        : 'credit: race, the original was credited meanwhile; rolling back',
+      { supplierInvoiceId, creditNoteId: creditNote.id },
+    )
     if (journalEntryId) {
       try {
         await reverseOwnCreditEntry(ctx, journalEntryId, creditDate, creditNote.id)
@@ -744,8 +755,21 @@ export async function creditSupplierInvoice(
         log.error('credit: storno of the losing credit failed', revErr as Error, { journalEntryId })
       }
     }
-    await rollbackCreditNote(ctx, creditNote.id, 'credit_race', journalEntryId !== null)
-    return afterOriginal({ ok: false, code: 'SI_CREDIT_ALREADY_CREDITED', details: { reason: 'race' } })
+    await rollbackCreditNote(ctx, creditNote.id, movedTo ? 'supplier_changed' : 'credit_race', journalEntryId !== null)
+    return afterOriginal(
+      movedTo
+        ? {
+            ok: false,
+            code: 'SI_SUPPLIER_CHANGED',
+            details: {
+              supplier_id: movedTo,
+              planned_supplier_id: original.supplier_id,
+              // The original's registration, booked first, stands: SI_SUPPLIER_CHANGED names it so.
+              ...(originalJournalEntryId ? { registration_journal_entry_id: originalJournalEntryId } : {}),
+            },
+          }
+        : { ok: false, code: 'SI_CREDIT_ALREADY_CREDITED', details: { reason: 'race' } },
+    )
   }
 
   // The document is the credit verifikat's underlag. The credit note row

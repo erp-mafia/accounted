@@ -568,7 +568,7 @@ Example response `200`:
 **Calculate a draft salary run and advance it to review.**
 `scope:payroll:write · risk:medium · idempotent · dry-run`
 
-Runs the per-employee payroll calculation (tax withholding, employer contributions, vacation accrual) for every employee on a draft run, persists the line items + run totals + calculation_params snapshot, then promotes status from draft to review in a single atomic verb. Returns the updated run plus a `warnings` array surfacing non-blocking issues (Skatteverket tax-table fallback, läkarintyg day-8 transition, Försäkringskassan day-15 transition, F-skatt not-verified employees). Strict-mode: any failure (validation, tax-table unavailable, DB error) aborts before the status flip: the run stays in draft.
+Runs the per-employee payroll calculation (tax withholding, employer contributions, vacation accrual) for every employee on a draft run, persists the line items + run totals + calculation_params snapshot, then promotes status from draft to review in a single atomic verb. Returns the updated run plus a `warnings` array surfacing non-blocking issues (Skatteverket tax-table fallback, läkarintyg day-8 transition, Försäkringskassan day-15 transition, F-skatt not-verified employees), in Swedish, and `warnings_en`, the same list in English where a warning has an English text. Strict-mode: any failure (validation, tax-table unavailable, DB error) aborts before the status flip: the run stays in draft.
 
 **Use when:** You have a draft salary run with employees added and want to compute the numbers + freeze them for approval. This is the first lifecycle verb after creating a run.
 **Do not use for:** re-running a salary run already in review or later (only `draft` is accepted: send a review run back with POST /salary-runs/{id}/revert, recall an approval with POST /salary-runs/{id}/unapprove first, and revise a paid or booked run with POST /salary-runs/{id}/correct). Adding employees to the run (POST /salary-runs/{id}/employees).
@@ -577,6 +577,7 @@ Runs the per-employee payroll calculation (tax withholding, employer contributio
 - Run must be in `draft` status: calculate on a non-draft run returns 400 SALARY_RUN_CALCULATE_NOT_DRAFT.
 - Salary run must have at least one employee: empty runs return 400 SALARY_RUN_NO_EMPLOYEES.
 - If Skatteverket's tax-table API is down and local fallback is missing the required table, calculate returns 503 SALARY_RUN_TAX_TABLE_MISSING. Retry is safe; the operation is idempotent at the helper level.
+- A run whose payment date falls in a year Skatteverket has not published tax tables for yet returns 409 SALARY_RUN_TAX_TABLE_NOT_PUBLISHED (details.paymentYear). They usually come in December of the year before, and the calculation works as soon as they are out: send that attempt with a new Idempotency-Key, the refusal is cached under the old one. Do not move the payment date to get around it.
 - Vacation lines without an amount are priced here (semestertillägg, semesterlöneavdrag and semesterlön, or the deduction for unpaid days). When the days cannot be priced from the law and the data (procentregeln without the previous year in Accounted, hourly pay on sammalöneregeln, hourly förskott, vacation pay already paid as semesterersättning) calculate returns 400 SALARY_RUN_VACATION_PAY_UNDETERMINED with details.issues naming each employee and why; put the amount on the vacation line or change its category, then calculate again. Never estimate the base.
 - On a run created with external_pay_lines nothing is priced or derived but the öresavrundning and, under sammalöneregeln, the semesterlön of the rörliga lönedelar paid after the semesterår, or with the final pay (a run whose period end is on or after the employee's employment_end: set it before calculating the final pay), which is not sent unless a central kollektivavtal has it paid with the salary (then as a semesterersattning line with settles_variable_vacation_pay: true): a vacation line without an amount records the days only (send the semesterlön as its amount), and registered absence deducts nothing. Such absence still sets the AGI frånvarouppgifter and, for hourly pay on procentregeln, the semesterlönegrundande hours, which are valued at the employee's timlön: without one the calculation returns 400 VALIDATION_ERROR (details.reason absence_input_incomplete). For hourly pay on procentregeln a negative sick_day2_14, sick_day15_plus, vab or parental_leave line, or negative sick_karens lines that together exceed the positive sick_day2_14 lines (the day 1-14 sjuklön it comes off; a positive sick_karens line, a repaid karensavdrag, is not counted; the part of the karensavdrag the month's sjuklön does not cover comes off the following sick days of the sjuklöneperiod, or of a new one begun within five calendar days after it ended, on next month's run too, and otherwise lapses; checked per payslip), is refused with 400 VALIDATION_ERROR (details.reason hourly_absence_deduction, every such employee and line named in details.issues): the Timlön lines carry the hours worked only, so such a deduction means the absent hours were paid as Timlön and stay in the underlag. The sjuklön on lost OB and overtime goes on sick_day2_14 lines too, never as an ob_* or overtime line (not refused, but those count as vacation basis). Sjuklön overpaid for a month already paid out is offset as gross_deduction_other on this run, also after a year end, where the offset is lawful (lag om arbetsgivares kvittningsrätt), and is otherwise reclaimed from the employee outside the payroll with the pay corrected in that month's AGI and the skatteavdrag unchanged; a correction run of that month suits only an error found before it was paid and declared.
 - A run whose payment date falls in a year Accounted has no payroll rates for yet returns 409 SALARY_PAYROLL_CONFIG_MISSING (details.paymentYear). The year's rates ship once they are officially set; do not move the payment date to get around it.
@@ -603,7 +604,8 @@ Response `200`:
     total_net: number,
     total_avgifter: number,
     total_employer_cost: number,
-    warnings: string[]
+    warnings: string[],
+    warnings_en: string[]
   },
   meta: {
     request_id: string,
@@ -631,7 +633,12 @@ Example response `200`:
     "total_avgifter": 32991,
     "total_employer_cost": 137991,
     "warnings": [
-      "Läkarintyg krävs från och med dag 8: Anna Andersson. Kontrollera att läkarintyg finns innan lönekörningen godkänns."
+      "Läkarintyg krävs från och med dag 8: Anna Andersson. Kontrollera att läkarintyg finns innan lönekörningen godkänns.",
+      "Lönen räknas på timmarna i kalendern, inte på det totala antalet timmar som angetts: Anna Andersson (120 tim i kalendern, 160 tim angivna). Det angivna antalet har ersatts av kalenderns. Stämmer inte kalendern, rätta den och beräkna om."
+    ],
+    "warnings_en": [
+      "Läkarintyg krävs från och med dag 8: Anna Andersson. Kontrollera att läkarintyg finns innan lönekörningen godkänns.",
+      "Pay is calculated from the hours in the calendar, not from the total entered: Anna Andersson (120 h in the calendar, 160 h entered). The entered total has been replaced by the calendar's. If the calendar is wrong, correct it and recalculate."
     ]
   },
   "meta": {
@@ -990,7 +997,7 @@ Sets the per-run base salary (salary_run_employees.monthly_salary) that the calc
 - Draft-only: 400 SALARY_RUN_EMPLOYEES_NOT_DRAFT once the run has advanced.
 - Run POST /calculate afterwards: gross, tax and totals reflect the new salary only after recalculation.
 - On an ordinary run, do NOT edit the monthly_salary line item instead: recalculation rebuilds base salary lines from this per-run value.
-- monthly_salary is for a monthly-paid employee: for an hourly one it returns 400 SALARY_RUN_SALARY_FIELD_MISMATCH (details.salary_type).
+- monthly_salary is for a monthly-paid employee: for an hourly one it returns 400 SALARY_RUN_SALARY_FIELD_MISMATCH (details.salary_type). On a correction run the payslip keeps the salary type the corrected month was paid on, whatever the employee has today.
 - A run created with external_pay_lines pays the Grundlön or Timlön lines it was sent, so this returns 409 SALARY_RUN_PAY_LINES_GIVEN: change that line through the lines endpoints instead.
 
 | Parameter | In | Type | Required | Notes |
@@ -1174,7 +1181,7 @@ Creates a salary_line_items row (bonus, overtime, gross/net deduction, benefit, 
 - A 0 kr line is refused with 400 VALIDATION_ERROR (details.field amount), also when the amount rounds to 0 at whole öre, and so is a line without amount: every line but a text row needs a non-zero amount, except a vacation line carrying its days in quantity. For words without money use item_type text.
 - A text row (item_type text): description is the whole row, at most 200 characters, line breaks become spaces. Omit amount (0 is accepted), quantity and unit_price, otherwise 400 VALIDATION_ERROR. account_number is ignored: the row is stored with account_number null. A standing text on every payslip is a recurring line (POST /employees/{id}/recurring-lines).
 - On an ordinary run, engine-derived lines (absence, benefits, the semesterersättning row under vacation_rule semesterersattning) are regenerated on every :calculate; manual lines survive, including a semesterersattning line you add yourself.
-- On an ordinary run, the pay type prices the base salary itself: a monthly_salary line on a monthly-paid employee or an hourly_salary line on an hourly-paid one returns 400 VALIDATION_ERROR (details.field item_type). Extra hours at timlön on a monthly-paid employee are an hourly_salary line (quantity = hours, amount = hours × timlön), paid like an other line.
+- On an ordinary run, the pay type prices the base salary itself: a monthly_salary line on a monthly-paid employee or an hourly_salary line on an hourly-paid one returns 400 VALIDATION_ERROR (details.field item_type). Extra hours at timlön on a monthly-paid employee are an hourly_salary line (quantity = hours, amount = hours × timlön), paid like an other line. On a correction run the salary type the corrected month was paid on decides, not the employee's today.
 - On an ordinary run, the calculation owns the absence types (sick_karens, sick_day2_14, sick_day15_plus, vab, parental_leave, unpaid_leave) and the shift-premium types (overtime_50, overtime_100, ob_weekday_evening, ob_weekend, ob_night, ob_holiday): a line of those types returns 400 SALARY_LINE_CALCULATED. Register absence or worked hours instead, or put a one-off övertid or OB amount on item_type overtime or other.
 - A run created with external_pay_lines takes every line as sent: the absence, shift-premium and semesterersattning types and the employee's own monthly_salary or hourly_salary line are accepted, the own base lines summed are the base the run pays, and :calculate derives no line of its own but the öresavrundning and, under sammalöneregeln, the semesterlön of the rörliga lönedelar paid after the semesterår, or with the final pay (a run whose period end is on or after the employee's employment_end: set it before calculating the final pay), which is not sent. Absence registered for the employee still reaches the AGI frånvarouppgifter but deducts nothing on such a run. A semesterlöneavdrag (monthly pay under procentregeln) is sent as a negative monthly_salary line; hourly pay has none, since its Timlön lines carry the hours worked only. Obetald semester is sent as a vacation line with vacation_category unpaid and the days only, so the vacation ledger counts them, and for monthly pay also as a negative unpaid_leave line (hourly pay deducts nothing for it). A vacation line is outside the semesterunderlag, so a deduction on it would not lower the underlag and a negative one is refused with 400 VALIDATION_ERROR (details.field amount). No vacation line is priced on such a run: a vacation line without an amount records the days taken only, so send the semesterlön or semestertillägg as its amount. A sent vab or parental_leave deduction (monthly pay; hourly pay on procentregeln sends none) is split by the calculation at the 120-day cap of Semesterlagen 17 a § (counted per intjänandeår as on any run; the law counts 120 days, 180 for a single parent, per intjänandeår for VAB and per child for föräldraledighet), in the share the registered absence lies past them, so register those days as well (:calculate warns about a sent sick, VAB or parental line with no registered day of the kind in the period). For hourly pay the Timlön rows carry the hours worked only: never pay absent hours as Timlön and deduct them (on procentregeln :calculate refuses for hourly pay any negative sick_day2_14, sick_day15_plus, vab or parental_leave line and negative sick_karens lines that together exceed the day 1-14 sjuklön; a positive one, a repaid karensavdrag, is not counted), send the sjuklön (sick_karens, sick_day2_14) for sick hours, the sjuklön on lost OB and overtime on sick_day2_14 lines too, never as an ob_* or overtime line; Accounted adds the registered semesterlönegrundande absence hours at the timlön to the procentregeln underlag itself. Under sammalöneregeln send every fixed monthly pay component (a personligt tillägg or branschvanetillägg included) as a monthly_salary row: other, overtime, OB, bonus and commission rows are rörlig lön, whose semesterlön Accounted accrues and pays after the semesterår or with the final pay. Förmåner and recurring lines registered on the employee are not applied: send them as lines (:calculate warns about a registered one with no sent line of its type). Under sammalöneregeln the semesterlön of the rörliga lönedelar is accrued and paid after the semesterår, or with the final pay, by the calculation as on any run: do not send it, unless a central kollektivavtal has it paid with the salary: then send it as a semesterersattning line with settles_variable_vacation_pay: true.
 - one_off_tax_percent is the percentage YOU verified against Skatteverket's engångsbelopp table for the employee's yearly income; the API never estimates it. It is refused (400) on deductions, benefits, non-taxable rows and non-positive amounts. A valid jämkning decision on the employee overrides it. Equal percentages are summed before the öre are dropped, so splitting one bonus over two rows never changes the withholding.
@@ -1289,7 +1296,7 @@ Generates the arbetsgivardeklaration-på-individnivå XML for the run (HU sectio
 - Generating AGI from a `review`-status run risks submitting figures that will change at `:approve`. The dashboard allows this for flexibility; agents should prefer `approved+` unless an early-warning workflow specifically wants the preview.
 - Subsequent calls for the same period UPDATE the agi_declarations row (is_correction=true) and overwrite the XML, until it is filed: a run whose declaration carries its kvittens gets the stored, filed XML back and nothing is rewritten. The FK570 specifikationsnummer stays consistent per employee: different number = new record per Skatteverket spec.
 - AGI_PERIOD_CONFLICT (409): another live run is paid out in the same month, whether or not it already holds the declaration of the period. Runs are not combined into one declaration; details.other_salary_run_id names the other run. AGI_GENERATION_CONFLICT (409): the declaration changed while it was generated (another generation or a submission); retry.
-- AGI_INCOMPLETE_DATA (400): details.missing_fields names what is missing and error.message says only that. With details.reason company_data_missing it is the company's own data: organisationsnummer, kontaktperson (namn), telefon, e-post (the tax contact, settings tax_contact_name / tax_contact_phone / tax_contact_email). Fill those in and retry.
+- AGI_INCOMPLETE_DATA (400): details.missing_fields names what is missing and error.message says only that. With details.reason company_data_missing it is the company's own data: organisationsnummer, kontaktperson (namn), telefon, e-post (the tax contact, settings tax_contact_name / tax_contact_phone / tax_contact_email). details.invalid_fields names those of them that have a value Skatteverket's schema refuses (a name over 50 characters, a phone over 20, < or >, an e-mail with å, ä or ö or outside its pattern); error.message says what is wrong with each. Fill those in and retry.
 - The XML content is räkenskapsinformation: BFL 7 kap retention applies. The agi_declarations row is never auto-deleted.
 
 | Parameter | In | Type | Required | Notes |
@@ -1374,6 +1381,7 @@ Updates fields on a salary_line_items row (amount, description, quantity, unit_p
 - vacation_category (paid, extra_paid, saved, unpaid, advance) is only valid while item_type is vacation, and vacation_saved_year only with category saved; a patch that breaks either is refused with 400 VALIDATION_ERROR.
 - A patch that sets amount, quantity or item_type is checked as the line will read: a 0 kr amount is refused with 400 VALIDATION_ERROR (details.field amount) on every line but a text row, except a vacation line carrying its days in quantity, and so is a sign the type cannot mean (a positive bruttolöneavdrag, a negative skattefri ersättning or förmån). For words without money use a text row.
 - A text row (item_type text) takes description and sort_order: a non-zero amount, a quantity or a unit_price is refused with 400 VALIDATION_ERROR, and account_number in the patch is ignored (stored null). A line never changes into or out of a text row (400 VALIDATION_ERROR, details.field item_type): DELETE it and POST a new one.
+- On an ordinary run the payslip's own Grundlön or Timlön line (monthly_salary on a monthly-paid payslip, hourly_salary on an hourly-paid one) never changes item_type: 400 VALIDATION_ERROR with details.reason own_base_salary_row_kept. It shows the base pay the run prices from this run's salary or hours and pays nothing itself: set the salary with PATCH /salary-runs/{id}/employees/{employeeId}, the hours with PUT /employees/{id}/worked-days.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -1471,6 +1479,7 @@ Removes a salary_line_items row while the run is a draft. On an ordinary run, en
 **Pitfalls:**
 - Draft-only: 400 SALARY_RUN_LINE_NOT_DRAFT once the run has advanced.
 - A line the calculation owns (absence, Övertid 50/100 % and OB rows, förmån and recurring-line rows, the engine's semesterersättning and öresavrundning rows) returns 400 SALARY_LINE_CALCULATED: :calculate would bring it back. Change the source (absence, worked hours, the förmån, the recurring line) instead. On a run created with external_pay_lines no förmån or recurring-line row is derived, so only the öresavrundning row and, under sammalöneregeln, the semesterlön for rörliga lönedelar paid after the semesterår or with the final pay are the calculation's; every other line was sent and is deleted like a manual one.
+- On an ordinary run the payslip's own Grundlön or Timlön line (monthly_salary on a monthly-paid payslip, hourly_salary on an hourly-paid one) is refused with 400 VALIDATION_ERROR and details.reason own_base_salary_row_kept: it shows the base pay the run prices from this run's salary or hours and pays nothing itself. Set this run's salary (0 for a month without one) with PATCH /salary-runs/{id}/employees/{employeeId}, an hourly payslip's hours with PUT /employees/{id}/worked-days. A line of the other base type, pay on top, is deleted as before.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -1807,6 +1816,98 @@ Example response `200`:
 
 ---
 
+### `GET /api/v1/companies/{companyId}/salary-runs/{id}/review`
+
+**Check a salary run before approval: what changed per employee and why, and what to look at.**
+`scope:payroll:read · risk:low · idempotent`
+
+Returns one row per employee, sorted by the size of the change: gross and net, last booked run's gross and net, the change, the reasons from the run's own inputs (a salary, degree or tax table other than last month's, absence, vacation and worked hours in the avvikelseperiod, OB and övertid, pay inputs, one-off lines), warnings (blocking: no calculation, negative net; the rest as listed), and whether a person marked the payslip checked (a check holds for the net it was made at). Totals: checked of total, blocking and other warnings.
+
+**Use when:** After accounted_calculate_salary_run and before approval: summarise for the person what changed and what to look at ("3 changes worth a look, all explained; Anna has no bank account").
+**Do not use for:** A payslip's lines: accounted_get_salary_run. The month's steps: accounted_get_payroll_cycle.
+
+**Pitfalls:**
+- Read it after calculating: an uncalculated payslip carries the blocking warning not_calculated and gross 0.
+- A reason explains, it does not price: the amounts are on the payslip lines.
+- The checked mark is a person's; there is no tool to set it.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+
+Response `200`:
+```ts
+{
+  data: {
+    salary_run_id: string,
+    status: string,
+    previous_run: { salary_run_id: string, period_year: number, period_month: number } | null,
+    employees: { employee_id: string, name: string, gross: number, net: number, previous: { gross: number, net: number } | null, change: number, reasons: { code: string }[], warnings: { code: string, blocking: boolean }[], checked: { at: string, by: string | null } | null }[],
+    checked: number,
+    total: number,
+    blocking: number,
+    warnings: number
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "salary_run_id": "7e2a…",
+    "status": "review",
+    "previous_run": {
+      "salary_run_id": "5c1b…",
+      "period_year": 2026,
+      "period_month": 11
+    },
+    "employees": [
+      {
+        "employee_id": "a8f1…",
+        "name": "Anna Andersson",
+        "gross": 33240,
+        "net": 25110,
+        "previous": {
+          "gross": 35000,
+          "net": 26300
+        },
+        "change": -1760,
+        "reasons": [
+          {
+            "code": "absence",
+            "absence_type": "sick",
+            "days": 2
+          }
+        ],
+        "warnings": [],
+        "checked": null
+      }
+    ],
+    "checked": 0,
+    "total": 1,
+    "blocking": 0,
+    "warnings": 0
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `POST /api/v1/companies/{companyId}/salary-runs/{id}/send-payslips`
 
 **Send the employees on an approved salary run their payslip: a secure email link, or the PDF to their Kivra or Billo mailbox.**
@@ -1823,7 +1924,7 @@ Sends each employee on the run (or only those in employee_ids) an email with a s
 - An employee_ids entry not on the run refuses the whole send with 400 SALARY_PAYSLIPS_EMPLOYEE_NOT_ON_RUN (details.employee_ids); nothing is sent.
 - Employees without an email address are skipped and counted in `skipped`, not an error: fix the address with PATCH /employees/{id} and send again.
 - Refused with 403 from the sandbox company (SALARY_PAYSLIPS_SEND_SANDBOX). Without a subscription a company sends 25 emails a month, invoices and payslips together: a run with more employees with an address than are left is refused whole, dry run too (409 EMAIL_FREE_LIMIT_REACHED, details.left).
-- channel kivra or billo is refused before anything is sent while sending through that mailbox is not active for the company (409 DIGITAL_MAILBOX_SENDING_NOT_ACTIVE with details.state: off, switched on by a person under Settings, Connections; pending, waiting for the provider to approve; rejected, declined by the provider), while Kivra lacks the employer address, email and phone in the company settings (400 DIGITAL_MAILBOX_EMPLOYER_CONTACT_MISSING), and, for Kivra, which is priced per payslip, past what the month includes until the company has asked for more and it is open (409 USAGE_LIMIT_REACHED, or USAGE_SUBSCRIPTION_REQUIRED without a subscription). The dry run applies the same refusals.
+- channel kivra or billo is refused before anything is sent while sending through that mailbox is not active for the company (409 DIGITAL_MAILBOX_SENDING_NOT_ACTIVE with details.state: off, switched on by a person under Settings, Connections; pending, waiting for the provider to approve; rejected, declined by the provider), while Kivra lacks the employer address, email and phone in the company settings (400 DIGITAL_MAILBOX_EMPLOYER_CONTACT_MISSING), and, for Kivra, which is priced per payslip, past what the month includes until the charge for more is open (409 USAGE_LIMIT_REACHED, or USAGE_SUBSCRIPTION_REQUIRED without a subscription): an owner or administrator of a paying company opens it under Settings, Subscription, Usage, at the price stated there, any other member asks there and support opens it, and an agent never opens it. The dry run applies the same refusals.
 - Not idempotent towards the recipients: a replay with a new Idempotency-Key emails everyone again.
 - The first send (or the first employee-copy PDF, whichever comes first) fixes which payslip sections the employee copy of this run prints, from salary_payslip_show_employer_cost / salary_payslip_show_breakdown at that moment. Changing those settings afterwards never changes a payslip of this run that employees already have; re-sending keeps the fixed sections.
 

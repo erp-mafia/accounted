@@ -2,7 +2,7 @@
 
 import { Fragment, useState, useEffect, useCallback, useId, useRef, useSyncExternalStore, type ComponentProps, type ComponentType } from 'react'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
-import { isInboxProposal } from '@/lib/pending-operations/inbox-proposal-actor'
+import { isInboxMailProposal, isInboxProposal } from '@/lib/pending-operations/inbox-proposal-actor'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
@@ -150,7 +150,7 @@ import type { ReminderBatchDialog as ReminderBatchDialogType } from '@/component
 import { REMINDER_BATCH_TYPE } from '@/lib/reminders/batch'
 import { reminderRunItems, wantsReminderBatchReview } from '@/lib/reminders/batch-dialog'
 import { dailyBatchTypeOf, pendingDailyBatchTypeOf, type DailyBatchType } from '@/lib/pending-operations/daily-batches'
-import { isHandledElsewhere } from '@/lib/pending-operations/handled-elsewhere'
+import { ACCOUNT_EXISTS_REASON, handledElsewhereReason, isHandledElsewhere } from '@/lib/pending-operations/handled-elsewhere'
 import { AVTAL_ACCEPTED_PREFIX, KONTROLL_WARNINGS_CONFIRMED } from '@/lib/bokslut/arsredovisning/bolagsverket-filing-types'
 import { matchedRuleId, walkDecisionOf, walkStreak } from '@/lib/pending-operations/walk-streak'
 import {
@@ -208,6 +208,7 @@ const FIXABLE_REFUSAL_COPY: Record<string, { note: string; link: string; noteInT
   INVOICE_SEND_PAYMENT_ACCOUNT_MISSING: { note: 'refusal_fix_payment_details', link: 'refusal_fix_invoicing_link' },
   INVOICE_SEND_VAT_NUMBER_MISSING: { note: 'refusal_fix_vat_number', link: 'refusal_fix_tax_link' },
   SIE_IMPORT_UNFINISHED: { note: 'refusal_fix_sie_import', link: 'refusal_fix_sie_import_link', noteInToast: true },
+  SIE_IMPORT_PERIOD_LOCKED: { note: 'refusal_fix_sie_locked', link: 'refusal_fix_bookkeeping_link' },
   CASH_ACCOUNT_DISABLED_PAYEE: { note: 'refusal_fix_disabled_payee', link: 'refusal_fix_bookkeeping_link' },
   ARSREDOVISNING_FILING_PERSONNUMMER_MISSING: { note: 'refusal_fix_filing_personnummer', link: 'refusal_fix_security_link', noteInToast: true },
   ARSREDOVISNING_FILING_NOT_CERTIFICATE_SIGNER: { note: 'refusal_fix_filing_signer', link: 'refusal_fix_security_link' },
@@ -366,8 +367,10 @@ function originLabel(
     case 'cron':
       return t('origin_cron')
     // A suggestion a detector staged on its own (lib/suggestions), or the
-    // inbox's ready proposal from its reading of the document.
+    // inbox's ready proposal from its reading of the document or from a mailed
+    // SIE file.
     case 'system':
+      if (isInboxMailProposal(op)) return t('origin_inbox_mail')
       return isInboxProposal(op) ? t('origin_inbox_reading') : t('origin_system')
     default:
       return null
@@ -2025,9 +2028,11 @@ export default function PendingOperationsPage() {
           value={activeTab}
           onChange={setActiveTab}
           options={[
-            // The headline states the number while Väntar is open; the tab
-            // carries it only from Historik, where the headline is not shown.
-            { value: 'pending', label: t('tab_pending'), count: activeTab === 'pending' ? undefined : waitingCount },
+            // The count stays whichever tab is open, as on every segmented
+            // control: the headline stands on both tabs, so dropping it on
+            // Väntar only made the number blink with the tab. Not known
+            // until the server has counted: a 0 then would be a claim.
+            { value: 'pending', label: t('tab_pending'), count: pendingCount === null ? undefined : waitingCount },
             { value: 'history', label: t('tab_history') },
           ]}
         />
@@ -2245,7 +2250,9 @@ export default function PendingOperationsPage() {
                       <span className="mt-0.5 shrink-0 text-xs text-muted-foreground">{t('badge_approved')}</span>
                     ) : isHandledElsewhere(op) ? (
                       // Closed by the system, nobody's verdict: muted text like the normal outcome.
-                      <span className="mt-0.5 shrink-0 text-xs text-muted-foreground">{t('badge_handled_elsewhere')}</span>
+                      <span className="mt-0.5 shrink-0 text-xs text-muted-foreground">
+                        {handledElsewhereReason(op) === ACCOUNT_EXISTS_REASON ? t('badge_account_exists') : t('badge_handled_elsewhere')}
+                      </span>
                     ) : (
                       <Badge
                         variant={
@@ -2573,7 +2580,9 @@ export default function PendingOperationsPage() {
                     detailOp.status === 'pending' ? undefined : (
                       <div className="space-y-2 text-[13px]">
                         {isHandledElsewhere(detailOp) && (
-                          <p className="text-muted-foreground">{t('handled_elsewhere_detail')}</p>
+                          <p className="text-muted-foreground">
+                            {handledElsewhereReason(detailOp) === ACCOUNT_EXISTS_REASON ? t('account_exists_detail') : t('handled_elsewhere_detail')}
+                          </p>
                         )}
                         {detailOp.status === 'rejected' && detailOp.rejection_category && detailOp.rejection_category !== 'expired' && !isHandledElsewhere(detailOp) && (
                           <p className="break-words text-muted-foreground" data-ph-mask="">

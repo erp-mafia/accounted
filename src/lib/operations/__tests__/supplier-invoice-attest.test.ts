@@ -18,6 +18,8 @@ import {
 
 const ANNA = '0b8f3e9a-2b1c-4c47-9a39-3a0f6f4f1d11'
 const BO = '6d2a1c3e-8f4b-4a5d-9e7f-1a2b3c4d5e6f'
+const SUPPLIER_A = 'a1a1a1a1-1111-4111-8111-111111111111'
+const SUPPLIER_B = 'b2b2b2b2-2222-4222-8222-222222222222'
 const log = createLogger('test')
 const POLICY = {
   company_id: 'c1',
@@ -61,6 +63,8 @@ describe('supplier-invoices.attest-policy.get', () => {
         pre_attesters: [],
         project_attesters: [],
         substitutes: [],
+        // No rules per supplier: read as empty.
+        supplier_rules: [],
         updated_at: '2026-10-14T09:00:00Z',
       },
     })
@@ -68,6 +72,27 @@ describe('supplier-invoices.attest-policy.get', () => {
     // Bo is not one of the company's people (companyPeople): his name is never read.
     expect(mock.findCalls('company_members', 'eq')).toContainEqual(['company_id', 'c1'])
     expect(mock.findCall('profiles', 'in')).toEqual(['id', [ANNA]])
+  })
+
+  it('answers the rules per supplier with the suppliers named', async () => {
+    const { ctx: c } = ctx({
+      company_attest_policies: { data: { ...POLICY, supplier_rules: { [SUPPLIER_B]: 'never', [SUPPLIER_A]: 'always' } } },
+      company_attest_limits: { data: [] },
+      company_members: { data: [{ user_id: ANNA }] },
+      profiles: { data: [] },
+      suppliers: { data: [{ id: SUPPLIER_A, name: 'Alfa Bygg AB', archived_at: null }, { id: SUPPLIER_B, name: 'Beta El AB', archived_at: null }] },
+    })
+    const outcome = await supplierInvoicesAttestPolicyGet.run(c, {}, { dryRun: false })
+    expect(outcome).toMatchObject({
+      ok: true,
+      data: {
+        supplier_rules: [
+          { supplier_id: SUPPLIER_A, supplier_name: 'Alfa Bygg AB', rule: 'always' },
+          { supplier_id: SUPPLIER_B, supplier_name: 'Beta El AB', rule: 'never' },
+        ],
+      },
+    })
+    expect(supplierInvoicesAttestPolicyGet.output.safeParse((outcome as { data: unknown }).data).success).toBe(true)
   })
 
   it('reads a company without a policy as off', async () => {
@@ -130,6 +155,117 @@ describe('supplier-invoices.attest-policy.update', () => {
     expect(
       await supplierInvoicesAttestPolicyUpdate.run(c, { ...input, project_attesters: [{ project: 'P999', attesters: [BO] }] }, { dryRun: false }),
     ).toMatchObject({ ok: false, code: 'ATTEST_PROJECT_NOT_FOUND', details: { projects: ['P999'] } })
+  })
+
+  it('saves before the migration: rules left as they are are sent again without them, a change is not dropped quietly', async () => {
+    const { mock, ctx: c } = ctx({
+      company_members: [{ data: { role: 'owner' } }, { data: [{ user_id: ANNA, role: 'owner' }] }],
+      company_attest_policies: { data: POLICY },
+      profiles: { data: [] },
+      // The function as it was before 20261213174500: no p_supplier_rules.
+      'rpc:save_company_attest_policy': ([{ args }]: Array<{ args: Array<Record<string, unknown>> }>) =>
+        'p_supplier_rules' in args[0]!
+          ? { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.save_company_attest_policy' } }
+          : { data: null, error: null },
+    })
+    // None saved, none given: refused for the parameter, then saved without it.
+    expect(await supplierInvoicesAttestPolicyUpdate.run(c, { ...input, supplier_rules: [] }, { dryRun: false })).toMatchObject({ ok: true })
+    const calls = mock.findCalls('rpc:save_company_attest_policy', 'rpc').map((call) => call[0] as Record<string, unknown>)
+    expect(calls).toHaveLength(2)
+    expect(calls[0]).toMatchObject({ p_supplier_rules: {} })
+    expect(calls[1]).not.toHaveProperty('p_supplier_rules')
+
+    // A rule the database cannot keep yet fails the save instead of vanishing.
+    mock.setTable('company_members', [{ data: { role: 'owner' } }, { data: [{ user_id: ANNA, role: 'owner' }] }])
+    mock.setTable('suppliers', { data: [{ id: SUPPLIER_A, name: 'Alfa Bygg AB', archived_at: null }] })
+    expect(
+      await supplierInvoicesAttestPolicyUpdate.run(c, { ...input, supplier_rules: [{ supplier_id: SUPPLIER_A, rule: 'never' }] }, { dryRun: false }),
+    ).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
+    expect(mock.findCalls('rpc:save_company_attest_policy', 'rpc')).toHaveLength(3)
+  })
+
+  it('sends the rules per supplier with every save that gives them, and only for the company\'s own suppliers', async () => {
+    const { mock, ctx: c } = ctx({
+      company_members: [{ data: { role: 'owner' } }, { data: [{ user_id: ANNA, role: 'owner' }] }],
+      company_attest_policies: { data: { ...POLICY, supplier_rules: { [SUPPLIER_A]: 'always' } } },
+      profiles: { data: [] },
+      suppliers: { data: [{ id: SUPPLIER_A, name: 'Alfa Bygg AB', archived_at: null }] },
+    })
+    // The rules as saved go with the save too: two saves at once cannot leave a policy neither of them sent.
+    expect(
+      await supplierInvoicesAttestPolicyUpdate.run(c, { ...input, supplier_rules: [{ supplier_id: SUPPLIER_A, rule: 'always' }] }, { dryRun: false }),
+    ).toMatchObject({ ok: true })
+    expect(mock.findCall('rpc:save_company_attest_policy', 'rpc')?.[0]).toMatchObject({ p_supplier_rules: { [SUPPLIER_A]: 'always' } })
+    // Left out: kept as saved, and not sent.
+    mock.setTable('company_members', [{ data: { role: 'owner' } }, { data: [{ user_id: ANNA, role: 'owner' }] }])
+    expect(await supplierInvoicesAttestPolicyUpdate.run(c, input, { dryRun: false })).toMatchObject({ ok: true })
+    expect(mock.findCalls('rpc:save_company_attest_policy', 'rpc').at(-1)?.[0]).not.toHaveProperty('p_supplier_rules')
+
+    // A change is sent, the last rule given for a supplier wins.
+    mock.setTable('company_members', [{ data: { role: 'owner' } }, { data: [{ user_id: ANNA, role: 'owner' }] }])
+    expect(
+      await supplierInvoicesAttestPolicyUpdate.run(
+        c,
+        { ...input, supplier_rules: [{ supplier_id: SUPPLIER_A, rule: 'always' }, { supplier_id: SUPPLIER_A, rule: 'never' }] },
+        { dryRun: false },
+      ),
+    ).toMatchObject({ ok: true })
+    expect(mock.findCalls('rpc:save_company_attest_policy', 'rpc').at(-1)?.[0]).toMatchObject({ p_supplier_rules: { [SUPPLIER_A]: 'never' } })
+    expect(mock.findCalls('suppliers', 'eq')).toContainEqual(['company_id', 'c1'])
+
+    // Emptied: sent as {}, every supplier follows the threshold again.
+    mock.setTable('company_members', [{ data: { role: 'owner' } }, { data: [{ user_id: ANNA, role: 'owner' }] }])
+    expect(await supplierInvoicesAttestPolicyUpdate.run(c, { ...input, supplier_rules: [] }, { dryRun: false })).toMatchObject({ ok: true })
+    expect(mock.findCalls('rpc:save_company_attest_policy', 'rpc').at(-1)?.[0]).toMatchObject({ p_supplier_rules: {} })
+
+    // Another company's supplier (or none at all) is refused before anything is written.
+    const calls = mock.findCalls('rpc:save_company_attest_policy', 'rpc').length
+    mock.setTable('company_members', [{ data: { role: 'owner' } }, { data: [{ user_id: ANNA, role: 'owner' }] }])
+    expect(
+      await supplierInvoicesAttestPolicyUpdate.run(
+        c,
+        { ...input, supplier_rules: [{ supplier_id: SUPPLIER_A, rule: 'never' }, { supplier_id: SUPPLIER_B, rule: 'always' }] },
+        { dryRun: false },
+      ),
+    ).toMatchObject({ ok: false, code: 'ATTEST_SUPPLIER_NOT_FOUND', details: { supplier_ids: [SUPPLIER_B] } })
+    expect(mock.findCalls('rpc:save_company_attest_policy', 'rpc')).toHaveLength(calls)
+  })
+
+  it('drops the rule of a supplier deleted since it was saved, so the policy read back can still be saved', async () => {
+    // Saved for A and B; B has since been deleted, only A is left among the suppliers.
+    const { mock, ctx: c } = ctx({
+      company_members: [{ data: { role: 'owner' } }, { data: [{ user_id: ANNA, role: 'owner' }] }],
+      company_attest_policies: { data: { ...POLICY, supplier_rules: { [SUPPLIER_A]: 'always', [SUPPLIER_B]: 'never' } } },
+      profiles: { data: [] },
+      suppliers: { data: [{ id: SUPPLIER_A, name: 'Alfa Bygg AB', archived_at: null }] },
+    })
+    expect(
+      await supplierInvoicesAttestPolicyUpdate.run(
+        c,
+        { ...input, enabled: false, supplier_rules: [{ supplier_id: SUPPLIER_A, rule: 'always' }, { supplier_id: SUPPLIER_B, rule: 'never' }] },
+        { dryRun: false },
+      ),
+    ).toMatchObject({ ok: true })
+    expect(mock.findCall('rpc:save_company_attest_policy', 'rpc')?.[0]).toMatchObject({ p_enabled: false, p_supplier_rules: { [SUPPLIER_A]: 'always' } })
+  })
+
+  it('reads a supplier id in upper case as the same supplier', async () => {
+    const { mock, ctx: c } = ctx({
+      company_members: [{ data: { role: 'owner' } }, { data: [{ user_id: ANNA, role: 'owner' }] }],
+      company_attest_policies: { data: POLICY },
+      profiles: { data: [] },
+      suppliers: { data: [{ id: SUPPLIER_A, name: 'Alfa Bygg AB', archived_at: null }] },
+    })
+    expect(
+      await supplierInvoicesAttestPolicyUpdate.run(c, { ...input, supplier_rules: [{ supplier_id: SUPPLIER_A.toUpperCase(), rule: 'never' }] }, { dryRun: false }),
+    ).toMatchObject({ ok: true })
+    expect(mock.findCall('rpc:save_company_attest_policy', 'rpc')?.[0]).toMatchObject({ p_supplier_rules: { [SUPPLIER_A]: 'never' } })
+  })
+
+  it('takes only always or never, and a supplier id, per supplier', () => {
+    expect(supplierInvoicesAttestPolicyUpdate.input.safeParse({ ...input, supplier_rules: [{ supplier_id: SUPPLIER_A, rule: 'sometimes' }] }).success).toBe(false)
+    expect(supplierInvoicesAttestPolicyUpdate.input.safeParse({ ...input, supplier_rules: [{ supplier_id: 'alfa', rule: 'always' }] }).success).toBe(false)
+    expect(supplierInvoicesAttestPolicyUpdate.input.safeParse({ ...input, supplier_rules: [{ supplier_id: SUPPLIER_A, rule: 'never' }] }).success).toBe(true)
   })
 
   it('validates its input: a negative threshold, an unknown mode, a limit of zero and a bad two-step amount are refused by the schema', () => {

@@ -15,6 +15,7 @@ import { fiscalYearLockedToCalendar } from '@/lib/company/entity-type'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
 import { signupProfileColumns } from '@/lib/modules/signup-profile'
 import { createLogger } from '@/lib/logger'
+import { createServiceClient } from '@/lib/supabase/server'
 import { registeredOfficeFromRegistry } from './registered-office'
 
 const log = createLogger('company.create')
@@ -82,15 +83,6 @@ export async function createCompanyCore(
   supabase: SupabaseClient,
   input: CreateCompanyInput,
   createCompanyRow: () => PromiseLike<{ data: unknown; error: unknown }>,
-  // Client used for rollback deletes. Defaults to `supabase`, but a caller
-  // whose createCompanyRow ran under the SERVICE role (the brand-signup path,
-  // lib/company/actions.ts) MUST pass the service client here: `companies`
-  // has RLS enabled and no FOR DELETE policy, so a cookie-session delete of
-  // the companies row is a silent 0-row no-op. Rolling back a service-created
-  // company with the session client would strip its members but leave the
-  // orphaned companies row behind, attached to whichever team it was created
-  // on. The service client bypasses RLS, so its delete actually removes it.
-  rollbackClient: SupabaseClient = supabase,
 ): Promise<CreateCompanyResult> {
   // Org-number format validation. We intentionally do NOT enforce
   // uniqueness: the same org number may legitimately appear on multiple
@@ -143,18 +135,20 @@ export async function createCompanyCore(
     return { error: COMPANY_CREATION_ERRORS.create_failed }
   }
 
-  // Helper: roll back the company if a subsequent step fails. Deletes in FK
-  // order. Each delete is error-checked so a failed cleanup leaves a trace
-  // instead of silently stranding partial company data behind a generic
-  // "try again" message.
+  // Helper: roll back the company if a subsequent step fails, as the server,
+  // whoever creates the company: no session deletes a company's settings row
+  // or the company itself. Deletes in FK order. Each delete is error-checked
+  // so a failed cleanup leaves a trace instead of silently stranding partial
+  // company data behind a generic "try again" message.
   const rollback = async (reason: string, err: unknown) => {
     console.error(`[createCompany] rolling back ${newCompanyId}: ${reason}`, err)
+    const server = createServiceClient()
     const deletions: Array<[table: string, run: () => PromiseLike<{ error: unknown }>]> = [
-      ['company_settings', () => rollbackClient.from('company_settings').delete().eq('company_id', newCompanyId)],
-      ['fiscal_periods', () => rollbackClient.from('fiscal_periods').delete().eq('company_id', newCompanyId)],
-      ['chart_of_accounts', () => rollbackClient.from('chart_of_accounts').delete().eq('company_id', newCompanyId)],
-      ['company_members', () => rollbackClient.from('company_members').delete().eq('company_id', newCompanyId)],
-      ['companies', () => rollbackClient.from('companies').delete().eq('id', newCompanyId)],
+      ['company_settings', () => server.from('company_settings').delete().eq('company_id', newCompanyId)],
+      ['fiscal_periods', () => server.from('fiscal_periods').delete().eq('company_id', newCompanyId)],
+      ['chart_of_accounts', () => server.from('chart_of_accounts').delete().eq('company_id', newCompanyId)],
+      ['company_members', () => server.from('company_members').delete().eq('company_id', newCompanyId)],
+      ['companies', () => server.from('companies').delete().eq('id', newCompanyId)],
     ]
     for (const [table, run] of deletions) {
       const { error: deleteError } = await run()

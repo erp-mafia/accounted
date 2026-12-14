@@ -28,6 +28,8 @@ import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-bala
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn() } as never
 const ARGS = { companyId: 'company-1', userId: 'user-1', salaryRunId: 'run-1', log }
+/** A roster row's id and updated_at, as the approval reads them and the move holds to them. */
+const CHECKED = { id: 'sre-1', updated_at: '2026-06-20T10:00:00.000000+00:00' }
 
 function row(overrides: Partial<ApprovalRosterRow> = {}, employee: Partial<NonNullable<ApprovalRosterRow['employee']>> = {}): ApprovalRosterRow {
   return {
@@ -209,7 +211,7 @@ describe('approveReviewedSalaryRun', () => {
     const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
     enqueueMany([
       { data: { id: 'run-1', status: 'review' } },
-      { data: [row({}, { clearing_number: null, bank_account_number: null, email: null })] },
+      { data: [{ ...row({}, { clearing_number: null, bank_account_number: null, email: null }), ...CHECKED }] },
       { data: { id: 'run-1', status: 'approved' } },
     ])
 
@@ -221,9 +223,15 @@ describe('approveReviewedSalaryRun', () => {
       expect(result.data.warnings[0]).toMatch(/^Anna Svensson:/)
       expect(result.data.warnings).toContain('Anna Svensson: E-post saknas, lönebesked kan inte skickas')
     }
-    expect(findCall('salary_runs', 'update')).toEqual([
-      expect.objectContaining({ status: 'approved', approved_by: 'user-1' }),
-    ])
+    // The move holds to the roster as checked (approve_salary_run), never a bare update.
+    expect(supabase.rpc).toHaveBeenCalledWith('approve_salary_run', {
+      p_company_id: 'company-1',
+      p_salary_run_id: 'run-1',
+      p_from_status: 'review',
+      p_roster: [CHECKED],
+      p_approved_by: 'user-1',
+    })
+    expect(findCall('salary_runs', 'update')).toBeUndefined()
     expect(refreshRunYtd).toHaveBeenCalledWith(supabase, { companyId: 'company-1', salaryRunId: 'run-1' })
     // The payslip's semestersaldo is frozen with the approval.
     expect(snapshotRunVacationBalances).toHaveBeenCalledWith(supabase, { companyId: 'company-1', salaryRunId: 'run-1' })
@@ -248,34 +256,97 @@ describe('approveReviewedSalaryRun', () => {
     expect(eventBus.emit).not.toHaveBeenCalled()
   })
 
-  it('answers NOT_REVIEW when a concurrent approval won the optimistic lock, and emits nothing', async () => {
-    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+  it('answers NOT_REVIEW when a concurrent approval won, and emits nothing', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([
       { data: { id: 'run-1', status: 'review' } },
-      { data: [row()] },
-      { data: null }, // the status-locked update matched no row
+      { data: [{ ...row(), ...CHECKED }] },
+      { data: null }, // approve_salary_run moved nothing
+      { data: { status: 'approved' } }, // the other approval's
     ])
 
     const result = await approveReviewedSalaryRun(supabase as never, ARGS)
 
     expect(result).toEqual({ ok: false, code: 'SALARY_RUN_APPROVE_NOT_REVIEW', details: { reason: 'race' } })
-    expect(findCalls('salary_runs', 'eq')).toContainEqual(['status', 'review'])
+    expect(supabase.rpc).toHaveBeenCalledWith('approve_salary_run', expect.objectContaining({ p_from_status: 'review' }))
+    expect(eventBus.emit).not.toHaveBeenCalled()
+  })
+
+  // A clear of the calculation that lands between the check and the move
+  // leaves the roster other than checked: approve_salary_run moves nothing,
+  // and the refusal names who has to be calculated again.
+  it('refuses a roster that changed since the check, naming who lost the calculation, and approves nothing', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: { id: 'run-1', status: 'review' } },
+      { data: [{ ...row(), ...CHECKED }] },
+      { data: null }, // approve_salary_run moved nothing
+      { data: { status: 'review' } }, // still where the check found it
+      { data: [{ ...row({ calculation_breakdown: null }), ...CHECKED, updated_at: '2026-06-20T10:05:00.000000+00:00' }] },
+    ])
+
+    const result = await approveReviewedSalaryRun(supabase as never, ARGS)
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'SALARY_APPROVE_BLOCKED',
+      verdict: {
+        uncalculated: ['Anna Svensson'],
+        blocking: [
+          'Lönekörningen ändrades medan den godkändes: granska den och godkänn igen.',
+          'Anna Svensson: Beräkning saknas, kör beräkning först',
+        ],
+      },
+    })
+    expect(refreshRunYtd).not.toHaveBeenCalled()
+    expect(snapshotRunVacationBalances).not.toHaveBeenCalled()
+    expect(eventBus.emit).not.toHaveBeenCalled()
+  })
+
+  // A clear of several rows of the run can wait on the approval's row locks
+  // while the approval waits on the clear's: Postgres cancels one of the two.
+  it('answers a deadlock with a clear like the race it is: nothing moved, and who lost the calculation', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: { id: 'run-1', status: 'review' } },
+      { data: [{ ...row(), ...CHECKED }] },
+      { error: { code: '40P01', message: 'deadlock detected' } },
+      { data: { status: 'review' } },
+      { data: [{ ...row({ calculation_breakdown: null }), ...CHECKED }] },
+    ])
+
+    const result = await approveReviewedSalaryRun(supabase as never, ARGS)
+
+    expect(result).toMatchObject({ ok: false, code: 'SALARY_APPROVE_BLOCKED', verdict: { uncalculated: ['Anna Svensson'] } })
+    expect(eventBus.emit).not.toHaveBeenCalled()
+  })
+
+  it('answers SALARY_RUN_NOT_FOUND for a run deleted since the check', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: { id: 'run-1', status: 'review' } },
+      { data: [{ ...row(), ...CHECKED }] },
+      { data: null }, // approve_salary_run moved nothing
+      { data: null }, // and the run is gone
+    ])
+
+    expect(await approveReviewedSalaryRun(supabase as never, ARGS)).toEqual({ ok: false, code: 'SALARY_RUN_NOT_FOUND' })
     expect(eventBus.emit).not.toHaveBeenCalled()
   })
 
   it('approves a calculated draft only when the door asks for it, locked on draft', async () => {
     const calculatedDraft = { id: 'run-1', status: 'draft', calculation_params: { tax_year: 2026 } }
-    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([
       { data: calculatedDraft },
-      { data: [row()] },
+      { data: [{ ...row(), ...CHECKED }] },
       { data: { id: 'run-1', status: 'approved' } },
     ])
 
     const result = await approveReviewedSalaryRun(supabase as never, ARGS, { fromDraft: true })
 
     expect(result).toMatchObject({ ok: true, data: { run: { status: 'approved' } } })
-    expect(findCalls('salary_runs', 'eq')).toContainEqual(['status', 'draft'])
+    expect(supabase.rpc).toHaveBeenCalledWith('approve_salary_run', expect.objectContaining({ p_from_status: 'draft' }))
     expect(eventBus.emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'salary_run.approved' }))
   })
 

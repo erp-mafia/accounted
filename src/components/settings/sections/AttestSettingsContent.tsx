@@ -20,7 +20,7 @@ import {
 import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { SettingsLoadError } from '@/components/settings/SettingsLoadError'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { byteOrder, sameIdSet } from '@/lib/supplier-invoices/attest-policy'
+import { ATTEST_MAX_SUPPLIER_RULES, byteOrder, sameIdSet, type SupplierAttestRule } from '@/lib/supplier-invoices/attest-policy'
 import { parseAmountInput } from '@/lib/money'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 
@@ -52,12 +52,16 @@ interface AttestSettingsData {
     pre_attesters?: string[]
     /** Förattest per project code; left out = none. */
     project_attesters?: Record<string, string[]>
+    /** Attest per supplier id; left out = every supplier follows the threshold. */
+    supplier_rules?: Record<string, SupplierAttestRule>
   }
   candidates: Candidate[]
   /** The attest limit in SEK per person; null or missing = no limit. */
   limits: Record<string, number | null>
   /** The company's projects (dimension 6). */
   projects: Array<{ code: string; name: string; is_active: boolean }>
+  /** The company's suppliers, by name. */
+  suppliers: Array<{ id: string; name: string; archived: boolean }>
   /** Substitutes that run now or later. */
   substitutes: Substitute[]
   /** The signed-in user. */
@@ -81,12 +85,26 @@ interface Draft {
   pre_attesters: string[]
   /** Förattest per project, one row each. */
   projects: Array<{ project: string; attesters: string[] }>
+  /** Attest per supplier, one row each. */
+  suppliers: Array<{ supplier_id: string; rule: SupplierAttestRule }>
 }
 
 const projectRowsOf = (routes: Record<string, string[]> | undefined) =>
   Object.entries(routes ?? {})
     .sort(([a], [b]) => byteOrder(a, b))
     .map(([project, attesters]) => ({ project, attesters }))
+
+// A rule whose supplier has since been deleted is not shown: the next save drops it.
+const supplierRowsOf = (data: AttestSettingsData) => {
+  const order = new Map(data.suppliers.map((s, i) => [s.id, i]))
+  return Object.entries(data.policy.supplier_rules ?? {})
+    .filter(([supplier_id]) => order.has(supplier_id))
+    .map(([supplier_id, rule]) => ({ supplier_id, rule }))
+    .sort((a, b) => order.get(a.supplier_id)! - order.get(b.supplier_id)! || byteOrder(a.supplier_id, b.supplier_id))
+}
+
+const sameSupplierRows = (a: Draft['suppliers'], b: Draft['suppliers']) =>
+  a.length === b.length && a.every((row) => b.some((other) => other.supplier_id === row.supplier_id && other.rule === row.rule))
 
 const amountText = (value: number | null | undefined) => (value === null || value === undefined ? '' : String(value))
 
@@ -101,6 +119,7 @@ function draftOf(data: AttestSettingsData): Draft {
     limits: Object.fromEntries(data.policy.attesters.map((id) => [id, amountText(data.limits?.[id])])),
     pre_attesters: data.policy.pre_attesters ?? [],
     projects: projectRowsOf(data.policy.project_attesters),
+    suppliers: supplierRowsOf(data),
   }
 }
 
@@ -115,7 +134,8 @@ function sameDraft(a: Draft, b: Draft): boolean {
     a.attesters.every((id) => (a.limits[id] ?? '').trim() === (b.limits[id] ?? '').trim()) &&
     sameIdSet(a.pre_attesters, b.pre_attesters) &&
     a.projects.length === b.projects.length &&
-    a.projects.every((row, i) => row.project === b.projects[i]?.project && sameIdSet(row.attesters, b.projects[i]?.attesters ?? []))
+    a.projects.every((row, i) => row.project === b.projects[i]?.project && sameIdSet(row.attesters, b.projects[i]?.attesters ?? [])) &&
+    sameSupplierRows(a.suppliers, b.suppliers)
   )
 }
 
@@ -296,6 +316,7 @@ export function AttestSettingsContent() {
           limits: draft.attesters.map((id) => ({ user_id: id, max_amount_sek: limits.get(id) ?? null })),
           pre_attesters: draft.pre_attesters,
           project_attesters: draft.projects.map((row) => ({ project: row.project, attesters: row.attesters })),
+          supplier_rules: draft.suppliers,
         }),
       })
       const body = await res.json().catch(() => null)
@@ -371,6 +392,22 @@ export function AttestSettingsContent() {
     return name ? `${code} ${name}` : code
   }
   const addableProjects = data.projects.filter((p) => p.is_active && !draft.projects.some((row) => row.project === p.code))
+  const setSupplierRule = (supplierId: string, rule: SupplierAttestRule) =>
+    setDraft((d) => (d ? { ...d, suppliers: d.suppliers.map((row) => (row.supplier_id === supplierId ? { supplier_id: supplierId, rule } : row)) } : d))
+  const addSupplierRow = (supplierId: string) =>
+    setDraft((d) =>
+      d && d.suppliers.length < ATTEST_MAX_SUPPLIER_RULES && !d.suppliers.some((row) => row.supplier_id === supplierId)
+        ? { ...d, suppliers: [...d.suppliers, { supplier_id: supplierId, rule: 'always' }] }
+        : d,
+    )
+  const removeSupplierRow = (supplierId: string) =>
+    setDraft((d) => (d ? { ...d, suppliers: d.suppliers.filter((row) => row.supplier_id !== supplierId) } : d))
+  const supplierLabel = (id: string) => data.suppliers.find((s) => s.id === id)?.name || t('supplier_unnamed')
+  // At the most rules a policy holds, nothing more is offered; the rows stay editable and removable.
+  const addableSuppliers =
+    draft.suppliers.length >= ATTEST_MAX_SUPPLIER_RULES
+      ? []
+      : data.suppliers.filter((s) => !s.archived && !draft.suppliers.some((row) => row.supplier_id === s.id))
   const candidateName = (id: string) => {
     const c = data.candidates.find((candidate) => candidate.user_id === id)
     return c ? nameOf(c) : t('unnamed_member')
@@ -462,6 +499,51 @@ export function AttestSettingsContent() {
           />
           {twoStepInvalid && <SettingsRowNote className="w-full text-destructive">{t('threshold_invalid')}</SettingsRowNote>}
           {twoStepNeedsTwo && <SettingsRowNote className="w-full text-destructive">{t('two_step_needs_two')}</SettingsRowNote>}
+        </SettingsRow>
+      </SettingsGroup>
+
+      <SettingsGroup label={t('group_suppliers')} help={t('suppliers_help')}>
+        {draft.suppliers.map((row) => (
+          <SettingsRow key={row.supplier_id} label={<span data-ph-mask="">{supplierLabel(row.supplier_id)}</span>}>
+            <SettingsSelect
+              value={row.rule}
+              onChange={(e) => setSupplierRule(row.supplier_id, e.target.value === 'never' ? 'never' : 'always')}
+              disabled={!editable || !draft.enabled}
+              aria-label={t('supplier_rule_label', { supplier: supplierLabel(row.supplier_id) })}
+            >
+              <option value="always">{t('supplier_rule_always')}</option>
+              <option value="never">{t('supplier_rule_never')}</option>
+            </SettingsSelect>
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              onClick={() => removeSupplierRow(row.supplier_id)}
+              disabled={!editable || !draft.enabled}
+              aria-label={t('supplier_remove', { supplier: supplierLabel(row.supplier_id) })}
+            >
+              <XMarkIcon className="h-4 w-4" />
+            </Button>
+          </SettingsRow>
+        ))}
+        <SettingsRow label={t('supplier_rows_label')} help={t('supplier_rows_help')}>
+          {data.suppliers.length === 0 ? (
+            <SettingsRowNote className="w-full">{t('suppliers_none_note')}</SettingsRowNote>
+          ) : (
+            <SettingsSelect
+              value=""
+              onChange={(e) => e.target.value && addSupplierRow(e.target.value)}
+              disabled={!editable || !draft.enabled || addableSuppliers.length === 0}
+              aria-label={t('supplier_add')}
+            >
+              <option value="">{t('supplier_add')}</option>
+              {addableSuppliers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name || t('supplier_unnamed')}
+                </option>
+              ))}
+            </SettingsSelect>
+          )}
         </SettingsRow>
       </SettingsGroup>
 

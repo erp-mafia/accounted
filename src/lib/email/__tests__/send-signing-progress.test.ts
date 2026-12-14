@@ -27,7 +27,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   service.isConfigured.mockReturnValue(true)
   service.sendEmail.mockResolvedValue({ success: true, messageId: 'm-1' })
-  identity.resolveSigningMailIdentity.mockResolvedValue({ fromName: 'Exempel AB via Accounted', fromAddress: null, replyTo: null, platformName: 'Accounted', logo: null })
+  identity.resolveSigningMailIdentity.mockResolvedValue({ from: null, fromName: 'Exempel AB via Accounted', fromAddress: null, replyTo: null, platformName: 'Accounted', logo: null })
 })
 
 describe('sendSigningProgressMail', () => {
@@ -42,11 +42,19 @@ describe('sendSigningProgressMail', () => {
   })
 
   it('mails "declined" with the reason, and a brand\'s own reply-to', async () => {
-    identity.resolveSigningMailIdentity.mockResolvedValue({ fromName: 'Byrån', fromAddress: 'no-reply@byran.se', replyTo: 'hej@byran.se', platformName: 'Byrån', logo: null })
+    identity.resolveSigningMailIdentity.mockResolvedValue({ from: null, fromName: 'Byrån', fromAddress: 'no-reply@byran.se', replyTo: 'hej@byran.se', platformName: 'Byrån', logo: null })
     expect(await send('declined', { reason: 'Fel belopp' })).toEqual({ emailSent: true })
     const mail = service.sendEmail.mock.calls[0]![0]
     expect(mail).toMatchObject({ subject: 'Bo Berg avböjde att signera: Hyresavtal kontor', fromAddress: 'no-reply@byran.se', replyTo: 'hej@byran.se' })
     expect(mail.text).toContain('Bo Berg skrev: ”Fel belopp”')
+  })
+
+  it('stays the platform\'s own notice when the company has its own sending domain', async () => {
+    identity.resolveSigningMailIdentity.mockResolvedValue({ from: { name: 'Exempel AB', address: 'faktura@exempel.example' }, fromName: 'Exempel AB via Accounted', fromAddress: null, replyTo: null, platformName: 'Accounted', logo: null })
+    await send('signed')
+    const mail = service.sendEmail.mock.calls[0]![0]
+    expect(mail.from).toBeUndefined()
+    expect(mail.fromName).toBe('Exempel AB via Accounted')
   })
 
   it('sends nothing when mail is not configured, and says so', async () => {

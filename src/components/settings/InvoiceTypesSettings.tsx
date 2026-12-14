@@ -60,8 +60,10 @@ export function InvoiceTypesSettings() {
                 </label>
                 <HelpPopover className="shrink-0">{t(`${toggle}_help`)}</HelpPopover>
               </span>
+              {/* Saves itself: inside the page's settings form, it never makes that form dirty. */}
               <Switch
                 id={id}
+                data-saves-itself=""
                 checked={isInvoiceTypeEnabled(settings, toggle)}
                 onCheckedChange={(next) => void handleChange(toggle, next)}
                 disabled={saving === toggle || !canWrite}

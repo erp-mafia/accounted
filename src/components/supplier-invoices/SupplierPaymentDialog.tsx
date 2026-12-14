@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { submitOnEnter } from '@/components/ui/dialog-keyboard'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { useToast } from '@/components/ui/use-toast'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
@@ -266,7 +267,11 @@ export function SupplierPaymentDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent>
+        <DialogContent
+          onKeyDown={(e) =>
+            submitOnEnter(e, () => void handleMarkPaid(false), payTab === 'new' && !isProcessing && editor.validation.isValid)
+          }
+        >
           <DialogHeader>
             <DialogTitle>{t('pay_dialog_title')}</DialogTitle>
           </DialogHeader>

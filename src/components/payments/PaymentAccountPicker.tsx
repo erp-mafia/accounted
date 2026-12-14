@@ -2,7 +2,7 @@
 
 import { useTranslations } from 'next-intl'
 import { BankMark } from '@/components/banks/BankMark'
-import { pickPaymentAccount } from './payment-account-choice'
+import { pickPaymentAccount, remembersPaymentAccount } from './payment-account-choice'
 import type { PayableAccount } from './payments-client'
 
 /**
@@ -34,11 +34,16 @@ export function rememberPaymentAccount(id: string) {
 /**
  * The account a dialog opens on: the dialog's preferred account while it can
  * pay (a salary run: the one its verifikat credits), else the one paid from
- * last time while it can still pay, else the first payable one
- * (pickPaymentAccount).
+ * last time while it can still pay, else the first payable one; toGiro for a
+ * payment to a giro number (pickPaymentAccount).
  */
-export function defaultPaymentAccount(payable: PayableAccount[], preferred: string | null = null): PayableAccount | undefined {
-  return pickPaymentAccount(payable, { preferred, remembered: rememberedPaymentAccount() })
+export function defaultPaymentAccount(payable: PayableAccount[], preferred: string | null = null, toGiro = false): PayableAccount | undefined {
+  return pickPaymentAccount(payable, { preferred, remembered: rememberedPaymentAccount(), toGiro })
+}
+
+/** Keeps the account a dialog pays from for the next one, where it is a choice (remembersPaymentAccount). */
+export function rememberAccountPaidFrom(payable: PayableAccount[], accountId: string, picked: string | null, preferred: string | null) {
+  if (remembersPaymentAccount(payable, accountId, { picked, preferred, remembered: rememberedPaymentAccount() })) rememberPaymentAccount(accountId)
 }
 
 export function PaymentAccountPicker({

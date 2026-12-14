@@ -1,3 +1,4 @@
+import type { ComparisonFiguresState } from './comparison-figures'
 import type { ArsredovisningData } from './types'
 import type { IxbrlArsredovisningInput } from '@/lib/bokslut/ixbrl/types'
 import type { AccountingFramework } from '@/types'
@@ -143,6 +144,13 @@ export interface CanonicalAnnualReport {
   eligibility: AnnualReportEligibilityResult
   validation: AnnualReportValidationResult
   ixbrl: IxbrlArsredovisningInput | null
+  /**
+   * K2: the comparison column post by post, the books' figure beside the one
+   * stated (comparison-figures.ts), for the editor and for an agent that
+   * states them. Null when the report has none that can be stated. Outside
+   * the content hash: the report carries only what is stated.
+   */
+  comparison_figures?: ComparisonFiguresState | null
 }
 
 export interface AnnualReportVersionSummary {

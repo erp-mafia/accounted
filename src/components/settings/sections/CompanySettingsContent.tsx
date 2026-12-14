@@ -18,6 +18,12 @@ import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSk
 import { SettingsSectionHeader, SettingsViewerScope } from '@/components/settings/SettingsRows'
 import { ShareCapitalForm } from '@/components/settings/ShareCapitalForm'
 import { useSettings } from '@/components/settings/useSettings'
+import {
+  findRegisteredOfficeRegisterWarning,
+  sameRegisteredOffice,
+  type RegisteredOfficeRegisterWarning,
+} from '@/lib/company/registered-office-warning'
+import { WRONG_COMPANY_HASH } from '@/lib/company/wrong-company-route'
 import type { CompanySettings } from '@/types'
 
 export function CompanySettingsContent() {
@@ -35,6 +41,10 @@ export function CompanySettingsContent() {
   // is the owner's alone (CompanyDangerZone renders nothing for anyone else),
   // and a sandbox has no "Lägg till företag" to continue to.
   const canReplaceCompany = role === 'owner' && !isSandbox
+  // The save's answer when the säte it stored is another one than the
+  // register's. Kept while that säte is the stored one, so the note under the
+  // field outlives the next save of another field and goes with the säte.
+  const [officeWarning, setOfficeWarning] = useState<RegisteredOfficeRegisterWarning | null>(null)
 
   // Members moved to their own section (2026-09-24): old links to
   // /settings/company#members land there instead.
@@ -42,15 +52,31 @@ export function CompanySettingsContent() {
     if (window.location.hash === '#members') router.replace('/settings/members')
   }, [router])
 
-  // Deep-link target for "Arkivera / börja om" (/settings/company#archive-start-fresh):
-  // a ref callback rather than an effect because this content mounts late
+  // Two deep links end at the danger zone. "Arkivera / börja om"
+  // (/settings/company#archive-start-fresh) scrolls to it. "Fel företag?" on
+  // the onboarding journey's done screen (WRONG_COMPANY_HREF) opens its
+  // delete dialog through the wrong-company door, the same one the locked
+  // org number row opens: the typed company name is still what deletes, and
+  // the door is what sends the owner on to adding the right company. For
+  // anyone the door is not offered to, the link is only the page.
+  // A ref callback rather than an effect because this content mounts late
   // (settings fetch); the callback fires exactly when the section exists. The
-  // hash is cleared after scrolling so returning to Företag doesn't scroll again.
-  const scrollToArchive = useCallback((node: HTMLDivElement | null) => {
-    if (!node || window.location.hash !== '#archive-start-fresh') return
-    node.scrollIntoView({ block: 'start' })
-    history.replaceState(null, '', window.location.pathname + window.location.search)
-  }, [])
+  // hash is cleared afterwards so returning to Företag doesn't act again.
+  const arriveAtDangerZone = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node) return
+      const hash = window.location.hash
+      if (hash === '#archive-start-fresh') {
+        node.scrollIntoView({ block: 'start' })
+      } else if (hash === `#${WRONG_COMPANY_HASH}`) {
+        if (canReplaceCompany) setDeleteDoor('wrong_company')
+      } else {
+        return
+      }
+      history.replaceState(null, '', window.location.pathname + window.location.search)
+    },
+    [canReplaceCompany],
+  )
 
   if (isLoading) return <SettingsLoadingSkeleton />
   if (!settings) return <SettingsLoadError onRetry={refetch} />
@@ -82,8 +108,10 @@ export function CompanySettingsContent() {
     }
     return {
       updates,
-      onSuccess: (data: Record<string, unknown>) => {
+      onSuccess: (data: Record<string, unknown>, response: Record<string, unknown>) => {
         updateSettings(data as Partial<CompanySettings>)
+        const warning = findRegisteredOfficeRegisterWarning(response.warnings)
+        if (warning) setOfficeWarning(warning)
         // Refresh server components so the company switcher and DashboardNav
         // pick up the new company_name (rendered from server in the dashboard layout).
         if ('company_name' in updates) {
@@ -115,6 +143,11 @@ export function CompanySettingsContent() {
           settings={settings}
           companyOrgNumber={company?.org_number ?? null}
           onWrongCompany={canReplaceCompany ? () => setDeleteDoor('wrong_company') : undefined}
+          registeredOfficeInRegister={
+            officeWarning && sameRegisteredOffice(officeWarning.registered_office, settings.registered_office)
+              ? officeWarning.register_registered_office
+              : null
+          }
         />
         {settings.entity_type === 'aktiebolag' && (
           <ShareCapitalForm
@@ -133,7 +166,7 @@ export function CompanySettingsContent() {
         <CompanyProfileSection />
       </SettingsViewerScope>
 
-      <div id="archive-start-fresh" ref={scrollToArchive}>
+      <div id="archive-start-fresh" ref={arriveAtDangerZone}>
         <CompanyDangerZone deleteDoor={deleteDoor} onDeleteDoorChange={setDeleteDoor} />
       </div>
     </div>

@@ -87,6 +87,8 @@ export function HelpPopover({ children, className }: HelpPopoverProps) {
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={tNav('help')}
+        // A dialog skips it for the opening focus (components/ui/dialog-keyboard.ts).
+        data-help-trigger=""
         className={cn(
           // The ::after pseudo-element widens the hit area to 44px for touch
           // without changing the 16px visual (Stil v3: a raised dot, 11px "?").

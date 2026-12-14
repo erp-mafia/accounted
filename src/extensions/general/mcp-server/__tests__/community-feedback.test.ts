@@ -1,8 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/agent-skills/community', async (original) => ({ ...(await original<object>()), recordCommunityFeedback: vi.fn() }))
 
 import { recordCommunityFeedback } from '@/lib/agent-skills/community'
+import { eventBus } from '@/lib/events/bus'
+import { isRelayWorthy } from '@/lib/events/handlers/agent-feedback-relay-handler'
+import type { EventPayload } from '@/lib/events/types'
 import { tools } from '../server'
 
 const feedback = tools.find((t) => t.name === 'gnubok_feedback')!
@@ -45,5 +48,47 @@ describe('gnubok_feedback: "fungerade det?" on a community skill is an upvote', 
   it('leaves ordinary feedback untouched', async () => {
     await call({ context: 'A tool description misled me.', skill_slug: 'community/stang-dagskassan' })
     expect(recordCommunityFeedback).not.toHaveBeenCalled()
+  })
+})
+
+describe('gnubok_feedback: an upvote is the user\'s own vote, not a report to support', () => {
+  let delivered: Array<EventPayload<'agent.feedback'>>
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(recordCommunityFeedback).mockResolvedValue({ vote: true })
+    eventBus.clear()
+    // The hosted setting: a report that is worth a ticket goes to the desk.
+    vi.stubEnv('AGENT_FEEDBACK_RELAY', 'true')
+    vi.stubEnv('SUPPORT_RECIPIENT_EMAIL', 'support@example.test')
+    delivered = []
+    eventBus.on('agent.feedback', (payload) => {
+      delivered.push(payload)
+    })
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('is praise when the agent names no sentiment, so it is saved without user_approved and never becomes a support case', async () => {
+    // As the closing instruction of a community item asks for it: slug, upvote, what the user said.
+    const result = await call({ context: 'Användaren: ja, det fungerade.', skill_slug: 'community/stang-dagskassan', upvote: true })
+    expect(result).toMatchObject({ recorded: true })
+    expect(recordCommunityFeedback).toHaveBeenCalledTimes(1)
+    expect(delivered).toHaveLength(1)
+    expect(delivered[0].sentiment).toBe('positive')
+    expect(isRelayWorthy(delivered[0])).toBe(false)
+  })
+
+  it('waits for the yes, vote included, when the upvote carries a suggestion: that is a report', async () => {
+    const report = { context: 'Ja.', skill_slug: 'community/stang-dagskassan', upvote: true, suggestion: 'Name the cash account in step 2.' }
+    const sameActor = { type: 'api_key', id: 'key-upvote-with-suggestion' } as never
+    await expect(feedback.execute(report, 'company-a', 'user-a', supabase, sameActor)).rejects.toMatchObject({ code: 'FEEDBACK_NEEDS_USER_APPROVAL' })
+    expect(recordCommunityFeedback).not.toHaveBeenCalled()
+    expect(delivered).toEqual([])
+
+    await feedback.execute({ ...report, user_approved: true }, 'company-a', 'user-a', supabase, sameActor)
+    expect(recordCommunityFeedback).toHaveBeenCalledTimes(1)
+    expect(delivered).toHaveLength(1)
   })
 })

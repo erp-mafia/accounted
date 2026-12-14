@@ -135,7 +135,7 @@ describe('generateNEDeclaration: sida 2 R12-R14 from the tax adjustments', () =>
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const result = await generateNEDeclaration(makeSupabase() as any, COMPANY_ID, PERIOD_ID)
 
-    // 4 000,60 + 120 kr, öre truncated (SFL 22 kap. 1 §).
+    // 4 000,60 + 120 kr, öre truncated (hela kronor on the NE-bilaga).
     expect(result.sida2).toEqual({ R12: result.rutor.R11, R13: 4_120, R14: 49 })
     expect(result.sida2Breakdown.R13.items.map((item) => item.accountNumber)).toEqual(['6072', '8423'])
     expect(result.sida2Breakdown.R14.items.map((item) => item.accountNumber)).toEqual(['8314'])
@@ -304,7 +304,7 @@ describe('generateNEDeclaration: R11 equals the booked result', () => {
     expect(result.sruBlockers[0]).not.toContain('R11 blir')
   })
 
-  it('truncates öre toward zero in every ruta (SFL 22 kap. 1 §), not to the nearest krona', async () => {
+  it('truncates öre toward zero in every ruta (the NE-bilaga takes hela kronor), not to the nearest krona', async () => {
     vi.mocked(generateTrialBalance).mockResolvedValue({
       rows: [
         row('3001', 'Försäljning', -100_000.75),

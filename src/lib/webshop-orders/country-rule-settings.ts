@@ -41,7 +41,7 @@ export type PrepareCountryRulesOutcome =
  *   too, but only when the company has never booked on it
  *   (unusedPresetOssAccount).
  *
- * Shopify and WooCommerce stores only (takesCountryRules): the other
+ * Shopify, WooCommerce and api stores only (takesCountryRules): the other
  * platforms' rows do not carry the country the sale is taxed in.
  */
 export async function prepareCountryRules(

@@ -3,6 +3,7 @@ import {
   ApiPayInputRowSchema,
   ApiPayInputsUpsertSchema,
   deletePayInputs,
+  OWN_HOURLY_SALARY_INPUT_MESSAGE,
   PAY_INPUT_ITEM_TYPES,
   pricePayInput,
   upsertPayInputs,
@@ -19,23 +20,23 @@ describe('pricePayInput', () => {
   const ob = { item_type: 'other', default_unit_price: 38.5 }
 
   it("prices quantity x the pay type's default price, or the row's own price, or its amount", () => {
-    expect(pricePayInput({ quantity: 10, unit_price: null, amount: null }, ob)).toMatchObject({ ok: true, amount: 385, unitPrice: 38.5 })
-    expect(pricePayInput({ quantity: 2, unit_price: 41, amount: null }, ob)).toMatchObject({ ok: true, amount: 82, unitPrice: 41 })
-    expect(pricePayInput({ quantity: 3, unit_price: null, amount: 100 }, ob)).toMatchObject({ ok: true, amount: 100 })
+    expect(pricePayInput({ quantity: 10, unit_price: null, amount: null }, ob, 'monthly')).toMatchObject({ ok: true, amount: 385, unitPrice: 38.5 })
+    expect(pricePayInput({ quantity: 2, unit_price: 41, amount: null }, ob, 'monthly')).toMatchObject({ ok: true, amount: 82, unitPrice: 41 })
+    expect(pricePayInput({ quantity: 3, unit_price: null, amount: 100 }, ob, 'hourly')).toMatchObject({ ok: true, amount: 100 })
   })
 
   it('stores a deduction from a quantity negative', () => {
     expect(
-      pricePayInput({ quantity: 4, unit_price: null, amount: null }, { item_type: 'gross_deduction_other', default_unit_price: 55 }),
+      pricePayInput({ quantity: 4, unit_price: null, amount: null }, { item_type: 'gross_deduction_other', default_unit_price: 55 }, 'monthly'),
     ).toMatchObject({ ok: true, amount: -220 })
   })
 
   it('refuses a row with no price, and a negative amount on a type that is only ever paid out', () => {
-    expect(pricePayInput({ quantity: 4, unit_price: null, amount: null }, { item_type: 'bonus', default_unit_price: null })).toMatchObject({
+    expect(pricePayInput({ quantity: 4, unit_price: null, amount: null }, { item_type: 'bonus', default_unit_price: null }, 'monthly')).toMatchObject({
       ok: false,
       reason: 'price_missing',
     })
-    expect(pricePayInput({ quantity: -2, unit_price: 290, amount: null }, { item_type: 'traktamente_taxfree', default_unit_price: null })).toMatchObject({
+    expect(pricePayInput({ quantity: -2, unit_price: 290, amount: null }, { item_type: 'traktamente_taxfree', default_unit_price: null }, 'monthly')).toMatchObject({
       ok: false,
       reason: 'amount_sign',
     })
@@ -44,14 +45,30 @@ describe('pricePayInput', () => {
   it('refuses the line types the calculation owns or prices by its own rules', () => {
     for (const itemType of ['ob_weekday_evening', 'overtime_50', 'sick_day2_14', 'vab', 'monthly_salary', 'vacation', 'semesterersattning', 'net_deduction_benefit_payment']) {
       expect(PAY_INPUT_ITEM_TYPES).not.toContain(itemType)
-      expect(pricePayInput({ quantity: 1, unit_price: null, amount: 100 }, { item_type: itemType, default_unit_price: null })).toMatchObject({
-        ok: false,
-        reason: 'pay_type_not_allowed',
-      })
+      for (const salaryType of ['monthly', 'hourly']) {
+        expect(pricePayInput({ quantity: 1, unit_price: null, amount: 100 }, { item_type: itemType, default_unit_price: null }, salaryType)).toMatchObject({
+          ok: false,
+          reason: 'pay_type_not_allowed',
+        })
+      }
     }
     for (const itemType of ['other', 'overtime', 'hourly_salary', 'bonus', 'traktamente_taxfree', 'gross_deduction_other']) {
       expect(PAY_INPUT_ITEM_TYPES).toContain(itemType)
     }
+  })
+
+  it('takes Timlön as mertid for a monthly-paid employee, and refuses it for one paid by the hour, whose timlön the run prices from the worked hours', () => {
+    const mertid = { item_type: 'hourly_salary', default_unit_price: 200 }
+    expect(pricePayInput({ quantity: 10, unit_price: null, amount: null }, mertid, 'monthly')).toMatchObject({
+      ok: true,
+      itemType: 'hourly_salary',
+      amount: 2000,
+    })
+    expect(pricePayInput({ quantity: 10, unit_price: null, amount: null }, mertid, 'hourly')).toEqual({
+      ok: false,
+      reason: 'pay_type_not_allowed',
+      message: OWN_HOURLY_SALARY_INPUT_MESSAGE,
+    })
   })
 })
 
@@ -127,6 +144,7 @@ function seed(extra: Partial<Record<string, Row[]>> = {}) {
       payType('pt-bonus', { code: 'BONUS', name: 'Bonus', item_type: 'bonus', default_unit_price: null }),
       payType('pt-old', { code: 'OLD', is_active: false }),
       payType('pt-obrule', { code: 'OBR', item_type: 'ob_weekday_evening' }),
+      payType('pt-mer', { code: 'MER', name: 'Mertid', item_type: 'hourly_salary', default_unit_price: 200 }),
     ],
     salary_pay_inputs: [],
     salary_line_items: [],
@@ -204,6 +222,31 @@ describe('upsertPayInputs', () => {
     expect(db.rows('salary_pay_inputs')).toHaveLength(0)
   })
 
+  it('refuses a Timlön row for an employee paid by the hour, and stores one for a monthly-paid employee as mertid', async () => {
+    const db = seed({
+      employees: [
+        employee(C, 'emp-anna', { first_name: 'Anna', employee_number: 'A-17' }),
+        employee(C, 'emp-bo', { first_name: 'Bo', employee_number: '18', salary_type: 'hourly', monthly_salary: 0, hourly_rate: 200 }),
+      ],
+    })
+    const rows = [
+      { employee_number: 'A-17', pay_type_code: 'MER', date: '2026-11-14', quantity: 10 },
+      { employee_number: '18', pay_type_code: 'MER', date: '2026-11-14', quantity: 10 },
+    ]
+
+    const refused = await upsertPayInputs(db.supabase as never, { companyId: C, request: request({ rows }) })
+    expect(refused).toMatchObject({ ok: false, code: 'PAY_INPUT_ROWS_REFUSED' })
+    if (refused.ok) return
+    expect(refused.details?.rows).toEqual([
+      { index: 1, field: 'pay_type_code', reason: 'pay_type_not_allowed', message: OWN_HOURLY_SALARY_INPUT_MESSAGE },
+    ])
+    expect(db.rows('salary_pay_inputs')).toHaveLength(0)
+
+    const mertid = await upsertPayInputs(db.supabase as never, { companyId: C, request: request({ rows: rows.slice(0, 1) }) })
+    expect(mertid.ok).toBe(true)
+    expect(db.rows('salary_pay_inputs')).toEqual([expect.objectContaining({ employee_id: 'emp-anna', pay_type_id: 'pt-mer', quantity: 10 })])
+  })
+
   it("with replace, deletes the source's other rows in the window and nothing else", async () => {
     const db = seed({
       salary_pay_inputs: [
@@ -277,6 +320,43 @@ describe('deletePayInputs', () => {
     expect(db.rows('salary_pay_inputs')).toHaveLength(2)
     expect(await deletePayInputs(db.supabase as never, window)).toEqual({ ok: true, data: { deleted_count: 1 } })
     expect(db.rows('salary_pay_inputs').map((row) => row.id)).toEqual(['in-2'])
+  })
+
+  it("refuses, on a dry run too, to remove a row a corrected run's paid line names, by DELETE or by replace, and writes nothing", async () => {
+    const anna = employee(C, 'emp-anna', { first_name: 'Anna', employee_number: 'A-17' })
+    const window = { period_year: 2026, period_month: 10, payment_date: '2026-10-23', deviation_period_start: '2026-10-01', deviation_period_end: '2026-10-31' }
+    const line = { company_id: C, item_type: 'other', description: 'OB kväll', amount: 38.5, source_pay_input_id: 'in-oct' }
+    const input = { company_id: C, employee_id: 'emp-anna', pay_type_id: 'pt-ob1', quantity: 1, source: 'planday', external_ref: '', dimensions: {} }
+    const db = seed({
+      salary_runs: [
+        draftRun(C, OCTOBER, { ...window, status: 'corrected' }),
+        draftRun(C, 'run-2026-10-correction', { ...window, is_correction: true, corrects_run_id: OCTOBER }),
+      ],
+      salary_run_employees: [
+        { ...rosterRow(C, OCTOBER, anna), id: 'sre-oct-anna' },
+        { ...rosterRow(C, 'run-2026-10-correction', anna), id: 'sre-oct-correction-anna' },
+      ],
+      salary_pay_inputs: [
+        { ...input, id: 'in-oct', input_date: '2026-10-05' },
+        { ...input, id: 'in-resent', input_date: '2026-10-20' },
+      ],
+      salary_line_items: [
+        { ...line, id: 'li-paid', salary_run_employee_id: 'sre-oct-anna' },
+        { ...line, id: 'li-copy', salary_run_employee_id: 'sre-oct-correction-anna' },
+      ],
+    })
+    const refused = { ok: false, code: 'PAY_INPUT_IN_USE', details: { salary_pay_input_ids: ['in-oct'] } }
+    const replace = request({
+      rows: [{ employee_number: 'A-17', pay_type_code: 'OB1', date: '2026-10-20', quantity: 2 }],
+      replace: { from: '2026-10-01', to: '2026-10-31' },
+    })
+
+    for (const dryRun of [true, false]) {
+      expect(await deletePayInputs(db.supabase as never, { companyId: C, source: 'planday', from: '2026-10-01', to: '2026-10-31', dryRun })).toEqual(refused)
+      expect(await upsertPayInputs(db.supabase as never, { companyId: C, request: replace, dryRun })).toEqual(refused)
+    }
+    expect(db.rows('salary_line_items').map((row) => row.id)).toEqual(['li-paid', 'li-copy'])
+    expect(db.rows('salary_pay_inputs').map((row) => [row.id, row.quantity])).toEqual([['in-oct', 1], ['in-resent', 1]])
   })
 
   it('refuses to delete a row a booked run read', async () => {

@@ -19,7 +19,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ISO_DATE_RE } from '@/lib/invariants'
-import { invalidateRunCalculation } from './invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { findRosterClashes, readSiblingRuns, rosterClashDetails } from './extra-runs'
 
@@ -255,6 +255,9 @@ export async function updateDraftSalaryRun(
       code: 'SALARY_RUN_PATCH_NOT_DRAFT',
       details: { reason: 'race' },
     }
+  }
+  if (changes.payment_date !== undefined) {
+    await invalidateRunCalculationAgain(supabase, args.companyId, { salaryRunId: args.salaryRunId })
   }
 
   const after = updated as unknown as typeof row

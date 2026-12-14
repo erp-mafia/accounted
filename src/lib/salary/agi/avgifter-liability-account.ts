@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { fetchEntriesWithAccountLines, type AccountLinesEntry } from '@/lib/bookkeeping/entry-lines'
 import { addMonthsIso } from '@/lib/dates/iso'
+import { ISO_DATE_RE } from '@/lib/invariants'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { SALARY_ACCOUNTS } from '@/lib/salary/account-mapping'
@@ -36,6 +38,9 @@ const LOOKBACK_MONTHS = 13
 
 /** The newest verifikat read: a month carries about one credit and one draw. */
 const LOOKBACK_ENTRIES = 50
+
+/** Verifikat that never book the liability: the skattekonto's own, and storno entries. */
+const LEFT_OUT_SOURCE_TYPES: readonly string[] = ['system', 'storno']
 
 interface LiabilityLine {
   account_number: string
@@ -110,7 +115,7 @@ export async function findAvgifterLiabilityAccount(
     .select('entry_date, journal_entry_lines!inner(account_number, debit_amount, credit_amount)')
     .eq('company_id', companyId)
     .eq('status', 'posted')
-    .not('source_type', 'in', '(system,storno)')
+    .not('source_type', 'in', `(${LEFT_OUT_SOURCE_TYPES.join(',')})`)
     .lte('entry_date', cutoffDate)
     .gte('entry_date', addMonthsIso(cutoffDate, -LOOKBACK_MONTHS))
     .in('journal_entry_lines.account_number', [...AVGIFTER_LIABILITY_ACCOUNTS])
@@ -121,4 +126,88 @@ export async function findAvgifterLiabilityAccount(
     return null
   }
   return pickAvgifterLiabilityAccount((data ?? []) as AvgifterLiabilityEntry[])
+}
+
+/**
+ * findAvgifterLiabilityAccount for several cutoff dates in one read: one
+ * get_entries_with_account_lines call (fetchEntriesWithAccountLines) over
+ * [the earliest cutoff's lookback start, the latest cutoff] for the posted
+ * verifikat on 2731 and 2730, which reads only the days they moved. Each
+ * cutoff then gets what its own read selects: the verifikat in its own
+ * window, skattekonto and storno verifikat left out (a missing source_type
+ * too, as `not in` leaves it out), newest first, the first LOOKBACK_ENTRIES
+ * of them, picked by pickAvgifterLiabilityAccount. Verifikat of one date keep
+ * the call's id order; the per-date read leaves their order to the database,
+ * which matters only to which of them the 50th place cuts.
+ *
+ * When the call does not answer (no such function, or a failure) every date
+ * is read on its own, as before; so are dates when one is not written
+ * YYYY-MM-DD, which the database reads as a date but a string comparison
+ * does not.
+ */
+export async function findAvgifterLiabilityAccounts(
+  supabase: SupabaseClient,
+  companyId: string,
+  cutoffDates: readonly string[],
+): Promise<Map<string, string | null>> {
+  const dates = [...new Set(cutoffDates)]
+  const out = new Map<string, string | null>()
+  if (dates.length === 0) return out
+
+  const windows = dates.every((d) => ISO_DATE_RE.test(d))
+    ? dates.map((cutoffDate) => ({ cutoffDate, from: addMonthsIso(cutoffDate, -LOOKBACK_MONTHS) }))
+    : null
+  const entries = windows
+    ? await readLiabilityEntries(supabase, companyId, {
+        start: windows.reduce((min, w) => (w.from < min ? w.from : min), windows[0].from),
+        end: windows.reduce((max, w) => (w.cutoffDate > max ? w.cutoffDate : max), windows[0].cutoffDate),
+      })
+    : null
+  if (!windows || !entries) {
+    const accounts = await Promise.all(dates.map((d) => findAvgifterLiabilityAccount(supabase, companyId, d)))
+    dates.forEach((d, i) => out.set(d, accounts[i]))
+    return out
+  }
+
+  // Newest first; Array.prototype.sort is stable, so one date keeps the id order.
+  const candidates = entries
+    .filter((e) => e.status === 'posted' && e.source_type !== null && !LEFT_OUT_SOURCE_TYPES.includes(e.source_type))
+    .map((e): AvgifterLiabilityEntry => ({
+      entry_date: e.entry_date,
+      journal_entry_lines: e.lines.map((l) => ({
+        account_number: l.account_number,
+        debit_amount: l.debit_amount,
+        credit_amount: l.credit_amount,
+      })),
+    }))
+    .sort((a, b) => (a.entry_date > b.entry_date ? -1 : a.entry_date < b.entry_date ? 1 : 0))
+  for (const { cutoffDate, from } of windows) {
+    const inWindow = candidates
+      .filter((e) => e.entry_date >= from && e.entry_date <= cutoffDate)
+      .slice(0, LOOKBACK_ENTRIES)
+    out.set(cutoffDate, pickAvgifterLiabilityAccount(inWindow))
+  }
+  return out
+}
+
+/** The posted verifikat on 2731 or 2730 in [start, end] with their lines on them; null when the call does not answer. */
+async function readLiabilityEntries(
+  supabase: SupabaseClient,
+  companyId: string,
+  span: { start: string; end: string },
+): Promise<AccountLinesEntry[] | null> {
+  try {
+    return await fetchEntriesWithAccountLines(supabase, companyId, {
+      ...span,
+      accounts: AVGIFTER_LIABILITY_ACCOUNTS,
+      statuses: ['posted'],
+      allLines: false,
+    })
+  } catch (err) {
+    log.warn('avgifter liability accounts not answered in one call, reading each date', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return null
+  }
 }

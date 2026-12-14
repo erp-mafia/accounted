@@ -16,6 +16,7 @@ import {
 vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
   ...(await original<typeof import('@/lib/salary/invalidate-calculation')>()),
   invalidateRunCalculation: vi.fn(async () => null),
+  invalidateRunCalculationAgain: vi.fn(async () => undefined),
 }))
 
 const COMPANY = 'company-1'
@@ -91,7 +92,8 @@ describe('addOpenExpenseClaimsToPayslip', () => {
           { id: 'c-b', description: 'Tåg', expense_date: '2026-06-03', amount_sek: 1196, liability_account: '2820' },
         ],
       },
-      { data: [] }, // nothing scheduled elsewhere
+      { data: [] }, // on no payslip elsewhere
+      { data: [] }, // in no bank payment
       { data: [{ id: 'li-1', source_expense_claim_id: 'c-a' }, { id: 'li-2', source_expense_claim_id: 'c-b' }] },
     ])
 
@@ -129,6 +131,7 @@ describe('addOpenExpenseClaimsToPayslip', () => {
       { data: { id: RUN, status: 'draft' } },
       { data: { id: 'sre-1', employee_id: EMPLOYEE } },
       { data: [{ id: 'c-a', description: 'Kabel', expense_date: '2026-06-01', amount_sek: 100, liability_account: '2820' }] },
+      { data: [] },
       { data: [] },
       { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } },
     ])

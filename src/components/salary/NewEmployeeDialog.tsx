@@ -12,6 +12,7 @@ import {
   useEditedSinceOpen,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -21,6 +22,7 @@ import {
   semestertillaggRateToPercent,
   STATUTORY_SEMESTERTILLAGG_RATE,
   vacationDaysFromInput,
+  vacationPayRateBasis,
   vacationPayRateFromPercentInput,
 } from '@/lib/salary/vacation-pay-rate'
 import { useToast } from '@/components/ui/use-toast'
@@ -193,6 +195,7 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
   const [salaryType, setSalaryType] = useState('monthly')
   const [personnummer, setPersonnummer] = useState('')
   const [vacationRule, setVacationRule] = useState('procentregeln')
+  const payRateBasis = vacationPayRateBasis(vacationRule)
   // Controlled so the below-0,43 % warning follows the typed value. crm#1529
   const [semestertillaggInput, setSemestertillaggInput] = useState(
     String(semestertillaggRateToPercent(STATUTORY_SEMESTERTILLAGG_RATE)),
@@ -207,6 +210,9 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
   // company_settings.dimensions_enabled: same UI gate as the voucher form.
   const { settings: companySettings } = useCompanySettings()
   const dimensionsEnabled = companySettings?.dimensions_enabled === true
+  // Regionalt stöd: asked only while the company claims the avdrag.
+  const asksRegionalSupport = companySettings?.salary_regional_support === true
+  const [regionalSupport, setRegionalSupport] = useState(false)
   const [dimensions, setDimensions] = useState<Record<string, string>>({})
   const [tax, setTax] = useState<EmployeeTaxValue>({
     f_skatt_status: 'a_skatt',
@@ -290,7 +296,7 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
       // 0 is a real value (vacation_rule none, e.g. a company owner outside
       // semesterlagen); only an empty field falls back to the default 25.
       vacation_days_per_year: vacationDaysFromInput(form.get('vacation_days_per_year')) ?? 25,
-      // Empty (or hidden under sammalöneregeln/none) = statutory rate.
+      // Empty (or hidden under the rule none) = statutory rate.
       vacation_pay_rate: vacationPayRateFromPercentInput(form.get('vacation_pay_rate')),
       // Sammalöneregeln only (the one rule that reads it); otherwise left out
       // and the API default (0,43 %) applies. crm#1529
@@ -299,6 +305,7 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
         : undefined,
       // Always sent: {} means no default dimensions.
       default_dimensions: dimensions,
+      regional_support: asksRegionalSupport && regionalSupport ? true : undefined,
     }
 
     // `saving` is released in finally no matter how the request ends: a
@@ -461,6 +468,20 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
               </Field>
             )}
           </div>
+          {asksRegionalSupport && (
+            <div className="flex items-start gap-2">
+              <Checkbox
+                id="regional_support"
+                checked={regionalSupport}
+                onCheckedChange={(checked) => setRegionalSupport(checked === true)}
+                className="mt-0.5"
+              />
+              <div className="space-y-1">
+                <Label htmlFor="regional_support">{tEmployee('form_regional_support')}</Label>
+                <p className="text-xs text-muted-foreground">{tEmployee('form_regional_support_hint')}</p>
+              </div>
+            </div>
+          )}
         </section>
 
         {/* Skatt */}
@@ -511,11 +532,15 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
                   : tEmployee('form_vacation_days_hint')}
               </p>
             </Field>
-            {(vacationRule === 'procentregeln' || vacationRule === 'semesterersattning') && (
-              <Field label="Semesterlön, procentsats" htmlFor="vacation_pay_rate">
+            {payRateBasis && (
+              <Field
+                key={payRateBasis}
+                label={payRateBasis === 'variable_pay' ? tEmployee('form_vacation_pay_rate_variable') : tEmployee('form_vacation_pay_rate')}
+                htmlFor="vacation_pay_rate"
+              >
                 <Input id="vacation_pay_rate" name="vacation_pay_rate" type="number" step="0.01" min="12" max="30" placeholder="12" />
                 <p className="text-xs text-muted-foreground">
-                  Lämna tomt för lagens 12 % (14,4 % vid 30 dagar). Ange kollektivavtalets procentsats, t.ex. 13,5. Lagens nivå gäller alltid som golv.
+                  {payRateBasis === 'variable_pay' ? tEmployee('form_vacation_pay_rate_variable_hint') : tEmployee('form_vacation_pay_rate_hint')}
                 </p>
               </Field>
             )}

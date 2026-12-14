@@ -6,7 +6,7 @@ import { buildSIEAccountRows } from './account-sync'
 import { mappingsToMap } from './account-mapper'
 import { collectSIEDimensionUsage } from './sie-dimensions'
 import { buildSIEMigrationAdjustmentEntry, buildSIEOpeningBalanceEntry, prepareSIEVouchers, resolveAccumulatingDimensions, resultClosingMovementsOf, seriesNumberedInOrder, validateIBBalance,
-  type SIEPendingNumberGaps } from './sie-import'
+  SIE_ADJUSTED_SKIP_REASONS, sieBookedBalances, type SIEPendingNumberGaps } from './sie-import'
 import { getEffectiveObjectOpeningBalances, getEffectiveOpeningBalances, hasOpeningBalanceVoucherCandidate, parseSIEFile,
   selectObjectOpeningBalances, type ObjectOpeningBalanceSource } from './sie-parser'
 import { dimensionBagKey } from '@/lib/bookkeeping/dimension-carry'
@@ -57,8 +57,10 @@ interface PreparationTotals {
 export interface SIEAppendCounts { present:number; possibleDuplicatesSkipped:number; possibleDuplicatesIncluded:number }
 
 export async function sieJobRPC<T = unknown>(supabase: SupabaseClient, job: SIEJob, name: string, args: Record<string, unknown> = {}): Promise<T> {
-  if (Buffer.byteLength(JSON.stringify(args), 'utf8') > SIE_LIMITS.chunkBytes) {
-    throw new SIEJobValidationError(`Importsteget ${name} överskrider gränsen på 1 MB. Dela upp filens metadata och försök igen.`)
+  // A saved chunk may be one voucher of voucherBytes, plus the arguments around it.
+  const [maxBytes,limit] = name === 'save_sie_import_chunk' ? [SIE_LIMITS.voucherBytes+1024,'8 MB'] : [SIE_LIMITS.chunkBytes,'1 MB']
+  if (Buffer.byteLength(JSON.stringify(args), 'utf8') > maxBytes) {
+    throw new SIEJobValidationError(`Importsteget ${name} överskrider gränsen på ${limit}. Dela upp filens metadata och försök igen.`)
   }
   const { data, error } = await supabase.rpc(name, { p_company_id: job.company_id, p_import_id: job.id,
     p_worker_id: job.worker_id, p_attempt: job.job_attempt, ...args })
@@ -112,7 +114,8 @@ function reviveVoucher(value: SIEVoucher): SIEVoucher {
  * Source voucher groups per read. The read runs between the worker's last
  * lease renewal and complete_sie_import_job, which needs the 2-minute lease
  * still alive: a 150 000-voucher year has about 750 groups, one request each
- * before. Twenty groups of at most 1 MiB keep a response bounded.
+ * before. Twenty groups of at most 1 MiB, or one voucher each when larger,
+ * keep a response bounded.
  */
 const SOURCE_GROUPS_PER_READ = 20
 
@@ -331,7 +334,7 @@ export function toPrepared(input: CreateJournalEntryInput, job: Pick<SIEJob,'id'
  * - the dimension registry refuses a tag. The job writers insert bags
  *   without the engine's registry check, so it is run here, app-side, and
  *   the job books what the direct path books (createOpeningBalanceEntry);
- * - the split IB exceeds one job entry's 2 000 lines / 1 MB, which
+ * - the split IB exceeds one job entry's 20 000 lines / 8 MB, which
  *   chunkSIEEntries would refuse and fail the whole job.
  */
 export async function prepareSIEOpeningBalance(
@@ -451,7 +454,7 @@ export async function prepareSIEJob(supabase: SupabaseClient, job: SIEJob, deadl
         skipped.reason === 'single_line' ? 'singleLine' : 'empty'
       totals.skippedCounts[key]++
     }
-    const adjustment = [...totals.skippedSample,...summary.skipped.filter(s=>['unbalanced','unmapped','single_line'].includes(s.reason))]
+    const adjustment = [...totals.skippedSample,...summary.skipped.filter(s=>SIE_ADJUSTED_SKIP_REASONS.has(s.reason))]
     // The complete list remains in immutable group checkpoints. Retain only
     // boundary references needed in the generated voucher's description.
     totals.skippedSample = adjustment.length > 8 ? [adjustment[0],...adjustment.slice().sort((a,b)=>a.date.localeCompare(b.date)).slice(0,1),
@@ -475,8 +478,7 @@ export async function prepareSIEJob(supabase: SupabaseClient, job: SIEJob, deadl
   assertSIEReportingAccounts(movements.keys())
   // Use the globally resolved IB set from the sealed parse, including the
   // explicit absence of IB when a source voucher represents it instead.
-  const parsed = {...snapshot.parsed,openingBalances:job.manifest.effectiveOpeningBalances as ParsedSIEFile['openingBalances']}
-  if (!snapshot.hasCurrentYearIb) parsed.closingBalances = parsed.closingBalances.filter(b => b.yearIndex !== -1)
+  const parsed = sieBookedBalances(snapshot.parsed,job.manifest.effectiveOpeningBalances as ParsedSIEFile['openingBalances'],snapshot.hasCurrentYearIb)
   const finalEntries: SIEPreparedEntry[] = []
   // Every voucher group is prepared: sourceOrdinal is the first ordinal past them.
   const finalOrdinals = sieFinalOrdinals(sourceOrdinal)

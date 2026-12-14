@@ -9,10 +9,11 @@ export interface SegmentedControlOption<T extends string> {
   /** Segment label. Pass a fragment for custom trailing content (e.g. a muted count). */
   label: React.ReactNode
   /**
-   * The standard count chip after the label when > 0. A segment that can carry
-   * a count names the key from the first render, undefined while the number is
-   * not known: its room is then kept, so the segments stand still when the
-   * count lands, reaches 0 or gains a second digit.
+   * The standard count chip after the label, 0 included. A segment that can
+   * carry a count names the key from the first render, undefined while the
+   * number is not known: its room is then kept, so the segments stand still
+   * when the count lands, reaches 0 or gains a second digit. Once known the
+   * room always holds the number, so it never stands empty as stray padding.
    */
   count?: number
   /**
@@ -87,7 +88,7 @@ export function SegmentedControl<T extends string>({
               {opt.label}
               {'count' in opt && (
                 <span className="inline-flex h-4 min-w-5.5 items-center">
-                  {typeof opt.count === 'number' && opt.count > 0 && <CountTile value={opt.count} />}
+                  {typeof opt.count === 'number' && <CountTile value={opt.count} />}
                 </span>
               )}
             </button>

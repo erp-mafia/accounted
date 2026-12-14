@@ -29,6 +29,8 @@ interface EmailTextRowsProps {
   onOverrideChange: (override: EmailTextOverride | null) => void
   rowClassName: string
   labelClassName: string
+  /** The edit link's text when the document is not an invoice. */
+  editLabel?: string
   disabled?: boolean
 }
 
@@ -45,6 +47,7 @@ export function EmailTextRows({
   onOverrideChange,
   rowClassName,
   labelClassName,
+  editLabel,
   disabled = false,
 }: EmailTextRowsProps) {
   const t = useTranslations('invoice_editor_shell')
@@ -94,7 +97,7 @@ export function EmailTextRows({
             onClick={() => onOverrideChange({ ...editable })}
             disabled={disabled}
           >
-            {t('email_edit')}
+            {editLabel ?? t('email_edit')}
           </button>
         )}
       </div>

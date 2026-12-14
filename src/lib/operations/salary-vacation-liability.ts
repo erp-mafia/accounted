@@ -8,6 +8,7 @@
 import { z } from 'zod'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import { reconcileVacationLiability } from '@/lib/salary/vacation-liability-reconcile'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 import { defineOperation } from './types'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
@@ -75,5 +76,16 @@ export const salaryVacationLiabilityReconcile = defineOperation({
     'PERIOD_LOCKED',
   ],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/salary/vacation-liability/reconcile' },
+  mcp: {
+    name: 'gnubok_reconcile_vacation_liability',
+    title: 'Reconcile Vacation Liability',
+    description:
+      'Stage booking the semesterlöneskuld at its computed value on a date: the difference to 2920/2940 as one verifikat (nothing when within 1 krona). The preview shows the lines and per-employee figures.',
+    keywords: ['semesterlöneskuld', 'semesterskuld', 'stäm av semesterskuld', 'bokslut semester', 'upplupna semesterlöner'],
+    stage: {
+      pendingType: 'reconcile_vacation_liability',
+      title: (input) => stagedTitle('reconcile_vacation_liability')`Stäm av semesterlöneskuld per ${String(input.as_of)}`,
+    },
+  },
   run: async (ctx, input, { dryRun }) => reconcileVacationLiability(ctx, { as_of: input.as_of }, { dryRun }),
 })

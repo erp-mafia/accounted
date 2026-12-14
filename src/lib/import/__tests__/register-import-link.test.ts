@@ -26,7 +26,7 @@ describe('register import deep link', () => {
     expect(parseCsvDataEntity(null)).toBeNull()
     expect(parseCsvDataEntity(undefined)).toBeNull()
     expect(parseCsvDataEntity('')).toBeNull()
-    expect(parseCsvDataEntity('employees')).toBeNull()
+    expect(parseCsvDataEntity('invoices')).toBeNull()
     expect(parseCsvDataEntity('Customers')).toBeNull()
   })
 })

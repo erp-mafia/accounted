@@ -25,9 +25,11 @@ import {
   k3AssetPostLabel,
   statementConcepts,
 } from '@/lib/bokslut/ixbrl/document/statements'
+import { roundWhole } from '@/lib/bokslut/ixbrl/whole-kronor'
 import { buildBrRows, buildRrRows } from './statement-rows'
 import { printedLongTermDebtPosts } from './note-references'
 import { holdsOnlyOpeningBalances, loadBalanceFileYears } from './balance-file-year'
+import { loadResultBeforeDisposition, type ComparisonPair, type ResultBeforeDisposition } from './result-before-disposition'
 import { normalizePreviousYearEquityMovements } from './balance-file-equity'
 import { getNarrative, listFixedAssetNoteRows, type NarrativeRow } from './narrative-service'
 import { formatPdfKronor } from './pdf-format'
@@ -39,6 +41,12 @@ import {
   type RegisterDisclosureTexts,
 } from './register-disclosures'
 import { applyNoteOverrides, normalizeNoteOverrides } from './note-overrides'
+import {
+  comparisonFiguresState,
+  normalizeComparisonFigures,
+  statedPreviousAmounts,
+  type ComparisonFiguresState,
+} from './comparison-figures'
 import { orderK2Notes, orderK3Notes } from './k3-note-order'
 import { contractRevenueNotes } from './k3-contract-revenue-notes'
 import { financeLeaseFact } from './disclosures/k3-leasing'
@@ -230,6 +238,13 @@ export interface ArsredovisningBuild {
   /** Where the year's framework comes from (accounting-framework.ts): a
    *  company default or fallback is not a confirmed choice for the year. */
   frameworkSource?: AccountingFrameworkSource
+  /**
+   * K2: the comparison column post by post, the books' figure and the one
+   * the person stated (comparison-figures.ts), for the editor. Null when the
+   * report has no comparison column that can be stated. Not part of the
+   * data: the data carries only what is stated.
+   */
+  comparisonFigures?: ComparisonFiguresState | null
 }
 
 /**
@@ -297,7 +312,7 @@ export async function buildArsredovisningReport(
     fetchAllRows(({ from, to }) =>
       supabase
         .from('fiscal_periods')
-        .select('id, name, period_start, period_end')
+        .select('id, name, period_start, period_end, is_closed')
         .eq('company_id', companyId)
         .order('period_start', { ascending: false })
         .range(from, to),
@@ -362,6 +377,15 @@ export async function buildArsredovisningReport(
   // The year ending the day before this one starts (pickPreviousFiscalPeriod):
   // the link when it is adjacent, the date otherwise, never across a gap.
   const prevPeriodRow = pickPreviousFiscalPeriod(period, (periodList ?? []) as PeriodRow[])
+  // One equity table for every year the document presents (ÅRL 3 kap.
+  // 10 a-10 b §§): the flerårsöversikt maps its earlier years with it too.
+  const legalForm = k2LegalFormOf(entityType)
+  // K2: the comparison figures the person stated in place of the books'
+  // (comparison-figures.ts). The column then prints them, and what the books
+  // say about the comparison year is not said of it.
+  const statedFigures =
+    accountingFramework === 'k2' && prevPeriodRow ? normalizeComparisonFigures(narrative?.comparison_figures, legalForm) : {}
+  const statesComparison = Object.keys(statedFigures).length > 0
 
   // Flerårsöversikt window: the current period + up to 3 prior (oldest
   // first). Resolved here so the prior-period trial balances it needs can
@@ -438,14 +462,40 @@ export async function buildArsredovisningReport(
     }
   }
 
+  // A comparison year whose books moved its result on to balanserat resultat
+  // on the closing day is read as it stood before the stämma decided
+  // (result-before-disposition.ts), and the report says so.
+  let previousResult: ResultBeforeDisposition | null = null
+  const bookedPreviousTb = prevPeriodRow ? tbPairs.get(prevPeriodRow.id) ?? null : null
+  if (prevPeriodRow && bookedPreviousTb && balanceFileYears.get(prevPeriodRow.id)?.kind !== 'read') {
+    previousResult = await loadResultBeforeDisposition(
+      supabase, companyId, prevPeriodRow, bookedPreviousTb as ComparisonPair, legalForm,
+    )
+    if (previousResult) {
+      tbPairs.set(prevPeriodRow.id, previousResult.pair)
+      statementWarnings.push(
+        `${formatPdfKronor(roundWhole(previousResult.moved))} kr av jämförelseårets resultat fördes om till balanserat resultat redan på årets sista dag i bokföringen (verifikat ${previousResult.vouchers.join(', ')}). Jämförelsetalen visar beloppet som Årets resultat, eftersom stämman beslutar om resultatet först efter årets slut. Stäm av jämförelsetalen mot föregående års fastställda årsredovisning.`,
+      )
+    }
+  }
+
   // Previous fiscal year comparison (jämförelsesiffror): a TB failure
   // downgrades to "no comparison year" with a warning instead of blocking.
   const previousTb = prevPeriodRow ? tbPairs.get(prevPeriodRow.id) ?? null : null
   if (prevPeriodRow && !previousTb) {
     previousYearGap = 'unreadable'
-    statementWarnings.push(
-      'Jämförelsesiffror kunde inte hämtas för föregående räkenskapsår, balans- och resultaträkningen visas utan jämförelseår. Kontrollera det föregående årets bokföring.',
-    )
+    // Stated figures need that year's books for the posts left unstated:
+    // without them the column the person stated would not print, so the
+    // report is blocked instead of locked without it.
+    if (statesComparison) {
+      statementErrors.push(
+        `Bokföringen för räkenskapsåret ${prevPeriodRow.name} kunde inte hämtas, så jämförelsetalen som angetts för det kan inte skrivas ut. Försök igen, och kontakta supporten om felet kvarstår.`,
+      )
+    } else {
+      statementWarnings.push(
+        'Jämförelsesiffror kunde inte hämtas för föregående räkenskapsår, balans- och resultaträkningen visas utan jämförelseår. Kontrollera det föregående årets bokföring.',
+      )
+    }
   }
   // A previous year that exists but holds no bookkeeping in Accounted (the
   // year was done in another system and klarmarkerad here) yields an all-zero
@@ -465,20 +515,43 @@ export async function buildArsredovisningReport(
     )
   }
   const isForening = entityType === 'ekonomisk_forening'
-  // One equity table for every year the document presents (ÅRL 3 kap.
-  // 10 a-10 b §§): the flerårsöversikt maps its earlier years with it too.
-  const legalForm = k2LegalFormOf(entityType)
   // A year with no closing entry yet still has its result on the result
   // accounts: it is previewed with Årets resultat from the income statement
   // as the books stand (mapping.currentYearDerived). Completeness
   // keeps such a report from being locked until the close is booked
   // (AR-YEAR-NOT-CLOSED). A closed year is read as booked, as before.
   const currentYearOpen = period.is_closed !== true && !period.closing_entry_id
-  const mapping = mapTrialBalancesToK2(
-    { full: tbFull.rows, preClosing: tbPreClosing.rows },
-    previousTb,
-    { legalForm, currentYearOpen },
-  )
+  const currentPair: TrialBalancePair = { full: tbFull.rows, preClosing: tbPreClosing.rows }
+  const mapping = mapTrialBalancesToK2(currentPair, previousTb, {
+    legalForm,
+    currentYearOpen,
+    ...(statesComparison && previousTb ? { statedPrevious: statedPreviousAmounts(statedFigures, legalForm) } : {}),
+  })
+  // The comparison column as the books give it: the mapping itself unless
+  // figures are stated.
+  const booksMapping =
+    mapping.previousStated && previousTb ? mapTrialBalancesToK2(currentPair, previousTb, { legalForm, currentYearOpen }) : mapping
+  // The editor's view of the column: each post as the books give it and as
+  // stated. Only a K2 report with a comparison year read from its books has
+  // one; the stated figures replace that reading.
+  const comparisonFigures: ComparisonFiguresState | null =
+    accountingFramework === 'k2' && prevPeriodRow && previousTb
+      ? comparisonFiguresState({
+          year: prevPeriodRow.name,
+          closed: prevPeriodRow.is_closed === true,
+          legalForm,
+          books: booksMapping,
+          stated: mapping.previousStated ? statedFigures : {},
+        })
+      : null
+  // Figures were stated while the comparison year was closed and it has been
+  // opened since: they still print in place of the books, which may now be
+  // corrected. Said, never dropped on a guess.
+  if (mapping.previousStated && prevPeriodRow && prevPeriodRow.is_closed !== true) {
+    statementWarnings.push(
+      `Räkenskapsåret ${prevPeriodRow.name} är inte längre avslutat, men jämförelsetalen som angetts för det skrivs fortfarande ut i stället för bokföringen. Ta bort de angivna beloppen om bokföringen för ${prevPeriodRow.name} ska gälla.`,
+    )
+  }
   const previousPeriod =
     prevPeriodRow && previousTb
       ? {
@@ -529,11 +602,17 @@ export async function buildArsredovisningReport(
   // and K3 (equity-specification.ts); the K2 iXBRL equity table reads it too.
   const equity_specification = await loadEquitySpecification(supabase, companyId, {
     posts: k3Presentation ? k3EquityPosts(legalForm) : k2EquityPosts(legalForm),
-    current: { period, tbRows: tbFull.rows },
-    previous: prevPeriodRow && previousTb
+    current: previousResult?.nextYear({ period, tbRows: tbFull.rows }) ?? { period, tbRows: tbFull.rows },
+    // A stated comparison column has no books year behind it: this year
+    // opens on it, and its own changes are not read (a K2 report prints this
+    // year's alone). The books' column tells the stated part of the opening
+    // apart from what the books themselves moved.
+    ...(mapping.previousStated ? { comparisonStated: { books: booksMapping.br } } : {}),
+    previous: prevPeriodRow && previousTb && !mapping.previousStated
       ? {
           period: prevPeriodRow,
           tbRows: previousTb.full as TrialBalanceRow[],
+          ...(previousResult ? { readEntries: previousResult.readEntries } : {}),
           ...(previousFileYear?.kind === 'read'
             ? { balanceFile: { result: previousFileYear.results.current, previousResult: previousFileYear.results.previous } }
             : {}),
@@ -585,6 +664,8 @@ export async function buildArsredovisningReport(
         ...flerarsoversikt[lastIdx - 1],
         net_revenue: mapping.rr['Nettoomsattning']?.previous ?? 0,
         result_after_financial: mapping.totals.resultatEfterFinansiellaPoster.previous ?? 0,
+        // A stated column is not the books: its soliditet is the column's.
+        ...(mapping.previousStated ? { soliditet_pct: calculateSoliditet(mapping, 'previous') } : {}),
       }
     }
   }
@@ -925,6 +1006,8 @@ export async function buildArsredovisningReport(
             ...(Object.keys(previousYearMovements).length > 0 ? { previous_year_equity_movements: previousYearMovements } : {}),
           }
         : {}),
+      // Only when the column prints them, so the content hash of every other report is unchanged.
+      ...(mapping.previousStated ? { comparison_figures: statedFigures } : {}),
       confirmations: {
         long_term_debt_over_five_years:
           narrative?.long_term_debt_over_five_years_confirmed ?? false,
@@ -951,6 +1034,7 @@ export async function buildArsredovisningReport(
     shareCapital,
     k3,
     frameworkSource: yearFramework.source,
+    comparisonFigures,
   }
 }
 
@@ -987,6 +1071,7 @@ interface PeriodRow {
   name: string
   period_start: string
   period_end: string
+  is_closed?: boolean | null
 }
 
 /**
@@ -1035,12 +1120,12 @@ export function resolveMedelantalNote(args: {
   }
 }
 
-export function calculateSoliditet(mapping: K2MappingResult): number | null {
-  const totalAssets = mapping.totals.tillgangar.current
-  if (totalAssets <= 0) return null
+export function calculateSoliditet(mapping: K2MappingResult, field: 'current' | 'previous' = 'current'): number | null {
+  const totalAssets = mapping.totals.tillgangar[field]
+  if (totalAssets === null || totalAssets <= 0) return null
   const adjustedEquity =
-    mapping.totals.egetKapital.current +
-    mapping.totals.obeskattadeReserver.current * (1 - LATENT_TAX_DEFAULT_RATE)
+    (mapping.totals.egetKapital[field] ?? 0) +
+    (mapping.totals.obeskattadeReserver[field] ?? 0) * (1 - LATENT_TAX_DEFAULT_RATE)
   return Math.round((adjustedEquity / totalAssets) * 1000) / 10
 }
 

@@ -10,9 +10,11 @@ import {
   SPEND_REJECTION_CODES,
   SPEND_SCOPE,
   spendAcknowledgeRequestSchema,
+  spendAcknowledgeResponseSchema,
   spendAuthorizeRequestSchema,
   spendConnectionSchema,
   spendExpenseSchema,
+  spendExpensesRequestSchema,
   spendExpensesResponseSchema,
   spendMasterDataRequestSchema,
   spendStatusResponseSchema,
@@ -137,6 +139,28 @@ describe('spend family', () => {
     expect(spendExpensesResponseSchema.safeParse({ expenses: tooMany, more: true, serverTime: 'x' }).success).toBe(false)
   })
 
+  it('pages past expenses with an opaque cursor, which an older service leaves out', () => {
+    expect(spendExpensesRequestSchema.safeParse({ limit: 50 }).success).toBe(true)
+    expect(spendExpensesRequestSchema.safeParse({ limit: 50, cursor: 'MTIzNDU2.Nzg5' }).success).toBe(true)
+    // A cursor is the service's own token: nothing that would need escaping, never empty, never long.
+    expect(spendExpensesRequestSchema.safeParse({ cursor: '' }).success).toBe(false)
+    expect(spendExpensesRequestSchema.safeParse({ cursor: 'a b' }).success).toBe(false)
+    expect(spendExpensesRequestSchema.safeParse({ cursor: 'c'.repeat(201) }).success).toBe(false)
+    const base = { expenses: [expense], more: true, serverTime: '2026-10-14T12:00:00Z' }
+    expect(spendExpensesResponseSchema.safeParse({ ...base, nextCursor: '42' }).success).toBe(true)
+    expect(spendExpensesResponseSchema.safeParse({ ...base, expenses: [], more: false, nextCursor: null }).success).toBe(true)
+    // An older service has no cursor: the field is absent, not an error.
+    const older = spendExpensesResponseSchema.parse(base)
+    expect(older.nextCursor).toBeUndefined()
+  })
+
+  it('names the export an expense came in, and an older service may leave it out', () => {
+    const offered = spendExpenseSchema.parse({ ...expense, exportRef: 'a3c1e7f0-5b2d-4d7e-9f10-2b6c8d4e1a90' })
+    expect(offered.exportRef).toBe('a3c1e7f0-5b2d-4d7e-9f10-2b6c8d4e1a90')
+    expect(spendExpenseSchema.parse(expense).exportRef).toBeUndefined()
+    expect(spendExpenseSchema.safeParse({ ...expense, exportRef: '' }).success).toBe(false)
+  })
+
   it('acknowledges with a ledger reference or a coded Swedish reason, never both', () => {
     const received = { externalId: 'e_1', outcome: 'received', ledgerRef: 'row-1', ledgerUrl: 'https://app.example.com/kortkop?item=row-1' }
     const rejected = { externalId: 'e_2', outcome: 'rejected', reasonCode: 'account_unknown', reasonSv: 'Konto 6071 finns inte i Accounted.' }
@@ -147,6 +171,19 @@ describe('spend family', () => {
     const full = Array.from({ length: SPEND_ACK_MAX + 1 }, (_, i) => ({ ...received, externalId: `e_${i}` }))
     expect(spendAcknowledgeRequestSchema.safeParse({ results: full }).success).toBe(false)
     expect(SPEND_REJECTION_CODES).toContain('period_locked')
+  })
+
+  it('answers an export by its exportRef, and lists an answer for an export that no longer waits as stale', () => {
+    const received = { externalId: 'e_1', exportRef: 'x_1', outcome: 'received', ledgerRef: 'row-1', ledgerUrl: null }
+    const rejected = { externalId: 'e_2', exportRef: 'x_2', outcome: 'rejected', reasonCode: 'account_unknown', reasonSv: 'Konto 6071 finns inte i Accounted.' }
+    const parsed = spendAcknowledgeRequestSchema.parse({ results: [received, rejected] })
+    expect(parsed.results.map((r) => r.exportRef)).toEqual(['x_1', 'x_2'])
+    // An installation of the previous shape answers without it.
+    const { exportRef: _x, ...withoutRef } = received
+    expect(spendAcknowledgeRequestSchema.safeParse({ results: [withoutRef] }).success).toBe(true)
+    expect(spendAcknowledgeRequestSchema.safeParse({ results: [{ ...received, exportRef: '' }] }).success).toBe(false)
+    expect(spendAcknowledgeResponseSchema.parse({ accepted: 1, unknown: [], stale: ['e_2'] }).stale).toEqual(['e_2'])
+    expect(spendAcknowledgeResponseSchema.parse({ accepted: 2, unknown: [] }).stale).toBeUndefined()
   })
 
   it('takes a local return URL for a self-hosted instance but a state of real length only', () => {

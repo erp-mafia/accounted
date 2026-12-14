@@ -1,4 +1,4 @@
-import { COUNTRY_SWEDEN, carriesTaxedCountry } from '@/lib/webshop-orders/country-routing'
+import { COUNTRY_SWEDEN, carriesTaxedCountry, orderSupplyOf } from '@/lib/webshop-orders/country-routing'
 import {
   checkCountryConsistency,
   isEuGoodsDestination,
@@ -102,11 +102,22 @@ export function orderBuyerVatNumber(
  * (a Greek number stored as GR, a Swedish one): stating a destination there
  * would make the draft fail where it was made before. A seller outside the
  * VAT register states no destination at all; the route checks that.
+ *
+ * An order with nothing to ship (ships_nothing) states none either: no goods
+ * leave Sweden, so the sale cannot be an unionsintern varuleverans, which
+ * needs the goods transported to another member state (ruta 35, 3108). To a
+ * business in another EU country it is a service under huvudregeln, taxed
+ * where the buyer is established and invoiced without VAT with the buyer's
+ * number (ML 6 kap. 33 §; ruta 39, 3308), which is what the card's own rule
+ * drafts once no destination is stated. Source: .claude/skills/swedish-vat,
+ * references/vat-compliance-reference.md, 2.2 Trade in services within EU,
+ * 2.3 Trade in goods within EU and 7 Section E (rutor 35 and 39).
  */
 export function orderInvoiceDeliveryCountry(
-  order: OrderTaxFields & Pick<WebshopOrder, 'customer_vat_number'>,
+  order: OrderTaxFields & Pick<WebshopOrder, 'customer_vat_number'> & Partial<Pick<WebshopOrder, 'ships_nothing'>>,
   customer: Pick<Customer, 'customer_type' | 'vat_number' | 'vat_number_validated'>,
 ): string | null {
+  if (orderSupplyOf(order) === 'services') return null
   if (!order.customer_vat_number || customer.customer_type !== 'eu_business') return null
   if (!customer.vat_number_validated || !customer.vat_number) return null
   if (!isEuTradeVatPrefix(vatNumberCountryPrefix(customer.vat_number))) return null

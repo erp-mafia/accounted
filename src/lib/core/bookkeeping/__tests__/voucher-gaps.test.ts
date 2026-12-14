@@ -16,7 +16,7 @@ import {
 type Resp = TableMockResult
 
 /** Table-routed answers; rpc results keyed `rpc:<name>`. Records calls. */
-function makeClient(queues: Record<string, Resp[]>) {
+function makeClient(queues: Parameters<typeof createTableMockSupabase>[0]) {
   const { supabase, calls } = createTableMockSupabase(queues)
   return { client: supabase, calls }
 }
@@ -100,6 +100,101 @@ describe('listVoucherGaps', () => {
 
     expect(err).toBeInstanceOf(VoucherGapCheckError)
     expect(err.stage).toBe(stage)
+  })
+})
+
+// The series are asked side by side; the listing reads as when they were asked
+// one after another.
+describe('listVoucherGaps asks the series side by side', () => {
+  const SERIES = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J']
+  const seriesOf = (chain: { method: string; args: unknown[] }[]) =>
+    (chain[0].args[0] as { p_series: string }).p_series
+  /** A later series answers sooner, so the answers arrive in reverse order. */
+  const later = (ms: number, answer: Resp) => new Promise<Resp>((resolve) => setTimeout(() => resolve(answer), ms))
+
+  it('lists the gaps in series order whichever series answers first', async () => {
+    const { client } = makeClient({
+      voucher_sequences: [{ data: SERIES.map((voucher_series) => ({ voucher_series })) }],
+      'rpc:detect_voucher_gaps': (chain) => {
+        const s = seriesOf(chain)
+        const i = SERIES.indexOf(s)
+        return later(SERIES.length - i, { data: [{ gap_start: i + 1, gap_end: i + 1 }, { gap_start: 100 + i, gap_end: 101 + i }] })
+      },
+      voucher_gap_explanations: [{ data: [] }],
+    })
+
+    const listing = await listVoucherGaps(client as never, 'company-1', 'fp-1')
+
+    expect(listing.series).toEqual(SERIES)
+    expect(listing.gaps).toEqual(
+      SERIES.flatMap((series, i) => [
+        { series, gap_start: i + 1, gap_end: i + 1, explanation: null },
+        { series, gap_start: 100 + i, gap_end: 101 + i, explanation: null },
+      ]),
+    )
+  })
+
+  it('asks at most six series at a time, and every series once', async () => {
+    let inFlight = 0
+    let most = 0
+    const { client, calls } = makeClient({
+      voucher_sequences: [{ data: SERIES.map((voucher_series) => ({ voucher_series })) }],
+      'rpc:detect_voucher_gaps': async () => {
+        inFlight++
+        most = Math.max(most, inFlight)
+        await later(2, { data: [] })
+        inFlight--
+        return { data: [] }
+      },
+    })
+
+    await listVoucherGaps(client as never, 'company-1', 'fp-1')
+
+    expect(most).toBe(6)
+    expect(calls.filter((c) => c.method === 'rpc').map((c) => (c.args[0] as { p_series: string }).p_series).sort()).toEqual(SERIES)
+  })
+
+  it('reports the first failed series in series order, even when a later one fails sooner', async () => {
+    const { client } = makeClient({
+      voucher_sequences: [{ data: [{ voucher_series: 'A' }, { voucher_series: 'B' }, { voucher_series: 'C' }] }],
+      'rpc:detect_voucher_gaps': (chain) => {
+        const s = seriesOf(chain)
+        if (s === 'B') return later(10, { error: { message: 'B timed out' } })
+        if (s === 'C') return later(1, { error: { message: 'C timed out' } })
+        return { data: [{ gap_start: 3, gap_end: 3 }] }
+      },
+    })
+
+    const err = await listVoucherGaps(client as never, 'company-1', 'fp-1').catch((e) => e)
+
+    expect(err).toBeInstanceOf(VoucherGapCheckError)
+    expect(err.stage).toBe('detect_voucher_gaps')
+    expect(err.message).toBe('Voucher gap check failed at detect_voucher_gaps: B timed out')
+  })
+
+  it('asks no further series once one has failed; those already asked may finish', async () => {
+    const { client, calls } = makeClient({
+      voucher_sequences: [{ data: SERIES.map((voucher_series) => ({ voucher_series })) }],
+      'rpc:detect_voucher_gaps': (chain) =>
+        seriesOf(chain) === 'A' ? { error: { message: 'A timed out' } } : later(5, { data: [{ gap_start: 1, gap_end: 1 }] }),
+    })
+
+    const err = await listVoucherGaps(client as never, 'company-1', 'fp-1').catch((e) => e)
+
+    expect(err.message).toBe('Voucher gap check failed at detect_voucher_gaps: A timed out')
+    // The first six were on their way when A failed; G to J were never asked.
+    expect(calls.filter((c) => c.method === 'rpc').map((c) => (c.args[0] as { p_series: string }).p_series)).toEqual(['A', 'B', 'C', 'D', 'E', 'F'])
+  })
+
+  it('throws what a series call threw when it comes first in series order', async () => {
+    const dropped = new Error('fetch failed')
+    const { client } = makeClient({
+      voucher_sequences: [{ data: [{ voucher_series: 'A' }, { voucher_series: 'B' }] }],
+      'rpc:detect_voucher_gaps': (chain) =>
+        seriesOf(chain) === 'A' ? later(5, { data: [] }).then(() => Promise.reject(dropped)) : { error: { message: 'B timed out' } },
+    })
+
+    expect(await listVoucherGaps(client as never, 'company-1', 'fp-1').catch((e) => e)).toBe(dropped)
   })
 })
 

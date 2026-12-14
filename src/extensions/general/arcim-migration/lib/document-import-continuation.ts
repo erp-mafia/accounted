@@ -67,7 +67,7 @@ import {
   type DocumentImportRunFacts,
   type DocumentImportRunSummary,
 } from './document-import-run'
-import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 import { UNDERLAG_IMPORT_PROVIDERS } from '@/lib/providers/underlag-import'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 
@@ -194,7 +194,7 @@ async function driverContext(
       .select('id, provider, created_at')
       .eq('company_id', row.company_id)
       .eq('status', 1),
-    whereSieImportInPlace(
+    whereMigrationImportInPlace(
       supabase
         .from('sie_imports')
         .select('imported_at, created_at')
@@ -322,8 +322,9 @@ export async function runDocumentImportContinuation(
 /**
  * Start a run for each company whose latest register job finished with no
  * run after it, newest job first, until the deadline. The queued run is
- * written only where none was kept (or over the finished one read), so two
- * workers, or a tab that started meanwhile, never get two.
+ * written only where none was kept (or over the one read, when nobody carries
+ * it on: documentImportServerMayStart), so two workers, or a tab that started
+ * meanwhile, never get two.
  */
 async function startQueuedRuns(worker: Worker): Promise<void> {
   const { supabase, deadline, now } = worker
@@ -354,7 +355,7 @@ async function startQueuedRuns(worker: Worker): Promise<void> {
     const keptRun = keptRow ? parseDocumentImportRun(keptRow.value) : null
     // A value that is no summary is left as it is, like the continuation does.
     if (keptRow && !keptRun) continue
-    if (!job.user_id || !job.consent_id || !documentImportServerMayStart(keptRun, job)) continue
+    if (!job.user_id || !job.consent_id || !documentImportServerMayStart(keptRun, job, now())) continue
     try {
       await startRun(worker, job as StartableJob, keptRow)
     } catch (startError) {
@@ -409,9 +410,9 @@ export async function documentImportStartRefusal(
 
 /**
  * Write a queued run (queuedDocumentImportRun) as the job's member: inserted
- * where the company keeps none, or over the finished one read, by
- * compare-and-set. The row, or null when someone else wrote first: a worker
- * that queued it, or a tab that started.
+ * where the company keeps none, or over the one read, by compare-and-set. The
+ * row, or null when someone else wrote first: a worker that queued it, or a
+ * tab that started.
  */
 export async function writeQueuedDocumentImportRun(
   supabase: SupabaseClient,
@@ -452,7 +453,7 @@ async function startRun(worker: Worker, job: StartableJob, keptRow: RunRow | nul
   log.info('underlag run started on the server after a register job', {
     companyId: job.company_id,
     provider: job.provider,
-    replacesFinishedRun: keptRow !== null,
+    replacesKeptRun: keptRow !== null,
   })
   await continueRun(worker, row, queued)
 }

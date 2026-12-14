@@ -16,6 +16,7 @@ import { z } from 'zod'
 import { format } from 'date-fns'
 import { POPOVER_SURFACE_CLASS, POPOVER_ENTER_CLASS } from '@/components/ui/popover-surface'
 import { Input } from '@/components/ui/input'
+import { blurNumberFieldOnWheel } from '@/components/ui/number-wheel'
 import { TagInput } from '@/components/ui/tag-input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -127,6 +128,7 @@ import { UNDECRYPTABLE_PERSONAL_NUMBER_MASK } from '@/lib/customers/mask-persona
 import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { oreRoundingAccountOff } from '@/lib/bookkeeping/ledger-carried-sek'
 import { selfBilledSaleAmounts } from '@/lib/invoices/self-billed-amounts'
+import { selfBilledDocumentVoucherId } from '@/lib/invoices/self-billed-document'
 import type { SelfBilledInboxSource, SelfBilledReadingRow } from '@/components/invoices/editor/self-billed-reading'
 import { isFiscalYear } from '@/lib/invariants'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -315,6 +317,10 @@ export type InvoiceEditorProps = (
    *  the form opens filled in from its reading, and the document is put on
    *  the registration's verifikat. Create mode with initialSelfBilled only. */
   selfBilledFromInbox?: SelfBilledInboxSource
+  /** Open with this customer chosen (a customer card's Ny faktura), once the
+   *  company's own customer list holds it; an id it never holds is ignored.
+   *  Create mode only. */
+  initialCustomerId?: string
 }
 
 /** A row read off a självfaktura, as the form holds a product row. */
@@ -1308,6 +1314,27 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       pendingCustomerRef.current = null
     }
   }, [customers, setValue])
+
+  // The customer the editor was opened for (?customer=, a customer card's Ny
+  // faktura), chosen the same way once the company's own customer list holds
+  // it: into customer_id as a pick by hand puts it, so the customer effect
+  // below applies the card's terms, moms, language and references. A
+  // customer already in the field wins, and an id the list never holds (not
+  // this company's, an archived card) selects nothing.
+  const initialCustomerRef = useRef(
+    !isEditMode && !isCopyMode && !props.initialSelfBilled ? (props.initialCustomerId ?? null) : null,
+  )
+  useEffect(() => {
+    const wanted = initialCustomerRef.current
+    if (!wanted) return
+    if (getValues('customer_id')) {
+      initialCustomerRef.current = null
+      return
+    }
+    if (!customers.some((c) => c.id === wanted)) return
+    initialCustomerRef.current = null
+    setValue('customer_id', wanted)
+  }, [customers, getValues, setValue])
 
   // Apply a chosen article's defaults onto a line. Selecting "none" detaches the
   // article link (and its account override) but keeps the typed text/price so the
@@ -2732,11 +2759,13 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       })
       // From the Inkorg (PH 325): the document is the sale's verifikation
       // (BFL 5 kap. 6 §), put on the verifikat the registration posted, which
-      // also takes it out of the Inkorg. Under kontantmetoden nothing is
-      // posted yet and the document stays for the payment. A link that fails
-      // leaves the invoice registered: the person adds the document from the
-      // verifikat (Välj befintligt underlag).
-      const journalEntryId: string | null = result.data?.journal_entry_id ?? null
+      // also takes it out of the Inkorg (lib/invoices/self-billed-document.ts,
+      // the rule the Underlag upload follows too). Under kontantmetoden
+      // nothing is posted yet and the document stays for the payment. A link
+      // that fails leaves the invoice registered: the person adds the
+      // document from the verifikat (Välj befintligt underlag).
+      // Registered a moment ago, so no credit note stands against it.
+      const journalEntryId = result.data ? selfBilledDocumentVoucherId(result.data, { creditNoteStands: false }) : null
       if (fromInbox && journalEntryId) {
         const linked = await fetch(`/api/documents/${encodeURIComponent(fromInbox.documentId)}/link`, {
           method: 'POST',
@@ -5179,6 +5208,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                   type="number"
                                   step="0.01"
                                   inputMode="decimal"
+                                  onWheel={blurNumberFieldOnWheel}
                                   {...register(`items.${index}.quantity`, {
                                     valueAsNumber: true,
                                     onChange: () => followQuantity(index),
@@ -5216,6 +5246,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                 type="number"
                                 step="any"
                                 inputMode="decimal"
+                                onWheel={blurNumberFieldOnWheel}
                                 {...register(`items.${index}.unit_price`, { valueAsNumber: true })}
                                 aria-label={t('unit_price_label')}
                                 aria-invalid={rowErrors?.unit_price ? true : undefined}

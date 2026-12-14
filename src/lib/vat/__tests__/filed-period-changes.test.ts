@@ -89,9 +89,16 @@ function ledger(opts: {
   submissions?: Array<{ id: string; key: string; value: unknown }>
   closing?: string[]
   marks?: Array<{ journal_entry_id: string; action: string; created_at: string; id: string }>
+  /** sie_imports ids that are a mailed SIE file's imports (sie_imports.mailed_file). */
+  mailedBatches?: string[]
 }) {
   const lines = opts.lines ?? []
   return createTableMockSupabase({
+    sie_imports: (chain): TableMockResult => {
+      const ids = (chain.find((c) => c.method === 'in' && c.args[0] === 'id')?.args[1] ?? []) as string[]
+      const mailed = chain.some((c) => c.method === 'eq' && c.args[0] === 'mailed_file' && c.args[1] === true)
+      return { data: mailed ? (opts.mailedBatches ?? []).filter((id) => ids.includes(id)).map((id) => ({ id })) : [] }
+    },
     vat_momsredovisning_marks: { data: opts.marks ?? [] },
     extension_data: { data: opts.submissions ?? [] },
     journal_entry_rattelse_log: { data: opts.rattelser ?? [] },
@@ -153,6 +160,15 @@ describe('baselineAfterImports', () => {
   it('keeps the baseline when no history was imported after it', () => {
     const entries = [entry({ id: 'm1', voucher_number: 1, committed_at: '2026-09-01T10:00:00Z' })]
     expect(baselineAfterImports(entries, '2026-08-10T21:59:59Z')).toBe('2026-08-10T21:59:59Z')
+  })
+
+  it('never moves past a mailed SIE file\'s batch: it is no history, each verifikat a change', () => {
+    const entries = [
+      entry({ id: 'k1', voucher_number: 1, source_type: 'import', import_batch_id: 'mailed-1', committed_at: '2026-09-01T10:00:00Z' }),
+      entry({ id: 'i1', voucher_number: 2, source_type: 'import', import_batch_id: 'b1', committed_at: '2026-09-03T09:00:00Z' }),
+    ]
+    expect(baselineAfterImports(entries, '2026-08-10T21:59:59Z', new Set(['mailed-1']))).toBe('2026-09-03T09:00:00Z')
+    expect(baselineAfterImports(entries.slice(0, 1), '2026-08-10T21:59:59Z', new Set(['mailed-1']))).toBe('2026-08-10T21:59:59Z')
   })
 })
 
@@ -579,6 +595,27 @@ describe('withChangesAfterFiling', () => {
       rutor_change: { ruta48: 200, ruta49: -200 },
     })
     expect(record.changed_after_filing?.verifikat.map((v) => v.journal_entry_id)).toEqual(['e7'])
+  })
+
+  it('names a verifikat a mailed SIE file posted into the filed month afterwards (no history: the books kept here)', async () => {
+    // A register mails its days (lib/import/sie-mail-proposal.ts); a file for
+    // a July day approved after July was filed changes the declaration.
+    const mock = ledger({
+      late: [
+        entry({ id: 'k1', voucher_series: 'K', voucher_number: 12, source_type: 'import', import_batch_id: 'mailed-1', entry_date: '2026-07-29', committed_at: '2026-09-01T10:00:00Z' }),
+      ],
+      lines: SALE_LINES('k1'),
+      mailedBatches: ['mailed-1'],
+    })
+
+    const [record] = await withChangesAfterFiling(mock.supabase as never, COMPANY, [JULY])
+
+    expect(record.changed_after_filing).toMatchObject({
+      changed_after: '2026-08-10T21:59:59Z',
+      rutor_change: { ruta05: 16952, ruta10: 4238, ruta49: 4238 },
+    })
+    expect(record.changed_after_filing?.verifikat.map((v) => v.journal_entry_id)).toEqual(['k1'])
+    expect(mock.findCall('sie_imports', 'in')).toEqual(['id', ['mailed-1']])
   })
 
   it('keeps the filing list when the changes cannot be read', async () => {

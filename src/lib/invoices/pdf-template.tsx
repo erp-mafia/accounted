@@ -12,7 +12,7 @@ import {
   Rect,
 } from '@react-pdf/renderer'
 import type { ReactNode } from 'react'
-import type { Invoice, InvoiceItem, Customer, CompanySettings, InvoiceDocumentType } from '@/types'
+import type { Invoice, InvoiceItem, Customer, CompanySettings, PrintedDocumentType, PrintedInvoice } from '@/types'
 import type { InvoicePdfPaymentQr } from '@/lib/invoices/payment-qr'
 import { invoicePdfProjectText, type InvoicePdfProject } from '@/lib/invoices/pdf-project'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
@@ -119,7 +119,7 @@ export function articleNumberColumnShown(
  */
 export function inclVatColumnsShown(
   customer: Pick<Customer, 'customer_type'>,
-  documentType: InvoiceDocumentType,
+  documentType: PrintedDocumentType,
   items: InvoiceItem[],
 ): boolean {
   if (customer.customer_type !== 'individual') return false
@@ -151,13 +151,14 @@ export function buildPdfVatBreakdown(items: InvoiceItem[]): Map<number, { base: 
   return vatByRate
 }
 
-function documentNames(invoice: Invoice, lang: PdfLang): { title: string; name: string } {
+function documentNames(invoice: PrintedInvoice, lang: PdfLang): { title: string; name: string } {
   const L = LABELS[lang]
   if (invoice.credited_invoice_id) return { title: L.titleCreditNote, name: L.nameCreditNote }
-  const docType = (invoice as Invoice & { document_type?: InvoiceDocumentType }).document_type || 'invoice'
+  const docType = invoice.document_type || 'invoice'
   if (docType === 'proforma') return { title: L.titleProforma, name: L.nameProforma }
   if (docType === 'quote') return { title: L.titleQuote, name: L.nameQuote }
   if (docType === 'delivery_note') return { title: L.titleDeliveryNote, name: L.nameDeliveryNote }
+  if (docType === 'order_confirmation') return { title: L.titleOrderConfirmation, name: L.nameOrderConfirmation }
   return { title: L.titleInvoice, name: L.nameInvoice }
 }
 
@@ -276,8 +277,11 @@ function renderPaymentArea(area: PdfPaymentArea, styles: PdfStyles, lang: PdfLan
  */
 export type InvoicePdfInvoice = Invoice & { deduction_personnummer_masked?: string | null }
 
+/** What the template renders: an invoice row, or an order confirmation laid out like one. */
+export type PrintedPdfInvoice = PrintedInvoice & Pick<InvoicePdfInvoice, 'deduction_personnummer_masked'>
+
 export interface InvoicePDFProps {
-  invoice: InvoicePdfInvoice
+  invoice: PrintedPdfInvoice
   customer: Customer
   items: InvoiceItem[]
   company: CompanySettings
@@ -409,13 +413,17 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
   const vatByRate = hasPerLineVat
     ? buildPdfVatBreakdown(billableItems)
     : new Map<number, { base: number; vat: number }>()
-  const docType = (invoice as Invoice & { document_type?: InvoiceDocumentType }).document_type || 'invoice'
+  const docType = invoice.document_type || 'invoice'
   const isDeliveryNote = docType === 'delivery_note'
   const isProforma = docType === 'proforma'
   // A quote (offert) is never a payment request: no payment rows, no OCR,
   // no QR code (lib/invoices/payment-qr resolves none for anything but a
   // payable faktura), no payment link. Its expiry replaces the due date.
   const isQuote = docType === 'quote'
+  // An order confirmation (lib/sales-orders/order-confirmation.ts) is no
+  // payment request either: the order's date and the requested delivery, no
+  // due date, no payment area and no payment terms.
+  const isOrderConfirmation = docType === 'order_confirmation'
 
   // À-pris and belopp including moms for a private person, after the ex-VAT
   // columns (inclVatColumnsShown).
@@ -486,8 +494,8 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
     customer.country,
   )
 
-  // The one notice slot: the statutory VAT notice, then the proforma or quote
-  // notice. "Not VAT-registered" trumps the others ONLY when the invoice
+  // The one notice slot: the statutory VAT notice, then the proforma, quote
+  // or order confirmation notice. "Not VAT-registered" trumps the others ONLY when the invoice
   // actually carries no VAT: a non-registered seller who chose to state VAT
   // (warned at create time per ML 16 kap. 23 §) gets the normal reverse-charge
   // / exempt notices instead, since the "ej momsregistrerad" line would
@@ -501,28 +509,35 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
     company.vat_registered === false && invoice.vat_amount === 0
       ? smallBusinessNotice && company.vat_small_business_exemption === true
         ? L.smallBusinessExemptionNotice
-        : L.notVatRegisteredNotice
+        : isOrderConfirmation
+          ? L.notVatRegisteredOrderNotice
+          : L.notVatRegisteredNotice
       : invoice.reverse_charge_text && !smallBusinessNotice
         ? localizeVatNotice(invoice.reverse_charge_text, lang)
         : invoice.vat_treatment === 'exempt'
           ? L.exemptNotice
           : null
-  const notices = [vatNotice, isProforma ? L.proformaNotice : isQuote ? L.quoteNotice : null].filter(
-    (n): n is string => !!n,
-  )
+  const documentNotice = isProforma
+    ? L.proformaNotice
+    : isQuote
+      ? L.quoteNotice
+      : isOrderConfirmation
+        ? L.orderConfirmationNotice
+        : null
+  const notices = [vatNotice, documentNotice].filter((n): n is string => !!n)
 
   // Fine print: the company's payment terms (Betalningsvillkor, Dröjsmålsränta).
   // A short one travels with the payment area, or with the totals when there
   // is none, so it can never be stranded alone on a page (crm#242); a long one
   // follows the totals as ordinary text and may break across pages
   // (FINE_PRINT_KEEP_TOGETHER_LINES, crm#1787). Payment terms, so only on a
-  // document that asks for a payment: never on a quote, a kreditfaktura or a
-  // följesedel. In the invoice's language: the English texts on an English
+  // document that asks for a payment: never on a quote, an order confirmation,
+  // a kreditfaktura or a följesedel. In the invoice's language: the English texts on an English
   // invoice, each falling back to the Swedish one (crm#1735).
   const { lateFee, creditTerms } = invoiceFinePrint(company, lang, {
     lateInterestInvoice: invoice.is_late_interest_invoice === true,
   })
-  const finePrint = isQuote || isDeliveryNote || isCreditNote
+  const finePrint = isQuote || isOrderConfirmation || isDeliveryNote || isCreditNote
     ? []
     : [lateFee, creditTerms].filter((t): t is string => t !== null)
   const finePrintTravelsWhole = fitsOnOnePage(finePrint.join('\n'), FULL_WIDTH_BOX_PT, FINE_PRINT_KEEP_TOGETHER_LINES)
@@ -590,8 +605,9 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
     // Säte when the company has set it (crm#1604); never the postal town.
     registeredOffice ? `${bareLabel(L.registeredOffice)} ${registeredOffice}` : null,
     // Momsreg.nr only for a VAT-registered seller (ML 17 kap 24 § p.3);
-    // F-skatt only when the company holds it.
-    company.vat_registered !== false && company.vat_number ? `${bareLabel(L.vatRegNo)} ${company.vat_number}` : null,
+    // F-skatt only when the company holds it. An order confirmation leaves
+    // the number out: it states VAT but is no invoice, which must carry it.
+    !isOrderConfirmation && company.vat_registered !== false && company.vat_number ? `${bareLabel(L.vatRegNo)} ${company.vat_number}` : null,
     company.f_skatt ? L.fSkatt : null,
   ]
     .filter((part): part is string => !!part)
@@ -736,13 +752,18 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
           {metaItem('date', L.quoteDate, formatPdfDate(invoice.invoice_date))}
           {metaItem('valid', L.validUntil, formatPdfDate(invoice.valid_until || invoice.due_date))}
         </>
+      ) : isOrderConfirmation ? (
+        <>
+          {metaItem('date', L.orderDate, formatPdfDate(invoice.invoice_date))}
+          {invoice.delivery_date && metaItem('delivery', L.requestedDelivery, formatPdfDate(invoice.delivery_date))}
+        </>
       ) : (
         <>
           {metaItem('date', isDeliveryNote ? L.documentDate : L.invoiceDate, formatPdfDate(invoice.invoice_date))}
           {!isCreditNote && !isDeliveryNote && metaItem('due', L.dueDate, formatPdfDate(invoice.due_date))}
         </>
       )}
-      {invoice.delivery_date && invoice.delivery_date !== invoice.invoice_date &&
+      {!isOrderConfirmation && invoice.delivery_date && invoice.delivery_date !== invoice.invoice_date &&
         metaItem('delivery', L.deliveryDate, formatPdfDate(invoice.delivery_date))}
       {isCreditNote && originalInvoiceNumber && (
         <Text style={[styles.metaLineFull, styles.metaSmall]} hyphenationCallback={wrapDescriptionWords}>{L.creditNoteRef(originalInvoiceNumber)}</Text>
@@ -1119,7 +1140,7 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
                     re-render paginates like the original. What is still due
                     lives in the payment area. */}
                 <View style={styles.grandTotal}>
-                  <Text style={styles.grandTotalLabel}>{bareLabel(isCreditNote ? L.toCredit : isQuote ? L.totalQuote : L.toPay)}</Text>
+                  <Text style={styles.grandTotalLabel}>{bareLabel(isCreditNote ? L.toCredit : isQuote || isOrderConfirmation ? L.totalQuote : L.toPay)}</Text>
                   <Text style={styles.grandTotalValue}>{formatPdfCurrency(amountToPay.toPay, invoice.currency, lang)}</Text>
                 </View>
                 {/* ML 17 kap 29 §: VAT in SEK on a foreign-currency invoice. */}

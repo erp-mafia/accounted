@@ -558,6 +558,12 @@ function makeLedgerSupabase(opts: {
   return {
     rpc: (fn: string) => {
       tablesTouched.push(`rpc:${fn}`)
+      // The covering check's one call: answered as a database without the
+      // function, so it pages the fixtures above (booking-duplicate-covering
+      // runs both reads over the same books).
+      if (fn === 'get_entries_with_account_lines') {
+        return Promise.resolve({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' } })
+      }
       return opts.unlinkedOnAccount === 'error'
         ? entryLinesChain([], null, { message: 'statement timeout' })
         : entryLinesChain(opts.unlinkedOnAccount ?? [])

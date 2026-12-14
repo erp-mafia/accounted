@@ -192,7 +192,8 @@ export function PaymentPreviewLinesCard({
       )}
 
       {editor.isEditing && (
-        <div className="space-y-2">
+        // Plain Enter in the rows never books the dialog around them (components/ui/dialog-keyboard.ts).
+        <div data-kontering-lines="" className="space-y-2">
           {editor.lines.map((line, i) => (
             <div
               key={i}

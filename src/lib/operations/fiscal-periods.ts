@@ -388,7 +388,7 @@ export const fiscalPeriodsDelete = defineOperation({
   docs: {
     summary: 'Remove an empty first fiscal year.',
     description:
-      'Removes the company\'s earliest räkenskapsår when it holds nothing: no verifikat or draft of any status, no issued voucher number, no SIE import or other record pointing at it, not closed, locked, behind the lock date or filed. The next year becomes the first year, so its start may then move to the registration day (PATCH, 18-month cap). The removal is written to the audit log. Dry-runnable.',
+      'Removes the company\'s earliest räkenskapsår when it holds nothing: no verifikat or draft of any status, no issued voucher number, no SIE import in place or in progress (undo it first), no other record pointing at it, not closed, locked, behind the lock date or filed. The next year becomes the first year, so its start may then move to the registration day (PATCH, 18-month cap). The removal is written to the audit log. Dry-runnable.',
     useWhen:
       'An empty year lies before the company existed (seeded by an older onboarding) and keeps the real first year from starting on the registration day.',
     doNotUseFor:

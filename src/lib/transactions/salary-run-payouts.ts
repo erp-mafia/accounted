@@ -255,6 +255,43 @@ async function findBookedRunPayouts(
 }
 
 /**
+ * Payout hints from batches of rows asked for apart (Bankrader asks a batch
+ * at a time), put together as one read would give them: one net-pay leg, one
+ * row. Two open rows with the same öre on the same bank account that fall in
+ * different batches can each be given the run's verifikat; only the row
+ * closest to the verifikat's date keeps it, ties by id, the pick
+ * findBookedRunPayouts makes within one read. A row the list no longer holds
+ * keeps what it was given.
+ */
+export function mergeSalaryRunPayouts(
+  held: Readonly<Record<string, SalaryRunPayout>>,
+  arrived: Readonly<Record<string, SalaryRunPayout>>,
+  rowOf: (transactionId: string) => Pick<Transaction, 'date' | 'amount' | 'cash_account_id'> | undefined,
+): Record<string, SalaryRunPayout> {
+  const all: Record<string, SalaryRunPayout> = { ...held, ...arrived }
+  // The leg a row pays: the verifikat, the row's bank account and its öre.
+  const legOf = new Map<string, string>()
+  const keeper = new Map<string, { id: string; distance: number }>()
+  for (const [id, payout] of Object.entries(all)) {
+    const row = rowOf(id)
+    if (!row) continue
+    const leg = `${payout.journal_entry_id}|${row.cash_account_id ?? ''}|${ore(row.amount)}`
+    legOf.set(id, leg)
+    const distance = dayDistance(row.date, payout.entry_date)
+    const current = keeper.get(leg)
+    if (!current || distance < current.distance || (distance === current.distance && id.localeCompare(current.id) < 0)) {
+      keeper.set(leg, { id, distance })
+    }
+  }
+  const merged: Record<string, SalaryRunPayout> = {}
+  for (const [id, payout] of Object.entries(all)) {
+    const leg = legOf.get(id)
+    if (!leg || keeper.get(leg)?.id === id) merged[id] = payout
+  }
+  return merged
+}
+
+/**
  * The rows that are a bank payment of a run marked paid and not booked yet,
  * by transaction id. The payment is the evidence (one executed order per
  * employee, so a run of several employees has several rows): the row the bank

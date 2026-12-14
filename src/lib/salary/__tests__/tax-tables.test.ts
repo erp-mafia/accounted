@@ -326,6 +326,61 @@ describe('fetchTaxTableRates fallback behavior', () => {
     await expect(fetchTaxTableRates(2020, 33, 1)).rejects.toThrow(/2020/)
   })
 
+  // 2099 stands for a year Skatteverket has not published: today's next year is
+  // bundled later in December, and then the fallback answers for it.
+  describe('a year outside the bundled data', () => {
+    /** Skatteverket's answer per section; null answers as its API does for a year it does not have. */
+    function apiAnswers(sections: { amount: ReturnType<typeof apiRow> | null; percent: ReturnType<typeof apiRow> | null }) {
+      return vi.fn(async (input: string | URL | Request) => {
+        const row = String(input).includes(encodeURIComponent('30%')) ? sections.percent : sections.amount
+        return new Response(
+          JSON.stringify({ resultCount: row ? 1 : 0, offset: 0, limit: 500, results: row ? [row] : [] }),
+          { status: 200 },
+        )
+      }) as unknown as typeof fetch
+    }
+    const refusal = (year: number, table: number) =>
+      fetchTaxTableRates(year, table, 1).catch((err: unknown) => err as TaxTableUnavailableError)
+
+    it('says not published when Skatteverket answers without a row for the year', async () => {
+      globalThis.fetch = apiAnswers({ amount: null, percent: null })
+
+      const err = await refusal(2099, 33)
+
+      expect(err).toBeInstanceOf(TaxTableUnavailableError)
+      expect(err).toMatchObject({ notPublished: true, context: { year: 2099, tableNumber: 33, column: 1 } })
+    })
+
+    it('does not say not published when the API is down or gives half a table', async () => {
+      globalThis.fetch = vi.fn().mockRejectedValue(new Error('network down'))
+      expect(await refusal(2099, 33)).toMatchObject({ notPublished: false })
+
+      globalThis.fetch = vi.fn().mockResolvedValue(new Response('', { status: 502 }))
+      expect(await refusal(2099, 33)).toMatchObject({ notPublished: false })
+
+      globalThis.fetch = apiAnswers({ amount: apiRow('20001', '20100', '2800'), percent: null })
+      expect(await refusal(2099, 33)).toMatchObject({ notPublished: false })
+    })
+
+    it('never says it of a bundled year: the fallback answers, or the table does not exist', async () => {
+      globalThis.fetch = apiAnswers({ amount: null, percent: null })
+
+      expect((await fetchTaxTableRates(2026, 33, 1)).source).toBe('fallback')
+      expect(await refusal(2026, 99)).toMatchObject({ notPublished: false })
+    })
+
+    it('works by itself on the first call after the year is published', async () => {
+      globalThis.fetch = apiAnswers({ amount: null, percent: null })
+      await expect(fetchAllTaxTableRatesForRun(2099, [33], [1])).rejects.toMatchObject({ notPublished: true })
+
+      globalThis.fetch = apiAnswers({ amount: apiRow('20001', '20100', '2800'), percent: apiRow('80001', '', '32') })
+      const result = await fetchAllTaxTableRatesForRun(2099, [33], [1])
+
+      expect(result.source).toBe('api')
+      expect(lookupTaxAmount(33, 1, 20050, result.rates)).toBe(2800)
+    })
+  })
+
   it('caches the fallback result so repeat calls do not re-trigger the failed API', async () => {
     const fetchSpy = vi.fn().mockRejectedValue(new Error('network down'))
     globalThis.fetch = fetchSpy

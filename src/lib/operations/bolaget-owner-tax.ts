@@ -82,6 +82,23 @@ const K10ResultOut = z.object({
   saved_space_carried_forward: z.number(),
 })
 
+const K10BlankettOut = z
+  .object({
+    blankett: z.string().describe('The blankettblock, e.g. K10-2026P4.'),
+    edition: z.string().describe('Skatteverket\'s field-name table the fields follow (SKV 269).'),
+    filoverforing_opens: z.string().describe('The day Skatteverket\'s Filöverföring takes the blankettblock\'s period (2027-01-07 for 2026P4).'),
+    fields: z.array(
+      z.object({
+        point: z.string().nullable().describe('The point on the blankett (1.1); null for the fields above section A.'),
+        code: z.string().describe('The fältkod.'),
+        label_sv: z.string(),
+        value: z.number().int().describe('Hela kronor (öre dropped), or a number of shares for 4531 and 4532.'),
+      }),
+    ),
+    owner_completes_sv: z.array(z.string()).describe('What the owner fills in on the blankett: the books do not hold it.'),
+  })
+  .describe('The result laid out as blankett K10 in hela kronor, the fields the dashboard\'s K10 SRU file holds (with the company\'s organisationsnummer, 4530). Section B is left out when there is no dividend. Null without a result, or for an inkomstår whose K10 Skatteverket has not published.')
+
 const K10YearOut = z.object({
   income_year: z.number().int(),
   supported: z.boolean(),
@@ -114,6 +131,7 @@ const K10YearOut = z.object({
         .describe('Kvalificerade andelar (IL 57:4): the owner\'s answer, or counted as qualified from cash pay the year before; value null while unknown.'),
       cost_basis: z.object({ register_amount: z.number(), contributions_amount: z.number(), amount: z.number(), complete: z.boolean(), gaps_sv: z.array(z.string()) }),
       result: K10ResultOut.nullable().describe('Null when the shares are not kvalificerade: no K10.'),
+      blankett: K10BlankettOut.nullable(),
       warnings: z.array(WARNING),
     }),
   ),
@@ -165,6 +183,7 @@ function k10ForDoors(view: K10YearView) {
       qualified: o.qualified,
       cost_basis: { register_amount: o.cost_basis.register_amount, contributions_amount: o.cost_basis.contributions_amount, amount: o.cost_basis.amount, complete: o.cost_basis.complete, gaps_sv: o.cost_basis.gaps_sv },
       result: o.result,
+      blankett: o.blankett,
       warnings: o.warnings,
     })),
     unlinked_dividend_payouts: view.unlinked_dividend_payouts,
@@ -268,7 +287,7 @@ export const k10Get = defineOperation({
   docs: {
     summary: 'Read the K10 underlag per delägare for an inkomstår: gränsbelopp, lönebaserat utrymme, dividend and sparat utdelningsutrymme.',
     description:
-      'For every natural-person holder: shares at the start of the year (aktiebok), the grundbelopp (4 IBB split per share, one per owner in all: split by the holdings when the owner has kvalificerade andelar in other fåmansföretag), the lönebaserat utrymme from the payroll\'s cash pay the year before (50 % of the owner\'s share above 8 IBB, for makar on both their shares together and split per share, at most 50 times their own and närståendes pay), interest on the omkostnadsbelopp above 100 000 kr, the dividend received, and what is carried forward. Each line names its source. The 3:12 rules after SFS 2025:1361; inkomstår 2026 onward.',
+      'For every natural-person holder: shares at the start of the year (aktiebok), the grundbelopp (4 IBB split per share, one per owner in all: split by the holdings when the owner has kvalificerade andelar in other fåmansföretag), the lönebaserat utrymme from the payroll\'s cash pay the year before (50 % of the owner\'s share above 8 IBB, for makar on both their shares together and split per share, at most 50 times the highest cash pay of the owner or a närstående, one person\'s and not the sum), interest on the omkostnadsbelopp above 100 000 kr, the dividend received, and what is carried forward. Each line names its source. The 3:12 rules after SFS 2025:1361; inkomstår 2026 onward.',
     useWhen: 'An owner asks how much dividend is taxed at 20 %, or prepares K10.',
     doNotUseFor: 'Deciding a dividend (POST /dividends) or the company\'s own tax (INK2).',
     pitfalls: [

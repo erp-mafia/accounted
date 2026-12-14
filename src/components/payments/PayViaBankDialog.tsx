@@ -11,12 +11,13 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Skeleton } from '@/components/ui/skeleton'
 import { AttnLine } from '@/components/ui/attn-line'
 import { creditorNameMatches } from '@/lib/payments/creditor-name-match'
+import { payingAccountName } from '@/lib/payments/paying-account-label'
 import { formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
 import { RequestSigningLinkButton, RequestSigningLinkPanel } from './RequestSigningLinkDialog'
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
 import { BankPaymentAccountGate, useBankPaymentDialog } from './bank-payment-dialog'
-import { PaymentAccountPicker, rememberPaymentAccount } from './PaymentAccountPicker'
+import { PaymentAccountPicker } from './PaymentAccountPicker'
 import { BankAppQrDisclosure } from './BankAppQr'
 import type { BankAppQr } from '@/lib/payments/bank-app-qr'
 import { DocumentCheckLine, InvoiceDocumentButton, InvoiceDocumentSheet, PaymentBesideDocument, paymentFromPreviewLine } from './InvoiceDocumentPreview'
@@ -27,9 +28,12 @@ import {
   orderGiroForLookup,
   payeeLabel,
   PaymentsClientError,
+  PLUSGIRO_ACCOUNT_REQUIRED,
   preparePaymentOrders,
   previewPaymentOrders,
+  ownerMustSignFor,
   signerKnownFor,
+  skipReasonText,
   type CreditorLookupResult,
   type PaymentOrder,
   type PreparedPreview,
@@ -111,7 +115,8 @@ async function lookupRegisteredNames(list: PaymentOrder[]): Promise<Map<string, 
 }
 
 function skippedFromError(error: unknown): Skipped | null {
-  if (!(error instanceof PaymentsClientError) || error.code !== 'PAYMENT_ORDERS_INELIGIBLE') return null
+  if (!(error instanceof PaymentsClientError)) return null
+  if (error.code !== 'PAYMENT_ORDERS_INELIGIBLE' && error.code !== PLUSGIRO_ACCOUNT_REQUIRED) return null
   const body = error.body as { error?: { details?: { skipped?: unknown } } } | null
   const skipped = body?.error?.details?.skipped
   return Array.isArray(skipped) ? (skipped as Skipped) : null
@@ -119,8 +124,12 @@ function skippedFromError(error: unknown): Skipped | null {
 
 export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoiceLabelById, onDone, bankAppQr = null }: PayViaBankDialogProps) {
   const t = useTranslations('bank_payments')
-  const { availability, usage, raiseIncluded, chargeOpened, accountId, setAccountId, payableAccounts, account, unsupportedBank, verificationLine, fail } =
-    useBankPaymentDialog(open)
+  // Set once the server answers that an invoice goes to a bankgiro or
+  // plusgiro Nordea takes no payment to from the account: the dialog then
+  // moves to the company's PlusGiro account, unless the person picked one.
+  const [toGiro, setToGiro] = useState(false)
+  const { availability, usage, raiseIncluded, chargeOpened, accountId, setAccountId, payableAccounts, account, unsupportedBank, verificationLine, rememberAccount, accountRefusal, refuseAccount, fail } =
+    useBankPaymentDialog(open, { toGiro })
 
   const [phase, setPhase] = useState<Phase>('preview')
   const [executionDate, setExecutionDate] = useState('')
@@ -139,6 +148,12 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
   const [documentKey, setDocumentKey] = useState<string | null>(null)
   const changed = useRef(false)
 
+  function showNothingToPay(skippedInvoices: Skipped, error: unknown) {
+    setPreview(null)
+    setNothingToPay(skippedInvoices)
+    if (refuseAccount(error)) setToGiro(true)
+  }
+
   // The preview follows the account and the date: a dry run on the server,
   // every rule, nothing written.
   const invoiceKey = invoiceIds.join(',')
@@ -151,13 +166,17 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
         if (cancelled) return
         setPreview(data)
         setNothingToPay(null)
+        if (data.skipped.some((s) => s.reason === 'plusgiro_account_required')) setToGiro(true)
       })
       .catch((error) => {
         if (cancelled) return
         setPreview(null)
         const skipped = skippedFromError(error)
-        if (skipped) setNothingToPay(skipped)
-        else fail(t('preview_failed_title'), error)
+        if (skipped) showNothingToPay(skipped, error)
+        else {
+          setNothingToPay(null)
+          fail(t('preview_failed_title'), error)
+        }
       })
       .finally(() => {
         if (!cancelled) setPreviewing(false)
@@ -181,7 +200,12 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
   const paymentByKey = useMemo(() => new Map(payments.map((p) => [p.key, p])), [payments])
   // One invoice: the document beside the payment, so the dialog widens for it.
   const single = phase === 'preview' && lines.length === 1 && payments.length === 1
-  const skipped = nothingToPay ?? preview?.skipped ?? []
+  // While a new preview loads with none to show, the last one's reasons are not its answer.
+  const leftOut = previewing && !preview ? [] : (nothingToPay ?? preview?.skipped ?? [])
+  // The refusal of the account says it once for the invoices left out for it.
+  const skipped = nothingToPay && accountRefusal ? leftOut.filter((s) => s.reason !== 'plusgiro_account_required') : leftOut
+  const plusgiroId = payableAccounts.find((a) => a.giro_account_id)?.giro_account_id
+  const plusgiroAccount = payableAccounts.find((a) => a.id === plusgiroId)
   const toConfirm = useMemo(() => orders.filter((o) => o.payee_check === 'changed'), [orders])
   const allConfirmed = toConfirm.every((o) => o.supplier_invoice_id && confirmed.has(o.supplier_invoice_id))
   // The lookup is on when the server answered any order with enabled: the
@@ -208,7 +232,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
     setIntent(next)
     setBusy(true)
     try {
-      rememberPaymentAccount(accountId)
+      rememberAccount()
       const result = await preparePaymentOrders({ supplierInvoiceIds: invoiceIds, cashAccountId: accountId, executionDate: executionDate || null })
       changed.current = true
       setOrders(result.orders)
@@ -223,8 +247,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
     } catch (error) {
       const skippedNow = skippedFromError(error)
       if (skippedNow) {
-        setPreview(null)
-        setNothingToPay(skippedNow)
+        showNothingToPay(skippedNow, error)
       } else {
         fail(t('prepare_failed_title'), error)
       }
@@ -444,7 +467,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
                   </table>
                 </div>
               ) : nothingToPay ? (
-                <AttnLine>{t('nothing_to_pay')}</AttnLine>
+                <AttnLine>{accountRefusal ? <span data-ph-mask="">{accountRefusal}</span> : t('nothing_to_pay')}</AttnLine>
               ) : null}
 
               {skipped.length > 0 && (
@@ -454,7 +477,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
                     {skipped.map((s) => (
                       <li key={s.supplier_invoice_id}>
                         {invoiceLabelById?.get(s.supplier_invoice_id) ?? s.supplier_invoice_id}:{' '}
-                        {t.has(`skip_${s.reason}`) ? t(`skip_${s.reason}`) : s.reason}
+                        {skipReasonText(t, s.reason, plusgiroAccount ? payingAccountName(plusgiroAccount) : null)}
                         {s.reason === 'already_in_payment' && (
                           <>
                             {' '}
@@ -547,6 +570,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
           <BankIdSigningFlow
             orders={orders.map((o) => ({ id: o.id, payee_name: o.payee_name, amount: Number(o.amount), currency: o.currency }))}
             signerKnown={signerKnownFor(availability, accountId)}
+            ownerMustSign={ownerMustSignFor(availability, accountId)}
             bankName={account?.bank_name ?? null}
             closeButton={closeButton}
             onStageChange={setSigningStage}

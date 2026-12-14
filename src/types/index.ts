@@ -391,6 +391,13 @@ export type InvoiceStatus =
 // Invoice document type
 export type InvoiceDocumentType = 'invoice' | 'proforma' | 'delivery_note' | 'quote'
 
+/**
+ * What the invoice PDF and the invoice email can print: an invoice row's own
+ * document, or the order confirmation made from a sales order
+ * (lib/sales-orders/order-confirmation.ts). Never a stored document_type.
+ */
+export type PrintedDocumentType = InvoiceDocumentType | 'order_confirmation'
+
 // Offert decision. Lives in invoices.quote_status for document_type 'quote'
 // only; the lifecycle column `status` keeps meaning draft / sent / cancelled.
 // "expired" is never stored: derive it with isQuoteExpired() (lib/invoices/quote-status.ts).
@@ -481,7 +488,7 @@ export type BankConnectionStatus = 'pending' | 'pending_selection' | 'active' | 
  * (lib/currency/riksbanken.ts), which is the wider set a rate exists for;
  * lib/currency/__tests__/currencies.test.ts pins both.
  */
-export const CURRENCIES = ['SEK', 'EUR', 'USD', 'GBP', 'NOK', 'DKK', 'CHF', 'CAD'] as const
+export const CURRENCIES = ['SEK', 'EUR', 'USD', 'GBP', 'NOK', 'DKK', 'CHF', 'CAD', 'AUD'] as const
 export type Currency = (typeof CURRENCIES)[number]
 /** Currencies that need an exchange rate to reach SEK. */
 export const FOREIGN_CURRENCIES: readonly Currency[] = CURRENCIES.filter((c) => c !== 'SEK')
@@ -834,6 +841,10 @@ export interface CompanySettings {
 
   // Editable invoice email texts. null = all defaults.
   invoice_email_texts: InvoiceEmailTexts | null
+  // The plain invoice email: only greeting, message and sign-off beside the
+  // PDF (default false). Optional in TS: absent on a row read before the
+  // column's migration, which sends the full email.
+  invoice_email_simple?: boolean
   // Fixed invoice-email recipients. null and [] both mean no fixed copies
   // (the company-email fallback ended with migration 20260914110000).
   invoice_email_cc_addresses?: string[] | null
@@ -927,8 +938,9 @@ export interface CompanySettings {
   // the employer's own view always prints both (build-payslip-data).
   salary_payslip_show_employer_cost: boolean
   salary_payslip_show_breakdown: boolean
-  // Regionalt stöd (migration 20261026110000): employees work at a fast
-  // driftställe in a stödområde (lag 2001:1170). Snapshotted into each run's
+  // Regionalt stöd (migration 20261026110000): the company has a fast
+  // driftställe in a stödområde (lag 2001:1170); employees.regional_support
+  // says who works there. Both are snapshotted into each run's
   // calculation_params at :calculate (lib/salary/regional-support.ts).
   salary_regional_support: boolean
   // The company's tjänsteställe for the arbetsgivardeklaration (migration
@@ -941,6 +953,11 @@ export interface CompanySettings {
   // reads absence and worked days from. 'previous_month' is the common
   // Swedish setup (innevarande månads lön, föregående månads avvikelser).
   salary_deviation_period: 'same_month' | 'previous_month'
+  // The month's draft salary run created by itself (migration
+  // 20261213201000, lib/salary/auto-run.ts): days before salary_pay_day, and
+  // the person it is created as. Null: off; absent until the migration ran.
+  salary_auto_run_days_before?: number | null
+  salary_auto_run_by?: string | null
   // Semesterår basis (migration 20260713122000): 'statutory_apr_mar'
   // (Semesterlagen 3 §, a new company's default since 20261124191700) or
   // 'calendar' (Jan to Dec, under a kollektivavtal). Cannot change while
@@ -1590,6 +1607,8 @@ export interface SalesOrder {
   notes: string | null
   default_dimensions: Record<string, string>
   confirmed_at: string | null
+  /** When the order confirmation last went to the customer by email; null when it never has. */
+  confirmation_sent_at?: string | null
   completed_at: string | null
   cancelled_at: string | null
   created_at: string
@@ -2112,6 +2131,9 @@ export interface Invoice {
   items?: InvoiceItem[]
   payments?: InvoicePayment[]
 }
+
+/** An invoice, or a document laid out like one, as the PDF and the email read it. */
+export type PrintedInvoice = Omit<Invoice, 'document_type'> & { document_type: PrintedDocumentType }
 
 /**
  * email: sent from Accounted. manual: marked sent, delivered elsewhere.
@@ -3713,7 +3735,7 @@ export interface SendingDomainDnsRecord {
   priority?: number
 }
 
-// Opt-in per-company sender identity for invoice email. Only a row with
+// Opt-in per-company sender identity for invoice and signing email. Only a row with
 // status = 'verified' AND enabled = true changes the From header; everything
 // else falls back to the platform sender.
 export interface CompanySendingDomain {
@@ -5122,9 +5144,10 @@ export interface IngestResult {
   rows_left_at_company_switch?: number
 }
 
-// ── Webshop orders (Orders page; synced by the woocommerce/shopify/zettle extensions, read from a Kustom settlement file) ──
+// ── Webshop orders (Orders page; synced by the woocommerce/shopify/zettle extensions, read from a Kustom settlement file, sent over the API) ──
 
-export type WebshopPlatform = 'woocommerce' | 'shopify' | 'zettle' | 'kustom'
+/** 'api': rows a merchant's own system sends (operation webshop-orders.import). */
+export type WebshopPlatform = 'woocommerce' | 'shopify' | 'zettle' | 'kustom' | 'api'
 export type WebshopOrderRowType = 'order' | 'refund'
 
 /** One VAT rate bucket of an order, in the order's currency. */
@@ -5158,7 +5181,10 @@ export interface WebshopOrder {
   connection_id: string | null
   row_type: WebshopOrderRowType
   parent_order_id: string | null
-  /** Frozen feed scheme: woo_{scope}_order_{id} / woo_{scope}_refund_{id}. */
+  /**
+   * Frozen feed scheme: woo_{scope}_order_{id} / woo_{scope}_refund_{id};
+   * api_{store_key}_order_{order_id} / api_{store_key}_refund_{refund_id}.
+   */
   external_id: string
   platform_order_id: string
   order_number: string
@@ -5194,47 +5220,59 @@ export interface WebshopOrder {
    * shipping line (WooCommerce), null for a local pickup or when the store
    * withholds addresses. WooCommerce rows synced before the sync read the
    * shipping address hold the BILLING country (customer_country_taxed false).
+   * An api row holds the taxed country its sender stated (taxed_country).
    */
   customer_country: string | null
   /**
    * WooCommerce: true when customer_country is the country the sale is taxed
    * in, read with the shipping address. False on rows synced before (their
    * customer_country is the billing country) until the sync reads the order
-   * again, and on the other platforms' rows. The country rules key on a
-   * WooCommerce row only when true (carriesTaxedCountry); a Shopify row
-   * always holds the taxed country.
+   * again. True on every api row: its sender states the taxed country. False
+   * on the other platforms' rows. The country rules key on a WooCommerce or
+   * api row only when true (carriesTaxedCountry); a Shopify row always holds
+   * the taxed country.
    */
   customer_country_taxed: boolean
   /**
    * The billing address country the store sent, beside the address lines
-   * below (WooCommerce order rows; null on the other platforms' rows, on
-   * refund rows and on rows synced before it was stored).
+   * below (WooCommerce and api order rows; null on the other platforms'
+   * rows, on refund rows and on rows synced before it was stored).
    */
   customer_address_country: string | null
   /**
-   * The billing address the store sent with the order, on WooCommerce order
-   * rows (null on the other platforms' rows and on refund rows). A customer
-   * that the create-invoice route creates from the order gets it.
+   * The billing address the store sent with the order, on WooCommerce and
+   * api order rows (null on the other platforms' rows and on refund rows). A
+   * customer that the create-invoice route creates from the order gets it.
    */
   customer_address_line1: string | null
   customer_address_line2: string | null
   customer_postal_code: string | null
   customer_city: string | null
   /**
-   * The buyer's EU VAT number from the store's checkout, on WooCommerce order
-   * rows (null on the other platforms' rows, on refund rows and on rows
-   * synced before it was stored). A customer that the create-invoice route
-   * creates from the order gets it when VIES confirms it (orderBuyerVatNumber).
+   * The buyer's EU VAT number from the store's checkout, on WooCommerce and
+   * api order rows (null on the other platforms' rows, on refund rows and on
+   * rows synced before it was stored). A customer that the create-invoice
+   * route creates from the order gets it when VIES confirms it
+   * (orderBuyerVatNumber).
    */
   customer_vat_number: string | null
   /**
-   * Shopify: true when the store reported that no line of the order needs
-   * shipping (digital products, services), on the order row and its refund
-   * rows. The country rules then book a sale abroad as services
+   * Shopify and api: true when the store reported that no line of the order
+   * needs shipping (digital products, services), on the order row and its
+   * refund rows. The country rules then book a sale abroad as services
    * (country-routing.ts). False when a line ships, when that is not known,
    * and for every other platform.
    */
   ships_nothing: boolean
+  /**
+   * Shopify: true when the store reported that every line of the order needs
+   * shipping (goods only), on the order row and its refund rows. False when a
+   * line does not ship, when that is not known (a row stored before the
+   * column included), and for every other platform. Goods or services is read
+   * through orderSupplyOf (country-routing.ts), which says neither when both
+   * flags are false.
+   */
+  ships_everything: boolean
   payment_method: string | null
   payment_method_title: string | null
   gateway_reference: string | null
@@ -5297,7 +5335,7 @@ export interface WebshopPayout {
   reference: string | null
   payout_date: string
   currency: string
-  /** What reached the bank: the sum of `lines`. */
+  /** What the provider pays to the bank: the sum of `lines`. Shopify's is stored from the day it is scheduled. */
   amount: number
   lines: WebshopPayoutLine[]
   /** The bank row whose booking claimed the payout. */
@@ -5620,6 +5658,13 @@ export interface Employee {
   workplace_city?: string | null
   workplace_several?: boolean
   arbetsstallenummer?: number | null
+  /**
+   * Regionalt stöd: works at a fast driftställe in a stödområde
+   * (lib/salary/regional-support.ts, migration 20261213114634). Counts only
+   * while company_settings.salary_regional_support is on. Absent before the
+   * migration.
+   */
+  regional_support?: boolean
   employment_type: EmploymentType
   // Which BAS wage series the employee books on (employment_type 'employee'
   // only): arbetare 70xx, tjänstemän 72xx. lib/salary/account-mapping.ts.
@@ -5820,8 +5865,8 @@ export interface SalaryLineItem {
   one_off_tax_percent?: number | null
   /** Engine provenance (migration 20260919120000): 'vacation_compensation' on the
    *  semesterersättning row run-calculation derives, 'vacation_pay' on the
-   *  vacation rows it derives from vacation days taken (migration
-   *  20261023142500); null on manual rows. */
+   *  vacation rows it derives (migration 20261023142500): the days from the
+   *  payroll calendar and the pay for vacation days; null on manual rows. */
   calculation_source?: 'vacation_compensation' | 'vacation_pay' | null
   /** Which vacation pool a vacation line draws from (migration 20260919130100);
    *  null = paid. Only on item_type 'vacation'. */

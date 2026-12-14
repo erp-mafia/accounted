@@ -46,3 +46,22 @@ export async function storeWebshopPayouts(
     if (refreshError) throw new Error(`payout ${record.external_id} not refreshed: ${refreshError.message}`)
   }
 }
+
+/**
+ * Take back stored payouts the source no longer gives as money to the bank
+ * (failed, cancelled, a corrected report): left in place, one could be
+ * proposed on a bank row of the same amount. Only a payout no bank row has
+ * claimed and no verifikat books; a key that was never stored is no error.
+ * Service role, as above. Throws on a failed delete.
+ */
+export async function withdrawWebshopPayouts(service: SupabaseClient, companyId: string, externalIds: readonly string[]): Promise<void> {
+  if (externalIds.length === 0) return
+  const { error } = await service
+    .from('webshop_payouts')
+    .delete()
+    .eq('company_id', companyId)
+    .in('external_id', externalIds)
+    .is('transaction_id', null)
+    .is('journal_entry_id', null)
+  if (error) throw new Error(`payouts not withdrawn: ${error.message}`)
+}

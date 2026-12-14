@@ -50,7 +50,7 @@ export function isDefaultCatalogTool(tool: { catalogVisibility?: 'default' | 'se
  *   tools_list: in THIS caller's tools/list.
  *   call_tool:  a READ outside it, reachable through gnubok_call_tool.
  *   stage_tool: a WRITE outside the default catalog that only stages a pending
- *               operation, reachable through gnubok_stage_tool (and through
+ *               operation (or is one of DIRECT_BRIDGE_NOTES in server.ts), reachable through gnubok_stage_tool (and through
  *               gnubok_call_tool, for a client that does not show the
  *               former). Nothing reaches the books until
  *               gnubok_approve_pending_operation, a separate listed step.
@@ -92,6 +92,10 @@ export const SEARCH_ONLY_STAGED_NOTE =
 /** Reach note for the search-only withdrawal of the caller's own staged operation. */
 export const SEARCH_ONLY_WITHDRAW_NOTE =
   'not in tools/list: invoke it through gnubok_stage_tool (gnubok_call_tool if your client lacks it). It withdraws at once; no approval follows'
+
+/** Reach note for the search-only mail to the connection's own user. */
+export const SEARCH_ONLY_EMAIL_SUMMARY_NOTE =
+  'not in tools/list: invoke it through gnubok_stage_tool (gnubok_call_tool if your client lacks it). It sends at once; no approval follows'
 
 /**
  * What a refresh or reconnect does NOT do on its own: a chat that is already

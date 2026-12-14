@@ -343,7 +343,7 @@ export default function SendInvoiceDialog({
                 supabase,
                 company.id,
                 originalResult.data,
-                invoice.total,
+                invoice,
                 creditBooksOriginalFirst(companySettings, originalResult.data),
                 companySettings ?? null,
               )

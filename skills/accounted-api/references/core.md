@@ -698,7 +698,7 @@ Example response `200`:
 **Order Peppol for the company (sending, and receiving when chosen); needs a paid plan and, unless Peppol is part of it, the add-on.**
 `scope:companies:write · risk:medium · idempotent · dry-run`
 
-Peppol is an add-on to the paid plans, except for a company whose Peppol is part of its plan (it had Peppol before the add-on existed). For a company on a paid plan (or a trial with a card on file) whose Peppol is part of the plan, or whose add-on is open, this switches Peppol on at once: sending, capped per calendar month, and receiving when wants_receiving is true. Otherwise the request is kept and the answer says what is still needed: addon_required=true orders the add-on (Accounted support opens it, then Peppol switches on by itself within minutes), plan_required=true means a paid plan is needed too (the person who asked is mailed where to choose one). Idempotent: a second request keeps the first. Dry-runnable.
+Peppol is an add-on to the paid plans, except for a company whose Peppol is part of its plan (it had Peppol before the add-on existed). For a company on a paid plan (or a trial with a card on file) whose Peppol is part of the plan, or whose add-on is open, this switches Peppol on at once: sending, capped per calendar month, and receiving when wants_receiving is true. Otherwise the request is kept and the answer says what is still needed: addon_required=true orders the add-on (an owner or administrator of a paying company opens it on the settings page at the price shown there, or Accounted support opens it; then Peppol switches on by itself within minutes), plan_required=true means a paid plan is needed too (the person who asked is mailed where to choose one). Idempotent: a second request keeps the first. Dry-runnable.
 
 **Use when:** GET /invoices/{id}/peppol or GET /peppol/registration reports PEPPOL_ACCESS_REQUIRED and the user wants Peppol.
 **Do not use for:** Registering the participant id once access is granted (POST /peppol/registration).
@@ -710,7 +710,7 @@ Peppol is an add-on to the paid plans, except for a company whose Peppol is part
 - A company that cannot send answers 422 with the code GET /peppol/registration reports in participant.code (PEPPOL_SENDER_GLN_REQUIRED for a sole trader without its own GLN: the user sends it to support, which adds it once it has checked that it is the firm's); nothing is recorded.
 - wants_receiving=true for a company that cannot register to receive (a sole trader) answers 422 PEPPOL_REGISTRATION_PERSONAL_NUMBER; ask without it to switch on sending.
 - plan_required=true means nothing was switched on: tell the user Peppol needs a paid plan (Inställningar > Abonnemang); it switches on by itself once they pay.
-- addon_required=true means nothing was switched on yet: tell the user Peppol is an add-on (price from GET /peppol/registration, addon) and that it switches on once support has opened it. Do not ask again: the order stands.
+- addon_required=true means nothing was switched on yet: tell the user Peppol is an add-on (price from GET /peppol/registration, addon) and that an owner or administrator of a paying company opens it under Settings, Connections, E-invoicing via Peppol, at the price shown there, or else support opens it. This call never opens it. Do not ask again: the order stands.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -791,7 +791,7 @@ Whether this environment has an access point and whether it supports receiving, 
 - participant.ok=false with PEPPOL_SENDER_GLN_REQUIRED means a sole trader (its org number is the owner's personnummer) without its own GLN: it sends e-invoices with the GLN as Peppol id, which Accounted support adds (peppol_gln, read-only in GET /settings) once it has checked that the GLN is the firm's. receiving_participant.ok=false with PEPPOL_REGISTRATION_PERSONAL_NUMBER means it cannot register to receive: that would publish the personnummer in the Peppol directory.
 - registration.can_retry says whether registering again can help; a permanent verdict (e.g. CONNECTOR_PEPPOL_PARTICIPANT_TAKEN) needs support.
 - plan_required=true: the company has no Peppol yet and no paid plan. Peppol is switched on by itself within minutes of the company choosing a plan (or adding a card to its trial), once the add-on is open where it is needed.
-- addon_required=true: the company has no Peppol yet and Peppol is not part of its plan: it is an add-on (addon.monthly_ore a month, addon.sends_included_per_month sends included, then addon.send_price_ore each). Asking for access (POST /peppol/access-request) orders it; Accounted support opens the add-on and Peppol switches on by itself within minutes after that.
+- addon_required=true: the company has no Peppol yet and Peppol is not part of its plan: it is an add-on (addon.monthly_ore a month, addon.sends_included_per_month sends included, then addon.send_price_ore each). Asking for access (POST /peppol/access-request) orders it; an owner or administrator of a paying company then opens the add-on on the settings page (Settings, Connections, E-invoicing via Peppol), at the price shown there, or Accounted support opens it, and Peppol switches on by itself within minutes after that. No API call opens it.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -1518,6 +1518,7 @@ Response `200`:
     invoice_show_org_number: boolean | null,
     invoice_show_company_name: boolean | null,
     invoice_payment_links_enabled: boolean | null,
+    invoice_email_simple: boolean | null,
     send_invoice_reminders: boolean | null,
     reminder_fee_enabled: boolean | null,
     dimensions_enabled: boolean | null,
@@ -1625,6 +1626,7 @@ Patches any subset of the non-legal company settings: contact and address, invoi
 - receipt_voucher_series is the series of vouchers whose underlag is a receipt, whatever way they are booked; it is not a key of default_voucher_series_per_source_type. null or "" clears it.
 - salary_vacation_year_basis cannot change while open vacation balances exist.
 - Turning dimensions_enabled on also registers the dimension codes already on journal lines as archived registry values, as the settings page does; the warning DIMENSION_CODES_IMPORTED says how many.
+- registered_office (the säte) is filled from SCB's register (Säteskommun) when the company is created, so it is the company's own entry only if somebody changed it. The dry run of a change to another säte than the register answers (and so a staged change) carries preview.register_notes with REGISTERED_OFFICE_DIFFERS_FROM_REGISTER (registered_office, register_registered_office): the annual report must state the seat registered with Bolagsverket, so the bolagsordning is checked first. The note is advisory: the register is asked best effort, register_notes is outside what the preview token pins, and the commit asks nothing and is never refused or made stale by it. A commit without a dry run gets no note.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -1691,6 +1693,7 @@ Request body:
     sv?: { subject?: string, greeting?: string, body?: string, signoff?: string },
     en?: { subject?: string, greeting?: string, body?: string, signoff?: string }
   } | null,
+  invoice_email_simple?: boolean,
   invoice_email_cc_addresses?: string[] | null,
   invoice_email_bcc_addresses?: string[] | null,
   invoice_email_reply_to?: string | null,
@@ -1818,6 +1821,7 @@ Response `200`:
     invoice_show_org_number: boolean | null,
     invoice_show_company_name: boolean | null,
     invoice_payment_links_enabled: boolean | null,
+    invoice_email_simple: boolean | null,
     send_invoice_reminders: boolean | null,
     reminder_fee_enabled: boolean | null,
     dimensions_enabled: boolean | null,
@@ -2014,6 +2018,7 @@ Response `200`:
     invoice_show_org_number: boolean | null,
     invoice_show_company_name: boolean | null,
     invoice_payment_links_enabled: boolean | null,
+    invoice_email_simple: boolean | null,
     send_invoice_reminders: boolean | null,
     reminder_fee_enabled: boolean | null,
     dimensions_enabled: boolean | null,
@@ -2418,6 +2423,7 @@ Response `200`:
     invoice_show_org_number: boolean | null,
     invoice_show_company_name: boolean | null,
     invoice_payment_links_enabled: boolean | null,
+    invoice_email_simple: boolean | null,
     send_invoice_reminders: boolean | null,
     reminder_fee_enabled: boolean | null,
     dimensions_enabled: boolean | null,

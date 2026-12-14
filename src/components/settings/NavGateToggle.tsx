@@ -50,8 +50,10 @@ export function NavGateToggle({ setting, namespace, href }: NavGateToggleProps) 
 
   return (
     <SettingsRow label={t('settings_heading')} help={t('settings_toggle_help')}>
+      {/* Saves itself: inside a settings form (Fakturering), it never makes that form dirty. */}
       <Switch
         id={inputId}
+        data-saves-itself=""
         checked={enabled}
         onCheckedChange={(next) => void handleChange(next)}
         disabled={locked}

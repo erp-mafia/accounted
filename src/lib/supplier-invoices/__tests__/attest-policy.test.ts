@@ -15,6 +15,7 @@ import {
   paymentWaitsForAttest,
   ruleOnApproval,
   ruleOnRejection,
+  supplierAttestRule,
   type AttestationRecord,
   type AttestPolicy,
 } from '../attest-policy'
@@ -30,8 +31,15 @@ const policy = (overrides: Partial<AttestPolicy> = {}): AttestPolicy => ({
   ...overrides,
 })
 
-const invoice = (overrides: Partial<{ user_id: string; total: number; currency: string; total_sek: number | null; exchange_rate: number | null; is_credit_note: boolean }> = {}) => ({
+const ALWAYS_SUPPLIER = '11111111-1111-4111-8111-111111111111'
+const NEVER_SUPPLIER = '22222222-2222-4222-8222-222222222222'
+const OTHER_SUPPLIER = '33333333-3333-4333-8333-333333333333'
+
+const invoice = (
+  overrides: Partial<{ user_id: string; supplier_id: string | null; total: number; currency: string; total_sek: number | null; exchange_rate: number | null; is_credit_note: boolean }> = {},
+) => ({
   user_id: CILLA,
+  supplier_id: OTHER_SUPPLIER as string | null,
   total: 10000,
   currency: 'SEK',
   total_sek: null,
@@ -72,6 +80,56 @@ describe('invoiceNeedsAttest', () => {
     expect(invoiceNeedsAttest(p, 'accrual', invoice({ currency: 'EUR', total: 400, total_sek: 6000 }))).toBe(true)
     expect(invoiceNeedsAttest(p, 'accrual', invoice({ currency: 'EUR', total: 1, exchange_rate: null }))).toBe(true)
     expect(invoiceTotalSek(invoice({ currency: 'EUR', total: 1, exchange_rate: null }))).toBeNull()
+  })
+})
+
+describe('attest per supplier', () => {
+  const rules = { [ALWAYS_SUPPLIER]: 'always', [NEVER_SUPPLIER]: 'never' } as const
+  const p = policy({ threshold_amount: 10000, supplier_rules: rules })
+
+  it('asks attest of a supplier set to always, whatever the amount', () => {
+    expect(invoiceNeedsAttest(p, 'accrual', invoice({ supplier_id: ALWAYS_SUPPLIER, total: 1 }))).toBe(true)
+    expect(invoiceNeedsAttest(p, 'accrual', invoice({ supplier_id: ALWAYS_SUPPLIER, total: 50000 }))).toBe(true)
+  })
+
+  it('asks none of a supplier set to never, however large, and without a rate', () => {
+    expect(invoiceNeedsAttest(p, 'accrual', invoice({ supplier_id: NEVER_SUPPLIER, total: 1_000_000 }))).toBe(false)
+    expect(invoiceNeedsAttest(p, 'accrual', invoice({ supplier_id: NEVER_SUPPLIER, currency: 'EUR', total: 1, exchange_rate: null }))).toBe(false)
+    expect(invoiceNeedsAttest(policy({ threshold_amount: null, supplier_rules: rules }), 'accrual', invoice({ supplier_id: NEVER_SUPPLIER }))).toBe(false)
+  })
+
+  it('leaves every other supplier to the threshold', () => {
+    expect(invoiceNeedsAttest(p, 'accrual', invoice({ supplier_id: OTHER_SUPPLIER, total: 9999.99 }))).toBe(false)
+    expect(invoiceNeedsAttest(p, 'accrual', invoice({ supplier_id: OTHER_SUPPLIER, total: 10000 }))).toBe(true)
+    expect(invoiceNeedsAttest(p, 'accrual', invoice({ supplier_id: null, total: 10000 }))).toBe(true)
+  })
+
+  it('changes nothing about a credit note, kontantmetoden or a policy that is off', () => {
+    expect(invoiceNeedsAttest(p, 'accrual', invoice({ supplier_id: ALWAYS_SUPPLIER, is_credit_note: true }))).toBe(false)
+    expect(invoiceNeedsAttest(p, 'cash', invoice({ supplier_id: ALWAYS_SUPPLIER }))).toBe(false)
+    expect(invoiceNeedsAttest({ ...p, enabled: false }, 'accrual', invoice({ supplier_id: ALWAYS_SUPPLIER }))).toBe(false)
+  })
+
+  it('reads only always and never, and only a supplier of its own', () => {
+    expect(supplierAttestRule(p, ALWAYS_SUPPLIER)).toBe('always')
+    expect(supplierAttestRule(p, NEVER_SUPPLIER)).toBe('never')
+    expect(supplierAttestRule(p, OTHER_SUPPLIER)).toBeNull()
+    expect(supplierAttestRule(p, null)).toBeNull()
+    expect(supplierAttestRule(p, 'constructor')).toBeNull()
+    expect(supplierAttestRule(policy(), ALWAYS_SUPPLIER)).toBeNull()
+  })
+
+  it('holds a small invoice from an always supplier back from payment until attested, and pays a never supplier at once', () => {
+    expect(paymentWaitsForAttest(p, 'accrual', { ...invoice({ supplier_id: ALWAYS_SUPPLIER, total: 100 }), approved_at: null })).toBe(true)
+    expect(paymentWaitsForAttest(p, 'accrual', { ...invoice({ supplier_id: ALWAYS_SUPPLIER, total: 100 }), approved_at: '2026-12-13T09:00:00Z' })).toBe(false)
+    expect(paymentWaitsForAttest(p, 'accrual', { ...invoice({ supplier_id: NEVER_SUPPLIER, total: 90000 }), approved_at: null })).toBe(false)
+  })
+
+  it('governs an always supplier\'s small invoice with the same attesters: the registrant is still refused, an attester completes it', () => {
+    const small = invoice({ supplier_id: ALWAYS_SUPPLIER, total: 100 })
+    expect(ruleOnApproval(p, 'accrual', small, [], CILLA)).toEqual({ kind: 'refused', code: 'ATTEST_NOT_ALLOWED', reason: 'not_attester' })
+    expect(ruleOnApproval(p, 'accrual', small, [], ANNA)).toMatchObject({ kind: 'record', satisfies: true })
+    expect(ruleOnApproval(p, 'accrual', invoice({ supplier_id: NEVER_SUPPLIER, total: 90000 }), [], CILLA)).toEqual({ kind: 'unrestricted' })
   })
 })
 

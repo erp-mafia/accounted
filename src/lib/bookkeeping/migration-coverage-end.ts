@@ -1,6 +1,7 @@
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
-import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 import { IMPORTED_VOUCHER_SCAN, importedVoucherDatedAhead } from '@/lib/bookkeeping/imported-voucher-dated-ahead'
+import { previousSystemEntries } from '@/lib/bookkeeping/imported-entries'
 
 /**
  * End of the company's SIE-migration data coverage: the latest entry_date
@@ -8,7 +9,10 @@ import { IMPORTED_VOUCHER_SCAN, importedVoucherDatedAhead } from '@/lib/bookkeep
  *
  * Derived from journal_entries, not sie_imports.fiscal_year_end: a mid-year
  * file still declares the whole fiscal year. Armed only by a completed import,
- * since API clients can mark their own entries as imports. The importer's
+ * since API clients can mark their own entries as imports. Neither a mailed
+ * SIE file's import nor its verifikat count (imported-entries.ts): a cash
+ * register that mails its day adds to the books kept here, and its latest
+ * day says nothing about how far the previous system's books reach. The importer's
  * omföringsverifikation is excluded: its fiscal-year-end date says nothing
  * about how far the source ledger reached. So is a voucher the old system
  * dated after the day it was imported (importedVoucherDatedAhead): without
@@ -31,7 +35,7 @@ export async function fetchMigrationCoverageEnd(
   supabase: SupabaseDataClient,
   companyId: string,
 ): Promise<string | null> {
-  const { data: completedImport } = await whereSieImportInPlace(
+  const { data: completedImport } = await whereMigrationImportInPlace(
     supabase
       .from('sie_imports')
       .select('id')
@@ -44,12 +48,9 @@ export async function fetchMigrationCoverageEnd(
   type ImportedVoucher = { id: string; entry_date: string; created_at: string | null }
   let after: ImportedVoucher | null = null
   for (let page = 1; ; page++) {
-    let query = supabase
-      .from('journal_entries')
-      .select('id, entry_date, created_at')
+    let query = previousSystemEntries(supabase, 'id, entry_date, created_at')
       .eq('company_id', companyId)
       .eq('status', 'posted')
-      .eq('source_type', 'import')
       .not('description', 'like', 'Omföringsverifikation:%')
     // Keyset, not offset: an undo that reverses vouchers already read moves
     // no unread voucher past the next page.

@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
+import { dbError } from '@/lib/errors/db-error'
+import { toError } from '@/lib/errors/to-error'
 import { ExecutionBudgetExceeded, queryInExecutionBudget, withExecutionDeadline } from '@/lib/http/execution-budget'
 import { resolveConsent, type ResolvedConsent } from '@/lib/providers/resolve-consent'
 import { isProviderRefusal, ProviderCallError } from '@/lib/providers/with-provider-call'
@@ -18,7 +20,15 @@ const COMPANY_BUDGET_MS = 120_000
 /** How long a provider refusal waits before the next try (B11). */
 export const REFUSED_RETRY_SECONDS = 86_400
 const WRITE_RESERVE_MS = 15_000
-const QUERY_BUDGET_MS = 8_000
+/**
+ * What one query may take before the run stops waiting for it. Longer than
+ * the database's own statement timeout (8 s), so that a statement too slow
+ * for it comes back as the database's error, its code kept, and fails what
+ * it was for (queryInExecutionBudget). This only bounds a request that gets
+ * no answer at all. At 8 s it ran out first, every time, and a statement
+ * that can never finish read as the run's time running out.
+ */
+const QUERY_BUDGET_MS = 10_000
 
 export interface InvoiceCompletionWork {
   company_id: string
@@ -48,6 +58,12 @@ export function emptyCompletionSummary() {
     unmatched: 0, ambiguous: 0, providerEmpty: 0, totalMismatch: 0, rowsMismatch: 0, failed: 0,
     deferred: 0, uncertain: 0, companiesFailed: 0, companiesBlocked: 0, pages: 0, gaveUp: 0,
     budgetReachedAt: null as string | null,
+    /**
+     * The code of the error that stopped company discovery (enqueue), e.g.
+     * 57014 for the database's statement timeout. The run still worked the
+     * companies already due, and is recorded as failed.
+     */
+    discoveryFailed: null as string | null,
     // Counts describe this invocation. Delayed retries and undiscovered work
     // are not a measured backlog, so never infer backlog completion from them.
     scope: 'attempted_invoices' as const, backlogComplete: null,
@@ -93,6 +109,13 @@ function completionRetrySeconds(error: unknown, refusal: ReturnType<typeof provi
   return retryAfter !== undefined && Number.isFinite(retryAfter) ? Math.max(floor, Math.min(2_147_483_647, Math.ceil(retryAfter))) : floor
 }
 
+/** What failed, for the run's summary: the error's code (a SQLSTATE such as 57014), or its name. */
+function errorCode(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code
+  if (typeof code === 'string' && code) return code
+  return error instanceof Error ? error.name : 'UNKNOWN'
+}
+
 async function stage<T>(name: string, deadline: number, fields: Record<string, unknown>, operation: () => Promise<T>): Promise<T> {
   const start = Date.now()
   log.info('invoice completion stage started', { stage: name, ...fields, remainingMs: deadline - start })
@@ -103,7 +126,8 @@ async function stage<T>(name: string, deadline: number, fields: Record<string, u
 async function rpc<T>(supabase: SupabaseClient, name: string, args: Record<string, unknown>, deadline: number): Promise<T> {
   return withExecutionDeadline(Math.min(deadline, Date.now() + QUERY_BUDGET_MS), name, async () => {
     const { data, error } = await queryInExecutionBudget(supabase.rpc(name, args))
-    if (error) throw new Error(`${name}: ${error.message}`)
+    // The same message as before, with the database's code kept for the run's summary.
+    if (error) throw dbError(error, name)
     return data as T
   })
 }
@@ -325,25 +349,39 @@ export async function completeInvoiceCompletionWork(
 export async function runInvoiceCompletion(supabase: SupabaseClient, deadline: number): Promise<InvoiceCompletionSummary> {
   const result = emptyCompletionSummary()
   const visited: string[] = []
+  const claimUntil = deadline - WRITE_RESERVE_MS - 5000
   try {
     await stage('company-discovery', deadline, {}, () => rpc(supabase, 'enqueue_invoice_completion_work', {}, deadline))
-    while (Date.now() < deadline - WRITE_RESERVE_MS - 5000) {
-      const workerId = crypto.randomUUID()
-      const work = await stage('company-selection', deadline - 5000, {}, () => rpc<InvoiceCompletionWork | null>(supabase,
-        'claim_invoice_completion_work', { p_worker_id: workerId, p_exclude: visited }, deadline - 5000))
-      if (!work?.company_id) break
-      visited.push(work.company_id)
-      const companyDeadline = Math.min(deadline - 2000, Date.now() + COMPANY_BUDGET_MS)
-      const completed = await completeInvoiceCompletionWork(supabase, work, companyDeadline)
-      for (const key of Object.keys(completed) as (keyof InvoiceCompletionSummary)[]) {
-        if (typeof completed[key] === 'number') (result[key] as number) += completed[key] as number
-      }
-      if (completed.budgetReachedAt) result.budgetReachedAt = completed.budgetReachedAt
-    }
-    if (Date.now() >= deadline - WRITE_RESERVE_MS - 5000) result.budgetReachedAt ??= 'company-selection'
   } catch (error) {
-    if (!(error instanceof ExecutionBudgetExceeded)) throw error
-    result.budgetReachedAt = error.stage
+    // The run's own deadline is a deferral, as everywhere in the run.
+    if (error instanceof ExecutionBudgetExceeded && Date.now() >= claimUntil) {
+      result.budgetReachedAt = error.stage
+      return result
+    }
+    // Anything else, the database's statement timeout among it, failed
+    // discovery and not the run: the companies already queued and due are
+    // still worked, and the run is recorded as failed (the cron route).
+    // Read as out of time, it stopped every run here with nothing done.
+    result.discoveryFailed = errorCode(error)
+    log.error('invoice completion discovery failed; the companies already due are still worked', toError(error),
+      { code: result.discoveryFailed })
   }
+  while (Date.now() < claimUntil) {
+    const workerId = crypto.randomUUID()
+    // A claim always starts well before the run's deadline, so its own query
+    // budget is what can end it: no answer in time fails the run, as any
+    // other error of the claim does.
+    const work = await stage('company-selection', deadline - 5000, {}, () => rpc<InvoiceCompletionWork | null>(supabase,
+      'claim_invoice_completion_work', { p_worker_id: workerId, p_exclude: visited }, deadline - 5000))
+    if (!work?.company_id) break
+    visited.push(work.company_id)
+    const companyDeadline = Math.min(deadline - 2000, Date.now() + COMPANY_BUDGET_MS)
+    const completed = await completeInvoiceCompletionWork(supabase, work, companyDeadline)
+    for (const key of Object.keys(completed) as (keyof InvoiceCompletionSummary)[]) {
+      if (typeof completed[key] === 'number') (result[key] as number) += completed[key] as number
+    }
+    if (completed.budgetReachedAt) result.budgetReachedAt = completed.budgetReachedAt
+  }
+  if (Date.now() >= claimUntil) result.budgetReachedAt ??= 'company-selection'
   return result
 }

@@ -17,7 +17,7 @@ import { supplierPayableEffectSek } from '@/lib/supplier-invoices/credit-note'
 import { ORE_TOLERANCE } from '@/lib/money'
 import { reconcileSupplierInvoiceVouchers } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
 import { findMissingActiveAccounts } from '@/lib/bookkeeping/account-validation'
-import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 import { chartAccountNamesLoader } from '@/lib/bookkeeping/chart-vat-treatments'
 import { mapCustomer, mapSupplier, mapSalesInvoice, mapSupplierInvoice, buildFxRateIndex, proposedExpenseAccount } from './entity-mapper'
 import { nameVoucherRows } from './voucher-row-names'
@@ -568,7 +568,7 @@ export async function enrichCommittedParties(supabase: SupabaseClient, job: Prov
  */
 async function importedInvoiceScope(supabase: SupabaseClient, job: ProviderMigrationJob,
   deadline: number): Promise<MigrationJobScope | null> {
-  const { data, error } = await withinMigrationDeadline(whereSieImportInPlace(supabase.from('sie_imports')
+  const { data, error } = await withinMigrationDeadline(whereMigrationImportInPlace(supabase.from('sie_imports')
     .select('fiscal_year_start,fiscal_year_end').eq('company_id', job.company_id)), deadline)
   if (error) throw new Error(error.message)
   return invoiceScopeNow(job.fiscal_year_scope, fiscalYearScopeFromImports(data))

@@ -22,7 +22,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/payments/batch-eligibility'
 import { isOpenPaymentOrder, OPEN_PAYMENT_ORDER_CANDIDATE_STATUSES } from '@/lib/payments/orders/status'
 import { paymentWaitsForAttest, type AttestInvoiceFacts, type AttestPolicy } from './attest-policy'
-import { loadAttestPolicy, toPolicy, type PolicyRow } from './attest-policy-read'
+import { loadAttestPolicy, toPolicy, withPolicySupplierColumns, type PolicyRow } from './attest-policy-read'
 import { canApproveSupplierInvoice, companyAttestsSupplierInvoices, FULLY_PAID_EPSILON, isOverduePayable } from './lifecycle'
 import { bankEnteredHolds } from './stages'
 import { waitsToBePaid } from './to-pay'
@@ -161,13 +161,12 @@ export async function loadAttestQueues(
 
   const policies = new Map<string, AttestPolicy>()
   for (const part of chunk(ids, IN_CLAUSE_CHUNK)) {
-    const { data, error } = await supabase
-      .from('company_attest_policies')
-      .select('company_id, enabled, threshold_amount, mode, attesters, preparer_may_attest, two_step_from_sek, updated_by, updated_at')
-      .in('company_id', part)
-      .eq('enabled', true)
+    // The rules per supplier decide what waits for attest, as on the company's own Att göra.
+    const { data, error } = await withPolicySupplierColumns((columns) =>
+      supabase.from('company_attest_policies').select(columns).in('company_id', part).eq('enabled', true),
+    )
     if (error) throw error
-    for (const row of (data ?? []) as PolicyRow[]) policies.set(row.company_id, toPolicy(row))
+    for (const row of (data ?? []) as unknown as PolicyRow[]) policies.set(row.company_id, toPolicy(row))
   }
   if (policies.size === 0) return result
 
@@ -215,7 +214,7 @@ async function readOwedInvoices(supabase: SupabaseClient, companyIds: readonly s
     const rows = await fetchAllRows<AttestQueueInvoice>(({ from, to }) =>
       supabase
         .from('supplier_invoices')
-        .select('id, company_id, user_id, status, approved_at, due_date, remaining_amount, auto_debit, bank_entered_at, is_credit_note, currency, total, total_sek, exchange_rate')
+        .select('id, company_id, user_id, supplier_id, status, approved_at, due_date, remaining_amount, auto_debit, bank_entered_at, is_credit_note, currency, total, total_sek, exchange_rate')
         .in('company_id', part)
         .in('status', [...PAYABLE_SUPPLIER_INVOICE_STATUSES])
         .eq('is_credit_note', false)

@@ -51,7 +51,10 @@ function world(opts: {
         { company_id: A, user_id: CLIENT_OWNER, role: 'owner' },
         { company_id: B, user_id: BYRA_OWNER, role: 'owner' },
       ],
-      profiles: [{ id: CLIENT_OWNER, email: 'Agare@Bageriet.se', deleted_at: null }],
+      profiles: [
+        { id: CLIENT_OWNER, email: 'Agare@Bageriet.se', deleted_at: null },
+        { id: BYRA_OWNER, email: 'agare@byran.se', deleted_at: null },
+      ],
       byra_company_payers: payers,
       team_subscriptions: opts.teamSubscription ? [{ ...opts.teamSubscription }] : [],
       company_subscriptions: (opts.companySubscriptions ?? []).map((row) => ({ ...row })),
@@ -114,7 +117,7 @@ function stripeMock(live: Stripe.Subscription | null) {
     customers: { create: customersCreate, update: customersUpdate },
     checkout: { sessions: { create: sessionsCreate } },
   } as unknown as Stripe
-  return { stripe, retrieve, update, cancel, customersCreate, sessionsCreate }
+  return { stripe, retrieve, update, cancel, customersCreate, customersUpdate, sessionsCreate }
 }
 
 const ACTIVATE = {
@@ -200,6 +203,16 @@ describe('activateByraPays', () => {
     expect(params.subscription_data).toEqual({ metadata: { team_id: TEAM, activate_company_id: B }, trial_end: Date.parse('2026-12-31T22:59:59.000Z') / 1000 })
     // Nothing is chosen until the card is in.
     expect(writes.some((w) => w.table === 'byra_company_payers')).toBe(false)
+  })
+
+  it('opens Checkout under the address of the person paying now, not the one a customer was first made with', async () => {
+    const { db } = world({ teamSubscription: { team_id: TEAM, stripe_customer_id: 'cus_team', stripe_subscription_id: null } })
+    const { stripe, customersCreate, customersUpdate, sessionsCreate } = stripeMock(null)
+    // The access token still carries the address the account had before.
+    expect((await activateByraPays(db, stripe, { ...ACTIVATE, userEmail: 'gammal@byran.se' })).ok).toBe(true)
+    expect(customersCreate).not.toHaveBeenCalled()
+    expect(customersUpdate).toHaveBeenCalledWith('cus_team', { email: 'agare@byran.se' })
+    expect(customersUpdate.mock.invocationCallOrder[0]!).toBeLessThan(sessionsCreate.mock.invocationCallOrder[0]!)
   })
 
   it("waits for Stripe's earliest allowed charge when the test ends within two days, never charging days it covers", async () => {

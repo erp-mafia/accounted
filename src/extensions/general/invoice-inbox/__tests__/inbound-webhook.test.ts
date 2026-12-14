@@ -42,6 +42,12 @@ vi.mock('@/lib/processing-history/append', () => ({
   appendProcessingHistory: vi.fn().mockResolvedValue('event-id'),
 }))
 
+// What an SIE file becomes is the import's to decide and tested there
+// (lib/import/__tests__/sie-mail-proposal.test.ts); here which files are
+// handed to it, and what the mail's record says of them.
+vi.mock('@/lib/import/sie-mail-proposal', () => ({ proposeMailedSIEFile: vi.fn() }))
+
+import { proposeMailedSIEFile } from '@/lib/import/sie-mail-proposal'
 import { verifyInboundWebhook, fetchReceivingEmail, fetchInboundAttachment } from '@/extensions/general/invoice-inbox/lib/resend-inbound'
 import { uploadAndExtract } from '@/extensions/general/invoice-inbox/lib/upload-and-extract'
 import { createClient } from '@supabase/supabase-js'
@@ -1589,6 +1595,71 @@ describe('POST /inbound with several recipients (#2181)', () => {
     expect(appendProcessingHistory).not.toHaveBeenCalled()
   })
 
+  describe('a mail whose To header does not name the inbox', () => {
+    const OUTSIDE = 'faktura-leverantor@foretaget.example'
+
+    async function deliver(recipients: Record<string, unknown>) {
+      vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent({ to: [OUTSIDE], ...recipients }) as never)
+      const { supabase, enqueue, calls } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'inbox-1', company_id: 'company-1', status: 'active' } })
+      enqueue({ data: { created_by: 'user-owner-1' } })
+      enqueue({ data: null }) // per-attachment dup check finds nothing
+      vi.mocked(createClient).mockReturnValue(supabase as never)
+      vi.mocked(uploadAndExtract).mockResolvedValue({ inbox_item_id: 'item-1' } as never)
+      vi.mocked(fetchReceivingEmail).mockResolvedValue(fullEmailFor([OUTSIDE], [PDF_ATTACHMENT]) as never)
+      vi.mocked(fetchInboundAttachment).mockResolvedValue(PDF_DOWNLOAD)
+      const res = await webhookRoute.handler(createMockRequest('/inbound', { method: 'POST', body: {} }))
+      return { res, body: await res.json(), calls }
+    }
+
+    it.each([
+      ['a mail rule or Bcc, where only the delivery names it', { received_for: ['acme-ab-x7f2+lev@arcim.io'] }],
+      [
+        'a group that forwards to its members, with every hop listed',
+        { received_for: [OUTSIDE, 'bokforing-grupp@foretaget.example', 'acme-ab-x7f2+lev@arcim.io'] },
+      ],
+      ['Cc', { cc: ['acme-ab-x7f2+lev@arcim.io'], received_for: [] }],
+      ['Bcc named in its own field', { bcc: ['acme-ab-x7f2+lev@arcim.io'], received_for: [] }],
+      ['Bcc with no To header at all', { to: null, received_for: ['acme-ab-x7f2+lev@arcim.io'] }],
+      ['a delivery address in angle brackets', { received_for: ['<acme-ab-x7f2+lev@arcim.io>'] }],
+    ])('files the attachment when the mail came through %s', async (_way, recipients) => {
+      const { res, body, calls } = await deliver(recipients)
+      expect(res.status).toBe(200)
+      expect(body.data.results).toEqual([{ attachment_id: 'att_1', inbox_item_id: 'item-1' }])
+      expect(uploadAndExtract).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(uploadAndExtract).mock.calls[0][2]).toBe('company-1')
+      expect(vi.mocked(uploadAndExtract).mock.calls[0][5]?.kindHint).toBe('supplier_invoice')
+      expect(calls.filter((c) => c.table === 'company_inboxes' && c.method === 'eq').map((c) => c.args)).toEqual([
+        ['local_part', 'acme-ab-x7f2'],
+      ])
+    })
+
+    it('answers 404 when no field names an address on our domain', async () => {
+      const { res } = await deliver({ cc: ['ekonomi@foretaget.example'], received_for: [OUTSIDE] })
+      expect(res.status).toBe(404)
+      expect(uploadAndExtract).not.toHaveBeenCalled()
+    })
+  })
+
+  it('files a mail once when To and the delivery name the same address', async () => {
+    const to = ['acme-ab-x7f2+lev@arcim.io']
+    vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent({ to, received_for: to }) as never)
+    const { supabase, enqueue, calls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'inbox-1', company_id: 'company-1', status: 'active' } })
+    enqueue({ data: { created_by: 'user-owner-1' } })
+    enqueue({ data: null }) // per-attachment dup check finds nothing
+    vi.mocked(createClient).mockReturnValue(supabase as never)
+    vi.mocked(uploadAndExtract).mockResolvedValue({ inbox_item_id: 'item-1' } as never)
+    vi.mocked(fetchReceivingEmail).mockResolvedValue(fullEmailFor(to, [PDF_ATTACHMENT]) as never)
+    vi.mocked(fetchInboundAttachment).mockResolvedValue(PDF_DOWNLOAD)
+
+    const res = await webhookRoute.handler(createMockRequest('/inbound', { method: 'POST', body: {} }))
+    expect(res.status).toBe(200)
+    expect(uploadAndExtract).toHaveBeenCalledTimes(1)
+    expect(calls.filter((c) => c.table === 'company_inboxes' && c.method === 'eq')).toHaveLength(1)
+    expect(receivedEvents()).toHaveLength(1)
+  })
+
   it('skips a retired address in the list and still files for the active one', async () => {
     const to = ['old-inbox-abcd+lev@arcim.io', 'acme-ab-x7f2+ver@arcim.io']
     vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent({ to, attachments: [] }) as never)
@@ -2076,6 +2147,114 @@ describe('POST /inbound with several recipients (#2181)', () => {
       expect(receivedEvents()[0].payload).toMatchObject({
         attachments: [{ id: 'att_txt', outcome: 'rejected', reason: 'unsupported_type', inbox_item_id: 'rejected-txt' }],
       })
+    })
+  })
+
+  describe('an SIE file (a cash register mails its verifikat every day)', () => {
+    const SIE_PART = { id: 'att_sie', filename: 'Z-rapport 17.si', size: 310, content_type: 'application/octet-stream', content_id: null, content_disposition: 'attachment' }
+    const SIE_TEXT = '#FLAGGA 0\r\n#SIETYP 4\r\n'
+    const SIE_BYTES = new TextEncoder().encode(SIE_TEXT).buffer as ArrayBuffer
+
+    /** One mail with these attachments, the first of them downloaded; `later` answers the reads after its dup check. */
+    async function deliver(attachments: Record<string, unknown>[], buffer: ArrayBuffer, later: unknown[] = []) {
+      vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent() as never)
+      const { supabase, enqueue, calls } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'inbox-1', company_id: 'company-1', status: 'active' } })
+      enqueue({ data: { created_by: 'user-owner-1' } })
+      enqueue({ data: null }) // dup check
+      for (const data of later) enqueue({ data })
+      vi.mocked(createClient).mockReturnValue(supabase as never)
+      vi.mocked(fetchReceivingEmail).mockResolvedValue(fullEmailFor(['acme-ab-x7f2@arcim.io'], attachments) as never)
+      const [first] = attachments
+      vi.mocked(fetchInboundAttachment).mockResolvedValue({
+        id: first.id as string, filename: first.filename as string, contentType: first.content_type as string, buffer,
+      })
+      const res = await webhookRoute.handler(createMockRequest('/inbound', { method: 'POST', body: {} }))
+      expect(res.status).toBe(200)
+      return { body: await res.json(), insert: calls.find((c) => c.table === 'invoice_inbox_items' && c.method === 'insert') }
+    }
+
+    it('becomes a proposal and leaves no inbox row', async () => {
+      vi.mocked(proposeMailedSIEFile).mockResolvedValue({ outcome: 'proposed', operationId: 'op-1' })
+      const { body, insert } = await deliver([SIE_PART], SIE_BYTES)
+      expect(proposeMailedSIEFile).toHaveBeenCalledWith(expect.anything(), 'company-1', 'user-owner-1', {
+        filename: 'Z-rapport_17.si', bytes: SIE_BYTES, emailId: 'em_123', attachmentId: 'att_sie',
+        from: 'billing@supplier.com', subject: 'Invoice #5678',
+      })
+      expect(body.data.results).toEqual([{ attachment_id: 'att_sie', pending_operation_id: 'op-1' }])
+      expect(insert).toBeUndefined()
+      expect(receivedEvents()[0].payload).toMatchObject({
+        attachments: [{ id: 'att_sie', outcome: 'proposed', reason: 'sie_file', pending_operation_id: 'op-1' }],
+      })
+    })
+
+    it("is read when the sender declares it text/plain, and the mail's plain text next to it is still ignored", async () => {
+      vi.mocked(proposeMailedSIEFile).mockResolvedValue({ outcome: 'proposed', operationId: 'op-1' })
+      const textPart = { id: 'att_txt', filename: null, size: 40, content_type: 'text/plain', content_id: null, content_disposition: 'attachment' }
+      const { body } = await deliver([{ ...SIE_PART, content_type: 'text/plain' }, textPart], SIE_BYTES)
+      expect(body.data.results).toEqual([{ attachment_id: 'att_sie', pending_operation_id: 'op-1' }])
+      expect(receivedEvents()[0].payload).toMatchObject({
+        attachments: [{ id: 'att_sie', outcome: 'proposed' }, { id: 'att_txt', outcome: 'ignored', reason: 'text_part' }],
+      })
+    })
+
+    it('answers a copy of a file that already waits with that proposal', async () => {
+      vi.mocked(proposeMailedSIEFile).mockResolvedValue({ outcome: 'duplicate', operationId: 'op-1' })
+      const { body, insert } = await deliver([SIE_PART], SIE_BYTES)
+      expect(body.data.results).toEqual([{ attachment_id: 'att_sie', pending_operation_id: 'op-1', duplicate: true }])
+      expect(insert).toBeUndefined()
+      expect(receivedEvents()[0].payload).toMatchObject({
+        attachments: [{ id: 'att_sie', outcome: 'duplicate', pending_operation_id: 'op-1' }],
+      })
+    })
+
+    it('keeps an error row with the reason when the import would not take it', async () => {
+      vi.mocked(proposeMailedSIEFile).mockResolvedValue({ outcome: 'refused', message: 'Räkenskapsåret 2025 är stängt.' })
+      const { insert } = await deliver([SIE_PART], SIE_BYTES, [{ id: 'row-1' }])
+      expect((insert?.args[0] as { error_message: string }).error_message)
+        .toBe('SIE-filen lästes inte in. Räkenskapsåret 2025 är stängt.')
+      expect(receivedEvents()[0].payload).toMatchObject({
+        attachments: [{ id: 'att_sie', outcome: 'rejected', reason: 'sie_refused', inbox_item_id: 'row-1' }],
+      })
+    })
+
+    it('is refused as any other file when it holds no SIE records despite its name', async () => {
+      vi.mocked(proposeMailedSIEFile).mockResolvedValue({ outcome: 'not_sie' })
+      const { insert } = await deliver([SIE_PART], SIE_BYTES, [{ id: 'row-1' }])
+      expect((insert?.args[0] as { error_message: string }).error_message)
+        .toBe('Avvisad: filtypen application/octet-stream stöds inte')
+    })
+
+    it('asks for the mail again when the reading failed on our side', async () => {
+      vi.mocked(proposeMailedSIEFile).mockRejectedValue(new Error('connection reset'))
+      const { insert } = await deliver([SIE_PART], SIE_BYTES, [null, { id: 'row-1' }])
+      expect(insert?.args[0]).toMatchObject({ raw_email_payload: { transient: true } })
+      expect(receivedEvents()[0].payload).toMatchObject({ attachments: [{ id: 'att_sie', outcome: 'failed' }] })
+    })
+
+    it('never takes a PDF whose name ends like an SIE file', async () => {
+      vi.mocked(uploadAndExtract).mockResolvedValue({ inbox_item_id: 'item-pdf', skip_reason: null } as never)
+      const { body } = await deliver([{ ...PDF_ATTACHMENT, filename: 'faktura-bolaget.se' }], PDF_DOWNLOAD.buffer)
+      expect(proposeMailedSIEFile).not.toHaveBeenCalled()
+      expect(body.data.results).toEqual([{ attachment_id: 'att_1', inbox_item_id: 'item-pdf' }])
+    })
+
+    it('is read out of a forwarded mail, with the sender who mailed it here and not the one the inner mail claims', async () => {
+      vi.mocked(proposeMailedSIEFile).mockResolvedValue({ outcome: 'proposed', operationId: 'op-1' })
+      const eml = [
+        'From: Kassan <kassa@register.example>', 'To: anna@example.se', 'Subject: Dagsrapport', 'Message-ID: <inner-sie@register.example>',
+        'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary="B4"', '',
+        '--B4', 'Content-Type: text/plain; charset=utf-8', '', 'Dagens rapport.',
+        '--B4', 'Content-Type: text/plain; name="dag.si"', 'Content-Transfer-Encoding: base64',
+        'Content-Disposition: attachment; filename="dag.si"', '', Buffer.from(SIE_TEXT).toString('base64'),
+        '--B4--', '',
+      ].join('\r\n')
+      const emlPart = { id: 'att_eml', filename: 'Dagsrapport.eml', size: 900, content_type: 'message/rfc822', content_id: null, content_disposition: 'attachment' }
+      const { body } = await deliver([emlPart], new Uint8Array(Buffer.from(eml, 'utf8')).buffer as ArrayBuffer, [[]])
+      const file = vi.mocked(proposeMailedSIEFile).mock.calls[0][3]
+      expect(file).toMatchObject({ filename: 'dag.si', attachmentId: 'att_eml#0', from: 'billing@supplier.com', subject: 'Invoice #5678' })
+      expect(new TextDecoder().decode(file.bytes)).toBe(SIE_TEXT)
+      expect(body.data.results).toEqual([{ attachment_id: 'att_eml#0', pending_operation_id: 'op-1' }])
     })
   })
 

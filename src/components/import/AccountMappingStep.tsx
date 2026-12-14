@@ -45,7 +45,9 @@ import {
   type AccountVatTreatment,
 } from '@/lib/vat/account-vat-treatment'
 import {
+  confirmedByReviewAll,
   countsRcBasisTwice,
+  needsMomskodChoice,
   rcBasisPairFindings,
   rcMomskodSetAside,
 } from '@/lib/import/account-vat-treatment'
@@ -209,7 +211,7 @@ export default function AccountMappingStep({
     const hasVatReview = mappings.some((m) => m.requiresVatTreatmentReview && !m.vatTreatmentReviewed)
     return hasUnmapped ? 'unmapped' : hasVatReview ? 'vat_review' : 'all'
   })
-  const [currentPage, setCurrentPage] = useState(1)
+  const [pickedPage, setPickedPage] = useState(1)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   // Targets the dropdown can name: the caller's list (the company chart, or
@@ -252,6 +254,9 @@ export default function AccountMappingStep({
 
   // Pagination
   const totalPages = Math.ceil(filteredMappings.length / PAGE_SIZE)
+  // The bulk confirm takes rows out of the view, so the page last picked can
+  // be past its end: then the last page shows, never an empty one.
+  const currentPage = Math.min(pickedPage, Math.max(totalPages, 1))
   const paginatedMappings = useMemo(() => {
     const start = (currentPage - 1) * PAGE_SIZE
     return filteredMappings.slice(start, start + PAGE_SIZE)
@@ -260,13 +265,13 @@ export default function AccountMappingStep({
   // A new filter or search is a new view: back to page 1, answered rows leave
   const handleFilterChange = (newFilter: FilterType) => {
     setFilter(newFilter)
-    setCurrentPage(1)
+    setPickedPage(1)
     setAnsweredInView(new Set())
   }
 
   const handleSearchChange = (term: string) => {
     setSearchTerm(term)
-    setCurrentPage(1)
+    setPickedPage(1)
     setAnsweredInView(new Set())
   }
 
@@ -277,7 +282,9 @@ export default function AccountMappingStep({
     const lowConfidence = mappings.filter(isLowConfidenceMapping).length
     const manual = mappings.filter((m) => m.isOverride).length
     const vatReview = mappings.filter((m) => m.requiresVatTreatmentReview && !m.vatTreatmentReviewed).length
-    return { unmapped, newAccounts, lowConfidence, manual, vatReview }
+    // The bulk confirm's share; the rest are sales accounts to pick a momskod for.
+    const vatConfirmable = mappings.filter(confirmedByReviewAll).length
+    return { unmapped, newAccounts, lowConfidence, manual, vatReview, vatConfirmable }
   }, [mappings, knownTargets])
 
   // After the mapper's self-map rule, an unmapped row is always a number
@@ -328,14 +335,18 @@ export default function AccountMappingStep({
               page). */}
           {stats.vatReview > 0 && stats.unmapped === 0 &&
             !sourceChart?.notices.some((notice) => notice.severity === 'action') && (
-            <AttnLine
-              action={{
-                label: t('vat_review_confirm_all', { count: stats.vatReview }),
-                onClick: onConfirmAllVatTreatments,
-              }}
-            >
-              {t('vat_review_gate', { count: stats.vatReview })}
-            </AttnLine>
+            stats.vatConfirmable > 0 ? (
+              <AttnLine
+                action={{
+                  label: t('vat_review_confirm_all', { count: stats.vatConfirmable }),
+                  onClick: onConfirmAllVatTreatments,
+                }}
+              >
+                {t('vat_review_gate', { count: stats.vatConfirmable })}
+              </AttnLine>
+            ) : (
+              <AttnLine>{t('vat_review_choose', { count: stats.vatReview })}</AttnLine>
+            )
           )}
 
           {/* Stats */}
@@ -678,6 +689,8 @@ export default function AccountMappingStep({
                                   ? t('vat_treatment_source_code_unreadable', { code: mapping.providerVatCode })
                                   : t('vat_treatment_source_code_nowhere', { code: mapping.providerVatCode })}
                           </p>
+                        ) : needsMomskodChoice(mapping) ? (
+                          <p className="mt-1 text-xs text-muted-foreground">{t('vat_treatment_sold_with_vat')}</p>
                         ) : null}
                         </>
                       ) : (
@@ -689,9 +702,12 @@ export default function AccountMappingStep({
                     </TableCell>
                     <TableCell
                       className={cn(
-                        'sticky right-0 z-10 w-28 min-w-28 border-l-hairline text-right transition-colors',
-                        mapping.targetAccount ? 'bg-background' : 'bg-destructive/5',
-                        'group-hover:bg-muted/50 group-focus-within:bg-muted/50',
+                        // The row's tints are see-through: layered over an
+                        // opaque background, or the cells scrolled under this
+                        // column show through it.
+                        'sticky right-0 z-10 w-28 min-w-28 border-l-hairline bg-background bg-linear-to-b text-right transition-colors',
+                        !mapping.targetAccount && 'from-destructive/5 to-destructive/5',
+                        'group-hover:from-muted/50 group-hover:to-muted/50 group-focus-within:from-muted/50 group-focus-within:to-muted/50',
                       )}
                     >
                       {/* An answered row stays in view (rowsInView), so it says
@@ -760,7 +776,7 @@ export default function AccountMappingStep({
               <div className="flex gap-2">
                 <Button
                   variant="outline"
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  onClick={() => setPickedPage(currentPage - 1)}
                   disabled={currentPage === 1}
                 >
                   {tStep('previous')}
@@ -770,7 +786,7 @@ export default function AccountMappingStep({
                 </div>
                 <Button
                   variant="outline"
-                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  onClick={() => setPickedPage(currentPage + 1)}
                   disabled={currentPage === totalPages}
                 >
                   {tStep('next')}
@@ -787,13 +803,13 @@ export default function AccountMappingStep({
           {tCommon('back')}
         </Button>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          {stats.vatReview > 0 && stats.unmapped === 0 && (
+          {stats.vatConfirmable > 0 && stats.unmapped === 0 && (
             <Button
               variant="outline"
               onClick={onConfirmAllVatTreatments}
             >
               <CheckCircleIcon className="h-4 w-4" />
-              {t('vat_review_confirm_all', { count: stats.vatReview })}
+              {t('vat_review_confirm_all', { count: stats.vatConfirmable })}
             </Button>
           )}
           <Button onClick={onContinue} disabled={!canContinue}>

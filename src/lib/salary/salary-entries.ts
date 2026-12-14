@@ -45,7 +45,7 @@ import {
   type DeclaredAvgifterRunRow,
 } from './declared-avgifter'
 import { calculateLoneVaxlingPensionProvision } from './lonevaxling'
-import { computeRegionalSupport, regionalSupportEnabled } from './regional-support'
+import { regionalSupportEnabled, regionalSupportOf } from './regional-support'
 import {
   linkRunRemeasurement,
   planVacationLiabilityRemeasure,
@@ -1138,14 +1138,18 @@ export function splitAvgifterLiability(
 /**
  * The regionalt stöd avdrag (FK476) a run's AGI subtracts from the avgift,
  * from the booking's own roster rows: 0 unless the run was calculated with
- * company_settings.salary_regional_support on (regional-support.ts), or when
- * the roster lacks the underlag columns (legacy callers). The AGI generator
+ * company_settings.salary_regional_support on and an employee in the
+ * stödområde (regional-support.ts), or when the roster lacks the underlag
+ * columns (legacy callers). The AGI generator
  * computes the same figure from the same snapshot and rows.
  */
 export function regionalSupportDeduction(
   run: {
     employees: Array<
-      Pick<SalaryRunEmployee, 'avgifter_amount' | 'avgifter_basis' | 'avgifter_rate' | 'avgifter_category' | 'avgifter_amount_overridden'>
+      Pick<
+        SalaryRunEmployee,
+        'employee_id' | 'avgifter_amount' | 'avgifter_basis' | 'avgifter_rate' | 'avgifter_category' | 'avgifter_amount_overridden'
+      >
     >
     calculation_params?: Record<string, unknown> | null
   },
@@ -1154,8 +1158,8 @@ export function regionalSupportDeduction(
   if (!run.employees.every((e) => e.avgifter_amount_overridden === true || typeof e.avgifter_basis === 'number')) {
     return 0
   }
-  const support = computeRegionalSupport(
-    run.employees.map((e) => ({
+  const support = regionalSupportOf(run.employees, run.calculation_params, (employees) =>
+    employees.map((e) => ({
       basis: e.avgifter_basis ?? 0,
       rate: e.avgifter_rate,
       category: e.avgifter_category ?? null,

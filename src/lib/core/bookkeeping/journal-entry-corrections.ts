@@ -23,6 +23,7 @@
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
+import { withAllLines } from '@/lib/bookkeeping/entry-lines'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -105,9 +106,11 @@ const K3_TRANSITION_DATE = 'JOURNAL_RATTELSE_K3_TRANSITION_DATE' satisfies Retur
  * rule the database named. The two P0001 with a HINT of ours, a booked salary
  * run's verifikat and half of a month end's currency revaluation pair, answer
  * as the errors correctEntry throws for them, and the K3 transition's
- * verifikat (PT409) as its registered code, naming the verifikat.
+ * verifikat (PT409) as its registered code, naming the verifikat. Also how
+ * a function that runs the metadata rättelse inside its own transaction
+ * answers the rättelse's refusal (change_supplier_invoice_supplier).
  */
-function rpcFailure(
+export function rattelseRpcFailure(
   ctx: OperationContext,
   rpc: string,
   entryId: string,
@@ -298,7 +301,7 @@ export async function correctJournalEntryMetadata(
     p_entry_date: input.entry_date ?? null,
     p_user_id: ctx.userId,
   })
-  if (error) return rpcFailure(ctx, 'correct_entry_metadata', entryId, error)
+  if (error) return rattelseRpcFailure(ctx, 'correct_entry_metadata', entryId, error)
   return { ok: true, data: (data ?? {}) as Record<string, unknown> }
 }
 
@@ -442,7 +445,7 @@ export async function strikeJournalEntryLines(
     })),
     p_user_id: ctx.userId,
   })
-  if (error) return rpcFailure(ctx, 'correct_entry_lines_inline', entryId, error)
+  if (error) return rattelseRpcFailure(ctx, 'correct_entry_lines_inline', entryId, error)
   return { ok: true, data: (data ?? {}) as Record<string, unknown> }
 }
 
@@ -921,6 +924,9 @@ interface FullLineRow {
   sort_order: number
 }
 
+const REDATE_LINE_COLUMNS =
+  'account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency, dimensions, sort_order'
+
 async function previewRedate(
   ctx: OperationContext,
   entryId: string,
@@ -930,7 +936,7 @@ async function previewRedate(
   const { data, error } = await supabase
     .from('journal_entries')
     .select(
-      'id, status, entry_date, description, source_type, fiscal_period_id, voucher_series, voucher_number, correction_of_id, reverses_id, lines:journal_entry_lines(account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency, dimensions, sort_order)',
+      `id, status, entry_date, description, source_type, fiscal_period_id, voucher_series, voucher_number, correction_of_id, reverses_id, lines:journal_entry_lines(${REDATE_LINE_COLUMNS})`,
     )
     .eq('id', entryId)
     .eq('company_id', companyId)
@@ -939,11 +945,15 @@ async function previewRedate(
     if (error) ctx.log.error('failed to load journal entry for redate preview', new Error(error.message), { entryId })
     return bookkeepingFailure(new JournalEntryNotFoundError())
   }
-  const original = data as PostedEntryRow & {
-    correction_of_id: string | null
-    reverses_id: string | null
-    lines: FullLineRow[] | null
-  }
+  const original = await withAllLines(
+    supabase,
+    data as PostedEntryRow & {
+      correction_of_id: string | null
+      reverses_id: string | null
+      lines: FullLineRow[] | null
+    },
+    REDATE_LINE_COLUMNS,
+  )
   if (original.status !== 'posted') return bookkeepingFailure(new CannotCorrectNonPostedError(original.status))
   // Its storno in a later open period already took it out (storno-target.ts):
   // the redate's own storno would be refused at commit.

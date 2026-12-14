@@ -8,7 +8,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { AttnLine } from '@/components/ui/attn-line'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { defaultPaymentAccount, PaymentAccountPicker } from './PaymentAccountPicker'
+import { formatDate } from '@/lib/utils'
+import { defaultPaymentAccount, PaymentAccountPicker, rememberAccountPaidFrom } from './PaymentAccountPicker'
 import { primaryPaymentAccount } from './payment-account-choice'
 import { PaymentsVerificationLine } from './PaymentsVerificationLine'
 import type { SigningFlowStage } from './BankIdSigningFlow'
@@ -17,6 +18,7 @@ import {
   fetchPaymentsAvailability,
   paymentReadinessFor,
   PaymentsClientError,
+  PLUSGIRO_ACCOUNT_REQUIRED,
   withIncludedPayments,
   type BankPaymentsUsage,
   type PayableAccount,
@@ -37,11 +39,13 @@ import {
  * It may arrive after the accounts; until the person picks one in the
  * picker, the default follows it. preferPrimary prefers the company's primary
  * bank account (primaryAccount) instead: the skattekonto payment, whose
- * inbetalning is booked against it.
+ * inbetalning is booked against it. toGiro says the payment goes to a
+ * bankgiro or plusgiro number, which Nordea takes only from the company's
+ * PlusGiro account: the default is then that one.
  */
 export function useBankPaymentDialog(
   open: boolean,
-  { preferredAccountId = null, preferPrimary = false }: { preferredAccountId?: string | null; preferPrimary?: boolean } = {},
+  { preferredAccountId = null, preferPrimary = false, toGiro = false }: { preferredAccountId?: string | null; preferPrimary?: boolean; toGiro?: boolean } = {},
 ) {
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
@@ -50,13 +54,19 @@ export function useBankPaymentDialog(
   const [usage, setUsage] = useState<BankPaymentsUsage | null>(null)
   /** The account the person picked in the picker; null while the dialog's default stands. */
   const [picked, setPicked] = useState<string | null>(null)
+  /** The last account the server refused because Nordea pays no giro number from it, and its words. */
+  const [refused, setRefused] = useState<{ accountId: string; text: string } | null>(null)
 
+  /** A failure in the person's language. */
+  const messageOf = useCallback(
+    (error: unknown) => getErrorMessage(error instanceof PaymentsClientError ? error.body : null, { locale }),
+    [locale],
+  )
   const fail = useCallback(
     (title: string, error: unknown) => {
-      const body = error instanceof PaymentsClientError ? error.body : null
-      toast({ title, description: getErrorMessage(body, { locale }), variant: 'destructive' })
+      toast({ title, description: messageOf(error), variant: 'destructive' })
     },
-    [locale, toast],
+    [messageOf, toast],
   )
 
   useEffect(() => {
@@ -92,11 +102,27 @@ export function useBankPaymentDialog(
   const primaryAccount = useMemo(() => primaryPaymentAccount(availability?.accounts ?? []), [availability])
   const preferred = preferredAccountId ?? (preferPrimary ? (primaryAccount?.id ?? null) : null)
   const defaultAccountId = useMemo(
-    () => defaultPaymentAccount(payableAccounts, preferred)?.id ?? '',
-    [payableAccounts, preferred],
+    () => defaultPaymentAccount(payableAccounts, preferred, toGiro)?.id ?? '',
+    [payableAccounts, preferred, toGiro],
   )
   const accountId = picked && payableAccounts.some((a) => a.id === picked) ? picked : defaultAccountId
   const setAccountId = useCallback((id: string) => setPicked(id), [])
+  const rememberAccount = useCallback(
+    () => rememberAccountPaidFrom(payableAccounts, accountId, picked, preferred),
+    [payableAccounts, accountId, picked, preferred],
+  )
+  // The server names the account to pay from instead, so its words are shown where the account is picked, and only
+  // while the account they are about is the one chosen.
+  const accountRefusal = refused?.accountId === accountId ? refused.text : null
+  /** Keeps the error's words when it is that refusal of the account chosen, and drops them when it is another; whether it was. */
+  const refuseAccount = useCallback(
+    (error: unknown): boolean => {
+      const isAccountRefusal = error instanceof PaymentsClientError && error.code === PLUSGIRO_ACCOUNT_REQUIRED
+      setRefused(isAccountRefusal ? { accountId, text: messageOf(error) } : null)
+      return isAccountRefusal
+    },
+    [accountId, messageOf],
+  )
   const account = payableAccounts.find((a) => a.id === accountId) ?? null
   // With no payable account, a bank the provider does not pay from is named
   // instead of the IBAN requirement it already meets (crm#1424).
@@ -116,7 +142,98 @@ export function useBankPaymentDialog(
   const chargeOpened = useCallback((next: BankPaymentsUsage | null) => {
     if (next) setUsage(next)
   }, [])
-  return { availability, usage, raiseIncluded, chargeOpened, accountId, setAccountId, payableAccounts, account, primaryAccount, unsupportedBank, readiness, verificationLine, fail }
+  return { availability, usage, raiseIncluded, chargeOpened, accountId, setAccountId, payableAccounts, account, primaryAccount, unsupportedBank, readiness, verificationLine, rememberAccount, accountRefusal, refuseAccount, fail }
+}
+
+/**
+ * Creating the draft of a one-form payment dialog (Ny betalning, utlägg via
+ * banken): the account remembered, a toast that names a payment day the bank
+ * moved, the page told and the dialog closed; a failure as a toast in the
+ * person's language. The dialog's messages hold created_title,
+ * created_description, date_moved and create_failed_title.
+ */
+export function useDraftPaymentCreate(
+  messages: 'manual_payment' | 'expense_bank_payment',
+  setup: Pick<BankPaymentDialogSetup, 'rememberAccount' | 'fail'>,
+  { onCreated, onOpenChange }: { onCreated: () => void; onOpenChange: (open: boolean) => void },
+) {
+  const tDialog = useTranslations(messages)
+  const { toast } = useToast()
+  const [busy, setBusy] = useState(false)
+  const { rememberAccount, fail } = setup
+  const create = useCallback(
+    async (prepare: () => Promise<{ warnings: Array<{ code: 'date_moved'; from: string; to: string }> }>) => {
+      setBusy(true)
+      try {
+        const prepared = await prepare()
+        rememberAccount()
+        const moved = prepared.warnings.find((w) => w.code === 'date_moved')
+        toast({
+          title: tDialog('created_title'),
+          description: moved ? `${tDialog('created_description')} ${tDialog('date_moved', { date: formatDate(moved.to) })}` : tDialog('created_description'),
+        })
+        onCreated()
+        onOpenChange(false)
+      } catch (error) {
+        fail(tDialog('create_failed_title'), error)
+      } finally {
+        setBusy(false)
+      }
+    },
+    [tDialog, toast, rememberAccount, fail, onCreated, onOpenChange],
+  )
+  return { busy, create }
+}
+
+/**
+ * The frame of a one-form payment dialog (Ny betalning, utlägg via banken):
+ * title and description, the form behind the account gate, and Avbryt and
+ * Skapa betalning (title, description, cancel and create in the dialog's own
+ * messages). While the draft is being created the dialog stays open: a
+ * dismissal then would let a form opened again meet the first one's answer.
+ * The create closes it itself when it succeeds.
+ */
+export function DraftPaymentDialogFrame({
+  messages,
+  open,
+  onOpenChange,
+  setup,
+  busy,
+  ready,
+  onCreate,
+  children,
+}: {
+  messages: 'manual_payment' | 'expense_bank_payment'
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  setup: Pick<BankPaymentDialogSetup, 'availability' | 'payableAccounts' | 'unsupportedBank'>
+  busy: boolean
+  ready: boolean
+  onCreate: () => void
+  children: ReactNode
+}) {
+  const tDialog = useTranslations(messages)
+  return (
+    <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{tDialog('title')}</DialogTitle>
+          <DialogDescription>{tDialog('description')}</DialogDescription>
+        </DialogHeader>
+        <BankPaymentAccountGate availability={setup.availability} payableAccounts={setup.payableAccounts} unsupportedBank={setup.unsupportedBank}>
+          <div className="space-y-4 text-[13px]">{children}</div>
+        </BankPaymentAccountGate>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+            {tDialog('cancel')}
+          </Button>
+          <Button onClick={onCreate} disabled={!ready || busy}>
+            {tDialog('create')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
 }
 
 /**

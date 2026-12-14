@@ -112,7 +112,10 @@ export default function SupplierDetailPage() {
   }), [t])
 
   async function fetchSupplier() {
-    setIsLoading(true)
+    // The skeleton is for the first load and for another supplier. A refetch
+    // after a party fact reconciles behind the card on screen, as the edit
+    // and the invoice page do.
+    if (!supplier || supplier.id !== String(params.id)) setIsLoading(true)
     // try/finally: this runs from an effect, so a throw out of fetch/res.json()
     // (dropped connection, non-JSON error page) would be an unhandled rejection
     // and leave isLoading stuck true on a spinner that never resolves.
@@ -394,7 +397,9 @@ export default function SupplierDetailPage() {
       <DetailSection
         kicker={t('invoices_section_title')}
         aside={canWrite ? (
-          <Link href="/supplier-invoices?new=1" className={QUIET_LINK_CLASS}>
+          // The register dialog opens with this supplier chosen and its
+          // defaults applied (supplier-invoices/page.tsx reads ?supplier=).
+          <Link href={`/supplier-invoices?new=1&supplier=${encodeURIComponent(supplier.id)}`} className={QUIET_LINK_CLASS}>
             {t('new_invoice')}
           </Link>
         ) : undefined}

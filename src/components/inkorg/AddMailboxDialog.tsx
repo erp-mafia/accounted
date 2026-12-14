@@ -29,7 +29,9 @@ import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-exten
 import { getErrorMessage, getResponseErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { digitalMailboxRowView, type DigitalMailboxRowView, type DigitalMailboxSending } from '@/lib/inkorg/digital-mailbox-row'
 import { billoLeftOutForKivra, mailboxEntries, type DigitalMailboxAnswer, type MailboxDoor } from '@/lib/inkorg/mailboxes'
-import { formatDateTime } from '@/lib/utils'
+import { isSelfHosted } from '@/lib/env/public-flags'
+import { unitPriceOreFor } from '@/lib/usage/kinds'
+import { formatCurrency, formatDateTime } from '@/lib/utils'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 import { DoorMark } from './door-icon'
 import { useKivraActivation, type KivraActivationEvent, type KivraAsk, type KivraMoment } from './use-kivra-activation'
@@ -725,6 +727,10 @@ function SendingLine({
     state === 'pending' ? t('digital_sending_pending', { provider: name })
     : state === 'rejected' ? t('digital_sending_rejected', { provider: name })
     : null
+  // What a send costs, stated before sending is switched on (Kivra 3 kr, Billo
+  // nothing). The provider's price never depends on the company. A
+  // self-hosted instance bills nothing, so it states no price.
+  const priceOre = isSelfHosted() ? null : unitPriceOreFor(`${provider}_send`, { peppolInPlan: false })
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between gap-4">
@@ -739,6 +745,7 @@ function SendingLine({
           aria-label={t('digital_sending_aria', { provider: name })}
         />
       </div>
+      {priceOre ? <p className="text-xs text-muted-foreground">{t('digital_sending_price', { price: formatCurrency(priceOre / 100) })}</p> : null}
       {note && (state === 'rejected' ? <AttnLine>{note}</AttnLine> : <p className="text-xs text-muted-foreground">{note}</p>)}
     </div>
   )

@@ -16,6 +16,8 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { ListPageSkeleton } from '@/components/common/ListPageSkeleton'
 import { TD_CLASS, TH_CLASS, RowSelectCheckbox, SHOW_MORE_STEP, ShowMoreFooter, SortableTh } from '@/components/ui/dry-table'
 import { useUrlSort } from '@/lib/hooks/use-url-sort'
+import { useListViewAddress } from '@/lib/hooks/use-list-view-address'
+import { readListSearch } from '@/lib/navigation/list-view-query'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -84,7 +86,6 @@ function ArticlesPageInner() {
   // the rows on screen and says so in one line above them.
   const loadFailed = Boolean(articlesError) && articles.length === 0
   const refreshFailed = Boolean(articlesError) && articles.length > 0
-  const [searchTerm, setSearchTerm] = useState('')
   const [visibleCount, setVisibleCount] = useState(SHOW_MORE_STEP)
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
@@ -96,6 +97,11 @@ function ArticlesPageInner() {
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
+  // The search opens from the address and the address follows it (?q=, as
+  // the sort and the currency keep theirs), so Back from an article shows
+  // the register as it was.
+  const [searchTerm, setSearchTerm] = useState(() => readListSearch(searchParams))
+  useListViewAddress('/articles', { q: searchTerm })
 
   // Currency scope (#1189). In the URL like the sort, so a filtered register
   // survives opening an article and coming back, and can be linked to.

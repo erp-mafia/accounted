@@ -8,6 +8,7 @@
  */
 
 import type { BankPaymentsAllowanceDetails } from '@/lib/payments/allowance'
+import type { BankPaymentsTranslator } from '@/lib/payments/orders/failed-payment-reason'
 import type { PaymentOrderStatus } from '@/lib/payments/orders/status'
 import type { VerificationState } from '@/lib/payments/orders/verification-state'
 import { paymentsReadiness, type PaymentAccountContext, type PaymentsReadiness } from '@/lib/payments/orders/readiness'
@@ -31,20 +32,35 @@ export interface PayableAccount {
   account_context?: PaymentAccountContext
   /** The company's primary bank account, which a skattekonto inbetalning is booked against. Absent from servers before it. */
   is_primary?: boolean
-  /** A payment from the account is signed by the company's owner, whom the server names: its signing asks for no number (signerKnownFor). Absent elsewhere. */
+  /**
+   * Set only on an account the bank pays no bankgiro or plusgiro number from
+   * (a company's ordinary account at Nordea): the company's PlusGiro account,
+   * which pays them, or null when none is connected. Absent elsewhere.
+   */
+  giro_account_id?: string | null
+  /** A payment from the account is signed by the company's owner alone: the signing says whose BankID it takes (ownerMustSignFor). Absent elsewhere. */
+  owner_must_sign?: boolean
+  /** With owner_must_sign: the server is sure of the owner's number, so the signing asks for none (signerKnownFor). Absent elsewhere. */
   owner_signs?: boolean
 }
 
 /**
  * Whether a signing of payments from this account asks for no typed
- * personnummer: the person has a number on file (signer_known), or the
- * server names the account's owner itself (owner_signs, a sole trader's
- * private agreement paid through a self-hosted installation's connector key).
- * Never a number.
+ * personnummer. For an account the owner alone signs (owner_must_sign, a sole
+ * trader's private agreement paid through a self-hosted installation's
+ * connector key) only when the server is sure of the owner's number
+ * (owner_signs): a number on file that is not the owner's is no use there.
+ * Elsewhere when the person has a number on file (signer_known). Never a number.
  */
 export function signerKnownFor(availability: Pick<PaymentsAvailability, 'signer_known' | 'accounts'>, accountId: string | null | undefined): boolean {
-  if (availability.signer_known) return true
-  return Boolean(accountId) && availability.accounts.some((account) => account.id === accountId && account.owner_signs === true)
+  const account = accountId ? availability.accounts.find((candidate) => candidate.id === accountId) : undefined
+  if (account?.owner_must_sign) return account.owner_signs === true
+  return availability.signer_known
+}
+
+/** Whether payments from this account are signed by the company's owner alone, so the signing says whose BankID it takes. */
+export function ownerMustSignFor(availability: Pick<PaymentsAvailability, 'accounts'>, accountId: string | null | undefined): boolean {
+  return Boolean(accountId) && availability.accounts.some((account) => account.id === accountId && account.owner_must_sign === true)
 }
 
 export interface PaymentsAvailability {
@@ -273,6 +289,24 @@ export function providerCodeText(t: { has: (key: string) => boolean; (key: strin
   const key = `provider_${code}`
   return t.has(key) ? t(key) : null
 }
+
+/**
+ * Why an invoice was left out of a bank payment, as a sentence; the reason
+ * itself when a newer server names one without a text here. plusgiroAccount is
+ * the company's PlusGiro account by name, null when none is connected: the one
+ * reason that names an account says to pay from it, or how to get one.
+ */
+export function skipReasonText(t: BankPaymentsTranslator, reason: string, plusgiroAccount: string | null): string {
+  const key = `skip_${reason}`
+  return t.has(key) ? t(key, { account: plusgiroAccount ?? 'none' }) : reason
+}
+
+/**
+ * The server's refusal of an account Nordea pays no bankgiro or plusgiro
+ * number from. Its own sentence names the account to pay from, so a dialog
+ * shows it where the account is picked.
+ */
+export const PLUSGIRO_ACCOUNT_REQUIRED = 'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED'
 
 export class PaymentsClientError extends Error {
   constructor(
@@ -739,6 +773,30 @@ export function prepareManualPayment(input: ManualPaymentInput): Promise<Prepare
       payee: input.payee,
       message: input.message,
       counter_account: input.counterAccount,
+      idempotency_key: input.idempotencyKey,
+    }),
+  })
+}
+
+/** An employee's utlägg paid through the bank, from the Utlägg page (POST /api/payments/orders/expense-payout). */
+export interface ExpensePayoutPaymentInput {
+  claimIds: string[]
+  cashAccountId: string
+  executionDate: string | null
+  /** The message the employee sees; "Utlägg" when empty. */
+  message: string | null
+  /** One per opened form: a second send of the same form returns the same draft. */
+  idempotencyKey: string
+}
+
+export function prepareExpensePayoutPayment(input: ExpensePayoutPaymentInput): Promise<PreparedManualPayment> {
+  return send<PreparedManualPayment>('/api/payments/orders/expense-payout', {
+    method: 'POST',
+    body: JSON.stringify({
+      claim_ids: input.claimIds,
+      cash_account_id: input.cashAccountId,
+      execution_date: input.executionDate,
+      message: input.message,
       idempotency_key: input.idempotencyKey,
     }),
   })

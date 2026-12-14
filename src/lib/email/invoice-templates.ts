@@ -1,4 +1,4 @@
-import type { Invoice, Customer, CompanySettings, InvoiceDocumentType, InvoiceEmailTextOverrides } from '@/types'
+import type { Customer, CompanySettings, InvoiceEmailTextOverrides, PrintedInvoice } from '@/types'
 import { formatDate, getCompanyDisplayName } from '@/lib/utils'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
@@ -26,19 +26,29 @@ const LABELS = {
     docProforma: 'Proformafaktura',
     docQuote: 'Offert',
     docDeliveryNote: 'Följesedel',
+    docOrderConfirmation: 'Orderbekräftelse',
     htmlLang: 'sv',
     documentFrom: (doc: string, sender: string) => `${doc} från ${sender}`,
     documentNumber: (doc: string) => `${doc}nummer:`,
     documentDate: (doc: string) => `${doc}datum:`,
     dueDate: 'Förfallodatum:',
     validUntil: 'Giltig till:',
+    // The order confirmation's rows are the order's: its number, its date and
+    // the delivery the customer asked for.
+    orderNumber: 'Ordernummer:',
+    orderDate: 'Orderdatum:',
+    requestedDelivery: 'Önskad leverans:',
+    orderSummary: 'Sammanfattning av ordern:',
     greeting: (firstName: string) => `Hej${firstName ? ` ${firstName}` : ''},`,
     bodyCreditNote: 'Bifogat hittar du en kreditfaktura som korrigerar en tidigare faktura.',
     bodyInvoice: 'Tack för ditt förtroende! Bifogat hittar du din faktura.',
     bodyQuote: (validUntil: string) => `Tack för ditt intresse! Bifogat hittar du vår offert. Offerten är giltig till ${validUntil}.`,
     questionsQuote: 'Har du frågor om offerten? Svara direkt på detta mejl så hjälper vi dig.',
+    bodyOrderConfirmation: 'Tack för din beställning! Bifogat hittar du vår orderbekräftelse.',
+    questionsOrderConfirmation: 'Har du frågor om ordern? Svara direkt på detta mejl så hjälper vi dig.',
     toPay: 'Att betala:',
-    // A quote is not a payment request, so its grand total is a neutral sum.
+    // A quote or an order confirmation is not a payment request, so its grand
+    // total is a neutral sum.
     totalQuote: 'Summa:',
     payOnline: 'Betala online',
     // The payment rows carry their own labels, shared with the PDF
@@ -72,17 +82,24 @@ const LABELS = {
     docProforma: 'Proforma invoice',
     docQuote: 'Quote',
     docDeliveryNote: 'Delivery note',
+    docOrderConfirmation: 'Order confirmation',
     htmlLang: 'en',
     documentFrom: (doc: string, sender: string) => `${doc} from ${sender}`,
     documentNumber: (doc: string) => `${doc} number:`,
     documentDate: (doc: string) => `${doc} date:`,
     dueDate: 'Due date:',
     validUntil: 'Valid until:',
+    orderNumber: 'Order number:',
+    orderDate: 'Order date:',
+    requestedDelivery: 'Requested delivery:',
+    orderSummary: 'Order summary:',
     greeting: (firstName: string) => `Hi${firstName ? ` ${firstName}` : ''},`,
     bodyCreditNote: 'Attached you will find a credit note that corrects an earlier invoice.',
     bodyInvoice: 'Thank you for your business. Attached you will find your invoice.',
     bodyQuote: (validUntil: string) => `Thank you for your interest. Attached you will find our quote. The quote is valid until ${validUntil}.`,
     questionsQuote: 'Questions about the quote? Reply directly to this email and we will help you.',
+    bodyOrderConfirmation: 'Thank you for your order. Attached you will find our order confirmation.',
+    questionsOrderConfirmation: 'Questions about the order? Reply directly to this email and we will help you.',
     toPay: 'Total due:',
     totalQuote: 'Total:',
     payOnline: 'Pay online',
@@ -156,29 +173,78 @@ function resolveLang(customer: Customer): EmailLang {
   return customer.language === 'en' ? 'en' : 'sv'
 }
 
-// Custom texts apply ONLY to standard invoices. Credit notes, proforma, quotes and
-// delivery notes always use the stock texts: a custom "Tack för ditt
-// förtroende..." body or "Faktura..." subject would be wrong on those.
-function isStandardInvoice(invoice: Invoice): boolean {
-  const docType = (invoice as Invoice & { document_type?: InvoiceDocumentType }).document_type || 'invoice'
+// Custom texts apply ONLY to standard invoices. Credit notes, proforma, quotes,
+// delivery notes and order confirmations always use the stock texts: a custom
+// "Tack för ditt förtroende..." body or "Faktura..." subject would be wrong on
+// those.
+function isStandardInvoice(invoice: PrintedInvoice): boolean {
+  const docType = invoice.document_type || 'invoice'
   return docType === 'invoice' && !invoice.credited_invoice_id
 }
 
-function getDocumentLabel(invoice: Invoice, lang: EmailLang): string {
+/**
+ * Whether this email is the plain one (company_settings.invoice_email_simple):
+ * greeting, message and sign-off like a letter a person wrote, with no
+ * heading, summary table or payment details, since the attached PDF states
+ * all of them. A standard invoice only, like the company texts.
+ */
+function isSimpleInvoiceEmail(data: InvoiceEmailData): boolean {
+  return data.company.invoice_email_simple === true && isStandardInvoice(data.invoice)
+}
+
+function getDocumentLabel(invoice: PrintedInvoice, lang: EmailLang): string {
   const L = LABELS[lang]
   if (invoice.credited_invoice_id) return L.docCreditNote
-  const docType = (invoice as Invoice & { document_type?: InvoiceDocumentType }).document_type || 'invoice'
+  const docType = invoice.document_type || 'invoice'
   if (docType === 'proforma') return L.docProforma
   if (docType === 'quote') return L.docQuote
   if (docType === 'delivery_note') return L.docDeliveryNote
+  if (docType === 'order_confirmation') return L.docOrderConfirmation
   return L.docInvoice
 }
 
 // A quote's expiry: valid_until is authoritative, due_date only mirrors it
 // (the column is NOT NULL), so fall back to it for rows written before
 // valid_until existed.
-function quoteValidUntil(invoice: Invoice): string {
+function quoteValidUntil(invoice: PrintedInvoice): string {
   return formatDate(invoice.valid_until || invoice.due_date)
+}
+
+// The message when neither this send nor the company has its own.
+function stockBodyFor(invoice: PrintedInvoice, lang: EmailLang): string {
+  const L = LABELS[lang]
+  if (invoice.credited_invoice_id) return L.bodyCreditNote
+  if (invoice.document_type === 'quote') return L.bodyQuote(quoteValidUntil(invoice))
+  if (invoice.document_type === 'order_confirmation') return L.bodyOrderConfirmation
+  return L.bodyInvoice
+}
+
+// The summary's rows: the document's number and date, and the date after them
+// (a quote's expiry, the delivery an order asks for, else the due date). An
+// order without a requested delivery has none.
+function summaryRowsFor(invoice: PrintedInvoice, lang: EmailLang): {
+  numberLabel: string
+  dateLabel: string
+  laterDate: { label: string; value: string } | null
+} {
+  const L = LABELS[lang]
+  if (invoice.document_type === 'order_confirmation') {
+    return {
+      numberLabel: L.orderNumber,
+      dateLabel: L.orderDate,
+      laterDate: invoice.delivery_date
+        ? { label: L.requestedDelivery, value: formatDate(invoice.delivery_date) }
+        : null,
+    }
+  }
+  const documentType = getDocumentLabel(invoice, lang)
+  return {
+    numberLabel: L.documentNumber(documentType),
+    dateLabel: L.documentDate(documentType),
+    laterDate: invoice.document_type === 'quote'
+      ? { label: L.validUntil, value: quoteValidUntil(invoice) }
+      : { label: L.dueDate, value: formatDate(invoice.due_date) },
+  }
 }
 
 // Currency for the customer-facing total: explicit ISO code so a non-Swedish
@@ -195,7 +261,7 @@ export function formatCurrencyForCustomer(amount: number, currency: string, lang
 }
 
 export interface InvoiceEmailData {
-  invoice: Invoice
+  invoice: PrintedInvoice
   customer: Customer
   company: CompanySettings
   // The Reply-To the message is sent with (resolveInvoiceReplyTo). Without
@@ -290,18 +356,12 @@ export function invoiceEmailEditableTexts(data: InvoiceEmailData): { subject: st
   const langTexts = texts && typeof texts === 'object' ? texts[lang] : undefined
   const companyTexts: InvoiceEmailTextOverrides =
     langTexts && typeof langTexts === 'object' ? langTexts : {}
-  const docType = (invoice as Invoice & { document_type?: InvoiceDocumentType }).document_type || 'invoice'
-  const stockBody = invoice.credited_invoice_id
-    ? L.bodyCreditNote
-    : docType === 'quote'
-      ? L.bodyQuote(quoteValidUntil(invoice))
-      : L.bodyInvoice
   return {
     subject:
       raw(data.overrides?.subject)
       ?? raw(companyTexts.subject)
       ?? L.subjectFrom(getDocumentLabel(invoice, lang), '{fakturanummer}', '{företag}'),
-    body: raw(data.overrides?.body) ?? raw(companyTexts.body) ?? stockBody,
+    body: raw(data.overrides?.body) ?? raw(companyTexts.body) ?? stockBodyFor(invoice, lang),
   }
 }
 
@@ -341,7 +401,7 @@ export interface InvoiceEmailPaymentRow {
  */
 export function invoiceEmailPaymentRows(
   company: CompanySettings,
-  invoice: Invoice,
+  invoice: PrintedInvoice,
   lang: EmailLang,
 ): InvoiceEmailPaymentRow[] {
   return buildInvoicePaymentRows({ company, invoice, lang })
@@ -355,15 +415,73 @@ export function invoiceEmailPaymentRows(
  * for no payment). It replaces the payment heading and the pay-online link:
  * the email never also asks the customer to pay by hand.
  */
-function autogiroNotice(invoice: Invoice, lang: EmailLang, hidePayment: boolean): { heading: string; notice: string } | null {
+function autogiroNotice(invoice: PrintedInvoice, lang: EmailLang, hidePayment: boolean): { heading: string; notice: string } | null {
   if (hidePayment || !invoiceAutogiroPayerNumber(invoice)) return null
   return INVOICE_AUTOGIRO_TEXT[lang]
+}
+
+// The pay-online button of both layouts.
+function payOnlineButtonHtml(url: string, color: string, label: string): string {
+  return `<a href="${escapeHtml(url)}" style="display: inline-block; background: ${color}; color: #ffffff; text-decoration: none; padding: 12px 32px; border-radius: 6px; font-size: 16px; font-weight: 600;">
+        ${label}
+      </a>`
+}
+
+// The seller's identity line at the foot of the invoice email.
+// showVat is false on an order confirmation, whose PDF leaves the seller's VAT
+// number out too (pdf-template.tsx).
+function sellerIdentityHtml(company: CompanySettings, orgNumber: string, L: (typeof LABELS)[EmailLang], showVat = true): string {
+  return `${L.orgNo} ${orgNumber}${registeredOfficeHtml(company, L)}
+        ${company.vat_number && showVat ? ` | ${L.vat} ${company.vat_number}` : ''}
+        ${company.f_skatt ? ` | ${L.fSkatt}` : ''}`
+}
+
+/**
+ * The plain invoice email (isSimpleInvoiceEmail). One font, one size, one
+ * colour, left-aligned with even spacing. Arial, since every mail client has
+ * it.
+ */
+function simpleInvoiceEmailHtml(data: InvoiceEmailData): string {
+  const { invoice, customer } = data
+  const company = companyWithInvoicePaymentAccount(data.company, invoice.currency, invoice.payment_details ?? null)
+  const orgNumber = sellerOrgNumber(company, customer, invoice)
+  const lang = resolveLang(customer)
+  const L = LABELS[lang]
+  const custom = resolveCustomTexts(data, lang)
+  const copyNotice = copyNoticeFor(data, lang)
+  const payLink = autogiroNotice(invoice, lang, false) ? null : invoice.payment_link_url
+  const paragraphs = [
+    userTextToHtml(custom.greeting ?? L.greeting(customerGreetingName(customer))),
+    ...(copyNotice ? [escapeHtml(copyNotice)] : []),
+    userTextToHtml(custom.body ?? L.bodyInvoice),
+    ...(payLink
+      ? [payOnlineButtonHtml(payLink, safeBrandingColor(company.invoice_primary_color, '#111111'), L.payOnline)]
+      : []),
+    `${userTextToHtml(custom.signoff ?? L.sincerely)}<br>${escapeHtml(getCompanyDisplayName(company))}`,
+    ...(orgNumber ? [sellerIdentityHtml(company, orgNumber, L)] : []),
+  ]
+
+  return `
+<!DOCTYPE html>
+<html lang="${L.htmlLang}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${L.docInvoice} ${escapeHtml(invoice.invoice_number ?? '')}</title>
+</head>
+<body style="margin: 0; padding: 16px; font-family: Arial, Helvetica, sans-serif; font-size: 15px; line-height: 1.5; color: #222222;">
+  ${paragraphs.map((html) => `<p style="margin: 0 0 16px 0;">${html}</p>`).join('\n  ')}
+</body>
+</html>
+`
 }
 
 /**
  * Generate HTML email for sending an invoice
  */
 export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
+  if (isSimpleInvoiceEmail(data)) return simpleInvoiceEmailHtml(data)
+
   const { invoice, customer } = data
   const company = companyWithInvoicePaymentAccount(data.company, invoice.currency, invoice.payment_details ?? null)
 
@@ -372,22 +490,21 @@ export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
   const L = LABELS[lang]
   const documentType = getDocumentLabel(invoice, lang)
   const isCreditNote = !!invoice.credited_invoice_id
-  const docType = (invoice as Invoice & { document_type?: InvoiceDocumentType }).document_type || 'invoice'
+  const docType = invoice.document_type || 'invoice'
   const isDeliveryNote = docType === 'delivery_note'
   const isProforma = docType === 'proforma'
   // A quote (offert) is never a payment request: no payment details, no
   // pay-online button; its expiry replaces the due date.
   const isQuote = docType === 'quote'
-  const hidePayment = isCreditNote || isDeliveryNote || isProforma || isQuote
+  // An order confirmation is no payment request either.
+  const isOrderConfirmation = docType === 'order_confirmation'
+  const hidePayment = isCreditNote || isDeliveryNote || isProforma || isQuote || isOrderConfirmation
   const autogiro = autogiroNotice(invoice, lang, hidePayment)
   const firstName = customerGreetingName(customer)
   const custom = resolveCustomTexts(data, lang)
   const copyNotice = copyNoticeFor(data, lang)
-  const stockBody = isCreditNote
-    ? L.bodyCreditNote
-    : isQuote
-      ? L.bodyQuote(quoteValidUntil(invoice))
-      : L.bodyInvoice
+  const stockBody = stockBodyFor(invoice, lang)
+  const summary = summaryRowsFor(invoice, lang)
 
   // Primary color drives the heading accent and the highlighted total. The
   // accent is sanitized to a strict hex pattern: anything else falls back
@@ -412,7 +529,7 @@ export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
         ${L.documentFrom(documentType, getCompanyDisplayName(company))}
       </h1>
       <p style="margin: 0; color: #666; font-size: 14px;">
-        ${L.documentNumber(documentType)} ${invoice.invoice_number}
+        ${summary.numberLabel} ${invoice.invoice_number}
       </p>
     </div>
 
@@ -431,24 +548,24 @@ export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
     <div style="background: #f8f9fa; border-radius: 8px; padding: 25px; margin-bottom: 30px;">
       <table style="width: 100%; border-collapse: collapse;">
         <tr>
-          <td style="padding: 8px 0; color: #666; font-size: 14px;">${L.documentNumber(documentType)}</td>
+          <td style="padding: 8px 0; color: #666; font-size: 14px;">${summary.numberLabel}</td>
           <td style="padding: 8px 0; text-align: right; font-weight: 500;">${invoice.invoice_number}</td>
         </tr>
         <tr>
-          <td style="padding: 8px 0; color: #666; font-size: 14px;">${L.documentDate(documentType)}</td>
+          <td style="padding: 8px 0; color: #666; font-size: 14px;">${summary.dateLabel}</td>
           <td style="padding: 8px 0; text-align: right;">${formatDate(invoice.invoice_date)}</td>
-        </tr>
+        </tr>${summary.laterDate ? `
         <tr>
-          <td style="padding: 8px 0; color: #666; font-size: 14px;">${isQuote ? L.validUntil : L.dueDate}</td>
-          <td style="padding: 8px 0; text-align: right; font-weight: 500; color: ${isCreditNote || isQuote ? '#333' : '#e11d48'};">
-            ${isQuote ? quoteValidUntil(invoice) : formatDate(invoice.due_date)}
+          <td style="padding: 8px 0; color: #666; font-size: 14px;">${summary.laterDate.label}</td>
+          <td style="padding: 8px 0; text-align: right; font-weight: 500; color: ${isCreditNote || isQuote || isOrderConfirmation ? '#333' : '#e11d48'};">
+            ${summary.laterDate.value}
           </td>
-        </tr>
+        </tr>` : ''}
         <tr>
           <td colspan="2" style="padding: 15px 0 8px 0; border-top: 1px solid #e5e7eb;"></td>
         </tr>
         <tr>
-          <td style="padding: 8px 0; font-size: 18px; font-weight: 600;">${isQuote ? L.totalQuote : L.toPay}</td>
+          <td style="padding: 8px 0; font-size: 18px; font-weight: 600;">${isQuote || isOrderConfirmation ? L.totalQuote : L.toPay}</td>
           <td style="padding: 8px 0; text-align: right; font-size: 18px; font-weight: 600; color: ${isCreditNote ? '#059669' : primaryColor};">
             ${formatCurrencyForCustomer(getAmountToPay(invoice, company).toPay, invoice.currency, lang)}
           </td>
@@ -461,9 +578,7 @@ export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
          for the attribute context: a URL may legally contain quotes. -->
     ${!hidePayment && !autogiro && invoice.payment_link_url ? `
     <div style="margin-bottom: 30px; text-align: center;">
-      <a href="${escapeHtml(invoice.payment_link_url)}" style="display: inline-block; background: ${primaryColor}; color: #ffffff; text-decoration: none; padding: 12px 32px; border-radius: 6px; font-size: 16px; font-weight: 600;">
-        ${L.payOnline}
-      </a>
+      ${payOnlineButtonHtml(invoice.payment_link_url, primaryColor, L.payOnline)}
     </div>
     ` : ''}
 
@@ -489,7 +604,7 @@ export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
     <div style="margin-top: 30px; padding-top: 20px; border-top: 1px solid #e5e7eb;">
       ${data.replyTo ? `
       <p style="margin: 0 0 10px 0; color: #666; font-size: 14px;">
-        ${isQuote ? L.questionsQuote : L.questions}
+        ${isQuote ? L.questionsQuote : isOrderConfirmation ? L.questionsOrderConfirmation : L.questions}
       </p>
       ` : ''}
       <p style="margin: 0; color: #666; font-size: 14px;">
@@ -498,9 +613,7 @@ export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
       </p>
       ${orgNumber ? `
       <p style="margin: 10px 0 0 0; color: #999; font-size: 12px;">
-        ${L.orgNo} ${orgNumber}${registeredOfficeHtml(company, L)}
-        ${company.vat_number ? ` | ${L.vat} ${company.vat_number}` : ''}
-        ${company.f_skatt ? ` | ${L.fSkatt}` : ''}
+        ${sellerIdentityHtml(company, orgNumber, L, !isOrderConfirmation)}
       </p>
       ` : ''}
     </div>
@@ -510,10 +623,41 @@ export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
 `
 }
 
+function sellerIdentityText(company: CompanySettings, orgNumber: string, L: (typeof LABELS)[EmailLang], showVat = true): string {
+  let text = `${L.orgNo} ${orgNumber}`
+  const office = sellerRegisteredOffice(company)
+  if (office) text += ` | ${L.registeredOffice} ${office}`
+  if (company.vat_number && showVat) text += ` | ${L.vat} ${company.vat_number}`
+  if (company.f_skatt) text += ` | ${L.fSkatt}`
+  return text
+}
+
+// The plain text part of simpleInvoiceEmailHtml: the same paragraphs.
+function simpleInvoiceEmailText(data: InvoiceEmailData): string {
+  const { invoice, customer } = data
+  const company = companyWithInvoicePaymentAccount(data.company, invoice.currency, invoice.payment_details ?? null)
+  const orgNumber = sellerOrgNumber(company, customer, invoice)
+  const lang = resolveLang(customer)
+  const L = LABELS[lang]
+  const custom = resolveCustomTexts(data, lang)
+  const copyNotice = copyNoticeFor(data, lang)
+  const payLink = autogiroNotice(invoice, lang, false) ? null : invoice.payment_link_url
+  return [
+    custom.greeting ?? L.greeting(customerGreetingName(customer)),
+    ...(copyNotice ? [copyNotice] : []),
+    custom.body ?? L.bodyInvoice,
+    ...(payLink ? [`${L.payOnline}: ${payLink}`] : []),
+    `${custom.signoff ?? L.sincerely}\n${getCompanyDisplayName(company)}`,
+    ...(orgNumber ? [sellerIdentityText(company, orgNumber, L)] : []),
+  ].join('\n\n') + '\n'
+}
+
 /**
  * Generate plain text email for sending an invoice
  */
 export function generateInvoiceEmailText(data: InvoiceEmailData): string {
+  if (isSimpleInvoiceEmail(data)) return simpleInvoiceEmailText(data)
+
   const { invoice, customer } = data
   const company = companyWithInvoicePaymentAccount(data.company, invoice.currency, invoice.payment_details ?? null)
 
@@ -522,23 +666,22 @@ export function generateInvoiceEmailText(data: InvoiceEmailData): string {
   const L = LABELS[lang]
   const documentType = getDocumentLabel(invoice, lang)
   const isCreditNote = !!invoice.credited_invoice_id
-  const docType = (invoice as Invoice & { document_type?: InvoiceDocumentType }).document_type || 'invoice'
+  const docType = invoice.document_type || 'invoice'
   const isDeliveryNote = docType === 'delivery_note'
   const isProforma = docType === 'proforma'
   const isQuote = docType === 'quote'
-  const hidePayment = isCreditNote || isDeliveryNote || isProforma || isQuote
+  // An order confirmation is no payment request either.
+  const isOrderConfirmation = docType === 'order_confirmation'
+  const hidePayment = isCreditNote || isDeliveryNote || isProforma || isQuote || isOrderConfirmation
   const autogiro = autogiroNotice(invoice, lang, hidePayment)
   const firstName = customerGreetingName(customer)
   const custom = resolveCustomTexts(data, lang)
   const copyNotice = copyNoticeFor(data, lang)
-  const stockBody = isCreditNote
-    ? L.bodyCreditNote
-    : isQuote
-      ? L.bodyQuote(quoteValidUntil(invoice))
-      : L.bodyInvoice
+  const stockBody = stockBodyFor(invoice, lang)
+  const summary = summaryRowsFor(invoice, lang)
 
   let text = `${L.documentFrom(documentType, getCompanyDisplayName(company))}\n`
-  text += `${L.documentNumber(documentType)} ${invoice.invoice_number}\n\n`
+  text += `${summary.numberLabel} ${invoice.invoice_number}\n\n`
 
   text += `${custom.greeting ?? L.greeting(firstName)}\n\n`
 
@@ -546,14 +689,12 @@ export function generateInvoiceEmailText(data: InvoiceEmailData): string {
 
   text += `${custom.body ?? stockBody}\n\n`
 
-  text += `${L.documentSummary(documentType)}\n`
+  text += `${isOrderConfirmation ? L.orderSummary : L.documentSummary(documentType)}\n`
   text += `---\n`
-  text += `${L.documentNumber(documentType)} ${invoice.invoice_number}\n`
-  text += `${L.documentDate(documentType)} ${formatDate(invoice.invoice_date)}\n`
-  text += isQuote
-    ? `${L.validUntil} ${quoteValidUntil(invoice)}\n`
-    : `${L.dueDate} ${formatDate(invoice.due_date)}\n`
-  text += `${isQuote ? L.totalQuote : L.toPay} ${formatCurrencyForCustomer(getAmountToPay(invoice, company).toPay, invoice.currency, lang)}\n`
+  text += `${summary.numberLabel} ${invoice.invoice_number}\n`
+  text += `${summary.dateLabel} ${formatDate(invoice.invoice_date)}\n`
+  if (summary.laterDate) text += `${summary.laterDate.label} ${summary.laterDate.value}\n`
+  text += `${isQuote || isOrderConfirmation ? L.totalQuote : L.toPay} ${formatCurrencyForCustomer(getAmountToPay(invoice, company).toPay, invoice.currency, lang)}\n`
   text += `---\n\n`
 
   if (!hidePayment) {
@@ -564,17 +705,14 @@ export function generateInvoiceEmailText(data: InvoiceEmailData): string {
     text += `\n`
   }
 
-  if (data.replyTo) text += `${isQuote ? L.questionsQuote : L.questions}\n\n`
+  if (data.replyTo) {
+    text += `${isQuote ? L.questionsQuote : isOrderConfirmation ? L.questionsOrderConfirmation : L.questions}\n\n`
+  }
   text += `${custom.signoff ?? L.sincerely}\n`
   text += `${getCompanyDisplayName(company)}\n`
 
   if (orgNumber) {
-    text += `\n${L.orgNo} ${orgNumber}`
-    const office = sellerRegisteredOffice(company)
-    if (office) text += ` | ${L.registeredOffice} ${office}`
-    if (company.vat_number) text += ` | ${L.vat} ${company.vat_number}`
-    if (company.f_skatt) text += ` | ${L.fSkatt}`
-    text += `\n`
+    text += `\n${sellerIdentityText(company, orgNumber, L, !isOrderConfirmation)}\n`
   }
 
   return text
@@ -608,13 +746,13 @@ export function generateInvoiceEmailSubject(data: InvoiceEmailData): string {
 // are listed (nothing is due), and nothing here touches delivery history.
 // ---------------------------------------------------------------------------
 
-function paidAmountForCustomer(invoice: Invoice, company: CompanySettings): number {
+function paidAmountForCustomer(invoice: PrintedInvoice, company: CompanySettings): number {
   // What the customer actually paid; the deduction-aware amount to pay is only
   // the fallback for legacy rows marked paid before paid_amount was recorded.
   return invoice.paid_amount ?? getAmountToPay(invoice, company).toPay
 }
 
-function paidDateForCustomer(invoice: Invoice): string | null {
+function paidDateForCustomer(invoice: PrintedInvoice): string | null {
   return invoice.paid_at ? formatDate(invoice.paid_at) : null
 }
 

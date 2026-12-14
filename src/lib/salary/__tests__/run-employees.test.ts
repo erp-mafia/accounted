@@ -22,6 +22,7 @@ const rolloutBefore = process.env.SALARY_EXTRA_RUNS_COMPANY_IDS
 vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
   ...(await original<typeof import('@/lib/salary/invalidate-calculation')>()),
   invalidateRunCalculation: vi.fn(async () => null),
+  invalidateRunCalculationAgain: vi.fn(async () => undefined),
 }))
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -137,6 +138,37 @@ describe('addEmployeeToRun', () => {
     ])
   })
 
+  it('removes the run row again when its base line cannot be seeded, so no payslip is left without it', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: MONTHLY_EMPLOYEE })
+    mock.enqueue({ data: null }) // duplicate check: none
+    mock.enqueue({ data: { id: SRE_ID, salary_run_id: RUN_ID, employee_id: EMPLOYEE_ID, salary_type: 'monthly', updated_at: '2026-05-01T08:00:00Z' } })
+    mock.enqueue({ data: null, error: { message: 'line insert failed' } }) // line insert
+    mock.enqueue({ data: null }) // the row removed again
+
+    const result = await addEmployeeToRun(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      employeeId: EMPLOYEE_ID,
+    })
+
+    expect(result).toEqual({ ok: false, code: 'INTERNAL_ERROR', details: { message: 'line insert failed' } })
+    expect(mock.findCall('salary_run_employees', 'delete')).toBeDefined()
+    // The insert and the removal alike are held to the run being open: a run past review keeps its rows.
+    expect(mock.findCalls('salary_run_employees', 'setHeader')).toEqual([
+      ['x-accounted-salary-run-open', 'refuse'],
+      ['x-accounted-salary-run-open', 'refuse'],
+    ])
+    // Only the row as the add wrote it: one written to since keeps what was written.
+    expect(mock.findCalls('salary_run_employees', 'eq')).toEqual(
+      expect.arrayContaining([
+        ['id', SRE_ID],
+        ['company_id', COMPANY_ID],
+        ['updated_at', '2026-05-01T08:00:00Z'],
+      ]),
+    )
+  })
+
   it('attaches to a run whose pay lines are given without seeding a Grundlön line', async () => {
     mock.enqueue({ data: { id: RUN_ID, status: 'draft', external_pay_lines: true } })
     mock.enqueue({ data: MONTHLY_EMPLOYEE })
@@ -244,7 +276,7 @@ describe('followEmployeeSalaryInDraftRuns (crm#1337)', () => {
       ['company_id', COMPANY_ID],
       ['status', 'draft'],
     ])
-    expect(mock.findCall('salary_run_employees', 'update')).toEqual([{ monthly_salary: 32000 }])
+    expect(mock.findCall('salary_run_employees', 'update')).toEqual([{ monthly_salary: 32000, calculation_breakdown: null }])
     expect(mock.findCalls('salary_run_employees', 'eq')).toEqual([
       ['company_id', COMPANY_ID],
       ['employee_id', EMPLOYEE_ID],
@@ -271,6 +303,32 @@ describe('followEmployeeSalaryInDraftRuns (crm#1337)', () => {
     expect(result.ok).toBe(true)
     expect(mock.findCall('salary_run_employees', 'in')).toEqual(['salary_run_id', [RUN_ID]])
     expect(mock.findCall('salary_runs', 'select')).toEqual(['*'])
+  })
+
+  it('leaves a correction draft alone: it keeps the salary its month was paid', async () => {
+    mock.enqueue({ data: [{ id: RUN_ID, corrects_run_id: null }, { id: 'run-correction', corrects_run_id: 'run-paid' }] })
+    mock.enqueue({ data: [{ id: SRE_ID }] })
+    mock.enqueue({ data: null })
+
+    const result = await followEmployeeSalaryInDraftRuns(
+      supabase,
+      args(MONTHLY, { ...MONTHLY, monthly_salary: 32000 }),
+    )
+
+    expect(result.ok).toBe(true)
+    expect(mock.findCall('salary_run_employees', 'in')).toEqual(['salary_run_id', [RUN_ID]])
+  })
+
+  it('writes nothing when the only draft run is a correction', async () => {
+    mock.enqueue({ data: [{ id: 'run-correction', corrects_run_id: 'run-paid' }] })
+
+    const result = await followEmployeeSalaryInDraftRuns(
+      supabase,
+      args(MONTHLY, { ...MONTHLY, monthly_salary: 32000 }),
+    )
+
+    expect(result).toEqual({ ok: true, data: { salary_run_employee_ids: [] } })
+    expect(mock.findCall('salary_run_employees', 'update')).toBeUndefined()
   })
 
   it('writes nothing when every draft run has given pay lines', async () => {
@@ -601,9 +659,10 @@ describe('setRunEmployeeSalary', () => {
         employee: { salary_type: 'monthly', employment_type: 'employee' },
       },
     })
+    mock.enqueue({ data: [{ id: 'li-old', item_type: 'hourly_salary', description: 'Timlön' }] }) // rows the swap would take over: none
     mock.enqueue({ data: [{ id: 'li-old', item_type: 'hourly_salary' }] }) // base lines read
-    mock.enqueue({ data: null }) // Grundlön line insert
     mock.enqueue({ data: null }) // stale Timlön line delete
+    mock.enqueue({ data: null }) // Grundlön line insert
     mock.enqueue({ data: null }) // snapshot salary_type refresh
     mock.enqueue({ data: null }) // sre monthly_salary update
     mock.enqueue({ data: null }) // Grundlön line amount update
@@ -622,8 +681,8 @@ describe('setRunEmployeeSalary', () => {
     }
     const sreUpdates = mock.findCalls('salary_run_employees', 'update').map((a) => a[0])
     expect(sreUpdates).toEqual([
-      { salary_type: 'monthly', monthly_salary: 30000 },
-      { monthly_salary: 30000 },
+      { salary_type: 'monthly', monthly_salary: 30000, calculation_breakdown: null },
+      { monthly_salary: 30000, calculation_breakdown: null },
     ])
     expect(mock.findCalls('salary_line_items', 'in').at(-1)).toEqual(['item_type', ['hourly_salary']])
     expect(mock.findCall('salary_line_items', 'insert')?.[0]).toMatchObject({
@@ -655,6 +714,79 @@ describe('setRunEmployeeSalary', () => {
     expect(mock.findCalls('salary_line_items', 'insert')).toHaveLength(0)
   })
 
+  it('refuses by name, on a dry run too, a Timlön row typed as mertid once the employee is paid by the hour, and writes nothing', async () => {
+    for (const dryRun of [true, false]) {
+      mock = createQueuedMockSupabase()
+      supabase = mock.supabase as unknown as SupabaseClient
+      mock.enqueue({ data: { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 6 } })
+      // The run row was made while the employee was paid monthly; the payslip has its
+      // Grundlön row and a Timlön row typed as mertid, 10 h x 200 kr.
+      mock.enqueue({
+        data: { ...SRE_ROW, hours_worked: null, employee: { salary_type: 'hourly', employment_type: 'employee' } },
+      })
+      mock.enqueue({
+        data: [
+          { id: 'li-base', item_type: 'monthly_salary', description: 'Grundlön' },
+          { id: 'li-mertid', item_type: 'hourly_salary', description: 'Mertid' },
+        ],
+      })
+
+      const result = await setRunEmployeeSalary(supabase, {
+        companyId: COMPANY_ID,
+        salaryRunId: RUN_ID,
+        employeeId: EMPLOYEE_ID,
+        hoursWorked: 120,
+        dryRun,
+      })
+
+      expect(result).toMatchObject({
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        details: { reason: 'pay_type_swap_takes_over_line', salary_line_item_ids: ['li-mertid'] },
+      })
+      if (!result.ok) expect(String(result.details?.message)).toContain('Raden Mertid är Timlön')
+      expect(mock.findCalls('salary_run_employees', 'update')).toHaveLength(0)
+      expect(mock.findCalls('salary_line_items', 'insert')).toHaveLength(0)
+      expect(mock.findCalls('salary_line_items', 'update')).toHaveLength(0)
+      expect(mock.findCalls('salary_line_items', 'delete')).toHaveLength(0)
+    }
+  })
+
+  it('refuses by name a Grundlön row typed on top of hourly pay once the employee is paid monthly', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 6 } })
+    mock.enqueue({
+      data: {
+        ...SRE_ROW,
+        salary_type: 'hourly',
+        monthly_salary: 0,
+        hours_worked: 160,
+        employee: { salary_type: 'monthly', employment_type: 'employee' },
+      },
+    })
+    mock.enqueue({
+      data: [
+        { id: 'li-base', item_type: 'hourly_salary', description: 'Timlön' },
+        { id: 'li-fixed', item_type: 'monthly_salary', description: 'Fast tillägg' },
+      ],
+    })
+
+    const result = await setRunEmployeeSalary(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      employeeId: EMPLOYEE_ID,
+      monthlySalary: 30000,
+    })
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      details: { reason: 'pay_type_swap_takes_over_line', salary_line_item_ids: ['li-fixed'] },
+    })
+    expect(mock.findCalls('salary_run_employees', 'update')).toHaveLength(0)
+    expect(mock.findCalls('salary_line_items', 'update')).toHaveLength(0)
+    expect(mock.findCalls('salary_line_items', 'delete')).toHaveLength(0)
+  })
+
   it('still refuses hours on an employee who is paid monthly now, even with a stale hourly snapshot', async () => {
     mock.enqueue({ data: { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 6 } })
     mock.enqueue({
@@ -672,6 +804,43 @@ describe('setRunEmployeeSalary', () => {
       expect(result.code).toBe('SALARY_RUN_SALARY_FIELD_MISMATCH')
       expect(result.details).toEqual({ salary_type: 'monthly' })
     }
+  })
+
+  it("sets the monthly salary on a correction's payslip paid monthly, the employee paid by the hour since, without moving it to hourly pay", async () => {
+    // The payslip is copied from the paid run, with the pay type that month was paid on.
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 3, corrects_run_id: 'run-paid' } })
+    mock.enqueue({ data: { ...SRE_ROW, hours_worked: null, employee: { salary_type: 'hourly', employment_type: 'employee' } } })
+    mock.enqueue({ data: null }) // sre update
+    mock.enqueue({ data: null }) // Grundlön line amount update
+
+    const result = await setRunEmployeeSalary(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      employeeId: EMPLOYEE_ID,
+      monthlySalary: 36000,
+    })
+
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.data).toMatchObject({ salary_type: 'monthly', previous_monthly_salary: 35000, monthly_salary: 36000 })
+    expect(mock.findCalls('salary_run_employees', 'update').map((a) => a[0])).toEqual([{ monthly_salary: 36000, calculation_breakdown: null }])
+    expect(mock.findCalls('salary_line_items', 'insert')).toHaveLength(0)
+    expect(mock.findCalls('salary_line_items', 'delete')).toHaveLength(0)
+  })
+
+  it("refuses hours on a correction's payslip paid monthly, the employee paid by the hour since", async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 3, corrects_run_id: 'run-paid' } })
+    mock.enqueue({ data: { ...SRE_ROW, hours_worked: null, employee: { salary_type: 'hourly', employment_type: 'employee' } } })
+
+    const result = await setRunEmployeeSalary(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      employeeId: EMPLOYEE_ID,
+      hoursWorked: 160,
+    })
+
+    expect(result).toMatchObject({ ok: false, code: 'SALARY_RUN_SALARY_FIELD_MISMATCH', details: { salary_type: 'monthly' } })
+    expect(mock.findCalls('salary_run_employees', 'update')).toHaveLength(0)
+    expect(mock.findCalls('salary_line_items', 'insert')).toHaveLength(0)
   })
 
   it('rejects hours_worked on a monthly row', async () => {
@@ -818,12 +987,45 @@ describe('setRunEmployeeSalary', () => {
       'salary_run_employees',
       'salary_line_items',
     ])
-    expect(mock.findCall('salary_run_employees', 'update')?.[0]).toEqual({ hours_worked: 160.33 })
+    // Entered, so never read as the calendar's sum (entered-hours-warnings.ts).
+    expect(mock.findCall('salary_run_employees', 'update')?.[0]).toEqual({
+      hours_worked: 160.33,
+      hours_worked_from_calendar: false,
+      calculation_breakdown: null,
+    })
     expect(mock.findCall('salary_line_items', 'update')?.[0]).toEqual({
       amount: 33749.47,
       quantity: 160.33,
       unit_price: 210.5,
     })
+  })
+
+  it('writes the hours as before while hours_worked_from_calendar does not exist yet', async () => {
+    // The code can reach production before its migration: PostgREST refuses
+    // the unknown column (PGRST204), and that write wrote nothing.
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft', period_year: 2026, period_month: 6 } })
+    mock.enqueue({ data: { ...SRE_ROW, salary_type: 'hourly', monthly_salary: 0, hours_worked: null } })
+    mock.enqueue({ data: [] }) // no calendar days
+    mock.enqueue({ data: { hourly_rate: 210.5 } }) // employees.hourly_rate
+    mock.enqueue({
+      data: null,
+      error: { code: 'PGRST204', message: "Could not find the 'hours_worked_from_calendar' column of 'salary_run_employees' in the schema cache" },
+    })
+    mock.enqueue({ data: null }) // the same write without the column
+    mock.enqueue({ data: { calculation_params: null, updated_at: '2026-06-01T00:00:00Z' } }) // the run's record: none
+    mock.enqueue({ data: null }) // hourly_salary line update
+
+    const result = await setRunEmployeeSalary(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      employeeId: EMPLOYEE_ID,
+      hoursWorked: 160,
+    })
+    expect(result.ok).toBe(true)
+    expect(mock.findCalls('salary_run_employees', 'update').map((call) => call[0])).toEqual([
+      { hours_worked: 160, hours_worked_from_calendar: false, calculation_breakdown: null },
+      { hours_worked: 160, calculation_breakdown: null },
+    ])
   })
 
   it('dry-run for hours resolves the change without writing', async () => {

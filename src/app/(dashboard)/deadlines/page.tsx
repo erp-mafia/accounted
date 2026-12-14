@@ -14,6 +14,7 @@ import { HelpPopover } from '@/components/ui/help-popover'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { DeadlineListSkeleton } from '@/components/deadlines/DeadlineListSkeleton'
+import { FyllnadsinbetalningEstimateCard } from '@/components/deadlines/FyllnadsinbetalningEstimateCard'
 import { LoadError } from '@/components/ui/empty-state'
 import {
   DropdownMenu,
@@ -546,6 +547,8 @@ export default function DeadlinesPage() {
             : ''}.
         </AttnLine>
       ) : null}
+
+      {settings?.fyllnadsinbetalning_enabled ? <FyllnadsinbetalningEstimateCard /> : null}
 
       {loadFailed && deadlines.length === 0 ? (
         <LoadError

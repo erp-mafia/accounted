@@ -131,9 +131,20 @@ Rejected: relieving 2920/2940 on every payout (debit 2920 per derived row). It i
 ## Decision 11: data model
 
 - Derived rows keep `item_type 'vacation'` (semester on the payslip, in Fora, in the account map) and get a new provenance value, `calculation_source = 'vacation_pay'`, allowed by a new CHECK only on `item_type 'vacation'`. NULL stays manual and `vacation_compensation` keeps its meaning.
-- Quantity is NULL on derived rows: the vacation ledger and the payslip's `vacation_days_taken` count vacation quantities, and the days are already on the operator's line. The description and the calculation breakdown carry every input (days, rate, månadslön, dagslön, base, earned days, year).
+- Quantity is NULL on the derived pay rows: the vacation ledger and the payslip's `vacation_days_taken` count vacation quantities, and the days are on a line of their own, the operator's or the one derived from the calendar (Decision 12). The description and the calculation breakdown carry every input (days, rate, månadslön, dagslön, base, earned days, year).
 - `isCalculatedLine` treats the provenance as engine-owned, so the line commands refuse to edit or delete the rows from every door (dashboard, v1, MCP).
 - Rejected: new item types (`semestertillagg`, `semesterlon`). They need a CHECK, an account, an AGI, a Fora and a role entry each, and every reader of vacation rows would have to learn them, for no difference in what is paid.
+
+## Decision 12: vacation in the payroll calendar becomes a days line (2026-12-13)
+
+An employee reports vacation through their own login, the employer approves it into the calendar (`salary_absence_days`, `absence_type 'vacation'`), and the calculation writes one days line with the dates, quantity = days and amount 0, then prices it by Decisions 2 to 7 as if the operator had typed it. The counting is `src/lib/salary/register-vacation-days.ts`. Statute re-read on riksdagen.se 2026-12-13.
+
+- 3 a §: whole days, so a calendar row is one day and hours below a scheduled day are refused when the day is registered. Saturdays, Sundays, public holidays, Midsummer, Christmas and New Year's Eve count as no day. A weekend worker's weekend days (9 § tredje stycket) are never counted on a guess. Approving a report registers weekdays only, as for every other absence, so the report form asks weekend workers to say so in the note and the operator adds a line; weekend days registered on purpose (`include_weekends`) count as no day, with a warning.
+- 12 a §: a whole week off at fewer than five days a week is the work week, also when two runs share the week. A week with a public holiday and more reported weekdays than the work week is refused, since the calendar does not say which day is free. A part of a week counts as registered, with a warning to check that they are working days.
+- 15 §: vacation and other absence on one date is refused by name. Late absence on a day an earlier run counted as vacation gives a warning with both ways out: a correction of that run, or the late absence removed.
+- 4 and 7 §§: more paid days than the vacation balance holds gives a warning with the days and what is left, not a refusal, because the balance is only as complete as the opening balance.
+- The days draw on the paid pool; under `semesterersattning` they are unpaid (Decision 7). Saved, unpaid and förskott days stay on a typed line.
+- Rejected: weighting a row by its hours as other absence is. The hours are fixed at approval, so a schedule changed before the payroll run turned whole days into fractions.
 
 ## Open questions (not settled by the law)
 

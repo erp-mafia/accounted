@@ -2,7 +2,8 @@
  * The NE-bilaga sida 2 rutor after R29 that the year-end preview fills and
  * that carry a fält code (SKV 2161; the same codes in the 2025P4 and 2026P4
  * field tables, official-ne-fields.json), in the form's order. The sums R33,
- * R35 and R42 have no code; R15-R28 and R44-R48 are not computed.
+ * R35 and R42 have no code; R15-R28 and R44-R46 are not computed, and the
+ * result R47 or R48, which leaves them out, is shown but never filed.
  *
  * The SRU file carries one of these only when the owner has confirmed its
  * figure and the figure has not moved since (lib/bokslut/enskild-firma/

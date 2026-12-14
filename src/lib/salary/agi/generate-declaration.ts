@@ -913,6 +913,16 @@ async function buildRunDeclarationRows(
     }
     return parsed.data
   })
+  // The roster read has no order: Postgres returns the rows as its plan
+  // meets them, and the individuppgifter follow the rows into the XML and the
+  // snapshot. Ordered by FK570 instead (one per employee of the company, the
+  // same on every correction), so the same run always gives the same
+  // declaration (storedDeclarationMatches).
+  parsedRows.sort(
+    (a, b) =>
+      (a.employee?.specification_number ?? 0) - (b.employee?.specification_number ?? 0) ||
+      a.employee_id.localeCompare(b.employee_id),
+  )
 
   // The förmånsvärde Skatteverket gets is the value AFTER what the employee
   // paid for the benefit, the same value the engine taxed
@@ -1120,11 +1130,13 @@ async function buildRunDeclarationRows(
     // something; a tax-free traktamente alone is reported, as FK051). This yields a clean
     // HU-only nolldeklaration for a full nollkörning, and omits zero-paid
     // employees in a mixed run. Borttag (removed) tombstones are always kept.
+    // A negative tax is kept too: generateAGIXml refuses it (FK001 cannot be
+    // negative), where dropping it would leave it in FK497 with no IU.
     .filter(
       (e) =>
         e.removed === true ||
         (e.grossSalary ?? 0) > 0 ||
-        (e.taxWithheld ?? 0) > 0 ||
+        (e.taxWithheld ?? 0) !== 0 ||
         e.benefitCar !== undefined ||
         (e.benefitFuel ?? 0) > 0 ||
         e.benefitOther !== undefined ||

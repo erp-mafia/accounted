@@ -25,6 +25,7 @@ import { getBasLoadedByNumber } from '@/lib/bookkeeping/bas-lazy'
 import {
   CARD_LEDGER_ORDER,
   isCardLedgerAccount,
+  OFFERED_CARD_LEDGERS,
   suggestCardLedger,
   type CardLedgerUsage,
 } from '@/lib/cash-accounts/card-ledger'
@@ -86,8 +87,6 @@ const ISSUER_MARK: Partial<Record<CardIssuer, string>> = {
   swedbank: 'Swedbank',
 }
 
-/** The ledgers the picker offers: the four 289x accounts and the first kontokredit. */
-const OFFERED_LEDGERS = CARD_LEDGER_ORDER.slice(0, 5)
 
 interface LedgerState {
   /** Ledger to the name of the cash account that holds it. */
@@ -128,7 +127,8 @@ async function loadLedgerUsage(): Promise<LedgerUsage> {
       `/api/bookkeeping/account-balances?accounts=${used.join(',')}&as_of=${todayIsoStockholm()}`,
     )
     if (balancesRes.ok) {
-      const rows = ((await balancesRes.json()).data ?? []) as { account_number: string; balance: number }[]
+      // balance null: no fiscal year holds today, so the sentence names no saldo.
+      const rows = ((await balancesRes.json()).data ?? []) as { account_number: string; balance: number | null }[]
       for (const row of rows) {
         if (usage[row.account_number]) usage[row.account_number].balance = Number(row.balance) || 0
       }
@@ -200,7 +200,7 @@ export default function AddCardAccountDialog({
   }
 
   const offered = useMemo(() => {
-    const list = [...OFFERED_LEDGERS]
+    const list = [...OFFERED_CARD_LEDGERS]
     if (ledger && !list.includes(ledger)) list.push(ledger)
     return list
   }, [ledger])

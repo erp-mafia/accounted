@@ -85,7 +85,7 @@ describe('readSIEFileOpeningBalance', () => {
   const queued = createQueuedMockSupabase()
   beforeEach(() => queued.reset())
 
-  it('reads the latest completed import of the year within the company', async () => {
+  it('reads the latest completed import of the year within the company, never a mailed file\'s', async () => {
     queued.enqueue({ data: [{ id: 'import-1', filename: '2019.SE', manifest }] })
     const file = await readSIEFileOpeningBalance(queued.supabase as never, 'company-1', 'period-1')
     expect(file?.lines).toHaveLength(3)
@@ -94,6 +94,8 @@ describe('readSIEFileOpeningBalance', () => {
       ['fiscal_period_id', 'period-1'],
       ['job_kind', 'import'],
       ['job_state', 'completed'],
+      // A register's daily file books no ingående balans and would stand in front of the year's own file.
+      ['mailed_file', false],
     ])
     expect(queued.findCall('sie_imports', 'order')).toEqual(['created_at', { ascending: false }])
   })

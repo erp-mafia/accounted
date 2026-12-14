@@ -34,6 +34,10 @@ export async function hasPendingSIEBankSweep(supabase: SupabaseClient, companyId
     .eq('company_id', companyId)
     .eq('job_state', 'completed')
     .eq('job_kind', 'import')
+    // A mailed SIE file's sweep pairs only its own accounts and days, after
+    // the migrated books' end as a rule: a register mailing every day would
+    // hold the previous-system rows back each day it sweeps.
+    .eq('mailed_file', false)
     .gte('imported_at', since)
   if (error) throw new Error(`sie_imports read failed: ${error.message}`)
   return ((data ?? []) as Array<{ bank_sweep: { state?: string } | null }>).some((row) => isBankSweepPending(row.bank_sweep))

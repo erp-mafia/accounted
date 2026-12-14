@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { ACCOUNT_TO_BOX, BOX_LABELS, isDeclarationVatAccount, vmbSoldGoodsAccount, type MomsBox } from '@/lib/vat/moms-box-mapping'
+import { ACCOUNT_TO_BOX, BOX_LABELS, isDeclarationVatAccount, isRevenueAccountReadByNumber, vmbSoldGoodsAccount, type MomsBox } from '@/lib/vat/moms-box-mapping'
 import { isAccountVatBox, isVatBoxAccount, vatBoxRutaMapping } from '@/lib/vat/account-vat-box'
 import {
   defaultRateForVatTreatment,
@@ -82,6 +82,19 @@ export function resolveEffectiveVatRate(row: VatAccountClassificationRow): numbe
 export function isUnclassifiedRevenueAccount(row: VatAccountClassificationRow): boolean {
   if (accountClassOf(row) !== 3 || isAccountVatTreatment(row.default_vat_treatment)) return false
   return resolveEffectiveVatRate(row) === null
+}
+
+/**
+ * Whether a class 3 account needs a momskod before the declaration can read
+ * it: no momskod, no momssats (configured, or inferred from its number and
+ * name), not summed by its number and not an account without omsättning. The
+ * account's half of revenueAccountsWithoutRuta, which adds the period's
+ * balance: the same resolution fetchDynamicVatAccounts runs, for a caller
+ * that holds the kontoplan and no period (the import's mapping step, the
+ * import result of the books act).
+ */
+export function revenueAccountNeedsVatCode(row: VatAccountClassificationRow): boolean {
+  return isUnclassifiedRevenueAccount(row) && !isRevenueAccountReadByNumber(row.account_number)
 }
 
 /**
@@ -172,17 +185,28 @@ export async function fetchDynamicVatAccounts(
   supabase: SupabaseClient,
   companyId: string,
 ): Promise<DynamicVatAccounts> {
-  const rows = await fetchAllRows<DynamicVatAccountRow>(
+  return dynamicVatAccountsFromRows(await fetchDynamicVatAccountRows(supabase, companyId))
+}
+
+/**
+ * The kontoplan rows fetchDynamicVatAccounts classifies, for a caller that
+ * classifies the kontoplan as a change it judges will leave it (an SIE
+ * import's reviewed momskoder).
+ */
+export async function fetchDynamicVatAccountRows(
+  supabase: SupabaseClient,
+  companyId: string,
+): Promise<DynamicVatAccountRow[]> {
+  return fetchAllRows<DynamicVatAccountRow>(
     ({ from, to }) => supabase.from('chart_of_accounts')
       .select('account_number, account_name, account_class, default_vat_rate, default_vat_treatment, vat_box')
       .eq('company_id', companyId)
       // Class 2 rides along for the 26xx momsruta override (vat_box); every
-      // other class-2 row is dropped in the loop below.
+      // other class-2 row is dropped in dynamicVatAccountsFromRows.
       .in('account_class', [2, 3, 4, 5, 6])
       .order('account_number', { ascending: true })
       .range(from, to),
   )
-  return dynamicVatAccountsFromRows(rows)
 }
 
 /**

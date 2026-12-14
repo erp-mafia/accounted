@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { buildSystemdokumentation, loadSystemdokumentationFacts, type SystemdokumentationFacts } from '../systemdokumentation'
-import { CASH_PARTIAL_PAYMENT_RULE, COUNTERPARTY_SETOFF_RULE, EU_GOODS_REGISTRATION_DATE_RULE, KONTANTMETOD_CUTOFF_RULES, KONTANTMETOD_EU_GOODS_RULE, SUPPLIER_INVOICE_ROUNDING_RULES, VOUCHER_SERIES_RULES } from '../system-rules'
+import { CASH_PARTIAL_PAYMENT_RULE, COUNTERPARTY_SETOFF_RULE, EU_GOODS_REGISTRATION_DATE_RULE, KONTANTMETOD_CUTOFF_RULES, KONTANTMETOD_EU_GOODS_RULE, ROUNDED_INVOICE_TOTAL_RULE, SUPPLIER_INVOICE_ROUNDING_RULES, VOUCHER_SERIES_RULES } from '../system-rules'
 
 vi.mock('@/lib/branding/service', () => ({
   getBranding: () => ({ appName: 'Accounted', appUrl: 'https://app.accounted.se' }),
@@ -216,6 +216,8 @@ describe('buildSystemdokumentation', () => {
     const byTitle = Object.fromEntries(r.behandlingsregler.map((x) => [x.rubrik, x.text]))
     expect(byTitle['Öresavrundning på leverantörsfakturor']).toBe(SUPPLIER_INVOICE_ROUNDING_RULES.val)
     expect(byTitle['Öresavrundning på kundfakturor']).toContain('avstängd')
+    // A total rounded before it came here is booked the same way whatever the setting.
+    expect(byTitle['Öresavrundning på kundfakturor']).toContain(ROUNDED_INVOICE_TOTAL_RULE)
     // #3440: the kontantmetoden year end is årsomföring per invoice, no vändning.
     expect(byTitle['Bokslut enligt kontantmetoden']).toBe(KONTANTMETOD_CUTOFF_RULES)
     expect(byTitle['Bokslut enligt kontantmetoden']).toContain('Ingen vändning bokförs.')
@@ -224,7 +226,8 @@ describe('buildSystemdokumentation', () => {
 
     const withAutoLock = buildSystemdokumentation(facts({ settings: { ...facts().settings!, ore_rounding: true, auto_lock_period_days: 45 } }))
     const t2 = Object.fromEntries(withAutoLock.behandlingsregler.map((x) => [x.rubrik, x.text]))
-    expect(t2['Öresavrundning på kundfakturor']).toContain('3740')
+    expect(t2['Öresavrundning på kundfakturor']).toContain('avrundar fakturabeloppet till hel krona; skillnaden bokförs på 3740')
+    expect(t2['Öresavrundning på kundfakturor']).toContain(ROUNDED_INVOICE_TOTAL_RULE)
     // The nightly job locks calendar months (lib/company/auto-lock.ts), whatever the moms period.
     expect(t2['Automatisk låsning']).toBe('Låsdatumet flyttas fram automatiskt 45 dagar efter varje kalendermånads slut.')
   })

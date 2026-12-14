@@ -56,6 +56,10 @@ function untilAborted<T>(): Promise<T> {
 function database(rows: ReturnType<typeof fixture>['rows'], work: InvoiceCompletionWork) {
   const receipts = new Map<string, { status: string; headerUpdated: boolean; eventId: string | null }>()
   const state = { blockWins: true, loseReply: false, concurrent: false, discoveryMs: 0, slowCandidates: false, gaveUp: false,
+    // What the database answers instead: discovery (enqueue) or the candidate query fails with this error, or
+    // discovery is never answered until aborted.
+    discoveryError: null as { code: string; message: string } | null, discoveryHangs: false, claimHangs: false,
+    candidatesError: null as { code: string; message: string } | null,
     // The company's chart, account number to name; unreadable with `chartError`, unanswered until aborted with `slowChart`.
     chart: {} as Record<string, string>, chartError: null as string | null, slowChart: false }
   /** Each read of the chart, as asked: the company and the accounts. */
@@ -67,11 +71,20 @@ function database(rows: ReturnType<typeof fixture>['rows'], work: InvoiceComplet
       async then(onFulfilled: (v: unknown) => unknown, onRejected: (e: unknown) => unknown) {
         try {
           let data: unknown
+          let error: unknown = null
           if (name === 'block_invoice_completion_work') data = state.blockWins
-          else if (name === 'enqueue_invoice_completion_work') { vi.setSystemTime(Date.now() + state.discoveryMs); data = 1 }
-          else if (name === 'claim_invoice_completion_work') data = (args.p_exclude as string[]).length ? null : work
+          else if (name === 'enqueue_invoice_completion_work') {
+            if (state.discoveryHangs) data = await new Promise((_resolve, reject) => signal!.addEventListener('abort', () => reject(signal!.reason), { once: true }))
+            else if (state.discoveryError) error = state.discoveryError
+            else { vi.setSystemTime(Date.now() + state.discoveryMs); data = 1 }
+          }
+          else if (name === 'claim_invoice_completion_work') {
+            if (state.claimHangs) data = await new Promise((_resolve, reject) => signal!.addEventListener('abort', () => reject(signal!.reason), { once: true }))
+            else data = (args.p_exclude as string[]).length ? null : work
+          }
           else if (name === 'load_invoice_completion_candidates') {
-            if (state.slowCandidates) data = await new Promise((_resolve, reject) => signal!.addEventListener('abort', () => reject(signal!.reason), { once: true }))
+            if (state.candidatesError) error = state.candidatesError
+            else if (state.slowCandidates) data = await new Promise((_resolve, reject) => signal!.addEventListener('abort', () => reject(signal!.reason), { once: true }))
             else data = args.p_mapped_only ? [] : rows.filter(r => !receipts.has(r.id))
           } else if (name === 'save_invoice_completion_page') {
             work.next_page = args.p_next_page as number | null
@@ -88,7 +101,7 @@ function database(rows: ReturnType<typeof fixture>['rows'], work: InvoiceComplet
               data = await new Promise((_resolve, reject) => signal!.addEventListener('abort', () => reject(signal!.reason), { once: true }))
             } else data = receipt
           }
-          return onFulfilled({ data, error: null })
+          return onFulfilled({ data, error })
         } catch (error) { return onRejected(error) }
       },
     }
@@ -135,7 +148,7 @@ describe('resumable invoice completion', () => {
   it('aborts a slow candidate query before contacting a provider', async () => {
     const { work, rows } = fixture(); const db = database(rows, work); db.state.slowCandidates = true
     const run = completeInvoiceCompletionWork(db.supabase, work, Date.now() + 120_000)
-    await vi.advanceTimersByTimeAsync(8000)
+    await vi.advanceTimersByTimeAsync(10_000)
     expect((await run).budgetReachedAt).toBe('candidate-selection')
     expect(resolve).not.toHaveBeenCalled()
   })
@@ -154,7 +167,7 @@ describe('resumable invoice completion', () => {
   it('recovers a committed receipt when the persistence response is lost', async () => {
     const { work, rows } = fixture(); const db = database(rows.slice(0, 1), work); db.state.loseReply = true
     const run = completeInvoiceCompletionWork(db.supabase, work, Date.now() + 120_000)
-    await vi.advanceTimersByTimeAsync(8000)
+    await vi.advanceTimersByTimeAsync(10_000)
     expect(await run).toMatchObject({ completed: 1, historyAppended: 1, uncertain: 0, failed: 0 })
     expect(db.rpc.mock.calls.filter(c => c[0] === 'finish_invoice_completion')).toHaveLength(1)
   })
@@ -235,6 +248,53 @@ describe('resumable invoice completion', () => {
   })
 })
 
+
+describe('a statement the database cancels is its error, never the run out of time', () => {
+  const timeout = { code: '57014', message: 'canceling statement due to statement timeout' }
+  it('still works the companies already due when discovery fails, and logs the code', async () => {
+    const { work, rows } = fixture(); const db = database(rows, work)
+    db.state.discoveryError = timeout
+    logError.mockClear()
+    const result = await runInvoiceCompletion(db.supabase, Date.now() + 240_000)
+    expect(result).toMatchObject({ discoveryFailed: '57014', budgetReachedAt: null, companies: 1, completed: 2 })
+    expect(db.rpc.mock.calls.map(c => c[0])).toContain('claim_invoice_completion_work')
+    expect(logError).toHaveBeenCalledWith('invoice completion discovery failed; the companies already due are still worked',
+      expect.objectContaining({ code: '57014', message: expect.stringContaining('statement timeout') }), { code: '57014' })
+  })
+  it('keeps the database\'s own code when discovery fails for another reason', async () => {
+    const { work, rows } = fixture(); const db = database(rows, work)
+    db.state.discoveryError = { code: '42501', message: 'permission denied for function enqueue_invoice_completion_work' }
+    expect(await runInvoiceCompletion(db.supabase, Date.now() + 240_000)).toMatchObject({ discoveryFailed: '42501', companies: 1 })
+  })
+  it.each([['with most of the run left', 240_000], ['started just before the last claim', 25_000]])(
+    'fails the run when a claim gets no answer within its query budget, %s', async (_when, budget) => {
+      const { work, rows } = fixture(); const db = database(rows, work)
+      db.state.claimHangs = true
+      const run = runInvoiceCompletion(db.supabase, Date.now() + budget)
+      const failed = expect(run).rejects.toMatchObject({ name: 'ExecutionBudgetExceeded', stage: 'claim_invoice_completion_work' })
+      await vi.advanceTimersByTimeAsync(10_000)
+      await failed
+    })
+  it('works them too when discovery gets no answer within its query budget while the run has time', async () => {
+    const { work, rows } = fixture(); const db = database(rows, work)
+    db.state.discoveryHangs = true
+    const run = runInvoiceCompletion(db.supabase, Date.now() + 240_000)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await run).toMatchObject({ discoveryFailed: 'ExecutionBudgetExceeded', budgetReachedAt: null, companies: 1, completed: 2 })
+  })
+  it('fails a company whose query the database cancels, loudly and for an hour, instead of yielding it to the next run', async () => {
+    const { work, rows } = fixture(); const db = database(rows, work)
+    db.state.candidatesError = timeout
+    logError.mockClear()
+    expect(await completeInvoiceCompletionWork(db.supabase, work, Date.now() + 120_000))
+      .toMatchObject({ companiesFailed: 1, budgetReachedAt: null, completed: 0 })
+    expect(logError).toHaveBeenCalledWith('invoice completion company interrupted', expect.objectContaining({
+      companyId: work.company_id, stage: 'candidate-selection', error: expect.stringContaining('statement timeout'),
+    }))
+    expect(db.rpc.mock.calls.find(([name]) => name === 'release_invoice_completion_work')?.[1]?.p_retry_seconds).toBe(3600)
+    expect(resolve).not.toHaveBeenCalled()
+  })
+})
 
 describe('a row read off the invoice\'s own voucher (Björn Lundén)', () => {
   /**
@@ -331,7 +391,7 @@ describe('a row read off the invoice\'s own voucher (Björn Lundén)', () => {
     detail.mockResolvedValueOnce(unnamed())
 
     const run = completeInvoiceCompletionWork(db.supabase, work, Date.now() + 120_000)
-    await vi.advanceTimersByTimeAsync(8000)
+    await vi.advanceTimersByTimeAsync(10_000)
     expect(await run).toMatchObject({ completed: 0, companiesFailed: 0, deferred: 1, budgetReachedAt: 'account-names' })
     expect(written(db)).toEqual([])
     // A yield, as for any query out of time: released with no delay, for the next run.

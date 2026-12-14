@@ -22,9 +22,14 @@ interface CompanyInfoFormProps {
    * sandbox); without it the row is the plain locked field.
    */
   onWrongCompany?: () => void
+  /**
+   * The register's säte when the last save stored another one
+   * (lib/company/registered-office-warning.ts); the row says so under the field.
+   */
+  registeredOfficeInRegister?: string | null
 }
 
-export function CompanyInfoForm({ settings, companyOrgNumber, onWrongCompany }: CompanyInfoFormProps) {
+export function CompanyInfoForm({ settings, companyOrgNumber, onWrongCompany, registeredOfficeInRegister }: CompanyInfoFormProps) {
   const t = useTranslations('settings_company')
   // Fixed once the company has a valid number on either stored copy: the
   // rule the save applies (lib/company/org-number-rule.ts). A saved fill-in
@@ -140,6 +145,16 @@ export function CompanyInfoForm({ settings, companyOrgNumber, onWrongCompany }: 
             name="registered_office"
             defaultValue={settings.registered_office || ''}
           />
+          {/* Saved, and said: the typed säte is kept, the register's is named
+              so the person checks it before the annual report prints it. */}
+          {registeredOfficeInRegister && (
+            <SettingsRowNote className="basis-full">
+              {/* It appears after the save: a status, so a screen reader says it. */}
+              <span role="status">
+                {t('registered_office_register_differs', { registry: registeredOfficeInRegister })}
+              </span>
+            </SettingsRowNote>
+          )}
         </SettingsRow>
       )}
       <SettingsRow label={t('phone_label')} htmlFor="phone" align="baseline">

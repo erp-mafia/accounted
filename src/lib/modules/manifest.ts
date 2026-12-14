@@ -395,7 +395,8 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     // expense_claims.employee_id references employees: a claim belongs to an employee.
     dependsOn: ['payroll'],
     layer: 'process',
-    uses: ['transactions', 'vat'],
+    // An employee's utlägg is paid through the bank like a salary (lib/expenses/bank-payment.ts).
+    uses: ['payments', 'transactions', 'vat'],
     libFolders: ['expenses', 'mileage'],
     operationPrefixes: ['expense-claims', 'mileage-trips'],
     v1Segments: ['expense-claims', 'mileage-trips'],
@@ -624,7 +625,9 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
       'Bringing books in: SIE and bank file import, migration from other accounting systems, and onboarding of existing books.',
     dependsOn: [],
     layer: 'composite',
-    uses: ['bank-feed', 'invoicing', 'parties', 'skatteverket', 'transactions', 'vat'],
+    // payroll: the employee register import (lib/import/employees) checks and
+    // seals personnummer and reads tax columns the way the employee commands do.
+    uses: ['bank-feed', 'invoicing', 'parties', 'payroll', 'skatteverket', 'transactions', 'vat'],
     libFolders: ['import', 'providers', 'onboarding-books'],
     operationPrefixes: ['imports'],
     v1Segments: ['imports'],

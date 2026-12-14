@@ -1,6 +1,7 @@
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { chartAccountNamesLoader } from '@/lib/bookkeeping/chart-vat-treatments'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
+import { withAllLines } from '@/lib/bookkeeping/entry-lines'
 import { RECORD_KIND_DETAIL_SCOPES, scopeSatisfied, type ApiKeyScope } from '@/lib/auth/scope-catalog'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { DOCUMENT_TEXT_NOTICE, fenceDocumentText, fenceNullable } from '@/lib/arkiv/untrusted'
@@ -593,8 +594,9 @@ async function ledgerPart(
 
 const JE_HEADER_COLUMNS = 'id, voucher_series, voucher_number, entry_date, description'
 // The lines ride along in the same read, as in the v1 GET of a verifikat.
+const JE_LINE_COLUMNS = 'id, account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency, sort_order'
 const JE_LEDGER_COLUMNS =
-  'id, voucher_series, voucher_number, entry_date, description, status, reverses_id, reversed_by_id, correction_of_id, lines:journal_entry_lines(id, account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency, sort_order)'
+  `id, voucher_series, voucher_number, entry_date, description, status, reverses_id, reversed_by_id, correction_of_id, lines:journal_entry_lines(${JE_LINE_COLUMNS})`
 
 /**
  * A verifikat as a record. `ledger` (the key holds the journal_entry detail
@@ -611,7 +613,11 @@ async function journalEntryRecord(supabase: SupabaseClient, companyId: string, j
     .maybeSingle()
   if (error) throw dbError(error)
   if (!entry) return null
-  const lineRows = (opts.ledger ? ((entry as unknown as { lines?: JournalEntryLineRow[] | null }).lines ?? []) : [])
+  // All of them: an agent corrects a verifikat by sending back the lines it read here.
+  const ledgerLines = opts.ledger
+    ? (await withAllLines(supabase, entry as unknown as { id: string; lines?: JournalEntryLineRow[] | null }, JE_LINE_COLUMNS)).lines
+    : null
+  const lineRows = (ledgerLines ?? [])
     .slice()
     .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   const [names, { data: docs, error: docError }] = await Promise.all([

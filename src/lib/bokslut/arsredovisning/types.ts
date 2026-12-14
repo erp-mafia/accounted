@@ -415,6 +415,12 @@ export interface ArsredovisningData {
      *  for a year read from an SIE balance file (balance-file-equity.ts).
      *  Absent when none are stated. */
     previous_year_equity_movements?: PreviousYearEquityMovements
+    /** K2 only: the comparison figures the person stated in place of the
+     *  books', by K2 concept, whole kronor as printed, a cost negative
+     *  (comparison-figures.ts). The statements' comparison column prints
+     *  them. Absent when none are stated, so the content hash of every other
+     *  report is unchanged. */
+    comparison_figures?: Record<string, number>
     confirmations: {
       long_term_debt_over_five_years: boolean
       securities_pledged: boolean

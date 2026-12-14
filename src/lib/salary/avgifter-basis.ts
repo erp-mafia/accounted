@@ -3,9 +3,8 @@ import { agiReportingPeriod } from '@/lib/salary/agi/reporting-period'
 import {
   declaredAvgifterForRun,
   type DeclaredAvgifterCategory,
-  type DeclaredAvgifterRunRow,
 } from '@/lib/salary/declared-avgifter'
-import { regionalSupportEnabled, regionalSupportForRun } from '@/lib/salary/regional-support'
+import { regionalSupportEnabled, regionalSupportForRun, type RegionalSupportRunRow } from '@/lib/salary/regional-support'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { sameDeclaredRates } from '@/lib/salary/extra-runs'
@@ -68,7 +67,7 @@ type ReportRun = {
   calculation_params: Record<string, unknown> | null
 }
 
-type RosterRow = DeclaredAvgifterRunRow & { id: string; salary_run: unknown }
+type RosterRow = RegionalSupportRunRow & { id: string; salary_run: unknown }
 
 /**
  * Generate avgifter basis report for a year: the booked runs whose AGI period
@@ -87,6 +86,7 @@ export async function generateAvgifterBasis(
       .from('salary_run_employees')
       .select(`
         id,
+        employee_id,
         avgifter_basis,
         avgifter_basis_override,
         avgifter_amount_override,

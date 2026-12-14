@@ -89,7 +89,7 @@ describe('transactions page booking feedback', () => {
     // (lib/transactions/inbox-scope), and a row on its way out leaves the
     // count through exitingIds, so no exit path has a counter to forget.
     expect(PAGE_SRC).not.toContain('setTotalUncategorizedCount')
-    expect(PAGE_SRC).toMatch(/count: inboxScope\.inScope/)
+    expect(PAGE_SRC).toMatch(/count: [^,\n]*\binboxScope\.inScope\b/)
     expect(PAGE_SRC).toMatch(/leaving: exitingIds/)
     expect(PAGE_SRC).toMatch(/bankRowInSource\(tx\.cash_account_id, effectiveSourceFilter\)/)
     expect(PAGE_SRC).toMatch(/skattekontoInSource\(effectiveSourceFilter\)/)

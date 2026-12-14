@@ -50,6 +50,11 @@
  * substitute is ruled exactly as before: every new field is optional, and
  * the rulings and progress carry nothing new for it.
  *
+ * Per supplier (supplier_rules): a supplier may be set to always need attest
+ * or never need it, whatever the amount; a supplier left out follows the
+ * threshold. It only decides whether an invoice needs attest
+ * (invoiceNeedsAttest): who attests and how is the same for every supplier.
+ *
  * The database applies the same rules when it records an approval: the
  * attest_supplier_invoice RPC (supplier_invoice_attest_ruling), which locks
  * the invoice and sets the marker only when the policy is met. This module is
@@ -76,6 +81,12 @@ export const ATTEST_MAX_PROJECTS = 500
 /** The longest substitution, in days between its first and last day. */
 export const ATTEST_SUBSTITUTE_MAX_DAYS = 366
 
+/** Attest per supplier: `always` needs attest whatever the amount, `never` needs none; a supplier without a rule follows the threshold. */
+export type SupplierAttestRule = 'always' | 'never'
+export const SUPPLIER_ATTEST_RULES = ['always', 'never'] as const satisfies readonly SupplierAttestRule[]
+/** How many suppliers may have a rule of their own (attest_supplier_rules_valid). */
+export const ATTEST_MAX_SUPPLIER_RULES = 1000
+
 /** A substitution that runs today: `substitute_user_id` attests in the place of `user_id`. */
 export interface AttestSubstitution {
   user_id: string
@@ -99,6 +110,8 @@ export interface AttestPolicy {
   project_attesters?: Readonly<Record<string, readonly string[]>>
   /** The substitutions that run today (company_attest_substitutes). */
   substitutes?: readonly AttestSubstitution[]
+  /** Attest per supplier: supplier id to its rule. Empty or left out = every supplier follows the threshold. */
+  supplier_rules?: Readonly<Record<string, SupplierAttestRule>>
   updated_by: string | null
   updated_at: string | null
 }
@@ -119,6 +132,12 @@ export const NO_ATTEST_POLICY: AttestPolicy = {
 export interface AttestInvoiceFacts {
   /** The person who registered the invoice. */
   user_id: string
+  /**
+   * The invoice's supplier: its rule in supplier_rules, if any, decides
+   * whether it needs attest. Every read of these facts selects it; without
+   * it the threshold decides.
+   */
+  supplier_id?: string | null
   is_credit_note?: boolean | null
   currency: string
   total: number
@@ -226,11 +245,20 @@ export function effectiveAttestLimit(
   return lowerLimit(own, keyCeilingOf(levels))
 }
 
+/** The supplier's own rule, or null when it follows the threshold. */
+export function supplierAttestRule(policy: Pick<AttestPolicy, 'supplier_rules'>, supplierId: string | null | undefined): SupplierAttestRule | null {
+  if (!supplierId || !policy.supplier_rules || !Object.prototype.hasOwnProperty.call(policy.supplier_rules, supplierId)) return null
+  const rule = policy.supplier_rules[supplierId]
+  return rule === 'always' || rule === 'never' ? rule : null
+}
+
 /**
  * True when the policy requires attest for this invoice: the policy is on,
  * the company keeps faktureringsmetoden, the invoice is a payable (not a
- * credit note) and its total in SEK is at or above the threshold. A foreign
- * invoice without a rate fails closed: it needs attest.
+ * credit note), and its supplier is set to always need attest, or has no
+ * rule of its own and the total in SEK is at or above the threshold. A
+ * supplier set to never need attest needs none. A foreign invoice without a
+ * rate fails closed: it needs attest.
  */
 export function invoiceNeedsAttest(
   policy: AttestPolicy,
@@ -239,6 +267,9 @@ export function invoiceNeedsAttest(
 ): boolean {
   if (!companyAttestsSupplierInvoices(accountingMethod, policy.enabled)) return false
   if (invoice.is_credit_note) return false
+  const rule = supplierAttestRule(policy, invoice.supplier_id)
+  if (rule === 'never') return false
+  if (rule === 'always') return true
   if (policy.threshold_amount === null || policy.threshold_amount === undefined) return true
   const sek = invoiceTotalSek(invoice)
   if (sek === null) return true

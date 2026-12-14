@@ -126,7 +126,7 @@ const SieActionOut = z.object({
  * do. Outside a request scope (a test, a script) the worker cron picks the
  * job up instead.
  */
-function kickSIEWorker(importId: string): void {
+export function kickSIEWorker(importId: string): void {
   try {
     after(async () => {
       await runSIEWorker({ importId })

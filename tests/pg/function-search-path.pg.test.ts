@@ -46,7 +46,6 @@ const LEFT_UNPINNED: Record<string, string> = {
   'enforce_document_journal_entry_immutability()': REFUSES_A_WRITE,
   'enforce_ef_no_owner_employee()': REFUSES_A_WRITE,
   'enforce_first_of_month_for_subsequent_periods()': REFUSES_A_WRITE,
-  'enforce_opening_balances_lock()': REFUSES_A_WRITE,
   'enforce_payment_company_consistency()': REFUSES_A_WRITE,
   'enforce_pending_operations_immutability()': REFUSES_A_WRITE,
   'enforce_pending_operations_input_frozen()': REFUSES_A_WRITE,

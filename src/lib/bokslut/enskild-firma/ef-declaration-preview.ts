@@ -2,7 +2,14 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { EntityType } from '@/types'
 import { filesIncomeReturn, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { generateNEDeclaration } from '@/lib/reports/ne-bilaga/ne-engine'
-import { calculateEgenavgifter, type EgenavgiftCategory } from './egenavgifter-calculator'
+import { swedishNumberKind, toRedovisare12 } from '@/lib/invariants/org-number'
+import {
+  calculateEgenavgifter,
+  effectiveEgenavgiftCategory,
+  egenavgiftBirthYearRow,
+  type EgenavgiftCategory,
+  type EgenavgiftCategorySource,
+} from './egenavgifter-calculator'
 import { calculateRantefordelning } from './rantefordelning-calculator'
 import { truncateToWholeKronor } from '@/lib/money'
 import {
@@ -14,9 +21,11 @@ import {
 } from './periodiseringsfond-ef'
 import { calculateExpansionsfondChange } from './expansionsfond-calculator'
 import { calculatePensionssparande } from './pensionssparande-calculator'
+import { ink1Transfers, neResult, R44_R46_NOT_COMPUTED, R48_TO_R24_NEXT_YEAR, type EfInk1Transfer } from './ink1-transfers'
 import type { EfDeclarationItem, EfNeRutor, EfOvrigUppgift } from './types'
 
 export interface EfDeclarationPreviewInput {
+  /** The egenavgift category the owner chose. Absent: the owner's birth year gives it, else full. */
   category?: EgenavgiftCategory
   /** Kapitalunderlag för räntefördelning: the previous year's closing
    *  balance (IL 33 kap), as on hjälpblankett SKV 2196, the addition of
@@ -81,12 +90,20 @@ export interface EfDeclarationFigures {
    * `items`; an `optional` one stays unless the owner chooses otherwise.
    */
   pfondFonder: EfFondState[]
-  /** NE-bilaga sida 2 from R12 to R43, whole kronor. */
+  /** NE-bilaga sida 2 from R12 to R43, and the result in R47 or R48, whole kronor. */
   rutor: EfNeRutor
   /** The Övriga uppgifter the form asks for in this case (its footnotes 4 and 5). */
   ovrigaUppgifter: EfOvrigUppgift[]
   /** What the figures leave out, for the owner to check. */
   warnings: string[]
+  /**
+   * The egenavgift category the figures use: the owner's choice, else the
+   * row Skatteverket's table gives the birth year in the firm's personnummer,
+   * else full. birthYear is null when the personnummer gives none.
+   */
+  egenavgiftCategory: { category: EgenavgiftCategory; source: EgenavgiftCategorySource; birthYear: number | null }
+  /** What the owner carries to Inkomstdeklaration 1, with the punkt, in the declaration's order (ink1-transfers.ts). */
+  ink1: EfInk1Transfer[]
 }
 
 export interface EfDeclarationPreview extends EfDeclarationFigures {
@@ -147,6 +164,7 @@ function mandatoryAteforing(fonder: EfExistingFond[], fiscalYear: number): EfDec
  *   R35 = R33 - R34; R36 at most R35 and the 125,94 % room, R37 minskning
  *   R38 the owner's pension savings, R39 24,26 % of R38
  *   R42 = R35 - R36 + R37 - R38 - R39 + R40 - R41; R43 a schablon of R42
+ *   R47 or R48 = R42 - R43 (R44-R46 not computed)
  */
 export function buildEfDeclarationFigures(
   bookedSurplus: number,
@@ -161,10 +179,18 @@ export function buildEfDeclarationFigures(
     nonDeductibleExpenses: 0,
     nonTaxableIncome: 0,
   },
+  /**
+   * The owner's 12-digit personnummer, the NE file's identity: its birth year
+   * gives the egenavgift category when the owner has chosen none. Null when
+   * the firm's number is no personnummer.
+   */
+  ownerPersonnummer: string | null = null,
 ): EfDeclarationFigures {
   const fiscalYear = parseInt(period.period_end.slice(0, 4), 10)
   const warnings = [R29_FROM_BOOKED_RESULT]
   const items: EfDeclarationItem[] = []
+  const birthYearRow = egenavgiftBirthYearRow(ownerPersonnummer, fiscalYear)
+  const egenavgiftCategory = effectiveEgenavgiftCategory(input.category, birthYearRow)
 
   const r12 = truncateToWholeKronor(bookedSurplus)
   const r13 = Math.max(0, truncateToWholeKronor(adjustments.nonDeductibleExpenses))
@@ -210,16 +236,20 @@ export function buildEfDeclarationFigures(
   if (expansionsfond.item) items.push(expansionsfond.item)
   const { r36, r37 } = expansionsfond
 
-  const pension = calculatePensionssparande({ amount: input.pensionPremiums, category: input.category })
+  const pension = calculatePensionssparande({ amount: input.pensionPremiums, category: egenavgiftCategory.category })
   if (pension.item) items.push(pension.item)
   const { r38, r39 } = pension
 
   const r40 = Math.max(0, truncateToWholeKronor(input.priorYearSchablonavdrag ?? 0))
   const r41 = truncateToWholeKronor(input.priorYearActualCharged ?? 0)
   const r42 = r35 - r36 + r37 - r38 - r39 + r40 - r41
-  const egenavgifter = calculateEgenavgifter({ surplusBeforeEgenavgifter: r42, category: input.category })
+  const egenavgifter = calculateEgenavgifter({ surplusBeforeEgenavgifter: r42, category: input.category, birthYearRow })
   items.push(egenavgifter)
   const r43 = egenavgifter.amount
+
+  const { R47: r47, R48: r48 } = neResult(r42, r43)
+  warnings.push(R44_R46_NOT_COMPUTED)
+  if (r48 > 0) warnings.push(R48_TO_R24_NEXT_YEAR)
 
   const ovrigaUppgifter: EfOvrigUppgift[] = []
   const kapitalunderlag = truncateToWholeKronor(input.kapitalunderlag ?? 0)
@@ -248,9 +278,11 @@ export function buildEfDeclarationFigures(
   return {
     items,
     pfondFonder: classifyEfPfonder(fonder, fiscalYear),
-    rutor: { R12: r12, R13: r13, R14: r14, R29: r29, R30: r30, R31: r31, R32: r32, R33: r33, R34: r34, R35: r35, R36: r36, R37: r37, R38: r38, R39: r39, R40: r40, R41: r41, R42: r42, R43: r43 },
+    rutor: { R12: r12, R13: r13, R14: r14, R29: r29, R30: r30, R31: r31, R32: r32, R33: r33, R34: r34, R35: r35, R36: r36, R37: r37, R38: r38, R39: r39, R40: r40, R41: r41, R42: r42, R43: r43, R47: r47, R48: r48 },
     ovrigaUppgifter,
     warnings,
+    egenavgiftCategory: { ...egenavgiftCategory, birthYear: birthYearRow?.birthYear ?? null },
+    ink1: ink1Transfers({ R30: r30, R31: r31, R36: r36, R37: r37, R38: r38, R47: r47, R48: r48 }, egenavgiftCategory.category === 'passive'),
   }
 }
 
@@ -286,15 +318,23 @@ export async function computeEfDeclarationPreview(
   // the surplus.
   const neDeclaration = await generateNEDeclaration(supabase, companyId, fiscalPeriodId)
   const bookedSurplus = neDeclaration.rutor.R11
+  // The owner's personnummer as the NE file states it (sru-generator.ts): a
+  // legal person's number on the firm has no birth year.
+  const { orgNumber, entityType } = neDeclaration.companyInfo
+  const ownerPersonnummer =
+    orgNumber && swedishNumberKind(orgNumber) === 'person' ? toRedovisare12(orgNumber, entityType) : null
 
   return {
     fiscalPeriod: period,
     bookedSurplus,
     // R13 and R14 as the NE-bilaga files them (the declaration's sida 2), so
     // the preview and the SRU file cannot disagree.
-    ...buildEfDeclarationFigures(bookedSurplus, period, input, {
-      nonDeductibleExpenses: neDeclaration.sida2.R13,
-      nonTaxableIncome: neDeclaration.sida2.R14,
-    }),
+    ...buildEfDeclarationFigures(
+      bookedSurplus,
+      period,
+      input,
+      { nonDeductibleExpenses: neDeclaration.sida2.R13, nonTaxableIncome: neDeclaration.sida2.R14 },
+      ownerPersonnummer,
+    ),
   }
 }

@@ -7,7 +7,7 @@ import type { AccountMapping, ParsedSIEFile, SIEVoucher } from './types'
 import { calculateFileHash, getEffectiveOpeningBalances, hasOpeningBalanceVoucherCandidate, isBalanceSheetAccount, parseSIEFile, sieCurrencyRefusal } from './sie-parser'
 import { ensureFiscalPeriod } from './sie-import'
 import { NO_MATCHING_FISCAL_YEAR, type SIEAdmissionRefusal } from './sie-admission'
-import { SIE_JOB_VERSION, SIE_LIMITS, type SIEJob } from './sie-job-contract'
+import { exceedsSIEEntryLimits, SIE_JOB_VERSION, SIE_LIMITS, sieEntryTooLargeSentence, type SIEJob } from './sie-job-contract'
 import { SIEJobMappingsSchema, SIEJobOptionsSchema } from '@/lib/api/schemas'
 import { isAccountNumber } from '@/lib/invariants/account-number'
 import { isValidBASRange } from './account-mapper'
@@ -102,6 +102,13 @@ export interface SIEJobInput {
   options: SIEJobOptions
   sourceHash: string
   fiscalYear?: {start:string;end:string}
+  /**
+   * The file came in a mail to the inbox address (arrival via 'email',
+   * lib/import/sie-mail-proposal.ts): it adds to the books kept here and is
+   * never a migration. Sealed only then, so every other input stays as it
+   * was; the database marks the import sie_imports.mailed_file from it.
+   */
+  mailedFile?: true
 }
 
 /**
@@ -407,8 +414,8 @@ export function validateSIEJobInput(content: string, parsed: ParsedSIEFile, mapp
     if (!voucher.lines.length) continue
     for (const line of voucher.lines) required.add(line.account)
     const source = `${voucher.series}${voucher.number}`
-    if (voucher.lines.length > SIE_LIMITS.chunkLines || Buffer.byteLength(JSON.stringify(voucher),'utf8') > SIE_LIMITS.chunkBytes) {
-      throw new SIEJobValidationError(`SIE-verifikation ${source} överskrider gränsen på 2 000 rader eller 1 MB.`)
+    if (exceedsSIEEntryLimits(voucher)) {
+      throw new SIEJobValidationError(sieEntryTooLargeSentence(source,voucher.lines.length))
     }
     const date = voucherDate(voucher)
     if (date < parsed.stats.fiscalYearStart || date > parsed.stats.fiscalYearEnd) {
@@ -432,7 +439,10 @@ export function validateSIEJobInput(content: string, parsed: ParsedSIEFile, mapp
       accounts_without_target_count: withoutTarget.length,
     }), 'SIE_IMPORT_UNMAPPED_ACCOUNTS')
   }
-  if (/^\s*#VER\b/m.test(content) && !parsed.vouchers.length) throw new SIEJobValidationError('Filens verifikationer kunde inte tolkas.')
+  // Spaces and tabs before the record, nothing else: \s (and [^\S\r\n], which
+  // still takes U+2028 and U+2029) would take quadratic time on a file of
+  // empty lines.
+  if (/^[ \t]*#VER\b/m.test(content) && !parsed.vouchers.length) throw new SIEJobValidationError('Filens verifikationer kunde inte tolkas.')
 }
 
 export function voucherDate(voucher: SIEVoucher): string {
@@ -592,7 +602,8 @@ export async function submitSIEJob(supabase: SupabaseClient, companyId: string, 
     await checkSIEJob(supabase, companyId, content, submittedMappings, submittedOptions)
   const sourceHash = await calculateFileHash(content)
   const input: SIEJobInput = { version: SIE_JOB_VERSION, sourceHash, mappings, options,
-    fiscalYear:{start:parsed.stats.fiscalYearStart!,end:parsed.stats.fiscalYearEnd!} }
+    fiscalYear:{start:parsed.stats.fiscalYearStart!,end:parsed.stats.fiscalYearEnd!},
+    ...(arrival?.via === 'email' ? { mailedFile: true as const } : {}) }
   if (Buffer.byteLength(JSON.stringify(input),'utf8') > 900_000) throw new SIEJobValidationError('Kontomappningen är för stor. Dela upp importen.')
   const path = `${companyId}/sie-jobs/${sourceHash}.se`
   const { error: uploadError } = await supabase.storage.from('sie-files').upload(path, new Blob([content],{type:'text/plain'}),{upsert:false})

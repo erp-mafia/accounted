@@ -33,7 +33,7 @@ interface StoredIdentity {
   entityType: unknown
 }
 
-export type IdentityRow = { org_number?: string | null; entity_type?: unknown } | null
+type IdentityRow = { org_number?: string | null; entity_type?: unknown } | null
 
 /**
  * The number and the legal form a filing carries, from the company_settings row
@@ -69,24 +69,6 @@ async function readSettingsIdentity(supabase: SupabaseClient, companyId: string)
     .maybeSingle()
   if (error) throw error
   return data as IdentityRow
-}
-
-/**
- * Both stored copies of the company's number and legal form, as written: the
- * settings row and the company row, side by side, for a door that has to see
- * whether they disagree (the owner of a private bank agreement,
- * lib/bank-feed/private-account-holder.ts). Which copy counts is still
- * {@link effectiveOrgNumber}'s to say. A failed read throws.
- */
-export async function readCompanyIdentityRows(supabase: SupabaseClient, companyId: string): Promise<{ settings: IdentityRow; company: IdentityRow }> {
-  const settings = await readSettingsIdentity(supabase, companyId)
-  const { data, error } = await supabase
-    .from('companies')
-    .select('org_number, entity_type')
-    .eq('id', companyId)
-    .maybeSingle()
-  if (error) throw error
-  return { settings, company: data as IdentityRow }
 }
 
 /** {@link effectiveOrgNumber} read from the database. A failed read throws. */

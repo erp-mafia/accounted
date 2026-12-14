@@ -36,10 +36,11 @@ export interface EfDeclarationItem {
  * NE-bilaga sida 2 (SKV 2161) as the preview fills it, whole kronor, one
  * definition per ruta. The sums follow the form: R29 = R12 + R13..R28,
  * R33 = R29 - R30 + R31 + R32, R35 = R33 - R34,
- * R42 = R35 - R36 + R37 - R38 - R39 + R40 - R41. R12 is the booked result
- * (R11); R13 and R14 are read from the BAS accounts the chart names as not
- * deductible and not taxable; R38 is the owner's own pension savings, R39
- * 24,26 % of it; R15-R28 are not computed (0).
+ * R42 = R35 - R36 + R37 - R38 - R39 + R40 - R41, and R47 or R48 = R42 - R43
+ * (+ R44-R46). R12 is the booked result (R11); R13 and R14 are read from the
+ * BAS accounts the chart names as not deductible and not taxable; R38 is the
+ * owner's own pension savings, R39 24,26 % of it; R15-R28 and R44-R46 are not
+ * computed (0).
  */
 export interface EfNeRutor {
   /** Bokfört resultat, carried over from R11. */
@@ -65,6 +66,10 @@ export interface EfNeRutor {
   R41: number
   R42: number
   R43: number
+  /** Överskott: the result when it is 0 or more (ink1-transfers.ts, neResult). */
+  R47: number
+  /** Underskott, without its sign: the result when it is below 0. */
+  R48: number
 }
 
 /**

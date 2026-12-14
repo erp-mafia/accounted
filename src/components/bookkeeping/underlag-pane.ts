@@ -1,4 +1,5 @@
 import type { UploadedFile } from './DocumentUploadZone'
+import type { AvailableInboxDoc } from '@/lib/documents/inbox-available'
 
 /**
  * The underlag pane in Ny verifikation (crm#1954): the file attached in the
@@ -15,13 +16,23 @@ export interface ViewableUnderlag {
   mime: string | null
 }
 
-/** The uploaded files the pane can show, in the order they are listed in the form. */
-export function viewableUnderlag(files: readonly UploadedFile[]): ViewableUnderlag[] {
+/**
+ * The underlag the pane can show, in the order the form lists it: the
+ * finished uploads, then the documents picked from the inbox.
+ */
+export function viewableUnderlag(
+  files: readonly UploadedFile[],
+  picked: readonly AvailableInboxDoc[] = [],
+): ViewableUnderlag[] {
   const viewable: ViewableUnderlag[] = []
   for (const file of files) {
     if (file.status !== 'uploaded' || !file.id) continue
     if (viewable.some((v) => v.id === file.id)) continue
     viewable.push({ id: file.id, fileName: file.fileName, mime: file.file.type || null })
+  }
+  for (const doc of picked) {
+    if (viewable.some((v) => v.id === doc.document_id)) continue
+    viewable.push({ id: doc.document_id, fileName: doc.file_name, mime: doc.mime_type })
   }
   return viewable
 }

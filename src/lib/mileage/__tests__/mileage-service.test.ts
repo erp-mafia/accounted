@@ -29,7 +29,7 @@ import {
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { createJournalEntry } from '@/lib/bookkeeping/engine'
 import { loadPayrollConfig } from '@/lib/salary/payroll-config'
-import { invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 
@@ -37,6 +37,7 @@ import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
   ...(await original<typeof import('@/lib/salary/invalidate-calculation')>()),
   invalidateRunCalculation: vi.fn(async () => null),
+  invalidateRunCalculationAgain: vi.fn(async () => undefined),
 }))
 
 const CONFIG = {
@@ -160,9 +161,15 @@ describe('pushMileageToSalaryRun', () => {
     run?: { id: string; status: string } | null
     sre?: { id: string } | null
     claimIds?: string[]
-    itemError?: { message: string } | null
+    itemError?: { message: string; code?: string; hint?: string } | null
+    revertError?: { message: string } | null
   }) {
-    const insert = vi.fn(() => Promise.resolve({ error: opts.itemError ?? null }))
+    // The line insert names its hold on the run (whileRunOpen) before it is awaited.
+    const lineWrite: Record<string, unknown> = {}
+    lineWrite.setHeader = vi.fn(() => lineWrite)
+    lineWrite.then = (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) =>
+      Promise.resolve({ error: opts.itemError ?? null }).then(resolve, reject)
+    const insert = vi.fn(() => lineWrite)
     const tripChain: Record<string, unknown> = {}
     for (const method of ['update', 'eq', 'in', 'is']) {
       tripChain[method] = vi.fn(() => tripChain)
@@ -171,7 +178,7 @@ describe('pushMileageToSalaryRun', () => {
       Promise.resolve({ data: (opts.claimIds ?? []).map((id) => ({ id })), error: null })
     )
     tripChain.then = (resolve: (v: unknown) => unknown) =>
-      Promise.resolve({ data: null, error: null }).then(resolve)
+      Promise.resolve({ data: null, error: opts.revertError ?? null }).then(resolve)
 
     const singleChain = (row: unknown) => {
       const chain: Record<string, unknown> = {}
@@ -190,6 +197,7 @@ describe('pushMileageToSalaryRun', () => {
         return tripChain
       }),
       insert,
+      lineWrite,
       tripChain,
     }
   }
@@ -254,9 +262,16 @@ describe('pushMileageToSalaryRun', () => {
       is_net_deduction: false,
       account_number: '7331',
     })
+    // Refused in the database if the run is approved before the insert lands.
+    expect(supabase.lineWrite.setHeader).toHaveBeenCalledWith('x-accounted-salary-run-open', 'refuse')
     // A run in review takes mileage too: its figures are stale until recalculated.
     expect(invalidateRunCalculation).toHaveBeenCalledWith(supabase, 'company-1', { salaryRunEmployeeId: 'sre-1' })
     expect(vi.mocked(invalidateRunCalculation).mock.invocationCallOrder[0]).toBeLessThan(
+      supabase.insert.mock.invocationCallOrder[0],
+    )
+    // And again after the insert: a calculation that read in between is refused.
+    expect(invalidateRunCalculationAgain).toHaveBeenCalledWith(supabase, 'company-1', { salaryRunEmployeeId: 'sre-1' })
+    expect(vi.mocked(invalidateRunCalculationAgain).mock.invocationCallOrder[0]).toBeGreaterThan(
       supabase.insert.mock.invocationCallOrder[0],
     )
     // The claim ran before the insert (retry cannot double-pay).
@@ -285,6 +300,40 @@ describe('pushMileageToSalaryRun', () => {
       status: 'draft',
       salary_run_id: null,
     })
+  })
+
+  // The run was approved between the status check and the insert: the
+  // database refuses the line (whileRunOpen), and the push answers as the
+  // check would have, once the trips are free for another run again.
+  const approvedSince = { message: 'SALARY_RUN_NOT_OPEN', code: 'PT409', hint: 'approved' }
+
+  it('answers RUN_NOT_EDITABLE when the run was approved before the line landed and the claim is released', async () => {
+    vi.mocked(fetchAllRows).mockResolvedValue([trip({ id: 't1', employee_id: 'emp-1' })])
+    vi.mocked(loadPayrollConfig).mockResolvedValue(CONFIG)
+    const supabase = salarySupabase({
+      run: { id: 'run-1', status: 'draft' },
+      sre: { id: 'sre-1' },
+      claimIds: ['t1'],
+      itemError: approvedSince,
+    })
+    expect(await pushMileageToSalaryRun(supabase as never, 'company-1', params)).toEqual({
+      ok: false,
+      code: 'RUN_NOT_EDITABLE',
+    })
+    expect(supabase.tripChain.update).toHaveBeenCalledWith({ status: 'draft', salary_run_id: null })
+  })
+
+  it('throws instead when the claim could not be released, so the trips are not left booked under a plain conflict', async () => {
+    vi.mocked(fetchAllRows).mockResolvedValue([trip({ id: 't1', employee_id: 'emp-1' })])
+    vi.mocked(loadPayrollConfig).mockResolvedValue(CONFIG)
+    const supabase = salarySupabase({
+      run: { id: 'run-1', status: 'draft' },
+      sre: { id: 'sre-1' },
+      claimIds: ['t1'],
+      itemError: approvedSince,
+      revertError: { message: 'revert failed' },
+    })
+    await expect(pushMileageToSalaryRun(supabase as never, 'company-1', params)).rejects.toThrow('SALARY_RUN_NOT_OPEN')
   })
 
   it('reverts the claim when the line item insert fails', async () => {

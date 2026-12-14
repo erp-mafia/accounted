@@ -25,6 +25,7 @@ import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 import { registryFormFill, type RegistryFormField } from '@/lib/parties/registry-form-fill'
 import { useRegistryAutofill } from '@/components/parties/use-registry-autofill'
 import { RegistryAutofillNote } from '@/components/parties/RegistryAutofillNote'
+import { CURRENCIES } from '@/types'
 import type { CreateSupplierInput } from '@/types'
 
 interface SupplierFormProps {
@@ -518,12 +519,9 @@ export default function SupplierForm({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="SEK">SEK</SelectItem>
-                    <SelectItem value="EUR">EUR</SelectItem>
-                    <SelectItem value="USD">USD</SelectItem>
-                    <SelectItem value="GBP">GBP</SelectItem>
-                    <SelectItem value="NOK">NOK</SelectItem>
-                    <SelectItem value="DKK">DKK</SelectItem>
+                    {CURRENCIES.map((code) => (
+                      <SelectItem key={code} value={code}>{code}</SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               )}

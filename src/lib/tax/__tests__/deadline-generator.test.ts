@@ -115,6 +115,8 @@ function makeRecordingSupabase(opts: {
   euTradeYears?: Array<{ company_id: string; fiscal_year_end: string }>
   /** The read of vat_eu_trade_fiscal_years fails with this. */
   euTradeYearsError?: { code: string; message: string }
+  /** skattekonto_transactions rows: Skatteverket's kommande and today's booked transactions. */
+  skattekontoRows?: Array<Record<string, unknown>>
 } = {}) {
   const calls: string[] = []
   /** The .or() filters of the fallback's delete, as PostgREST receives them. */
@@ -163,6 +165,16 @@ function makeRecordingSupabase(opts: {
           : { data: opts.euTradeYears ?? [], error: null },
       )
       return years
+    }
+    if (table === 'skattekonto_transactions') {
+      // The skattekonto's decided charges (paginated).
+      const rows: Record<string, ReturnType<typeof vi.fn>> = {}
+      rows.select = vi.fn(() => rows)
+      rows.or = vi.fn(() => rows)
+      rows.eq = vi.fn(() => rows)
+      rows.order = vi.fn(() => rows)
+      rows.range = vi.fn(async () => ({ data: opts.skattekontoRows ?? [], error: null }))
+      return rows
     }
     const chain: Record<string, ReturnType<typeof vi.fn>> = {}
     let isDelete = false
@@ -2186,5 +2198,98 @@ describe('befrielse from särskild uppgift (company_settings.ink3_exempt_through
 
   it('counts ink3_exempt_through as a tax-relevant field', () => {
     expect(hasTaxRelevantFields({ ink3_exempt_through: '2030-12-31' })).toBe(true)
+  })
+})
+
+describe('kvarskatt and F-skatt from the synced skattekonto (DEADLINES-02)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 13, 12))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const YEARS = [2026, 2027]
+  // A company that states no debitering and syncs its skattekonto.
+  const SYNCED: CompanySettingsForDeadlines = {
+    ...SETTINGS,
+    moms_period: 'quarterly',
+    preliminary_tax_monthly: null,
+    pays_salaries: false,
+    fiscal_years: [],
+    salaried_employee_since: null,
+  }
+  /** Skatteverket's kommande slutskatteberäkning: one förfallodag, one ränteberäkningsdag. */
+  const SLUTSKATT = [
+    { company_id: 'company-1', status: 'upcoming', transaktionsdatum: '2027-03-12', forfallodatum: '2027-03-12', ranteberakningsdatum: '2027-02-13', transaktionstext: 'Slutlig skatt', belopp_skatteverket: -185656 },
+    { company_id: 'company-1', status: 'upcoming', transaktionsdatum: '2027-03-12', forfallodatum: '2027-03-12', ranteberakningsdatum: '2027-02-13', transaktionstext: 'Tillgodoförd debiterad preliminärskatt', belopp_skatteverket: 130526 },
+  ]
+  const F_SKATT = [
+    { company_id: 'company-1', status: 'upcoming', transaktionsdatum: '2027-01-18', forfallodatum: '2027-01-18', ranteberakningsdatum: '2027-01-19', transaktionstext: 'Debiterad preliminärskatt', belopp_skatteverket: -9627 },
+  ]
+
+  it('writes the kvarskatt nobody typed on Skatteverket\'s förfallodag, with what the slutskatteberäkning nets to', async () => {
+    const { supabase, getInsertPayload } = makeRecordingSupabase({ skattekontoRows: SLUTSKATT })
+    await generateTaxDeadlinesForUser(supabase, 'company-1', SYNCED, YEARS)
+
+    const row = getInsertPayload()!.find((r) => r.tax_deadline_type === 'kvarskatt')
+    expect(row).toMatchObject({
+      tax_period: 'skattekonto-2027-03-12',
+      due_date: '2027-03-12',
+      priority: 'critical',
+      tax_assessment_notice_id: null,
+    })
+    expect(row!.title).toMatch(/^Kvarskatt enligt skattekontot: 55\s130\skr$/)
+  })
+
+  it('writes the F-skatt month Skatteverket debits for a company that typed no amount', async () => {
+    const { supabase, getInsertPayload } = makeRecordingSupabase({ skattekontoRows: F_SKATT })
+    await generateTaxDeadlinesForUser(supabase, 'company-1', SYNCED, YEARS)
+
+    const rows = getInsertPayload()!.filter((r) => r.tax_deadline_type === 'f_skatt')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ tax_period: '2027-01', due_date: '2027-01-18' })
+    expect(rows[0].title).toMatch(/^Betala preliminärskatt januari 2027: 9\s627\skr$/)
+  })
+
+  it('writes neither for a company whose skattekonto holds no such charge', async () => {
+    const { supabase, getInsertPayload } = makeRecordingSupabase({ skattekontoRows: [] })
+    await generateTaxDeadlinesForUser(supabase, 'company-1', SYNCED, YEARS)
+    const types = (getInsertPayload() ?? []).map((r) => r.tax_deadline_type)
+    expect(types).not.toContain('kvarskatt')
+    expect(types).not.toContain('f_skatt')
+  })
+
+  it('does not read the skattekonto when the caller already resolved it', async () => {
+    const { supabase } = makeRecordingSupabase({ skattekontoRows: SLUTSKATT })
+    await generateTaxDeadlinesForUser(supabase, 'company-1', { ...SYNCED, skattekonto_charges: { kvarskatt: [], fSkatt: [] } }, YEARS)
+    expect(supabase.from).not.toHaveBeenCalledWith('skattekonto_transactions')
+  })
+
+  it('carries resolved charges through toDeadlineSettings', () => {
+    const charges = { kvarskatt: [{ dueDate: '2027-03-12', amount: 55130 }], fSkatt: [] }
+    expect(toDeadlineSettings({ ...SYNCED, skattekonto_charges: charges }).skattekonto_charges).toEqual(charges)
+  })
+
+  it('the nightly backfill writes a kvarskatt a sync brought in, then leaves the company alone', async () => {
+    const { fiscal_years: _fy, tax_assessment_notices: _tan, salaried_employee_since: _s, ...raw } = SYNCED
+    const charged = { ...SYNCED, skattekonto_charges: { kvarskatt: [{ dueDate: '2027-03-12', amount: 55130 }], fSkatt: [] } }
+
+    const first = makeSupabase({
+      company_settings: [{ company_id: 'company-1', ...raw }],
+      skattekonto_transactions: SLUTSKATT,
+      deadlines: storedRows('company-1', SYNCED),
+    })
+    expect(await backfillMissingTaxDeadlines(first.supabase)).toMatchObject({ companiesRepaired: 1 })
+    expect(first.inserts[0].map((row) => `${row.tax_deadline_type}:${row.tax_period}`))
+      .toContain('kvarskatt:skattekonto-2027-03-12')
+
+    const second = makeSupabase({
+      company_settings: [{ company_id: 'company-1', ...raw }],
+      skattekonto_transactions: SLUTSKATT,
+      deadlines: storedRows('company-1', charged),
+    })
+    expect(await backfillMissingTaxDeadlines(second.supabase)).toMatchObject({ companiesRepaired: 0 })
   })
 })

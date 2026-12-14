@@ -157,6 +157,12 @@ describe('the spend Connect client', () => {
       body: { limit: 50 },
     },
     {
+      operation: 'expenses',
+      answer: { expenses: [{ ...EXPENSE, exportRef: 'export-2' }], more: true, nextCursor: 'c-2', serverTime: SERVER_TIME },
+      run: (d) => fetchSpendExpenses(COMPANY, HANDLE, { limit: 50, cursor: 'c-1' }, d),
+      body: { limit: 50, cursor: 'c-1' },
+    },
+    {
       operation: 'acknowledge',
       answer: { accepted: 1, unknown: [] },
       run: (d) =>
@@ -167,6 +173,18 @@ describe('the spend Connect client', () => {
           d,
         ),
       body: { results: [{ externalId: 'exp-1', outcome: 'received', ledgerRef: 'item-1', ledgerUrl: 'https://app.accounted.se/kortkop?item=item-1' }] },
+    },
+    {
+      operation: 'acknowledge',
+      answer: { accepted: 0, unknown: [], stale: ['exp-1'] },
+      run: (d) =>
+        acknowledgeSpendExpenses(
+          COMPANY,
+          HANDLE,
+          [{ externalId: 'exp-1', exportRef: 'export-1', outcome: 'rejected', reasonCode: 'account_unknown', reasonSv: 'Konto 6071 finns inte i Accounted.' }],
+          d,
+        ),
+      body: { results: [{ externalId: 'exp-1', exportRef: 'export-1', outcome: 'rejected', reasonCode: 'account_unknown', reasonSv: 'Konto 6071 finns inte i Accounted.' }] },
     },
     {
       operation: 'disconnect',

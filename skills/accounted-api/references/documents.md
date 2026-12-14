@@ -1194,7 +1194,7 @@ Request body:
   invoice_date: string,
   due_date?: string,
   delivery_date?: string | "",
-  currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD",
+  currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | "AUD",
   exchange_rate?: number,
   vat_treatment?: "standard_25" | "reduced_12" | "reduced_6" | "reverse_charge" | "export" | "exempt",
   reverse_charge?: boolean,
@@ -1662,12 +1662,13 @@ Example response `200`:
 **List the mails the company's inbox addresses received, newest first, with what became of each.**
 `scope:documents:read · risk:low · idempotent`
 
-The rows of the Inkomna mejl panel in the Inkorg: one per mail and inbox received in the last days (default 30, at most 365), at most 200, newest first. Each says what the mail became (outcome) and, per attachment, whether it was filed, a duplicate of a file already in the inbox, rejected, failed or ignored, with the inbox item it filed or joined. has_more is true when the window held more mails than were returned. No sender, subject or full address is kept.
+The rows of the Inkomna mejl panel in the Inkorg: one per mail and inbox received in the last days (default 30, at most 365), at most 200, newest first. Each says what the mail became (outcome) and, per attachment, whether it was filed, proposed (an SIE file that waits for approval), a duplicate of a file already in the inbox, rejected, failed or ignored, with the inbox item or proposal it became or joined. has_more is true when the window held more mails than were returned. No sender, subject or full address is kept.
 
 **Use when:** A mail sent to the inbox address does not show as an inbox item: check whether it arrived and what became of it.
 **Do not use for:** The inbox items themselves (GET /inbox-items) or the document archive (GET /documents).
 
 **Pitfalls:**
+- An SIE file that was proposed leaves no inbox item: its proposal is pending_operation_id. One the import would not take is rejected with the reason sie_refused, and its error row says why.
 - A mail whose attachments were all duplicates arrived but filed no new inbox item: its attachments name the existing item in inbox_item_id.
 - No row for a mail means it never reached Accounted (wrong address, or stopped before delivery), not that it was rejected: rejections are rows too.
 - One mail sent to two inboxes is two rows with the same email_id.
@@ -1683,7 +1684,7 @@ Response `200`:
   data: {
     days: number,
     has_more: boolean,
-    mails: { event_id: string, email_id: string, occurred_at: string, inbox_id: string | null, inbox_local_part: string | null, inbox_status: string | null, tags: string[], unknown_tag_count: number, kind_hint: string | null, tag_conflict: boolean, outcome: string, attachment_count: number, inbox_item_id: string | null, attachments: { attachment_id: string, outcome: string, inbox_item_id: string | null, reason: string | null, mime: string | null }[] }[]
+    mails: { event_id: string, email_id: string, occurred_at: string, inbox_id: string | null, inbox_local_part: string | null, inbox_status: string | null, tags: string[], unknown_tag_count: number, kind_hint: string | null, tag_conflict: boolean, outcome: string, attachment_count: number, inbox_item_id: string | null, attachments: { attachment_id: string, outcome: string, inbox_item_id: string | null, pending_operation_id: string | null, reason: string | null, mime: string | null }[] }[]
   },
   meta: {
     request_id: string,
@@ -1723,6 +1724,7 @@ Example response `200`:
             "attachment_id": "b41c…",
             "outcome": "duplicate",
             "inbox_item_id": "1b2c…",
+            "pending_operation_id": null,
             "reason": "duplicate_content",
             "mime": null
           }

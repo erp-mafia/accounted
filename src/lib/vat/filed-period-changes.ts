@@ -46,6 +46,7 @@ import { endOfDayIsoStockholm, todayIsoStockholm } from '@/lib/dates/iso'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { mapWithConcurrency } from '@/lib/concurrency'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { mailedFileBatches } from '@/lib/bookkeeping/imported-entries'
 import {
   fetchInvoiceDeferralShares,
   readDeferredSaleLines,
@@ -293,11 +294,19 @@ function parseSubmissionState(value: unknown): { status?: unknown; updatedAt?: u
 
 /**
  * The baseline after history imported once the period was filed: the end of
- * the first import batch posted after `after`, or `after` itself.
+ * the first import batch posted after `after`, or `after` itself. A mailed
+ * SIE file's batch (`mailedBatches`, imported-entries.ts) is no history: it
+ * adds verifikat to the books kept here, so each one is a change like any
+ * other.
  */
-export function baselineAfterImports(entries: readonly EntryRow[], after: string): string {
+export function baselineAfterImports(
+  entries: readonly EntryRow[],
+  after: string,
+  mailedBatches: ReadonlySet<string> = new Set(),
+): string {
   const imports = entries
     .filter((entry) => entry.source_type === 'import' && instant(postedAt(entry)) > instant(after))
+    .filter((entry) => entry.import_batch_id === null || !mailedBatches.has(entry.import_batch_id))
     .sort((a, b) => instant(postedAt(a)) - instant(postedAt(b)))
   if (imports.length === 0) return after
   const first = imports[0]
@@ -397,11 +406,17 @@ export async function withChangesAfterFiling(
   let deferrals: InvoiceDeferralShares | null = null
   let taxAccounts: string[] | null = null
   const result: VatFilingRecordWithChange[] = []
+  const importedBatches = lateEntries.flat()
+    .filter((entry) => entry.source_type === 'import')
+    .map((entry) => entry.import_batch_id)
+  const mailedBatches = importedBatches.length > 0
+    ? await mailedFileBatches(supabase, companyId, importedBatches)
+    : new Set<string>()
 
   for (const [index, filing] of filings.entries()) {
     const after = baselineOf(filing)
     const entries = lateEntries[index]
-    const baseline = baselineAfterImports(entries, after)
+    const baseline = baselineAfterImports(entries, after, mailedBatches)
     const late = entries.filter((entry) => instant(postedAt(entry)) > instant(baseline))
     const rattelseRows = rattelser.filter((row) => {
       if (instant(row.created_at) <= instant(baseline)) return false

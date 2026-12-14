@@ -17,7 +17,9 @@ import { errorResponse } from '@/lib/errors/get-structured-error'
  * webhooks retry it and GET /api/events serves it in full. Then the event
  * keeps its ids, dates, amounts, statuses and codes, and loses names, e-mail
  * addresses, addresses and other text (remove_event_personal_details; the
- * database defines both the 30 days and what stays).
+ * database defines both the 30 days and what stays). The webhook delivery log
+ * (webhook_deliveries) holds a copy of each event it sent, and the same
+ * removal takes it out of a delivery 30 days after the delivery was queued.
  *
  * Agent telemetry (mcp.*, agent.*) is the one thing deleted. The privacy
  * policy (app/(public)/privacy) promises that API and agent call metadata is
@@ -25,14 +27,16 @@ import { errorResponse } from '@/lib/errors/get-structured-error'
  * declared in the record of processing activities (id: mcp.telemetry).
  *
  * The steps:
- * 1. Take the personal details out of events past 30 days, a batch per call,
- *    until none is left (remove_event_personal_details).
+ * 1. Take the personal details out of events and webhook deliveries past 30
+ *    days, a batch per call, until none is left (remove_event_personal_details).
+ *    A batch that fails is tried once more, smaller; when that fails too the
+ *    step ends.
  * 2. Roll whole days of telemetry into anonymous daily counts that are kept
  *    (rollup_agent_telemetry, ropa id mcp.telemetry_rollup).
  * 3. Delete telemetry past 180 days, only when step 2 succeeded: a telemetry
  *    day is never purged before it is counted. Nothing else is deleted.
  *
- * Time: a batch of step 1 takes about a second and may run 8 s, a rollup call
+ * Time: a batch of step 1 takes a few seconds and may run 8 s, a rollup call
  * 30 s (pre_request_statement_timeout), a delete 8 s; a night's events take a
  * few batches. No call is started after TIME_BUDGET_MS (250 s + one 30 s call
  * = 280 s, inside the route's limit of 300 s, declared by the route); what
@@ -43,10 +47,17 @@ const TIME_BUDGET_MS = 250_000
 const TELEMETRY_RETENTION_DAYS = 180
 const ROLLUP_MAX_CALLS = 7
 
-/** Rows of each table one call of step 1 takes: about a second of work, far inside the 8 s statement timeout. */
+/** Rows of each table one call of step 1 takes: a few seconds of work, on a slow night close to the 8 s statement timeout. */
 const PERSONAL_DETAILS_BATCH = 2000
 
-/** Calls of step 1 per run: a night's events take a few; the cap leaves the telemetry steps their time after missed nights. */
+/**
+ * The same for the second try of a batch that failed: a quarter of the work,
+ * so a timeout does not simply repeat itself. A failed call changed nothing
+ * (one transaction), so the second try takes the oldest of the same rows.
+ */
+const PERSONAL_DETAILS_RETRY_BATCH = 500
+
+/** Calls of step 1 per run, second tries included: a night's events take a few; the cap leaves the telemetry steps their time after missed nights. */
 const PERSONAL_DETAILS_MAX_CALLS = 40
 
 /**
@@ -81,9 +92,12 @@ export const GET = withCronContext('cron.events_cleanup', async (_request, ctx) 
   }
 
   // 1. A call does one batch of each table and returns the rows it changed;
-  // 0 means none is left. A failed call ends the step: the next night starts
-  // where this one stopped. Independent of the telemetry steps.
+  // 0 means none is left. A failed batch gets one more, smaller try, and the
+  // next batch is whole again. When the second try fails too the step ends:
+  // the next night starts where this one stopped. Independent of the telemetry
+  // steps.
   let removedPersonalDetails = 0
+  // Stands until a second try succeeds, also when there was no time for one.
   let personalDetailsError: unknown = null
   for (let call = 0; ; call++) {
     if (call === PERSONAL_DETAILS_MAX_CALLS) {
@@ -91,14 +105,23 @@ export const GET = withCronContext('cron.events_cleanup', async (_request, ctx) 
       break
     }
     if (outOfTime('personal_details')) break
+    const isSecondTry = personalDetailsError !== null
     const { data: removed, error } = await supabase.rpc('remove_event_personal_details', {
-      p_limit: PERSONAL_DETAILS_BATCH,
+      p_limit: isSecondTry ? PERSONAL_DETAILS_RETRY_BATCH : PERSONAL_DETAILS_BATCH,
     })
     if (error) {
       personalDetailsError = error
-      ctx.log.error('removing personal details from events failed', error)
-      break
+      if (isSecondTry) {
+        ctx.log.error('removing personal details from events failed', error)
+        break
+      }
+      ctx.log.warn('a batch of event personal details failed; trying a smaller one', {
+        code: error.code,
+        reason: error.message,
+      })
+      continue
     }
+    personalDetailsError = null
     const n = typeof removed === 'number' ? removed : 0
     removedPersonalDetails += n
     if (n === 0) break

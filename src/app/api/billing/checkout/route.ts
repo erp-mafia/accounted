@@ -12,6 +12,7 @@ import {
   type SyncedBillingIdentity,
 } from '@/lib/stripe/customer-identity'
 import { payingCompanySubscription, readCompanyStripeRef } from '@/lib/stripe/company-subscription'
+import { putPayerEmail, readPayerEmail } from '@/lib/stripe/payer-email'
 import { guardSandbox, sandboxBlockedResponse } from '@/lib/sandbox/guard'
 import { readByraPayRequest } from '@/lib/byra-billing/actions'
 import { byraClientPrice } from '@/lib/byra-billing/client-price'
@@ -162,11 +163,14 @@ export const POST = withRouteContext('billing.checkout', async (request, ctx) =>
     }
   }
 
+  const payerEmail = await readPayerEmail(supabase, user)
   let customerId = existing?.customerId ?? null
   const justCreated = !customerId
-  if (!customerId) {
+  if (customerId) {
+    await putPayerEmail(stripe, customerId, payerEmail)
+  } else {
     const customer = await stripe.customers.create({
-      email: user.email ?? undefined,
+      email: payerEmail ?? undefined,
       metadata: { company_id: companyId },
     })
     customerId = customer.id

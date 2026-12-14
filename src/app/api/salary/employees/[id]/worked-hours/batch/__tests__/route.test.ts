@@ -42,12 +42,13 @@ vi.mock('@/lib/auth/require-write', () => ({
 vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
 
 import { POST } from '../route'
-import { invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
+import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 
 // The step every input write takes has its own suite (invalidate-calculation.test.ts).
 vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
   ...(await original<typeof import('@/lib/salary/invalidate-calculation')>()),
   invalidateRunCalculation: vi.fn(async () => null),
+  invalidateRunCalculationAgain: vi.fn(async () => undefined),
 }))
 
 const params = { params: Promise.resolve({ id: 'emp-1' }) } as never
@@ -155,6 +156,13 @@ describe('POST /api/salary/employees/[id]/worked-hours/batch', () => {
       employeeId: 'emp-1',
       workedDays: { from: '2026-07-01', to: '2026-07-02' },
     })
+    // And again once the days are written.
+    expect(invalidateRunCalculationAgain).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      { employeeId: 'emp-1', workedDays: { from: '2026-07-01', to: '2026-07-02' } },
+      { employeeId: 'emp-1', salaryRunIds: expect.any(Array) },
+    )
   })
 
   it('returns 404 when the employee is not in the company', async () => {

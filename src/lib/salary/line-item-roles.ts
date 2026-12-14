@@ -224,6 +224,27 @@ export function baseSalaryLineType(salaryType: string): 'monthly_salary' | 'hour
 }
 
 /**
+ * The pay type a run before approval prices a payslip on: Step 1's base pay
+ * and its Grundlön or Timlön display. An ordinary run prices the employee's
+ * pay type today, and the payslip's stored one (salary_run_employees
+ * .salary_type) follows it at the next calculation (base-salary-line.ts).
+ *
+ * A correction (Korrigera lönekörning) prices a month that was paid. Its
+ * payslips are copied from the paid ones with the pay type that month was
+ * paid on (correct-run.ts), and its declaration replaces that month's. A move
+ * to the other pay type since is how the employee is paid from a later month,
+ * so the payslip keeps its own.
+ */
+export function pricedPayType(
+  run: { corrects_run_id?: string | null },
+  payslipSalaryType: string | null | undefined,
+  employeeSalaryType: string | null | undefined,
+): string | null {
+  if (run.corrects_run_id) return payslipSalaryType || employeeSalaryType || null
+  return employeeSalaryType || payslipSalaryType || null
+}
+
+/**
  * True for a payslip's Grundlön or Timlön display row: a base-salary row of
  * the base type of one of the given pay types. Several pay types are passed
  * while a payslip changes pay type (the run's snapshot and the employee's

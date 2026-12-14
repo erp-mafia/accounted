@@ -16,6 +16,7 @@
 
 import { flagEnabled } from '@/lib/env/public-flags'
 import { isOpenCompanyPath } from '@/lib/company/open-link'
+import { WRONG_COMPANY_PATH } from '@/lib/company/wrong-company-route'
 
 export const BOOKS_GATE_COOKIE = 'gnubok-books-gate'
 export const BOOKS_GATE_MAX_AGE_SECONDS = 60 * 60 * 24
@@ -52,12 +53,18 @@ export function shouldArmBooksGate(input: {
  * Paths the gate never intercepts. The books act itself, everything under
  * /api (the wizards talk to it), auth and account escape hatches, and the
  * two OAuth landing pages whose query strings the gate rewrites instead.
+ *
+ * WRONG_COMPANY_PATH is the one settings page besides the account's: the
+ * company the gate guards may be the wrong one, and the only place that
+ * undoes it (delete it, add the right one) is that page. The journey's done
+ * screen links there, in the first session by definition.
  */
 const PASS_PREFIXES = [
   BOOKS_PATH,
   '/onboarding',
   '/select-company',
   '/settings/account',
+  WRONG_COMPANY_PATH,
   '/api/',
   '/auth/',
   '/login',

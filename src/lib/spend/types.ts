@@ -50,8 +50,12 @@ export const SPEND_CONNECTION_COLUMNS =
 
 export const SPEND_CONNECTION_SERVER_COLUMNS = `${SPEND_CONNECTION_COLUMNS}, connection_handle, pending_state_sha256, pending_expires_at, pending_return_origin`
 
-/** The model stored in spend_items.expense: Connect's expense without the provider's raw answer. */
-export type SpendExpenseModel = Omit<SpendExpense, 'raw'>
+/**
+ * The model stored in spend_items.expense: Connect's expense without the
+ * provider's raw answer and without the export it came in (`exportRef`
+ * identifies a delivery, not the expense; it is sent back in the same run).
+ */
+export type SpendExpenseModel = Omit<SpendExpense, 'raw' | 'exportRef'>
 
 /** A spend_items row without the model and the archived answer (lists). */
 export interface SpendItemSummaryRow {

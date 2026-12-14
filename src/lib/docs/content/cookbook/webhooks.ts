@@ -182,7 +182,7 @@ curl -X POST "https://app.accounted.se/api/v1/webhook-deliveries/$DELIVERY_ID/re
   -H "Authorization: Bearer gnubok_sk_..."
 \`\`\`
 
-The retry creates a fresh delivery row pointing at the same payload: the original audit row stays in place. Receivers see a new \`X-Gnubok-Delivery\` (the new row's id, not the original's), so the idempotency table needs no special handling.
+The retry creates a fresh delivery row pointing at the same payload: the original audit row stays in place. Receivers see a new \`X-Gnubok-Delivery\` (the new row's id, not the original's), so the replay passes the delivery-id table above and is processed. That is what a delivery your receiver never processed needs. A replayed \`delivered\` delivery is processed a second time, unless the handler is idempotent on the event too: the replay repeats the original's \`type\` and \`data.object\`, so applying the record in \`data.object\` by its id leaves a second copy without effect.
 
 ## Auto-disable
 

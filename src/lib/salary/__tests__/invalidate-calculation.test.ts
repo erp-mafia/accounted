@@ -8,9 +8,13 @@
  */
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
+import { eventBus } from '@/lib/events'
 import { createLogger } from '@/lib/logger'
 import { upsertAbsenceDay, upsertAbsenceRange, deleteAbsenceRange } from '../absence'
+import { approveReviewedSalaryRun } from '../approve-run'
+import { advanceAndBookSalaryRun } from '../book-run'
+import { whileRunOpen } from '../open-run'
 import { runCalculationState, rosterRowsWithoutCalculation } from '../calculation-state'
 import { createEmployeeBenefit, deleteEmployeeBenefit, updateEmployeeBenefit } from '../employee-benefits'
 import { updateEmployee } from '../employee-commands'
@@ -22,6 +26,8 @@ import {
 import { addOpenExpenseClaimsToPayslip } from '../expense-claim-lines'
 import { changesCalculationInput } from '../invalidate-calculation'
 import { setOpeningBalancesBulk } from '../opening-balances'
+import { deletePayInputs, upsertPayInputs } from '../pay-inputs'
+import { updateSalaryPayType } from '../pay-types'
 import { createPayslipLine, deletePayslipLine, updatePayslipLine } from '../payslip-lines'
 import { runSalaryCalculation } from '../run-calculation'
 import { addEmployeeToRun, removeEmployeeFromRun, setRunEmployeeSalary } from '../run-employees'
@@ -62,7 +68,7 @@ const RULE_INPUT = {
 }
 
 function seed() {
-  const anna = employee(C, 'anna', { monthly_salary: 40000, personnummer: 'x' })
+  const anna = employee(C, 'anna', { monthly_salary: 40000, personnummer: 'x', employee_number: 'A-17' })
   const bo = employee(C, 'bo', { monthly_salary: 30000, personnummer: 'x' })
   const calculated = (runId: string, emp: Row) =>
     rosterRow(C, runId, emp, { calculation_breakdown: CALCULATED, gross_salary: emp.monthly_salary })
@@ -87,6 +93,12 @@ function seed() {
     employee_opening_balances: [],
     expense_claims: [{ id: 'claim-1', company_id: C, employee_id: 'anna', status: 'registered', description: 'Tåg', expense_date: '2026-09-02', amount_sek: 420, liability_account: '2820' }],
     shift_premium_rules: [{ id: 'rule-1', company_id: C, ...RULE_INPUT }],
+    salary_pay_types: [
+      { id: 'pt-ob1', company_id: C, code: 'OB1', name: 'OB kväll', item_type: 'other', account_number: null, default_unit_price: 38.5, is_active: true },
+    ],
+    salary_pay_inputs: [
+      { id: 'pi-1', company_id: C, employee_id: 'anna', pay_type_id: 'pt-ob1', input_date: '2026-09-10', quantity: 5, unit_price: null, amount: null, description: null, dimensions: {}, source: 'planday', external_ref: '', carried_to_run_id: null },
+    ],
   }
 }
 
@@ -133,10 +145,14 @@ const DOORS: Door[] = [
   ['updateEmployee, F-skatt', (db) => updateEmployee(db.supabase, { companyId: C, employeeId: 'anna', patch: { f_skatt_status: 'f_skatt' } }), annaOnly],
   ['updateEmployee, the vacation rule', (db) => updateEmployee(db.supabase, { companyId: C, employeeId: 'anna', patch: { vacation_rule: 'sammaloneregeln' } }), annaOnly],
   ['updateEmployee, the salary', (db) => updateEmployee(db.supabase, { companyId: C, employeeId: 'anna', patch: { monthly_salary: 41000 } }), annaOnly],
+  ['updateEmployee, the regional support tick', (db) => updateEmployee(db.supabase, { companyId: C, employeeId: 'anna', patch: { regional_support: false } }), annaOnly],
+  ['upsertPayInputs', (db) => upsertPayInputs(db.supabase, { companyId: C, request: { source: 'planday', rows: [{ employee_number: 'A-17', pay_type_code: 'OB1', date: '2026-09-14', quantity: 10 }] } }), annaOnly],
+  ['deletePayInputs', (db) => deletePayInputs(db.supabase, { companyId: C, source: 'planday', from: '2026-09-01', to: '2026-09-30' }), annaOnly],
   ['setOpeningBalancesBulk', (db) => setOpeningBalancesBulk(db.supabase, { companyId: C, userId: 'u', items: [{ employee_id: 'anna', cutover_date: '2026-01-01', ytd_gross: 0, ytd_tax: 0, ytd_net: 0, vacation_paid_days_remaining: 0, vacation_days_taken_this_year: 0, vacation_saved_days_by_year: {}, opening_semester_liability: 0, opening_semester_liability_avgifter: 0, karens_periods_adjustment: 2 }] }), annaOnly],
   ['createShiftPremiumRule', (db) => createShiftPremiumRule(db.supabase, { companyId: C, userId: 'u', input: RULE_INPUT as never }), everyone],
   ['updateShiftPremiumRule', (db) => updateShiftPremiumRule(db.supabase, { companyId: C, ruleId: 'rule-1', input: { name: 'OB natt' } as never }), everyone],
   ['deleteShiftPremiumRule', (db) => deleteShiftPremiumRule(db.supabase, { companyId: C, ruleId: 'rule-1' }), everyone],
+  ['updateSalaryPayType, the price', (db) => updateSalaryPayType({ supabase: db.supabase as never, companyId: C, log: createLogger('test') }, 'pt-ob1', { default_unit_price: 42 }), everyone],
 ]
 
 describe('every write to an engine input leaves the run stale', () => {
@@ -205,6 +221,450 @@ describe('the line door, end to end', () => {
       '1930',
     )
     expect(booked.salaryLines.find((l) => l.account_number === '7210')?.debit_amount).toBe(50000)
+  })
+})
+
+describe('a write that lands while the run is being calculated', () => {
+  beforeEach(() => {
+    clearTaxTableCache()
+    vi.stubGlobal('fetch', vi.fn(skatteverketFetch))
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  /**
+   * A calculation of the draft with another session's whole write landing
+   * just before the calculation's statement number `at` (1 is its first).
+   */
+  async function racedCalculation(write: Door[1], at: (statement: { op: string }, index: number) => boolean) {
+    let statements = 0
+    let landed: Promise<{ ok: boolean }> | null = null
+    const db: Db = createPayrollFakeDb(seed(), {
+      beforeStatement: (statement) => {
+        if (landed) return
+        statements += 1
+        if (!at(statement, statements)) return
+        landed = Promise.resolve(write(db))
+        return landed.then(() => undefined)
+      },
+    })
+    const result = await calculateIn(db)()
+    // A write placed past the calculation's last statement lands after it.
+    landed ??= Promise.resolve(write(db))
+    return { db, result, written: await landed, statements }
+  }
+
+  const beforeTheFirstWrite = ({ op }: { op: string }) => op !== 'select'
+
+  it('an unraced calculation of the draft is current', async () => {
+    const db = fresh()
+    expect(await calculateIn(db)()).toMatchObject({ ok: true })
+    expect(stateOf(db, RUN)).toBe('current')
+  })
+
+  it.each(DOORS)('%s: after every read, before the first write, the calculation is refused and the run stays stale', async (_name, write, expected) => {
+    const { db, result, written } = await racedCalculation(write, beforeTheFirstWrite)
+
+    expect(written).toMatchObject({ ok: true })
+    expect(result).toEqual({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
+    expect(stateOf(db, RUN)).toBe('stale')
+    // Refused as its save begins, in the one statement that would have
+    // started it: nothing of it is written, and the door's clear stands.
+    expect(staleEmployees(db, RUN)).toEqual(expected)
+
+    // Beräkna om: calculated again, the run reads the write and is current.
+    expect(await calculateIn(db)()).toMatchObject({ ok: true })
+    expect(stateOf(db, RUN)).toBe('current')
+  })
+
+  // A door clears, writes, and clears again. A calculation that read between
+  // the first clear and the write saw the input as it was: the clear after
+  // the write is what keeps its figures from reading current. Here a whole
+  // calculation runs inside that gap, the widest it can be.
+  it.each(DOORS)('%s: a calculation inside the gap between the clear and the write leaves the run stale', async (_name, write, expected) => {
+    let cleared = false
+    let calculated: { ok: boolean } | null = null
+    let inside = false
+    const db: Db = createPayrollFakeDb(seed(), {
+      beforeStatement: async ({ table, op }) => {
+        if (inside || calculated) return
+        if (!cleared) {
+          cleared = table === 'salary_run_employees' && op === 'update'
+          return
+        }
+        if (op === 'select') return
+        inside = true
+        calculated = await calculateIn(db)()
+        inside = false
+      },
+    })
+
+    expect(await write(db)).toMatchObject({ ok: true })
+
+    expect(calculated).toMatchObject({ ok: true })
+    expect(stateOf(db, RUN)).toBe('stale')
+    expect(staleEmployees(db, RUN)).toEqual(expected)
+  })
+
+  // Whichever statement of the calculation the write lands before, the run
+  // never reads current over it: the calculation is refused, or the write's
+  // clear comes after the save.
+  it.each(DOORS.filter(([name]) => ['updateEmployee, the tax table', 'updateDraftSalaryRun', 'createPayslipLine'].includes(name)))(
+    '%s: landing at any point after the first read leaves the run stale',
+    async (_name, write) => {
+      const { statements } = await racedCalculation(write, () => false)
+      expect(statements).toBeGreaterThan(10)
+      // Landed before the first read, the write is read in full: no false stale.
+      const before = await racedCalculation(write, (_statement, index) => index === 1)
+      expect(before.result).toMatchObject({ ok: true })
+      expect(stateOf(before.db, RUN)).toBe('current')
+      for (let at = 2; at <= statements; at += 1) {
+        const { db, written } = await racedCalculation(write, (_statement, index) => index === at)
+        expect(written, `landing before statement ${at}`).toMatchObject({ ok: true })
+        expect(stateOf(db, RUN), `landing before statement ${at}`).toBe('stale')
+      }
+    },
+    30_000,
+  )
+
+  it("another calculation of the run that saves first: this one is refused before it writes, and the other's result stands", async () => {
+    const other: Door[1] = (db) => calculateIn(db)()
+    // The roster check is the last read before the calculation's first write.
+    let firstWrite = 0
+    await racedCalculation(other, (statement, index) => {
+      if (!firstWrite && statement.op !== 'select') firstWrite = index
+      return false
+    })
+    const { db, result, written } = await racedCalculation(other, (_statement, index) => index === firstWrite - 1)
+
+    expect(written).toMatchObject({ ok: true })
+    expect(result).toEqual({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
+    expect(stateOf(db, RUN)).toBe('current')
+    // One calculation's payslip lines, not two.
+    const single = fresh()
+    expect(await calculateIn(single)()).toMatchObject({ ok: true })
+    expect(db.rows('salary_line_items')).toHaveLength(single.rows('salary_line_items').length)
+  })
+})
+
+// An approval checks the roster and then moves the run to approved. A write
+// whose clear lands between the two used to go unseen: the run was approved
+// with a row the clear had just left without a calculation.
+describe('a write that lands while the run is being approved', () => {
+  const approvalArgs = { companyId: C, userId: 'u', salaryRunId: RUN, log: createLogger('test') }
+
+  type Refusal = { ok: false; code: string; verdict?: { uncalculated: string[]; blocking: string[] }; details?: { employees?: string[] } }
+  /** A door that approves the run, the status it approves from, and how it refuses a roster without a calculation. */
+  type Approval = [name: string, from: 'draft' | 'review', approve: (db: Db) => Promise<{ ok: boolean }>, refusal: string]
+  const APPROVALS: Approval[] = [
+    ['the dashboard', 'review', (db) => approveReviewedSalaryRun(db.supabase, approvalArgs), 'SALARY_APPROVE_BLOCKED'],
+    ['v1 :approve', 'review', (db) => approveReviewedSalaryRun(db.supabase, approvalArgs, { columns: 'id, status, approved_at, approved_by' }), 'SALARY_APPROVE_BLOCKED'],
+    ['the MCP approve tool', 'draft', (db) => approveReviewedSalaryRun(db.supabase, approvalArgs, { fromDraft: true, columns: 'id, status, approved_at' }), 'SALARY_APPROVE_BLOCKED'],
+    // The book tool walks the run through approval on its way to booked.
+    ['the MCP book tool, from review', 'review', (db) => advanceAndBookSalaryRun(db.supabase, approvalArgs), 'SALARY_RUN_NOT_CALCULATED'],
+    ['the MCP book tool, from draft', 'draft', (db) => advanceAndBookSalaryRun(db.supabase, approvalArgs), 'SALARY_RUN_NOT_CALCULATED'],
+  ]
+  const MCP_APPROVE = APPROVALS[2]!
+
+  /**
+   * An approval of the run in `from`, with another session's whole write
+   * landing just before the approval's first write: after it read and
+   * checked the roster, before the run moves.
+   */
+  async function racedApproval(write: Door[1], [, from, approve]: Approval, prepare?: (db: Db) => void) {
+    let landed: Promise<{ ok: boolean }> | null = null
+    const db: Db = createPayrollFakeDb(seed(), {
+      beforeStatement: ({ op }) => {
+        if (landed || op === 'select') return
+        landed = Promise.resolve(write(db))
+        return landed.then(() => undefined)
+      },
+    })
+    db.edit('salary_runs', RUN, { status: from })
+    prepare?.(db)
+    const result = await approve(db)
+    return { db, result, written: await landed }
+  }
+
+  const statusOf = (db: Db) => db.rows('salary_runs').find((run) => run.id === RUN)?.status
+  /** The employees a refusal names as without a calculation. */
+  const refusedFor = (result: { ok: boolean }) => {
+    const refusal = result as Refusal
+    return (refusal.verdict?.uncalculated ?? refusal.details?.employees ?? []).slice().sort()
+  }
+  const names = (ids: string[]) => ids.map((id) => `${id} Testsson`)
+
+  let emit: MockInstance<typeof eventBus.emit>
+  beforeEach(() => {
+    emit = vi.spyOn(eventBus, 'emit')
+    clearTaxTableCache()
+    vi.stubGlobal('fetch', vi.fn(skatteverketFetch))
+  })
+  afterEach(() => {
+    emit.mockRestore()
+    vi.unstubAllGlobals()
+  })
+  const announcedApproval = () => emit.mock.calls.some(([event]) => (event as { type: string }).type === 'salary_run.approved')
+
+  it.each(APPROVALS.filter(([name]) => !name.startsWith('the MCP book tool')))('%s: unraced, the run is approved', async (_name, from, approve) => {
+    const db = fresh()
+    db.edit('salary_runs', RUN, { status: from })
+    expect(await approve(db)).toMatchObject({ ok: true })
+    expect(statusOf(db)).toBe('approved')
+    expect(stateOf(db, RUN)).toBe('current')
+  })
+
+  it.each(DOORS)('%s, between the check and the move of an approval from draft: refused, and the run stays a draft to calculate again', async (_name, write, expected) => {
+    const { db, result, written } = await racedApproval(write, MCP_APPROVE)
+
+    expect(written).toMatchObject({ ok: true })
+    expect(result).toMatchObject({ ok: false, code: 'SALARY_APPROVE_BLOCKED' })
+    expect(refusedFor(result)).toEqual(names(expected))
+    expect(statusOf(db)).toBe('draft')
+    expect(stateOf(db, RUN)).toBe('stale')
+    expect(announcedApproval()).toBe(false)
+  })
+
+  // Since a pay type change clears every run before approval, every run is
+  // exposed: through every door that approves.
+  const payTypeChange = DOORS.find(([name]) => name === 'updateSalaryPayType, the price')![1]
+  it.each(APPROVALS)('%s: a pay type change between the check and the move refuses the approval', async (...approval) => {
+    const [, from, , refusal] = approval
+    const { db, result, written } = await racedApproval(payTypeChange, approval)
+
+    expect(written).toMatchObject({ ok: true })
+    expect(result).toMatchObject({ ok: false, code: refusal })
+    expect(refusedFor(result)).toEqual(names(everyone))
+    // The book tool hands back a run it moved to review on the way.
+    expect(statusOf(db)).toBe(from)
+    expect(stateOf(db, RUN)).toBe('stale')
+    expect(announcedApproval()).toBe(false)
+  })
+
+  // Not only a cleared row: the approval holds to every row as it checked
+  // it, so figures calculated after its check are not approved unseen.
+  it('a calculation between the check and the move: refused, and the run is approved once it is checked again', async () => {
+    // Calculated for real, both are paid out: the approval asks for an account.
+    const payable = (db: Db) => {
+      for (const id of everyone) db.edit('employees', id, { clearing_number: '8327', bank_account_number: '123456789' })
+    }
+    const { db, result, written } = await racedApproval((raced) => calculateIn(raced)(), MCP_APPROVE, payable)
+
+    expect(written).toMatchObject({ ok: true })
+    expect(result).toMatchObject({ ok: false, code: 'SALARY_APPROVE_BLOCKED', verdict: { uncalculated: [] } })
+    expect((result as Refusal).verdict?.blocking[0]).toMatch(/ändrades medan den godkändes/)
+    expect(statusOf(db)).toBe('draft')
+    expect(stateOf(db, RUN)).toBe('current')
+    expect(announcedApproval()).toBe(false)
+
+    expect(await MCP_APPROVE[2](db)).toMatchObject({ ok: true })
+    expect(statusOf(db)).toBe('approved')
+  })
+
+  // A door's line lands after the approval read the roster: a calculation
+  // ran in the door's own gap, so the row it clears again reads calculated.
+  // A line moves no roster row, so the held line clears its row itself.
+  it('a payslip line between the check and the move of an approval from draft: refused', async () => {
+    const heldLine = async (raced: Db) => {
+      const { error } = await whileRunOpen(
+        raced.supabase.from('salary_line_items').insert(
+          line(C, `sre-${RUN}-anna`, 'late-bonus', { item_type: 'bonus', description: 'Bonus', amount: 10000 }),
+        ),
+      )
+      return { ok: !error }
+    }
+    const { db, result, written } = await racedApproval(heldLine, MCP_APPROVE)
+
+    expect(written).toMatchObject({ ok: true })
+    expect(result).toMatchObject({ ok: false, code: 'SALARY_APPROVE_BLOCKED' })
+    expect(refusedFor(result)).toEqual(names(['anna']))
+    expect(statusOf(db)).toBe('draft')
+  })
+
+  it('every door moves a run to approved through approve_salary_run, the one write that holds to the roster as checked', () => {
+    const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'src'], { encoding: 'utf8' })
+      .split('\n')
+      .filter((file) => /\.tsx?$/.test(file) && !file.includes('__tests__'))
+    const directApproval = /from\('salary_runs'\)\s*\.update\(\s*\{[^}]*\bstatus:\s*'approved'/
+    expect(files.filter((file) => directApproval.test(readFileSync(file, 'utf8')))).toEqual([])
+  }, 30_000)
+})
+
+// The other half: a write that found the run before approval in an earlier
+// request, and lands after the approval committed. An approved run keeps
+// what it was approved with: no clear, line, roster change or calculation
+// may land on it afterwards.
+describe('a write that found the run before approval and lands after it', () => {
+  const approvalArgs = { companyId: C, userId: 'u', salaryRunId: RUN, log: createLogger('test') }
+  /** Another session approves the draft (the MCP approve tool, the book tool's walk). */
+  const approveFromDraft = (db: Db) =>
+    approveReviewedSalaryRun(db.supabase, approvalArgs, { fromDraft: true, columns: 'id, status, approved_at' })
+
+  /** The run's rows and payslip lines as they are: what an approved run keeps. */
+  /** The run, its rows and its payslip lines as they are: what an approved run keeps. */
+  const runAsItIs = (db: Db) => {
+    const rows = rosterOf(db, RUN)
+    const ids = new Set(rows.map((row) => row.id))
+    return {
+      run: db.rows('salary_runs').find((run) => run.id === RUN),
+      rows,
+      lines: db.rows('salary_line_items').filter((line) => ids.has(line.salary_run_employee_id)),
+    }
+  }
+  const statusOf = (db: Db) => db.rows('salary_runs').find((run) => run.id === RUN)?.status
+
+  /**
+   * `work` against the seeded draft, with the approval landing whole just
+   * before work's statement number `at` (1 is its first; a predicate picks
+   * the statement instead). Returns the run as the approval left it.
+   */
+  async function approvedDuring<T>(
+    work: (db: Db) => PromiseLike<T>,
+    at: number | ((statement: { op: string }) => boolean),
+    seeded: () => Record<string, Row[]> = seed,
+  ) {
+    let statements = 0
+    let landed: Promise<void> | null = null
+    let approval: { ok: boolean } | null = null
+    let approved: ReturnType<typeof runAsItIs> | null = null
+    const db: Db = createPayrollFakeDb(seeded(), {
+      beforeStatement: (statement) => {
+        if (landed) return
+        statements += 1
+        if (typeof at === 'number' ? statements !== at : !at(statement)) return
+        landed = approveFromDraft(db).then((result) => {
+          approval = result
+          approved = runAsItIs(db)
+        })
+        return landed
+      },
+    })
+    const result = await work(db)
+    return { db, result, approval: approval as { ok: boolean } | null, approved: approved as ReturnType<typeof runAsItIs> | null, statements }
+  }
+
+  beforeEach(() => {
+    clearTaxTableCache()
+    vi.stubGlobal('fetch', vi.fn(skatteverketFetch))
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  // The door read the run as a draft (its own check, or the clear's choice
+  // of runs before approval); the approval commits before the door's first
+  // write: the clear, then the door's own write, then the clear again.
+  it.each(DOORS)('%s, approved from draft just before its first write: the approved run is left as approved', async (_name, write) => {
+    const { db, approval, approved } = await approvedDuring(write, ({ op }) => op !== 'select')
+
+    expect(approval).toMatchObject({ ok: true })
+    expect(statusOf(db)).toBe('approved')
+    expect(runAsItIs(db)).toEqual(approved)
+  })
+
+  // A calculation checks that the run is a draft long before it writes.
+  // Wherever the approval lands, the run is either approved as the approval
+  // checked it, with nothing of the calculation written after, or not
+  // approved at all and calculated.
+  it('a calculation approved from draft at any of its statements: never written over the approval', async () => {
+    // Paid out once calculated, so only the save itself can hold an approval off.
+    const payable = () => {
+      const seeded = seed()
+      return { ...seeded, employees: seeded.employees.map((emp) => ({ ...emp, clearing_number: '8327', bank_account_number: '123456789' })) }
+    }
+    const { statements } = await approvedDuring((db) => calculateIn(db)(), () => false, payable)
+    expect(statements).toBeGreaterThan(10)
+    for (let at = 1; at <= statements; at += 1) {
+      const { db, result, approval, approved } = await approvedDuring((raced) => calculateIn(raced)(), at, payable)
+      if (statusOf(db) === 'approved') {
+        expect(approval, `approved before statement ${at}`).toMatchObject({ ok: true })
+        expect(runAsItIs(db), `approved before statement ${at}`).toEqual(approved)
+      } else {
+        expect(approval, `refused before statement ${at}`).toMatchObject({ ok: false })
+        expect(result, `refused before statement ${at}`).toMatchObject({ ok: true })
+        expect(stateOf(db, RUN), `refused before statement ${at}`).toBe('current')
+      }
+    }
+  }, 60_000)
+
+  // A run with no roster has no row to hold an approval off: the save's
+  // token does, until the run totals end it.
+  it('an empty run approved from draft at any statement of its calculation: never written over the approval', async () => {
+    const empty = () => ({ ...seed(), salary_run_employees: [], salary_line_items: [] })
+    const { statements } = await approvedDuring((db) => calculateIn(db)(), () => false, empty)
+    for (let at = 1; at <= statements; at += 1) {
+      const { db, result, approved } = await approvedDuring((raced) => calculateIn(raced)(), at, empty)
+      if (statusOf(db) === 'approved') {
+        expect(runAsItIs(db), `approved before statement ${at}`).toEqual(approved)
+      } else {
+        expect(result, `refused before statement ${at}`).toMatchObject({ ok: true })
+      }
+    }
+  }, 60_000)
+
+  // A calculation runs in the door's own gap, after its first clear, and
+  // saves the row; the door then writes this month's salary. The row's
+  // calculation goes in that same write, so an approval that reads the row
+  // next cannot take the new salary with the old figures.
+  it("this month's salary written after a calculation in the door's gap: the approval that follows is refused", async () => {
+    let writes = 0
+    let inside = false
+    let calculated: { ok: boolean } | null = null
+    let approval: { ok: boolean } | null = null
+    const db: Db = createPayrollFakeDb(seed(), {
+      beforeStatement: async ({ op }) => {
+        if (inside || op === 'select') return
+        writes += 1
+        if (writes === 2) {
+          inside = true
+          calculated = await calculateIn(db)()
+          inside = false
+        }
+        if (writes === 3) {
+          inside = true
+          approval = await approveFromDraft(db)
+          inside = false
+        }
+      },
+    })
+    for (const id of everyone) db.edit('employees', id, { clearing_number: '8327', bank_account_number: '123456789' })
+
+    const door = await setRunEmployeeSalary(db.supabase, { ...lineTarget, employeeId: 'anna', monthlySalary: 41000 })
+
+    expect(door).toMatchObject({ ok: true })
+    expect(calculated).toMatchObject({ ok: true })
+    expect(approval).toMatchObject({ ok: false, code: 'SALARY_APPROVE_BLOCKED' })
+    expect(statusOf(db)).toBe('draft')
+    expect(staleEmployees(db, RUN)).toEqual(['anna'])
+  })
+
+  // One calculation's save begins; a bonus is added and a second calculation
+  // of the run saves in full; the draft is approved; the first one writes on.
+  it('a calculation whose save another calculation took over writes nothing more, and the approved run keeps the other one', async () => {
+    let begun = false
+    let other: { approval: { ok: boolean }; approved: ReturnType<typeof runAsItIs> } | null = null
+    const db: Db = createPayrollFakeDb(seed(), {
+      beforeStatement: async ({ table }) => {
+        if (other) return
+        if (table === 'begin_salary_run_save') {
+          begun = true
+          return
+        }
+        if (!begun) return
+        other = { approval: { ok: false }, approved: runAsItIs(db) }
+        // Calculated for real, both are paid out: the approval asks for an account.
+        for (const id of everyone) db.edit('employees', id, { clearing_number: '8327', bank_account_number: '123456789' })
+        const door = await createPayslipLine(db.supabase, { ...lineTarget, target: { employeeId: 'anna' }, input: { item_type: 'bonus', description: 'Bonus', amount: 10000, sort_order: 0 } as never })
+        expect(door).toMatchObject({ ok: true })
+        expect(await calculateIn(db)()).toMatchObject({ ok: true })
+        other.approval = await approveFromDraft(db)
+        other.approved = runAsItIs(db)
+      },
+    })
+
+    const first = await calculateIn(db)()
+
+    expect(first).toEqual({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
+    expect(other!.approval).toMatchObject({ ok: true })
+    expect(statusOf(db)).toBe('approved')
+    expect(runAsItIs(db)).toEqual(other!.approved)
   })
 })
 
@@ -360,6 +820,9 @@ describe('the inputs, read from the code', () => {
     'employee_recurring_lines',
     'employee_opening_balances',
     'shift_premium_rules',
+    'salary_pay_inputs',
+    // A pay type prices the inputs that name it and gives their lines its name and account (run-calculation.ts, 8d4).
+    'salary_pay_types',
   ]
   // Writers that hold no calculated row. A new file is a door until it says otherwise.
   const NOT_A_DOOR = new Set([
@@ -382,10 +845,60 @@ describe('the inputs, read from the code', () => {
     ).toEqual([])
   }, 30_000) // reads all of src: a shared runner's disk took more than the default 5 s
 
+  it("every write to a run's roster rows or payslip lines holds to the run being before approval", () => {
+    // Writers that write past review on purpose, or hold another way.
+    const NOT_HELD = new Set([
+      'src/lib/salary/run-calculation.ts', // begin_salary_run_save holds the whole save
+      'src/lib/salary/create-run.ts', // a new run
+      'src/lib/salary/correct-run.ts', // a new correction run
+      'src/lib/salary/book-run.ts', // the booking of a paid run
+      'src/lib/salary/ytd.ts', // the approval's and the booking's YTD refresh
+      'src/lib/salary/payslips/vacation-balance-snapshot.ts', // the approval's and the booking's snapshot
+      'src/app/api/sandbox/seed/route.ts', // a seed writes whole runs
+    ])
+    const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'src'], { encoding: 'utf8' })
+      .split('\n')
+      .filter((file) => /\.tsx?$/.test(file) && !file.includes('__tests__') && !NOT_HELD.has(file))
+    // A comment between the table and the write does not hide it (a line
+    // comment runs to its newline, so the pattern has one way to match).
+    const write = /from\('(?:salary_line_items|salary_run_employees)'\)(?:\s|\/\/[^\n]*\n)*\.(?:insert|update|upsert|delete)\(/g
+    const unheld: string[] = []
+    let writes = 0
+    for (const file of files) {
+      const source = readFileSync(file, 'utf8')
+      for (const match of source.matchAll(write)) {
+        writes += 1
+        // The hold wraps the statement it holds, just before it: whileRunOpen,
+        // onlyOpenRuns, or a shared writer's holdWrite (open-run.ts).
+        const before = source.slice(Math.max(0, match.index - 120), match.index)
+        if (!/(?:whileRunOpen|onlyOpenRuns|holdWrite)\(supabase\.$/.test(before.replace(/\s+/g, ''))) {
+          unheld.push(`${file}:${source.slice(0, match.index).split('\n').length}`)
+        }
+      }
+    }
+    expect(writes).toBeGreaterThan(15)
+    expect(unheld).toEqual([])
+  }, 30_000)
+
+  it('every door clears again after its write', () => {
+    const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'src'], { encoding: 'utf8' })
+      .split('\n')
+      .filter((file) => /\.tsx?$/.test(file) && !file.includes('__tests__'))
+    const doors = files.filter(
+      (file) =>
+        !['src/lib/salary/invalidate-calculation.ts', 'src/lib/salary/run-calculation.ts'].includes(file) &&
+        readFileSync(file, 'utf8').includes('invalidateRunCalculation('),
+    )
+    expect(doors.length).toBeGreaterThan(10)
+    expect(doors.filter((file) => !readFileSync(file, 'utf8').includes('invalidateRunCalculationAgain('))).toEqual([])
+  }, 30_000)
+
   it('every employee column the calculation reads invalidates it', () => {
     const source = readFileSync('src/lib/salary/run-calculation.ts', 'utf8')
     const read = new Set([...source.matchAll(/\bemp\.([a-z_]+)/g)].map((match) => match[1]))
     for (const display of ['id', 'first_name', 'last_name']) read.delete(display)
+    // Read through worksInSupportArea, not as emp.regional_support.
+    read.add('regional_support')
     expect(read.size).toBeGreaterThan(20)
     const stale = [...read].filter((column) => !changesCalculationInput({ [column]: 1 }, { [column]: 2 }))
     expect(stale).toEqual([])

@@ -25,6 +25,27 @@
  * them, then one update per roster row with only the computed columns. A
  * refusal therefore writes nothing.
  *
+ * The save holds to what was read. A write to an input clears the
+ * calculation before it writes (invalidate-calculation.ts), but a
+ * calculation that read the inputs before that clear used to write its
+ * breakdown back after it, and the run read as current with figures from the
+ * inputs as they were. The roster is read first, before any other input, and
+ * each roster row is written only while its updated_at is still the one read
+ * then. Every write clears again after it writes, and a clear moves
+ * updated_at (the sre_updated_at trigger): a write that lands after any read
+ * of the calculation is followed by a clear after that read, so the
+ * calculation is refused, or, when it saved first, its run is left stale
+ * until it is calculated again.
+ *
+ * And the save is one calculation's from its first write to its last. It
+ * begins (begin_salary_run_save, step 9-) only while the run is still a
+ * draft and the roster is as read, holding the run with a save token; each
+ * write names the token and is refused once another save has taken the run
+ * over, and the run totals, written last, clear it. Approval refuses a run
+ * while a save holds it: a draft approved from draft (the MCP tools) is
+ * approved before the save begins, which then refuses, or after its last
+ * write, never in between.
+ *
  * The function does NOT advance the salary_runs status. That's the route's
  * responsibility: the dashboard leaves the run in `draft` (an explicit
  * `/review` verb does the freeze), while v1 collapses calculate+review into
@@ -57,22 +78,45 @@ import {
   type PayrollConfig,
 } from './payroll-config'
 import { fetchAllTaxTableRatesForRun, TaxTableUnavailableError } from './tax-tables'
-import { REGIONAL_SUPPORT_PARAM } from './regional-support'
-import { AbsenceInputError, deriveEmployeeAbsence, loadRunAbsence, type DerivedLineItem } from './derive-absence-line-items'
-import { monthWindow, runDeviationWindow } from './deviation-period'
+import { regionalSupportSnapshot, supportAreaChanges, worksInSupportArea } from './regional-support'
+import {
+  AbsenceInputError,
+  deriveEmployeeAbsence,
+  loadRunAbsence,
+  loadVacationWeekRows,
+  type DerivedLineItem,
+} from './derive-absence-line-items'
+import { isEmptyDeviationWindow, monthWindow, runDeviationWindow } from './deviation-period'
+import {
+  calendarHoursGoneWarning,
+  enteredHoursReplacedWarning,
+  enteredHoursWithoutDeviationsWarning,
+  calendarSumToRecord,
+  HOURS_FROM_CALENDAR_PARAM,
+  holdsCalendarSum,
+  hoursFromCalendarOf,
+  isEnteredTotal,
+  type BilingualWarning,
+  type CalendarHoursGone,
+  type EnteredHoursPaidWithoutDeviations,
+  type EnteredHoursReplacedByCalendar,
+} from './entered-hours-warnings'
 import { describeLateDates, isHandDeductionLine, lateDayReaderRunIds, lateDaysSuffix, registerRowReadByRun } from './late-days'
 import type { MoneyLineItemType } from './account-mapping'
 import { RECURRING_TEXT_SORT_ORDER, isTextRow } from './text-rows'
 import { computePremiumLines, premiumPayBasis } from './shift-premium-engine'
 import { roundOre } from '@/lib/money'
+import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { effectiveRow } from './effective-figures'
-import { refreshRunEmployeeSalaryType, runMonthlySalaryFor } from './base-salary-line'
-import { isBaseSalaryDisplayLine, payslipLineFlags, type PayslipLineFlags } from './line-item-roles'
+import { rowsTheSwapTakesOver, rowTheSwapTakesOverMessage, runMonthlySalaryFor, swapBaseSalaryLine } from './base-salary-line'
+import { calculationClearedColumn } from './invalidate-calculation'
+import { heldToSave, heldToSaveOf, onlyOpenRuns, saveTakenOver } from './open-run'
+import { isBaseSalaryDisplayLine, payslipLineFlags, pricedPayType, type PayslipLineFlags } from './line-item-roles'
 import { loadCompanyPayTypes, pricePayInput, type PayInputPayType } from './pay-inputs'
 import { computePriorYtd, loadOpeningBalances } from './ytd'
 import { dailyDivisor, degreeAdjustedMonthlySalary, scheduledHoursPerDay } from './work-schedule'
-import { paidDaysPerDayOff } from './vacation-net-days'
+import { paidDaysPerDayOff, roundPaidDays } from './vacation-net-days'
 import { resolveVacationPayRate } from './vacation-pay-rate'
 import { getVacationYearBounds, getVacationYearStart, type VacationYearBasis } from './vacation-year'
 import {
@@ -103,6 +147,18 @@ import {
   vacationDaysOff,
   type ProcentregelnBasisPayslip,
 } from './vacation-days-pay'
+import { registerVacationDays, type RegisterVacationDays } from './register-vacation-days'
+import {
+  calendarVacationWarnings,
+  emptyCalendarVacationNotes,
+  noteCountedVacation,
+  noteOverdrawn,
+  paidDaysLeftBefore,
+  paidPoolDaysOff,
+} from './calendar-vacation-notes'
+import { hasPaidVacationDays } from './payslips/vacation-balance-snapshot'
+import type { OpenBalanceDays } from './vacation-balance'
+import { deriveOpenVacationLedgerRows } from './vacation-ledger'
 import type { WorkedDayShift } from './shift-premium-engine'
 import type { Logger } from '@/lib/logger'
 import type { SalaryLineItemType, ShiftPremiumRule, ShiftPremiumItemType } from '@/types'
@@ -116,6 +172,12 @@ const BENEFIT_TYPE_TO_LINE_ITEM: Record<string, MoneyLineItemType> = {
   wellness: 'benefit_wellness',
   other: 'benefit_other',
 }
+
+/** Added to a vacation pay refusal when the days come from the payroll calendar (8e0). */
+const CALENDAR_VACATION_HINT_SV =
+  ' Semestern är registrerad i lönekalendern: ta bort den där om du i stället lägger in dagarna som en semesterrad på lönebeskedet.'
+const CALENDAR_VACATION_HINT_EN =
+  ' The vacation is registered in the payroll calendar: remove it there if you put the days on a vacation line on the payslip instead.'
 
 /** Roster row updates in flight at once (step 9e). */
 const ROSTER_WRITE_CONCURRENCY = 10
@@ -246,12 +308,22 @@ export interface RunSalaryCalculationArgs {
 }
 
 export type RunSalaryCalculationResult =
-  | { ok: true; run: Record<string, unknown>; warnings: string[] }
+  | {
+      ok: true
+      run: Record<string, unknown>
+      /** Non-blocking notes for whoever approves the run, in Swedish. */
+      warnings: string[]
+      /**
+       * The same warnings in the same order, in English where a warning has
+       * an English text; the others repeat the Swedish one. Set by every
+       * calculation, for the run page in English and the v1 API.
+       */
+      warningsEn?: string[]
+    }
   | {
       ok: false
       code: string
       details?: unknown
-      status?: number
       /**
        * The refusal's own sentences, for a code whose message names the
        * employees and what to do (thrown_message_sv in the registry). The
@@ -280,6 +352,24 @@ export async function runSalaryCalculation(
 ): Promise<RunSalaryCalculationResult> {
   const { supabase, companyId, salaryRunId: id, log, requestId } = args
   const opLog = log.child({ salaryRunId: id })
+
+  // 0. The roster first: `salary_run_employees` joined with employees + line
+  //    items. Each row's updated_at as read here, before any other input, is
+  //    what its save holds to (step 9e), so a write that clears the
+  //    calculation after any read below is never saved over.
+  // Defense-in-depth: filter by company_id too even though salary_run_id is a
+  // foreign key. RLS already constrains the table per-company, but per
+  // CLAUDE.md every query carries the company_id filter explicitly so a
+  // future RLS lapse can't surface cross-tenant rows.
+  const { data: runEmployeesData, error: empError } = await supabase
+    .from('salary_run_employees')
+    .select('*, employee:employees(*), line_items:salary_line_items(*)')
+    .eq('salary_run_id', id)
+    .eq('company_id', companyId)
+
+  if (empError) {
+    return { ok: false, code: 'DATABASE_ERROR', details: empError }
+  }
 
   // 1. Precondition: run exists, owned by company, is in draft status.
   const { data: run, error: runError } = await supabase
@@ -353,8 +443,9 @@ export async function runSalaryCalculation(
   }
   const calculationPolicy = policyParse.data
   // Regionalt stöd (regional-support.ts, PH 208): the company attests work
-  // at a fast driftställe in a stödområde. Frozen into the snapshot below so
-  // the run's booking and AGI read the answer it was calculated with.
+  // at a fast driftställe in a stödområde, and each employee's own tick says
+  // who works there. Frozen into the snapshot below so the run's booking and
+  // AGI read the answers it was calculated with.
   const regionalSupport = companySettings?.salary_regional_support === true
   // How the run's vacation verifikat books the semesterlöneskuld
   // (vacation-liability-remeasure.ts): frozen like the conventions, so the
@@ -363,25 +454,41 @@ export async function runSalaryCalculation(
     vacationLiabilityMethodFrom((companySettings as { salary_vacation_liability_method?: unknown } | null)?.salary_vacation_liability_method) ===
     'remeasure'
 
-  // 3. Load roster: `salary_run_employees` joined with employees + line items.
-  // Defense-in-depth: filter by company_id too even though salary_run_id is a
-  // foreign key. RLS already constrains the table per-company, but per
-  // CLAUDE.md every query carries the company_id filter explicitly so a
-  // future RLS lapse can't surface cross-tenant rows.
-  const { data: runEmployeesData, error: empError } = await supabase
-    .from('salary_run_employees')
-    .select('*, employee:employees(*), line_items:salary_line_items(*)')
-    .eq('salary_run_id', id)
-    .eq('company_id', companyId)
-
-  if (empError) {
-    return { ok: false, code: 'DATABASE_ERROR', details: empError }
-  }
+  // 3. The roster, read in step 0.
   // An empty roster is valid: a registered employer must still file a
   // nolldeklaration (HU-only AGI) for months without payroll. Calculation
   // then yields all-zero totals plus a frozen calculation_params snapshot,
   // and every downstream loop simply iterates zero times.
-  const runEmployees = runEmployeesData ?? []
+  // Each employee as this run prices them: a correction keeps the pay type
+  // the corrected month was paid on (line-item-roles.ts pricedPayType), so
+  // every step below reads that one and no later move to the other pay type.
+  const runEmployees = (runEmployeesData ?? []).map((sre) =>
+    sre.employee
+      ? { ...sre, employee: { ...sre.employee, salary_type: pricedPayType(run, sre.salary_type, sre.employee.salary_type) } }
+      : sre,
+  )
+  const supportAreaEmployeeIds = runEmployees
+    .filter((sre) => sre.employee && worksInSupportArea(sre.employee))
+    .map((sre) => sre.employee_id as string)
+  const supportSnapshot = regionalSupportSnapshot(regionalSupport, supportAreaEmployeeIds)
+  // A correction answers with today's ticks for the month it corrects.
+  let supportChangedSinceCorrected: string[] = []
+  const correctedRunId = (run as { corrects_run_id?: string | null }).corrects_run_id
+  if (correctedRunId) {
+    const { data: corrected, error: correctedError } = await supabase
+      .from('salary_runs')
+      .select('calculation_params, rows:salary_run_employees(employee_id)')
+      .eq('id', correctedRunId)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    if (correctedError) return { ok: false, code: 'DATABASE_ERROR', details: { reason: correctedError.message } }
+    if (corrected) {
+      const changed = new Set(supportAreaChanges(corrected as Parameters<typeof supportAreaChanges>[0], supportSnapshot))
+      supportChangedSinceCorrected = runEmployees
+        .filter((sre) => sre.employee && changed.has(sre.employee_id as string))
+        .map((sre) => `${sre.employee.first_name} ${sre.employee.last_name}`)
+    }
+  }
 
   // 4. Pre-calculation validation: ensure every employee has the data the
   //    engine needs. We accumulate ALL errors so the caller sees a complete
@@ -437,9 +544,38 @@ export async function runSalaryCalculation(
     }
   }
 
+  // 4b. A payslip whose pay type step 9a will swap, holding a Grundlön or
+  //     Timlön row typed as pay on top under the old one: the swap would
+  //     make it the display, never paid (base-salary-line.ts
+  //     rowsTheSwapTakesOver). Refused by name, as a pay input of that kind
+  //     is (8d4). Given lines are never swapped.
+  if (!payLinesAsGiven) {
+    const takenOver = runEmployees.flatMap((sre) =>
+      sre.employee
+        ? rowsTheSwapTakesOver((sre.line_items || []) as Array<Record<string, unknown>>, sre.salary_type, sre.employee.salary_type).map(
+            (li) => ({ employee: `${sre.employee.first_name} ${sre.employee.last_name}`, line: li, message: rowTheSwapTakesOverMessage(li) }),
+          )
+        : [],
+    )
+    if (takenOver.length > 0) {
+      return {
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        details: {
+          reason: 'pay_type_swap_takes_over_line',
+          issues: takenOver.map(({ employee, message }) => `${employee}: ${message.sv}`),
+          salary_line_item_ids: takenOver.map(({ line }) => line.id),
+        },
+        messageSv: takenOver.map(({ employee, message }) => `${employee}: ${message.sv}`).join(' '),
+        messageEn: takenOver.map(({ employee, message }) => `${employee}: ${message.en}`).join(' '),
+      }
+    }
+  }
+
   // 5. Fetch every needed tax table in one batch. The Skatteverket API has
   //    fallback to local data; if both fail TaxTableUnavailableError surfaces
-  //    as a distinct retryable 503.
+  //    by name: a retryable 503 when the tables could not be fetched, a 409
+  //    when Skatteverket has not published the payment year's yet.
   const tableNumbers = [
     ...new Set(
       runEmployees
@@ -469,9 +605,8 @@ export async function runSalaryCalculation(
       if (err instanceof TaxTableUnavailableError) {
         return {
           ok: false,
-          code: 'SALARY_RUN_TAX_TABLE_MISSING',
+          code: err.notPublished ? 'SALARY_RUN_TAX_TABLE_NOT_PUBLISHED' : 'SALARY_RUN_TAX_TABLE_MISSING',
           details: { reason: err.message, paymentYear, tableNumbers },
-          status: 503,
         }
       }
       throw err
@@ -817,6 +952,75 @@ export async function runSalaryCalculation(
   const variablePayRunsByEmployee = variablePayLoad.value
   const procentregelnBasisByEmployee = procentregelnBasisLoad.value
 
+  // 7d. Vacation days in the payroll calendar, counted per employee
+  //     (lib/salary/register-vacation-days.ts). Given lines carry the
+  //     vacation themselves. Nobody with vacation or a late day in the
+  //     calendar, no read.
+  const calendarVacationByEmployee = new Map<string, RegisterVacationDays>()
+  // The paid days left before this run, for employees whose calendar
+  // vacation draws on them.
+  const paidDaysLeftByEmployee = new Map<string, OpenBalanceDays | null>()
+  if (!payLinesAsGiven) {
+    try {
+      const weekRows = await loadVacationWeekRows(supabase, {
+        companyId,
+        employees: roster.map((sre) => ({ id: sre.employee.id as string, workdaysPerWeek: sre.employee.workdays_per_week })),
+        absence: absenceByEmployee,
+      })
+      for (const { employee } of roster) {
+        const rows = absenceByEmployee.get(employee.id)
+        if (!rows || ![...rows.periodDays, ...(weekRows.get(employee.id) ?? [])].some((d) => d.absence_type === 'vacation')) continue
+        calendarVacationByEmployee.set(
+          employee.id,
+          registerVacationDays({
+            periodDays: rows.periodDays,
+            lateDays: rows.lateDays,
+            weekRows: weekRows.get(employee.id),
+            workdaysPerWeek: employee.workdays_per_week,
+            employmentStart: employee.employment_start,
+            employmentEnd: employee.employment_end,
+          }),
+        )
+      }
+      const withCalendarVacation = roster
+        .map((sre) => sre.employee)
+        .filter((employee) => {
+          const days = calendarVacationByEmployee.get(employee.id)
+          return days?.ok === true && days.daysOff > 0
+        })
+      // Procentregeln prices the days from last year's payslips, read above
+      // only for employees with a vacation line.
+      const calendarBasisEmployeeIds = withCalendarVacation
+        .filter((employee) => employee.vacation_rule === 'procentregeln' && !procentregelnBasisEmployeeIds.includes(employee.id))
+        .map((employee) => employee.id as string)
+      if (calendarBasisEmployeeIds.length > 0) {
+        const loaded = await loadProcentregelnBasisPayslips(supabase, {
+          companyId,
+          employeeIds: calendarBasisEmployeeIds,
+          from: previousVacationYearStart(currentVacationYearStart),
+          to: currentVacationYearStart,
+          excludeRunId: id,
+        })
+        for (const [employeeId, payslips] of loaded) procentregelnBasisByEmployee.set(employeeId, payslips)
+      }
+      // The vacation ledger puts a run's leave in the year its window ends in.
+      const drawing = withCalendarVacation.filter((employee) => hasPaidVacationDays(employee.vacation_rule))
+      const ledger = await deriveOpenVacationLedgerRows(
+        supabase,
+        companyId,
+        drawing.map((employee) => employee.id as string),
+        { asOf: deviation.end },
+      )
+      if (!ledger.ok) throw new Error(`Failed to load vacation balances: ${ledger.message}`)
+      const leaveYearStart = getVacationYearStart(deviation.end, vacationYearBasis)
+      for (const employee of drawing) {
+        paidDaysLeftByEmployee.set(employee.id, paidDaysLeftBefore(ledger.rows, employee, leaveYearStart))
+      }
+    } catch (err) {
+      return databaseError(err)
+    }
+  }
+
   // Per-run aggregates collected during the loop.
   let totalGross = 0
   let totalTax = 0
@@ -835,6 +1039,16 @@ export async function runSalaryCalculation(
   const handLinesBesideLateDays: string[] = []
   const fkReportingEmployees: string[] = []
   const hourlyKarensEmployees: string[] = []
+  // Hourly totals entered on the run row that the calculation pays or
+  // replaces by rule (8b2, entered-hours-warnings.ts), told from the sums the
+  // last calculation stored from the calendar, and those sums it clears
+  // because their days are gone; what this one stores, for the next (step 10).
+  const enteredHoursWithoutDeviations: EnteredHoursPaidWithoutDeviations[] = []
+  const enteredHoursReplaced: EnteredHoursReplacedByCalendar[] = []
+  const calendarHoursGone: CalendarHoursGone[] = []
+  const storedFromCalendar = hoursFromCalendarOf(run.calculation_params)
+  const hoursFromCalendar: Record<string, number> = {}
+  let pricesHourlyPay = false
   // Given runs: förmåner and standing rows registered on the employee that
   // the sent lines hold no row of the same type for.
   const unsentRegisteredLines: string[] = []
@@ -846,6 +1060,8 @@ export async function runSalaryCalculation(
   const vaxaStodRefundEmployees: string[] = []
   const variableVacationPayEmployees: string[] = []
   const vacationDaysPayEmployees: string[] = []
+  // What the calendar cannot settle about vacation (8e0).
+  const calendarVacationNotes = emptyCalendarVacationNotes()
   const netRepayments: string[] = []
   // Employees whose personnummer could not be decrypted: their avgift rate,
   // which follows the age, is unknown, so their rows stay uncalculated.
@@ -867,23 +1083,26 @@ export async function runSalaryCalculation(
   const monthlyLineAmounts: Array<{ salaryRunEmployeeId: string; amount: number }> = []
   const derivedLineRows: Array<Record<string, unknown>> = []
   const lineFlagFixes: Array<{ id: string; itemType: SalaryLineItemType }> = []
-  const rosterWrites: Array<{ id: string; columns: Record<string, unknown> }> = []
+  // readAt: the row's updated_at as step 0 read it, which the write holds to (9e).
+  const rosterWrites: Array<{ id: string; readAt: string; columns: Record<string, unknown> }> = []
 
   // 8. Per-employee calculation: in memory, no reads and no writes.
   for (const sre of roster) {
     const emp = sre.employee
 
-    // 8-. The engine prices the employee's live pay type. A row whose
-    //     salary_type snapshot predates a switch between hourly and monthly
-    //     pay gets the snapshot and its Grundlön/Timlön display line brought
-    //     in line first (lib/salary/base-salary-line.ts, step 9a); the
-    //     branches below price the new line.
+    // 8-. The engine prices the employee's live pay type (on a correction
+    //     the payslip's own, step 3). A row whose salary_type snapshot
+    //     predates a switch between hourly and monthly pay gets its
+    //     Grundlön/Timlön display line brought in line first
+    //     (lib/salary/base-salary-line.ts, step 9a) and the snapshot with the
+    //     row (8g, 9e); the branches below price the new line.
     const staleSalaryType = Boolean(sre.salary_type && emp.salary_type && sre.salary_type !== emp.salary_type)
     // Given lines are never swapped: the snapshot alone follows the pay type (8g).
-    if (staleSalaryType && !payLinesAsGiven) staleSalaryTypeRows.push(sre)
+    const swapsBaseLine = staleSalaryType && !payLinesAsGiven
+    if (swapsBaseLine) staleSalaryTypeRows.push(sre)
     // The run's monthly salary under the live pay type. A row whose pay type
     // is stale never had one of its own (lib/salary/base-salary-line.ts), so
-    // it is priced from the employee's, the figure 9a writes back (crm#1337).
+    // it is priced from the employee's, the figure 9e writes back.
     const runMonthlySalary: number = staleSalaryType ? runMonthlySalaryFor(emp) : sre.monthly_salary
 
     // 8a. Derive absence line items from per-day records. The cutover karens
@@ -982,6 +1201,13 @@ export async function runSalaryCalculation(
     //     For all employees (when premium rules exist), the same rows feed
     //     the shift-premium engine in 8z below.
     let derivedHoursWorked: number | null = null
+    // The total set on the run row. hours_worked can instead hold the
+    // calendar's sum an earlier calculation stored there (8g), which is no
+    // total: once none of its days is left in the window it pays nothing,
+    // and 8g clears it (entered-hours-warnings.ts).
+    const storedCalendarSum = holdsCalendarSum(sre, storedFromCalendar)
+    const enteredHours = storedCalendarSum ? 0 : Number(sre.hours_worked) || 0
+    let calendarSumGone = false
     // The hours step 8f prices: the period's own (calendar, or the total set
     // on the run row) and the late hours carried to the run.
     let pricedHours = 0
@@ -1004,6 +1230,7 @@ export async function runSalaryCalculation(
       const ownDays = employeeWorkedDays.filter((d) => !d.carried_to_run_id)
       const lateDays = employeeWorkedDays.filter((d) => d.carried_to_run_id)
       derivedHoursWorked = ownDays.reduce((sum, d) => roundOre(sum + Number(d.hours)), 0)
+      calendarSumGone = storedCalendarSum && derivedHoursWorked === 0
       const lateHours = lateDays.reduce((sum, d) => roundOre(sum + Number(d.hours)), 0)
       opLog.info('Derived hours_worked from calendar', {
         employeeId: emp.id,
@@ -1022,8 +1249,10 @@ export async function runSalaryCalculation(
       // One Timlön line with the total either way.
       // The rate and an account chosen on the line stay on it: the payslip
       // prints the à-pris, and the booking posts the line on its account.
-      pricedHours = roundOre((derivedHoursWorked > 0 ? derivedHoursWorked : Number(sre.hours_worked) || 0) + lateHours)
-      if (pricedHours > 0 && (emp.hourly_rate || 0) > 0) {
+      // A calendar's sum that 8g clears leaves the line showing hours no
+      // longer paid: it is refreshed too, to no hours.
+      pricedHours = roundOre((derivedHoursWorked > 0 ? derivedHoursWorked : enteredHours) + lateHours)
+      if ((pricedHours > 0 || calendarSumGone) && (emp.hourly_rate || 0) > 0) {
         const baseAmount =
           Math.round((emp.hourly_rate as number) * pricedHours * 100) / 100
         const currentLine = ((sre.line_items || []) as Array<Record<string, unknown>>).find(
@@ -1038,9 +1267,9 @@ export async function runSalaryCalculation(
             'Timlön' +
             lateDaysSuffix(
               lateDays.map((d) => d.work_date),
-              ownDays.length === 0 && !(Number(sre.hours_worked) > 0),
+              ownDays.length === 0 && !(enteredHours > 0),
             ),
-          quantity: pricedHours,
+          quantity: pricedHours > 0 ? pricedHours : null,
           unit_price: emp.hourly_rate,
           amount: baseAmount,
           ...payslipLineFlags('hourly_salary'),
@@ -1094,6 +1323,35 @@ export async function runSalaryCalculation(
     // a schedule left at the default is seen before the run is approved.
     if (!payLinesAsGiven && hourlyPay && absenceResult.lineItems.some((li) => li.item_type === 'sick_karens')) {
       hourlyKarensEmployees.push(`${employeeName} (${emp.hours_per_week > 0 ? emp.hours_per_week : 40} tim/vecka)`)
+    }
+
+    // 8b2. Hours entered as one total on the run row (8b prices them only
+    //      without calendar days). Never refused: the calculation cannot
+    //      tell hours paid twice from hours paid late on purpose, so it says
+    //      what it did. A run that reads no deviations still pays the total,
+    //      which the run that reads the days can pay again. Calendar days
+    //      win over a total that differs, and 8g stores their sum in its
+    //      place: named unless the stored figure is that sum from the last
+    //      calculation (a day corrected in the calendar since). That sum
+    //      with none of its days left in the window is no total: unpaid and
+    //      cleared by 8g. Named when the run then pays no hours at all: late
+    //      days carried to it can be the same hours on their real dates.
+    if (derivedHoursWorked !== null) pricesHourlyPay = true
+    if (calendarSumGone && pricedHours === 0) {
+      calendarHoursGone.push({ employee: employeeName, hours: roundOre(Number(sre.hours_worked)) })
+    }
+    const calendarSum = calendarSumToRecord(sre, derivedHoursWorked, storedFromCalendar)
+    if (calendarSum !== undefined) hoursFromCalendar[sre.id] = calendarSum
+    if (derivedHoursWorked !== null && enteredHours > 0) {
+      if (isEmptyDeviationWindow(deviation)) {
+        enteredHoursWithoutDeviations.push({ employee: employeeName, hours: enteredHours })
+      } else if (
+        derivedHoursWorked > 0 &&
+        roundOre(enteredHours) !== derivedHoursWorked &&
+        isEnteredTotal(sre, storedFromCalendar)
+      ) {
+        enteredHoursReplaced.push({ employee: employeeName, enteredHours, calendarHours: derivedHoursWorked })
+      }
     }
 
     // 8d. Derive benefit line items from employee_benefits. Given lines
@@ -1177,7 +1435,9 @@ export async function runSalaryCalculation(
     //      derived again), so a changed input or pay type shows at the next
     //      calculation. An input from an earlier period carried here names
     //      its date. One the rule no longer prices (its pay type was changed
-    //      since) refuses the calculation by name. Nothing is written yet.
+    //      since, or it is Timlön and the employee is now paid by the hour,
+    //      whose Timlön the engine reads as Step 1's display, never as pay)
+    //      refuses the calculation by name. Nothing is written yet.
     const derivedPayInputRows: Array<Record<string, unknown> & { item_type: SalaryLineItemType; amount: number; description: string } & PayslipLineFlags> = []
     for (const [idx, input] of (payInputsByEmployee.get(emp.id) ?? []).entries()) {
       const payType = payTypeById.get(input.pay_type_id)
@@ -1185,6 +1445,7 @@ export async function runSalaryCalculation(
         ? pricePayInput(
             { quantity: numberOrNull(input.quantity), unit_price: numberOrNull(input.unit_price), amount: numberOrNull(input.amount) },
             payType,
+            emp.salary_type,
           )
         : null
       if (!payType || !priced || !priced.ok) {
@@ -1360,8 +1621,67 @@ export async function runSalaryCalculation(
     //      with an amount is paid as entered. The rows carry the engine's
     //      provenance and are replaced on every calculation (step 9c). A
     //      payslip whose days cannot be priced is refused by name below.
-    const vacationDays = vacationDaysOff((sre.line_items || []) as Array<Record<string, unknown>>)
+    //      Vacation in the payroll calendar (7d) is priced the same way, on a
+    //      days line the calculation writes. Where the vacation pay is already
+    //      paid with every salary (semesterersättning) the leave is unpaid.
+    const calendarVacation = calendarVacationByEmployee.get(emp.id)
+    if (calendarVacation && !calendarVacation.ok) {
+      vacationPayIssues.push({
+        employee: employeeName,
+        message: calendarVacation.reason.sv,
+        message_en: calendarVacation.reason.en,
+      })
+      continue
+    }
+    const calendarDaysOff = calendarVacation?.daysOff ?? 0
+    const calendarVacationCategory = emp.vacation_rule === 'semesterersattning' ? 'unpaid' : null
+    const enteredVacationLines = ((sre.line_items || []) as Array<Record<string, unknown>>).filter(
+      (li) => li.item_type === 'vacation' && !isCalculatedLine(li, { externalPayLines: payLinesAsGiven }),
+    )
+    const vacationDays = vacationDaysOff([
+      ...enteredVacationLines,
+      ...(calendarDaysOff > 0
+        ? [{ item_type: 'vacation', quantity: calendarDaysOff, vacation_category: calendarVacationCategory }]
+        : []),
+    ])
+    if (calendarVacation) noteCountedVacation(calendarVacationNotes, employeeName, calendarVacation)
+    if (calendarDaysOff > 0 && enteredVacationLines.some((li) => Number(li.quantity) > 0)) {
+      calendarVacationNotes.countedTwice.push(employeeName)
+    }
+    if (calendarDaysOff > 0 && calendarVacationCategory === null) {
+      noteOverdrawn(calendarVacationNotes, employeeName, {
+        paidDaysOff: paidPoolDaysOff(calendarDaysOff, enteredVacationLines),
+        paidDaysPerDayOff: paidDaysPerDayOff(emp.vacation_days_per_year, emp.workdays_per_week),
+        left: paidDaysLeftByEmployee.get(emp.id) ?? null,
+      })
+    }
+    if (
+      payLinesAsGiven &&
+      enteredVacationLines.length === 0 &&
+      absenceByEmployee.get(emp.id)?.periodDays.some((d) => d.absence_type === 'vacation')
+    ) {
+      calendarVacationNotes.unsent.push(employeeName)
+    }
     const vacationPayRows: Array<Record<string, unknown>> = []
+    if (calendarVacation && calendarDaysOff > 0) {
+      vacationPayRows.push({
+        salary_run_employee_id: sre.id,
+        company_id: companyId,
+        item_type: 'vacation',
+        calculation_source: VACATION_PAY_SOURCE,
+        description:
+          `Semester ${describeLateDates(calendarVacation.dates)}` +
+          (calendarVacationCategory === 'unpaid' ? ', semesterlönen betalas som semesterersättning' : '') +
+          lateDaysSuffix(calendarVacation.lateDates, calendarVacation.lateDates.length === calendarVacation.dates.length),
+        // The days off: the vacation ledger and vacation_days_taken count them.
+        quantity: calendarDaysOff,
+        amount: 0,
+        vacation_category: calendarVacationCategory,
+        ...payslipLineFlags('vacation'),
+        account_number: null,
+        sort_order: 49,
+      })
+    }
     let vacationPaySteps: CalculationStep[] = []
     // Given lines carry the vacation pay: a vacation line without an amount
     // records the days for the vacation ledger and pays nothing.
@@ -1392,10 +1712,12 @@ export async function runSalaryCalculation(
             : undefined,
       })
       if (!vacationPay.ok) {
+        // The reason says what to change on the vacation line. Days from the
+        // calendar have no line to change, so the way there is said too.
         vacationPayIssues.push({
           employee: employeeName,
-          message: vacationPay.reason.sv,
-          message_en: vacationPay.reason.en,
+          message: vacationPay.reason.sv + (calendarDaysOff > 0 ? CALENDAR_VACATION_HINT_SV : ''),
+          message_en: vacationPay.reason.en + (calendarDaysOff > 0 ? CALENDAR_VACATION_HINT_EN : ''),
         })
         continue
       }
@@ -1413,8 +1735,9 @@ export async function runSalaryCalculation(
           item_type: 'vacation',
           calculation_source: VACATION_PAY_SOURCE,
           description: row.description,
-          // No quantity: the days are on the operator's own line, which the
-          // vacation ledger and vacation_days_taken count.
+          // No quantity: the days are on the line entered by hand or the one
+          // from the calendar, which the vacation ledger and
+          // vacation_days_taken count.
           quantity: null,
           amount: row.amount,
           ...flags,
@@ -1616,12 +1939,9 @@ export async function runSalaryCalculation(
     const sickDays = absenceResult.aggregated.sickDays
     const vabDays = absenceResult.aggregated.vabDays
     const parentalDays = absenceResult.aggregated.parentalDays
-    const vacationDaysTaken = (sre.line_items || [])
-      .filter((li: Record<string, unknown>) => li.item_type === 'vacation' && !isCalculatedLine(li, { externalPayLines: payLinesAsGiven }))
-      .reduce(
-        (sum: number, li: Record<string, unknown>) => sum + ((li.quantity as number) || 0),
-        0,
-      )
+    const vacationDaysTaken = roundPaidDays(
+      enteredVacationLines.reduce((sum, li) => sum + ((li.quantity as number) || 0), 0) + calendarDaysOff,
+    )
     // The vacation lines hold days off; the ledger counts paid days. Frozen
     // on the row so a later change to the schedule never re-counts this
     // payslip's leave (Semesterlagen 12 a §, vacation-net-days.ts).
@@ -1647,19 +1967,35 @@ export async function runSalaryCalculation(
     // 8g. Queue the per-employee row. Mirrors calendar-derived hours into the
     //     hours_worked snapshot column so downstream code (reports, storno via
     //     correct/route) sees a consistent value. Only these columns are
-    //     written (step 9e): the inputs the calculation read, such as this
-    //     month's salary, keep whatever was stored meanwhile.
+    //     written (step 9e), and only onto the row as step 0 read it: an
+    //     input stored meanwhile, such as this month's salary, is kept, and
+    //     the calculation that missed it is refused.
     // Given lines: an hourly payslip's hours are the quantities on its Timlön rows.
+    // A calendar's sum whose days are all gone is cleared (8b2).
     const givenHours = payLinesAsGiven && hourlyPay ? givenBaseHours(manualRows) : null
     const snapshotHoursWorked =
       givenHours !== null
         ? givenHours
         : derivedHoursWorked !== null && derivedHoursWorked > 0
           ? derivedHoursWorked
-          : sre.hours_worked
+          : calendarSumGone
+            ? null
+            : sre.hours_worked
+    // Where they came from, written with them (entered-hours-warnings.ts): the
+    // calendar's sum, or a total given or cleared; kept hours keep their word.
+    const snapshotHoursFromCalendar =
+      givenHours !== null || calendarSumGone
+        ? false
+        : (derivedHoursWorked !== null && derivedHoursWorked > 0) || storedCalendarSum
+          ? true
+          : (sre.hours_worked_from_calendar ?? null)
     const rosterColumns = {
       salary_type: emp.salary_type,
+      // A swapped pay type's monthly salary, with the snapshot: step 9a
+      // swaps only the display line.
+      ...(swapsBaseLine ? { monthly_salary: runMonthlySalary } : {}),
       hours_worked: snapshotHoursWorked,
+      hours_worked_from_calendar: snapshotHoursFromCalendar,
       gross_salary: result.grossSalary,
       gross_deductions: result.grossDeductions,
       benefit_values: result.benefitValues,
@@ -1693,7 +2029,7 @@ export async function runSalaryCalculation(
       ytd_tax: roundOre((ytdByEmployee.get(sre.employee_id)?.tax || 0) + effectiveTax),
       ytd_net: ytdByEmployee.get(sre.employee_id)?.net === null ? null : roundOre((ytdByEmployee.get(sre.employee_id)?.net ?? 0) + effectiveNet),
     }
-    rosterWrites.push({ id: sre.id, columns: rosterColumns })
+    rosterWrites.push({ id: sre.id, readAt: sre.updated_at, columns: rosterColumns })
 
     // 8h. The engine's own 'semesterersattning' line item (derived on every
     //     calculate). Replaced by provenance, not by item_type: a
@@ -1792,41 +2128,81 @@ export async function runSalaryCalculation(
     }
   }
 
+  // 9-. The save begins (begin_salary_run_save): in one statement, while the
+  //     run is still a draft and every roster row is still as step 0 read
+  //     it, the run is held by a save token of this calculation's. A row
+  //     that moved since (an input write's clear, or another calculation of
+  //     the run that saved first), a row added or removed, or a run that left
+  //     draft (approved from draft meanwhile) refuses this calculation before
+  //     it writes anything: the clear has left the run stale, the other
+  //     calculation's figures stand, or the approved run keeps what it was
+  //     approved with. Every write below names the token (heldToSave) and is
+  //     refused once another save has taken the run over, and approval
+  //     refuses the run until the last write (10) clears the token: no
+  //     approval lands in the middle of this save. What lands on a roster
+  //     row after the begin meets the row's own save (9e).
+  const { data: saveToken, error: beginError } = await supabase.rpc('begin_salary_run_save', {
+    p_company_id: companyId,
+    p_salary_run_id: id,
+    p_roster: runEmployees.map((sre) => ({ id: sre.id, updated_at: sre.updated_at })),
+  })
+  if (beginError) {
+    return { ok: false, code: 'DATABASE_ERROR', details: beginError }
+  }
+  if (typeof saveToken !== 'string' || !saveToken) {
+    return { ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' }
+  }
+  const token: string = saveToken
+
   // 9. Write what the loop derived. Every employee was priced without a
   //    refusal, so from here the writes are the whole calculation: a handful
   //    of statements whatever the roster size, one update per roster row,
   //    and the per-employee display fixes that only touch rows when
-  //    something changed. Each write that
-  //    fails stops the calculation with DATABASE_ERROR and leaves the run in
-  //    draft without its totals, as a failure part-way through the old
-  //    per-employee loop did; the next calculation deletes and rewrites every
+  //    something changed. A failure from here on stops the calculation and
+  //    clears the run's calculation: the run can hold derived rows and
+  //    roster rows of this calculation beside an earlier one's, under an
+  //    earlier calculation's totals, so it reads stale until it is
+  //    calculated again, and the next calculation deletes and rewrites every
   //    derived row, so it repairs whatever a failed one left.
+  //    The clear holds to this save too: a save another calculation has
+  //    taken over (a later begin, finished or not) stops without it, since
+  //    the run is the other save's now.
+  const stopWriting = async (failure: RunSalaryCalculationResult): Promise<RunSalaryCalculationResult> => {
+    const takenOver = { ok: false as const, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' }
+    if (!failure.ok && saveTakenOver(failure.details)) return takenOver
+    const { error: clearError } = await heldToSave(
+      onlyOpenRuns(supabase.from('salary_run_employees').update({ ...calculationClearedColumn() })),
+      token,
+    )
+      .eq('salary_run_id', id)
+      .eq('company_id', companyId)
+    if (saveTakenOver(clearError)) return takenOver
+    return clearError ? { ok: false, code: 'DATABASE_ERROR', details: clearError } : failure
+  }
   //
-  // 9a. Stale pay-type snapshots: new Grundlön/Timlön line, old one deleted,
-  //     snapshot rewritten (lib/salary/base-salary-line.ts).
+  // 9a. Stale pay-type snapshots: old Grundlön/Timlön line deleted, new one
+  //     inserted (lib/salary/base-salary-line.ts). The snapshot itself is
+  //     rewritten with the row in 9e, still last.
   for (const sre of staleSalaryTypeRows) {
     const emp = sre.employee
     const hourly = emp.salary_type === 'hourly'
-    const { error: refreshError } = await refreshRunEmployeeSalaryType(supabase, {
+    const { error: refreshError } = await swapBaseSalaryLine(supabase, {
       companyId,
       salaryRunEmployeeId: sre.id,
       salaryType: emp.salary_type,
-      monthlySalary: runMonthlySalaryFor(emp),
       amount: hourly ? roundOre((emp.hourly_rate || 0) * (sre.hours_worked || 0)) : 0,
       quantity: hourly ? (sre.hours_worked ?? null) : null,
       unitPrice: hourly ? (emp.hourly_rate ?? null) : null,
-    })
+    }, heldToSaveOf(token))
     if (refreshError) {
-      return { ok: false, code: 'DATABASE_ERROR', details: refreshError }
+      return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: refreshError })
     }
   }
 
   // 9b. Grundlön amounts that changed. Display-only, so, as before, a failed
   //     update does not fail the calculation: the next one rewrites it.
   for (const { salaryRunEmployeeId, amount } of monthlyLineAmounts) {
-    await supabase
-      .from('salary_line_items')
-      .update({ amount })
+    await heldToSave(supabase.from('salary_line_items').update({ amount }), token)
       .eq('salary_run_employee_id', salaryRunEmployeeId)
       .eq('company_id', companyId)
       .eq('item_type', 'monthly_salary')
@@ -1834,12 +2210,13 @@ export async function runSalaryCalculation(
   //     Stored flags that were not the type's. Not display: the booking reads
   //     them, so a row that stays wrong fails the calculation.
   for (const { id: lineId, itemType } of lineFlagFixes) {
-    const { error: flagError } = await supabase
-      .from('salary_line_items')
-      .update({ ...payslipLineFlags(itemType) })
+    const { error: flagError } = await heldToSave(
+      supabase.from('salary_line_items').update({ ...payslipLineFlags(itemType) }),
+      token,
+    )
       .eq('id', lineId)
       .eq('company_id', companyId)
-    if (flagError) return { ok: false, code: 'DATABASE_ERROR', details: flagError }
+    if (flagError) return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: flagError })
   }
 
   // 9c. Delete every row the calculation derives, for the whole roster: the
@@ -1855,43 +2232,31 @@ export async function runSalaryCalculation(
     rosterRowIds.length === 0
       ? []
       : [
-          supabase
-            .from('salary_line_items')
-            .delete()
+          heldToSave(supabase.from('salary_line_items').delete(), token)
             .in('salary_run_employee_id', rosterRowIds)
             .eq('company_id', companyId)
             // Given lines: the absence and premium rows are the caller's, not derived.
             .in('item_type', payLinesAsGiven ? ['oresavrundning'] : [...DERIVED_ABSENCE_TYPES, ...DERIVED_PREMIUM_TYPES, 'oresavrundning']),
-          supabase
-            .from('salary_line_items')
-            .delete()
+          heldToSave(supabase.from('salary_line_items').delete(), token)
             .in('salary_run_employee_id', rosterRowIds)
             .eq('company_id', companyId)
             .not('source_benefit_id', 'is', null),
-          supabase
-            .from('salary_line_items')
-            .delete()
+          heldToSave(supabase.from('salary_line_items').delete(), token)
             .in('salary_run_employee_id', rosterRowIds)
             .eq('company_id', companyId)
             .not('source_recurring_line_id', 'is', null),
-          supabase
-            .from('salary_line_items')
-            .delete()
+          heldToSave(supabase.from('salary_line_items').delete(), token)
             .in('salary_run_employee_id', rosterRowIds)
             .eq('company_id', companyId)
             .not('source_pay_input_id', 'is', null),
-          supabase
-            .from('salary_line_items')
-            .delete()
+          heldToSave(supabase.from('salary_line_items').delete(), token)
             .in('salary_run_employee_id', rosterRowIds)
             .eq('company_id', companyId)
             .not('calculation_source', 'is', null),
           ...(hourlyLineRefreshIds.length === 0
             ? []
             : [
-                supabase
-                  .from('salary_line_items')
-                  .delete()
+                heldToSave(supabase.from('salary_line_items').delete(), token)
                   .in('salary_run_employee_id', hourlyLineRefreshIds)
                   .eq('company_id', companyId)
                   .eq('item_type', 'hourly_salary'),
@@ -1900,7 +2265,7 @@ export async function runSalaryCalculation(
   for (const statement of derivedRowDeletes) {
     const { error: deleteError } = await statement
     if (deleteError) {
-      return { ok: false, code: 'DATABASE_ERROR', details: deleteError }
+      return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: deleteError })
     }
   }
 
@@ -1908,9 +2273,9 @@ export async function runSalaryCalculation(
   //     order. Rows without a back-link or provenance column get NULL there,
   //     which is the column default.
   if (derivedLineRows.length > 0) {
-    const { error: insertError } = await supabase.from('salary_line_items').insert(derivedLineRows)
+    const { error: insertError } = await heldToSave(supabase.from('salary_line_items').insert(derivedLineRows), token)
     if (insertError) {
-      return { ok: false, code: 'DATABASE_ERROR', details: insertError }
+      return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: insertError })
     }
   }
 
@@ -1918,28 +2283,35 @@ export async function runSalaryCalculation(
   //     computed. Not an upsert: its insert half needs every NOT NULL
   //     column (employment_degree, monthly_salary) and its update half
   //     would then write back the values read at the start over an edit
-  //     made since. Ten at a time; the first failure in roster order is
-  //     reported and no further batch starts.
+  //     made since. Each update holds to the row's updated_at as step 0 read
+  //     it. A write to an input clears the calculation before and after it
+  //     writes (invalidate-calculation.ts), and a clear moves updated_at (the
+  //     sre_updated_at trigger), so a row cleared, edited or removed after
+  //     the read matches nothing and the calculation is refused. Ten at a
+  //     time; the first failure in roster order is reported and no further
+  //     batch starts.
   for (let offset = 0; offset < rosterWrites.length; offset += ROSTER_WRITE_CONCURRENCY) {
     const batch = rosterWrites.slice(offset, offset + ROSTER_WRITE_CONCURRENCY)
-    const results = await Promise.all(
-      batch.map(({ id: rowId, columns }) =>
-        supabase.from('salary_run_employees').update(columns).eq('id', rowId).eq('company_id', companyId),
-      ),
-    )
+    const results = await Promise.all(batch.map((write) => writeRosterRowAsRead(supabase, companyId, write, token)))
     const rosterError = results.find((r) => r.error)?.error
     if (rosterError) {
-      return { ok: false, code: 'DATABASE_ERROR', details: rosterError }
+      return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: rosterError })
+    }
+    if (results.some((r) => !r.data)) {
+      return stopWriting({ ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' })
     }
   }
 
-  // 10. Update run totals + freeze the calculation_params snapshot. The
-  //     company's calculation conventions ride along under
-  //     salary_calculation_policy so the run keeps the conventions it was
-  //     calculated with when the company changes them later.
+  // 10. Update run totals + freeze the calculation_params snapshot, the
+  //     save's last write: held to the save's token, which it clears, so the
+  //     run can be approved again. The company's calculation conventions
+  //     ride along under salary_calculation_policy so the run keeps the
+  //     conventions it was calculated with when the company changes them
+  //     later.
   const { data: updatedRun, error: updateError } = await supabase
     .from('salary_runs')
     .update({
+      save_token: null,
       total_gross: Math.round(totalGross * 100) / 100,
       total_tax: Math.round(totalTax * 100) / 100,
       total_net: Math.round(totalNet * 100) / 100,
@@ -1950,9 +2322,14 @@ export async function runSalaryCalculation(
         ...serializePayrollConfig(config),
         salary_calculation_policy: calculationPolicy,
         // Only when on, so a run calculated without it keeps its snapshot shape.
-        ...(regionalSupport ? { [REGIONAL_SUPPORT_PARAM]: true } : {}),
+        ...supportSnapshot,
         // Likewise only under 'remeasure': an accrual run's snapshot is unchanged.
         ...(remeasureVacationLiability ? { [VACATION_LIABILITY_METHOD_PARAM]: 'remeasure' } : {}),
+        // The calendar sums hours_worked holds (8b2), for the next
+        // calculation; only with hourly pay priced or such a sum kept.
+        ...(pricesHourlyPay || Object.keys(hoursFromCalendar).length > 0
+          ? { [HOURS_FROM_CALENDAR_PARAM]: hoursFromCalendar }
+          : {}),
       },
     })
     .eq('id', id)
@@ -1962,15 +2339,27 @@ export async function runSalaryCalculation(
     // intent is explicit at the SQL layer even if upstream code is later
     // refactored.
     .eq('company_id', companyId)
+    .eq('save_token', token)
     .select()
-    .single()
+    .maybeSingle()
 
   if (updateError) {
-    return { ok: false, code: 'DATABASE_ERROR', details: updateError }
+    return stopWriting({ ok: false, code: 'DATABASE_ERROR', details: updateError })
+  }
+  if (!updatedRun) {
+    // Another calculation's save took the run over: its figures stand.
+    return { ok: false, code: 'SALARY_RUN_CALCULATE_INPUT_CHANGED' }
   }
 
   // 11. Warnings: non-blocking annotations the caller should surface.
   const warnings: string[] = []
+  // The English of a warning that has one, by its place in warnings.
+  const englishAt = new Map<number, string>()
+  const pushBilingual = (warning: BilingualWarning | null) => {
+    if (!warning) return
+    englishAt.set(warnings.length, warning.en)
+    warnings.push(warning.sv)
+  }
   // First: it is the one warning that stops the run.
   if (unreadablePersonnummerEmployees.length > 0) {
     warnings.push(
@@ -2019,6 +2408,9 @@ export async function runSalaryCalculation(
         'Gäller raden samma dagar, ta bort den och beräkna om, annars dras dagarna två gånger.',
     )
   }
+  pushBilingual(enteredHoursWithoutDeviationsWarning(enteredHoursWithoutDeviations))
+  pushBilingual(enteredHoursReplacedWarning(enteredHoursReplaced))
+  pushBilingual(calendarHoursGoneWarning(calendarHoursGone))
   if (unsentRegisteredLines.length > 0) {
     warnings.push(
       `Förmåner och stående lönerader läggs inte på en lönekörning vars lönerader kommer från ett annat system, och de här finns registrerade utan någon skickad rad av samma typ: ${unsentRegisteredLines.join(', ')}. ` +
@@ -2042,6 +2434,29 @@ export async function runSalaryCalculation(
   if (doubleAdjustmentWarning) warnings.push(doubleAdjustmentWarning)
   const vaxaStodWarning = vaxaStodRefundWarning(vaxaStodRefundEmployees)
   if (vaxaStodWarning) warnings.push(vaxaStodWarning)
+  // On for the company and ticked for nobody: the run claims nothing, which
+  // the person who switched it on should hear before filing.
+  if (regionalSupport && runEmployees.length > 0 && supportAreaEmployeeIds.length === 0) {
+    pushBilingual({
+      sv:
+        'Regionalt stöd är påslaget, men ingen anställd i körningen är markerad med Arbetar i stödområdet, så inget avdrag görs. ' +
+        'Markera dem som bara arbetar vid ett fast driftställe i stödområdet och beräkna om.',
+      en:
+        'Regional support is on, but no employee in the run is ticked as Works in the support area, so no deduction is made. ' +
+        'Tick those who work only at a permanent establishment in the support area and calculate again.',
+    })
+  }
+  if (supportChangedSinceCorrected.length > 0) {
+    const names = supportChangedSinceCorrected.join(', ')
+    pushBilingual({
+      sv:
+        `Avdraget för regionalt stöd räknas inte på samma anställda som i körningen som rättas: ${names}. ` +
+        'Rättelsen läser bolagets inställning och markeringen Arbetar i stödområdet som de är i dag. Stämmer de inte för månaden som rättas, ändra dem och beräkna om.',
+      en:
+        `The regional support deduction does not count the same employees as the run being corrected: ${names}. ` +
+        'The correction reads the company setting and the tick Works in the support area as they are today. If they are not right for the month being corrected, change them and calculate again.',
+    })
+  }
   if (variableVacationPayEmployees.length > 0) {
     warnings.push(
       `Semesterlön för rörliga lönedelar (Semesterlagen 16 a §) har lagts till för ${variableVacationPayEmployees.join(', ')}. ` +
@@ -2064,6 +2479,8 @@ export async function runSalaryCalculation(
     )
   }
 
+  for (const warning of calendarVacationWarnings(calendarVacationNotes)) pushBilingual(warning)
+
   opLog.info('salary calculation complete', {
     requestId,
     salaryRunId: id,
@@ -2071,7 +2488,44 @@ export async function runSalaryCalculation(
     taxTableSource,
   })
 
-  return { ok: true, run: updatedRun as Record<string, unknown>, warnings }
+  return {
+    ok: true,
+    run: updatedRun as Record<string, unknown>,
+    warnings,
+    warningsEn: warnings.map((text, index) => englishAt.get(index) ?? text),
+  }
+}
+
+/**
+ * Step 9e's write of one roster row, held to the row as the calculation read
+ * it: the update matches only while the row's updated_at is still `readAt`,
+ * and, given the save's token, only while that save still holds the run.
+ * No row back means the row was cleared, edited or removed since the read.
+ *
+ * The code can reach production before the migration that adds
+ * hours_worked_from_calendar (the migration job does not wait for the
+ * deploy). While PostgREST does not know the column, the row is written
+ * without it, as before it existed; a write that fails that way wrote nothing.
+ */
+export async function writeRosterRowAsRead(
+  supabase: SupabaseClient,
+  companyId: string,
+  write: { id: string; readAt: string; columns: Record<string, unknown> },
+  saveToken?: string,
+) {
+  const attempt = (columns: Record<string, unknown>) => {
+    const update = supabase.from('salary_run_employees').update(columns)
+    return (saveToken ? heldToSave(update, saveToken) : update)
+      .eq('id', write.id)
+      .eq('company_id', companyId)
+      .eq('updated_at', write.readAt)
+      .select('id')
+      .maybeSingle()
+  }
+  const saved = await attempt(write.columns)
+  if (!isMissingColumnError(saved.error) || !('hours_worked_from_calendar' in write.columns)) return saved
+  const { hours_worked_from_calendar: _unknownColumn, ...columns } = write.columns
+  return attempt(columns)
 }
 
 /**

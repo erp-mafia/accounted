@@ -8,6 +8,7 @@ import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { DetailSection, DefRow, DefEmpty } from '@/components/ui/detail-section'
+import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { useToast } from '@/components/ui/use-toast'
 import { ToastAction } from '@/components/ui/toast'
 import {
@@ -39,6 +40,7 @@ import { usePartyDossier } from '@/components/parties/use-party-dossier'
 import { CounterpartyRoleLink } from '@/components/parties/CounterpartyRoleLink'
 import { fromRegistry, addressRowsFromRegistry, listSv } from '@/lib/parties/registry-summary'
 import { invoiceRowStatus } from '@/lib/invoices/status-display'
+import { newEditorHref } from '@/lib/invoices/editor/new-editor-params'
 import { getDisplayTotal } from '@/lib/bookkeeping/invoice-rounding'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -175,7 +177,10 @@ export default function CustomerDetailPage({
   }, [id])
 
   async function fetchCustomer() {
-    setIsLoading(true)
+    // The skeleton is for the first load and for another customer. A refetch
+    // after an edit, an archive or restore, a merge or a party fact
+    // reconciles behind the card on screen, as the invoice page does.
+    if (!customer || customer.id !== id) setIsLoading(true)
     setRevealedPersonalNumber(null)
     try {
       const response = await fetch(`/api/customers/${id}`)
@@ -511,9 +516,21 @@ export default function CustomerDetailPage({
       <DetailSection
         kicker={t('section_invoices')}
         aside={
-          customer.invoices?.length > 0 ? (
-            <span className="text-xs tabular-nums text-muted-foreground">
-              {t('invoice_count', { count: customer.invoices.length })}
+          // The count, and the quiet way to start an invoice for this
+          // customer, as the supplier card has (the editor reads ?customer=).
+          // An archived card is out of the editor's customer list.
+          customer.invoices?.length > 0 || (canWrite && !customer.archived_at) ? (
+            <span className="flex items-baseline gap-3">
+              {customer.invoices?.length > 0 && (
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {t('invoice_count', { count: customer.invoices.length })}
+                </span>
+              )}
+              {canWrite && !customer.archived_at && (
+                <Link href={newEditorHref({ customerId: customer.id })} className={QUIET_LINK_CLASS}>
+                  {t('new_invoice')}
+                </Link>
+              )}
             </span>
           ) : undefined
         }

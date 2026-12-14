@@ -5,4 +5,5 @@ scripts/validate-ixbrl.mjs. This package runs the same check for the hosted
 application, which has no Python runtime of its own.
 """
 
-SERVICE_VERSION = "1"
+# Raised when the rule changes: it is stored with every verdict the application keeps.
+SERVICE_VERSION = "2"

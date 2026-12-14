@@ -1,7 +1,7 @@
 'use client'
 
 import { UUID_RE } from '@/lib/invariants/uuid'
-import { useState, useEffect, useMemo, useRef, useCallback, type ComponentProps } from 'react'
+import { useState, useEffect, useMemo, useRef, useCallback, useSyncExternalStore, type ComponentProps } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -97,7 +97,7 @@ import {
   fetchPotentialMatches,
   suggestedMatchDialog,
 } from '@/components/transactions/potential-matches'
-import { salaryRunHref, type SalaryRunPayout, type SalaryRunToBook } from '@/lib/transactions/salary-run-payouts'
+import { mergeSalaryRunPayouts, salaryRunHref, type SalaryRunPayout, type SalaryRunToBook } from '@/lib/transactions/salary-run-payouts'
 import { SuggestionReviewList } from '@/components/transactions/SuggestionReviewList'
 import {
   isSourceFilter,
@@ -141,6 +141,13 @@ import { mutate as globalMutate } from 'swr'
 import { rowProposal, type SuggestedTemplate } from '@/lib/transactions/category-suggestions'
 import { readIsFresh, type AssistantRead } from '@/lib/agent/categorize/read-shape'
 import { reviewRequired, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
+import {
+  advanceSuggestionReach,
+  forgetNearSuggestions,
+  nextSuggestionBatch,
+  suggestionReachMarker,
+  SUGGESTION_FIRST_REACH,
+} from '@/lib/transactions/suggestion-batches'
 import { activationFor, isPersonChoice, rememberReviewChoice, reviewChoiceFor, type ReviewChoice, type ReviewChoices } from '@/lib/transactions/review-choice'
 
 /**
@@ -155,12 +162,30 @@ function revalidateUnderlag(transactionId: string): Promise<unknown> {
 /** Rows warmed per pass, taken from the top of the list only: a screenful, never the backlog. */
 const ASSISTANT_WARM_LIMIT = 8
 const ASSISTANT_WARM_WINDOW = 30
+
+/** Whether the tab is in front (useSyncExternalStore): background reads wait while it is not. */
+function subscribeTabVisibility(onChange: () => void): () => void {
+  document.addEventListener('visibilitychange', onChange)
+  return () => document.removeEventListener('visibilitychange', onChange)
+}
+const tabIsVisible = () => document.visibilityState === 'visible'
+const tabVisibleOnServer = () => true
+
+/** What POST /api/transactions/suggest-categories answers for a batch of rows. */
+interface SuggestCategoriesAnswer {
+  template_suggestions?: Record<string, SuggestedTemplate[]>
+  assistant_reads?: Record<string, AssistantRead>
+  direct_booking?: DirectBookingSettings
+  salary_payouts?: Record<string, SalaryRunPayout>
+  salary_runs_to_book?: Record<string, SalaryRunToBook>
+}
 import { isImportedTransaction } from '@/lib/transactions/origin'
 import { HISTORY_FILTER_PARAM, historyFilterFromParam } from '@/lib/transactions/history-filter'
 import { computeJeUnderlagStatus, type JeUnderlagStatus } from '@/lib/transactions/underlag-status'
 import { countUnderlagForJournalEntries } from '@/lib/core/documents/underlag-counts'
 import { withLivePointer } from '@/lib/transactions/is-booked'
 import { isWithinBounds, resolvePeriodBounds } from '@/lib/transactions/period-filter'
+import { bankRowMatchesSearch, readSearchPages, rowSearchQuery, skattekontoRowMatchesSearch } from '@/lib/transactions/row-search'
 import { bankRowInSource, countInboxScope, skattekontoInSource } from '@/lib/transactions/inbox-scope'
 
 // Every list fetch embeds the junction so a row split over several verifikat
@@ -391,6 +416,16 @@ export default function TransactionsPage() {
   // Rows already sent to the assistant this session (per company), so a
   // landing read never re-triggers the sweep below.
   const warmedReadsRef = useRef<{ companyId: string | null; ids: Set<string> }>({ companyId: null, ids: new Set() })
+  // The proposals above are asked for a batch at a time (the batch effect
+  // further down): the rows already answered, so each is asked for once; how
+  // far down the shown list the asking reaches; the scope whose asking
+  // stopped on a failed batch; and the batch in flight. All of it belongs to
+  // one company: the company switch drops it with the answers.
+  const [suggestionsAsked, setSuggestionsAsked] = useState<ReadonlySet<string>>(() => new Set())
+  const [suggestionReach, setSuggestionReach] = useState(SUGGESTION_FIRST_REACH)
+  const [suggestionsStoppedIn, setSuggestionsStoppedIn] = useState<string | null>(null)
+  const suggestionRunRef = useRef<{ scope: string; controller: AbortController } | null>(null)
+  const suggestionForgetsRef = useRef(0)
   const [processingId, setProcessingId] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState('')
 
@@ -710,7 +745,7 @@ export default function TransactionsPage() {
   // The top suggestion (counterparty template, then keyword/MCC)
   // stands in the Kategori cell so the person sees what Bokför will do
   // before clicking anything. Suggestions arrive with the list
-  // (fetchCategorySuggestions), so nothing is computed on click.
+  // (the suggestion batches), so nothing is computed on click.
   // The booking the person set in the review, while it stands, comes before
   // every proposal: the row wears it and Bokför opens the review on it.
   const rowProposalFor = (tx: TransactionWithInvoice): SuggestedTemplate | undefined =>
@@ -1049,21 +1084,14 @@ export default function TransactionsPage() {
   // filter by the EFFECTIVE source, never the raw wanted one.
   const inboxItems = useMemo<InboxItem[]>(() => {
     const items: InboxItem[] = []
-    const query = searchTerm.trim().toLowerCase()
+    const query = rowSearchQuery(searchTerm)
     if (effectiveSourceFilter !== 'skatteverket') {
       for (const tx of uncategorizedTransactions) {
         // The refetch already narrows state server-side; this check makes the
         // filter correct immediately on change, before the refetch lands.
         if (!isWithinBounds(tx.date, periodBounds)) continue
         if (!bankRowInSource(tx.cash_account_id, effectiveSourceFilter)) continue
-        if (
-          query &&
-          !tx.description?.toLowerCase().includes(query) &&
-          !tx.date.includes(query) &&
-          !String(tx.amount).includes(query)
-        ) {
-          continue
-        }
+        if (!bankRowMatchesSearch(tx, query)) continue
         items.push({ source: 'bank', date: tx.date, amount: tx.amount, data: tx })
       }
     }
@@ -1077,14 +1105,7 @@ export default function TransactionsPage() {
         if (!isOpenSkattekontoRow(r, skvOpeningDate) && !exitingIds.has(r.id)) continue
         // SKV rows live client-side only, so the period filter applies here.
         if (!isWithinBounds(r.transaktionsdatum, periodBounds)) continue
-        if (
-          query &&
-          !r.transaktionstext?.toLowerCase().includes(query) &&
-          !r.transaktionsdatum.includes(query) &&
-          !String(r.belopp_skatteverket).includes(query)
-        ) {
-          continue
-        }
+        if (!skattekontoRowMatchesSearch(r, query)) continue
         items.push({ source: 'skatteverket', date: r.transaktionsdatum, amount: r.belopp_skatteverket, data: r })
       }
     }
@@ -1430,14 +1451,15 @@ export default function TransactionsPage() {
     }
   }, [companyId])
 
-  async function loadMoreTransactions() {
-    if (!companyId) return
+  // True when a page landed and more remain: "Sök i alla" pages on while it is.
+  async function loadMoreTransactions(): Promise<boolean> {
+    if (!companyId) return false
     // The window in state was paged in another sort (its refetch has not
     // landed): load the first window of the new sort instead of appending.
     const windowSort = windowSortRef.current
     if (windowSort && (windowSort.column !== txSort.column || windowSort.direction !== txSort.direction)) {
       await fetchTransactions(false)
-      return
+      return false
     }
     // Claims the generation: a scope change mid-request discards this page
     // instead of appending old-scope rows and corrupting the paging offsets.
@@ -1464,10 +1486,10 @@ export default function TransactionsPage() {
       }
       const { data: txData, error: txError } = await pageQuery.range(offset, offset + PAGE_SIZE - 1)
 
-      if (fetchGenerationRef.current !== generation) return
+      if (fetchGenerationRef.current !== generation) return false
       if (txError || !txData) {
         setLoadMoreFailed(true)
-        return
+        return false
       }
 
       const pageRows = (txData as TransactionWithInvoice[]).map(withLivePointer)
@@ -1480,7 +1502,7 @@ export default function TransactionsPage() {
 
       // Same staleness rule after the enrichment await: a newer fetch has
       // already reset the offsets.
-      if (fetchGenerationRef.current !== generation) return
+      if (fetchGenerationRef.current !== generation) return false
 
       // The offsets move only once the page is sure to land, so a failed
       // read or enrichment leaves "Ladda fler" asking for the same page.
@@ -1507,10 +1529,40 @@ export default function TransactionsPage() {
         const prevIds = new Set(prev.map((t) => t.id))
         return [...prev, ...newTransactions.filter((t) => !prevIds.has(t.id))]
       })
+      return txData.length >= PAGE_SIZE
     } catch {
       if (fetchGenerationRef.current === generation) setLoadMoreFailed(true)
+      return false
     } finally {
       setIsLoadingMore(false)
+    }
+  }
+
+  // "Sök i alla": a search in Alla reads only the rows loaded so far, so this
+  // reads the next pages, one after the other, at most SEARCH_ALL_PAGE_LIMIT
+  // a press (readSearchPages). When older rows remain after them the list
+  // says again how many rows the search covers and offers the button again,
+  // so the person decides to go on. A failed page, a newer fetch (company,
+  // year or sort change, a refresh), a change to the search, leaving Alla or
+  // leaving the page ends the run at once: no further page is read, the
+  // button is free again, and what landed stays. Nothing else waits on it.
+  const [loadingAll, setLoadingAll] = useState<{ run: number; term: string } | null>(null)
+  const isLoadingAll = loadingAll !== null && loadingAll.term === searchTerm && mode === 'history'
+  const loadAllRunRef = useRef(0)
+  useEffect(() => {
+    const runs = loadAllRunRef
+    return () => {
+      runs.current++
+      setLoadingAll(null)
+    }
+  }, [searchTerm, mode])
+  async function loadAllTransactions() {
+    const run = ++loadAllRunRef.current
+    setLoadingAll({ run, term: searchTerm })
+    try {
+      await readSearchPages(loadMoreTransactions, () => run === loadAllRunRef.current)
+    } finally {
+      setLoadingAll((current) => (current?.run === run ? null : current))
     }
   }
 
@@ -1659,28 +1711,6 @@ export default function TransactionsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyId, warmKey, canAskAssistant])
 
-  async function fetchCategorySuggestions(txIds: string[]) {
-    if (txIds.length === 0) return
-    try {
-      const response = await fetch('/api/transactions/suggest-categories', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ transaction_ids: txIds }),
-      })
-      if (!response.ok) throw new Error('Failed to fetch suggestions')
-      const data = await response.json()
-      if (data.template_suggestions) {
-        setTemplateSuggestions(data.template_suggestions)
-      }
-      if (data.salary_payouts) setSalaryPayouts(data.salary_payouts as Record<string, SalaryRunPayout>)
-      if (data.salary_runs_to_book) setSalaryRunsToBook(data.salary_runs_to_book as Record<string, SalaryRunToBook>)
-      if (data.direct_booking) setDirectBooking(data.direct_booking as DirectBookingSettings)
-      if (data.assistant_reads) Object.assign(assistantReadsRef.current, data.assistant_reads)
-    } catch {
-      // Non-critical
-    }
-  }
-
   // The initial fetch waits for the app-wide year to restore. Fetching at
   // mount used to race the restore: an unscoped fetch painted the list, the
   // restore re-created fetchTransactions and re-ran this effect with a second
@@ -1725,6 +1755,18 @@ export default function TransactionsPage() {
     pagedCountRef.current = 0
     fetchGenerationRef.current++
     skvFetchSeqRef.current++
+    // The same boundary for the suggestions: the batch in flight is cancelled
+    // here, before its answer can land, and the answers, the company's
+    // one-click switch and the asking start over for the new company.
+    suggestionRunRef.current?.controller.abort()
+    suggestionRunRef.current = null
+    setTemplateSuggestions({})
+    setSalaryPayouts({})
+    setSalaryRunsToBook({})
+    setDirectBooking(null)
+    setSuggestionsAsked(new Set())
+    setSuggestionReach(SUGGESTION_FIRST_REACH)
+    setSuggestionsStoppedIn(null)
   }
 
   // Fetch the page whenever the scope changes (mount, company switch, period
@@ -1851,17 +1893,130 @@ export default function TransactionsPage() {
     }
   }, [highlightId, mode, openMatchOnHighlight, skvRows, sourceFilter, transactions])
 
-  // Auto-fetch suggestions when transactions load
+  // Suggestions for the unbooked bank rows the list shows, in the order it
+  // shows them (lib/transactions/suggestion-batches.ts): one batch of the
+  // route's size at a time, each row once per company, only within the reach,
+  // never while the tab is hidden, and no further batch in a scope after a
+  // failed one (the rows answered so far keep their suggestions). Every
+  // answer is merged into what is there.
+  const suggestionShownIds = useMemo(
+    () => inboxItems.flatMap((item) => (item.source === 'bank' && !exitingIds.has(item.data.id) ? [item.data.id] : [])),
+    [exitingIds, inboxItems],
+  )
+  const suggestionBatchKey = useMemo(
+    () => nextSuggestionBatch(suggestionShownIds, suggestionsAsked, suggestionReach).join(','),
+    [suggestionReach, suggestionShownIds, suggestionsAsked],
+  )
+  // A batch belongs to the company, year and account the list showed when it
+  // was asked: a change of any of them cancels it, so its answer is never
+  // written under another. A search or a sort keeps the scope.
+  const suggestionScope = `${companyId ?? ''}|${periodBounds ? `${periodBounds.start}:${periodBounds.end}` : 'all'}|${effectiveSourceFilter}`
+  const tabVisible = useSyncExternalStore(subscribeTabVisibility, tabIsVisible, tabVisibleOnServer)
   useEffect(() => {
-    const uncatIds = transactions
-      .filter((t) => t.is_business === null)
-      .map((t) => t.id)
-      .slice(0, 50)
-    if (uncatIds.length > 0) {
-      fetchCategorySuggestions(uncatIds)
+    const running = suggestionRunRef.current
+    if (running && running.scope !== suggestionScope) {
+      running.controller.abort()
+      suggestionRunRef.current = null
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [transactions.length])
+    // One batch in flight: its answer changes the asked set, which runs this
+    // again for the next one, read from the list as it stands then. The set
+    // is a dependency of its own: when the reach moved while the batch was in
+    // flight, the next batch is already the one the key names, and the key
+    // stays the same string when the batch lands.
+    if (suggestionRunRef.current) return
+    if (!companyId || !tabVisible || !suggestionBatchKey || suggestionsStoppedIn === suggestionScope) return
+    const ids = suggestionBatchKey.split(',')
+    const scope = suggestionScope
+    const forgetsAtSend = suggestionForgetsRef.current
+    const controller = new AbortController()
+    suggestionRunRef.current = { scope, controller }
+    void (async () => {
+      let answer: SuggestCategoriesAnswer | null = null
+      try {
+        const response = await fetch('/api/transactions/suggest-categories', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ transaction_ids: ids }),
+          signal: controller.signal,
+        })
+        if (response.ok) answer = (await response.json()) as SuggestCategoriesAnswer
+      } catch {
+        // Cancelled, or the network failed: told apart below.
+      }
+      if (controller.signal.aborted) return
+      suggestionRunRef.current = null
+      if (!answer) {
+        // Non-critical: the list books without a suggestion. Not asked again
+        // in this scope, so a failing route is never called in a loop.
+        setSuggestionsStoppedIn(scope)
+        return
+      }
+      const data = answer
+      if (data.template_suggestions) setTemplateSuggestions((prev) => ({ ...prev, ...data.template_suggestions }))
+      if (data.salary_payouts) {
+        // One leg, one row across batches too (mergeSalaryRunPayouts).
+        const rows = new Map(transactions.map((tx) => [tx.id, tx]))
+        setSalaryPayouts((prev) => mergeSalaryRunPayouts(prev, data.salary_payouts ?? {}, (id) => rows.get(id)))
+      }
+      if (data.salary_runs_to_book) setSalaryRunsToBook((prev) => ({ ...prev, ...data.salary_runs_to_book }))
+      if (data.direct_booking) setDirectBooking(data.direct_booking)
+      if (data.assistant_reads) Object.assign(assistantReadsRef.current, data.assistant_reads)
+      // A booking that made a verifikat while this batch was in flight may
+      // have changed its answers: they are shown, and its rows asked again.
+      const askedBeforeABooking = suggestionForgetsRef.current !== forgetsAtSend
+      setSuggestionsAsked((prev) => {
+        const next = new Set(prev)
+        if (!askedBeforeABooking) for (const id of ids) next.add(id)
+        return next
+      })
+    })()
+  }, [companyId, suggestionBatchKey, suggestionScope, suggestionsAsked, suggestionsStoppedIn, tabVisible, transactions])
+  // A booking that made a verifikat may teach a counterpart that changes
+  // what the rows near the person are offered: those rows (at most
+  // SUGGESTION_FIRST_REACH, forgetNearSuggestions) are asked for once more,
+  // through the same one-at-a-time batches. Called once per booking, and
+  // once for a whole batch booking. The count (suggestionForgetsRef) tells a
+  // batch in flight that it was asked before the booking.
+  function askNearSuggestionsAgain() {
+    suggestionForgetsRef.current++
+    setSuggestionsAsked((prev) => forgetNearSuggestions(prev, suggestionShownIds, suggestionReach))
+  }
+  // Leaving the page cancels the batch in flight.
+  useEffect(() => {
+    const run = suggestionRunRef
+    return () => {
+      run.current?.controller.abort()
+      run.current = null
+    }
+  }, [])
+  // The reach moves a batch further for each batch whose first row is on
+  // screen or above it (advanceSuggestionReach). Read on any scroll (the
+  // page panel scrolls, not the window), at most once a frame, and once when
+  // the list, the reach or the view changes.
+  useEffect(() => {
+    if (!suggestionReachMarker(suggestionShownIds, suggestionReach)) return
+    const reach = suggestionReach
+    const shown = suggestionShownIds
+    const reached = (rowId: string) => {
+      const row = document.querySelector(`[data-tx-id="${rowId}"]`)
+      return !!row && row.getBoundingClientRect().top < window.innerHeight
+    }
+    let frame = 0
+    const check = () => {
+      frame = 0
+      const next = advanceSuggestionReach(shown, reach, reached)
+      if (next !== reach) setSuggestionReach((current) => (current === reach ? next : current))
+    }
+    const onScroll = () => {
+      if (!frame) frame = window.requestAnimationFrame(check)
+    }
+    onScroll()
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    return () => {
+      document.removeEventListener('scroll', onScroll, { capture: true })
+      if (frame) window.cancelAnimationFrame(frame)
+    }
+  }, [mode, suggestionReach, suggestionShownIds])
 
   const handleCategorize: CategorizeHandler = async (id, isBusiness, category, vatTreatment, accountOverride, templateId, inboxItemId, dimensions, vatAmount) => {
     const outcome = await runCategorize({ id, isBusiness, category, vatTreatment, accountOverride, templateId, inboxItemId, dimensions, vatAmount, confirmNoMatch: false })
@@ -1919,6 +2074,8 @@ export default function TransactionsPage() {
     undoneIdsRef.current.delete(id)
 
     setExitingIds((prev) => new Set(prev).add(id))
+    // A batch row leaves this to the batch, which asks once for all of them.
+    if (journalEntryCreated && !silent) askNearSuggestionsAgain()
 
     if (silent) {
       // No per-row toast: fall through to the delayed state patch below.
@@ -3221,6 +3378,7 @@ export default function TransactionsPage() {
     })
     await refreshTransactions()
     bankSelection.clear()
+    askNearSuggestionsAgain()
     setTimeout(() => {
       setExitingIds((prev) => {
         const next = new Set(prev)
@@ -4190,6 +4348,8 @@ export default function TransactionsPage() {
     // only rows that actually got one are undoable. A successful flag-flip
     // row (ok, null id) has no verifikat to reverse.
     const undoableIds = tally.undoableIds
+    // The rows that made a verifikat, once for the whole batch.
+    if (undoableIds.length > 0) askNearSuggestionsAgain()
     const undoAllAction =
       undoableIds.length > 0 ? (
         <ToastAction
@@ -4668,7 +4828,12 @@ export default function TransactionsPage() {
           onChange={handleModeChange}
           options={[
             // With Att bokföra in the menu the name means that list: this tab is the register's unbooked rows.
-            { value: 'inbox', label: t(bookingScreen ? 'mode_inbox_unbooked' : 'mode_inbox'), count: inboxScope.inScope },
+            // The count is not known until the rows are read: a 0 then would be a claim.
+            {
+              value: 'inbox',
+              label: t(bookingScreen ? 'mode_inbox_unbooked' : 'mode_inbox'),
+              count: isLoading || (loadFailure && transactions.length === 0) ? undefined : inboxScope.inScope,
+            },
             { value: 'history', label: t('mode_all') },
             // Review tab exists only while suggestions do (or while the user is
             // standing in it after emptying the list): a permanent third tab
@@ -5017,6 +5182,8 @@ export default function TransactionsPage() {
           isLoadingMore={isLoadingMore}
           loadMoreFailed={loadMoreFailed}
           onLoadMore={loadMoreTransactions}
+          onLoadAll={loadAllTransactions}
+          isLoadingAll={isLoadingAll}
           giroCounterpartyFor={giroCounterpartyFor}
         />
       )}
