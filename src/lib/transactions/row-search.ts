@@ -23,6 +23,27 @@ export function bankRowMatchesSearch(
   )
 }
 
+/** Pages one press of "Sök i alla" reads at most: past them the list says again how far the search reaches. */
+export const SEARCH_ALL_PAGE_LIMIT = 10
+
+/**
+ * Reads pages one after the other for "Sök i alla", until no page is left,
+ * a page fails, `goOn` says stop (the search changed, the view or the page
+ * was left) or `limit` pages have been read. Returns how many were read.
+ */
+export async function readSearchPages(
+  readPage: () => Promise<boolean>,
+  goOn: () => boolean,
+  limit: number = SEARCH_ALL_PAGE_LIMIT,
+): Promise<number> {
+  let read = 0
+  while (read < limit && goOn()) {
+    read++
+    if (!(await readPage())) break
+  }
+  return read
+}
+
 /** A skattekonto row against a query from rowSearchQuery; an empty query matches every row. */
 export function skattekontoRowMatchesSearch(
   row: { transaktionstext?: string | null; transaktionsdatum: string; belopp_skatteverket: number },

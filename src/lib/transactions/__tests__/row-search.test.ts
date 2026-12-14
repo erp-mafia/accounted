@@ -1,7 +1,13 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { bankRowMatchesSearch, rowSearchQuery, skattekontoRowMatchesSearch } from '../row-search'
+import {
+  bankRowMatchesSearch,
+  readSearchPages,
+  rowSearchQuery,
+  SEARCH_ALL_PAGE_LIMIT,
+  skattekontoRowMatchesSearch,
+} from '../row-search'
 
 describe('rowSearchQuery', () => {
   it('trims and lowercases what was typed', () => {
@@ -32,6 +38,37 @@ describe('bankRowMatchesSearch', () => {
   })
 })
 
+describe('readSearchPages', () => {
+  const pages = (answers: boolean[]) => {
+    let calls = 0
+    const readPage = async () => answers[Math.min(calls++, answers.length - 1)]
+    return { readPage, calls: () => calls }
+  }
+
+  it('reads at most SEARCH_ALL_PAGE_LIMIT pages a press while more remain', async () => {
+    const reader = pages([true])
+    expect(await readSearchPages(reader.readPage, () => true)).toBe(SEARCH_ALL_PAGE_LIMIT)
+    expect(reader.calls()).toBe(SEARCH_ALL_PAGE_LIMIT)
+    expect(SEARCH_ALL_PAGE_LIMIT).toBe(10)
+  })
+
+  it('stops when no page is left, or a page fails', async () => {
+    const reader = pages([true, true, false])
+    expect(await readSearchPages(reader.readPage, () => true)).toBe(3)
+    expect(reader.calls()).toBe(3)
+  })
+
+  it('reads no further page once told to stop (a new search, leaving Alla or the page)', async () => {
+    const reader = pages([true])
+    let left = 2
+    expect(await readSearchPages(reader.readPage, () => left-- > 0)).toBe(2)
+    expect(reader.calls()).toBe(2)
+    const stopped = pages([true])
+    expect(await readSearchPages(stopped.readPage, () => false)).toBe(0)
+    expect(stopped.calls()).toBe(0)
+  })
+})
+
 describe('skattekontoRowMatchesSearch', () => {
   const row = { transaktionstext: 'Debiterad preliminärskatt', transaktionsdatum: '2026-02-12', belopp_skatteverket: -4200 }
 
@@ -57,10 +94,14 @@ describe('both views search through row-search', () => {
     expect(history).not.toMatch(/description\.toLowerCase\(\)\.includes\(/)
   })
 
-  it('"Sök i alla" pages until no page is left, and stops on a failed or stale page', () => {
+  it('"Sök i alla" reads pages through readSearchPages, and a new search, leaving Alla or the page ends it', () => {
     expect(page).toContain('async function loadMoreTransactions(): Promise<boolean>')
     expect(page).toContain('return txData.length >= PAGE_SIZE')
-    expect(page).toContain('while (run === loadAllRunRef.current && (await loadMoreTransactions()))')
+    expect(page).toContain('await readSearchPages(loadMoreTransactions, () => run === loadAllRunRef.current)')
+    // The run counter moves (no further page) and the button is freed on every
+    // change of the search or the view, and when the page unmounts.
+    expect(page).toMatch(/runs\.current\+\+\s*setLoadingAll\(null\)\s*\}\s*\}, \[searchTerm, mode\]\)/)
+    expect(page).toContain("loadingAll.term === searchTerm && mode === 'history'")
     expect(page).toContain('onLoadAll={loadAllTransactions}')
     expect(page).toContain('isLoadingAll={isLoadingAll}')
   })

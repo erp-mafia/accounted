@@ -185,7 +185,7 @@ import { computeJeUnderlagStatus, type JeUnderlagStatus } from '@/lib/transactio
 import { countUnderlagForJournalEntries } from '@/lib/core/documents/underlag-counts'
 import { withLivePointer } from '@/lib/transactions/is-booked'
 import { isWithinBounds, resolvePeriodBounds } from '@/lib/transactions/period-filter'
-import { bankRowMatchesSearch, rowSearchQuery, skattekontoRowMatchesSearch } from '@/lib/transactions/row-search'
+import { bankRowMatchesSearch, readSearchPages, rowSearchQuery, skattekontoRowMatchesSearch } from '@/lib/transactions/row-search'
 import { bankRowInSource, countInboxScope, skattekontoInSource } from '@/lib/transactions/inbox-scope'
 
 // Every list fetch embeds the junction so a row split over several verifikat
@@ -1539,26 +1539,30 @@ export default function TransactionsPage() {
   }
 
   // "Sök i alla": a search in Alla reads only the rows loaded so far, so this
-  // pages the window to its end, one page after the other. A failed page, a
-  // newer fetch (company, year or sort change, a refresh) or leaving the page
-  // ends the run; what landed stays.
-  const [isLoadingAll, setIsLoadingAll] = useState(false)
+  // reads the next pages, one after the other, at most SEARCH_ALL_PAGE_LIMIT
+  // a press (readSearchPages). When older rows remain after them the list
+  // says again how many rows the search covers and offers the button again,
+  // so the person decides to go on. A failed page, a newer fetch (company,
+  // year or sort change, a refresh), a change to the search, leaving Alla or
+  // leaving the page ends the run at once: no further page is read, the
+  // button is free again, and what landed stays. Nothing else waits on it.
+  const [loadingAll, setLoadingAll] = useState<{ run: number; term: string } | null>(null)
+  const isLoadingAll = loadingAll !== null && loadingAll.term === searchTerm && mode === 'history'
   const loadAllRunRef = useRef(0)
   useEffect(() => {
     const runs = loadAllRunRef
     return () => {
       runs.current++
+      setLoadingAll(null)
     }
-  }, [])
+  }, [searchTerm, mode])
   async function loadAllTransactions() {
     const run = ++loadAllRunRef.current
-    setIsLoadingAll(true)
+    setLoadingAll({ run, term: searchTerm })
     try {
-      while (run === loadAllRunRef.current && (await loadMoreTransactions())) {
-        // The next page.
-      }
+      await readSearchPages(loadMoreTransactions, () => run === loadAllRunRef.current)
     } finally {
-      if (run === loadAllRunRef.current) setIsLoadingAll(false)
+      setLoadingAll((current) => (current?.run === run ? null : current))
     }
   }
 
