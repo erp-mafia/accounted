@@ -4,8 +4,10 @@
  * Frånvarorapportering on the employee card: the employee's own login for
  * reporting absence (lib/salary/employee-logins.ts). The employer invites
  * the employee to the email on the card, sends a waiting invite again, or
- * ends the login. The employee sees only their own absence reports; what
- * they report waits for approval in the payroll calendar.
+ * ends the login. The help says how the employee signs in: with the invited
+ * email, or with BankID where that is offered. The employee sees only their
+ * own absence reports; what they report waits for approval in the payroll
+ * calendar.
  */
 import { useCallback, useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
@@ -16,6 +18,7 @@ import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { isBankIdEnabled } from '@/lib/auth/bankid-flags'
 import { useFormat } from '@/lib/hooks/use-format'
 
 type LoginState = 'none' | 'invited' | 'expired' | 'active'
@@ -99,7 +102,7 @@ export function EmployeeAbsenceLoginPanel({ employeeId, canWrite }: { employeeId
   }
 
   const kicker = t('login_title')
-  const help = <HelpPopover>{t('login_help')}</HelpPopover>
+  const help = <HelpPopover>{isBankIdEnabled() ? t('login_help_bankid') : t('login_help')}</HelpPopover>
 
   if (loadFailed) {
     return (

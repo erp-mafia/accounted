@@ -9608,6 +9608,13 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Inbjudan gäller en annan e-postadress. Logga in med adressen inbjudan skickades till.',
     message_en: 'The invitation is for another email address. Sign in with the address it was sent to.',
   },
+  // The account holds a BankID identity, and neither its personnummer nor
+  // its email is the invited employee's (lib/salary/employee-login-proof.ts).
+  EMPLOYEE_LOGIN_WRONG_PERSON: {
+    httpStatus: 403,
+    message_sv: 'Inbjudan matchar varken ditt BankID eller din e-postadress.',
+    message_en: 'The invitation matches neither your BankID nor your email address.',
+  },
   EMPLOYEE_LOGIN_USER_TAKEN: {
     httpStatus: 409,
     message_sv: 'Ditt konto är redan kopplat till en annan anställd i företaget.',

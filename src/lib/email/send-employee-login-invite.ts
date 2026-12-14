@@ -1,6 +1,7 @@
 import { getEmailService } from '@/lib/email/service'
 import { getSenderForCompany } from '@/lib/email/brand-sender'
 import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
+import { isBankIdEnabled } from '@/lib/auth/bankid-flags'
 import {
   generateEmployeeLoginInviteEmailHtml,
   generateEmployeeLoginInviteEmailSubject,
@@ -49,6 +50,7 @@ export async function sendEmployeeLoginInviteMail(params: {
     email,
     inviteUrl,
     appName: sender.brand?.appName,
+    bankIdEnabled: isBankIdEnabled(),
   }
   const result = await emailService.sendEmail({
     to: email,
