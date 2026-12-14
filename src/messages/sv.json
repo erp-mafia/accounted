@@ -4002,6 +4002,10 @@
     "giro_check_unavailable": "Namnet hos Bankgirot kunde inte hämtas just nu"
   },
   "initial_setup": {
+    "other_companies_one": "Ditt BankID visar också {a}.",
+    "other_companies_two": "Ditt BankID visar också {a} och {b}.",
+    "other_companies_more": "Ditt BankID visar också {a}, {b} och {rest, plural, one {ett företag till} other {# företag till}}.",
+    "other_companies_add": "Lägg till",
     "completed_verdict": "Bokföringen är igång.",
     "title": "{count} steg så är bokföringen igång",
     "step_books_title": "Få in din bokföring",
@@ -12035,6 +12039,8 @@
     "freshness_unavailable": "Det gick inte att kontrollera hur aktuella siffrorna är."
   },
   "company_switcher": {
+    "your_other_companies": "Dina andra företag",
+    "add_named": "Lägg till {name}",
     "company_label": "Företag",
     "default_company_name": "Min verksamhet",
     "choose_company": "Välj bolag",

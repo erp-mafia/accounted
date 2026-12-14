@@ -66,6 +66,48 @@ export type AddableEngagement = Pick<
 >
 
 /**
+ * The person's position in an engagement as one line, the register's
+ * descriptions where it has them ("Styrelseledamot · Verkställande
+ * direktör"), else its position codes, else empty.
+ */
+export function engagementPositionLabel(role: Pick<AddableEngagement, 'positionTypes' | 'positionDescriptions'>): string {
+  const descs = role.positionDescriptions?.filter(Boolean)
+  if (descs && descs.length > 0) return descs.join(' · ')
+  const types = role.positionTypes?.filter(Boolean)
+  if (types && types.length > 0) return types.join(' · ')
+  return ''
+}
+
+/**
+ * An engagement as the app names it outside the picker (the company switcher,
+ * the getting-started block on Hem): what a row shows and picks by. No registration number: a
+ * sole trader's is the owner's personnummer, and these ride along with every
+ * page of the app.
+ */
+export type OfferedCompany = Pick<AddableEngagement, 'companyId' | 'legalName' | 'positionTypes' | 'positionDescriptions'>
+
+/** The addable engagements as the app names them outside the picker (OfferedCompany). */
+export function toOfferedCompanies(addable: readonly AddableEngagement[]): OfferedCompany[] {
+  return addable.map(({ companyId, legalName, positionTypes, positionDescriptions }) => ({
+    companyId,
+    legalName,
+    positionTypes,
+    positionDescriptions,
+  }))
+}
+
+/**
+ * How many of the person's other companies the company switcher names; the
+ * rest are one click away under "Lägg till företag".
+ */
+export const OFFERED_COMPANIES_SHOWN = 3
+
+/** Where picking an engagement leads: the journey, prefilled from the register (one Lens lookup there). */
+export function pickEngagementHref(companyId: AddableEngagement['companyId']): string {
+  return `/onboarding?pick=${encodeURIComponent(String(companyId))}`
+}
+
+/**
  * The engagements worth offering under "Lägg till företag": positions still
  * held, in companies that still exist, that are not among the user's own
  * companies yet. Each comes back as the picker gets it (AddableEngagement).

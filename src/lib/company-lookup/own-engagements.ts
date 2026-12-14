@@ -38,13 +38,20 @@ export async function readOwnEngagements(service: SupabaseClient, userId: string
     storedEngagements(service, userId),
     ownPersonalNumberHash(service, userId),
   ])
-  const roles = ownHash && Array.isArray(data?.company_roles) ? (data.company_roles as EnrichmentCompanyRole[]) : []
-  return {
-    roles: offerableSearchHits(
-      roles,
-      (role) => ({ orgNumber: role.companyRegistrationNumber, legalForm: role.legalEntityType }),
-      ownHash,
-    ),
-    readAt: data?.updated_at ?? null,
-  }
+  return { roles: ownEngagementRoles(data?.company_roles, ownHash), readAt: data?.updated_at ?? null }
+}
+
+/**
+ * The stored roles (`bankid_enrichment.company_roles`, read as is) the person
+ * may be offered or may pick, by the own-firm rule: none without a proven
+ * BankID link (`ownHash`, ownPersonalNumberHash), and a sole trader's firm
+ * only when it is their own.
+ */
+export function ownEngagementRoles(stored: unknown, ownHash: string | null): EnrichmentCompanyRole[] {
+  const roles = ownHash && Array.isArray(stored) ? (stored as EnrichmentCompanyRole[]) : []
+  return offerableSearchHits(
+    roles,
+    (role) => ({ orgNumber: role.companyRegistrationNumber, legalForm: role.legalEntityType }),
+    ownHash,
+  )
 }

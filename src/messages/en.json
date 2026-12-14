@@ -4002,6 +4002,10 @@
     "giro_check_unavailable": "The name at Bankgirot could not be fetched right now"
   },
   "initial_setup": {
+    "other_companies_one": "Your BankID also shows {a}.",
+    "other_companies_two": "Your BankID also shows {a} and {b}.",
+    "other_companies_more": "Your BankID also shows {a}, {b} and {rest, plural, one {one more company} other {# more companies}}.",
+    "other_companies_add": "Add",
     "completed_verdict": "Your bookkeeping is up and running.",
     "title": "{count} steps and your bookkeeping is running",
     "step_books_title": "Get your books in",
@@ -12035,6 +12039,8 @@
     "freshness_unavailable": "Could not check how current these figures are."
   },
   "company_switcher": {
+    "your_other_companies": "Your other companies",
+    "add_named": "Add {name}",
     "company_label": "Company",
     "default_company_name": "My business",
     "choose_company": "Select company",

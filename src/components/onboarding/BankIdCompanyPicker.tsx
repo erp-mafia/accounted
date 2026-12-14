@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { AttnLine } from '@/components/ui/attn-line'
 import { mapEntityType, mapPlannedLegalForm, mapSetupEntityType } from '@/lib/company-lookup/entity-type-map'
 import { ENTITY_TYPE_LABELS_SV } from '@/lib/company/entity-type'
-import type { AddableEngagement } from '@/lib/company-lookup/engagements'
+import { engagementPositionLabel, pickEngagementHref, type AddableEngagement } from '@/lib/company-lookup/engagements'
 import { hourIn, useClockValue } from '@/lib/hooks/use-clock-value'
 import '@/components/onboarding/journey/journey.css'
 
@@ -45,14 +45,6 @@ function humanTicEntityType(t: string): string {
   return t
 }
 
-function positionLabel(role: AddableEngagement): string {
-  const descs = role.positionDescriptions?.filter(Boolean)
-  if (descs && descs.length > 0) return descs.join(' · ')
-  const types = role.positionTypes?.filter(Boolean)
-  if (types && types.length > 0) return types.join(' · ')
-  return ''
-}
-
 export default function BankIdCompanyPicker({
   firstName,
   roles,
@@ -87,7 +79,7 @@ export default function BankIdCompanyPicker({
   // never by the registration number: a sole trader's carries the owner's
   // personnummer, and the URL lands in analytics and request logs.
   function handleCreateFromTic(role: AddableEngagement) {
-    router.push(`/onboarding?pick=${encodeURIComponent(String(role.companyId))}`)
+    router.push(pickEngagementHref(role.companyId))
   }
 
   function onSearchEnter() {
@@ -132,7 +124,7 @@ export default function BankIdCompanyPicker({
       <div className="jny-rowlist" style={{ maxHeight: '52vh' }}>
         {filtered.map((role) => {
           const cleaned = role.companyRegistrationNumber.replace(/[\s-]/g, '')
-          const position = positionLabel(role)
+          const position = engagementPositionLabel(role)
           const entityLabel = humanTicEntityType(role.legalEntityType)
           const mappable = mapSetupEntityType(role.legalEntityType) !== null
           const metaParts = [entityLabel, position].filter(Boolean)

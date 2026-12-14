@@ -27,6 +27,7 @@ import {
 import { persistUiState } from '@/lib/ui-state/client'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { useAssistantAvailable, useCompanyOptional, useInboxHref } from '@/contexts/CompanyContext'
+import { ADD_COMPANY_HREF } from '@/components/settings/company-deletion'
 import { PROVIDER_DISPLAY_NAMES } from '@/lib/providers/unfinished-connect'
 import type { UnfinishedMove } from '@/lib/onboarding-books/move-stop'
 import type { ProviderName } from '@/lib/providers/types'
@@ -648,7 +649,38 @@ export default function NewUserChecklist({
         </Step>
         )}
       </ol>
+      <OtherCompaniesLine />
     </section>
+  )
+}
+
+/**
+ * The person's other companies from their BankID (CompanyContext.offeredCompanies),
+ * named once under the getting-started steps: inside the app, after the first
+ * company's onboarding, never in the journey itself. "Lägg till" opens the
+ * BankID picker, which lists them all. Nothing when there are none.
+ */
+function OtherCompaniesLine() {
+  const t = useTranslations('initial_setup')
+  const offered = useCompanyOptional()?.offeredCompanies ?? []
+  if (offered.length === 0) return null
+  const [first, second] = offered.map((company) => company.legalName)
+  const text =
+    offered.length === 1
+      ? t('other_companies_one', { a: first })
+      : offered.length === 2
+        ? t('other_companies_two', { a: first, b: second })
+        : t('other_companies_more', { a: first, b: second, rest: offered.length - 2 })
+  return (
+    <p className="mt-3 border-t-hairline pt-3 text-xs leading-5 text-muted-foreground">
+      {text}{' '}
+      <Link
+        href={ADD_COMPANY_HREF}
+        className="underline decoration-foreground/25 underline-offset-4 transition-colors hover:text-foreground"
+      >
+        {t('other_companies_add')}
+      </Link>
+    </p>
   )
 }
 

@@ -4,6 +4,7 @@ import { createContext, useContext } from 'react'
 import type { Company, CompanyRole, Team } from '@/types'
 import { CAPABILITY, type CapabilityKey } from '@/lib/entitlements/keys'
 import type { EntitlementState } from '@/lib/entitlements/has-capability'
+import type { OfferedCompany } from '@/lib/company-lookup/engagements'
 import { inboxHref } from '@/lib/inkorg/flag'
 
 /** The user's byrå team membership (teams.kind = 'byra'), when any (WL-08). */
@@ -109,6 +110,13 @@ interface CompanyContextValue {
    * picker door, which redirects on its own.
    */
   addCompanyHref?: string
+  /**
+   * The person's other companies from their BankID (CompanyRoles) that are
+   * not in Accounted yet, by the picker's rules (addableEngagements over
+   * ownEngagementRoles), without registration numbers: the company switcher
+   * and the getting-started block on Hem name them. Optional; absent = none.
+   */
+  offeredCompanies?: OfferedCompany[]
   /**
    * Whether the support dialog offers the AI assistant for this company and
    * user (lib/agent/support/rollout.ts: SUPPORT_ASSISTANT_COMPANY_IDS, an AI

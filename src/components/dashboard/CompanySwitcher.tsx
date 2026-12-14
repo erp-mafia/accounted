@@ -9,6 +9,7 @@ import { POPOVER_ENTER_CLASS, POPOVER_SURFACE_CLASS } from '@/components/ui/popo
 import { useCompany } from '@/contexts/CompanyContext'
 import { companyInitials } from './company-initials'
 import { ADD_COMPANY_HREF } from '@/components/settings/company-deletion'
+import { engagementPositionLabel, OFFERED_COMPANIES_SHOWN, pickEngagementHref } from '@/lib/company-lookup/engagements'
 import { performCompanySwitch } from '@/lib/company/switch-client'
 import { useToast } from '@/components/ui/use-toast'
 import { useCompanyRowDetails } from './use-company-row-details'
@@ -52,7 +53,7 @@ interface CompanySwitcherProps {
 const SEARCH_FROM = 5
 
 export default function CompanySwitcher({ variant = 'field', trailing }: CompanySwitcherProps = {}) {
-  const { company, companies, isSandbox, byraTeam, foreignCompanies = [], lockedCompanyIds = [], addCompanyHref = ADD_COMPANY_HREF } = useCompany()
+  const { company, companies, isSandbox, byraTeam, foreignCompanies = [], lockedCompanyIds = [], offeredCompanies = [], addCompanyHref = ADD_COMPANY_HREF } = useCompany()
   const t = useTranslations('company_switcher')
   const tClients = useTranslations('clients')
   // Byrå owner/admin get the client path beside "Lägg till företag", which
@@ -356,6 +357,35 @@ export default function CompanySwitcher({ variant = 'field', trailing }: Company
                   <ArrowUpRightIcon className="h-3.5 w-3.5 flex-shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
                 </a>
               ))}
+            </div>
+          )}
+
+          {/* The person's other companies from their BankID, not added yet:
+              each opens the journey prefilled for it, the same pick as the
+              BankID picker's. The rest wait under "Lägg till företag". */}
+          {!isSandbox && offeredCompanies.length > 0 && (
+            <div className="border-t-hairline mt-1 pt-1 px-1">
+              <p className="px-2.5 pt-1 pb-0.5 text-xs font-semibold text-muted-foreground">
+                {t('your_other_companies')}
+              </p>
+              {offeredCompanies.slice(0, OFFERED_COMPANIES_SHOWN).map((role) => {
+                const position = engagementPositionLabel(role)
+                return (
+                  <Link
+                    key={String(role.companyId)}
+                    href={pickEngagementHref(role.companyId)}
+                    onClick={() => setOpen(false)}
+                    aria-label={t('add_named', { name: role.legalName })}
+                    className="group flex items-center gap-2 rounded-sm px-2.5 py-1.5 text-xs leading-snug text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px] text-foreground">{role.legalName}</span>
+                      {position && <span className="block truncate text-xs">{position}</span>}
+                    </span>
+                    <PlusIcon className="h-3.5 w-3.5 flex-shrink-0" />
+                  </Link>
+                )
+              })}
             </div>
           )}
 
