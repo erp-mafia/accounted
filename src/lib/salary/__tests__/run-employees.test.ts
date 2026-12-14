@@ -138,6 +138,37 @@ describe('addEmployeeToRun', () => {
     ])
   })
 
+  it('removes the run row again when its base line cannot be seeded, so no payslip is left without it', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: MONTHLY_EMPLOYEE })
+    mock.enqueue({ data: null }) // duplicate check: none
+    mock.enqueue({ data: { id: SRE_ID, salary_run_id: RUN_ID, employee_id: EMPLOYEE_ID, salary_type: 'monthly', updated_at: '2026-05-01T08:00:00Z' } })
+    mock.enqueue({ data: null, error: { message: 'line insert failed' } }) // line insert
+    mock.enqueue({ data: null }) // the row removed again
+
+    const result = await addEmployeeToRun(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      employeeId: EMPLOYEE_ID,
+    })
+
+    expect(result).toEqual({ ok: false, code: 'INTERNAL_ERROR', details: { message: 'line insert failed' } })
+    expect(mock.findCall('salary_run_employees', 'delete')).toBeDefined()
+    // The insert and the removal alike are held to the run being open: a run past review keeps its rows.
+    expect(mock.findCalls('salary_run_employees', 'setHeader')).toEqual([
+      ['x-accounted-salary-run-open', 'refuse'],
+      ['x-accounted-salary-run-open', 'refuse'],
+    ])
+    // Only the row as the add wrote it: one written to since keeps what was written.
+    expect(mock.findCalls('salary_run_employees', 'eq')).toEqual(
+      expect.arrayContaining([
+        ['id', SRE_ID],
+        ['company_id', COMPANY_ID],
+        ['updated_at', '2026-05-01T08:00:00Z'],
+      ]),
+    )
+  })
+
   it('attaches to a run whose pay lines are given without seeding a Grundlön line', async () => {
     mock.enqueue({ data: { id: RUN_ID, status: 'draft', external_pay_lines: true } })
     mock.enqueue({ data: MONTHLY_EMPLOYEE })

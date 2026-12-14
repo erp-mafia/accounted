@@ -234,6 +234,23 @@ export async function addEmployeeToRun(
   }))
 
   if (lineError) {
+    // No payslip without its Grundlön or Timlön row: a change of pay type
+    // reads that row to tell a row typed as pay on top from the display it
+    // writes (base-salary-line.ts rowsTheSwapTakesOver), and a retry of the
+    // add would answer SALARY_RUN_EMPLOYEE_DUPLICATE. The row goes again, as
+    // a run whose roster failed to seed does (create-run.ts), but only as
+    // this add wrote it: a command that wrote to the payslip meanwhile (a
+    // line, this month's salary) cleared its calculation and so moved
+    // updated_at, and what it wrote is kept.
+    const inserted = sre as { id: string; updated_at: string }
+    await whileRunOpen(
+      supabase
+        .from('salary_run_employees')
+        .delete()
+        .eq('id', inserted.id)
+        .eq('company_id', args.companyId)
+        .eq('updated_at', inserted.updated_at),
+    )
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: lineError.message } }
   }
 
