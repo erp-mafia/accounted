@@ -2391,6 +2391,52 @@ describe('auditRowToEvent: förattest and substitutes (#192)', () => {
   })
 })
 
+describe('auditRowToEvent: attest per supplier', () => {
+  const policy = {
+    company_id: 'company-1',
+    enabled: true,
+    threshold_amount: 10000,
+    mode: 'any',
+    attesters: ['a'],
+    preparer_may_attest: false,
+    two_step_from_sek: null,
+    pre_attesters: [],
+    project_attesters: {},
+    supplier_rules: {},
+  }
+
+  it('states no rule per supplier when the policy has none', () => {
+    const created = auditRowToEvent(auditRow({ table_name: 'company_attest_policies', action: 'INSERT', new_state: policy }))
+    expect(created?.details?.some((d) => d.startsWith('Attest per leverantör'))).toBe(false)
+  })
+
+  it('states a supplier switched from always to never, though the count of suppliers stays the same', () => {
+    expect(
+      auditRowToEvent(
+        auditRow({
+          table_name: 'company_attest_policies',
+          action: 'UPDATE',
+          old_state: { ...policy, supplier_rules: { 's-1': 'always' } },
+          new_state: { ...policy, supplier_rules: { 's-1': 'never' } },
+        }),
+      ),
+    ).toMatchObject({ code: 'attest_policy.updated', details: ['Attest per leverantör: alltid 1 st, aldrig 0 st → alltid 0 st, aldrig 1 st'] })
+  })
+
+  it('states one supplier swapped for another under the same rule', () => {
+    expect(
+      auditRowToEvent(
+        auditRow({
+          table_name: 'company_attest_policies',
+          action: 'UPDATE',
+          old_state: { ...policy, supplier_rules: { 's-1': 'never' } },
+          new_state: { ...policy, supplier_rules: { 's-2': 'never' } },
+        }),
+      ),
+    ).toMatchObject({ code: 'attest_policy.updated', details: ['Attest per leverantör: alltid 0 st, aldrig 1 st → alltid 0 st, aldrig 1 st'] })
+  })
+})
+
 describe('auditRowToEvent: hard blocks (accounted#130)', () => {
   const block = {
     id: 'block-1',

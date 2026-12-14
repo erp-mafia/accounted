@@ -746,6 +746,8 @@ export default function SupplierInvoicesPage() {
         return t('attest_blocked')
       case 'below_threshold':
         return t('attest_below_threshold')
+      case 'supplier_never':
+        return t('attest_supplier_never')
       case 'attested': {
         const date = shortDate(attest.at, locale)
         return attest.by ? t('attest_attested_by', { name: attest.by, date }) : t('attest_attested_at', { date })

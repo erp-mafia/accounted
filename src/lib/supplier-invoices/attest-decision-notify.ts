@@ -102,7 +102,7 @@ export async function notifyAttestDecisions(
   const [{ data: invoiceRows, error: invoiceError }, { data: settingsRow, error: settingsError }] = await Promise.all([
     service
       .from('supplier_invoices')
-      .select('id, user_id, approved_at, is_credit_note, currency, total, total_sek, exchange_rate, supplier_invoice_number, arrival_number, due_date, supplier:suppliers(name)')
+      .select('id, user_id, supplier_id, approved_at, is_credit_note, currency, total, total_sek, exchange_rate, supplier_invoice_number, arrival_number, due_date, supplier:suppliers(name)')
       .eq('company_id', companyId)
       .in('id', [...new Set(decisions.map((d) => d.invoiceId))]),
     service.from('company_settings').select('accounting_method').eq('company_id', companyId).maybeSingle(),

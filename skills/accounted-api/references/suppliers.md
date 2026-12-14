@@ -2868,7 +2868,7 @@ Example response `200`:
 **Read the company's attest policy for supplier invoices.**
 `scope:suppliers:read · risk:low · idempotent`
 
-Whether the policy is on, the amount in SEK from which attest is required (null = every invoice), the attesters with their limits in SEK (limit_sek, null = no limit), mode any (one attester is enough) or all (every attester who may attest the invoice), whether the person who registered an invoice may attest it, and two_step_from_sek: from that amount two different attesters must approve. Below it one approval by an attester whose limit covers the invoice is enough; at or above it two, at least one with a covering limit, in any order. Ordered steps: with förattest (pre_attesters, project_attesters per project code of dimension 6) every project on an invoice's lines first needs one approval by its attesters (lines without a project of their own by pre_attesters), and only then do the attesters attest; one person's approval counts once per invoice, so a förattestant does not also attest it. substitutes: while a period runs, the substitute attests wherever the attester may, as them. With the policy on, an invoice that needs attest is left out of bank payments and payment files until the policy is satisfied. Kontantmetoden has no attest step and the policy does not apply there.
+Whether the policy is on, the amount in SEK from which attest is required (null = every invoice), the attesters with their limits in SEK (limit_sek, null = no limit), mode any (one attester is enough) or all (every attester who may attest the invoice), whether the person who registered an invoice may attest it, and two_step_from_sek: from that amount two different attesters must approve. Below it one approval by an attester whose limit covers the invoice is enough; at or above it two, at least one with a covering limit, in any order. Ordered steps: with förattest (pre_attesters, project_attesters per project code of dimension 6) every project on an invoice's lines first needs one approval by its attesters (lines without a project of their own by pre_attesters), and only then do the attesters attest; one person's approval counts once per invoice, so a förattestant does not also attest it. substitutes: while a period runs, the substitute attests wherever the attester may, as them. supplier_rules: a supplier set to always needs attest on every invoice whatever the amount, one set to never on none; every other supplier follows threshold_amount. With the policy on, an invoice that needs attest is left out of bank payments and payment files until the policy is satisfied. Kontantmetoden has no attest step and the policy does not apply there.
 
 **Use when:** Before attesting or preparing payments: who may attest, and why an invoice waits.
 **Do not use for:** Where one invoice's attest stands (GET /supplier-invoices/{id}/attestations).
@@ -2877,6 +2877,7 @@ Whether the policy is on, the amount in SEK from which attest is required (null 
 - A company that never saved a policy answers enabled false with no attesters.
 - With levels on (a limit or two_step_from_sek), an attest through an API key is capped by the lower of the key user's limit and the key's unattended ceiling.
 - A company without förattest and substitutes answers pre_attesters [], project_attesters [] and substitutes [].
+- A company without rules per supplier answers supplier_rules [].
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -2894,6 +2895,7 @@ Response `200`:
     two_step_from_sek: number | null,
     pre_attesters: { user_id: string, name: string | null, email: string | null }[],
     project_attesters: { project: string, project_name: string | null, attesters: { user_id: string, name: string | null, email: string | null }[] }[],
+    supplier_rules: { supplier_id: string, supplier_name: string | null, rule: "always" | "never" }[],
     substitutes: { substitute_id: string, user: { user_id: string, name: string | null, email: string | null }, substitute: { user_id: string, name: string | null, email: string | null }, starts_on: string, ends_on: string, active: boolean }[],
     updated_at: string | null
   },
@@ -2980,7 +2982,7 @@ Example response `200`:
 **Save the company's attest policy for supplier invoices.**
 `scope:suppliers:write · risk:high · idempotent · dry-run · reversible`
 
-Replaces the policy: enabled, threshold_amount (SEK, null = every invoice), mode any or all, the attesters (company members who may write, or viewers), preparer_may_attest, and optionally two_step_from_sek and limits (the attest limit per attester in SEK; both left as they are when left out), and optionally pre_attesters and project_attesters, the förattest that comes first (left as they are when left out). With it on, POST /supplier-invoices/{id}/approve only accepts the attesters (not the registrant unless preparer_may_attest) whose approval can count under their limit, approved_at is set when the policy is satisfied, and payments leave an invoice out until then (attest_required). The policy and the limits are saved together. Owners and admins only. Idempotent. Dry-runnable.
+Replaces the policy: enabled, threshold_amount (SEK, null = every invoice), mode any or all, the attesters (company members who may write, or viewers), preparer_may_attest, and optionally two_step_from_sek and limits (the attest limit per attester in SEK; both left as they are when left out), and optionally pre_attesters and project_attesters, the förattest that comes first (left as they are when left out), and optionally supplier_rules, always or never attest per supplier whatever the amount (left as they are when left out). With it on, POST /supplier-invoices/{id}/approve only accepts the attesters (not the registrant unless preparer_may_attest) whose approval can count under their limit, approved_at is set when the policy is satisfied, and payments leave an invoice out until then (attest_required). The policy and the limits are saved together. Owners and admins only. Idempotent. Dry-runnable.
 
 **Use when:** Setting up or changing who attests supplier invoices.
 **Do not use for:** Attesting an invoice (POST /supplier-invoices/{id}/approve).
@@ -2991,6 +2993,8 @@ Replaces the policy: enabled, threshold_amount (SEK, null = every invoice), mode
 - ATTEST_POLICY_TWO_STEP_NEEDS_TWO: two_step_from_sek with the policy on needs at least two attesters.
 - ATTEST_LIMIT_NOT_ATTESTER: a limit is for an attester; details.user_ids names the others.
 - ATTEST_PROJECT_NOT_FOUND: a project in project_attesters is not a code of dimension 6; details.projects names them.
+- ATTEST_SUPPLIER_NOT_FOUND: a supplier in supplier_rules is not one of the company's; details.supplier_ids names them.
+- A supplier set to never needs no attest on any invoice, however large: its invoices go straight to payment.
 - One person approves an invoice once: someone who is both förattestant and attester for an invoice gives one of the two, and the other step needs someone else.
 - Keep at least one attester without a limit (null): an invoice above every limit has nobody whose approval covers it.
 - FORBIDDEN: only an owner or admin saves the policy.
@@ -3011,7 +3015,8 @@ Request body:
   two_step_from_sek?: number | null,
   limits?: { user_id: string, max_amount_sek: number | null }[],
   pre_attesters?: string[],
-  project_attesters?: { project: string, attesters: string[] }[]
+  project_attesters?: { project: string, attesters: string[] }[],
+  supplier_rules?: { supplier_id: string, rule: "always" | "never" }[]
 }
 ```
 
@@ -3052,6 +3057,7 @@ Response `200`:
     two_step_from_sek: number | null,
     pre_attesters: { user_id: string, name: string | null, email: string | null }[],
     project_attesters: { project: string, project_name: string | null, attesters: { user_id: string, name: string | null, email: string | null }[] }[],
+    supplier_rules: { supplier_id: string, supplier_name: string | null, rule: "always" | "never" }[],
     substitutes: { substitute_id: string, user: { user_id: string, name: string | null, email: string | null }, substitute: { user_id: string, name: string | null, email: string | null }, starts_on: string, ends_on: string, active: boolean }[],
     updated_at: string | null
   },
