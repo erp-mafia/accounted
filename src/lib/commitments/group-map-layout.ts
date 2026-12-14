@@ -6,17 +6,25 @@
  * paints what this returns.
  *
  * The tree is laid out along each company's main owner (the largest share);
- * a second owner's link is drawn to the same card.
+ * a second owner's link is drawn to the same card on a line of its own, a
+ * little higher than the main owner's, so no two owners share a line. An
+ * owner that is nobody's main owner (a co-owner, a second shareholder) joins
+ * the top row last, on the free spot nearest above what it owns.
  */
 
-export const CARD_W = 184
-export const CARD_H = 56
-const GAP_X = 24
-const ROOT_GAP = 48
-const ROW_STEP = CARD_H + 80
-/** The wash behind a group: this far around its cards, and room for its label above them. */
-const BAND_PAD = 16
-const BAND_LABEL = 24
+export const CARD_W = 224
+export const CARD_H = 60
+const GAP_X = 40
+const ROOT_GAP = 80
+const ROW_STEP = CARD_H + 96
+/** The outline around a group: this far around its cards, and room for its label on the top edge. */
+const BAND_PAD = 24
+const BAND_LABEL = 20
+/** The main owner's line turns this far above the card it owns; each other owner's runs a track higher. */
+const BUS = 44
+const TRACK = 16
+/** The share sits this far above the card, on the line's last leg. */
+const LABEL_RISE = 22
 
 export interface LayoutNode {
   key: string
@@ -104,10 +112,11 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
   const weightOf = (owner: string, owned: string) => links.find((e) => e.owner === owner && e.owned === owned)?.weight ?? -1
   for (const [p, list] of children) list.sort((a, b) => weightOf(p, b) - weightOf(p, a) || byName(names)(a, b))
 
-  // Roots: owners first (they head the map), then companies nobody owns.
+  // Roots: owners first (they head the map), then companies nobody owns. A co-owner waits until the rest is placed.
+  const coOwner = (k: string) => !parent.has(k) && !children.has(k) && links.some((e) => e.owner === k)
   const roots = nodes
     .map((n) => n.key)
-    .filter((k) => !parent.has(k))
+    .filter((k) => !parent.has(k) && !coOwner(k))
     .sort((a, b) => Number(children.has(b)) - Number(children.has(a)) || byName(names)(a, b))
 
   const width = new Map<string, number>()
@@ -120,7 +129,7 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
   }
   roots.forEach(measure)
 
-  const top = BAND_LABEL + BAND_PAD
+  const top = BAND_LABEL + BAND_PAD + 12
   const x = new Map<string, number>()
   const level = new Map<string, number>()
   const place = (k: string, left: number, depth: number) => {
@@ -146,6 +155,66 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
     left += width.get(r)! + ROOT_GAP
   }
 
+  // A group: a parent company and what it owns over 50 %, down the chain.
+  const majorityChildren = new Map<string, string[]>()
+  for (const e of links) if (e.majority) majorityChildren.set(e.owner, [...(majorityChildren.get(e.owner) ?? []), e.owned])
+  const ownedByMajority = new Set(links.filter((e) => e.majority).map((e) => e.owned))
+  const groups: Array<{ key: string; members: Set<string>; x1: number; y1: number; x2: number; y2: number }> = []
+  for (const n of nodes) {
+    if (!majorityChildren.has(n.key) || ownedByMajority.has(n.key) || !level.has(n.key)) continue
+    const members = new Set<string>([n.key])
+    const queue = [n.key]
+    while (queue.length > 0) {
+      for (const child of majorityChildren.get(queue.shift()!) ?? []) {
+        if (!members.has(child) && level.has(child)) {
+          members.add(child)
+          queue.push(child)
+        }
+      }
+    }
+    const ks = [...members]
+    groups.push({
+      key: n.key,
+      members,
+      x1: Math.min(...ks.map((k) => x.get(k)!)) - BAND_PAD,
+      y1: top + Math.min(...ks.map((k) => level.get(k)!)) * ROW_STEP - BAND_PAD - BAND_LABEL,
+      x2: Math.max(...ks.map((k) => x.get(k)!)) + CARD_W + BAND_PAD,
+      y2: top + Math.max(...ks.map((k) => level.get(k)!)) * ROW_STEP + CARD_H + BAND_PAD,
+    })
+  }
+
+  // Each co-owner joins the top row, with the people and companies that head the map, on the free
+  // spot nearest above what it owns: never inside a group's outline, and never where its line down
+  // would run behind a card on the rows between.
+  const coOwners = nodes
+    .map((n) => n.key)
+    .filter(coOwner)
+    .map((k) => {
+      const owned = links.filter((e) => e.owner === k && level.has(e.owned)).map((e) => e.owned)
+      const lvl = owned.length > 0 ? Math.min(...owned.map((o) => level.get(o)!)) : 1
+      const near = owned.filter((o) => level.get(o) === lvl).map((o) => x.get(o)!)
+      return { k, lvl, want: near.length > 0 ? near.reduce((a, b) => a + b, 0) / near.length : left }
+    })
+    .sort((a, b) => a.want - b.want || byName(names)(a.k, b.k))
+  const free = (cx: number, lvl: number) => {
+    for (const [k, l] of level) {
+      if (l === 0 && Math.abs(x.get(k)! - cx) < CARD_W + GAP_X) return false
+      // The line runs down from the card's middle through the rows above what it owns.
+      if (l > 0 && l < lvl && Math.abs(x.get(k)! + CARD_W / 2 - (cx + CARD_W / 2)) < CARD_W / 2 + 12) return false
+    }
+    return !groups.some((g) => cx < g.x2 + GAP_X / 2 && cx + CARD_W > g.x1 - GAP_X / 2 && top < g.y2 && top + CARD_H > g.y1)
+  }
+  const step = (CARD_W + GAP_X) / 4
+  for (const c of coOwners) {
+    let spot = left
+    for (let i = 0; i < 400; i++) {
+      if (free(c.want + i * step, c.lvl)) { spot = c.want + i * step; break }
+      if (free(c.want - i * step, c.lvl)) { spot = c.want - i * step; break }
+    }
+    x.set(c.k, spot)
+    level.set(c.k, 0)
+  }
+
   const placed: PlacedNode[] = nodes.map((n) => ({ key: n.key, x: Math.round(x.get(n.key)!), y: top + level.get(n.key)! * ROW_STEP, level: level.get(n.key)! }))
   const at = new Map(placed.map((p) => [p.key, p]))
 
@@ -153,6 +222,22 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
   const incoming = new Map<string, LayoutEdge[]>()
   for (const e of links) incoming.set(e.owned, [...(incoming.get(e.owned) ?? []), e])
   for (const list of incoming.values()) list.sort((a, b) => at.get(a.owner)!.x - at.get(b.owner)!.x)
+
+  // Every owner that is not a company's main owner gets a track of its own in that row. The one
+  // that reaches farthest runs lowest, so the shorter lines pass over it instead of crossing it.
+  const track = new Map<string, number>()
+  const others = new Map<number, Map<string, number>>()
+  for (const e of links) {
+    if (parent.get(e.owned) === e.owner) continue
+    const row = at.get(e.owned)!.level
+    const reach = Math.abs(at.get(e.owner)!.x - at.get(e.owned)!.x)
+    const owners = others.get(row) ?? new Map<string, number>()
+    owners.set(e.owner, Math.max(owners.get(e.owner) ?? 0, reach))
+    others.set(row, owners)
+  }
+  for (const [row, owners] of others) {
+    ;[...owners].sort((a, b) => b[1] - a[1]).forEach(([owner], i) => track.set(`${row}:${owner}`, i + 1))
+  }
 
   const placedEdges: PlacedEdge[] = links.map((e) => {
     const o = at.get(e.owner)!
@@ -164,43 +249,24 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
     if (c.y <= o.y) {
       return { key: e.key, segments: [[startX, startY, entryX, c.y]], label: { x: (startX + entryX) / 2, y: (startY + c.y) / 2 } }
     }
-    const midY = c.y - 40
+    const lane = track.get(`${c.level}:${e.owner}`) ?? 0
+    const midY = Math.max(startY + 8, c.y - BUS - lane * TRACK)
     const segments: Array<[number, number, number, number]> = [
       [startX, startY, startX, midY],
       [startX, midY, entryX, midY],
       [entryX, midY, entryX, c.y],
     ]
-    return { key: e.key, segments: segments.filter(([x1, y1, x2, y2]) => x1 !== x2 || y1 !== y2), label: { x: entryX, y: midY + 20 } }
+    return { key: e.key, segments: segments.filter(([x1, y1, x2, y2]) => x1 !== x2 || y1 !== y2), label: { x: entryX, y: c.y - LABEL_RISE } }
   })
 
-  // A group: a parent company and what it owns over 50 %, down the chain.
-  // Drawn only when no other card falls inside its wash.
-  const majorityChildren = new Map<string, string[]>()
-  for (const e of links) if (e.majority) majorityChildren.set(e.owner, [...(majorityChildren.get(e.owner) ?? []), e.owned])
-  const ownedByMajority = new Set(links.filter((e) => e.majority).map((e) => e.owned))
+  // A group's outline is drawn only when no other card falls inside it.
   const bands: PlacedBand[] = []
-  for (const n of nodes) {
-    if (!majorityChildren.has(n.key) || ownedByMajority.has(n.key)) continue
-    const members = new Set<string>([n.key])
-    const queue = [n.key]
-    while (queue.length > 0) {
-      for (const child of majorityChildren.get(queue.shift()!) ?? []) {
-        if (!members.has(child)) {
-          members.add(child)
-          queue.push(child)
-        }
-      }
-    }
-    const ps = [...members].map((k) => at.get(k)!)
-    const x1 = Math.min(...ps.map((p) => p.x)) - BAND_PAD
-    const y1 = Math.min(...ps.map((p) => p.y)) - BAND_PAD - BAND_LABEL
-    const x2 = Math.max(...ps.map((p) => p.x + CARD_W)) + BAND_PAD
-    const y2 = Math.max(...ps.map((p) => p.y + CARD_H)) + BAND_PAD
-    const stranger = placed.some((p) => !members.has(p.key) && p.x < x2 && p.x + CARD_W > x1 && p.y < y2 && p.y + CARD_H > y1)
-    if (!stranger) bands.push({ key: n.key, name: names.get(n.key) ?? '', x: x1, y: y1, w: x2 - x1, h: y2 - y1 })
+  for (const g of groups) {
+    const stranger = placed.some((p) => !g.members.has(p.key) && p.x < g.x2 && p.x + CARD_W > g.x1 && p.y < g.y2 && p.y + CARD_H > g.y1)
+    if (!stranger) bands.push({ key: g.key, name: names.get(g.key) ?? '', x: Math.round(g.x1), y: g.y1, w: Math.round(g.x2 - g.x1), h: g.y2 - g.y1 })
   }
 
-  const shift = -Math.min(0, ...bands.map((b) => b.x))
+  const shift = -Math.min(0, ...bands.map((b) => b.x), ...placed.map((p) => p.x))
   const maxLevel = Math.max(0, ...placed.map((p) => p.level))
   const right = Math.max(CARD_W, ...placed.map((p) => p.x + CARD_W), ...bands.map((b) => b.x + b.w))
   return {
@@ -212,6 +278,6 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
     })),
     bands: bands.map((b) => ({ ...b, x: b.x + shift })),
     width: right + shift,
-    height: top + maxLevel * ROW_STEP + CARD_H + BAND_PAD,
+    height: top + maxLevel * ROW_STEP + CARD_H + BAND_PAD + 2,
   }
 }

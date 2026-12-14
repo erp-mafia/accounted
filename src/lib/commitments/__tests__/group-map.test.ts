@@ -4,7 +4,7 @@
  * trees become one, and what a firm's team keeps.
  */
 import { describe, expect, it } from 'vitest'
-import { mergeGroupMap, treeCandidates, type MapCompany, type MergeInput } from '../group-map'
+import { mergeGroupMap, treeCandidates, withAddPicks, type GroupMapNode, type MapCompany, type MergeInput } from '../group-map'
 import type { SavedOwnershipTree } from '../ownership-tree'
 
 const holding: MapCompany = { id: 'c-holding', name: 'Exempel Holding AB', org_number: '559000-1000', entity_type: 'aktiebolag', provider_company_id: '111' }
@@ -125,5 +125,24 @@ describe('treeCandidates', () => {
     const out = treeCandidates([konsult, firm, holding], holding.id)
     expect(out.map((c) => c.company_id)).toEqual([holding.id, konsult.id])
     expect(out[0]).toEqual({ company_id: holding.id, org_number: '5590001000', provider_company_id: '111' })
+  })
+})
+
+describe('withAddPicks', () => {
+  const node = (over: Partial<GroupMapNode>): GroupMapNode => ({ key: 'k', kind: 'company', name: 'X AB', org_number: '5590002222', country: 'SE', company_id: null, entity_type: 'aktiebolag', active: false, ...over })
+
+  it('gives a company not in Accounted the pick of the reader\'s role in it, matched on the org number in any spelling', () => {
+    const [n] = withAddPicks([node({})], [{ companyId: 4711, companyRegistrationNumber: '559000-2222' }])
+    expect(n!.pick).toBe('4711')
+  })
+
+  it('leaves the pick empty without a role, and never touches a company in Accounted or a person', () => {
+    const out = withAddPicks(
+      [node({ key: 'a' }), node({ key: 'b', company_id: 'c-1' }), node({ key: 'p', kind: 'person', org_number: null })],
+      [{ companyId: 1, companyRegistrationNumber: '5560000000' }],
+    )
+    expect(out[0]!.pick).toBeNull()
+    expect(out[1]!.pick).toBeUndefined()
+    expect(out[2]!.pick).toBeUndefined()
   })
 })

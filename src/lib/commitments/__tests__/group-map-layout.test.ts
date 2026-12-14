@@ -62,6 +62,29 @@ describe('layoutGroupMap', () => {
     }
   })
 
+  it('puts a co-owner near what it owns, outside the group outline', () => {
+    const more = layoutGroupMap(
+      [...nodes, { key: 'person:anna', name: 'Anna' }, { key: 'org:5', name: 'Partner' }],
+      [
+        ...edges.map((e) => (e.majority ? { ...e, weight: 70 } : e)),
+        { key: 'e5', owner: 'person:anna', owned: 'org:3', majority: false, weight: 30 },
+        { key: 'e6', owner: 'org:5', owned: 'org:2', majority: false, weight: 20 },
+      ],
+    )
+    const pos = (k: string) => more.nodes.find((n) => n.key === k)!
+    for (const [owner, owned] of [['person:anna', 'org:3'], ['org:5', 'org:2']] as const) {
+      expect(pos(owner).level).toBeLessThan(pos(owned).level)
+      expect(Math.abs(pos(owner).x - pos(owned).x)).toBeLessThanOrEqual(2 * CARD_W)
+    }
+    expect(more.bands).toHaveLength(1)
+    for (const a of more.nodes) {
+      for (const b of more.nodes) {
+        if (a.key === b.key) continue
+        expect(a.x < b.x + CARD_W && a.x + CARD_W > b.x && a.y < b.y + CARD_H && a.y + CARD_H > b.y, `${a.key} and ${b.key}`).toBe(false)
+      }
+    }
+  })
+
   it('survives a cycle', () => {
     const out = layoutGroupMap([{ key: 'a', name: 'A' }, { key: 'b', name: 'B' }], [
       { key: 'ab', owner: 'a', owned: 'b', majority: true },

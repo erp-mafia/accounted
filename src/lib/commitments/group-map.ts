@@ -9,6 +9,8 @@ import { isLegalPersonOrgNumber, orgNumberKey } from '@/lib/invariants/org-numbe
 import { loadShareRegisterData } from '@/lib/bolaget/share-register'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { OperationOutcome } from '@/lib/operations/types'
+import { readOwnEngagements } from '@/lib/company-lookup/own-engagements'
+import type { EnrichmentCompanyRole } from '@/lib/company-lookup/types'
 import {
   companyNodeKey,
   loadOwnershipTrees,
@@ -70,6 +72,12 @@ export interface GroupMapNode {
   company_id: string | null
   entity_type: string | null
   active: boolean
+  /**
+   * A company not in Accounted that the reader holds a BankID role in: the
+   * opaque id the add journey prefills from (`/onboarding?pick=`). Never the
+   * org number, which for a sole trader is a personnummer.
+   */
+  pick?: string | null
 }
 
 export interface GroupMapEdge {
@@ -390,6 +398,20 @@ async function loadGroupLinks(ctx: GroupMapContext, companies: readonly MapCompa
     }))
 }
 
+/** Each company not in Accounted gets the pick of the reader's BankID role in it, when there is one. */
+export function withAddPicks(nodes: readonly GroupMapNode[], roles: ReadonlyArray<Pick<EnrichmentCompanyRole, 'companyId' | 'companyRegistrationNumber'>>): GroupMapNode[] {
+  const pickByOrg = new Map<string, string>()
+  for (const r of roles) {
+    const key = orgNumberKey(r.companyRegistrationNumber)
+    if (key) pickByOrg.set(key, String(r.companyId))
+  }
+  return nodes.map((n) => {
+    if (n.kind !== 'company' || n.company_id || !n.org_number) return n
+    const key = orgNumberKey(n.org_number)
+    return { ...n, pick: (key && pickByOrg.get(key)) ?? null }
+  })
+}
+
 /** The group map for the reader, from the active company. */
 export async function loadGroupMap(ctx: GroupMapContext, now: Date = new Date()): Promise<OperationOutcome<GroupMap>> {
   if (!commitmentsEnabledFor(ctx.companyId)) return { ok: false, code: 'COMMITMENTS_UNAVAILABLE' }
@@ -402,7 +424,10 @@ export async function loadGroupMap(ctx: GroupMapContext, now: Date = new Date())
   ])
   const merged = mergeGroupMap({ ...scope, activeCompanyId: ctx.companyId, holders, groupLinks, trees })
   const due = treesToFetch(treeCandidates(scope.companies, ctx.companyId), trees, now).length
-  return { ok: true, data: { ...merged, trees_due: due } }
+  // The roles came with the reader's BankID and are stored: no Lens call.
+  const outside = merged.nodes.some((n) => n.kind === 'company' && !n.company_id && n.org_number)
+  const roles = outside ? (await readOwnEngagements(createServiceClient(), ctx.userId)).roles : []
+  return { ok: true, data: { ...merged, nodes: withAddPicks(merged.nodes, roles), trees_due: due } }
 }
 
 /**
