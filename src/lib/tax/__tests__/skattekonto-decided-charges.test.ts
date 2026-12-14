@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  debitedPreliminaryTaxBetween,
   namesPreliminaryTax,
   skattekontoDecidedCharges,
   type SkattekontoRowForDeadlines,
@@ -151,5 +152,32 @@ describe('skattekontoDecidedCharges: debiterad preliminärskatt', () => {
     expect(namesPreliminaryTax('Debiterad preliminärskatt')).toBe(true)
     expect(namesPreliminaryTax('DEBITERAD PRELIMINÄRSKATT')).toBe(true)
     expect(namesPreliminaryTax('Arbetsgivaravgift mars 2027')).toBe(false)
+  })
+})
+
+describe('debitedPreliminaryTaxBetween', () => {
+  it('sums the preliminärskatt debited in the window, booked or kommande, less a lowered debitering', () => {
+    const rows = [
+      booked('2026-02-12', '2026-02-13', 'Debiterad preliminärskatt', -9000),
+      booked('2026-06-12', '2026-06-13', 'Debiterad preliminärskatt', 4000),
+      upcoming('2027-01-18', '2027-01-19', 'Debiterad preliminärskatt', -5000),
+      // Outside the window: the last payment of the year before.
+      booked('2026-01-19', '2026-01-20', 'Debiterad preliminärskatt', -9000),
+      booked('2026-03-12', '2026-03-13', 'Arbetsgivaravgift februari 2026', -12000),
+    ]
+    expect(debitedPreliminaryTaxBetween(rows, '2026-02-01', '2027-01-31')).toBe(10000)
+  })
+
+  it('never counts the preliminärskatt a slutskatteberäkning credits back', () => {
+    const rows = [
+      booked('2026-02-12', '2026-02-13', 'Debiterad preliminärskatt', -9000),
+      booked('2026-11-12', '2025-02-13', 'Slutlig skatt', -50000),
+      booked('2026-11-12', '2025-02-13', 'Tillgodoförd debiterad preliminärskatt', 40000),
+    ]
+    expect(debitedPreliminaryTaxBetween(rows, '2026-02-01', '2027-01-31')).toBe(9000)
+  })
+
+  it('answers null when the skattekonto shows no preliminärskatt in the window', () => {
+    expect(debitedPreliminaryTaxBetween([booked('2026-03-12', '2026-03-13', 'Moms februari 2026', -100)], '2026-02-01', '2027-01-31')).toBeNull()
   })
 })

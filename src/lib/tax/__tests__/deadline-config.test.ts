@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { TAX_DEADLINE_CONFIGS, getAgiPaymentDueDate, getApplicableDeadlineConfigs, getKontrolluppgifterLastDay, groupedBeskattningsarEndMonth } from '../deadline-config'
+import { TAX_DEADLINE_CONFIGS, fSkattPaymentWindow, fyllnadsinbetalningDays, getAgiPaymentDueDate, getApplicableDeadlineConfigs, getKontrolluppgifterLastDay, groupedBeskattningsarEndMonth } from '../deadline-config'
 import type { CompanySettingsForDeadlines, DeadlineInstance } from '../deadline-config'
 import { adjustDeadlineToNextBankingDay } from '../swedish-holidays'
 import { formatDateISO } from '@/lib/calendar/utils'
@@ -1013,5 +1013,30 @@ describe('getAgiPaymentDueDate (the tax payment panel and Betala via banken)', (
 
   it('has no answer for a month that does not exist', () => {
     expect(getAgiPaymentDueDate(2026, 13, SMALL)).toBeNull()
+  })
+})
+
+describe('fyllnadsinbetalningDays and fSkattPaymentWindow (SFL 3 kap. 5 §, 62 kap. 4 §, 65 kap. 4 och 6 §§)', () => {
+  const AB = { entity_type: 'aktiebolag' as const }
+
+  it('gives a calendar year 12 February and 3 May, and F-skatt paid February to January', () => {
+    expect(fyllnadsinbetalningDays(12, 2026, AB)).toEqual({
+      over30k: { day: 12, month: 1, year: 2027 },
+      rest: { day: 3, month: 4, year: 2027 },
+    })
+    expect(fSkattPaymentWindow(12, 2026, AB)).toEqual({ from: '2026-02-01', to: '2027-01-31' })
+  })
+
+  it('counts a räkenskapsår ending in October from the calendar year it is grouped into', () => {
+    expect(fyllnadsinbetalningDays(10, 2026, AB)).toEqual(fyllnadsinbetalningDays(12, 2026, AB))
+    expect(fSkattPaymentWindow(10, 2026, AB)).toEqual({ from: '2026-02-01', to: '2027-01-31' })
+  })
+
+  it('pays the F-skatt of a year ending in April from June to May', () => {
+    expect(fSkattPaymentWindow(4, 2027, AB)).toEqual({ from: '2026-06-01', to: '2027-05-31' })
+    expect(fyllnadsinbetalningDays(4, 2027, AB)).toEqual({
+      over30k: { day: 12, month: 5, year: 2027 },
+      rest: { day: 3, month: 8, year: 2027 },
+    })
   })
 })
