@@ -16,6 +16,13 @@ import { eventBus } from '@/lib/events'
 
 const mockCreateJE = vi.fn()
 const mockCheckPeriodLock = vi.fn()
+// The decision record has its own tests. Its snapshot is read beside the
+// guards, so it reads nothing from this queue.
+vi.mock('@/lib/suggestion-log/record', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/suggestion-log/record')>()),
+  snapshotSuggestions: vi.fn(async (_supabase: unknown, companyId: string) => ({ companyId, byTransaction: new Map() })),
+  recordDecisions: vi.fn(async () => undefined),
+}))
 vi.mock('@/lib/bookkeeping/transaction-entries', () => ({
   createTransactionJournalEntry: (...args: unknown[]) => mockCreateJE(...args),
 }))

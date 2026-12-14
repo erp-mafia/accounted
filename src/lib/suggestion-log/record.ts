@@ -110,28 +110,34 @@ export async function snapshotSuggestions(
   supabase: SupabaseClient,
   companyId: string,
   transactionIds: string[],
+  /** The rows as the caller just read them, whole (select '*'): not read a second time. */
+  rows?: Transaction[],
 ): Promise<SuggestionSnapshot> {
   const snapshot: SuggestionSnapshot = { companyId, byTransaction: new Map() }
   if (transactionIds.length === 0) return snapshot
   try {
-    const { data, error } = await supabase
-      .from('transactions')
-      .select('*')
-      .eq('company_id', companyId)
-      .in('id', transactionIds)
-    if (error) throw new Error(error.message)
-    const transactions = (data ?? []) as Transaction[]
-    const [entityType, proposed] = await Promise.all([
+    let transactions = rows
+    if (!transactions) {
+      const { data, error } = await supabase
+        .from('transactions')
+        .select('*')
+        .eq('company_id', companyId)
+        .in('id', transactionIds)
+      if (error) throw new Error(error.message)
+      transactions = (data ?? []) as Transaction[]
+    }
+    // Three reads of their own, side by side.
+    const [entityType, proposed, hashes] = await Promise.all([
       resolveCompanyEntityType(supabase, companyId),
       BANK_LINE_SUGGESTIONS.propose(supabase, companyId, transactions),
+      documentHashes(
+        supabase,
+        companyId,
+        [...new Set(transactions.map((tx) => tx.document_id).filter((id): id is string => !!id))],
+      ),
     ])
     snapshot.entityType = entityType
     snapshot.directBooking = proposed.direct_booking
-    const hashes = await documentHashes(
-      supabase,
-      companyId,
-      [...new Set(transactions.map((tx) => tx.document_id).filter((id): id is string => !!id))],
-    )
     for (const tx of transactions) {
       const proposals = proposed.proposals[tx.id] ?? []
       const read = proposed.assistant_reads[tx.id] ?? null

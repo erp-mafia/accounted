@@ -65,6 +65,7 @@ import { createLogger } from '@/lib/logger'
 import { readSecondLegs } from '@/lib/reconciliation/second-leg'
 import { feedBookingOnAccount, type BookedFromRow } from '@/lib/bookkeeping/feed-booking-on-account'
 import type { TransactionMethod } from '@/types'
+import { startedAhead } from '@/lib/concurrency'
 
 const log = createLogger('transactions/booking-duplicate-detection')
 
@@ -1600,6 +1601,10 @@ export async function detectCoveringVoucher(
  * booking chokepoint should call (web /book + /categorize routes, bulk book
  * and the agent commit executors) so all paths reject the same
  * double-bookings.
+ *
+ * The three probes only read, so they run side by side instead of one after
+ * another (every booking waited for each in turn); the first that fires, in
+ * the order above, answers, and a failure throws where it always did.
  */
 export async function detectBookingDuplicate(
   supabase: SupabaseClient,
@@ -1607,11 +1612,10 @@ export async function detectBookingDuplicate(
   target: BookingTarget,
   opts?: BookingDuplicateExclusions,
 ): Promise<BookedDuplicateCandidate | null> {
-  const sibling = await detectBookedDuplicateTransaction(supabase, companyId, target, opts)
-  if (sibling) return sibling
+  const sibling = startedAhead(detectBookedDuplicateTransaction(supabase, companyId, target, opts))
   // Both ledger halves judge the row on its settlement account: read it once.
-  const resolved = await withSettlementAccount(supabase, companyId, target)
-  const twin = await detectLedgerDuplicateVoucher(supabase, companyId, resolved, opts)
-  if (twin) return twin
-  return detectCoveringVoucher(supabase, companyId, resolved, opts)
+  const resolved = startedAhead(withSettlementAccount(supabase, companyId, target))
+  const twin = startedAhead(resolved.then((row) => detectLedgerDuplicateVoucher(supabase, companyId, row, opts)))
+  const covering = startedAhead(resolved.then((row) => detectCoveringVoucher(supabase, companyId, row, opts)))
+  return (await sibling) ?? (await twin) ?? (await covering)
 }
