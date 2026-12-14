@@ -139,5 +139,20 @@ describe('layoutGroupMap', () => {
     const none = layoutGroupMap([{ key: 'a', name: 'A' }, { key: 'b', name: 'B' }], [])
     expect(none.loose).toBeNull()
   })
+
+  it('never draws a line at a slant, even to a card on the owner\'s own row', () => {
+    // b owns 45 % of c, but c's main owner is a, a root: b and c end up on the same row.
+    const out = layoutGroupMap(
+      [{ key: 'p', name: 'Person' }, { key: 'b', name: 'B AB' }, { key: 'a', name: 'A AB' }, { key: 'c', name: 'C AB' }],
+      [
+        { key: 'pb', owner: 'p', owned: 'b', majority: true, weight: 100 },
+        { key: 'ac', owner: 'a', owned: 'c', majority: true, weight: 55 },
+        { key: 'bc', owner: 'b', owned: 'c', majority: false, weight: 45 },
+      ],
+    )
+    for (const e of out.edges) {
+      for (const [x1, y1, x2, y2] of e.segments) expect(x1 === x2 || y1 === y2).toBe(true)
+    }
+  })
 })
 
