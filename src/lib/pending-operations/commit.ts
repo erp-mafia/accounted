@@ -4990,6 +4990,8 @@ async function commitCreditInvoice(
       // accounted#45: the deferred original was booked first, on its own date.
       ...(result.originalJournalEntryId ? { original_journal_entry_id: result.originalJournalEntryId } : {}),
       warning: CREDIT_NOTE_NOT_DELIVERED_AGENT_MESSAGE,
+      // The begäran om utbetalning that carries the invoice: tell the user.
+      ...(result.deductionNotice ? { deduction_notice: result.deductionNotice.message } : {}),
     },
   }
 }

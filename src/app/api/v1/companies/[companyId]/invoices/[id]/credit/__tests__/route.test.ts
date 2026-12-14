@@ -200,9 +200,15 @@ function oreOriginal(oreRounding: boolean) {
 }
 
 /** The table mock for a credit that goes through, in query order. */
-function creditSupabase(original: Original, accountingMethod = 'accrual', companyOreRounding?: boolean) {
+function creditSupabase(
+  original: Original,
+  accountingMethod = 'accrual',
+  companyOreRounding?: boolean,
+  extraTables: Record<string, unknown> = {},
+) {
   const draft = draftOf(original)
   return createTableMockSupabase({
+    ...extraTables,
     company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
     invoices: [
       { data: original }, // the original
@@ -379,6 +385,61 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/credit', () => {
     expect(byAccount['3041']).toMatchObject({ debit_amount: 10000 })
     expect(byAccount['1513']).toMatchObject({ credit_amount: 3750 })
     expect(byAccount['1510']).toMatchObject({ credit_amount: 8750 })
+  })
+
+  it('warns that Skatteverket must be told when the ROT payout was already decided (lag 2009:194 13 §, SKV 4533)', async () => {
+    const { supabase } = creditSupabase(ROT_ORIGINAL, 'accrual', undefined, {
+      rot_rut_payout_request_items: { data: [{ decided_amount: 3750, request: { status: 'paid' } }] },
+    })
+    mockServiceClient.mockReturnValue(supabase)
+
+    const res = await creditInvoice(makeRequest(url()), detailParams(COMPANY_ID, INVOICE_ID))
+
+    expect(res.status).toBe(201)
+    const body = await res.json()
+    expect(body.data.warnings).toEqual([
+      expect.objectContaining({ code: 'CREDIT_NOTE_NOT_DELIVERED' }),
+      expect.objectContaining({ code: 'ROT_RUT_PAYOUT_DECIDED', message: expect.stringContaining('SKV 4533') }),
+    ])
+  })
+
+  it('says a begäran whose file is not uploaded can be cancelled, and gives no repayment form', async () => {
+    const { supabase } = creditSupabase(ROT_ORIGINAL, 'accrual', undefined, {
+      rot_rut_payout_request_items: { data: [{ decided_amount: null, request: { status: 'generated' } }] },
+    })
+    mockServiceClient.mockReturnValue(supabase)
+
+    const res = await creditInvoice(makeRequest(url()), detailParams(COMPANY_ID, INVOICE_ID))
+
+    expect(res.status).toBe(201)
+    const body = await res.json()
+    expect(body.data.warnings).toEqual([
+      expect.objectContaining({ code: 'CREDIT_NOTE_NOT_DELIVERED' }),
+      expect.objectContaining({ code: 'ROT_RUT_PAYOUT_NOT_UPLOADED' }),
+    ])
+  })
+
+  it('adds nothing for a ROT invoice no begäran carries', async () => {
+    const { supabase } = creditSupabase(ROT_ORIGINAL, 'accrual', undefined, {
+      rot_rut_payout_request_items: { data: [] },
+    })
+    mockServiceClient.mockReturnValue(supabase)
+
+    const res = await creditInvoice(makeRequest(url()), detailParams(COMPANY_ID, INVOICE_ID))
+
+    expect(res.status).toBe(201)
+    const body = await res.json()
+    expect(body.data.warnings).toEqual([expect.objectContaining({ code: 'CREDIT_NOTE_NOT_DELIVERED' })])
+  })
+
+  it('never reads the begäran items for an invoice without a deduction', async () => {
+    const { supabase, calls } = creditSupabase(ORIGINAL_SENT_INVOICE)
+    mockServiceClient.mockReturnValue(supabase)
+
+    const res = await creditInvoice(makeRequest(url()), detailParams(COMPANY_ID, INVOICE_ID))
+
+    expect(res.status).toBe(201)
+    expect(calls.some((c) => c.table === 'rot_rut_payout_request_items')).toBe(false)
   })
 
   it('numbers the credit note of a self-billed original after its external number', async () => {

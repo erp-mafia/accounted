@@ -48,6 +48,8 @@ import { EMAIL_PATTERN, parseInvoiceRecipientText } from '@/lib/invoices/email-r
 import { hasLineDiscount } from '@/lib/bookkeeping/invoice-line-amounts'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
+import { readCreditDeductionState, type CreditDeductionState } from '@/lib/invoices/credit-deduction-notice'
+import { ExclamationTriangleIcon } from '@/components/icons'
 import { roundOre } from '@/lib/money'
 import type { Invoice, InvoiceItem } from '@/types'
 import type { InvoiceWithRelations } from '@/components/invoices/types'
@@ -68,6 +70,13 @@ const NOTE_INPUT_CLASS =
  * it (or marks it sent) through the same small confirm as the editor, which
  * states the reversal it books, then lands on the credit note.
  */
+/** The notice the editor shows for the begäran om utbetalning that carries the invoice. */
+const DEDUCTION_NOTICE_KEYS = {
+  decided: 'deduction_payout_decided',
+  submitted: 'deduction_payout_submitted',
+  generated: 'deduction_payout_not_uploaded',
+} as const satisfies Record<CreditDeductionState, string>
+
 export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   const router = useRouter()
   const { toast } = useToast()
@@ -100,6 +109,20 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   const [isSubmitting, setIsSubmitting] = useState(false)
   // Bilagor picked in the confirm (#79): linked once the send has created the credit note.
   const [stagedAttachments, setStagedAttachments] = useState<InvoiceAttachmentFile[]>([])
+  // A begäran om utbetalning that carries the invoice (rot, rut, grön teknik):
+  // what crediting it means there, said before the credit is made.
+  const [deductionState, setDeductionState] = useState<{ invoiceId: string; state: CreditDeductionState | null } | null>(null)
+  useEffect(() => {
+    if (!invoice || !company?.id || Number(invoice.deduction_total ?? 0) <= 0) return
+    let cancelled = false
+    void readCreditDeductionState(supabase, company.id, invoice.id).then((state) => {
+      if (!cancelled) setDeductionState({ invoiceId: invoice.id, state })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [supabase, invoice, company?.id])
+  const deductionNotice = invoice && deductionState?.invoiceId === invoice.id ? deductionState.state : null
 
   useEffect(() => {
     let cancelled = false
@@ -579,6 +602,13 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
                 status: statusLabel,
               })}
             </p>
+
+            {deductionNotice && (
+              <div className="flex items-start gap-2 rounded-lg p-3 text-xs bg-control shadow-raised" role="note">
+                <ExclamationTriangleIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-attn" />
+                <span>{t(DEDUCTION_NOTICE_KEYS[deductionNotice])}</span>
+              </div>
+            )}
 
             <EditorSection label={t('customer_label')}>
               <div className="rounded-lg bg-secondary/35 px-4 py-3 bg-control shadow-raised" data-ph-mask="">
