@@ -1174,7 +1174,7 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv:
       'Det finns ingen räkenskapsperiod som täcker det valda datumet. Skapa eller öppna räkenskapsåret först.',
-    message_en: 'No fiscal period covers the selected date.',
+    message_en: 'No fiscal period covers the selected date. Create or open the fiscal year first.',
     remediation: {
       description: 'Create or open the fiscal year that covers the date before retrying.',
       resource: 'Accounted://period/active',

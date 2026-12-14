@@ -1920,6 +1920,8 @@
     "refusal_fix_filing_personnummer": "Att godkänna en inlämning kräver att BankID är kopplat till din inloggning i Accounted. Koppla BankID under Säkerhet och godkänn sedan förslaget igen.",
     "refusal_fix_filing_signer": "Den som undertecknar fastställelseintyget godkänner själv inlämningen, inloggad i Accounted.",
     "refusal_fix_security_link": "Säkerhet",
+    "refusal_fix_salary_fiscal_year": "Inget räkenskapsår täcker lönekörningens utbetalningsdag. Skapa räkenskapsåret under Räkenskapsår och godkänn sedan förslaget.",
+    "refusal_fix_fiscal_years_link": "Räkenskapsår",
     "empty_pending_title": "Allt klart.",
     "empty_committed_title": "Inga godkända förslag",
     "empty_rejected_title": "Inga avvisade förslag",
