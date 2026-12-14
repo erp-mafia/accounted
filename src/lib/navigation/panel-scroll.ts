@@ -4,13 +4,13 @@
  *
  * On desktop the page panel (<main id="main-content">) is its own scroll
  * container, so the browser's scroll restoration, which covers the window,
- * never reaches it. MainContainer remembers the panel's offset per history
- * entry as it scrolls, notes on popstate that the next page change is a back
- * or forward, and then scrolls to what that entry had instead of the top.
- * Lists read their rows after they mount, so it tries again as the page
- * grows, for a short while, and stops at the person's first scroll, touch,
- * press or key. A link click or router.push still lands at the top. This
- * file is the pure part; MainContainer wires it to the page.
+ * never reaches it. MainContainer remembers where the panel stood on each
+ * history entry (createPanelScrollSession), notes on popstate that the next
+ * page change is a back or forward, and then scrolls to what that entry had
+ * instead of the top. Lists read their rows after they mount, so it tries
+ * again as the page grows, for a short while, and stops at the person's
+ * first scroll, touch, press or key. A link click or router.push still lands
+ * at the top. This file is the pure part; MainContainer wires it to the page.
  */
 
 /** Entries remembered; the one used longest ago is dropped beyond this. */
@@ -70,6 +70,64 @@ export interface PanelTraversal {
 export function panelTopOnPageChange(pathname: string, traversal: PanelTraversal | null): number {
   if (traversal && traversal.pathname === pathname && traversal.top !== null) return traversal.top
   return 0
+}
+
+/** What the session reads of an address: window.location in the browser. */
+export interface PanelLocation {
+  pathname: string
+  search: string
+}
+
+/**
+ * The person's own input, on which the session writes down where the panel
+ * stands: every navigation a person starts begins with a press or a key.
+ */
+export const PANEL_PERSON_INPUT_EVENTS = ['pointerdown', 'keydown'] as const
+
+/**
+ * One tab's panel history, driven by MainContainer's listeners. The memory
+ * holds, per entry, where the panel stood when the person was last on it.
+ * The panel's own scroll writes it, and so does each press or key of the
+ * person's: the URL can move to an entry with no scroll at all (a query-only
+ * push, a list writing its filters into the address), and an offset saved
+ * under that URL earlier in the session must not stand in for where the
+ * panel is now. A page change that lands at the top writes 0, for the same
+ * reason: the panel was often at 0 already, so no scroll event says so.
+ */
+export interface PanelScrollSession {
+  /** The panel scrolled to `top` on the entry the address names (a restore's own tries are not passed in). */
+  scrolled(location: PanelLocation, top: number): void
+  /** The person pressed or typed while the panel stood at `top`. */
+  acted(location: PanelLocation, top: number): void
+  /** popstate: a back or forward went to this entry. Its offset is read now, before the old page leaves. */
+  traversed(location: PanelLocation): void
+  /**
+   * The page shown changed to `pathname` while the browser stands at
+   * `location`: the offset to restore, or 0 for the top.
+   */
+  pageChanged(pathname: string, location: PanelLocation): number
+}
+
+export function createPanelScrollSession(memory: PanelScrollMemory = panelScrollMemory): PanelScrollSession {
+  let traversal: PanelTraversal | null = null
+  const remember = (location: PanelLocation, top: number) => memory.save(panelScrollKey(location), top)
+  return {
+    scrolled: remember,
+    acted: remember,
+    traversed(location) {
+      traversal = { pathname: location.pathname, top: memory.saved(panelScrollKey(location)) }
+    },
+    pageChanged(pathname, location) {
+      // The browser already stands on another page than the one shown: a
+      // second back or forward came while the first one's page committed.
+      // What was noted belongs to that other page; keep it for when it shows.
+      if (location.pathname !== pathname) return 0
+      const top = panelTopOnPageChange(pathname, traversal)
+      traversal = null
+      if (top <= 0) remember(location, 0)
+      return top
+    },
+  }
 }
 
 /**

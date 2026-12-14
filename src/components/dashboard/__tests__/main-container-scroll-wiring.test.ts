@@ -10,18 +10,28 @@ import { describe, expect, it } from 'vitest'
 const source = readFileSync(path.resolve(__dirname, '../MainContainer.tsx'), 'utf8')
 
 describe('MainContainer panel scroll wiring', () => {
-  it('remembers the panel offset per history entry while the person scrolls', () => {
+  it('drives one panel scroll session per container', () => {
+    expect(source).toContain('const [scrollSession] = useState(() => createPanelScrollSession())')
+  })
+
+  it('writes down the panel offset on its scroll, outside a restore', () => {
     expect(source).toContain("main.addEventListener('scroll', onScroll, { passive: true })")
-    expect(source).toContain('panelScrollMemory.save(panelScrollKey(window.location), main.scrollTop)')
+    expect(source).toContain('if (!restoringRef.current) scrollSession.scrolled(window.location, main.scrollTop)')
   })
 
-  it('reads the offset of the entry a back or forward goes to on popstate', () => {
+  it("writes it down on each press and key of the person's, anywhere in the window", () => {
+    expect(source).toContain('const onPersonInput = () => scrollSession.acted(window.location, main.scrollTop)')
+    expect(source).toContain('window.addEventListener(type, onPersonInput, { capture: true, passive: true })')
+    expect(source).toContain('window.removeEventListener(type, onPersonInput, true)')
+  })
+
+  it('notes a back or forward on popstate', () => {
     expect(source).toContain("window.addEventListener('popstate', onPopState)")
-    expect(source).toContain('top: panelScrollMemory.saved(panelScrollKey(window.location))')
+    expect(source).toContain('const onPopState = () => scrollSession.traversed(window.location)')
   })
 
-  it('goes to the top on every other page change, as before', () => {
-    expect(source).toContain('const top = panelTopOnPageChange(pathname, traversalRef.current)')
+  it('asks the session where a page change goes, and goes to the top otherwise, as before', () => {
+    expect(source).toContain('const top = scrollSession.pageChanged(pathname, window.location)')
     expect(source).toContain('main.scrollTo(0, 0)')
   })
 

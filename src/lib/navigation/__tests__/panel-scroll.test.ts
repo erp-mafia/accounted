@@ -1,13 +1,56 @@
 import { describe, expect, it } from 'vitest'
 import {
+  PANEL_PERSON_INPUT_EVENTS,
   PANEL_RESTORE_INTENT_EVENTS,
   PANEL_RESTORE_WINDOW_MS,
   createPanelScrollMemory,
+  createPanelScrollSession,
   endsPanelRestore,
   panelRestoreStep,
   panelScrollKey,
   panelTopOnPageChange,
 } from '../panel-scroll'
+
+/** An address as window.location gives it. */
+function at(url: string): { pathname: string; search: string } {
+  const q = url.indexOf('?')
+  return q === -1 ? { pathname: url, search: '' } : { pathname: url.slice(0, q), search: url.slice(q) }
+}
+
+/**
+ * A tab driven the way MainContainer drives it: a page change runs after the
+ * address is the new page's (Next writes history in the same commit), a
+ * back or forward is noted on popstate before the page changes.
+ */
+function tab() {
+  const session = createPanelScrollSession(createPanelScrollMemory())
+  let url = '/'
+  let top = 0
+  const pageChange = (next: string) => {
+    url = next
+    top = session.pageChanged(at(next).pathname, at(url))
+    return top
+  }
+  return {
+    session,
+    open: (next: string) => pageChange(next),
+    scroll: (to: number) => {
+      top = to
+      session.scrolled(at(url), top)
+    },
+    /** A press or key of the person's (a link, a row, a filter, the sidebar). */
+    press: () => session.acted(at(url), top),
+    /** The address moves without a page change and without a scroll (a query-only push or replaceState). */
+    address: (next: string) => {
+      url = next
+    },
+    back: (to: string) => {
+      url = to
+      session.traversed(at(url))
+      return pageChange(to)
+    },
+  }
+}
 
 describe('panelScrollKey', () => {
   it('is the path and the query, not the hash', () => {
@@ -73,6 +116,107 @@ describe('panelTopOnPageChange', () => {
   it('lets a traversal count only for the page it went to', () => {
     // A back that stayed on /settings (a hash), then a link to /invoices.
     expect(panelTopOnPageChange('/invoices', { pathname: '/settings', top: 800 })).toBe(0)
+  })
+})
+
+describe('createPanelScrollSession', () => {
+  it('returns a back to where the list stood', () => {
+    const t = tab()
+    t.open('/invoices')
+    t.scroll(2400)
+    t.press()
+    t.open('/invoices/inv-1')
+    t.press()
+    expect(t.back('/invoices')).toBe(2400)
+  })
+
+  it('lands a link click or router.push at the top', () => {
+    const t = tab()
+    t.open('/invoices')
+    t.scroll(2400)
+    t.press()
+    expect(t.open('/invoices/inv-1')).toBe(0)
+  })
+
+  it('remembers a page change that landed at the top, with no scroll event to say so', () => {
+    // The review's sequence: a list left at row 60 once, then reached again
+    // from the sidebar (top) and left from there.
+    const t = tab()
+    t.open('/invoices')
+    t.scroll(2400)
+    t.press()
+    t.open('/invoices/inv-1')
+    t.press()
+    t.open('/')
+    t.press()
+    t.open('/invoices')
+    // No scroll and no press recorded on the list this time: landing is enough.
+    t.open('/invoices/inv-2')
+    expect(t.back('/invoices')).toBe(0)
+  })
+
+  it('remembers where the panel stood on an address reached without a scroll (a query-only push)', () => {
+    const t = tab()
+    t.open('/invoices')
+    t.address('/invoices?status=paid')
+    t.scroll(500)
+    t.press()
+    t.address('/invoices')
+    t.scroll(3000)
+    // A filter link: the address moves, the panel stays at 3000, no scroll fires.
+    t.press()
+    t.address('/invoices?status=paid')
+    // A row on the filtered list.
+    t.press()
+    t.open('/invoices/inv-9')
+    expect(t.back('/invoices?status=paid')).toBe(3000)
+  })
+
+  it('remembers it when a list writes its filters into the address (replaceState)', () => {
+    const t = tab()
+    t.open('/supplier-invoices')
+    t.address('/supplier-invoices?q=hyra')
+    t.scroll(1800)
+    t.press()
+    // Later the same search again, typed with the panel at the top.
+    t.address('/supplier-invoices')
+    t.scroll(0)
+    t.press()
+    t.address('/supplier-invoices?q=hyra')
+    t.press()
+    t.open('/supplier-invoices/si-3')
+    expect(t.back('/supplier-invoices?q=hyra')).toBe(0)
+  })
+
+  it('keeps a back noted for a page not shown yet while another back commits first', () => {
+    const t = tab()
+    t.open('/customers')
+    t.scroll(1500)
+    t.press()
+    t.open('/customers/c-1')
+    t.press()
+    t.open('/customers/c-1/invoices')
+    t.press()
+    // Two fast backs: the browser stands on /customers when /customers/c-1 commits.
+    t.session.traversed(at('/customers/c-1'))
+    t.session.traversed(at('/customers'))
+    expect(t.session.pageChanged('/customers/c-1', at('/customers'))).toBe(0)
+    expect(t.session.pageChanged('/customers', at('/customers'))).toBe(1500)
+  })
+
+  it('lets a back noted on one page never restore a later forward to another', () => {
+    const t = tab()
+    t.open('/settings/company')
+    t.scroll(600)
+    t.press()
+    // A back that stays on the page (a hash): noted, no page change.
+    t.session.traversed(at('/settings/company'))
+    expect(t.open('/invoices')).toBe(0)
+    expect(t.open('/settings/company')).toBe(0)
+  })
+
+  it("writes down on the person's press and key", () => {
+    expect([...PANEL_PERSON_INPUT_EVENTS].sort()).toEqual(['keydown', 'pointerdown'])
   })
 })
 

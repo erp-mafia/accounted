@@ -1,21 +1,19 @@
 'use client'
 
 import { usePathname } from 'next/navigation'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { SIEImportHoldBanner } from '@/components/import/SIEImportHoldBanner'
 import { isFullBleedEditorPath } from '@/lib/invoices/editor/new-editor-params'
 import { useIsInvoicer } from '@/lib/hooks/use-is-invoicer'
 import { AGENT_FAB_CLEARANCE_CLASS } from '@/components/ui/fab-clearance'
 import {
+  PANEL_PERSON_INPUT_EVENTS,
   PANEL_RESTORE_INTENT_EVENTS,
   PANEL_RESTORE_WINDOW_MS,
+  createPanelScrollSession,
   endsPanelRestore,
   panelRestoreStep,
-  panelScrollKey,
-  panelScrollMemory,
-  panelTopOnPageChange,
-  type PanelTraversal,
 } from '@/lib/navigation/panel-scroll'
 import { cn } from '@/lib/utils'
 
@@ -53,35 +51,36 @@ export function MainContainer({
   // of the SIE holds the server refuses every time (for #206).
   const holdCompanyId = useIsInvoicer() ? null : companyId
   const contentRef = useRef<HTMLDivElement>(null)
-  const traversalRef = useRef<PanelTraversal | null>(null)
   const restoringRef = useRef(false)
+  const [scrollSession] = useState(() => createPanelScrollSession())
 
   // The panel (<main>) is its own scroll container on desktop, so neither
   // Next's scroll-to-top on navigation nor the browser's scroll restoration
-  // on back and forward (both target the window) reaches it. Remember where
-  // the panel stands on each history entry, and note on popstate that the
-  // next page change is a back or forward, with the offset that entry had
-  // (read now: from here until the page changes, the URL is the new entry's
-  // while the old page still shows).
+  // on back and forward (both target the window) reaches it. Write down
+  // where the panel stands on each history entry: on its scroll, and on each
+  // press or key of the person's, which also catches an address that moved
+  // without a scroll. On popstate, note that the next page change is a back
+  // or forward, with the offset that entry had (read now: from here until
+  // the page changes, the URL is the new entry's while the old page shows).
   useEffect(() => {
     const main = document.getElementById('main-content')
     if (!main) return
     const onScroll = () => {
-      if (!restoringRef.current) panelScrollMemory.save(panelScrollKey(window.location), main.scrollTop)
+      if (!restoringRef.current) scrollSession.scrolled(window.location, main.scrollTop)
     }
-    const onPopState = () => {
-      traversalRef.current = {
-        pathname: window.location.pathname,
-        top: panelScrollMemory.saved(panelScrollKey(window.location)),
-      }
-    }
+    const onPersonInput = () => scrollSession.acted(window.location, main.scrollTop)
+    const onPopState = () => scrollSession.traversed(window.location)
     main.addEventListener('scroll', onScroll, { passive: true })
+    for (const type of PANEL_PERSON_INPUT_EVENTS) {
+      window.addEventListener(type, onPersonInput, { capture: true, passive: true })
+    }
     window.addEventListener('popstate', onPopState)
     return () => {
       main.removeEventListener('scroll', onScroll)
+      for (const type of PANEL_PERSON_INPUT_EVENTS) window.removeEventListener(type, onPersonInput, true)
       window.removeEventListener('popstate', onPopState)
     }
-  }, [])
+  }, [scrollSession])
 
   // On every page change the panel goes to the top, as before, except after
   // a back or forward, which returns to the entry's offset
@@ -90,14 +89,13 @@ export function MainContainer({
   useEffect(() => {
     const main = document.getElementById('main-content')
     if (!main) return
-    const top = panelTopOnPageChange(pathname, traversalRef.current)
-    traversalRef.current = null
+    const top = scrollSession.pageChanged(pathname, window.location)
     if (top <= 0) {
       main.scrollTo(0, 0)
       return
     }
     return restorePanelScroll(main, contentRef.current, top, restoringRef)
-  }, [pathname])
+  }, [pathname, scrollSession])
 
   // Full-bleed routes own their own padding + multi-pane layout. They
   // shouldn't sit inside any horizontal padding: that's what causes a
