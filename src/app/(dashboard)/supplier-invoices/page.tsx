@@ -56,7 +56,7 @@ import { DialogLoadingSkeleton } from '@/components/ui/dialog-loading-skeleton'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { cn, formatDate, formatRowAmount } from '@/lib/utils'
+import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { supplierInvoiceDisplayFigures } from '@/lib/bookkeeping/supplier-invoice-display-figures'
 import {
   canApproveSupplierInvoice,
@@ -73,6 +73,7 @@ import {
   type SupplierInvoiceListTab as ListTab,
 } from '@/lib/supplier-invoices/list-tabs'
 import { supplierInvoiceMatchesSearch } from '@/lib/supplier-invoices/list-search'
+import { selectionTotals } from '@/lib/supplier-invoices/selection-totals'
 import {
   sortSupplierInvoiceList,
   type SupplierInvoiceListSort,
@@ -616,6 +617,11 @@ export default function SupplierInvoicesPage() {
     { rangeIds: visibleInvoices.filter(isRowSelectable).map((inv) => inv.id) },
   )
   const { selectedIds, toggle: toggleSelect } = selection
+  // What the picked invoices come to, per currency: the sum to have in the
+  // bank before paying them.
+  const selectedAmountLabel = selectionTotals(selectableInvoices.filter((inv) => selectedIds.has(inv.id)))
+    .map((total) => formatCurrency(total.amount, total.currency))
+    .join(', ')
 
   // Labels the excluded rows in the payment dialog ("Derome CD3014794407"),
   // so a server-side exclusion never reads as a bare UUID. An invoice without
@@ -913,6 +919,7 @@ export default function SupplierInvoicesPage() {
         selection={selection}
         selectableCount={selectableInvoices.length}
         countLabel={t('bulkbar_selected', { count: selectedIds.size })}
+        amountLabel={selectedAmountLabel}
         selectAllLabel={t('bulk_select_all', { count: selectableInvoices.length })}
         clearLabel={t('bulk_clear')}
       >
