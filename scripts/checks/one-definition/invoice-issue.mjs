@@ -12,7 +12,7 @@ export default {
     /\b\w*(?:total|amount|sek)\w*\s*(?:>|<=)\s*4[ _]?000\b/i,
     /\b4[ _]?000\s*(?:<|>=)\s*\w*(?:total|amount|sek)\w*/i,
   ],
-  sanctioned: ['lib/invoices/issuable.ts', 'lib/invoices/issue-and-book-invoice.ts', 'lib/invoices/seller-vat-number.ts', 'lib/invoices/invoice-parties.ts'],
+  sanctioned: ['lib/invoices/issuable.ts', 'lib/invoices/seller-vat-number.ts', 'lib/invoices/invoice-parties.ts'],
   allowed: {
     'components/invoices/InvoiceEditor.tsx': 'A hint in the editor for a document not yet saved: it asks before there is a row to refuse.',
   },
