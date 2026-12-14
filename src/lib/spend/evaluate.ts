@@ -348,13 +348,18 @@ export interface SpendEntryContext {
 export interface SpendSameDayRepresentation {
   item_id: string
   status: string
-  /** Set when the expense is booked or linked. */
+  /**
+   * Set when the expense is booked or linked: the verifikat that books it
+   * now, the rättelse a storno put in its place included, else the one it is
+   * linked to.
+   */
   journal_entry_id: string | null
   /**
-   * The verifikat that books it, while it stands (posted, not reversed): it
-   * deducted on its own, so one meal is booked by hand only once it is
-   * reversed with storno. Null when the expense is not booked, or its
-   * verifikat is reversed or not posted yet.
+   * The verifikat that books it, while one stands (posted, or the rättelse a
+   * storno put in its place): it deducted on its own, so one meal is booked
+   * by hand only once it is reversed with storno. Null when the expense is
+   * not booked, or its verifikat is reversed with nothing in its place or
+   * not posted yet.
    */
   voucher_series: string | null
   voucher_number: number | null

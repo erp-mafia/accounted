@@ -482,9 +482,10 @@ describe('bookSpendItem', () => {
         )
       seed({ status: 'review', amount: 500 }, lunch(), [wine('item-2', 'je-2'), wine('item-3', 'je-3')])
       h.db.tables.journal_entries.push(
-        { id: 'je-2', company_id: COMPANY, status: 'posted', voucher_series: 'A', voucher_number: 12 },
-        { id: 'je-3', company_id: COMPANY, status: 'reversed', voucher_series: 'A', voucher_number: 13 },
+        { id: 'je-2', company_id: COMPANY, status: 'posted', entry_date: '2026-10-05', voucher_series: 'A', voucher_number: 12 },
+        { id: 'je-3', company_id: COMPANY, status: 'reversed', entry_date: '2026-10-05', voucher_series: 'A', voucher_number: 13 },
       )
+      h.db.tables.journal_entry_lines = [{ id: 'jel-2', journal_entry_id: 'je-2', account_number: '6071' }]
       const asked = {
         item_id: 'item-1',
         acknowledge_review: true,
@@ -505,6 +506,106 @@ describe('bookSpendItem', () => {
           { item_id: 'item-3', status: 'booked', journal_entry_id: 'je-3', voucher_series: null, voucher_number: null },
         ],
       })
+    })
+
+    it('judges a booked receipt on the verifikat that books it now, and names the rättelse a storno put in its place', async () => {
+      const booked = (id: string, entryId: string, account: string) =>
+        itemRow(
+          { id, external_id: `exp-${id}`, status: 'booked', amount: 375, journal_entry_id: entryId },
+          lunch({
+            externalId: `exp-${id}`,
+            amount: 375,
+            lines: [{ account, amount: 375, vat: { code: 'SE25', type: 'standard', rate: 0.25, amount: 75 }, dimensions: {}, description: 'Vin' }],
+          }),
+        )
+      seed({ status: 'review', amount: 500 }, lunch(), [
+        // Coded 5410 by the provider, its verifikat corrected inline to 6071: representation on the books.
+        booked('item-2', 'je-2', '5410'),
+        // Coded 6071, its verifikat corrected inline to 5410: no longer representation.
+        booked('item-3', 'je-3', '6071'),
+        // Coded 6071, its verifikat's date corrected inline to three days later: another occasion.
+        booked('item-4', 'je-4', '6071'),
+        // Reversed with storno and a rättelse in its place: the rättelse is the verifikat named.
+        booked('item-5', 'je-5', '6071'),
+      ])
+      const entry = (id: string, status: string, entryDate: string, voucher: number, more: Record<string, unknown> = {}) => ({
+        id,
+        company_id: COMPANY,
+        status,
+        entry_date: entryDate,
+        voucher_series: 'A',
+        voucher_number: voucher,
+        ...more,
+      })
+      h.db.tables.journal_entries.push(
+        entry('je-2', 'posted', '2026-10-05', 12),
+        entry('je-3', 'posted', '2026-10-05', 13),
+        entry('je-4', 'posted', '2026-10-08', 14),
+        entry('je-5', 'reversed', '2026-10-05', 15),
+        entry('je-6', 'posted', '2026-10-05', 16, { source_type: 'storno', reverses_id: 'je-5' }),
+        entry('je-7', 'posted', '2026-10-05', 17, { source_type: 'correction', correction_of_id: 'je-5' }),
+      )
+      h.db.tables.journal_entry_lines = [
+        { id: 'jel-2', journal_entry_id: 'je-2', account_number: '6071' },
+        { id: 'jel-3', journal_entry_id: 'je-3', account_number: '5410' },
+        { id: 'jel-4', journal_entry_id: 'je-4', account_number: '6071' },
+        { id: 'jel-5', journal_entry_id: 'je-5', account_number: '6071' },
+        { id: 'jel-6', journal_entry_id: 'je-6', account_number: '6071' },
+        { id: 'jel-7', journal_entry_id: 'je-7', account_number: '6072' },
+      ]
+      const asked = {
+        item_id: 'item-1',
+        acknowledge_review: true,
+        representation_participants: 2,
+        confirm_representation_meal: true,
+        representation_participant_names: ['Sara Holm'],
+      }
+      expect(await bookSpendItem(ctx(), asked)).toEqual({
+        ok: false,
+        code: 'SPEND_ITEM_REPRESENTATION_OCCASION_UNCONFIRMED',
+        details: { reasons: [{ code: 'representation_occasion_unconfirmed', params: { same_day: 2, booked: 2 } }] },
+      })
+      const preview = await bookSpendItem(ctx(), { ...asked, confirm_separate_occasion: true }, { dryRun: true })
+      if (!preview.ok || !preview.dryRun) throw new Error('expected a preview')
+      expect(preview.preview.representation).toMatchObject({
+        same_day: [
+          { item_id: 'item-2', status: 'booked', journal_entry_id: 'je-2', voucher_series: 'A', voucher_number: 12 },
+          { item_id: 'item-5', status: 'booked', journal_entry_id: 'je-7', voucher_series: 'A', voucher_number: 17 },
+        ],
+      })
+      expect((preview.preview.representation as { same_day: unknown[] }).same_day).toHaveLength(2)
+    })
+
+    it('reads nothing as an occasion when the verifikat behind a booked receipt cannot be read', async () => {
+      seed({ status: 'review', amount: 500 }, lunch(), [
+        itemRow({ id: 'item-2', external_id: 'exp-2', status: 'booked', journal_entry_id: 'je-2' }, lunch({ externalId: 'exp-2' })),
+      ])
+      h.db.tables.journal_entries.push({ id: 'je-2', company_id: COMPANY, status: 'reversed', entry_date: '2026-10-05', voucher_series: 'A', voucher_number: 12 })
+      const client = h.db.client
+      const failing: Record<string, unknown> = {}
+      for (const method of ['select', 'eq', 'neq', 'is', 'in', 'lt', 'lte', 'gte', 'order', 'range', 'limit', 'maybeSingle', 'single']) failing[method] = () => failing
+      failing.then = (resolve: (value: unknown) => void) => resolve({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+      // The chain read behind the reversed verifikat (liveEntryOf) fails: the occasion is unread, never taken as none.
+      h.db.client = {
+        ...client,
+        from: (name: string) => {
+          const chain = client.from(name) as { select: (columns: string) => unknown }
+          if (name === 'journal_entries') {
+            const select = chain.select
+            chain.select = (columns: string) => (columns === 'id, status' ? failing : select(columns))
+          }
+          return chain
+        },
+      }
+      const outcome = await bookSpendItem(ctx(), {
+        item_id: 'item-1',
+        acknowledge_review: true,
+        representation_participants: 2,
+        confirm_representation_meal: true,
+        representation_participant_names: ['Sara Holm'],
+      })
+      expect(outcome).toMatchObject({ ok: false, code: 'SPEND_READ_FAILED' })
+      expect(h.createDraftEntry).not.toHaveBeenCalled()
     })
 
     it('holds representation whose names and purpose do not fit on the verifikat, for booking by hand with the list attached', async () => {

@@ -1198,7 +1198,8 @@ describe('reads', () => {
         itemRow({ id: 'item-6', external_id: 'exp-6' }, expenseModel({ externalId: 'exp-6' })),
         itemRow({ id: 'item-7', external_id: 'exp-7', status: 'rejected' }, lunch({ externalId: 'exp-7' })),
       )
-      h.db.tables.journal_entries = [{ id: 'je-2', company_id: COMPANY, status: 'posted', voucher_series: 'A', voucher_number: 12 }]
+      h.db.tables.journal_entries = [{ id: 'je-2', company_id: COMPANY, status: 'posted', entry_date: '2026-10-05', voucher_series: 'A', voucher_number: 12 }]
+      h.db.tables.journal_entry_lines = [{ id: 'jel-2', journal_entry_id: 'je-2', account_number: '6071' }]
       const outcome = await getSpendItem(ctx(), { item_id: 'item-1' })
       if (!outcome.ok || outcome.dryRun) throw new Error('expected data')
       expect(outcome.data.representation?.same_day).toEqual([
