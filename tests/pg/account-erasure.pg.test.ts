@@ -247,6 +247,10 @@ const RETAINED = new Set([
   'employee_worked_hours_reports.requested_by',
   'employee_pay_input_reports.decided_by',
   'employee_pay_input_reports.requested_by',
+  // An expense an employee reported and its decision: the underlag of the
+  // expense claim it became, kept by the company like the claim.
+  'employee_expense_reports.decided_by',
+  'employee_expense_reports.requested_by',
   'employee_logins.invited_by',
   'employee_logins.revoked_by',
   'employee_logins.user_id',

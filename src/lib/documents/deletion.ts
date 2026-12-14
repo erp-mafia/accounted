@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
+import { documentsHeldByOpenExpenseReports } from './expense-report-hold'
 
 /**
  * Whether a document may be deleted by a person or an agent: one rule for
@@ -33,6 +34,13 @@ import { dbError } from '@/lib/errors/db-error'
  *     item never booked or converted does not pin: its files can still go,
  *     and the item goes with them when they were all it carried
  *     (inboxItemsLeftEmpty).
+ *   - it is the receipt of an expense an employee reported through their own
+ *     login (employee_expense_reports.document_id) and the report is open:
+ *     waiting for a decision, or being approved (./expense-report-hold.ts).
+ *     The report is where the receipt is handled meanwhile, and that foreign
+ *     key is ON DELETE SET NULL too. A decided or withdrawn report lets its
+ *     receipt go: an approved one's is held by the claim and its verifikat
+ *     from then on, and a rejected one's by nothing.
  *   - a bank transaction has it as its underlag (transactions.document_id).
  *     That foreign key is ON DELETE RESTRICT; the rule answers it up front
  *     with the same refusal the database's 23503 maps to
@@ -49,13 +57,21 @@ import { dbError } from '@/lib/errors/db-error'
  */
 
 /** What holds a document so it may not be deleted. */
-export type DocumentDeleteBlock = 'verifikat' | 'supplier_invoice' | 'expense_claim' | 'booked_inbox_item' | 'bank_transaction' | 'signing_request'
+export type DocumentDeleteBlock =
+  | 'verifikat'
+  | 'supplier_invoice'
+  | 'expense_claim'
+  | 'expense_report'
+  | 'booked_inbox_item'
+  | 'bank_transaction'
+  | 'signing_request'
 
 /** The structured error code each block answers with (lib/errors/structured-errors.ts). */
 export type DocumentDeleteRefusalCode =
   | 'DOC_DELETE_LINKED'
   | 'DOC_DELETE_SUPPLIER_INVOICE_UNDERLAG'
   | 'DOC_DELETE_EXPENSE_CLAIM_UNDERLAG'
+  | 'DOC_DELETE_EXPENSE_REPORT_RECEIPT'
   | 'DOC_DELETE_BOOKED_INBOX_ITEM'
   | 'DOCUMENT_DELETE_BLOCKED_BY_TRANSACTION'
   | 'SIGNING_DOCUMENT_IN_USE'
@@ -73,6 +89,8 @@ export interface DocumentDeletePins {
   supplierInvoice: boolean
   /** An expense claim (utlägg) has it as its underlag (expense_claims.document_id, ON DELETE SET NULL). */
   expenseClaim: boolean
+  /** An open employee expense report has it as its receipt (employee_expense_reports.document_id, ON DELETE SET NULL; ./expense-report-hold.ts). */
+  expenseReport?: boolean
   /** A bank transaction has it as its underlag (transactions.document_id, ON DELETE RESTRICT). */
   bankTransaction: boolean
   /** Inbox items that carry it, as their file or as the received Peppol XML (channel_context.peppol_xml_document_id). */
@@ -114,6 +132,11 @@ export const DOCUMENT_DELETE_REFUSALS: Record<DocumentDeleteBlock, Omit<Document
     message:
       'Underlaget hör till ett registrerat utlägg och utgör räkenskapsinformation enligt Bokföringslagen (5 kap 6-7 §§ och 7 kap). Det ska bevaras i minst 7 år och får inte raderas så länge utlägget finns kvar.',
   },
+  expense_report: {
+    code: 'DOC_DELETE_EXPENSE_REPORT_RECEIPT',
+    message:
+      'Underlaget är kvittot till ett utlägg som en anställd har skickat in och som väntar på beslut. Godkänn eller avslå det under Utlägg först.',
+  },
   booked_inbox_item: {
     code: 'DOC_DELETE_BOOKED_INBOX_ITEM',
     message:
@@ -147,6 +170,7 @@ export function documentDeleteRefusal(doc: DocumentLinks, pins: DocumentDeletePi
   if (!canDeleteDocument(doc)) return refusal('verifikat')
   if (pins.supplierInvoice) return refusal('supplier_invoice')
   if (pins.expenseClaim) return refusal('expense_claim')
+  if (pins.expenseReport) return refusal('expense_report')
   if (pins.inboxItems.some((i) => i.created_journal_entry_id != null || i.created_supplier_invoice_id != null)) {
     return refusal('booked_inbox_item')
   }
@@ -211,6 +235,8 @@ export async function readDocumentDeletePins(supabase: SupabaseClient, companyId
   for (const r of [supplierInvoice, expenseClaim, bankTransaction, inboxFile, inboxXml, signing]) {
     if (r.error) throw dbError(r.error, null)
   }
+  // Throws on a failed read like the pins above; a table that is not in the database yet pins nothing.
+  const expenseReport = await documentsHeldByOpenExpenseReports(supabase, companyId, [documentId])
   const requests = (Array.isArray(signing.data) ? signing.data : []) as Array<{ id: string; status: string }>
   let signingRequest = requests.some((r) => r.status === 'open')
   const closed = requests.filter((r) => r.status !== 'open').map((r) => r.id)
@@ -229,6 +255,7 @@ export async function readDocumentDeletePins(supabase: SupabaseClient, companyId
   return {
     supplierInvoice: rows(supplierInvoice).length > 0,
     expenseClaim: rows(expenseClaim).length > 0,
+    expenseReport: expenseReport.has(documentId),
     bankTransaction: rows(bankTransaction).length > 0,
     inboxItems: [...(rows(inboxFile) as DocumentInboxPin[]), ...(rows(inboxXml) as DocumentInboxPin[])],
     signingRequest,

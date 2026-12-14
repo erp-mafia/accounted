@@ -26,6 +26,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { isMissingExpenseReportsTable, OPEN_EXPENSE_REPORT_STATUSES } from '@/lib/documents/expense-report-hold'
 import { filterOwedInvoices } from '@/lib/invoices/overdue'
 import { OPEN_ROT_RUT_PAYOUT_STATUSES } from '@/lib/invoices/rot-rut-payout-matching'
 import { createLogger } from '@/lib/logger'
@@ -47,6 +48,7 @@ export const OBLIGATION_CODES = [
   'payments_in_flight',
   'unhandled_documents',
   'unpaid_expense_claims',
+  'waiting_employee_expense_reports',
   'unbooked_mileage',
   'open_salary_runs',
   'unfiled_agi',
@@ -71,7 +73,7 @@ export const PACKAGE_OBLIGATIONS: Readonly<Record<SwitchablePackageId, readonly 
   ],
   'supplier-invoices-and-payments': ['unpaid_supplier_invoices', 'payments_in_flight'],
   'receipts-and-documents': ['unhandled_documents'],
-  expenses: ['unpaid_expense_claims', 'unbooked_mileage'],
+  expenses: ['unpaid_expense_claims', 'waiting_employee_expense_reports', 'unbooked_mileage'],
   payroll: ['open_salary_runs', 'unfiled_agi', 'unmatched_salary_payments'],
   assets: ['active_assets'],
   'pos-and-webshop': [
@@ -101,6 +103,10 @@ export const OBLIGATION_LABELS: Readonly<Record<ObligationCode, { sv: string; en
   payments_in_flight: { sv: 'betalningar som är på väg', en: 'payments on their way' },
   unhandled_documents: { sv: 'underlag som inte är hanterade', en: 'documents not yet handled' },
   unpaid_expense_claims: { sv: 'utlägg som inte är utbetalda', en: 'expense claims not yet paid out' },
+  waiting_employee_expense_reports: {
+    sv: 'utlägg från anställda som väntar på beslut',
+    en: 'expenses from employees waiting for a decision',
+  },
   unbooked_mileage: { sv: 'resor i körjournalen som inte är bokförda', en: 'mileage trips not yet booked' },
   open_salary_runs: { sv: 'lönekörningar som inte är betalda och bokförda', en: 'salary runs not yet paid and booked' },
   unfiled_agi: { sv: 'arbetsgivardeklarationer som inte är inlämnade', en: 'employer declarations (AGI) not yet filed' },
@@ -304,6 +310,28 @@ const activeAssets: Probe = async (ctx) => {
   return [...depreciable.values()].some((left) => left > 0)
 }
 
+/**
+ * An expense an employee reported through their own login that is still
+ * open: waiting for a decision, or being approved
+ * (lib/documents/expense-report-hold.ts). While one is, Utlägg winds down
+ * instead of disappearing, so the report can be decided: its decision door
+ * stays open whatever the switch says (./package-doors.ts). A database
+ * without the table yet has none.
+ */
+const waitingEmployeeExpenseReports: Probe = async (ctx) => {
+  const { data, error } = await ctx.supabase
+    .from('employee_expense_reports')
+    .select('id')
+    .eq('company_id', ctx.companyId)
+    .in('status', [...OPEN_EXPENSE_REPORT_STATUSES])
+    .limit(1)
+  if (error) {
+    if (isMissingExpenseReportsTable(error)) return false
+    return failedOpen('waiting_employee_expense_reports', ctx.companyId, error.message)
+  }
+  return Array.isArray(data) && data.length > 0
+}
+
 const PROBES: Readonly<Record<ObligationCode, Probe>> = {
   // Bank: a live connection keeps reading bank lines in; disconnecting it lives in the package.
   active_bank_connection: (ctx) =>
@@ -332,8 +360,9 @@ const PROBES: Readonly<Record<ObligationCode, Probe>> = {
       q.in('status', ['draft', 'approved', 'submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted'])),
   // Kvitton och underlag: the Att göra inbox row's own predicate.
   unhandled_documents: async (ctx) => (await countInboxDocuments(ctx.supabase, ctx.companyId)) > 0,
-  // Utlägg: people still to pay back, trips still to book.
+  // Utlägg: people still to pay back, employees' expenses still to decide, trips still to book.
   unpaid_expense_claims: (ctx) => exists('unpaid_expense_claims', ctx, 'expense_claims', (q) => q.eq('status', 'registered')),
+  waiting_employee_expense_reports: waitingEmployeeExpenseReports,
   unbooked_mileage: (ctx) => exists('unbooked_mileage', ctx, 'mileage_trips', (q) => q.eq('status', 'draft')),
   // Lön: a run not yet paid and booked, its AGI, its bank match.
   open_salary_runs: (ctx) =>

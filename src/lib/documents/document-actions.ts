@@ -26,6 +26,7 @@ import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { decodeDefaultCursor, encodeDefaultCursor } from '@/lib/api/v1/pagination'
 import { deleteDocument } from '@/lib/core/documents/document-service'
 import { canDeleteDocument, documentDeleteRefusal, inboxItemsLeftEmpty, readDocumentDeletePins } from '@/lib/documents/deletion'
+import { documentsHeldByOpenExpenseReports } from '@/lib/documents/expense-report-hold'
 import { UUID_RE } from '@/lib/invariants/uuid'
 import { toSameOriginStorageRequest } from '@/lib/core/documents/storage-proxy'
 import type { DocumentDetail, DocumentDetailPart, readDocumentDetail } from '@/lib/documents/read/document-detail'
@@ -170,7 +171,18 @@ export async function listDocumentsPage(
     .limit(limit + 1)
   if (filters.current_only !== 'false') query = query.eq('is_current_version', true)
   if (filters.linked === 'true') query = query.not('journal_entry_id', 'is', null)
-  if (filters.linked === 'false') query = query.is('journal_entry_id', null)
+  if (filters.linked === 'false') {
+    query = query.is('journal_entry_id', null)
+    // Asked for the documents still waiting for a verifikat: the receipt of an expense an employee sent in is
+    // decided under Utlägg while its report is open, and is not among them (./expense-report-hold.ts).
+    let held: Set<string>
+    try {
+      held = await documentsHeldByOpenExpenseReports(ctx.supabase, ctx.companyId)
+    } catch (err) {
+      return failed(err)
+    }
+    if (held.size > 0) query = query.not('id', 'in', `(${[...held].join(',')})`)
+  }
   if (filters.journal_entry_id) query = query.eq('journal_entry_id', filters.journal_entry_id)
   if (filters.uploaded_from) query = query.gte('created_at', `${filters.uploaded_from}T00:00:00Z`)
   if (filters.uploaded_to) query = query.lt('created_at', `${nextDay(filters.uploaded_to)}T00:00:00Z`)

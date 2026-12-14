@@ -741,6 +741,121 @@ describe('registerExpenseClaim', () => {
 
     expect(findCall('expense_claims', 'delete')).toBeTruthy()
   })
+
+  it('says so in the log when that removal fails, and still answers the booking failure', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    enqueue({ data: { entity_type: 'aktiebolag' } }) // companies entity_type
+    enqueue({ data: { id: 'claim-1' } }) // insert
+    enqueue({ data: null, error: { message: 'connection reset' } }) // delete (cleanup)
+    createJournalEntryMock.mockRejectedValue(new Error('period locked'))
+
+    await expect(
+      registerExpenseClaim(sb, COMPANY, USER, {
+        description: 'x',
+        expense_date: '2026-09-01',
+        amount: 100,
+        vat_amount: 0,
+        currency: 'SEK',
+        expense_account: '5410',
+        claimant_name: 'Joakim',
+      }),
+    ).rejects.toThrow('period locked')
+
+    expect(logged.mock.calls.map((call) => String(call[0])).join('\n')).toContain('expense claim row left without a verifikat')
+    logged.mockRestore()
+  })
+
+  it("names the employee's expense report and the approval claim it is registered under", async () => {
+    const REPORT = '77777777-7777-4777-8777-777777777777'
+    const input = {
+      description: 'x',
+      expense_date: '2026-09-01',
+      amount: 100,
+      vat_amount: 0,
+      currency: 'SEK' as const,
+      expense_account: '5410',
+      claimant_name: 'Joakim',
+    }
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    enqueue({ data: { id: 'claim-1' } })
+    enqueue({ data: null })
+    createJournalEntryMock.mockRejectedValue(new Error('stop after the insert'))
+    await expect(
+      registerExpenseClaim(sb, COMPANY, USER, {
+        ...input,
+        employee_expense_report: { id: REPORT, claimed_at: '2026-09-01T10:00:00.123456+00:00' },
+      }),
+    ).rejects.toThrow('stop after the insert')
+    expect((findCall('expense_claims', 'insert')?.[0] as { metadata: unknown }).metadata).toEqual({
+      inbox_item_id: null,
+      employee_expense_report_id: REPORT,
+      employee_expense_report_claimed_at: '2026-09-01T10:00:00.123456+00:00',
+    })
+  })
+
+  it("an approval past its own write window posts nothing: the claim row is taken out again", async () => {
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    enqueue({ data: { id: 'claim-1' } }) // insert
+    enqueue({ data: null }) // delete (the row is taken out again)
+    const result = await registerExpenseClaim(sb, COMPANY, USER, {
+      description: 'x',
+      expense_date: '2026-09-01',
+      amount: 100,
+      vat_amount: 0,
+      currency: 'SEK',
+      expense_account: '5410',
+      claimant_name: 'Joakim',
+      employee_expense_report: {
+        id: '77777777-7777-4777-8777-777777777777',
+        claimed_at: '2026-09-01T10:00:00.123456+00:00',
+        stillOnTime: () => false,
+      },
+    })
+    expect(result).toMatchObject({ ok: false, code: 'CLAIM_INSERT_FAILED' })
+    expect(createJournalEntryMock).not.toHaveBeenCalled()
+    expect(findCall('expense_claims', 'delete')).toBeTruthy()
+  })
+
+  it("a verifikat posted for a report's claim whose row is gone by then is answered as a link that failed", async () => {
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    enqueue({ data: { id: 'claim-1' } }) // insert
+    enqueue({ data: [] }) // the back-link matched no row
+    const result = await registerExpenseClaim(sb, COMPANY, USER, {
+      description: 'x',
+      expense_date: '2026-09-01',
+      amount: 100,
+      vat_amount: 0,
+      currency: 'SEK',
+      expense_account: '5410',
+      claimant_name: 'Joakim',
+      employee_expense_report: {
+        id: '77777777-7777-4777-8777-777777777777',
+        claimed_at: '2026-09-01T10:00:00.123456+00:00',
+        stillOnTime: () => true,
+      },
+    })
+    expect(result).toMatchObject({ ok: false, code: 'LINK_WRITE_FAILED' })
+    expect((result as { detail?: string }).detail).toContain('the claim row is gone')
+  })
+
+  it('names no expense report on a claim a member registers', async () => {
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    enqueue({ data: { id: 'claim-1' } })
+    enqueue({ data: null })
+    createJournalEntryMock.mockRejectedValue(new Error('stop after the insert'))
+    await expect(
+      registerExpenseClaim(sb, COMPANY, USER, {
+        description: 'x',
+        expense_date: '2026-09-01',
+        amount: 100,
+        vat_amount: 0,
+        currency: 'SEK',
+        expense_account: '5410',
+        claimant_name: 'Joakim',
+      }),
+    ).rejects.toThrow('stop after the insert')
+    expect((findCall('expense_claims', 'insert')?.[0] as { metadata: unknown }).metadata).toEqual({ inbox_item_id: null })
+  })
 })
 
 describe('createPayoutBatch', () => {

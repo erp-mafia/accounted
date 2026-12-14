@@ -9,7 +9,7 @@ import {
 } from '../deletion'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 
-const free: DocumentDeletePins = { supplierInvoice: false, expenseClaim: false, bankTransaction: false, inboxItems: [], signingRequest: false }
+const free: DocumentDeletePins = { supplierInvoice: false, expenseClaim: false, bankTransaction: false, inboxItems: [], signingRequest: false, expenseReport: false }
 const unlinked = { journal_entry_id: null, journal_entry_line_id: null }
 const booked = { created_journal_entry_id: 'je-1', created_supplier_invoice_id: null }
 const converted = { created_journal_entry_id: null, created_supplier_invoice_id: 'si-1' }
@@ -44,6 +44,7 @@ describe('documentDeleteRefusal', () => {
     { pin: 'a verifikat line link', doc: { journal_entry_line_id: 'line-1' }, pins: free, block: 'verifikat', code: 'DOC_DELETE_LINKED' },
     { pin: 'supplier invoice underlag', doc: unlinked, pins: { ...free, supplierInvoice: true }, block: 'supplier_invoice', code: 'DOC_DELETE_SUPPLIER_INVOICE_UNDERLAG' },
     { pin: 'utlägg underlag', doc: unlinked, pins: { ...free, expenseClaim: true }, block: 'expense_claim', code: 'DOC_DELETE_EXPENSE_CLAIM_UNDERLAG' },
+    { pin: 'the receipt of an expense report', doc: unlinked, pins: { ...free, expenseReport: true }, block: 'expense_report', code: 'DOC_DELETE_EXPENSE_REPORT_RECEIPT' },
     { pin: 'a booked inbox item', doc: unlinked, pins: { ...free, inboxItems: [neverBooked, booked] }, block: 'booked_inbox_item', code: 'DOC_DELETE_BOOKED_INBOX_ITEM' },
     { pin: 'a converted inbox item', doc: unlinked, pins: { ...free, inboxItems: [converted] }, block: 'booked_inbox_item', code: 'DOC_DELETE_BOOKED_INBOX_ITEM' },
     { pin: 'a bank transaction', doc: unlinked, pins: { ...free, bankTransaction: true }, block: 'bank_transaction', code: 'DOCUMENT_DELETE_BLOCKED_BY_TRANSACTION' },
@@ -105,7 +106,7 @@ describe('readDocumentDeletePins', () => {
       { data: [booked], error: null },
     ])
     const pins = await readDocumentDeletePins(supabase, 'company-1', 'doc-1')
-    expect(pins).toEqual({ supplierInvoice: true, expenseClaim: false, bankTransaction: true, inboxItems: [neverBooked, booked], signingRequest: false })
+    expect(pins).toEqual({ supplierInvoice: true, expenseClaim: false, bankTransaction: true, inboxItems: [neverBooked, booked], signingRequest: false, expenseReport: false })
     expect(from.mock.calls.map((c) => (c as unknown[])[0])).toEqual([
       'supplier_invoices',
       'expense_claims',
@@ -113,6 +114,12 @@ describe('readDocumentDeletePins', () => {
       'invoice_inbox_items',
       'invoice_inbox_items',
       'signing_requests',
+      'employee_expense_reports',
+    ])
+    // Only an open report holds its receipt: a decided or withdrawn one lets it go.
+    expect(builders[6].in.mock.calls).toEqual([
+      ['status', ['pending', 'approving']],
+      ['document_id', ['doc-1']],
     ])
     expect(builders[5].or.mock.calls).toEqual([['document_id.eq.doc-1,signed_document_id.eq.doc-1,evidence_document_id.eq.doc-1']])
     for (const b of builders) expect(b.eq.mock.calls).toContainEqual(['company_id', 'company-1'])
@@ -122,23 +129,43 @@ describe('readDocumentDeletePins', () => {
   it('pins a document an open signing request covers, without reading its signers', async () => {
     const { supabase, from } = client([{ data: [], error: null }, { data: [], error: null }, { data: [], error: null }, { data: [], error: null }, { data: [], error: null }, { data: [{ id: 'sr-1', status: 'open' }], error: null }])
     expect((await readDocumentDeletePins(supabase, 'company-1', 'doc-1')).signingRequest).toBe(true)
-    expect(from).toHaveBeenCalledTimes(6)
+    expect(from).toHaveBeenCalledTimes(7)
   })
 
   it('pins a closed request someone signed, and lets one nobody signed go', async () => {
     const closed = { data: [{ id: 'sr-1', status: 'cancelled' }], error: null }
     const none = { data: [], error: null }
-    const signed = client([none, none, none, none, none, closed, { data: [{ id: 'signer-1' }], error: null }])
+    const signed = client([none, none, none, none, none, closed, none, { data: [{ id: 'signer-1' }], error: null }])
     expect((await readDocumentDeletePins(signed.supabase, 'company-1', 'doc-1')).signingRequest).toBe(true)
-    expect(signed.from.mock.calls[6]).toEqual(['signing_request_signers'])
-    expect(signed.builders[6].in.mock.calls).toEqual([['signing_request_id', ['sr-1']]])
-    const unsigned = client([none, none, none, none, none, closed, none])
+    expect(signed.from.mock.calls[7]).toEqual(['signing_request_signers'])
+    expect(signed.builders[7].in.mock.calls).toEqual([['signing_request_id', ['sr-1']]])
+    const unsigned = client([none, none, none, none, none, closed, none, none])
     expect((await readDocumentDeletePins(unsigned.supabase, 'company-1', 'doc-1')).signingRequest).toBe(false)
   })
 
   it('treats a missing data array as no pin', async () => {
     const { supabase } = client([{ data: null, error: null }])
     expect(await readDocumentDeletePins(supabase, 'company-1', 'doc-1')).toEqual(free)
+  })
+
+  it('pins the receipt of an expense report an employee sent in, while the report is open', async () => {
+    const none = { data: [], error: null }
+    const { supabase } = client([none, none, none, none, none, none, { data: [{ document_id: 'doc-1' }], error: null }])
+    expect((await readDocumentDeletePins(supabase, 'company-1', 'doc-1')).expenseReport).toBe(true)
+  })
+
+  it('pins nothing for expense reports while their table is not in the database yet, and deletes go on', async () => {
+    const none = { data: [], error: null }
+    for (const code of ['42P01', 'PGRST205']) {
+      const { supabase } = client([none, none, none, none, none, none, { data: null, error: { code, message: 'no such table' } }])
+      expect(await readDocumentDeletePins(supabase, 'company-1', 'doc-1')).toEqual(free)
+    }
+  })
+
+  it('throws when the expense report pin cannot be read for any other reason', async () => {
+    const none = { data: [], error: null }
+    const { supabase } = client([none, none, none, none, none, none, { data: null, error: { code: '57014', message: 'statement timeout' } }])
+    await expect(readDocumentDeletePins(supabase, 'company-1', 'doc-1')).rejects.toMatchObject({ code: '57014' })
   })
 
   it('throws with the SQLSTATE when a pin cannot be read', async () => {

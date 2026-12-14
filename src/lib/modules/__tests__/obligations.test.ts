@@ -243,6 +243,22 @@ describe('probePackageObligations', () => {
     expect(await probe([creditNote, partlyPaid])).toEqual(['unpaid_customer_invoices'])
   })
 
+  it('keeps Utlägg winding down while an expense an employee sent in waits for a decision', async () => {
+    const waiting = supabaseWith({ employee_expense_reports: { data: [{ id: 'r1' }] } })
+    expect(await probePackageObligations(waiting.supabase, COMPANY_ID, 'expenses', { today: TODAY })).toEqual([
+      'waiting_employee_expense_reports',
+    ])
+    // Only an open report: waiting, or being approved.
+    expect(waiting.mock.findCalls('employee_expense_reports', 'in')).toEqual([['status', ['pending', 'approving']]])
+  })
+
+  it('counts no expense report while their table is not in the database yet', async () => {
+    for (const code of ['42P01', 'PGRST205']) {
+      const { supabase } = supabaseWith({ employee_expense_reports: { data: null, error: { code, message: 'no such table' } } })
+      expect(await probePackageObligations(supabase, COMPANY_ID, 'expenses', { today: TODAY })).toEqual([])
+    }
+  })
+
   it('counts an obligation whose read fails as open', async () => {
     const { supabase } = supabaseWith({ expense_claims: { data: null, error: { message: 'down' } } })
     expect(await probePackageObligations(supabase, COMPANY_ID, 'expenses', { today: TODAY })).toEqual([

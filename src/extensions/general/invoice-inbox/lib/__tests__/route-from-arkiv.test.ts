@@ -62,8 +62,32 @@ describe('routeClassifiedDocument', () => {
   it('queues one classified within the day it arrived', async () => {
     enqueue({ data: { ...doc, created_at: new Date(Date.now() - 3_600_000).toISOString() } })
     enqueue({ data: [] })
+    enqueue({ data: [] }) // no open employee expense report holds it
     enqueue({})
     expect(await classified('supplier_invoice')).toBe('queued')
+  })
+
+  // The receipt of an expense an employee sent in is decided under Utlägg while its report is open
+  // (lib/documents/expense-report-hold.ts): queueing it here too would book the same receipt twice.
+  it.each(['model', 'human'] as const)(
+    'files nothing for the receipt of an open employee expense report, typed by a %s',
+    async (decidedBy) => {
+      enqueue({ data: { ...doc, created_at: new Date().toISOString() } })
+      enqueue({ data: [] })
+      enqueue({ data: [{ document_id: 'doc-1' }] })
+      expect(await classified('receipt', 'admitted', decidedBy)).toBe('left')
+      expect(findCall('invoice_inbox_items', 'insert')).toBeUndefined()
+      expect(findCall('employee_expense_reports', 'in')).toEqual(['status', ['pending', 'approving']])
+      expect(findCalls('employee_expense_reports', 'in')).toContainEqual(['document_id', ['doc-1']])
+    },
+  )
+
+  it('does not queue when whether an expense report holds the document cannot be read', async () => {
+    enqueue({ data: { ...doc, created_at: new Date().toISOString() } })
+    enqueue({ data: [] })
+    enqueue({ error: { code: '57014', message: 'statement timeout' } })
+    await expect(classified('receipt', 'admitted', 'human')).rejects.toMatchObject({ code: '57014' })
+    expect(findCall('invoice_inbox_items', 'insert')).toBeUndefined()
   })
 
   // crm#1848: an agent archived the underlag of a posted verifikat and links it next (archive_only on the MCP
@@ -207,6 +231,7 @@ describe('routeClassifiedDocument', () => {
     matchSupplierMock.mockResolvedValue('sup-1')
     enqueue({ data: { ...doc, extracted_data: null } })
     enqueue({ data: [] })
+    enqueue({ data: [] }) // no open employee expense report holds it
     enqueue({}) // the insert
     enqueue({ data: { extracted_data: { supplier: { name: 'Elgiganten' } } } }) // the look after filing
     enqueue({ data: [{ id: 'item-new' }] }) // the item it just filed, still unread

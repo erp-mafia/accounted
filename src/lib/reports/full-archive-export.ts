@@ -1372,6 +1372,9 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   // employer's decision: the underlag behind approved salary_pay_inputs rows
   // (source anstalld).
   { name: 'employee_pay_input_reports', file: 'employee_pay_input_reports.json', orderBy: 'created_at' },
+  // Expenses an employee reported through their own login, with the
+  // employer's decision: the underlag behind the expense claims they became.
+  { name: 'employee_expense_reports', file: 'employee_expense_reports.json', orderBy: 'created_at' },
   // Cutover state (payroll gap-closure 2.1): part of the payroll underlag a
   // switching company brings; belongs in the archive like the run data it
   // seeds.

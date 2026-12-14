@@ -51,6 +51,7 @@ import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookke
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { FriskvardAllowanceNote } from '@/components/expenses/FriskvardAllowanceNote'
+import { EmployeeExpenseReportsPanel } from '@/components/expenses/EmployeeExpenseReportsPanel'
 import { useAccounts, useBookingTemplates, useCompanySettings, useEmployees } from '@/lib/reference-data/hooks'
 import type { BookingTemplateWithUsage } from '@/lib/reference-data/fetchers'
 import { TemplateForm } from '@/components/settings/TemplateForm'
@@ -1187,6 +1188,8 @@ export default function ExpenseClaimsPage() {
           )
         }
       />
+
+      <EmployeeExpenseReportsPanel canWrite={canWrite} onDecided={() => void load()} />
 
       {outstandingByClaimant.length > 0 && (
         <div className="flex flex-wrap gap-x-8 gap-y-2 text-sm">

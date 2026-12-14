@@ -7099,6 +7099,59 @@ export const CreateExpenseClaimSchema = z
     }
   })
 
+// ── An expense an employee reports through their own login ──────────
+// (lib/expenses/employee-expense-reports.ts)
+
+/**
+ * What the employee may state when the report is made: what the expense was
+ * for. Usually nothing: the receipt travels beside it as a file, its date
+ * and amount are read off it, and what it was for is asked afterwards only
+ * when the receipt does not say.
+ */
+export const CreateEmployeeExpenseReportSchema = z.object({
+  description: CreateExpenseClaimSchema.shape.description.optional(),
+})
+
+/**
+ * What the employee adds to a report that waits, each once: what the expense
+ * was for, and the amount in kronor when the reading got it wrong.
+ */
+export const AnswerEmployeeExpenseReportSchema = z
+  .object({
+    description: CreateExpenseClaimSchema.shape.description.optional(),
+    // In whole öre: a figure that rounds to nothing is no amount.
+    stated_amount_sek: z.number().min(0.01).max(9_999_999).optional(),
+  })
+  .refine((answer) => answer.description !== undefined || answer.stated_amount_sek !== undefined, {
+    message: 'Ange vad utlägget gällde eller beloppet.',
+  })
+
+const employeeExpenseDecisionNote = z.string().trim().max(500).nullable().optional()
+
+/**
+ * The employer's decision on an expense report. Approving carries the claim
+ * to register, in the fields of CreateExpenseClaimSchema: the booking input
+ * the employee did not give, and the reported date, amount and description
+ * as the approver read them off the receipt. Who the claim is for and its
+ * receipt are the report's and are never sent; the claim's rules across
+ * fields are asked of CreateExpenseClaimSchema once those are known.
+ */
+export const DecideEmployeeExpenseReportSchema = z.discriminatedUnion('decision', [
+  z.object({ decision: z.literal('reject'), note: employeeExpenseDecisionNote }),
+  z.object({
+    decision: z.literal('approve'),
+    note: employeeExpenseDecisionNote,
+    description: CreateExpenseClaimSchema.shape.description,
+    expense_date: CreateExpenseClaimSchema.shape.expense_date,
+    amount: CreateExpenseClaimSchema.shape.amount,
+    vat_amount: CreateExpenseClaimSchema.shape.vat_amount,
+    expense_account: CreateExpenseClaimSchema.shape.expense_account,
+    dimensions: CreateExpenseClaimSchema.shape.dimensions,
+    reverse_charge: CreateExpenseClaimSchema.shape.reverse_charge,
+    lines: CreateExpenseClaimSchema.shape.lines,
+  }),
+])
+
 export const CreateExpensePayoutSchema = z.object({
   claim_ids: z.array(uuid).min(1).max(200),
   payout_date: saneIsoDate,

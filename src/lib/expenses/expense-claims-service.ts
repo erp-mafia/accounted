@@ -112,6 +112,14 @@ export interface RegisterExpenseClaimInput {
   document_id?: string
   inbox_item_id?: string
   /**
+   * The employee's expense report this claim is registered from, and the
+   * approval claim it is registered under: set by that approval only
+   * (employee-expense-reports.ts). stillOnTime is the approval's own write
+   * window (lib/salary/report-claim.ts), asked again right before the
+   * verifikat is posted.
+   */
+  employee_expense_report?: { id: string; claimed_at: string; stillOnTime?: () => boolean }
+  /**
    * Kostnadsställe/projekt ({sie_dim_no: code}) for the claim's cost lines:
    * the generated expense line, or with `lines` every result-account (class
    * 3-8) line, where the line's own bag wins per key. VAT, reverse-charge and
@@ -545,7 +553,15 @@ export async function registerExpenseClaim(
       expense_account: input.expense_account,
       liability_account: plan.liabilityAccount,
       document_id: input.document_id ?? null,
-      metadata: { inbox_item_id: input.inbox_item_id ?? null },
+      metadata: {
+        inbox_item_id: input.inbox_item_id ?? null,
+        ...(input.employee_expense_report
+          ? {
+              employee_expense_report_id: input.employee_expense_report.id,
+              employee_expense_report_claimed_at: input.employee_expense_report.claimed_at,
+            }
+          : {}),
+      },
       status: 'registered',
     })
     .select('*')
@@ -572,6 +588,20 @@ export async function registerExpenseClaim(
     ...(voucherSeries ? { voucher_series: voucherSeries } : {}),
   }
 
+  const removeUnpostedClaim = async () => {
+    const { error: undoError } = await supabase.from('expense_claims').delete().eq('id', claim.id).eq('company_id', companyId)
+    if (undoError) {
+      log.error('expense claim row left without a verifikat: its removal failed', new Error(undoError.message), { claim_id: claim.id })
+    }
+  }
+  // An approval of an employee's report posts only inside its own write
+  // window: past it the approval's claim on the report may have lapsed, and
+  // the row is taken out again instead of posted.
+  if (input.employee_expense_report?.stillOnTime?.() === false) {
+    await removeUnpostedClaim()
+    return { ok: false, code: 'CLAIM_INSERT_FAILED', detail: 'the approval ran out of time before its verifikat was posted' }
+  }
+
   let journalEntryId: string
   try {
     // Posting port (step 2): the engine gets entryInput unchanged; while
@@ -587,22 +617,27 @@ export async function registerExpenseClaim(
     })
     journalEntryId = entry.id
   } catch (err) {
-    await supabase.from('expense_claims').delete().eq('id', claim.id).eq('company_id', companyId)
+    await removeUnpostedClaim()
     throw err
   }
 
-  const { error: linkError } = await supabase
+  const { data: linked, error: linkError } = await supabase
     .from('expense_claims')
     .update({ journal_entry_id: journalEntryId })
     .eq('id', claim.id)
     .eq('company_id', companyId)
-  if (linkError) {
+    .select('id')
+  // A claim registered from an employee's report whose row is gone by now
+  // (its approval lapsed while the verifikat was posted) is answered like a
+  // link that failed: the verifikat stands without its claim.
+  const rowGone = !linkError && Boolean(input.employee_expense_report) && !(linked as unknown[] | null)?.length
+  if (linkError || rowGone) {
     // The verifikat is posted and immutable; without the back-link the claim
     // cannot be storno-deleted or paid out safely, so surface it loudly.
     return {
       ok: false,
       code: 'LINK_WRITE_FAILED',
-      detail: `claim ${claim.id} posted as entry ${journalEntryId}: ${linkError.message}`,
+      detail: `claim ${claim.id} posted as entry ${journalEntryId}: ${linkError?.message ?? 'the claim row is gone'}`,
     }
   }
 

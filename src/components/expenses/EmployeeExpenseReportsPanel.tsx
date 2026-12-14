@@ -1,0 +1,289 @@
+'use client'
+
+/**
+ * Utlägg från anställda att godkänna: expenses employees reported through
+ * their own login (lib/expenses/employee-expense-reports.ts), each with its
+ * receipt, waiting for the employer. Approve opens the expense form
+ * (RegisterExpenseDialog) with what the employee stated, locked to that
+ * employee and that receipt; confirming it registers the expense claim and
+ * posts its verifikat as for a claim typed here. Reject keeps the report
+ * with the decision and an optional note the employee sees. A report the
+ * reader made through an employee login of their own shows no buttons:
+ * someone else decides it. After a refused approve or reject the list is
+ * read again, since a refusal most often means the report was decided or
+ * withdrawn meanwhile.
+ *
+ * Renders nothing until something waits, or a line with a retry when the
+ * list could not be read.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocale, useTranslations } from 'next-intl'
+import { Button } from '@/components/ui/button'
+import { DetailSection } from '@/components/ui/detail-section'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { HelpPopover } from '@/components/ui/help-popover'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import { QUIET_LINK_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
+import RegisterExpenseDialog from '@/components/extensions/general/RegisterExpenseDialog'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { Badge } from '@/components/ui/badge'
+import { cn, formatDate, formatRowAmount } from '@/lib/utils'
+import type { ReceiptReadingKept } from '@/lib/expenses/employee-expense-reports'
+
+interface PendingReport {
+  id: string
+  employee_id: string
+  employee_name: string
+  /** As read off the receipt; null when it was not read, or gave none. */
+  expense_date: string | null
+  amount_sek: number | null
+  /** The amount the employee said the receipt is for, when the reading got it wrong. */
+  stated_amount_sek: number | null
+  /** What the expense was for, when the employee has said it. */
+  description: string | null
+  document_id: string | null
+  /** What the system read off the receipt: the approval form opens with it. */
+  reading: ReceiptReadingKept | null
+  /** Made by the reader through an employee login of their own: someone else decides it. */
+  own: boolean
+}
+
+export function EmployeeExpenseReportsPanel({
+  canWrite,
+  onDecided,
+  className,
+}: {
+  canWrite: boolean
+  /** After a decision, so the host can reload the claims an approval registered. */
+  onDecided?: () => void
+  className?: string
+}) {
+  const t = useTranslations('employee_expenses')
+  const locale = useLocale() as ErrorLocale
+  const [reports, setReports] = useState<PendingReport[]>([])
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [approving, setApproving] = useState<PendingReport | null>(null)
+  const [rejecting, setRejecting] = useState<PendingReport | null>(null)
+  const [rejectNote, setRejectNote] = useState('')
+  const [rejectBusy, setRejectBusy] = useState(false)
+  const [rejectError, setRejectError] = useState<string | null>(null)
+  // Only the newest load's answer is shown: an older one arriving late never
+  // overwrites it.
+  const loadSeq = useRef(0)
+
+  const load = useCallback(async () => {
+    const seq = ++loadSeq.current
+    setLoading(true)
+    try {
+      const res = await fetch('/api/expense-claims/employee-reports')
+      if (!res.ok) throw new Error(String(res.status))
+      const body = (await res.json()) as { data: PendingReport[] }
+      if (seq !== loadSeq.current) return
+      setReports(body.data ?? [])
+      setLoadFailed(false)
+    } catch {
+      // Said, with a retry: a hidden panel would read as nothing waiting.
+      if (seq === loadSeq.current) setLoadFailed(true)
+    } finally {
+      if (seq === loadSeq.current) setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const approvingItem = useMemo(
+    () => (approving ? { id: approving.id, document_id: approving.document_id, extracted_data: approving.reading ?? null } : null),
+    [approving],
+  )
+
+  const startReject = (report: PendingReport) => {
+    setRejectNote('')
+    setRejectError(null)
+    setRejecting(report)
+  }
+
+  const reject = async () => {
+    if (!rejecting) return
+    setRejectBusy(true)
+    setRejectError(null)
+    try {
+      const res = await fetch(`/api/expense-claims/employee-reports/${rejecting.id}/decision`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision: 'reject', note: rejectNote.trim() === '' ? null : rejectNote }),
+      })
+      if (!res.ok) {
+        const body = await res.json().catch(() => null)
+        setRejectError(getErrorMessage(body, { statusCode: res.status, locale }))
+        // Refused: the report may have been decided or withdrawn meanwhile, which the list then shows.
+        void load()
+        return
+      }
+      setReports((rows) => rows.filter((r) => r.id !== rejecting.id))
+      setRejecting(null)
+      onDecided?.()
+    } catch (error) {
+      // No answer at all: said where the action is.
+      setRejectError(getErrorMessage(error, { locale }))
+    } finally {
+      setRejectBusy(false)
+    }
+  }
+
+  if (reports.length === 0) {
+    if (!loadFailed) return null
+    return (
+      <div className={cn('flex flex-wrap items-center gap-2 text-sm', className)} role="alert">
+        <span>{t('requests_load_failed')}</span>
+        <Button type="button" variant="row" loading={loading} disabled={loading} onClick={() => void load()}>
+          {t('requests_retry')}
+        </Button>
+      </div>
+    )
+  }
+
+  return (
+    <DetailSection
+      className={className}
+      kicker={t('requests_title', { count: reports.length })}
+      help={<HelpPopover>{t('requests_help')}</HelpPopover>}
+    >
+      <div className="-mx-2 overflow-x-auto">
+        <table className="w-full border-collapse text-sm">
+          <thead>
+            <tr>
+              <th className={TH_CLASS}>{t('requests_th_employee')}</th>
+              <th className={TH_CLASS}>{t('requests_th_date')}</th>
+              <th className={cn(TH_CLASS, 'w-full')}>{t('requests_th_description')}</th>
+              <th className={TH_CLASS} aria-label={t('requests_open_receipt')} />
+              <th className={cn(TH_CLASS, 'text-right')}>{t('requests_th_amount')}</th>
+              {canWrite && <th className={TH_CLASS} aria-label={t('requests_th_actions')} />}
+            </tr>
+          </thead>
+          <tbody className="stagger-enter">
+            {reports.map((report) => (
+              <tr key={report.id} className="group transition-colors duration-150 hover:bg-secondary/35">
+                <td className={cn(TD_CLASS, 'whitespace-nowrap')} data-ph-mask="">
+                  {report.employee_name}
+                </td>
+                <td className={cn(TD_CLASS, 'whitespace-nowrap date-figures')}>
+                  {report.expense_date ? formatDate(report.expense_date) : null}
+                </td>
+                <td className={cn(TD_CLASS, 'max-w-0 w-full truncate')} data-ph-mask="">
+                  {/* What the employee said it was for; else the seller on the receipt; else nothing is known yet. */}
+                  {report.description ?? report.reading?.supplier?.name ?? (
+                    <span className="text-muted-foreground">{t('requests_no_description')}</span>
+                  )}
+                </td>
+                <td className={cn(TD_CLASS, 'whitespace-nowrap')}>
+                  {report.document_id && (
+                    <a
+                      href={`/api/documents/${report.document_id}/inline?original=1`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={QUIET_LINK_CLASS}
+                    >
+                      {t('requests_open_receipt')}
+                    </a>
+                  )}
+                </td>
+                <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums')}>
+                  {/* The employee's own figure beside the one that was read: an exception the approver checks against the receipt. */}
+                  {report.stated_amount_sek !== null && (
+                    <Badge variant="warning" className="mr-2">
+                      {t('requests_amount_stated', { amount: formatRowAmount(report.stated_amount_sek) })}
+                    </Badge>
+                  )}
+                  {report.amount_sek !== null ? (
+                    formatRowAmount(report.amount_sek)
+                  ) : (
+                    // Not read off the receipt: the approver states it.
+                    <span className="text-xs text-muted-foreground">{t('requests_amount_unread')}</span>
+                  )}
+                </td>
+                {canWrite && report.own && (
+                  <td className={cn(TD_CLASS, 'whitespace-nowrap text-right text-xs text-muted-foreground')}>
+                    {t('requests_own')}
+                  </td>
+                )}
+                {canWrite && !report.own && (
+                  <td className={cn(TD_CLASS, 'whitespace-nowrap text-right')}>
+                    <span className="inline-flex gap-1">
+                      <Button type="button" variant="row" onClick={() => startReject(report)}>
+                        {t('requests_reject')}
+                      </Button>
+                      <Button type="button" variant="row-primary" onClick={() => setApproving(report)}>
+                        {t('requests_approve')}
+                      </Button>
+                    </span>
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {approving && approvingItem && (
+        <RegisterExpenseDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setApproving(null)
+          }}
+          item={approvingItem}
+          payer="employee"
+          employeeReport={approving}
+          onRefused={() => void load()}
+          onSuccess={() => {
+            setReports((rows) => rows.filter((r) => r.id !== approving.id))
+            onDecided?.()
+          }}
+        />
+      )}
+
+      <Dialog open={rejecting !== null} onOpenChange={(open) => !open && !rejectBusy && setRejecting(null)}>
+        <DialogContent size="confirm">
+          <DialogHeader>
+            <DialogTitle>{t('requests_reject_title')}</DialogTitle>
+            <DialogDescription>{t('requests_reject_body')}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="expense-reject-note">{t('requests_reject_note')}</Label>
+            <Textarea
+              id="expense-reject-note"
+              value={rejectNote}
+              maxLength={500}
+              rows={2}
+              onChange={(e) => setRejectNote(e.target.value)}
+              disabled={rejectBusy}
+            />
+            {rejectError && (
+              <p role="alert" className="text-sm text-foreground">
+                {rejectError}
+              </p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => setRejecting(null)} disabled={rejectBusy}>
+              {t('requests_cancel')}
+            </Button>
+            <Button type="button" variant="destructive" loading={rejectBusy} onClick={() => void reject()}>
+              {t('requests_reject')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </DetailSection>
+  )
+}

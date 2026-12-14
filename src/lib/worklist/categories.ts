@@ -25,6 +25,7 @@ import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { listExpenseClaimsAwaitingPayout } from '@/lib/salary/expense-claim-payout-state'
 import { INBOX_ITEM_DOCUMENT_HOLD, isOpenInboxItem, whereInboxItemOpen, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import { BANK_ROW_PAIRING_LEVELS } from '@/lib/documents/inbox-bank-match'
+import { documentsHeldByOpenExpenseReports } from '@/lib/documents/expense-report-hold'
 import {
   groupExpenseClaimsByPerson,
   matchTransactionsToExpensePayouts,
@@ -587,15 +588,38 @@ export async function countVerifikatMissingDocument(
   }
 }
 
+/**
+ * A Dokument queue's count without the receipts an open employee expense
+ * report holds: those are decided under Utlägg and asked about in no queue
+ * here (lib/documents/expense-report-hold.ts). `countAmong` counts the same
+ * queue among the given documents. Asked only when the queue holds
+ * something, so an empty one costs nothing more; a failed read leaves the
+ * count whole.
+ */
+async function withoutReceiptsDecidedUnderUtlagg(
+  supabase: SupabaseClient,
+  companyId: string,
+  count: number,
+  countAmong: (documentIds: string[]) => PromiseLike<{ count: number | null; error: unknown }>,
+): Promise<number> {
+  if (count === 0) return 0
+  const held = await documentsHeldByOpenExpenseReports(supabase, companyId).catch(() => new Set<string>())
+  if (held.size === 0) return count
+  const among = await countAmong([...held])
+  return among.error ? count : Math.max(0, count - (among.count ?? 0))
+}
+
 /** Arkiv: documents held at the door, waiting for "rör det här bolaget?". */
 export async function countHeldDocuments(supabase: SupabaseClient, companyId: string): Promise<number> {
-  const { count, error } = await supabase
-    .from('document_attachments')
-    .select('id', { count: 'exact', head: true })
-    .eq('company_id', companyId)
-    .eq('admission_state', 'held')
+  const queue = () =>
+    supabase
+      .from('document_attachments')
+      .select('id', { count: 'exact', head: true })
+      .eq('company_id', companyId)
+      .eq('admission_state', 'held')
+  const { count, error } = await queue()
   if (error) return logAndZero('document_relevance', companyId, error)
-  return count ?? 0
+  return withoutReceiptsDecidedUnderUtlagg(supabase, companyId, count ?? 0, (ids) => queue().in('id', ids))
 }
 
 /**
@@ -607,20 +631,23 @@ export const reviewSince = (now = new Date()): string => new Date(now.getTime() 
 
 /** Arkiv: recently uploaded, admitted documents whose current model classification is 'other' or uncertain. */
 export async function countUnclassifiedDocuments(supabase: SupabaseClient, companyId: string): Promise<number> {
-  const { count, error } = await supabase
-    .from('document_classifications')
-    .select('id, document_attachments!inner(created_at)', { count: 'exact', head: true })
-    .eq('company_id', companyId)
-    .eq('is_current', true)
-    .eq('decided_by', 'model')
-    .eq('relevance', 'relevant')
-    .or('doc_type.eq.other,confidence.lt.0.6')
-    .gte('document_attachments.created_at', reviewSince())
-    // A booked document is never asked about: the verifikat already says what it is.
-    .is('document_attachments.journal_entry_id', null)
-    .is('document_attachments.journal_entry_line_id', null)
+  const since = reviewSince()
+  const queue = () =>
+    supabase
+      .from('document_classifications')
+      .select('id, document_attachments!inner(created_at)', { count: 'exact', head: true })
+      .eq('company_id', companyId)
+      .eq('is_current', true)
+      .eq('decided_by', 'model')
+      .eq('relevance', 'relevant')
+      .or('doc_type.eq.other,confidence.lt.0.6')
+      .gte('document_attachments.created_at', since)
+      // A booked document is never asked about: the verifikat already says what it is.
+      .is('document_attachments.journal_entry_id', null)
+      .is('document_attachments.journal_entry_line_id', null)
+  const { count, error } = await queue()
   if (error) return logAndZero('document_unclassified', companyId, error)
-  return count ?? 0
+  return withoutReceiptsDecidedUnderUtlagg(supabase, companyId, count ?? 0, (ids) => queue().in('document_id', ids))
 }
 
 /** Arkiv: current extractions with fields a person must settle. */

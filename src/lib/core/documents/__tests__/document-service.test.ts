@@ -1722,9 +1722,10 @@ describe('dual-layout read helpers', () => {
 })
 
 /**
- * The five pin reads deleteDocument() makes after the document row
+ * The pin reads deleteDocument() makes after the document row
  * (readDocumentDeletePins, in its order): supplier invoices, expense claims,
- * bank transactions, inbox items by file, inbox items by received Peppol XML.
+ * bank transactions, inbox items by file, inbox items by received Peppol XML,
+ * signing requests, then open employee expense reports.
  */
 function pinResults(pins: {
   supplierInvoice?: boolean
@@ -1733,6 +1734,7 @@ function pinResults(pins: {
   inboxFile?: Array<{ created_journal_entry_id: string | null; created_supplier_invoice_id: string | null; [column: string]: unknown }>
   inboxXml?: Array<{ created_journal_entry_id: string | null; created_supplier_invoice_id: string | null; [column: string]: unknown }>
   signingRequest?: boolean
+  expenseReport?: boolean
 } = {}): Array<{ data: unknown; error: null }> {
   return [
     { data: pins.supplierInvoice ? [{ id: 'si-1' }] : [], error: null },
@@ -1741,6 +1743,7 @@ function pinResults(pins: {
     { data: pins.inboxFile ?? [], error: null },
     { data: pins.inboxXml ?? [], error: null },
     { data: pins.signingRequest ? [{ id: 'sr-1', status: 'open' }] : [], error: null },
+    { data: pins.expenseReport ? [{ document_id: 'doc-1' }] : [], error: null },
   ]
 }
 
@@ -1866,6 +1869,13 @@ describe('deleteDocument', () => {
     },
     { pin: 'the underlag of an utlägg', pins: { expenseClaim: true }, code: 'DOC_DELETE_EXPENSE_CLAIM_UNDERLAG', block: 'expense_claim', says: 'utlägg' },
     {
+      pin: 'the receipt of an expense an employee sent in',
+      pins: { expenseReport: true },
+      code: 'DOC_DELETE_EXPENSE_REPORT_RECEIPT',
+      block: 'expense_report',
+      says: 'anställd',
+    },
+    {
       pin: 'the file of an inbox item booked through a verifikat',
       pins: { inboxFile: [{ created_journal_entry_id: 'je-1', created_supplier_invoice_id: null }] },
       code: 'DOC_DELETE_BOOKED_INBOX_ITEM',
@@ -1919,10 +1929,11 @@ describe('deleteDocument', () => {
       'invoice_inbox_items',
       'invoice_inbox_items',
       'signing_requests',
+      'employee_expense_reports',
       'document_attachments',
     ])
     const eqs = (i: number) => (supabase.from.mock.results[i].value as { eq: ReturnType<typeof vi.fn> }).eq.mock.calls
-    for (const i of [1, 2, 3, 4, 5]) expect(eqs(i)).toContainEqual(['company_id', 'company-1'])
+    for (const i of [1, 2, 3, 4, 5, 7]) expect(eqs(i)).toContainEqual(['company_id', 'company-1'])
     expect(eqs(5)).toContainEqual(['channel_context->>peppol_xml_document_id', 'doc-1'])
   })
 
