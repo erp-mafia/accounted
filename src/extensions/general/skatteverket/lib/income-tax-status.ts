@@ -16,6 +16,9 @@ import type { IncomeTaxStatusRow } from './income-tax-client'
 /** "Deklaration inlämnad" (avsnitt 4.3): Skatteverket has the signed return. */
 export const SKV_STATUS_FILED = 'Deklaration inlämnad'
 
+/** "Slutlig skatt fastställd" (avsnitt 4.3): the year's tax is decided. */
+export const SKV_STATUS_FINAL_TAX = 'Slutlig skatt fastställd'
+
 export interface StoredIncomeTaxStatus {
   /** The räkenskapsår's last day, YYYY-MM-DD. */
   raTom: string

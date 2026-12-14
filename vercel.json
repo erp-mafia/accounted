@@ -140,6 +140,10 @@
       "schedule": "30 */2 * * *"
     },
     {
+      "path": "/api/extensions/skatteverket/income-tax/status/cron",
+      "schedule": "40 */2 * * *"
+    },
+    {
       "path": "/api/extensions/bolagsverket/arelle-validator/cron",
       "schedule": "8-59/15 * * * *"
     },
