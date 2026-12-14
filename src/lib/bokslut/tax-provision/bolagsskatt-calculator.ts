@@ -34,6 +34,8 @@ export interface BolagsskattInput {
     schablonintaktPeriodiseringsfond?: number
     /** INK2S 4.6d: uppräkning on periodiseringsfonder återförda this year. */
     uppraekningPeriodiseringsfond?: number
+    /** INK2S 4.7 and 4.8 a/c: the share sales' effect on the taxable result (shareSaleTaxEffect). */
+    shareSales?: number
     /** Other adjustments: free-form. */
     other?: number
   }
@@ -46,6 +48,7 @@ export interface BolagsskattComputation {
   deficitCarryforward: number
   schablonintaktPeriodiseringsfond: number
   uppraekningPeriodiseringsfond: number
+  shareSaleAdjustment: number
   otherAdjustments: number
   taxableResult: number
   /** Taxable result before tax, floored to a whole 10 SEK and clamped at zero. */
@@ -96,6 +99,7 @@ export function calculateBolagsskatt(input: BolagsskattInput): ProposedDispositi
   const deficitCarryforward = adjustments.deficitCarryforward ?? 0
   const schablonintaktPeriodiseringsfond = adjustments.schablonintaktPeriodiseringsfond ?? 0
   const uppraekningPeriodiseringsfond = adjustments.uppraekningPeriodiseringsfond ?? 0
+  const shareSaleAdjustment = adjustments.shareSales ?? 0
   const otherAdjustments = adjustments.other ?? 0
 
   // roundOre the sum before it is floored below: five independently sourced
@@ -110,6 +114,7 @@ export function calculateBolagsskatt(input: BolagsskattInput): ProposedDispositi
     deficitCarryforward +
     schablonintaktPeriodiseringsfond +
     uppraekningPeriodiseringsfond +
+    shareSaleAdjustment +
     otherAdjustments,
   )
 
@@ -125,6 +130,7 @@ export function calculateBolagsskatt(input: BolagsskattInput): ProposedDispositi
     deficitCarryforward,
     schablonintaktPeriodiseringsfond,
     uppraekningPeriodiseringsfond,
+    shareSaleAdjustment,
     otherAdjustments,
     taxableResult,
     taxableResultClamped,

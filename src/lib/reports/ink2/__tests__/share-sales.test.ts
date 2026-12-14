@@ -15,6 +15,9 @@ import { isShareSaleAccount, shareSaleRow, SHARE_SALE_ANSWERS } from '../share-s
 import {
   ink2ShareSales,
   loadBookedShareSales,
+  loadShareSalesForTax,
+  shareSaleContextFrom,
+  shareSaleTaxEffect,
   type BookedShareSale,
   type BookedShareSales,
 } from '../share-sales'
@@ -305,3 +308,65 @@ describe('loadBookedShareSales', () => {
     )
   })
 })
+
+describe('shareSaleTaxEffect and shareSaleContextFrom', () => {
+  it('moves the taxable result as INK2S adds the rows: 4.7 a and 4.8 a minus, 4.7 b, e and 4.8 c plus, 4.7 f minus', () => {
+    expect(shareSaleTaxEffect({ '7755': 30_000, '7656': 200_000, '7658': 30_000, '7757': 30_000, '7758': 5_000, '7660': 1_000 })).toBe(166_000)
+  })
+
+  it('reads the manual 4.3c and 4.5c and the 4.5b dividends, not the deficit or a detected account', () => {
+    const item = (source: 'manual' | 'detected', adjustmentType: string, amount: number, included = true) =>
+      ({ sourceKey: `${source}:${adjustmentType}`, source, adjustmentType, description: '', accountNumber: null, amount, included }) as never
+    expect(
+      shareSaleContextFrom({
+        items: [
+          item('manual', 'non_taxable_income', 50_000),
+          item('manual', 'non_deductible_expense', 1_000.5),
+          item('manual', 'deficit_carryforward', 90_000),
+          item('detected', 'non_deductible_expense', 7_000),
+          item('manual', 'non_taxable_income', 3_000, false),
+        ],
+        dividends: 4_000,
+      }),
+    ).toEqual({ manualAdjustments: 51_000.5, dividends: 4_000 })
+  })
+})
+
+describe('loadShareSalesForTax', () => {
+  function supabaseWith(shareSales: Record<string, string>) {
+    const chain = {
+      select: vi.fn(() => chain),
+      eq: vi.fn(() => chain),
+      maybeSingle: vi.fn(async () => ({ data: { field_values: {}, share_sales: shareSales }, error: null })),
+    }
+    return {
+      rpc: vi.fn(async () => ({ data: [], error: null })),
+      from: vi.fn(() => chain),
+    }
+  }
+
+  beforeEach(() => vi.clearAllMocks())
+
+  it('reads neither verifikat nor answers when no share-sale account moved', async () => {
+    const supabase = supabaseWith({})
+    const result = await loadShareSalesForTax(supabase as never, 'company-1', { id: 'period-1' }, [tbRow('3001', 0, 1_000)], NO_CONTEXT)
+    expect(result).toEqual({ taxEffect: 0, shareSales: { sales: [], figures: [], lossNotDeducted: 0 }, unanswered: 0, warnings: [] })
+    expect(supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('gives the declaration\'s effect for the answered sales and counts the unanswered', async () => {
+    vi.mocked(fetchEntryLines).mockResolvedValue([
+      line('8221', 0, 50_000, entry('e1')),
+      line('8221', 0, 8_000, entry('e2')),
+    ] as never)
+    const supabase = supabaseWith({ e1: 'naringsbetingad' })
+    const result = await loadShareSalesForTax(supabase as never, 'company-1', { id: 'period-1' }, [tbRow('8221', 0, 58_000)], NO_CONTEXT)
+    expect(result.taxEffect).toBe(-50_000)
+    expect(result.unanswered).toBe(1)
+    expect(result.shareSales.sales.map((sale) => [sale.entryId, sale.answer])).toEqual([
+      ['e1', 'naringsbetingad'],
+      ['e2', null],
+    ])
+  })
+})
+

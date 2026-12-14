@@ -21,6 +21,7 @@ import { DepreciationPanel } from './DepreciationPanel'
 import { EfDeclarationSection } from './EfDeclarationSection'
 import { DeferredTaxCard } from './DeferredTaxCard'
 import { UppdragstagareCard } from './UppdragstagareCard'
+import { Ink2ShareSales } from '@/components/reports/Ink2ShareSales'
 import { LossCarryforwardRegister, LossRegisterDeficitHint } from './LossCarryforwardRegister'
 import type {
   BolagsskattBasis,
@@ -388,6 +389,14 @@ export function DispositionsStep({
 
       {/* INK2S 8040/8041: the one upplysning om årsredovisningen the books cannot show. */}
       {filesIncomeReturn(proposal.entityType) === 'INK2' && <UppdragstagareCard periodId={periodId} />}
+
+      {/* INK2S 4.7: what each share sale sold, asked here so the bolagsskatt
+          booked in this step is the tax on what the declaration files. */}
+      {proposal.shareSales && proposal.shareSales.sales.length > 0 && (
+        <div className="rounded-lg border p-4 text-sm text-muted-foreground">
+          <Ink2ShareSales periodId={periodId} shareSales={proposal.shareSales} onSaved={() => void loadProposals()} />
+        </div>
+      )}
 
       {/* The underskottsregister (IL 40 kap.) next to the 4.14 a it
           prefills: present only while BOLAGET_COMPANY_IDS opens it. */}

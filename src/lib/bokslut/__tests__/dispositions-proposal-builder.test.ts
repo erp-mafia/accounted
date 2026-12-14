@@ -61,6 +61,8 @@ import {
 import { priorYearDeficit } from '@/lib/reports/ink2/prior-year-deficit'
 import { computePeriodiseringsfondSchablonintakt } from '@/lib/reports/ink2/schablonintakt'
 import {
+  avsattningDisposition,
+  bolagsskattDisposition,
   bookedTaxCorrection,
   buildDispositionsProposal,
   dividendConfirmationWarning,
@@ -921,3 +923,37 @@ describe('buildDispositionsProposal: a förbättringsutgift på annans fastighet
     )
   })
 })
+
+describe('the share sales (INK2S 4.7) in the bolagsskatt and the periodiseringsfond base', () => {
+  // A vinst of 50 000 kr on näringsbetingade aktier: the declaration takes it
+  // away at 4.7 a, so the tax booked in the bokslut must too.
+  const state = {
+    fiscalYear: 2026,
+    periodStart: '2026-01-01',
+    periodEnd: '2026-12-31',
+    result: { beforeDispositions: 600_000, beforeTax: 600_000 },
+    taxAdjustments: { items: [], nonDeductibleExpenses: 0, nonTaxableIncome: 0, deficitCarryforward: 0 },
+    existingFonder: [],
+    buildingTaxAdjustment: 0,
+    shareSaleTaxEffect: -50_000,
+  } as unknown as DispositionState
+
+  it('takes the bolagsskatt on the result as the declaration adjusts it', () => {
+    bolagsskattDisposition(state, { pendingResultEffect: 0, schablonintaktAmount: 0 })
+    expect(vi.mocked(calculateBolagsskatt)).toHaveBeenLastCalledWith({
+      resultBeforeTax: 600_000,
+      manualAdjustments: expect.objectContaining({ shareSales: -50_000, other: 0 }),
+    })
+    // A form that does not file INK2 has no share sales effect.
+    bolagsskattDisposition({ ...state, shareSaleTaxEffect: undefined }, { pendingResultEffect: 0, schablonintaktAmount: 0 })
+    expect(vi.mocked(calculateBolagsskatt)).toHaveBeenLastCalledWith(
+      expect.objectContaining({ manualAdjustments: expect.objectContaining({ shareSales: 0 }) }),
+    )
+  })
+
+  it('caps the avsättning at 25 % of the adjusted base', () => {
+    const avsattning = avsattningDisposition(state, { pendingResultEffect: 0, schablonintaktAmount: 0 })
+    expect(avsattning?.amount).toBe(137_500)
+  })
+})
+

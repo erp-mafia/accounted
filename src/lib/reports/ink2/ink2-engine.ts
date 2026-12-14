@@ -7,7 +7,7 @@ import {
 } from '@/lib/bokslut/tax-provision/tax-adjustment-service'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { sumOre, truncateToWholeKronor } from '@/lib/money'
+import { truncateToWholeKronor } from '@/lib/money'
 import {
   SIGN_RECLASSIFICATION_RULES,
   selectReclassifiedAccounts,
@@ -49,7 +49,7 @@ import { companyIdentityFrom } from '@/lib/company/org-number'
 import { sruSubmitterAddressProblem } from '@/lib/reports/sru/submitter-address'
 import { ink2FieldTableWarning, resolveInk2FieldTable } from './field-table'
 import { outsideFileWarnings } from './outside-file'
-import { ink2ShareSales, loadBookedShareSales } from './share-sales'
+import { ink2ShareSales, loadBookedShareSales, shareSaleContextFrom, shareSaleTaxEffect } from './share-sales'
 // Re-exported so existing importers (ne-engine, tests) keep their paths.
 export { INK2R_ACCOUNT_MAPPINGS, isAccountInMapping }
 
@@ -593,15 +593,7 @@ export async function generateINK2Declaration(
   // 4.7 a, b, e, f and 4.8 a, c: the booked result of each share sale
   // adjusted by what the company says it sold (./share-sales). The manual
   // 4.3c/4.5c and the 4.5b dividends are read for the warnings only.
-  const manualAdjustments = sumOre(
-    (taxAdjustments.items ?? [])
-      .filter((item) => item.source === 'manual' && item.included && item.adjustmentType !== 'deficit_carryforward')
-      .map((item) => item.amount),
-  )
-  const shares = ink2ShareSales(bookedShareSales, inputs.shareSales, inputs.fieldValues, {
-    manualAdjustments,
-    dividends: taxAdjustments.dividends ?? 0,
-  })
+  const shares = ink2ShareSales(bookedShareSales, inputs.shareSales, inputs.fieldValues, shareSaleContextFrom(taxAdjustments))
   const shareRutor = shares.rutor
   for (const blocker of shares.blockers) {
     warnings.push(blocker)
@@ -613,9 +605,7 @@ export async function generateINK2Declaration(
     + nonDeductibleExpenses - nonTaxableIncome
     + schablonintakt.amount
     + uppraekning.amount
-    - shareRutor['7755'] + shareRutor['7656']
-    + shareRutor['7658'] - shareRutor['7757']
-    - shareRutor['7758'] + shareRutor['7660']
+    + shareSaleTaxEffect(shareRutor)
     + buildingAdjustment
     - deficitCarryforward
     + deficitAmountBlock
