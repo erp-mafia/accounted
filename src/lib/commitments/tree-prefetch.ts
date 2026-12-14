@@ -8,7 +8,7 @@ import { refreshOwnershipTrees, type RefreshResult, type TreeCandidate } from '.
  * Fetches public ownership trees before anyone opens the group map, so the
  * map is ready on its first open where it has a group to show. A tree costs
  * a register call, so the cron picks few companies and each only once
- * (group_tree_prefetch_candidates, 20261214160100): in use in the last
+ * (group_tree_prefetch_candidates, 20261214173000): in use in the last
  * PREFETCH_ACTIVE_DAYS, with a sign of a group (accounts for koncernföretag
  * in the books, a company among the aktiebok's holders, a group link, a
  * holding name), never fetched and not already in a tree their members see.
@@ -49,11 +49,29 @@ export function groupAccountRanges(): Array<{ start: string; end: string }> {
     .flatMap((m) => m.ranges)
 }
 
+/** Companies one database call scores: far inside PostgREST's statement timeout even with a cold cache. */
+export const SCAN_BATCH = 250
+
+/** The most batches a run reads, a guard against a cursor that never ends (20,000 companies). */
+const MAX_SCAN_BATCHES = 80
+
+const BEFORE_EVERY_ID = '00000000-0000-0000-0000-000000000000'
+
 interface CandidateRow {
   company_id: string
   org_number: string
   provider_company_id: string | number | null
+  created_at: string
   signals: number
+}
+
+/** Most signs first, then a known register id (one call instead of two), then the newest company. */
+function byPriority(a: CandidateRow, b: CandidateRow): number {
+  return (
+    b.signals - a.signals ||
+    Number(b.provider_company_id !== null) - Number(a.provider_company_id !== null) ||
+    b.created_at.localeCompare(a.created_at)
+  )
 }
 
 export type PrefetchResult = RefreshResult & { candidates: number }
@@ -65,16 +83,29 @@ export async function prefetchGroupTrees(
   if (options.perRun <= 0) return { candidates: 0, fetched: 0, skipped: 0, stopped: null }
   const ranges = groupAccountRanges()
   const activeSince = new Date(options.now.getTime() - PREFETCH_ACTIVE_DAYS * 24 * 60 * 60 * 1000)
-  const { data, error } = await service.rpc('group_tree_prefetch_candidates', {
-    p_entity_types: ENTITY_TYPES.filter((t) => keepsShareRegister(t)),
-    p_range_starts: ranges.map((r) => r.start),
-    p_range_ends: ranges.map((r) => r.end),
-    p_active_since: activeSince.toISOString(),
-    p_limit: options.perRun,
-  })
-  if (error) throw new Error(`group_tree_prefetch_candidates failed: ${error.message}`)
-  const candidates: TreeCandidate[] = ((data ?? []) as CandidateRow[])
-    .filter((row) => commitmentsEnabledFor(row.company_id))
+  // The function scores SCAN_BATCH companies a call (20261214173000) and
+  // answers every one, a company without signs as 0, so the run pages on
+  // with the last id until a short batch says it reached the end.
+  const found: CandidateRow[] = []
+  let after = BEFORE_EVERY_ID
+  for (let batch = 0; batch < MAX_SCAN_BATCHES; batch++) {
+    const { data, error } = await service.rpc('group_tree_prefetch_candidates', {
+      p_entity_types: ENTITY_TYPES.filter((t) => keepsShareRegister(t)),
+      p_range_starts: ranges.map((r) => r.start),
+      p_range_ends: ranges.map((r) => r.end),
+      p_active_since: activeSince.toISOString(),
+      p_after: after,
+      p_batch: SCAN_BATCH,
+    })
+    if (error) throw new Error(`group_tree_prefetch_candidates failed: ${error.message}`)
+    const rows = (data ?? []) as CandidateRow[]
+    for (const row of rows) if (row.signals > 0 && commitmentsEnabledFor(row.company_id)) found.push(row)
+    if (rows.length < SCAN_BATCH) break
+    after = rows[rows.length - 1].company_id
+  }
+  const candidates: TreeCandidate[] = found
+    .sort(byPriority)
+    .slice(0, options.perRun)
     .map((row) => ({
       company_id: row.company_id,
       org_number: row.org_number,
