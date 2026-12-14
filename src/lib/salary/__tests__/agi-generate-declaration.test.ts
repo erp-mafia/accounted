@@ -849,6 +849,58 @@ describe('generateAgiDeclaration: no tax withheld still files FK001 (kontroll S_
   })
 })
 
+describe('generateAgiDeclaration: a negative tax is never filed (FK001 is BELOPP10, minInclusive 0)', () => {
+  // A kvittning larger than the month's pay, taxed at a jämkning percentage:
+  // the engine leaves the tax negative, and the payslip hands it back.
+  const NEGATIVE_TAX_ROW = {
+    ...REGULAR_ROW,
+    employee_id: '33333333-3333-4333-8333-333333333333',
+    monthly_salary: 0,
+    gross_salary: -2000,
+    tax_withheld: -600,
+    avgifter_basis: 0,
+    avgifter_amount: 0,
+    employee: { personnummer: 'emp2_encrypted', specification_number: 2, f_skatt_status: 'a_skatt' },
+  }
+
+  async function generate(roster: unknown[]) {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueHappyPath(enqueueMany, roster)
+    return generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+  }
+
+  it('refuses the declaration, naming the IU, where it used to drop the IU and keep its tax in FK497', async () => {
+    const result = await generate([REGULAR_ROW, NEGATIVE_TAX_ROW])
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.code).toBe('AGI_INCOMPLETE_DATA')
+    const details = result.details as { missing_fields: string[]; message: string }
+    expect(details.missing_fields).toEqual(['avdragen skatt'])
+    expect(details.message).toContain('negativ skatt för specifikationsnummer 2 (-600 kr)')
+    expect(details.message).toContain('"Ett redovisat skatteavdrag kan aldrig betalas tillbaka från Skatteverket."')
+    // It points to the correction of the month the wrong payment was made.
+    expect(details.message).toContain(
+      'Vid återkrav rättar du arbetsgivardeklarationen för den månaden: "Du ska göra rättelsen för den redovisningsperiod som den ' +
+        'felaktiga utbetalningen gjordes.',
+    )
+  })
+
+  it('refuses a negative tax next to positive pay too', async () => {
+    const result = await generate([REGULAR_ROW, { ...NEGATIVE_TAX_ROW, gross_salary: 500 }])
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.code).toBe('AGI_INCOMPLETE_DATA')
+  })
+
+  it('files once the tax is set to 0 kr in the run', async () => {
+    const result = await generate([REGULAR_ROW, { ...NEGATIVE_TAX_ROW, gross_salary: 500, tax_withheld_override: 0 }])
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(iuBlockFor(result.xml, '198506159876')).toContain('<gem:AvdrPrelSkatt faltkod="001">0</gem:AvdrPrelSkatt>')
+    expect(result.xml).toContain('<gem:SummaSkatteavdr faltkod="497">12000</gem:SummaSkatteavdr>')
+  })
+})
+
 describe('generateAgiDeclaration: avgifter overrides on an F-skatt row are ignored', () => {
   // Regression for the CodeRabbit finding on #1402: computed avgifter are
   // already 0 for f_skatt rows, but advanced-mode overrides used to coalesce

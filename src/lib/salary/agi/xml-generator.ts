@@ -567,6 +567,7 @@ export function generateAGIXml(
 ): string {
   assertRequiredCompanyData(company)
   assertRequiredPeriod(company.periodYear, company.periodMonth)
+  assertNoNegativeTax(employees, totals)
 
   const orgIdentitet = toIdentitet(company.orgNumber, company.entityType)
   const period = `${company.periodYear}${String(company.periodMonth).padStart(2, '0')}`
@@ -1111,6 +1112,47 @@ export function planIndividuppgifter(
 // ============================================================
 // Helpers
 // ============================================================
+
+/**
+ * FK001 AvdrPrelSkatt is BELOPP10 and FK497 SummaSkatteavdr BELOPP12, both
+ * xs:long with minInclusive 0 (arbetsgivardeklaration_component_1.1.xsd): a
+ * negative tax cannot be filed, and Skatteverket refuses the whole file at
+ * upload.
+ * A negative tax on a payslip (the percentage branches on a negative
+ * taxable income, e.g. a kvittning larger than the month's pay) hands
+ * back tax already reported, which Skatteverket rules out: "Ett redovisat
+ * skatteavdrag kan aldrig betalas tillbaka från Skatteverket" (Rätta en
+ * arbetsgivardeklaration, Återkrav); the employee gets it back at the
+ * slutlig skatt. Pay overpaid in an earlier month is settled, on the same
+ * page, by a kvittning against a later month's pay or by an återkrav, which
+ * corrects the declaration of the month the wrong payment was made: "Du ska
+ * göra rättelsen för den redovisningsperiod som den felaktiga utbetalningen
+ * gjordes. Du ska bara rätta redovisad ersättning. Skatteavdraget ska inte
+ * ändras." So the declaration is refused, naming each IU by FK570 and
+ * pointing to that correction; the person running payroll decides how the
+ * run is corrected, and the figure is never changed here.
+ */
+function assertNoNegativeTax(employees: AGIEmployeeData[], totals: AGITotals): void {
+  const negative = employees.filter((e) => !e.removed && truncateToWholeKronor(e.taxWithheld) < 0)
+  if (negative.length === 0 && truncateToWholeKronor(totals.totalTax) >= 0) return
+  const named =
+    negative.length > 0
+      ? negative
+          .map((e) => `specifikationsnummer ${e.specificationNumber} (${truncateToWholeKronor(e.taxWithheld)} kr)`)
+          .join(', ')
+      : `hela lönekörningen (${truncateToWholeKronor(totals.totalTax)} kr)`
+  throw new AGIIncompleteDataError(
+    `Avdragen skatt kan inte vara negativ i arbetsgivardeklarationen (ruta 001), men lönekörningen har negativ skatt för ${named}. ` +
+      'Skatteverket: "Ett redovisat skatteavdrag kan aldrig betalas tillbaka från Skatteverket." ' +
+      'Skatt som redan dragits tillgodoförs i stället den anställda vid beslutet om slutlig skatt. ' +
+      'Har en tidigare månad fått för mycket lön kan du "kvitta löneskulden, genom att minska en senare månads löneutbetalning, ' +
+      'eller kräva tillbaka bruttoersättningen från den anställda". ' +
+      'Vid återkrav rättar du arbetsgivardeklarationen för den månaden: "Du ska göra rättelsen för den redovisningsperiod som den ' +
+      'felaktiga utbetalningen gjordes. Du ska bara rätta redovisad ersättning. Skatteavdraget ska inte ändras." ' +
+      'Ändra lönekörningen så att skatten inte blir negativ (rätta körningen om den redan är bokförd) och skapa deklarationen igen.',
+    ['avdragen skatt'],
+  )
+}
 
 // AGI amounts are stated in whole kronor with the öre dropped (öretal
 // bortfaller, SFF 2011:1261 22 kap. 1 §): truncation, never rounding.

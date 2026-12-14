@@ -773,6 +773,56 @@ describe('findMissingCompanyData: the contact as Skatteverket\'s schema takes it
   })
 })
 
+describe('generateAGIXml: a negative tax is refused, never written to FK001 or FK497', () => {
+  const withTax = (specificationNumber: number, taxWithheld: number): AGIEmployeeData => ({
+    ...employees[0],
+    specificationNumber,
+    taxWithheld,
+  })
+
+  it('names every IU with a negative tax by its specifikationsnummer', () => {
+    try {
+      generateAGIXml(company, [withTax(1, 12000), withTax(2, -600), withTax(3, -45.9)], { ...totals, totalTax: 11355 })
+      throw new Error('should have thrown')
+    } catch (err) {
+      expect(err).toBeInstanceOf(AGIIncompleteDataError)
+      const refusal = err as AGIIncompleteDataError
+      expect(refusal.missingFields).toEqual(['avdragen skatt'])
+      // The quotes are Skatteverket's own (Rätta en arbetsgivardeklaration,
+      // "Så gör du om du har betalat ut för mycket ersättning" and Återkrav).
+      expect(refusal.message).toBe(
+        'Avdragen skatt kan inte vara negativ i arbetsgivardeklarationen (ruta 001), men lönekörningen har negativ skatt ' +
+          'för specifikationsnummer 2 (-600 kr), specifikationsnummer 3 (-45 kr). ' +
+          'Skatteverket: "Ett redovisat skatteavdrag kan aldrig betalas tillbaka från Skatteverket." ' +
+          'Skatt som redan dragits tillgodoförs i stället den anställda vid beslutet om slutlig skatt. ' +
+          'Har en tidigare månad fått för mycket lön kan du "kvitta löneskulden, genom att minska en senare månads löneutbetalning, ' +
+          'eller kräva tillbaka bruttoersättningen från den anställda". ' +
+          'Vid återkrav rättar du arbetsgivardeklarationen för den månaden: "Du ska göra rättelsen för den redovisningsperiod som den ' +
+          'felaktiga utbetalningen gjordes. Du ska bara rätta redovisad ersättning. Skatteavdraget ska inte ändras." ' +
+          'Ändra lönekörningen så att skatten inte blir negativ (rätta körningen om den redan är bokförd) och skapa deklarationen igen.',
+      )
+    }
+  })
+
+  it('refuses a negative FK497 even when no IU names it', () => {
+    expect(() => generateAGIXml(company, [withTax(1, 0)], { ...totals, totalTax: -600 })).toThrow(
+      /negativ skatt för hela lönekörningen \(-600 kr\)/,
+    )
+  })
+
+  it('writes 0 for less than a krona below zero: öretal bortfaller', () => {
+    const xml = generateAGIXml(company, [withTax(1, -0.5)], { ...totals, totalTax: 0 })
+    expect(xml).toContain('<gem:AvdrPrelSkatt faltkod="001">0</gem:AvdrPrelSkatt>')
+    expect(xml).not.toContain('>-')
+  })
+
+  it('leaves a borttag alone: it carries no FK001', () => {
+    const xml = generateAGIXml(company, [withTax(1, 12000), { ...withTax(2, -600), removed: true }], { ...totals, totalTax: 12000 })
+    expect(xml).toContain('<gem:Borttag faltkod="205">1</gem:Borttag>')
+    expect(xml).not.toContain('>-')
+  })
+})
+
 describe('buildIndividuppgifterSnapshot', () => {
   it('stores no personnummer, in clear or sealed: FK570 rides on specificationNumber (#58)', () => {
     const snapshot = buildIndividuppgifterSnapshot(employees)
