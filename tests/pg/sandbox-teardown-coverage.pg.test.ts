@@ -50,6 +50,8 @@ const REFUSED_ON_PURPOSE: Record<string, string> = {
     'a filing sent to Bolagsverket; its WORM trail outranks a demo teardown',
   'arsredovisning_submissions.dokument_id':
     'a filing sent to Bolagsverket; its WORM trail outranks a demo teardown',
+  'income_tax_return_submissions.document_id':
+    'an INK2 or INK3 put in Skatteverket\'s eget utrymme; the upload refuses sandbox companies (isSandboxCompany in the skatteverket extension\'s POST /income-tax/upload), so a row means Skatteverket saw it',
   'company_migration_resets.replacement_company_id':
     'links a reset source to its replacement company; unwinding that is an operator decision',
   'company_migration_resets.source_company_id':

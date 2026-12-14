@@ -28,6 +28,12 @@ vi.mock('../lib/declaration-prep', async (importOriginal) => ({
   resolveRedovisare: (...args: unknown[]) => redovisare(...args),
 }))
 
+// The overview also lists the year's uploads (income-tax-upload-route.test.ts covers that part).
+vi.mock('../lib/income-tax-submissions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/income-tax-submissions')>()),
+  latestIncomeTaxSubmissions: vi.fn(async () => ({ latest: null, latestSaved: null })),
+}))
+
 const completeMock = vi.fn()
 vi.mock('@/lib/deadlines/complete-tax-deadline', () => ({
   completeTaxDeadline: (...args: unknown[]) => completeMock(...args),
@@ -241,7 +247,14 @@ describe('GET /income-tax/overview', () => {
     const res = await overview(`?fiscal_period_id=${FISCAL_PERIOD_ID}`)
 
     expect(res.status).toBe(200)
-    await expect(res.json()).resolves.toEqual({ data: { raTom: '2025-12-31', form: 'INK2', stored: STORED } })
+    await expect(res.json()).resolves.toEqual({
+      data: {
+        raTom: '2025-12-31',
+        form: 'INK2',
+        stored: STORED,
+        upload: { latest: null, latestSaved: null, stale: null },
+      },
+    })
     expect(settingsGet).toHaveBeenCalledWith(`income_tax_status_${FISCAL_PERIOD_ID}`)
     expect(userReadAuth).not.toHaveBeenCalled()
     expect(statusesMock).not.toHaveBeenCalled()

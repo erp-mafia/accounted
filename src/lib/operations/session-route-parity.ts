@@ -1113,6 +1113,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/extensions/ext/skatteverket/agi/send-for-signing': covered(['gnubok_agi_submit']),
   'POST /api/extensions/ext/skatteverket/agi/lasUpp': gap('P3', 'unlock an AGI awaiting signature'),
   'POST /api/extensions/ext/skatteverket/agi/granskningsunderlag': covered(['gnubok_agi_submit'], 'step 2 of the chain (the signing link, with the period locked): the tool\'s approval runs both steps (submitAgiChain), never step 2 alone'),
+  'POST /api/extensions/ext/skatteverket/income-tax/upload': gap(
+    'P2',
+    'put the INK2 in Skatteverket\'s eget utrymme through the Inkomstdeklaration 2-4 API (hidden until its base URL is set); an MCP tool with a high-risk pending operation is API.md PR 7, not built',
+  ),
   'POST /api/extensions/ext/skatteverket/skattekonto/sync': covered([`POST ${V}/skattekonto/sync`]),
   'POST /api/extensions/ext/skatteverket/skattekonto/transaktioner/bokfor-batch': covered(['gnubok_book_skattekonto_rows']),
   'POST /api/extensions/ext/skatteverket/skattekonto/transaktioner/:id/bokfor': covered(['gnubok_book_skattekonto_row']),
@@ -1350,5 +1354,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * login (POST /api/salary/pay-input-reports/:id/decision), dashboard first
  * as the worked-hours decision was; the pay input itself is written through
  * PUT .../salary/pay-inputs.
+ * 165 -> 166: sending the year's INK2 to Skatteverket's eget utrymme through
+ * the Inkomstdeklaration 2-4 API (POST /api/extensions/ext/skatteverket/
+ * income-tax/upload), dashboard first: it runs on the person's own BankID
+ * connection, and the MCP tool with a staged operation is API.md PR 7.
  */
-export const GAP_CEILING = 165
+export const GAP_CEILING = 166

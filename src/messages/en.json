@@ -20603,7 +20603,21 @@
     "checked_at": "Fetched from Skatteverket {time}.",
     "check_action": "Fetch status",
     "check_failed": "The status could not be fetched.",
-    "connect_action": "Connect to Skatteverket"
+    "connect_action": "Connect to Skatteverket",
+    "send_intro": "Accounted can put the return as an underlag in the company's own space at Skatteverket. That is not filing: the return is filed only once an authorised representative has reviewed and signed it with e-identification on Skatteverket's Mina sidor.",
+    "send_signers": "It may be signed by whoever represents the company at Skatteverket, for example a signatory who signs alone, the managing director or a tax return agent. Someone who represents several picks the company when signing in.",
+    "send_audit": "Skatteverket logs every call to the service and keeps the logs for up to five years.",
+    "send_replace": "Sending again replaces the earlier underlag at Skatteverket.",
+    "send_action": "Send to Skatteverket",
+    "send_failed": "The underlag could not be sent.",
+    "saved_at": "The underlag was saved in the company's own space at Skatteverket on {time}. The return is not filed until it is signed.",
+    "sign_purpose": "The link opens Skatteverket's Mina sidor, where an authorised representative signs in with e-identification, reviews the underlag and signs the return.",
+    "sign_action": "Review and sign on Mina sidor",
+    "no_link": "Skatteverket sent no link. Sign in to Mina sidor at Skatteverket to review and sign the return.",
+    "stale": "The books have changed since the underlag was sent. Send it again so Skatteverket has the new figures before the return is signed.",
+    "last_attempt_not_saved": "The latest attempt on {time} was not saved at Skatteverket.",
+    "confirm_title": "Send again?",
+    "confirm_action": "Send again"
   },
   "skv_signing": {
     "awaiting_title": "Waiting for signature",

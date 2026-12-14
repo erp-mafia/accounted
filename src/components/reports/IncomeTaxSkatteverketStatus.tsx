@@ -5,7 +5,9 @@ import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { Button } from '@/components/ui/button'
-import { ExclamationCircleIcon } from '@/components/icons'
+import { useViewerLock } from '@/components/ui/viewer-lock'
+import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
+import { ArrowTopRightOnSquareIcon, ExclamationCircleIcon } from '@/components/icons'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 
 const SKV_ENABLED = ENABLED_EXTENSION_IDS.has('skatteverket')
@@ -24,6 +26,29 @@ interface Stored {
   checkedAt: string
 }
 
+/** An upload attempt as the overview route answers it. */
+interface Attempt {
+  outcome: string
+  createdAt: string
+  signingUrl: string | null
+  errors: string[] | null
+  opensOn: string | null
+}
+
+interface Upload {
+  latest: Attempt | null
+  latestSaved: Attempt | null
+  /** The books have moved on since the saved underlag was built; null when unknown. */
+  stale: boolean | null
+}
+
+interface Overview {
+  periodId: string
+  form: 'INK2' | 'INK3'
+  stored: Stored | null
+  upload: Upload | null
+}
+
 /** Skatteverket's three statuses, by the key of their words in each language. */
 const STATUS_KEYS: Record<string, 'status_sent_out' | 'status_filed' | 'status_final_tax'> = {
   'Deklaration utskickad': 'status_sent_out',
@@ -31,7 +56,7 @@ const STATUS_KEYS: Record<string, 'status_sent_out' | 'status_filed' | 'status_f
   'Slutlig skatt fastställd': 'status_final_tax',
 }
 
-/** Answers that mean: connect to Skatteverket with BankID before the status can be read. */
+/** Answers that mean: connect to Skatteverket with BankID before the call can succeed. */
 const CONNECT_CODES = new Set([
   'NOT_CONNECTED',
   'SESSION_EXPIRED',
@@ -41,20 +66,36 @@ const CONNECT_CODES = new Set([
   'MISSING_SCOPE',
 ])
 
+interface Failure {
+  message: string
+  connect: boolean
+  /** Skatteverket's own findings, when it refused the underlag. */
+  errors?: string[]
+}
+
 /**
- * What Skatteverket has registered for the year's income tax return, read
- * through the Inkomstdeklaration 2-4 API: the last status the company read,
- * and a button to read it again with the person's own BankID connection.
- * Renders nothing while the API is off here (the overview route's 404), for
- * a year or form it does not cover, and when the read fails: the SRU file
- * and its download are untouched either way.
+ * The year's income tax return at Skatteverket, through the Inkomstdeklaration
+ * 2-4 API: what Skatteverket has registered (read again with a button on the
+ * person's own BankID connection) and, for an INK2, the send step that puts
+ * the return in the company's eget utrymme with the deep link to sign it on
+ * Mina sidor. Its wording covers what the terms require the product to say
+ * (Allmänna villkor Inkomstdeklaration 2-4 avsnitt 8): that sending is not
+ * filing, that the return is reviewed and filed with e-legitimation on Mina
+ * sidor, whether the underlag was saved and why not, what the deep link is
+ * for, and that Skatteverket keeps audit logs for five years. Renders nothing
+ * while the API is off here (the overview's 404), for a year or form it does
+ * not cover, and when the overview cannot be read: the SRU file and its
+ * download are untouched either way.
  */
 export function IncomeTaxSkatteverketStatus({ periodId }: { periodId: string }) {
   const t = useTranslations('income_tax_filing')
   const locale = useLocale()
-  const [loaded, setLoaded] = useState<{ periodId: string; stored: Stored | null } | null>(null)
+  const { canWrite, lockedTitle } = useViewerLock()
+  const { dialogProps, confirm } = useDestructiveConfirm()
+  const [overview, setOverview] = useState<Overview | null>(null)
   const [checking, setChecking] = useState(false)
-  const [failure, setFailure] = useState<{ message: string; connect: boolean } | null>(null)
+  const [sending, setSending] = useState(false)
+  const [failure, setFailure] = useState<Failure | null>(null)
 
   useEffect(() => {
     if (!SKV_ENABLED || !periodId) return
@@ -63,8 +104,12 @@ export function IncomeTaxSkatteverketStatus({ periodId }: { periodId: string }) 
       .then(async (res) => {
         // 404 while the API is off, 422 for a form it does not take: nothing to show.
         if (!res.ok) return
-        const json = (await res.json().catch(() => null)) as { data?: { stored?: Stored | null } } | null
-        if (!cancelled && json?.data) setLoaded({ periodId, stored: json.data.stored ?? null })
+        const json = (await res.json().catch(() => null)) as {
+          data?: { form: 'INK2' | 'INK3'; stored?: Stored | null; upload?: Upload | null }
+        } | null
+        if (!cancelled && json?.data) {
+          setOverview({ periodId, form: json.data.form, stored: json.data.stored ?? null, upload: json.data.upload ?? null })
+        }
       })
       .catch(() => {
         // The step is extra: without its overview the page shows what it
@@ -75,8 +120,14 @@ export function IncomeTaxSkatteverketStatus({ periodId }: { periodId: string }) 
     }
   }, [periodId])
 
-  if (!loaded || loaded.periodId !== periodId) return null
-  const stored = loaded.stored
+  if (!overview || overview.periodId !== periodId) return null
+  const { stored, upload } = overview
+
+  const failureOf = (json: { code?: string; errors?: string[] } | null, fallback: string): Failure => ({
+    message: getErrorMessage(json, { locale: locale as ErrorLocale, fallback }),
+    connect: CONNECT_CODES.has(json?.code ?? ''),
+    ...(Array.isArray(json?.errors) && json.errors.length > 0 ? { errors: json.errors } : {}),
+  })
 
   const check = async () => {
     setChecking(true)
@@ -87,17 +138,69 @@ export function IncomeTaxSkatteverketStatus({ periodId }: { periodId: string }) 
         | { data?: { current: StatusRow | null; checkedAt: string }; code?: string }
         | null
       if (res.ok && json?.data) {
-        setLoaded({ periodId, stored: { current: json.data.current, checkedAt: json.data.checkedAt } })
+        const checked = { current: json.data.current, checkedAt: json.data.checkedAt }
+        setOverview((prev) => (prev ? { ...prev, stored: checked } : prev))
         return
       }
-      setFailure({
-        message: getErrorMessage(json, { locale: locale as ErrorLocale, fallback: t('check_failed') }),
-        connect: CONNECT_CODES.has(json?.code ?? ''),
-      })
+      setFailure(failureOf(json, t('check_failed')))
     } catch {
       setFailure({ message: t('check_failed'), connect: false })
     } finally {
       setChecking(false)
+    }
+  }
+
+  const post = async (replaceFiled: boolean) => {
+    const res = await fetch(`${ROUTES}/upload`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fiscal_period_id: periodId, ...(replaceFiled ? { replace_filed: true } : {}) }),
+    })
+    const json = (await res.json().catch(() => null)) as
+      | {
+          data?: { signingUrl: string | null; savedAt: string }
+          code?: string
+          errors?: string[]
+          outcome?: string
+          opensOn?: string | null
+        }
+      | null
+    return { res, json }
+  }
+
+  const send = async () => {
+    setSending(true)
+    setFailure(null)
+    try {
+      let { res, json } = await post(false)
+      if (res.status === 409 && json?.code === 'INCOME_TAX_ALREADY_FILED') {
+        setSending(false)
+        const ok = await confirm({
+          title: t('confirm_title'),
+          description: getErrorMessage(json, { locale: locale as ErrorLocale, fallback: t('confirm_title') }),
+          confirmLabel: t('confirm_action'),
+          variant: 'warning',
+        })
+        if (!ok) return
+        setSending(true)
+        ;({ res, json } = await post(true))
+      }
+      if (res.ok && json?.data) {
+        const saved: Attempt = {
+          outcome: 'saved',
+          createdAt: json.data.savedAt,
+          signingUrl: json.data.signingUrl,
+          errors: null,
+          opensOn: null,
+        }
+        setOverview((prev) => (prev ? { ...prev, upload: { latest: saved, latestSaved: saved, stale: false } } : prev))
+        return
+      }
+      setFailure(failureOf(json, t('send_failed')))
+    } catch {
+      setFailure({ message: t('send_failed'), connect: false })
+    } finally {
+      setSending(false)
     }
   }
 
@@ -107,13 +210,15 @@ export function IncomeTaxSkatteverketStatus({ periodId }: { periodId: string }) 
     return row.statusDatum ? t('status_with_date', { status, date: row.statusDatum }) : status
   }
 
-  const checkedAt = stored
-    ? new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'sv-SE', {
-        timeZone: 'Europe/Stockholm',
-        dateStyle: 'short',
-        timeStyle: 'short',
-      }).format(new Date(stored.checkedAt))
-    : null
+  const timeOf = (iso: string) =>
+    new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'sv-SE', {
+      timeZone: 'Europe/Stockholm',
+      dateStyle: 'short',
+      timeStyle: 'short',
+    }).format(new Date(iso))
+
+  const saved = upload?.latestSaved ?? null
+  const lastNotSaved = upload?.latest && upload.latest.outcome !== 'saved' ? upload.latest : null
 
   return (
     <section>
@@ -125,11 +230,48 @@ export function IncomeTaxSkatteverketStatus({ periodId }: { periodId: string }) 
         <p className="font-medium">
           {stored === null ? t('never_checked') : stored.current ? statusWords(stored.current) : t('none_listed')}
         </p>
-        {checkedAt && <p className="text-muted-foreground">{t('checked_at', { time: checkedAt })}</p>}
+        {stored && <p className="text-muted-foreground">{t('checked_at', { time: timeOf(stored.checkedAt) })}</p>}
         <p className="text-muted-foreground">{t('intro')}</p>
         <p className="text-muted-foreground">{t('roles')}</p>
+
+        {overview.form === 'INK2' && (
+          <div className="space-y-2 pt-2">
+            <p className="text-muted-foreground">{t('send_intro')}</p>
+            <p className="text-muted-foreground">{t('send_signers')}</p>
+            <p className="text-muted-foreground">{t('send_audit')}</p>
+            {saved && (
+              <div className="space-y-2 rounded-lg bg-secondary/25 px-3 py-2 bg-control shadow-raised">
+                <p className="text-[13px] font-medium">{t('saved_at', { time: timeOf(saved.createdAt) })}</p>
+                {saved.signingUrl ? (
+                  <>
+                    <p className="text-xs leading-snug text-muted-foreground">{t('sign_purpose')}</p>
+                    <Button asChild className="gap-2">
+                      <a href={saved.signingUrl} target="_blank" rel="noopener noreferrer">
+                        <ArrowTopRightOnSquareIcon className="h-4 w-4" />
+                        {t('sign_action')}
+                      </a>
+                    </Button>
+                  </>
+                ) : (
+                  <p className="text-xs leading-snug text-muted-foreground">{t('no_link')}</p>
+                )}
+                {upload?.stale === true && <p className="text-xs leading-snug text-foreground">{t('stale')}</p>}
+              </div>
+            )}
+            {lastNotSaved && !failure && (
+              <p className="text-muted-foreground">{t('last_attempt_not_saved', { time: timeOf(lastNotSaved.createdAt) })}</p>
+            )}
+            <p className="text-muted-foreground">{t('send_replace')}</p>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center gap-2 pt-1">
-          <Button variant="outline" onClick={check} loading={checking}>
+          {overview.form === 'INK2' && (
+            <Button onClick={send} loading={sending} disabled={!canWrite || checking} title={lockedTitle}>
+              {t('send_action')}
+            </Button>
+          )}
+          <Button variant="outline" onClick={check} loading={checking} disabled={sending}>
             {t('check_action')}
           </Button>
           {failure?.connect && (
@@ -139,12 +281,22 @@ export function IncomeTaxSkatteverketStatus({ periodId }: { periodId: string }) 
           )}
         </div>
         {failure && (
-          <div role="alert" className="flex items-start gap-2 text-destructive">
-            <ExclamationCircleIcon className="mt-1 h-4 w-4 shrink-0" />
-            {failure.message}
+          <div role="alert" className="space-y-1 text-destructive">
+            <div className="flex items-start gap-2">
+              <ExclamationCircleIcon className="mt-1 h-4 w-4 shrink-0" />
+              {failure.message}
+            </div>
+            {failure.errors && (
+              <ul className="list-disc space-y-1 pl-10">
+                {failure.errors.map((error) => (
+                  <li key={error}>{error}</li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
       </div>
+      <DestructiveConfirmDialog {...dialogProps} />
     </section>
   )
 }
