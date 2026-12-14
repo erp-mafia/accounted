@@ -275,7 +275,19 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
     const startX = Math.round(o.x + CARD_W / 2)
     const startY = o.y + CARD_H
     if (c.y <= o.y) {
-      return { key: e.key, segments: [[startX, startY, entryX, c.y]], label: { x: (startX + entryX) / 2, y: (startY + c.y) / 2 } }
+      // The owned card sits on the owner's row or above it (another owner placed it there): the line
+      // runs under both cards and comes up into the owned card's bottom edge, never at a slant.
+      const below = Math.max(o.y, c.y) + CARD_H + BUS / 2
+      const up = c.y + CARD_H
+      return {
+        key: e.key,
+        segments: [
+          [startX, startY, startX, below],
+          [startX, below, entryX, below],
+          [entryX, below, entryX, up],
+        ],
+        label: { x: entryX, y: up + LABEL_RISE },
+      }
     }
     const lane = track.get(`${c.level}:${e.owner}`) ?? 0
     const midY = Math.max(startY + 8, c.y - BUS - lane * TRACK)
