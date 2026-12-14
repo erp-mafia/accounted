@@ -27,6 +27,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { eventBus } from '@/lib/events'
 import { getActor } from '@/lib/bookkeeping/actor-context'
+import { isMissingRpcSignature } from '@/lib/bookkeeping/actor-rpc'
 import { roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -922,11 +923,14 @@ function sameProjectAttesters(a: Readonly<Record<string, readonly string[]>>, b:
  * company's projects (dimension 6), a supplier with a rule one of its
  * suppliers.
  *
- * The förattest and the rules per supplier go to the database only when
- * they change: a save from before their migration (20261108180000,
- * 20261213174500) reached the database (none named, none saved) calls the
- * function as it was, so the policy can be saved while the deploy waits for
- * its migration.
+ * The förattest goes to the database only when it changes: a save from
+ * before its migration (20261108180000) reached the database (none named,
+ * none saved) calls the function as it was. The rules per supplier go with
+ * every save that gives them, so two saves at once never leave a policy
+ * neither of them sent; while the database lacks p_supplier_rules (before
+ * 20261213174500, PGRST202), a save that leaves them as they are is sent
+ * again without them. Either way the policy can be saved while the deploy
+ * waits for its migration.
  */
 export async function saveAttestPolicy(
   ctx: OperationContext,
@@ -1006,7 +1010,7 @@ export async function saveAttestPolicy(
   const changesProjects = projectAttesters !== null && !sameProjectAttesters(projectAttesters, current?.project_attesters ?? {})
   const changesSuppliers = supplierRules !== null && !sameSupplierRules(supplierRules, current?.supplier_rules ?? {})
   const writer = options.writer ?? ctx.supabase
-  const { error } = await writer.rpc('save_company_attest_policy', {
+  const params = {
     p_company_id: row.company_id,
     p_enabled: row.enabled,
     p_threshold_amount: row.threshold_amount,
@@ -1018,8 +1022,11 @@ export async function saveAttestPolicy(
     p_updated_by: row.updated_by,
     ...(changesPre ? { p_pre_attesters: preAttesters } : {}),
     ...(changesProjects ? { p_project_attesters: projectAttesters } : {}),
-    ...(changesSuppliers ? { p_supplier_rules: supplierRules } : {}),
-  })
+  }
+  let { error } = await writer.rpc('save_company_attest_policy', supplierRules ? { ...params, p_supplier_rules: supplierRules } : params)
+  if (supplierRules && !changesSuppliers && isMissingRpcSignature(error)) {
+    ;({ error } = await writer.rpc('save_company_attest_policy', params))
+  }
   // A session that is not an owner or admin meets the RLS policies.
   if (error?.code === '42501') {
     return { ok: false, code: 'FORBIDDEN', messageSv: 'Bara företagets ägare eller en administratör kan ändra attestreglerna.' }

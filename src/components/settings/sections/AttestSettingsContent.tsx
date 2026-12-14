@@ -20,7 +20,7 @@ import {
 import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { SettingsLoadError } from '@/components/settings/SettingsLoadError'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { byteOrder, sameIdSet, type SupplierAttestRule } from '@/lib/supplier-invoices/attest-policy'
+import { ATTEST_MAX_SUPPLIER_RULES, byteOrder, sameIdSet, type SupplierAttestRule } from '@/lib/supplier-invoices/attest-policy'
 import { parseAmountInput } from '@/lib/money'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 
@@ -396,12 +396,18 @@ export function AttestSettingsContent() {
     setDraft((d) => (d ? { ...d, suppliers: d.suppliers.map((row) => (row.supplier_id === supplierId ? { supplier_id: supplierId, rule } : row)) } : d))
   const addSupplierRow = (supplierId: string) =>
     setDraft((d) =>
-      d && !d.suppliers.some((row) => row.supplier_id === supplierId) ? { ...d, suppliers: [...d.suppliers, { supplier_id: supplierId, rule: 'always' }] } : d,
+      d && d.suppliers.length < ATTEST_MAX_SUPPLIER_RULES && !d.suppliers.some((row) => row.supplier_id === supplierId)
+        ? { ...d, suppliers: [...d.suppliers, { supplier_id: supplierId, rule: 'always' }] }
+        : d,
     )
   const removeSupplierRow = (supplierId: string) =>
     setDraft((d) => (d ? { ...d, suppliers: d.suppliers.filter((row) => row.supplier_id !== supplierId) } : d))
   const supplierLabel = (id: string) => data.suppliers.find((s) => s.id === id)?.name || t('supplier_unnamed')
-  const addableSuppliers = data.suppliers.filter((s) => !s.archived && !draft.suppliers.some((row) => row.supplier_id === s.id))
+  // At the most rules a policy holds, nothing more is offered; the rows stay editable and removable.
+  const addableSuppliers =
+    draft.suppliers.length >= ATTEST_MAX_SUPPLIER_RULES
+      ? []
+      : data.suppliers.filter((s) => !s.archived && !draft.suppliers.some((row) => row.supplier_id === s.id))
   const candidateName = (id: string) => {
     const c = data.candidates.find((candidate) => candidate.user_id === id)
     return c ? nameOf(c) : t('unnamed_member')
