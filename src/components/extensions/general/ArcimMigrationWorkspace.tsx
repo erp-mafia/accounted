@@ -824,9 +824,10 @@ export function replacedCopyUnderlagOffer(
   return { consentId: consent.id, provider: consent.provider, count, reconnect: note?.kind === 'reconnect' }
 }
 
-/** Visma has no logo on purpose (2026-10-29): ProviderMark shows its initial. */
+/** A provider without a mark file here shows its initial (ProviderMark). */
 const PROVIDER_LOGOS: Partial<Record<ArcimProvider, string>> = {
   fortnox: '/logos/fortnox.svg',
+  visma: '/logos/visma.jpeg',
   bokio: '/logos/bokio.png',
   bjornlunden: '/logos/bjornlunden.png',
   briox: '/logos/Briox_logo.png',

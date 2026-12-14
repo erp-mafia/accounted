@@ -12,10 +12,10 @@ export type BranchChoice =
   | 'fresh'
   | 'skip'
 
-/** Visma has no logo on purpose (2026-10-29): it shows by name with a letter mark. */
+/** A provider shows its logo, or a short letter mark where it has none. */
 export const BRANCH_PROVIDERS: { id: BranchChoice; name: string; logo?: string; mark?: string }[] = [
   { id: 'fortnox', name: 'Fortnox', logo: '/logos/fortnox.svg' },
-  { id: 'visma', name: 'Visma', mark: 'V' },
+  { id: 'visma', name: 'Visma', logo: '/logos/visma.jpeg' },
   { id: 'bokio', name: 'Bokio', logo: '/logos/bokio.png' },
   { id: 'bjornlunden', name: 'Björn Lundén', logo: '/logos/bjornlunden.png' },
   { id: 'briox', name: 'Briox', logo: '/logos/Briox_logo.png' },
