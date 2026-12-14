@@ -23,6 +23,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { AccountNumber } from '@/components/ui/account-number'
+import { IncomeTaxSkatteverketStatus } from '@/components/reports/IncomeTaxSkatteverketStatus'
 import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import { formatWholeKronor } from '@/components/reports/DeclarationRutaRow'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -343,6 +344,10 @@ export function INK3UnderlagView({ periodId }: { periodId: string }) {
           </div>
         )}
       </div>
+
+      {/* What Skatteverket has registered for the year (Inkomstdeklaration
+          2-4 API): nothing renders while that API is off here. */}
+      <IncomeTaxSkatteverketStatus periodId={periodId} />
 
       <section className="space-y-2 px-1">
         <div className="flex flex-wrap items-center gap-3">

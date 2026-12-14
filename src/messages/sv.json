@@ -20581,6 +20581,21 @@
     "switch_replaced": "Hämtningen har stoppats: ersatt av den nya kopplingen",
     "import_statements": "Importera kontoutdrag"
   },
+  "income_tax_filing": {
+    "title": "Inkomstdeklarationen hos Skatteverket",
+    "intro": "Här visas vad Skatteverket har registrerat för räkenskapsåret. Skatteverket uppdaterar statusen en gång per natt.",
+    "roles": "Statusen kan hämtas av den som är ensam firmatecknare, vd, deklarationsombud eller läsombud för företaget hos Skatteverket, med sin egen anslutning till Skatteverket.",
+    "never_checked": "Statusen har inte hämtats från Skatteverket ännu.",
+    "none_listed": "Skatteverket har ingen deklaration registrerad för räkenskapsåret.",
+    "status_with_date": "{status} {date}",
+    "status_sent_out": "Deklaration utskickad",
+    "status_filed": "Deklaration inlämnad",
+    "status_final_tax": "Slutlig skatt fastställd",
+    "checked_at": "Hämtad från Skatteverket {time}.",
+    "check_action": "Hämta status",
+    "check_failed": "Statusen kunde inte hämtas.",
+    "connect_action": "Anslut till Skatteverket"
+  },
   "skv_signing": {
     "awaiting_title": "Väntar på signering",
     "awaiting_description": "Deklarationen är låst hos Skatteverket men inte inlämnad. Den lämnas in först när du signerar den med BankID på Skatteverkets sida.",

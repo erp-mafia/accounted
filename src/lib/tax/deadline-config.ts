@@ -1480,6 +1480,17 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
 ]
 
 /**
+ * The deadline types above that date an income return, by the blankett the
+ * legal form files (filings.incomeReturn): an INK2 is dated for an aktiebolag
+ * and for an ekonomisk förening, an INK3 for an ideell förening. Read when
+ * Skatteverket reports a return as filed, to tick off the year's row.
+ */
+export const INCOME_RETURN_DEADLINE_TYPES: Readonly<Record<'INK2' | 'INK3', readonly TaxDeadlineType[]>> = {
+  INK2: ['inkomstdeklaration_ab', 'inkomstdeklaration_ekonomisk_forening'],
+  INK3: ['inkomstdeklaration_ideell_forening'],
+}
+
+/**
  * The general filing duty for an ekonomisk förening applies to financial
  * years beginning on or after 1 January 2025 (ÅRL 8 kap. 3 § as amended;
  * Bolagsverket, "Årsredovisning för ekonomisk förening"). Earlier years only
