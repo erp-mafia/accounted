@@ -12,7 +12,8 @@
  * sequential round trips it makes in prod (TRIPS, as counted in the code).
  *
  * Besides the time, the judge holds the order that matters: no verifikat is
- * written before every check that can refuse it has answered.
+ * written before every check that can refuse it has answered, and what the
+ * booking teaches is learned before it answers.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase, type TableMockResolver, type TableMockResult } from '@/tests/helpers'
@@ -71,17 +72,16 @@ async function costs<T>(label: keyof typeof TRIPS, answer: T): Promise<T> {
   return answer
 }
 
-const { createTxJE, request } = vi.hoisted(() => ({
+const { createTxJE, afterTasks } = vi.hoisted(() => ({
   createTxJE: vi.fn(),
-  // next/server after(): inside a request it keeps the work past the answer; outside one it throws, as Next's does.
-  request: { open: false, after: [] as Array<Promise<unknown>> },
+  afterTasks: [] as Array<Promise<unknown>>,
 }))
 
+// Each booking runs as in a request: next/server after() would take work past the answer.
 vi.mock('next/server', async (importOriginal) => ({
   ...(await importOriginal<typeof import('next/server')>()),
   after: (task: Promise<unknown>) => {
-    if (!request.open) throw new Error('`after` was called outside a request scope.')
-    request.after.push(task)
+    afterTasks.push(task)
   },
 }))
 
@@ -195,11 +195,10 @@ async function approve(): Promise<{ path: number; answeredAt: number; outcome: u
     await vi.advanceTimersByTimeAsync(TRIP_MS)
   }
   const outcome = await booking
-  // What runs after the answer (afterResponse) finishes too, before the next test.
-  while (request.after.length > 0) {
-    const pending = Promise.all(request.after.splice(0))
+  // Work handed to after() settles too, so the trace holds all the booking did.
+  while (afterTasks.length > 0) {
     let settled = false
-    void pending.then(() => (settled = true))
+    void Promise.all(afterTasks.splice(0)).then(() => (settled = true))
     while (!settled) await vi.advanceTimersByTimeAsync(TRIP_MS)
   }
   // Every statement the booking made cost its round trip: none went unmodelled.
@@ -219,8 +218,7 @@ beforeEach(() => {
   eventBus.clear()
   trace.length = 0
   unmodelled.length = 0
-  request.open = false
-  request.after.length = 0
+  afterTasks.length = 0
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   createTxJE.mockImplementation(() =>
     costs('createTransactionJournalEntry', { id: 'je-1', entry_date: row.date, lines: [] }),
@@ -235,21 +233,12 @@ afterEach(() => {
 
 describe('categorizeTransaction: the approval waits for the reads, not for one after another', () => {
   // 39 trips one after another before the reads ran side by side: 975 ms at 25 ms a trip.
-  it('answers an approval in a request in at most 20 round trips, and learns after the answer', async () => {
-    request.open = true
-    const { path, answeredAt, outcome } = await approve()
-
-    expect(outcome).toMatchObject({ data: { journal_entry_id: 'je-1' } })
-    expect(path, `critical path ${path} trips (${trace.length} in all)`).toBeLessThanOrEqual(20)
-    // What the booking teaches is learned all the same, after it answered.
-    expect(learnedAt()).toBeGreaterThan(answeredAt)
-  })
-
-  it('awaits the learning where there is no request (a script, a test), in at most 25 round trips', async () => {
+  it('answers an approval in at most 25 round trips, and has learned what it teaches before it answers', async () => {
     const { path, answeredAt, outcome } = await approve()
 
     expect(outcome).toMatchObject({ data: { journal_entry_id: 'je-1' } })
     expect(path, `critical path ${path} trips (${trace.length} in all)`).toBeLessThanOrEqual(25)
+    // An undo can only follow the answer, so it finds what the booking taught (unlearnOnReversal).
     expect(learnedAt()).toBeLessThanOrEqual(answeredAt)
   })
 
