@@ -5,7 +5,9 @@ import { roundOre, sumOre, truncateToWholeKronor } from '@/lib/money'
 import type { TrialBalanceRow } from '@/types'
 import type { TaxAdjustmentItem } from '@/lib/reports/tax-adjustments'
 import type { Ink2ConfirmedFigure } from './confirmed-figures'
-import { loadInk2Inputs, type Ink2FieldValues } from './inputs'
+import { EMPTY_INK2_INPUTS, loadInk2Inputs, type Ink2DeclarationInputs, type Ink2FieldValues } from './inputs'
+import { resolvePreviousFiscalPeriod } from '@/lib/core/bookkeeping/period-service'
+import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { fileInEtjanstInstead } from './filing-path'
 import { isShareSaleAccount, shareSaleRow, type ShareSaleAnswer } from './share-sale-answers'
 
@@ -268,7 +270,7 @@ const E_GUIDANCE =
   'Här tar företaget upp så stor del av vinsten som är skattepliktig enligt de regler som beskrivs på sidan 10-11. (SKV 294, punkt 4.7 e.) Det skattemässiga resultatet beräknas emellertid enligt reglerna för inkomstslaget kapital. Det innebär att det beräknas antingen enligt genomsnittsmetoden, d.v.s. som skillnaden mellan försäljningspriset och det genomsnittliga omkostnadsbeloppet, eller enligt schablonmetoden. Schablonmetoden kan endast användas för marknadsnoterade aktier. (SKV 294.) Förslaget är den bokförda vinsten på de försäljningar som beskattas.'
 
 const F_GUIDANCE =
-  'Den förlust som är skattemässigt avdragsgill dras av vid punkt 4.7 f. Avdragsbegränsningarna innebär att på blanketten får summan av punkterna 4.7 c till f inte vara negativ. Den del av förlusten som inte får dras av i år sparas och kan utnyttjas mot vinster som uppstått vid försäljning av aktier och andra delägarrätter kommande år. (SKV 294, punkt 4.7 f.) En förlust som ett annat företag i koncernen har överlåtit dras också av här: "En sådan övertagen förlust dras av vid punkt 4.7 f" (SKV 294). Förslaget är den bokförda förlusten på de försäljningar som beskattas, högst punkt 4.7 e: SRU-filen har inga belopp vid punkt 4.7 c och d (uppskov enligt blankett N4).'
+  'Den förlust som är skattemässigt avdragsgill dras av vid punkt 4.7 f. Avdragsbegränsningarna innebär att på blanketten får summan av punkterna 4.7 c till f inte vara negativ. Den del av förlusten som inte får dras av i år sparas och kan utnyttjas mot vinster som uppstått vid försäljning av aktier och andra delägarrätter kommande år. (SKV 294, punkt 4.7 f.) En förlust som ett annat företag i koncernen har överlåtit dras också av här: "En sådan övertagen förlust dras av vid punkt 4.7 f" (SKV 294). Förslaget är den bokförda förlusten på de försäljningar som beskattas och den förlust tidigare räkenskapsår i Accounted inte drog av, högst punkt 4.7 e: SRU-filen har inga belopp vid punkt 4.7 c och d (uppskov enligt blankett N4).'
 
 /**
  * The share sales with their answers, the INK2S fields they file, and why the
@@ -279,6 +281,13 @@ export function ink2ShareSales(
   answers: Readonly<Record<string, ShareSaleAnswer>>,
   fieldValues: Ink2FieldValues,
   context: ShareSaleContext,
+  /**
+   * The förlust on delägarrätter earlier years did not deduct, whole kronor:
+   * "behandlas den det följande beskattningsåret som en ny kapitalförlust på
+   * delägarrätter" (IL 48 kap. 26 § tredje stycket), so it joins the year's
+   * 4.7 f proposal (loadShareLossBroughtForward).
+   */
+  lossBroughtForward = 0,
 ): { shareSales: Ink2ShareSales; rutor: ShareSaleRutor; blockers: string[]; warnings: string[] } {
   const sales: Ink2ShareSale[] = booked.sales.map((sale) => ({ ...sale, answer: answers[sale.entryId] ?? null }))
   const blockers: string[] = []
@@ -309,7 +318,8 @@ export function ink2ShareSales(
 
   const taxedSales = sales.filter((sale) => sale.answer !== null && shareSaleRow(sale.answer) === '4.7-taxed')
   const figures: Ink2ConfirmedFigure[] = []
-  let lossNotDeducted = 0
+  // Without a taxed sale nothing is deducted at 4.7 f, so what came in goes on.
+  let lossNotDeducted = lossBroughtForward
   if (taxedSales.length > 0) {
     const taxedAccounts = [...new Set(taxedSales.flatMap((sale) => sale.accounts))].sort()
     const bookedGain = truncateToWholeKronor(bookedOn(sales, '4.7-taxed', 1))
@@ -317,7 +327,7 @@ export function ink2ShareSales(
     const eConfirmed = confirmedAmount(fieldValues, '7658')
     const fConfirmed = confirmedAmount(fieldValues, '7757')
     const e = eConfirmed ?? bookedGain
-    const fProposal = Math.min(bookedLoss, e)
+    const fProposal = Math.min(bookedLoss + lossBroughtForward, e)
     const f = fConfirmed ?? fProposal
     rutor['7658'] = e
     rutor['7757'] = f
@@ -357,10 +367,15 @@ export function ink2ShareSales(
         `Punkt 4.7 f (${f} kr) är större än punkt 4.7 e (${e} kr). "Avdragsbegränsningarna innebär att på blanketten får summan av punkterna 4.7 c till f inte vara negativ" (SKV 294), och SRU-filen har inga belopp vid punkt 4.7 c och d. Ändra punkt 4.7 f under Försäljning av aktier och andelar.`,
       )
     }
-    lossNotDeducted = Math.max(0, bookedLoss - f)
+    if (lossBroughtForward > 0) {
+      warnings.push(
+        `Förslaget till punkt 4.7 f räknar med ${lossBroughtForward} kr förlust på delägarrätter som tidigare räkenskapsår i Accounted inte drog av: den "behandlas ... det följande beskattningsåret som en ny kapitalförlust på delägarrätter" (IL 48 kap. 26 §) och kan utnyttjas mot vinster på delägarrätter kommande år (SKV 294). Stämmer beloppet inte med företagets sparade förlust, ändra punkt 4.7 f.`,
+      )
+    }
+    lossNotDeducted = Math.max(0, bookedLoss + lossBroughtForward - f)
     if (lossNotDeducted > 0) {
       warnings.push(
-        `${lossNotDeducted} kr av den bokförda förlusten på delägarrätter dras inte av i år. "Till den del en förlust inte kan dras av enligt första stycket behandlas den det följande beskattningsåret som en ny kapitalförlust på delägarrätter hos den juridiska person som haft förlusten" (IL 48 kap. 26 §): spara beloppet till nästa års deklaration.`,
+        `${lossNotDeducted} kr av förlusten på delägarrätter dras inte av i år. "Till den del en förlust inte kan dras av enligt första stycket behandlas den det följande beskattningsåret som en ny kapitalförlust på delägarrätter hos den juridiska person som haft förlusten" (IL 48 kap. 26 §): spara beloppet till nästa års deklaration.`,
       )
     }
   }
@@ -400,7 +415,7 @@ export function ink2ShareSales(
 export async function loadShareSalesForTax(
   supabase: SupabaseClient,
   companyId: string,
-  period: { id: string; opening_balance_entry_id?: string | null },
+  period: { id: string; period_start: string; previous_period_id?: string | null; opening_balance_entry_id?: string | null },
   preClosingRows: readonly TrialBalanceRow[],
   context: ShareSaleContext,
 ): Promise<{ taxEffect: number; shareSales: Ink2ShareSales; unanswered: number; warnings: string[] }> {
@@ -409,12 +424,84 @@ export async function loadShareSalesForTax(
     return { taxEffect: 0, shareSales: { sales: [], figures: [], lossNotDeducted: 0 }, unanswered: 0, warnings: [] }
   }
   const inputs = await loadInk2Inputs(supabase, companyId, period.id)
-  const result = ink2ShareSales(booked, inputs.shareSales, inputs.fieldValues, context)
+  const lossBroughtForward = hasTaxedShareSale(booked, inputs.shareSales)
+    ? await loadShareLossBroughtForward(supabase, companyId, period)
+    : 0
+  const result = ink2ShareSales(booked, inputs.shareSales, inputs.fieldValues, context, lossBroughtForward)
   return {
     taxEffect: shareSaleTaxEffect(result.rutor),
     shareSales: result.shareSales,
     unanswered: result.shareSales.sales.filter((sale) => sale.answer === null).length,
     warnings: result.warnings,
   }
+}
+
+/** Whether a sale is taxed (kapitalplacering, or a listed näringsbetingad andel within a year): only then is 4.7 f asked. */
+export function hasTaxedShareSale(booked: BookedShareSales, answers: Readonly<Record<string, ShareSaleAnswer>>): boolean {
+  return booked.sales.some((sale) => {
+    const answer = answers[sale.entryId]
+    return answer !== undefined && shareSaleRow(answer) === '4.7-taxed'
+  })
+}
+
+const NO_CONTEXT: ShareSaleContext = { manualAdjustments: 0, dividends: 0 }
+
+/**
+ * The förlust on delägarrätter carried through `years`, oldest first: each
+ * year deducts at 4.7 f what its taxed vinst allows, and the rest is the next
+ * year's "ny kapitalförlust på delägarrätter" (IL 48 kap. 26 § tredje
+ * stycket). A year with no taxed sale passes on what it received. Whole
+ * kronor.
+ */
+export function carryShareLossForward(
+  years: ReadonlyArray<{ booked: BookedShareSales; inputs: Pick<Ink2DeclarationInputs, 'shareSales' | 'fieldValues'> }>,
+): number {
+  let carried = 0
+  for (const { booked, inputs } of years) {
+    carried = ink2ShareSales(booked, inputs.shareSales, inputs.fieldValues, NO_CONTEXT, carried).shareSales.lossNotDeducted
+  }
+  return carried
+}
+
+/** How many earlier räkenskapsår the brought-forward förlust is read through. */
+const LOSS_YEARS_READ = 10
+
+/**
+ * The förlust on delägarrätter brought into the year from the earlier
+ * räkenskapsår in Accounted (adjacent years, at most LOSS_YEARS_READ):
+ * each year's sales, answers and 4.7 f (its proposal where none is
+ * confirmed), carried forward with carryShareLossForward. Only a proposal:
+ * the company confirms 4.7 f, so a year that cannot be read (or one before
+ * the books came to Accounted) ends the walk instead of failing the
+ * declaration.
+ */
+export async function loadShareLossBroughtForward(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: { period_start: string; previous_period_id?: string | null },
+): Promise<number> {
+  type EarlierYear = { id: string; period_start: string; period_end: string; previous_period_id: string | null; opening_balance_entry_id: string | null }
+  const years: Array<{ booked: BookedShareSales; inputs: Ink2DeclarationInputs }> = []
+  let anchor = { period_start: period.period_start, previous_period_id: period.previous_period_id ?? null }
+  try {
+    for (let read = 0; read < LOSS_YEARS_READ; read++) {
+      const earlier = await resolvePreviousFiscalPeriod<EarlierYear>(
+        supabase,
+        companyId,
+        anchor,
+        'id, period_start, period_end, previous_period_id, opening_balance_entry_id',
+      )
+      if (!earlier) break
+      const { rows } = await generateTrialBalance(supabase, companyId, earlier.id, { closingEntry: 'exclude-final' })
+      const booked = await loadBookedShareSales(supabase, companyId, earlier, rows)
+      const inputs = booked.sales.length > 0 ? await loadInk2Inputs(supabase, companyId, earlier.id) : EMPTY_INK2_INPUTS
+      years.push({ booked, inputs })
+      anchor = { period_start: earlier.period_start, previous_period_id: earlier.previous_period_id }
+    }
+  } catch {
+    // Safe to stop here: the years read so far still carry forward, and the
+    // amount is only a proposal for the 4.7 f the company confirms.
+  }
+  return carryShareLossForward(years.reverse())
 }
 
