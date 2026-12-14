@@ -41,12 +41,15 @@ function isField(element: OpeningCandidate): boolean {
  * "?". Only then, and only when the next shown, enabled tabbable after it is
  * a field, the focus starts in that field. When the next one is a button, a
  * tab or a checkbox the "?" keeps the focus: a dialog never opens on an
- * action, where a stray Enter or Space would press it.
+ * action, where a stray Enter or Space would press it. On a touch device
+ * nothing moves (`coarsePointer`): a focused field raises a phone's keyboard
+ * over a dialog that used to open calmly.
  */
 export function openingField<T extends OpeningCandidate>(
   tabbables: readonly T[],
-  shown: (element: T) => boolean,
+  { shown, coarsePointer }: { shown: (element: T) => boolean; coarsePointer: boolean },
 ): T | null {
+  if (coarsePointer) return null
   const candidates = tabbables.filter((element) => !element.disabled && shown(element))
   if (!candidates[0]?.hasAttribute(HELP_TRIGGER_ATTRIBUTE)) return null
   const next = candidates.find((element) => !element.hasAttribute(HELP_TRIGGER_ATTRIBUTE))
@@ -73,6 +76,11 @@ function tabbablesIn(container: HTMLElement): HTMLElement[] {
   return nodes.filter((element) => element.tagName !== 'A')
 }
 
+/** Whether the primary pointer is a finger (a phone, a tablet). */
+function primaryPointerIsCoarse(): boolean {
+  return typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
+}
+
 /** Shown on screen, by the check Radix uses for a focus scope's edges. */
 function isShown(element: HTMLElement, container: HTMLElement): boolean {
   if (typeof element.checkVisibility === 'function') return element.checkVisibility({ checkVisibilityCSS: true })
@@ -93,7 +101,10 @@ function isShown(element: HTMLElement, container: HTMLElement): boolean {
 export function focusPastHelpTrigger(event: Event): void {
   const container = event.currentTarget as HTMLElement | null
   if (!container || !container.querySelector(`[${HELP_TRIGGER_ATTRIBUTE}]`)) return
-  const field = openingField(tabbablesIn(container), (element) => isShown(element, container))
+  const field = openingField(tabbablesIn(container), {
+    shown: (element) => isShown(element, container),
+    coarsePointer: primaryPointerIsCoarse(),
+  })
   if (!field) return
   field.focus({ preventScroll: true })
   // A field that refused the focus leaves Radix's choice in place.

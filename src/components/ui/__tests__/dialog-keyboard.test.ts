@@ -38,7 +38,8 @@ describe('openingField', () => {
     element(name, 'INPUT', { type: 'text', ...options })
   const button = (name: string) => element(name, 'BUTTON')
   const close = () => button('close')
-  const pick = (tabbables: Fake[]) => openingField(tabbables, (e) => e.shown)?.name ?? null
+  const pick = (tabbables: Fake[], coarsePointer = false) =>
+    openingField(tabbables, { shown: (e) => e.shown, coarsePointer })?.name ?? null
 
   it('moves past the "?" onto the field that follows it', () => {
     expect(pick([help(), text('description'), text('date'), button('cancel'), button('save'), close()])).toBe('description')
@@ -68,6 +69,11 @@ describe('openingField', () => {
     expect(pick([help(), text('locked', { disabled: true }), text('date'), close()])).toBe('date')
     expect(pick([help(), text('hidden', { shown: false }), text('date'), close()])).toBe('date')
     expect(pick([help(), text('locked', { disabled: true }), button('save'), close()])).toBeNull()
+  })
+
+  it('moves nothing on a touch device, where a focused field raises the keyboard', () => {
+    expect(pick([help(), text('description'), close()], true)).toBeNull()
+    expect(pick([help(), text('description'), close()], false)).toBe('description')
   })
 
   it('leaves a dialog to Radix when its first tabbable is not the "?"', () => {
