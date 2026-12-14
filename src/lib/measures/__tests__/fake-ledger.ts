@@ -466,6 +466,52 @@ export function createFakeLedger(data: FakeLedgerData, failures: FakeFailures = 
           credit_amount: line.credit_amount,
         }))
     },
+    // public.get_entries_with_account_lines (20261023094040) over the tables
+    // the paged reads see: the entries of the statuses (posted and/or
+    // reversed) dated in [p_start, p_end] with a line on the accounts, ordered
+    // by id, each with its lines on the accounts (all of them with
+    // p_all_lines) ordered by account, sort_order and id. The same port as
+    // tests/ledger-fake-db.ts.
+    get_entries_with_account_lines(args) {
+      const accounts = new Set((args.p_accounts as string[]) ?? [])
+      const statuses = new Set((args.p_statuses as string[]) ?? [])
+      const start = String(args.p_start)
+      const end = String(args.p_end)
+      const allLines = args.p_all_lines === true
+      const entryLines = tables.journal_entry_lines ?? []
+      return (tables.journal_entries ?? [])
+        .filter(
+          (e) =>
+            e.company_id === args.p_company_id &&
+            LEDGER_STATUSES.has(String(e.status)) &&
+            statuses.has(String(e.status)) &&
+            String(e.entry_date) >= start &&
+            String(e.entry_date) <= end &&
+            entryLines.some((l) => l.journal_entry_id === e.id && accounts.has(String(l.account_number))),
+        )
+        .sort((a, b) => compare(a.id, b.id))
+        .map((e) => ({
+          id: e.id,
+          voucher_series: e.voucher_series ?? null,
+          voucher_number: e.voucher_number ?? null,
+          entry_date: e.entry_date,
+          description: e.description ?? null,
+          status: e.status,
+          source_type: e.source_type ?? null,
+          source_id: e.source_id ?? null,
+          reverses_id: e.reverses_id ?? null,
+          correction_of_id: e.correction_of_id ?? null,
+          lines: entryLines
+            .filter((l) => l.journal_entry_id === e.id && (allLines || accounts.has(String(l.account_number))))
+            .sort((a, b) => compare(a.account_number, b.account_number) || compare(a.sort_order, b.sort_order) || compare(a.id, b.id))
+            .map((l) => ({
+              id: l.id,
+              account_number: l.account_number,
+              debit_amount: l.debit_amount,
+              credit_amount: l.credit_amount,
+            })),
+        }))
+    },
   }
 
   function inRange(entry: { entry_date: string }, args: Record<string, unknown>) {

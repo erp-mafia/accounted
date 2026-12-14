@@ -29,6 +29,9 @@ const loadImportedStornoPairsMock = vi.fn()
 
 vi.mock('@/lib/bookkeeping/entry-lines', () => ({
   fetchEntryLines: (...args: unknown[]) => fetchEntryLinesMock(...args),
+  // No get_entries_with_account_lines: the ledger is paged through
+  // fetchEntryLines (skattekonto-ledger-one-call.test.ts runs the call).
+  fetchEntriesWithAccountLines: async () => null,
 }))
 vi.mock('../gl-balance', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../gl-balance')>()
