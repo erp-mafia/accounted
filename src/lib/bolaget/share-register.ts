@@ -148,6 +148,17 @@ export interface ShareRegisterData {
   note_problems: NoteProblem[]
 }
 
+/**
+ * Whether the aktiebok holds every share of the company: an administrator
+ * completed its setup (said every share is entered), or the shares it holds
+ * are the number the company settings give (the reconciliation matches).
+ * The group map then shows the company's owners from the aktiebok alone,
+ * never from the public registers (lib/commitments/group-map.ts).
+ */
+export function aktiebokComplete(data: Pick<ShareRegisterData, 'setup_completed_at' | 'reconciliation' | 'summary'>): boolean {
+  return data.summary.total_shares > 0 && (data.setup_completed_at !== null || data.reconciliation.status === 'match')
+}
+
 /** How the stored register is read: a note entry the history cannot hold is left out and named, never fatal. */
 const STORED = { notes: 'collect' } as const
 

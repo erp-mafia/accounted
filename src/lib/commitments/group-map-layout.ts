@@ -17,7 +17,7 @@ export const CARD_H = 60
 const GAP_X = 40
 const ROOT_GAP = 80
 const ROW_STEP = CARD_H + 96
-/** The outline around a group: this far around its cards, and room for its label on the top edge. */
+/** The outline around a group: this far around its cards, and room for its name on the bottom edge, where no line comes in. */
 const BAND_PAD = 24
 const BAND_LABEL = 20
 /** The main owner's line turns this far above the card it owns; each other owner's runs a track higher. */
@@ -25,6 +25,9 @@ const BUS = 44
 const TRACK = 16
 /** The share sits this far above the card, on the line's last leg. */
 const LABEL_RISE = 22
+/** Lines into one card closer than this put every other share a row higher, so two never overlap. */
+const LABEL_ROOM = 64
+const LABEL_STEP = 16
 
 export interface LayoutNode {
   key: string
@@ -177,9 +180,9 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
       key: n.key,
       members,
       x1: Math.min(...ks.map((k) => x.get(k)!)) - BAND_PAD,
-      y1: top + Math.min(...ks.map((k) => level.get(k)!)) * ROW_STEP - BAND_PAD - BAND_LABEL,
+      y1: top + Math.min(...ks.map((k) => level.get(k)!)) * ROW_STEP - BAND_PAD,
       x2: Math.max(...ks.map((k) => x.get(k)!)) + CARD_W + BAND_PAD,
-      y2: top + Math.max(...ks.map((k) => level.get(k)!)) * ROW_STEP + CARD_H + BAND_PAD,
+      y2: top + Math.max(...ks.map((k) => level.get(k)!)) * ROW_STEP + CARD_H + BAND_PAD + BAND_LABEL,
     })
   }
 
@@ -243,7 +246,9 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
     const o = at.get(e.owner)!
     const c = at.get(e.owned)!
     const list = incoming.get(e.owned)!
-    const entryX = Math.round(c.x + (CARD_W * (list.indexOf(e) + 1)) / (list.length + 1))
+    const slot = list.indexOf(e)
+    const entryX = Math.round(c.x + (CARD_W * (slot + 1)) / (list.length + 1))
+    const labelY = c.y - LABEL_RISE - (CARD_W / (list.length + 1) < LABEL_ROOM && slot % 2 === 1 ? LABEL_STEP : 0)
     const startX = Math.round(o.x + CARD_W / 2)
     const startY = o.y + CARD_H
     if (c.y <= o.y) {
@@ -256,7 +261,7 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
       [startX, midY, entryX, midY],
       [entryX, midY, entryX, c.y],
     ]
-    return { key: e.key, segments: segments.filter(([x1, y1, x2, y2]) => x1 !== x2 || y1 !== y2), label: { x: entryX, y: c.y - LABEL_RISE } }
+    return { key: e.key, segments: segments.filter(([x1, y1, x2, y2]) => x1 !== x2 || y1 !== y2), label: { x: entryX, y: labelY } }
   })
 
   // A group's outline is drawn only when no other card falls inside it.
@@ -278,6 +283,6 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
     })),
     bands: bands.map((b) => ({ ...b, x: b.x + shift })),
     width: right + shift,
-    height: top + maxLevel * ROW_STEP + CARD_H + BAND_PAD + 2,
+    height: top + maxLevel * ROW_STEP + CARD_H + BAND_PAD + BAND_LABEL + 2,
   }
 }

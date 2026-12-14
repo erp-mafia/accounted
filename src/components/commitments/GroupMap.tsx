@@ -23,10 +23,11 @@ import { performCompanySwitch } from '@/lib/company/switch-client'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import type { GroupMap as GroupMapData, GroupMapEdge, GroupMapNode, GroupMapSource } from '@/lib/commitments/group-map'
 import { CARD_H, CARD_W, layoutGroupMap } from '@/lib/commitments/group-map-layout'
+import { companiesToAdd, groupSmallOwners, mapShareDigits, type OwnersGroup } from '@/lib/commitments/group-map-view'
 import { GroupLinkDialog } from './CommitmentDialogs'
 
 type View = 'map' | 'list'
-type Selection = { kind: 'node'; key: string } | { kind: 'edge'; key: string } | null
+type Selection = { kind: 'node'; key: string } | { kind: 'edge'; key: string } | { kind: 'group'; key: string } | null
 type Rect = { x: number; y: number; w: number; h: number }
 
 const H2_CLASS = 'text-xs font-medium text-muted-foreground'
@@ -46,6 +47,9 @@ function bandShort(band: string, t: ReturnType<typeof useTranslations>): string 
 
 /** What the provider read, said the way the page says it; an unknown kind is just "public". */
 const PUBLIC_LABELS: Record<string, string> = { Minutes: 'label_minutes', AnnualReport: 'label_annual_report', Bolagsverket: 'label_bolagsverket' }
+
+/** The line from a card of grouped owners to the company they own. */
+const groupEdgeKey = (g: Pick<OwnersGroup, 'key' | 'owned'>) => `${g.key}>${g.owned}`
 
 /** A line through its bends, with each corner rounded. */
 function roundedPath(segments: ReadonlyArray<readonly [number, number, number, number]>, radius = 8): string {
@@ -275,10 +279,12 @@ function NodeTile({ node }: { node: GroupMapNode }) {
 
 /**
  * The Koncern page: the reader's companies, who owns them and what they own,
- * as a map (owners above what they own) or a list of the links. Public data
- * fills it first, fetched once per tree and kept 30 days; the aktiebok and
- * what a person adds win over it. A share in grey is public data only; a
- * dashed company is not in Accounted. Nothing is posted.
+ * as a map (owners above what they own) or a list of the links. A company's
+ * owners come from its aktiebok when it holds every share, else from public
+ * data, fetched once per tree and kept 30 days; what a person adds always
+ * shows. The map draws a company's largest owners one by one and the rest on
+ * one card (group-map-view.ts); the list shows every owner. A share in grey
+ * is public data only; a dashed company is not in Accounted. Nothing is posted.
  */
 export function GroupMap() {
   const t = useTranslations('group_map')
@@ -298,7 +304,8 @@ export function GroupMap() {
   // A phone opens the list (the map needs room to read); a choice the person makes stays.
   const viewChosen = useRef(false)
 
-  const pct = useMemo(() => new Intl.NumberFormat(locale === 'en' ? 'en-GB' : 'sv-SE', { maximumFractionDigits: 2 }), [locale])
+  const numberLocale = locale === 'en' ? 'en-GB' : 'sv-SE'
+  const pct = useMemo(() => new Intl.NumberFormat(numberLocale, { maximumFractionDigits: 2 }), [numberLocale])
 
   const load = useCallback(async () => {
     try {
@@ -354,24 +361,42 @@ export function GroupMap() {
   }, [selected, view])
 
   const nodeByKey = useMemo(() => new Map((map?.nodes ?? []).map((n) => [n.key, n])), [map])
+  const edgeByKey = useMemo(() => new Map((map?.edges ?? []).map((e) => [e.key, e])), [map])
+  // The map draws a company's largest owners one by one and the rest on one card; the list shows every owner.
+  const mapView = useMemo(() => (map ? groupSmallOwners(map.nodes, map.edges) : null), [map])
+  const groupByKey = useMemo(() => new Map((mapView?.groups ?? []).map((g) => [g.key, g])), [mapView])
+  const groupByEdgeKey = useMemo(() => new Map((mapView?.groups ?? []).map((g) => [groupEdgeKey(g), g])), [mapView])
   const layout = useMemo(() => {
-    if (!map) return null
+    if (!mapView) return null
     return layoutGroupMap(
-      map.nodes.map((n) => ({ key: n.key, name: n.name })),
-      map.edges.map((e) => ({ key: e.key, owner: e.owner, owned: e.owned, weight: e.capital_pct, majority: (e.capital_pct ?? 0) > 50 && nodeByKey.get(e.owner)?.kind === 'company' })),
+      [...mapView.nodes.map((n) => ({ key: n.key, name: n.name })), ...mapView.groups.map((g) => ({ key: g.key, name: g.key }))],
+      [
+        ...mapView.edges.map((e) => ({ key: e.key, owner: e.owner, owned: e.owned, weight: e.capital_pct, majority: (e.capital_pct ?? 0) > 50 && nodeByKey.get(e.owner)?.kind === 'company' })),
+        ...mapView.groups.map((g) => ({ key: groupEdgeKey(g), owner: g.key, owned: g.owned, weight: g.capital_pct, majority: false })),
+      ],
     )
-  }, [map, nodeByKey])
+  }, [mapView, nodeByKey])
 
   // What a selection touches stays lit; the rest of the map steps back.
   const lit = useMemo(() => {
     if (!map || !selected) return null
+    if (selected.kind === 'group') {
+      const g = groupByKey.get(selected.key)
+      return { nodes: new Set(g ? [g.key, g.owned] : []), edges: new Set(g ? [groupEdgeKey(g)] : []) }
+    }
     if (selected.kind === 'edge') {
-      const e = map.edges.find((x) => x.key === selected.key)
-      return { nodes: new Set(e ? [e.owner, e.owned] : []), edges: new Set([selected.key]) }
+      const e = edgeByKey.get(selected.key)
+      const g = groupByEdgeKey.get(selected.key)
+      return { nodes: new Set(e ? [e.owner, e.owned] : g ? [g.key, g.owned] : []), edges: new Set([selected.key]) }
     }
     const touching = map.edges.filter((e) => e.owner === selected.key || e.owned === selected.key)
-    return { nodes: new Set([selected.key, ...touching.flatMap((e) => [e.owner, e.owned])]), edges: new Set(touching.map((e) => e.key)) }
-  }, [map, selected])
+    // A company's grouped owners light their card; an owner on that card lights it too.
+    const groups = (mapView?.groups ?? []).filter((g) => g.owned === selected.key || g.owners.includes(selected.key))
+    return {
+      nodes: new Set([selected.key, ...touching.flatMap((e) => [e.owner, e.owned]), ...groups.flatMap((g) => [g.key, g.owned])]),
+      edges: new Set([...touching.map((e) => e.key), ...groups.map(groupEdgeKey)]),
+    }
+  }, [map, mapView, selected, edgeByKey, groupByKey, groupByEdgeKey])
 
   // Everything the selection lights moves into view, so the panel never covers a card it talks about.
   const reveal = useMemo<Rect | null>(() => {
@@ -389,16 +414,12 @@ export function GroupMap() {
     if (e.band) return bandShort(e.band, t)
     return t('owner')
   }, [pct, t])
+  /** A share on a line of the map: short, so it fits beside the line; the details show it in full. */
+  const mapPct = useCallback((value: number) => t('pct', { value: new Intl.NumberFormat(numberLocale, mapShareDigits(value)).format(value) }), [numberLocale, t])
 
-  const outside = useMemo(() => {
-    if (!map) return []
-    const linked = new Set(map.edges.flatMap((e) => {
-      const a = nodeByKey.get(e.owner)
-      const b = nodeByKey.get(e.owned)
-      return [a?.company_id ? e.owned : null, b?.company_id ? e.owner : null]
-    }).filter((k): k is string => Boolean(k)))
-    return map.nodes.filter((n) => n.kind === 'company' && !n.company_id && n.org_number && linked.has(n.key))
-  }, [map, nodeByKey])
+  // Only the group's own companies are offered: an investor's company with a small stake is not the reader's to add.
+  const outside = useMemo(() => (map ? companiesToAdd(map.nodes, map.edges) : []), [map])
+  const addable = useMemo(() => new Set(outside.map((n) => n.key)), [outside])
 
   const nodeMeta = (n: GroupMapNode): string => {
     if (n.kind === 'person') return t('person')
@@ -435,7 +456,8 @@ export function GroupMap() {
   }
 
   const selectedNode = selected?.kind === 'node' ? nodeByKey.get(selected.key) ?? null : null
-  const selectedEdge = selected?.kind === 'edge' ? map?.edges.find((e) => e.key === selected.key) ?? null : null
+  const selectedEdge = selected?.kind === 'edge' ? edgeByKey.get(selected.key) ?? null : null
+  const selectedGroup = selected?.kind === 'group' ? groupByKey.get(selected.key) ?? null : null
 
   // One set of details, shown in the floating panel on the map and in the drawer over the list.
   const nodeHead = (n: GroupMapNode, title: boolean) => (
@@ -450,6 +472,41 @@ export function GroupMap() {
     </div>
   )
 
+  /** One link in the details: the card at its other end, where the share comes from, and the share. */
+  const linkRow = (e: GroupMapEdge, otherKey: string): ReactNode => {
+    const other = nodeByKey.get(otherKey)
+    if (!other) return null
+    const main = e.sources[0]
+    return (
+      <button
+        key={e.key}
+        type="button"
+        onClick={() => setSelected({ kind: 'node', key: other.key })}
+        className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-secondary/60"
+      >
+        <NodeTile node={other} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm text-strong" data-ph-mask="">{other.name}</span>
+          {main && <span className="block truncate text-xs text-muted-foreground">{sourceShort(main)}</span>}
+        </span>
+        <span className={cn('date-figures text-sm', e.public_only ? 'text-muted-foreground' : 'font-medium text-strong')}>{shareLabel(e)}</span>
+      </button>
+    )
+  }
+
+  const groupTitle = (g: OwnersGroup): string => t('owners_group_title', { company: nodeByKey.get(g.owned)?.name ?? '' })
+  const groupBody = (g: OwnersGroup) => (
+    <section className="space-y-1">
+      {g.edges.map((key, i) => {
+        const e = edgeByKey.get(key)
+        return e ? linkRow(e, g.owners[i]!) : null
+      })}
+    </section>
+  )
+  const groupSub = (g: OwnersGroup): string => g.capital_pct !== null
+    ? t('owners_group_sub', { count: g.owners.length, share: t('pct', { value: pct.format(g.capital_pct) }) })
+    : t('owners_group_count', { count: g.owners.length })
+
   const nodeBody = (n: GroupMapNode) => (
     <>
       {(['owned_by', 'owns'] as const).map((side) => {
@@ -458,26 +515,7 @@ export function GroupMap() {
         return (
           <section key={side} className="space-y-1">
             <h3 className={H2_CLASS}>{t(side)}</h3>
-            {rows.map((e) => {
-              const other = nodeByKey.get(side === 'owned_by' ? e.owner : e.owned)
-              if (!other) return null
-              const main = e.sources[0]
-              return (
-                <button
-                  key={e.key}
-                  type="button"
-                  onClick={() => setSelected({ kind: 'node', key: other.key })}
-                  className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-secondary/60"
-                >
-                  <NodeTile node={other} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm text-strong" data-ph-mask="">{other.name}</span>
-                    {main && <span className="block truncate text-xs text-muted-foreground">{sourceShort(main)}</span>}
-                  </span>
-                  <span className={cn('date-figures text-sm', e.public_only ? 'text-muted-foreground' : 'font-medium text-strong')}>{shareLabel(e)}</span>
-                </button>
-              )
-            })}
+            {rows.map((e) => linkRow(e, side === 'owned_by' ? e.owner : e.owned))}
           </section>
         )
       })}
@@ -489,7 +527,7 @@ export function GroupMap() {
     if (n.company_id) {
       return n.active ? null : <Button onClick={() => void performCompanySwitch(n.company_id!, { destination: '/bolaget/koncern' })}>{t('open_company')}</Button>
     }
-    return n.org_number ? (
+    return n.org_number && addable.has(n.key) ? (
       <Button asChild>
         <a href={n.pick ? `/onboarding?pick=${encodeURIComponent(n.pick)}` : ADD_COMPANY_HREF}>{t('add_to_accounted')}</a>
       </Button>
@@ -595,13 +633,27 @@ export function GroupMap() {
                   <Inspector head={<p className="text-base font-medium text-strong" data-ph-mask="">{edgeTitle(selectedEdge)}</p>} footer={null} closeLabel={t('close')} onClose={() => setSelected(null)}>
                     {edgeBody(selectedEdge)}
                   </Inspector>
+                ) : selectedGroup ? (
+                  <Inspector
+                    head={
+                      <div className="min-w-0">
+                        <p className="truncate text-base font-medium text-strong" data-ph-mask="">{groupTitle(selectedGroup)}</p>
+                        <p className="date-figures truncate text-xs text-muted-foreground">{groupSub(selectedGroup)}</p>
+                      </div>
+                    }
+                    footer={null}
+                    closeLabel={t('close')}
+                    onClose={() => setSelected(null)}
+                  >
+                    {groupBody(selectedGroup)}
+                  </Inspector>
                 ) : null
               }
             >
               <div className="relative stagger-enter" style={{ width: layout.width, height: layout.height }}>
                 {layout.bands.map((b) => (
                   <div key={`band-${b.key}`} className="absolute rounded-xl bg-secondary/50" style={{ left: b.x, top: b.y, width: b.w, height: b.h }}>
-                    <span className="absolute left-4 top-2.5 whitespace-nowrap text-xs font-medium text-foreground/80" data-ph-mask="">
+                    <span className="absolute bottom-2.5 left-4 whitespace-nowrap text-xs font-medium text-foreground/80" data-ph-mask="">
                       {t('group_band', { name: b.name })}
                     </span>
                   </div>
@@ -626,6 +678,32 @@ export function GroupMap() {
                     })}
                 </svg>
                 {layout.nodes.map((p) => {
+                  const group = groupByKey.get(p.key)
+                  if (group) {
+                    const isSelected = selected?.kind === 'group' && selected.key === group.key
+                    return (
+                      <button
+                        key={group.key}
+                        type="button"
+                        onClick={() => setSelected(isSelected ? null : { kind: 'group', key: group.key })}
+                        aria-pressed={isSelected}
+                        className={cn(
+                          'absolute flex items-center gap-2.5 rounded-lg bg-control px-3 text-left shadow-raised transition-[opacity,box-shadow,background-color] duration-150 ease-out hover:shadow-raised-hover',
+                          isSelected && 'ring-2 ring-strong/70',
+                          lit && !lit.nodes.has(group.key) && 'opacity-40',
+                        )}
+                        style={{ left: p.x, top: p.y, width: CARD_W, height: CARD_H }}
+                      >
+                        <span aria-hidden="true" className="flex h-5 min-w-5 flex-none items-center justify-center rounded-full bg-secondary px-1 text-[11px] font-semibold leading-none text-strong">
+                          +{group.owners.length}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-medium text-strong">{t('owners_group_name')}</span>
+                          <span className="date-figures block truncate text-xs text-muted-foreground">{groupSub(group)}</span>
+                        </span>
+                      </button>
+                    )
+                  }
                   const n = nodeByKey.get(p.key)!
                   const isSelected = selected?.kind === 'node' && selected.key === n.key
                   const ghost = n.kind === 'company' && !n.company_id
@@ -653,24 +731,29 @@ export function GroupMap() {
                   )
                 })}
                 {layout.edges.map((pe) => {
-                  const e = map.edges.find((x) => x.key === pe.key)!
-                  const isSelected = selected?.kind === 'edge' && selected.key === e.key
+                  const group = groupByEdgeKey.get(pe.key)
+                  const e = group ? null : edgeByKey.get(pe.key)
+                  if (!group && !e) return null
+                  const text = group ? (group.capital_pct !== null ? mapPct(group.capital_pct) : null) : e!.capital_pct !== null ? mapPct(e!.capital_pct) : shareLabel(e!)
+                  if (!text) return null
+                  const isSelected = group ? selected?.kind === 'group' && selected.key === group.key : selected?.kind === 'edge' && selected.key === e!.key
                   return (
                     <button
                       key={`share-${pe.key}`}
                       type="button"
-                      onClick={() => setSelected(isSelected ? null : { kind: 'edge', key: e.key })}
+                      onClick={() => setSelected(isSelected ? null : group ? { kind: 'group', key: group.key } : { kind: 'edge', key: e!.key })}
                       aria-pressed={isSelected}
                       className={cn(
-                        'date-figures absolute -translate-y-1/2 rounded-md px-1 text-xs font-medium transition-opacity duration-150 ease-out hover:bg-secondary/60',
-                        e.public_only ? 'text-muted-foreground' : 'text-strong',
+                        // A background, so a line that passes behind never runs through the figure.
+                        'date-figures absolute -translate-y-1/2 whitespace-nowrap rounded-md bg-background px-1 text-xs font-medium transition-opacity duration-150 ease-out hover:bg-secondary/60',
+                        (group ? group.public_only : e!.public_only) ? 'text-muted-foreground' : 'text-strong',
                         isSelected && 'bg-secondary text-strong',
-                        lit && !lit.edges.has(e.key) && 'opacity-40',
+                        lit && !lit.edges.has(pe.key) && 'opacity-40',
                       )}
                       style={{ left: pe.label.x + 3, top: pe.label.y }}
-                      aria-label={edgeTitle(e)}
+                      aria-label={group ? groupTitle(group) : edgeTitle(e!)}
                     >
-                      {shareLabel(e)}
+                      {text}
                     </button>
                   )
                 })}
