@@ -25,11 +25,15 @@ function body(src: string, opener: string): string {
 }
 
 const LISTS = [
-  { page: 'src/app/(dashboard)/invoices/page.tsx', store: 'invoiceListLastRead' },
-  { page: 'src/app/(dashboard)/supplier-invoices/page.tsx', store: 'supplierInvoiceListLastRead' },
+  { page: 'src/app/(dashboard)/invoices/page.tsx', store: 'invoiceListLastRead', records: 'INVOICE_RECORD_BASE' },
+  {
+    page: 'src/app/(dashboard)/supplier-invoices/page.tsx',
+    store: 'supplierInvoiceListLastRead',
+    records: 'SUPPLIER_INVOICE_RECORD_BASE',
+  },
 ] as const
 
-describe.each(LISTS)('$page', ({ page, store }) => {
+describe.each(LISTS)('$page', ({ page, store, records }) => {
   const src = read(page)
   const remember = body(src, 'const rememberListContext = () => {')
 
@@ -44,7 +48,15 @@ describe.each(LISTS)('$page', ({ page, store }) => {
     expect(keys.length).toBeGreaterThanOrEqual(2)
     for (const first of keys) expect(first).toBe('company.id')
     expect(src).toContain(`${store}.get(lastReadKey(company.id`)
-    expect(remember).toContain(`${store}.set(lastReadKey(company.id`)
+    expect(src).toContain('key: lastReadKey(company.id')
+  })
+
+  it('keeps its rows only when it unmounts on the way to one of its records, never at a click', () => {
+    expect(remember).not.toContain(`${store}.set(`)
+    const sets = [...src.matchAll(new RegExp(`${store}\\.set\\(`, 'g'))]
+    expect(sets).toHaveLength(1)
+    const cleanup = src.slice(src.lastIndexOf('() => () => {', sets[0].index), sets[0].index)
+    expect(cleanup).toContain(`isRecordPath(window.location.pathname, ${records})`)
   })
 
   it('uses its remembered rows once: the mount clears them', () => {

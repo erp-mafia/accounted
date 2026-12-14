@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { createLastRead, keepsLastRead, lastReadKey } from '@/lib/lists/last-read'
+import { createLastRead, isRecordPath, keepsLastRead, lastReadKey } from '@/lib/lists/last-read'
 import { PAGE_SIZE } from '@/lib/supabase/fetch-all'
 
 const rowsStore = () => createLastRead<string[]>((rows) => rows.length)
@@ -57,6 +57,16 @@ describe('createLastRead', () => {
 
   it('keeps the parts of a key apart', () => {
     expect(lastReadKey('a', 'bc')).not.toBe(lastReadKey('ab', 'c'))
+  })
+})
+
+describe('isRecordPath', () => {
+  it('is one record of the list, not the list or its other pages', () => {
+    expect(isRecordPath(`/invoices/${INVOICE}`, '/invoices')).toBe(true)
+    expect(isRecordPath('/invoices', '/invoices')).toBe(false)
+    expect(isRecordPath('/invoices/new', '/invoices')).toBe(false)
+    expect(isRecordPath(`/invoices/${INVOICE}/edit`, '/invoices')).toBe(false)
+    expect(isRecordPath(`/supplier-invoices/${INVOICE}`, '/invoices')).toBe(false)
   })
 })
 

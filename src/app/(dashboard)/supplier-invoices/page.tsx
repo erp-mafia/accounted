@@ -91,9 +91,11 @@ import { persistUiState } from '@/lib/ui-state/client'
 import { listContextKey, writeListContext } from '@/lib/navigation/list-context'
 import { listSortKeys, readListSearch, readListSort } from '@/lib/navigation/list-view-query'
 import { useListViewAddress } from '@/lib/hooks/use-list-view-address'
-import { lastReadKey } from '@/lib/lists/last-read'
+import { isRecordPath, lastReadKey } from '@/lib/lists/last-read'
 import {
+  SUPPLIER_INVOICE_RECORD_BASE,
   supplierInvoiceListLastRead,
+  type SupplierInvoiceListLastRead,
   type SupplierInvoiceListRow,
 } from '@/lib/supplier-invoices/supplier-invoice-list-last-read'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
@@ -264,8 +266,8 @@ export default function SupplierInvoicesPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const company = useCompanyOptional()?.company ?? null
-  // The list as it stood when one of its rows was opened, for the same
-  // company, while nothing has changed since
+  // The list as it stood when it was left for one of its invoices, for the
+  // same company, while nothing has changed since
   // (lib/supplier-invoices/supplier-invoice-list-last-read.ts): its rows and
   // markers are the state the list opens with, and the first read reconciles
   // behind them instead of from a skeleton. Used once: the mount clears it.
@@ -289,7 +291,7 @@ export default function SupplierInvoicesPage() {
   const loadSeq = useRef(0)
   // The whole register on screen is a complete read with none on its way:
   // false from the start of a read until the whole register lands. Only then
-  // does opening a row keep the list (supplierInvoiceListLastRead).
+  // is the list kept on the way to one of its invoices (supplierInvoiceListLastRead).
   const wholeReadOnScreen = useRef(lastRead !== null)
   // ?tab= opens a status tab directly: the Att göra row and the byrå client
   // list link to Att betala (to_pay) and the attest queue (registered).
@@ -616,9 +618,7 @@ export default function SupplierInvoicesPage() {
 
   // Detail-pager context: the list as rendered (filtered + sectioned +
   // sorted), written when the user navigates into a row. The list's own
-  // address rides along for the invoice's link back here, and the list as it
-  // stands is kept for the way back (supplierInvoiceListLastRead): only the
-  // whole register with no read on its way.
+  // address rides along for the invoice's link back here.
   const rememberListContext = () => {
     // A search still resting reaches the address before the row's navigation.
     flushListAddress()
@@ -626,10 +626,27 @@ export default function SupplierInvoicesPage() {
       ids: orderedInvoices.map((inv) => inv.id),
       href: listHref,
     })
-    if (company && wholeReadOnScreen.current && !isLoading && !loadFailed && !historyPending) {
-      supplierInvoiceListLastRead.set(lastReadKey(company.id), { invoices, payeeMarkers })
-    }
   }
+
+  // The list as it stands, for the way back (supplierInvoiceListLastRead):
+  // only the whole register with no read on its way. Taken when the list
+  // unmounts, and kept only when the address it left for is one of its
+  // invoices: a row opened in a new tab, or a navigation that never happens,
+  // keeps nothing.
+  const listAsItStands = useRef<() => { key: string; read: SupplierInvoiceListLastRead } | null>(() => null)
+  useEffect(() => {
+    listAsItStands.current = () => {
+      if (!company || !wholeReadOnScreen.current || isLoading || loadFailed || historyPending) return null
+      return { key: lastReadKey(company.id), read: { invoices, payeeMarkers } }
+    }
+  })
+  useEffect(
+    () => () => {
+      const kept = isRecordPath(window.location.pathname, SUPPLIER_INVOICE_RECORD_BASE) ? listAsItStands.current() : null
+      if (kept) supplierInvoiceListLastRead.set(kept.key, kept.read)
+    },
+    [],
+  )
 
   // Each segment's count, over every year (the rows follow the sidebar's year).
   const segmentCounts = Object.fromEntries(

@@ -5,9 +5,11 @@
  * skeleton.
  *
  * Only while nothing changed:
- *   - the list keeps its rows when a row is opened, from a complete read with
- *     no read on its way, and its next mount takes them and clears the store,
- *     so they are used once;
+ *   - the list keeps its rows when it is left for one of its records
+ *     (isRecordPath), from a complete read with no read on its way, and its
+ *     next mount takes them and clears the store, so they are used once; a
+ *     row opened in a new tab, or a navigation that never happens, keeps
+ *     nothing;
  *   - a record page clears it when it changes its record (its re-read of the
  *     record on screen, and every write that does not re-read), and when it
  *     is left for anything but its list or another of its records
@@ -61,6 +63,12 @@ export function lastReadKey(companyId: string, ...scope: string[]): string {
   return JSON.stringify([companyId, ...scope])
 }
 
+/** Whether `pathname` is one record of a list (`recordBase`/<id>), not one of its other pages. */
+export function isRecordPath(pathname: string, recordBase: string): boolean {
+  const prefix = `${recordBase}/`
+  return pathname.startsWith(prefix) && isUuid(pathname.slice(prefix.length))
+}
+
 /**
  * Whether a record page left for `pathname` keeps its list's last read: only
  * for the list itself (`listPaths`) or another of its records
@@ -69,7 +77,5 @@ export function lastReadKey(companyId: string, ...scope: string[]): string {
  * change that the remembered rows do not hold.
  */
 export function keepsLastRead(pathname: string, listPaths: readonly string[], recordBase: string): boolean {
-  if (listPaths.includes(pathname)) return true
-  const prefix = `${recordBase}/`
-  return pathname.startsWith(prefix) && isUuid(pathname.slice(prefix.length))
+  return listPaths.includes(pathname) || isRecordPath(pathname, recordBase)
 }

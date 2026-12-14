@@ -107,10 +107,12 @@ import {
 } from '@/lib/invoices/rot-rut-list-status'
 import { listContextKey, writeListContext } from '@/lib/navigation/list-context'
 import { listSortKeys, readListSearch, readListSort } from '@/lib/navigation/list-view-query'
-import { lastReadKey } from '@/lib/lists/last-read'
+import { isRecordPath, lastReadKey } from '@/lib/lists/last-read'
 import {
+  INVOICE_RECORD_BASE,
   invoiceListLastRead,
   type InvoiceListCollectionCase,
+  type InvoiceListLastRead,
   type InvoiceListRegisterFacts,
 } from '@/lib/invoices/invoice-list-last-read'
 import { useListViewAddress } from '@/lib/hooks/use-list-view-address'
@@ -279,8 +281,8 @@ export default function InvoicesPage() {
   const { period: fyPeriod, ready: fyReady } = useFiscalScope()
   // The rows are read for this scope: the chosen fiscal year, or every year.
   const scopeKey = fyPeriod ? `${fyPeriod.period_start}..${fyPeriod.period_end}` : 'all'
-  // The list as it stood when one of its rows was opened, for the same
-  // company, kind and year, while nothing has changed since
+  // The list as it stood when it was left for one of its invoices, for the
+  // same company, kind and year, while nothing has changed since
   // (lib/invoices/invoice-list-last-read.ts): its rows, chips and company
   // facts are the state the list opens with, and the first read reconciles
   // behind them instead of from a skeleton. Used once: the mount clears it.
@@ -940,9 +942,7 @@ export default function InvoicesPage() {
 
   // Detail-pager context: the FULL grouped list (not the visible slice), so
   // prev/next on the detail page can walk past the paging boundary. The
-  // list's own address rides along for the invoice's link back here, and the
-  // list as it stands is kept for the way back (invoiceListLastRead): only a
-  // complete read with none on its way, under the scope it was read for.
+  // list's own address rides along for the invoice's link back here.
   const rememberListContext = () => {
     // A search still resting reaches the address before the row's navigation.
     flushListAddress()
@@ -950,17 +950,31 @@ export default function InvoicesPage() {
       ids: flatRows.map((entry) => entry.row.id),
       href: listHref,
     })
-    const readFor = rowsReadFor.current
-    if (company && readFor && !isLoading && !loadFailed && olderRows === null) {
-      invoiceListLastRead.set(lastReadKey(company.id, variant, readFor), {
-        invoices,
-        peppolFailedIds,
-        collectionCases,
-        collectionAttention,
-        registerFacts,
-      })
-    }
   }
+
+  // The list as it stands, for the way back (invoiceListLastRead): only a
+  // complete read with none on its way, under the scope it was read for.
+  // Taken when the list unmounts, and kept only when the address it left for
+  // is one of its invoices: a row opened in a new tab, or a navigation that
+  // never happens, keeps nothing.
+  const listAsItStands = useRef<() => { key: string; read: InvoiceListLastRead } | null>(() => null)
+  useEffect(() => {
+    listAsItStands.current = () => {
+      const readFor = rowsReadFor.current
+      if (!company || !readFor || isLoading || loadFailed || olderRows !== null) return null
+      return {
+        key: lastReadKey(company.id, variant, readFor),
+        read: { invoices, peppolFailedIds, collectionCases, collectionAttention, registerFacts },
+      }
+    }
+  })
+  useEffect(
+    () => () => {
+      const kept = isRecordPath(window.location.pathname, INVOICE_RECORD_BASE) ? listAsItStands.current() : null
+      if (kept) invoiceListLastRead.set(kept.key, kept.read)
+    },
+    [],
+  )
 
   const tabCounts = useMemo(() => {
     const counts = Object.fromEntries(listTabs.map((tab) => [tab, 0])) as Record<ListTab, number>
