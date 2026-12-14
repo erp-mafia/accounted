@@ -263,12 +263,17 @@ export async function checkDocumentLink(
  * whether the caller named one; the MCP doors pass true, since a document an
  * agent uploads always gets an inbox item, while a document uploaded straight
  * to the archive has none and is the normal case on v1 and the dashboard.
+ *
+ * `linkBasis`: why the document is the verifikat's underlag. Defaults to the
+ * caller having named the verifikat (user_confirmed); a link the system
+ * derived without a person naming it (a receipt a later export brought to a
+ * booked card expense) passes system_derived.
  */
 export async function linkDocumentToVoucher(
   supabase: SupabaseClient,
   companyId: string,
   input: LinkDocumentInput,
-  options: { dryRun?: boolean; expectInboxItem?: boolean; userId?: string } = {},
+  options: { dryRun?: boolean; expectInboxItem?: boolean; userId?: string; linkBasis?: LinkBasisColumns } = {},
 ): Promise<LinkDocumentResult> {
   const check = await checkDocumentLink(supabase, companyId, input)
   if (!check.ok) {
@@ -279,7 +284,7 @@ export async function linkDocumentToVoucher(
         return { ok: true, dryRun: true, target: copyCheck.target, copy_of_document_id: input.document_id }
       }
       if (!options.userId) throw new Error('document link: a copy needs the acting user')
-      const copied = await linkDocumentCopyToVoucher(supabase, companyId, options.userId, input)
+      const copied = await linkDocumentCopyToVoucher(supabase, companyId, options.userId, input, { linkBasis: options.linkBasis })
       if (!copied.ok) return copied
       return {
         ok: true,
@@ -300,7 +305,7 @@ export async function linkDocumentToVoucher(
     input.journal_entry_id,
     // The caller named this verifikat for this document; the request scope
     // says whether a person approved it or a client asserted it.
-    linkBasisColumns('user_confirmed'),
+    options.linkBasis ?? linkBasisColumns('user_confirmed'),
     input.journal_entry_line_id ?? undefined,
   )
   // Best effort: the link is committed and is the legally relevant write.

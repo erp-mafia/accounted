@@ -9,9 +9,12 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
   SIE_DELETE_BLOCK_CODE,
+  SPEND_ITEM_DELETE_BLOCK_CODE,
   isUndoneSieImport,
   readSieDeleteBlock,
+  readSpendItemDeleteBlock,
   sieDeleteBlockFromDbError,
+  spendItemDeleteBlockOf,
 } from '../voucher-delete-guard'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -144,5 +147,44 @@ describe('the registered refusals', () => {
         message: 'Voucher of an undone SIE import cannot be restored; its storno must stay',
       }),
     )
+  })
+})
+
+// A card expense's verifikat (migration 20261214161513): the rule lives in
+// spend_item_entry_delete_refusal, which delete_last_voucher raises by and
+// the verifikat page reads, so the page offers no delete the database refuses.
+describe('readSpendItemDeleteBlock', () => {
+  beforeEach(() => reset())
+
+  it('reads the rule delete_last_voucher raises by, for the company and the verifikat', async () => {
+    enqueue({ data: 'JOURNAL_ENTRY_DELETE_SPEND_ITEM_LINK' })
+    await expect(readSpendItemDeleteBlock(client, 'company-1', 'je-1')).resolves.toBe('spend_item_link')
+    expect(supabase.rpc).toHaveBeenLastCalledWith('spend_item_entry_delete_refusal', { p_company_id: 'company-1', p_entry_id: 'je-1' })
+    enqueue({ data: 'JOURNAL_ENTRY_DELETE_SPEND_ITEM_STORNO' })
+    await expect(readSpendItemDeleteBlock(client, 'company-1', 'je-1')).resolves.toBe('spend_item_storno')
+    enqueue({ data: null })
+    await expect(readSpendItemDeleteBlock(client, 'company-1', 'je-1')).resolves.toBeNull()
+  })
+
+  it('throws when the rule cannot be read, so each door chooses how it fails', async () => {
+    enqueue({ error: { code: '08006', message: 'connection reset' } })
+    await expect(readSpendItemDeleteBlock(client, 'company-1', 'je-1')).rejects.toThrow('connection reset')
+  })
+})
+
+describe('the card expense refusals', () => {
+  it('are registered 409s the raised name maps to, and the storno one keeps the storno', () => {
+    const link = getErrorEntry(SPEND_ITEM_DELETE_BLOCK_CODE.spend_item_link)
+    const storno = getErrorEntry(SPEND_ITEM_DELETE_BLOCK_CODE.spend_item_storno)
+    expect(link?.httpStatus).toBe(409)
+    expect(storno?.httpStatus).toBe(409)
+    expect(getErrorMessage({ code: 'PT409', message: 'JOURNAL_ENTRY_DELETE_SPEND_ITEM_LINK' })).toBe(link?.message_sv)
+    expect(getErrorMessage({ code: 'PT409', message: 'JOURNAL_ENTRY_DELETE_SPEND_ITEM_STORNO' })).toBe(storno?.message_sv)
+    // A storno is never reversed: the way out is the verifikat the expense is linked to.
+    expect(storno?.message_sv).toContain('Stornot står kvar')
+    expect(storno?.message_sv).not.toContain('Återför det med storno')
+    expect(spendItemDeleteBlockOf('JOURNAL_ENTRY_DELETE_SPEND_ITEM_STORNO')).toBe('spend_item_storno')
+    expect(spendItemDeleteBlockOf('JOURNAL_ENTRY_DELETE_K3_TRANSITION')).toBeNull()
+    expect(spendItemDeleteBlockOf(null)).toBeNull()
   })
 })

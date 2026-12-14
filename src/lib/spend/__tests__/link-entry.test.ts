@@ -27,7 +27,7 @@ vi.mock('@/lib/documents/link-document', () => ({
   linkDocumentToVoucher: h.linkDocumentToVoucher,
 }))
 
-import { linkSpendItemToVoucher, listSpendVoucherCandidates, readSpendItemLinkState } from '../link-entry'
+import { linkLateSpendReceipts, linkSpendItemToVoucher, listSpendVoucherCandidates, readSpendItemLinkState, spendItemTakesLink } from '../link-entry'
 
 const COMPANY = 'company-1'
 const SHA = 'a'.repeat(64)
@@ -278,6 +278,33 @@ describe('linkSpendItemToVoucher', () => {
     expect(await linkSpendItemToVoucher(ctx(), { item_id: 'item-1', journal_entry_id: ENTRY })).toEqual({ ok: false, code: 'SPEND_READ_FAILED' })
   })
 
+  it('makes a receipt a later export brought while the link was written underlag too', async () => {
+    h.adminRpc.mockImplementation(async () => {
+      // The sync stores the receipt on the released expense just before the write commits.
+      h.db.tables.spend_items[0].document_ids = ['doc-1', 'doc-late']
+      h.db.tables.document_attachments.push({ id: 'doc-late', company_id: COMPANY, journal_entry_id: null, sha256_hash: 'e'.repeat(64), link_struck_at: null, is_current_version: true })
+      return { data: [{ outcome: 'linked', released_entry_id: null, storno_entry_id: null }], error: null }
+    })
+    const outcome = await linkSpendItemToVoucher(ctx(), { item_id: 'item-1', journal_entry_id: ENTRY })
+    expect(outcome).toMatchObject({ ok: true, data: { linked_documents: 2 } })
+    expect(outcome).not.toHaveProperty('warnings')
+    expect(h.linkDocumentToVoucher.mock.calls.map((call) => call[2])).toEqual([
+      { document_id: 'doc-1', journal_entry_id: ENTRY, copy: false },
+      { document_id: 'doc-late', journal_entry_id: ENTRY, copy: false },
+    ])
+  })
+
+  it('says so when a receipt a later export brought during the write cannot become underlag', async () => {
+    h.adminRpc.mockImplementation(async () => {
+      h.db.tables.spend_items[0].document_ids = ['doc-1', 'doc-held']
+      h.db.tables.document_attachments.push({ id: 'doc-held', company_id: COMPANY, journal_entry_id: 'je-other', sha256_hash: 'e'.repeat(64), link_struck_at: null, is_current_version: true })
+      return { data: [{ outcome: 'linked', released_entry_id: null, storno_entry_id: null }], error: null }
+    })
+    const outcome = await linkSpendItemToVoucher(ctx(), { item_id: 'item-1', journal_entry_id: ENTRY })
+    expect(outcome).toMatchObject({ ok: true, data: { linked_documents: 1 }, warnings: [{ code: 'SPEND_ITEM_RECEIPT_NOT_LINKED' }] })
+    expect(h.linkDocumentToVoucher).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps the link and says so when a receipt cannot become underlag after it', async () => {
     h.db.tables.spend_items[0] = item({ document_ids: ['doc-1', 'doc-gone'] })
     h.linkDocumentToVoucher.mockRejectedValue(new Error('trigger refused'))
@@ -287,6 +314,60 @@ describe('linkSpendItemToVoucher', () => {
       data: { linked_documents: 0 },
       warnings: [{ code: 'SPEND_ITEM_RECEIPT_NOT_LINKED' }],
     })
+  })
+})
+
+describe('linkLateSpendReceipts', () => {
+  const late = (documentIds: string[]) =>
+    linkLateSpendReceipts(h.db.client as never, COMPANY, { itemId: 'item-1', entryId: ENTRY, documentIds, userId: 'user-owner' }, log)
+
+  it('makes the receipts the verifikat’s underlag as the system derived them, not as a person named it', async () => {
+    expect(await late(['doc-1'])).toBe('taken')
+    expect(h.linkDocumentToVoucher).toHaveBeenCalledWith(
+      h.db.client,
+      COMPANY,
+      { document_id: 'doc-1', journal_entry_id: ENTRY, copy: false },
+      { userId: 'user-owner', linkBasis: expect.objectContaining({ link_basis: 'system_derived' }) },
+    )
+  })
+
+  it('leaves a receipt the verifikat already holds as it is', async () => {
+    h.db.tables.document_attachments[0].journal_entry_id = ENTRY
+    expect(await late(['doc-1'])).toBe('taken')
+    expect(h.linkDocumentToVoucher).not.toHaveBeenCalled()
+  })
+
+  it('answers refused, linking nothing, when a receipt is another verifikat’s or the period takes no underlag', async () => {
+    h.db.tables.document_attachments[0].journal_entry_id = 'je-other'
+    expect(await late(['doc-1'])).toBe('refused')
+    h.db.tables.document_attachments[0].journal_entry_id = null
+    h.checkDocumentLink.mockResolvedValue({ ok: false, code: 'PERIOD_LOCKED', details: { period: { period_start: '2026-01-01' } } })
+    expect(await late(['doc-1'])).toBe('refused')
+    expect(h.linkDocumentToVoucher).not.toHaveBeenCalled()
+  })
+
+  it('answers refused when the link path refuses the receipt', async () => {
+    h.linkDocumentToVoucher.mockResolvedValue({ ok: false, code: 'DOC_LINK_ALREADY_LINKED' })
+    expect(await late(['doc-1'])).toBe('refused')
+  })
+
+  // A failure decides nothing: the sync leaves the export unanswered and links on the next delivery.
+  it('answers failed, not refused, when a read or the link write fails', async () => {
+    h.linkDocumentToVoucher.mockRejectedValue(new Error('connection reset'))
+    expect(await late(['doc-1'])).toBe('failed')
+    h.checkDocumentLink.mockRejectedValue(new Error('connection reset'))
+    expect(await late(['doc-1'])).toBe('failed')
+  })
+})
+
+describe('spendItemTakesLink', () => {
+  it('says whether the rules let the expense take a link now, and that nothing is decided when they cannot be read', async () => {
+    expect(await spendItemTakesLink(h.db.client as never, COMPANY, 'item-1', log)).toBe('taken')
+    h.db.rpcs.spend_item_link_verdict = verdict({ verdict: 'already_booked' })
+    expect(await spendItemTakesLink(h.db.client as never, COMPANY, 'item-1', log)).toBe('refused')
+    h.db.rpcs.spend_item_link_verdict = () => ({ data: null, error: { code: '57014', message: 'timeout' } })
+    expect(await spendItemTakesLink(h.db.client as never, COMPANY, 'item-1', log)).toBe('failed')
+    expect(h.db.rpcCalls.at(-1)).toEqual({ fn: 'spend_item_link_verdict', args: { p_company_id: COMPANY, p_item_id: 'item-1', p_entry_id: null } })
   })
 })
 
@@ -348,7 +429,7 @@ describe('readSpendItemLinkState', () => {
       storno_entry_id: 'je-storno',
       entry: { id: RELEASED, status: 'reversed', voucher_series: 'A', voucher_number: 12, source_type: 'spend_item' },
     })
-    // A deleted link: the release is shown from the Kortköp verifikat.
+    // No link: the release is shown from the Kortköp verifikat.
     expect(await readSpendItemLinkState(h.db.client as never, COMPANY, { id: 'item-1', journal_entry_id: null })).toMatchObject({
       released_entry_id: RELEASED,
       entry: { id: RELEASED, status: 'reversed' },

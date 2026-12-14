@@ -10910,6 +10910,8 @@
     "delete_blocked_sie_batch": "Verifikat från en SIE-import raderas inte ett och ett. Rätta verifikatet, eller ångra hela importen under Importera/Exportera > Importhistorik.",
     "delete_blocked_sie_undo_storno": "Makuleringen hör till en ångrad SIE-import och kan inte raderas, eftersom importens verifikat då blir aktiva igen. Importera filen på nytt under Importera/Exportera.",
     "delete_blocked_k3_transition": "Verifikatet bokför övergången till K3 och raderas inte. Återför det med storno i stället: då öppnas övergången igen och kan bokföras på nytt under Bokslut.",
+    "delete_blocked_spend_item_link": "Verifikatet bokför en kortutgift i Kortköp och raderas inte. Återför det med storno i stället: då kan utgiften kopplas till ett verifikat som bokförs efter stornot.",
+    "delete_blocked_spend_item_storno": "Stornot frigjorde en kortutgift i Kortköp och raderas inte, eftersom det återförda verifikatet då skulle bokföra utgiften en gång till. Är utgiften fel bokförd, återför verifikatet som utgiften är kopplad till.",
     "copy_entry": "Kopiera verifikat",
     "download_pdf": "Ladda ner PDF",
     "toast_pdf_failed": "Kunde inte skapa PDF:en",

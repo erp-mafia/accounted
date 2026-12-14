@@ -14624,6 +14624,41 @@ const DB_CONFLICTS = {
       tool: 'gnubok_reverse_journal_entry',
     },
   },
+  // 20261214161513 (delete_last_voucher, by spend_item_entry_delete_refusal):
+  // the verifikat a card expense is linked to, once the expense was booked
+  // before it. Deleted, it left the expense linked to nothing while what
+  // booked it before still stood. A storno (BFL 5 kap. 5 §) corrects it; the
+  // voucher DELETE route answers this code as a 409, and the verifikat page
+  // offers no delete (the chain route reads the same rule).
+  JOURNAL_ENTRY_DELETE_SPEND_ITEM_LINK: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikatet bokför en kortutgift i Kortköp och kan inte raderas. Återför det med storno i stället. Då kan utgiften kopplas till ett verifikat som bokförs efter stornot.',
+    message_en:
+      'This voucher books a card expense in Card spend and cannot be deleted. Reverse it (storno) instead. The expense can then be linked to a voucher booked after the storno.',
+    remediation: {
+      description:
+        'The voucher a card expense is linked to, once the expense was booked before it, is corrected by storno, never deleted (BFL 5 kap. 5 §). Reverse it with gnubok_reverse_journal_entry: the card expense can then be linked to a voucher booked after the storno.',
+      tool: 'gnubok_reverse_journal_entry',
+    },
+  },
+  // 20261214161513, as above: a storno of a verifikat that released a card
+  // expense. Deleted, it posted the released verifikat again beside the one
+  // that books the expense now. A storno is never reversed, so it stays, and
+  // a wrong booking is corrected by a storno of the verifikat the expense is
+  // linked to.
+  JOURNAL_ENTRY_DELETE_SPEND_ITEM_STORNO: {
+    httpStatus: 409,
+    message_sv:
+      'Stornot frigjorde en kortutgift i Kortköp och kan inte raderas, eftersom det återförda verifikatet då skulle bokföra utgiften en gång till. Stornot står kvar. Är utgiften fel bokförd, återför verifikatet som utgiften är kopplad till.',
+    message_en:
+      'This storno released a card expense in Card spend and cannot be deleted, because the reversed voucher would then book the expense a second time. The storno stays. If the expense is booked wrong, reverse the voucher the expense is linked to.',
+    remediation: {
+      description:
+        'A storno of a voucher that released a card expense stays (BFL 5 kap. 5 §), and a storno is never reversed. To correct how the expense is booked, reverse the voucher the expense is linked to now with gnubok_reverse_journal_entry; the expense can then be linked to a voucher booked after that storno.',
+      tool: 'gnubok_reverse_journal_entry',
+    },
+  },
   // 20261210142317 (correct_entry_metadata, correct_entry_lines_inline): the
   // same verifikat keeps its date (booked on the transition date, K3 35.7) and the
   // lines commit_k3_transition booked. The inline rättelse doors

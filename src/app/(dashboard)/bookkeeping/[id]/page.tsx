@@ -79,7 +79,7 @@ import type { UnderlagReference } from '@/lib/core/bookkeeping/journal-entry-ref
 import type { VoucherOwner } from '@/lib/core/bookkeeping/voucher-owner'
 import { OwnedVoucherActionDialog } from '@/components/bookkeeping/OwnedVoucherActionDialog'
 import { useReverseJournalEntry } from '@/components/bookkeeping/use-reverse-journal-entry'
-import type { SieDeleteBlock } from '@/lib/core/bookkeeping/voucher-delete-guard'
+import type { SieDeleteBlock, SpendItemDeleteBlock } from '@/lib/core/bookkeeping/voucher-delete-guard'
 import { correctionPaths } from '@/lib/core/bookkeeping/correction-paths'
 import { draftVoucherPreviewer } from '@/lib/bookkeeping/draft-voucher-preview'
 import { DetailPageSkeleton } from '@/components/common/DetailPageSkeleton'
@@ -199,6 +199,11 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
   // its date and never deletes it, so neither is offered, only its text and
   // the storno that opens the transition again.
   const [k3TransitionVoucher, setK3TransitionVoucher] = useState(false)
+  // A card expense's verifikat the database refuses to delete (the chain
+  // route reads spend_item_entry_delete_refusal): the one a card expense is
+  // linked to, corrected by storno, or a storno that released one, which
+  // stays. No "Radera verifikat" then, only what to do instead.
+  const [spendItemDeleteBlock, setSpendItemDeleteBlock] = useState<SpendItemDeleteBlock | null>(null)
   const [attachmentCount, setAttachmentCount] = useState(0)
   const [attachmentsRead, setAttachmentsRead] = useState(false)
   const onAttachmentsRead = useCallback(() => setAttachmentsRead(true), [])
@@ -267,6 +272,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
       setIsLastInSeries(data.is_last_in_series ?? false)
       setDeleteBlock(data.delete_block ?? null)
       setK3TransitionVoucher(data.k3_transition_voucher === true)
+      setSpendItemDeleteBlock(data.spend_item_delete_block ?? null)
       // Period lock state for the entry's date, best-effort and not awaited
       // (the page paints without it): the endpoint fails closed (a lookup
       // failure reads as 'locked'), and a missing answer offers only the
@@ -674,7 +680,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
   const showActions = entry.status === 'posted' || entry.status === 'draft'
   const pdfOffered = entry.status !== 'draft' && !!entry.voucher_number
   const deleteOffered = showActions && (entry.status === 'draft' || isLastInSeries)
-  const showDelete = deleteOffered && !deleteBlock && !k3TransitionVoucher
+  const showDelete = deleteOffered && !deleteBlock && !k3TransitionVoucher && !spendItemDeleteBlock
   // A year closed with a year-end closing takes no write (crm#1290): the
   // group says so and how to reopen it, beside the one path that still books.
   const yearClosed = periodStatus === 'closed'
@@ -897,6 +903,16 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
                       <DropdownMenuSeparator />
                       <p className="max-w-64 px-2 py-1.5 text-xs text-muted-foreground">
                         {t('delete_blocked_k3_transition')}
+                      </p>
+                    </>
+                  )}
+                  {deleteOffered && spendItemDeleteBlock && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <p className="max-w-64 px-2 py-1.5 text-xs text-muted-foreground">
+                        {spendItemDeleteBlock === 'spend_item_link'
+                          ? t('delete_blocked_spend_item_link')
+                          : t('delete_blocked_spend_item_storno')}
                       </p>
                     </>
                   )}

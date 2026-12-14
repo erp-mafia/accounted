@@ -14,7 +14,8 @@ const mocks = vi.hoisted(() => ({
   safeFetch: vi.fn(),
   readBodyWithCap: vi.fn(),
   uploadDocument: vi.fn(),
-  linkDocumentToVoucher: vi.fn(),
+  linkLateSpendReceipts: vi.fn(),
+  spendItemTakesLink: vi.fn(),
   ackMax: { value: null as number | null },
 }))
 
@@ -42,9 +43,12 @@ vi.mock('@/lib/http/safe-fetch', async (importOriginal) => ({
   safeFetch: mocks.safeFetch,
   readBodyWithCap: mocks.readBodyWithCap,
 }))
-vi.mock('@/lib/documents/link-document', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/documents/link-document')>()),
-  linkDocumentToVoucher: mocks.linkDocumentToVoucher,
+// The receipts' own rules are link-entry's (its tests); here which verifikat
+// the sync hands them to, and what it does with the answer.
+vi.mock('../link-entry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../link-entry')>()),
+  linkLateSpendReceipts: mocks.linkLateSpendReceipts,
+  spendItemTakesLink: mocks.spendItemTakesLink,
 }))
 vi.mock('@/lib/core/documents/document-service', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/core/documents/document-service')>()),
@@ -269,7 +273,8 @@ beforeEach(() => {
   mocks.readBodyWithCap.mockImplementation(async (res: Response) => Buffer.from(await res.arrayBuffer()))
   let next = 0
   mocks.uploadDocument.mockImplementation(async () => ({ id: `doc-${++next}` }))
-  mocks.linkDocumentToVoucher.mockResolvedValue({ ok: true })
+  mocks.linkLateSpendReceipts.mockResolvedValue('taken')
+  mocks.spendItemTakesLink.mockResolvedValue('taken')
 })
 
 afterEach(() => {
@@ -424,40 +429,137 @@ describe('syncSpendConnection: receiving expenses', () => {
   describe('a receipt that arrives after the expense was booked without one', () => {
     // The model as stored when it was received without its receipt.
     const { raw: _raw, exportRef: _exportRef, ...model } = purchase('exp-1', { files: [], issues: [{ code: 'receipt_missing', message: 'Kvitto saknas' }] as never })
-    const booked = (entryStatus = 'posted') => {
-      const db = seed({ items: [storedItem({ journal_entry_id: 'je-1', status: 'booked', document_ids: [], expense: model })] })
-      db.tables.journal_entries = [{ id: 'je-1', company_id: COMPANY, status: entryStatus }]
+    const booked = (entries: Array<Record<string, unknown>> = [{ id: 'je-1', company_id: COMPANY, status: 'posted' }], item: Record<string, unknown> = {}) => {
+      const db = seed({ items: [storedItem({ journal_entry_id: 'je-1', status: 'booked', document_ids: [], expense: model, ...item })] })
+      db.tables.journal_entries = entries
       return db
     }
     const withReceipt = (overrides: Partial<SpendExpense> = {}) =>
       purchase('exp-1', { batchRef: 'batch-2', raw: { contentType: 'application/json', body: '{"v":2}', sha256: sha('b') }, ...overrides })
+    const lateLink = (entryId: string) => [expect.anything(), COMPANY, { itemId: 'item-1', entryId, documentIds: ['doc-1'], userId: USER }, log]
 
-    it('stores it with the expense and links it as underlag of the verifikat, without flagging a change', async () => {
+    it('stores it with the expense and makes it the underlag of the verifikat, without flagging a change', async () => {
       const db = booked()
       const c = connect({ pages: [page([withReceipt()])] })
       const result = await run(db, c)
 
       expect(result).toMatchObject({ received: 1, changedAfterBooking: 0 })
       expect(db.tables.spend_items[0]).toMatchObject({ document_ids: ['doc-1'], raw_sha256: sha('a'), changed_after_booking: false, latest_raw_sha256: sha('b') })
-      expect(mocks.linkDocumentToVoucher).toHaveBeenCalledWith(expect.anything(), COMPANY, { document_id: 'doc-1', journal_entry_id: 'je-1' }, { userId: USER })
+      expect(mocks.linkLateSpendReceipts).toHaveBeenCalledWith(...lateLink('je-1'))
       expect((c.of('/acknowledge')[0].body.results as SpendAckResult[])[0]).toMatchObject({ outcome: 'received', ledgerRef: 'item-1' })
     })
 
-    it('still flags the expense when the export changed more than its receipt', async () => {
+    it('takes nothing from an export that changed more than its receipt, and flags it', async () => {
       const db = booked()
       const result = await run(db, connect({ pages: [page([withReceipt({ amount: 150 })])] }))
 
       expect(result).toMatchObject({ received: 1, changedAfterBooking: 1 })
-      expect(db.tables.spend_items[0]).toMatchObject({ document_ids: ['doc-1'], amount: 125, changed_after_booking: true })
-      expect(mocks.linkDocumentToVoucher).toHaveBeenCalledTimes(1)
+      expect(db.tables.spend_items[0]).toMatchObject({ document_ids: [], amount: 125, changed_after_booking: true, latest_raw_sha256: sha('b') })
+      expect(mocks.uploadDocument).not.toHaveBeenCalled()
+      expect(mocks.linkLateSpendReceipts).not.toHaveBeenCalled()
     })
 
-    it('keeps the receipt with the expense when a storno reversed the verifikat: it waits for the next link', async () => {
-      const db = booked('reversed')
+    it('takes the export it took once when it comes again, without a flag: a lost reply or a failed mark', async () => {
+      const db = booked()
       await run(db, connect({ pages: [page([withReceipt()])] }))
+      const again = await run(db, connect({ pages: [page([withReceipt()])] }))
 
-      expect(db.tables.spend_items[0]).toMatchObject({ document_ids: ['doc-1'] })
-      expect(mocks.linkDocumentToVoucher).not.toHaveBeenCalled()
+      expect(again).toMatchObject({ received: 1, changedAfterBooking: 0 })
+      expect(db.tables.spend_items[0]).toMatchObject({ document_ids: ['doc-1'], changed_after_booking: false, latest_raw_sha256: sha('b') })
+      expect(mocks.uploadDocument).toHaveBeenCalledTimes(1)
+      expect(mocks.linkLateSpendReceipts).toHaveBeenCalledTimes(1)
+    })
+
+    it('makes it the underlag of the rättelse that took the reversed verifikat’s place', async () => {
+      const db = booked([
+        { id: 'je-1', company_id: COMPANY, status: 'reversed' },
+        { id: 'je-2', company_id: COMPANY, status: 'posted', correction_of_id: 'je-1' },
+      ])
+      const result = await run(db, connect({ pages: [page([withReceipt()])] }))
+
+      expect(result).toMatchObject({ received: 1, changedAfterBooking: 0 })
+      expect(mocks.linkLateSpendReceipts).toHaveBeenCalledWith(...lateLink('je-2'))
+      expect(db.tables.spend_items[0]).toMatchObject({ document_ids: ['doc-1'], changed_after_booking: false })
+    })
+
+    it('flags the expense, receipt kept, when a rule keeps the receipt off the verifikat', async () => {
+      mocks.linkLateSpendReceipts.mockResolvedValue('refused')
+      const db = booked()
+      const result = await run(db, connect({ pages: [page([withReceipt()])] }))
+
+      expect(result).toMatchObject({ received: 1, changedAfterBooking: 1 })
+      expect(db.tables.spend_items[0]).toMatchObject({ document_ids: ['doc-1'], changed_after_booking: true, latest_raw_sha256: sha('b') })
+    })
+
+    it('leaves the expense unanswered when a read or the link write fails, and takes the receipt on the next delivery', async () => {
+      // The same file of the same expense is the same document (its idempotency key).
+      const byKey = new Map<string, string>()
+      mocks.uploadDocument.mockImplementation(async (...args: unknown[]) => {
+        const key = (args[4] as { idempotency_key: string }).idempotency_key
+        if (!byKey.has(key)) byKey.set(key, `doc-${byKey.size + 1}`)
+        return { id: byKey.get(key) }
+      })
+      mocks.linkLateSpendReceipts.mockResolvedValueOnce('failed')
+      const db = booked()
+      const c = connect({ pages: [page([withReceipt()])] })
+      const result = await run(db, c)
+
+      // Nothing decided and nothing recorded: no flag, and the answer is not taken.
+      expect(result).toMatchObject({ received: 0, deferred: 1, changedAfterBooking: 0 })
+      expect(db.tables.spend_items[0]).toMatchObject({ document_ids: [], changed_after_booking: false, latest_raw_sha256: null })
+      expect(c.of('/acknowledge')).toEqual([])
+
+      const again = await run(db, connect({ pages: [page([withReceipt()])] }))
+      expect(again).toMatchObject({ received: 1, changedAfterBooking: 0 })
+      expect(mocks.linkLateSpendReceipts).toHaveBeenCalledTimes(2)
+      expect(mocks.linkLateSpendReceipts).toHaveBeenLastCalledWith(...lateLink('je-1'))
+      expect(db.tables.spend_items[0]).toMatchObject({ document_ids: ['doc-1'], changed_after_booking: false, latest_raw_sha256: sha('b') })
+    })
+
+    it('leaves a released expense unanswered when its link rules cannot be read', async () => {
+      mocks.spendItemTakesLink.mockResolvedValueOnce('failed')
+      const db = booked([{ id: 'je-1', company_id: COMPANY, status: 'reversed' }])
+      const result = await run(db, connect({ pages: [page([withReceipt()])] }))
+
+      expect(result).toMatchObject({ received: 0, deferred: 1, changedAfterBooking: 0 })
+      expect(db.tables.spend_items[0]).toMatchObject({ document_ids: [], changed_after_booking: false, latest_raw_sha256: null })
+    })
+
+    it('keeps the receipt for the next link when a storno released the expense, and flags it when it may take none', async () => {
+      const db = booked([{ id: 'je-1', company_id: COMPANY, status: 'reversed' }])
+      expect(await run(db, connect({ pages: [page([withReceipt()])] }))).toMatchObject({ changedAfterBooking: 0 })
+      expect(db.tables.spend_items[0]).toMatchObject({ document_ids: ['doc-1'], changed_after_booking: false })
+      expect(mocks.spendItemTakesLink).toHaveBeenCalledWith(expect.anything(), COMPANY, 'item-1', log)
+      expect(mocks.linkLateSpendReceipts).not.toHaveBeenCalled()
+
+      mocks.spendItemTakesLink.mockResolvedValue('refused')
+      const stuck = booked([{ id: 'je-1', company_id: COMPANY, status: 'reversed' }])
+      expect(await run(stuck, connect({ pages: [page([withReceipt()])] }))).toMatchObject({ changedAfterBooking: 1 })
+      expect(stuck.tables.spend_items[0]).toMatchObject({ document_ids: [expect.any(String)], changed_after_booking: true })
+    })
+
+    it('reads the expense again when a person links it while the receipt is stored, and gives the receipt to that verifikat', async () => {
+      // The same file of the same expense is the same document (its idempotency key).
+      const byKey = new Map<string, string>()
+      mocks.uploadDocument.mockImplementation(async (...args: unknown[]) => {
+        const key = (args[4] as { idempotency_key: string }).idempotency_key
+        if (!byKey.has(key)) byKey.set(key, `doc-${byKey.size + 1}`)
+        return { id: byKey.get(key) }
+      })
+      const db = booked([
+        { id: 'je-1', company_id: COMPANY, status: 'reversed' },
+        { id: 'je-hand', company_id: COMPANY, status: 'posted' },
+      ])
+      const client = intercept(db, 'spend_items', 'update', (patch) => {
+        if (!('document_ids' in patch)) return false
+        db.tables.spend_items[0].journal_entry_id = 'je-hand'
+        return true
+      })
+      const result = await run(client, connect({ pages: [page([withReceipt()])] }))
+
+      expect(result).toMatchObject({ received: 1, changedAfterBooking: 0 })
+      expect(mocks.linkLateSpendReceipts).toHaveBeenCalledWith(...lateLink('je-hand'))
+      expect(db.tables.spend_items[0]).toMatchObject({ journal_entry_id: 'je-hand', document_ids: ['doc-1'], changed_after_booking: false })
     })
 
     it('leaves the expense unanswered when the receipt cannot be downloaded, and stores nothing', async () => {
@@ -467,8 +569,8 @@ describe('syncSpendConnection: receiving expenses', () => {
       const result = await run(db, c)
 
       expect(result).toMatchObject({ received: 0, deferred: 1 })
-      expect(db.tables.spend_items[0]).toMatchObject({ document_ids: [], changed_after_booking: false })
-      expect(mocks.linkDocumentToVoucher).not.toHaveBeenCalled()
+      expect(db.tables.spend_items[0]).toMatchObject({ document_ids: [], changed_after_booking: false, latest_raw_sha256: null })
+      expect(mocks.linkLateSpendReceipts).not.toHaveBeenCalled()
     })
 
     it('flags it, without storing, when the receipt can never be stored', async () => {
@@ -477,6 +579,36 @@ describe('syncSpendConnection: receiving expenses', () => {
 
       expect(result).toMatchObject({ received: 1, changedAfterBooking: 1 })
       expect(db.tables.spend_items[0]).toMatchObject({ document_ids: [], changed_after_booking: true })
+    })
+  })
+
+  describe('an expense booked though no link names a verifikat', () => {
+    const changed = purchase('exp-1', { amount: 999, raw: { contentType: 'application/json', body: '{"v":3}', sha256: sha('c') } })
+
+    it('keeps the answer its own Kortköp verifikat was booked from, and flags a different one', async () => {
+      const db = seed({ items: [storedItem()] })
+      db.tables.journal_entries = [{ id: 'je-k', company_id: COMPANY, source_type: 'spend_item', source_id: 'item-1', status: 'reversed' }]
+      const result = await run(db, connect({ pages: [page([changed])] }))
+
+      expect(result).toMatchObject({ received: 1, changedAfterBooking: 1 })
+      expect(db.tables.spend_items[0]).toMatchObject({ raw_body: 'original', raw_sha256: sha('a'), amount: 125, changed_after_booking: true, latest_raw_sha256: sha('c') })
+    })
+
+    it('keeps the answer of an expense whose released verifikat is recorded', async () => {
+      const db = seed({ items: [storedItem({ released_entry_ids: ['je-hand'] })] })
+      const result = await run(db, connect({ pages: [page([changed])] }))
+
+      expect(result).toMatchObject({ changedAfterBooking: 1 })
+      expect(db.tables.spend_items[0]).toMatchObject({ raw_sha256: sha('a'), amount: 125, changed_after_booking: true })
+    })
+
+    it('rewrites one whose only Kortköp verifikat is a cancelled draft: nothing was booked from it', async () => {
+      const db = seed({ items: [storedItem()] })
+      db.tables.journal_entries = [{ id: 'je-k', company_id: COMPANY, source_type: 'spend_item', source_id: 'item-1', status: 'cancelled' }]
+      const result = await run(db, connect({ pages: [page([changed])] }))
+
+      expect(result).toMatchObject({ changedAfterBooking: 0 })
+      expect(db.tables.spend_items[0]).toMatchObject({ raw_sha256: sha('c'), amount: 999, changed_after_booking: false })
     })
   })
 

@@ -98,3 +98,48 @@ export function sieDeleteBlockFromDbError(error: { code?: unknown; message?: unk
   if (/undone SIE import cannot be restored/i.test(message)) return 'sie_undo_storno'
   return null
 }
+
+/**
+ * Verifikat "Radera verifikat" refuses for a card expense, by the rule
+ * delete_last_voucher raises them with (spend_item_entry_delete_refusal,
+ * migration 20261214161513; the rule has its home there):
+ *   - 'spend_item_link': the verifikat a card expense is linked to, once
+ *     the expense was booked before it. A storno corrects it;
+ *   - 'spend_item_storno': a storno of a verifikat that released a card
+ *     expense. A storno is never reversed, so it stays, and a wrong booking
+ *     is corrected by a storno of the verifikat the expense is linked to.
+ */
+export type SpendItemDeleteBlock = 'spend_item_link' | 'spend_item_storno'
+
+/** Structured registry code delete_last_voucher raises (PT409) for each block. */
+export const SPEND_ITEM_DELETE_BLOCK_CODE: Record<SpendItemDeleteBlock, string> = {
+  spend_item_link: 'JOURNAL_ENTRY_DELETE_SPEND_ITEM_LINK',
+  spend_item_storno: 'JOURNAL_ENTRY_DELETE_SPEND_ITEM_STORNO',
+}
+
+/** The block a registered refusal name stands for, or null. */
+export function spendItemDeleteBlockOf(code: unknown): SpendItemDeleteBlock | null {
+  for (const [block, registered] of Object.entries(SPEND_ITEM_DELETE_BLOCK_CODE)) {
+    if (code === registered) return block as SpendItemDeleteBlock
+  }
+  return null
+}
+
+/**
+ * Which card expense refusal deleting this posted verifikat would meet, or
+ * null, read with the caller's client and rights, so the verifikat page
+ * offers no delete the database refuses. The database stays the authority.
+ * Throws when the read fails, so each door chooses how it fails.
+ */
+export async function readSpendItemDeleteBlock(
+  supabase: SupabaseClient,
+  companyId: string,
+  entryId: string,
+): Promise<SpendItemDeleteBlock | null> {
+  const { data, error } = await supabase.rpc('spend_item_entry_delete_refusal', {
+    p_company_id: companyId,
+    p_entry_id: entryId,
+  })
+  if (error) throw new Error(error.message)
+  return spendItemDeleteBlockOf(data)
+}
