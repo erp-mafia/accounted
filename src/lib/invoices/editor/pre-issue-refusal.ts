@@ -1,5 +1,7 @@
-import type { InvoiceDocumentType } from '@/types'
-import type { InvoiceDateLock } from './details'
+import { issueBooksDocument } from '@/lib/bookkeeping/booking-mode'
+import { issuable } from '@/lib/invoices/issuable'
+import type { CompanySettings, FiscalPeriod, Invoice, InvoiceDocumentType } from '@/types'
+import { invoiceDateLock, type InvoiceDateLock } from './details'
 
 /**
  * What stops a send before a number is spent: the checks a confirm runs
@@ -36,4 +38,59 @@ export function preIssueRefusal(input: PreIssueInput): PreIssueRefusal | null {
   if (input.settingsUnknown) return { kind: 'settings_unknown' }
   if (input.refusalCode) return { kind: 'refused', code: input.refusalCode }
   return null
+}
+
+/**
+ * The same checks for a saved draft, read off the invoice row: the invoice
+ * page asks them before its send dialog creates the invoice and before a
+ * Peppol, Kivra or Billo send started from its split button, all of which
+ * number the draft. The date lock counts only where the send books on the
+ * invoice date (issueBooksDocument); the issue step's answer is issuable.
+ */
+export function savedDraftPreIssueRefusal(input: {
+  invoice: Parameters<typeof issuable>[0] & Pick<Invoice, 'invoice_date'>
+  settings: CompanySettings | null | undefined
+  periods: ReadonlyArray<Pick<FiscalPeriod, 'period_start' | 'period_end' | 'is_closed' | 'locked_at'>>
+}): PreIssueRefusal | null {
+  const { invoice, settings, periods } = input
+  return preIssueRefusal({
+    documentType: invoice.document_type ?? 'invoice',
+    dateLock:
+      settings && issueBooksDocument(invoice, settings)
+        ? invoiceDateLock({ date: invoice.invoice_date, lockedThrough: settings.bookkeeping_locked_through, periods })
+        : null,
+    settingsUnknown: !settings,
+    refusalCode: settings ? (issuable(invoice, settings)?.code ?? null) : null,
+  })
+}
+
+/** The refusal as a person reads it: a title and the sentence under it. */
+export interface PreIssueRefusalText {
+  title: string
+  message: string
+}
+
+/** The translators the text is read through. */
+export interface PreIssueRefusalWords {
+  /** The invoice_editor_shell namespace. */
+  shell: (key: string) => string
+  /** The invoice_editor namespace. */
+  editor: (key: string) => string
+  /** A structured error code as getErrorMessage words it. */
+  code: (code: string) => string
+}
+
+/**
+ * The editor's sentences for a refusal: a date lock as its status line says
+ * it, unloaded settings as its toast does, an issue refusal by its code,
+ * each under "Fakturan kan inte skickas än" where the editor puts that title.
+ */
+export function preIssueRefusalText(refusal: PreIssueRefusal, words: PreIssueRefusalWords): PreIssueRefusalText {
+  if (refusal.kind === 'date_lock') {
+    return { title: words.shell('toast_cannot_send_title'), message: words.shell(`status_date_${refusal.lock}`) }
+  }
+  if (refusal.kind === 'settings_unknown') {
+    return { title: words.editor('review_company_missing_title'), message: words.editor('review_company_missing_description') }
+  }
+  return { title: words.shell('toast_cannot_send_title'), message: words.code(refusal.code) }
 }

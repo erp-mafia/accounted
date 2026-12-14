@@ -57,9 +57,7 @@ import type { InvoiceWithRelations } from '@/components/invoices/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { loadBasCatalog, type CatalogAccount } from '@/lib/bookkeeping/bas-catalog-client'
 import { createBeforeSend } from '@/lib/invoices/create-before-send'
-import { invoiceDateLock } from '@/lib/invoices/editor/details'
-import { preIssueRefusal } from '@/lib/invoices/editor/pre-issue-refusal'
-import { issuable } from '@/lib/invoices/issuable'
+import { preIssueRefusalText, savedDraftPreIssueRefusal } from '@/lib/invoices/editor/pre-issue-refusal'
 import { readNextNumberPreview, type NextNumberPreview } from '@/lib/invoices/next-number-preview'
 import {
   EMAIL_PATTERN,
@@ -319,18 +317,7 @@ export default function SendInvoiceDialog({
   // step's own answer for this draft (issuable).
   const createRefusal =
     createsOnConfirm && isInitialized
-      ? preIssueRefusal({
-          documentType: invoice.document_type ?? 'invoice',
-          dateLock: shouldBookOnIssue
-            ? invoiceDateLock({
-                date: invoice.invoice_date,
-                lockedThrough: companySettings?.bookkeeping_locked_through,
-                periods: fiscalPeriods,
-              })
-            : null,
-          settingsUnknown: !companySettings,
-          refusalCode: companySettings ? (issuable(invoice, companySettings)?.code ?? null) : null,
-        })
+      ? savedDraftPreIssueRefusal({ invoice, settings: companySettings, periods: fiscalPeriods })
       : null
 
   useEffect(() => {
@@ -865,18 +852,14 @@ export default function SendInvoiceDialog({
   // createsInvoice: why the confirm cannot create, in the editor's
   // sentences. The payee panel and the parties notice in the body already
   // say theirs, with the fix.
-  const createRefusalLine = !createRefusal
-    ? null
-    : createRefusal.kind === 'date_lock'
-      ? { title: tShell('toast_cannot_send_title'), message: tShell(`status_date_${createRefusal.lock}`) }
-      : createRefusal.kind === 'settings_unknown'
-        ? { title: tEditor('review_company_missing_title'), message: tEditor('review_company_missing_description') }
-        : REFUSALS_SHOWN_IN_BODY.has(createRefusal.code)
-          ? null
-          : {
-              title: tShell('toast_cannot_send_title'),
-              message: getUserErrorMessage({ error: { code: createRefusal.code } }, { locale, context: 'invoice' }),
-            }
+  const createRefusalLine =
+    !createRefusal || (createRefusal.kind === 'refused' && REFUSALS_SHOWN_IN_BODY.has(createRefusal.code))
+      ? null
+      : preIssueRefusalText(createRefusal, {
+          shell: (key) => tShell(key),
+          editor: (key) => tEditor(key),
+          code: (code) => getUserErrorMessage({ error: { code } }, { locale, context: 'invoice' }),
+        })
 
   // The footer's left (Stil v3): what the primary does, or why it failed. A
   // send that failed after this confirm created the invoice says so in the

@@ -2,7 +2,7 @@
 
 import { isOwedInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { useState, useEffect, useRef, use } from 'react'
-import { useCompanySettings } from '@/lib/reference-data/hooks'
+import { useCompanySettings, useFiscalPeriods } from '@/lib/reference-data/hooks'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
@@ -166,6 +166,7 @@ import { isInvoiceOverdue, isInvoiceOwed } from '@/lib/invoices/overdue'
 import { newEditorHref } from '@/lib/invoices/editor/new-editor-params'
 import { CHANNEL_BLOCK_KEYS, isMailboxChannel, type EditorChannel } from '@/lib/invoices/editor/channel'
 import { DRAFT_SEND_SURFACE, draftChannelContext, resolveDraftSendFace } from '@/lib/invoices/draft-send-mode'
+import { preIssueRefusalText, savedDraftPreIssueRefusal } from '@/lib/invoices/editor/pre-issue-refusal'
 import { SplitButton, type SplitButtonOption } from '@/components/ui/split-button'
 import { useUiState } from '@/lib/hooks/use-ui-state'
 import { invoiceRowStatus, invoiceStatusDisplay } from '@/lib/invoices/status-display'
@@ -302,6 +303,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const tReminders = useTranslations('reminders_setup')
   // The editor's sentence for the month's free emails sent, so both say the same.
   const tShell = useTranslations('invoice_editor_shell')
+  // The editor's sentence for settings that did not load, before a send from the split button.
+  const tEditor = useTranslations('invoice_editor')
   const tPaymentDetails = useTranslations('invoice_payment_details')
   const locale = useLocale()
   const downloadLocale: ErrorLocale = locale.startsWith('sv') ? 'sv' : 'en'
@@ -574,6 +577,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const { settings: companySettings } = useCompanySettings()
   // The last-used mode of the draft's split button (convention 9).
   const { uiState } = useUiState()
+  // The periods the checks before a send from that button read the date against.
+  const { periods: fiscalPeriods } = useFiscalPeriods()
   useEffect(() => {
     const settings = companySettings
     if (!settings) return
@@ -2322,8 +2327,24 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         : channel === 'peppol'
           ? t('send_via_peppol')
           : t('send_via_mailbox', { provider: DIGITAL_MAILBOX_PROVIDER_NAMES[channel] })
+  // Peppol, Kivra and Billo number the draft inside their own send, so what
+  // that send would refuse after the number is taken is asked first, as the
+  // send dialog asks it (savedDraftPreIssueRefusal), and said in the editor's
+  // words where the editor says it before its confirm: a toast, nothing opened.
+  const refuseBeforeNumbering = (): boolean => {
+    const refusal = savedDraftPreIssueRefusal({ invoice, settings: companySettings, periods: fiscalPeriods })
+    if (!refusal) return false
+    const text = preIssueRefusalText(refusal, {
+      shell: (key) => tShell(key),
+      editor: (key) => tEditor(key),
+      code: (code) => getUserErrorMessage({ error: { code } }, { locale: downloadLocale, context: 'invoice' }),
+    })
+    toast({ title: text.title, description: text.message, variant: 'destructive' })
+    return true
+  }
   const startDraftSend = (channel: EditorChannel) => {
     if (channel === 'email' || channel === 'manual') openSendDialog(channel)
+    else if (refuseBeforeNumbering()) return
     else if (channel === 'peppol') setShowPeppolSendDialog(true)
     else setMailboxConfirmProvider(channel)
   }

@@ -53,6 +53,17 @@ describe('the unnumbered draft page: one confirm creates and sends', () => {
     expect(start).toContain("if (channel === 'email' || channel === 'manual') openSendDialog(channel)")
     expect(start).toContain("else if (channel === 'peppol') setShowPeppolSendDialog(true)")
     expect(start).toContain('else setMailboxConfirmProvider(channel)')
+  })
+
+  it('asks the checks before a Peppol, Kivra or Billo send numbers the draft, and opens nothing on a refusal', () => {
+    const start = body(PAGE, 'const startDraftSend = (channel: EditorChannel) => {')
+    const check = start.indexOf('else if (refuseBeforeNumbering()) return')
+    expect(check).toBeGreaterThan(-1)
+    expect(check).toBeLessThan(start.indexOf('setShowPeppolSendDialog(true)'))
+    expect(check).toBeLessThan(start.indexOf('setMailboxConfirmProvider(channel)'))
+    const refuse = body(PAGE, 'const refuseBeforeNumbering = (): boolean => {')
+    expect(refuse).toContain('savedDraftPreIssueRefusal({ invoice, settings: companySettings, periods: fiscalPeriods })')
+    expect(refuse).toContain('preIssueRefusalText(refusal, {')
     const options = PAGE.slice(PAGE.indexOf('const draftSendOptions'), PAGE.indexOf('const draftSendKey'))
     expect(options).toContain("label: tShell('action_create_without_sending')")
     expect(options).toContain('onSelect: () => void openFinalizeDialog()')
@@ -86,9 +97,8 @@ describe('the send dialog creates before it sends', () => {
 
   it('reads the editor checks through the shared code and the issue step', () => {
     const refusal = DIALOG.slice(DIALOG.indexOf('const createRefusal ='), DIALOG.indexOf('useEffect(() => {\n    if (!open) {'))
-    expect(refusal).toContain('preIssueRefusal({')
-    expect(refusal).toContain('invoiceDateLock({')
-    expect(refusal).toContain('issuable(invoice, companySettings)')
+    expect(refusal).toContain('savedDraftPreIssueRefusal({ invoice, settings: companySettings, periods: fiscalPeriods })')
+    expect(DIALOG).toContain('preIssueRefusalText(createRefusal, {')
     expect(EDITOR).toContain('preIssueRefusal({')
     expect(EDITOR).toContain('sellerAndPartiesRefusal(!sellerVatMissing, partiesVerdict)')
   })
