@@ -76,8 +76,8 @@ interface Failure {
 /**
  * The year's income tax return at Skatteverket, through the Inkomstdeklaration
  * 2-4 API: what Skatteverket has registered (read again with a button on the
- * person's own BankID connection) and, for an INK2, the send step that puts
- * the return in the company's eget utrymme with the deep link to sign it on
+ * person's own BankID connection) and the send step that puts the INK2 or
+ * INK3 in the company's eget utrymme with the deep link to sign it on
  * Mina sidor. Its wording covers what the terms require the product to say
  * (Allmänna villkor Inkomstdeklaration 2-4 avsnitt 8): that sending is not
  * filing, that the return is reviewed and filed with e-legitimation on Mina
@@ -234,43 +234,40 @@ export function IncomeTaxSkatteverketStatus({ periodId }: { periodId: string }) 
         <p className="text-muted-foreground">{t('intro')}</p>
         <p className="text-muted-foreground">{t('roles')}</p>
 
-        {overview.form === 'INK2' && (
-          <div className="space-y-2 pt-2">
-            <p className="text-muted-foreground">{t('send_intro')}</p>
-            <p className="text-muted-foreground">{t('send_signers')}</p>
-            <p className="text-muted-foreground">{t('send_audit')}</p>
-            {saved && (
-              <div className="space-y-2 rounded-lg bg-secondary/25 px-3 py-2 bg-control shadow-raised">
-                <p className="text-[13px] font-medium">{t('saved_at', { time: timeOf(saved.createdAt) })}</p>
-                {saved.signingUrl ? (
-                  <>
-                    <p className="text-xs leading-snug text-muted-foreground">{t('sign_purpose')}</p>
-                    <Button asChild className="gap-2">
-                      <a href={saved.signingUrl} target="_blank" rel="noopener noreferrer">
-                        <ArrowTopRightOnSquareIcon className="h-4 w-4" />
-                        {t('sign_action')}
-                      </a>
-                    </Button>
-                  </>
-                ) : (
-                  <p className="text-xs leading-snug text-muted-foreground">{t('no_link')}</p>
-                )}
-                {upload?.stale === true && <p className="text-xs leading-snug text-foreground">{t('stale')}</p>}
-              </div>
-            )}
-            {lastNotSaved && !failure && (
-              <p className="text-muted-foreground">{t('last_attempt_not_saved', { time: timeOf(lastNotSaved.createdAt) })}</p>
-            )}
-            <p className="text-muted-foreground">{t('send_replace')}</p>
-          </div>
-        )}
+        <div className="space-y-2 pt-2">
+          <p className="text-muted-foreground">{t('send_intro')}</p>
+          <p className="text-muted-foreground">{t('send_signers')}</p>
+          {overview.form === 'INK3' && <p className="text-muted-foreground">{t('send_signers_ink3')}</p>}
+          <p className="text-muted-foreground">{t('send_audit')}</p>
+          {saved && (
+            <div className="space-y-2 rounded-lg bg-secondary/25 px-3 py-2 bg-control shadow-raised">
+              <p className="text-[13px] font-medium">{t('saved_at', { time: timeOf(saved.createdAt) })}</p>
+              {saved.signingUrl ? (
+                <>
+                  <p className="text-xs leading-snug text-muted-foreground">{t('sign_purpose')}</p>
+                  <Button asChild className="gap-2">
+                    <a href={saved.signingUrl} target="_blank" rel="noopener noreferrer">
+                      <ArrowTopRightOnSquareIcon className="h-4 w-4" />
+                      {t('sign_action')}
+                    </a>
+                  </Button>
+                </>
+              ) : (
+                <p className="text-xs leading-snug text-muted-foreground">{t('no_link')}</p>
+              )}
+              {upload?.stale === true && <p className="text-xs leading-snug text-foreground">{t('stale')}</p>}
+            </div>
+          )}
+          {lastNotSaved && !failure && (
+            <p className="text-muted-foreground">{t('last_attempt_not_saved', { time: timeOf(lastNotSaved.createdAt) })}</p>
+          )}
+          <p className="text-muted-foreground">{t('send_replace')}</p>
+        </div>
 
         <div className="flex flex-wrap items-center gap-2 pt-1">
-          {overview.form === 'INK2' && (
-            <Button onClick={send} loading={sending} disabled={!canWrite || checking} title={lockedTitle}>
-              {t('send_action')}
-            </Button>
-          )}
+          <Button onClick={send} loading={sending} disabled={!canWrite || checking} title={lockedTitle}>
+            {t('send_action')}
+          </Button>
           <Button variant="outline" onClick={check} loading={checking} disabled={sending}>
             {t('check_action')}
           </Button>

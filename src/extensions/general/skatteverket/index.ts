@@ -681,10 +681,6 @@ const IncomeTaxUploadSchema = z.object({
   replace_filed: z.boolean().optional(),
 })
 
-const INCOME_TAX_INK3_NOT_YET_SV =
-  'Inkomstdeklaration 3 skickas ännu inte till Skatteverket härifrån. Lämna den i Skatteverkets e-tjänst ' +
-  'Inkomstdeklaration 2, 3 och 4.'
-
 // "Finns det flera underskrivna deklarationer gäller den sist inkomna"
 // (Skatteverket, Teknisk information om filöverföring).
 const INCOME_TAX_ALREADY_FILED_SV =
@@ -754,7 +750,7 @@ async function incomeTaxUploadOverview(
 }> {
   const { latest, latestSaved } = await latestIncomeTaxSubmissions(ctx.supabase, ctx.companyId, year.fiscalPeriodId)
   let stale: boolean | null = null
-  if (latestSaved && year.form === 'INK2') {
+  if (latestSaved) {
     try {
       stale = xbrlSha256((await buildIncomeTaxUnderlag(ctx, year)).xbrl) !== latestSaved.xbrl_sha256
     } catch (err) {
@@ -2765,8 +2761,8 @@ export const skatteverketExtension: Extension = {
     },
 
     // ── Income tax: send to Skatteverket ────────────────────────────
-    // Body: { fiscal_period_id, replace_filed? }. Builds the year's INK2 as
-    // XBRL from the books and puts it in the company's eget utrymme on the
+    // Body: { fiscal_period_id, replace_filed? }. Builds the year's INK2 or
+    // INK3 as XBRL from the books and puts it in the company's eget utrymme on the
     // caller's own BankID token (lib/income-tax-upload.ts). Nothing is filed:
     // a behörig företrädare signs it on Mina sidor through the deep link.
     // Answers { data: { outcome: 'saved', signingUrl, mottaget } }, or
@@ -2800,12 +2796,6 @@ export const skatteverketExtension: Extension = {
           const { fiscal_period_id: fiscalPeriodId, replace_filed: replaceFiled } = parsed.data
           const year = await readIncomeTaxYear(ctx, fiscalPeriodId)
           if (!year.ok) return year.response
-          if (year.form !== 'INK2') {
-            return NextResponse.json(
-              { error: INCOME_TAX_INK3_NOT_YET_SV, code: 'INCOME_TAX_FORM_NOT_SUPPORTED' },
-              { status: 422 },
-            )
-          }
 
           const kept = readStoredIncomeTaxStatus(await ctx.settings.get<unknown>(incomeTaxStatusKey(fiscalPeriodId)))
           const status = kept && kept.raTom === year.raTom ? kept.current?.status : undefined

@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import { withSIEPeriodRead } from '@/lib/import/sie-period-read'
 import { generateINK2Declaration } from '@/lib/reports/ink2/ink2-engine'
-import { buildIncomeTaxPackage, buildInk2Xbrl, taxonomyFor } from '@/lib/reports/income-tax-xbrl'
+import { generateInk3Underlag } from '@/lib/reports/ink3/ink3-engine'
+import { buildIncomeTaxPackage, buildInk2Xbrl, buildInk3Xbrl, taxonomyFor } from '@/lib/reports/income-tax-xbrl'
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { createLogger } from '@/lib/logger'
 import { skvUnavailableAnswer, skvUnreachable } from './api-client'
@@ -32,19 +33,23 @@ export function incomeTaxUploadUnansweredSv(): string {
 }
 
 /**
- * The year's INK2 as the XBRL instance Skatteverket takes, read from the books
- * inside the SIE import's read lease: no underlag is built from books an
- * unfinished import holds (SIE_IMPORT_UNFINISHED, as the SRU download and the
- * momsdeklaration refuse). Refusals of the figures are track H1's
- * (IncomeTaxXbrlRefusedError, IncomeTaxXbrlPeriodNotSupportedError) and
- * propagate to the route.
+ * The year's INK2 or INK3 as the XBRL instance Skatteverket takes, read from
+ * the books inside the SIE import's read lease: no underlag is built from books
+ * an unfinished import holds (SIE_IMPORT_UNFINISHED, as the SRU download and
+ * the momsdeklaration refuse). The INK2 comes from the INK2 engine, the INK3
+ * from the INK3 underlag with the förening's own statements. Refusals of the
+ * figures are track H1's (IncomeTaxXbrlRefusedError,
+ * IncomeTaxXbrlPeriodNotSupportedError) and propagate to the route.
  */
 export async function buildIncomeTaxUnderlag(
   ctx: Pick<ExtensionContext, 'supabase' | 'companyId'>,
   year: IncomeTaxYear,
 ): Promise<{ xbrl: string; companyName: string }> {
-  if (year.form !== 'INK2') throw new Error(`no XBRL writer for ${year.form} yet`)
   return withSIEPeriodRead(ctx.supabase, ctx.companyId, 'report_export', async () => {
+    if (year.form === 'INK3') {
+      const underlag = await generateInk3Underlag(ctx.supabase, ctx.companyId, year.fiscalPeriodId)
+      return { xbrl: buildInk3Xbrl(underlag), companyName: underlag.companyInfo.companyName }
+    }
     const declaration = await generateINK2Declaration(ctx.supabase, ctx.companyId, year.fiscalPeriodId)
     return { xbrl: buildInk2Xbrl(declaration), companyName: declaration.companyInfo.companyName }
   })

@@ -182,11 +182,18 @@ describe('POST /income-tax/upload', () => {
     await expect(res.json()).resolves.toMatchObject({ code: 'NOT_CONNECTED' })
   })
 
-  it('422 for an INK3 until its writer exists, and for a caller without a name', async () => {
+  it("sends an ideell förening's INK3 the same way", async () => {
     entityType.mockResolvedValue('ideell_forening')
-    expect((await upload({ fiscal_period_id: FISCAL_PERIOD_ID })).status).toBe(422)
 
-    entityType.mockResolvedValue('aktiebolag')
+    const res = await upload({ fiscal_period_id: FISCAL_PERIOD_ID })
+
+    expect(res.status).toBe(200)
+    const year = { raTom: '2025-12-31', form: 'INK3', idPers: '165560000000', fiscalPeriodId: FISCAL_PERIOD_ID }
+    expect(buildMock).toHaveBeenCalledWith(expect.objectContaining({ companyId: 'company-1' }), year)
+    expect(uploadMock).toHaveBeenCalledWith(expect.anything(), year, expect.anything(), expect.anything())
+  })
+
+  it('422 for a caller without a name', async () => {
     profile = { full_name: null, email: 'test@example.se' }
     const res = await upload({ fiscal_period_id: FISCAL_PERIOD_ID })
     expect(res.status).toBe(422)
