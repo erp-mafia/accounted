@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
   TOAST_DEFAULT_MS,
+  TOAST_MAX_MS,
   TOAST_MIN_MS,
   toastDurationMs,
   toastTextLength,
@@ -34,18 +35,65 @@ describe('toastDurationMs', () => {
     expect(toastDurationMs({ title: 'x'.repeat(500) })).toBe(TOAST_DEFAULT_MS)
   })
 
-  it('keeps errors on screen as long as before', () => {
+  it('keeps a short error on screen as long as before', () => {
     expect(toastDurationMs({ variant: 'destructive', title: 'Fel' })).toBe(TOAST_DEFAULT_MS)
+    // 80 characters is what five seconds holds at this reading speed.
+    expect(toastDurationMs({ variant: 'destructive', title: 'x'.repeat(80) })).toBe(TOAST_DEFAULT_MS)
   })
 
-  it('keeps a toast with a button (undo, open, retry) on screen as long as before', () => {
+  it('keeps an error with a long reason until it can be read', () => {
+    // A title, the reason and the support reference: 20 + 100 + 40 characters.
+    const ms = toastDurationMs({
+      variant: 'destructive',
+      title: 'x'.repeat(20),
+      description: `${'y'.repeat(100)} · ${'z'.repeat(37)}`,
+    })
+    expect(ms).toBe(9000)
+    expect(toastDurationMs({ variant: 'destructive', title: 'x'.repeat(94) })).toBe(5700)
+    expect(toastDurationMs({ variant: 'destructive', title: 'x'.repeat(200) })).toBeGreaterThan(
+      toastDurationMs({ variant: 'destructive', title: 'x'.repeat(120) }),
+    )
+  })
+
+  it('never shows an error under five seconds or over fifteen', () => {
+    for (const length of [0, 1, 40, 80, 81, 279, 280, 281, 5000]) {
+      const ms = toastDurationMs({ variant: 'destructive', title: 'x'.repeat(length) })
+      expect(ms).toBeGreaterThanOrEqual(TOAST_DEFAULT_MS)
+      expect(ms).toBeLessThanOrEqual(TOAST_MAX_MS)
+    }
+    expect(toastDurationMs({ variant: 'destructive' })).toBe(TOAST_DEFAULT_MS)
+    expect(toastDurationMs({ variant: 'destructive', title: 'x'.repeat(280) })).toBe(TOAST_MAX_MS)
+    expect(toastDurationMs({ variant: 'destructive', title: 'x'.repeat(5000) })).toBe(TOAST_MAX_MS)
+  })
+
+  it('keeps a short toast with a button (undo, open, retry) on screen as long as before', () => {
     expect(toastDurationMs({ title: 'Borttagen', hasAction: true })).toBe(TOAST_DEFAULT_MS)
+  })
+
+  it('gives a toast with a button the same reading time, floor and ceiling as an error', () => {
+    for (const length of [0, 80, 94, 200, 280, 5000]) {
+      const title = 'x'.repeat(length)
+      expect(toastDurationMs({ title, hasAction: true })).toBe(toastDurationMs({ variant: 'destructive', title }))
+    }
+    expect(toastDurationMs({ title: 'x'.repeat(120), hasAction: true })).toBe(7000)
+  })
+
+  it('leaves a plain confirmation at five seconds at most, however long', () => {
+    expect(toastDurationMs({ title: 'x'.repeat(280) })).toBe(TOAST_DEFAULT_MS)
+    expect(toastDurationMs({ variant: 'success', title: 'x'.repeat(280) })).toBe(TOAST_DEFAULT_MS)
   })
 
   it('keeps the full time when the text cannot be measured', () => {
     const element = createElement('span', null, 'Klart')
     expect(toastDurationMs({ title: element })).toBe(TOAST_DEFAULT_MS)
     expect(toastDurationMs({ title: 'Klart', description: ['a', element] })).toBe(TOAST_DEFAULT_MS)
+  })
+
+  it('keeps five seconds for an error or a toast with a button whose text cannot be measured', () => {
+    const element = createElement('span', null, 'x'.repeat(300))
+    expect(toastDurationMs({ variant: 'destructive', title: element })).toBe(TOAST_DEFAULT_MS)
+    expect(toastDurationMs({ variant: 'destructive', title: 'x'.repeat(300), description: element })).toBe(TOAST_DEFAULT_MS)
+    expect(toastDurationMs({ title: element, hasAction: true })).toBe(TOAST_DEFAULT_MS)
   })
 })
 
