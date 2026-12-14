@@ -355,8 +355,9 @@ export default function SupplierInvoicesPage() {
   })
   // The address follows the view with the History API, the way the verifikat
   // list does it: no navigation and no server render per search, tab or sort.
-  // Each default owns the address without its key; ?new= and ?inbox_item_id=
-  // (the register dialog) stay as they are.
+  // Each default owns the address without its key; ?new=, ?inbox_item_id=
+  // and ?supplier= (the register dialog) stay as they are, and the view's own
+  // address (listHref) never holds them.
   const { href: listHref, flush: flushListAddress } = useListViewAddress('/supplier-invoices', {
     tab: activeTab === DEFAULT_SUPPLIER_INVOICE_LIST_TAB ? null : activeTab,
     group: groupMode === 'none' ? null : groupMode,
@@ -413,6 +414,13 @@ export default function SupplierInvoicesPage() {
   // A viewer registers nothing, so the link opens nothing for one (use-can-write.ts).
   const showNewInvoice = canWrite && searchParams.has('new')
   const inboxItemId = searchParams.get('inbox_item_id')
+  // ?supplier= (a supplier card's Ny faktura) opens the dialog with that
+  // supplier chosen. The form only selects it from the company's own supplier
+  // list; an inbox item's reading decides the supplier itself. Like ?new=,
+  // it is the dialog's and never the list view's: closeNewInvoice drops it
+  // and a registration replaces the dialog's address, so Back never reopens
+  // the dialog with it.
+  const initialSupplierId = inboxItemId ? null : searchParams.get('supplier')
   const closeNewInvoice = () => router.replace('/supplier-invoices', { scroll: false })
   const openNewInvoice = () => router.push('/supplier-invoices?new=1', { scroll: false })
 
@@ -504,7 +512,10 @@ export default function SupplierInvoicesPage() {
       // The rows on screen do not hold the invoice just registered, so they
       // are not kept for the way back from it (lib/lists/last-read.ts).
       wholeReadOnScreen.current = false
-      router.push(`/supplier-invoices/${invoiceId}`)
+      // In place of the dialog's address (?new=, ?supplier=): Back from the
+      // invoice goes to where the dialog was opened from, never into a
+      // second registration of the same invoice.
+      router.replace(`/supplier-invoices/${invoiceId}`)
       return
     }
     closeNewInvoice()
@@ -1508,6 +1519,7 @@ export default function SupplierInvoicesPage() {
             if (!open) closeNewInvoice()
           }}
           inboxItemId={inboxItemId}
+          initialSupplierId={initialSupplierId}
           onCreated={handleCreated}
         />
       )}
