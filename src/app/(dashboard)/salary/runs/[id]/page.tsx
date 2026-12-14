@@ -84,6 +84,7 @@ import {
   type PayslipSendChannel,
 } from '@/lib/salary/payslips/channel-options'
 import { payslipsComeFirst } from '@/lib/salary/payslips/send-first'
+import { payslipSendSummary } from '@/lib/salary/payslips/send-summary'
 import type { SalaryRunEmployee } from '@/types'
 
 /** Anchor of the AGI section, the target of a booked run's header action. */
@@ -782,18 +783,17 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       if (res.ok) {
         const { data } = await res.json()
         await loadRun()
+        // One toast with the reasons under the counts: TOAST_LIMIT is 1, so a
+        // toast per failure evicted the summary (lib/salary/payslips/send-summary.ts).
+        const summary = payslipSendSummary(data)
+        const detail = t(summary.detail, summary.values)
         toast({
-          title: t('toast_payslips_sent'),
-          description: t('toast_payslips_sent_detail', {
-            sent: data.sent,
-            skipped: data.skipped,
-          }),
+          title: t(summary.title),
+          description: summary.reasons.length > 0
+            ? calculationWarningsDescription([detail, ...summary.reasons])
+            : detail,
+          variant: summary.destructive ? 'destructive' : undefined,
         })
-        if (data.errors?.length) {
-          for (const err of data.errors as string[]) {
-            toast({ title: t('toast_payslip_error'), description: err, variant: 'destructive' })
-          }
-        }
       } else {
         const result = await res.json().catch(() => ({}))
         const refused = (result as { error?: { code?: string; details?: { included?: number; unit_price_ore?: number } } }).error
