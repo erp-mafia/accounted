@@ -28,6 +28,8 @@ import {
   findAvgifterLiabilityAccount,
   findAvgifterLiabilityAccounts,
 } from '@/lib/salary/agi/avgifter-liability-account'
+import { sameTaxEventAccounts } from '@/lib/transactions/skattekonto-tax-accounts'
+import { findTaxEventAccounts, taxEventSide, type TaxEvent, type TaxEventAccounts } from './tax-event-account'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { buildRotRutPayoutLines, type RotRutPayoutLeg } from '@/lib/bookkeeping/rot-rut-entries'
@@ -306,6 +308,71 @@ async function resolveAvgifterLiabilityCounterAccount(
   return { ...match, account }
 }
 
+/** The accounts a charge and a credit of a tax event follow at an event date, memoized per event and date. */
+interface TaxEventAccountReader {
+  (eventDate: string | undefined, event: TaxEvent): Promise<TaxEventAccounts>
+  /** Reads every one of `eventDates` not read yet in one read (findTaxEventAccounts). */
+  prime(eventDates: Array<string | undefined>, event: TaxEvent): Promise<void>
+}
+
+function readTaxEventAccount(supabase: SupabaseClient, companyId: string): TaxEventAccountReader {
+  const byKey = new Map<string, Promise<TaxEventAccounts>>()
+  const none: TaxEventAccounts = { charge: null, credit: null }
+  const keyOf = (date: string, event: TaxEvent) => `${date}|${event.accounts.join(',')}|${event.words.join(',')}`
+  const prime = async (eventDates: Array<string | undefined>, event: TaxEvent) => {
+    const today = todayIsoStockholm()
+    const unread = [...new Set(eventDates.map((d) => d ?? today))].filter((d) => !byKey.has(keyOf(d, event)))
+    if (unread.length === 0) return
+    // findTaxEventAccounts answers every date, null on a failed read: it never rejects.
+    const all = findTaxEventAccounts(supabase, companyId, event, unread)
+    for (const d of unread) byKey.set(keyOf(d, event), all.then((accounts) => accounts.get(d) ?? none))
+    await all
+  }
+  const read = async (eventDate: string | undefined, event: TaxEvent) => {
+    const date = eventDate ?? todayIsoStockholm()
+    await prime([date], event)
+    return (await byKey.get(keyOf(date, event))) ?? none
+  }
+  return Object.assign(read, { prime })
+}
+
+/**
+ * The tax event a seed rule's account shares with another account
+ * (sameTaxEventAccounts: debiterad preliminärskatt on 2518 or 2510), with the
+ * rule's own words. Null for a company's own rule, which chose its account,
+ * and for every account that has no such twin.
+ */
+function taxEventToFollow(outcome: RuleMatchOutcome): TaxEvent | null {
+  if (outcome.kind !== 'match' || !outcome.seedRule) return null
+  const accounts = sameTaxEventAccounts(outcome.match.account)
+  return accounts.length > 1 ? { accounts, words: outcome.words } : null
+}
+
+/**
+ * The counter-account for a tax event two accounts can hold: the seed rule's
+ * account follows the company's own bookings of the event
+ * (tax-event-account.ts). A charge, and a debitering lowered during the
+ * year, go where the latest charge went; the credit (Skatteverket's
+ * "Tillgodoförd debiterad preliminärskatt", taxEventSide) clears the account
+ * the charges of the year it closes sit on. Everything else keeps the rule's
+ * account: no booking in the lookback, both accounts on the deciding date,
+ * and a failed read.
+ */
+async function resolveTaxEventCounterAccount(
+  match: CounterAccountMatch,
+  event: TaxEvent | null,
+  transaktionstext: string,
+  belopp: number | undefined,
+  eventDate: string | undefined,
+  readAccount: TaxEventAccountReader,
+): Promise<CounterAccountMatch> {
+  if (!event || !event.accounts.includes(match.account)) return match
+  const accounts = await readAccount(eventDate, event)
+  const account = accounts[taxEventSide(transaktionstext, belopp)]
+  if (!account || account === match.account) return match
+  return { ...match, account }
+}
+
 /** The receivable a rot/rut payout clears (1513 in the SE pack), the kvittning seed rule's account. */
 const ROT_RUT_RECEIVABLE = resolveAccountRole(PINNED_JURISDICTION, 'rot_rut_receivable')
 
@@ -442,6 +509,8 @@ type RuleMatchOutcome =
       match: CounterAccountMatch
       /** The rule is a system seed (company_id NULL), not the company's own. */
       seedRule: boolean
+      /** The rule's pattern words, lowercase: what makes a text this event. */
+      words: string[]
     }
   | { kind: 'employer_gated' }
   | { kind: 'none' }
@@ -514,6 +583,7 @@ function matchSkattekontoRule(
         label: rule.label ?? transaktionstext,
       },
       seedRule: rule.company_id == null,
+      words: patterns,
     }
   }
 
@@ -568,6 +638,7 @@ export async function guessCounterAccount(
       employerRegistered,
       resolvePrimarySek: () => resolvePrimaryBankAccount(supabase, companyId, log),
       readAvgifterLiability: readAvgifterLiabilityAccount(supabase, companyId),
+      readTaxEventAccount: readTaxEventAccount(supabase, companyId),
       readRotRutSetOff: readRotRutSetOff(supabase, companyId),
     },
     { transaktionstext, belopp, transaktionsdatum: eventDate },
@@ -595,6 +666,9 @@ export interface SkattekontoRuleContext {
   /** Where the avgifter liability sits per event date, memoized: read only
    *  when the seed arbetsgivaravgift rule matches. */
   readAvgifterLiability: AvgifterLiabilityReader
+  /** Which of 2518 and 2510 the company books its preliminärskatt on, per
+   *  event date, memoized: read only when the seed rule for it matches. */
+  readTaxEventAccount: TaxEventAccountReader
   /** The payout a rot/rut set-off pays under kontantmetoden: read only when
    *  the seed kvittning rule matches (readRotRutSetOff). */
   readRotRutSetOff: RotRutSetOffReader
@@ -616,6 +690,7 @@ export async function loadRuleContext(
       employerRegistered: false,
       resolvePrimarySek: async () => resolveAccountRole(PINNED_JURISDICTION, 'bank'),
       readAvgifterLiability: Object.assign(async () => null, { prime: async () => undefined }),
+      readTaxEventAccount: Object.assign(async () => ({ charge: null, credit: null }), { prime: async () => undefined }),
       readRotRutSetOff: async () => null,
     }
   }
@@ -649,6 +724,7 @@ export async function loadRuleContext(
       return primary
     },
     readAvgifterLiability: readAvgifterLiabilityAccount(supabase, companyId),
+    readTaxEventAccount: readTaxEventAccount(supabase, companyId),
     readRotRutSetOff: readRotRutSetOff(supabase, companyId),
   }
 }
@@ -662,7 +738,9 @@ export async function loadRuleContext(
  * seed-rule VAT refund clear the 1650 receivable
  * (resolveVatRefundCounterAccount), moves a seed-rule avgift event onto
  * the account the company's liability sits on
- * (resolveAvgifterLiabilityCounterAccount), and books a seed-rule rot/rut
+ * (resolveAvgifterLiabilityCounterAccount), moves a seed-rule preliminärskatt
+ * onto the account the company books it on (resolveTaxEventCounterAccount),
+ * and books a seed-rule rot/rut
  * set-off under kontantmetoden as its begäran's payout
  * (resolveRotRutSetOffCounterAccount). A caller only chooses how the 1650
  * balance is read: fresh per row when booking, the page's remaining
@@ -702,7 +780,15 @@ async function resolveCounterAccount(
     event.transaktionsdatum,
     ctx.readAvgifterLiability,
   )
-  const match = await resolveRotRutSetOffCounterAccount(avgifterMatch, outcome.seedRule, event, ctx.readRotRutSetOff)
+  const taxEventMatch = await resolveTaxEventCounterAccount(
+    avgifterMatch,
+    taxEventToFollow(outcome),
+    event.transaktionstext,
+    event.belopp,
+    event.transaktionsdatum,
+    ctx.readTaxEventAccount,
+  )
+  const match = await resolveRotRutSetOffCounterAccount(taxEventMatch, outcome.seedRule, event, ctx.readRotRutSetOff)
   // The payout cannot be split per invoice: no account is better than a guess.
   if (match === 'refuse') return { kind: 'none' }
   return { ...outcome, match }
@@ -745,10 +831,12 @@ export async function attachBookingSuggestions<
   }
 
   const ctx = await loadRuleContext(supabase, companyId, { account })
-  // The avgifter account for every event date that asks for it, in one read:
-  // the context keeps them, so the rows below, which go one at a time, wait
-  // for nothing.
-  const avgifterDates = rows.filter(needsSuggestion).flatMap((row) => {
+  // The avgifter account and the preliminärskatt account for every event
+  // date that asks for one, in one read each: the context keeps them, so the
+  // rows below, which go one at a time, wait for nothing.
+  const avgifterDates: Array<string | undefined> = []
+  const taxEventDates = new Map<string, { event: TaxEvent; dates: Array<string | undefined> }>()
+  for (const row of rows.filter(needsSuggestion)) {
     const rule = matchSkattekontoRule(
       ctx.rules,
       row.transaktionstext,
@@ -756,9 +844,19 @@ export async function attachBookingSuggestions<
       Number(row.belopp_skatteverket),
       ctx.employerRegistered,
     )
-    return rule.kind === 'match' && followsAvgifterLiability(rule.match, rule.seedRule) ? [row.transaktionsdatum] : []
-  })
-  if (avgifterDates.length > 0) await ctx.readAvgifterLiability.prime(avgifterDates)
+    if (rule.kind === 'match' && followsAvgifterLiability(rule.match, rule.seedRule)) avgifterDates.push(row.transaktionsdatum)
+    const taxEvent = taxEventToFollow(rule)
+    if (taxEvent) {
+      const key = `${taxEvent.accounts.join(',')}|${taxEvent.words.join(',')}`
+      const group = taxEventDates.get(key) ?? { event: taxEvent, dates: [] }
+      group.dates.push(row.transaktionsdatum)
+      taxEventDates.set(key, group)
+    }
+  }
+  await Promise.all([
+    avgifterDates.length > 0 ? ctx.readAvgifterLiability.prime(avgifterDates) : undefined,
+    ...[...taxEventDates.values()].map(({ event, dates }) => ctx.readTaxEventAccount.prime(dates, event)),
+  ])
   // One 1650 read per event date for the whole page. A suggestion posts
   // nothing, so the refunds already suggested onto 1650 are subtracted in row
   // order (the order the batch commits them): two refunds against one
