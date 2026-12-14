@@ -276,6 +276,50 @@ describe('loadK10Year', () => {
     }
   })
 
+  describe('the takbelopp is shared in the närståendekrets, per company and year (IL 57:20 a)', () => {
+    /** Makar 50/50 (gränsbelopp 375 000 each: 161 200 + 213 800) with the 2026 dividends given. */
+    async function makarWithDividends(anna: number, bo: number) {
+      makar({ anna: 500, bo: 500 }, [{ employee_id: 'emp-anna', name: 'Anna Ek', amount: 1_500_000 }])
+      vi.mocked(loadDistributions).mockResolvedValue(
+        new Map([['div-1', [{ party_id: ANNA, share_count: 500, amount: anna, by_class: [] }, { party_id: BO, share_count: 500, amount: bo, by_class: [] }]]]),
+      )
+      const view = await loadK10Year(ctx, 2026)
+      return { anna: view.owners.find((o) => o.party_id === ANNA)!, bo: view.owners.find((o) => o.party_id === BO)! }
+    }
+    const shared = (o: { warnings: Array<{ code: string; message_sv: string }> }) => o.warnings.find((w) => w.code === 'K10_SERVICE_CEILING_SHARED')
+
+    it('warns both makar when their dividend in tjänst together passes 90 IBB, without splitting it', async () => {
+      // 5 000 000 - 375 000 = 4 625 000 and 4 000 000 - 375 000 = 3 625 000 in tjänst: 8 250 000 > 7 506 000.
+      const { anna, bo } = await makarWithDividends(5_000_000, 4_000_000)
+      expect(anna.result!.dividend_service).toBe(4_625_000)
+      expect(bo.result!.dividend_service).toBe(3_625_000)
+      for (const [owner, other] of [[anna, 'Bo Ek'], [bo, 'Anna Ek']] as const) {
+        const w = shared(owner)!
+        expect(w.message_sv).toContain(`Du och ${other}`)
+        expect(w.message_sv).toContain('sammanlagt 8 250 000 kr')
+        expect(w.message_sv).toContain('7 506 000 kr för 2026')
+        expect(w.message_sv).toContain('per år och företag (57 kap. 20 a § IL)')
+      }
+      // Each underlag still states its own figures: the split is not guessed.
+      expect(anna.blankett!.fields.find((f) => f.code === '4526')!.value).toBe(4_625_000)
+    })
+
+    it('says nothing when both pass the gränsbelopp but stay under the takbelopp together', async () => {
+      const { anna, bo } = await makarWithDividends(1_000_000, 1_000_000)
+      expect(anna.result!.dividend_service).toBe(625_000)
+      expect(shared(anna)).toBeUndefined()
+      expect(shared(bo)).toBeUndefined()
+    })
+
+    it('says nothing when only one of them takes dividend in tjänst, even above the takbelopp', async () => {
+      const { anna, bo } = await makarWithDividends(9_000_000, 100_000)
+      expect(anna.result!.dividend_service).toBe(7_506_000)
+      expect(bo.result!.dividend_service).toBe(0)
+      expect(shared(anna)).toBeUndefined()
+      expect(shared(bo)).toBeUndefined()
+    })
+  })
+
   it('counts only the pay paid while a share was held in the year before (57:16 a)', async () => {
     // Audit case D: every share bought 2025-07-01, payroll 1 200 000 paid evenly.
     const monthly = Array.from({ length: 12 }, (_, i) => ({ date: `2025-${String(i + 1).padStart(2, '0')}-25`, amount: 100_000 }))

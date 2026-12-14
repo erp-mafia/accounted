@@ -17,7 +17,9 @@
  *     points (2.55 + 9 = 11.55 % for 2026, 2.88 + 9 = 11.88 % for 2027);
  *   - sparat utdelningsutrymme carried forward without uplift;
  *   - takbelopp for dividend taxed as tjänst: 90 inkomstbasbelopp of the
- *     inkomstår (7 506 000 kr for 2026, 7 794 000 kr for 2027).
+ *     inkomstår (7 506 000 kr for 2026, 7 794 000 kr for 2027), for the
+ *     owner and the närstående in the same närståendekrets together, per
+ *     company and year (57:20 a).
  *
  * 2027: inkomstbasbelopp 83 400 for 2026 (SFS 2025:1002) and 86 600 for 2027
  * (SFS 2026:1870), statslåneräntan 2,88 % per 30 November 2026 (Riksgälden,
@@ -56,6 +58,18 @@ export const COST_BASIS_THRESHOLD = 100_000
 export const INTEREST_MARGIN_PP = 9
 /** Dividend above the gränsbelopp is taxed as tjänst up to this many IBB. */
 export const SERVICE_CEILING_IBB = 90
+
+/**
+ * The takbelopp för utdelning (IL 57:20 a): 90 inkomstbasbelopp of the
+ * inkomstår, which the owner and the närstående in the same
+ * närståendekrets share, per company and year. Skatteverket, Utdelning från
+ * ditt fåmansföretag: "Den innebär att du och dina närstående inte ska
+ * betala skatt för mer än 90 inkomstbasbelopp som inkomst av tjänst. Det
+ * kallas takbelopp för utdelning och regeln gäller per år och företag."
+ */
+export function serviceCeiling(params: Pick<K10Parameters, 'ibb_income_year'>): number {
+  return SERVICE_CEILING_IBB * params.ibb_income_year
+}
 
 const PARAMETERS: Record<number, K10Parameters> = {
   2026: { income_year: 2026, ibb_prior_year: 80_600, ibb_income_year: 83_400, slr_percent: 2.55 },

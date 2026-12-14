@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { computeK10, type K10Input } from '../k10-math'
-import { k10Parameters, supportedK10Years } from '../k10-parameters'
+import { k10Parameters, serviceCeiling, supportedK10Years } from '../k10-parameters'
 
 const P2026 = k10Parameters(2026)!
 
@@ -101,6 +101,15 @@ describe('computeK10', () => {
     const r = computeK10(input({ div: 8_000_000 }))
     expect(r.dividend_service).toBe(7_506_000)
     expect(r.dividend_above_ceiling).toBe(171_600)
+  })
+
+  it('the takbelopp is 90 IBB of the inkomstår, for the owner and the närstående together per company (57:20 a)', () => {
+    // Skatteverket: "För inkomstår 2026, deklarationen som du lämnar 2027, är det 7 506 000 kronor."
+    expect(serviceCeiling(P2026)).toBe(7_506_000)
+    expect(serviceCeiling(k10Parameters(2027)!)).toBe(7_794_000)
+    const detail = computeK10(input({ div: 8_000_000 })).lines.find((l) => l.key === 'dividend_service')!.detail_sv
+    expect(detail).toContain('7 506 000 kr')
+    expect(detail).toContain('för dig och dina närstående tillsammans från bolaget (57 kap. 20 a § IL)')
   })
 
   it('sparat utdelningsutrymme is carried forward without uplift', () => {

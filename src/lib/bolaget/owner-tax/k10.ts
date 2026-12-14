@@ -34,7 +34,12 @@
  *   - kvalificerade andelar (IL 57:4): the owner's answer; unanswered, an
  *     owner who (or whose spouse) had cash pay from the company the year
  *     before counts as qualified, and otherwise the PDF waits for the
- *     answer. No K10 for shares that are not qualified.
+ *     answer. No K10 for shares that are not qualified;
+ *   - the takbelopp (90 IBB) is for the owner and the närstående in the
+ *     same närståendekrets together, per company and year (IL 57:20 a):
+ *     each underlag gives its owner the whole of it, so makar who both take
+ *     dividend in tjänst and together pass it are warned, without a split
+ *     being guessed.
  *
  * Only natural persons file K10; a company holder is left out. The
  * computation is k10-math.ts. Names and masked identities only.
@@ -51,7 +56,7 @@ import { COST_BASIS_GAP_TEXT_SV, costBasisFromRegister, type CostBasisResult } f
 import { holdingPeriodsInYear, transfersOutInYear } from './holding-periods'
 import { k10Blankett, type K10Blankett } from './k10-blankett'
 import { computeK10, payrollShareOf, type K10Figure, type K10HoldingPayroll, type K10Input, type K10Result, type K10Spouse } from './k10-math'
-import { K10_FIRST_YEAR, k10Parameters, supportedK10Years, type K10Parameters } from './k10-parameters'
+import { K10_FIRST_YEAR, k10Parameters, serviceCeiling, supportedK10Years, type K10Parameters } from './k10-parameters'
 import { accountRangeBalance, accountRangeMovement } from './ledger'
 import { ownerTaxFailure } from './loans'
 import { boardFeesFromPayroll, evenlyPaidFrom, loadPayrollCashPay, ownPayFromPayroll, payrollPaidFrom, type PayrollYear } from './payroll'
@@ -433,6 +438,24 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
       // Shares that are not qualified get no K10: nothing to check in its figures.
       warnings: result ? warnings : [],
     })
+  }
+  // The takbelopp is shared in the närståendekrets, per company and year (IL 57:20 a). Skatteverket,
+  // Utdelning från ditt fåmansföretag: "Den innebär att du och dina närstående inte ska betala skatt
+  // för mer än 90 inkomstbasbelopp som inkomst av tjänst. Det kallas takbelopp för utdelning och
+  // regeln gäller per år och företag." How makar split it is theirs to settle: only the fact is told.
+  if (params) {
+    const ceiling = serviceCeiling(params)
+    for (const owner of owners) {
+      const spouse = owner.spouse ? owners.find((o) => o.party_id === owner.spouse!.party_id) : undefined
+      if (!owner.result || !spouse?.result) continue
+      const together = roundOre(owner.result.dividend_service + spouse.result.dividend_service)
+      if (owner.result.dividend_service > 0 && spouse.result.dividend_service > 0 && together > ceiling) {
+        owner.warnings.push({
+          code: 'K10_SERVICE_CEILING_SHARED',
+          message_sv: `Du och ${spouse.name || 'din make eller maka'} tar båda upp utdelning från bolaget i tjänst, sammanlagt ${krText(together)} i underlagen. Takbeloppet, 90 inkomstbasbelopp (${krText(ceiling)} för ${year}), gäller för er tillsammans per år och företag (57 kap. 20 a § IL), men varje underlag här räknar med hela takbeloppet. Ni får sammanlagt ta upp högst ${krText(ceiling)} i tjänst (p. 2.3); resten av utdelningen tas upp som inkomst av kapital (p. 2.9).`,
+        })
+      }
+    }
   }
   owners.sort((a, b) => b.shares_at_start - a.shares_at_start || a.name.localeCompare(b.name, 'sv'))
 
