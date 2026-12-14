@@ -27,6 +27,7 @@ import {
 import { createLinkedReportPeriod } from '@/lib/tax/deadline-generator'
 import { readRecordedEuTradeYears } from '@/lib/tax/fiscal-year-eu-trade'
 import { readIncomeReturnAnswer } from '@/lib/company/income-return-answer'
+import { readVatByraanstand } from '@/lib/company/vat-byraanstand'
 import { helarsmomsHasEuTrade } from '@/lib/reports/eu-trade'
 import { createLogger } from '@/lib/logger'
 import { adjustDeadlineToNextBankingDay } from '@/lib/tax/swedish-holidays'
@@ -574,7 +575,8 @@ export async function vatPeriodTaxLabel(
  * generator's row (vat_eu_trade_fiscal_years); read only for a yearly period
  * whose setting is not on, the one case it changes. So does the helårsmoms of
  * a förening that has answered that it files no inkomstdeklaration (SFL 26
- * kap. 33 b §), read only for a yearly period of a form that answers.
+ * kap. 33 b §), read only for a yearly period of a form that answers, and an
+ * enskild firma's byråanstånd moves it to 26 June (36 kap. 6 §).
  */
 async function generatedDueDate(
   supabase: SupabaseClient,
@@ -588,10 +590,9 @@ async function generatedDueDate(
     input.periodType === 'yearly' && row !== null && row.vat_has_eu_trade !== true
       ? await recordedEuTrade(supabase, companyId, fiscalYearEndKey({ endYear: input.year, endMonth }))
       : false
-  const incomeReturn =
-    input.periodType === 'yearly' && row !== null
-      ? await readIncomeReturnAnswer(supabase, companyId, row.entity_type)
-      : null
+  const yearly = input.periodType === 'yearly' && row !== null
+  const incomeReturn = yearly ? await readIncomeReturnAnswer(supabase, companyId, row.entity_type) : null
+  const byraanstand = yearly ? await readVatByraanstand(supabase, companyId, row.entity_type) : false
   const instance = getVatDeadlineForPeriod(input.periodType, input.year, input.period, {
     vat_taxable_base_over_40m: row?.vat_taxable_base_over_40m === true,
     entity_type: (row?.entity_type ?? null) as VatDeadlineCalculationSettings['entity_type'],
@@ -599,6 +600,7 @@ async function generatedDueDate(
     vat_has_eu_trade: row ? helarsmomsHasEuTrade(row.vat_has_eu_trade, booksShowEuTrade) : null,
     vat_filing_method: (row?.vat_filing_method ?? null) as VatDeadlineCalculationSettings['vat_filing_method'],
     income_return_required: incomeReturn,
+    vat_byraanstand: byraanstand,
   })
   if (!instance) return null
   const dueDate = formatDateISO(adjustDeadlineToNextBankingDay(new Date(instance.year, instance.month, instance.day)))

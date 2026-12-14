@@ -1375,6 +1375,16 @@ describe('vatPeriodDeadline', () => {
     expect(ab.captured.map((c) => c.table)).toEqual(['company_settings', 'deadlines'])
   })
 
+  it("dates an enskild firma's helårsmoms without a row on 26 June when its byrå has byråanstånd (SFL 36 kap. 6 §)", async () => {
+    const ef = { data: { ...CALENDAR_AB.data, entity_type: 'enskild_firma' } }
+    const period = { periodType: 'yearly' as const, year: 2026, period: 1 }
+    const withAnstand = createStoreSupabase([ef, { data: null }, { data: [{ company_id: COMPANY, vat_byraanstand: true }] }])
+    // 26 June 2027 is a Saturday: Skatteverket's "senast 28 juni 2027".
+    expect(await vatPeriodDeadline(withAnstand.supabase, COMPANY, period)).toMatchObject({ due_date: '2027-06-28' })
+    const without = createStoreSupabase([ef, { data: null }, { data: [] }])
+    expect(await vatPeriodDeadline(without.supabase, COMPANY, period)).toMatchObject({ due_date: '2027-05-12' })
+  })
+
   it('places the due date the way the generator would when the company has no row, on a banking day', async () => {
     const { supabase } = createStoreSupabase([CALENDAR_AB, { data: null }])
     // Q3 2026 is due 12 November 2026, a Thursday; Q4 2026 on 12 February 2027, a Friday.

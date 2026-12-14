@@ -193,6 +193,59 @@ describe('helårsmoms of a förening that files no inkomstdeklaration (SFL 26 ka
   })
 })
 
+describe("byråanstånd for an enskild firma's helårsmoms (SFL 36 kap. 6 §)", () => {
+  // "Anstånd enligt första stycket får beviljas längst till och med den 26
+  // juni." Skatteverket's byråanstånd page for 2027: "senast 28 juni 2027"
+  // (26 June is a Saturday) and "kostnadsränta ... beräknas från 13 maj 2027".
+  const config = getConfig('moms_yearly')
+  const ef = (over: Partial<CompanySettingsForDeadlines> = {}) =>
+    makeSettings({ entity_type: 'enskild_firma', moms_period: 'yearly', ...over })
+  const rows = (settings: CompanySettingsForDeadlines) =>
+    config.generateDates(2027, settings).map((d) => ({
+      due: formatDateISO(adjustDeadlineToNextBankingDay(new Date(d.year, d.month, d.day))),
+      title: config.titleTemplate.replace('{periodLabel}', d.periodLabel),
+      period: d.period,
+    }))
+
+  it('moves 12 May to 26 June, the next banking day, and says when the kostnadsränta starts', () => {
+    expect(rows(ef({ vat_byraanstand: true }))).toEqual([
+      { due: '2027-06-28', title: 'Momsdeklaration 2026 (byråanstånd, kostnadsränta från 13 maj)', period: '2026' },
+    ])
+  })
+
+  it('keeps 12 May without byråanstånd', () => {
+    for (const answer of [false, null, undefined]) {
+      expect(rows(ef({ vat_byraanstand: answer })), String(answer)).toEqual([
+        { due: '2027-05-12', title: 'Momsdeklaration 2026', period: '2026' },
+      ])
+    }
+  })
+
+  it('does not apply with EU trade: 26 February, as 33 a § then does not apply', () => {
+    expect(rows(ef({ vat_byraanstand: true, vat_has_eu_trade: true }))).toEqual([
+      { due: '2027-02-26', title: 'Momsdeklaration 2026', period: '2026' },
+    ])
+  })
+
+  it('moves nothing for a juridisk person', () => {
+    for (const entity of ['aktiebolag', 'ideell_forening'] as const) {
+      expect(rows(makeSettings({ entity_type: entity, moms_period: 'yearly', vat_byraanstand: true })), entity).toEqual([
+        { due: '2027-08-17', title: 'Momsdeklaration 2026', period: '2026' },
+      ])
+    }
+  })
+
+  it('gives the same date through getVatDeadlineForPeriod, which the filing record and the close check read', () => {
+    expect(getVatDeadlineForPeriod('yearly', 2026, 1, {
+      vat_taxable_base_over_40m: false,
+      entity_type: 'enskild_firma',
+      fiscal_year_start_month: 1,
+      vat_has_eu_trade: false,
+      vat_byraanstand: true,
+    })).toMatchObject({ day: 26, month: 5, year: 2027, period: '2026' })
+  })
+})
+
 describe('monthly tax and employer deadlines', () => {
   it('generates preliminary tax deadlines only when an amount is debited', () => {
     const config = getConfig('f_skatt')

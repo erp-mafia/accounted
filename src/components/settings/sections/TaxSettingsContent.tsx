@@ -187,6 +187,12 @@ export function TaxSettingsContent() {
       incomeReturnAnswerOf(formData) !== (settings?.income_return_required ?? null)
         ? { income_return_required: incomeReturnAnswerOf(formData) }
         : {}),
+      // An enskild firma's byråanstånd: rendered only for helårsmoms without
+      // EU trade, sent only when changed.
+      ...(formData.has('vat_byraanstand') &&
+      (formData.get('vat_byraanstand') === 'true') !== (settings?.vat_byraanstand ?? false)
+        ? { vat_byraanstand: formData.get('vat_byraanstand') === 'true' }
+        : {}),
       kontrolluppgifter_enabled: formData.get('kontrolluppgifter_enabled') === 'true',
       rot_rut_enabled: formData.get('rot_rut_enabled') === 'true',
       // OSS/IOSS/Intrastat presuppose VAT registration; retire them with it.

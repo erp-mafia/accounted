@@ -677,6 +677,12 @@ export interface CompanySettings {
    * Null: not answered.
    */
   income_return_required?: boolean | null
+  /**
+   * An enskild firma's byrå has byråanstånd for its helårsmoms (SFL 36 kap.
+   * 6 §): without EU trade it is due 26 June instead of 12 May. Null or
+   * false: none.
+   */
+  vat_byraanstand?: boolean | null
 
   // Share capital per Bolagsverket (aktiekapital note in the annual report).
   // Kvotvärde is derived as aktiekapital / antal_aktier, never stored.

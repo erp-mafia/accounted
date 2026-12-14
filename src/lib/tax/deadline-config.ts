@@ -7,7 +7,7 @@ import type { TaxDeadlineType, EntityType, MomsPeriod, TaxFilingMethod } from '@
 import { companyLaw, filesIncomeReturn, fiscalYearLockedToCalendar, incomeReturnDependsOnIncome, isEntityType, preparesForenklatArsbokslut } from '@/lib/company/entity-type'
 import { nextFiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { isDeclaredFirstFiscalYearName } from '@/lib/company/compute-fiscal-period'
-import { getNextBankingDay, isBankingDay } from './swedish-holidays'
+import { adjustDeadlineToNextBankingDay, getNextBankingDay, isBankingDay } from './swedish-holidays'
 import { helarsmomsHasEuTrade } from '@/lib/reports/eu-trade'
 import { formatKronor } from '@/lib/utils'
 import type { SkattekontoDecidedCharge, SkattekontoDecidedCharges } from './skattekonto-decided-charges'
@@ -78,6 +78,13 @@ export interface CompanySettingsForDeadlines {
    */
   income_return_required?: boolean | null
   /**
+   * An enskild firma's byrå has byråanstånd for its helårsmoms (SFL 36 kap.
+   * 6 §): without EU trade it is due 26 June, not 12 May. Null or false:
+   * none. Undefined: not resolved (the generator reads it, tolerating a
+   * database that does not have the column yet).
+   */
+  vat_byraanstand?: boolean | null
+  /**
    * Derived, NOT a company_settings column: distinct years with paid ROT/RUT
    * invoices. Populated by the generator from the invoices table (a begäran
    * deadline for year Y only exists when Y actually has ROT/RUT payments,
@@ -126,13 +133,16 @@ export interface CompanySettingsForDeadlines {
    * earlier date (26 kap. 33 §: EU trade, or a förening that files no
    * inkomstdeklaration) has passed, keyed like eu_trade_fiscal_year_ends,
    * with the date their open row was placed on: true the earlier, false the
-   * later (33 a or 33 b §). Once the earlier date has passed, no later answer
-   * moves the row (the generator writes no row in the past): a row on that
-   * date stays the period's row, a row still ahead stays on the later date.
-   * Read from the open rows by the generator and the repair's detection alike
-   * (helarsmomsSettledByOpenRows). Undefined: none.
+   * later (33 a or 33 b §), or the row's own due date (YYYY-MM-DD) when it
+   * is a later date the answers no longer give and the one they give has
+   * passed (byråanstånd taken back after 12 May). Once the earlier date has
+   * passed, no later answer moves the row out of the window (the generator
+   * writes no row in the past): a row on that date stays the period's row, a
+   * row still ahead stays on a later date. Read from the open rows by the
+   * generator and the repair's detection alike (helarsmomsSettledByOpenRows).
+   * Undefined: none.
    */
-  helarsmoms_settled?: Readonly<Record<string, boolean>>
+  helarsmoms_settled?: Readonly<Record<string, boolean | string>>
 }
 
 /**
@@ -243,6 +253,8 @@ export interface VatDeadlineCalculationSettings {
   vat_filing_method?: TaxFilingMethod | null
   /** The förening's answer whether it files an inkomstdeklaration (answeredIncomeReturn). */
   income_return_required?: boolean | null
+  /** An enskild firma's byråanstånd for its helårsmoms (SFL 36 kap. 6 §). */
+  vat_byraanstand?: boolean | null
 }
 
 interface AnnualVatDeadlineSettings {
@@ -251,6 +263,7 @@ interface AnnualVatDeadlineSettings {
   vat_has_eu_trade: boolean
   vat_filing_method?: TaxFilingMethod | null
   income_return_required?: boolean | null
+  vat_byraanstand?: boolean | null
 }
 
 /**
@@ -528,9 +541,10 @@ function getAnnualVatDeadline(
   // published helårsmoms schedule). Every juridisk person (AB, ideell
   // förening) follows the räkenskapsår schedule below.
   if (fiscalYearLockedToCalendar(settings.entity_type)) {
-    return settings.vat_has_eu_trade
-      ? { day: 26, month: 1, year: fiscalYearEndYear + 1 }
-      : { day: 12, month: 4, year: fiscalYearEndYear + 1 }
+    if (settings.vat_has_eu_trade) return { day: 26, month: 1, year: fiscalYearEndYear + 1 }
+    // Byråanstånd (helarsmomsByraanstand): "längst till och med den 26 juni".
+    if (helarsmomsByraanstand(settings)) return { day: 26, month: 5, year: fiscalYearEndYear + 1 }
+    return { day: 12, month: 4, year: fiscalYearEndYear + 1 }
   }
 
   // 26 kap. 33 §: "senast den 26 i andra månaden efter redovisningsperiodens
@@ -567,6 +581,40 @@ function getAnnualVatDeadline(
       return { day: paper ? 12 : 17, month: paper ? 6 : 7, year: fiscalYearEndYear + 1 }
   }
 }
+
+/**
+ * Whether a helårsmoms takes the byråanstånd date: the form whose helårsmoms
+ * is due with its income return under SFL 26 kap. 33 a § (the enskild firma,
+ * bound to the calendar year), without EU trade, whose byrå has byråanstånd.
+ * "Anstånd med att lämna mervärdesskattedeklaration ska beviljas för fysiska
+ * personer och dödsbon som ska lämna mervärdesskattedeklaration i enlighet
+ * med 26 kap. 33 a § och som anlitar deklarationshjälp, om hjälpen lämnas i
+ * en näringsverksamhet. ... Anstånd enligt första stycket får beviljas längst
+ * till och med den 26 juni." (36 kap. 6 §); 33 a § "gäller inte" with EU
+ * trade (its second paragraph). Skatteverket, När ska jag deklarera moms?:
+ * "Då ska du redovisa och betala momsen senast den 26 juni. Även om du har
+ * byråanstånd räknas kostnadsränta på moms att betala från dagen efter
+ * ordinarie inlämningsdatum 12 maj."
+ */
+function helarsmomsByraanstand(settings: {
+  entity_type?: EntityType | string | null
+  vat_has_eu_trade?: boolean | null
+  vat_byraanstand?: boolean | null
+}): boolean {
+  return (
+    isEntityType(settings.entity_type)
+    && fiscalYearLockedToCalendar(settings.entity_type)
+    && settings.vat_has_eu_trade !== true
+    && settings.vat_byraanstand === true
+  )
+}
+
+/**
+ * The title note of a helårsmoms on the byråanstånd date: the kostnadsränta
+ * still runs from the day after the ordinary date, 12 May (SFL 65 kap. 7 §:
+ * "från och med dagen efter beloppets ursprungliga förfallodag").
+ */
+const BYRAANSTAND_HELARSMOMS_NOTE = 'byråanstånd, kostnadsränta från 13 maj'
 
 /**
  * Resolve the raw statutory VAT filing date for one reporting period.
@@ -634,13 +682,18 @@ export function getVatDeadlineForPeriod(
     vat_has_eu_trade: settings.vat_has_eu_trade,
     vat_filing_method: settings.vat_filing_method,
     income_return_required: settings.income_return_required,
+    vat_byraanstand: settings.vat_byraanstand,
   })
   const fiscalYearLabel = getFiscalYearLabel(fiscalYearEndMonth, year)
 
   return {
     ...deadline,
     period: fiscalYearLabel,
-    periodLabel: fiscalYearLabel,
+    // The row's title says the date is the byråanstånd's and when the
+    // kostnadsränta starts all the same.
+    periodLabel: helarsmomsByraanstand(settings)
+      ? `${fiscalYearLabel} (${BYRAANSTAND_HELARSMOMS_NOTE})`
+      : fiscalYearLabel,
   }
 }
 
@@ -692,6 +745,30 @@ export function helarsmomsLaterDeadline(
   return helarsmomsDeadline(fy, { ...settings, income_return_required: null }, false)
 }
 
+/**
+ * The period's later date that falls on `dueIso` (YYYY-MM-DD, after the
+ * banking-day move), with or without byråanstånd: where an open row stays
+ * when the answers have moved on to a later date that has already passed.
+ * None matching: the later date the answers give.
+ */
+function helarsmomsLaterDeadlineOn(
+  fy: DeadlineFiscalYear,
+  settings: CompanySettingsForDeadlines,
+  dueIso: string,
+): DeadlineInstance | null {
+  for (const vat_byraanstand of [false, true]) {
+    const instance = helarsmomsLaterDeadline(fy, { ...settings, vat_byraanstand })
+    if (instance && bankingDayIso(instance) === dueIso) return instance
+  }
+  return helarsmomsLaterDeadline(fy, settings)
+}
+
+/** An instance's date as the rows carry it: moved to the next banking day. */
+function bankingDayIso(instance: DeadlineInstance): string {
+  const day = adjustDeadlineToNextBankingDay(new Date(instance.year, instance.month, instance.day))
+  return isoDate(day.getFullYear(), day.getMonth() + 1, day.getDate())
+}
+
 function generateAnnualVatDates(
   deadlineYear: number,
   settings: CompanySettingsForDeadlines,
@@ -710,9 +787,11 @@ function generateAnnualVatDates(
     const settled = settings.helarsmoms_settled?.[key]
     const instance = settled === undefined
       ? helarsmomsDeadline(fy, settings, helarsmomsHasEuTrade(settings.vat_has_eu_trade, booksShowEuTrade))
-      : settled
+      : settled === true
         ? helarsmomsDeadline(fy, settings, true)
-        : helarsmomsLaterDeadline(fy, settings)
+        : settled === false
+          ? helarsmomsLaterDeadline(fy, settings)
+          : helarsmomsLaterDeadlineOn(fy, settings, settled)
     if (instance?.year === deadlineYear) results.push(instance)
   }
 

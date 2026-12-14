@@ -38,7 +38,11 @@ const NON_EU_SERVICES = [
   { account_number: '4531', debit: 16061.04, credit: 0 },
 ]
 
-function mockSupabase(settings: Record<string, unknown>, totals: Totals) {
+function mockSupabase(
+  settings: Record<string, unknown>,
+  totals: Totals,
+  fiscalPeriods: Array<{ period_start: string; period_end: string }> = [{ period_start: '2025-10-19', period_end: '2026-09-30' }],
+) {
   const makeChain = (rows: unknown[]): Record<string, unknown> => {
     const chain: Record<string, unknown> = {}
     const settled = { data: rows, error: null, count: rows.length }
@@ -57,7 +61,7 @@ function mockSupabase(settings: Record<string, unknown>, totals: Totals) {
   return {
     from: (table: string) => {
       if (table === 'company_settings') return makeChain([settings])
-      if (table === 'fiscal_periods') return makeChain([{ period_start: '2025-10-19', period_end: '2026-09-30' }])
+      if (table === 'fiscal_periods') return makeChain(fiscalPeriods)
       return makeChain([])
     },
     rpc: (fn: string) => {
@@ -151,6 +155,27 @@ describe("gnubok_vat_close_check: a förening's answer whether it files an inkom
       ARGS, 'company-1', mockSupabase({ ...SETTINGS, company_id: 'company-1', income_return_required: false }, NON_EU_SERVICES),
     )
     expect(result.payment.deadline).toBe('2027-08-17')
+  })
+})
+
+describe("gnubok_vat_close_check: an enskild firma's byråanstånd", () => {
+  // SFL 36 kap. 6 §: 26 June instead of 12 May, 28 June 2027 after the
+  // banking-day move; not with EU trade.
+  const EF = { ...SETTINGS, entity_type: 'enskild_firma', fiscal_year_start_month: 1, company_id: 'company-1' }
+  const CALENDAR_2026 = [{ period_start: '2026-01-01', period_end: '2026-12-31' }]
+
+  it('names 26 June (the next banking day) when the byrå has byråanstånd', async () => {
+    const result = await computeVatCloseCheck(
+      ARGS, 'company-1', mockSupabase({ ...EF, vat_byraanstand: true }, NON_EU_SERVICES, CALENDAR_2026),
+    )
+    expect(result.payment.deadline).toBe('2027-06-28')
+  })
+
+  it('keeps 12 May without it', async () => {
+    const result = await computeVatCloseCheck(
+      ARGS, 'company-1', mockSupabase({ ...EF, vat_byraanstand: false }, NON_EU_SERVICES, CALENDAR_2026),
+    )
+    expect(result.payment.deadline).toBe('2027-05-12')
   })
 })
 
