@@ -21,7 +21,7 @@ import type { SalaryLineItemType } from '@/types'
 import { calculateSalary, type CalculationLineItem, type SalaryCalculationInput } from '../calculation-engine'
 import { TAX_FREE_REIMBURSEMENT_TYPES } from '../account-mapping'
 import { BENEFIT_ITEM_TYPES } from '../benefit-payments'
-import { PAYSLIP_LINE_ROLES, isBaseSalaryDisplayLine, lineTypesWithRole, payslipLineFlags, pricedPayType, type PayslipLineRole } from '../line-item-roles'
+import { PAYSLIP_LINE_ROLES, isBaseSalaryDisplayLine, lineTypesWithRole, payslipLineFlags, pricedPayType, pricedRateAndDegree, type PayslipLineRole } from '../line-item-roles'
 import { PAY_INPUT_ITEM_TYPES, pricePayInput } from '../pay-inputs'
 import {
   OWN_HOURLY_SALARY_LINE_MESSAGE,
@@ -276,6 +276,40 @@ describe('pricedPayType', () => {
     expect(pricedPayType({ corrects_run_id: null }, 'monthly', null)).toBe('monthly')
     expect(pricedPayType({ corrects_run_id: 'run-paid' }, null, 'hourly')).toBe('hourly')
     expect(pricedPayType({}, undefined, undefined)).toBeNull()
+  })
+})
+
+describe('pricedRateAndDegree', () => {
+  const employeeToday = { hourly_rate: 250, employment_degree: 50 }
+  const saved = { priced_hourly_rate: 200, priced_employment_degree: 100 }
+
+  it("prices an ordinary draft on the employee's today, whatever the payslip saved", () => {
+    expect(pricedRateAndDegree({ corrects_run_id: null }, saved, employeeToday)).toEqual({
+      hourlyRate: 250,
+      employmentDegree: 50,
+      fromEmployeeToday: false,
+    })
+  })
+
+  it("prices a correction on the paid payslip's saved figures, a saved rate of none included", () => {
+    expect(pricedRateAndDegree({ corrects_run_id: 'run-paid' }, saved, employeeToday)).toEqual({
+      hourlyRate: 200,
+      employmentDegree: 100,
+      fromEmployeeToday: false,
+    })
+    expect(
+      pricedRateAndDegree({ corrects_run_id: 'run-paid' }, { priced_hourly_rate: null, priced_employment_degree: 80 }, employeeToday),
+    ).toEqual({ hourlyRate: null, employmentDegree: 80, fromEmployeeToday: false })
+  })
+
+  it("prices a correction of a payslip without saved figures on the employee's today, and says so", () => {
+    for (const payslip of [{}, { priced_hourly_rate: null, priced_employment_degree: null }]) {
+      expect(pricedRateAndDegree({ corrects_run_id: 'run-paid' }, payslip, employeeToday)).toEqual({
+        hourlyRate: 250,
+        employmentDegree: 50,
+        fromEmployeeToday: true,
+      })
+    }
   })
 })
 

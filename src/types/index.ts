@@ -5908,6 +5908,11 @@ export interface SalaryRunEmployee {
    *  reads as 1. */
   vacation_paid_days_per_day_off: number | null
   calculation_breakdown: Record<string, unknown> | null
+  /** The hourly rate and employment degree the calculation of an ordinary run
+   *  priced this payslip on; a correction copies them and prices from them
+   *  (line-item-roles.ts pricedRateAndDegree). NULL degree: none saved. */
+  priced_hourly_rate?: number | null
+  priced_employment_degree?: number | null
   ytd_gross: number
   ytd_tax: number
   /** null = unknown: the cutover opening balance had no historical net
