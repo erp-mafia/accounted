@@ -1,7 +1,22 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, it, expect } from 'vitest'
 import type { PoolClient } from 'pg'
 import { getClient, getPool } from '@/tests/pg/setup'
 import { seedCompany } from '@/tests/pg/fixtures'
+
+const MIGRATION_SQL = readFileSync(
+  join(process.cwd(), 'supabase/migrations/20261214213500_invoice_inbox_stripe_invoice_unique.sql'),
+  'utf8',
+)
+
+async function indexPredicate(client: PoolClient): Promise<string | null> {
+  const { rows } = await client.query<{ def: string }>(
+    `SELECT indexdef AS def FROM pg_indexes
+      WHERE schemaname = 'public' AND indexname = 'idx_invoice_inbox_stripe_invoice_unique'`,
+  )
+  return rows[0]?.def ?? null
+}
 
 /**
  * Migration 20261214213500: one inbox item per company for each paid Stripe
@@ -38,8 +53,9 @@ describe('invoice_inbox_items: one item per Stripe invoice', () => {
       await first.query('BEGIN')
       await second.query('BEGIN')
       await insertItem(first, companyId, userId, invoiceId)
-      // Waits on the first transaction's index entry, as the second webhook
-      // delivery does when both passed the lookup before either inserted.
+      // The second webhook delivery, which passed the lookup before either
+      // inserted: it waits on the first transaction's index entry if it gets
+      // there before the commit, and fails with 23505 either way.
       const racing = insertItem(second, companyId, userId, invoiceId).then(
         () => null,
         (error: { code?: string }) => error,
@@ -102,6 +118,52 @@ describe('invoice_inbox_items: one item per Stripe invoice', () => {
         [companyId],
       )
       expect(rows[0].n).toBe('2')
+    } finally {
+      await client.query('ROLLBACK').catch(() => {})
+      client.release()
+    }
+  })
+
+  it('starts at 2026-12-14 on a database with no duplicate', async () => {
+    const client = await getClient()
+    try {
+      await client.query('BEGIN')
+      await client.query(`SET LOCAL TimeZone = 'UTC'`)
+      expect(await indexPredicate(client)).toContain(`created_at >= '2026-12-14 00:00:00+00'`)
+    } finally {
+      await client.query('ROLLBACK').catch(() => {})
+      client.release()
+    }
+  })
+
+  it('still builds when a race made a duplicate after the cutoff but before the migration ran', async () => {
+    const { companyId, userId } = await seedCompany()
+    const client = await getClient()
+    try {
+      await client.query('BEGIN')
+      await client.query(`SET LOCAL TimeZone = 'UTC'`)
+      // The state the migration meets: no index yet, and a duplicate pair
+      // filed on 2026-12-14 by the race the index exists to stop.
+      await client.query('DROP INDEX public.idx_invoice_inbox_stripe_invoice_unique')
+      await insertItem(client, companyId, userId, 'in_window', '2026-12-14T10:00:00Z')
+      await insertItem(client, companyId, userId, 'in_window', '2026-12-14T10:00:01Z')
+
+      await client.query(MIGRATION_SQL)
+
+      // Built, and starting just past the newest duplicate.
+      expect(await indexPredicate(client)).toContain(`created_at >= '2026-12-14 10:00:01.000001+00'`)
+      const { rows } = await client.query<{ n: string }>(
+        `SELECT count(*)::text AS n FROM public.invoice_inbox_items
+          WHERE company_id = $1 AND channel_context->>'stripe_invoice_id' = 'in_window'`,
+        [companyId],
+      )
+      expect(rows[0].n).toBe('2')
+
+      // Items filed after the migration are held unique.
+      await insertItem(client, companyId, userId, 'in_after')
+      await client.query('SAVEPOINT repeat')
+      await expect(insertItem(client, companyId, userId, 'in_after')).rejects.toMatchObject({ code: '23505' })
+      await client.query('ROLLBACK TO SAVEPOINT repeat')
     } finally {
       await client.query('ROLLBACK').catch(() => {})
       client.release()

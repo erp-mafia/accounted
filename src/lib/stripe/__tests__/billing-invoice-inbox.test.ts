@@ -305,9 +305,6 @@ describe('deliverBillingInvoiceToInbox', () => {
     expect(uploadDocumentMock).not.toHaveBeenCalled()
   })
 
-  // Measured 2026-10-26: about half the paying companies forward Stripe's
-  // receipt mail to their inbox address or upload the PDF themselves, and
-  // Stripe renders the PDF anew on every download (no content dedupe).
   // Two deliveries of one event at the same moment both pass the lookup
   // above; the unique index on the invoice id lets only one insert stand.
   it('returns the item a concurrent delivery filed when the insert loses the race', async () => {
@@ -338,6 +335,20 @@ describe('deliverBillingInvoiceToInbox', () => {
     await expect(deliver()).rejects.toThrow('inbox item insert failed')
   })
 
+  it('throws on a unique violation when no filed item can be found, so Stripe delivers the event again', async () => {
+    enqueue({ data: { id: 'company-1', archived_at: null } })
+    enqueue({ data: null })
+    enqueue({ data: [] })
+    enqueue({ data: { user_id: 'user-owner' } })
+    enqueue({ data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } })
+    enqueue({ data: null }) // the lookup after the violation finds nothing
+
+    await expect(deliver()).rejects.toThrow('inbox item insert failed')
+  })
+
+  // Measured 2026-10-26: about half the paying companies forward Stripe's
+  // receipt mail to their inbox address or upload the PDF themselves, and
+  // Stripe renders the PDF anew on every download (no content dedupe).
   it('files nothing for a company that brings our invoices in itself, by the invoice number series', async () => {
     enqueue({ data: { id: 'company-1', archived_at: null } })
     enqueue({ data: null })
