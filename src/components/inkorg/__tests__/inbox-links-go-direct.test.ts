@@ -43,19 +43,18 @@ describe('links to the inbox go straight to the company inbox', () => {
       .map((file) => file.split(path.sep).join('/'))
       .sort()
     expect(named).toEqual([
-      // Its return to the inbox after registering an inbox document still names the workspace.
-      'app/(dashboard)/supplier-invoices/page.tsx',
       'components/dashboard/DashboardNav.tsx',
       'components/dashboard/nav-v2.ts',
       'components/dashboard/nav-v3.ts',
     ])
   })
 
-  it('leads the Hem checklist, Kopplingar and the supplier invoice form to the company inbox', () => {
+  it('leads the Hem checklist, Kopplingar and the supplier invoice form and list to the company inbox', () => {
     for (const file of [
       'components/onboarding/NewUserChecklist.tsx',
       'components/settings/sections/ConnectionsSettingsContent.tsx',
       'components/supplier-invoices/NewSupplierInvoiceForm.tsx',
+      'app/(dashboard)/supplier-invoices/page.tsx',
     ]) {
       expect(read(file), file).toContain('const inboxPageHref = useInboxHref()')
     }

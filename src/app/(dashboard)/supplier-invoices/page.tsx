@@ -99,7 +99,7 @@ import {
   type SupplierInvoiceListLastRead,
   type SupplierInvoiceListRow,
 } from '@/lib/supplier-invoices/supplier-invoice-list-last-read'
-import { useCompanyOptional } from '@/contexts/CompanyContext'
+import { useCompanyOptional, useInboxHref } from '@/contexts/CompanyContext'
 import type { SupplierInvoice } from '@/types'
 import { useCompanySettings } from '@/components/settings/useSettings'
 import { fetchPaymentsAvailability, type CompanyVerification } from '@/components/payments/payments-client'
@@ -267,6 +267,8 @@ export default function SupplierInvoicesPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const company = useCompanyOptional()?.company ?? null
+  // The company's own inbox address, where an inbox conversion returns to.
+  const inboxPageHref = useInboxHref()
   // The list as it stood when it was left for one of its invoices, for the
   // same company, while nothing has changed since
   // (lib/supplier-invoices/supplier-invoice-list-last-read.ts): its rows and
@@ -505,7 +507,7 @@ export default function SupplierInvoicesPage() {
   // refresh the list in place.
   const handleCreated = (invoiceId?: string) => {
     if (inboxItemId) {
-      router.push('/e/general/invoice-inbox')
+      router.push(inboxPageHref)
       return
     }
     if (invoiceId) {
