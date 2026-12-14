@@ -6,12 +6,14 @@ import { calculateMerchantSimilarity } from '@/lib/documents/core-receipt-matche
 import { NAME_AGREEMENT } from '@/lib/documents/bank-match/decide'
 
 const uploadDocumentMock = vi.hoisted(() => vi.fn())
+const deleteDocumentMock = vi.hoisted(() => vi.fn())
 const matchSupplierIdMock = vi.hoisted(() => vi.fn())
 const recordDocumentArrivalMock = vi.hoisted(() => vi.fn())
 const proposeBankMatchMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@/lib/core/documents/document-service', () => ({
   uploadDocument: (...args: unknown[]) => uploadDocumentMock(...args),
+  deleteDocument: (...args: unknown[]) => deleteDocumentMock(...args),
 }))
 vi.mock('@/lib/suppliers/match-supplier', () => ({
   matchSupplierId: (...args: unknown[]) => matchSupplierIdMock(...args),
@@ -303,6 +305,38 @@ describe('deliverBillingInvoiceToInbox', () => {
     expect(lookup).toContainEqual(['channel_context->>stripe_invoice_id', 'in_test_1'])
     expect(retrieve).not.toHaveBeenCalled()
     expect(uploadDocumentMock).not.toHaveBeenCalled()
+  })
+
+  // Two deliveries of one event at once both pass the lookup; the unique
+  // index refuses the second insert.
+  it('answers a delivery that lost the race to file the same invoice as already filed, and drops the copy it archived', async () => {
+    enqueue({ data: { id: 'company-1', archived_at: null } })
+    enqueue({ data: null }) // the other delivery has not inserted yet
+    enqueue({ data: [] })
+    enqueue({ data: { user_id: 'user-owner' } })
+    enqueue({ error: { code: '23505', message: 'duplicate key value violates unique constraint "idx_invoice_inbox_stripe_invoice_unique"' } })
+    enqueue({ data: { id: 'inbox-concurrent', document_id: 'doc-concurrent' } })
+    deleteDocumentMock.mockResolvedValue({ ok: true })
+
+    const result = await deliver()
+
+    expect(result).toEqual({ inboxItemId: 'inbox-concurrent', skipped: 'already_filed' })
+    expect(deleteDocumentMock).toHaveBeenCalledWith(supabase, 'company-1', 'doc-1')
+    expect(recordDocumentArrivalMock).not.toHaveBeenCalled()
+    expect(proposeBankMatchMock).not.toHaveBeenCalled()
+  })
+
+  it("keeps the document after a lost race when it is the filed item's own", async () => {
+    uploadDocumentMock.mockResolvedValue({ id: 'doc-concurrent', deduplicated: true })
+    enqueue({ data: { id: 'company-1', archived_at: null } })
+    enqueue({ data: null })
+    enqueue({ data: [] })
+    enqueue({ data: { user_id: 'user-owner' } })
+    enqueue({ error: { code: '23505', message: 'duplicate key value violates unique constraint "idx_invoice_inbox_stripe_invoice_unique"' } })
+    enqueue({ data: { id: 'inbox-concurrent', document_id: 'doc-concurrent' } })
+
+    expect(await deliver()).toEqual({ inboxItemId: 'inbox-concurrent', skipped: 'already_filed' })
+    expect(deleteDocumentMock).not.toHaveBeenCalled()
   })
 
   // Measured 2026-10-26: about half the paying companies forward Stripe's
