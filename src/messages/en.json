@@ -10910,6 +10910,8 @@
     "delete_blocked_sie_batch": "Vouchers from an SIE import are not deleted one by one. Correct the voucher, or undo the whole import under Import/Export > Import history.",
     "delete_blocked_sie_undo_storno": "This reversal belongs to an undone SIE import and cannot be deleted, because the import's vouchers would become active again. Import the file again under Import/Export.",
     "delete_blocked_k3_transition": "This voucher posts the transition to K3 and is not deleted. Reverse it (storno) instead: the transition then opens again and can be posted again under Year-end.",
+    "delete_blocked_spend_item_link": "This voucher books a card expense in Card spend and is not deleted. Reverse it (storno) instead: the expense can then be linked to a voucher booked after the storno.",
+    "delete_blocked_spend_item_storno": "This storno released a card expense in Card spend and is not deleted, because the reversed voucher would then book the expense a second time. If the expense is booked wrong, reverse the voucher it is linked to.",
     "copy_entry": "Copy journal entry",
     "download_pdf": "Download PDF",
     "toast_pdf_failed": "Could not create the PDF",
