@@ -5908,6 +5908,8 @@ export interface SalaryPayType {
   account_number: string | null
   default_unit_price: number | null
   is_active: boolean
+  /** Employees may report quantities of it through their own login (lib/salary/pay-input-reports.ts). */
+  employee_reportable: boolean
   created_at: string
   updated_at: string
 }
