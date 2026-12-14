@@ -122,6 +122,7 @@ import { skvStatusNeedsReconnect, type SkvStatusLike } from '@/lib/notices/predi
 import { useAssistantReadsAvailable, useBookingScreenEnabled, useCompany } from '@/contexts/CompanyContext'
 import { bookingScreenHref } from '@/lib/bookkeeping/booking-screen'
 import { stagePickedProposal } from '@/lib/bookkeeping/booking-screen-pick'
+import { forgetToBookRows } from '@/components/bookkeeping/to-book-cache'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { collectPages } from '@/lib/lists/collect-pages'
@@ -4483,6 +4484,7 @@ export default function TransactionsPage() {
       setTemplatePickerOpen(false)
       setTemplatePickerUnderlag(null)
       stagePickedProposal(transaction.id, proposal)
+      forgetToBookRows()
       router.push(
         bookingScreenHref({ kind: 'transaction', transactionId: transaction.id, account: null, picked: true }, `/transactions${window.location.search}`),
       )
@@ -4505,8 +4507,11 @@ export default function TransactionsPage() {
   }
 
   // With the booking screen switched on, Bokför on a row opens the row there,
-  // as from Att bokföra and Hem: the screen offers the row's suggestion.
+  // as from Att bokföra and Hem: the screen offers the row's suggestion. Each
+  // door from here into the screen drops Att bokföra's cached rows first
+  // (forgetToBookRows): the screen steps through the rows open now.
   function openRowOnBookingScreen(transaction: TransactionWithInvoice) {
+    forgetToBookRows()
     router.push(bookingScreenHref({ kind: 'transaction', transactionId: transaction.id, account: null }, `/transactions${window.location.search}`))
   }
 
@@ -4599,6 +4604,7 @@ export default function TransactionsPage() {
     // there (betalning, underlag and kontering on one page) instead of the
     // dialog.
     if (templatePickerTransaction && bookingScreen) {
+      forgetToBookRows()
       router.push(bookingScreenHref({ kind: 'transaction', transactionId: templatePickerTransaction.id, account: null }, `/transactions${window.location.search}`))
       return
     }
@@ -4642,6 +4648,7 @@ export default function TransactionsPage() {
     if (!templatePickerTransaction) return
     if (bookingScreen) {
       setTemplatePickerOpen(false)
+      forgetToBookRows()
       router.push(bookingScreenHref({ kind: 'transaction', transactionId: templatePickerTransaction.id, account: accountNumber }, `/transactions${window.location.search}`))
       return
     }
