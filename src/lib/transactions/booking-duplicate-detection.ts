@@ -1270,11 +1270,18 @@ export interface CoveringVoucherLine {
 /**
  * The lines on `account` (both directions) of the company's posted verifikat
  * of `sourceTypes` dated in [start, end], each with its verifikat attached,
- * in line id order. One get_entries_with_account_lines call, which answers
- * every source type, so the kinds are kept here. When the call does not
- * answer (a database without the function, or any failure, its answer
- * included), the same lines are paged: the window's verifikat, then their
- * lines on the account, 100 verifikat at a time.
+ * in line id order.
+ *
+ * A one-day window (a bank account's) is one get_entries_with_account_lines
+ * call. The call answers every source type, so the kinds are kept here: on
+ * one day that is the day's verifikat on the account. A longer window (a
+ * payment provider's account, up to the end of the next month) is paged,
+ * since the call would also return every feed-booked verifikat on the
+ * account in those weeks only for them to be dropped here, while the paged
+ * read asks the database for the covering kinds alone. The paged read is
+ * also what runs when the call does not answer (a database without the
+ * function, or any failure, its answer included): the window's verifikat,
+ * then their lines on the account, 100 verifikat at a time.
  */
 export async function fetchCoveringVoucherLines(
   supabase: SupabaseClient,
@@ -1283,8 +1290,10 @@ export async function fetchCoveringVoucherLines(
   window: { start: string; end: string },
   sourceTypes: readonly string[],
 ): Promise<CoveringVoucherLine[]> {
-  const viaCall = await coveringVoucherLinesInOneCall(supabase, companyId, account, window, sourceTypes)
-  if (viaCall) return viaCall
+  if (window.start === window.end) {
+    const viaCall = await coveringVoucherLinesInOneCall(supabase, companyId, account, window, sourceTypes)
+    if (viaCall) return viaCall
+  }
   return fetchEntryLines<CoveringVoucherLine>({
     supabase,
     entryColumns: 'id, entry_date, description, voucher_series, voucher_number',

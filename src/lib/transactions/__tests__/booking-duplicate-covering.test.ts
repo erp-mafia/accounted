@@ -272,27 +272,9 @@ describe('detectCoveringVoucher', () => {
       amount_verified: true,
       covering: { booked: 2785, held: 98, unlinked: 2687 },
     })
-    // Scope: the company's posted verifikat from the row day to the end of
-    // the next month with their legs on 1686 in both directions (a transfer
-    // is judged by all its lines there), in one call; the hand-entered or
-    // migrated kinds are kept from its answer.
-    expect(queries.some((q) => q.table === 'journal_entry_lines')).toBe(false)
-    expect(queries.some((q) => q.table === 'journal_entries' && q.filters.some(([, column]) => column === 'entry_date'))).toBe(false)
-    expect(queries.filter((q) => q.table === 'rpc:get_entries_with_account_lines').map((q) => q.args)).toEqual([
-      {
-        p_company_id: COMPANY,
-        p_start: '2026-10-08',
-        p_end: '2026-11-30',
-        p_accounts: ['1686'],
-        p_statuses: ['posted'],
-        p_all_lines: false,
-      },
-    ])
-  })
-
-  it('pages the same scope when the database has no such function', async () => {
-    const { client, queries } = a13Db({}, { call: 'missing' })
-    expect((await detectCoveringVoucher(client, COMPANY, stripeRow()))?.covering).toEqual({ booked: 2785, held: 98, unlinked: 2687 })
+    // Scope: the company's posted hand-entered or migrated vouchers from the
+    // row day to the end of the next month, legs on 1686 in both directions
+    // (a transfer is judged by all its lines there).
     const entries = queries.find((q) => q.table === 'journal_entries')!.filters
     expect(entries).toContainEqual(['eq', 'company_id', COMPANY])
     expect(entries).toContainEqual(['eq', 'status', 'posted'])
@@ -302,6 +284,26 @@ describe('detectCoveringVoucher', () => {
     const lines = queries.find((q) => q.table === 'journal_entry_lines')!.filters
     expect(lines).toContainEqual(['eq', 'account_number', '1686'])
     expect(lines).not.toContainEqual(['gt', 'debit_amount', 0])
+    // A window of several days is never the one call: it would answer every
+    // kind of verifikat on the account in those weeks.
+    expect(queries.some((q) => q.table === 'rpc:get_entries_with_account_lines')).toBe(false)
+  })
+
+  it('makes the one call only for a one-day window', async () => {
+    for (const window of [
+      { start: '2026-10-08', end: '2026-11-30' },
+      { start: '2026-10-17', end: '2026-10-18' },
+    ]) {
+      const { client, queries } = a13Db()
+      const lines = await fetchCoveringVoucherLines(client, COMPANY, '1686', window, ['manual', 'import'])
+      expect(lines.map((l) => l.journal_entry.id)).toEqual(['je-a13'])
+      expect(queries.some((q) => q.table === 'rpc:get_entries_with_account_lines')).toBe(false)
+      expect(queries.some((q) => q.table === 'journal_entries')).toBe(true)
+    }
+    const oneDay = a13Db()
+    const lines = await fetchCoveringVoucherLines(oneDay.client, COMPANY, '1686', { start: '2026-10-17', end: '2026-10-17' }, ['manual', 'import'])
+    expect(lines.map((l) => l.journal_entry.id)).toEqual(['je-a13'])
+    expect(oneDay.queries.map((q) => q.table)).toEqual(['rpc:get_entries_with_account_lines'])
   })
 
   it('counts a bank_line slice as held, like a pointer', async () => {
@@ -471,7 +473,7 @@ describe('detectCoveringVoucher on a transfer booked from its other row', () => 
   it('does not read what a verifikat was booked from when none has room for the row', async () => {
     const { client, queries } = payoutDb()
     expect(await detectCoveringVoucher(client, COMPANY, stripeRow({ id: 'tx-big', date: '2026-11-29', amount: -9000 }))).toBeNull()
-    expect(queries.filter((q) => q.table === 'journal_entries')).toHaveLength(0)
+    expect(queries.filter((q) => q.table === 'journal_entries')).toHaveLength(1)
   })
 
   it('still holds the payout row on 1686, the other end of the same transfer', async () => {
@@ -651,6 +653,10 @@ describe('the one call answers what the paged read answered', () => {
       entry({ id: 'je-bank-day', entry_date: '2026-10-08', voucher_number: 25, description: 'Swish 2026-10-08' }),
       entry({ id: 'je-bank-import', entry_date: '2026-10-08', voucher_number: 26, source_type: 'import' }),
       entry({ id: 'je-bank-next', entry_date: '2026-10-09', voucher_number: 27 }),
+      // Two hand-entered verifikat on 1930 on 20 October, whose line ids run
+      // against their own ids.
+      entry({ id: 'je-bank-a', entry_date: '2026-10-20', voucher_number: 28 }),
+      entry({ id: 'je-bank-z', entry_date: '2026-10-20', voucher_number: 29 }),
     ],
     // Line ids out of id order, several lines of one verifikat on the account,
     // both directions, and amounts as PostgREST may send them (text).
@@ -683,6 +689,15 @@ describe('the one call answers what the paged read answered', () => {
       line('l-03', 'je-bank-day', '1930', 600),
       line('l-02', 'je-bank-import', '1930', 700),
       line('l-01', 'je-bank-next', '1930', 5000),
+      line('l-99', 'je-bank-a', '1930', 300),
+      line('l-08', 'je-bank-z', '1930', 0, 40),
+      // The verifikat of 20 October the read leaves out, on 1930 too.
+      line('l-82', 'je-r', '1930', 0, 999),
+      line('l-83', 'je-d', '1930', 0, 999),
+      line('l-84', 'je-v', '1930', 0, 999),
+      line('l-85', 'je-t', '1930', 0, 999),
+      line('l-86', 'je-n', '1930', 0, 999),
+      line('l-87', 'je-o', '1930', 0, 999),
     ],
     transactions: [
       { id: 'tx-h1', company_id: COMPANY, journal_entry_id: 'je-h', amount: 73.5, currency: 'SEK', cash_account_id: STRIPE_CA, date: '2026-10-15' },
@@ -709,6 +724,9 @@ describe('the one call answers what the paged read answered', () => {
     { row: onBank('tx-b2', '2026-10-08', 650), picks: null },
     { row: onBank('tx-b3', '2026-10-09', 50), picks: 'je-bank-next' },
     { row: onBank('tx-b4', '2026-11-25', 500), picks: 'je-p' },
+    { row: onBank('tx-b5', '2026-10-20', 250), picks: 'je-bank-a' },
+    { row: onBank('tx-b6', '2026-10-20', -30), picks: 'je-bank-z' },
+    { row: onBank('tx-b7', '2026-10-20', -500), picks: null },
   ]
 
   it.each(cases.map((c) => [c.row.id, c.row.date, c.row.amount, c] as const))(
@@ -723,9 +741,17 @@ describe('the one call answers what the paged read answered', () => {
       expect(answered?.journal_entry_id ?? null).toBe(picks)
       expect(answered).toEqual(paged)
       expect(afterFailure).toEqual(paged)
-      // The answered call is the window's only read.
-      expect(viaCall.queries.filter((q) => q.table === 'rpc:get_entries_with_account_lines')).toHaveLength(1)
-      expect(viaCall.queries.some((q) => q.table === 'journal_entry_lines')).toBe(false)
+      // A bank row's one-day window is the one call and nothing else; a
+      // provider row's weeks are paged.
+      const calls = viaCall.queries.filter((q) => q.table === 'rpc:get_entries_with_account_lines')
+      const linesRead = viaCall.queries.some((q) => q.table === 'journal_entry_lines')
+      if (row.cash_account_id === BANK_CA) {
+        expect(calls).toHaveLength(1)
+        expect(linesRead).toBe(false)
+      } else {
+        expect(calls).toHaveLength(0)
+        expect(linesRead).toBe(true)
+      }
     },
   )
 
@@ -744,14 +770,20 @@ describe('the one call answers what the paged read answered', () => {
     })
 
   it.each([
-    ['1686', { start: '2026-10-01', end: '2026-12-31' }, ['manual', 'import']],
-    ['1686', { start: '2026-10-08', end: '2026-10-08' }, ['manual', 'import']],
-    ['1930', { start: '2026-10-01', end: '2026-11-30' }, ['manual']],
-    ['1930', { start: '2026-10-10', end: '2026-10-20' }, ['manual']],
-  ] as const)('reads the same lines on %s in %o either way, in line id order', async (account, window, kinds) => {
-    const answered = await fetchCoveringVoucherLines(makeDb(busy()).client, COMPANY, account, window, kinds)
+    ['1686', '2026-10-08', ['manual', 'import']],
+    ['1686', '2026-10-31', ['manual', 'import']],
+    ['1686', '2026-11-30', ['manual', 'import']],
+    ['1686', '2026-10-20', ['manual', 'import']],
+    ['1930', '2026-10-08', ['manual']],
+    ['1930', '2026-10-20', ['manual']],
+    ['1930', '2026-11-25', ['manual']],
+  ] as const)('reads the same lines on %s on %s either way, in line id order', async (account, day, kinds) => {
+    const window = { start: day, end: day }
+    const viaCall = makeDb(busy())
+    const answered = await fetchCoveringVoucherLines(viaCall.client, COMPANY, account, window, kinds)
     const paged = await fetchCoveringVoucherLines(makeDb(busy(), { call: 'missing' }).client, COMPANY, account, window, kinds)
 
+    expect(viaCall.queries.map((q) => q.table)).toEqual(['rpc:get_entries_with_account_lines'])
     expect(asSelected(answered)).toEqual(asSelected(paged))
     expect(answered.map((l) => Object.keys(l).sort())).toEqual(
       answered.map(() => ['credit_amount', 'debit_amount', 'id', 'journal_entry', 'journal_entry_id']),
@@ -760,13 +792,13 @@ describe('the one call answers what the paged read answered', () => {
     expect(ids).toEqual([...ids].sort())
   })
 
-  it('reads the window it was asked for, and nothing outside it', async () => {
-    const lines = await fetchCoveringVoucherLines(makeDb(busy()).client, COMPANY, '1686', { start: '2026-10-08', end: '2026-11-30' }, ['manual', 'import'])
-    // Posted manual and import verifikat on 1686 from the row day to the
-    // window's end, both ends included; never another company's, a reversed,
-    // draft or cancelled one, a feed booking, one without a kind, or a leg on
-    // another account.
-    expect([...new Set(lines.map((l) => l.journal_entry.id))].sort()).toEqual(['je-a', 'je-c', 'je-h', 'je-k', 'je-p', 'je-s'])
-    expect(lines.map((l) => (l as CoveringVoucherLine & { id: string }).id)).toEqual(['l-05', 'l-20', 'l-30', 'l-40', 'l-51', 'l-52', 'l-80', 'l-90'])
+  it('reads the day it was asked for, and nothing outside it', async () => {
+    const day = { start: '2026-10-20', end: '2026-10-20' }
+    const lines = await fetchCoveringVoucherLines(makeDb(busy()).client, COMPANY, '1930', day, ['manual'])
+    // The posted hand-entered verifikat on 1930 that day, with their legs
+    // there; never another company's, a reversed, draft or cancelled one, a
+    // feed booking, one without a kind, or a leg on another account.
+    expect(lines.map((l) => l.journal_entry.id)).toEqual(['je-bank-z', 'je-bank-a'])
+    expect(lines.map((l) => (l as CoveringVoucherLine & { id: string }).id)).toEqual(['l-08', 'l-99'])
   })
 })
