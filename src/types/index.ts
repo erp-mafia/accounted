@@ -4157,6 +4157,15 @@ export interface VatDeclaration {
    */
   vmbOutputVatByRate?: { r25: number; r12: number; r6: number }
   /**
+   * The negative vinstmarginal of the period (below 0, in öre) that ruta 07
+   * does not carry: Skatteverket's "Om vinstmarginalen är negativ skriver du 0
+   * kronor" (Fylla i momsdeklarationen, Fält 07), so rutor.ruta07 holds 0.
+   * Feeds VMB_NEGATIVE_MARGIN. Produced by `declareVinstmarginal()`
+   * (lib/reports/vat-declaration.ts), never by hand; absent when the margin
+   * is not negative, or on a response from an older deploy.
+   */
+  negativeVinstmarginal?: number
+  /**
    * Class 3 accounts with a balance in the period that the declaration puts in
    * no ruta: no momskod, no momssats and no fixed BAS ruta (#3387). Carried so
    * a caller that reads the declaration over HTTP can hand
