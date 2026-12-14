@@ -21,6 +21,7 @@ Records the decision and the change of aktiekapital (kvotvärde x shares when om
 - The allotment must add up to share_count.
 - Fondemission and minskning shares are entered in the aktiebok after registration.
 - CAPITAL_BOARD_APPROVAL_MISSING: a nyemission the board decided enters the aktiebok only with stamma_approved_on (ABL 13:32); record it without allotments until then.
+- CAPITAL_REPAYMENT_NOT_REPORTED (warning): a minskning för återbetalning is reported to Skatteverket, on KU31 without indragning of shares (utdelning) or on KU32 with it (inlösen); Accounted makes neither, nor the K10 lines, yet.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -125,6 +126,7 @@ step payment (nyemission only): D bank / K 2082 Ej registrerat aktiekapital, 208
 
 **Pitfalls:**
 - CAPITAL_CHANGE_NOT_PAID: book the payment before the registration.
+- CAPITAL_REPAYMENT_NOT_REPORTED (warning) on the registration of a minskning för återbetalning: KU31 or KU32 and the K10 lines for it are not made by Accounted yet.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -611,6 +613,7 @@ Response `200`:
     contact: { name: string | null, phone: string | null, email: string | null },
     last_generated_at: string | null,
     blockers: { code: string, message_sv: string, party_id?: string }[],
+    warnings: { code: string, message_sv: string }[],
     ready: boolean
   },
   meta: {

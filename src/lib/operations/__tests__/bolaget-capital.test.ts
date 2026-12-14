@@ -67,10 +67,11 @@ describe('Bolaget capital operations', () => {
       contact: { name: 'Anna Ek', phone: '070', email: 'a@b.se' },
       last_generated_at: null,
       blockers: [],
+      warnings: [{ code: 'KU31_REPAYMENT_NOT_INCLUDED', message_sv: 'Bolaget registrerade 2026-09-15 en minskning av aktiekapitalet för återbetalning med 250 000 kr.' }],
       ready: true,
     })
     const status = await ku31StatusGet.run(ctx, ku31StatusGet.input.parse({ income_year: '2026' }), { dryRun: false })
-    expect(status).toMatchObject({ ok: true, data: { income_year: 2026, ready: true } })
+    expect(status).toMatchObject({ ok: true, data: { income_year: 2026, ready: true, warnings: [{ code: 'KU31_REPAYMENT_NOT_INCLUDED' }] } })
     expect(ku31StatusGet.output.safeParse((status as { data: unknown }).data).success).toBe(true)
     // The withdrawal's row id is the app's alone (the never-filed PATCH is UI only): the machine answer leaves it out.
     expect((status as { data: { withdrawals: unknown[] } }).data.withdrawals).toEqual([

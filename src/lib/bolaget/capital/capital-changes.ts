@@ -32,6 +32,7 @@ import { checkPartyRef, type PartyRef } from '../people'
 import { registerShareEvent } from '../share-register'
 import { completeCapitalDeadlines, upsertCapitalDeadline } from './deadlines'
 import { fondemissionLines, minskningLines, nyemissionPaymentLines, nyemissionRegistrationLines, postCapitalEntry, type CapitalLine } from './postings'
+import { repaymentReportingSv, repaymentReportingWarning } from './repayment-reporting'
 import {
   CAPITAL_CHANGE_LABELS_SV,
   minskningTargetAccount,
@@ -272,6 +273,8 @@ export async function createCapitalChange(
       'Aktier som dras in stryks ur aktieboken genast när minskningen registrerats (20 kap. 21 § ABL), under Aktiebok.',
       'Cancelled shares are struck from the share register as soon as the reduction is registered (ABL 20:21).',
     ))
+    // The repayment is reported to Skatteverket (KU31 or KU32), which Accounted does not do yet.
+    if (input.purpose === 'aterbetalning') warnings.push(repaymentReportingWarning(input.share_count))
   }
   const source = input.kind === 'fondemission' ? input.source_account ?? '2091' : null
   const target = input.kind === 'minskning' && input.purpose ? minskningTargetAccount(input.purpose) : null
@@ -420,6 +423,8 @@ export async function bookCapitalChange(
           : minskningLines(change.target_account ?? '2091', change.share_capital_amount)
   }
 
+  // A registered minskning för återbetalning is paid to the holders and reported to Skatteverket, which Accounted does not do yet.
+  const repayment = input.step === 'registration' && change.kind === 'minskning' && change.purpose === 'aterbetalning'
   if (dryRun) {
     return {
       ok: true,
@@ -430,7 +435,7 @@ export async function bookCapitalChange(
         step: input.step,
         entry_date: input.date,
         lines: lines.map((l) => ({ account_number: l.account_number, debit: l.debit_amount, credit: l.credit_amount })),
-        warnings: [],
+        warnings: repayment ? [repaymentReportingSv(change.share_count)] : [],
       },
     }
   }
@@ -491,5 +496,6 @@ export async function bookCapitalChange(
   return {
     ok: true,
     data: { capital_change_id: change.id, step: input.step, journal_entry_id: entry.id, status: input.step === 'registration' ? 'registered' : 'decided' },
+    ...(repayment ? { warnings: [repaymentReportingWarning(change.share_count)] } : {}),
   }
 }
