@@ -406,7 +406,7 @@ export default function InvoicesPage() {
   // list does it: no navigation and no server render per search, view or
   // sort. Each default owns the address without its key; ?tab= is the older
   // spelling of ?status=, read on arrival and written as status.
-  const listHref = useListViewAddress(listPath, {
+  const { href: listHref, flush: flushListAddress } = useListViewAddress(listPath, {
     status: activeTab === 'all' ? null : activeTab,
     tab: null,
     group: groupMode === 'none' ? null : groupMode,
@@ -944,6 +944,8 @@ export default function InvoicesPage() {
   // list as it stands is kept for the way back (invoiceListLastRead): only a
   // complete read with none on its way, under the scope it was read for.
   const rememberListContext = () => {
+    // A search still resting reaches the address before the row's navigation.
+    flushListAddress()
     writeListContext(listContextKey(variant, company?.id), {
       ids: flatRows.map((entry) => entry.row.id),
       href: listHref,

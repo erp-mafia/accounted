@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
 import {
   LIST_SEARCH_KEY,
@@ -15,6 +15,21 @@ import {
  */
 const SEARCH_SETTLE_MS = 300
 
+export interface ListViewAddress {
+  /**
+   * The list's own address with the view in it, the path and the view keys
+   * only: what the list hands to its list context, so a record's link back
+   * opens the list as it was.
+   */
+  href: string
+  /**
+   * Writes a search still resting at once. A navigation that starts while the
+   * write waits would be cancelled by it (Next restores its own state on a
+   * replaceState), and the address left behind would miss the last letters.
+   */
+  flush: () => void
+}
+
 /**
  * The address follows a client-side list's view (lib/navigation/list-view-query.ts):
  * `keys` are rewritten in the query and every other parameter stays. The
@@ -23,18 +38,19 @@ const SEARCH_SETTLE_MS = 300
  * sort, the way the verifikat list does it (JournalEntryList).
  *
  * The list reads its view from the address once, when it opens
- * (readListSearch, readListSort); this hook is the other direction.
- *
- * Returns the list's own address with the view in it, the path and the view
- * keys only: what the list hands to its list context, so a record's link
- * back opens the list as it was.
+ * (readListSearch, readListSort); this hook is the other direction. A click
+ * anywhere while the search rests (a row, a link, a sort) writes it first,
+ * before the click's own navigation; a list also flushes where it opens a
+ * row (rememberListContext).
  */
-export function useListViewAddress(listPath: string, keys: ListViewKeys): string {
+export function useListViewAddress(listPath: string, keys: ListViewKeys): ListViewAddress {
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const currentQuery = searchParams.toString()
   const wantedQuery = listViewQuery(currentQuery, keys)
   const searchPending = (keys[LIST_SEARCH_KEY] ?? '').trim() !== (searchParams.get(LIST_SEARCH_KEY) ?? '')
+  // The write waiting for the search to rest, for flush().
+  const pending = useRef<{ handle: ReturnType<typeof setTimeout>; write: () => void } | null>(null)
 
   useEffect(() => {
     if (pathname !== listPath || wantedQuery === currentQuery) return
@@ -50,9 +66,30 @@ export function useListViewAddress(listPath: string, keys: ListViewKeys): string
       write()
       return
     }
-    const handle = setTimeout(write, SEARCH_SETTLE_MS)
-    return () => clearTimeout(handle)
+    const handle = setTimeout(() => {
+      pending.current = null
+      write()
+    }, SEARCH_SETTLE_MS)
+    pending.current = { handle, write }
+    return () => {
+      clearTimeout(handle)
+      if (pending.current?.handle === handle) pending.current = null
+    }
   }, [listPath, pathname, currentQuery, wantedQuery, searchPending])
 
-  return listViewHref(listPath, listViewQuery('', keys))
+  const flush = useCallback(() => {
+    const waiting = pending.current
+    if (!waiting) return
+    pending.current = null
+    clearTimeout(waiting.handle)
+    waiting.write()
+  }, [])
+
+  // Capture phase: before the clicked row's or link's own handler navigates.
+  useEffect(() => {
+    document.addEventListener('click', flush, true)
+    return () => document.removeEventListener('click', flush, true)
+  }, [flush])
+
+  return { href: listViewHref(listPath, listViewQuery('', keys)), flush }
 }

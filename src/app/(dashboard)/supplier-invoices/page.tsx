@@ -354,7 +354,7 @@ export default function SupplierInvoicesPage() {
   // list does it: no navigation and no server render per search, tab or sort.
   // Each default owns the address without its key; ?new= and ?inbox_item_id=
   // (the register dialog) stay as they are.
-  const listHref = useListViewAddress('/supplier-invoices', {
+  const { href: listHref, flush: flushListAddress } = useListViewAddress('/supplier-invoices', {
     tab: activeTab === DEFAULT_SUPPLIER_INVOICE_LIST_TAB ? null : activeTab,
     group: groupMode === 'none' ? null : groupMode,
     q: searchTerm,
@@ -620,6 +620,8 @@ export default function SupplierInvoicesPage() {
   // stands is kept for the way back (supplierInvoiceListLastRead): only the
   // whole register with no read on its way.
   const rememberListContext = () => {
+    // A search still resting reaches the address before the row's navigation.
+    flushListAddress()
     writeListContext(listContextKey('supplier-invoices', company?.id), {
       ids: orderedInvoices.map((inv) => inv.id),
       href: listHref,
