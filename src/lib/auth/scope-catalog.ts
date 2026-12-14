@@ -472,6 +472,7 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_list_spend_items: 'transactions:read',
   gnubok_get_spend_item: 'transactions:read',
   gnubok_book_spend_item: 'bookkeeping:write',
+  gnubok_link_spend_item_to_voucher: 'bookkeeping:write',
   gnubok_book_spend_items: 'bookkeeping:write',
   // Collections (served while COLLECTIONS_ENABLED is set).
   gnubok_list_collection_candidates: 'invoices:read',

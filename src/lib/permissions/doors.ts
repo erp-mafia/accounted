@@ -785,10 +785,13 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     'POST /api/pos-sales/days/:id/book': BOOK,
     // Kortköp (spend platforms through Accounted Connect), the same doors as
     // the kassa: connecting, the accounts and disconnecting are records, the
-    // fetch is housekeeping, booking an expense posts its verifikat.
+    // fetch is housekeeping, booking an expense posts its verifikat. Linking
+    // one to a verifikat booked by hand posts nothing, but makes its receipts
+    // that verifikat's underlag for good: the ledger door, as booking.
     '/api/spend': BOOK_RECORD,
     'POST /api/spend/fetch': BOOK_HOUSE,
     'POST /api/spend/items/:id/book': BOOK,
+    'POST /api/spend/items/:id/link-voucher': BOOK,
     'POST /api/spend/items/book': BOOK,
     '/api/webshop-orders': BOOK,
     'POST /api/webshop-orders/:id/create-invoice': INVOICING,

@@ -343,6 +343,10 @@ const READ_ONLY_RPCS = new Set([
   // The live bank payments of utlägg (migration 20261213235400): STABLE SQL,
   // the payout, delete and payslip previews read which claims a payment holds.
   'expense_claim_bank_payments',
+  // Whether a card expense may be linked to a verifikat booked by hand
+  // (migration 20261214113517): STABLE, the gnubok_link_spend_item_to_voucher
+  // preview reads it; link_spend_item_to_entry runs at approval.
+  'spend_item_link_verdict',
 ])
 
 /**
@@ -2282,6 +2286,16 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       chart_of_accounts: { account_number: '6110', is_active: true, default_vat_treatment: 'standard_25' },
       fiscal_periods: { ...FISCAL_YEAR_2026, locked_at: null },
       company_settings: { bookkeeping_locked_through: null, vat_registered: true, dimensions_enabled: false },
+    },
+  },
+  // Kortköp, a verifikat booked by hand: an expense in review with no
+  // receipt, and the rules allow the verifikat; the preview reads them, the
+  // link is written on approval.
+  gnubok_link_spend_item_to_voucher: {
+    rows: {
+      spend_items: { raw_sha256: 'a'.repeat(64), journal_entry_id: null, document_ids: [], amount: 625, currency: 'SEK' },
+      'rpc:spend_item_link_verdict': { verdict: 'ok', current_entry_id: null, storno_entry_id: null, amount_matches: true },
+      journal_entries: { voucher_series: 'A', voucher_number: 43, entry_date: '2026-01-16', description: 'Kundlunch' },
     },
   },
   // Kortköp accounts: the connection exists and the chart answers; the
