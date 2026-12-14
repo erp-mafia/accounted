@@ -2,8 +2,11 @@ import type { Invoice, InvoiceItem } from '@/types'
 import { truncateToWholeKronor } from '@/lib/money'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import {
+  PAID_TO_KASSA_WARNING,
+  checkClaimBuyer,
   isDeductionLine,
   isPastRequestDeadline,
+  paidToKassaAccount,
   readClaimBuyer,
   readClaimPayment,
   readClaimProperty,
@@ -119,7 +122,11 @@ function sekLineTotalInclVat(line: InvoiceItem, toSek: (amount: number) => numbe
 
 export function evaluateGronTeknikClaim(
   invoice: Invoice,
-  options: { today?: string } = {},
+  options: {
+    today?: string
+    /** The company's 12-digit identity, to refuse a buyer who is the utförare (checkClaimBuyer). */
+    utforare?: string | null
+  } = {},
 ): GronTeknikClaimResult {
   const block = (code: RotRutBlockerCode, message: string): { ok: false; blocker: RotRutBlocker } => ({
     ok: false,
@@ -164,6 +171,8 @@ export function evaluateGronTeknikClaim(
 
   const buyer = readClaimBuyer(invoice)
   if (!buyer.ok) return block(buyer.code, buyer.message)
+  const buyerCheck = checkClaimBuyer(buyer.value, paidDate, options.utforare)
+  if (!buyerCheck.ok) return block(buyerCheck.code, buyerCheck.message)
 
   // Group per installation type, in Skatteverket's list order.
   const linesByType = new Map<string, InvoiceItem[]>()
@@ -271,6 +280,7 @@ export function evaluateGronTeknikClaim(
       `Betalningen (${paidDate}) har passerat sista dag för begäran (31 januari året efter betalningsåret). Skatteverket kan avslå.`,
     )
   }
+  if (paidToKassaAccount(invoice)) warnings.push(PAID_TO_KASSA_WARNING)
 
   return {
     ok: true,
