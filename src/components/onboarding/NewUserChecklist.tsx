@@ -426,7 +426,7 @@ export default function NewUserChecklist({
             unfinishedMove ? undefined : (
               <>
                 <LogoMark src="/logos/fortnox.svg" name="Fortnox" />
-                <LogoMark name="Visma" />
+                <LogoMark src="/logos/visma.jpeg" name="Visma" />
                 <LogoMark src="/logos/bokio.png" name="Bokio" />
                 <span className="text-xs text-muted-foreground">{t('step_books_sie')}</span>
               </>
