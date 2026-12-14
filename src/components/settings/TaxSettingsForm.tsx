@@ -2,7 +2,7 @@
 
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
-import { byEntityType, filesIncomeReturn, incomeReturnDependsOnIncome, isEntityType } from '@/lib/company/entity-type'
+import { byEntityType, filesIncomeReturn, fiscalYearLockedToCalendar, incomeReturnDependsOnIncome, isEntityType } from '@/lib/company/entity-type'
 import { Switch } from '@/components/ui/switch'
 import { HelpPopover } from '@/components/ui/help-popover'
 import {
@@ -119,6 +119,7 @@ export function TaxSettingsForm({
     settings.vat_taxable_base_over_40m ?? false,
   )
   const [hasEuTrade, setHasEuTrade] = useState(settings.vat_has_eu_trade ?? false)
+  const [byraanstand, setByraanstand] = useState(settings.vat_byraanstand ?? false)
   const [psEnabled, setPsEnabled] = useState(settings.periodisk_sammanstallning_enabled ?? false)
   const [kuEnabled, setKuEnabled] = useState(settings.kontrolluppgifter_enabled ?? false)
   const [rotRutEnabled, setRotRutEnabled] = useState(settings.rot_rut_enabled ?? false)
@@ -140,6 +141,10 @@ export function TaxSettingsForm({
   // A form whose inkomstdeklaration depends on its income (SFL 30 kap. 4 §)
   // answers whether it files one; no answer is assumed.
   const answersIncomeReturn = isEntityType(settings.entity_type) && incomeReturnDependsOnIncome(settings.entity_type)
+  // Byråanstånd moves the helårsmoms due with the income return (SFL 26 kap.
+  // 33 a §, the form bound to the calendar year) to 26 June, without EU
+  // trade only (36 kap. 6 §).
+  const helarsmomsWithIncomeReturn = isEntityType(settings.entity_type) && fiscalYearLockedToCalendar(settings.entity_type)
 
   return (
     <div>
@@ -327,6 +332,22 @@ export function TaxSettingsForm({
             />
             <input type="hidden" name="vat_has_eu_trade" value={hasEuTrade ? 'true' : 'false'} />
           </SettingsRow>
+
+          {momsPeriod === 'yearly' && !hasEuTrade && helarsmomsWithIncomeReturn && (
+            <SettingsRow
+              label={t('vat_byraanstand_label')}
+              htmlFor="vat_byraanstand"
+              help={t('vat_byraanstand_help')}
+              borderless
+            >
+              <Switch
+                id="vat_byraanstand"
+                checked={byraanstand}
+                onCheckedChange={(value) => setByraanstand(value === true)}
+              />
+              <input type="hidden" name="vat_byraanstand" value={byraanstand ? 'true' : 'false'} />
+            </SettingsRow>
+          )}
 
           {momsPeriod === 'yearly' && !hasEuTrade && !isEnskildFirma && (
             <SettingsRow

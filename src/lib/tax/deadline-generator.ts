@@ -7,6 +7,7 @@ import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { filesIncomeReturn, isEntityType } from '@/lib/company/entity-type'
 import { fetchIncomeReturnAnswers, readIncomeReturnAnswer } from '@/lib/company/income-return-answer'
+import { fetchVatByraanstand, readVatByraanstand } from '@/lib/company/vat-byraanstand'
 import type { TaxDeadlineType, DeadlineStatus } from '@/types'
 import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { AGI_RECEIPT_STATUSES } from '@/lib/deadlines/agi-filed'
@@ -127,6 +128,7 @@ export const TAX_RELEVANT_FIELDS = [
   'fyllnadsinbetalning_enabled',
   'ink3_exempt_through',
   'income_return_required',
+  'vat_byraanstand',
 ] as const
 
 export const DEADLINE_SETTINGS_SELECT =
@@ -170,9 +172,11 @@ export function toDeadlineSettings(
     punktskatt_enabled: settings.punktskatt_enabled ?? false,
     fyllnadsinbetalning_enabled: settings.fyllnadsinbetalning_enabled ?? false,
     // Undefined (a row read without the column) stays undefined, so the
-    // generator reads it (fetchInk3ExemptThrough, readIncomeReturnAnswer).
+    // generator reads it (fetchInk3ExemptThrough, readIncomeReturnAnswer,
+    // readVatByraanstand).
     ink3_exempt_through: settings.ink3_exempt_through,
     income_return_required: settings.income_return_required,
+    vat_byraanstand: settings.vat_byraanstand,
     tax_assessment_notices: settings.tax_assessment_notices,
     skattekonto_charges: settings.skattekonto_charges,
     fiscal_years: settings.fiscal_years,
@@ -437,6 +441,18 @@ async function hydrateIncomeReturnRequired(
   }))
 }
 
+/** Every company's byråanstånd for its helårsmoms (CompanySettingsForDeadlines.vat_byraanstand), in one read. */
+async function hydrateVatByraanstand(
+  supabase: SupabaseClient,
+  settingsRows: DeadlineSettingsRow[],
+): Promise<DeadlineSettingsRow[]> {
+  const byCompany = await fetchVatByraanstand(supabase)
+  return settingsRows.map((settings) => ({
+    ...settings,
+    vat_byraanstand: byCompany.get(settings.company_id) ?? null,
+  }))
+}
+
 /**
  * Decide whether a settings save should (re)generate tax deadlines.
  *
@@ -626,6 +642,12 @@ export async function generateTaxDeadlinesForUser(
       ...settings,
       income_return_required: await readIncomeReturnAnswer(supabase, companyId, settings.entity_type),
     }
+  }
+
+  // An enskild firma's byråanstånd moves its helårsmoms to 26 June
+  // (SFL 36 kap. 6 §): read only for the form whose helårsmoms it can move.
+  if (settings.vat_byraanstand === undefined) {
+    settings = { ...settings, vat_byraanstand: await readVatByraanstand(supabase, companyId, settings.entity_type) }
   }
 
   // The company's real räkenskapsår decide the yearly deadlines (and, for a
@@ -1323,9 +1345,12 @@ export async function generateNewYearDeadlines(
           supabase,
           await hydrateTaxAssessmentNotices(
             supabase,
-            await hydrateIncomeReturnRequired(
+            await hydrateVatByraanstand(
               supabase,
-              await hydrateInk3ExemptThrough(supabase, await fetchAllDeadlineSettings(supabase)),
+              await hydrateIncomeReturnRequired(
+                supabase,
+                await hydrateInk3ExemptThrough(supabase, await fetchAllDeadlineSettings(supabase)),
+              ),
             ),
           ),
         ),
@@ -1415,7 +1440,10 @@ export async function backfillMissingTaxDeadlines(
           supabase,
           await hydrateTaxAssessmentNotices(
             supabase,
-            await hydrateIncomeReturnRequired(supabase, await hydrateInk3ExemptThrough(supabase, rawSettings)),
+            await hydrateVatByraanstand(
+              supabase,
+              await hydrateIncomeReturnRequired(supabase, await hydrateInk3ExemptThrough(supabase, rawSettings)),
+            ),
           ),
         ),
       ),
@@ -1492,7 +1520,7 @@ export function helarsmomsSettledByOpenRows(
   settings: CompanySettingsForDeadlines,
   openRows: ReadonlyArray<{ tax_deadline_type: string | null; tax_period: string | null; due_date: string | null }>,
   todayIso: string,
-): Readonly<Record<string, boolean>> | undefined {
+): Readonly<Record<string, boolean | string>> | undefined {
   const open = openRows.filter((row) => row.tax_deadline_type === 'moms_yearly' && row.tax_period && row.due_date)
   if (open.length === 0) return undefined
   const year = Number(todayIso.slice(0, 4))
@@ -1514,14 +1542,17 @@ export function helarsmomsSettledByOpenRows(
       .filter((period) => periods.some((other) => other.label === period.label && other.key !== period.key))
       .map((period) => period.label),
   )
-  const settled: Record<string, boolean> = {}
+  const settled: Record<string, boolean | string> = {}
   for (const period of periods) {
     if (period.earlier >= todayIso || sharedLabels.has(period.label)) continue
     const rows = open.filter((row) => row.tax_period === period.label)
     // A row still ahead first: a period that already has one next to an
     // overdue row (the setting turned off after the earlier date, before this
     // rule) keeps both rather than losing the one the user goes by.
-    if (period.later !== null && rows.some((row) => row.due_date! >= todayIso)) settled[period.key] = false
+    const ahead = rows.find((row) => row.due_date! >= todayIso)
+    // On the later date the answers give now, or, when that one has passed
+    // too (byråanstånd taken back after 12 May), on its own date.
+    if (period.later !== null && ahead) settled[period.key] = period.later >= todayIso ? false : ahead.due_date!
     else if (rows.some((row) => row.due_date === period.earlier)) settled[period.key] = true
   }
   return Object.keys(settled).length > 0 ? settled : undefined

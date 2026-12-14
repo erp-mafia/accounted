@@ -4408,6 +4408,8 @@ export const UpdateSettingsSchema = z.object({
   // A förening whose duty to file an inkomstdeklaration depends on its
   // income (SFL 30 kap. 4 § 2-4): whether it files one. Null: not answered.
   income_return_required: z.boolean().nullable().optional(),
+  // An enskild firma's byråanstånd for its helårsmoms (SFL 36 kap. 6 §).
+  vat_byraanstand: z.boolean().nullable().optional(),
   // Share capital per Bolagsverket (annual report aktiekapital note).
   aktiekapital: z.number().int('Aktiekapital anges i hela kronor').positive('Aktiekapital måste vara större än 0').nullable().optional(),
   antal_aktier: z.number().int('Antal aktier måste vara ett heltal').positive('Antal aktier måste vara större än 0').nullable().optional(),

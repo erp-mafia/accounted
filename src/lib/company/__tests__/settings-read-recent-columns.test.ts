@@ -14,31 +14,46 @@ function selects(): string[] {
 describe('getCompanySettings while a recent column is on its way', () => {
   beforeEach(() => reset())
 
-  it('reads the answer whether the förening files an inkomstdeklaration when its column is there', async () => {
+  it('reads the newest answers when their columns are there', async () => {
+    enqueue({ data: { entity_type: 'enskild_firma', income_return_required: null, vat_byraanstand: true }, error: null })
+
+    const outcome = await getCompanySettings(ctx)
+
+    expect(outcome).toMatchObject({ ok: true, data: { vat_byraanstand: true } })
+    expect(selects()[0]).toContain('vat_byraanstand')
+    expect(selects()[0]).toContain('income_return_required')
+    expect(selects()).toHaveLength(1)
+  })
+
+  it('drops vat_byraanstand first, so the older recent columns keep their stored values', async () => {
+    enqueue({ data: null, error: missing('vat_byraanstand') })
     enqueue({ data: { entity_type: 'ideell_forening', income_return_required: false }, error: null })
 
     const outcome = await getCompanySettings(ctx)
 
     expect(outcome).toMatchObject({ ok: true, data: { income_return_required: false } })
-    expect(selects()[0]).toContain('income_return_required')
-    expect(selects()).toHaveLength(1)
+    expect(selects()[0]).toContain('vat_byraanstand')
+    expect(selects()[1]).not.toContain('vat_byraanstand')
+    expect(selects()[1]).toContain('income_return_required')
+    expect(selects()).toHaveLength(2)
   })
 
-  it('drops only income_return_required first, so the older recent columns keep their stored values', async () => {
+  it('drops income_return_required next, so the older recent columns keep their stored values', async () => {
+    enqueue({ data: null, error: missing('vat_byraanstand') })
     enqueue({ data: null, error: missing('income_return_required') })
     enqueue({ data: { entity_type: 'aktiebolag', invoice_email_simple: true }, error: null })
 
     const outcome = await getCompanySettings(ctx)
 
     expect(outcome).toMatchObject({ ok: true, data: { invoice_email_simple: true } })
-    const [first, second] = selects()
-    expect(first).toContain('income_return_required')
-    expect(second).not.toContain('income_return_required')
-    expect(second).toContain('invoice_email_simple')
-    expect(selects()).toHaveLength(2)
+    expect(selects()[1]).toContain('income_return_required')
+    expect(selects()[2]).not.toContain('income_return_required')
+    expect(selects()[2]).toContain('invoice_email_simple')
+    expect(selects()).toHaveLength(3)
   })
 
   it('drops invoice_email_simple next, so the older recent columns keep their stored values', async () => {
+    enqueue({ data: null, error: missing('vat_byraanstand') })
     enqueue({ data: null, error: missing('income_return_required') })
     enqueue({ data: null, error: missing('invoice_email_simple') })
     enqueue({ data: { entity_type: 'ideell_forening', ink3_exempt_through: '2027-12-31' }, error: null })
@@ -46,14 +61,14 @@ describe('getCompanySettings while a recent column is on its way', () => {
     const outcome = await getCompanySettings(ctx)
 
     expect(outcome).toMatchObject({ ok: true, data: { ink3_exempt_through: '2027-12-31' } })
-    const [, second, third] = selects()
-    expect(second).toContain('invoice_email_simple')
-    expect(third).not.toContain('invoice_email_simple')
-    expect(third).toContain('ink3_exempt_through')
-    expect(selects()).toHaveLength(3)
+    expect(selects()[2]).toContain('invoice_email_simple')
+    expect(selects()[3]).not.toContain('invoice_email_simple')
+    expect(selects()[3]).toContain('ink3_exempt_through')
+    expect(selects()).toHaveLength(4)
   })
 
-  it('drops ink3_exempt_through after it, so the older recent columns keep their stored values', async () => {
+  it('drops ink3_exempt_through next, so the older recent columns keep their stored values', async () => {
+    enqueue({ data: null, error: missing('vat_byraanstand') })
     enqueue({ data: null, error: missing('income_return_required') })
     enqueue({ data: null, error: missing('invoice_email_simple') })
     enqueue({ data: null, error: missing('ink3_exempt_through') })
@@ -62,14 +77,14 @@ describe('getCompanySettings while a recent column is on its way', () => {
     const outcome = await getCompanySettings(ctx)
 
     expect(outcome).toMatchObject({ ok: true, data: { receipt_voucher_series: 'K', invoice_show_org_number: true } })
-    const [, , third, fourth] = selects()
-    expect(third).toContain('ink3_exempt_through')
-    expect(fourth).not.toContain('ink3_exempt_through')
-    expect(fourth).toContain('invoice_show_org_number')
-    expect(selects()).toHaveLength(4)
+    expect(selects()[3]).toContain('ink3_exempt_through')
+    expect(selects()[4]).not.toContain('ink3_exempt_through')
+    expect(selects()[4]).toContain('invoice_show_org_number')
+    expect(selects()).toHaveLength(5)
   })
 
-  it('drops invoice_show_org_number after that, so the older recent columns keep their stored values', async () => {
+  it('drops invoice_show_org_number next, so the older recent columns keep their stored values', async () => {
+    enqueue({ data: null, error: missing('vat_byraanstand') })
     enqueue({ data: null, error: missing('income_return_required') })
     enqueue({ data: null, error: missing('invoice_email_simple') })
     enqueue({ data: null, error: missing('ink3_exempt_through') })
@@ -79,14 +94,14 @@ describe('getCompanySettings while a recent column is on its way', () => {
     const outcome = await getCompanySettings(ctx)
 
     expect(outcome).toMatchObject({ ok: true, data: { receipt_voucher_series: 'K' } })
-    const [, , , fourth, fifth] = selects()
-    expect(fourth).toContain('invoice_show_org_number')
-    expect(fifth).not.toContain('invoice_show_org_number')
-    expect(fifth).toContain('receipt_voucher_series')
-    expect(selects()).toHaveLength(5)
+    expect(selects()[4]).toContain('invoice_show_org_number')
+    expect(selects()[5]).not.toContain('invoice_show_org_number')
+    expect(selects()[5]).toContain('receipt_voucher_series')
+    expect(selects()).toHaveLength(6)
   })
 
-  it('drops receipt_voucher_series then, so the older recent columns keep their stored values', async () => {
+  it('drops receipt_voucher_series next, so the older recent columns keep their stored values', async () => {
+    enqueue({ data: null, error: missing('vat_byraanstand') })
     enqueue({ data: null, error: missing('income_return_required') })
     enqueue({ data: null, error: missing('invoice_email_simple') })
     enqueue({ data: null, error: missing('ink3_exempt_through') })
@@ -97,14 +112,14 @@ describe('getCompanySettings while a recent column is on its way', () => {
     const outcome = await getCompanySettings(ctx)
 
     expect(outcome).toMatchObject({ ok: true, data: { peppol_gln: '7300009999999', invoice_show_project: true } })
-    const [, , , , fifth, sixth] = selects()
-    expect(fifth).toContain('receipt_voucher_series')
-    expect(sixth).not.toContain('receipt_voucher_series')
-    expect(sixth).toContain('peppol_gln')
-    expect(selects()).toHaveLength(6)
+    expect(selects()[5]).toContain('receipt_voucher_series')
+    expect(selects()[6]).not.toContain('receipt_voucher_series')
+    expect(selects()[6]).toContain('peppol_gln')
+    expect(selects()).toHaveLength(7)
   })
 
-  it('drops peppol_gln last of the single columns, so the older recent columns keep their stored values', async () => {
+  it('drops peppol_gln next, so the older recent columns keep their stored values', async () => {
+    enqueue({ data: null, error: missing('vat_byraanstand') })
     enqueue({ data: null, error: missing('income_return_required') })
     enqueue({ data: null, error: missing('invoice_email_simple') })
     enqueue({ data: null, error: missing('ink3_exempt_through') })
@@ -116,13 +131,14 @@ describe('getCompanySettings while a recent column is on its way', () => {
     const outcome = await getCompanySettings(ctx)
 
     expect(outcome).toMatchObject({ ok: true, data: { vat_small_business_exemption: true, invoice_layout: 'letter', invoice_show_project: true } })
-    const seventh = selects()[6]
-    expect(seventh).not.toContain('peppol_gln')
-    expect(seventh).toContain('invoice_show_project')
-    expect(selects()).toHaveLength(7)
+    expect(selects()[6]).toContain('peppol_gln')
+    expect(selects()[7]).not.toContain('peppol_gln')
+    expect(selects()[7]).toContain('invoice_show_project')
+    expect(selects()).toHaveLength(8)
   })
 
   it('falls back to the base columns when an older recent column is missing too', async () => {
+    enqueue({ data: null, error: missing('vat_byraanstand') })
     enqueue({ data: null, error: missing('income_return_required') })
     enqueue({ data: null, error: missing('invoice_email_simple') })
     enqueue({ data: null, error: missing('ink3_exempt_through') })
@@ -135,7 +151,7 @@ describe('getCompanySettings while a recent column is on its way', () => {
     const outcome = await getCompanySettings(ctx)
 
     expect(outcome).toMatchObject({ ok: true, data: { entity_type: 'aktiebolag' } })
-    expect(selects()[7]).not.toContain('invoice_show_project')
-    expect(selects()).toHaveLength(8)
+    expect(selects()[8]).not.toContain('invoice_show_project')
+    expect(selects()).toHaveLength(9)
   })
 })

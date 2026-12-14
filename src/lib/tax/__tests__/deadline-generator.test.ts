@@ -1478,6 +1478,7 @@ describe('helårsmoms follows the EU trade recorded from the books', () => {
     fiscal_years: [],
     tax_assessment_notices: [],
     salaried_employee_since: null,
+    vat_byraanstand: null,
   }
   // An aktiebolag whose räkenskapsår ends in October: with EU trade its
   // helårsmoms is due on 26 December 2026 (a Saturday, so 28 December), a
@@ -2477,6 +2478,90 @@ describe("a förening's answer whether it files an inkomstdeklaration (company_s
         deadlines: [...storedRows('company-1', answered), ...storedRows('company-2', answered)],
       })
       expect(await backfillMissingTaxDeadlines(second.supabase)).toMatchObject({ companiesRepaired: 0 })
+    })
+  })
+})
+
+describe("an enskild firma's byråanstånd for its helårsmoms (company_settings.vat_byraanstand)", () => {
+  // SFL 36 kap. 6 §: the 12 May date (26 kap. 33 a §) moves to 26 June,
+  // 28 June 2027 after the banking-day move.
+  const EF: CompanySettingsForDeadlines = {
+    ...SETTINGS,
+    entity_type: 'enskild_firma',
+    moms_period: 'yearly',
+    pays_salaries: false,
+    preliminary_tax_monthly: null,
+    fiscal_years: [],
+    tax_assessment_notices: [],
+    salaried_employee_since: null,
+  }
+  const yearly = (rows: Array<Record<string, unknown>> | null | undefined) =>
+    (rows ?? []).filter((row) => row.tax_deadline_type === 'moms_yearly').map((row) => `${row.title}|${row.due_date}`)
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2027, 2, 1, 12))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('reads it for an enskild firma and moves the row to 26 June, with the kostnadsränta note', async () => {
+    const { supabase, inserts } = makeSupabase({ company_settings: [{ company_id: 'company-1', vat_byraanstand: true }] })
+    await generateTaxDeadlinesForUser(supabase, 'company-1', EF, [2027])
+    expect(yearly(inserts.flat())).toEqual(['Momsdeklaration 2026 (byråanstånd, kostnadsränta från 13 maj)|2027-06-28'])
+  })
+
+  it('reads a database without the column (42703) as none', async () => {
+    const { supabase, inserts } = makeSupabase(
+      { company_settings: [] },
+      { company_settings: { code: '42703', message: 'column company_settings.vat_byraanstand does not exist' } },
+    )
+    await generateTaxDeadlinesForUser(supabase, 'company-1', EF, [2027])
+    expect(yearly(inserts.flat())).toEqual(['Momsdeklaration 2026|2027-05-12'])
+  })
+
+  it('does not read it for an aktiebolag', async () => {
+    const { supabase } = makeSupabase({})
+    await generateTaxDeadlinesForUser(supabase, 'company-1', { ...EF, entity_type: 'aktiebolag', income_return_required: null }, [2027])
+    expect(supabase.from).not.toHaveBeenCalledWith('company_settings')
+  })
+
+  it('counts vat_byraanstand as a tax-relevant field', () => {
+    expect(hasTaxRelevantFields({ vat_byraanstand: true })).toBe(true)
+  })
+
+  it('moves an open 12 May row still ahead to 26 June when it is switched on', async () => {
+    const { supabase, getInsertPayload } = makeRecordingSupabase({
+      supersededRows: [{ tax_deadline_type: 'moms_yearly', tax_period: '2026', due_date: '2027-05-12' }],
+    })
+    await generateTaxDeadlinesForUser(supabase, 'company-1', { ...EF, vat_byraanstand: true })
+    expect(yearly(getInsertPayload())).toContain('Momsdeklaration 2026 (byråanstånd, kostnadsränta från 13 maj)|2027-06-28')
+  })
+
+  describe('taken back after 12 May', () => {
+    beforeEach(() => {
+      vi.setSystemTime(new Date(2027, 4, 20, 12))
+    })
+    const onJune = [{ tax_deadline_type: 'moms_yearly', tax_period: '2026', due_date: '2027-06-28' }]
+
+    it('keeps the open 26 June row instead of replacing it by none', async () => {
+      const { supabase, getInsertPayload } = makeRecordingSupabase({ supersededRows: onJune })
+      await generateTaxDeadlinesForUser(supabase, 'company-1', { ...EF, vat_byraanstand: false })
+      expect(yearly(getInsertPayload())).toContain('Momsdeklaration 2026 (byråanstånd, kostnadsränta från 13 maj)|2027-06-28')
+    })
+
+    it('settles the period on the row\'s own date', () => {
+      expect(helarsmomsSettledByOpenRows({ ...EF, vat_byraanstand: false }, onJune, '2027-05-20')).toEqual({ '2026-12': '2027-06-28' })
+      // Still on: the later date the answers give.
+      expect(helarsmomsSettledByOpenRows({ ...EF, vat_byraanstand: true }, onJune, '2027-05-20')).toEqual({ '2026-12': false })
+    })
+
+    it('agrees with the nightly repair, so the company is not regenerated every night', () => {
+      const settings = [{ company_id: 'company-1', ...EF, vat_byraanstand: false }]
+      const rows = onJune.map((row, i) => ({ id: `r${i}`, company_id: 'company-1', ...row, is_completed: false, dismissed_at: null }))
+      expect(findSettingsWithStaleUpcomingDeadlines(settings, rows, [2027], new Date(2027, 4, 20, 12))).toEqual([])
     })
   })
 })
