@@ -7574,6 +7574,17 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
         'A supplier invoice (supplier_invoices.document_id) holds this document, and it stays as long as the supplier invoice does. A supplier invoice registered by mistake and not yet booked or paid can be deleted first (DELETE /api/v1/companies/{companyId}/supplier-invoices/{id}); a booked one is credited instead, and its underlag is kept.',
     },
   },
+  DOC_DELETE_EXPENSE_REPORT_RECEIPT: {
+    httpStatus: 409,
+    message_sv:
+      'Underlaget är kvittot till ett utlägg som en anställd har skickat in och som väntar på beslut. Godkänn eller avslå det under Utlägg först.',
+    message_en:
+      'The document is the receipt of an expense an employee sent in that is waiting for a decision. Approve or reject it under Utlägg first.',
+    remediation: {
+      description:
+        "An employee's expense report (employee_expense_reports.document_id) holds this document while the report waits for a decision or is being approved. Approving the report makes the document the underlag of the expense claim; a rejected or withdrawn report lets it go.",
+    },
+  },
   DOC_DELETE_EXPENSE_CLAIM_UNDERLAG: {
     httpStatus: 409,
     message_sv:
@@ -9810,6 +9821,82 @@ const SALARY: Record<string, StructuredErrorEntry> = {
       'Dagen i rapporten ligger utanför anställningen, före startdatumet eller efter slutdatumet. Avslå rapporten, eller ändra anställningens datum först.',
     message_en:
       'The day in the report is outside the employment, before its start date or after its end date. Reject the report, or change the employment dates first.',
+  },
+  // An expense (utlägg) an employee reports through their own login
+  // (lib/expenses/employee-expense-reports.ts).
+  EMPLOYEE_EXPENSES_CLOSED: {
+    httpStatus: 409,
+    message_sv: 'Din arbetsgivare tar inte emot utlägg här just nu.',
+    message_en: 'Your employer does not take expenses here right now.',
+  },
+  EMPLOYEE_EXPENSE_REPORT_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Utlägget finns inte.',
+    message_en: 'Expense not found.',
+  },
+  EMPLOYEE_EXPENSE_REPORT_IN_PROGRESS: {
+    httpStatus: 409,
+    message_sv: 'Utlägget godkänns just nu. Försök igen om en stund.',
+    message_en: 'The expense is being approved right now. Try again shortly.',
+  },
+  EMPLOYEE_EXPENSE_REPORT_DECIDED: {
+    httpStatus: 409,
+    message_sv: 'Utlägget är redan hanterat.',
+    message_en: 'The expense has already been handled.',
+  },
+  EMPLOYEE_EXPENSE_REPORT_OWN: {
+    httpStatus: 403,
+    message_sv: 'Du kan inte godkänna eller avslå ditt eget utlägg. Be någon annan i företaget, eller registrera utlägget direkt under Utlägg.',
+    message_en: 'You cannot approve or reject your own expense. Ask someone else in the company, or register the expense directly under Utlägg.',
+  },
+  EMPLOYEE_EXPENSE_REPORT_CLAIM_REGISTERED: {
+    httpStatus: 409,
+    message_sv: 'Utlägget är redan registrerat och bokfört, så det kan inte avslås. Godkänn det i stället.',
+    message_en: 'The expense is already registered and booked, so it cannot be rejected. Approve it instead.',
+  },
+  EMPLOYEE_EXPENSE_REPORT_BEING_APPROVED: {
+    httpStatus: 409,
+    message_sv: 'Utlägget håller på att godkännas och kan inte avslås just nu. Försök igen om ett par minuter.',
+    message_en: 'The expense is being approved and cannot be rejected right now. Try again in a couple of minutes.',
+  },
+  EMPLOYEE_EXPENSE_REPORT_WITHDRAW_WHILE_APPROVING: {
+    httpStatus: 409,
+    message_sv: 'Utlägget håller på att godkännas och kan inte återkallas just nu.',
+    message_en: 'The expense is being approved and cannot be withdrawn right now.',
+  },
+  EMPLOYEE_EXPENSE_REPORT_RECEIPT_BOOKED: {
+    httpStatus: 409,
+    message_sv:
+      'Kvittot är redan underlag till en bokförd verifikation, så utlägget kan inte godkännas. Avslå utlägget, eller rätta den andra verifikationen först.',
+    message_en:
+      'The receipt is already the underlag of a posted verifikat, so the expense cannot be approved. Reject the expense, or correct the other verifikat first.',
+  },
+  // The same file is the receipt of an open report of the same login, said
+  // to be for something else (lib/expenses/employee-expense-reports.ts).
+  EMPLOYEE_EXPENSE_REPORT_RECEIPT_ALREADY_SENT: {
+    httpStatus: 409,
+    message_sv: 'Du har redan skickat in det här kvittot. Återkalla det utlägget först om något ska ändras.',
+    message_en: 'You have already sent in this receipt. Withdraw that expense first if something should change.',
+  },
+  EMPLOYEE_EXPENSE_REPORTS_TOO_MANY_OPEN: {
+    httpStatus: 409,
+    message_sv: 'Du har för många utlägg som väntar på beslut. Vänta tills din arbetsgivare har hanterat några av dem.',
+    message_en: 'You have too many expenses waiting for a decision. Wait until your employer has handled some of them.',
+  },
+  EMPLOYEE_EXPENSE_REPORT_NOT_REGISTERED: {
+    httpStatus: 409,
+    message_sv: 'Utlägget är inte registrerat än. Godkänn det igen.',
+    message_en: 'The expense is not registered yet. Approve it again.',
+  },
+  EMPLOYEE_EXPENSE_REPORT_RECEIPT_MISSING: {
+    httpStatus: 409,
+    message_sv: 'Kvittot till utlägget finns inte kvar, så det kan inte godkännas. Avslå det och be den anställda skicka in det igen.',
+    message_en: 'The receipt of the expense is gone, so it cannot be approved. Reject it and ask the employee to send it in again.',
+  },
+  EMPLOYEE_EXPENSE_REPORT_APPROVAL_TIMED_OUT: {
+    httpStatus: 503,
+    message_sv: 'Godkännandet tog för lång tid och avbröts innan utlägget registrerades. Försök igen om ett par minuter.',
+    message_en: 'The approval took too long and was stopped before the expense was registered. Try again in a couple of minutes.',
   },
   EMPLOYEE_DUPLICATE_PERSONNUMMER: {
     httpStatus: 409,

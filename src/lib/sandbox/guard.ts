@@ -17,11 +17,24 @@ export async function isSandboxCompany(
   supabase: SupabaseClient,
   companyId: string,
 ): Promise<boolean> {
-  const { data } = await supabase
+  return (await readSandboxFlag(supabase, companyId)) === true
+}
+
+/**
+ * The flag as it was read: true for a sandbox company, false for one that is
+ * not (or has no settings row), and null when it could not be read. For a
+ * caller that spends on the answer and takes "could not be read" as a no.
+ */
+export async function readSandboxFlag(
+  supabase: SupabaseClient,
+  companyId: string,
+): Promise<boolean | null> {
+  const { data, error } = await supabase
     .from('company_settings')
     .select('is_sandbox')
     .eq('company_id', companyId)
     .maybeSingle()
+  if (error) return null
   return data?.is_sandbox === true
 }
 

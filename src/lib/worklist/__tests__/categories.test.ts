@@ -30,6 +30,7 @@ import {
   countReminderBatchReady,
   countReconciliationDue,
   countSuggestedMatches,
+  countHeldDocuments,
   countUnclassifiedDocuments,
   REVIEW_RECENT_DAYS,
   countSupplierInvoicesAwaitingApproval,
@@ -1636,6 +1637,47 @@ describe('countUnclassifiedDocuments', () => {
     const days = (Date.now() - new Date(since![1]).getTime()) / 86_400_000
     expect(Math.round(days)).toBe(REVIEW_RECENT_DAYS)
     expect(findCalls('document_classifications', 'is')).toEqual(expect.arrayContaining([['document_attachments.journal_entry_id', null]]))
+  })
+
+  // The receipt of an expense an employee sent in is decided under Utlägg while its report is open
+  // (lib/documents/expense-report-hold.ts): Dokument asks about it in neither queue.
+  it('leaves out the receipts open employee expense reports hold', async () => {
+    enqueue({ count: 3 })
+    enqueue({ data: [{ document_id: 'doc-held' }] }) // the open reports' receipts
+    enqueue({ count: 1 }) // the queue among them
+    expect(await countUnclassifiedDocuments(supabase, COMPANY)).toBe(2)
+    expect(findCall('employee_expense_reports', 'in')).toEqual(['status', ['pending', 'approving']])
+    expect(findCalls('document_classifications', 'in')).toEqual([['document_id', ['doc-held']]])
+  })
+
+  it('reads no expense reports for an empty queue, and counts it whole when that read fails', async () => {
+    enqueue({ count: 0 })
+    expect(await countUnclassifiedDocuments(supabase, COMPANY)).toBe(0)
+    expect(findCall('employee_expense_reports', 'select')).toBeUndefined()
+
+    reset()
+    enqueue({ count: 2 })
+    enqueue({ error: { code: '57014', message: 'statement timeout' } })
+    expect(await countUnclassifiedDocuments(supabase, COMPANY)).toBe(2)
+  })
+})
+
+describe('countHeldDocuments', () => {
+  beforeEach(() => reset())
+
+  it('counts the documents held at the door, without the receipts open employee expense reports hold', async () => {
+    enqueue({ count: 2 })
+    enqueue({ data: [{ document_id: 'doc-held' }] })
+    enqueue({ count: 2 })
+    expect(await countHeldDocuments(supabase, COMPANY)).toBe(0)
+    expect(findCalls('document_attachments', 'eq')).toEqual(expect.arrayContaining([['admission_state', 'held']]))
+    expect(findCalls('document_attachments', 'in')).toEqual([['id', ['doc-held']]])
+  })
+
+  it('counts the queue as it is when no expense report holds a receipt', async () => {
+    enqueue({ count: 4 })
+    enqueue({ data: [] })
+    expect(await countHeldDocuments(supabase, COMPANY)).toBe(4)
   })
 })
 

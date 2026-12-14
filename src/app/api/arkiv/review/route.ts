@@ -7,6 +7,7 @@ import type { CheckFailure } from '@/lib/documents/extract/merge'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { isArkivBrainEnabled, isArkivSectionEnabled } from '@/lib/arkiv/flag'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { documentsHeldByOpenExpenseReports } from '@/lib/documents/expense-report-hold'
 
 /**
  * GET /api/arkiv/review
@@ -45,6 +46,16 @@ export const GET = withRouteContext('arkiv.review', async (_request, ctx) => {
     .limit(200)
   if (unsureError) return NextResponse.json({ error: getErrorMessage(unsureError) }, { status: 500 })
 
+  // The receipt of an expense an employee sent in is decided under Utlägg while its report is open: it is asked
+  // about in none of the queues here (lib/documents/expense-report-hold.ts). Read once the queues are, and only
+  // when one of them holds something; a failed read leaves the queues whole.
+  const asked = async (queues: { held: ReviewDocument[]; unclassified: ReviewDocument[]; fields: FieldReviewDocument[] }) => {
+    if (queues.held.length + queues.unclassified.length + queues.fields.length === 0) return queues
+    const decidedUnderUtlagg = await documentsHeldByOpenExpenseReports(ctx.supabase, ctx.companyId).catch(() => new Set<string>())
+    const left = <T extends { document_id: string }>(rows: T[]): T[] => rows.filter((row) => !decidedUnderUtlagg.has(row.document_id))
+    return { held: left(queues.held), unclassified: left(queues.unclassified), fields: left(queues.fields) }
+  }
+
   const byDoc = new Map<string, Record<string, unknown>>()
   for (const c of (unsure ?? []) as Array<Record<string, unknown>>) byDoc.set(c.document_id as string, c)
 
@@ -66,7 +77,7 @@ export const GET = withRouteContext('arkiv.review', async (_request, ctx) => {
     if (docsError) return NextResponse.json({ error: getErrorMessage(docsError) }, { status: 500 })
     unclassifiedRows = ((docs ?? []) as Array<Record<string, unknown>>).map((d) => toReview(d, byDoc.get(d.id as string))).filter((r) => r.relevance === 'relevant')
   }
-  if (!brain) return NextResponse.json({ data: { held: heldRows, unclassified: unclassifiedRows, fields: [] } })
+  if (!brain) return NextResponse.json({ data: await asked({ held: heldRows, unclassified: unclassifiedRows, fields: [] }) })
   const { data: pending, error: pendingError } = await ctx.supabase
     .from('document_extractions')
     .select('document_id, schema_type, review_fields, payload, validation')
@@ -105,7 +116,7 @@ export const GET = withRouteContext('arkiv.review', async (_request, ctx) => {
       })),
     }))
   }
-  return NextResponse.json({ data: { held: heldRows, unclassified: unclassifiedRows, fields: fieldRows } })
+  return NextResponse.json({ data: await asked({ held: heldRows, unclassified: unclassifiedRows, fields: fieldRows }) })
 })
 
 function toReview(d: Record<string, unknown>, c: Record<string, unknown> | undefined): ReviewDocument {

@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 
-/** What every report on the employee's page has, absence or worked hours. */
+/** What every report on the employee's page has: absence, worked hours or an expense. */
 export interface OwnReport {
   id: string
   /** approving: the employer is approving it right now; shown as waiting. */
@@ -16,8 +16,8 @@ export interface OwnReport {
 /**
  * The employee's own reports, newest first, each with what it says, the
  * employer's decision and, while it waits, a way to withdraw it. Shared by
- * the absence and worked-hours parts of /anstalld; the caller renders what a
- * report says.
+ * the absence, worked-hours and expense parts of /anstalld; the caller
+ * renders what a report says.
  */
 export function OwnReportsList<T extends OwnReport>({
   title,
@@ -25,6 +25,7 @@ export function OwnReportsList<T extends OwnReport>({
   reports,
   failedText,
   summary,
+  statusLabel,
   withdrawingId,
   onWithdraw,
 }: {
@@ -35,6 +36,8 @@ export function OwnReportsList<T extends OwnReport>({
   /** Shown in place of the list when it could not be read. */
   failedText?: string | null
   summary: (report: T) => React.ReactNode
+  /** The words for a report's status where the list's own do not fit: an expense is also paid out. */
+  statusLabel?: (report: T) => string
   withdrawingId: string | null
   onWithdraw: (report: T) => void
 }) {
@@ -70,8 +73,9 @@ export function OwnReportsList<T extends OwnReport>({
             <li key={report.id} className="flex min-h-11 items-center gap-3 border-b-hairline py-2 text-sm">
               <div className="min-w-0 flex-1">
                 <p className="truncate">{summary(report)}</p>
+                {/* The employer's own words, up to 500 characters: shown whole, on as many lines as they take. */}
                 {report.decision_note && (
-                  <p className="truncate text-xs text-muted-foreground">{report.decision_note}</p>
+                  <p className="whitespace-pre-wrap break-words text-xs text-muted-foreground">{report.decision_note}</p>
                 )}
               </div>
               <span
@@ -80,7 +84,7 @@ export function OwnReportsList<T extends OwnReport>({
                   (report.status === 'pending' || report.status === 'approving') && 'text-foreground',
                 )}
               >
-                {statusText(report.status)}
+                {statusLabel ? statusLabel(report) : statusText(report.status)}
               </span>
               {report.status === 'pending' && (
                 <Button

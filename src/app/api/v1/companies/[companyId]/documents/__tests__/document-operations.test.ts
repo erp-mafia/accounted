@@ -179,6 +179,53 @@ describe('GET /api/v1/companies/:companyId/documents', () => {
     expect(docCalls).toContainEqual(expect.objectContaining({ method: 'eq', args: ['is_current_version', true] }))
     expect(docCalls).toContainEqual(expect.objectContaining({ method: 'lt', args: ['created_at', '2026-10-01T00:00:00Z'] }))
   })
+
+  // The receipt of an expense an employee sent in is decided under Utlägg while its report is open
+  // (lib/documents/expense-report-hold.ts): it is not among the documents waiting for a verifikat.
+  it('leaves the receipt an open employee expense report holds out of linked=false, and only there', async () => {
+    const HELD = '22222222-2222-4222-8222-222222222222'
+    const tables = {
+      company_members: MEMBER,
+      document_attachments: { data: [docRow()], error: null },
+      employee_expense_reports: { data: [{ document_id: HELD }], error: null },
+    }
+    const unlinked = makeClient(tables)
+    mockServiceClient.mockReturnValue(unlinked)
+    expect((await get('?linked=false')).status).toBe(200)
+    expect(unlinked.calls.filter((c) => c.table === 'employee_expense_reports')).toContainEqual(
+      expect.objectContaining({ method: 'in', args: ['status', ['pending', 'approving']] }),
+    )
+    expect(unlinked.calls.filter((c) => c.table === 'document_attachments')).toContainEqual(
+      expect.objectContaining({ method: 'not', args: ['id', 'in', `(${HELD})`] }),
+    )
+
+    const everything = makeClient(tables)
+    mockServiceClient.mockReturnValue(everything)
+    expect((await get('')).status).toBe(200)
+    expect(everything.calls.some((c) => c.table === 'employee_expense_reports')).toBe(false)
+  })
+
+  it('answers a server failure when what the expense reports hold cannot be read, never a list that may offer the receipt', async () => {
+    const client = makeClient({
+      company_members: MEMBER,
+      document_attachments: { data: [docRow()], error: null },
+      employee_expense_reports: { data: null, error: { code: '57014', message: 'statement timeout' } },
+    })
+    mockServiceClient.mockReturnValue(client)
+    expect((await get('?linked=false')).status).toBeGreaterThanOrEqual(500)
+  })
+
+  it('lists as before while the expense reports table is not in the database yet', async () => {
+    const client = makeClient({
+      company_members: MEMBER,
+      document_attachments: { data: [docRow()], error: null },
+      employee_expense_reports: { data: null, error: { code: 'PGRST205', message: 'not in the schema cache' } },
+    })
+    mockServiceClient.mockReturnValue(client)
+    const res = await get('?linked=false')
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.documents).toHaveLength(1)
+  })
 })
 
 describe('GET /api/v1/companies/:companyId/documents: doc_type', () => {
@@ -421,6 +468,11 @@ describe('DELETE /api/v1/companies/:companyId/documents/:id', () => {
   it.each<{ pin: string; tables: Record<string, TableResp>; code: string }>([
     { pin: 'supplier invoice underlag', tables: { supplier_invoices: { data: [{ id: 'si-1' }], error: null } }, code: 'DOC_DELETE_SUPPLIER_INVOICE_UNDERLAG' },
     { pin: 'utlägg underlag', tables: { expense_claims: { data: [{ id: 'ec-1' }], error: null } }, code: 'DOC_DELETE_EXPENSE_CLAIM_UNDERLAG' },
+    {
+      pin: 'the receipt of an open employee expense report',
+      tables: { employee_expense_reports: { data: [{ document_id: DOC_ID }], error: null } },
+      code: 'DOC_DELETE_EXPENSE_REPORT_RECEIPT',
+    },
     {
       pin: 'a booked inbox item',
       tables: { invoice_inbox_items: { data: [{ created_journal_entry_id: JE_ID, created_supplier_invoice_id: null }], error: null } },

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { OPEN_EXPENSE_REPORT_STATUSES } from '@/lib/documents/expense-report-hold'
 
 export interface DashboardNavFlags {
   /** An active WooCommerce/Shopify connection or already-imported webshop orders. */
@@ -91,14 +92,24 @@ async function probeSpendConnections(supabase: SupabaseClient, companyId: string
   return !error && (data?.length ?? 0) > 0
 }
 
+/**
+ * Whether the company has anything on the Utlägg page: a registered claim,
+ * or an expense an employee reported through their own login that waits for
+ * a decision there (the first utlägg of a company can arrive that way).
+ */
 async function probeExpenseClaims(supabase: SupabaseClient, companyId: string): Promise<boolean> {
-  const { data, error } = await supabase
-    .from('expense_claims')
-    .select('id')
-    .eq('company_id', companyId)
-    .limit(1)
-  // A failed probe hides the row; the page and API work regardless.
-  return !error && (data?.length ?? 0) > 0
+  const [claims, reports] = await Promise.all([
+    supabase.from('expense_claims').select('id').eq('company_id', companyId).limit(1),
+    supabase
+      .from('employee_expense_reports')
+      .select('id')
+      .eq('company_id', companyId)
+      .in('status', [...OPEN_EXPENSE_REPORT_STATUSES])
+      .limit(1),
+  ])
+  // A failed probe (or a database without the table yet) counts for nothing; the page and API work regardless.
+  const found = (probe: { data: unknown[] | null; error: unknown }) => !probe.error && (probe.data?.length ?? 0) > 0
+  return found(claims) || found(reports)
 }
 
 /** The pre-RPC implementation, kept verbatim as the fallback. */

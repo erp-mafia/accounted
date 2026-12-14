@@ -21,6 +21,10 @@ vi.mock('@/lib/salary/employee-logins', () => ({
   listEmploymentsForUser: (...args: unknown[]) => listMock(...args),
   acceptEmployeeLogin: (...args: unknown[]) => acceptMock(...args),
 }))
+const expensesOfferedMock = vi.fn()
+vi.mock('@/lib/expenses/employee-expense-reports', () => ({
+  employeeExpensesOffered: (...args: unknown[]) => expensesOfferedMock(...args),
+}))
 
 import { GET } from '../route'
 import { POST as ACCEPT } from '../accept/route'
@@ -37,12 +41,33 @@ describe('GET /api/account/employments', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     requireAuthMock.mockResolvedValue({ user: { id: 'user-1', email: 'anna@example.se' }, supabase: {} })
+    expensesOfferedMock.mockResolvedValue(true)
   })
 
   it('returns 401 without a session', async () => {
     requireAuthMock.mockResolvedValue(unauthorized)
     expect((await GET()).status).toBe(401)
     expect(listMock).not.toHaveBeenCalled()
+    expect(expensesOfferedMock).not.toHaveBeenCalled()
+  })
+
+  it('says for each employer whether the page offers expenses there, asked for that link and the signed-in person', async () => {
+    listMock.mockResolvedValue({
+      ok: true,
+      data: [
+        { id: 'login-1', company_id: 'company-1', employee_id: 'emp-1', company_name: 'Exempel AB' },
+        { id: 'login-2', company_id: 'company-2', employee_id: 'emp-2', company_name: 'Exempel två AB' },
+      ],
+    })
+    expensesOfferedMock.mockImplementation(async (_service: unknown, link: { companyId: string }) => link.companyId === 'company-1')
+    const { status, body } = await parseJsonResponse<{ data: Array<{ id: string; expenses: boolean }> }>(await GET())
+    expect(status).toBe(200)
+    expect(body.data.map((row) => [row.id, row.expenses])).toEqual([
+      ['login-1', true],
+      ['login-2', false],
+    ])
+    expect(expensesOfferedMock).toHaveBeenCalledWith(service, { companyId: 'company-1', employeeId: 'emp-1' }, 'user-1')
+    expect(expensesOfferedMock).toHaveBeenCalledWith(service, { companyId: 'company-2', employeeId: 'emp-2' }, 'user-1')
   })
 
   it('lists the employers of the signed-in person, keyed by their own user id', async () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { isSandboxCompany, sandboxBlockedResponse, guardSandbox } from '../guard'
+import { isSandboxCompany, readSandboxFlag, sandboxBlockedResponse, guardSandbox } from '../guard'
 
 function mockSupabase(isSandboxValue: boolean | null) {
   const maybeSingle = vi.fn().mockResolvedValue({
@@ -34,6 +34,22 @@ describe('guardSandbox', () => {
     expect(body.sandbox_blocked).toBe(true)
     expect(body.error).toMatch(/sandlådan/i)
     expect(body.error_en).toMatch(/sandbox/i)
+  })
+})
+
+describe('readSandboxFlag', () => {
+  it('answers the flag as read, and false for a company with no settings row', async () => {
+    expect(await readSandboxFlag(mockSupabase(true), 'c1')).toBe(true)
+    expect(await readSandboxFlag(mockSupabase(false), 'c1')).toBe(false)
+    expect(await readSandboxFlag(mockSupabase(null), 'c1')).toBe(false)
+  })
+
+  it('answers null when the flag could not be read, which isSandboxCompany takes as no sandbox', async () => {
+    const maybeSingle = vi.fn().mockResolvedValue({ data: null, error: { message: 'timeout' } })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const failing = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle }) }) }) } as any
+    expect(await readSandboxFlag(failing, 'c1')).toBeNull()
+    expect(await isSandboxCompany(failing, 'c1')).toBe(false)
   })
 })
 

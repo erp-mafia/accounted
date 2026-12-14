@@ -118,7 +118,7 @@ export const documentsList = defineOperation({
     doNotUseFor:
       'Downloading a file (GET /documents/{id}/download), reading its text (the Arkiv tools), or the inbox work queue with its extracted totals (GET /inbox-items).',
     pitfalls: [
-      'linked=false still includes documents pinned to a bank transaction or held by an inbox item: GET /documents/{id} shows what holds one.',
+      'linked=false still includes documents pinned to a bank transaction or held by an inbox item: GET /documents/{id} shows what holds one. It leaves out the receipt of an expense an employee sent in that waits for a decision under Utlägg.',
       'Dates filter the upload time in UTC, not the invoice date on the document.',
       'doc_type is a type, a folder (agreements, authority, corporate, receipts, supplier_invoices, customer_invoices, bank_statements, payroll, other) or untyped; anything else is 400. A folder lists every type on its shelf: supplier_invoices is supplier_invoice and credit_note.',
       'A type is a person\'s (PUT /documents/{id}/type, Dokument) or the reading\'s, which can be wrong: check the text (GET /documents/{id}?include=text) before acting on it.',

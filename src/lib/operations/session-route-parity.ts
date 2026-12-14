@@ -60,7 +60,7 @@ const V = '/api/v1/companies/:companyId'
 const AUTH = 'auth, password or session management'
 const PREFS = 'per-user UI preference or notice state'
 const PRIVILEGE = 'grants access or mints credentials (privilege escalation)'
-const EMPLOYEE_SELF = "an employee's own absence, worked-hours or tillägg report through their own login; no API key or agent acts for an employee"
+const EMPLOYEE_SELF = "an employee's own absence, worked-hours, tillägg or expense report through their own login; no API key or agent acts for an employee"
 const OAUTH_CONNECT = 'third-party OAuth/consent connect runs in the browser'
 const ASSISTANT = 'in-app assistant runtime; external agents are the API customer'
 const CRON = 'machine endpoint: cron receiver'
@@ -92,6 +92,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/account/employments/:id/worked-hours/:reportId': uiOnly(EMPLOYEE_SELF),
   'POST /api/account/employments/:id/pay-input-reports': uiOnly(EMPLOYEE_SELF),
   'DELETE /api/account/employments/:id/pay-input-reports/:reportId': uiOnly(EMPLOYEE_SELF),
+  'POST /api/account/employments/:id/expense-reports': uiOnly(EMPLOYEE_SELF),
+  'DELETE /api/account/employments/:id/expense-reports/:reportId': uiOnly(EMPLOYEE_SELF),
+  'PATCH /api/account/employments/:id/expense-reports/:reportId': uiOnly(EMPLOYEE_SELF),
   'POST /api/auth/anonymous': uiOnly(AUTH),
   'POST /api/auth/email-hook': machine('machine endpoint: Supabase auth email hook'),
   'POST /api/auth/heartbeat': uiOnly(AUTH),
@@ -786,6 +789,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   // ── Expenses, mileage, webshop ─────────────────────────────────────
   'POST /api/expense-claims': covered([`POST ${V}/expense-claims`, 'gnubok_create_expense_claim']),
   'DELETE /api/expense-claims/:id': covered([`DELETE ${V}/expense-claims/:id`, 'gnubok_delete_expense_claim']),
+  'POST /api/expense-claims/employee-reports/:id/decision': gap('P3', 'approving an expense an employee reported; the claim itself is registered over POST /expense-claims and gnubok_create_expense_claim'),
   'POST /api/expense-claims/payouts': covered([`POST ${V}/expense-claims/payouts`, 'gnubok_record_expense_payout']),
   'POST /api/expense-claims/suggest-template': uiOnly(PREVIEW),
   'POST /api/mileage/trips': covered([`POST ${V}/mileage-trips`, 'gnubok_log_mileage_trip']),
@@ -1358,5 +1362,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * the Inkomstdeklaration 2-4 API (POST /api/extensions/ext/skatteverket/
  * income-tax/upload), dashboard first: it runs on the person's own BankID
  * connection, and the MCP tool with a staged operation is API.md PR 7.
+ * 166 -> 167: approving an expense an employee reported through their own
+ * login (POST /api/expense-claims/employee-reports/:id/decision); the claim
+ * itself is registered through POST .../expense-claims.
  */
-export const GAP_CEILING = 166
+export const GAP_CEILING = 167

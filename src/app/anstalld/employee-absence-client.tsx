@@ -1,80 +1,149 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
-import { SegmentedControl } from '@/components/ui/segmented-control'
-import {
-  StandaloneHeading,
-  StandaloneMessage,
-  StandalonePage,
-  StandaloneSmall,
-  STANDALONE_LINK_CLASS,
-} from '@/components/standalone/StandalonePage'
+import { ChevronRightIcon, PhotoIcon } from '@/components/icons'
+import { StandaloneMessage, StandalonePage, StandaloneSmall, STANDALONE_LINK_CLASS } from '@/components/standalone/StandalonePage'
+import { SourceCodeFooter } from '@/components/branding/SourceCodeFooter'
 import { useAbsenceTypeLabel } from '@/components/salary/absence-type-label'
-import { ABSENCE_TYPES, type AbsenceType } from '@/lib/salary/absence-types'
+import type { AbsenceType } from '@/lib/salary/absence-types'
+import type { NamedPayInputReportRow, ReportablePayType } from '@/lib/salary/pay-input-reports'
 import { signOutAndNavigate } from '@/lib/auth/session-client'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { todayIsoStockholm } from '@/lib/dates/iso'
-import { formatDate } from '@/lib/utils'
-import { parseDecimalInput } from '@/lib/money'
-import type { NamedPayInputReportRow, ReportablePayType } from '@/lib/salary/pay-input-reports'
-import { EmployeeWorkedHoursSection } from './employee-worked-hours-section'
+import { INBOX_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
+import { cn, formatCurrency, formatDate } from '@/lib/utils'
+import { EmployeeAbsenceSection, type AbsenceReport } from './employee-absence-section'
 import { EmployeePayInputSection, type PayInputReportsState } from './employee-pay-input-section'
-import { OwnReportsList, type OwnReport } from './own-reports-list'
+import { EmployeeWorkedHoursSection } from './employee-worked-hours-section'
+import { BackRow, BottomBar, PHONE_BAR_ROOM, PHONE_BUTTON, PHONE_LEAD, PhoneNotice, PhoneTitle, QuietRow } from './phone'
+import { ReceiptScreen } from './receipt-screen'
+import { loadExpenseReports, readingNow, sendReceipt, shownAmount, withdrawReceipt, type ExpenseReport, type ReceiptRefusal } from './receipts'
 
 interface Employment {
   id: string
   company_name: string
   employee_name: string
+  /** Whether this employer's page offers expenses (utlägg): composed by GET /api/account/employments. */
+  expenses?: boolean
 }
 
-interface AbsenceReport extends OwnReport {
-  date_from: string
-  date_to: string
-  absence_type: string
-  hours_per_day: number | null
-  note: string | null
+interface WorkedReport {
+  id: string
+  status: ExpenseReport['status']
+  work_date: string
+  hours: number
+  created_at: string
 }
+
+/** A screen opened from the start page. */
+type Screen =
+  | { name: 'home' }
+  | { name: 'receipt' }
+  | { name: 'absence'; type: AbsenceType }
+  | { name: 'worked' }
+  | { name: 'pay' }
+
+/** One line of "what you have sent in", whatever kind of report it is. */
+interface SentRow {
+  key: string
+  title: string
+  meta: string
+  status: string
+  /** Something for the person to do: a question to answer, a new picture to take. */
+  attention: boolean
+  sentAt: string
+  open: () => void
+}
+
+/** The reported days of each week (Monday to Sunday), newest week first. */
+function workedWeeks(days: WorkedReport[]): Array<{ monday: string; number: number; days: WorkedReport[]; hours: number; sentAt: string }> {
+  const weeks = new Map<string, WorkedReport[]>()
+  for (const day of days) {
+    const date = new Date(`${day.work_date}T12:00:00Z`)
+    date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7))
+    const monday = date.toISOString().slice(0, 10)
+    weeks.set(monday, [...(weeks.get(monday) ?? []), day])
+  }
+  return [...weeks.entries()]
+    .map(([monday, inWeek]) => ({
+      monday,
+      number: isoWeekNumber(monday),
+      days: inWeek,
+      hours: Math.round(inWeek.reduce((sum, day) => sum + Number(day.hours), 0) * 100) / 100,
+      sentAt: inWeek.reduce((latest, day) => (day.created_at > latest ? day.created_at : latest), ''),
+    }))
+    .sort((a, b) => (a.monday < b.monday ? 1 : -1))
+}
+
+/** The ISO week number of the week that starts on this Monday (the week of its Thursday). */
+function isoWeekNumber(monday: string): number {
+  const thursday = new Date(`${monday}T12:00:00Z`)
+  thursday.setUTCDate(thursday.getUTCDate() + 3)
+  const firstOfYear = Date.UTC(thursday.getUTCFullYear(), 0, 1)
+  return Math.floor((thursday.getTime() - firstOfYear) / (7 * 86_400_000)) + 1
+}
+
+/** How often and how many times the receipts are read again while one is being read. */
+const READING_POLL_MS = 3_000
+const READING_POLLS_MAX = 40
+/** How many lines the start page shows before "show older". */
+const SENT_SHOWN = 8
 
 /**
- * The employee's own page: report absence, worked hours or tillägg to the
- * employer and see what was reported and decided. Tillägg shows only when
- * the employer opened a pay type to employees. Reads and writes only through
- * /api/account/employments, which answers for the signed-in person alone.
+ * The employee's own page, made for a phone: a start page with what there is
+ * to do and one list of what was sent in, and a screen for each thing. A
+ * receipt is sent with its picture alone, from the button at the bottom of
+ * the start page; absence, worked time and tillägg open their own screens.
+ * Reads and writes only through /api/account/employments, which answers for
+ * the signed-in person alone.
  */
 export function EmployeeAbsenceClient() {
-  const t = useTranslations('employee_absence')
+  const t = useTranslations('employee_page')
+  const tAbsence = useTranslations('employee_absence')
+  const tExpenses = useTranslations('employee_expenses')
   const typeLabel = useAbsenceTypeLabel()
   const locale = useLocale() as ErrorLocale
   const [employments, setEmployments] = useState<Employment[] | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [reports, setReports] = useState<AbsenceReport[] | null>(null)
 
-  const today = todayIsoStockholm()
-  const [absenceType, setAbsenceType] = useState<AbsenceType>('sick')
-  const [dateFrom, setDateFrom] = useState(today)
-  const [dateTo, setDateTo] = useState(today)
-  const [hours, setHours] = useState('')
-  const [note, setNote] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-  const [formMessage, setFormMessage] = useState<{ text: string; sent: boolean } | null>(null)
-  const [withdrawingId, setWithdrawingId] = useState<string | null>(null)
-  const [mode, setMode] = useState<'absence' | 'worked' | 'pay'>('absence')
+  // What the person has sent in, by kind. A kind that could not be read is
+  // left out of the list: the rest of the page works without it.
+  const [absence, setAbsence] = useState<AbsenceReport[]>([])
+  /** The absence list has been answered for this employer (the absence screen waits for it). */
+  const [absenceRead, setAbsenceRead] = useState(false)
+  const [worked, setWorked] = useState<WorkedReport[]>([])
   const [payInputs, setPayInputs] = useState<PayInputReportsState | null>(null)
-  // Only the latest load sets the tillägg: a slow load for an employer the
-  // person has since switched away from must not bring its list back.
-  const payInputSeq = useRef(0)
+  const [receipts, setReceipts] = useState<ExpenseReport[]>([])
+  const [showAll, setShowAll] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  // Only the latest load sets the lists: a slow one for an employer the
+  // person has since switched away from must not bring its lists back.
+  const loadSeq = useRef(0)
 
-  // Vacation is whole days (Semesterlagen 3 a §): no hours to give.
-  const isVacation = absenceType === 'vacation'
+  // ---- the screens, one step of history each: the phone's own back goes to the start page ----
+  const [screen, setScreen] = useState<Screen>({ name: 'home' })
+  const screenRef = useRef<Screen>({ name: 'home' })
+  const show = (next: Screen) => {
+    screenRef.current = next
+    setScreen(next)
+  }
+  const go = (next: Screen) => {
+    if (next.name === 'home') {
+      // Back through history, so the phone's back and this one stay the same step.
+      if (screenRef.current.name !== 'home') window.history.back()
+      else show(next)
+      return
+    }
+    if (screenRef.current.name === 'home') window.history.pushState({ employeeScreen: next.name }, '')
+    show(next)
+    window.scrollTo(0, 0)
+  }
 
   const loadEmployments = useCallback(async () => {
     setLoadFailed(false)
@@ -89,108 +158,154 @@ export function EmployeeAbsenceClient() {
     }
   }, [])
 
-  const loadReports = useCallback(async (employmentId: string) => {
-    try {
-      const res = await fetch(`/api/account/employments/${employmentId}/absence-requests`)
-      if (!res.ok) throw new Error(String(res.status))
-      const body = (await res.json()) as { data: AbsenceReport[] }
-      setReports(body.data)
-    } catch {
-      setLoadFailed(true)
-    }
-  }, [])
-
-  const loadPayInputs = useCallback(async (employmentId: string) => {
-    const seq = ++payInputSeq.current
-    try {
-      const res = await fetch(`/api/account/employments/${employmentId}/pay-input-reports`)
-      if (!res.ok) throw new Error(String(res.status))
-      const body = (await res.json()) as { data: NamedPayInputReportRow[]; pay_types: ReportablePayType[] }
-      if (seq === payInputSeq.current) setPayInputs({ reports: body.data, payTypes: body.pay_types, failed: false })
-    } catch {
-      // Said in the tillägg part when it shows; the rest of the page carries on.
-      if (seq === payInputSeq.current) {
-        setPayInputs((current) => (current ? { ...current, failed: true } : current))
+  const loadSent = useCallback(async (employment: { id: string; expenses?: boolean }) => {
+    const seq = ++loadSeq.current
+    const read = async <T,>(path: string): Promise<T | null> => {
+      try {
+        const res = await fetch(`/api/account/employments/${employment.id}/${path}`)
+        return res.ok ? ((await res.json()) as T) : null
+      } catch {
+        // No answer: this kind is left out of the start page's list, and its own screen says so when opened.
+        return null
       }
     }
+    const [absenceBody, workedBody, payBody, receiptRows] = await Promise.all([
+      read<{ data: AbsenceReport[] }>('absence-requests'),
+      read<{ data: WorkedReport[] }>('worked-hours'),
+      read<{ data: NamedPayInputReportRow[]; pay_types: ReportablePayType[] }>('pay-input-reports'),
+      // No answer: the receipts already on the page stay as they are.
+      employment.expenses ? loadExpenseReports(employment.id).catch(() => null) : Promise.resolve(null), // kept as they are
+    ])
+    if (seq !== loadSeq.current) return
+    setAbsence(absenceBody?.data ?? [])
+    setAbsenceRead(true)
+    setWorked(workedBody?.data ?? [])
+    setPayInputs(payBody ? { reports: payBody.data, payTypes: payBody.pay_types, failed: false } : { reports: [], payTypes: [], failed: true })
+    if (receiptRows) setReceipts(receiptRows)
   }, [])
 
   useEffect(() => {
     void loadEmployments()
   }, [loadEmployments])
 
+  const selected = employments?.find((e) => e.id === selectedId) ?? employments?.[0] ?? null
+  const selectedKey = selected ? `${selected.id}:${selected.expenses ? 1 : 0}` : null
+  const reload = useCallback(() => {
+    if (selected) void loadSent(selected)
+    // The employment is the key: its object is new on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedKey, loadSent])
+
   useEffect(() => {
-    if (!selectedId) return
+    setAbsence([])
+    setAbsenceRead(false)
+    setWorked([])
     setPayInputs(null)
-    void loadPayInputs(selectedId)
-  }, [selectedId, loadPayInputs])
+    setReceipts([])
+    reload()
+  }, [reload])
 
+  // The phone's back gesture (or this page's own back) lands on the start
+  // page, which reads again what was sent in meanwhile.
   useEffect(() => {
-    if (!selectedId) return
-    setReports(null)
-    void loadReports(selectedId)
-  }, [selectedId, loadReports])
-
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault()
-    if (!selectedId) return
-    const hoursGiven = !isVacation && hours.trim() !== ''
-    const hoursValue = hoursGiven ? parseDecimalInput(hours) : null
-    if (hoursGiven && (hoursValue === null || !(hoursValue > 0 && hoursValue <= 24))) {
-      setFormMessage({ text: t('form_hours_invalid'), sent: false })
-      return
+    const onPop = () => {
+      show({ name: 'home' })
+      reload()
     }
-    setSubmitting(true)
-    setFormMessage(null)
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [reload])
+
+  // ---- receipts: the picture is the whole report ----
+  const camera = useRef<HTMLInputElement>(null)
+  const files = useRef<HTMLInputElement>(null)
+  const [current, setCurrent] = useState<{ reportId: string | null; file: File | null; sending: boolean; refusal: string | null }>({
+    reportId: null,
+    file: null,
+    sending: false,
+    refusal: null,
+  })
+  const readingPolls = useRef(0)
+  const refusalText = (refusal: ReceiptRefusal): string =>
+    'message' in refusal
+      ? refusal.message
+      : 'tooLarge' in refusal
+        ? tExpenses('form_receipt_too_large', { megabytes: refusal.tooLarge })
+        : getErrorMessage(refusal.body, { statusCode: refusal.status, locale })
+  const keep = (report: ExpenseReport) => setReceipts((rows) => [report, ...rows.filter((row) => row.id !== report.id)])
+
+  /** Send a receipt and show it. `replaces`: the report whose picture could not be used, withdrawn once the new one is in. */
+  const send = async (file: File, replaces?: ExpenseReport) => {
+    if (!selected) return
+    setNotice(null)
+    setCurrent({ reportId: null, file, sending: true, refusal: null })
+    go({ name: 'receipt' })
     try {
-      const res = await fetch(`/api/account/employments/${selectedId}/absence-requests`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          date_from: dateFrom,
-          date_to: dateTo,
-          absence_type: absenceType,
-          hours_per_day: hoursValue,
-          note: note.trim() === '' ? null : note,
-        }),
-      })
-      if (!res.ok) {
-        const body = await res.json().catch(() => null)
-        setFormMessage({ text: getErrorMessage(body, { statusCode: res.status, locale }), sent: false })
-        return
+      const sent = await sendReceipt(selected.id, file)
+      if (!sent.ok) return setCurrent({ reportId: null, file, sending: false, refusal: refusalText(sent.refusal) })
+      readingPolls.current = 0
+      keep(sent.report)
+      setCurrent({ reportId: sent.report.id, file, sending: false, refusal: null })
+      if (replaces?.status === 'pending') {
+        // The picture that could not be read: its report goes, the new one stands.
+        const withdrawn = await withdrawReceipt(selected.id, replaces.id).catch(() => null) // the old report then stays in the list, to be withdrawn by hand
+        if (withdrawn?.ok) setReceipts((rows) => rows.filter((row) => row.id !== replaces.id))
       }
-      setFormMessage({ text: t('form_sent'), sent: true })
-      setNote('')
-      setHours('')
-      await loadReports(selectedId)
-    } finally {
-      setSubmitting(false)
+    } catch (error) {
+      // No answer at all: said here, with the way to try again.
+      setCurrent({ reportId: null, file, sending: false, refusal: getErrorMessage(error, { locale }) })
     }
   }
+  const picked = (input: HTMLInputElement) => {
+    const file = input.files?.[0]
+    input.value = ''
+    if (file) void send(file)
+  }
 
-  const withdraw = async (report: AbsenceReport) => {
-    if (!selectedId) return
-    setWithdrawingId(report.id)
-    try {
-      const res = await fetch(`/api/account/employments/${selectedId}/absence-requests/${report.id}`, {
-        method: 'DELETE',
-      })
-      if (res.ok) await loadReports(selectedId)
-    } finally {
-      setWithdrawingId(null)
-    }
+  // While a receipt is being read, the receipts are read again until its
+  // figures are there, or the wait is over: a fixed number of times at most.
+  const stillReading = receipts.some(readingNow)
+  useEffect(() => {
+    if (!stillReading || !selected || readingPolls.current >= READING_POLLS_MAX) return
+    const employmentId = selected.id
+    const timer = window.setTimeout(() => {
+      readingPolls.current += 1
+      void loadExpenseReports(employmentId)
+        .then((rows) => setReceipts(rows))
+        .catch(() => {
+          // No answer this time: the next read, or the end of the wait, settles it.
+        })
+    }, READING_POLL_MS)
+    return () => window.clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stillReading, receipts, selectedKey])
+
+  const currentReport = current.reportId ? (receipts.find((row) => row.id === current.reportId) ?? null) : null
+  /** What this person answered before for a receipt of the same kind, newest first, each once. */
+  const earlierAnswers = useMemo(() => {
+    const kind = currentReport?.receipt_kind ?? null
+    const same = receipts.filter((row) => row.id !== currentReport?.id && row.receipt_kind === kind && !!row.description)
+    return [...new Set(same.map((row) => row.description as string))].slice(0, 3)
+  }, [receipts, currentReport])
+  const waitingQuestion = receipts.find(
+    (row) => row.status === 'pending' && !readingNow(row) && (row.question === 'trip' || row.question === 'meal' || row.question === 'purpose'),
+  )
+  const openReceipt = (report: ExpenseReport) => {
+    setNotice(null)
+    setCurrent({ reportId: report.id, file: null, sending: false, refusal: null })
+    go({ name: 'receipt' })
   }
 
   const signOutLink = (
     <button type="button" className={STANDALONE_LINK_CLASS} onClick={() => void signOutAndNavigate('/login')}>
-      {t('sign_out')}
+      {tAbsence('sign_out')}
     </button>
   )
 
   if (loadFailed) {
     return (
       <StandalonePage width="form">
-        <LoadError title={t('load_failed')} onRetry={() => void loadEmployments()} />
+        <LoadError title={tAbsence('load_failed')} onRetry={() => void loadEmployments()} />
       </StandalonePage>
     )
   }
@@ -200,171 +315,301 @@ export function EmployeeAbsenceClient() {
       <StandalonePage width="form" busy>
         <LateReveal>
           <Skeleton className="h-7 w-40" />
-          <Skeleton className="mt-5 h-8 w-full" />
-          <Skeleton className="mt-3 h-8 w-full" />
+          <Skeleton className="mt-5 h-11 w-full" />
+          <Skeleton className="mt-2 h-11 w-full" />
         </LateReveal>
       </StandalonePage>
     )
   }
 
-  if (employments.length === 0) {
+  if (!selected) {
     return (
-      <StandaloneMessage title={t('none_title')} body={t('none_body')}>
+      <StandaloneMessage title={tAbsence('none_title')} body={tAbsence('none_body')}>
         {signOutLink}
       </StandaloneMessage>
     )
   }
 
-  const selected = employments.find((e) => e.id === selectedId) ?? employments[0]
+  const company = selected.company_name
   // Tillägg are offered while the employer has opened a pay type, or the
   // person has reports of their own to follow.
   const offersPayInputs = !!payInputs && (payInputs.payTypes.length > 0 || payInputs.reports.length > 0)
-  const shownMode = mode === 'pay' && !offersPayInputs ? 'absence' : mode
+  const offersReceipts = !!selected.expenses
+
+  const statusWords = (status: ExpenseReport['status']) =>
+    status === 'approved'
+      ? t('status_approved')
+      : status === 'rejected'
+        ? t('status_rejected')
+        : status === 'withdrawn'
+          ? t('status_withdrawn')
+          : t('status_waiting', { company })
+  const receiptStatus = (report: ExpenseReport) => {
+    if (readingNow(report)) return t('status_reading')
+    if (report.status === 'pending' && report.question === 'retake') return t('status_retake')
+    if (report.status === 'pending' && report.question) return t('status_question')
+    if (report.status === 'approved') {
+      if (!report.claim) return t('status_removed')
+      return report.claim.paid ? t('status_paid') : t('status_approved_unpaid')
+    }
+    return statusWords(report.status)
+  }
+
+  // One list of what was sent in, newest first. What was withdrawn is not shown here: each screen's own list has it.
+  const kept = <T extends { status: ExpenseReport['status'] }>(rows: T[]) => rows.filter((row) => row.status !== 'withdrawn')
+  const sent: SentRow[] = [
+    ...kept(receipts).map((report): SentRow => {
+      const amount = shownAmount(report)
+      const date = report.claim?.expense_date ?? report.expense_date
+      return {
+        key: `receipt:${report.id}`,
+        title: report.merchant ?? report.description ?? t('row_receipt'),
+        meta: [amount !== null ? formatCurrency(amount) : null, date ? formatDate(date) : null].filter(Boolean).join(' · '),
+        status: receiptStatus(report),
+        attention: report.status === 'pending' && !readingNow(report) && report.question !== null,
+        sentAt: report.created_at,
+        open: () => openReceipt(report),
+      }
+    }),
+    ...kept(absence).map(
+      (report): SentRow => ({
+        key: `absence:${report.id}`,
+        title: typeLabel(report.absence_type),
+        meta:
+          report.date_from === report.date_to
+            ? formatDate(report.date_from)
+            : tAbsence('range', { from: formatDate(report.date_from), to: formatDate(report.date_to) }),
+        status: statusWords(report.status),
+        attention: false,
+        sentAt: report.created_at,
+        open: () => go({ name: 'absence', type: report.absence_type === 'vacation' ? 'vacation' : 'sick' }),
+      }),
+    ),
+    // Worked time is reported a day at a time: a week of it is one line here.
+    ...workedWeeks(kept(worked)).map(
+      (week): SentRow => ({
+        key: `worked:${week.monday}`,
+        title: t('row_worked_week', { week: week.number }),
+        meta: `${t('row_days', { count: week.days.length })} · ${t('row_hours', { hours: week.hours })}`,
+        status: week.days.some((day) => day.status === 'pending' || day.status === 'approving')
+          ? t('status_waiting', { company })
+          : week.days.some((day) => day.status === 'rejected')
+            ? t('status_rejected')
+            : t('status_approved'),
+        attention: false,
+        sentAt: week.sentAt,
+        open: () => go({ name: 'worked' }),
+      }),
+    ),
+    ...kept(payInputs?.reports ?? []).map(
+      (report): SentRow => ({
+        key: `pay:${report.id}`,
+        title: report.pay_type_name,
+        meta: formatDate(report.input_date),
+        status: statusWords(report.status),
+        attention: false,
+        sentAt: report.created_at,
+        open: () => go({ name: 'pay' }),
+      }),
+    ),
+  ].sort((a, b) => (a.sentAt < b.sentAt ? 1 : a.sentAt > b.sentAt ? -1 : 0))
+  const sentShown = showAll ? sent : sent.slice(0, SENT_SHOWN)
+
+  /** Back to the start page, which reads again what was sent in (on the history step it lands on). */
+  const home = (message: string | null = null) => {
+    setNotice(message)
+    go({ name: 'home' })
+  }
+  const hasBar = (screen.name === 'home' && offersReceipts) || screen.name === 'receipt'
 
   return (
-    <StandalonePage width="form">
-      <StandaloneHeading
-        title={t('title')}
-        sub={t('employee_at', { name: selected.employee_name, company: selected.company_name })}
-      />
-
-      {employments.length > 1 && (
-        <div className="mt-5 space-y-1.5">
-          <Label htmlFor="employment">{t('employer_label')}</Label>
-          <Select value={selected.id} onValueChange={setSelectedId}>
-            <SelectTrigger id="employment">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {employments.map((employment) => (
-                <SelectItem key={employment.id} value={employment.id}>
-                  {employment.company_name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+    <StandalonePage
+      width="form"
+      below={
+        <div className={hasBar ? PHONE_BAR_ROOM : undefined}>
+          <SourceCodeFooter />
         </div>
+      }
+    >
+      {offersReceipts && (
+        <>
+          <input
+            ref={camera}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
+            onChange={(event) => picked(event.target)}
+          />
+          <input
+            ref={files}
+            type="file"
+            accept={INBOX_UPLOAD_ACCEPT}
+            className="sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
+            onChange={(event) => picked(event.target)}
+          />
+        </>
       )}
 
-      <SegmentedControl
-        className="mt-5"
-        value={shownMode}
-        onChange={setMode}
-        aria-label={t('mode_label')}
-        options={[
-          { value: 'absence', label: t('mode_absence') },
-          { value: 'worked', label: t('mode_worked') },
-          ...(offersPayInputs ? [{ value: 'pay' as const, label: t('mode_pay') }] : []),
-        ]}
-      />
-
-      {shownMode === 'pay' && payInputs ? (
-        <EmployeePayInputSection
-          key={selected.id}
-          employmentId={selected.id}
-          state={payInputs}
-          reload={() => loadPayInputs(selected.id)}
-        />
-      ) : shownMode === 'worked' ? (
-        <EmployeeWorkedHoursSection key={selected.id} employmentId={selected.id} />
-      ) : (
+      {screen.name === 'home' && (
         <>
-          <form className="mt-5 flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
-            <div className="space-y-1.5">
-              <Label htmlFor="absence-type">{t('form_type')}</Label>
-              <Select value={absenceType} onValueChange={(value) => setAbsenceType(value as AbsenceType)}>
-                <SelectTrigger id="absence-type">
+          <PhoneTitle title={t('hello', { name: selected.employee_name.split(' ')[0] })} lead={<span data-ph-mask="">{company}</span>} />
+
+          {employments.length > 1 && (
+            <div className="mt-4 space-y-1.5">
+              <Label htmlFor="employment">{tAbsence('employer_label')}</Label>
+              <Select value={selected.id} onValueChange={setSelectedId}>
+                <SelectTrigger id="employment">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {ABSENCE_TYPES.map((type) => (
-                    <SelectItem key={type} value={type}>
-                      {typeLabel(type)}
+                  {employments.map((employment) => (
+                    <SelectItem key={employment.id} value={employment.id}>
+                      {employment.company_name}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="date-from">{t('form_from')}</Label>
-                <Input
-                  id="date-from"
-                  type="date"
-                  value={dateFrom}
-                  onChange={(e) => {
-                    setDateFrom(e.target.value)
-                    if (e.target.value && dateTo < e.target.value) setDateTo(e.target.value)
-                  }}
-                  className="tabular-nums"
-                  required
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="date-to">{t('form_to')}</Label>
-                <Input
-                  id="date-to"
-                  type="date"
-                  value={dateTo}
-                  onChange={(e) => setDateTo(e.target.value)}
-                  className="tabular-nums"
-                  required
-                />
-              </div>
-            </div>
-            {isVacation ? (
-              <p className="text-sm text-muted-foreground">{t('form_vacation_hint')}</p>
-            ) : (
-              <div className="space-y-1.5">
-                <Label htmlFor="hours">{t('form_hours')}</Label>
-                <Input
-                  id="hours"
-                  inputMode="decimal"
-                  value={hours}
-                  onChange={(e) => setHours(e.target.value)}
-                  placeholder={t('form_hours_placeholder')}
-                  className="max-w-40 tabular-nums"
-                />
-              </div>
-            )}
-            <div className="space-y-1.5">
-              <Label htmlFor="note">{t('form_note')}</Label>
-              <Textarea id="note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} rows={2} />
-            </div>
-            {formMessage && (
-              <p role={formMessage.sent ? 'status' : 'alert'} className="text-sm text-foreground">
-                {formMessage.text}
-              </p>
-            )}
-            <Button type="submit" size="lg" loading={submitting}>
-              {t('form_submit')}
-            </Button>
-          </form>
+          )}
 
-          <OwnReportsList
-            title={t('list_title')}
-            empty={t('list_empty')}
-            reports={reports}
-            withdrawingId={withdrawingId}
-            onWithdraw={(report) => void withdraw(report)}
-            summary={(report) => (
-              <>
-                {typeLabel(report.absence_type)}
-                <span className="date-figures text-muted-foreground">
-                  {' · '}
-                  {report.date_from === report.date_to
-                    ? formatDate(report.date_from)
-                    : t('range', { from: formatDate(report.date_from), to: formatDate(report.date_to) })}
-                </span>
-              </>
+          {notice && <PhoneNotice>{notice}</PhoneNotice>}
+
+          {/* One thing at a time at the top: a receipt that needs an answer. */}
+          {waitingQuestion && (
+            <div className="mt-4 rounded-lg border-hairline p-4">
+              <div className="text-base font-medium text-strong" data-ph-mask="">
+                {t('q_card_title', { what: waitingQuestion.merchant ?? t('row_receipt_lower') })}
+              </div>
+              <div className={PHONE_LEAD}>{t('q_card_body')}</div>
+              <Button size="lg" variant="outline" className={cn(PHONE_BUTTON, 'mt-3')} onClick={() => openReceipt(waitingQuestion)}>
+                {t('q_card_answer')}
+              </Button>
+            </div>
+          )}
+
+          <div className="mt-5 flex flex-col gap-2">
+            <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'absence', type: 'sick' })}>
+              {t('action_sick')}
+            </Button>
+            <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'absence', type: 'vacation' })}>
+              {t('action_leave')}
+            </Button>
+            <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'worked' })}>
+              {t('action_time')}
+            </Button>
+            {offersPayInputs && (
+              <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'pay' })}>
+                {t('action_pay')}
+              </Button>
             )}
+          </div>
+
+          <h2 className="mt-7 border-b-hairline pb-2 text-sm text-muted-foreground">{t('list_title')}</h2>
+          {sent.length === 0 ? (
+            <div className={cn('py-3', PHONE_LEAD)}>{t('list_empty')}</div>
+          ) : (
+            <ul>
+              {sentShown.map((row) => (
+                <li key={row.key} className="border-b-hairline">
+                  <button
+                    type="button"
+                    onClick={row.open}
+                    className="flex min-h-16 w-full items-center gap-3 py-2.5 text-left transition-colors duration-150 hover:bg-secondary/35"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-base text-strong" data-ph-mask="">
+                        {row.title}
+                      </span>
+                      {row.meta && <span className="block text-sm text-muted-foreground">{row.meta}</span>}
+                      <span className={cn('block text-sm', row.attention ? 'font-medium text-strong' : 'text-foreground')}>{row.status}</span>
+                    </span>
+                    <ChevronRightIcon className="h-5 w-5 shrink-0 text-muted-foreground" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {sent.length > sentShown.length && <QuietRow onClick={() => setShowAll(true)}>{t('list_more')}</QuietRow>}
+
+          <StandaloneSmall>{tAbsence('only_own')}</StandaloneSmall>
+          <QuietRow onClick={() => void signOutAndNavigate('/login')}>{tAbsence('sign_out')}</QuietRow>
+
+          {offersReceipts && (
+            <BottomBar>
+              <Button size="lg" className={PHONE_BUTTON} onClick={() => camera.current?.click()}>
+                <PhotoIcon className="h-5 w-5" /> {t('action_receipt')}
+              </Button>
+              <button
+                type="button"
+                className="min-h-11 text-sm text-muted-foreground underline decoration-foreground/25 underline-offset-4"
+                onClick={() => files.current?.click()}
+              >
+                {t('action_receipt_file')}
+              </button>
+            </BottomBar>
+          )}
+        </>
+      )}
+
+      {screen.name === 'receipt' && (
+        <>
+          <BackRow label={t('back_start')} onClick={() => home()} />
+          <ReceiptScreen
+            key={current.reportId ?? 'new'}
+            employmentId={selected.id}
+            company={company}
+            report={currentReport}
+            file={current.file}
+            sending={current.sending}
+            refusal={current.refusal}
+            earlierAnswers={earlierAnswers}
+            onReport={keep}
+            onRetake={(file) => void send(file, currentReport ?? undefined)}
+            onWithdrawn={() => {
+              if (currentReport) setReceipts((rows) => rows.filter((row) => row.id !== currentReport.id))
+              home(t('receipt_undone'))
+            }}
+            onNext={() => camera.current?.click()}
+            onDone={() => home()}
+            onLater={() => home(t('q_later_notice'))}
           />
         </>
       )}
 
-      <StandaloneSmall>
-        {t('only_own')} {signOutLink}
-      </StandaloneSmall>
+      {screen.name === 'absence' && (
+        <>
+          <BackRow label={t('back_start')} onClick={() => home()} />
+          <PhoneTitle title={screen.type === 'vacation' ? t('action_leave') : t('action_sick')} />
+          <EmployeeAbsenceSection
+            key={`${selected.id}:${screen.type}`}
+            employmentId={selected.id}
+            initialType={screen.type}
+            reports={absenceRead ? absence : null}
+            reload={async () => reload()}
+          />
+        </>
+      )}
+
+      {screen.name === 'worked' && (
+        <>
+          <BackRow label={t('back_start')} onClick={() => home()} />
+          <PhoneTitle title={t('action_time')} />
+          <EmployeeWorkedHoursSection key={selected.id} employmentId={selected.id} />
+        </>
+      )}
+
+      {screen.name === 'pay' && payInputs && (
+        <>
+          <BackRow label={t('back_start')} onClick={() => home()} />
+          <PhoneTitle title={t('action_pay')} />
+          <EmployeePayInputSection key={selected.id} employmentId={selected.id} state={payInputs} reload={async () => reload()} />
+        </>
+      )}
     </StandalonePage>
   )
 }

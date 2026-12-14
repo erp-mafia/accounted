@@ -8,6 +8,7 @@ import { hasQueuedOrBookedTwin } from '@/lib/documents/queued-inbox-item'
 import { proposeBankMatchForInboxItem } from '@/lib/operations/inbox-bank-match'
 import { matchSupplierId, supplierIdentityFrom } from '@/lib/suppliers/match-supplier'
 import { isArchiveOnlyUpload } from '@/lib/documents/archive-only'
+import { documentsHeldByOpenExpenseReports } from '@/lib/documents/expense-report-hold'
 import { UNDERLAG_DOC_TYPES } from '@/lib/documents/classify/taxonomy'
 
 /**
@@ -190,6 +191,9 @@ export async function routeClassifiedDocument(
     // second item: queueing it is a double-booking risk. Not every upload door dedupes on content, so the routing
     // that would put the copy in front of a person checks it here.
     if (await hasQueuedOrBookedTwin(supabase, input.companyId, d)) return 'duplicate_of_queued_or_booked'
+    // The receipt of an expense an employee sent in is decided under Utlägg while its report is open: whoever
+    // typed it, a model or a person in Dokument, nothing is queued for it here (lib/documents/expense-report-hold.ts).
+    if ((await documentsHeldByOpenExpenseReports(supabase, input.companyId, [input.documentId])).has(input.documentId)) return 'left'
     // The door the document came through, not 'upload' for all of them: the source column keeps the closest value
     // its CHECK allows, and the canonical door rides beside it in channel_context (lib/intake/sources.ts).
     const intakeSource = intakeSourceFromUploadSource(d.upload_source, { fileName: d.file_name }) ?? 'upload'

@@ -38,6 +38,7 @@ import {
 } from '@/lib/expenses/expense-claim-vat'
 import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
 import type { InvoiceExtractionResult } from '@/types'
+import type { ReceiptReadingKept } from '@/lib/expenses/employee-expense-reports'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 
 // Who paid for the underlag out of their own pocket. The account rule (2893
@@ -48,7 +49,27 @@ export type { ExpensePayer }
 interface InboxItemLike {
   id: string
   document_id: string | null
-  extracted_data: InvoiceExtractionResult | null
+  /** An inbox item's whole reading, or what an employee's report keeps of one: the form reads the fields both have. */
+  extracted_data: InvoiceExtractionResult | ReceiptReadingKept | null
+}
+
+/**
+ * An expense an employee reported through their own login, which approving
+ * registers (lib/expenses/employee-expense-reports.ts). The form opens with
+ * what the employee said it was for and what was read off the receipt (the
+ * item's extracted_data), and is locked to that employee and that receipt.
+ */
+export interface EmployeeExpenseReportToApprove {
+  id: string
+  employee_id: string
+  employee_name: string
+  /** As read off the receipt; null when it was not read, or gave none. */
+  expense_date: string | null
+  amount_sek: number | null
+  /** The amount the employee said the receipt is for, when the reading got it wrong. */
+  stated_amount_sek?: number | null
+  /** What the expense was for, when the employee has said it. */
+  description: string | null
 }
 
 interface Props {
@@ -58,6 +79,15 @@ interface Props {
   payer: ExpensePayer
   /** Re-read the item after the claim posted its verifikat. */
   onSuccess: () => void | Promise<void>
+  /**
+   * Approve this report instead of registering an inbox item: the same form,
+   * prefilled from the report, posted as the decision on it. The employee and
+   * the receipt are the report's; `item` then carries only the receipt's
+   * document id and `payer` is 'employee'.
+   */
+  employeeReport?: EmployeeExpenseReportToApprove
+  /** After a request the server refused: the host reads its own list again (the report may have been decided meanwhile). */
+  onRefused?: () => void
 }
 
 /** What the cost is booked on: an account number in classes 4-8 (CreateExpenseClaimSchema refuses anything else). */
@@ -78,8 +108,9 @@ function parseAmount(raw: string): number {
  * service bought abroad without VAT, omvänd skattskyldighet) against the
  * person's liability account and stamps the inbox item as booked.
  */
-export default function RegisterExpenseDialog({ open, onOpenChange, item, payer, onSuccess }: Props) {
+export default function RegisterExpenseDialog({ open, onOpenChange, item, payer, onSuccess, employeeReport, onRefused }: Props) {
   const t = useTranslations('inbox_workspace')
+  const tReport = useTranslations('employee_expenses')
   const { toast } = useToast()
   const { accounts } = useAccounts()
   const entityType = useCompanyOptional()?.company?.entity_type ?? null
@@ -105,7 +136,17 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
   const { settings: companySettings } = useCompanySettings()
   const dimensionsEnabled = companySettings?.dimensions_enabled === true
   const [dimensions, setDimensions] = useState<Record<string, string>>({})
-  const currency = (data?.invoice?.currency ?? 'SEK').toUpperCase()
+  // An employee is repaid in kronor, whatever currency the receipt is in.
+  const readCurrency = (data?.invoice?.currency ?? 'SEK').toUpperCase()
+  const currency = employeeReport ? 'SEK' : readCurrency
+  const reportId = employeeReport?.id ?? null
+  const reportEmployeeId = employeeReport?.employee_id ?? ''
+  const reportEmployeeName = employeeReport?.employee_name ?? ''
+  const reportDescription = employeeReport?.description ?? ''
+  const reportDate = employeeReport?.expense_date ?? ''
+  // The employee's own figure stands over the reading's: they said it because the reading got it wrong.
+  const reportStatedAmount = employeeReport?.stated_amount_sek ?? null
+  const reportAmount = reportStatedAmount ?? employeeReport?.amount_sek ?? null
   const vatCaseOptions = expenseVatCasesForReceipt({ merchantCategory: data?.merchantCategory })
   // A form whose org number is the owner's personnummer has no separate
   // legal person to owe the owner: the money is an egen insättning, not a
@@ -118,20 +159,36 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
     if (!open) return
     setDescription(data?.supplier?.name?.trim() || '')
     setExpenseDate(data?.invoice?.invoiceDate || todayIsoStockholm())
-    const total = data?.totals?.total
-    const vat = data?.totals?.vatAmount
+    // Figures a receipt gives in another currency are not what an employee's
+    // report is repaid with: the approver states the kronor.
+    const figuresApply = !reportId || isLedgerCurrency(readCurrency)
+    const total = figuresApply ? data?.totals?.total : null
+    const vat = figuresApply ? data?.totals?.vatAmount : null
     setAmountInput(total != null && total > 0 ? formatAmountInput(total) : '')
     // VAT the extraction did not read stays empty: a Swedish receipt's moms
     // is typed, never assumed to be 0.
     setVatInput(vat != null && vat > 0 ? formatAmountInput(vat) : vat === 0 ? '0' : '')
     // Prefilled only from VAT the receipt shows; otherwise the user answers.
-    setVatCase(vatCaseFromReceipt({ currency, vatAmount: vat, sellerVatNumber: data?.supplier?.vatNumber, sellerAddress: data?.supplier?.address }))
+    setVatCase(vatCaseFromReceipt({ currency: readCurrency, vatAmount: vat, sellerVatNumber: data?.supplier?.vatNumber, sellerAddress: data?.supplier?.address }))
     setExpenseAccount('')
     accountPicked.current = false
-    setEmployeeId('')
-    setEmployeeName('')
+    setEmployeeId(reportEmployeeId)
+    setEmployeeName(reportEmployeeName)
     setDimensions({})
-  }, [open, item.id, data, currency])
+    if (reportId) {
+      // What it was for is the employee's own words. The date and the amount
+      // are the report's own, which the server kept from the reading only
+      // when they held (a day that exists and is not after today, an amount
+      // in kronor): never the reading's raw ones. The approver checks them
+      // against the receipt, and states them where the report has none.
+      // A report made with the receipt alone opens with the seller's name, as an inbox item does.
+      setDescription(reportDescription || data?.supplier?.name?.trim() || '')
+      setExpenseDate(reportDate || todayIsoStockholm())
+      setAmountInput(reportAmount != null && reportAmount > 0 ? formatAmountInput(reportAmount) : '')
+      // The VAT that was read belongs to the amount that was read: with another amount, the approver states it.
+      if (reportStatedAmount != null) setVatInput('')
+    }
+  }, [open, item.id, data, readCurrency, reportId, reportEmployeeId, reportEmployeeName, reportDescription, reportDate, reportAmount, reportStatedAmount])
 
   // What the company booked this merchant on before (lib/expenses/learned-account.ts) opens in the empty
   // account field, so a receipt from a known merchant is not a fresh pick every time (PH 101).
@@ -224,27 +281,56 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
       if (payer === 'owner') body.claimant_name = claimantName
       else body.employee_id = employeeId
       if (dimensionsEnabled && Object.keys(dimensions).length > 0) body.dimensions = dimensions
-      const res = await fetch('/api/expense-claims', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
+      // Approving a report sends the claim's booking input as the decision: who it is for and its receipt are the report's.
+      const res = reportId
+        ? await fetch(`/api/expense-claims/employee-reports/${reportId}/decision`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              decision: 'approve',
+              description: body.description,
+              expense_date: body.expense_date,
+              amount: body.amount,
+              vat_amount: body.vat_amount,
+              expense_account: body.expense_account,
+              reverse_charge: body.reverse_charge,
+              dimensions: body.dimensions,
+            }),
+          })
+        : await fetch('/api/expense-claims', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          })
       const json = (await res.json().catch(() => ({}))) as {
-        data?: { journal_entry_id?: string | null }
+        data?: { journal_entry_id?: string | null; verifikat_missing?: boolean; others_figures?: boolean }
         error?: unknown
       }
       if (!res.ok) {
         toast({
-          title: t('expense_failed_title'),
+          title: reportId ? tReport('approve_failed_title') : t('expense_failed_title'),
           description: getErrorMessage(json, { context: 'journal_entry', statusCode: res.status }),
           variant: 'destructive',
         })
+        onRefused?.()
         return
       }
-      toast({
-        title: t('expense_booked_title'),
-        description: t('expense_booked_description', { name: claimantName }),
-      })
+      if (reportId && json.data?.verifikat_missing) {
+        // Approved with a claim that was used before it was booked: said, never as an ordinary success.
+        toast({
+          title: tReport('approve_done_unbooked_title'),
+          description: tReport('approve_done_unbooked_body'),
+          variant: 'destructive',
+        })
+      } else if (reportId && json.data?.others_figures) {
+        // A colleague had registered the expense already: approved now, with their figures.
+        toast({ title: tReport('approve_done_others_title'), description: tReport('approve_done_others_body') })
+      } else {
+        toast({
+          title: reportId ? tReport('approve_done_title') : t('expense_booked_title'),
+          description: t('expense_booked_description', { name: claimantName }),
+        })
+      }
       await onSuccess()
       onOpenChange(false)
     } finally {
@@ -268,7 +354,10 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
     dimensions,
     toast,
     t,
+    tReport,
+    reportId,
     onSuccess,
+    onRefused,
     onOpenChange,
   ])
 
@@ -276,9 +365,11 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
     <Dialog open={open} onOpenChange={(next) => !isSubmitting && onOpenChange(next)}>
       <DialogContent size="form">
         <DialogHeader>
-          <DialogTitle>{t('expense_dialog_title')}</DialogTitle>
+          <DialogTitle>{reportId ? tReport('approve_dialog_title') : t('expense_dialog_title')}</DialogTitle>
           <DialogDescription>
-            {payer === 'owner'
+            {reportId
+              ? tReport('approve_dialog_help')
+              : payer === 'owner'
               ? ownerIsTheCompany
                 ? t('expense_dialog_help_owner_ef')
                 : t('expense_dialog_help_owner', { account: liabilityAccount })
@@ -287,18 +378,38 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
         </DialogHeader>
 
         <div className="space-y-4">
-          <ExpenseClaimantFields
-            payer={payer}
-            ownerName={ownerName}
-            onOwnerNameChange={setOwnerName}
-            employeeId={employeeId}
-            onEmployeeChange={(id, name) => {
-              setEmployeeId(id)
-              setEmployeeName(name)
-            }}
-            disabled={isSubmitting}
-            idPrefix="re"
-          />
+          {reportId ? (
+            // The report's own employee and receipt: shown, never chosen.
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
+              <p>
+                <span className="text-muted-foreground">{tReport('approve_employee')}</span>{' '}
+                <span data-ph-mask="">{reportEmployeeName}</span>
+              </p>
+              {item.document_id && (
+                <a
+                  href={`/api/documents/${item.document_id}/inline?original=1`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline underline-offset-2"
+                >
+                  {tReport('requests_open_receipt')}
+                </a>
+              )}
+            </div>
+          ) : (
+            <ExpenseClaimantFields
+              payer={payer}
+              ownerName={ownerName}
+              onOwnerNameChange={setOwnerName}
+              employeeId={employeeId}
+              onEmployeeChange={(id, name) => {
+                setEmployeeId(id)
+                setEmployeeName(name)
+              }}
+              disabled={isSubmitting}
+              idPrefix="re"
+            />
+          )}
 
           <div className="space-y-1.5">
             <Label htmlFor="re-description">{t('expense_description')}</Label>
@@ -432,7 +543,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
             {t('expense_cancel')}
           </Button>
           <Button onClick={handleSubmit} disabled={!canSubmit} loading={isSubmitting}>
-            {t('expense_confirm')}
+            {reportId ? tReport('approve_confirm') : t('expense_confirm')}
           </Button>
         </DialogFooter>
       </DialogContent>

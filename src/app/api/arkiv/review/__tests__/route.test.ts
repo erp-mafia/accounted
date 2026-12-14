@@ -40,6 +40,46 @@ describe('GET /api/arkiv/review', () => {
     delete process.env.ARKIV_COMPANY_IDS
   })
 
+  // The receipt of an expense an employee sent in is decided under Utlägg while its report is open
+  // (lib/documents/expense-report-hold.ts): typing it here would file it in Underlag for a second booking.
+  it('asks nothing about the receipt an open employee expense report holds', async () => {
+    process.env.ARKIV_BRAIN_COMPANY_IDS = ''
+    process.env.ARKIV_COMPANY_IDS = 'company-1'
+    enqueue({ data: [{ id: 'h1', file_name: 'kvitto-1.jpg', created_at: '2026-09-14T10:00:00Z', page_count: 1, doc_type: 'other' }], error: null })
+    enqueue({
+      data: [
+        { document_id: 'u1', doc_type: 'other', confidence: 0.5, relevance: 'relevant', relevance_reason: null, addressed_to: null, summary: null, suggested_type: 'kvitto' },
+        { document_id: 'u2', doc_type: 'other', confidence: 0.5, relevance: 'relevant', relevance_reason: null, addressed_to: null, summary: null, suggested_type: 'intyg' },
+      ],
+      error: null,
+    })
+    enqueue({
+      data: [
+        { id: 'u1', file_name: 'kvitto-2.jpg', created_at: '2026-09-13T10:00:00Z', page_count: 1, doc_type: 'other' },
+        { id: 'u2', file_name: 'intyg.pdf', created_at: '2026-09-13T10:00:00Z', page_count: 1, doc_type: 'other' },
+      ],
+      error: null,
+    })
+    enqueue({ data: [{ document_id: 'h1' }, { document_id: 'u1' }], error: null }) // the open reports' receipts
+    const { status, body } = await parseJsonResponse(await call())
+    expect(status).toBe(200)
+    const data = (body as { data: { held: Array<{ document_id: string }>; unclassified: Array<{ document_id: string }> } }).data
+    expect(data.held).toEqual([])
+    expect(data.unclassified.map((row) => row.document_id)).toEqual(['u2'])
+    expect(findCalls('employee_expense_reports', 'in')).toEqual([['status', ['pending', 'approving']]])
+    delete process.env.ARKIV_COMPANY_IDS
+  })
+
+  it('reads no expense reports while the queues are empty', async () => {
+    process.env.ARKIV_BRAIN_COMPANY_IDS = ''
+    process.env.ARKIV_COMPANY_IDS = 'company-1'
+    enqueue({ data: [], error: null })
+    enqueue({ data: [], error: null })
+    expect((await parseJsonResponse(await call())).status).toBe(200)
+    expect(findCalls('employee_expense_reports', 'select')).toEqual([])
+    delete process.env.ARKIV_COMPANY_IDS
+  })
+
   it('returns the held documents with their reason and the admitted ones the model could not type', async () => {
     // held documents
     enqueue({ data: [{ id: 'h1', file_name: 'semester.jpg', created_at: '2026-09-14T10:00:00Z', page_count: 1, doc_type: 'other' }], error: null })

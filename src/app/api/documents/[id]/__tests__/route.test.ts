@@ -78,17 +78,19 @@ function makeReq(method: 'GET' | 'DELETE' = 'DELETE') {
 }
 
 /**
- * The five pin reads deleteDocument() makes after the document row, in
+ * The pin reads deleteDocument() makes after the document row, in
  * readDocumentDeletePins' order: supplier invoices, expense claims, bank
- * transactions, inbox items by file, inbox items by received Peppol XML.
+ * transactions, inbox items by file, inbox items by received Peppol XML,
+ * signing requests, employees' expense reports.
  */
-function enqueuePins(pins: { supplierInvoice?: boolean; expenseClaim?: boolean; bankTransaction?: boolean; inboxFile?: unknown[]; inboxXml?: unknown[]; signingRequest?: boolean } = {}) {
+function enqueuePins(pins: { supplierInvoice?: boolean; expenseClaim?: boolean; bankTransaction?: boolean; inboxFile?: unknown[]; inboxXml?: unknown[]; signingRequest?: boolean; expenseReport?: boolean } = {}) {
   enqueue({ data: pins.supplierInvoice ? [{ id: 'si-1' }] : [] })
   enqueue({ data: pins.expenseClaim ? [{ id: 'ec-1' }] : [] })
   enqueue({ data: pins.bankTransaction ? [{ id: 'tx-1' }] : [] })
   enqueue({ data: pins.inboxFile ?? [] })
   enqueue({ data: pins.inboxXml ?? [] })
   enqueue({ data: pins.signingRequest ? [{ id: 'sr-1', status: 'open' }] : [] })
+  enqueue({ data: pins.expenseReport ? [{ document_id: 'doc-1' }] : [] })
 }
 
 const LOOSE_DOC = {
@@ -459,6 +461,13 @@ describe('DELETE /api/documents/[id]', () => {
       en: 'supplier invoice',
     },
     { pin: 'the underlag of an utlägg', pins: { expenseClaim: true }, code: 'DOC_DELETE_EXPENSE_CLAIM_UNDERLAG', sv: 'registrerat utlägg', en: 'expense claim' },
+    {
+      pin: 'the receipt of an expense an employee sent in',
+      pins: { expenseReport: true },
+      code: 'DOC_DELETE_EXPENSE_REPORT_RECEIPT',
+      sv: 'en anställd har skickat in',
+      en: 'an employee sent in',
+    },
     {
       pin: 'the file of an inbox item booked through a verifikat',
       pins: { inboxFile: [{ created_journal_entry_id: 'je-1', created_supplier_invoice_id: null }] },
