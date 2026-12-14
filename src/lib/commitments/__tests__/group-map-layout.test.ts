@@ -92,4 +92,22 @@ describe('layoutGroupMap', () => {
     ])
     expect(out.nodes).toHaveLength(2)
   })
+
+  it('puts every other share a row higher when the lines into one card sit close, and keeps one row when they do not', () => {
+    const owners = ['o1', 'o2', 'o3', 'o4', 'o5']
+    const many = layoutGroupMap(
+      [{ key: 'c', name: 'Bolaget AB' }, ...owners.map((k) => ({ key: k, name: k }))],
+      owners.map((k, i) => ({ key: `${k}c`, owner: k, owned: 'c', majority: false, weight: 50 - i })),
+    )
+    const ys = many.edges.map((e) => e.label.y)
+    expect(new Set(ys).size).toBe(2)
+    const xs = [...many.edges].sort((a, b) => a.label.x - b.label.x)
+    for (let i = 1; i < xs.length; i++) expect(xs[i]!.label.y).not.toBe(xs[i - 1]!.label.y)
+
+    const two = layoutGroupMap(
+      [{ key: 'c', name: 'Bolaget AB' }, { key: 'o1', name: 'o1' }, { key: 'o2', name: 'o2' }],
+      [{ key: 'o1c', owner: 'o1', owned: 'c', majority: false, weight: 60 }, { key: 'o2c', owner: 'o2', owned: 'c', majority: false, weight: 40 }],
+    )
+    expect(new Set(two.edges.map((e) => e.label.y)).size).toBe(1)
+  })
 })

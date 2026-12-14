@@ -6,7 +6,7 @@ import { commitmentsEnabledFor } from '@/lib/env/commitments-switch'
 import { isBolagetRegistersEnabled } from '@/lib/env/bolaget-switch'
 import { isEntityType, keepsShareRegister } from '@/lib/company/entity-type'
 import { isLegalPersonOrgNumber, orgNumberKey } from '@/lib/invariants/org-number'
-import { loadShareRegisterData } from '@/lib/bolaget/share-register'
+import { aktiebokComplete, loadShareRegisterData } from '@/lib/bolaget/share-register'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { OperationOutcome } from '@/lib/operations/types'
 import { readOwnEngagements } from '@/lib/company-lookup/own-engagements'
@@ -36,9 +36,12 @@ const log = createLogger('commitments.group-map')
  * - The public ownership tree (ownership-tree.ts): what the public registers
  *   say, fetched once per tree and kept for 30 days.
  *
- * A link shows the aktiebok's share first, then an added link's, then the
- * public one; it is public_only when only the registers name it. Nothing is
- * posted and nothing is eliminated: this is a map, not group accounts.
+ * Who owns a company in Accounted comes from one of them: the aktiebok when
+ * it holds every share (aktiebokComplete), else the public registers when
+ * they name any owner, else what the aktiebok holds; an added link always
+ * stays. A link shows the aktiebok's share first, then an added link's, then
+ * the public one; it is public_only when only the registers name it. Nothing
+ * is posted and nothing is eliminated: this is a map, not group accounts.
  */
 
 /** The most companies one map reads: a person with more is a firm, whose map is the active company's own tree. */
@@ -142,6 +145,11 @@ export interface MergeInput {
   trees: readonly SavedOwnershipTree[]
   /** A firm's team: keep only what is linked to the active company. */
   onlyActiveComponent: boolean
+  /**
+   * The companies whose aktiebok holds every share (aktiebokComplete): their
+   * owners come from the aktiebok alone, never from the public registers.
+   */
+  completeRegisters?: ReadonlySet<string>
 }
 
 /** A Swedish legal person's 10-digit number, or null (a sole trader's number is a personnummer and never a key). */
@@ -205,9 +213,10 @@ export function mergeGroupMap(input: MergeInput): Omit<GroupMap, 'trees_due'> {
   for (const h of input.holders) {
     const owned = keyOfCompanyId.get(h.company_id)
     if (!owned) continue
+    // A company holder stays a company without a Swedish number (a foreign AG, a Ltd): keyed by its name then.
     const org = h.kind === 'company' ? legalOrg(h.org_number) : null
-    const owner = org
-      ? addNode({ key: companyNodeKey(org, h.name), kind: 'company', name: h.name, org_number: org, country: 'SE' })
+    const owner = h.kind === 'company'
+      ? addNode({ key: companyNodeKey(org, h.name), kind: 'company', name: h.name, org_number: org, country: org ? 'SE' : null })
       : addNode({ key: personNodeKey(h.name), kind: 'person', name: h.name, org_number: null, country: null })
     addSource(owner, owned, { kind: 'aktiebok', capital_pct: h.capital_pct, votes_pct: h.votes_pct, shares: h.shares, band: null, label: null, as_of: null, company_id: h.company_id, group_link_id: null })
   }
@@ -238,6 +247,28 @@ export function mergeGroupMap(input: MergeInput): Omit<GroupMap, 'trees_due'> {
     }
   }
 
+  // Who owns a company of the reader's comes from one source: its aktiebok when that holds every
+  // share; else the public registers, when they name any owner; else what the aktiebok holds. A
+  // group link (what a person added) always stays. Two sources are never shown side by side, so an
+  // owner from an older filing never stands next to the aktiebok's.
+  const companyOfKey = new Map<string, string>()
+  for (const c of input.companies) companyOfKey.set(companyKey(c), c.id)
+  const complete = input.completeRegisters ?? new Set<string>()
+  const incoming = new Map<string, string[]>()
+  for (const [key, e] of edgeSources) incoming.set(e.owned, [...(incoming.get(e.owned) ?? []), key])
+  for (const [owned, keys] of incoming) {
+    const companyId = companyOfKey.get(owned)
+    if (!companyId) continue
+    const hasPublic = keys.some((k) => edgeSources.get(k)!.sources.some((s) => s.kind === 'public'))
+    const drop: GroupMapSourceKind | null = complete.has(companyId) ? 'public' : hasPublic ? 'aktiebok' : null
+    if (!drop) continue
+    for (const k of keys) {
+      const entry = edgeSources.get(k)!
+      entry.sources = entry.sources.filter((s) => s.kind !== drop)
+      if (entry.sources.length === 0) edgeSources.delete(k)
+    }
+  }
+
   let edges: GroupMapEdge[] = [...edgeSources.entries()].map(([key, e]) => {
     const sources = [...e.sources].sort((a, b) => sourceRank(a.kind) - sourceRank(b.kind))
     const withPct = sources.find((s) => s.capital_pct !== null)
@@ -254,24 +285,25 @@ export function mergeGroupMap(input: MergeInput): Omit<GroupMap, 'trees_due'> {
     }
   })
 
-  let kept = [...nodes.values()]
-  if (input.onlyActiveComponent) {
-    const start = keyOfCompanyId.get(input.activeCompanyId)
-    const reach = new Set<string>(start ? [start] : [])
-    let grew = true
-    while (grew) {
-      grew = false
-      for (const e of edges) {
-        if (reach.has(e.owner) !== reach.has(e.owned)) {
-          reach.add(e.owner)
-          reach.add(e.owned)
-          grew = true
-        }
+  // The map keeps what links to the reader's companies (to the active one only in a firm's team):
+  // an owner whose every link was left out above, and what only it led to, goes with it.
+  const startKeys = input.onlyActiveComponent
+    ? [keyOfCompanyId.get(input.activeCompanyId)].filter((k): k is string => Boolean(k))
+    : input.companies.map((c) => companyKey(c))
+  const reach = new Set<string>(startKeys)
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const e of edges) {
+      if (reach.has(e.owner) !== reach.has(e.owned)) {
+        reach.add(e.owner)
+        reach.add(e.owned)
+        grew = true
       }
     }
-    kept = kept.filter((n) => reach.has(n.key))
-    edges = edges.filter((e) => reach.has(e.owner) && reach.has(e.owned))
   }
+  const kept = [...nodes.values()].filter((n) => reach.has(n.key))
+  edges = edges.filter((e) => reach.has(e.owner) && reach.has(e.owned))
 
   const fetched = input.trees.map((t) => t.fetched_at).sort()
   return { nodes: kept, edges, public_fetched_at: fetched[0] ?? null }
@@ -353,13 +385,13 @@ async function loadScope(ctx: GroupMapContext): Promise<Scope> {
   return { companies: ordered.map(toCompany), memberCompanies, onlyActiveComponent: teamRow?.team?.kind === 'byra' }
 }
 
-async function loadHolders(ctx: GroupMapContext, companies: readonly MapCompany[]): Promise<MapHolder[]> {
+async function loadHolders(ctx: GroupMapContext, companies: readonly MapCompany[]): Promise<{ holders: MapHolder[]; completeRegisters: Set<string> }> {
   const readable = companies.filter((c) => isEntityType(c.entity_type) && keepsShareRegister(c.entity_type) && isBolagetRegistersEnabled(c.id))
   const today = todayIsoStockholm(new Date())
   const perCompany = await Promise.all(
     readable.map(async (c) => {
       const data = await loadShareRegisterData({ supabase: ctx.supabase, companyId: c.id, userId: ctx.userId, log }, today)
-      return data.summary.holders.flatMap((h): MapHolder[] => {
+      const holders = data.summary.holders.flatMap((h): MapHolder[] => {
         const party = data.parties.get(h.party_id)
         if (!party) return []
         return [{
@@ -372,9 +404,13 @@ async function loadHolders(ctx: GroupMapContext, companies: readonly MapCompany[
           shares: h.shares,
         }]
       })
+      return { companyId: c.id, holders, complete: aktiebokComplete(data) }
     }),
   )
-  return perCompany.flat()
+  return {
+    holders: perCompany.flatMap((p) => p.holders),
+    completeRegisters: new Set(perCompany.filter((p) => p.complete).map((p) => p.companyId)),
+  }
 }
 
 async function loadGroupLinks(ctx: GroupMapContext, companies: readonly MapCompany[]): Promise<MapGroupLink[]> {
@@ -417,12 +453,12 @@ export async function loadGroupMap(ctx: GroupMapContext, now: Date = new Date())
   if (!commitmentsEnabledFor(ctx.companyId)) return { ok: false, code: 'COMMITMENTS_UNAVAILABLE' }
   const scope = await loadScope(ctx)
   const ids = scope.companies.map((c) => c.id)
-  const [holders, groupLinks, trees] = await Promise.all([
+  const [{ holders, completeRegisters }, groupLinks, trees] = await Promise.all([
     loadHolders(ctx, scope.companies),
     loadGroupLinks(ctx, scope.companies),
     loadOwnershipTrees(ctx.supabase, ids),
   ])
-  const merged = mergeGroupMap({ ...scope, activeCompanyId: ctx.companyId, holders, groupLinks, trees })
+  const merged = mergeGroupMap({ ...scope, activeCompanyId: ctx.companyId, holders, groupLinks, trees, completeRegisters })
   const due = treesToFetch(treeCandidates(scope.companies, ctx.companyId), trees, now).length
   // The roles came with the reader's BankID and are stored: no Lens call.
   const outside = merged.nodes.some((n) => n.kind === 'company' && !n.company_id && n.org_number)

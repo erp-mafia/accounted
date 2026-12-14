@@ -31,22 +31,64 @@ const tree = (companyId: string, edges: SavedOwnershipTree['tree']['edges'], nod
 })
 
 describe('mergeGroupMap', () => {
-  it('shows the aktiebok share over the public one, and keeps both as sources', () => {
-    const map = mergeGroupMap(input({
-      holders: [{ company_id: konsult.id, name: 'Exempel Holding AB', kind: 'company', org_number: '5590001000', capital_pct: 100, votes_pct: 100, shares: 500 }],
-      trees: [tree(holding.id, [{ owner: 'org:5590001000', owned: 'org:5590001111', capital_pct: 60, shares: null, band: null, source: 'AnnualReport', as_of: '2025-06-30' }], [
-        { key: 'org:5590001000', kind: 'company', name: 'EXEMPEL HOLDING AB', org_number: '5590001000', country: 'SE' },
-        { key: 'org:5590001111', kind: 'company', name: 'EXEMPEL KONSULT AB', org_number: '5590001111', country: 'SE' },
-      ])],
-    }))
+  const publicTree = (owned = 'org:5590001111') => tree(holding.id, [
+    { owner: 'org:5590001000', owned, capital_pct: 60, shares: null, band: null, source: 'AnnualReport', as_of: '2025-06-30' },
+    { owner: 'person:gammal agare', owned, capital_pct: 40, shares: null, band: null, source: 'Minutes', as_of: '2025-06-30' },
+  ], [
+    { key: 'org:5590001000', kind: 'company', name: 'EXEMPEL HOLDING AB', org_number: '5590001000', country: 'SE' },
+    { key: 'org:5590001111', kind: 'company', name: 'EXEMPEL KONSULT AB', org_number: '5590001111', country: 'SE' },
+    { key: 'person:gammal agare', kind: 'person', name: 'Gammal Ägare', org_number: null, country: null },
+  ])
+  const konsultHolder = { company_id: konsult.id, name: 'Exempel Holding AB', kind: 'company' as const, org_number: '5590001000', capital_pct: 100, votes_pct: 100, shares: 500 }
+
+  it('follows an aktiebok that holds every share alone: the public registers\' owners of that company are left out', () => {
+    const map = mergeGroupMap(input({ holders: [konsultHolder], trees: [publicTree()], completeRegisters: new Set([konsult.id]) }))
     expect(map.edges).toHaveLength(1)
     const edge = map.edges[0]!
     expect(edge.capital_pct).toBe(100)
     expect(edge.public_only).toBe(false)
-    expect(edge.sources.map((s) => s.kind)).toEqual(['aktiebok', 'public'])
+    expect(edge.sources.map((s) => s.kind)).toEqual(['aktiebok'])
+    // An owner only an older filing names leaves the map with its link.
+    expect(map.nodes.find((n) => n.key === 'person:gammal agare')).toBeUndefined()
     // A company in Accounted keeps the name it has here.
     expect(map.nodes.find((n) => n.key === 'org:5590001000')?.name).toBe('Exempel Holding AB')
     expect(map.nodes.find((n) => n.key === 'org:5590001111')?.company_id).toBe(konsult.id)
+  })
+
+  it('follows the public registers over an aktiebok that does not hold every share', () => {
+    const map = mergeGroupMap(input({
+      holders: [{ company_id: konsult.id, name: 'Någon Annan', kind: 'person', org_number: null, capital_pct: 10, votes_pct: 10, shares: 50 }],
+      trees: [publicTree()],
+    }))
+    expect(map.edges.map((e) => e.owner).sort()).toEqual(['org:5590001000', 'person:gammal agare'])
+    expect(map.edges.every((e) => e.public_only)).toBe(true)
+    expect(map.nodes.find((n) => n.key === 'person:någon annan')).toBeUndefined()
+  })
+
+  it('keeps what the aktiebok holds when the public registers name no owner', () => {
+    const map = mergeGroupMap(input({ holders: [konsultHolder] }))
+    expect(map.edges).toHaveLength(1)
+    expect(map.edges[0]!.sources.map((s) => s.kind)).toEqual(['aktiebok'])
+  })
+
+  it('always keeps a link a person added, beside a complete aktiebok', () => {
+    const map = mergeGroupMap(input({
+      holders: [konsultHolder],
+      trees: [publicTree()],
+      completeRegisters: new Set([konsult.id]),
+      groupLinks: [{ id: 'gl-9', company_id: konsult.id, relation: 'parent', counterparty_name: 'Exempel Holding AB', counterparty_org_number: '559000-1000', ownership_percent: 100, voting_percent: 100, valid_from: null }],
+    }))
+    expect(map.edges[0]!.sources.map((s) => s.kind)).toEqual(['aktiebok', 'group_link'])
+  })
+
+  it('keeps a company holder without a Swedish number a company, by its name', () => {
+    const map = mergeGroupMap(input({
+      holders: [{ company_id: holding.id, name: 'Exempel AG', kind: 'company', org_number: null, capital_pct: 4.33, votes_pct: 4.33, shares: 433 }],
+    }))
+    const node = map.nodes.find((n) => n.name === 'Exempel AG')!
+    expect(node.kind).toBe('company')
+    expect(node.key).toBe('name:exempel ag')
+    expect(node.org_number).toBeNull()
   })
 
   it('marks a link only the public registers name as public only, with the band when that is all they say', () => {
@@ -63,15 +105,17 @@ describe('mergeGroupMap', () => {
   })
 
   it('merges an aktiebok holder and a public owner of the same name into one person', () => {
+    // Erik holds the holding (its aktiebok) and, by a public tree, a company outside Accounted.
     const map = mergeGroupMap(input({
       holders: [{ company_id: holding.id, name: 'Erik  Exempel', kind: 'person', org_number: null, capital_pct: 100, votes_pct: 100, shares: 1000 }],
-      trees: [tree(holding.id, [{ owner: 'person:erik exempel', owned: 'org:5590001000', capital_pct: null, shares: 1000, band: null, source: 'Minutes', as_of: '2025-09-22' }], [
+      completeRegisters: new Set([holding.id]),
+      trees: [tree(holding.id, [{ owner: 'person:erik exempel', owned: 'org:5590009999', capital_pct: 50, shares: null, band: null, source: 'AnnualReport', as_of: '2025-09-22' }], [
         { key: 'person:erik exempel', kind: 'person', name: 'Erik Exempel', org_number: null, country: null },
+        { key: 'org:5590009999', kind: 'company', name: 'Annat AB', org_number: '5590009999', country: 'SE' },
       ])],
     }))
     expect(map.nodes.filter((n) => n.kind === 'person')).toHaveLength(1)
-    expect(map.edges).toHaveLength(1)
-    expect(map.edges[0]!.sources).toHaveLength(2)
+    expect(map.edges.filter((e) => e.owner === 'person:erik exempel')).toHaveLength(2)
   })
 
   it('draws a group link from the company that holds it, parent above, subsidiary below', () => {
