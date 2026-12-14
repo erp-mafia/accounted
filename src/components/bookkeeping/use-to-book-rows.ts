@@ -385,15 +385,21 @@ const CACHED_ONLY = { revalidateIfStale: false, revalidateOnFocus: false, revali
  * list and the booking screen it opens read the same cache, so stepping to
  * the next row needs no new read (`cachedOnly`; the screen reads the bank
  * rows again after a booking). Opened from Bankrader, whose doors drop the
- * cached read (to-book-cache.ts), the screen reads the rows itself.
- * `enabled: false` reads nothing.
+ * cached read (to-book-cache.ts), the screen reads the rows itself, and
+ * only what decides where a bank row opens (`walkOnly`): the bank rows, the
+ * documents, the suggestions and the ledger's answer, without the skattekonto
+ * events and the ready-made matches' checks. `enabled: false` reads nothing.
  */
-export function useToBookRows({ enabled = true, cachedOnly = false }: { enabled?: boolean; cachedOnly?: boolean } = {}): ToBookRowsRead {
+export function useToBookRows({
+  enabled = true,
+  cachedOnly = false,
+  walkOnly = false,
+}: { enabled?: boolean; cachedOnly?: boolean; walkOnly?: boolean } = {}): ToBookRowsRead {
   const options = cachedOnly ? CACHED_ONLY : undefined
   const companyId = useCompany().company?.id ?? null
   const bank = useSWR(enabled ? BANK_ROWS_KEY : null, readBankRows, options)
   const docs = useSWR(enabled ? DOCUMENTS_KEY : null, readDocuments, options)
-  const skv = useSWR(enabled ? SKATTEKONTO_KEY : null, readSkattekonto, options)
+  const skv = useSWR(enabled && !walkOnly ? SKATTEKONTO_KEY : null, readSkattekonto, options)
   // The suggestions belong to the bank rows they were read for: read again when those change.
   const bankRows = bank.data
   const signature = useMemo(() => (bankRows ? rowsSignature(bankRows) : null), [bankRows])
@@ -420,10 +426,10 @@ export function useToBookRows({ enabled = true, cachedOnly = false }: { enabled?
   // then the single-row doors' own questions, read for the selected rows only.
   const readySelection = useMemo(
     () =>
-      suggested.data && bankRows
+      !walkOnly && suggested.data && bankRows
         ? selectReadyMatches(bankRows, { ...suggested.data.found, ledger }, suggested.data.counterparts)
         : null,
-    [bankRows, suggested.data, ledger],
+    [walkOnly, bankRows, suggested.data, ledger],
   )
   const readySignature = readySelection ? matchesSignature(readySelection.ready) : ''
   // Which bank account a verifikat is confirmed on comes from the cash
@@ -459,7 +465,8 @@ export function useToBookRows({ enabled = true, cachedOnly = false }: { enabled?
     rows,
     skattekonto,
     loading:
-      enabled && ((!bank.data && !bank.error) || (!docs.data && !docs.error) || (!skv.data && !skv.error) || suggestionsPending),
+      enabled &&
+      ((!bank.data && !bank.error) || (!docs.data && !docs.error) || (!walkOnly && !skv.data && !skv.error) || suggestionsPending),
     failed: Boolean(bank.error || docs.error || skv.error),
     retry: () => Promise.all([bank.mutate(), docs.mutate(), skv.mutate(), suggested.mutate(), explained.mutate()]),
     refreshBankRows: () => Promise.all([bank.mutate(), explained.mutate()]),

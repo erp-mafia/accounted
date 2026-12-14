@@ -216,7 +216,7 @@ function useBookingWalk(transactionId: string | null, back: string | null, backH
   const router = useRouter()
   const source = bookingWalkOfBack(back)
   const fromBankRows = source?.from === 'bank_rows'
-  const read = useToBookRows({ enabled: source !== null && transactionId !== null, cachedOnly: true })
+  const read = useToBookRows({ enabled: source !== null && transactionId !== null, cachedOnly: true, walkOnly: fromBankRows })
   const { refreshBankRows } = read
   // Opened from Bankrader, the rows are read as the screen opens (its doors
   // drop the cached read), and the walk is built only from rows read while
