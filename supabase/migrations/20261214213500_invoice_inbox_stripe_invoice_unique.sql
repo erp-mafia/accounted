@@ -15,28 +15,34 @@
 --
 -- A duplicate a race made on or after 2026-12-14 but before this migration
 -- runs would fail the build too, and a failed migration blocks every later
--- one. So the index starts just after the newest such item when there is
--- one; with none (a fresh database, and production when this was written)
--- it starts at 2026-12-14. The table is locked against writes for the check
--- and the build, so no duplicate lands between them.
+-- one. So the index leaves out, by id, every such copy but the first of its
+-- invoice; with none (a fresh database, and production when this was
+-- written) it leaves out nothing. Ids, not a later start time: an insert
+-- whose transaction began before the newest copy is stamped with that
+-- earlier time, and a later start would let it past the index. The table is
+-- locked against writes for the check and the build, so no duplicate lands
+-- between them.
 --
 -- Plain CREATE INDEX, as in 20260904001000: the table is small, so the lock
 -- and the build take milliseconds.
 
 DO $$
 DECLARE
-  cutoff timestamptz := '2026-12-14 00:00:00+00';
+  spare uuid[];
 BEGIN
   LOCK TABLE public.invoice_inbox_items IN SHARE MODE;
 
-  SELECT greatest(cutoff, max(d.created_at) + interval '1 microsecond')
-    INTO cutoff
+  SELECT array_agg(d.id ORDER BY d.id)
+    INTO spare
     FROM (
-      SELECT i.created_at,
-             count(*) OVER (PARTITION BY i.company_id, i.channel_context->>'stripe_invoice_id') AS n
+      SELECT i.id,
+             row_number() OVER (
+               PARTITION BY i.company_id, i.channel_context->>'stripe_invoice_id'
+               ORDER BY i.created_at, i.id
+             ) AS n
         FROM public.invoice_inbox_items i
        WHERE i.channel_context->>'stripe_invoice_id' IS NOT NULL
-         AND i.created_at >= cutoff
+         AND i.created_at >= '2026-12-14 00:00:00+00'
     ) d
    WHERE d.n > 1;
 
@@ -44,7 +50,7 @@ BEGIN
     $sql$CREATE UNIQUE INDEX IF NOT EXISTS idx_invoice_inbox_stripe_invoice_unique
       ON public.invoice_inbox_items (company_id, (channel_context->>'stripe_invoice_id'))
       WHERE channel_context->>'stripe_invoice_id' IS NOT NULL
-        AND created_at >= %L::timestamptz$sql$,
-    to_char(cutoff AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+        AND created_at >= '2026-12-14 00:00:00+00'::timestamptz%s$sql$,
+    CASE WHEN spare IS NULL THEN '' ELSE format(' AND id <> ALL (%L::uuid[])', spare) END
   );
 END $$;

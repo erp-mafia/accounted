@@ -145,13 +145,16 @@ describe('invoice_inbox_items: one item per Stripe invoice', () => {
       // The state the migration meets: no index yet, and a duplicate pair
       // filed on 2026-12-14 by the race the index exists to stop.
       await client.query('DROP INDEX public.idx_invoice_inbox_stripe_invoice_unique')
-      await insertItem(client, companyId, userId, 'in_window', '2026-12-14T10:00:00Z')
-      await insertItem(client, companyId, userId, 'in_window', '2026-12-14T10:00:01Z')
+      const kept = await insertItem(client, companyId, userId, 'in_window', '2026-12-14T10:00:00Z')
+      const spare = await insertItem(client, companyId, userId, 'in_window', '2026-12-14T10:00:01Z')
 
       await client.query(MIGRATION_SQL)
 
-      // Built, and starting just past the newest duplicate.
-      expect(await indexPredicate(client)).toContain(`created_at >= '2026-12-14 10:00:01.000001+00'`)
+      // Built from 2026-12-14, leaving out only the later copy.
+      const predicate = await indexPredicate(client)
+      expect(predicate).toContain(`created_at >= '2026-12-14 00:00:00+00'`)
+      expect(predicate).toContain(spare.rows[0].id)
+      expect(predicate).not.toContain(kept.rows[0].id)
       const { rows } = await client.query<{ n: string }>(
         `SELECT count(*)::text AS n FROM public.invoice_inbox_items
           WHERE company_id = $1 AND channel_context->>'stripe_invoice_id' = 'in_window'`,
@@ -164,6 +167,18 @@ describe('invoice_inbox_items: one item per Stripe invoice', () => {
       await client.query('SAVEPOINT repeat')
       await expect(insertItem(client, companyId, userId, 'in_after')).rejects.toMatchObject({ code: '23505' })
       await client.query('ROLLBACK TO SAVEPOINT repeat')
+
+      // So are items stamped earlier than the newest copy, as an insert whose
+      // transaction began before it would be, and a third copy of the pair.
+      await insertItem(client, companyId, userId, 'in_early', '2026-12-14T10:00:00.5Z')
+      await client.query('SAVEPOINT early')
+      await expect(
+        insertItem(client, companyId, userId, 'in_early', '2026-12-14T10:00:00.6Z'),
+      ).rejects.toMatchObject({ code: '23505' })
+      await client.query('ROLLBACK TO SAVEPOINT early')
+      await client.query('SAVEPOINT third')
+      await expect(insertItem(client, companyId, userId, 'in_window')).rejects.toMatchObject({ code: '23505' })
+      await client.query('ROLLBACK TO SAVEPOINT third')
     } finally {
       await client.query('ROLLBACK').catch(() => {})
       client.release()
