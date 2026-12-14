@@ -3790,6 +3790,7 @@
     "payment_terms_value": "{days} dagar",
     "verified": "Verifierad",
     "invoice_count": "{count, plural, one {# faktura} other {# fakturor}}",
+    "new_invoice": "Ny faktura",
     "load_failed_title": "Kunde inte ladda kund",
     "updated_title": "Kund uppdaterad",
     "update_failed_title": "Kunde inte uppdatera kund",

@@ -317,6 +317,10 @@ export type InvoiceEditorProps = (
    *  the form opens filled in from its reading, and the document is put on
    *  the registration's verifikat. Create mode with initialSelfBilled only. */
   selfBilledFromInbox?: SelfBilledInboxSource
+  /** Open with this customer chosen (a customer card's Ny faktura), once the
+   *  company's own customer list holds it; an id it never holds is ignored.
+   *  Create mode only. */
+  initialCustomerId?: string
 }
 
 /** A row read off a självfaktura, as the form holds a product row. */
@@ -1310,6 +1314,27 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       pendingCustomerRef.current = null
     }
   }, [customers, setValue])
+
+  // The customer the editor was opened for (?customer=, a customer card's Ny
+  // faktura), chosen the same way once the company's own customer list holds
+  // it: into customer_id as a pick by hand puts it, so the customer effect
+  // below applies the card's terms, moms, language and references. A
+  // customer already in the field wins, and an id the list never holds (not
+  // this company's, an archived card) selects nothing.
+  const initialCustomerRef = useRef(
+    !isEditMode && !isCopyMode && !props.initialSelfBilled ? (props.initialCustomerId ?? null) : null,
+  )
+  useEffect(() => {
+    const wanted = initialCustomerRef.current
+    if (!wanted) return
+    if (getValues('customer_id')) {
+      initialCustomerRef.current = null
+      return
+    }
+    if (!customers.some((c) => c.id === wanted)) return
+    initialCustomerRef.current = null
+    setValue('customer_id', wanted)
+  }, [customers, getValues, setValue])
 
   // Apply a chosen article's defaults onto a line. Selecting "none" detaches the
   // article link (and its account override) but keeps the typed text/price so the

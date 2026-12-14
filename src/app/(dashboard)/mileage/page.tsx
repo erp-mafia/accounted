@@ -154,6 +154,8 @@ export default function MileagePage() {
   const [form, setForm] = useState<TripFormState>(emptyForm())
   const [showMore, setShowMore] = useState(false)
   const [saving, setSaving] = useState(false)
+  // The trip whose delete is running; its row button waits until it answers.
+  const [deletingId, setDeletingId] = useState<string | null>(null)
   const [prefill, setPrefill] = useState<RoutePrefill | null>(null)
   const [suggestStatus, setSuggestStatus] = useState<
     | { kind: 'idle' }
@@ -395,13 +397,29 @@ export default function MileagePage() {
   }
 
   const deleteTrip = async (trip: MileageTrip) => {
-    const res = await fetch(`/api/mileage/trips/${trip.id}`, { method: 'DELETE' })
-    if (!res.ok) {
+    // One delete at a time: a second press while the first runs would find
+    // the trip gone and answer with a bare 404.
+    if (deletingId) return
+    setDeletingId(trip.id)
+    try {
+      const res = await fetch(`/api/mileage/trips/${trip.id}`, { method: 'DELETE' })
+      if (!res.ok) {
+        // The server says why (a trip booked meanwhile is kept as underlag),
+        // as the save does.
+        const body = await res.json().catch(() => null)
+        toast({ title: getErrorMessage(body, { locale: errorLocale, fallback: t('delete_error') }), variant: 'destructive' })
+        // A booked or already removed trip means the row on screen is out of
+        // date: read the list again so it shows what the server holds.
+        if (res.status === 404 || res.status === 409) await loadTrips()
+        return
+      }
+      toast({ title: t('trip_deleted') })
+      await loadTrips()
+    } catch {
       toast({ title: t('delete_error'), variant: 'destructive' })
-      return
+    } finally {
+      setDeletingId(null)
     }
-    toast({ title: t('trip_deleted') })
-    await loadTrips()
   }
 
   const openBook = () => {
@@ -728,9 +746,11 @@ export default function MileagePage() {
                             variant="ghost"
                             size="icon"
                             aria-label={t('delete_trip')}
+                            loading={deletingId === trip.id}
+                            disabled={deletingId !== null}
                             onClick={() => deleteTrip(trip)}
                           >
-                            <TrashIcon className="h-4 w-4" />
+                            {deletingId !== trip.id && <TrashIcon className="h-4 w-4" />}
                           </Button>
                         </>
                       )}
