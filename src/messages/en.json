@@ -22962,6 +22962,7 @@
     "digital_error_untimed": "The last contact with {provider} failed. We will try again automatically.",
     "digital_sending": "Sending invoices and payslips",
     "digital_sending_aria": "Sending invoices and payslips through {provider}",
+    "digital_sending_price": "{price} per send, excl. VAT, billed afterwards.",
     "digital_sending_failed": "Sending could not be changed",
     "digital_sending_pending_title": "Waiting for {provider}",
     "digital_sending_pending": "The company already sends through {provider} via another service. We have asked {provider} to let Accounted send too, and switch sending on as soon as they approve.{provider, select, Kivra { It is usually quick during office hours.} other {}}",
