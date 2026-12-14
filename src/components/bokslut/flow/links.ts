@@ -38,12 +38,12 @@ export function onePageHref(periodId: string, step?: AnnualReportFlowStepKey): s
 }
 
 /**
- * The SIE export, opened on the export view with its dialog (the report
+ * The SIE export, the form the export page opens on (the report
  * catalog's sie-export route, src/lib/reports/catalog.ts): the file a
  * redovisningskonsult or revisor prepares the årsredovisning from where
  * Accounted cannot.
  */
-export const SIE_EXPORT_HREF = '/import?view=export#sie-export'
+export const SIE_EXPORT_HREF = '/export#sie-export'
 
 /** The SIE import, opened on its wizard: a year's verifikat brought into Accounted. */
 export const SIE_IMPORT_HREF = '/import?mode=sie'

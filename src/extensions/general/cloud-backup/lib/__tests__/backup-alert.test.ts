@@ -155,7 +155,7 @@ describe('sendBackupFailureAlert', () => {
     expect(options.subject).toContain('misslyckas')
     expect(options.text).toContain('3 nätter i rad')
     expect(options.text).toContain('Drive quota exceeded')
-    expect(options.text).toContain('https://app.test/import#cloud-backup')
+    expect(options.text).toContain('https://app.test/export#cloud-backup')
     expect(options.html).toContain('Testbolag AB')
   })
 
@@ -169,7 +169,7 @@ describe('sendBackupFailureAlert', () => {
     const options = sendEmail.mock.calls[0][0]
     expect(options.subject).toContain('pausad')
     expect(options.text).toContain('Koppla om Google Drive')
-    expect(options.text).toContain('https://app.test/import#cloud-backup')
+    expect(options.text).toContain('https://app.test/export#cloud-backup')
   })
 
   it('tells a grant without the Drive scope to tick the box when reconnecting', async () => {

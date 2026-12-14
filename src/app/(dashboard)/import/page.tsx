@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import SIEJobProgress from '@/components/import/SIEJobProgress'
 import { ImportWizardRail } from '@/components/import/ImportWizardRail'
+import { useInitialFile } from '@/components/import/use-initial-file'
 import { useOpenPaymentsAvailability } from '@/components/bank-feed/use-open-payments-availability'
 import { uploadSIEFile } from '@/lib/import/sie-job-client'
 import { describeImportResponseFailure, formatImportFailure } from '@/lib/import/import-failure'
@@ -10,6 +11,7 @@ import { legacyNotices, type ImportNotice } from '@/lib/import/notices'
 import { parseCsvDataEntity, type CsvDataEntity } from '@/lib/import/register-import-link'
 import { fetchAccounts } from '@/lib/reference-data/fetchers'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
+import Link from 'next/link'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
@@ -22,11 +24,8 @@ import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import {
-  ArrowDownTrayIcon,
   ArrowLeftIcon,
-  ArrowUpTrayIcon,
   BuildingLibraryIcon,
-  ChevronRightIcon,
   CreditCardIcon,
   ShoppingBagIcon,
   ShoppingCartIcon,
@@ -36,8 +35,7 @@ import { cn, formatDate } from '@/lib/utils'
 import { LIST_BLEED_CLASS } from '@/components/ui/dry-table-classes'
 import { createClient } from '@/lib/supabase/client'
 import { fetchSessionUser } from '@/lib/auth/session-client'
-import { useCompany, useCapability } from '@/contexts/CompanyContext'
-import { CAPABILITY } from '@/lib/entitlements/keys'
+import { useCompany } from '@/contexts/CompanyContext'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { getSettingsPanel } from '@/lib/extensions/settings-panel-registry'
 
@@ -85,10 +83,10 @@ import type { TheaterModel } from '@/lib/import/theater-model'
 import type { BASAccount } from '@/types'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import dynamic from 'next/dynamic'
-import { FullArchiveDialog } from '@/components/import/FullArchiveDialog'
-import { SieExportDialog } from '@/components/import/SieExportDialog'
-import CloudBackupCard from '@/extensions/general/cloud-backup/components/CloudBackupCard'
-import { useViewerLock, ViewerLock } from '@/components/ui/viewer-lock'
+import { ImportDropZone, type ImportDropTarget } from '@/components/import/ImportDropZone'
+import { ImportRow, LogoChip } from '@/components/import/ImportRow'
+import { MIGRATION_PROVIDERS } from '@/lib/providers/catalog'
+import { useViewerLock } from '@/components/ui/viewer-lock'
 import BankSyncStatusChip from '@/components/transactions/BankSyncStatusChip'
 
 const MigrationWizard = dynamic(
@@ -162,8 +160,15 @@ const BANK_STEP_LABELS: Record<BankFileStep, string> = {
   result: 'Resultat',
 }
 
-function BankFileImportWizard({ onBack }: { onBack: () => void }) {
+function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
+  onBack: () => void
+  /** A file the import page's drop zone handed over: read as if dropped here. */
+  initialFile?: File | null
+  /** Called once initialFile is being read. */
+  onInitialFileTaken?: () => void
+}) {
   const { toast } = useToast()
+  const t = useTranslations('import')
   const tTx = useTranslations('transactions')
   const { company } = useCompany()
   const wizardSearch = useSearchParams()
@@ -173,7 +178,7 @@ function BankFileImportWizard({ onBack }: { onBack: () => void }) {
   // because a card statement's sign is flipped before the preview
   // (lib/import/bank-file/card-statement.ts). ?account=<card id> preselects
   // it (the add-card dialog lands here).
-  const { cashAccounts } = useCashAccounts({ enabledOnly: true })
+  const { cashAccounts, isLoading: cashAccountsLoading } = useCashAccounts({ enabledOnly: true })
   const cards = useMemo(() => cashAccounts.filter(isCardCashAccount), [cashAccounts])
   const [cardTargetId, setCardTargetId] = useState<string | null>(() => wizardSearch.get('account'))
   const cardTarget = useMemo(() => cards.find((card) => card.id === cardTargetId) ?? null, [cards, cardTargetId])
@@ -407,6 +412,17 @@ function BankFileImportWizard({ onBack }: { onBack: () => void }) {
     }
   }, [toast, checkDuplicates, cardTarget, checkCardStatement])
 
+  // A file handed over by the import page's drop zone. A company with cards
+  // says what the file is for first: a card statement's signs are flipped
+  // before the preview, so the target stands before the file is read.
+  const [heldFile, setHeldFile] = useState<File | null>(null)
+  const hasCards = cards.length > 0
+  const readInitialFile = useCallback((file: File) => {
+    if (hasCards) setHeldFile(file)
+    else void handleFileSelect(file)
+  }, [hasCards, handleFileSelect])
+  useInitialFile(initialFile, readInitialFile, { ready: !cashAccountsLoading, onTaken: onInitialFileTaken })
+
   const handleColumnMappingConfirm = useCallback(async (mapping: GenericCSVColumnMapping) => {
     // Re-parse with mapping via the generic CSV parser
     const { parseGenericCSV } = await import('@/lib/import/bank-file/formats/generic-csv')
@@ -537,7 +553,20 @@ function BankFileImportWizard({ onBack }: { onBack: () => void }) {
         </div>
       )}
 
-      {bankStep === 'upload' && !depositSpecFile && (
+      {bankStep === 'upload' && !depositSpecFile && heldFile && (
+        <div>
+          <Button
+            onClick={() => {
+              setHeldFile(null)
+              void handleFileSelect(heldFile)
+            }}
+          >
+            <span data-ph-mask="">{t('bank_read_held_file', { name: heldFile.name })}</span>
+          </Button>
+        </div>
+      )}
+
+      {bankStep === 'upload' && !depositSpecFile && !heldFile && (
         <BankFileUploadStep
           onFileSelect={handleFileSelect}
           isLoading={bankIsLoading}
@@ -621,7 +650,13 @@ const SKATTEKONTO_STEP_LABELS: Record<SkattekontoFileStep, string> = {
   result: 'Resultat',
 }
 
-function SkattekontoImportWizard({ onBack }: { onBack: () => void }) {
+function SkattekontoImportWizard({ onBack, initialFile, onInitialFileTaken }: {
+  onBack: () => void
+  /** A file the import page's drop zone handed over: read as if dropped here. */
+  initialFile?: File | null
+  /** Called once initialFile is being read. */
+  onInitialFileTaken?: () => void
+}) {
   const { toast } = useToast()
   const t = useTranslations('import')
 
@@ -676,6 +711,8 @@ function SkattekontoImportWizard({ onBack }: { onBack: () => void }) {
     },
     [t],
   )
+
+  useInitialFile(initialFile, handleFileSelect, { onTaken: onInitialFileTaken })
 
   const handleExecute = useCallback(async () => {
     if (!parseResult) return
@@ -1364,11 +1401,15 @@ const OB_STEP_LABELS: Record<OpeningBalanceStep, string> = {
   result: 'Resultat',
 }
 
-function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport }: {
+function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFile, onInitialFileTaken }: {
   onBack: () => void
   entityPicker: React.ReactNode
   /** Set when the user came here from a SIE preview: back to that file once the IB is booked. */
   onResumeSieImport?: () => void
+  /** A file the import page's drop zone handed over: read as if dropped here. */
+  initialFile?: File | null
+  /** Called once initialFile is being read. */
+  onInitialFileTaken?: () => void
 }) {
   const { toast } = useToast()
   const { dialogProps, confirm } = useDestructiveConfirm()
@@ -1447,6 +1488,8 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport }: {
       setObIsLoading(false)
     }
   }, [toast])
+
+  useInitialFile(initialFile, handleFileSelect, { onTaken: onInitialFileTaken })
 
   const handleColumnMappingConfirm = useCallback(async (columns: DetectedColumns) => {
     if (!obFile) return
@@ -1629,10 +1672,16 @@ function CSVDataImportWizard({
   initialEntity,
   onBack,
   onResumeSieImport,
+  initialFile,
+  onInitialFileTaken,
 }: {
   initialEntity: CsvDataEntity | null
   onBack: () => void
   onResumeSieImport?: () => void
+  /** A file the import page's drop zone handed over: read as if dropped here. */
+  initialFile?: File | null
+  /** Called once initialFile is being read. */
+  onInitialFileTaken?: () => void
 }) {
   // Opens on "Ingående balanser" unless a register page deep-linked a tab
   // (/import?mode=csv_data&entity=customers, see register-import-link.ts).
@@ -1687,9 +1736,11 @@ function CSVDataImportWizard({
   )
 
   return entity === 'opening_balance' ? (
-    <OpeningBalanceFlow key="ob-flow" onBack={onBack} entityPicker={entityPicker} onResumeSieImport={onResumeSieImport} />
+    <OpeningBalanceFlow key="ob-flow" onBack={onBack} entityPicker={entityPicker} onResumeSieImport={onResumeSieImport}
+      initialFile={initialFile} onInitialFileTaken={onInitialFileTaken} />
   ) : (
-    <RegisterImportFlow key={entity} entity={entity} onBack={onBack} entityPicker={entityPicker} />
+    <RegisterImportFlow key={entity} entity={entity} onBack={onBack} entityPicker={entityPicker}
+      initialFile={initialFile} onInitialFileTaken={onInitialFileTaken} />
   )
 }
 
@@ -1719,7 +1770,7 @@ const ShopifyPanel = getSettingsPanel('shopify')
 const ZettlePanel = getSettingsPanel('zettle')
 
 // ============================================================
-// Import Page with Selection Cards
+// Import Page: one drop zone, the move, the history
 // ============================================================
 
 type ImportMode = null | 'psd2' | 'stripe' | 'woocommerce' | 'shopify' | 'zettle' | 'kustom' | 'api' | 'bank' | 'skattekonto' | 'sie' | 'underlag' | 'csv_data' | 'migration'
@@ -1734,8 +1785,35 @@ type ImportHistoryKind = 'sie' | 'bank' | 'register'
 // step rail; every other mode gets the plain back button.
 const WIZARD_MODES: ReadonlySet<ImportMode> = new Set<ImportMode>(['bank', 'skattekonto', 'sie', 'underlag', 'csv_data'])
 
+// The file imports, each opened on its own first step by its name: for the
+// person who has no file in hand yet (what a bank's export is called, which
+// columns a register needs) and for the one import that reads a folder.
+const FILE_IMPORTS = [
+  { mode: 'sie', title: 'sie_title' },
+  { mode: 'bank', title: 'bankfile_title' },
+  { mode: 'csv_data', title: 'csv_data_title' },
+  { mode: 'skattekonto', title: 'skattekonto_title' },
+  { mode: 'underlag', title: 'underlag_title' },
+  { mode: 'kustom', title: 'kustom_title' },
+] as const
+
+// The systems with a shortcut on the move row, and their marks. A system
+// without an entry (WINT) is reached through "Annat system": whether it is
+// offered is the server's to say, and the migration's own picker asks it.
+const MOVE_SHORTCUT_MARKS: Partial<Record<string, string>> = {
+  fortnox: '/logos/fortnox.svg',
+  visma: '/logos/visma.jpeg',
+  bokio: '/logos/bokio.png',
+  bjornlunden: '/logos/bjornlunden.png',
+  briox: '/logos/Briox_logo.png',
+}
+const MOVE_SHORTCUTS = MIGRATION_PROVIDERS.filter((provider) => provider.id in MOVE_SHORTCUT_MARKS)
+
+// The export rows had these fragments while they lived on this page.
+const EXPORT_FRAGMENTS = ['#sie-export', '#full-archive', '#cloud-backup']
+
 export default function ImportPage() {
-  const { isSandbox, role, company } = useCompany()
+  const { isSandbox, company } = useCompany()
   const companyId = company?.id ?? null
   const { canWrite, lockedTitle } = useViewerLock()
   const [mode, setMode] = useState<ImportMode>(null)
@@ -1762,22 +1840,17 @@ export default function ImportPage() {
   }, [companyId])
   const [initialProvider, setInitialProvider] = useState<string | null>(null)
   const [initialCsvEntity, setInitialCsvEntity] = useState<CsvDataEntity | null>(null)
+  // The file the drop zone took, on its way to the import that reads it.
+  const [droppedFile, setDroppedFile] = useState<File | null>(null)
   // The SIE file previewed when the user left for the manual opening balances
   // (#2082), and the same file once they come back to finish its import.
   const [manualIbSieFile, setManualIbSieFile] = useState<File | null>(null)
   const [resumeSieFile, setResumeSieFile] = useState<File | null>(null)
-  const clearResumeSieFile = useCallback(() => setResumeSieFile(null), [])
+  const clearHandedFile = useCallback(() => {
+    setResumeSieFile(null)
+    setDroppedFile(null)
+  }, [])
   const searchParams = useSearchParams()
-  // The tab the address names is there from the first paint: set in an effect
-  // the import choices were drawn and then replaced by the export rows.
-  const [view, setView] = useState<'import' | 'export'>(
-    searchParams.get('view') === 'export' && searchParams.get('history') !== 'sie' ? 'export' : 'import'
-  )
-  const [sieDialogOpen, setSieDialogOpen] = useState(false)
-  const [archiveDialogOpen, setArchiveDialogOpen] = useState(false)
-  const [cloudOpen, setCloudOpen] = useState(false)
-  // One "Importhistorik" row; the history type is picked inside it.
-  const [historyOpen, setHistoryOpen] = useState(false)
   const [historyKind, setHistoryKind] = useState<ImportHistoryKind>('sie')
   const [userId, setUserId] = useState('')
   const t = useTranslations('import')
@@ -1785,11 +1858,8 @@ export default function ImportPage() {
   // The top bar says what the menu row says (design.md convention 2).
   const tNav = useTranslations('nav')
   const router = useRouter()
-  const hasCloudBackup = ENABLED_EXTENSION_IDS.has('cloud-backup')
-  const hasBankSync = useCapability(CAPABILITY.bank_sync)
 
-
-  // Sync mode + view from URL search params (reacts to client-side navigation changes)
+  // Sync mode from URL search params (reacts to client-side navigation changes)
   useEffect(() => {
     // External imports (provider migration, PSD2 bank connection) need live
     // third-party credentials, so their deep links are ignored in the sandbox.
@@ -1819,19 +1889,11 @@ export default function ImportPage() {
         modeParam === 'csv_data' ? parseCsvDataEntity(searchParams.get('entity')) : null
       )
     }
-    const viewParam = searchParams.get('view')
-    if (viewParam === 'export' || viewParam === 'import') {
-      setView(viewParam)
-    }
     // Deep link from surfaces where a bad import is discovered (e.g. the
-    // voucher list): /import?history=sie lands directly on the fold-open
-    // SIE import history so "Ångra import" is one click away.
+    // voucher list): /import?history=sie lands on the SIE import history so
+    // "Ångra import" is one click away.
     if (searchParams.get('history') === 'sie') {
-      setView('import')
-      setHistoryOpen(true)
       setHistoryKind('sie')
-      // The history table renders below ~8 import rows: scroll it into view
-      // (same pattern as the #cloud-backup hash deep link below).
       setTimeout(() => {
         document
           .getElementById('sie-import-history')
@@ -1840,26 +1902,15 @@ export default function ImportPage() {
     }
   }, [isSandbox, searchParams, canWrite])
 
-  // Hash-based deep links: all live on the export tab; #sie-export opens
-  // the SIE dialog, #full-archive opens the archive download dialog, and
-  // #cloud-backup expands the cloud panel and scrolls to it.
+  // The export rows are a page of their own, /export. An address from before
+  // (a sent backup alert, a bookmark) still lands on the row it names: a
+  // fragment never reaches the server, so this is the one place that can read
+  // it. ?view=export is redirected in next.config.ts.
   useEffect(() => {
     if (typeof window === 'undefined') return
-    const hash = window.location.hash
-    if (hash === '#sie-export') {
-      setView('export')
-      setSieDialogOpen(true)
-    } else if (hash === '#full-archive') {
-      setView('export')
-      setArchiveDialogOpen(true)
-    } else if (hash === '#cloud-backup') {
-      setView('export')
-      setCloudOpen(true)
-      setTimeout(() => {
-        document.querySelector(hash)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
-      }, 80)
-    }
-  }, [])
+    const fragment = window.location.hash
+    if (EXPORT_FRAGMENTS.includes(fragment)) router.replace(`/export${window.location.search}${fragment}`)
+  }, [router])
 
   const backToChoices = () => {
     setMode(null)
@@ -1870,9 +1921,9 @@ export default function ImportPage() {
     setInitialCsvEntity(null)
     setManualIbSieFile(null)
     setResumeSieFile(null)
+    setDroppedFile(null)
     // A deep link also left the mode in the URL. Drop it, or the next
-    // URL change (the Exportera tab's router.replace keeps every
-    // param) re-runs the sync effect above and reopens the mode.
+    // URL change re-runs the sync effect above and reopens the mode.
     const params = new URLSearchParams(searchParams.toString())
     if (DEEP_LINK_MODE_PARAMS.some((key) => params.has(key))) {
       DEEP_LINK_MODE_PARAMS.forEach((key) => params.delete(key))
@@ -1881,14 +1932,19 @@ export default function ImportPage() {
     }
   }
 
-  const handleViewChange = (next: 'import' | 'export') => {
-    setView(next)
-    const params = new URLSearchParams(searchParams.toString())
-    if (next === 'export') params.set('view', 'export')
-    else params.delete('view')
-    const qs = params.toString()
-    router.replace(qs ? `/import?${qs}` : '/import', { scroll: false })
+  // The drop zone chose the import: it opens with the file in hand.
+  const openFromDrop = useCallback((target: ImportDropTarget, file: File | null) => {
+    setDroppedFile(file)
+    setInitialCsvEntity(target.mode === 'csv_data' ? target.entity : null)
+    setMode(target.mode)
+  }, [])
+
+  // The move opens on the chosen system's connect step, or on the picker.
+  const openMigration = (provider: string | null) => {
+    setInitialProvider(provider)
+    setMode('migration')
   }
+
   // Where Open Payments reads the company's bank, connecting it is Koppla
   // bank on the bank settings page (crm#1363): the PSD2 choice goes there
   // rather than to the earlier provider's bank list.
@@ -1912,15 +1968,11 @@ export default function ImportPage() {
   const hasBankingExtension = ENABLED_EXTENSION_IDS.has('enable-banking')
   const hasMigrationExtension = ENABLED_EXTENSION_IDS.has('arcim-migration')
   const hasStripeExtension = ENABLED_EXTENSION_IDS.has('stripe')
-  // Stripe is enabled everywhere (hosted + self-hosted); only the sandbox blocks it.
-  const stripeDisabled = isSandbox
   const hasWooCommerceExtension = ENABLED_EXTENSION_IDS.has('woocommerce')
-  // Same doctrine as Stripe: external credentials never leave the sandbox.
-  const woocommerceDisabled = isSandbox
   const hasShopifyExtension = ENABLED_EXTENSION_IDS.has('shopify')
-  const shopifyDisabled = isSandbox
   const hasZettleExtension = ENABLED_EXTENSION_IDS.has('zettle')
-  const zettleDisabled = isSandbox
+  // The move needs the old system's live credentials, which never enter the sandbox.
+  const moveDisabled = !canWrite || isSandbox
 
   return (
     <div className="space-y-8">
@@ -1937,239 +1989,123 @@ export default function ImportPage() {
       {mode === null && (
         <>
           {isSandbox && <AttnLine>{t('sandbox_disabled')}</AttnLine>}
+          {hasMigrationExtension && <MigratedDeductionCard />}
 
-          {/* Importera / Exportera as separate tabs (house seg), like before */}
-          <SegmentedControl
-            value={view}
-            onChange={handleViewChange}
-            options={[
-              { value: 'import', label: t('tab_import') },
-              { value: 'export', label: t('tab_export') },
-            ]}
-          />
-
-          {view === 'import' ? (
-            <div>
-              {hasMigrationExtension && <MigratedDeductionCard className="mb-8" />}
-              <div className="stagger-enter">
-                {hasBankingExtension && (
-                  <ImportRow
-                    title={t('psd2_title')}
-                    action={tCommon('open')}
-                    sub={t('psd2_description')}
-                    chip={
-                      hasBankSync ? (
-                        <span className="text-xs text-muted-foreground">{t('psd2_recommended')}</span>
-                      ) : (
-                        <span className="rounded-md bg-secondary px-2 py-0.5 text-xs font-medium leading-none text-muted-foreground">
-                          {t('psd2_requires_subscription')}
-                        </span>
-                      )
-                    }
-                    chips={<LogoChip src="/logos/enable-banking-icon.png" name="Enable Banking" mono />}
-                    disabled={!canWrite || isSandbox}
-                    lockTitle={lockedTitle}
-                    onClick={() => setMode('psd2')}
-                  />
-                )}
-                {hasStripeExtension && (
-                  <ImportRow
-                    title={t('stripe_title')}
-                    action={tCommon('open')}
-                    sub={t('stripe_description')}
-                    chips={<LogoChip src="/logos/stripeicon.jpeg" name="Stripe" />}
-                    disabled={!canWrite || stripeDisabled}
-                    lockTitle={lockedTitle}
-                    onClick={() => setMode('stripe')}
-                  />
-                )}
-                {hasWooCommerceExtension && (
-                  <ImportRow
-                    title={t('woocommerce_title')}
-                    action={tCommon('open')}
-                    sub={t('woocommerce_description')}
-                    chips={<LogoChip src="/logos/woocommerce.svg" name="WooCommerce" />}
-                    disabled={!canWrite || woocommerceDisabled}
-                    lockTitle={lockedTitle}
-                    onClick={() => setMode('woocommerce')}
-                  />
-                )}
-                {hasShopifyExtension && (
-                  <ImportRow
-                    title={t('shopify_title')}
-                    action={tCommon('open')}
-                    sub={t('shopify_description')}
-                    chips={<LogoChip src="/logos/shopify.svg" name="Shopify" />}
-                    disabled={!canWrite || shopifyDisabled}
-                    lockTitle={lockedTitle}
-                    onClick={() => setMode('shopify')}
-                  />
-                )}
-                {hasZettleExtension && (
-                  <ImportRow
-                    title={t('zettle_title')}
-                    action={tCommon('open')}
-                    sub={t('zettle_description')}
-                    chips={<LogoChip src="/logos/zettle.svg" name="Zettle" />}
-                    disabled={!canWrite || zettleDisabled}
-                    lockTitle={lockedTitle}
-                    onClick={() => setMode('zettle')}
-                  />
-                )}
-                {/* A file, not a connection: no extension, no credentials, so
-                    the sandbox keeps it like the other file imports. */}
-                <ImportRow
-                  title={t('kustom_title')}
-                  action={t('tab_import')} icon="upload"
-                  sub={t('kustom_description')}
+          {/* A file: dropped, it opens the import that reads it. */}
+          <div className="space-y-2">
+            <ImportDropZone disabled={!canWrite} lockTitle={lockedTitle} onOpen={openFromDrop} />
+            <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
+              <span className="mr-1 text-xs font-medium text-muted-foreground">{t('file_imports_label')}</span>
+              {FILE_IMPORTS.map((entry) => (
+                <Button
+                  key={entry.mode}
+                  variant="ghost"
                   disabled={!canWrite}
-                  lockTitle={lockedTitle}
-                  onClick={() => setMode('kustom')}
-                />
-                {/* Settings, not a connection: the orders arrive in API calls. */}
-                {hasApiOrders && (
-                  <ImportRow
-                    title={t('api_orders_title')}
-                    action={tCommon('open')}
-                    sub={t('api_orders_description')}
-                    disabled={!canWrite}
-                    lockTitle={lockedTitle}
-                    onClick={() => setMode('api')}
-                  />
-                )}
-                {hasMigrationExtension && (
-                  <ImportRow
-                    title={t('migration_title')}
-                    action={tCommon('open')}
-                    sub={t('migration_description')}
-                    chips={
-                      <>
-                        <LogoChip src="/logos/fortnox.svg" name="Fortnox" />
-                        <LogoChip name="Visma" />
-                        <LogoChip src="/logos/bokio.png" name="Bokio" />
-                        <LogoChip src="/logos/bjornlunden.png" name="Björn Lundén" />
-                        <LogoChip src="/logos/Briox_logo.png" name="Briox" />
-                        <LogoChip src="/logos/wint.png" name="WINT" />
-                      </>
-                    }
-                    disabled={!canWrite || isSandbox}
-                    lockTitle={lockedTitle}
-                    onClick={() => setMode('migration')}
-                  />
-                )}
-                <ImportRow
-                  title={t('bankfile_title')}
-                  action={t('tab_import')} icon="upload"
-                  sub={t('bankfile_description')}
-                  disabled={!canWrite}
-                  lockTitle={lockedTitle}
-                  onClick={() => setMode('bank')}
-                />
-                <ImportRow
-                  title={t('skattekonto_title')}
-                  action={t('tab_import')} icon="upload"
-                  sub={t('skattekonto_description')}
-                  disabled={!canWrite}
-                  lockTitle={lockedTitle}
-                  onClick={() => setMode('skattekonto')}
-                />
-                <ImportRow
-                  title={t('csv_data_title')}
-                  action={t('tab_import')} icon="upload"
-                  sub={t('csv_data_description')}
-                  disabled={!canWrite}
-                  lockTitle={lockedTitle}
-                  onClick={() => setMode('csv_data')}
-                />
-                <ImportRow
-                  title={t('sie_title')}
-                  action={t('tab_import')} icon="upload"
-                  sub={t('sie_description')}
-                  disabled={!canWrite}
-                  lockTitle={lockedTitle}
-                  onClick={() => setMode('sie')}
-                />
-                {/* Optional follow-up to a SIE import, never a step inside it:
-                    the receipts usually arrive later and from another export. */}
-                <ImportRow
-                  title={t('underlag_title')}
-                  action={t('tab_import')} icon="upload"
-                  sub={t('underlag_description')}
-                  disabled={!canWrite}
-                  lockTitle={lockedTitle}
-                  onClick={() => setMode('underlag')}
-                />
-                <ImportRow
-                  title={t('history_title')}
-                  action={tCommon('open')}
-                  sub={t('history_description')}
-                  expanded={historyOpen}
-                  onClick={() => setHistoryOpen((v) => !v)}
-                />
-              </div>
-              {historyOpen && (
-                <div className="mt-6 space-y-4 scroll-mt-24" id="sie-import-history">
-                  <SegmentedControl<ImportHistoryKind>
-                    value={historyKind}
-                    onChange={setHistoryKind}
-                    aria-label={t('history_title')}
-                    options={[
-                      { value: 'sie', label: t('history_kind_sie') },
-                      { value: 'bank', label: t('history_kind_bank') },
-                      { value: 'register', label: t('history_kind_register') },
-                    ]}
-                  />
-                  {historyKind === 'sie' && <SIEImportHistory />}
-                  {historyKind === 'bank' && <BankFileImportHistory />}
-                  {historyKind === 'register' && <RegisterImportHistory />}
-                </div>
-              )}
+                  title={canWrite ? undefined : lockedTitle}
+                  aria-label={`${t('tab_import')}: ${t(entry.title)}`}
+                  onClick={() => setMode(entry.mode)}
+                >
+                  {t(entry.title)}
+                </Button>
+              ))}
             </div>
-          ) : (
-            <div>
-              <div className="stagger-enter">
-                <ImportRow
-                  id="sie-export"
-                  title={t('export_sie_title')}
-                  action={t('tab_export')} icon="download"
-                  sub={t('export_sie_description')}
-                  onClick={() => setSieDialogOpen(true)}
-                />
-                {/* The full-archive route is owner/admin-only (double-checked
-                    server-side), so the row hides for members and viewers
-                    instead of offering a download that can only 403. */}
-                {(role === 'owner' || role === 'admin') && (
-                  <ImportRow
-                    id="full-archive"
-                    title={t('export_archive_title')}
-                    action={t('tab_export')} icon="download"
-                    sub={t('export_archive_description')}
-                    onClick={() => setArchiveDialogOpen(true)}
-                  />
+          </div>
+
+          <div>
+            {/* Another system: one press on the system itself opens its
+                connect step. A click on the row opens the picker of them all;
+                the buttons keep their own click, and "Annat system" is the
+                keyboard's way to the same picker. */}
+            {hasMigrationExtension && (
+              <div
+                className={cn(
+                  'flex min-h-11 flex-wrap items-center gap-x-3 gap-y-2 border-b-hairline py-2',
+                  LIST_BLEED_CLASS,
+                  'px-2 transition-colors duration-150',
+                  !moveDisabled && 'cursor-pointer hover:bg-secondary/35',
                 )}
-                {hasCloudBackup && (
-                  <ImportRow
-                    title={t('cloud_row_title')}
-                    action={tCommon('open')}
-                    sub={t('cloud_row_description')}
-                    expanded={cloudOpen}
-                    onClick={() => setCloudOpen((v) => !v)}
-                  />
-                )}
-              </div>
-              {hasCloudBackup && cloudOpen && (
-                <div id="cloud-backup" className="mt-6 scroll-mt-24">
-                  <ViewerLock><CloudBackupCard /></ViewerLock>
+                onClick={moveDisabled ? undefined : () => openMigration(null)}
+                title={canWrite ? undefined : lockedTitle}
+              >
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="text-sm font-medium text-strong">{t('migration_title')}</span>
+                  <span className="min-w-0 text-sm text-muted-foreground">{t('migration_description')}</span>
                 </div>
-              )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {MOVE_SHORTCUTS.map((provider) => {
+                    const mark = MOVE_SHORTCUT_MARKS[provider.id]
+                    return (
+                      <Button
+                        key={provider.id}
+                        variant="outline"
+                        disabled={moveDisabled}
+                        aria-label={`${t('migration_title')}: ${provider.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          openMigration(provider.id)
+                        }}
+                      >
+                        {mark && <LogoChip src={mark} name={provider.name} />}
+                        {provider.name}
+                      </Button>
+                    )
+                  })}
+                  <Button
+                    variant="ghost"
+                    disabled={moveDisabled}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      openMigration(null)
+                    }}
+                  >
+                    {t('migration_other')}
+                  </Button>
+                </div>
+              </div>
+            )}
+            {/* Settings, not a connection: the orders arrive in API calls. */}
+            {hasApiOrders && (
+              <ImportRow
+                title={t('api_orders_title')}
+                action={tCommon('open')}
+                sub={t('api_orders_description')}
+                disabled={!canWrite}
+                lockTitle={lockedTitle}
+                onClick={() => setMode('api')}
+              />
+            )}
+            {/* What arrives on its own (bank, Stripe, a webshop) is set up
+                under Kopplingar: one line where five rows used to be. */}
+            <p className="pt-3 text-xs leading-5 text-muted-foreground">
+              {t.rich('connections_pointer', {
+                link: (chunks) => (
+                  <Link href="/settings/connections" className="text-foreground underline underline-offset-[3px]">
+                    {chunks}
+                  </Link>
+                ),
+              })}
+            </p>
+          </div>
+
+          {/* What was imported, with its undo on the row. */}
+          <section id="sie-import-history" className="scroll-mt-24 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-[15px] font-medium leading-[22px] text-strong">{t('history_title')}</h2>
+              <SegmentedControl<ImportHistoryKind>
+                value={historyKind}
+                onChange={setHistoryKind}
+                aria-label={t('history_title')}
+                options={[
+                  { value: 'sie', label: t('history_kind_sie') },
+                  { value: 'bank', label: t('history_kind_bank') },
+                  { value: 'register', label: t('history_kind_register') },
+                ]}
+              />
             </div>
-          )}
-
-          {/* Full archive (SIE + reports + all documents) as the same kind of
-              small centered dialog as the SIE export below. */}
-          <FullArchiveDialog open={archiveDialogOpen} onOpenChange={setArchiveDialogOpen} />
-
-          <SieExportDialog open={sieDialogOpen} onOpenChange={setSieDialogOpen} />
+            {historyKind === 'sie' && <SIEImportHistory />}
+            {historyKind === 'bank' && <BankFileImportHistory />}
+            {historyKind === 'register' && <RegisterImportHistory />}
+          </section>
         </>
       )}
 
@@ -2240,17 +2176,22 @@ export default function ImportPage() {
           />
         )
       )}
-      {mode === 'kustom' && <KustomSettlementImport />}
+      {mode === 'kustom' && <KustomSettlementImport initialFile={droppedFile} onInitialFileTaken={clearHandedFile} />}
       {mode === 'api' && <ApiOrderStoresPanel />}
-      {mode === 'bank' && <BankFileImportWizard onBack={backToChoices} />}
-      {mode === 'skattekonto' && <SkattekontoImportWizard onBack={backToChoices} />}
+      {mode === 'bank' && (
+        <BankFileImportWizard onBack={backToChoices} initialFile={droppedFile} onInitialFileTaken={clearHandedFile} />
+      )}
+      {mode === 'skattekonto' && (
+        <SkattekontoImportWizard onBack={backToChoices} initialFile={droppedFile} onInitialFileTaken={clearHandedFile} />
+      )}
       {/* The CSV/Excel wizard opens on "Ingående balanser" by default, which is
           exactly the manual path the SIE preview offers on an IB imbalance. */}
       {mode === 'sie' && <SIEImportWizard key={searchParams.get('job') ?? 'new'} onBack={backToChoices}
         onOpenManualOpeningBalances={(file) => { setManualIbSieFile(file); setMode('csv_data') }}
-        initialFile={resumeSieFile} onInitialFileTaken={clearResumeSieFile} />}
+        initialFile={resumeSieFile ?? droppedFile} onInitialFileTaken={clearHandedFile} />}
       {mode === 'underlag' && <UnderlagImportWizard onBack={backToChoices} />}
       {mode === 'csv_data' && <CSVDataImportWizard initialEntity={initialCsvEntity} onBack={backToChoices}
+        initialFile={droppedFile} onInitialFileTaken={clearHandedFile}
         onResumeSieImport={manualIbSieFile
           ? () => { setResumeSieFile(manualIbSieFile); setManualIbSieFile(null); setMode('sie') }
           : undefined} />}
@@ -2258,114 +2199,5 @@ export default function ImportPage() {
         <MigrationWizard userId={userId} initialProvider={initialProvider ?? undefined} />
       )}
     </div>
-  )
-}
-
-// Quiet action row (concept scene 32): borderless list row with title, muted
-// sub-line and a chevron; chips only for the recommended/gated exceptions.
-function ImportRow({
-  title,
-  sub,
-  chip,
-  chips,
-  disabled = false,
-  lockTitle,
-  expanded,
-  onClick,
-  id,
-  action,
-  icon,
-}: {
-  title: string
-  sub: string
-  chip?: React.ReactNode
-  /** Provider marks at the end of the line. */
-  chips?: React.ReactNode
-  disabled?: boolean
-  /** Hover text on a locked row (why it is locked). */
-  lockTitle?: string
-  /** For rows that fold a panel open below the list (history, cloud backup). */
-  expanded?: boolean
-  onClick: () => void
-  id?: string
-  /** The row's button: what it does ("Importera", "Exportera", "Öppna"). */
-  action: string
-  /** The symbol on the button: the upload arrow on a file import, the download arrow on an export. */
-  icon?: 'upload' | 'download'
-}) {
-  // One line per way in (canvas "Import och flytt"): the name, what it is in
-  // the muted ink, the provider marks, and the row's own button at the right
-  // end. A click anywhere on the row opens it. The handler sits on the row and
-  // the button has none: its click (pointer, Enter, Space) bubbles up, so the
-  // button stays the one keyboard stop and the action runs once. A disabled
-  // button lets clicks through (pointer-events-none), hence the row's guard.
-  return (
-    <div
-      id={id}
-      className={cn(
-        'group flex min-h-11 items-center gap-3 border-b-hairline py-1.5',
-        LIST_BLEED_CLASS,
-        'px-2 transition-colors duration-150',
-        !disabled && 'cursor-pointer hover:bg-secondary/35',
-      )}
-      onClick={disabled ? undefined : onClick}
-      title={disabled ? lockTitle : undefined}
-    >
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
-        <span className="flex items-center gap-2 text-sm font-medium text-strong">
-          {title}
-          {chip}
-        </span>
-        <span className="min-w-0 text-sm text-muted-foreground">{sub}</span>
-        {/* The marks stand at the line's right end, against the button, so
-            one mark or six sit in the same place on every row. */}
-        {chips && <span className="ml-auto flex flex-wrap items-center justify-end gap-2">{chips}</span>}
-      </div>
-      <Button
-        type="button"
-        variant={expanded === undefined ? 'outline' : 'ghost'}
-        className={cn(
-          'shrink-0',
-          expanded === undefined
-            ? 'group-hover:shadow-raised-hover'
-            : 'group-hover:bg-secondary/60 group-hover:text-foreground',
-        )}
-        disabled={disabled}
-        aria-expanded={expanded}
-        aria-label={`${action}: ${title}`}
-      >
-        {icon === 'upload' && <ArrowUpTrayIcon className="h-4 w-4" />}
-        {icon === 'download' && <ArrowDownTrayIcon className="h-4 w-4" />}
-        {action}
-        {expanded !== undefined && (
-          <ChevronRightIcon
-            className={cn('h-3.5 w-3.5 transition-transform duration-150', expanded && 'rotate-90')}
-            aria-hidden="true"
-          />
-        )}
-      </Button>
-    </div>
-  )
-}
-
-// Provider mark chip (same recipe as the pre-migration live page): tiny logo
-// on a quiet bordered chip, so integrations read as first-class brands.
-// `mono` is for light-on-transparent marks (Enable Banking): the marketing
-// site's grayscale+brightness treatment makes them read on a light ground,
-// with the inverse lift in dark mode.
-function LogoChip({ src, name, mono = false }: { src?: string; name: string; mono?: boolean }) {
-  // A provider's own mark at 16px with its name as the tooltip; a provider
-  // without a mark file is named in text.
-  if (!src) return <span className="text-xs font-medium text-muted-foreground">{name}</span>
-  return (
-    <img
-      src={src}
-      alt={name}
-      title={name}
-      className={cn(
-        'h-4 w-4 shrink-0 rounded-sm object-contain',
-        mono && 'opacity-90 [filter:grayscale(100%)_brightness(0.18)] dark:[filter:grayscale(100%)_brightness(1.5)]',
-      )}
-    />
   )
 }

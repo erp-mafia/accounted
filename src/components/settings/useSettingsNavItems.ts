@@ -109,7 +109,7 @@ export function useSettingsNavItems(): {
   })
   const searchLinks: SettingsNavItem[] = [
     ...sections.filter(elsewhere),
-    ...(hasCompany && !byraScope ? [searchLink('import', '/import'), searchLink('export', '/import?view=export')] : []),
+    ...(hasCompany && !byraScope ? [searchLink('import', '/import'), searchLink('export', '/export')] : []),
   ].filter(open)
 
   const groupLabels: Record<SettingsGroupKey, string> = {

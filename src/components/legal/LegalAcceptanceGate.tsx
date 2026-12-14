@@ -8,7 +8,7 @@ import { LegalAcceptanceDialog } from './LegalAcceptanceDialog'
  * (taking the books out is always possible, BFL and the Data Act alike) and
  * deleting the account (leaving needs no agreement).
  */
-const UNGATED_PATH_PREFIXES = ['/import', ACCOUNT_DELETION_PATH]
+const UNGATED_PATH_PREFIXES = ['/export', '/import', ACCOUNT_DELETION_PATH]
 
 /**
  * No acceptance prompt in front of the app. The

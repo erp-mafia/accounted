@@ -40,8 +40,10 @@ export const PALETTE_WORD_ALIASES: readonly PaletteWordAlias[] = [
   { id: 'wiki', label: 'Wiki', href: '/wiki' },
   { id: 'alla-dokument', label: 'Alla dokument', href: '/arkiv', keywords: 'all documents' },
   { id: 'bolaget', label: 'Bolaget', href: '/bolaget' },
-  // The import page also exports (the row was "Importera/Exportera") and is where a move from another system starts.
-  { id: 'exportera', label: 'Exportera', href: '/import', keywords: 'sie flytta byta' },
+  // The import page is where a move from another system starts and where a SIE file is read in.
+  { id: 'byta-system', label: 'Byta system', href: '/import', keywords: 'sie flytta' },
+  // The export page holds the complete archive and the cloud sync.
+  { id: 'sakerhetskopia', label: 'Säkerhetskopia', href: '/export', keywords: 'backup' },
   // Rows the menu no longer has: Årsbokslut is the Bokslut page; the
   // årsredovisning is reached from it and listed under Fler rapporter, where
   // the income declarations (INK2, INK3, NE) are too.

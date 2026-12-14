@@ -82,7 +82,7 @@ export async function sendBackupFailureAlert(
     }
 
     const companyName = await fetchCompanyName(supabase, input.companyId)
-    const link = `${input.origin}/import#cloud-backup`
+    const link = `${input.origin}/export#cloud-backup`
     const providerLabel = input.providerLabel || 'Google Drive'
 
     let subject: string
@@ -104,7 +104,7 @@ export async function sendBackupFailureAlert(
       paragraphs = [
         `Den automatiska säkerhetskopieringen för ${companyName} till ${providerLabel} har misslyckats ${input.consecutiveFailures} nätter i rad.`,
         input.errorMessage ? `Senaste fel: ${input.errorMessage}` : '',
-        'Kontrollera anslutningen under Importera/Exportera.',
+        'Kontrollera anslutningen under Exportera.',
       ].filter(Boolean)
     }
 

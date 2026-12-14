@@ -26,6 +26,7 @@ import {
 } from '@/lib/import/register-import-flow'
 import RegisterColumnMappingStep from '@/components/import/RegisterColumnMappingStep'
 import { ImportWizardRail } from '@/components/import/ImportWizardRail'
+import { useInitialFile } from '@/components/import/use-initial-file'
 import type { RegisterResult } from '@/components/import/RegisterResultStep'
 import { useRegisterImportConfig, type ReviewRow } from '@/components/import/register-import-config'
 
@@ -64,12 +65,18 @@ export default function RegisterImportFlow({
   entity,
   onBack,
   entityPicker,
+  initialFile,
+  onInitialFileTaken,
 }: {
   entity: RegisterImportEntity
   /** Back to the import choices: the rail's first crumb. */
   onBack?: () => void
   /** The register picker, rendered under the rail. */
   entityPicker?: React.ReactNode
+  /** A file the import page's drop zone handed over: read as if dropped here. */
+  initialFile?: File | null
+  /** Called once initialFile is being read. */
+  onInitialFileTaken?: () => void
 }) {
   const { toast } = useToast()
   const t = useTranslations('import.register_flow')
@@ -153,6 +160,8 @@ export default function RegisterImportFlow({
       setIsLoading(false)
     }
   }, [entity, parse, t, toast])
+
+  useInitialFile(initialFile, handleFileSelect, { onTaken: onInitialFileTaken })
 
   const handleColumnMappingConfirm = useCallback(async (mapping: Record<string, number | null>) => {
     if (!file) return

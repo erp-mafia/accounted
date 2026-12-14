@@ -5479,12 +5479,12 @@ const REPORT: Record<string, StructuredErrorEntry> = {
   AUDIT_PACKAGE_TOO_LARGE: {
     httpStatus: 413,
     message_sv:
-      'Revisionspaketet blev för stort för att sparas som fil. Skapa det utan underlag, eller ladda ner det kompletta arkivet med underlag under Importera/Exportera.',
+      'Revisionspaketet blev för stort för att sparas som fil. Skapa det utan underlag, eller ladda ner det kompletta arkivet med underlag under Bokföring > Exportera.',
     message_en:
-      'The audit package is too large to store as a file. Create it without documents (include_documents=false), or download the complete archive with documents in the web app under Import/Export.',
+      'The audit package is too large to store as a file. Create it without documents (include_documents=false), or download the complete archive with documents in the web app under Bookkeeping > Export.',
     remediation: {
       description:
-        'If include_documents was true, call gnubok_audit_package again with include_documents=false: receipts and other documents are most of the size. For the archive with documents, the user downloads it in the web app under Importera/Exportera, Komplett arkiv (/import#full-archive), which streams the file instead of storing it.',
+        'If include_documents was true, call gnubok_audit_package again with include_documents=false: receipts and other documents are most of the size. For the archive with documents, the user downloads it in the web app under Bokföring > Exportera, Komplett arkiv (/export#full-archive), which streams the file instead of storing it.',
       tool: 'gnubok_audit_package',
     },
     retryable: false,

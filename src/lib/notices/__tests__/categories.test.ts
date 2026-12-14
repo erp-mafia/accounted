@@ -552,7 +552,7 @@ describe('detectBackupFailing', () => {
       severity: 'error',
       messageKey: 'backup_reauth',
       messageParams: { provider: 'Google Drive' },
-      actionHref: '/import#cloud-backup',
+      actionHref: '/export#cloud-backup',
     })
   })
 
