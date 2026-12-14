@@ -129,6 +129,8 @@ import { AccrualLineInfo, useInvoiceAccrualSchedules } from '@/components/bookke
 import { DetailPager } from '@/components/common/DetailPager'
 import { listContextKey } from '@/lib/navigation/list-context'
 import { useListReturnHref } from '@/lib/hooks/use-detail-pager'
+import { keepsLastRead } from '@/lib/lists/last-read'
+import { INVOICE_LIST_PATHS, INVOICE_RECORD_BASE, invoiceListLastRead } from '@/lib/invoices/invoice-list-last-read'
 import {
   Dialog,
   DialogContent,
@@ -310,6 +312,17 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // list when the invoice was reached some other way.
   const listKind = invoice?.document_type === 'quote' ? 'quotes' : 'invoices'
   const listHref = useListReturnHref(listContextKey(listKind, company?.id), `/${listKind}`, id)
+  // The list keeps what it showed while nothing changes
+  // (lib/invoices/invoice-list-last-read.ts). Leaving this page for anything
+  // but the list or another invoice of it (an editor, a credit note, another
+  // area) drops it: what is done there is not in it. Read when the page has
+  // gone, so the address is already the next page's.
+  useEffect(
+    () => () => {
+      if (!keepsLastRead(window.location.pathname, INVOICE_LIST_PATHS, INVOICE_RECORD_BASE)) invoiceListLastRead.clear()
+    },
+    [],
+  )
   // The rows' periodisering schedules, for "Ändra periodisering".
   const accrualSchedules = useInvoiceAccrualSchedules(
     { invoiceId: id },
@@ -513,6 +526,12 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const collectionEligible =
     !isInvoicer && !!invoice && (invoice.document_type ?? 'invoice') === 'invoice' && !isCreditNoteDocument(invoice) && !invoice.is_self_billed
   const collection = useInvoiceCollection(id, collectionEligible)
+  // A collection case changed here (handover, withdrawal): the list's chips
+  // and its Hos inkasso view move, so its remembered rows go.
+  const setCollectionCase = (...args: Parameters<typeof collection.setCase>) => {
+    invoiceListLastRead.clear()
+    collection.setCase(...args)
+  }
   const { tp: tCollections, words: collectionWords } = useCaseWords(collection.data?.availability.displayName ?? null)
   const [showCollectionDialog, setShowCollectionDialog] = useState(false)
   // "Skicka påminnelse" (accounted#104): one reminder now, picked by a person.
@@ -696,6 +715,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       setDeductionPersonnummerMasked(undefined)
       // Nor the previous one's original documents.
       setRegistrationVoucher(null)
+    } else {
+      // The invoice on screen read again: every write on this page ends here
+      // (or clears on its own), so the list's remembered rows are older than
+      // it and go (lib/invoices/invoice-list-last-read.ts).
+      invoiceListLastRead.clear()
     }
 
     const deliveriesPromise = loadDeliveries()
@@ -1052,6 +1076,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         description: t('converted_toast_description', { number: data.data.invoice_number }),
       })
 
+      invoiceListLastRead.clear()
       router.push(`/invoices/${data.data.id}`)
     } catch (error) {
       toast({
@@ -1108,6 +1133,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           ? t('order_created_toast_description', { number: data.data.order_number })
           : undefined,
       })
+      // The quote or proforma moved on (accepted, cancelled).
+      invoiceListLastRead.clear()
       const salesOrderId: string | undefined = data?.sales_order_id ?? data?.data?.id
       if (salesOrderId) {
         router.push(`/sales-orders/${salesOrderId}`)
@@ -1935,6 +1962,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             }
       )
 
+      invoiceListLastRead.clear()
       router.push(invoice.credited_invoice_id ? `/invoices/${invoice.credited_invoice_id}` : listHref)
     } catch (error) {
       toast({
@@ -2853,7 +2881,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                             // the way deleting a draft returns to its list.
                             onSelect={() =>
                               void updateStatus('cancelled').then((ok) => {
-                                if (ok && isQuote) router.push(listHref)
+                                if (!ok) return
+                                invoiceListLastRead.clear()
+                                if (isQuote) router.push(listHref)
                               })
                             }
                             disabled={isUpdating || !canWrite}
@@ -2903,7 +2933,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           withdrawFee={collection.data.withdrawFee}
           invoiceStatus={invoice.status}
           canWrite={canWrite}
-          onChanged={collection.setCase}
+          onChanged={setCollectionCase}
           onRefresh={collection.reload}
           onOpenHandover={() => setShowCollectionDialog(true)}
         />
@@ -3661,7 +3691,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
               withdrawFee={collection.data.withdrawFee}
               invoiceStatus={invoice.status}
               canWrite={canWrite}
-              onChanged={collection.setCase}
+              onChanged={setCollectionCase}
               onRefresh={collection.reload}
               onOpenHandover={() => setShowCollectionDialog(true)}
             />
@@ -3791,7 +3821,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             if (!next) setCollectionCheckKey((k) => k + 1)
           }}
           availability={collection.data.availability}
-          onDone={collection.setCase}
+          onDone={setCollectionCase}
         />
       )}
 

@@ -1,21 +1,25 @@
 import { describe, it, expect } from 'vitest'
-import { createLastRead, lastReadKey } from '@/lib/lists/last-read'
+import { createLastRead, keepsLastRead, lastReadKey } from '@/lib/lists/last-read'
+import { PAGE_SIZE } from '@/lib/supabase/fetch-all'
+
+const rowsStore = () => createLastRead<string[]>((rows) => rows.length)
+const INVOICE = '00000000-0000-4000-8000-000000000001'
 
 describe('createLastRead', () => {
   it('gives back what was kept under the same key', () => {
-    const lastRead = createLastRead<string[]>()
+    const lastRead = rowsStore()
     lastRead.set(lastReadKey('company-a', 'invoices', '2026-01-01..2026-12-31'), ['inv-1'])
     expect(lastRead.get(lastReadKey('company-a', 'invoices', '2026-01-01..2026-12-31'))).toEqual(['inv-1'])
   })
 
   it("never gives one company's rows to another", () => {
-    const lastRead = createLastRead<string[]>()
+    const lastRead = rowsStore()
     lastRead.set(lastReadKey('company-a', 'invoices', 'all'), ['inv-1'])
     expect(lastRead.get(lastReadKey('company-b', 'invoices', 'all'))).toBeNull()
   })
 
   it("never gives one year's or one kind's rows to another", () => {
-    const lastRead = createLastRead<string[]>()
+    const lastRead = rowsStore()
     lastRead.set(lastReadKey('company-a', 'invoices', '2026-01-01..2026-12-31'), ['inv-1'])
     expect(lastRead.get(lastReadKey('company-a', 'invoices', '2025-01-01..2025-12-31'))).toBeNull()
     expect(lastRead.get(lastReadKey('company-a', 'invoices', 'all'))).toBeNull()
@@ -23,7 +27,7 @@ describe('createLastRead', () => {
   })
 
   it('keeps one entry: a read under another key replaces it', () => {
-    const lastRead = createLastRead<string[]>()
+    const lastRead = rowsStore()
     lastRead.set(lastReadKey('company-a', 'all'), ['inv-1'])
     lastRead.set(lastReadKey('company-a', '2026'), ['inv-2'])
     expect(lastRead.get(lastReadKey('company-a', 'all'))).toBeNull()
@@ -31,10 +35,46 @@ describe('createLastRead', () => {
   })
 
   it('has nothing before the first read', () => {
-    expect(createLastRead<string[]>().get(lastReadKey('company-a'))).toBeNull()
+    expect(rowsStore().get(lastReadKey('company-a'))).toBeNull()
+  })
+
+  it('has nothing once cleared', () => {
+    const lastRead = rowsStore()
+    lastRead.set(lastReadKey('company-a'), ['inv-1'])
+    lastRead.clear()
+    expect(lastRead.get(lastReadKey('company-a'))).toBeNull()
+  })
+
+  it('keeps a list of one page of its read, and nothing above it', () => {
+    const lastRead = rowsStore()
+    const onePage = Array.from({ length: PAGE_SIZE }, (_, i) => `inv-${i}`)
+    lastRead.set(lastReadKey('company-a'), onePage)
+    expect(lastRead.get(lastReadKey('company-a'))).toHaveLength(PAGE_SIZE)
+    // A larger list is not kept, and what was kept before it goes too.
+    lastRead.set(lastReadKey('company-a'), [...onePage, 'inv-more'])
+    expect(lastRead.get(lastReadKey('company-a'))).toBeNull()
   })
 
   it('keeps the parts of a key apart', () => {
     expect(lastReadKey('a', 'bc')).not.toBe(lastReadKey('ab', 'c'))
+  })
+})
+
+describe('keepsLastRead', () => {
+  const lists = ['/invoices', '/quotes'] as const
+
+  it('keeps it on the way back to the list or to another of its records', () => {
+    expect(keepsLastRead('/invoices', lists, '/invoices')).toBe(true)
+    expect(keepsLastRead('/quotes', lists, '/invoices')).toBe(true)
+    expect(keepsLastRead(`/invoices/${INVOICE}`, lists, '/invoices')).toBe(true)
+  })
+
+  it("drops it for the record's editors and every other page", () => {
+    expect(keepsLastRead(`/invoices/${INVOICE}/edit`, lists, '/invoices')).toBe(false)
+    expect(keepsLastRead(`/invoices/${INVOICE}/credit`, lists, '/invoices')).toBe(false)
+    expect(keepsLastRead('/invoices/new', lists, '/invoices')).toBe(false)
+    expect(keepsLastRead('/invoices/recurring', lists, '/invoices')).toBe(false)
+    expect(keepsLastRead('/transactions', lists, '/invoices')).toBe(false)
+    expect(keepsLastRead('/supplier-invoices/payment-files', ['/supplier-invoices'], '/supplier-invoices')).toBe(false)
   })
 })

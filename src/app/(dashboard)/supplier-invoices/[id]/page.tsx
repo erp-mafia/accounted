@@ -98,6 +98,12 @@ import { useAttestPolicyOn } from '@/components/supplier-invoices/use-attest-pol
 import { isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { listContextKey } from '@/lib/navigation/list-context'
 import { useListReturnHref } from '@/lib/hooks/use-detail-pager'
+import { keepsLastRead } from '@/lib/lists/last-read'
+import {
+  SUPPLIER_INVOICE_LIST_PATHS,
+  SUPPLIER_INVOICE_RECORD_BASE,
+  supplierInvoiceListLastRead,
+} from '@/lib/supplier-invoices/supplier-invoice-list-last-read'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import type { SupplierInvoice, SupplierInvoiceItem, SupplierInvoicePayment } from '@/types'
 import type { AvailableInboxDoc } from '@/lib/documents/inbox-available'
@@ -268,6 +274,19 @@ export default function SupplierInvoiceDetailPage() {
   // and sort): where the top bar's link back and a deletion lead. The plain
   // list when the invoice was reached some other way.
   const listHref = useListReturnHref(listContextKey('supplier-invoices', company?.id), '/supplier-invoices', invoiceIdParam)
+  // The list keeps what it showed while nothing changes
+  // (lib/supplier-invoices/supplier-invoice-list-last-read.ts). Leaving this
+  // page for anything but the list or another invoice of it (payment files,
+  // another area) drops it: what is done there is not in it. Read when the
+  // page has gone, so the address is already the next page's.
+  useEffect(
+    () => () => {
+      if (!keepsLastRead(window.location.pathname, SUPPLIER_INVOICE_LIST_PATHS, SUPPLIER_INVOICE_RECORD_BASE)) {
+        supplierInvoiceListLastRead.clear()
+      }
+    },
+    [],
+  )
   const { toast } = useToast()
   const t = useTranslations('supplier_invoice_detail')
   const locale = useLocale()
@@ -355,6 +374,10 @@ export default function SupplierInvoiceDetailPage() {
     // refetch after their mutation: those reconcile behind the mounted page
     // instead of swapping the whole detail for a skeleton and back.
     if (!invoice || invoice.id !== params.id) setIsLoading(true)
+    // The invoice on screen read again: every write on this page ends here
+    // (or clears on its own), so the list's remembered rows are older than
+    // it and go (lib/supplier-invoices/supplier-invoice-list-last-read.ts).
+    else supplierInvoiceListLastRead.clear()
     // try/finally: a dropped connection or a non-JSON error page makes
     // res.json() throw, and this runs from an effect, so the rejection is
     // unhandled and isLoading would stay true: a spinner that never resolves.
@@ -444,6 +467,8 @@ export default function SupplierInvoiceDetailPage() {
         await fetchInvoice()
       } else {
         const updated = result?.data as { bank_entered_at?: string | null } | undefined
+        // Patched in place, not read again: the list's tick moves too.
+        supplierInvoiceListLastRead.clear()
         setInvoice((prev) =>
           prev ? { ...prev, bank_entered_at: updated?.bank_entered_at ?? null } : prev,
         )
@@ -611,6 +636,7 @@ export default function SupplierInvoiceDetailPage() {
           toast({ title: t('delete_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
         } else {
           toast({ title: t('deleted_title') })
+          supplierInvoiceListLastRead.clear()
           router.push(listHref)
           return
         }
@@ -1206,7 +1232,11 @@ export default function SupplierInvoiceDetailPage() {
         <SupplierPayeeAlertLine
           key={invoice.supplier_id}
           supplierInvoiceId={invoice.id}
-          onDecided={() => void mutatePayeeView()}
+          onDecided={() => {
+            // The bank details decided: the list's hold marker moves.
+            supplierInvoiceListLastRead.clear()
+            void mutatePayeeView()
+          }}
         />
       )}
 
@@ -1608,6 +1638,8 @@ export default function SupplierInvoiceDetailPage() {
           bankAppQr={bankAppQr}
           onDone={() => {
             setIsBankDialogOpen(false)
+            // A bank payment: the list's markers and Att betala move.
+            supplierInvoiceListLastRead.clear()
             void mutateLifecycle()
           }}
         />
@@ -1629,6 +1661,8 @@ export default function SupplierInvoiceDetailPage() {
           invoiceLabelById={new Map([[invoice.id, title]])}
           onCreated={() => {
             setIsFileDialogOpen(false)
+            // In a payment file now: the list's markers move.
+            supplierInvoiceListLastRead.clear()
             void mutateLifecycle()
           }}
         />
