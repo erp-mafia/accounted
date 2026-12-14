@@ -810,7 +810,7 @@ describe('guessCounterAccount: preliminärskatt follows the account the company 
       p_end: '2026-12-05',
       p_accounts: ['2510', '2518'],
       p_statuses: ['posted'],
-      p_all_lines: false,
+      p_all_lines: true,
     })
   })
 
@@ -961,7 +961,7 @@ describe('guessCounterAccount: preliminärskatt follows the account the company 
           p_end: '2026-12-05',
           p_accounts: ['2510', '2518'],
           p_statuses: ['posted'],
-          p_all_lines: false,
+          p_all_lines: true,
         },
       ],
     ])

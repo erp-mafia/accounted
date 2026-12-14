@@ -4,6 +4,7 @@ import { addMonthsIso } from '@/lib/dates/iso'
 import { ISO_DATE_RE } from '@/lib/invariants'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
+import { findCancelledEntryIds } from '@/lib/skatteverket/skattekonto-cancelled-entries'
 
 const log = createLogger('skatteverket/tax-event-account')
 
@@ -22,14 +23,18 @@ const log = createLogger('skatteverket/tax-event-account')
  *
  * So the seed rule's account follows the company's own verifikat for the
  * event: posted, in the lookback, with one of the rule's own words in its
- * text, moving exactly one of the accounts. A charge follows the newest of
- * them. A credit clears the charges of the year it closes, which are the
+ * text, moving exactly one of the accounts and debiting it (a charge). A
+ * credit never decides: booked where last year's charges sit, it says nothing
+ * about where the company books its charges now. A charge follows the newest
+ * charge. A credit clears the charges of the year it closes, which are the
  * oldest in its window (the credit comes after the slutskattebesked, so its
  * 13 months start inside that year's charges): it follows the oldest charge,
  * so a company that moved to 2518 in the middle of a year still gets last
  * year's credit on the account last year's charges sit on. Skattekonto
- * verifikat count (they are where the event is booked); storno entries and a
- * move between the two accounts do not.
+ * verifikat count (they are where the event is booked); a cancelled verifikat
+ * (findCancelledEntryIds, or the original of a storno moved out of a locked
+ * year, which stays posted), its storno and a move between the two accounts
+ * do not.
  */
 export interface TaxEvent {
   /** The accounts that hold the event (sameTaxEventAccounts), more than one. */
@@ -77,9 +82,9 @@ function bookedAccount(entry: TaxEventEntry, event: TaxEvent): { account: string
 
 /**
  * Pure core, over `entries` newest first: for a charge, the account of the
- * newest booking of the event; for a credit, the account of the oldest
- * charge. Null when there is none, or when that date holds bookings on both
- * accounts: no single answer, so the rule's account stands.
+ * newest charge; for a credit, the account of the oldest charge. Credits are
+ * passed over on both sides. Null when there is none, or when that date holds
+ * charges on both accounts: no single answer, so the rule's account stands.
  */
 export function pickTaxEventAccount(
   entries: readonly TaxEventEntry[],
@@ -91,7 +96,7 @@ export function pickTaxEventAccount(
   for (const entry of side === 'credit' ? [...entries].reverse() : entries) {
     if (pickedDate !== null && entry.entry_date !== pickedDate) break
     const booked = bookedAccount(entry, event)
-    if (!booked || (side === 'credit' && !booked.charge)) continue
+    if (!booked || !booked.charge) continue
     pickedDate = entry.entry_date
     found.add(booked.account)
   }
@@ -102,7 +107,8 @@ export function pickTaxEventAccount(
  * The accounts a charge and a credit of the event follow, on or before each
  * of `cutoffDates`, in one read: one get_entries_with_account_lines call over
  * [the earliest cutoff's lookback start, the latest cutoff] for the posted
- * verifikat on the event's accounts, each cutoff then picking from its own
+ * verifikat on the event's accounts, with all their lines (an imported storno
+ * pair is found by its whole content), each cutoff then picking from its own
  * window (pickTaxEventAccount).
  *
  * Every date maps to nulls (the rule's account stands) when the read does not
@@ -130,7 +136,7 @@ export async function findTaxEventAccounts(
       end: windows.reduce((max, w) => (w.cutoffDate > max ? w.cutoffDate : max), windows[0].cutoffDate),
       accounts: event.accounts,
       statuses: ['posted'],
-      allLines: false,
+      allLines: true,
     })
   } catch (err) {
     log.warn('tax event account read failed', {
@@ -143,9 +149,13 @@ export async function findTaxEventAccounts(
     return out
   }
 
+  // An in-app storno, an imported storno pair, and the original of a storno
+  // moved out of a locked year (it stays posted; only its storno names it).
+  const cancelled = findCancelledEntryIds(entries)
+  for (const e of entries) if (e.reverses_id) cancelled.add(e.reverses_id)
   // Newest first; Array.prototype.sort is stable, so one date keeps the call's id order.
   const candidates = entries
-    .filter((e) => e.status === 'posted' && e.source_type !== 'storno' && !e.reverses_id)
+    .filter((e) => e.status === 'posted' && e.source_type !== 'storno' && !cancelled.has(e.id))
     .sort((a, b) => (a.entry_date > b.entry_date ? -1 : a.entry_date < b.entry_date ? 1 : 0))
   for (const { cutoffDate, from } of windows) {
     const inWindow = candidates.filter((e) => e.entry_date >= from && e.entry_date <= cutoffDate)

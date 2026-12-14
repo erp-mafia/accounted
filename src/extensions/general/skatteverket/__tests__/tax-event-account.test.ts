@@ -76,8 +76,24 @@ describe('pickTaxEventAccount for a credit', () => {
 
   it('follows the oldest charge in the window, the year the credit closes', () => {
     expect(pickTaxEventAccount(mixed, PRELIMINARY_TAX, 'credit')).toBe('2510')
-    // A charge still follows the newest booking.
+    // A charge still follows the newest charge.
     expect(pickTaxEventAccount(mixed, PRELIMINARY_TAX, 'charge')).toBe('2518')
+  })
+
+  it('leaves the next charge where the charges went, after a credit booked on the other account', () => {
+    // A company that moved its charges to 2518: last year's credit on 2510
+    // must not pull next month's charge back to 2510.
+    expect(
+      pickTaxEventAccount(
+        [
+          entry('2510', '2026-12-15', 'Tillgodoförd debiterad preliminärskatt', 0, 18852),
+          entry('2518', '2026-12-12', 'Debiterad preliminärskatt'),
+          entry('2510', '2026-05-12', 'Debiterad preliminärskatt'),
+        ],
+        PRELIMINARY_TAX,
+        'charge',
+      ),
+    ).toBe('2518')
   })
 
   it('passes over credits: only a charge says where the year was booked', () => {
@@ -142,6 +158,49 @@ describe('findTaxEventAccounts', () => {
       '2024-04-12': { charge: null, credit: null },
       'not-a-date': { charge: null, credit: null },
     })
+  })
+
+  it('passes over a cancelled charge: a storno moved out of a locked year, and an imported storno pair', async () => {
+    const line = (id: string, account: string, debit: number, credit: number) => ({
+      id,
+      account_number: account,
+      debit_amount: debit,
+      credit_amount: credit,
+    })
+    // The original stays posted when its storno was moved out of a locked year.
+    const movedOriginal = verifikat('2510', '2025-11-12')
+    const movedStorno = {
+      ...verifikat('2510', '2026-01-15'),
+      id: 'je-storno',
+      source_type: 'storno',
+      reverses_id: movedOriginal.id,
+      lines: [line('s1', '2510', 0, 1571)],
+    }
+    // An import from another system: a charge and its mirror on the same date.
+    const imported = {
+      ...verifikat('2510', '2025-12-12'),
+      id: 'je-imported',
+      voucher_number: 2,
+      lines: [line('i1', '2510', 1571, 0), line('i2', '1630', 0, 1571)],
+    }
+    const mirror = {
+      ...imported,
+      id: 'je-mirror',
+      voucher_number: 3,
+      description: 'Korrigering debiterad preliminärskatt',
+      lines: [line('m1', '2510', 0, 1571), line('m2', '1630', 1571, 0)],
+    }
+    const { supabase } = createTableMockSupabase({
+      'rpc:get_entries_with_account_lines': () => ({
+        data: [movedOriginal, imported, mirror, movedStorno, verifikat('2518', '2026-01-15'), verifikat('2518', '2026-11-12')],
+      }),
+    })
+
+    const accounts = await findTaxEventAccounts(supabase as unknown as SupabaseClient, 'company-1', PRELIMINARY_TAX, [
+      '2026-12-05',
+    ])
+
+    expect(Object.fromEntries(accounts)).toEqual({ '2026-12-05': { charge: '2518', credit: '2518' } })
   })
 
   it('answers null for every date when the read fails', async () => {
