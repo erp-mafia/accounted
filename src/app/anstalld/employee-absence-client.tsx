@@ -17,11 +17,10 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { INBOX_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
-import { isSwedishHolidayISO } from '@/lib/tax/swedish-holidays'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { absenceCovering, absenceJustEnded, reportAbsence, sickSince, withdrawAbsence, type AbsenceReport } from './absence'
 import { AwayScreen } from './away-screen'
-import { addDays, dayInWords, daysBetween, isoWeekNumber, isWeekend, mondayOf } from './days'
+import { addDays, dayInWords, daysBetween, isoWeekNumber, isWorkday, mondayOf } from './days'
 import { EmployeePayInputSection, type PayInputReportsState } from './employee-pay-input-section'
 import { LeaveScreen } from './leave-screen'
 import { BackRow, BottomBar, PHONE_BAR_ROOM, PHONE_BUTTON, PHONE_LEAD, PHONE_PRESS, PHONE_TEXT, PhoneNotice, PhoneScreen, PhoneTitle, QuietRow } from './phone'
@@ -141,6 +140,8 @@ export function EmployeeAbsenceClient() {
   const loadSeq = useRef(0)
   /** Raised whenever the page itself changes the receipts: a read that started before then is dropped. */
   const receiptsEpoch = useRef(0)
+  /** The employer the page shows: a receipt whose sending finishes after the person switched leaves this page alone. */
+  const shownEmployment = useRef<string | null>(null)
 
   // ---- the screens, one step of history each: the phone's own back goes to the start page ----
   const [screen, setScreen] = useState<Screen>({ name: 'home' })
@@ -222,7 +223,10 @@ export function EmployeeAbsenceClient() {
     setWorked([])
     setPayInputs(null)
     setReceipts([])
+    shownEmployment.current = selected?.id ?? null
     reload()
+    // The employment is the key, as for reload.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reload])
 
   // The phone's back gesture (or this page's own back) lands on the start
@@ -266,8 +270,13 @@ export function EmployeeAbsenceClient() {
     setRetakeNote(null)
     setCurrent({ reportId: null, file, sending: true, refusal: null })
     go({ name: 'receipt' })
+    // The person may switch employer while the picture is on its way: what
+    // comes back then belongs to the other employer's page, never this one.
+    const employmentId = selected.id
+    const switched = () => shownEmployment.current !== employmentId
     try {
-      const sent = await sendReceipt(selected.id, file)
+      const sent = await sendReceipt(employmentId, file)
+      if (switched()) return
       if (!sent.ok) return setCurrent({ reportId: null, file, sending: false, refusal: refusalText(sent.refusal) })
       readingPolls.current = 0
       keep(sent.report)
@@ -281,9 +290,10 @@ export function EmployeeAbsenceClient() {
         // The picture that could not be read: its report goes, the new one stands.
         // The new receipt is in whatever becomes of this: a withdraw that fails,
         // or gets no answer, is said beside it and never as "not sent".
-        const withdrawn = await withdrawReceipt(selected.id, replaces.id).catch(
+        const withdrawn = await withdrawReceipt(employmentId, replaces.id).catch(
           (error: unknown): { ok: false; refusal: ReceiptRefusal } => ({ ok: false, refusal: { message: getErrorMessage(error, { locale }) } }),
         )
+        if (switched()) return
         if (withdrawn.ok) {
           receiptsEpoch.current += 1
           setReceipts((rows) => rows.filter((row) => row.id !== replaces.id))
@@ -294,7 +304,7 @@ export function EmployeeAbsenceClient() {
       }
     } catch (error) {
       // No answer at all: said here, with the way to try again.
-      setCurrent({ reportId: null, file, sending: false, refusal: getErrorMessage(error, { locale }) })
+      if (!switched()) setCurrent({ reportId: null, file, sending: false, refusal: getErrorMessage(error, { locale }) })
     }
   }
   const picked = (input: HTMLInputElement) => {
@@ -476,7 +486,7 @@ export function EmployeeAbsenceClient() {
   const awayToday = absenceCovering(absence, today)
   // Asked on a working day only: on a weekend or a public holiday "no" would
   // not mean still sick, and the days it reports are not days of work.
-  const asksToday = !absenceFailed && !isWeekend(today) && !isSwedishHolidayISO(today)
+  const asksToday = !absenceFailed && isWorkday(today)
   const awayEnded = asksToday ? absenceJustEnded(absence, today, workedDaysOf(worked)) : null
   /** A report the page itself just made, held at once: the start page never offers the same press twice. */
   const holdAbsence = (report: AbsenceReport) => setAbsence((rows) => [report, ...rows.filter((row) => row.id !== report.id)])

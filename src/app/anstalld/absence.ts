@@ -1,5 +1,5 @@
 import type { AbsenceType } from '@/lib/salary/absence-types'
-import { addDays } from './days'
+import { addDays, isWorkday } from './days'
 
 /**
  * The employee's own absence reports as their page holds them, and the calls
@@ -57,19 +57,43 @@ export function absenceCovering(reports: AbsenceReport[], day: string): AbsenceR
 const awayOn = (reports: AbsenceReport[], day: string): boolean =>
   reports.some((report) => stands(report) && report.date_from <= day && day <= report.date_to)
 
+/** How many working days may have passed since the report ended for the page still to ask. */
+const ASKED_WORKDAYS_SINCE = 3
+/** Never further back than this, whatever the calendar holds. */
+const ASKED_DAYS_BACK = 14
+
+/** The working days strictly between two days. */
+function workdaysBetween(from: string, to: string): number {
+  let count = 0
+  for (let day = addDays(from, 1); day < to; day = addDays(day, 1)) {
+    if (isWorkday(day)) count += 1
+  }
+  return count
+}
+
 /**
- * The sick or vab report that ended on one of the last few days, when the
- * person may be back or still away: the page then asks. Four days back, so
- * a Thursday is asked about on the Monday. Nothing is asked when the days
- * since are accounted for already: an absence of any kind stands for today
- * or a day between, or a day since has worked time reported (the person has
- * evidently been back). So answering "still away" can report every day
- * since the report ended without writing over anything.
+ * The sick or vab report that ended on one of the last few working days,
+ * when the person may be back or still away: the page then asks. At most
+ * three working days may lie between its last day and today, and a day
+ * nobody works (a weekend, a public holiday) is not counted: a Thursday is
+ * asked about on the Monday, and the day before Christmas on the first
+ * working day after it. Nothing is asked when the days since are accounted
+ * for already: an absence of any kind stands for today or a day between, or
+ * a day since has worked time reported (the person has evidently been
+ * back). So answering "still away" can report every day since the report
+ * ended without writing over anything.
  */
 export function absenceJustEnded(reports: AbsenceReport[], today: string, workedDays: readonly string[] = []): AbsenceReport | null {
-  const earliest = addDays(today, -4)
+  const earliest = addDays(today, -ASKED_DAYS_BACK)
   const ended = reports
-    .filter((report) => stands(report) && sickOrVab(report) && report.date_to < today && report.date_to >= earliest)
+    .filter(
+      (report) =>
+        stands(report) &&
+        sickOrVab(report) &&
+        report.date_to < today &&
+        report.date_to >= earliest &&
+        workdaysBetween(report.date_to, today) <= ASKED_WORKDAYS_SINCE,
+    )
     .sort((a, b) => (a.date_to < b.date_to ? 1 : -1))[0]
   if (!ended) return null
   for (let day = addDays(ended.date_to, 1); day <= today; day = addDays(day, 1)) {

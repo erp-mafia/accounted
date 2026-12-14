@@ -4,6 +4,8 @@
  * a date line or a clock change. "Today" is never made here: the page asks
  * todayIsoStockholm().
  */
+import { isSwedishHolidayISO } from '@/lib/tax/swedish-holidays'
+
 const atNoon = (iso: string) => new Date(`${iso}T12:00:00Z`)
 const toIso = (date: Date) => date.toISOString().slice(0, 10)
 
@@ -17,6 +19,9 @@ export function addDays(iso: string, days: number): string {
 export const weekdayOf = (iso: string): number => (atNoon(iso).getUTCDay() + 6) % 7
 
 export const isWeekend = (iso: string): boolean => weekdayOf(iso) >= 5
+
+/** A day people ordinarily work: neither a weekend nor a Swedish public holiday. */
+export const isWorkday = (iso: string): boolean => !isWeekend(iso) && !isSwedishHolidayISO(iso)
 
 /** The Monday of the day's week. */
 export const mondayOf = (iso: string): string => addDays(iso, -weekdayOf(iso))

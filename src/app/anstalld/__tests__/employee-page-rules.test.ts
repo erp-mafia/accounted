@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { absenceCovering, absenceJustEnded, sickSince, type AbsenceReport } from '../absence'
-import { addDays, daysBetween, daysOfMonth, firstOfMonth, isoWeekNumber, isWeekend, mondayOf, weekdayOf } from '../days'
+import { addDays, daysBetween, daysOfMonth, firstOfMonth, isoWeekNumber, isWeekend, isWorkday, mondayOf, weekdayOf } from '../days'
 import { draftFromEarlier, draftHours, emptyDay, needsRest, reportOf, type WorkedReport } from '../worked'
 
 describe('days', () => {
@@ -146,7 +146,26 @@ describe('sick or vab, and the question the day after', () => {
     expect(absenceJustEnded([friday], '2026-12-14')?.id).toBe(friday.id)
     const thursday = away({ date_from: '2026-12-10', date_to: '2026-12-10' })
     expect(absenceJustEnded([thursday], '2026-12-14')?.id).toBe(thursday.id)
-    expect(absenceJustEnded([thursday], '2026-12-15')).toBeNull()
+    // Three working days may have passed since (Friday, Monday, Tuesday), a fourth not.
+    expect(absenceJustEnded([thursday], '2026-12-16')?.id).toBe(thursday.id)
+    expect(absenceJustEnded([thursday], '2026-12-17')).toBeNull()
+  })
+
+  it('counts no day that nobody works: the question survives Christmas, New Year and Easter', () => {
+    expect(isWorkday('2026-12-23')).toBe(true)
+    // Julafton, a Saturday and nyårsafton are days nobody ordinarily works.
+    expect(['2026-12-24', '2026-12-25', '2026-12-26', '2026-12-31', '2027-01-01'].some(isWorkday)).toBe(false)
+    // Sick on the Wednesday before Christmas: asked on the Monday after, the first working day.
+    const beforeChristmas = away({ date_from: '2026-12-23', date_to: '2026-12-23' })
+    expect(absenceJustEnded([beforeChristmas], '2026-12-28')?.id).toBe(beforeChristmas.id)
+    // Sick on the Wednesday before New Year: asked on Monday 4 January.
+    const beforeNewYear = away({ date_from: '2026-12-30', date_to: '2026-12-30' })
+    expect(absenceJustEnded([beforeNewYear], '2027-01-04')?.id).toBe(beforeNewYear.id)
+    // Sick on Maundy Thursday 2027: asked on the Tuesday after Easter.
+    const maundyThursday = away({ date_from: '2027-03-25', date_to: '2027-03-25' })
+    expect(absenceJustEnded([maundyThursday], '2027-03-30')?.id).toBe(maundyThursday.id)
+    // Never further back than two weeks, whatever the calendar holds.
+    expect(absenceJustEnded([beforeChristmas], '2027-01-07')).toBeNull()
   })
 
   it('asks nothing when the days since are accounted for: another absence, or worked time reported', () => {
