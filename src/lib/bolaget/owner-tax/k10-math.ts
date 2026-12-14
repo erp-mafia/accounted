@@ -25,7 +25,12 @@
  *   gränsbelopp            = årets gränsbelopp + sparat utdelningsutrymme
  *                            (carried without uplift)
  *   utdelning within it    : 2/3 taxable in kapital (20 % effective)
- *   utdelning above it     : tjänst up to 90 IBB, kapital above that
+ *   utdelning above it     : tjänst up to the takbelopp (90 IBB), kapital
+ *                            above that; the takbelopp is for the owner and
+ *                            the närstående in the same närståendekrets
+ *                            together, per company and year (57:20 a), and
+ *                            is given here to each owner whole (k10.ts warns
+ *                            makar who together pass it)
  *   sparat utdelningsutrymme to next year = gränsbelopp - utdelning, at least 0
  *
  * We produce the underlag; the owner files K10 with their own declaration.
@@ -38,7 +43,7 @@ import {
   OWN_PAY_CAP_MULTIPLE,
   PAYROLL_DEDUCTION_IBB,
   PAYROLL_SHARE,
-  SERVICE_CEILING_IBB,
+  serviceCeiling,
   type K10Parameters,
 } from './k10-parameters'
 
@@ -227,7 +232,7 @@ export function computeK10(input: K10Input): K10Result {
   const within = Math.min(dividend, total)
   const capitalTaxable = roundOre((within * 2) / 3)
   const above = roundOre(dividend - within)
-  const ceiling = SERVICE_CEILING_IBB * p.ibb_income_year
+  const ceiling = serviceCeiling(p)
   const service = Math.min(above, ceiling)
   const aboveCeiling = roundOre(above - service)
   const carried = roundOre(Math.max(0, total - dividend))
@@ -281,7 +286,7 @@ export function computeK10(input: K10Input): K10Result {
     line('dividend', `Utdelning ${p.income_year}`, dividend, input.dividend.source, input.dividend.detail_sv),
     line('dividend_within_limit', 'Utdelning inom gränsbeloppet', within, 'computed', 'Beskattas i inkomstslaget kapital'),
     line('dividend_capital_taxable', 'Skattepliktig del i kapital (2/3)', capitalTaxable, 'computed', 'Två tredjedelar av utdelningen inom gränsbeloppet'),
-    line('dividend_service', 'Utdelning över gränsbeloppet, tjänst', service, 'computed', `Beskattas som tjänst, högst 90 inkomstbasbelopp ${p.income_year} (${kr(ceiling)} kr)`),
+    line('dividend_service', 'Utdelning över gränsbeloppet, tjänst', service, 'computed', `Beskattas som tjänst, högst 90 inkomstbasbelopp ${p.income_year} (${kr(ceiling)} kr) för dig och dina närstående tillsammans från bolaget (57 kap. 20 a § IL)`),
     line('dividend_above_ceiling', 'Utdelning över takbeloppet, kapital', aboveCeiling, 'computed', 'Beskattas i inkomstslaget kapital'),
     line('saved_space_carried_forward', `Sparat utdelningsutrymme till ${p.income_year + 1}`, carried, 'computed', 'Gränsbelopp - utdelning'),
   ]

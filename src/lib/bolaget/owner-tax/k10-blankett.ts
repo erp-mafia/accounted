@@ -36,7 +36,7 @@ import { truncateToWholeKronor } from '@/lib/money'
 import { sruBlankettType } from '@/lib/reports/sru/envelope'
 import type { TransferOut } from './holding-periods'
 import type { K10Input, K10LineKey, K10Result } from './k10-math'
-import { OWN_PAY_CAP_MULTIPLE, PAYROLL_DEDUCTION_IBB, PAYROLL_SHARE, SERVICE_CEILING_IBB } from './k10-parameters'
+import { OWN_PAY_CAP_MULTIPLE, PAYROLL_DEDUCTION_IBB, PAYROLL_SHARE, serviceCeiling } from './k10-parameters'
 
 /**
  * Per inkomstår: the field-name table its blankett follows, and the day
@@ -165,7 +165,7 @@ export function k10Blankett(args: K10BlankettArgs): K10Blankett | null {
   // B. Utdelning.
   const dividend = whole(result.dividend)
   if (dividend > 0) {
-    const ceiling = SERVICE_CEILING_IBB * p.ibb_income_year
+    const ceiling = serviceCeiling(p)
     const over = dividend - limit
     const service = over > 0 ? Math.min(over, ceiling) : 0
     const carried = over < 0 ? -over : 0

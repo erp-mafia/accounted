@@ -23,6 +23,7 @@ For every natural-person holder: shares at the start of the year (aktiebok), the
 - unlinked_dividend_payouts: a dividend booked on 2898 without the dividend register counts 0 kr for every owner until its recipients are entered.
 - applies false: the aktiebok holds no shares at the start of the year, or the company is not a fåmansföretag (confirmed under KU31, or as the aktiebok suggests): owners is empty.
 - result null: the owner answered that the shares are not kvalificerade andelar (IL 57:4).
+- The takbelopp (90 IBB) is shared by the owner and the närstående in the same närståendekrets, per company and year (IL 57:20 a); each underlag gives its owner the whole of it. K10_SERVICE_CEILING_SHARED: makar who both take dividend in tjänst together pass it.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
