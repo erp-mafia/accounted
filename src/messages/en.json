@@ -781,7 +781,7 @@
     "turnstile_required": "Complete the security check and try again.",
     "turnstile_error": "The security check could not load. Reload the page and try again.",
     "login_failed_bankid": "Could not complete BankID sign in.",
-    "bankid_email_unconfirmed": "Confirm your e-mail address through the link we sent before signing in with BankID. We have sent the link again.",
+    "bankid_email_unconfirmed": "Confirm your e-mail address through the link in the confirmation mail before signing in with BankID.",
     "login_invalid_credentials": "Wrong email address or password.",
     "login_error_email_not_confirmed": "Your email address hasn't been confirmed yet. Click the link in the email you received when the account was created.",
     "login_error_rate_limited": "Too many sign-in attempts. Wait a moment and try again.",

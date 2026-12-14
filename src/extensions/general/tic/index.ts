@@ -65,6 +65,18 @@ function forwardedHost(request: Request): string {
 }
 
 /**
+ * What a login refused for an unconfirmed address says about the re-sent
+ * confirmation mail: only what is known. `unknown` is a send whose outcome
+ * the email service cannot tell, so the mail may have gone out.
+ */
+const PENDING_LOGIN_MESSAGES = {
+  sent: 'Bekräfta din e-postadress först. Vi har skickat ett nytt bekräftelsemail till adressen du angav när kontot skapades.',
+  unknown:
+    'Bekräfta din e-postadress först. Ett nytt bekräftelsemail kan ha skickats till adressen du angav när kontot skapades. Titta i din inkorg innan du försöker igen.',
+  not_sent: 'Bekräfta din e-postadress först. Vi kunde inte skicka ett nytt bekräftelsemail just nu. Försök igen om en stund.',
+} as const
+
+/**
  * Login attempt by a BankID identity whose address was never proven
  * (`email_verified_at IS NULL`, see lib/bankid-pending.ts). Never mints a
  * session. Two outcomes:
@@ -76,7 +88,8 @@ function forwardedHost(request: Request): string {
  *  - Otherwise the account is still the unconfirmed shell the signup made:
  *    the confirmation mail is re-sent (best effort; every attempt costs a
  *    BankID identification, which bounds the volume) and the caller is asked
- *    to confirm first. The message surfaces in the login page, so Swedish.
+ *    to confirm first. The message surfaces in the login page, so Swedish,
+ *    and says only what is known of the re-sent mail (PENDING_LOGIN_MESSAGES).
  */
 async function refusePendingLogin(
   supabase: SupabaseClient,
@@ -95,6 +108,7 @@ async function refusePendingLogin(
     return NextResponse.json({ error: 'no_account', ...names }, { status: 404 })
   }
 
+  let mail: keyof typeof PENDING_LOGIN_MESSAGES = 'not_sent'
   if (user.email) {
     // /auth/callback only looks for a pending identity when the flag is set.
     // Rows created by the old flow (before the column existed) have the flag
@@ -112,14 +126,11 @@ async function refusePendingLogin(
     if (!sent.ok) {
       log.warn('could not re-send bankid confirmation mail', { userId, step: sent.step })
     }
+    mail = sent.ok ? 'sent' : sent.outcomeUnknown ? 'unknown' : 'not_sent'
   }
 
   return NextResponse.json(
-    {
-      error: 'email_unconfirmed',
-      message:
-        'Bekräfta din e-postadress först. Vi har skickat ett nytt bekräftelsemail till adressen du angav när kontot skapades.',
-    },
+    { error: 'email_unconfirmed', message: PENDING_LOGIN_MESSAGES[mail] },
     { status: 403 }
   )
 }
