@@ -719,6 +719,8 @@ export default async function DashboardLayout({
       isSupportAssistantEnabled(companyId) && getAiStatus().configured && !isInvoicer && !isSandbox,
     // Manual booking on the booking screen (/bokfor) instead of the dialogs.
     bookingScreen: isBookingScreenEnabled(companyId),
+    // Which page the inbox is, as the menu reads it: links to the inbox lead there (useInboxHref).
+    inkorgV2: navGate.inkorgV2Enabled,
     // The send order on Utskick, for the listed users (a saved order shows it to everyone).
     sendOrderSetup: isSendOrderSetupEnabled(user.id),
   }

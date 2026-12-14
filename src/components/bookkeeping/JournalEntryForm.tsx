@@ -2416,7 +2416,7 @@ export default function JournalEntryForm({
             </>
           )}
         </div>
-        {showValidationHints && (!description || !selectedPeriod || isUploading || periodMismatch || incompleteLineCount > 0 || (!isBalanced && submittableLines.length < 2) || hasVatCodeConflict || purchaseVatPending) && (
+        {showValidationHints && (!description || !selectedPeriod || isUploading || periodMismatch || incompleteLineCount > 0 || !isBalanced || hasVatCodeConflict || purchaseVatPending) && (
           <div className="text-xs text-destructive space-y-0.5 text-right">
             {!description && <p>{t('validation_description')}</p>}
             {!selectedPeriod && <p>{t('validation_period')}</p>}
@@ -2429,6 +2429,11 @@ export default function JournalEntryForm({
             )}
             {submittableLines.length < 2 && incompleteLineCount === 0 && (
               <p>{t('validation_min_lines')}</p>
+            )}
+            {/* Complete lines whose sums differ: the press answers with the
+                difference, the figure the Differens line above shows. */}
+            {!isBalanced && submittableLines.length >= 2 && incompleteLineCount === 0 && (
+              <p>{t('validation_unbalanced', { amount: formatCurrency(Math.abs(shownBalance.difference)) })}</p>
             )}
             {hasVatCodeConflict && (
               <p>{t('validation_vat_code_conflict', { accounts: vatCodeConflicts.join(', ') })}</p>

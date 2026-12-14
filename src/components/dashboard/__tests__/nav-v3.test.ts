@@ -269,7 +269,7 @@ describe('the tree', () => {
     expect(label('todo')).toBe('Ladda upp underlag upload-inbox')
     expect(label('money')).toBe('Ny transaktion /transactions?new')
     expect(label('sales')).toBe('Ny faktura /invoices/new')
-    expect(label('purchases')).toBe('Registrera faktura /supplier-invoices/new')
+    expect(label('purchases')).toBe('Registrera faktura /supplier-invoices?new=1')
     expect(label('documents')).toBe('Ladda upp upload-inbox')
     expect(label('ledger')).toBe('Ny verifikation /bookkeeping?new')
     expect(label('payroll')).toBe('Ny anställd /salary/employees?new')
