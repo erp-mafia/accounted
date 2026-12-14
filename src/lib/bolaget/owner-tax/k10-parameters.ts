@@ -10,7 +10,8 @@
  *     across companies (57:11 a);
  *   - lönebaserat utrymme 50 % of the owner's share of the löneunderlag
  *     above 8 inkomstbasbelopp (the same IBB), capped at 50 times the
- *     owner's own cash pay;
+ *     highest cash pay of the owner or a närstående (one person's, not the
+ *     sum);
  *   - interest on the omkostnadsbelopp above 100 000 kr at the
  *     statslåneränta of 30 November the year before plus 9 percentage
  *     points (2.55 + 9 = 11.55 % for 2026, 2.88 + 9 = 11.88 % for 2027);
@@ -47,7 +48,7 @@ export const BASIC_AMOUNT_IBB = 4
 export const PAYROLL_DEDUCTION_IBB = 8
 /** The share of the löneunderlag above the deduction that counts. */
 export const PAYROLL_SHARE = 0.5
-/** The lönebaserat utrymme is at most this many times the owner's own cash pay. */
+/** The lönebaserat utrymme is at most this many times the highest cash pay of the owner or a närstående (IL 57:16 third paragraph). */
 export const OWN_PAY_CAP_MULTIPLE = 50
 /** Interest is computed on the omkostnadsbelopp above this. */
 export const COST_BASIS_THRESHOLD = 100_000

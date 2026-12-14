@@ -148,7 +148,7 @@ export function k10Blankett(args: K10BlankettArgs): K10Blankett | null {
       }
     }
   }
-  // At most 50 times the owner's and närståendes cash pay (57:16 tredje stycket).
+  // At most 50 times the highest cash pay of the owner or a närstående (57:16 tredje stycket).
   wageSpace = Math.min(wageSpace, whole(OWN_PAY_CAP_MULTIPLE * Math.max(0, input.own_pay.amount)))
 
   // A. Gränsbelopp.
