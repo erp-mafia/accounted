@@ -8,13 +8,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/bookkeeping/entry-lines', () => ({ fetchEntryLines: vi.fn() }))
+vi.mock('@/lib/reports/trial-balance', () => ({ generateTrialBalance: vi.fn() }))
+vi.mock('@/lib/core/bookkeeping/period-service', () => ({ resolvePreviousFiscalPeriod: vi.fn() }))
 
 import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
+import { generateTrialBalance } from '@/lib/reports/trial-balance'
+import { resolvePreviousFiscalPeriod } from '@/lib/core/bookkeeping/period-service'
 import type { TrialBalanceRow } from '@/types'
 import { isShareSaleAccount, shareSaleRow, SHARE_SALE_ANSWERS } from '../share-sale-answers'
 import {
+  carryShareLossForward,
+  hasTaxedShareSale,
   ink2ShareSales,
   loadBookedShareSales,
+  loadShareLossBroughtForward,
   loadShareSalesForTax,
   shareSaleContextFrom,
   shareSaleTaxEffect,
@@ -349,7 +356,7 @@ describe('loadShareSalesForTax', () => {
 
   it('reads neither verifikat nor answers when no share-sale account moved', async () => {
     const supabase = supabaseWith({})
-    const result = await loadShareSalesForTax(supabase as never, 'company-1', { id: 'period-1' }, [tbRow('3001', 0, 1_000)], NO_CONTEXT)
+    const result = await loadShareSalesForTax(supabase as never, 'company-1', { id: 'period-1', period_start: '2026-01-01' }, [tbRow('3001', 0, 1_000)], NO_CONTEXT)
     expect(result).toEqual({ taxEffect: 0, shareSales: { sales: [], figures: [], lossNotDeducted: 0 }, unanswered: 0, warnings: [] })
     expect(supabase.from).not.toHaveBeenCalled()
   })
@@ -360,13 +367,66 @@ describe('loadShareSalesForTax', () => {
       line('8221', 0, 8_000, entry('e2')),
     ] as never)
     const supabase = supabaseWith({ e1: 'naringsbetingad' })
-    const result = await loadShareSalesForTax(supabase as never, 'company-1', { id: 'period-1' }, [tbRow('8221', 0, 58_000)], NO_CONTEXT)
+    const result = await loadShareSalesForTax(supabase as never, 'company-1', { id: 'period-1', period_start: '2026-01-01' }, [tbRow('8221', 0, 58_000)], NO_CONTEXT)
     expect(result.taxEffect).toBe(-50_000)
     expect(result.unanswered).toBe(1)
     expect(result.shareSales.sales.map((sale) => [sale.entryId, sale.answer])).toEqual([
       ['e1', 'naringsbetingad'],
       ['e2', null],
     ])
+  })
+})
+
+describe('the förlust earlier years did not deduct (IL 48 kap. 26 § tredje stycket)', () => {
+  const capital = (entryId: string, result: number) => ({ sale: sale(entryId, result), answer: 'kapitalplacering' as const })
+  function year(items: ReturnType<typeof capital>[], fieldValues: Record<string, number> = {}) {
+    return {
+      booked: booked(items.map((item) => item.sale)),
+      inputs: { shareSales: Object.fromEntries(items.map((item) => [item.sale.entryId, item.answer])), fieldValues },
+    }
+  }
+
+  it('follows SKV 294 "Exempel: Sparat avdrag" over two years', () => {
+    // Year 1: förlust 200 000 and vinst 120 000 on kapitalplaceringsaktier; 80 000 is saved.
+    const first = year([capital('e1', -200_000), capital('e2', 120_000)], { '7658': 120_000, '7757': 120_000 })
+    expect(carryShareLossForward([first])).toBe(80_000)
+    // Year 2: vinst 100 000; the saved 80 000 is deducted and 20 000 is taxed.
+    const second = ink2ShareSales(booked([sale('e3', 100_000)]), { e3: 'kapitalplacering' }, { '7658': 100_000 }, NO_CONTEXT, 80_000)
+    expect(second.shareSales.figures[1].proposal).toBe(80_000)
+    expect(second.rutor['7658'] - second.rutor['7757']).toBe(20_000)
+    expect(second.shareSales.lossNotDeducted).toBe(0)
+    expect(second.warnings.join(' ')).toContain('80000 kr förlust på delägarrätter som tidigare räkenskapsår i Accounted inte drog av')
+  })
+
+  it('passes the förlust on through a year without a taxed sale', () => {
+    const lossYear = year([capital('e1', -50_000)], { '7658': 0, '7757': 0 })
+    const quietYear = { booked: booked([]), inputs: { shareSales: {}, fieldValues: {} } }
+    expect(carryShareLossForward([lossYear, quietYear])).toBe(50_000)
+  })
+
+  it('asks for the brought-forward förlust only when a sale is taxed', () => {
+    const sales = booked([sale('e1', 10_000), sale('e2', 5_000)])
+    expect(hasTaxedShareSale(sales, { e1: 'naringsbetingad' })).toBe(false)
+    expect(hasTaxedShareSale(sales, { e1: 'naringsbetingad', e2: 'kapitalplacering' })).toBe(true)
+    expect(hasTaxedShareSale(sales, { e2: 'naringsbetingad_inom_ett_ar' })).toBe(true)
+  })
+
+  it('reads the earlier years from the oldest and stops at one that cannot be read', async () => {
+    const chain = {
+      select: vi.fn(() => chain),
+      eq: vi.fn(() => chain),
+      maybeSingle: vi.fn(async () => ({ data: { field_values: { '7658': 0, '7757': 0 }, share_sales: { e1: 'kapitalplacering' } }, error: null })),
+    }
+    const supabase = { rpc: vi.fn(async () => ({ data: [], error: null })), from: vi.fn(() => chain) }
+    vi.mocked(resolvePreviousFiscalPeriod)
+      .mockResolvedValueOnce({ id: 'p2025', period_start: '2025-01-01', period_end: '2025-12-31', previous_period_id: null } as never)
+      .mockRejectedValueOnce(new Error('boom'))
+    vi.mocked(generateTrialBalance).mockResolvedValue({ rows: [tbRow('8221', 30_000, 0)] } as never)
+    vi.mocked(fetchEntryLines).mockResolvedValue([line('8221', 30_000, 0, entry('e1'))] as never)
+
+    expect(await loadShareLossBroughtForward(supabase as never, 'company-1', { period_start: '2026-01-01' })).toBe(30_000)
+    expect(vi.mocked(resolvePreviousFiscalPeriod).mock.calls[0][2]).toEqual({ period_start: '2026-01-01', previous_period_id: null })
+    expect(vi.mocked(resolvePreviousFiscalPeriod).mock.calls[1][2]).toEqual({ period_start: '2025-01-01', previous_period_id: null })
   })
 })
 

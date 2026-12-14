@@ -32,7 +32,11 @@ vi.mock('@/lib/bokslut/tax-provision/tax-adjustment-service', () => ({
 // INK2S 4.7: the sales are read from journal lines, planted per test here.
 vi.mock('../share-sales', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../share-sales')>()
-  return { ...actual, loadBookedShareSales: vi.fn(async () => actual.NO_BOOKED_SHARE_SALES) }
+  return {
+    ...actual,
+    loadBookedShareSales: vi.fn(async () => actual.NO_BOOKED_SHARE_SALES),
+    loadShareLossBroughtForward: vi.fn(async () => 0),
+  }
 })
 
 vi.mock('../prior-year-deficit', async (importOriginal) => {
@@ -42,7 +46,7 @@ vi.mock('../prior-year-deficit', async (importOriginal) => {
 
 import { generateINK2Declaration } from '../ink2-engine'
 import { priorYearDeficit } from '../prior-year-deficit'
-import { loadBookedShareSales } from '../share-sales'
+import { loadBookedShareSales, loadShareLossBroughtForward } from '../share-sales'
 import { generateSRUSubmission } from '../sru-generator'
 import { validateInk2BlanketterSru } from '@/tests/sru-validators'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
@@ -1792,6 +1796,33 @@ describe('generateINK2Declaration: sales of shares (INK2S 4.7)', () => {
       ['7757', 0, 0],
     ])
     expect(sruOf(declaration).blanketterSru).toContain('#UPPGIFT 7658 45000')
+  })
+
+  it('adds the förlust earlier years did not deduct to the 4.7 f proposal of a taxed sale (IL 48 kap. 26 §)', async () => {
+    vi.mocked(loadShareLossBroughtForward).mockResolvedValueOnce(20_000)
+    const declaration = await generateINK2Declaration(
+      anySupabase(makeSupabase({ shareSales: { [SALE.entryId]: 'kapitalplacering' } })),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+    expect(loadShareLossBroughtForward).toHaveBeenCalledWith(
+      expect.anything(),
+      COMPANY_ID,
+      expect.objectContaining({ id: PERIOD_ID, period_start: '2025-01-01' }),
+    )
+    expect(declaration.shareSales.figures.map((f) => [f.code, f.proposal])).toEqual([
+      ['7658', 50_000],
+      ['7757', 20_000],
+    ])
+  })
+
+  it('reads no earlier years for a sale that is not taxed', async () => {
+    await generateINK2Declaration(
+      anySupabase(makeSupabase({ shareSales: { [SALE.entryId]: 'naringsbetingad' } })),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+    expect(loadShareLossBroughtForward).not.toHaveBeenCalled()
   })
 })
 
