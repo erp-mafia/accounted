@@ -1,0 +1,283 @@
+/**
+ * Where the Koncern page draws each card and line of the group map: owners
+ * above what they own, every owner's holdings side by side under it in a
+ * span of their own (so two groups never interleave), and one bent line per
+ * ownership link. Pure, so it is tested without a browser; the page only
+ * paints what this returns.
+ *
+ * The tree is laid out along each company's main owner (the largest share);
+ * a second owner's link is drawn to the same card on a line of its own, a
+ * little higher than the main owner's, so no two owners share a line. An
+ * owner that is nobody's main owner (a co-owner, a second shareholder) joins
+ * the top row last, on the free spot nearest above what it owns.
+ */
+
+export const CARD_W = 224
+export const CARD_H = 60
+const GAP_X = 40
+const ROOT_GAP = 80
+const ROW_STEP = CARD_H + 96
+/** The outline around a group: this far around its cards, and room for its label on the top edge. */
+const BAND_PAD = 24
+const BAND_LABEL = 20
+/** The main owner's line turns this far above the card it owns; each other owner's runs a track higher. */
+const BUS = 44
+const TRACK = 16
+/** The share sits this far above the card, on the line's last leg. */
+const LABEL_RISE = 22
+
+export interface LayoutNode {
+  key: string
+  name: string
+}
+
+export interface LayoutEdge {
+  key: string
+  owner: string
+  owned: string
+  /** Over 50 %: the owner is the parent and the band takes the child in. */
+  majority: boolean
+  /** The share, to pick a company's main owner; null when unknown. */
+  weight?: number | null
+}
+
+export interface PlacedNode {
+  key: string
+  x: number
+  y: number
+  level: number
+}
+
+export interface PlacedEdge {
+  key: string
+  /** Straight segments, each [x1, y1, x2, y2]. */
+  segments: Array<[number, number, number, number]>
+  /** Where the share label sits. */
+  label: { x: number; y: number }
+}
+
+export interface PlacedBand {
+  key: string
+  name: string
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export interface GroupMapLayout {
+  nodes: PlacedNode[]
+  edges: PlacedEdge[]
+  bands: PlacedBand[]
+  width: number
+  height: number
+}
+
+const byName = (names: Map<string, string>) => (a: string, b: string) => (names.get(a) ?? '').localeCompare(names.get(b) ?? '', 'sv')
+
+/** Each company's main owner: the largest known share, then the name. A link that would close a cycle is not a main link. */
+function mainOwners(nodes: readonly LayoutNode[], links: readonly LayoutEdge[]): Map<string, string> {
+  const names = new Map(nodes.map((n) => [n.key, n.name]))
+  const parent = new Map<string, string>()
+  const isAncestor = (candidate: string, of: string): boolean => {
+    let at: string | undefined = candidate
+    for (let i = 0; at !== undefined && i <= nodes.length; i++) {
+      if (at === of) return true
+      at = parent.get(at)
+    }
+    return false
+  }
+  for (const n of nodes) {
+    const incoming = links
+      .filter((e) => e.owned === n.key)
+      .sort((a, b) => (b.weight ?? -1) - (a.weight ?? -1) || byName(names)(a.owner, b.owner))
+    for (const e of incoming) {
+      if (!isAncestor(e.owner, n.key)) {
+        parent.set(n.key, e.owner)
+        break
+      }
+    }
+  }
+  return parent
+}
+
+export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[]): GroupMapLayout {
+  const known = new Set(nodes.map((n) => n.key))
+  const names = new Map(nodes.map((n) => [n.key, n.name]))
+  const links = edges.filter((e) => known.has(e.owner) && known.has(e.owned) && e.owner !== e.owned)
+  const parent = mainOwners(nodes, links)
+
+  const children = new Map<string, string[]>()
+  for (const [child, p] of parent) children.set(p, [...(children.get(p) ?? []), child])
+  const weightOf = (owner: string, owned: string) => links.find((e) => e.owner === owner && e.owned === owned)?.weight ?? -1
+  for (const [p, list] of children) list.sort((a, b) => weightOf(p, b) - weightOf(p, a) || byName(names)(a, b))
+
+  // Roots: owners first (they head the map), then companies nobody owns. A co-owner waits until the rest is placed.
+  const coOwner = (k: string) => !parent.has(k) && !children.has(k) && links.some((e) => e.owner === k)
+  const roots = nodes
+    .map((n) => n.key)
+    .filter((k) => !parent.has(k) && !coOwner(k))
+    .sort((a, b) => Number(children.has(b)) - Number(children.has(a)) || byName(names)(a, b))
+
+  const width = new Map<string, number>()
+  const measure = (k: string): number => {
+    const kids = children.get(k) ?? []
+    const span = kids.reduce((sum, c, i) => sum + measure(c) + (i > 0 ? GAP_X : 0), 0)
+    const w = Math.max(CARD_W, span)
+    width.set(k, w)
+    return w
+  }
+  roots.forEach(measure)
+
+  const top = BAND_LABEL + BAND_PAD + 12
+  const x = new Map<string, number>()
+  const level = new Map<string, number>()
+  const place = (k: string, left: number, depth: number) => {
+    level.set(k, depth)
+    const kids = children.get(k) ?? []
+    if (kids.length === 0) {
+      x.set(k, left + (width.get(k)! - CARD_W) / 2)
+      return
+    }
+    const span = kids.reduce((sum, c, i) => sum + width.get(c)! + (i > 0 ? GAP_X : 0), 0)
+    let at = left + (width.get(k)! - span) / 2
+    for (const c of kids) {
+      place(c, at, depth + 1)
+      at += width.get(c)! + GAP_X
+    }
+    const first = x.get(kids[0]!)!
+    const last = x.get(kids[kids.length - 1]!)!
+    x.set(k, (first + last) / 2)
+  }
+  let left = 0
+  for (const r of roots) {
+    place(r, left, 0)
+    left += width.get(r)! + ROOT_GAP
+  }
+
+  // A group: a parent company and what it owns over 50 %, down the chain.
+  const majorityChildren = new Map<string, string[]>()
+  for (const e of links) if (e.majority) majorityChildren.set(e.owner, [...(majorityChildren.get(e.owner) ?? []), e.owned])
+  const ownedByMajority = new Set(links.filter((e) => e.majority).map((e) => e.owned))
+  const groups: Array<{ key: string; members: Set<string>; x1: number; y1: number; x2: number; y2: number }> = []
+  for (const n of nodes) {
+    if (!majorityChildren.has(n.key) || ownedByMajority.has(n.key) || !level.has(n.key)) continue
+    const members = new Set<string>([n.key])
+    const queue = [n.key]
+    while (queue.length > 0) {
+      for (const child of majorityChildren.get(queue.shift()!) ?? []) {
+        if (!members.has(child) && level.has(child)) {
+          members.add(child)
+          queue.push(child)
+        }
+      }
+    }
+    const ks = [...members]
+    groups.push({
+      key: n.key,
+      members,
+      x1: Math.min(...ks.map((k) => x.get(k)!)) - BAND_PAD,
+      y1: top + Math.min(...ks.map((k) => level.get(k)!)) * ROW_STEP - BAND_PAD - BAND_LABEL,
+      x2: Math.max(...ks.map((k) => x.get(k)!)) + CARD_W + BAND_PAD,
+      y2: top + Math.max(...ks.map((k) => level.get(k)!)) * ROW_STEP + CARD_H + BAND_PAD,
+    })
+  }
+
+  // Each co-owner joins the top row, with the people and companies that head the map, on the free
+  // spot nearest above what it owns: never inside a group's outline, and never where its line down
+  // would run behind a card on the rows between.
+  const coOwners = nodes
+    .map((n) => n.key)
+    .filter(coOwner)
+    .map((k) => {
+      const owned = links.filter((e) => e.owner === k && level.has(e.owned)).map((e) => e.owned)
+      const lvl = owned.length > 0 ? Math.min(...owned.map((o) => level.get(o)!)) : 1
+      const near = owned.filter((o) => level.get(o) === lvl).map((o) => x.get(o)!)
+      return { k, lvl, want: near.length > 0 ? near.reduce((a, b) => a + b, 0) / near.length : left }
+    })
+    .sort((a, b) => a.want - b.want || byName(names)(a.k, b.k))
+  const free = (cx: number, lvl: number) => {
+    for (const [k, l] of level) {
+      if (l === 0 && Math.abs(x.get(k)! - cx) < CARD_W + GAP_X) return false
+      // The line runs down from the card's middle through the rows above what it owns.
+      if (l > 0 && l < lvl && Math.abs(x.get(k)! + CARD_W / 2 - (cx + CARD_W / 2)) < CARD_W / 2 + 12) return false
+    }
+    return !groups.some((g) => cx < g.x2 + GAP_X / 2 && cx + CARD_W > g.x1 - GAP_X / 2 && top < g.y2 && top + CARD_H > g.y1)
+  }
+  const step = (CARD_W + GAP_X) / 4
+  for (const c of coOwners) {
+    let spot = left
+    for (let i = 0; i < 400; i++) {
+      if (free(c.want + i * step, c.lvl)) { spot = c.want + i * step; break }
+      if (free(c.want - i * step, c.lvl)) { spot = c.want - i * step; break }
+    }
+    x.set(c.k, spot)
+    level.set(c.k, 0)
+  }
+
+  const placed: PlacedNode[] = nodes.map((n) => ({ key: n.key, x: Math.round(x.get(n.key)!), y: top + level.get(n.key)! * ROW_STEP, level: level.get(n.key)! }))
+  const at = new Map(placed.map((p) => [p.key, p]))
+
+  // Incoming links share the child's top edge, spread in the order of their owners.
+  const incoming = new Map<string, LayoutEdge[]>()
+  for (const e of links) incoming.set(e.owned, [...(incoming.get(e.owned) ?? []), e])
+  for (const list of incoming.values()) list.sort((a, b) => at.get(a.owner)!.x - at.get(b.owner)!.x)
+
+  // Every owner that is not a company's main owner gets a track of its own in that row. The one
+  // that reaches farthest runs lowest, so the shorter lines pass over it instead of crossing it.
+  const track = new Map<string, number>()
+  const others = new Map<number, Map<string, number>>()
+  for (const e of links) {
+    if (parent.get(e.owned) === e.owner) continue
+    const row = at.get(e.owned)!.level
+    const reach = Math.abs(at.get(e.owner)!.x - at.get(e.owned)!.x)
+    const owners = others.get(row) ?? new Map<string, number>()
+    owners.set(e.owner, Math.max(owners.get(e.owner) ?? 0, reach))
+    others.set(row, owners)
+  }
+  for (const [row, owners] of others) {
+    ;[...owners].sort((a, b) => b[1] - a[1]).forEach(([owner], i) => track.set(`${row}:${owner}`, i + 1))
+  }
+
+  const placedEdges: PlacedEdge[] = links.map((e) => {
+    const o = at.get(e.owner)!
+    const c = at.get(e.owned)!
+    const list = incoming.get(e.owned)!
+    const entryX = Math.round(c.x + (CARD_W * (list.indexOf(e) + 1)) / (list.length + 1))
+    const startX = Math.round(o.x + CARD_W / 2)
+    const startY = o.y + CARD_H
+    if (c.y <= o.y) {
+      return { key: e.key, segments: [[startX, startY, entryX, c.y]], label: { x: (startX + entryX) / 2, y: (startY + c.y) / 2 } }
+    }
+    const lane = track.get(`${c.level}:${e.owner}`) ?? 0
+    const midY = Math.max(startY + 8, c.y - BUS - lane * TRACK)
+    const segments: Array<[number, number, number, number]> = [
+      [startX, startY, startX, midY],
+      [startX, midY, entryX, midY],
+      [entryX, midY, entryX, c.y],
+    ]
+    return { key: e.key, segments: segments.filter(([x1, y1, x2, y2]) => x1 !== x2 || y1 !== y2), label: { x: entryX, y: c.y - LABEL_RISE } }
+  })
+
+  // A group's outline is drawn only when no other card falls inside it.
+  const bands: PlacedBand[] = []
+  for (const g of groups) {
+    const stranger = placed.some((p) => !g.members.has(p.key) && p.x < g.x2 && p.x + CARD_W > g.x1 && p.y < g.y2 && p.y + CARD_H > g.y1)
+    if (!stranger) bands.push({ key: g.key, name: names.get(g.key) ?? '', x: Math.round(g.x1), y: g.y1, w: Math.round(g.x2 - g.x1), h: g.y2 - g.y1 })
+  }
+
+  const shift = -Math.min(0, ...bands.map((b) => b.x), ...placed.map((p) => p.x))
+  const maxLevel = Math.max(0, ...placed.map((p) => p.level))
+  const right = Math.max(CARD_W, ...placed.map((p) => p.x + CARD_W), ...bands.map((b) => b.x + b.w))
+  return {
+    nodes: placed.map((p) => ({ ...p, x: p.x + shift })),
+    edges: placedEdges.map((e) => ({
+      ...e,
+      segments: e.segments.map(([a, b, c, d]) => [a + shift, b, c + shift, d] as [number, number, number, number]),
+      label: { x: e.label.x + shift, y: e.label.y },
+    })),
+    bands: bands.map((b) => ({ ...b, x: b.x + shift })),
+    width: right + shift,
+    height: top + maxLevel * ROW_STEP + CARD_H + BAND_PAD + 2,
+  }
+}

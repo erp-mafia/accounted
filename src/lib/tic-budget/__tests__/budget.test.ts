@@ -71,7 +71,7 @@ describe('ticBudgetCaps', () => {
     expect({ total, onboardingReserve, purpose }).toEqual({
       total: 3000,
       onboardingReserve: 500,
-      purpose: { onboarding_lookup: null, refresh: 1000, mcp_lookup: 700, profile: 200, other: 200 },
+      purpose: { onboarding_lookup: null, refresh: 1000, mcp_lookup: 700, profile: 200, group_tree: 400, other: 200 },
     })
   })
 
@@ -113,6 +113,15 @@ describe('reserveTicCall', () => {
       p_subject: null,
       p_subject_day_cap: null,
     })
+  })
+
+  it('gives the group map its ownership-tree cap', async () => {
+    const { client, rpc } = clientWith({ data: { ok: true } })
+    await reserveTicCall({ purpose: 'group_tree' }, client, NOW)
+    expect(rpc).toHaveBeenCalledWith(
+      'reserve_external_call',
+      expect.objectContaining({ p_purpose: 'group_tree', p_purpose_cap: 400, p_total_cap: 2500 }),
+    )
   })
 
   it('gives onboarding lookup the whole total (the reserve is its own)', async () => {
