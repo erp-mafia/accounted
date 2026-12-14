@@ -1,7 +1,7 @@
 'use client'
 
 import { UUID_RE } from '@/lib/invariants/uuid'
-import { useState, useEffect, useMemo, useRef, useCallback, type ComponentProps } from 'react'
+import { useState, useEffect, useMemo, useRef, useCallback, useSyncExternalStore, type ComponentProps } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -141,6 +141,12 @@ import { mutate as globalMutate } from 'swr'
 import { rowProposal, type SuggestedTemplate } from '@/lib/transactions/category-suggestions'
 import { readIsFresh, type AssistantRead } from '@/lib/agent/categorize/read-shape'
 import { reviewRequired, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
+import {
+  advanceSuggestionReach,
+  nextSuggestionBatch,
+  suggestionReachMarker,
+  SUGGESTION_FIRST_REACH,
+} from '@/lib/transactions/suggestion-batches'
 import { activationFor, isPersonChoice, rememberReviewChoice, reviewChoiceFor, type ReviewChoice, type ReviewChoices } from '@/lib/transactions/review-choice'
 
 /**
@@ -155,6 +161,23 @@ function revalidateUnderlag(transactionId: string): Promise<unknown> {
 /** Rows warmed per pass, taken from the top of the list only: a screenful, never the backlog. */
 const ASSISTANT_WARM_LIMIT = 8
 const ASSISTANT_WARM_WINDOW = 30
+
+/** Whether the tab is in front (useSyncExternalStore): background reads wait while it is not. */
+function subscribeTabVisibility(onChange: () => void): () => void {
+  document.addEventListener('visibilitychange', onChange)
+  return () => document.removeEventListener('visibilitychange', onChange)
+}
+const tabIsVisible = () => document.visibilityState === 'visible'
+const tabVisibleOnServer = () => true
+
+/** What POST /api/transactions/suggest-categories answers for a batch of rows. */
+interface SuggestCategoriesAnswer {
+  template_suggestions?: Record<string, SuggestedTemplate[]>
+  assistant_reads?: Record<string, AssistantRead>
+  direct_booking?: DirectBookingSettings
+  salary_payouts?: Record<string, SalaryRunPayout>
+  salary_runs_to_book?: Record<string, SalaryRunToBook>
+}
 import { isImportedTransaction } from '@/lib/transactions/origin'
 import { HISTORY_FILTER_PARAM, historyFilterFromParam } from '@/lib/transactions/history-filter'
 import { computeJeUnderlagStatus, type JeUnderlagStatus } from '@/lib/transactions/underlag-status'
@@ -391,6 +414,15 @@ export default function TransactionsPage() {
   // Rows already sent to the assistant this session (per company), so a
   // landing read never re-triggers the sweep below.
   const warmedReadsRef = useRef<{ companyId: string | null; ids: Set<string> }>({ companyId: null, ids: new Set() })
+  // The proposals above are asked for a batch at a time (the batch effect
+  // further down): the rows already answered, so each is asked for once; how
+  // far down the shown list the asking reaches; the scope whose asking
+  // stopped on a failed batch; and the batch in flight. All of it belongs to
+  // one company: the company switch drops it with the answers.
+  const [suggestionsAsked, setSuggestionsAsked] = useState<ReadonlySet<string>>(() => new Set())
+  const [suggestionReach, setSuggestionReach] = useState(SUGGESTION_FIRST_REACH)
+  const [suggestionsStoppedIn, setSuggestionsStoppedIn] = useState<string | null>(null)
+  const suggestionRunRef = useRef<{ scope: string; controller: AbortController } | null>(null)
   const [processingId, setProcessingId] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState('')
 
@@ -710,7 +742,7 @@ export default function TransactionsPage() {
   // The top suggestion (counterparty template, then keyword/MCC)
   // stands in the Kategori cell so the person sees what Bokför will do
   // before clicking anything. Suggestions arrive with the list
-  // (fetchCategorySuggestions), so nothing is computed on click.
+  // (the suggestion batches), so nothing is computed on click.
   // The booking the person set in the review, while it stands, comes before
   // every proposal: the row wears it and Bokför opens the review on it.
   const rowProposalFor = (tx: TransactionWithInvoice): SuggestedTemplate | undefined =>
@@ -1659,28 +1691,6 @@ export default function TransactionsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyId, warmKey, canAskAssistant])
 
-  async function fetchCategorySuggestions(txIds: string[]) {
-    if (txIds.length === 0) return
-    try {
-      const response = await fetch('/api/transactions/suggest-categories', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ transaction_ids: txIds }),
-      })
-      if (!response.ok) throw new Error('Failed to fetch suggestions')
-      const data = await response.json()
-      if (data.template_suggestions) {
-        setTemplateSuggestions(data.template_suggestions)
-      }
-      if (data.salary_payouts) setSalaryPayouts(data.salary_payouts as Record<string, SalaryRunPayout>)
-      if (data.salary_runs_to_book) setSalaryRunsToBook(data.salary_runs_to_book as Record<string, SalaryRunToBook>)
-      if (data.direct_booking) setDirectBooking(data.direct_booking as DirectBookingSettings)
-      if (data.assistant_reads) Object.assign(assistantReadsRef.current, data.assistant_reads)
-    } catch {
-      // Non-critical
-    }
-  }
-
   // The initial fetch waits for the app-wide year to restore. Fetching at
   // mount used to race the restore: an unscoped fetch painted the list, the
   // restore re-created fetchTransactions and re-ran this effect with a second
@@ -1725,6 +1735,18 @@ export default function TransactionsPage() {
     pagedCountRef.current = 0
     fetchGenerationRef.current++
     skvFetchSeqRef.current++
+    // The same boundary for the suggestions: the batch in flight is cancelled
+    // here, before its answer can land, and the answers, the company's
+    // one-click switch and the asking start over for the new company.
+    suggestionRunRef.current?.controller.abort()
+    suggestionRunRef.current = null
+    setTemplateSuggestions({})
+    setSalaryPayouts({})
+    setSalaryRunsToBook({})
+    setDirectBooking(null)
+    setSuggestionsAsked(new Set())
+    setSuggestionReach(SUGGESTION_FIRST_REACH)
+    setSuggestionsStoppedIn(null)
   }
 
   // Fetch the page whenever the scope changes (mount, company switch, period
@@ -1851,17 +1873,109 @@ export default function TransactionsPage() {
     }
   }, [highlightId, mode, openMatchOnHighlight, skvRows, sourceFilter, transactions])
 
-  // Auto-fetch suggestions when transactions load
+  // Suggestions for the unbooked bank rows the list shows, in the order it
+  // shows them (lib/transactions/suggestion-batches.ts): one batch of the
+  // route's size at a time, each row once per company, only within the reach,
+  // never while the tab is hidden, and no further batch in a scope after a
+  // failed one (the rows answered so far keep their suggestions). Every
+  // answer is merged into what is there.
+  const suggestionShownIds = useMemo(
+    () => inboxItems.flatMap((item) => (item.source === 'bank' && !exitingIds.has(item.data.id) ? [item.data.id] : [])),
+    [exitingIds, inboxItems],
+  )
+  const suggestionBatchKey = useMemo(
+    () => nextSuggestionBatch(suggestionShownIds, suggestionsAsked, suggestionReach).join(','),
+    [suggestionReach, suggestionShownIds, suggestionsAsked],
+  )
+  // A batch belongs to the company, year and account the list showed when it
+  // was asked: a change of any of them cancels it, so its answer is never
+  // written under another. A search or a sort keeps the scope.
+  const suggestionScope = `${companyId ?? ''}|${periodBounds ? `${periodBounds.start}:${periodBounds.end}` : 'all'}|${effectiveSourceFilter}`
+  const tabVisible = useSyncExternalStore(subscribeTabVisibility, tabIsVisible, tabVisibleOnServer)
   useEffect(() => {
-    const uncatIds = transactions
-      .filter((t) => t.is_business === null)
-      .map((t) => t.id)
-      .slice(0, 50)
-    if (uncatIds.length > 0) {
-      fetchCategorySuggestions(uncatIds)
+    const running = suggestionRunRef.current
+    if (running && running.scope !== suggestionScope) {
+      running.controller.abort()
+      suggestionRunRef.current = null
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [transactions.length])
+    // One batch in flight: its answer changes the asked set, which runs this
+    // again for the next one, read from the list as it stands then.
+    if (suggestionRunRef.current) return
+    if (!companyId || !tabVisible || !suggestionBatchKey || suggestionsStoppedIn === suggestionScope) return
+    const ids = suggestionBatchKey.split(',')
+    const scope = suggestionScope
+    const controller = new AbortController()
+    suggestionRunRef.current = { scope, controller }
+    void (async () => {
+      let answer: SuggestCategoriesAnswer | null = null
+      try {
+        const response = await fetch('/api/transactions/suggest-categories', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ transaction_ids: ids }),
+          signal: controller.signal,
+        })
+        if (response.ok) answer = (await response.json()) as SuggestCategoriesAnswer
+      } catch {
+        // Cancelled, or the network failed: told apart below.
+      }
+      if (controller.signal.aborted) return
+      suggestionRunRef.current = null
+      if (!answer) {
+        // Non-critical: the list books without a suggestion. Not asked again
+        // in this scope, so a failing route is never called in a loop.
+        setSuggestionsStoppedIn(scope)
+        return
+      }
+      const data = answer
+      if (data.template_suggestions) setTemplateSuggestions((prev) => ({ ...prev, ...data.template_suggestions }))
+      if (data.salary_payouts) setSalaryPayouts((prev) => ({ ...prev, ...data.salary_payouts }))
+      if (data.salary_runs_to_book) setSalaryRunsToBook((prev) => ({ ...prev, ...data.salary_runs_to_book }))
+      if (data.direct_booking) setDirectBooking(data.direct_booking)
+      if (data.assistant_reads) Object.assign(assistantReadsRef.current, data.assistant_reads)
+      setSuggestionsAsked((prev) => {
+        const next = new Set(prev)
+        for (const id of ids) next.add(id)
+        return next
+      })
+    })()
+  }, [companyId, suggestionBatchKey, suggestionScope, suggestionsStoppedIn, tabVisible])
+  // Leaving the page cancels the batch in flight.
+  useEffect(() => {
+    const run = suggestionRunRef
+    return () => {
+      run.current?.controller.abort()
+      run.current = null
+    }
+  }, [])
+  // The reach moves a batch further for each batch whose first row is on
+  // screen or above it (advanceSuggestionReach). Read on any scroll (the
+  // page panel scrolls, not the window), at most once a frame, and once when
+  // the list, the reach or the view changes.
+  useEffect(() => {
+    if (!suggestionReachMarker(suggestionShownIds, suggestionReach)) return
+    const reach = suggestionReach
+    const shown = suggestionShownIds
+    const reached = (rowId: string) => {
+      const row = document.querySelector(`[data-tx-id="${rowId}"]`)
+      return !!row && row.getBoundingClientRect().top < window.innerHeight
+    }
+    let frame = 0
+    const check = () => {
+      frame = 0
+      const next = advanceSuggestionReach(shown, reach, reached)
+      if (next !== reach) setSuggestionReach((current) => (current === reach ? next : current))
+    }
+    const onScroll = () => {
+      if (!frame) frame = window.requestAnimationFrame(check)
+    }
+    onScroll()
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    return () => {
+      document.removeEventListener('scroll', onScroll, { capture: true })
+      if (frame) window.cancelAnimationFrame(frame)
+    }
+  }, [mode, suggestionReach, suggestionShownIds])
 
   const handleCategorize: CategorizeHandler = async (id, isBusiness, category, vatTreatment, accountOverride, templateId, inboxItemId, dimensions, vatAmount) => {
     const outcome = await runCategorize({ id, isBusiness, category, vatTreatment, accountOverride, templateId, inboxItemId, dimensions, vatAmount, confirmNoMatch: false })

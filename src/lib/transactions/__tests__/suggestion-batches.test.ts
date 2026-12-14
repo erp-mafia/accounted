@@ -1,0 +1,129 @@
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  advanceSuggestionReach,
+  nextSuggestionBatch,
+  suggestionReachMarker,
+  SUGGESTION_BATCH_SIZE,
+  SUGGESTION_FIRST_REACH,
+} from '../suggestion-batches'
+
+const ids = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `tx-${from + i}`)
+
+describe('nextSuggestionBatch', () => {
+  it('asks for the first rows of the list, in its order, one batch at most', () => {
+    const shown = ids(400)
+    expect(nextSuggestionBatch(shown, new Set(), SUGGESTION_FIRST_REACH)).toEqual(ids(SUGGESTION_BATCH_SIZE))
+  })
+
+  it('skips the rows already asked for, so a row is asked for once', () => {
+    const shown = ids(400)
+    const asked = new Set(ids(SUGGESTION_BATCH_SIZE))
+    expect(nextSuggestionBatch(shown, asked, SUGGESTION_FIRST_REACH)).toEqual(ids(SUGGESTION_BATCH_SIZE, SUGGESTION_BATCH_SIZE))
+    // A row past the 50th: the old list asked for the first 50 and left it blank.
+    expect(nextSuggestionBatch(shown, asked, SUGGESTION_FIRST_REACH)).toContain('tx-75')
+  })
+
+  it('stops at the reach, and asks for nothing once the reach is answered', () => {
+    const shown = ids(400)
+    const asked = new Set(ids(SUGGESTION_FIRST_REACH))
+    expect(nextSuggestionBatch(shown, asked, SUGGESTION_FIRST_REACH)).toEqual([])
+    expect(nextSuggestionBatch(shown, asked, SUGGESTION_FIRST_REACH + SUGGESTION_BATCH_SIZE)).toEqual(
+      ids(SUGGESTION_BATCH_SIZE, SUGGESTION_FIRST_REACH),
+    )
+  })
+
+  it('asks first for the rows the reach took in last, where the person is after a jump', () => {
+    const shown = ids(1000)
+    const asked = new Set(ids(SUGGESTION_FIRST_REACH))
+    const reach = 600
+    expect(nextSuggestionBatch(shown, asked, reach)).toEqual(ids(SUGGESTION_BATCH_SIZE, reach - SUGGESTION_FIRST_REACH))
+    // Once those are answered, the rows above them, from the top.
+    const near = new Set([...asked, ...ids(SUGGESTION_FIRST_REACH, reach - SUGGESTION_FIRST_REACH)])
+    expect(nextSuggestionBatch(shown, near, reach)).toEqual(ids(SUGGESTION_BATCH_SIZE, SUGGESTION_FIRST_REACH))
+  })
+
+  it('fills a batch with rows that moved within the reach when answered rows left the list', () => {
+    const shown = ['a', 'b', 'c', 'd']
+    expect(nextSuggestionBatch(shown, new Set(['a', 'c']), 3)).toEqual(['b'])
+    expect(nextSuggestionBatch(['b', 'd'], new Set(['a', 'c']), 3)).toEqual(['b', 'd'])
+  })
+})
+
+describe('suggestionReachMarker', () => {
+  it('names no row when the reach covers the list', () => {
+    expect(suggestionReachMarker(ids(SUGGESTION_FIRST_REACH), SUGGESTION_FIRST_REACH)).toBeNull()
+    expect(suggestionReachMarker(ids(10), SUGGESTION_FIRST_REACH)).toBeNull()
+  })
+
+  it("names the first row of the reach's last batch, a batch ahead of the reach's end", () => {
+    const shown = ids(400)
+    expect(suggestionReachMarker(shown, SUGGESTION_FIRST_REACH)).toBe(`tx-${SUGGESTION_FIRST_REACH - SUGGESTION_BATCH_SIZE}`)
+    expect(suggestionReachMarker(shown, SUGGESTION_FIRST_REACH + SUGGESTION_BATCH_SIZE)).toBe(`tx-${SUGGESTION_FIRST_REACH}`)
+  })
+})
+
+describe('advanceSuggestionReach', () => {
+  const shown = ids(1000)
+
+  it('keeps the reach while its marker is below the screen', () => {
+    expect(advanceSuggestionReach(shown, SUGGESTION_FIRST_REACH, () => false)).toBe(SUGGESTION_FIRST_REACH)
+  })
+
+  it('moves a batch further when the marker comes on screen', () => {
+    const onScreen = new Set([`tx-${SUGGESTION_FIRST_REACH - SUGGESTION_BATCH_SIZE}`])
+    expect(advanceSuggestionReach(shown, SUGGESTION_FIRST_REACH, (id) => onScreen.has(id))).toBe(
+      SUGGESTION_FIRST_REACH + SUGGESTION_BATCH_SIZE,
+    )
+  })
+
+  it('moves past every marker a jump went by, in one step', () => {
+    // Rows up to tx-620 are on screen or above it.
+    const reached = (id: string) => Number(id.slice(3)) <= 620
+    expect(advanceSuggestionReach(shown, SUGGESTION_FIRST_REACH, reached)).toBe(700)
+  })
+
+  it('stops at the end of the list', () => {
+    expect(advanceSuggestionReach(ids(120), SUGGESTION_FIRST_REACH, () => true)).toBe(SUGGESTION_FIRST_REACH + SUGGESTION_BATCH_SIZE)
+  })
+})
+
+describe('Bankrader asks for suggestions in batches', () => {
+  const root = join(__dirname, '../../../..')
+  const page = readFileSync(join(root, 'src/app/(dashboard)/transactions/page.tsx'), 'utf8')
+  const route = readFileSync(join(root, 'src/app/api/transactions/suggest-categories/route.ts'), 'utf8')
+
+  it('the route reads the batch size the page asks in', () => {
+    expect(route).toContain('transaction_ids.slice(0, SUGGESTION_BATCH_SIZE)')
+    expect(page).toContain('nextSuggestionBatch(suggestionShownIds, suggestionsAsked, suggestionReach)')
+    expect(page).not.toMatch(/\.slice\(0, 50\)/)
+  })
+
+  it('merges every answer into what is there instead of replacing it', () => {
+    expect(page).toContain('setTemplateSuggestions((prev) => ({ ...prev, ...data.template_suggestions }))')
+    expect(page).toContain('setSalaryPayouts((prev) => ({ ...prev, ...data.salary_payouts }))')
+    expect(page).toContain('setSalaryRunsToBook((prev) => ({ ...prev, ...data.salary_runs_to_book }))')
+    expect(page).not.toMatch(/setTemplateSuggestions\(data\./)
+    expect(page).not.toMatch(/setSalaryPayouts\(data\./)
+    expect(page).not.toMatch(/setSalaryRunsToBook\(data\./)
+  })
+
+  it('keeps one batch in flight, cancellable, and stops a scope on a failed one', () => {
+    expect(page).toContain('if (suggestionRunRef.current) return')
+    expect(page).toContain('signal: controller.signal')
+    expect(page).toContain('if (controller.signal.aborted) return')
+    expect(page).toContain('setSuggestionsStoppedIn(scope)')
+    expect(page).toContain('suggestionsStoppedIn === suggestionScope')
+    expect(page).toContain('!tabVisible')
+  })
+
+  it('cancels the batch in flight at the company switch, with the rest of the page state', () => {
+    const block = page.slice(page.indexOf('if (scopeCompanyId !== companyId) {'))
+    const body = block.slice(0, block.indexOf('\n  }\n'))
+    expect(body).toContain('suggestionRunRef.current?.controller.abort()')
+    expect(body).toContain('setTemplateSuggestions({})')
+    expect(body).toContain('setDirectBooking(null)')
+    expect(body).toContain('setSuggestionsAsked(new Set())')
+  })
+})

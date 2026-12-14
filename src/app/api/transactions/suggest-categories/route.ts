@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { proposeForTransactions } from '@/lib/transactions/propose'
 import { findSalaryRunPayouts, type SalaryRunPayout, type SalaryRunToBook } from '@/lib/transactions/salary-run-payouts'
+import { SUGGESTION_BATCH_SIZE } from '@/lib/transactions/suggestion-batches'
 import type { Transaction } from '@/types'
 import { toError } from '@/lib/errors/to-error'
 
@@ -10,7 +11,9 @@ import { toError } from '@/lib/errors/to-error'
  * The booking proposals for a batch of transactions (lib/transactions/propose.ts),
  * keyed by transaction id, plus the assistant's fresh stored reads and the
  * company's one-click switch the page decides a row's Bokför with
- * (reviewRequired, lib/transactions/direct-booking.ts). Batch size limited to 50.
+ * (reviewRequired, lib/transactions/direct-booking.ts). At most
+ * SUGGESTION_BATCH_SIZE rows a call (lib/transactions/suggestion-batches.ts,
+ * the size Bankrader asks in).
  *
  * `salary_payouts` names the rows a booked salary run already pays out, with
  * the run's verifikat (lib/transactions/salary-run-payouts.ts, the matcher
@@ -29,7 +32,7 @@ export const POST = withRouteContext(
       return NextResponse.json({ error: 'transaction_ids is required' }, { status: 400 })
     }
 
-    const ids = transaction_ids.slice(0, 50)
+    const ids = transaction_ids.slice(0, SUGGESTION_BATCH_SIZE)
 
     const { data: transactions, error: txError } = await supabase
       .from('transactions')
