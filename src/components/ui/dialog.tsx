@@ -5,6 +5,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { useTranslations } from "next-intl"
 import { XMarkIcon } from '@/components/icons'
 import { Button } from "@/components/ui/button"
+import { focusPastHelpTrigger } from "@/components/ui/dialog-keyboard"
 import { useKeyboardFit } from "@/components/ui/visual-viewport"
 import { cn } from "@/lib/utils"
 
@@ -70,13 +71,21 @@ DialogContent.displayName = DialogPrimitive.Content.displayName
 const DialogPanel = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   DialogContentProps
->(({ className, children, onInteractOutside, size = "form", style, ...props }, ref) => {
+>(({ className, children, onInteractOutside, onOpenAutoFocus, size = "form", style, ...props }, ref) => {
   const fit = useKeyboardFit(style)
   return (
     <DialogPrimitive.Content
       ref={ref}
       style={fit.style}
       data-keyboard-fit={fit.fitted ? "" : undefined}
+      // Radix focuses the first tabbable on open, which in a dialog with a
+      // help "?" after its title (convention 7) is the "?": the focus starts
+      // on the first field instead. A dialog that picks its own opening
+      // focus (prevents the event) keeps it.
+      onOpenAutoFocus={(event) => {
+        onOpenAutoFocus?.(event)
+        if (!event.defaultPrevented) focusPastHelpTrigger(event)
+      }}
       // Companion overlays (AccountCombobox's dropdown, HelpPopover panels)
       // are portaled to document.body so this content's overflow-y-auto can
       // never clip them. DOM-wise that puts them OUTSIDE the dialog, so Radix
