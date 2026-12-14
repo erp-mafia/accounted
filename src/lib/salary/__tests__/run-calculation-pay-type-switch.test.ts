@@ -19,6 +19,7 @@ import { clearTaxTableCache } from '../tax-tables'
 import { createPayrollFakeDb, type Row } from './payroll-fake-db'
 import { draftRun, employee, line, PAYROLL_CONFIG_2026, rosterRow, skatteverketFetch } from './payroll-fixtures'
 import { runSalaryCalculation } from '../run-calculation'
+import { deletePayslipLine } from '../payslip-lines'
 
 const C = 'company-switch'
 const NOVEMBER = 'run-2026-11'
@@ -172,6 +173,36 @@ describe('runSalaryCalculation: a hand-typed base-salary row when the pay type c
       if (result.ok) return
       expect(JSON.stringify(result.details)).toContain('Anna')
       expect(JSON.stringify(result.details)).toContain(typed.description as string)
+    })
+  }
+
+  // The payslip's own Grundlön or Timlön row is how the switch tells the
+  // typed row from the display. Deleted through the line command first, the
+  // switch would take the typed row over without a word.
+  for (const { name, seed } of cases) {
+    it(`${name}: the payslip's own display row cannot be deleted first, so the switch still refuses by name`, async () => {
+      const s = seed()
+      const typed = s.seed.salary_line_items.find((li) => li.id === 'li-hand')!
+      const today = s.seed.employees[0]
+      const runRow = s.seed.salary_run_employees[0]
+      const db = createPayrollFakeDb(s.seed)
+      // While the employee is still paid as the run row says, through the line command.
+      db.edit('employees', 'emp-anna', { salary_type: runRow.salary_type, hourly_rate: 200 })
+      const deleted = await deletePayslipLine(db.supabase, { companyId: C, salaryRunId: NOVEMBER, lineId: 'li-base' })
+      // Then the move to the other pay type, and the calculation.
+      db.edit('employees', 'emp-anna', { salary_type: today.salary_type, hourly_rate: today.hourly_rate })
+      const result = await runSalaryCalculation({
+        supabase: db.supabase,
+        companyId: C,
+        salaryRunId: NOVEMBER,
+        log: createLogger('test/run-calculation-pay-type-switch'),
+        requestId: 'req_pay_type_switch',
+      })
+      const lines = db.rows('salary_line_items').filter((li) => li.salary_run_employee_id === s.sreId)
+
+      expect(lines.find((li) => li.id === 'li-hand')).toMatchObject({ item_type: typed.item_type, amount: typed.amount })
+      expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'pay_type_swap_takes_over_line', salary_line_item_ids: ['li-hand'] } })
+      expect(deleted).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'item_type' } })
     })
   }
 })

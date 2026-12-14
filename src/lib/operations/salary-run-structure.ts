@@ -623,6 +623,7 @@ export const salaryRunsLinesDelete = defineOperation({
       'A salary_line_item_id from another run answers SALARY_LINE_NOT_FOUND. The ids are in gnubok_get_payslip (line_items[].salary_line_item_id).',
       'A line the calculation derives (absence, Övertid 50/100 % and OB rows, förmån and recurring-line rows, the engine\'s semesterersättning and öresavrundning rows) answers SALARY_LINE_CALCULATED: the next calculation would bring it back. Change the source: gnubok_delete_absence, gnubok_set_worked_days, the förmån or the recurring line. On a run created with external_pay_lines no förmån or recurring-line row is derived, so only the öresavrundning row and, under sammalöneregeln, the semesterlön for rörliga lönedelar paid after the semesterår or with the final pay are the calculation\'s; every other line was sent and is deleted like a manual one.',
       'Deleting an utlägg line that gnubok_attach_salary_expense_claims added leaves the claim open: attach it again or repay it another way.',
+      'On an ordinary run the payslip\'s own Grundlön or Timlön line (the base type of its pay type) answers VALIDATION_ERROR with details.reason own_base_salary_row_kept: it shows the base pay the run prices from this run\'s salary or hours and pays nothing itself. Set those with gnubok_set_run_salary. A Grundlön or Timlön line of the other base type, pay on top, is deleted as before.',
       'Recalculate the run afterwards (gnubok_calculate_salary_run).',
     ],
     example: {
@@ -645,7 +646,7 @@ export const salaryRunsLinesDelete = defineOperation({
     salary_line_item_id: z.string().uuid(),
     deleted: z.literal(true),
   }),
-  errorCodes: ['SALARY_RUN_NOT_FOUND', 'SALARY_RUN_LINE_NOT_DRAFT', 'SALARY_LINE_NOT_FOUND', 'SALARY_LINE_CALCULATED'],
+  errorCodes: ['SALARY_RUN_NOT_FOUND', 'SALARY_RUN_LINE_NOT_DRAFT', 'SALARY_LINE_NOT_FOUND', 'SALARY_LINE_CALCULATED', 'VALIDATION_ERROR'],
   mcp: {
     name: 'gnubok_delete_payslip_line',
     title: 'Delete Payslip Line',

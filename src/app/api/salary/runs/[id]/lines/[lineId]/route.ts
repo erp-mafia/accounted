@@ -60,7 +60,7 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string; lineId: s
       lineId,
     })
 
-    if (!result.ok) return errorResponse(result.code)
+    if (!result.ok) return errorResponse(result.code, result.details)
     return NextResponse.json({ data: { deleted: true } })
   },
   { requireWrite: true, uuidParams: { id: 'SALARY_RUN_NOT_FOUND', lineId: 'SALARY_LINE_NOT_FOUND' } },
