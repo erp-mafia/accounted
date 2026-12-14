@@ -5,10 +5,12 @@
  *   - by source number: the same content is present, other content a conflict;
  *     a posted copy still decides on its own;
  *   - by date and lines: the source system's own reversal, dated as the
- *     company's storno, is a possible duplicate of that storno, and a voucher
- *     without a number like the reversed copy a possible duplicate of it;
+ *     company's storno or as the voucher it reversed, is a possible duplicate
+ *     of that storno, and a voucher without a number like the reversed copy a
+ *     possible duplicate of it;
  *   - a copy reversed by the undo of its own batch counts for nothing, nor does
- *     that undo's storno: an undone append can be made again;
+ *     that undo's storno, also while the undo is paused: an undone append can
+ *     be made again. A copy the company reversed before the undo still counts;
  *   - another program's file reads none of it.
  *
  * Everything runs in one transaction that is rolled back.
@@ -101,10 +103,11 @@ async function undo(batch: string) {
 
 /**
  * The company's own storno of a booked verifikat, as reverseEntry writes it:
- * a posted storno on the original's date with the lines turned, and the
- * original reversed by it. Booked in series S. Returns the storno's voucher.
+ * a posted storno on the original's date (or `date`) with the lines turned,
+ * and the original reversed by it. Booked in series S. Returns the storno's
+ * voucher.
  */
-async function stornoByCompany(series: string, number: number): Promise<string> {
+async function stornoByCompany(series: string, number: number, date?: string): Promise<string> {
   await client.query('RESET ROLE')
   const { rows: [original] } = await client.query(
     `SELECT id, entry_date FROM public.journal_entries WHERE company_id = $1 AND fiscal_period_id = $2
@@ -116,7 +119,7 @@ async function stornoByCompany(series: string, number: number): Promise<string> 
   await client.query(`INSERT INTO public.journal_entries(id, user_id, company_id, fiscal_period_id, voucher_series,
       voucher_number, entry_date, description, source_type, reverses_id, status)
     VALUES($1, $2, $3, $4, 'S', $5, $6, 'Storno: Synthetic voucher', 'storno', $7, 'draft')`,
-  [storno, actor, company, period, next, original.entry_date, original.id])
+  [storno, actor, company, period, next, date ?? original.entry_date, original.id])
   await client.query(`INSERT INTO public.journal_entry_lines(journal_entry_id, account_number, account_id, debit_amount,
       credit_amount, currency, sort_order)
     SELECT $1, account_number, account_id, credit_amount, debit_amount, currency, sort_order
@@ -196,6 +199,19 @@ describe('sie_append_plan: a voucher the company reversed itself is not booked a
     ])).toEqual([[0, 'present', 'A1'], [1, 'possible_duplicate', storno], [2, 'possible_duplicate', 'A1']])
   })
 
+  it('holds the source system\'s reversal dated as the voucher when the storno carries another date', async () => {
+    const storno = await stornoByCompany('A', 1, '2026-03-20')
+    expect(await plan('Fortnox', [
+      entry({ ordinal: 0, batch: PREVIEW, sourceSeries: 'A', sourceNumber: 1 }),
+      // Dated like A1, as a source system dates its annulment of A1.
+      entry({ ordinal: 1, batch: PREVIEW, sourceSeries: 'A', sourceNumber: 9, reversed: true }),
+      // Dated like the storno.
+      entry({ ordinal: 2, batch: PREVIEW, sourceSeries: 'A', sourceNumber: 10, date: '2026-03-20', reversed: true }),
+      // Neither date: booked.
+      entry({ ordinal: 3, batch: PREVIEW, sourceSeries: 'A', sourceNumber: 11, date: '2026-03-25', reversed: true }),
+    ])).toEqual([[0, 'present', 'A1'], [1, 'possible_duplicate', storno], [2, 'possible_duplicate', storno], [3, 'new', null]])
+  })
+
   it('lets a posted copy decide when the year holds one beside the reversed copy', async () => {
     await stornoByCompany('A', 1)
     // An append that booked a changed A1 after the storno, as A3.
@@ -229,5 +245,37 @@ describe('sie_append_plan: an undone append can be made again', () => {
       entry({ ordinal: 1, batch: PREVIEW, sourceId: 'B#5', date: '2026-03-09', amount: 700 }),
       entry({ ordinal: 2, batch: PREVIEW, sourceId: 'B#6', date: '2026-03-09', amount: 700, reversed: true }),
     ])).toEqual([[0, 'new', null], [1, 'new', null], [2, 'new', null]])
+  })
+
+  it('still counts a copy the company reversed before the undo', async () => {
+    // A7 and A8, booked as A3 and A4; the company reverses A3, then the append is undone.
+    const appended = await append('b'.repeat(64), (batch) => [
+      entry({ ordinal: 0, batch, sourceSeries: 'A', sourceNumber: 7, date: '2026-03-09', amount: 700 }),
+      entry({ ordinal: 1, batch, sourceSeries: 'A', sourceNumber: 8, date: '2026-03-10', amount: 800 }),
+    ])
+    await stornoByCompany('A', 3)
+    await undo(appended)
+    expect(await plan('Fortnox', [
+      entry({ ordinal: 0, batch: PREVIEW, sourceSeries: 'A', sourceNumber: 7, date: '2026-03-09', amount: 700 }),
+      entry({ ordinal: 1, batch: PREVIEW, sourceSeries: 'A', sourceNumber: 8, date: '2026-03-10', amount: 800 }),
+    ])).toEqual([[0, 'present', 'A3'], [1, 'new', null]])
+  })
+
+  it('reads the copies an undo reversed as its own while the undo is paused', async () => {
+    const appended = await append('b'.repeat(64), (batch) => [
+      entry({ ordinal: 0, batch, sourceSeries: 'A', sourceNumber: 7, date: '2026-03-09', amount: 700 }),
+      entry({ ordinal: 1, batch, sourceSeries: 'A', sourceNumber: 8, date: '2026-03-10', amount: 800 }),
+    ])
+    await client.query('SELECT public.request_sie_import_undo($1,$2,$3)', [company, appended, actor])
+    const attempt = await claim(appended)
+    // One chunk reverses both and records its receipt; the job then stalls with its phase still undo.
+    await client.query('SELECT public.undo_sie_import_chunk($1,$2,$3,$4)', [company, appended, worker, attempt])
+    await client.query('RESET ROLE')
+    await client.query(`UPDATE public.sie_imports SET job_state = 'paused' WHERE id = $1`, [appended])
+    await asServiceRole()
+    expect(await plan('Fortnox', [
+      entry({ ordinal: 0, batch: PREVIEW, sourceSeries: 'A', sourceNumber: 7, date: '2026-03-09', amount: 700 }),
+      entry({ ordinal: 1, batch: PREVIEW, sourceSeries: 'A', sourceNumber: 8, date: '2026-03-10', amount: 800 }),
+    ])).toEqual([[0, 'new', null], [1, 'new', null]])
   })
 })
