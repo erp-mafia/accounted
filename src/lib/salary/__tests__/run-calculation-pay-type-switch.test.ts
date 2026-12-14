@@ -19,7 +19,8 @@ import { clearTaxTableCache } from '../tax-tables'
 import { createPayrollFakeDb, type Row } from './payroll-fake-db'
 import { draftRun, employee, line, PAYROLL_CONFIG_2026, rosterRow, skatteverketFetch } from './payroll-fixtures'
 import { runSalaryCalculation } from '../run-calculation'
-import { deletePayslipLine } from '../payslip-lines'
+import { createPayslipLine, deletePayslipLine } from '../payslip-lines'
+import { addEmployeeToRun } from '../run-employees'
 
 const C = 'company-switch'
 const NOVEMBER = 'run-2026-11'
@@ -205,4 +206,88 @@ describe('runSalaryCalculation: a hand-typed base-salary row when the pay type c
       expect(deleted).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'item_type' } })
     })
   }
+
+  // Nor is a payslip ever left without that row: an employee added to the
+  // run whose Grundlön row could not be written is not on the run, and the
+  // add can be made again.
+  it('an add whose Grundlön row could not be written leaves no payslip, so the switch still refuses by name', async () => {
+    const s = monthlyToHourly([workedDay('2026-11-02', 8), workedDay('2026-11-03', 8)])
+    let seedFails = true
+    const db = createPayrollFakeDb(
+      {
+        ...s.seed,
+        employees: [employee(C, 'emp-anna', { first_name: 'Anna', monthly_salary: 42000 })],
+        salary_run_employees: [],
+        salary_line_items: [],
+      },
+      {
+        failOn: ({ table, op }) => {
+          if (!(seedFails && table === 'salary_line_items' && op === 'insert')) return false
+          seedFails = false
+          return true
+        },
+      },
+    )
+    const add = () => addEmployeeToRun(db.supabase, { companyId: C, salaryRunId: NOVEMBER, employeeId: 'emp-anna' })
+
+    expect(await add()).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
+    expect(db.rows('salary_run_employees')).toEqual([])
+    const added = await add()
+    expect(added.ok).toBe(true)
+    // Mertid typed on top while she is paid monthly, then the move to hourly pay.
+    const mertid = await createPayslipLine(db.supabase, {
+      companyId: C,
+      salaryRunId: NOVEMBER,
+      target: { employeeId: 'emp-anna' },
+      input: { item_type: 'hourly_salary', description: 'Mertid', quantity: 10, unit_price: 200, amount: 2000, sort_order: 10 },
+    })
+    if (!mertid.ok) throw new Error(`Mertid refused: ${mertid.code}`)
+    db.edit('employees', 'emp-anna', { salary_type: 'hourly', monthly_salary: 0, hourly_rate: 200 })
+    const result = await runSalaryCalculation({
+      supabase: db.supabase,
+      companyId: C,
+      salaryRunId: NOVEMBER,
+      log: createLogger('test/run-calculation-pay-type-switch'),
+      requestId: 'req_pay_type_switch',
+    })
+
+    expect(db.rows('salary_line_items').find((li) => li.description === 'Mertid')).toMatchObject({ item_type: 'hourly_salary', amount: 2000 })
+    expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'pay_type_swap_takes_over_line', salary_line_item_ids: [mertid.data.id] } })
+  })
+
+  it('keeps the payslip and a line another command added to it while the add was failing', async () => {
+    const s = monthlyToHourly([])
+    let concurrent: Promise<unknown> | null = null
+    const db = createPayrollFakeDb(
+      {
+        ...s.seed,
+        employees: [employee(C, 'emp-anna', { first_name: 'Anna', monthly_salary: 42000 })],
+        salary_run_employees: [],
+        salary_line_items: [],
+      },
+      {
+        // The add's Grundlön row fails...
+        failOn: ({ table, op, values }) =>
+          table === 'salary_line_items' && op === 'insert' && (values as Row).description === 'Grundlön',
+        // ...after another request has added Mertid to the payslip the add just wrote.
+        beforeStatement: async ({ table, op }) => {
+          if (table !== 'salary_line_items' || op !== 'insert' || concurrent) return
+          concurrent = createPayslipLine(db.supabase, {
+            companyId: C,
+            salaryRunId: NOVEMBER,
+            target: { employeeId: 'emp-anna' },
+            input: { item_type: 'hourly_salary', description: 'Mertid', quantity: 10, unit_price: 200, amount: 2000, sort_order: 10 },
+          })
+          await concurrent
+        },
+      },
+    )
+
+    const added = await addEmployeeToRun(db.supabase, { companyId: C, salaryRunId: NOVEMBER, employeeId: 'emp-anna' })
+
+    expect(added).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
+    expect(await concurrent).toMatchObject({ ok: true })
+    expect(db.rows('salary_run_employees')).toHaveLength(1)
+    expect(db.rows('salary_line_items')).toEqual([expect.objectContaining({ description: 'Mertid', amount: 2000 })])
+  })
 })
