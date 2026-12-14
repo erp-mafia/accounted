@@ -184,6 +184,7 @@ import { computeJeUnderlagStatus, type JeUnderlagStatus } from '@/lib/transactio
 import { countUnderlagForJournalEntries } from '@/lib/core/documents/underlag-counts'
 import { withLivePointer } from '@/lib/transactions/is-booked'
 import { isWithinBounds, resolvePeriodBounds } from '@/lib/transactions/period-filter'
+import { bankRowMatchesSearch, rowSearchQuery, skattekontoRowMatchesSearch } from '@/lib/transactions/row-search'
 import { bankRowInSource, countInboxScope, skattekontoInSource } from '@/lib/transactions/inbox-scope'
 
 // Every list fetch embeds the junction so a row split over several verifikat
@@ -1081,21 +1082,14 @@ export default function TransactionsPage() {
   // filter by the EFFECTIVE source, never the raw wanted one.
   const inboxItems = useMemo<InboxItem[]>(() => {
     const items: InboxItem[] = []
-    const query = searchTerm.trim().toLowerCase()
+    const query = rowSearchQuery(searchTerm)
     if (effectiveSourceFilter !== 'skatteverket') {
       for (const tx of uncategorizedTransactions) {
         // The refetch already narrows state server-side; this check makes the
         // filter correct immediately on change, before the refetch lands.
         if (!isWithinBounds(tx.date, periodBounds)) continue
         if (!bankRowInSource(tx.cash_account_id, effectiveSourceFilter)) continue
-        if (
-          query &&
-          !tx.description?.toLowerCase().includes(query) &&
-          !tx.date.includes(query) &&
-          !String(tx.amount).includes(query)
-        ) {
-          continue
-        }
+        if (!bankRowMatchesSearch(tx, query)) continue
         items.push({ source: 'bank', date: tx.date, amount: tx.amount, data: tx })
       }
     }
@@ -1109,14 +1103,7 @@ export default function TransactionsPage() {
         if (!isOpenSkattekontoRow(r, skvOpeningDate) && !exitingIds.has(r.id)) continue
         // SKV rows live client-side only, so the period filter applies here.
         if (!isWithinBounds(r.transaktionsdatum, periodBounds)) continue
-        if (
-          query &&
-          !r.transaktionstext?.toLowerCase().includes(query) &&
-          !r.transaktionsdatum.includes(query) &&
-          !String(r.belopp_skatteverket).includes(query)
-        ) {
-          continue
-        }
+        if (!skattekontoRowMatchesSearch(r, query)) continue
         items.push({ source: 'skatteverket', date: r.transaktionsdatum, amount: r.belopp_skatteverket, data: r })
       }
     }
@@ -1462,14 +1449,15 @@ export default function TransactionsPage() {
     }
   }, [companyId])
 
-  async function loadMoreTransactions() {
-    if (!companyId) return
+  // True when a page landed and more remain: "Sök i alla" pages on while it is.
+  async function loadMoreTransactions(): Promise<boolean> {
+    if (!companyId) return false
     // The window in state was paged in another sort (its refetch has not
     // landed): load the first window of the new sort instead of appending.
     const windowSort = windowSortRef.current
     if (windowSort && (windowSort.column !== txSort.column || windowSort.direction !== txSort.direction)) {
       await fetchTransactions(false)
-      return
+      return false
     }
     // Claims the generation: a scope change mid-request discards this page
     // instead of appending old-scope rows and corrupting the paging offsets.
@@ -1496,10 +1484,10 @@ export default function TransactionsPage() {
       }
       const { data: txData, error: txError } = await pageQuery.range(offset, offset + PAGE_SIZE - 1)
 
-      if (fetchGenerationRef.current !== generation) return
+      if (fetchGenerationRef.current !== generation) return false
       if (txError || !txData) {
         setLoadMoreFailed(true)
-        return
+        return false
       }
 
       const pageRows = (txData as TransactionWithInvoice[]).map(withLivePointer)
@@ -1512,7 +1500,7 @@ export default function TransactionsPage() {
 
       // Same staleness rule after the enrichment await: a newer fetch has
       // already reset the offsets.
-      if (fetchGenerationRef.current !== generation) return
+      if (fetchGenerationRef.current !== generation) return false
 
       // The offsets move only once the page is sure to land, so a failed
       // read or enrichment leaves "Ladda fler" asking for the same page.
@@ -1539,10 +1527,36 @@ export default function TransactionsPage() {
         const prevIds = new Set(prev.map((t) => t.id))
         return [...prev, ...newTransactions.filter((t) => !prevIds.has(t.id))]
       })
+      return txData.length >= PAGE_SIZE
     } catch {
       if (fetchGenerationRef.current === generation) setLoadMoreFailed(true)
+      return false
     } finally {
       setIsLoadingMore(false)
+    }
+  }
+
+  // "Sök i alla": a search in Alla reads only the rows loaded so far, so this
+  // pages the window to its end, one page after the other. A failed page, a
+  // newer fetch (company, year or sort change, a refresh) or leaving the page
+  // ends the run; what landed stays.
+  const [isLoadingAll, setIsLoadingAll] = useState(false)
+  const loadAllRunRef = useRef(0)
+  useEffect(() => {
+    const runs = loadAllRunRef
+    return () => {
+      runs.current++
+    }
+  }, [])
+  async function loadAllTransactions() {
+    const run = ++loadAllRunRef.current
+    setIsLoadingAll(true)
+    try {
+      while (run === loadAllRunRef.current && (await loadMoreTransactions())) {
+        // The next page.
+      }
+    } finally {
+      if (run === loadAllRunRef.current) setIsLoadingAll(false)
     }
   }
 
@@ -5136,6 +5150,8 @@ export default function TransactionsPage() {
           isLoadingMore={isLoadingMore}
           loadMoreFailed={loadMoreFailed}
           onLoadMore={loadMoreTransactions}
+          onLoadAll={loadAllTransactions}
+          isLoadingAll={isLoadingAll}
           giroCounterpartyFor={giroCounterpartyFor}
         />
       )}
