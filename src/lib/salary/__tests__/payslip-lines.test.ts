@@ -13,7 +13,11 @@ import {
   createPayslipLine,
   updatePayslipLine,
   deletePayslipLine,
+  OWN_BASE_SALARY_ROW_KEPT,
+  OWN_HOURLY_SALARY_ROW_KEPT_MESSAGE,
+  OWN_MONTHLY_SALARY_ROW_KEPT_MESSAGE,
 } from '@/lib/salary/payslip-lines'
+import { invalidateRunCalculation } from '@/lib/salary/invalidate-calculation'
 import { GIVEN_VACATION_DEDUCTION_MESSAGE } from '@/lib/salary/external-pay-lines'
 import { payslipLineFlags } from '@/lib/salary/line-item-roles'
 import { TEXT_ROW_RETYPE_MESSAGE, VACATION_ROW_MESSAGE, ZERO_AMOUNT_MESSAGE } from '@/lib/salary/text-rows'
@@ -330,6 +334,95 @@ describe('deletePayslipLine', () => {
       lineId: LINE_ID,
     })
     expect(result).toEqual({ ok: false, code: 'SALARY_LINE_NOT_FOUND' })
+  })
+})
+
+describe("the payslip's own Grundlön or Timlön row stays", () => {
+  const OWN_ROW = { ...EXISTING_LINE, item_type: 'monthly_salary', description: 'Grundlön', amount: 42000, account_number: null }
+
+  it.each([
+    ['the Grundlön row of a monthly payslip', 'monthly_salary', 'monthly', OWN_MONTHLY_SALARY_ROW_KEPT_MESSAGE],
+    ['the Timlön row of an hourly payslip', 'hourly_salary', 'hourly', OWN_HOURLY_SALARY_ROW_KEPT_MESSAGE],
+  ])('refuses deleting %s, on a dry run too, and neither deletes nor clears the calculation', async (_label, itemType, salaryType, message) => {
+    for (const dryRun of [true, false]) {
+      mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+      mock.enqueue({ data: { ...OWN_ROW, item_type: itemType } })
+      mock.enqueue({ data: { salary_type: salaryType } })
+      const result = await deletePayslipLine(supabase, { companyId: COMPANY_ID, salaryRunId: RUN_ID, lineId: LINE_ID, dryRun })
+      expect(result).toEqual({
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        details: { reason: OWN_BASE_SALARY_ROW_KEPT, field: 'item_type', message: message.sv, message_en: message.en },
+      })
+    }
+    expect(mock.findCalls('salary_run_employees', 'eq')).toContainEqual(['id', SRE_ID])
+    expect(mock.findCalls('salary_line_items', 'delete')).toHaveLength(0)
+    expect(vi.mocked(invalidateRunCalculation)).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a Timlön row typed as mertid on a monthly payslip', 'hourly_salary', 'monthly'],
+    ['a Grundlön row typed as a fixed sum on top of hourly pay', 'monthly_salary', 'hourly'],
+  ])('deletes %s: pay on top, not the display', async (_label, itemType, salaryType) => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: { ...OWN_ROW, item_type: itemType, description: 'Tillägg', amount: 2000 } })
+    mock.enqueue({ data: { salary_type: salaryType } })
+    mock.enqueue({ data: null })
+    const result = await deletePayslipLine(supabase, { companyId: COMPANY_ID, salaryRunId: RUN_ID, lineId: LINE_ID })
+    expect(result.ok).toBe(true)
+    expect(mock.findCalls('salary_line_items', 'delete')).toHaveLength(1)
+  })
+
+  it('deletes a Grundlön row on a run whose pay lines are given: a sent line', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft', external_pay_lines: true } })
+    mock.enqueue({ data: OWN_ROW })
+    mock.enqueue({ data: null })
+    const result = await deletePayslipLine(supabase, { companyId: COMPANY_ID, salaryRunId: RUN_ID, lineId: LINE_ID })
+    expect(result.ok).toBe(true)
+    expect(mock.findCalls('salary_line_items', 'delete')).toHaveLength(1)
+    const fromCalls = (mock.supabase.from as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])
+    expect(fromCalls).not.toContain('salary_run_employees')
+  })
+
+  it('refuses changing the type of the Grundlön row of a monthly payslip, and writes nothing', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: OWN_ROW })
+    mock.enqueue({ data: { salary_type: 'monthly' } })
+    const result = await updatePayslipLine(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      lineId: LINE_ID,
+      patch: { item_type: 'other' },
+    })
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      details: { reason: OWN_BASE_SALARY_ROW_KEPT, field: 'item_type', message: OWN_MONTHLY_SALARY_ROW_KEPT_MESSAGE.sv },
+    })
+    expect(mock.findCalls('salary_line_items', 'update')).toHaveLength(0)
+  })
+
+  it.each([
+    // Grundlön on an hourly payslip is pay on top, which a new row may be; the row itself is the display.
+    ['the Timlön row of an hourly payslip into Grundlön', 'hourly_salary', 'hourly', 'monthly_salary', OWN_HOURLY_SALARY_ROW_KEPT_MESSAGE],
+    // The run row still monthly, the employee paid by the hour since: the swap will take this row away.
+    ['the Grundlön row of a monthly payslip into Timlön', 'monthly_salary', 'monthly', 'hourly_salary', OWN_MONTHLY_SALARY_ROW_KEPT_MESSAGE],
+  ])('refuses changing %s by its own reason, and writes nothing', async (_label, itemType, salaryType, target, message) => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'draft' } })
+    mock.enqueue({ data: { ...OWN_ROW, item_type: itemType } })
+    mock.enqueue({ data: { salary_type: salaryType } })
+    const result = await updatePayslipLine(supabase, {
+      companyId: COMPANY_ID,
+      salaryRunId: RUN_ID,
+      lineId: LINE_ID,
+      patch: { item_type: target as 'monthly_salary' | 'hourly_salary' },
+    })
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      details: { reason: OWN_BASE_SALARY_ROW_KEPT, message: message.sv },
+    })
+    expect(mock.findCalls('salary_line_items', 'update')).toHaveLength(0)
   })
 })
 
