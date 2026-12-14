@@ -28,7 +28,7 @@ import {
   type SwappedPayslipRow,
 } from '@/lib/salary/base-salary-line'
 import { calculationClearedColumn, invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
-import { baseSalaryLineType, payslipLineFlags, pricedPayType } from '@/lib/salary/line-item-roles'
+import { baseSalaryLineType, payslipLineFlags, pricedPayType, pricedRateAndDegree } from '@/lib/salary/line-item-roles'
 import { onlyOpenRuns, runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
 import { lateDayReaderRunIds, lateDaysCarriedTo } from '@/lib/salary/late-days'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
@@ -341,9 +341,10 @@ export async function setRunEmployeeSalary(
 
   const { data: sre, error: sreError } = await supabase
     .from('salary_run_employees')
-    .select(
-      'id, employee_id, salary_type, employment_degree, monthly_salary, hours_worked, employee:employees(salary_type, employment_type)',
-    )
+    // Every column, so the read needs none that may not exist yet: the code
+    // can reach production before migration 20261214221000 adds
+    // priced_hourly_rate and priced_employment_degree.
+    .select('*, employee:employees(salary_type, employment_type, employment_degree)')
     .eq('salary_run_id', args.salaryRunId)
     .eq('employee_id', args.employeeId)
     .eq('company_id', args.companyId)
@@ -367,8 +368,17 @@ export async function setRunEmployeeSalary(
     employment_degree: number
     monthly_salary: number
     hours_worked: number | null
-    employee?: { salary_type?: string | null; employment_type?: string | null } | null
+    priced_hourly_rate?: number | null
+    priced_employment_degree?: number | null
+    employee?: { salary_type?: string | null; employment_type?: string | null; employment_degree?: number | null } | null
   }
+  // The rate and degree the calculation prices the row on, as the display
+  // lines below show them: on a correction the paid payslip's saved ones.
+  const pricedWith = (employeeHourlyRate: number | null) =>
+    pricedRateAndDegree(gate.data, row, {
+      hourly_rate: employeeHourlyRate,
+      employment_degree: Number(row.employee?.employment_degree ?? row.employment_degree),
+    })
 
   // The run is a draft (gated above), and the calculation prices the
   // employee's LIVE pay type: the row's salary_type is only the snapshot
@@ -460,7 +470,7 @@ export async function setRunEmployeeSalary(
     if (empError) {
       return { ok: false, code: 'INTERNAL_ERROR', details: { message: empError.message } }
     }
-    hourlyRate = (employee as { hourly_rate: number | null } | null)?.hourly_rate ?? null
+    hourlyRate = pricedWith((employee as { hourly_rate: number | null } | null)?.hourly_rate ?? null).hourlyRate
     // Without a rate the calculation refuses the row anyway; accepting the
     // hours here would write a zero Timlön line and report success.
     if (hourlyRate === null || !Number.isFinite(Number(hourlyRate))) {
@@ -472,7 +482,7 @@ export async function setRunEmployeeSalary(
     salary_run_employee_id: row.id,
     employee_id: row.employee_id,
     salary_type: salaryType,
-    employment_degree: row.employment_degree,
+    employment_degree: pricedWith(null).employmentDegree,
     previous_monthly_salary: row.monthly_salary,
     monthly_salary: monthly,
     previous_hours_worked: row.hours_worked,
@@ -573,7 +583,7 @@ export async function setRunEmployeeSalary(
   // and reporting failure for an applied change is worse than a briefly stale
   // display row (matches the pre-refactor route behavior).
   if (hasMonthly) {
-    const baseAmount = roundOre(monthly * (row.employment_degree / 100))
+    const baseAmount = roundOre(monthly * (data.employment_degree / 100))
     await whileRunOpen(
       supabase
         .from('salary_line_items')

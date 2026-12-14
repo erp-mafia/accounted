@@ -280,6 +280,7 @@ registerEndpoint({
     'Run POST /calculate afterwards: gross, tax and totals reflect the new salary only after recalculation.',
     'On an ordinary run, do NOT edit the monthly_salary line item instead: recalculation rebuilds base salary lines from this per-run value.',
     'monthly_salary is for a monthly-paid employee: for an hourly one it returns 400 SALARY_RUN_SALARY_FIELD_MISMATCH (details.salary_type). On a correction run the payslip keeps the salary type the corrected month was paid on, whatever the employee has today.',
+    'employment_degree in the answer is the degree the run prices the payslip at: the employee\'s today on an ordinary run, and on a correction the degree the paid run\'s calculation saved, else the employee\'s today.',
     'A run created with external_pay_lines pays the Grundlön or Timlön lines it was sent, so this returns 409 SALARY_RUN_PAY_LINES_GIVEN: change that line through the lines endpoints instead.',
   ],
   example: {
