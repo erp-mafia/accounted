@@ -93,6 +93,7 @@
 */10 * * * *        curl -sf -H "Authorization: Bearer ${CRON_SECRET}" ${APP_URL}/api/reports/ledger-account-days/build/cron
 */5 * * * *         curl -sf -H "Authorization: Bearer ${CRON_SECRET}" ${APP_URL}/api/supplier-invoices/attest-mail/cron
 15 6 * * *          curl -sf -H "Authorization: Bearer ${CRON_SECRET}" ${APP_URL}/api/supplier-invoices/attest-mail/follow-up/cron
+40 6 * * 1-5        curl -sf -H "Authorization: Bearer ${CRON_SECRET}" ${APP_URL}/api/salary/employee-reports/waiting-mail/cron
 7-59/10 * * * *     curl -sf -H "Authorization: Bearer ${CRON_SECRET}" ${APP_URL}/api/health/cron-runs/cron
 23 * * * *          curl -sf -H "Authorization: Bearer ${CRON_SECRET}" ${APP_URL}/api/commitments/group-map/prefetch/cron
 
