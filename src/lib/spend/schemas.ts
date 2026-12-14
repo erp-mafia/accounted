@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { accountNumberSchema } from '@/lib/invariants/zod'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
+import { SPEND_REPRESENTATION_NAME_LENGTH_MAX, SPEND_REPRESENTATION_NAMES_MAX, SPEND_REPRESENTATION_PARTICIPANTS_MAX } from './limits'
 import { spendSettingsPatchSchema } from './settings'
 
 /** Request contracts of the dashboard's spend routes (the operations declare their own, the same rules). */
@@ -28,10 +29,46 @@ export const SpendItemsQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).optional(),
 })
 
+/** Representation: everyone who took part, the company's own people included. */
+export const representationParticipantsSchema = z.number().int().min(0).max(SPEND_REPRESENTATION_PARTICIPANTS_MAX)
+
+/** Representation: the names of those who ate beyond the attendees the provider sent and the card holder. */
+export const representationNamesSchema = z.array(z.string().trim().min(1).max(SPEND_REPRESENTATION_NAME_LENGTH_MAX)).max(SPEND_REPRESENTATION_NAMES_MAX)
+
+export const SpendItemQuerySchema = z.object({
+  // The proposal for another head count, or as a meal at a representation, before a person confirms them.
+  // Digits only: an empty value is no head count, never 0.
+  representation_participants: z
+    .string()
+    .regex(/^\d{1,4}$/)
+    .transform(Number)
+    .pipe(representationParticipantsSchema)
+    .optional(),
+  confirm_representation_meal: z
+    .enum(['true', 'false'])
+    .transform((value) => value === 'true')
+    .optional(),
+  // One name per line; empty lines are no names.
+  representation_participant_names: z
+    .string()
+    .max(SPEND_REPRESENTATION_NAMES_MAX * (SPEND_REPRESENTATION_NAME_LENGTH_MAX + 1))
+    .transform((value) => value.split('\n').map((name) => name.trim()).filter(Boolean))
+    .pipe(representationNamesSchema)
+    .optional(),
+  confirm_separate_occasion: z
+    .enum(['true', 'false'])
+    .transform((value) => value === 'true')
+    .optional(),
+})
+
 export const SpendBookBodySchema = z.object({
   expected_raw_sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   acknowledge_review: z.boolean().optional(),
   debit_account: accountNumberSchema.optional(),
+  representation_participants: representationParticipantsSchema.optional(),
+  confirm_representation_meal: z.boolean().optional(),
+  representation_participant_names: representationNamesSchema.optional(),
+  confirm_separate_occasion: z.boolean().optional(),
 })
 
 export const SpendBookManyBodySchema = z.object({

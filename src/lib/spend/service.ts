@@ -21,8 +21,17 @@ import {
   type SpendConnectDeps,
 } from './connect-client'
 import { linkedEntryCancelled } from './claims'
-import { buildSpendItemEntry, evaluateSpendExpense, spendItemDescription, type SpendReason } from './evaluate'
+import {
+  buildSpendItemEntry,
+  evaluateSpendExpense,
+  spendItemDescription,
+  spendRepresentationJson,
+  type SpendReason,
+  type SpendReasonCode,
+  type SpendRepresentationJson,
+} from './evaluate'
 import { readSpendItemLinkState, type SpendItemLinkState } from './link-entry'
+import { sameDayRepresentation } from './representation-occasion'
 import { loadSpendCompanyContext } from './master-data'
 import {
   applySpendSettingsPatch,
@@ -811,6 +820,14 @@ export interface SpendItemDetail {
   proposal: { lines: ReturnType<typeof buildSpendItemEntry>['lines'] }
   reasons: SpendReason[]
   /**
+   * Representation with Swedish VAT whose deduction Kortköp computes: the
+   * head count the proposal used (the one asked for, else the attendees the
+   * provider sent), whether the meal is confirmed, and the part of the VAT
+   * deductible. Null when the expense has none, or the rule cannot compute
+   * it (then reasons say why it is held).
+   */
+  representation: SpendRepresentationJson | null
+  /**
    * Whether a verifikat booked by hand may close the expense, and the
    * verifikat it is linked to now (lib/spend/link-entry.ts). Null when it
    * could not be read: the expense still reads, without the link offer.
@@ -818,7 +835,28 @@ export interface SpendItemDetail {
   link: SpendItemLinkState | null
 }
 
-export async function getSpendItem(ctx: OperationContext, input: { item_id: string }): Promise<OperationOutcome<SpendItemDetail>> {
+/** What a person gives for representation before it books, and whether the names fit: shown by `representation`, never as a reason it waits. */
+const REPRESENTATION_INPUTS: ReadonlySet<SpendReasonCode> = new Set([
+  'representation_participants_needed',
+  'representation_names_needed',
+  'representation_names_too_long',
+  'representation_meal_unconfirmed',
+  'representation_occasion_unconfirmed',
+])
+
+export interface GetSpendItemInput {
+  item_id: string
+  /** Representation: the head count to propose the verifikat with; the attendees the provider sent when left out. */
+  representation_participants?: number
+  /** Representation: propose the verifikat as a meal at a representation, as a person confirms before it books. */
+  confirm_representation_meal?: boolean
+  /** Representation: the names of those who ate beyond the attendees and the card holder. */
+  representation_participant_names?: string[]
+  /** Representation: propose it as an occasion of its own, apart from the card holder's other representation that day. */
+  confirm_separate_occasion?: boolean
+}
+
+export async function getSpendItem(ctx: OperationContext, input: GetSpendItemInput): Promise<OperationOutcome<SpendItemDetail>> {
   const { data: item, error: itemError } = await ctx.supabase
     .from('spend_items')
     .select(`${SPEND_ITEM_SUMMARY_COLUMNS}, expense`)
@@ -853,6 +891,7 @@ export async function getSpendItem(ctx: OperationContext, input: { item_id: stri
 
   let reasons = row.reasons
   let lines: ReturnType<typeof buildSpendItemEntry>['lines'] = []
+  let representation: SpendRepresentationJson | null = null
   if (!row.journal_entry_id && (row.status === 'ready' || row.status === 'review')) {
     // A read: everything it needs is the member's to read.
     const client = ctx.supabase
@@ -868,14 +907,30 @@ export async function getSpendItem(ctx: OperationContext, input: { item_id: stri
     )
     reasons = evaluation.reasons
     if (evaluation.status !== 'rejected') {
+      // The card holder's other representation that day; unread, the booking reads it again.
+      const sameDay = await sameDayRepresentation(ctx.supabase, ctx.companyId, row, ctx.log)
       const plan = buildSpendItemEntry(row.expense, {
         settings,
         vatRegistered: company.vatRegistered,
         chart: await fetchChartVatTreatments(client, ctx.companyId),
+        providerName: conn.provider_name,
+        // Representation: proposed with the head count asked for, else the
+        // attendees the provider sent; the booking takes neither unconfirmed.
+        representationParticipants: input.representation_participants ?? row.expense.attendees.length,
+        representationMealConfirmed: input.confirm_representation_meal === true,
+        ...(input.representation_participant_names ? { representationParticipantNames: input.representation_participant_names } : {}),
+        representationSameDay: sameDay === 'failed' ? [] : sameDay,
+        representationSeparateOccasion: input.confirm_separate_occasion === true,
       })
       lines = plan.lines
-      // Why the verifikat is not built here (representation with Swedish VAT), beside why it waits.
-      reasons = [...reasons, ...plan.problems.filter((problem) => !reasons.some((reason) => reason.code === problem.code))]
+      if (plan.representation) {
+        representation = { ...spendRepresentationJson(plan.representation), ...(sameDay === 'failed' ? { same_day: null } : {}) }
+      }
+      // Why the verifikat is not built here (representation the rule cannot compute), beside why it waits.
+      reasons = [
+        ...reasons,
+        ...plan.problems.filter((problem) => !REPRESENTATION_INPUTS.has(problem.code) && !reasons.some((reason) => reason.code === problem.code)),
+      ]
     }
   }
   const link = await readSpendItemLinkState(ctx.supabase, ctx.companyId, row, ctx.log)
@@ -887,6 +942,7 @@ export async function getSpendItem(ctx: OperationContext, input: { item_id: stri
       description: spendItemDescription(row.expense, conn.provider_name),
       proposal: { lines },
       reasons,
+      representation,
       link,
     },
   }
