@@ -84,6 +84,11 @@ describe('identifySignedInPerson', () => {
     // The privacy choices stay as they were.
     expect(options.persistence).toBe('memory')
     expect(options.api_host).toBe('/rl')
+    // The lists' search text (?q=) is masked with the org numbers in every
+    // address the SDK sends (url-masking.test.ts follows it end to end).
+    expect(options.mask_personal_data_properties).toBe(true)
+    expect(options.custom_personal_data_properties).toEqual(['org_number', 'personnummer', 'personal_number', 'q'])
+    expect(options.before_send).toHaveLength(2)
   })
 
   it('does nothing at all when the person switched analytics off', async () => {
