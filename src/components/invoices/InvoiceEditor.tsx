@@ -16,6 +16,7 @@ import { z } from 'zod'
 import { format } from 'date-fns'
 import { POPOVER_SURFACE_CLASS, POPOVER_ENTER_CLASS } from '@/components/ui/popover-surface'
 import { Input } from '@/components/ui/input'
+import { blurNumberFieldOnWheel } from '@/components/ui/number-wheel'
 import { TagInput } from '@/components/ui/tag-input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -5182,6 +5183,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                   type="number"
                                   step="0.01"
                                   inputMode="decimal"
+                                  onWheel={blurNumberFieldOnWheel}
                                   {...register(`items.${index}.quantity`, {
                                     valueAsNumber: true,
                                     onChange: () => followQuantity(index),
@@ -5219,6 +5221,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                 type="number"
                                 step="any"
                                 inputMode="decimal"
+                                onWheel={blurNumberFieldOnWheel}
                                 {...register(`items.${index}.unit_price`, { valueAsNumber: true })}
                                 aria-label={t('unit_price_label')}
                                 aria-invalid={rowErrors?.unit_price ? true : undefined}

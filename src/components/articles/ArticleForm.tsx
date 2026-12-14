@@ -49,13 +49,6 @@ const VAT_RATES = [25, 12, 6, 0] as const
 
 /** Money is rounded to öre with arithmetic, never toFixed (CLAUDE.md rule 6). */
 
-// SettingsInput is a bare input, so it does not carry the wheel guard that
-// components/ui/input.tsx applies to type="number". Without it, scrolling the
-// page with the cursor over a focused price field silently edits the amount.
-function blurOnWheel(e: React.WheelEvent<HTMLInputElement>) {
-  e.currentTarget.blur()
-}
-
 interface ArticleFormProps {
   onSubmit: (data: CreateArticleInput) => Promise<void>
   isLoading: boolean
@@ -293,7 +286,6 @@ export default function ArticleForm({
               step="0.01"
               min="0"
               className="w-28 flex-none tabular-nums"
-              onWheel={blurOnWheel}
               {...register('price_excl_vat', { valueAsNumber: true })}
             />
             <Controller
@@ -437,7 +429,6 @@ export default function ArticleForm({
               step="0.01"
               min="0"
               className="w-28 flex-none tabular-nums"
-              onWheel={blurOnWheel}
               {...register('cost_price', {
                 setValueAs: (v) => (v === '' || v == null ? undefined : Number(v)),
               })}
