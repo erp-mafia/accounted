@@ -106,7 +106,8 @@ function accountItWouldAdd(operation: Candidate): string | null {
  * counts only when it is the pointer's own verifikat: the view answers a
  * pointer at a reversed verifikat with the id of the correction that stands,
  * and prepareBankLink lets that pointer be linked again. 'payment' anchors
- * are not asked for.
+ * are not asked for. A failed read is logged and anchors nothing: only these
+ * types stay, and the rest of the sweep goes on.
  */
 async function rowsAnchored(
   supabase: SupabaseClient,
@@ -125,7 +126,10 @@ async function rowsAnchored(
         .in('transaction_id', slice)
         .in('via', ['pointer', 'link']),
   )
-  if (read.error) throw new Error(read.error.message)
+  if (read.error) {
+    log.warn('bank row anchors not read: matches and links stay', { companyId, error: read.error.message })
+    return anchored
+  }
   for (const anchor of read.data) {
     const pointer = pointers.get(anchor.transaction_id)
     if (anchor.via === 'link' || (anchor.via === 'pointer' && !!pointer && anchor.journal_entry_id === pointer)) {
@@ -172,15 +176,27 @@ async function bookedElsewhere(
     .map(([id]) => id)
 }
 
-/** The proposals among `accounts` (operation id to the number) whose number is an active account in the chart. */
+/**
+ * The proposals among `accounts` (operation id to the number) whose number is
+ * an active account in the chart. A failed read is logged and closes none of
+ * them: the rest of the sweep goes on.
+ */
 async function accountsInChart(
   supabase: SupabaseClient,
   companyId: string,
   accounts: ReadonlyMap<string, string>,
 ): Promise<string[]> {
   if (accounts.size === 0) return []
-  // A failed read throws: an unreadable chart decides nothing.
-  const missing = new Set(await findMissingActiveAccounts(supabase, companyId, [...accounts.values()]))
+  let missing: Set<string>
+  try {
+    missing = new Set(await findMissingActiveAccounts(supabase, companyId, [...accounts.values()]))
+  } catch (err) {
+    log.warn('chart of accounts not read: proposed accounts stay', {
+      companyId,
+      error: err instanceof Error ? err.message : String((err as { message?: unknown } | null)?.message ?? err),
+    })
+    return []
+  }
   return [...accounts.entries()].filter(([, number]) => !missing.has(number)).map(([id]) => id)
 }
 

@@ -218,6 +218,35 @@ describe('resolveHandledProposals', () => {
     ])
   })
 
+  it('a failed anchors read keeps the matches and links, and the older types still close', async () => {
+    enqueue({ data: [{ id: 'tx-1', is_booked: true, journal_entry_id: 'je-1' }, { id: 'tx-2', is_booked: true, journal_entry_id: 'je-2' }] })
+    enqueue({ data: null, error: { message: 'boom' } })
+    enqueue({ data: [{ id: 'op-1' }] })
+
+    const closed = await resolveHandledProposals(supabase as never, 'company-1', [
+      op({}),
+      op({ id: 'match-1', operation_type: 'match_transaction_invoice', params: { transaction_id: 'tx-2', invoice_id: 'inv-1' } }),
+    ])
+
+    expect(closed).toEqual(['op-1'])
+    expect(findCalls('pending_operations', 'in')).toEqual([['id', ['op-1']]])
+  })
+
+  it('a failed chart read keeps the proposed accounts, and the older types still close', async () => {
+    enqueue({ data: [{ id: 'tx-3', is_booked: true, journal_entry_id: null }] })
+    enqueue({ data: null, error: { message: 'boom' } })
+    enqueue({ data: [{ id: 'ignore-1' }] })
+
+    const closed = await resolveHandledProposals(supabase as never, 'company-1', [
+      op({ id: 'ignore-1', operation_type: 'ignore_transaction', params: { transaction_id: 'tx-3' } }),
+      op({ id: 'acc-1', operation_type: 'create_account', params: { account_number: '5410' } }),
+    ])
+
+    expect(closed).toEqual(['ignore-1'])
+    expect(findCalls('pending_operations', 'in')).toEqual([['id', ['ignore-1']]])
+    expect(findCalls('pending_operations', 'update')).toHaveLength(1)
+  })
+
   it('leaves every proposal alone when no row is booked: unbooked, missing and ignored rows decide nothing', async () => {
     enqueue({ data: [{ id: 'tx-1', is_booked: false }] })
 
