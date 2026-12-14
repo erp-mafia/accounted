@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { testRoutes } from '@/tests/helpers'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import { skatteverketExtension } from '../index'
-import { awaitingSignatureOf } from '../lib/submission-state'
+import { awaitingSignatureOf, expiredLockOf } from '../lib/submission-state'
 
 const SIGNING_URL = 'https://www7.skatteverket.se/portal/skriv-under'
 
@@ -61,6 +61,27 @@ describe('GET /declaration/signing', () => {
     await expect((await route().handler(request('202608'), ctx)).json()).resolves.toEqual({ data: null })
   })
 
+  // The kvittens cron stores 'draft_expired' once Skatteverket answers GET
+  // /utkast with 404 for a lock older than 30 days (Tjänstebeskrivning 2.2).
+  it('answers no link and the expired lock once Skatteverket has deleted the unsigned draft', async () => {
+    settingsGet.mockResolvedValue(
+      JSON.stringify({
+        status: 'draft_expired',
+        redovisningsperiod: '202608',
+        lockedAt: '2026-09-02T08:00:00.000Z',
+        expiredAt: '2026-10-04T10:30:00.000Z',
+      }),
+    )
+
+    const res = await route().handler(request('202608'), ctx)
+
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toEqual({
+      data: null,
+      expired: { lockedAt: '2026-09-02T08:00:00.000Z', expiredAt: '2026-10-04T10:30:00.000Z' },
+    })
+  })
+
   it('answers 400 for a period that is not YYYYMM, without reading anything', async () => {
     const res = await route().handler(request('2026-08'), ctx)
 
@@ -81,5 +102,20 @@ describe('awaitingSignatureOf', () => {
     expect(awaitingSignatureOf({ status: 'draft_locked' })).toBeNull()
     expect(awaitingSignatureOf({ status: 'draft_saved', signeringsLank: SIGNING_URL })).toBeNull()
     expect(awaitingSignatureOf('{not json')).toBeNull()
+  })
+})
+
+describe('expiredLockOf', () => {
+  it('reads only a lock Skatteverket deleted, never one still waiting or signed', () => {
+    const expired = { status: 'draft_expired', lockedAt: '2026-09-02T08:00:00.000Z', expiredAt: '2026-10-04T10:30:00.000Z' }
+    expect(expiredLockOf(JSON.stringify(expired))).toEqual({
+      lockedAt: '2026-09-02T08:00:00.000Z',
+      expiredAt: '2026-10-04T10:30:00.000Z',
+    })
+    expect(expiredLockOf({ status: 'draft_expired' })).toEqual({ lockedAt: null, expiredAt: null })
+    expect(expiredLockOf({ status: 'draft_locked', signeringsLank: SIGNING_URL })).toBeNull()
+    expect(expiredLockOf({ status: 'signed' })).toBeNull()
+    expect(expiredLockOf('{not json')).toBeNull()
+    expect(awaitingSignatureOf(expired)).toBeNull()
   })
 })

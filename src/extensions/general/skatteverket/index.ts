@@ -53,7 +53,7 @@ import {
   vatDeclarationIncompleteFailure,
 } from './lib/vat-submit'
 import { readVatRefusal, SKV_SERVICE_FAILING_SV, type VatRefusal, type VatRefusalStep } from './lib/vat-refusal'
-import { awaitingSignatureOf } from './lib/submission-state'
+import { awaitingSignatureOf, expiredLockOf } from './lib/submission-state'
 import { lockedSubmissionState } from './lib/vat-lock-state'
 import { vatLockOf } from '@/lib/skatteverket/inlamnat'
 import { readKontrollResultat } from '@/lib/skatteverket/kontroll'
@@ -1893,7 +1893,9 @@ export const skatteverketExtension: Extension = {
     // the lock step stored: read-only and local, no call to Skatteverket.
     // The Moms page shows "Väntar på signering" from it when the lock
     // happened elsewhere, e.g. an approved submit_vat_declaration in
-    // /pending, or before a reload (crm#1478).
+    // /pending, or before a reload (crm#1478). A lock Skatteverket deleted
+    // unsigned after 30 days (seen by the kvittens cron) comes back as
+    // `expired`, with no link: the page says to send the declaration again.
     {
       method: 'GET',
       path: '/declaration/signing',
@@ -1903,7 +1905,8 @@ export const skatteverketExtension: Extension = {
           return NextResponse.json({ error: 'Ogiltig redovisningsperiod' }, { status: 400 })
         }
         const stored = await ctx.settings.get<unknown>(`submission_${redovisningsperiod}`)
-        return NextResponse.json({ data: awaitingSignatureOf(stored) })
+        const expired = expiredLockOf(stored)
+        return NextResponse.json({ data: awaitingSignatureOf(stored), ...(expired ? { expired } : {}) })
       },
     },
 
