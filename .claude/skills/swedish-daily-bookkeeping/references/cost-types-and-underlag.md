@@ -170,17 +170,26 @@ Two separate tracks, and conflating them is the single most common error:
 
 ### VAT ceiling per person and occasion
 
-| Situation | Max VAT deduction | Note |
-|---|---|---|
-| Restaurang/servering, food only (12 %) | 300 × 12 % = **36 kr** | Restaurant and catering stayed at 12 % in 2026 |
-| Food + alcohol, cost > 300 kr excl. moms | schablon **46 kr** | Only if the VAT actually charged is ≥ 46 kr per person |
-| Food taxed at **6 %** (shop-bought or takeaway, 1 Apr 2026 to 31 Dec 2027), cost > 300 kr excl. moms | schablon **33 kr** | Only if the VAT actually charged is ≥ 33 kr per person |
-| Food at 6 % only | 300 × 6 % = **18 kr** | |
-| Everything at 25 % | 300 × 25 % = **75 kr** | |
-| Kringkostnader (entertainment, venue) | base max **180 kr** per person | |
-| Representationsgåva | base max **300 kr** excl. moms per person | |
+At or below **300 kr excl. moms per person** the whole VAT charged is deductible, mixed rates included. Above it:
 
-Instead of the schablon you may apportion the 300 kr base proportionally between the 12 % and 25 % parts of the bill. The schablon is a simplification, not an entitlement: it requires the charged VAT to reach the schablon amount. Rate mechanics and the 2026 food change: `swedish-vat`.
+| Situation (above 300 kr excl. moms per person) | Max VAT deduction | Note |
+|---|---|---|
+| Food only at 12 % (restaurang, servering) | 300 × 12 % = **36 kr** per person | Restaurant and catering stayed at 12 % in 2026 |
+| Food only at 6 % (shop-bought or takeaway, 1 Apr 2026 to 31 Dec 2027) | 300 × 6 % = **18 kr** per person | |
+| Everything at 25 % | 300 × 25 % = **75 kr** per person | |
+| Several rates (food and alcohol): **proportionering**, the main rule | VAT charged × 300 × participants / total excl. moms | Rounded once, on the total |
+| Several rates: **schablon** instead | **46 kr** per person for 12 % + 25 %; **33 kr** for 6 % + 25 % (with or without 12 %); none for 6 % + 12 % | Optional, and only if the VAT actually charged is ≥ the schablon × participants |
+
+Other representation, not the meal base: **kringkostnader** (entertainment, venue, tickets) base max **180 kr** per person; **representationsgåva** base max **300 kr** excl. moms per person.
+
+The schablon is a choice, not an entitlement, and no rule asks for the same choice every time: deduct the larger of proportionering and an allowed schablon, never more than the VAT charged. Accounted's rule for it is `src/lib/vat/representation-cap.ts`.
+
+- **Per occasion**, not per receipt: several bills for one meal are computed together.
+- **Participants** are everyone who ate: the host, the company's own staff and the card holder included.
+- **Dricks** given voluntarily has no VAT and stays outside the base; a mandatory **serveringsavgift** carries VAT and counts.
+- **Foreign VAT** never counts (ML 13 kap 4 §): a meal abroad is booked gross.
+
+Sources: ML 13 kap 24-25 §§, Skatteverket's ställningstagande dnr 8-125142-2026 (2026-04-22) and rättslig vägledning 2026.14. Rate mechanics and the 2026 food change: `swedish-vat`.
 
 ### Accounts
 
@@ -191,17 +200,17 @@ Instead of the schablon you may apportion the 300 kr base proportionally between
 
 ### Worked entry: dinner with customers
 
-Four people (2 employees, 2 customers), 4 800 kr incl. moms, mixed food and alcohol, > 300 kr excl. moms per person. Schablon 46 × 4 = 184 kr. Underlag records purpose and the four names.
+Four people (2 employees, 2 customers), 4 800 kr incl. moms: food 2 500 kr + 300 kr moms (12 %), drinks 1 600 kr + 400 kr moms (25 %). That is 4 100 kr excl. moms, more than 300 kr per person. Proportionering: 700 × 1 200 / 4 100 = **204,88 kr**; the schablon would give 46 × 4 = 184 kr, so 204,88 kr is deducted. Underlag records purpose and the four names.
 
 | Account | Debit | Credit |
 |---|---|---|
-| **6072** Representation, ej avdragsgill | 4 616 | |
-| **2641** Debiterad ingående moms | 184 | |
+| **6072** Representation, ej avdragsgill | 4 595,12 | |
+| **2641** Debiterad ingående moms | 204,88 | |
 | **1930** Företagskonto | | 4 800 |
 
 Nothing lands on 6071: no part of a meal is income-tax deductible.
 
-**Traps.** Deducting full VAT with no cap. Booking the whole cost to 6071 because "it's representation". Treating a customer lunch under 300 kr as deductible for income tax: it is not; only enklare förtäring (coffee, sandwich, fruit) at 60 kr is. Missing participant list kills the VAT deduction regardless of the invoice.
+**Traps.** Deducting full VAT with no cap. Taking the schablon when the VAT charged does not reach it. Booking the whole cost to 6071 because "it's representation". Treating a customer lunch under 300 kr as deductible for income tax: it is not; only enklare förtäring (coffee, sandwich, fruit) at 60 kr is. Missing participant list kills the VAT deduction regardless of the invoice.
 
 ## B2. Personalfest and interna möten
 
