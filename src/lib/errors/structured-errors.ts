@@ -14108,13 +14108,13 @@ const SPEND: Record<string, StructuredErrorEntry> = {
   },
   SPEND_ITEM_REPRESENTATION_VAT: {
     httpStatus: 409,
-    message_sv: 'Representation med svensk moms bokförs inte från Kortköp än: momsavdraget är begränsat per person och tillfälle (ML 13 kap 24-25 §§). Bokför utgiften som ett verifikat med kvittot.',
-    message_en: 'Representation with Swedish VAT is not booked from card spend yet: the VAT deduction is capped per person and occasion (ML 13 kap 24-25 §§). Book the expense as a journal entry with its receipt.',
+    message_sv: 'Representation med svensk moms bokförs inte från Kortköp än: momsavdraget är begränsat per person och tillfälle (ML 13 kap 24-25 §§). Bokför utgiften som ett verifikat och koppla verifikatet till utgiften, så blir kvittot dess underlag.',
+    message_en: 'Representation with Swedish VAT is not booked from card spend yet: the VAT deduction is capped per person and occasion (ML 13 kap 24-25 §§). Book the expense as a journal entry and link it to the expense, and its receipt becomes the entry\'s documentation.',
   },
   SPEND_ITEM_REVERSE_CHARGE_HELD: {
     httpStatus: 409,
-    message_sv: 'Utgiften har omvänd moms och bokförs inte från Kortköp än: kvittot har inte kommit, eller utgiften blandar köp och återbetalning. Vänta på kvittot, eller bokför utgiften som ett verifikat med underlaget.',
-    message_en: 'The expense has reverse-charge VAT and is not booked from card spend yet: the receipt has not arrived, or the expense mixes purchases and refunds. Wait for the receipt, or book the expense as a journal entry with its documentation.',
+    message_sv: 'Utgiften har omvänd moms och bokförs inte från Kortköp än: kvittot har inte kommit, eller utgiften blandar köp och återbetalning. Vänta på kvittot, eller bokför utgiften som ett verifikat och koppla verifikatet till utgiften.',
+    message_en: 'The expense has reverse-charge VAT and is not booked from card spend yet: the receipt has not arrived, or the expense mixes purchases and refunds. Wait for the receipt, or book the expense as a journal entry and link it to the expense.',
   },
   SPEND_DEBIT_ACCOUNT_REQUIRED: {
     httpStatus: 400,
@@ -14137,6 +14137,53 @@ const SPEND: Record<string, StructuredErrorEntry> = {
     httpStatus: 500,
     message_sv: 'Utgiften kunde inte bokföras. Se efter i Kortköp om den står som bokförd innan du försöker igen.',
     message_en: 'The expense could not be booked. Check in Kortköp whether it shows as booked before you try again.',
+  },
+  // Linking an expense to a verifikat booked by hand (lib/spend/link-entry.ts).
+  SPEND_LINK_ENTRY_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Verifikatet hittades inte i företaget.',
+    message_en: 'The voucher was not found in the company.',
+  },
+  SPEND_LINK_ENTRY_NOT_POSTED: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet är inte bokfört: det är ett utkast, makulerat eller har vänts med storno. Koppla ett bokfört verifikat.',
+    message_en: 'The voucher is not posted: it is a draft, cancelled or reversed. Link a posted voucher.',
+  },
+  SPEND_LINK_ENTRY_NOT_HAND_BOOKED: {
+    httpStatus: 409,
+    message_sv: 'Bara ett verifikat som bokförts för hand, från inkorgen eller importerats kan kopplas till en utgift. Verifikat från fakturor, lön, banken, en storno eller en annan utgift bokför något annat.',
+    message_en: 'Only a voucher booked by hand, from the inbox or imported can be linked to an expense. Vouchers from invoices, payroll, the bank, a reversal or another expense book something else.',
+  },
+  SPEND_LINK_ENTRY_CORRECTED: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet har rättats eller backats med en storno och bokför inte längre köpet ensamt. Koppla rättelsen i stället, eller bokför ett nytt verifikat.',
+    message_en: 'The voucher has been corrected or reversed and no longer books the purchase on its own. Link the correction instead, or book a new voucher.',
+  },
+  SPEND_LINK_ENTRY_TAKEN: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet, eller ett verifikat det rättar eller rättas av, är redan kopplat till en annan utgift. Ett köp bokför en utgift.',
+    message_en: 'The voucher, or a voucher it corrects or is corrected by, is already linked to another expense. One purchase books one expense.',
+  },
+  SPEND_LINK_ENTRY_BEFORE_STORNO: {
+    httpStatus: 409,
+    message_sv: 'Utgiftens verifikat har vänts med storno. Koppla ett verifikat i samma serie och räkenskapsår som stornon, bokfört efter den.',
+    message_en: 'The expense\'s voucher was reversed. Link a voucher in the same series and fiscal year as the reversal, booked after it.',
+  },
+  SPEND_LINK_RECEIPT_CONFLICT: {
+    httpStatus: 409,
+    message_sv: 'Ett kvitto till utgiften är redan underlag till ett annat verifikat, eller har strukits från det här. Kontrollera att du valt rätt verifikat.',
+    message_en: 'A receipt of the expense is already the documentation of another voucher, or was struck from this one. Check that you chose the right voucher.',
+  },
+  SPEND_LINK_AMOUNT_DIFFERS: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet har ingen rad med utgiftens belopp. Jämför dem och bekräfta om det ändå är rätt verifikat.',
+    message_en: 'The voucher has no line with the expense amount. Compare them and confirm if it is still the right voucher.',
+  },
+  SPEND_LINK_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Utgiften kunde inte kopplas till verifikatet. Försök igen.',
+    message_en: 'The expense could not be linked to the voucher. Try again.',
+    retryable: true,
   },
 }
 

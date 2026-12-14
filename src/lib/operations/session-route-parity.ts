@@ -824,6 +824,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
     'gnubok_update_spend_settings',
   ]),
   'POST /api/spend/items/:id/book': covered([`POST ${V}/spend/items/:itemId/book`, 'gnubok_book_spend_item']),
+  'POST /api/spend/items/:id/link-voucher': covered([`POST ${V}/spend/items/:itemId/link-voucher`, 'gnubok_link_spend_item_to_voucher']),
   'POST /api/spend/items/book': covered([`POST ${V}/spend/items/book`, 'gnubok_book_spend_items']),
   'POST /api/spend/fetch': covered([`POST ${V}/spend/fetch`]),
 

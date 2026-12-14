@@ -4096,13 +4096,13 @@ Example response `200`:
 Posts the expense as one verifikat (source_type spend_item, dated the expense date) through the bookkeeping engine: each line's account debited with the net, Swedish input VAT on 2641 from the receipt, reverse charge on 2645 and 2614 with the basis pair for reverse codes, and the counter side the kind names (the wallet account for card spend, the utlägg account for an utlägg). The lines are the server's, from the stored expense and the connection's settings, never the caller's. The receipts that arrived with it are linked as underlag. Refused when the expense is booked, rejected, no_entry, changed since expected_raw_sha256 (or its lines since expected_lines_sha256), flagged for review without acknowledge_review, or the date is locked. Dry-runnable.
 
 **Use when:** An expense is ready, or in review and a person has read its reasons.
-**Do not use for:** Wallet top-ups or reimbursements paid outside the platform (no_entry: book them from the bank row) or a corrected expense (a storno does not release it: book the correction as a journal entry).
+**Do not use for:** Wallet top-ups or reimbursements paid outside the platform (no_entry: book them from the bank row) or an expense whose verifikat a storno reversed (book it again as a journal entry and link that: POST /spend/items/{itemId}/link-voucher).
 
 **Pitfalls:**
 - Pass expected_raw_sha256 from the expense you reviewed: a newer export answers 409 SPEND_ITEM_CHANGED instead of booking different figures.
 - Without a receipt no input VAT is booked: the gross goes to cost (ML 13 kap 31 §).
-- Representation with Swedish VAT on its receipt answers 409 SPEND_ITEM_REPRESENTATION_VAT: the deduction is capped per person and occasion (ML 13 kap 24-25 §§), so book it as a journal entry instead.
-- Reverse charge answers 409 SPEND_ITEM_REVERSE_CHARGE_HELD while the receipt has not arrived, or when one expense mixes purchases and refunds under a reverse code: wait for the receipt, or book it as a journal entry.
+- Representation with Swedish VAT on its receipt answers 409 SPEND_ITEM_REPRESENTATION_VAT: the deduction is capped per person and occasion (ML 13 kap 24-25 §§), so book it as a journal entry and link that to the expense (POST /spend/items/{itemId}/link-voucher).
+- Reverse charge answers 409 SPEND_ITEM_REVERSE_CHARGE_HELD while the receipt has not arrived, or when one expense mixes purchases and refunds under a reverse code: wait for the receipt, or book it as a journal entry and link that to the expense.
 - A private purchase or a cash withdrawal needs debit_account: the receivable (1685 from an owner in an AB), the eget uttag (2013 in an EF), or what the company decides.
 - A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing.
 
@@ -4163,6 +4163,94 @@ Example response `200`:
     "entry_date": "2026-10-14",
     "amount": 625,
     "linked_documents": 1
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/spend/items/{itemId}/link-voucher`
+
+**Close a spend expense with a verifikat a person booked by hand, its receipts becoming that verifikat's underlag.**
+`scope:bookkeeping:write · risk:medium · idempotent · dry-run`
+
+Links the expense to a posted verifikat the company booked itself (by hand, from the inbox, imported, or a rättelse of one of those), for an expense Kortköp does not book: representation with Swedish VAT (SPEND_ITEM_REPRESENTATION_VAT), reverse charge waiting for its receipt (SPEND_ITEM_REVERSE_CHARGE_HELD), or an expense whose verifikat a plain storno reversed. The expense then reads booked. No verifikat changes: the link is recorded on the expense with who and when, and the receipts that came with the expense become the verifikat's underlag (one the reversed verifikat holds is copied byte for byte and stays there too). Nothing here computes VAT: the verifikat books what the person decided. Refused when the verifikat is not posted, was not booked by hand, is linked to another expense, sits before the storno that released the expense, a receipt is another verifikat's underlag, the verifikat's period is locked, or no line carries the expense amount (unless confirm_amount_difference). Dry-runnable.
+
+**Use when:** An expense waits with SPEND_ITEM_REPRESENTATION_VAT or SPEND_ITEM_REVERSE_CHARGE_HELD and a person booked it as a journal entry, or its Kortköp verifikat was reversed with storno and a person booked it again.
+**Do not use for:** An expense Kortköp books itself (POST /spend/items/{itemId}/book), or one a rättelse corrected: the rättelse books it already.
+
+**Pitfalls:**
+- Book the verifikat first (POST /journal-entries), then link it: the link never posts anything.
+- After a storno, book the new verifikat after the storno, in the same series and fiscal year: one before it answers 409 SPEND_LINK_ENTRY_BEFORE_STORNO.
+- A verifikat with no line of the expense amount answers 409 SPEND_LINK_AMOUNT_DIFFERS: compare them, then send confirm_amount_difference.
+- Pass expected_raw_sha256 and expected_current_entry_id from the expense you reviewed: a newer export, or a link made since, answers 409 SPEND_ITEM_CHANGED.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `itemId` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Request body:
+```ts
+{
+  journal_entry_id: string,
+  expected_raw_sha256?: string,
+  expected_current_entry_id?: string | null,
+  confirm_amount_difference?: boolean
+}
+```
+
+Example request:
+```json
+{
+  "journal_entry_id": "9a0b…",
+  "expected_raw_sha256": "3f9a…"
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    item_id: string,
+    journal_entry_id: string,
+    voucher_series: string | null,
+    voucher_number: number | null,
+    entry_date: string,
+    linked_documents: number,
+    copied_documents: number,
+    released_entry_id: string | null
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "item_id": "7c1e…",
+    "journal_entry_id": "9a0b…",
+    "voucher_series": "A",
+    "voucher_number": 43,
+    "entry_date": "2026-10-14",
+    "linked_documents": 1,
+    "copied_documents": 0,
+    "released_entry_id": null
   },
   "meta": {
     "request_id": "req_…",
