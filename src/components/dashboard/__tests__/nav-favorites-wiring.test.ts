@@ -72,7 +72,30 @@ describe('the Favoriter group', () => {
 
   it('takes its rows from the gated menu, never from a list of its own', () => {
     expect(nav).toContain("const menuRows = visibleAreas.filter((area) => area.id !== 'byra' || cockpitMode).flatMap(areaItems)")
-    expect(nav).toContain('const favoriteRows = resolveFavorites(favorites.stored, menuRows)\n    .map(toRow)\n    .filter((row) => row.enabled)')
+    expect(nav).toContain('const favoriteItems = resolveFavorites(favorites.stored, menuRows).filter(rowOpens)')
+    expect(nav).toContain('const favoriteRows = favoriteItems.map(toRow)')
+    // A row that cannot be opened here is left out, by the same test that greys it in the menu.
+    expect(nav).toContain('enabled: rowOpens(item),')
+  })
+})
+
+describe('the Favoriter group in the phone\'s "Mer" sheet', () => {
+  const nav = read('src/components/dashboard/DashboardNav.tsx')
+  const sheet = nav.slice(nav.indexOf('{/* Mobile menu: bottom sheet */}'))
+
+  it('is drawn only with a favourite, from the same list as the sidebar, above the areas', () => {
+    const group = sheet.indexOf('{favoriteItems.length > 0 && (')
+    const areas = sheet.indexOf('{visibleAreas\n')
+    expect(group).toBeGreaterThan(-1)
+    expect(areas).toBeGreaterThan(group)
+    expect(sheet).toContain('{favoriteItems.map((item) => {')
+  })
+
+  it('is a labelled group, and a tap opens the page and closes the sheet', () => {
+    expect(sheet).toContain("<nav aria-label={tNav('v3_favorites')} className=\"mb-1.5\">")
+    const rows = sheet.slice(sheet.indexOf('{favoriteItems.map((item) => {'), sheet.indexOf('{visibleAreas\n'))
+    expect(rows).toContain('href={item.href}')
+    expect(rows).toContain('onClick={closeMobileMenu}')
   })
 })
 

@@ -149,6 +149,19 @@ const sheetRowClass = (enabled: boolean, active: boolean) =>
       : 'text-muted-foreground',
   )
 
+/** The end of a row in the phone's "Mer" sheet: its tag (Beta, Ny), else its count. */
+function SheetRowEnd({ tag, badge }: { tag: string | undefined; badge: number | null }) {
+  if (tag) {
+    return <span className="rounded-md bg-muted/60 px-1.5 py-0.5 text-xs font-medium text-muted-foreground">{tag}</span>
+  }
+  if (badge === null) return null
+  return (
+    <span data-ph-mask className="text-[12px] tabular-nums text-muted-foreground">
+      {badge > 99 ? '99+' : badge}
+    </span>
+  )
+}
+
 export default function DashboardNav({ navGate, isSandbox = false, extensionNavItems = [], userName = null, userEmail = null, showDiscordInvite = false, navFavorites, navSideHidden = false, children }: DashboardNavProps) {
   const pathname = usePathname()
   const navRowClaim = useNavRowClaim(pathname)
@@ -397,12 +410,15 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
             ? inboxCount
             : null
 
+  /** A menu row can be opened here: its page is not gated off and is not still coming. */
+  const rowOpens = (item: NavV3Item) => isItemEnabled(item.href) && !item.comingSoon
+
   const toRow = (item: NavV3Item): AreaRow => ({
     href: item.href,
     label: tNav(item.labelKey as never),
     icon: renderNavIcon(item, cn(NAV_ROW_ICON_CLASS, isActive(item.href) && 'text-strong')),
     active: isActive(item.href),
-    enabled: isItemEnabled(item.href) && !item.comingSoon,
+    enabled: rowOpens(item),
     count: badgeFor(item.href),
     tag: rowTag(item),
   })
@@ -419,10 +435,11 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
   // of the tree. A favourite outside them is not drawn and stays stored, and
   // so is one whose row cannot be opened here (a shell with no company, a
   // page that is still coming): the group holds shortcuts, never dead rows.
+  // The phone has no sidebar, so its "Mer" sheet lists the same favourites
+  // first.
   const menuRows = visibleAreas.filter((area) => area.id !== 'byra' || cockpitMode).flatMap(areaItems)
-  const favoriteRows = resolveFavorites(favorites.stored, menuRows)
-    .map(toRow)
-    .filter((row) => row.enabled)
+  const favoriteItems = resolveFavorites(favorites.stored, menuRows).filter(rowOpens)
+  const favoriteRows = favoriteItems.map(toRow)
   const favoriteHrefs = new Set(favorites.stored)
 
   // Byrå owner/admin add a client through the "Nytt klientbolag" confirm,
@@ -697,6 +714,37 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
                   <div className="mx-3 mt-1.5 h-px bg-border/30" />
                 </div>
               )}
+              {/* Favoriter: the sidebar's group, first in the sheet, so a
+                  pinned page is two taps away on a phone too. Without a
+                  favourite there is no group. */}
+              {favoriteItems.length > 0 && (
+                <nav aria-label={tNav('v3_favorites')} className="mb-1.5">
+                  <div className="flex items-center gap-3 mb-1.5 px-3">
+                    <span className="text-xs font-semibold text-muted-foreground">{tNav('v3_favorites')}</span>
+                    <div className="flex-1 h-px bg-border/30" />
+                  </div>
+                  <div className="space-y-0.5">
+                    {favoriteItems.map((item) => {
+                      const active = isActive(item.href)
+                      return (
+                        <PhoneNavRow
+                          key={item.href}
+                          enabled
+                          href={item.href}
+                          onClick={closeMobileMenu}
+                          aria-current={active ? 'page' : undefined}
+                          className={sheetRowClass(true, active)}
+                        >
+                          {renderNavIcon(item, cn('h-[18px] w-[18px] flex-shrink-0', active ? 'text-strong' : 'text-muted-foreground'))}
+                          <span className="text-sm flex-1">{tNav(item.labelKey as never)}</span>
+                          <SheetRowEnd tag={rowTag(item)} badge={badgeFor(item.href)} />
+                        </PhoneNavRow>
+                      )
+                    })}
+                  </div>
+                  <div className="mx-3 mt-1.5 h-px bg-border/30" />
+                </nav>
+              )}
               {/* Every area and its menu ("Mer" lists them all): an area
                   folds open to its rows, the one the user is in first. */}
               <div className="space-y-0.5">
@@ -732,8 +780,6 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
                             {[...areaItems(area), ...(createPage ? [createPage] : [])].map((item) => {
                               const active = isActive(item.href) || (item === createPage && current && pathname === hrefPath(item.href))
                               const enabled = isItemEnabled(item.href) && !item.comingSoon
-                              const badge = badgeFor(item.href)
-                              const tag = rowTag(item)
                               return (
                                 <PhoneNavRow
                                   key={item.href}
@@ -744,15 +790,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
                                   className={sheetRowClass(enabled, active)}
                                 >
                                   <span className="text-sm flex-1">{tNav(item.labelKey as never)}</span>
-                                  {tag ? (
-                                    <span className="rounded-md bg-muted/60 px-1.5 py-0.5 text-xs font-medium text-muted-foreground">{tag}</span>
-                                  ) : (
-                                    badge !== null && (
-                                      <span data-ph-mask className="text-[12px] tabular-nums text-muted-foreground">
-                                        {badge > 99 ? '99+' : badge}
-                                      </span>
-                                    )
-                                  )}
+                                  <SheetRowEnd tag={rowTag(item)} badge={badgeFor(item.href)} />
                                 </PhoneNavRow>
                               )
                             })}
