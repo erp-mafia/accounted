@@ -284,12 +284,12 @@
     "version": 3
   },
   "horizontal/swedish-sru-filing": {
-    "hash": "2f67f8efb3c462e9e1cca303ada95bebf0f6870001440d2ff52a6fbe1f76ffeb",
-    "version": 8
+    "hash": "6ca455c91de3ae7e79c2f9ce7911e38a7d71c3f17b43fafa578c182daaf84b20",
+    "version": 9
   },
   "horizontal/swedish-sru-filing/file-format": {
-    "hash": "fb349c933d9f0a053fe8cc631ae6e39142f9456e19f9ad37957e1f176cf08bf8",
-    "version": 1
+    "hash": "d6ae9a08e1a0c641c7602a36d20f4195c69dccb35692bd58ac0b01a0cfaec281",
+    "version": 2
   },
   "horizontal/swedish-sru-filing/sru-codes": {
     "hash": "9801ff73106085015eed53baa608295dffe142762a583a607f2af162d0b34dd2",

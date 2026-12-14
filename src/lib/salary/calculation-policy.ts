@@ -97,8 +97,8 @@ import { z } from 'zod'
  *
  * one_off_tax_rounding: rounding of engångsskatt (per-line
  *   one_off_tax_percent, lib/salary/one-off-tax.ts).
- *   - truncate: belopp × procent, öretal bortfaller (SFL 22 kap. 1 §:
- *     skatteavdrag anges i hela kronor). Statutory.
+ *   - truncate: belopp × procent, öretal bortfaller (SFF 2011:1261 22 kap.
+ *     1 §: skatteavdrag anges i hela krontal). Statutory.
  *   - nearest: compatibility with systems that round the one-off tax to the
  *     nearest krona; off by at most one krona per rate group. Kept so a
  *     migrated customer's historical payslips can be reproduced.

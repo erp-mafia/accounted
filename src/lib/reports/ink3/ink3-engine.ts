@@ -103,7 +103,7 @@ export const INK3R_SIGN_RECLASSIFICATION_ROUTES: Record<SignReclassificationId, 
   vat_liability_debit_to_receivable: { from: '8743', to: '8728' },
 }
 
-/** Truncation residue allowed before two whole-krona totals disagree (SFL 22 kap. 1 §). */
+/** Truncation residue allowed before two whole-krona totals disagree (INK3R: "Fyll i belopp i hela kronor"). */
 const ROUNDING_TOLERANCE_KR = 2
 
 interface Contribution {

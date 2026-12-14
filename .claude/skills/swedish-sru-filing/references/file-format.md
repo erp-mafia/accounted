@@ -107,8 +107,8 @@ All three conventions accepted: `\r\n` (Windows), `\r` (classic Mac), `\n` (Unix
 - Positive: no sign, no leading zeros. Example: `1000`
 - Negative: `-` prefix. Example: `-1000`. Use it only to deviate from the sign printed on the form (see sign convention below).
 - **No thousands separators.** `7 135` with a space WILL fail.
-- Truncation rule per SFL 22 kap. 1 §: öre are DROPPED (truncated), not rounded.
-- Small rounding differences from öre truncation across multiple posts are accepted by Skatteverket.
+- Truncation rule: öre are DROPPED (truncated), not rounded. The forms take hela kronor (INK2: "Ange belopp i hela kronor"; SKV 294: "Samtliga belopp i räkenskapsschemats balans- och resultaträkning ska anges i hela kronor"). Skatteförfarandeförordningen (2011:1261) 22 kap. 1 § ("öretal faller bort") covers amounts of skatt or avgift, not these figures; skatteförfarandelagen (2011:1244) 22 kap. is about kontrolluppgifter.
+- Small rounding differences from öre truncation across multiple posts are accepted by Skatteverket (SKV 294: "Bortse från eventuella avrundningsfel som därvid kan uppstå").
 
 ### Sign convention (teckenkonventionen)
 
