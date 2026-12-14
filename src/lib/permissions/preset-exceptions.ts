@@ -127,12 +127,15 @@ export const OWN_AGENT_KEYS: readonly string[] = [
  * same holds for naming one's own substitute while away (#192): any member,
  * a viewer attester too, for themselves; an owner or admin for anyone (the
  * attest service and the RLS policies of company_attest_substitutes).
+ * The same policy attests utlägg where it says so, with the same
+ * attesters (lib/supplier-invoices/expense-claim-attest.ts).
  */
 export const VIEWER_ATTESTS_BY_POLICY: readonly string[] = [
   'POST /api/supplier-invoices/:id/approve',
   'POST /api/supplier-invoices/:id/reject',
   'POST /api/supplier-invoices/attest-policy/substitutes',
   'DELETE /api/supplier-invoices/attest-policy/substitutes/:id',
+  'POST /api/expense-claims/:id/attest',
 ]
 
 export type PresetException =

@@ -89,6 +89,9 @@ const PolicyOut = z.object({
       }),
     )
     .describe('Substitutes that run now or later.'),
+  expense_claims: z
+    .boolean()
+    .describe('The policy attests utlägg (expense claims) too: one it requires attest for is not paid through the bank or put on a payslip until attested. Neither who registered it nor the employee it is owed to attests it.'),
   updated_at: z.string().nullable(),
 })
 
@@ -136,6 +139,7 @@ async function policyOut(ctx: { supabase: SupabaseClient; companyId: string }) {
       ends_on: s.ends_on,
       active: s.starts_on <= today && s.ends_on >= today,
     })),
+    expense_claims: policy.expense_claims === true,
     updated_at: policy.updated_at,
   }
 }
@@ -272,6 +276,10 @@ export const AttestPolicyInput = z.object({
     .max(ATTEST_MAX_SUPPLIER_RULES)
     .optional()
     .describe('Attest per supplier: replaces every supplier\'s rule (a supplier left out follows threshold_amount). Left out: unchanged.'),
+  expense_claims: z
+    .boolean()
+    .optional()
+    .describe('The same attesters, threshold and limits attest utlägg (expense claims) before they are paid through the bank or on a payslip. Left out: unchanged.'),
 })
 
 export const supplierInvoicesAttestPolicyUpdate = defineOperation({

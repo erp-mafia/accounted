@@ -5,14 +5,27 @@ import { CreateExpenseClaimSchema } from '@/lib/api/schemas'
 import { listExpenseClaims } from '@/lib/expenses/expense-claims-service'
 import { createExpenseClaim } from '@/lib/expenses/expense-claim-actions'
 import { sessionFailureResponse } from '@/lib/operations/session'
+import { withExpenseClaimAttest } from '@/lib/supplier-invoices/expense-claim-attest'
 
-export const GET = withRouteContext('expense_claims.list', async (request, { supabase, companyId }) => {
+/**
+ * GET /api/expense-claims: the Utlägg page's register. Each claim says how
+ * it is paid (lib/salary/expense-claim-payout-state.ts) and, where the attest
+ * policy attests utlägg, where its attest stands for the signed-in user
+ * (`attest`, lib/supplier-invoices/expense-claim-attest.ts). An attest that
+ * cannot be read leaves `attest` out rather than the list: the payouts ask
+ * the policy again themselves.
+ */
+export const GET = withRouteContext('expense_claims.list', async (request, { supabase, companyId, user, log }) => {
   const { searchParams } = new URL(request.url)
   const status = searchParams.get('status')
   const claims = await listExpenseClaims(supabase, companyId, {
     status: status === 'registered' || status === 'paid' ? status : undefined,
   })
-  return NextResponse.json({ data: claims })
+  const withAttest = await withExpenseClaimAttest(supabase, companyId, user.id, claims).catch((error: unknown) => {
+    log.warn('expense claim attest not read; the list goes out without it', { message: error instanceof Error ? error.message : String(error) })
+    return claims
+  })
+  return NextResponse.json({ data: withAttest })
 })
 
 /**

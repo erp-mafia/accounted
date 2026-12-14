@@ -795,6 +795,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   // ── Expenses, mileage, webshop ─────────────────────────────────────
   'POST /api/expense-claims': covered([`POST ${V}/expense-claims`, 'gnubok_create_expense_claim']),
   'DELETE /api/expense-claims/:id': covered([`DELETE ${V}/expense-claims/:id`, 'gnubok_delete_expense_claim']),
+  'POST /api/expense-claims/:id/attest': gap('P3', 'attesting or rejecting an utlägg before its payout, where the attest policy attests utlägg; dashboard first'),
   'POST /api/expense-claims/employee-reports/:id/decision': gap('P3', 'approving an expense an employee reported; the claim itself is registered over POST /expense-claims and gnubok_create_expense_claim'),
   'POST /api/expense-claims/payouts': covered([`POST ${V}/expense-claims/payouts`, 'gnubok_record_expense_payout']),
   'POST /api/expense-claims/suggest-template': uiOnly(PREVIEW),
@@ -1384,5 +1385,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 167 -> 170: ending a payment feed connection, its choices per balance and
  * "Hämta nu" (POST .../payment-feeds/connections/:id/disconnect, PATCH
  * .../settings, POST .../payment-feeds/fetch), new and dashboard first.
+ * 170 -> 171: attesting an utlägg before its payout
+ * (POST /api/expense-claims/:id/attest), dashboard first; the switch itself
+ * is saved with the attest policy, which v1 and MCP already reach.
  */
-export const GAP_CEILING = 170
+export const GAP_CEILING = 171

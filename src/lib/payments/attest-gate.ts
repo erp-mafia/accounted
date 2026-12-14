@@ -35,4 +35,17 @@ export interface PaymentAttestGate {
    * warning never blocks, and a manual payment, refused on true, fails closed.
    */
   attestsSupplierInvoices(supabase: SupabaseClient, companyId: string): Promise<boolean>
+  /**
+   * True when the company attests its utlägg too: the policy's switch for
+   * expense claims, where it attests supplier invoices. Throws on a failed
+   * read.
+   */
+  attestsExpenseClaims(supabase: SupabaseClient, companyId: string): Promise<boolean>
+  /**
+   * The registered expense claims among `claimIds` that a payout (a bank
+   * payment, a payslip line) must leave out: the policy requires attest for
+   * them and it has not been given. Empty where the company does not attest
+   * utlägg. Throws when it cannot tell.
+   */
+  blockedExpenseClaimIds(supabase: SupabaseClient, companyId: string, claimIds: readonly string[]): Promise<Set<string>>
 }

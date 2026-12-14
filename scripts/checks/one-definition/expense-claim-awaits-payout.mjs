@@ -13,5 +13,7 @@ export default {
   allowed: {
     'lib/salary/expense-claim-lines.ts':
       'findPayslipLineForClaim: the one line of one claim, for deleting the claim (a draft run loses the line first, a run past draft refuses), not whether the claim waits for a payout.',
+    'lib/supplier-invoices/expense-claim-attest.ts':
+      'loadExpenseClaimAttestTrails: the attest decisions on the claims (expense_claim_attestations), not which payslip line or bank payment holds them.',
   },
 }

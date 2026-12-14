@@ -76,6 +76,8 @@ const RESULT_ACCOUNT_RE = /^[3-8]/
 export interface ExpenseClaimRow {
   id: string
   company_id: string
+  /** Who registered the claim. */
+  user_id: string
   employee_id: string | null
   claimant_name: string
   description: string

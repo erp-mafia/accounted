@@ -1409,6 +1409,8 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   { name: 'mileage_trips', file: 'mileage_trips.json', orderBy: 'trip_date' },
   { name: 'expense_claims', file: 'expense_claims.json', orderBy: 'expense_date' },
   { name: 'expense_payout_batches', file: 'expense_payout_batches.json', orderBy: 'payout_date' },
+  // The attest trail of utlägg: who approved or rejected each claim, when and why.
+  { name: 'expense_claim_attestations', file: 'expense_claim_attestations.json', orderBy: 'decided_at' },
   // Assets and accruals
   { name: 'assets', file: 'assets.json', orderBy: 'created_at' },
   { name: 'depreciation_schedules', file: 'depreciation_schedules.json', orderBy: 'created_at' },

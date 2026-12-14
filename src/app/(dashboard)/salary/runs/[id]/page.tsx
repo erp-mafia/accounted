@@ -97,7 +97,12 @@ interface OpenClaimRow {
   amount_sek: number | string
   /** Registered and on no payslip of any run: the server's answer (lib/salary/expense-claim-payout-state.ts). */
   awaits_payout: boolean
+  /** Where its attest stands, where the attest policy attests utlägg; null or left out: it needs none. */
+  attest?: { status: 'waiting' | 'attested' | 'rejected' } | null
 }
+
+/** A claim the payslip can take now: open, and attested where it needs attest (lib/salary/expense-claim-lines.ts). */
+const payslipTakes = (claim: OpenClaimRow) => claim.awaits_payout && (!claim.attest || claim.attest.status === 'attested')
 
 export default function SalaryRunPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
@@ -214,7 +219,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         void fetch('/api/expense-claims?status=registered')
           .then(async (claimsRes) => (claimsRes.ok ? claimsRes.json() : null))
           .then((json) =>
-            setOpenClaims(((json?.data as OpenClaimRow[] | undefined) ?? []).filter((claim) => claim.awaits_payout)),
+            setOpenClaims(((json?.data as OpenClaimRow[] | undefined) ?? []).filter(payslipTakes)),
           )
           .catch(() => setOpenClaims([]))
       } else {
@@ -647,13 +652,17 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       const result = await res.json().catch(() => ({}))
       if (res.ok) {
         await loadRun()
-        const added = result?.data as { claim_count?: number; total_sek?: number } | undefined
+        const added = result?.data as { claim_count?: number; total_sek?: number; awaiting_attest_count?: number } | undefined
+        const awaiting = added?.awaiting_attest_count ?? 0
         toast({
           title: t('toast_expense_claims_added'),
-          description: t('toast_expense_claims_added_detail', {
-            count: added?.claim_count ?? 0,
-            amount: formatRunAmount(added?.total_sek ?? 0),
-          }),
+          description: [
+            t('toast_expense_claims_added_detail', {
+              count: added?.claim_count ?? 0,
+              amount: formatRunAmount(added?.total_sek ?? 0),
+            }),
+            ...(awaiting > 0 ? [t('toast_expense_claims_awaiting_attest', { count: awaiting })] : []),
+          ].join(' '),
         })
       } else {
         toast({

@@ -14,11 +14,14 @@
  * card's account itself. This service reads the same rows first, so a
  * problem is named as a sentence rather than a refusal code.
  *
- * The attest rule is Ny betalning's (lib/payments/orders/prepare-manual.ts): a company whose
- * supplier payments wait for an attest (PAYMENT_ATTEST_GATE) gets no utlägg
- * payment either, since nothing in it is attested; elsewhere the person who
- * prepares it may approve and sign it, the claimant included. A policy that
- * cannot be read refuses too.
+ * The attest rule (PAYMENT_ATTEST_GATE): a company whose attest policy
+ * attests utlägg too pays only claims that are attested or need no attest
+ * (lib/supplier-invoices/expense-claim-attest.ts). A company whose supplier
+ * payments wait for an attest and whose utlägg do not gets no utlägg
+ * payment, Ny betalning's rule (lib/payments/orders/prepare-manual.ts), since
+ * nothing in it is attested; elsewhere the person who prepares it may
+ * approve and sign it, the claimant included. A policy that cannot be read
+ * refuses too.
  *
  * Only an employee's claims: an owner's utlägg (no employee card) has no
  * account on file and is paid another way.
@@ -110,9 +113,10 @@ export async function prepareExpensePayoutOrder(
     return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: 'sandbox' } }
   }
   // Ny betalning's rule: an attest step before supplier payments has nothing
-  // to attest here, so the payment is refused rather than let past it. A
-  // failed read answers true.
-  if (await PAYMENT_ATTEST_GATE.attestsSupplierInvoices(supabase, companyId)) {
+  // to attest here unless the policy attests utlägg too, so the payment is
+  // refused rather than let past it. A failed read answers true.
+  const claimsAttested = await PAYMENT_ATTEST_GATE.attestsExpenseClaims(supabase, companyId)
+  if (!claimsAttested && (await PAYMENT_ATTEST_GATE.attestsSupplierInvoices(supabase, companyId))) {
     return { ok: false, code: 'EXPENSE_BANK_PAYMENT_ATTEST_POLICY' }
   }
   const claimIds = [...new Set(input.claimIds)]
@@ -154,6 +158,12 @@ export async function prepareExpensePayoutOrder(
   if (claims.some((c) => c.employee_id !== employeeId)) return { ok: false, code: 'EXPENSE_PAYOUT_MIXED_CLAIMANTS' }
   // The payout that books the debit takes one liability account.
   if (new Set(claims.map((c) => c.liability_account)).size > 1) return { ok: false, code: 'EXPENSE_PAYOUT_MIXED_LIABILITY' }
+  // A claim the policy requires attest for is paid once it has it.
+  if (claimsAttested) {
+    const waiting = await PAYMENT_ATTEST_GATE.blockedExpenseClaimIds(supabase, companyId, claimIds)
+    const unattested = claimIds.find((id) => waiting.has(id))
+    if (unattested) return { ok: false, code: 'EXPENSE_CLAIM_AWAITS_ATTEST', details: { claim_id: unattested } }
+  }
 
   const payslipLines = await readPayslipLinesForClaims(supabase, companyId, claimIds)
   const onPayslip = claimIds.find((id) => payslipLines.has(id))

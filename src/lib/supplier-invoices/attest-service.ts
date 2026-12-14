@@ -876,6 +876,8 @@ export interface AttestPolicyInput {
   project_attesters?: Array<{ project: string; attesters: string[] }>
   /** Attest per supplier, always or never; replaces every supplier's (one left out follows the threshold). Left out: as they are. */
   supplier_rules?: Array<{ supplier_id: string; rule: SupplierAttestRule }>
+  /** The same attesters, threshold and limits attest utlägg before their payout (./expense-claim-attest.ts). Left out: as it is. */
+  expense_claims?: boolean
 }
 
 
@@ -1005,7 +1007,8 @@ export async function saveAttestPolicy(
     ...(projectAttesters ? { project_attesters: Object.entries(projectAttesters).map(([project, ids]) => ({ project, attesters: ids })) } : {}),
     ...(supplierRules ? { supplier_rules: Object.entries(supplierRules).map(([supplier_id, rule]) => ({ supplier_id, rule })) } : {}),
   }
-  if (options.dryRun) return { ok: true, dryRun: true, preview: { ...row, ...(limits ? { limits } : {}), ...steps } }
+  const claims = input.expense_claims === undefined ? {} : { expense_claims: input.expense_claims }
+  if (options.dryRun) return { ok: true, dryRun: true, preview: { ...row, ...(limits ? { limits } : {}), ...steps, ...claims } }
   const changesPre = preAttesters !== null && !sameIdSet(preAttesters, current?.pre_attesters ?? [])
   const changesProjects = projectAttesters !== null && !sameProjectAttesters(projectAttesters, current?.project_attesters ?? {})
   const changesSuppliers = supplierRules !== null && !sameSupplierRules(supplierRules, current?.supplier_rules ?? {})
@@ -1026,6 +1029,16 @@ export async function saveAttestPolicy(
   let { error } = await writer.rpc('save_company_attest_policy', supplierRules ? { ...params, p_supplier_rules: supplierRules } : params)
   if (supplierRules && !changesSuppliers && isMissingRpcSignature(error)) {
     ;({ error } = await writer.rpc('save_company_attest_policy', params))
+  }
+  // The switch for utlägg (migration 20261214223500) is a column of the row
+  // the save just wrote, set after it under the same RLS policy. Until the
+  // migration has run, a save that leaves it off goes through without it.
+  if (!error && input.expense_claims !== undefined) {
+    ;({ error } = await writer
+      .from('company_attest_policies')
+      .update({ expense_claims: input.expense_claims })
+      .eq('company_id', ctx.companyId))
+    if (error && !input.expense_claims && (error.code === 'PGRST204' || error.code === '42703')) error = null
   }
   // A session that is not an owner or admin meets the RLS policies.
   if (error?.code === '42501') {

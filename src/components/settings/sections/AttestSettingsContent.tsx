@@ -54,6 +54,8 @@ interface AttestSettingsData {
     project_attesters?: Record<string, string[]>
     /** Attest per supplier id; left out = every supplier follows the threshold. */
     supplier_rules?: Record<string, SupplierAttestRule>
+    /** The policy attests utlägg too; left out = it does not. */
+    expense_claims?: boolean
   }
   candidates: Candidate[]
   /** The attest limit in SEK per person; null or missing = no limit. */
@@ -87,6 +89,8 @@ interface Draft {
   projects: Array<{ project: string; attesters: string[] }>
   /** Attest per supplier, one row each. */
   suppliers: Array<{ supplier_id: string; rule: SupplierAttestRule }>
+  /** The same attesters and limits attest utlägg before their payout. */
+  expense_claims: boolean
 }
 
 const projectRowsOf = (routes: Record<string, string[]> | undefined) =>
@@ -120,6 +124,7 @@ function draftOf(data: AttestSettingsData): Draft {
     pre_attesters: data.policy.pre_attesters ?? [],
     projects: projectRowsOf(data.policy.project_attesters),
     suppliers: supplierRowsOf(data),
+    expense_claims: data.policy.expense_claims === true,
   }
 }
 
@@ -129,6 +134,7 @@ function sameDraft(a: Draft, b: Draft): boolean {
     a.threshold.trim() === b.threshold.trim() &&
     a.mode === b.mode &&
     a.preparer_may_attest === b.preparer_may_attest &&
+    a.expense_claims === b.expense_claims &&
     a.two_step.trim() === b.two_step.trim() &&
     sameIdSet(a.attesters, b.attesters) &&
     a.attesters.every((id) => (a.limits[id] ?? '').trim() === (b.limits[id] ?? '').trim()) &&
@@ -317,6 +323,7 @@ export function AttestSettingsContent() {
           pre_attesters: draft.pre_attesters,
           project_attesters: draft.projects.map((row) => ({ project: row.project, attesters: row.attesters })),
           supplier_rules: draft.suppliers,
+          expense_claims: draft.expense_claims,
         }),
       })
       const body = await res.json().catch(() => null)
@@ -499,6 +506,14 @@ export function AttestSettingsContent() {
           />
           {twoStepInvalid && <SettingsRowNote className="w-full text-destructive">{t('threshold_invalid')}</SettingsRowNote>}
           {twoStepNeedsTwo && <SettingsRowNote className="w-full text-destructive">{t('two_step_needs_two')}</SettingsRowNote>}
+        </SettingsRow>
+        <SettingsRow label={t('expense_claims_label')} help={t('expense_claims_help')}>
+          <Switch
+            checked={draft.expense_claims}
+            onCheckedChange={(expense_claims) => setDraft((d) => (d ? { ...d, expense_claims } : d))}
+            disabled={!editable || !draft.enabled}
+            aria-label={t('expense_claims_label')}
+          />
         </SettingsRow>
       </SettingsGroup>
 

@@ -19,6 +19,10 @@ vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
   invalidateRunCalculationAgain: vi.fn(async () => undefined),
 }))
 
+// The attest of utlägg (lib/supplier-invoices/expense-claim-attest.ts) has its own suite; here only what the payslip does with its answer.
+const gate = vi.hoisted(() => ({ blockedExpenseClaimIds: vi.fn() }))
+vi.mock('@/lib/composition/payment-attest-gate', () => ({ PAYMENT_ATTEST_GATE: gate }))
+
 const COMPANY = 'company-1'
 const RUN = 'run-1'
 const EMPLOYEE = 'emp-1'
@@ -29,6 +33,7 @@ const sb = supabase as never
 beforeEach(() => {
   vi.clearAllMocks()
   reset()
+  gate.blockedExpenseClaimIds.mockResolvedValue(new Set())
 })
 
 describe('listOpenExpenseClaimsForEmployee', () => {
@@ -124,6 +129,42 @@ describe('addOpenExpenseClaimsToPayslip', () => {
       }),
       expect.objectContaining({ amount: 1196, sort_order: 501, source_expense_claim_id: 'c-b' }),
     ])
+  })
+
+  it('leaves off the claims that wait for their attest, and says how many', async () => {
+    gate.blockedExpenseClaimIds.mockResolvedValue(new Set(['c-a']))
+    enqueueMany([
+      { data: { id: RUN, status: 'draft' } },
+      { data: { id: 'sre-1', employee_id: EMPLOYEE } },
+      {
+        data: [
+          { id: 'c-a', description: 'Kabel', expense_date: '2026-06-01', amount_sek: 250.5, liability_account: '2820' },
+          { id: 'c-b', description: 'Tåg', expense_date: '2026-06-03', amount_sek: 1196, liability_account: '2820' },
+        ],
+      },
+      { data: [] },
+      { data: [] },
+      { data: [{ id: 'li-2', source_expense_claim_id: 'c-b' }] },
+    ])
+    const result = await addOpenExpenseClaimsToPayslip(sb, { companyId: COMPANY, salaryRunId: RUN, employeeId: EMPLOYEE })
+    expect(result).toMatchObject({ ok: true, data: { claim_count: 1, total_sek: 1196, awaiting_attest_count: 1 } })
+    expect(gate.blockedExpenseClaimIds).toHaveBeenCalledWith(sb, COMPANY, ['c-a', 'c-b'])
+    const [rows] = findCall('salary_line_items', 'insert') as [Array<Record<string, unknown>>]
+    expect(rows.map((row) => row.source_expense_claim_id)).toEqual(['c-b'])
+  })
+
+  it('adds nothing when every open claim waits for its attest, and says so', async () => {
+    gate.blockedExpenseClaimIds.mockResolvedValue(new Set(['c-a']))
+    enqueueMany([
+      { data: { id: RUN, status: 'draft' } },
+      { data: { id: 'sre-1', employee_id: EMPLOYEE } },
+      { data: [{ id: 'c-a', description: 'Kabel', expense_date: '2026-06-01', amount_sek: 100, liability_account: '2820' }] },
+      { data: [] },
+      { data: [] },
+    ])
+    const result = await addOpenExpenseClaimsToPayslip(sb, { companyId: COMPANY, salaryRunId: RUN, employeeId: EMPLOYEE })
+    expect(result).toEqual({ ok: false, code: 'SALARY_RUN_EXPENSE_CLAIMS_AWAIT_ATTEST', details: { claim_count: 1 } })
+    expect(findCalls('salary_line_items', 'insert')).toEqual([])
   })
 
   it('maps the partial unique index violation to EXPENSE_CLAIM_ALREADY_ON_PAYSLIP', async () => {

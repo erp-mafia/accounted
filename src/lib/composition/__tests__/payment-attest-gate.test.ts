@@ -20,6 +20,8 @@ vi.mock('@/lib/supplier-invoices/attest-policy-read', () => ({
   loadAttestBlockedInvoiceIds: leaf.loadAttestBlockedInvoiceIds,
   loadCompanyAttestsSupplierInvoices: leaf.loadCompanyAttestsSupplierInvoices,
 }))
+const claimLeaf = vi.hoisted(() => ({ loadAttestBlockedExpenseClaimIds: vi.fn(), loadCompanyAttestsExpenseClaims: vi.fn() }))
+vi.mock('@/lib/supplier-invoices/expense-claim-attest', () => claimLeaf)
 
 import { PAYMENT_ATTEST_GATE } from '../payment-attest-gate'
 import { MODULE_IDS } from '@/lib/modules/manifest'
@@ -28,11 +30,14 @@ import { scanLibImports } from '@/lib/modules/__tests__/import-scan'
 
 const LIB_ROOT = join(__dirname, '..', '..')
 const LEAF = 'supplier-invoices/attest-policy-read'
+const CLAIM_LEAF = 'supplier-invoices/expense-claim-attest'
 
 describe('PAYMENT_ATTEST_GATE', () => {
   beforeEach(() => {
     leaf.loadAttestBlockedInvoiceIds.mockReset()
     leaf.loadCompanyAttestsSupplierInvoices.mockReset()
+    claimLeaf.loadAttestBlockedExpenseClaimIds.mockReset()
+    claimLeaf.loadCompanyAttestsExpenseClaims.mockReset()
   })
 
   it('is the supplier invoice attest policy, owned by the module of its leaf, and frozen', () => {
@@ -64,6 +69,24 @@ describe('PAYMENT_ATTEST_GATE', () => {
     expect(leaf.loadCompanyAttestsSupplierInvoices).toHaveBeenCalledTimes(2)
     expect(leaf.loadCompanyAttestsSupplierInvoices).toHaveBeenCalledWith(supabase, 'company-1')
     expect(leaf.loadAttestBlockedInvoiceIds).not.toHaveBeenCalled()
+  })
+
+  it('answers for utlägg from their own rule: whether the company attests them, and which claims wait', async () => {
+    const supabase = {} as SupabaseClient
+    const ids = ['claim-1', 'claim-2']
+    const waiting = new Set(['claim-2'])
+    claimLeaf.loadCompanyAttestsExpenseClaims.mockResolvedValue(true)
+    claimLeaf.loadAttestBlockedExpenseClaimIds.mockResolvedValue(waiting)
+
+    await expect(PAYMENT_ATTEST_GATE.attestsExpenseClaims(supabase, 'company-1')).resolves.toBe(true)
+    await expect(PAYMENT_ATTEST_GATE.blockedExpenseClaimIds(supabase, 'company-1', ids)).resolves.toBe(waiting)
+    expect(claimLeaf.loadCompanyAttestsExpenseClaims).toHaveBeenCalledWith(supabase, 'company-1')
+    expect(claimLeaf.loadAttestBlockedExpenseClaimIds).toHaveBeenCalledWith(supabase, 'company-1', ids)
+    expect(leaf.loadAttestBlockedInvoiceIds).not.toHaveBeenCalled()
+
+    const failed = new Error('claim read failed')
+    claimLeaf.loadAttestBlockedExpenseClaimIds.mockRejectedValue(failed)
+    await expect(PAYMENT_ATTEST_GATE.blockedExpenseClaimIds(supabase, 'company-1', ids)).rejects.toBe(failed)
   })
 
   it('passes a failed read on as it is: payment never reads it as no policy', async () => {
@@ -106,8 +129,9 @@ describe('payment attest gate: cycle guard', () => {
     expect(reaches('payments/batch-service', (node) => node === 'composition/payment-attest-gate')).not.toBeNull()
   })
 
-  it.each([LEAF, 'composition/payment-attest-gate'])('%s never reaches payments, engine.ts or lib/init', (start) => {
+  it.each([LEAF, CLAIM_LEAF, 'composition/payment-attest-gate'])('%s never reaches payments, engine.ts or lib/init', (start) => {
     expect(reaches(start, (node) => node.startsWith('payments/')), 'path to lib/payments').toBeNull()
+    expect(reaches(start, (node) => node.startsWith('expenses/') || node.startsWith('salary/')), 'path to the utlägg payouts').toBeNull()
     expect(reaches(start, (node) => node === 'bookkeeping/engine'), 'path to engine.ts').toBeNull()
     expect(reaches(start, (node) => node === 'init' || node === 'init/index'), 'path to lib/init').toBeNull()
   })

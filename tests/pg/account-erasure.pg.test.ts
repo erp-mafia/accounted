@@ -142,6 +142,8 @@ const RETAINED = new Set([
   'booking_review_stamps.reviewed_by', // Who reviewed and booked a verifikat a booking review rule matched; the company keeps the record.
   'supplier_invoice_attestations.user_id', // Who attested or rejected a supplier invoice; the company keeps the record.
   'supplier_invoice_attestations.on_behalf_of', // The attester a substitute decided for; the company keeps the record.
+  'expense_claim_attestations.user_id', // Who attested or rejected an utlägg; the company keeps the record.
+  'expense_claim_attestations.on_behalf_of', // The attester a substitute decided for; the company keeps the record.
   'supplier_invoice_attest_links.attester_user_id', // The attester an attest link speaks for; the link refuses anyone no longer a member.
   'supplier_invoice_attest_batches.attester_user_id', // The attester a batched attest link speaks for; the link refuses anyone no longer a member.
   'supplier_invoices.approved_by', // Who gave the attest; the company keeps the record.

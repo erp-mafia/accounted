@@ -33,6 +33,8 @@ export const POLICY_COLUMNS = 'company_id, enabled, threshold_amount, mode, atte
 const POLICY_STEP_COLUMNS = `${POLICY_COLUMNS}, pre_attesters, project_attesters, company_attest_substitutes(user_id, substitute_user_id)`
 /** The same with the attest per supplier (migration 20261213174500); POLICY_STEP_COLUMNS until that migration has run. */
 const POLICY_SUPPLIER_COLUMNS = `${POLICY_STEP_COLUMNS}, supplier_rules`
+/** The same with the switch for utlägg (migration 20261214223500); POLICY_SUPPLIER_COLUMNS until that migration has run. */
+const POLICY_CLAIM_COLUMNS = `${POLICY_SUPPLIER_COLUMNS}, expense_claims`
 /** POLICY_COLUMNS with the attest per supplier, for a read of many companies' policies at once (withPolicySupplierColumns). */
 const POLICY_COLUMNS_WITH_SUPPLIER_RULES = `${POLICY_COLUMNS}, supplier_rules`
 
@@ -47,6 +49,7 @@ export interface PolicyRow {
   pre_attesters?: string[] | null
   project_attesters?: Record<string, string[]> | null
   supplier_rules?: Record<string, string> | null
+  expense_claims?: boolean | null
   /** The substitutions running today, embedded (loadAttestPolicy). */
   company_attest_substitutes?: AttestSubstitution[] | null
   updated_by: string | null
@@ -98,6 +101,7 @@ export function toPolicy(row: PolicyRow | null): AttestPolicy {
     ...(Object.keys(projectAttesters).length > 0 ? { project_attesters: projectAttesters } : {}),
     ...(substitutes.length > 0 ? { substitutes } : {}),
     ...(Object.keys(supplierRules).length > 0 ? { supplier_rules: supplierRules } : {}),
+    ...(row.expense_claims === true ? { expense_claims: true } : {}),
     updated_by: row.updated_by,
     updated_at: row.updated_at,
   }
@@ -119,12 +123,13 @@ function isMissingStepSchema(error: { code?: string } | null | undefined): boole
 }
 
 /**
- * The policy row with its förattest, today's substitutions and the rules per
- * supplier, or the row as it was before each of them: the newest columns
- * first, then without the rules per supplier, then the row before #192.
+ * The policy row with its förattest, today's substitutions, the rules per
+ * supplier and the switch for utlägg, or the row as it was before each of
+ * them: the newest columns first, then without the switch, then without the
+ * rules per supplier, then the row before #192.
  */
 async function loadPolicyRow(supabase: SupabaseClient, companyId: string, today: string): Promise<PolicyRow | null> {
-  for (const columns of [POLICY_SUPPLIER_COLUMNS, POLICY_STEP_COLUMNS]) {
+  for (const columns of [POLICY_CLAIM_COLUMNS, POLICY_SUPPLIER_COLUMNS, POLICY_STEP_COLUMNS]) {
     const withSteps = await supabase
       .from('company_attest_policies')
       .select(columns)

@@ -1106,6 +1106,7 @@ Adds one tax-free expense_reimbursement line to the employee's payslip on a draf
 - The employee must be on the run: otherwise 404 SALARY_RUN_EMPLOYEE_NOT_FOUND.
 - No open claims returns 404 SALARY_RUN_NO_OPEN_EXPENSE_CLAIMS; a claim that lands on another payslip concurrently returns 409 EXPENSE_CLAIM_ALREADY_ON_PAYSLIP.
 - Adds all open claims of the employee at once; remove a line you do not want with DELETE /salary-runs/{id}/lines/{lineId}.
+- Where the company attests utlägg (Inställningar > Attest), a claim that waits for its attest is left off and counted in awaiting_attest_count; when every open claim waits, 409 SALARY_RUN_EXPENSE_CLAIMS_AWAIT_ATTEST.
 - Run POST /salary-runs/{id}/calculate afterwards so the totals include the lines.
 - The claims keep status registered until the run is booked. Until then GET /expense-claims names this run in their salary_run_id: they are paid with the salary and are no payout to make.
 
@@ -1125,7 +1126,8 @@ Response `200`:
     employee_id: string,
     claim_count: number,
     total_sek: number,
-    lines: { salary_line_id: string, expense_claim_id: string, description: string, amount: number, account_number: string | null }[]
+    lines: { salary_line_id: string, expense_claim_id: string, description: string, amount: number, account_number: string | null }[],
+    awaiting_attest_count: number
   },
   meta: {
     request_id: string,
@@ -1155,7 +1157,8 @@ Example response `200`:
         "amount": 450,
         "account_number": "2820"
       }
-    ]
+    ],
+    "awaiting_attest_count": 0
   },
   "meta": {
     "request_id": "req_…",

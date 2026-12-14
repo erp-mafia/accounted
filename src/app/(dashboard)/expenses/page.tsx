@@ -21,6 +21,7 @@ import {
 } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -71,6 +72,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { formatCurrency, formatDate, formatAmount, formatRowAmount } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { ATTEST_COMMENT_MAX } from '@/lib/supplier-invoices/attest-policy'
 import { postDocumentForm, uploadViaSignedUrl } from '@/lib/documents/direct-upload'
 import { expenseClaimantKey, outstandingByClaimant as groupOutstandingByClaimant } from '@/lib/expenses/expense-payout-candidates'
 import { lastOwnerClaimantName } from '@/lib/expenses/payer'
@@ -116,6 +118,19 @@ interface ExpenseClaim {
   journal_entry_id: string | null
   document: { id: string; file_name: string | null } | null
   batch: { id: string; payout_date: string } | null
+  /**
+   * Where its attest stands for the signed-in user, where the attest policy
+   * attests utlägg (lib/supplier-invoices/expense-claim-attest.ts); null or
+   * left out: it needs none.
+   */
+  attest?: {
+    status: 'waiting' | 'attested' | 'rejected'
+    can_approve: boolean
+    can_reject: boolean
+    blocked: boolean
+    approvals_needed: number
+    rejection_comment: string | null
+  } | null
 }
 
 interface InboxOption {
@@ -224,6 +239,9 @@ export default function ExpenseClaimsPage() {
   const [deleting, setDeleting] = useState<ExpenseClaim | null>(null)
   /** Släpp: the claim whose executed bank payment an owner or admin lets its claims go. */
   const [releasing, setReleasing] = useState<ExpenseClaim | null>(null)
+  /** Neka: the claim whose attest the user rejects, with the comment the registrant reads. */
+  const [rejecting, setRejecting] = useState<ExpenseClaim | null>(null)
+  const [rejectComment, setRejectComment] = useState('')
 
   // Create form
   const [description, setDescription] = useState('')
@@ -388,8 +406,10 @@ export default function ExpenseClaimsPage() {
     new Set(selectedClaims.map(expenseClaimantKey)).size === 1 &&
     new Set(selectedClaims.map((c) => c.liability_account)).size === 1
   // An employee's claims can be paid through the bank, to the account on the
-  // employee card; an owner has no card (lib/expenses/bank-payment.ts).
-  const selectionPaysViaBank = selectionValid && selectedClaims.every((c) => c.employee_id !== null)
+  // employee card; an owner has no card (lib/expenses/bank-payment.ts). A
+  // claim that waits for its attest is not paid through the bank.
+  const selectionPaysViaBank =
+    selectionValid && selectedClaims.every((c) => c.employee_id !== null && (!c.attest || c.attest.status === 'attested'))
 
   useEffect(() => {
     if (!canWrite) return
@@ -1104,6 +1124,34 @@ export default function ExpenseClaimsPage() {
     }
   }
 
+  async function handleAttest(claim: ExpenseClaim, decision: 'approved' | 'rejected', comment?: string) {
+    setSubmitting(true)
+    try {
+      const res = await fetch(`/api/expense-claims/${claim.id}/attest`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision, comment: comment?.trim() || null }),
+      })
+      if (res.ok) {
+        toast({ title: t(decision === 'approved' ? 'attest_approved' : 'attest_rejected') })
+        setRejecting(null)
+        setRejectComment('')
+        await load()
+      } else {
+        const result = await res.json().catch(() => null)
+        toast({
+          title: t('attest_failed'),
+          description: getErrorMessage(result, { statusCode: res.status }),
+          variant: 'destructive',
+        })
+      }
+    } catch {
+      toast({ title: t('attest_failed'), variant: 'destructive' })
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   async function handleRelease() {
     const payment = releasing?.bank_payment
     if (!payment) return
@@ -1393,6 +1441,52 @@ export default function ExpenseClaimsPage() {
                     <span className="ml-2 text-xs text-muted-foreground tabular-nums">
                       {formatDate(c.batch.payout_date)}
                     </span>
+                  )}
+                  {/* Attest, where the policy attests utlägg, of a claim that
+                      awaits its payout: waiting and rejected are exceptions,
+                      attested reads as muted text. A claim already on a
+                      payslip or in a bank payment is past the gate. */}
+                  {c.attest && c.awaits_payout && (
+                    <span
+                      className={`ml-2 whitespace-nowrap text-xs ${c.attest.status === 'attested' ? 'text-muted-foreground' : c.attest.status === 'rejected' ? 'text-destructive' : 'text-attn'}`}
+                      title={c.attest.rejection_comment ?? undefined}
+                    >
+                      {t(
+                        c.attest.status === 'attested'
+                          ? 'attest_status_attested'
+                          : c.attest.status === 'rejected'
+                            ? 'attest_status_rejected'
+                            : c.attest.blocked
+                              ? 'attest_status_blocked'
+                              : 'attest_status_waiting',
+                      )}
+                    </span>
+                  )}
+                  {c.awaits_payout && c.attest?.can_approve && (
+                    <button
+                      type="button"
+                      className={`${QUIET_LINK_CLASS} ml-2`}
+                      disabled={submitting}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void handleAttest(c, 'approved')
+                      }}
+                    >
+                      {t('attest_approve')}
+                    </button>
+                  )}
+                  {c.awaits_payout && c.attest?.can_reject && (
+                    <button
+                      type="button"
+                      className={`${QUIET_LINK_CLASS} ml-2`}
+                      disabled={submitting}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setRejecting(c)
+                      }}
+                    >
+                      {t('attest_reject')}
+                    </button>
                   )}
                 </td>
                 {/* One-line rows (convention 4): the original-currency amount
@@ -2236,6 +2330,61 @@ export default function ExpenseClaimsPage() {
             </Button>
             <Button type="button" variant="destructive" onClick={handleDelete} loading={submitting}>
               {t('delete_confirm')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Neka: the attest of a claim, with the comment the registrant reads */}
+      <Dialog
+        open={!!rejecting}
+        onOpenChange={(open) => {
+          if (!open && !submitting) {
+            setRejecting(null)
+            setRejectComment('')
+          }
+        }}
+      >
+        <DialogContent size="confirm">
+          <DialogHeader>
+            <DialogTitle>{t('attest_reject_title')}</DialogTitle>
+            <DialogDescription>
+              {rejecting &&
+                t('attest_reject_help', {
+                  description: rejecting.description,
+                  total: formatCurrency(rejecting.amount_sek),
+                })}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="ec_reject_comment">{t('attest_reject_comment')}</Label>
+            <Textarea
+              id="ec_reject_comment"
+              value={rejectComment}
+              maxLength={ATTEST_COMMENT_MAX}
+              onChange={(e) => setRejectComment(e.target.value)}
+              rows={3}
+            />
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setRejecting(null)
+                setRejectComment('')
+              }}
+              disabled={submitting}
+            >
+              {t('form_cancel')}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => rejecting && handleAttest(rejecting, 'rejected', rejectComment)}
+              loading={submitting}
+            >
+              {t('attest_reject_confirm')}
             </Button>
           </DialogFooter>
         </DialogContent>
