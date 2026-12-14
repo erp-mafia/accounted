@@ -8707,7 +8707,7 @@ export const tools: McpTool[] = [
   {
     name: 'gnubok_remember_fact',
     title: 'Remember Company Fact',
-    description: `Save what holds for the company over time: an employee, lease, loan, how the owner is paid. ${PURCHASE_NOTE_PLACE} Saves at once.`,
+    description: `Save unprompted what the user says holds over time: staff, a lease, a loan, owner pay. ${PURCHASE_NOTE_PLACE} Saves at once.`,
     inputSchema: {
       type: 'object',
       additionalProperties: false,
