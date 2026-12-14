@@ -1,0 +1,138 @@
+name: Deploy production
+
+# Production deploys main once an hour instead of on every merge. vercel.json
+# turns off Vercel's own deploy of main (git.deploymentEnabled), and this job
+# calls the project's deploy hook when production does not serve main's commit
+# yet. Every deploy starts fresh servers, and a request on a fresh one took
+# 1.4 s (median) against 87 ms on a warm one: about 44 such requests a deploy,
+# at up to 116 deploys a day (production, 2026-12-07 to 13).
+#
+# Deploy now, for a fix someone is waiting on:
+#   gh workflow run deploy-production.yml -R erp-mafia/accounted
+#
+# Migrations still run on every push to main (migrations-production.yml), so a
+# migration reaches the database up to about an hour before its code: the code
+# production serves must work with every new migration, as an additive one
+# does.
+#
+# A run that fails opens an issue, unless one is open already, and the next
+# green run closes it, so a deploy that stops does not go unseen.
+#
+# Secret: VERCEL_DEPLOY_HOOK_URL on the production environment, whose
+# deployment branches are limited to main (anyone with the URL can start a
+# build of main). In a fork, or on any other branch, the job is skipped.
+
+on:
+  schedule:
+    - cron: '7 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+# One deploy at a time; a run that queues behind another still checks whether
+# production has caught up before it calls the hook. The ref keeps a run
+# started on another branch from replacing main's pending run.
+concurrency:
+  group: deploy-production-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy main to production
+    if: github.repository == 'erp-mafia/accounted' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: production
+    permissions:
+      contents: read # compare the live commit with main
+      issues: write # the issue a failed deploy opens
+    env:
+      VERSION_URL: https://app.accounted.se/api/version
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ISSUE_TITLE: Production deploy is failing
+      # Main's newest commit when the run started: for a schedule, GitHub runs
+      # on the default branch's last commit.
+      MAIN_SHA: ${{ github.sha }}
+    steps:
+      - name: Deploy main unless production serves it
+        id: start
+        timeout-minutes: 3
+        env:
+          HOOK_URL: ${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
+        run: |
+          set -euo pipefail
+          test -n "$HOOK_URL" || { echo "::error::VERCEL_DEPLOY_HOOK_URL is not set on the production environment"; exit 1; }
+          # What production serves; empty when it cannot be read (an error, a
+          # broken deploy), and then main deploys anyway.
+          live=$(curl -fsS --max-time 10 --retry 3 "$VERSION_URL" | jq -r '.id // empty' 2>/dev/null || true)
+          echo "main: $MAIN_SHA"
+          echo "production: ${live:-unreadable}"
+          # Production is on main when it serves main's commit or a later one.
+          if [ -n "$live" ]; then
+            status=$(gh api "repos/$GH_REPO/compare/$MAIN_SHA...$live?per_page=1" --jq '.status' 2>/dev/null || true)
+            if [ "$status" = "identical" ] || [ "$status" = "ahead" ]; then
+              echo "Production serves main: nothing to deploy."
+              exit 0
+            fi
+          fi
+          curl -fsS --max-time 30 --retry 3 -X POST "$HOOK_URL" > /dev/null
+          echo "Deploy of main started."
+          echo "started=true" >> "$GITHUB_OUTPUT"
+
+      # A deploy that never goes live fails this run, so nobody believes main is
+      # live when it is not (a broken build, a hook Vercel ignored, a rollback).
+      # The step's own limit keeps it inside the job's, so a hung request fails
+      # the step and the issue below still opens.
+      - name: Wait until production serves main
+        if: steps.start.outputs.started == 'true'
+        timeout-minutes: 33
+        run: |
+          set -euo pipefail
+          live=""
+          while [ "$SECONDS" -lt 1800 ]; do
+            sleep 30
+            live=$(curl -fsS --max-time 10 --retry 2 "$VERSION_URL" | jq -r '.id // empty' 2>/dev/null || true)
+            if [ -n "$live" ]; then
+              status=$(gh api "repos/$GH_REPO/compare/$MAIN_SHA...$live?per_page=1" --jq '.status' 2>/dev/null || true)
+              if [ "$status" = "identical" ] || [ "$status" = "ahead" ]; then
+                echo "Production serves $live."
+                exit 0
+              fi
+            fi
+          done
+          echo "::error::30 minutes after the deploy hook was called, production serves ${live:-nothing readable}, not $MAIN_SHA or later: check the deployment in Vercel"
+          exit 1
+
+      # The issue a failed run opened closes once a run is green again, so the
+      # next failure opens a new one instead of finding the old one open.
+      - name: Close the failure issue now that a run is green
+        if: success()
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          open=$(gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" --jq 'map(select(.title == env.ISSUE_TITLE)) | .[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue close "$open" --comment "Deploys work again: $RUN_URL"
+          fi
+
+      - name: Open an issue when the deploy failed
+        if: failure()
+        timeout-minutes: 3
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # The issues this workflow opened that are still open, read from the
+          # issues list (search lags, and two runs could each find none).
+          open=$(gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" --jq 'map(select(.title == env.ISSUE_TITLE)) | .[0].number // empty')
+          if [ -n "$open" ]; then
+            echo "Issue #$open is open already."
+            exit 0
+          fi
+          gh issue create --title "$ISSUE_TITLE" --body "A run of the production deploy failed: $RUN_URL
+
+          Main does not reach production while it fails. Deploy by hand with \`gh workflow run deploy-production.yml -R erp-mafia/accounted\` once the cause is fixed. The next green run closes this issue."
