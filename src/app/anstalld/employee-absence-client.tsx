@@ -11,18 +11,22 @@ import { ChevronRightIcon, PhotoIcon } from '@/components/icons'
 import { StandaloneMessage, StandalonePage, StandaloneSmall, STANDALONE_LINK_CLASS } from '@/components/standalone/StandalonePage'
 import { SourceCodeFooter } from '@/components/branding/SourceCodeFooter'
 import { useAbsenceTypeLabel } from '@/components/salary/absence-type-label'
-import type { AbsenceType } from '@/lib/salary/absence-types'
 import type { NamedPayInputReportRow, ReportablePayType } from '@/lib/salary/pay-input-reports'
 import { signOutAndNavigate } from '@/lib/auth/session-client'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { INBOX_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
-import { EmployeeAbsenceSection, type AbsenceReport } from './employee-absence-section'
+import { absenceCovering, absenceJustEnded, reportAbsence, sickSince, withdrawAbsence, type AbsenceReport } from './absence'
+import { AwayScreen } from './away-screen'
+import { addDays, dayInWords, isoWeekNumber, mondayOf } from './days'
 import { EmployeePayInputSection, type PayInputReportsState } from './employee-pay-input-section'
-import { EmployeeWorkedHoursSection } from './employee-worked-hours-section'
-import { BackRow, BottomBar, PHONE_BAR_ROOM, PHONE_BUTTON, PHONE_LEAD, PHONE_PRESS, PhoneNotice, PhoneScreen, PhoneTitle, QuietRow } from './phone'
+import { LeaveScreen } from './leave-screen'
+import { BackRow, BottomBar, PHONE_BAR_ROOM, PHONE_BUTTON, PHONE_LEAD, PHONE_PRESS, PHONE_TEXT, PhoneNotice, PhoneScreen, PhoneTitle, QuietRow } from './phone'
 import { ReceiptScreen } from './receipt-screen'
 import { loadExpenseReports, readingNow, sendReceipt, shownAmount, withdrawReceipt, type ExpenseReport, type ReceiptRefusal } from './receipts'
+import { WeekScreen } from './week-screen'
+import type { WorkedReport } from './worked'
 
 interface Employment {
   id: string
@@ -32,20 +36,18 @@ interface Employment {
   expenses?: boolean
 }
 
-interface WorkedReport {
-  id: string
-  status: ExpenseReport['status']
-  work_date: string
-  hours: number
-  created_at: string
-}
-
 /** A screen opened from the start page. */
 type Screen =
   | { name: 'home' }
   | { name: 'receipt' }
-  | { name: 'absence'; type: AbsenceType }
-  | { name: 'worked' }
+  /** Sick or vab, today. */
+  | { name: 'away' }
+  /** A period away: planned leave, or (with a kind) sick days or vab for another day than today. */
+  | { name: 'leave'; kind?: 'sick' | 'vab' }
+  /** One absence report: what it says, the decision, and a way to withdraw it while it waits. */
+  | { name: 'absence'; id: string }
+  /** The week's worked time; `monday` opens another week than this one. */
+  | { name: 'week'; monday?: string }
   | { name: 'pay' }
 
 /** One line of "what you have sent in", whatever kind of report it is. */
@@ -64,9 +66,7 @@ interface SentRow {
 function workedWeeks(days: WorkedReport[]): Array<{ monday: string; number: number; days: WorkedReport[]; hours: number; sentAt: string }> {
   const weeks = new Map<string, WorkedReport[]>()
   for (const day of days) {
-    const date = new Date(`${day.work_date}T12:00:00Z`)
-    date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7))
-    const monday = date.toISOString().slice(0, 10)
+    const monday = mondayOf(day.work_date)
     weeks.set(monday, [...(weeks.get(monday) ?? []), day])
   }
   return [...weeks.entries()]
@@ -80,13 +80,8 @@ function workedWeeks(days: WorkedReport[]): Array<{ monday: string; number: numb
     .sort((a, b) => (a.monday < b.monday ? 1 : -1))
 }
 
-/** The ISO week number of the week that starts on this Monday (the week of its Thursday). */
-function isoWeekNumber(monday: string): number {
-  const thursday = new Date(`${monday}T12:00:00Z`)
-  thursday.setUTCDate(thursday.getUTCDate() + 3)
-  const firstOfYear = Date.UTC(thursday.getUTCFullYear(), 0, 1)
-  return Math.floor((thursday.getTime() - firstOfYear) / (7 * 86_400_000)) + 1
-}
+/** Where the page keeps, on this phone, which ended sick or vab report the person has said they are back from. */
+const BACK_KEY = 'employee-back-from'
 
 /** How often and how many times the receipts are read again while one is being read. */
 const READING_POLL_MS = 3_000
@@ -98,7 +93,9 @@ const SENT_SHOWN = 8
  * The employee's own page, made for a phone: a start page with what there is
  * to do and one list of what was sent in, and a screen for each thing. A
  * receipt is sent with its picture alone, from the button at the bottom of
- * the start page; absence, worked time and tillägg open their own screens.
+ * the start page. Sick or vab is said with one press for today, and the page
+ * asks the next day whether the person is back; planned leave is two presses
+ * in a month; the week's worked time opens filled in as it was last reported.
  * Reads and writes only through /api/account/employments, which answers for
  * the signed-in person alone.
  */
@@ -115,8 +112,17 @@ export function EmployeeAbsenceClient() {
   // What the person has sent in, by kind. A kind that could not be read is
   // left out of the list: the rest of the page works without it.
   const [absence, setAbsence] = useState<AbsenceReport[]>([])
-  /** Where the read of the absence list stands for this employer: the absence screen waits for it, and says when it failed. */
-  const [absenceRead, setAbsenceRead] = useState<'waiting' | 'read' | 'failed'>('waiting')
+  const today = todayIsoStockholm()
+  /** The ended sick or vab reports the person has said they are back from, kept on this phone. */
+  const [backFrom, setBackFrom] = useState<string[]>(() => {
+    try {
+      return typeof window === 'undefined' ? [] : (JSON.parse(window.localStorage.getItem(BACK_KEY) ?? '[]') as string[])
+    } catch {
+      // Unreadable or switched off: the page asks again, which is harmless.
+      return []
+    }
+  })
+  const [busy, setBusy] = useState(false)
   const [worked, setWorked] = useState<WorkedReport[]>([])
   const [payInputs, setPayInputs] = useState<PayInputReportsState | null>(null)
   const [receipts, setReceipts] = useState<ExpenseReport[]>([])
@@ -184,7 +190,6 @@ export function EmployeeAbsenceClient() {
     ])
     if (seq !== loadSeq.current) return
     setAbsence(absenceBody?.data ?? [])
-    setAbsenceRead(absenceBody ? 'read' : 'failed')
     setWorked(workedBody?.data ?? [])
     setPayInputs(payBody ? { reports: payBody.data, payTypes: payBody.pay_types, failed: false } : { reports: [], payTypes: [], failed: true })
     // The receipts as they were read, unless the page changed one meanwhile: the next read has those.
@@ -205,7 +210,6 @@ export function EmployeeAbsenceClient() {
 
   useEffect(() => {
     setAbsence([])
-    setAbsenceRead('waiting')
     setWorked([])
     setPayInputs(null)
     setReceipts([])
@@ -419,7 +423,7 @@ export function EmployeeAbsenceClient() {
         status: statusWords(report.status),
         attention: false,
         sentAt: report.created_at,
-        open: () => go({ name: 'absence', type: report.absence_type === 'vacation' ? 'vacation' : 'sick' }),
+        open: () => go({ name: 'absence', id: report.id }),
       }),
     ),
     // Worked time is reported a day at a time: a week of it is one line here.
@@ -435,7 +439,7 @@ export function EmployeeAbsenceClient() {
             : t('status_approved'),
         attention: false,
         sentAt: week.sentAt,
-        open: () => go({ name: 'worked' }),
+        open: () => go({ name: 'week', monday: week.monday }),
       }),
     ),
     ...kept(payInputs?.reports ?? []).map(
@@ -457,7 +461,48 @@ export function EmployeeAbsenceClient() {
     setNotice(message)
     go({ name: 'home' })
   }
-  const hasBar = (screen.name === 'home' && offersReceipts) || screen.name === 'receipt'
+  const hasBar = (screen.name === 'home' && offersReceipts) || screen.name === 'receipt' || screen.name === 'leave' || screen.name === 'week'
+
+  // ---- sick or vab: for today, and a question the day after ----
+  const awayToday = absenceCovering(absence, today)
+  const awayEnded = absenceJustEnded(absence, today)
+  const askBack = awayEnded && !backFrom.includes(awayEnded.id) ? awayEnded : null
+  const sickFrom = awayToday?.absence_type === 'sick' ? sickSince(absence, today) : null
+  // A läkarintyg is asked for from the eighth day of a sick period.
+  const certificateDue = sickFrom !== null && today >= addDays(sickFrom, 7)
+  const sayBack = (report: AbsenceReport) => {
+    const next = [...backFrom, report.id].slice(-20)
+    setBackFrom(next)
+    try {
+      window.localStorage.setItem(BACK_KEY, JSON.stringify(next))
+    } catch {
+      // Not kept on this phone: the page asks once more next time.
+    }
+  }
+  /** Still away: the days since the report ended, up to today, are reported as the same kind. */
+  const stillAway = async (report: AbsenceReport) => {
+    setBusy(true)
+    setNotice(null)
+    try {
+      const result = await reportAbsence(selected.id, {
+        date_from: addDays(report.date_to, 1),
+        date_to: today,
+        absence_type: report.absence_type,
+        hours_per_day: null,
+      })
+      setNotice(result.ok ? t('sent_to', { company }) : getErrorMessage(result.body, { statusCode: result.status, locale }))
+      reload()
+    } catch (error) {
+      setNotice(getErrorMessage(error, { locale }))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const shownAbsence = screen.name === 'absence' ? (absence.find((report) => report.id === screen.id) ?? null) : null
+  const absencePeriod = (report: AbsenceReport) =>
+    report.date_from === report.date_to
+      ? dayInWords(report.date_from, locale)
+      : tAbsence('range', { from: dayInWords(report.date_from, locale), to: dayInWords(report.date_to, locale) })
 
   return (
     <StandalonePage
@@ -529,14 +574,48 @@ export function EmployeeAbsenceClient() {
             </div>
           )}
 
+          {/* Then where being sick or home with a sick child stands: today, or whether the person is back. */}
+          {!waitingQuestion && awayToday && (
+            <div className="mt-4 animate-rise rounded-lg border-hairline p-4">
+              <div className="text-base font-medium text-strong">{awayToday.absence_type === 'vab' ? t('away_today_vab') : t('away_today_sick')}</div>
+              <div className={PHONE_LEAD}>{t('away_card_lead')}</div>
+              {certificateDue && <div className={cn('mt-2', PHONE_LEAD)}>{t('away_certificate', { company })}</div>}
+              {awayToday.status === 'pending' && (
+                <Button size="lg" variant="outline" className={cn(PHONE_BUTTON, 'mt-3')} onClick={() => go({ name: 'away' })}>
+                  {t('away_change')}
+                </Button>
+              )}
+            </div>
+          )}
+          {!waitingQuestion && askBack && (
+            <div className="mt-4 animate-rise rounded-lg border-hairline p-4">
+              <div className="text-base font-medium text-strong">{t('back_title')}</div>
+              <div className={PHONE_LEAD}>
+                {askBack.absence_type === 'vab'
+                  ? t('back_lead_vab', { day: dayInWords(askBack.date_to, locale) })
+                  : t('back_lead_sick', { day: dayInWords(askBack.date_to, locale) })}
+              </div>
+              <div className="mt-3 flex flex-col gap-2">
+                <Button size="lg" variant="outline" className={PHONE_BUTTON} disabled={busy} onClick={() => sayBack(askBack)}>
+                  {t('back_yes')}
+                </Button>
+                <Button size="lg" variant="outline" className={PHONE_BUTTON} loading={busy} onClick={() => void stillAway(askBack)}>
+                  {askBack.absence_type === 'vab' ? t('back_no_vab') : t('back_no_sick')}
+                </Button>
+              </div>
+            </div>
+          )}
+
           <div className="mt-5 flex flex-col gap-2">
-            <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'absence', type: 'sick' })}>
-              {t('action_sick')}
-            </Button>
-            <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'absence', type: 'vacation' })}>
+            {!awayToday && (
+              <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'away' })}>
+                {t('action_sick')}
+              </Button>
+            )}
+            <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'leave' })}>
               {t('action_leave')}
             </Button>
-            <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'worked' })}>
+            <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={() => go({ name: 'week' })}>
               {t('action_time')}
             </Button>
             {offersPayInputs && (
@@ -620,26 +699,88 @@ export function EmployeeAbsenceClient() {
         </PhoneScreen>
       )}
 
-      {screen.name === 'absence' && (
-        <PhoneScreen key="absence" focus={moved}>
+      {screen.name === 'away' && (
+        <PhoneScreen key="away" focus={moved}>
           <BackRow label={t('back_start')} onClick={() => home()} />
-          <PhoneTitle title={screen.type === 'vacation' ? t('action_leave') : t('action_sick')} />
-          <EmployeeAbsenceSection
-            key={`${selected.id}:${screen.type}`}
+          <AwayScreen
             employmentId={selected.id}
-            initialType={screen.type}
-            reports={absenceRead === 'waiting' ? null : absence}
-            failed={absenceRead === 'failed'}
-            reload={async () => reload()}
+            company={company}
+            today={today}
+            absence={absence}
+            onSent={(message) => home(message)}
+            onOtherDay={(kind) => go({ name: 'leave', kind })}
           />
         </PhoneScreen>
       )}
 
-      {screen.name === 'worked' && (
-        <PhoneScreen key="worked" focus={moved}>
+      {screen.name === 'leave' && (
+        <PhoneScreen key="leave" focus={moved}>
           <BackRow label={t('back_start')} onClick={() => home()} />
-          <PhoneTitle title={t('action_time')} />
-          <EmployeeWorkedHoursSection key={selected.id} employmentId={selected.id} />
+          <LeaveScreen
+            key={`${selected.id}:${screen.kind ?? 'leave'}`}
+            employmentId={selected.id}
+            company={company}
+            today={today}
+            kind={screen.kind}
+            onSent={(message) => home(message)}
+          />
+        </PhoneScreen>
+      )}
+
+      {screen.name === 'absence' && (
+        <PhoneScreen key="absence" focus={moved}>
+          <BackRow label={t('back_start')} onClick={() => home()} />
+          {shownAbsence && (
+            <>
+              <PhoneTitle title={typeLabel(shownAbsence.absence_type)} lead={absencePeriod(shownAbsence)} />
+              <div className={cn('mt-4', PHONE_TEXT)}>{statusWords(shownAbsence.status)}</div>
+              {shownAbsence.hours_per_day !== null && (
+                <div className={PHONE_LEAD}>{t('absence_hours', { hours: shownAbsence.hours_per_day })}</div>
+              )}
+              {shownAbsence.note && (
+                <div className={cn('mt-2 whitespace-pre-wrap break-words', PHONE_LEAD)} data-ph-mask="">
+                  {shownAbsence.note}
+                </div>
+              )}
+              {shownAbsence.decision_note && (
+                <div className={cn('mt-2 whitespace-pre-wrap break-words', PHONE_TEXT)}>{shownAbsence.decision_note}</div>
+              )}
+              {shownAbsence.status === 'pending' && (
+                <div className="mt-4">
+                  <QuietRow
+                    disabled={busy}
+                    onClick={() => {
+                      setBusy(true)
+                      void withdrawAbsence(selected.id, shownAbsence.id)
+                        .then((result) =>
+                          home(result.ok ? t('absence_withdrawn') : getErrorMessage(result.body, { statusCode: result.status, locale })),
+                        )
+                        .catch((error: unknown) => setNotice(getErrorMessage(error, { locale })))
+                        .finally(() => setBusy(false))
+                    }}
+                  >
+                    {t('absence_withdraw')}
+                  </QuietRow>
+                </div>
+              )}
+            </>
+          )}
+        </PhoneScreen>
+      )}
+
+      {screen.name === 'week' && (
+        <PhoneScreen key="week" focus={moved}>
+          <BackRow label={t('back_start')} onClick={() => home()} />
+          <WeekScreen
+            key={`${selected.id}:${screen.monday ?? 'now'}`}
+            employmentId={selected.id}
+            company={company}
+            today={today}
+            reports={worked}
+            monday={screen.monday}
+            onSent={(message) => home(message)}
+            onChanged={reload}
+          />
         </PhoneScreen>
       )}
 
