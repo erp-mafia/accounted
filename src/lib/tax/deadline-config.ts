@@ -1095,34 +1095,13 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
       const results: DeadlineInstance[] = []
       for (const { endMonth: fyEndMonth, endYear: fyEndYear } of fiscalYearsEndingIn([year - 1, year], settings)) {
         const fyLabel = getFiscalYearLabel(fyEndMonth, fyEndYear)
-        // The month the beskattningsår of these dates ends, in fyEndYear: the
-        // grouped one for a juridisk person; a form bound to the calendar year
-        // (enskild firma, a fysisk person) keeps its own.
-        const taxYearEndMonth = boundToCalendarYear(settings)
-          ? fyEndMonth
-          : groupedBeskattningsarEndMonth(fyEndMonth)
-        // taxYearEndMonth is 1-indexed; (taxYearEndMonth - 1 + n) is the
-        // 0-indexed month n months after it, counted from fyEndYear's January.
-        // 12th of the second month after the beskattningsår (amounts over
-        // 30 000 kr): February for a calendar fiscal year.
-        const over = {
-          day: 12,
-          month: (taxYearEndMonth + 1) % 12,
-          year: fyEndYear + Math.floor((taxYearEndMonth + 1) / 12),
-        }
-        if (over.year === year) {
+        const { over30k, rest } = fyllnadsinbetalningDays(fyEndMonth, fyEndYear, settings)
+        if (over30k.year === year) {
           results.push({
-            ...over,
+            ...over30k,
             period: `${fyLabel}-over30k`,
             periodLabel: `belopp över 30 000 kr, beskattningsår ${fyLabel}`,
           })
-        }
-        // 3rd of the fifth month after the beskattningsår (the remainder):
-        // May for a calendar fiscal year.
-        const rest = {
-          day: 3,
-          month: (taxYearEndMonth + 4) % 12,
-          year: fyEndYear + Math.floor((taxYearEndMonth + 4) / 12),
         }
         if (rest.year === year) {
           results.push({
@@ -1493,6 +1472,75 @@ export function getRotRutBegaranLastDay(paymentYear: number): string | null {
   // Local noon: the day never shifts whatever the process time zone is.
   const due = getNextBankingDay(new Date(instance.year, instance.month, instance.day, 12))
   return `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`
+}
+
+/** A day as a deadline instance places it: 0-indexed month. */
+export interface DeadlineDay {
+  day: number
+  month: number
+  year: number
+}
+
+/**
+ * The month (1-12, in the räkenskapsår's end year) the beskattningsår of a
+ * räkenskapsår ending in `fyEndMonth` ends in, for the dates SFL 3 kap. 5 §
+ * groups: the grouped one for a juridisk person
+ * (groupedBeskattningsarEndMonth); a form bound to the calendar year
+ * (enskild firma, a fysisk person) keeps its own.
+ */
+function taxYearEndMonthOf(fyEndMonth: number, settings: { entity_type?: EntityType | string | null }): number {
+  return boundToCalendarYear(settings) ? fyEndMonth : groupedBeskattningsarEndMonth(fyEndMonth)
+}
+
+/** Day `day` of the month `monthsAfter` months after month `month1` (1-12) of `year`. */
+function dayMonthsAfter(day: number, month1: number, year: number, monthsAfter: number): DeadlineDay {
+  const index = month1 - 1 + monthsAfter
+  return { day, month: ((index % 12) + 12) % 12, year: year + Math.floor(index / 12) }
+}
+
+/**
+ * The two fyllnadsinbetalning days of the räkenskapsår ending in `fyEndMonth`
+ * (1-12) of `fyEndYear`, before the banking-day move. No kostnadsränta runs
+ * on a kvarskatt paid in by the 12th of the second month after the
+ * beskattningsår, and none on up to 30 000 kr of it paid in by the 3rd of the
+ * fifth month (SFL 65 kap. 4 § andra stycket and 6 §): the part over
+ * 30 000 kr by `over30k`, the rest by `rest`. For a juridisk person the
+ * months count from the grouped beskattningsår of SFL 3 kap. 5 §, which
+ * names 65 kap. 6 §: a räkenskapsår ending in October has the calendar year's
+ * 12 February and 3 May, as Skatteverket's tables publish them.
+ */
+export function fyllnadsinbetalningDays(
+  fyEndMonth: number,
+  fyEndYear: number,
+  settings: { entity_type?: EntityType | string | null },
+): { over30k: DeadlineDay; rest: DeadlineDay } {
+  const taxYearEndMonth = taxYearEndMonthOf(fyEndMonth, settings)
+  return {
+    over30k: dayMonthsAfter(12, taxYearEndMonth, fyEndYear, 2),
+    rest: dayMonthsAfter(3, taxYearEndMonth, fyEndYear, 5),
+  }
+}
+
+/**
+ * The first and last day (YYYY-MM-DD) of the months the debiterad F-skatt of
+ * the räkenskapsår ending in `fyEndMonth` of `fyEndYear` is paid in: "från och
+ * med beskattningsårets andra månad till och med månaden efter
+ * beskattningsårets utgång" (SFL 62 kap. 4 § första stycket), counted for a
+ * juridisk person from the grouped beskattningsår of SFL 3 kap. 5 §, which
+ * names that paragraph. A beskattningsår of twelve months.
+ */
+export function fSkattPaymentWindow(
+  fyEndMonth: number,
+  fyEndYear: number,
+  settings: { entity_type?: EntityType | string | null },
+): { from: string; to: string } {
+  const taxYearEndMonth = taxYearEndMonthOf(fyEndMonth, settings)
+  const first = dayMonthsAfter(1, taxYearEndMonth, fyEndYear, -10)
+  const last = dayMonthsAfter(1, taxYearEndMonth, fyEndYear, 1)
+  return {
+    from: isoDate(first.year, first.month + 1, 1),
+    to: isoDate(last.year, last.month + 1, lastDayOfMonth(last.year, last.month + 1)),
+  }
 }
 
 /**

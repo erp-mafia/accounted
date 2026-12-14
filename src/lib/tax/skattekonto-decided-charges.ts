@@ -150,3 +150,38 @@ export function skattekontoDecidedCharges(
   const byDate = (a: SkattekontoDecidedCharge, b: SkattekontoDecidedCharge) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : 0)
   return { kvarskatt: kvarskatt.sort(byDate), fSkatt: fSkatt.sort(byDate) }
 }
+
+/**
+ * The debiterad preliminärskatt the skattekonto shows for the förfallodagar
+ * from `from` through `to` (YYYY-MM-DD), booked or kommande: every debit
+ * whose text names preliminärskatt, less a credit that does (a debitering
+ * lowered during the year), never a row of a slutskatt group (the
+ * tillgodoförd preliminärskatt of a slutskatteberäkning is credited back, not
+ * debited). Null when no such row falls in the window: the skattekonto does
+ * not tell.
+ */
+export function debitedPreliminaryTaxBetween(
+  rows: readonly SkattekontoRowForDeadlines[],
+  from: string,
+  to: string,
+): number | null {
+  const all = rows.flatMap((row) => {
+    const amount = Number(row.belopp_skatteverket)
+    if (!Number.isFinite(amount)) return []
+    const due = row.status === 'upcoming' ? row.forfallodatum ?? row.transaktionsdatum : row.transaktionsdatum
+    return [{ due, rate: row.ranteberakningsdatum, text: row.transaktionstext, amount }]
+  })
+  const groups = new Set(
+    all.filter((row) => row.rate && SLUTLIG_SKATT.test(row.text)).map((row) => `${row.due}|${row.rate}`),
+  )
+  let debited = 0
+  let seen = false
+  for (const row of all) {
+    if (row.due < from || row.due > to) continue
+    if (SLUTLIG_SKATT.test(row.text) || !namesPreliminaryTax(row.text)) continue
+    if (row.rate !== null && groups.has(`${row.due}|${row.rate}`)) continue
+    debited -= row.amount
+    seen = true
+  }
+  return seen ? roundOre(debited) : null
+}

@@ -1,4 +1,4 @@
-import type { INK2SRutor } from './types'
+import type { INK2Rutor, INK2SRutor } from './types'
 
 /** What a line of the INK2S computation is: its label's key, never its text. */
 export type Ink2sComputationKey =
@@ -86,4 +86,20 @@ export function ink2sTaxComputation(rutor: Readonly<Record<string, unknown>>): I
     deficit: amountOf(rutor, '7770'),
     bookedTax: amountOf(rutor, '7651'),
   }
+}
+
+/**
+ * The INK2 first-page figures the slutlig skatt of an aktiebolag or
+ * ekonomisk förening is taken on: 1.1 Överskott av näringsverksamhet (7104),
+ * 1.4 Underlag för särskild löneskatt på pensionskostnader (7132) and 1.5
+ * Negativt underlag för särskild löneskatt (7133), as the INK2 engine filled
+ * them in.
+ */
+export function ink2SlutligSkattFigures(ink2: Readonly<Pick<INK2Rutor, '7104' | '7132' | '7133'>>): {
+  surplus: number
+  slpUnderlag: number
+  slpNegativtUnderlag: number
+} {
+  const amount = (value: number) => (Number.isFinite(value) ? value : 0)
+  return { surplus: amount(ink2['7104']), slpUnderlag: amount(ink2['7132']), slpNegativtUnderlag: amount(ink2['7133']) }
 }
