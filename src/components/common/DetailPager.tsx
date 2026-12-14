@@ -38,7 +38,9 @@ export function DetailPager({
   const pager = useDetailPager(contextKey, basePath, currentId, { keyboard })
   if (pager.index === null || pager.total === null || pager.total < 2) return null
   return (
-    <div className={cn('flex items-center', className)}>
+    // Marked for the record pages' click rule: a step keeps the list's
+    // remembered rows (lib/lists/last-read.ts clickKeepsLastRead).
+    <div data-detail-pager="" className={cn('flex items-center', className)}>
       <Button
         variant="ghost"
         size="icon-toolbar"

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { createLastRead, isRecordPath, keepsLastRead, lastReadKey } from '@/lib/lists/last-read'
+import { clickKeepsLastRead, createLastRead, isRecordPath, keepsLastRead, lastReadKey } from '@/lib/lists/last-read'
 import { PAGE_SIZE } from '@/lib/supabase/fetch-all'
 
 const rowsStore = () => createLastRead<string[]>((rows) => rows.length)
@@ -86,5 +86,35 @@ describe('keepsLastRead', () => {
     expect(keepsLastRead('/invoices/recurring', lists, '/invoices')).toBe(false)
     expect(keepsLastRead('/transactions', lists, '/invoices')).toBe(false)
     expect(keepsLastRead('/supplier-invoices/payment-files', ['/supplier-invoices'], '/supplier-invoices')).toBe(false)
+  })
+})
+
+describe('clickKeepsLastRead', () => {
+  const origin = 'https://app.example.test'
+  const lists = ['/invoices', '/quotes'] as const
+  /** A clicked element: what `closest` finds above it. */
+  const clicked = (found: { pager?: boolean; href?: string }) => ({
+    closest: (selector: string) =>
+      selector === '[data-detail-pager]'
+        ? (found.pager ? { getAttribute: () => null } : null)
+        : found.href !== undefined
+          ? { getAttribute: (name: string) => (name === 'href' ? found.href! : null) }
+          : null,
+  })
+
+  it('keeps it for the pager and for a link back to the list or to another of its records', () => {
+    expect(clickKeepsLastRead(clicked({ pager: true }), lists, '/invoices', origin)).toBe(true)
+    expect(clickKeepsLastRead(clicked({ href: '/invoices?q=acme&status=draft' }), lists, '/invoices', origin)).toBe(true)
+    expect(clickKeepsLastRead(clicked({ href: `/invoices/${INVOICE}` }), lists, '/invoices', origin)).toBe(true)
+    expect(clickKeepsLastRead(clicked({ href: `${origin}/quotes` }), lists, '/invoices', origin)).toBe(true)
+  })
+
+  it('drops it for every other click: a button, an editor, another page, another site', () => {
+    expect(clickKeepsLastRead(clicked({}), lists, '/invoices', origin)).toBe(false)
+    expect(clickKeepsLastRead(clicked({ href: `/invoices/${INVOICE}/edit` }), lists, '/invoices', origin)).toBe(false)
+    expect(clickKeepsLastRead(clicked({ href: '/transactions' }), lists, '/invoices', origin)).toBe(false)
+    expect(clickKeepsLastRead(clicked({ href: 'https://other.example.test/invoices' }), lists, '/invoices', origin)).toBe(false)
+    expect(clickKeepsLastRead(null, lists, '/invoices', origin)).toBe(false)
+    expect(clickKeepsLastRead({}, lists, '/invoices', origin)).toBe(false)
   })
 })

@@ -10,9 +10,11 @@
  *     next mount takes them and clears the store, so they are used once; a
  *     row opened in a new tab, or a navigation that never happens, keeps
  *     nothing;
- *   - a record page clears it when it changes its record (its re-read of the
- *     record on screen, and every write that does not re-read), and when it
- *     is left for anything but its list or another of its records
+ *   - a record page clears it on every click but a link back to its list or
+ *     to another of its records, or its pager (clickKeepsLastRead): any other
+ *     click may start a change, whatever write it leads to; on a re-read of
+ *     the record on screen, which means it changed, here or elsewhere; and
+ *     when it is left for anything but its list or another of its records
  *     (keepsLastRead), where something may change that the rows do not hold;
  *   - a list above one page of its read is not kept: its full read takes long
  *     enough that old rows would stand for a while, and the memory is held
@@ -78,4 +80,35 @@ export function isRecordPath(pathname: string, recordBase: string): boolean {
  */
 export function keepsLastRead(pathname: string, listPaths: readonly string[], recordBase: string): boolean {
   return listPaths.includes(pathname) || isRecordPath(pathname, recordBase)
+}
+
+/** The detail pager (components/common/DetailPager.tsx) marks its root with this attribute. */
+export const DETAIL_PAGER_ATTRIBUTE = 'data-detail-pager'
+
+type ClickTarget = { closest(selectors: string): { getAttribute(name: string): string | null } | null }
+
+/**
+ * Whether a click on a record page keeps its list's last read: only one in
+ * the pager, or on a link (on `origin`) back to the list or to another of its
+ * records (keepsLastRead), the ways back to the list as it was. Any other
+ * click may start a change.
+ */
+export function clickKeepsLastRead(
+  target: unknown,
+  listPaths: readonly string[],
+  recordBase: string,
+  origin: string,
+): boolean {
+  if (!target || typeof (target as Partial<ClickTarget>).closest !== 'function') return false
+  const element = target as ClickTarget
+  if (element.closest(`[${DETAIL_PAGER_ATTRIBUTE}]`)) return true
+  const href = element.closest('a[href]')?.getAttribute('href')
+  if (!href) return false
+  try {
+    const url = new URL(href, origin)
+    return url.origin === origin && keepsLastRead(url.pathname, listPaths, recordBase)
+  } catch {
+    // An address that cannot be read leads nowhere known: the click drops the rows.
+    return false
+  }
 }

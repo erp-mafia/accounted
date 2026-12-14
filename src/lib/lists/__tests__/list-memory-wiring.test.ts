@@ -3,7 +3,7 @@
  * (lib/lists/last-read.ts, lib/navigation/list-view-query.ts), read from their
  * source: a render test would not catch a list that stops handing its address
  * to the record, a remembered list keyed without the company, or a record
- * page that changes its record and leaves the remembered rows standing.
+ * page whose clicks, re-reads or leaving no longer drop the remembered rows.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -70,46 +70,40 @@ const RECORDS = [
     store: 'invoiceListLastRead',
     fetch: 'async function fetchInvoice() {',
     paths: 'INVOICE_LIST_PATHS, INVOICE_RECORD_BASE',
-    // Writes that leave the page, or change what the list shows without
-    // reading the invoice again: delete, quote cancel, convert, order, and a
-    // collection case changed here.
-    clearsAt: [
-      'router.push(invoice.credited_invoice_id',
-      'if (isQuote) router.push(listHref)',
-      'router.push(`/invoices/${data.data.id}`)',
-      'const salesOrderId',
-      'const setCollectionCase = ',
-    ],
   },
   {
     page: 'src/app/(dashboard)/supplier-invoices/[id]/page.tsx',
     store: 'supplierInvoiceListLastRead',
     fetch: 'async function fetchInvoice(): Promise<SupplierInvoice | null> {',
     paths: 'SUPPLIER_INVOICE_LIST_PATHS, SUPPLIER_INVOICE_RECORD_BASE',
-    // Delete, the bank-entered tick patched in place, a bank payment, a
-    // payment file and a decision on the bank details.
-    clearsAt: [
-      'router.push(listHref)',
-      'setInvoice((prev) =>',
-      'onDone={() => {\n            setIsBankDialogOpen(false)',
-      'onCreated={() => {\n            setIsFileDialogOpen(false)',
-      'onDecided={() => {',
-    ],
   },
 ] as const
 
-describe.each(RECORDS)('$page', ({ page, store, fetch, paths, clearsAt }) => {
+describe.each(RECORDS)('$page', ({ page, store, fetch, paths }) => {
   const src = read(page)
+
+  it('clears the remembered list on every click but a way back to the list, on every root it renders', () => {
+    const handler = body(src, 'const dropListMemoryOnClick = (event: { target: EventTarget }) => {')
+    expect(handler).toContain(`clickKeepsLastRead(event.target, ${paths}, window.location.origin)`)
+    expect(handler).toContain(`${store}.clear()`)
+    // Every root the page returns that holds a control: the invoice, and the
+    // page that says it could not be read or found. The loading skeleton is
+    // returned on one line and holds none.
+    const page = src.slice(src.indexOf('export default function'))
+    const roots = [...page.matchAll(/^ {2,4}return \($\n(.*)$/gm)].map((match) => match[1])
+    expect(roots).toHaveLength(2)
+    for (const root of roots) expect(root).toContain('onClickCapture={dropListMemoryOnClick}')
+  })
+
+  it('keeps no clear at single writes: the click rule covers them', () => {
+    const clears = [...src.matchAll(new RegExp(`${store}\\.clear\\(\\)`, 'g'))]
+    // The click rule, the re-read of the record on screen, and leaving the page.
+    expect(clears).toHaveLength(3)
+  })
 
   it('clears the remembered list when it reads the record on screen again', () => {
     const reread = body(src, fetch)
     expect(reread).toMatch(new RegExp(`else(?: \\{[^}]*?)?\\s+${store}\\.clear\\(\\)`, 's'))
-  })
-
-  it.each(clearsAt)('clears it at a write that does not read the record again: %s', (write) => {
-    const at = src.indexOf(write)
-    expect(at, write).toBeGreaterThan(-1)
-    expect(src.slice(Math.max(0, at - 300), at + write.length + 300)).toContain(`${store}.clear()`)
   })
 
   it('clears it when the page is left for anything but its list or another of its records', () => {
