@@ -252,6 +252,9 @@ export const SILENT_GRANT_REFUSALS: ReadonlySet<string> = new Set([
   'foreign_seller_vat',
   // Staged with document_id: a rule never covers attaching an underlag.
   'document_attach',
+  // Staged with representation_participants: the deduction rests on who took
+  // part, which a person confirms.
+  'representation',
 ])
 
 /** One posting a grant let through, as Att göra and the agent briefing list it. */

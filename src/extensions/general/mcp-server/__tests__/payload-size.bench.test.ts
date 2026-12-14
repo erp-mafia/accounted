@@ -863,6 +863,14 @@ describe('tools/list payload size guard', () => {
     //     is_active notes). The workplace fields are accepted without being
     //     listed (undeclaredArgs). Measured 67 554 (main 67 557). Ceiling
     //     unchanged.
+    //   * 2026-12-14: representation_participants and
+    //     representation_vat_breakdown on gnubok_categorize_transaction (the
+    //     server books the deductible moms of a representation meal), paid
+    //     for on the same tool: bare transaction_id and category (their names
+    //     say it) and shorter vat_amount, account_override, notes,
+    //     allow_duplicate and proposal_id descriptions; the rules live in the
+    //     bookkeep workflow and the agent prompts. Measured 67 554 (main
+    //     67 553). Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 

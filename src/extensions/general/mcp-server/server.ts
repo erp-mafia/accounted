@@ -784,6 +784,7 @@ import { precedentLinesProposal, withPrecedentLines } from './precedent-lines'
 import { businessAccount, categorizeArgsFor, OWN_TRANSFER_HINT_SV, reverseChargeBoxDispute, reverseChargeBoxNumber, whyTextSv } from '@/lib/bookkeeping/proposal'
 import { reviewRequired } from '@/lib/transactions/direct-booking'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
+import type { RepresentationVatBreakdownEntry } from '@/lib/transactions/representation-vat-override'
 import {
   agentDuplicateMessage,
   categorizeInputFromStaged,
@@ -10437,20 +10438,26 @@ export const tools: McpTool[] = [
       type: 'object',
       additionalProperties: false,
       properties: {
-        transaction_id: { type: 'string', description: 'UUID of the transaction to categorize' },
-        category: { type: 'string', description: 'Transaction category', enum: [...VALID_CATEGORIES] },
+        transaction_id: { type: 'string' },
+        category: { type: 'string', enum: [...VALID_CATEGORIES] },
         vat_treatment: { type: 'string', description: 'Default standard_25. reverse_charge: seller charged no VAT (else confirm_foreign_seller_vat). Basis: _eu_services ruta 21, _non_eu_services 22, _eu_goods 20; plain: seller on underlag.', enum: [...CATEGORIZE_VAT_TREATMENTS] },
-        vat_amount: { type: 'number', exclusiveMinimum: 0, description: 'The underlag\'s exact moms (> 0) when it differs from rate × belopp: e.g. dricks carries no VAT. In the transaction\'s currency, like belopp; booked in SEK at its exchange rate. Requires a rate-based vat_treatment. Swedish moms only: foreign VAT is never deductible. For a 0-moms document use vat_treatment="exempt".' },
-        account_override: { type: 'string', pattern: '^\\d{4}$', description: 'Books the business side (debit when money goes out, credit when money comes in) on this kontoplan account instead of the category default: the ONLY way to reach company-custom accounts (e.g. VMB). category is still required: it decides direction and VAT; the override only replaces its default account. Must exist and be active (gnubok_list_accounts; create via gnubok_create_account). VMB purchases/sales carry no deductible moms: use vat_treatment "exempt". Without an explicit vat_treatment (or vat_amount) the override books GROSS with no auto-VAT line: a moms leg is never guessed onto a custom account. Class-2 overrides outside 2610-2649 always drop auto-VAT. Not valid with category "private". State the actual affärshändelse in notes (BFL 5 kap).' },
-        notes: { type: 'string', description: 'Audit-trail context appended to the verifikation description. For category=representation use this to record deltagare + syfte. For project work, include the project ref. Keep under 200 chars.' },
+        vat_amount: { type: 'number', exclusiveMinimum: 0, description: 'The underlag\'s moms (> 0) when not rate × belopp (dricks), in the row\'s currency. Rate-based vat_treatment; Swedish moms only (none: vat_treatment "exempt").' },
+        representation_participants: { type: 'number', minimum: 0, description: 'Swedish representation MEAL only (not tickets, hire, hotel, staff lunch): everyone who ate, you and colleagues too. Books the deductible moms: no vat_amount. One meal on several receipts: ask the user.' },
+        representation_vat_breakdown: {
+          type: 'array',
+          description: 'Optional check: receipt moms per rate, as read.',
+          items: { type: 'object', properties: { vat_rate: { type: 'number' }, vat_amount: { type: 'number' } } },
+        },
+        account_override: { type: 'string', pattern: '^\\d{4}$', description: 'Books the business side (debit when money goes out, credit when money comes in) on this kontoplan account instead of the category default: the ONLY way to reach company-custom accounts (e.g. VMB). category still decides direction and VAT. Must exist and be active (gnubok_list_accounts; create via gnubok_create_account). VMB carries no deductible moms: vat_treatment "exempt". Without an explicit vat_treatment (or vat_amount) it books GROSS, no moms line. Class-2 overrides outside 2610-2649 drop auto-VAT. Not with category "private". State the affärshändelse in notes (BFL 5 kap).' },
+        notes: { type: 'string', description: 'Appended to the verifikat text, under 200 chars: deltagare (namn, företag) and syfte for representation, the project ref for project work.' },
         dimensions: {
           type: 'object',
           additionalProperties: { type: 'string' },
           description: 'Dims bag {sie_dim_no: kod eller namn}, e.g. {"1":"KS01","6":"P001"}. Tags the expense/business lines of the generated voucher: never the bank or VAT lines. Unknown values rejected, never auto-created.',
         },
-        allow_duplicate: { type: 'boolean', description: 'Override the duplicate-booking guard. Set true ONLY after the user confirms this bank line is a separate event.' },
+        allow_duplicate: { type: 'boolean', description: 'Books past the duplicate guard: ONLY after the user confirms this row is a separate event.' },
         confirm_foreign_seller_vat: { type: 'boolean', description: 'reverse_charge on an underlag with VAT: charged in error (FOREIGN VAT, or an SE VAT number abroad and the seller not established here for the sale). Never deducted.' },
-        proposal_id: { type: 'string', maxLength: 200, description: 'Id of the suggestion booked from (in its categorize_args). Recorded only.' },
+        proposal_id: { type: 'string', maxLength: 200, description: 'From categorize_args; recorded only.' },
         // Bare, named in the description: pinned on approval as
         // gnubok_attach_document_to_transaction pins it, then booked;
         // mismatch_reason is what DOC_ROW_MISMATCH's remediation asks for.
@@ -10465,7 +10472,7 @@ export const tools: McpTool[] = [
       examples: [
         { transaction_id: '3f1a...', category: 'expense_office' },
         { transaction_id: '3f1a...', category: 'expense_other', account_override: '4600', vat_treatment: 'standard_25' },
-        { transaction_id: '3f1a...', category: 'expense_representation', notes: 'Anna Andersson (Acme AB), kundmöte om ramavtal' },
+        { transaction_id: '3f1a...', category: 'expense_representation', representation_participants: 2, notes: 'Anna Andersson (Acme AB) och jag, kundmöte om ramavtal' },
       ],
     },
     outputSchema: STAGED_OPERATION_SCHEMA,
@@ -10474,6 +10481,31 @@ export const tools: McpTool[] = [
       const vatAmount = typeof args.vat_amount === 'number' && Number.isFinite(args.vat_amount)
         ? args.vat_amount
         : undefined
+      // A representation meal's head count and the receipt's moms per rate:
+      // checked by the rule's step in the booking service, which refuses a
+      // malformed value with the field it names.
+      const representationParticipants = args.representation_participants == null
+        ? undefined
+        : (args.representation_participants as number)
+      const representationVatBreakdown = args.representation_vat_breakdown == null
+        ? undefined
+        : (args.representation_vat_breakdown as RepresentationVatBreakdownEntry[])
+      if (representationVatBreakdown !== undefined && representationParticipants === undefined) {
+        throw badArgument(
+          'representation_vat_breakdown',
+          'representation_vat_breakdown goes with representation_participants: it is the receipt\'s moms per rate for the representation rule.',
+        )
+      }
+      // The deduction rests on who took part and why (ML 13 kap 24-25 §§):
+      // a head count above 0 is booked only with them on the verifikat.
+      const representationNotes = typeof args.notes === 'string' ? args.notes.trim() : ''
+      if (typeof representationParticipants === 'number' && representationParticipants > 0 && representationNotes.length === 0) {
+        throw fieldValidationError('Invalid arguments', [{
+          field: 'notes',
+          en: 'representation_participants above 0 needs notes with deltagare (name and company) and syfte: the deduction rests on them.',
+          sv: 'representation_participants över 0 kräver notes med deltagare (namn och företag) och syfte: momsavdraget vilar på dem.',
+        }])
+      }
 
       // MCP boundary gate: reject a malformed dims bag before the DB-heavy
       // categorization preview runs. Resolution happens right before staging.
@@ -10559,6 +10591,8 @@ export const tools: McpTool[] = [
           vatTreatment,
           reverseChargeKind,
           vatAmount,
+          ...(representationParticipants !== undefined ? { representationParticipants } : {}),
+          ...(representationVatBreakdown !== undefined ? { representationVatBreakdown } : {}),
           accountOverride,
           allowDuplicate: args.allow_duplicate === true,
           confirmForeignSellerVat: args.confirm_foreign_seller_vat === true,
@@ -10691,6 +10725,9 @@ export const tools: McpTool[] = [
           // approval holds it against the cost account's own box again.
           ...(reverseChargeKind ? { reverse_charge_box_param: 'vat_treatment' } : {}),
           vat_amount: vatAmount ?? null,
+          // The approval holds the VAT line to the same rule (commitCategorizeTransaction).
+          ...(representationParticipants !== undefined ? { representation_participants: representationParticipants } : {}),
+          ...(representationVatBreakdown !== undefined ? { representation_vat_breakdown: representationVatBreakdown } : {}),
           account_override: accountOverride ?? null,
           notes: typeof args.notes === 'string' && args.notes.trim().length > 0
             ? (args.notes as string).trim()
@@ -10727,6 +10764,9 @@ export const tools: McpTool[] = [
           // users and agents into seeing an unbalanced entry.
           lines: result.lines ?? [],
           vat_lines: result.vat_lines || [],
+          // How the moms line of a representation meal was held to the rule:
+          // the head count, the rule, the deductible and non-deductible moms.
+          ...(preview.representation ? { representation: preview.representation } : {}),
           // Which ruta the reverse-charge basis lands in, and whether that was
           // chosen or the EU-services default (#2919).
           ...(result.reverse_charge ? { reverse_charge: result.reverse_charge } : {}),
