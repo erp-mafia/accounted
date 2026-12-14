@@ -319,6 +319,27 @@ describe('generateAgiDeclaration: the stored snapshot holds no personnummer (#58
   })
 })
 
+describe('generateAgiDeclaration: individuppgifter in FK570 order, whatever order the roster is read in', () => {
+  async function generateFrom(roster: unknown[]) {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueHappyPath(enqueueMany, roster)
+    const result = await generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error('unreachable')
+    const insert = findCall('agi_declarations', 'insert')?.[0] as { individuppgifter: AGIIndividuppgiftSnapshot[] }
+    return { xml: result.xml.replace(/<gem:Skapad>[^<]*<\/gem:Skapad>/, ''), snapshot: insert.individuppgifter }
+  }
+
+  it('gives the same XML and snapshot for the same payslips read in another order', async () => {
+    const inOrder = await generateFrom([REGULAR_ROW, F_SKATT_ROW])
+    const reversed = await generateFrom([F_SKATT_ROW, REGULAR_ROW])
+
+    expect([...reversed.xml.matchAll(/faltkod="570">(\d+)</g)].map(([, fk570]) => Number(fk570))).toEqual([1, 2])
+    expect(reversed.snapshot.map((iu) => iu.specificationNumber)).toEqual([1, 2])
+    expect(reversed.xml).toBe(inOrder.xml)
+  })
+})
+
 describe('generateAgiDeclaration: redovisningsperiod follows the payout month (#2191)', () => {
   it('declares an August run paid 25 September under 202609, in the XML and the stored row', async () => {
     const { supabase, enqueueMany, findCall, findCalls } = createQueuedMockSupabase()
