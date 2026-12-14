@@ -17,7 +17,8 @@
  *   section 3). A food-only restaurant meal is 12 %, so the cap is 36 kr per
  *   person. Two people at 240 kr excl. moms stay under it (28,80 kr against
  *   72 kr), so the whole VAT goes to 2641 and nothing non-deductible is added
- *   to the cost. The split is computed, not assumed, so a later change of the
+ *   to the cost. The split is computed by the one rule for it
+ *   (lib/vat/representation-cap.ts), not assumed, so a later change of the
  *   amounts cannot silently over-deduct.
  *
  *   Syfte and deltagare. Skatteverket wants the purpose and every participant
@@ -30,9 +31,9 @@
  */
 
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
-import { computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
 import { buildSupplierDescription } from '@/lib/bookkeeping/supplier-invoice-description'
 import { roundOre } from '@/lib/money'
+import { representationVatDeduction } from '@/lib/vat/representation-cap'
 import type { CreateJournalEntryInput } from '@/types'
 
 /**
@@ -59,9 +60,6 @@ export const SANDBOX_REPRESENTATION_LINE = {
   total: 268.8,
 } as const
 
-/** ML 13 kap. 24-25 §§: the VAT base per person and occasion, excl. moms. */
-const VAT_BASE_CAP_PER_PERSON = 300
-
 /** Both lunches are with the same customer contact; the purposes differ. */
 const PARTICIPANTS_TEXT = 'Deltagare: Demo Användare (Sandlådan Konsult) och Karin Björk (Björk & Partner AB).'
 
@@ -76,8 +74,9 @@ export const SANDBOX_STAGED_REPRESENTATION_NOTES =
 
 /**
  * The part of a single-rate representation invoice's VAT that may be
- * deducted: the rate applied to the base capped at 300 kr per person, never
- * more than the VAT actually charged.
+ * deducted, from the one rule (ML 13 kap. 24-25 §§): at most 36 kr per person
+ * at 12 %, never more than the VAT actually charged. The demo's lines are
+ * fixed, so a line the rule does not decide is a bug in this file.
  */
 export function deductibleRepresentationVat(line: {
   net: number
@@ -85,8 +84,12 @@ export function deductibleRepresentationVat(line: {
   vatRatePercent: number
   participants: number
 }): number {
-  const cappedBase = Math.min(line.net, line.participants * VAT_BASE_CAP_PER_PERSON)
-  return Math.min(line.vat, computeLineVat(cappedBase, line.vatRatePercent))
+  const result = representationVatDeduction({
+    participants: line.participants,
+    lines: [{ rate: line.vatRatePercent, net: line.net, vat: line.vat }],
+  })
+  if (!result.ok) throw new Error(`sandbox representation line not decidable: ${result.reason}`)
+  return result.deductibleVat
 }
 
 export interface SandboxRepresentationVoucherInput {
