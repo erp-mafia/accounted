@@ -8,9 +8,15 @@ import { INVITE_TTL_HOURS } from '@/lib/auth/invite-ttl'
  */
 export interface EmployeeLoginInviteEmailData {
   companyName: string
-  /** The address the invite is for: the account must use it. */
+  /** The address the invite went to: an account with it may accept. */
   email: string
   inviteUrl: string
+  /**
+   * Whether BankID sign-in is offered on this deployment: the employee may
+   * then sign in with BankID instead (matched on their personnummer). Absent
+   * or false, the mail names the email address only.
+   */
+  bankIdEnabled?: boolean
   /** Brand override (WL-13): the app name of the company's brand. Absent = platform default. */
   appName?: string
 }
@@ -29,7 +35,9 @@ function bodyLines(data: EmployeeLoginInviteEmailData, appName: string): string[
   return [
     `${data.companyName} sköter lönen i ${appName}. Med en egen inloggning rapporterar du själv din arbetade tid och din frånvaro, till exempel sjukdom eller vård av barn. Din arbetsgivare godkänner det du rapporterar innan det kommer med i lönen.`,
     `Du ser bara det du själv rapporterar, inget annat i företaget.`,
-    `Logga in eller skapa ett konto med e-postadressen ${data.email}.`,
+    data.bankIdEnabled
+      ? `Logga in med BankID, eller logga in eller skapa ett konto med e-postadressen ${data.email}.`
+      : `Logga in eller skapa ett konto med e-postadressen ${data.email}.`,
   ]
 }
 

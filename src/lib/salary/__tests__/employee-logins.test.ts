@@ -1,14 +1,17 @@
 /**
  * Unit tests for lib/salary/employee-logins.ts: the employee's own login.
  * The invite stores only the token's hash, a waiting invite is renewed in
- * place, accepting needs the invited email and claims the token once, and a
- * link is found only from the signed-in user id (one person never reaches
- * another's link, nor an archived company's).
+ * place, accepting needs the invited email or a BankID identity with the
+ * employee's personnummer, claims the token once and names the proof it was
+ * given on, and a link is found only from the signed-in user id (one person
+ * never reaches another's link, nor an archived company's).
  */
 import { createHash } from 'node:crypto'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+import { encryptPersonalNumberForStorage } from '@/lib/auth/bankid'
+import { encryptPersonnummer } from '@/lib/salary/personnummer'
 import {
   acceptEmployeeLogin,
   getEmployeeLoginStatus,
@@ -28,6 +31,17 @@ const USER_ID = '11111111-1111-4111-8111-111111111111'
 const EMPLOYER_ID = '22222222-2222-4222-8222-222222222222'
 const NOW = new Date('2026-12-07T10:00:00Z')
 
+// One of Skatteverket's published test identities (TEST_IDENTITIES in scripts/checks/identity-in-tests.mjs).
+const PERSONNUMMER = '199001012385'
+/** Another person with the same last four digits; not a valid number. */
+const SAME_LAST4 = '199006152385'
+
+/** A bankid_identities row as the service client reads it; verifiedAt null is a pending signup. */
+const bankIdIdentity = (personalNumber: string, verifiedAt: string | null = '2026-12-01T08:00:00Z') => ({
+  email_verified_at: verifiedAt,
+  personal_number_enc: encryptPersonalNumberForStorage(personalNumber),
+})
+
 const employee = { id: EMPLOYEE_ID, email: ' Anna@Example.se ', first_name: 'Anna', last_name: 'Andersson', is_active: true }
 
 let mock: ReturnType<typeof createQueuedMockSupabase>
@@ -36,6 +50,11 @@ let client: SupabaseClient
 beforeEach(() => {
   mock = createQueuedMockSupabase()
   client = mock.supabase as unknown as SupabaseClient
+  vi.stubEnv('BANKID_ENCRYPTION_KEY', 'a'.repeat(64))
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
 })
 
 describe('loginState', () => {
@@ -226,7 +245,13 @@ describe('revokeEmployeeLogin', () => {
 
 describe('acceptEmployeeLogin', () => {
   const TOKEN = 'gnubok_inv_test-token'
-  const invite = { id: LOGIN_ID, company_id: COMPANY_ID, email: 'anna@example.se', token_expires_at: '2026-12-08T00:00:00Z' }
+  const invite = {
+    id: LOGIN_ID,
+    company_id: COMPANY_ID,
+    employee_id: EMPLOYEE_ID,
+    email: 'anna@example.se',
+    token_expires_at: '2026-12-08T00:00:00Z',
+  }
 
   it('answers EMPLOYEE_LOGIN_INVITE_INVALID for an unknown or used token', async () => {
     mock.enqueue({ data: null })
@@ -255,7 +280,7 @@ describe('acceptEmployeeLogin', () => {
   it('refuses another email and claims nothing', async () => {
     mock.enqueue({ data: invite })
     mock.enqueue({ data: { id: COMPANY_ID } })
-    const result = await acceptEmployeeLogin(client, { token: TOKEN, userId: USER_ID, userEmail: 'someone@else.se', now: NOW })
+    const result = await acceptEmployeeLogin(client, { token: TOKEN, userId: USER_ID, userEmail: 'someone@else.example', now: NOW })
     expect(result).toEqual({ ok: false, code: 'EMPLOYEE_LOGIN_WRONG_EMAIL' })
     expect(mock.findCall('employee_logins', 'update')).toBeUndefined()
   })
@@ -265,9 +290,126 @@ describe('acceptEmployeeLogin', () => {
     mock.enqueue({ data: { id: COMPANY_ID } })
     mock.enqueue({ data: { id: LOGIN_ID, company_id: COMPANY_ID } })
     const result = await acceptEmployeeLogin(client, { token: TOKEN, userId: USER_ID, userEmail: 'Anna@Example.SE', now: NOW })
-    expect(result).toEqual({ ok: true, data: { loginId: LOGIN_ID, companyId: COMPANY_ID } })
+    expect(result).toEqual({ ok: true, data: { loginId: LOGIN_ID, companyId: COMPANY_ID, proof: 'email' } })
     const [payload] = mock.findCall('employee_logins', 'update') as [Record<string, unknown>]
     expect(payload).toMatchObject({ user_id: USER_ID, token_hash: null, token_expires_at: null })
+    // The email proved it: neither the BankID identity nor the personnummer is read.
+    expect(mock.findCall('bankid_identities', 'select')).toBeUndefined()
+    expect(mock.findCall('employees', 'select')).toBeUndefined()
+  })
+
+  describe('an account with another email', () => {
+    const accept = () =>
+      acceptEmployeeLogin(client, { token: TOKEN, userId: USER_ID, userEmail: 'someone@else.example', now: NOW })
+
+    it('is bound when its BankID identity holds the personnummer of the employee', async () => {
+      mock.enqueue({ data: invite })
+      mock.enqueue({ data: { id: COMPANY_ID } })
+      mock.enqueue({ data: bankIdIdentity(PERSONNUMMER) })
+      mock.enqueue({ data: { personnummer: encryptPersonnummer(PERSONNUMMER) } })
+      mock.enqueue({ data: { id: LOGIN_ID, company_id: COMPANY_ID } })
+      expect(await accept()).toEqual({ ok: true, data: { loginId: LOGIN_ID, companyId: COMPANY_ID, proof: 'bankid' } })
+      expect(mock.findCalls('bankid_identities', 'eq')).toEqual([['user_id', USER_ID]])
+      // The employee of the invite, in the company of the invite.
+      expect(mock.findCalls('employees', 'eq')).toEqual([
+        ['id', EMPLOYEE_ID],
+        ['company_id', COMPANY_ID],
+      ])
+      const [payload] = mock.findCall('employee_logins', 'update') as [Record<string, unknown>]
+      expect(payload).toMatchObject({ user_id: USER_ID, token_hash: null, token_expires_at: null })
+      // Still the single-use claim: the same token, open and unexpired.
+      expect(mock.findCalls('employee_logins', 'eq')).toContainEqual([
+        'token_hash',
+        createHash('sha256').update(TOKEN).digest('hex'),
+      ])
+      expect(mock.findCalls('employee_logins', 'gt')).toEqual([['token_expires_at', NOW.toISOString()]])
+    })
+
+    it('is bound when the employee number is stored as plain 12 digits', async () => {
+      mock.enqueue({ data: invite })
+      mock.enqueue({ data: { id: COMPANY_ID } })
+      mock.enqueue({ data: bankIdIdentity(PERSONNUMMER) })
+      mock.enqueue({ data: { personnummer: PERSONNUMMER } })
+      mock.enqueue({ data: { id: LOGIN_ID, company_id: COMPANY_ID } })
+      expect(await accept()).toEqual({ ok: true, data: { loginId: LOGIN_ID, companyId: COMPANY_ID, proof: 'bankid' } })
+    })
+
+    it('answers EMPLOYEE_LOGIN_WRONG_PERSON when its BankID identity is another person, and claims nothing', async () => {
+      mock.enqueue({ data: invite })
+      mock.enqueue({ data: { id: COMPANY_ID } })
+      mock.enqueue({ data: bankIdIdentity(SAME_LAST4) })
+      mock.enqueue({ data: { personnummer: encryptPersonnummer(PERSONNUMMER) } })
+      expect(await accept()).toEqual({ ok: false, code: 'EMPLOYEE_LOGIN_WRONG_PERSON' })
+      expect(mock.findCall('employee_logins', 'update')).toBeUndefined()
+    })
+
+    it('answers EMPLOYEE_LOGIN_WRONG_EMAIL when its BankID identity is pending: it proves nothing', async () => {
+      mock.enqueue({ data: invite })
+      mock.enqueue({ data: { id: COMPANY_ID } })
+      mock.enqueue({ data: bankIdIdentity(PERSONNUMMER, null) })
+      expect(await accept()).toEqual({ ok: false, code: 'EMPLOYEE_LOGIN_WRONG_EMAIL' })
+      expect(mock.findCall('employees', 'select')).toBeUndefined()
+      expect(mock.findCall('employee_logins', 'update')).toBeUndefined()
+    })
+
+    it('answers EMPLOYEE_LOGIN_WRONG_EMAIL when its BankID identity cannot be opened: it proves nothing', async () => {
+      mock.enqueue({ data: invite })
+      mock.enqueue({ data: { id: COMPANY_ID } })
+      mock.enqueue({ data: { email_verified_at: '2026-12-01T08:00:00Z', personal_number_enc: '\\x00ff' } })
+      expect(await accept()).toEqual({ ok: false, code: 'EMPLOYEE_LOGIN_WRONG_EMAIL' })
+      expect(mock.findCall('employees', 'select')).toBeUndefined()
+      expect(mock.findCall('employee_logins', 'update')).toBeUndefined()
+    })
+
+    it('answers INTERNAL_ERROR, not another person, when the employee row is missing, and claims nothing', async () => {
+      mock.enqueue({ data: invite })
+      mock.enqueue({ data: { id: COMPANY_ID } })
+      mock.enqueue({ data: bankIdIdentity(PERSONNUMMER) })
+      mock.enqueue({ data: null }) // no employees row for the invite
+      expect(await accept()).toEqual({ ok: false, code: 'INTERNAL_ERROR' })
+      expect(mock.findCall('employee_logins', 'update')).toBeUndefined()
+    })
+
+    it('answers INTERNAL_ERROR, not another person, when the employee number will not open, and claims nothing', async () => {
+      mock.enqueue({ data: invite })
+      mock.enqueue({ data: { id: COMPANY_ID } })
+      mock.enqueue({ data: bankIdIdentity(PERSONNUMMER) })
+      mock.enqueue({ data: { personnummer: 'not-a-sealed-value' } })
+      expect(await accept()).toEqual({ ok: false, code: 'INTERNAL_ERROR' })
+      expect(mock.findCall('employee_logins', 'update')).toBeUndefined()
+    })
+
+    it('answers PERSONNUMMER_ENCRYPTION_NOT_CONFIGURED, not another person, without the personnummer key', async () => {
+      mock.enqueue({ data: invite })
+      mock.enqueue({ data: { id: COMPANY_ID } })
+      mock.enqueue({ data: bankIdIdentity(PERSONNUMMER) })
+      mock.enqueue({ data: { personnummer: encryptPersonnummer(PERSONNUMMER) } })
+      vi.stubEnv('NODE_ENV', 'production')
+      vi.stubEnv('PERSONNUMMER_ENCRYPTION_KEY', '')
+      expect(await accept()).toEqual({ ok: false, code: 'PERSONNUMMER_ENCRYPTION_NOT_CONFIGURED' })
+      expect(mock.findCall('employee_logins', 'update')).toBeUndefined()
+    })
+
+    it('answers INTERNAL_ERROR when the BankID identity or the employee cannot be read', async () => {
+      mock.enqueue({ data: invite })
+      mock.enqueue({ data: { id: COMPANY_ID } })
+      mock.enqueue({ data: null, error: { code: '57014', message: 'timeout' } })
+      expect(await accept()).toEqual({ ok: false, code: 'INTERNAL_ERROR' })
+
+      mock.enqueue({ data: invite })
+      mock.enqueue({ data: { id: COMPANY_ID } })
+      mock.enqueue({ data: bankIdIdentity(PERSONNUMMER) })
+      mock.enqueue({ data: null, error: { code: '57014', message: 'timeout' } })
+      expect(await accept()).toEqual({ ok: false, code: 'INTERNAL_ERROR' })
+      expect(mock.findCall('employee_logins', 'update')).toBeUndefined()
+    })
+
+    it('still answers EMPLOYEE_LOGIN_INVITE_EXPIRED first for a link that ran out', async () => {
+      mock.enqueue({ data: { ...invite, token_expires_at: '2026-12-07T09:59:59Z' } })
+      mock.enqueue({ data: { id: COMPANY_ID } })
+      expect(await accept()).toEqual({ ok: false, code: 'EMPLOYEE_LOGIN_INVITE_EXPIRED' })
+      expect(mock.findCall('bankid_identities', 'select')).toBeUndefined()
+    })
   })
 
   it('answers EMPLOYEE_LOGIN_USER_TAKEN when the account already holds another employee of the company', async () => {

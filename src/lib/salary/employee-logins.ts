@@ -4,8 +4,11 @@
  * The employee is never a company member. The employer invites them from the
  * employee card; the invite holds a single-use token, stored only as its
  * SHA-256 (lib/auth/invite-tokens.ts) and alive for the invite lifetime
- * (getInviteExpiry). Accepting it binds the signed-in account, whose email
- * must be the invited one, and clears the token. Revoking ends the link.
+ * (getInviteExpiry). Accepting it binds the signed-in account and clears the
+ * token; the account must be the invited employee's, by the invited email or
+ * by a BankID identity with the employee's personnummer
+ * (lib/salary/employee-login-proof.ts). An invite is taken only with its
+ * token, by the person accepting it. Revoking ends the link.
  *
  * An inactive employee (the soft delete every door uses) has no login: a
  * database trigger revokes the live link when the employee is made inactive,
@@ -21,6 +24,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { generateInviteToken, getInviteExpiry, hashInviteToken } from '@/lib/auth/invite-tokens'
+import { normalizeEmail, proveEmployeeInvite, type EmployeeLoginProof } from './employee-login-proof'
 
 export type EmployeeLoginResult<T> = { ok: true; data: T } | { ok: false; code: string }
 
@@ -74,11 +78,6 @@ interface EmployeeRow {
   first_name: string
   last_name: string
   is_active: boolean
-}
-
-function normalizeEmail(email: string | null | undefined): string | null {
-  const trimmed = (email ?? '').trim().toLowerCase()
-  return trimmed === '' ? null : trimmed
 }
 
 async function readEmployee(
@@ -298,26 +297,34 @@ export async function revokeEmployeeLogin(
 }
 
 /**
- * Accept an invite as the signed-in account. The account's email must be the
- * invited one; the claim is one conditional update (still open, unexpired, the
- * same token), so a token is used once. Runs on the service client.
+ * Accept an invite as the signed-in account. The account must be the invited
+ * employee's (proveEmployeeInvite: the invited email, or a BankID identity
+ * with the employee's personnummer); the claim is one conditional update
+ * (still open, unexpired, the same token), so a token is used once. The
+ * answer names the proof the link was given on. Runs on the service client.
  */
 export async function acceptEmployeeLogin(
   service: SupabaseClient,
   args: { token: string; userId: string; userEmail: string | null | undefined; now?: Date },
-): Promise<EmployeeLoginResult<{ loginId: string; companyId: string }>> {
+): Promise<EmployeeLoginResult<{ loginId: string; companyId: string; proof: EmployeeLoginProof }>> {
   const now = args.now ?? new Date()
   const hash = hashInviteToken(args.token)
   const { data: found, error: findError } = await service
     .from('employee_logins')
-    .select('id, company_id, email, token_expires_at')
+    .select('id, company_id, employee_id, email, token_expires_at')
     .eq('token_hash', hash)
     .is('accepted_at', null)
     .is('revoked_at', null)
     .maybeSingle()
   if (findError) return { ok: false, code: 'INTERNAL_ERROR' }
   if (!found) return { ok: false, code: 'EMPLOYEE_LOGIN_INVITE_INVALID' }
-  const invite = found as { id: string; company_id: string; email: string; token_expires_at: string | null }
+  const invite = found as {
+    id: string
+    company_id: string
+    employee_id: string
+    email: string
+    token_expires_at: string | null
+  }
 
   const { data: company, error: companyError } = await service
     .from('companies')
@@ -331,9 +338,8 @@ export async function acceptEmployeeLogin(
   if (!invite.token_expires_at || new Date(invite.token_expires_at) <= now) {
     return { ok: false, code: 'EMPLOYEE_LOGIN_INVITE_EXPIRED' }
   }
-  if (normalizeEmail(args.userEmail) !== invite.email) {
-    return { ok: false, code: 'EMPLOYEE_LOGIN_WRONG_EMAIL' }
-  }
+  const proof = await proveEmployeeInvite(service, { userId: args.userId, email: args.userEmail }, invite)
+  if (!proof.ok) return proof
 
   const { data: claimed, error: claimError } = await service
     .from('employee_logins')
@@ -351,7 +357,7 @@ export async function acceptEmployeeLogin(
   }
   if (!claimed) return { ok: false, code: 'EMPLOYEE_LOGIN_INVITE_INVALID' }
   const row = claimed as { id: string; company_id: string }
-  return { ok: true, data: { loginId: row.id, companyId: row.company_id } }
+  return { ok: true, data: { loginId: row.id, companyId: row.company_id, proof: proof.data } }
 }
 
 /**

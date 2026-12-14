@@ -25,6 +25,27 @@ describe('employee login invite mail', () => {
     expect(text).toContain(`giltig i ${INVITE_TTL_HOURS} timmar`)
   })
 
+  it('names BankID beside the email only where BankID sign-in is offered', () => {
+    const withBankId = { ...data, bankIdEnabled: true }
+    expect(generateEmployeeLoginInviteEmailText(withBankId)).toContain(
+      'Logga in med BankID, eller logga in eller skapa ett konto med e-postadressen anna@example.se.',
+    )
+    expect(generateEmployeeLoginInviteEmailHtml(withBankId)).toContain(
+      'Logga in med BankID, eller logga in eller skapa ett konto med e-postadressen anna@example.se.',
+    )
+    // Whatever the sign-in, the mail still says it can be ignored.
+    expect(generateEmployeeLoginInviteEmailText(withBankId)).toContain(
+      'Om du inte väntade dig det här mejlet kan du bortse från det.',
+    )
+    for (const without of [data, { ...data, bankIdEnabled: false }]) {
+      expect(generateEmployeeLoginInviteEmailText(without)).toContain(
+        'Logga in eller skapa ett konto med e-postadressen anna@example.se.',
+      )
+      expect(generateEmployeeLoginInviteEmailText(without)).not.toContain('BankID')
+      expect(generateEmployeeLoginInviteEmailHtml(without)).not.toContain('BankID')
+    }
+  })
+
   it('escapes the company name in the HTML and shows the URL beside the button', () => {
     const html = generateEmployeeLoginInviteEmailHtml({ ...data, companyName: '<b>Bolaget</b>' })
     expect(html).not.toContain('<b>Bolaget</b>')
