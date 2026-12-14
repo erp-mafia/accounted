@@ -1,7 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase, makeTransaction } from '@/tests/helpers'
-import { findSalaryRunPayouts, salaryPayoutLinkProposal, salaryRunHref, SALARY_RUN_MISSING_HINT } from '../salary-run-payouts'
+import {
+  findSalaryRunPayouts,
+  mergeSalaryRunPayouts,
+  salaryPayoutLinkProposal,
+  salaryRunHref,
+  SALARY_RUN_MISSING_HINT,
+  type SalaryRunPayout,
+} from '../salary-run-payouts'
 
 /**
  * A net-pay bank row a booked salary run already books is offered the link
@@ -226,5 +233,45 @@ describe('salaryPayoutLinkProposal', () => {
 
   it('the missing-run hint names the tool that creates the run', () => {
     expect(SALARY_RUN_MISSING_HINT).toContain('gnubok_create_salary_run')
+  })
+})
+
+// Bankrader asks a batch of rows at a time: two rows with the same öre on the
+// same account in different batches were each given the run's verifikat.
+describe('mergeSalaryRunPayouts', () => {
+  const hint: SalaryRunPayout = {
+    journal_entry_id: 'je-run',
+    salary_run_id: 'run-10',
+    voucher: 'L12',
+    entry_date: '2026-10-25',
+    period: '2026-10',
+  }
+  const rows = new Map([
+    ['tx-near', payout({ id: 'tx-near', date: '2026-10-24' })],
+    ['tx-far', payout({ id: 'tx-far', date: '2026-10-30' })],
+    ['tx-other-account', payout({ id: 'tx-other-account', date: '2026-10-30', cash_account_id: 'ca-1940' })],
+    ['tx-tie-b', payout({ id: 'tx-tie-b', date: '2026-10-26' })],
+    ['tx-tie-a', payout({ id: 'tx-tie-a', date: '2026-10-24' })],
+  ])
+  const rowOf = (id: string) => rows.get(id)
+
+  it('keeps the hint on the row closest to the verifikat, whichever batch came first', () => {
+    expect(Object.keys(mergeSalaryRunPayouts({ 'tx-far': hint }, { 'tx-near': hint }, rowOf))).toEqual(['tx-near'])
+    expect(Object.keys(mergeSalaryRunPayouts({ 'tx-near': hint }, { 'tx-far': hint }, rowOf))).toEqual(['tx-near'])
+  })
+
+  it('breaks a tie by id, as one read does', () => {
+    expect(Object.keys(mergeSalaryRunPayouts({ 'tx-tie-b': hint }, { 'tx-tie-a': hint }, rowOf))).toEqual(['tx-tie-a'])
+  })
+
+  it('keeps a row on another bank account: another leg', () => {
+    const merged = mergeSalaryRunPayouts({ 'tx-near': hint }, { 'tx-other-account': hint }, rowOf)
+    expect(Object.keys(merged).sort()).toEqual(['tx-near', 'tx-other-account'])
+  })
+
+  it('keeps hints for other verifikat, and a row the list no longer holds', () => {
+    const other = { ...hint, journal_entry_id: 'je-other' }
+    const merged = mergeSalaryRunPayouts({ 'tx-gone': hint, 'tx-far': other }, { 'tx-near': hint }, rowOf)
+    expect(Object.keys(merged).sort()).toEqual(['tx-far', 'tx-gone', 'tx-near'])
   })
 })

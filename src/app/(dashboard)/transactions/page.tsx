@@ -97,7 +97,7 @@ import {
   fetchPotentialMatches,
   suggestedMatchDialog,
 } from '@/components/transactions/potential-matches'
-import { salaryRunHref, type SalaryRunPayout, type SalaryRunToBook } from '@/lib/transactions/salary-run-payouts'
+import { mergeSalaryRunPayouts, salaryRunHref, type SalaryRunPayout, type SalaryRunToBook } from '@/lib/transactions/salary-run-payouts'
 import { SuggestionReviewList } from '@/components/transactions/SuggestionReviewList'
 import {
   isSourceFilter,
@@ -1953,7 +1953,11 @@ export default function TransactionsPage() {
       }
       const data = answer
       if (data.template_suggestions) setTemplateSuggestions((prev) => ({ ...prev, ...data.template_suggestions }))
-      if (data.salary_payouts) setSalaryPayouts((prev) => ({ ...prev, ...data.salary_payouts }))
+      if (data.salary_payouts) {
+        // One leg, one row across batches too (mergeSalaryRunPayouts).
+        const rows = new Map(transactions.map((tx) => [tx.id, tx]))
+        setSalaryPayouts((prev) => mergeSalaryRunPayouts(prev, data.salary_payouts ?? {}, (id) => rows.get(id)))
+      }
       if (data.salary_runs_to_book) setSalaryRunsToBook((prev) => ({ ...prev, ...data.salary_runs_to_book }))
       if (data.direct_booking) setDirectBooking(data.direct_booking)
       if (data.assistant_reads) Object.assign(assistantReadsRef.current, data.assistant_reads)
@@ -1966,7 +1970,7 @@ export default function TransactionsPage() {
         return next
       })
     })()
-  }, [companyId, suggestionBatchKey, suggestionScope, suggestionsAsked, suggestionsStoppedIn, tabVisible])
+  }, [companyId, suggestionBatchKey, suggestionScope, suggestionsAsked, suggestionsStoppedIn, tabVisible, transactions])
   // A booking that made a verifikat may teach a counterpart that changes
   // what the rows near the person are offered: those rows (at most
   // SUGGESTION_FIRST_REACH, forgetNearSuggestions) are asked for once more,

@@ -160,7 +160,8 @@ describe('Bankrader asks for suggestions in batches', () => {
 
   it('merges every answer into what is there instead of replacing it', () => {
     expect(page).toContain('setTemplateSuggestions((prev) => ({ ...prev, ...data.template_suggestions }))')
-    expect(page).toContain('setSalaryPayouts((prev) => ({ ...prev, ...data.salary_payouts }))')
+    // The salary hints merge as one read would give them: one leg, one row.
+    expect(page).toContain('setSalaryPayouts((prev) => mergeSalaryRunPayouts(prev, data.salary_payouts ?? {}, (id) => rows.get(id)))')
     expect(page).toContain('setSalaryRunsToBook((prev) => ({ ...prev, ...data.salary_runs_to_book }))')
     expect(page).not.toMatch(/setTemplateSuggestions\(data\./)
     expect(page).not.toMatch(/setSalaryPayouts\(data\./)
@@ -170,7 +171,7 @@ describe('Bankrader asks for suggestions in batches', () => {
   it('keeps one batch in flight, cancellable, and stops a scope on a failed one', () => {
     expect(page).toContain('if (suggestionRunRef.current) return')
     // The landing of a batch runs the effect again even when the next key is the same string.
-    expect(page).toContain('}, [companyId, suggestionBatchKey, suggestionScope, suggestionsAsked, suggestionsStoppedIn, tabVisible])')
+    expect(page).toContain('}, [companyId, suggestionBatchKey, suggestionScope, suggestionsAsked, suggestionsStoppedIn, tabVisible, transactions])')
     expect(page).toContain('signal: controller.signal')
     expect(page).toContain('if (controller.signal.aborted) return')
     expect(page).toContain('setSuggestionsStoppedIn(scope)')
