@@ -14,7 +14,7 @@ import { runUnattendedReconciliationSweep } from '@/lib/reconciliation/unattende
 
 // The sweep that runs first is covered against a real database (tests/pg/transfer-suggestion-file-sync.pg.test.ts).
 vi.mock('@/lib/reconciliation/unattended-sweep', () => ({
-  runUnattendedReconciliationSweep: vi.fn().mockResolvedValue({ accounts: [], applied: 0, errors: 0, skippedBelowThreshold: 0, suggested: 0, unmatched: 0 }),
+  runUnattendedReconciliationSweep: vi.fn().mockResolvedValue({ accounts: [], applied: 0, errors: 0, skippedBelowThreshold: 0, suggested: 0, unmatched: 0, matchedTransactionIds: [], failedAccounts: 0 }),
 }))
 
 const COMPANY = 'company-1'
@@ -279,12 +279,48 @@ describe('markPreviousSystemRows', () => {
       rows[0].booked = true
       rows.push(tx('late', '2026-05-01'))
       open.splice(0, open.length, ...openOf(rows))
-      return { accounts: [], applied: 1, errors: 0, skippedBelowThreshold: 0, suggested: 0, unmatched: 0 }
+      return { accounts: [], applied: 1, errors: 0, skippedBelowThreshold: 0, suggested: 0, unmatched: 0, matchedTransactionIds: [], failedAccounts: 0 }
     })
 
     const outcome = await markPreviousSystemRows(client, COMPANY, CUTOFF, { userId: 'user-1' })
     expect(outcome).toEqual({ ok: true, cutoff: CUTOFF, transaction_ids: ['a2'], linked: 1, suggested: 0 })
     expect(Object.fromEntries(rows.map((r) => [r.id, r.is_ignored]))).toEqual({ a1: false, a2: true, late: false })
+  })
+
+  it('leaves a row open when the matcher found its verifikat but the link was not written', async () => {
+    const rows = [tx('a1', '2026-05-04'), tx('a2', '2026-06-01')]
+    const { client } = seed({ rows })
+    // The matcher paired a1; its write lost (an error or a row that changed), so a1 is still pointer free.
+    vi.mocked(runUnattendedReconciliationSweep).mockResolvedValueOnce({
+      accounts: [], applied: 0, errors: 1, skippedBelowThreshold: 0, suggested: 0, unmatched: 0,
+      matchedTransactionIds: ['a1'], failedAccounts: 0,
+    })
+
+    const outcome = await markPreviousSystemRows(client, COMPANY, CUTOFF, { userId: 'user-1' })
+    expect(outcome).toEqual({ ok: true, cutoff: CUTOFF, transaction_ids: ['a2'], linked: 0, suggested: 0 })
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.is_ignored]))).toEqual({ a1: false, a2: true })
+  })
+
+  it('marks nothing when an account\'s sweep run failed', async () => {
+    const rows = [tx('a1', '2026-05-04')]
+    const { client, findCalls } = seed({ rows })
+    vi.mocked(runUnattendedReconciliationSweep).mockResolvedValueOnce({
+      accounts: [], applied: 0, errors: 1, skippedBelowThreshold: 0, suggested: 0, unmatched: 0,
+      matchedTransactionIds: [], failedAccounts: 1,
+    })
+
+    await expect(markPreviousSystemRows(client, COMPANY, CUTOFF, { userId: 'user-1' })).rejects.toThrow()
+    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(rows[0].is_ignored).toBe(false)
+  })
+
+  it('sweeps verifikat dated up to the matcher\'s date range before the first row', async () => {
+    const rows = [tx('a1', '2026-06-02'), tx('a2', '2026-07-01')]
+    const { client } = seed({ rows })
+    vi.mocked(runUnattendedReconciliationSweep).mockClear()
+
+    await markPreviousSystemRows(client, COMPANY, CUTOFF, { userId: 'user-1' })
+    expect(vi.mocked(runUnattendedReconciliationSweep).mock.calls[0][3]).toMatchObject({ dateFrom: '2026-05-28', dateTo: CUTOFF })
   })
 
   it('writes nothing when the cut-off is not the one the person saw', async () => {

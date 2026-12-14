@@ -62,6 +62,8 @@ import { IMPORTED_ENTRIES, previousSystemOnly } from '@/lib/bookkeeping/imported
 import { importedVoucherDatedAhead } from '@/lib/bookkeeping/imported-voucher-dated-ahead'
 import { isFeedConnectorRow } from '@/lib/bookkeeping/feed-row-coverage'
 import { runUnattendedReconciliationSweep } from '@/lib/reconciliation/unattended-sweep'
+import { MATCH_DATE_RANGE_DAYS } from '@/lib/reconciliation/bank-reconciliation'
+import { addDaysIso } from '@/lib/dates/iso'
 
 /** Ids per `.in()` filter: keeps the PostgREST URL short. */
 const ID_CHUNK = 100
@@ -304,22 +306,31 @@ export async function markPreviousSystemRows(
 
   let linked = 0
   let suggested = 0
+  const matched = new Set<string>()
   if (before.ids.length > 0 && before.first_date) {
     const ledgerAccounts = options.cashAccountId ? await ledgerOf(supabase, companyId, options.cashAccountId) : undefined
     const sweep = await runUnattendedReconciliationSweep(supabase, companyId, options.userId, {
-      dateFrom: before.first_date,
+      // From as many days before the first row as the matcher accepts between a
+      // row and its verifikat: the verifikat of the first row can be older than it.
+      dateFrom: addDaysIso(before.first_date, -MATCH_DATE_RANGE_DAYS),
       dateTo: before.cutoff,
       ...(ledgerAccounts ? { ledgerAccounts } : {}),
     })
+    // An account whose run threw was never matched: marking its rows would
+    // ignore rows a verifikat may fit. Nothing is marked; a retry runs again.
+    if (sweep.failedAccounts > 0) throw new Error('The reconciliation sweep before marking did not complete')
     linked = sweep.applied
     suggested = sweep.suggested
+    for (const id of sweep.matchedTransactionIds) matched.add(id)
   }
 
   const after = linked + suggested > 0 ? await findPreviousSystemRows(supabase, companyId, options) : before
   const { cutoff, relink_pending } = after
   // Only rows the sweep ran over: one that arrived meanwhile stays open for a later sweep.
+  // A row a verifikat fits is never marked, also when its link or proposal was not
+  // written: it stays open for the next sweep or a person.
   const swept = new Set(before.ids)
-  const ids = after.ids.filter((id) => swept.has(id))
+  const ids = after.ids.filter((id) => swept.has(id) && !matched.has(id))
   if (!cutoff) return { ok: false, reason: 'no_import', cutoff: null }
   if (cutoff !== seenCutoff) return { ok: false, reason: 'cutoff_changed', cutoff }
   if (relink_pending) return { ok: false, reason: 'relink_pending', cutoff }
