@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { CheckIcon, LockClosedIcon } from '@/components/icons'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
+import { useUnsavedChanges } from '@/lib/hooks/use-unsaved-changes'
 import { useSaveSettings, type SaveSettingsOptions } from '@/components/settings/use-save-settings'
 import { SettingsViewerScope } from '@/components/settings/SettingsRows'
 import type { CompanySettings } from '@/types'
@@ -34,6 +35,8 @@ interface SettingsFormWrapperProps {
  * Form shell for settings sections saving to PUT /api/settings. The save
  * affordance is a sticky bar that fades in only when the form is dirty
  * (Fönster concept): a quiet page until you actually change something.
+ * While it is dirty, closing or reloading the tab asks first; a save that
+ * went through clears it.
  */
 export function SettingsFormWrapper({
   children,
@@ -49,6 +52,7 @@ export function SettingsFormWrapper({
   const [saved, setSaved] = useState(false)
   const [dirty, setDirty] = useState(false)
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useUnsavedChanges(dirty)
 
   useEffect(() => {
     return () => {
