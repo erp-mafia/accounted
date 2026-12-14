@@ -5945,6 +5945,23 @@ const TAX_DECL: Record<string, StructuredErrorEntry> = {
     message_sv: 'SRU-filen kan inte laddas ner förrän deklarationen stämmer med bokföringen. Orsaken står i INK2-deklarationens varningar.',
     message_en: 'The INK2 SRU file is refused until the declaration ties to the books. details.reason and the INK2 warnings name the cause.',
   },
+  // The declaration as XBRL for Skatteverket's API Inkomstdeklaration 2-4 (lib/reports/income-tax-xbrl).
+  TAX_DECL_XBRL_REFUSED: {
+    httpStatus: 422,
+    // The refusal names each cause: a blocker of the declaration, or a figure the taxonomy does not take.
+    thrown_message_sv: true,
+    message_sv: 'Underlaget till Skatteverket kan inte skapas förrän deklarationen är rättad.',
+    message_en:
+      "The XBRL underlag for Skatteverket is refused until the declaration ties to the books and every figure fits Skatteverket's taxonomy. The thrown reasons name each cause.",
+  },
+  TAX_DECL_XBRL_PERIOD_NOT_SUPPORTED: {
+    httpStatus: 422,
+    // The refusal names the räkenskapsår's end and the first one taken.
+    thrown_message_sv: true,
+    message_sv: 'Underlaget till Skatteverkets API skapas inte för det här räkenskapsåret. Lämna deklarationen med SRU-filen i stället.',
+    message_en:
+      "The räkenskapsår uses a taxonomy version Accounted does not write, so no XBRL underlag is built; file the SRU file through Skatteverket's filöverföring instead.",
+  },
   // INK3 underlag for ideell förening (lib/reports/ink3, product decisions on #47).
   TAX_DECL_INK3_WRONG_LEGAL_FORM: {
     httpStatus: 400,
