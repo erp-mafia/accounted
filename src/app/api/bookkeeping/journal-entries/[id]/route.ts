@@ -19,8 +19,10 @@ import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { conflictCode } from '@/lib/errors/structured-errors'
 import {
   SIE_DELETE_BLOCK_CODE,
+  SPEND_ITEM_DELETE_BLOCK_CODE,
   readSieDeleteBlock,
   sieDeleteBlockFromDbError,
+  spendItemDeleteBlockOf,
 } from '@/lib/core/bookkeeping/voucher-delete-guard'
 
 const logger = createLogger('journal-entries')
@@ -130,6 +132,16 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
     // its registered name (PT409, conflictCode), and a storno undoes it.
     if (error.code === 'PT409' && conflictCode(error.message) === 'JOURNAL_ENTRY_DELETE_K3_TRANSITION') {
       return errorResponseFromCode('JOURNAL_ENTRY_DELETE_K3_TRANSITION', log, {
+        requestId,
+        details: { entry_id: id },
+      })
+    }
+    // A card expense's verifikat (spend_item_entry_delete_refusal): the one
+    // it is linked to, corrected by storno, or a storno that released it,
+    // which stays. Refused by its registered name, answered as a 409.
+    const spendBlock = error.code === 'PT409' ? spendItemDeleteBlockOf(conflictCode(error.message)) : null
+    if (spendBlock) {
+      return errorResponseFromCode(SPEND_ITEM_DELETE_BLOCK_CODE[spendBlock], log, {
         requestId,
         details: { entry_id: id },
       })

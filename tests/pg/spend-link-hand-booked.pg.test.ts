@@ -4,8 +4,9 @@ import { insertAuthUser, insertCompanyMember, insertDraftJournalEntry, seedCompa
 import { getClient, getPool, runAsServiceRole, withUserContext } from '@/tests/pg/setup'
 
 /**
- * pg-real coverage for 20261214113517_spend_item_link_hand_booked_verifikat:
- * a card expense linked to the verifikat a person booked by hand.
+ * pg-real coverage for 20261214113517_spend_item_link_hand_booked_verifikat
+ * and 20261214161513_spend_item_link_keeps_its_release: a card expense
+ * linked to the verifikat a person booked by hand.
  *   - spend_item_link_verdict: which expense may take a link (received, not
  *     booked, or released by a plain storno) and to which verifikat (the
  *     company's own, posted, booked by hand, free, and after the storno);
@@ -17,8 +18,14 @@ import { getClient, getPool, runAsServiceRole, withUserContext } from '@/tests/p
  *   - spend_item_link_candidates: the offer, its amount first, and a typed
  *     voucher number at any date;
  *   - one purchase booked by hand and corrected closes one expense: the
- *     rättelse chain, a moved storno, and the release read again from the
- *     Kortköp verifikat when the linked verifikat is deleted;
+ *     rättelse chain and a moved storno;
+ *   - the expense keeps every verifikat that booked it (20261214161513):
+ *     Radera senaste verifikat refuses the verifikat it is linked to once it
+ *     was booked before, and a storno of one that released it, each by its
+ *     own name (spend_item_entry_delete_refusal, which the page reads too),
+ *     while a first booking is deleted as before; the releases a link moved
+ *     off are recorded and read; and an expense booked by a release or by
+ *     its own Kortköp verifikat stays frozen without a link;
  *   - the audit row names the credential a service-role request acts through;
  *   - a booked expense without receipts takes the ones a later export brings.
  * Nothing here changes a verifikat: each test reads the linked verifikat
@@ -146,6 +153,53 @@ async function movedStorno(seed: Seed, entryId: string, lines: Line[] = CARD_LIN
   return post(seed, { lines: negate(lines), sourceType: 'storno', reversesId: entryId })
 }
 
+/** A verifikat removed by a path other than Radera senaste verifikat: the row goes, and the link with it (ON DELETE SET NULL). */
+async function removeEntry(entryId: string): Promise<void> {
+  const client = await getClient()
+  try {
+    await client.query('BEGIN')
+    await client.query(`SELECT set_config('gnubok.allow_delete', 'true', true)`)
+    await client.query('DELETE FROM public.journal_entries WHERE id = $1', [entryId])
+    await client.query('COMMIT')
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {})
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
+/** A released link moved as 20261214113517 moved it, before releases were recorded. */
+async function moveLinkUnrecorded(itemId: string, entryId: string): Promise<void> {
+  const client = await getClient()
+  try {
+    await client.query('BEGIN')
+    await client.query(`SELECT set_config('gnubok.spend_item_link', $1, true)`, [itemId])
+    await client.query('UPDATE public.spend_items SET journal_entry_id = $2 WHERE id = $1', [itemId, entryId])
+    await client.query('COMMIT')
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {})
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
+/** The refusals Radera senaste verifikat gives a card expense's verifikat (spend_item_entry_delete_refusal). */
+const SPEND_LINK_REFUSAL = { code: 'PT409', message: 'JOURNAL_ENTRY_DELETE_SPEND_ITEM_LINK' }
+const SPEND_STORNO_REFUSAL = { code: 'PT409', message: 'JOURNAL_ENTRY_DELETE_SPEND_ITEM_STORNO' }
+
+/** The rule as the verifikat page reads it: with an owner's rights, under RLS. */
+async function deleteRefusal(seed: Seed, entryId: string): Promise<string | null> {
+  return withUserContext(seed.userId, async (client) => {
+    const { rows } = await client.query<{ refusal: string | null }>(
+      'SELECT public.spend_item_entry_delete_refusal($1, $2) AS refusal',
+      [seed.companyId, entryId],
+    )
+    return rows[0].refusal
+  })
+}
+
 /** Radera senaste verifikat, by an owner, committed. */
 async function deleteLastVoucher(seed: Seed, entryId: string): Promise<void> {
   const client = await getClient()
@@ -218,12 +272,21 @@ async function link(
 }
 
 async function itemRow(itemId: string) {
-  const { rows } = await getPool().query<{ journal_entry_id: string | null; booked_by: string | null; booked_at: Date | null; status: string }>(
-    'SELECT journal_entry_id, booked_by, booked_at, status FROM public.spend_items WHERE id = $1',
+  const { rows } = await getPool().query<{
+    journal_entry_id: string | null
+    booked_by: string | null
+    booked_at: Date | null
+    status: string
+    released_entry_ids: string[]
+  }>(
+    'SELECT journal_entry_id, booked_by, booked_at, status, released_entry_ids::text[] AS released_entry_ids FROM public.spend_items WHERE id = $1',
     [itemId],
   )
   return rows[0]
 }
+
+/** A direct write of the archived answer, which the freeze refuses once the expense is booked. */
+const REWRITE_ANSWER = `UPDATE public.spend_items SET raw_body = '{"id":"exp","amount":999}' WHERE id = $1`
 
 /** The verifikat as the books hold it: header and lines. */
 async function entrySnapshot(entryId: string) {
@@ -438,7 +501,7 @@ describe('an expense whose verifikat a storno reversed', () => {
       released_entry_id: booking,
       storno_entry_id: reversal,
     })
-    expect((await itemRow(itemId)).journal_entry_id).toBe(bookedAfter)
+    expect(await itemRow(itemId)).toMatchObject({ journal_entry_id: bookedAfter, released_entry_ids: [booking] })
     expect(await entrySnapshot(bookedAfter)).toEqual(before)
     expect(await entrySnapshot(booking)).toEqual(reversedBefore)
 
@@ -447,8 +510,8 @@ describe('an expense whose verifikat a storno reversed', () => {
       [itemId],
     )
     expect(audit.rows[0]).toMatchObject({
-      old_state: { journal_entry_id: booking },
-      new_state: { journal_entry_id: bookedAfter, released_entry_id: booking, storno_entry_id: reversal },
+      old_state: { journal_entry_id: booking, released_entry_ids: [] },
+      new_state: { journal_entry_id: bookedAfter, released_entry_id: booking, storno_entry_id: reversal, released_entry_ids: [booking] },
     })
     // And the storno is not the last verifikat of the series while it stands.
     const { rows } = await getPool().query<{ last: number; storno: number }>(
@@ -506,7 +569,7 @@ describe('an expense whose verifikat a storno reversed', () => {
     expect((await verdict(seed, second, freeCorrected)).verdict).toBe('ok')
   })
 
-  it('reads the release again from its Kortköp verifikat when the verifikat it was linked to is deleted', async () => {
+  it('refuses Radera senaste verifikat on the verifikat it is linked to, and stays booked when that verifikat goes another way', async () => {
     // A series of its own, so Radera senaste verifikat reaches these.
     const own = await seedCompany()
     const ownConnection = await insertConnection(own.companyId)
@@ -516,11 +579,24 @@ describe('an expense whose verifikat a storno reversed', () => {
     const reversal = await storno(own, booking)
     const hand = await post(own)
     expect((await link(own, itemId, hand, { currentEntryId: booking })).outcome).toBe('linked')
+    expect((await itemRow(itemId)).released_entry_ids).toEqual([booking])
 
-    // The person deletes the hand booking: the link goes with it (ON DELETE SET NULL).
-    await deleteLastVoucher(own, hand)
+    // The page reads the rule the delete raises by, with the owner's rights.
+    expect(await deleteRefusal(own, hand)).toBe('JOURNAL_ENTRY_DELETE_SPEND_ITEM_LINK')
+    expect(await deleteRefusal(own, reversal)).toBe('JOURNAL_ENTRY_DELETE_SPEND_ITEM_STORNO')
+    expect(await deleteRefusal(own, older)).toBeNull()
+
+    // The hand booking is the last of its series, and still never deleted: a storno corrects it.
+    const linked = await entrySnapshot(hand)
+    await expect(deleteLastVoucher(own, hand)).rejects.toMatchObject(SPEND_LINK_REFUSAL)
+    expect(await entrySnapshot(hand)).toEqual(linked)
+    expect((await itemRow(itemId)).journal_entry_id).toBe(hand)
+
+    // Gone another way, the link goes with it (ON DELETE SET NULL); the
+    // expense stays booked by what booked it before.
+    await removeEntry(hand)
     expect((await itemRow(itemId)).journal_entry_id).toBeNull()
-    // Still released by its Kortköp verifikat's storno, under the same rule.
+    await expectRefused(REWRITE_ANSWER, [itemId], '23514')
     expect(await verdict(own, itemId, null)).toMatchObject({
       verdict: 'ok',
       current_entry_id: null,
@@ -531,10 +607,142 @@ describe('an expense whose verifikat a storno reversed', () => {
     expect((await verdict(own, itemId, older)).verdict).toBe('entry_before_storno')
     expect((await link(own, itemId, older)).outcome).toBe('entry_before_storno')
 
-    // A verifikat after the storno links, and the storno is never the last one again.
+    // The storno is the last of its series again, and is not deleted either:
+    // the Kortköp verifikat would stand posted again beside the next link.
+    await expect(deleteLastVoucher(own, reversal)).rejects.toMatchObject(SPEND_STORNO_REFUSAL)
+    expect((await entrySnapshot(booking)).status).toBe('reversed')
+    expect((await entrySnapshot(reversal)).status).toBe('posted')
+
+    // A verifikat after the storno links.
     const again = await post(own)
     expect((await link(own, itemId, again)).outcome).toBe('linked')
     expect(await voucherNumber(again)).toBeGreaterThan(await voucherNumber(reversal))
+  })
+
+  it('records a hand booking a storno released when the link moves on, and reads it after the next one is gone', async () => {
+    const own = await seedCompany()
+    const ownConnection = await insertConnection(own.companyId)
+    const itemId = await insertItem(own.companyId, ownConnection)
+    const first = await post(own)
+    expect((await link(own, itemId, first)).outcome).toBe('linked')
+    const reversal = await storno(own, first)
+    const second = await post(own)
+    expect((await link(own, itemId, second, { currentEntryId: first })).outcome).toBe('linked')
+    expect(await itemRow(itemId)).toMatchObject({ journal_entry_id: second, released_entry_ids: [first] })
+
+    await expect(deleteLastVoucher(own, second)).rejects.toMatchObject(SPEND_LINK_REFUSAL)
+    expect((await itemRow(itemId)).journal_entry_id).toBe(second)
+
+    // With the second verifikat gone another way, the first one's release is
+    // still read: the next link comes after its storno, and the storno stays.
+    await removeEntry(second)
+    expect(await verdict(own, itemId, null)).toMatchObject({
+      verdict: 'ok',
+      current_entry_id: null,
+      released_entry_id: first,
+      storno_entry_id: reversal,
+      released_entry_ids: [first],
+    })
+    await expectRefused(REWRITE_ANSWER, [itemId], '23514')
+    await expect(deleteLastVoucher(own, reversal)).rejects.toMatchObject(SPEND_STORNO_REFUSAL)
+    expect((await entrySnapshot(first)).status).toBe('reversed')
+    const third = await post(own)
+    expect((await link(own, itemId, third)).outcome).toBe('linked')
+    expect((await itemRow(itemId)).released_entry_ids).toEqual([first])
+  })
+
+  it('refuses deleting the storno of its own Kortköp verifikat once the link moved off it, recorded or not', async () => {
+    const own = await seedCompany()
+    const ownConnection = await insertConnection(own.companyId)
+    const itemId = await insertItem(own.companyId, ownConnection, { status: 'ready' })
+    const booking = await kortkopBooking(own, itemId)
+    const reversal = await storno(own, booking)
+    const hand = await post(own)
+    // Moved before the releases were recorded: only the Kortköp verifikat says it was released.
+    await moveLinkUnrecorded(itemId, hand)
+    // Booked before the hand booking, by its own Kortköp verifikat: the hand booking stays.
+    await expect(deleteLastVoucher(own, hand)).rejects.toMatchObject(SPEND_LINK_REFUSAL)
+    await removeEntry(hand)
+    expect(await itemRow(itemId)).toMatchObject({ journal_entry_id: null, released_entry_ids: [] })
+
+    // Booked by its own Kortköp verifikat, link or not.
+    await expectRefused(REWRITE_ANSWER, [itemId], '23514')
+    await expect(deleteLastVoucher(own, reversal)).rejects.toMatchObject(SPEND_STORNO_REFUSAL)
+    expect((await entrySnapshot(booking)).status).toBe('reversed')
+  })
+
+  it('deletes a first booking as before, from Kortköp or by hand: the expense is then booked by nothing and may be booked again', async () => {
+    const own = await seedCompany()
+    const ownConnection = await insertConnection(own.companyId)
+    const fromKortkop = await insertItem(own.companyId, ownConnection, { status: 'ready' })
+    const booking = await kortkopBooking(own, fromKortkop)
+    expect(await deleteRefusal(own, booking)).toBeNull()
+    await deleteLastVoucher(own, booking)
+    expect(await itemRow(fromKortkop)).toMatchObject({ journal_entry_id: null, released_entry_ids: [] })
+    // Booked by nothing: the next export may change it, and Kortköp books it again.
+    await getPool().query(REWRITE_ANSWER, [fromKortkop])
+    const rebooked = await kortkopBooking(own, fromKortkop)
+    expect((await itemRow(fromKortkop)).journal_entry_id).toBe(rebooked)
+
+    const byHand = await insertItem(own.companyId, ownConnection)
+    const hand = await post(own)
+    expect((await link(own, byHand, hand)).outcome).toBe('linked')
+    expect(await deleteRefusal(own, hand)).toBeNull()
+    await deleteLastVoucher(own, hand)
+    expect(await itemRow(byHand)).toMatchObject({ journal_entry_id: null, released_entry_ids: [] })
+    const again = await post(own)
+    expect((await link(own, byHand, again)).outcome).toBe('linked')
+  })
+
+  it('deletes a storno of the verifikat its link still names, as before: that verifikat books it again', async () => {
+    const own = await seedCompany()
+    const ownConnection = await insertConnection(own.companyId)
+    const fromKortkop = await insertItem(own.companyId, ownConnection, { status: 'ready' })
+    const booking = await kortkopBooking(own, fromKortkop)
+    await deleteLastVoucher(own, await storno(own, booking))
+    expect((await entrySnapshot(booking)).status).toBe('posted')
+    expect((await itemRow(fromKortkop)).journal_entry_id).toBe(booking)
+    expect((await verdict(own, fromKortkop, null)).verdict).toBe('already_booked')
+
+    const byHand = await insertItem(own.companyId, ownConnection)
+    const hand = await post(own)
+    expect((await link(own, byHand, hand)).outcome).toBe('linked')
+    await deleteLastVoucher(own, await storno(own, hand))
+    expect((await entrySnapshot(hand)).status).toBe('posted')
+    expect((await itemRow(byHand)).journal_entry_id).toBe(hand)
+  })
+
+  it('freezes the answer while its own Kortköp booking is in flight, and frees it once that draft is cancelled', async () => {
+    const itemId = await insertItem(seed.companyId, connectionId, { status: 'ready' })
+    const draft = await insertDraftJournalEntry({ ...seed, sourceType: 'spend_item', sourceId: itemId, entryDate: '2026-09-30' })
+    await expectRefused(REWRITE_ANSWER, [itemId], '23514')
+    // The booking's claim and its release after a failed commit still go through.
+    await getPool().query('UPDATE public.spend_items SET journal_entry_id = $2 WHERE id = $1', [itemId, draft])
+    await getPool().query('UPDATE public.spend_items SET journal_entry_id = NULL WHERE id = $1', [itemId])
+    await getPool().query(`UPDATE public.journal_entries SET status = 'cancelled' WHERE id = $1`, [draft])
+    await getPool().query(REWRITE_ANSWER, [itemId])
+  })
+
+  it('records releases through the link alone, and never drops one', async () => {
+    const itemId = await insertItem(seed.companyId, connectionId, { status: 'ready' })
+    const booking = await kortkopBooking(seed, itemId)
+    await storno(seed, booking)
+    const hand = await post(seed)
+    expect((await link(seed, itemId, hand, { currentEntryId: booking })).outcome).toBe('linked')
+
+    await expectRefused('UPDATE public.spend_items SET released_entry_ids = $2::uuid[] WHERE id = $1', [itemId, []], '23514')
+    await expectRefused('UPDATE public.spend_items SET released_entry_ids = released_entry_ids || $2::uuid WHERE id = $1', [itemId, hand], '23514')
+    // Inside the link's own setting still none is dropped.
+    const client = await getClient()
+    try {
+      await client.query('BEGIN')
+      await client.query(`SELECT set_config('gnubok.spend_item_link', $1, true)`, [itemId])
+      await expect(client.query(`UPDATE public.spend_items SET released_entry_ids = '{}' WHERE id = $1`, [itemId])).rejects.toMatchObject({ code: '23514' })
+    } finally {
+      await client.query('ROLLBACK').catch(() => {})
+      client.release()
+    }
+    expect((await itemRow(itemId)).released_entry_ids).toEqual([booking])
   })
 
   it('names the credential a service-role request acts through in the audit row', async () => {

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { checkDocumentLink, linkDocumentToVoucher } from '@/lib/documents/link-document'
+import type { LinkBasisColumns } from '@/lib/links/link-basis'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import type { Logger } from '@/lib/logger'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
@@ -158,14 +159,17 @@ interface DocumentRow {
   link_struck_at: string | null
 }
 
+/** What reading the receipts needs: the client, the company, and where to log. */
+type ReceiptContext = Pick<OperationContext, 'supabase' | 'companyId'> & { log?: Logger }
+
 /**
  * What happens to each receipt: linked, copied off the reversed verifikat,
  * already the verifikat's underlag, or gone. A receipt that is another
  * verifikat's underlag, or was struck from this one, refuses the link.
  */
 async function planReceipts(
-  ctx: OperationContext,
-  item: StoredItem,
+  ctx: ReceiptContext,
+  item: Pick<StoredItem, 'id' | 'document_ids'>,
   entryId: string,
   releasedEntryIds: readonly string[],
 ): Promise<{ ok: true; plan: ReceiptPlan[] } | { ok: false; code: string; details?: Record<string, unknown> }> {
@@ -185,7 +189,7 @@ async function planReceipts(
       .is('link_struck_at', null),
   ])
   if (docsRes.error || presentRes.error) {
-    ctx.log.error('spend receipt read for a link failed', (docsRes.error ?? presentRes.error) as Error, { itemId: item.id })
+    ctx.log?.error('spend receipt read for a link failed', (docsRes.error ?? presentRes.error) as Error, { itemId: item.id })
     return { ok: false, code: 'SPEND_READ_FAILED' }
   }
   const docs = new Map(((docsRes.data ?? []) as DocumentRow[]).map((doc) => [doc.id, doc]))
@@ -231,7 +235,7 @@ async function planReceipts(
         { asCopy: receipt.step === 'copy' },
       )
     } catch (err) {
-      ctx.log.error('spend receipt link check failed', err as Error, { itemId: item.id, documentId: receipt.document_id })
+      ctx.log?.error('spend receipt link check failed', err as Error, { itemId: item.id, documentId: receipt.document_id })
       return { ok: false, code: 'SPEND_READ_FAILED' }
     }
     if (check.ok) continue
@@ -275,6 +279,68 @@ async function readEntry(ctx: OperationContext, entryId: string): Promise<EntryL
 }
 
 const count = (plan: ReceiptPlan[], step: ReceiptStep) => plan.filter((receipt) => receipt.step === step).length
+
+/**
+ * The planned receipts made the verifikat's underlag: each linked, or copied
+ * off the reversed verifikat that keeps it. One a rule keeps off is counted
+ * as missed, one whose write failed as failed, and both are logged; nothing
+ * is moved or deleted.
+ */
+async function linkPlannedReceipts(
+  admin: SupabaseClient,
+  companyId: string,
+  link: { itemId: string; entryId: string; userId: string; linkBasis?: LinkBasisColumns },
+  plan: readonly ReceiptPlan[],
+  log?: Logger,
+): Promise<{ linked: number; copied: number; missed: number; failed: number }> {
+  let linked = 0
+  let copied = 0
+  let missed = 0
+  let failed = 0
+  for (const receipt of plan) {
+    if (receipt.step === 'missing') {
+      missed += 1
+      continue
+    }
+    if (receipt.step === 'present') continue
+    try {
+      const result = await linkDocumentToVoucher(
+        admin,
+        companyId,
+        { document_id: receipt.document_id, journal_entry_id: link.entryId, copy: receipt.step === 'copy' },
+        { userId: link.userId, ...(link.linkBasis ? { linkBasis: link.linkBasis } : {}) },
+      )
+      if (!result.ok) {
+        missed += 1
+        log?.warn('spend receipt not linked to the verifikat', { itemId: link.itemId, documentId: receipt.document_id, code: result.code })
+      } else if (result.copy_of_document_id) copied += 1
+      else linked += 1
+    } catch (err) {
+      failed += 1
+      log?.error('spend receipt link to the verifikat failed', err as Error, { itemId: link.itemId, documentId: receipt.document_id })
+    }
+  }
+  return { linked, copied, missed, failed }
+}
+
+/**
+ * Receipts the expense took after `known` was read: a later export's,
+ * stored while the link was written. Null when they could not be read.
+ */
+async function receiptsAddedSince(ctx: OperationContext, itemId: string, known: readonly string[]): Promise<string[] | null> {
+  const { data, error } = await ctx.supabase
+    .from('spend_items')
+    .select('document_ids')
+    .eq('id', itemId)
+    .eq('company_id', ctx.companyId)
+    .maybeSingle()
+  if (error || !data) {
+    ctx.log.error('spend receipts read after the link failed', (error ?? new Error('expense not found')) as Error, { itemId })
+    return null
+  }
+  const ids = (data as { document_ids: string[] | null }).document_ids ?? []
+  return ids.filter((id) => !known.includes(id))
+}
 
 export async function linkSpendItemToVoucher(
   ctx: OperationContext,
@@ -364,30 +430,25 @@ export async function linkSpendItemToVoucher(
 
   // The link stands; the receipts follow it. One that cannot be linked now
   // is said, and the verifikat shows on the worklist of verifikat without underlag.
-  let linked = 0
-  let copied = 0
-  let missed = 0
-  for (const receipt of receipts.plan) {
-    if (receipt.step === 'missing') {
-      missed += 1
-      continue
-    }
-    if (receipt.step === 'present') continue
-    try {
-      const result = await linkDocumentToVoucher(
-        admin,
-        companyId,
-        { document_id: receipt.document_id, journal_entry_id: input.journal_entry_id, copy: receipt.step === 'copy' },
-        { userId: ctx.userId },
-      )
-      if (!result.ok) {
-        missed += 1
-        log.warn('spend receipt not linked after the expense link', { itemId: item.id, documentId: receipt.document_id, code: result.code })
-      } else if (result.copy_of_document_id) copied += 1
-      else linked += 1
-    } catch (err) {
-      missed += 1
-      log.error('spend receipt link after the expense link failed', err as Error, { itemId: item.id, documentId: receipt.document_id })
+  const link = { itemId: item.id, entryId: input.journal_entry_id, userId: ctx.userId }
+  const first = await linkPlannedReceipts(admin, companyId, link, receipts.plan, log)
+  let { linked, copied } = first
+  // The link stands either way: a receipt whose write failed is said as one a rule kept off.
+  let missed = first.missed + first.failed
+  // A receipt a later export brought while the link was written (sync.ts
+  // stores it on an expense a storno released) follows the link too, under
+  // the same rules. One that cannot is said as above.
+  const added = await receiptsAddedSince(ctx, item.id, item.document_ids)
+  if (added && added.length > 0) {
+    const more = await planReceipts(ctx, { id: item.id, document_ids: added }, input.journal_entry_id, releasedEntryIds)
+    if (more.ok) {
+      const done = await linkPlannedReceipts(admin, companyId, link, more.plan, log)
+      linked += done.linked
+      copied += done.copied
+      missed += done.missed + done.failed
+    } else {
+      missed += added.length
+      log.warn('spend receipts a later export brought cannot become underlag of the verifikat', { itemId: item.id, code: more.code })
     }
   }
   const warnings: OperationWarning[] = []
@@ -412,6 +473,69 @@ export async function linkSpendItemToVoucher(
     },
     ...(warnings.length > 0 ? { warnings } : {}),
   }
+}
+
+/**
+ * What became of the receipts a later export brought to a booked expense:
+ *   - 'taken': each is the underlag of the verifikat that books the expense
+ *     now, or the expense keeps them for the link it may take now;
+ *   - 'refused': a rule keeps one off (another verifikat holds it, it was
+ *     struck from this one, the period is locked, the expense takes no
+ *     link): a person looks at the expense;
+ *   - 'failed': a read or a write failed, so nothing is decided. The sync
+ *     leaves the export unanswered and takes it again on the next run.
+ */
+export type LateReceiptsOutcome = 'taken' | 'refused' | 'failed'
+
+/**
+ * Receipts a later export brought to an expense booked without one, made
+ * the underlag of the verifikat that books it now (sync.ts finds it), under
+ * the rules of a link by hand: a receipt nothing holds is linked, one the
+ * verifikat already holds is left as it is, and one another verifikat holds
+ * or that was struck from this one is not taken. The system made the link,
+ * not a person naming the verifikat: system_derived. Linking again after a
+ * failure finds the receipts already linked as the verifikat's own.
+ */
+export async function linkLateSpendReceipts(
+  admin: SupabaseClient,
+  companyId: string,
+  input: { itemId: string; entryId: string; documentIds: string[]; userId: string },
+  log?: Logger,
+): Promise<LateReceiptsOutcome> {
+  const planned = await planReceipts({ supabase: admin, companyId, log }, { id: input.itemId, document_ids: input.documentIds }, input.entryId, [])
+  // A read that failed decides nothing (planReceipts logged it).
+  if (!planned.ok && planned.code === 'SPEND_READ_FAILED') return 'failed'
+  if (!planned.ok) {
+    log?.warn('spend late receipts cannot become underlag of the verifikat', { itemId: input.itemId, entryId: input.entryId, code: planned.code })
+    return 'refused'
+  }
+  const done = await linkPlannedReceipts(
+    admin,
+    companyId,
+    { itemId: input.itemId, entryId: input.entryId, userId: input.userId, linkBasis: linkBasisColumns('system_derived') },
+    planned.plan,
+    log,
+  )
+  if (done.failed > 0) return 'failed'
+  return done.missed === 0 ? 'taken' : 'refused'
+}
+
+/**
+ * Whether an expense no link names keeps the receipts a later export
+ * brought, for the link it may take now (spend_item_link_verdict: received,
+ * and booked by no verifikat that stands, as when a storno released it):
+ * 'taken' when it may, 'refused' when not, and 'failed' when the rules
+ * could not be read.
+ */
+export async function spendItemTakesLink(
+  supabase: SupabaseClient,
+  companyId: string,
+  itemId: string,
+  log?: Logger,
+): Promise<LateReceiptsOutcome> {
+  const verdict = await readVerdict(supabase, companyId, itemId, null, log)
+  if (verdict === 'failed') return 'failed'
+  return verdict.verdict === 'ok' ? 'taken' : 'refused'
 }
 
 /** A verifikat a person may link the expense to. */
@@ -447,7 +571,7 @@ export async function readSpendItemLinkState(
   const verdict = await readVerdict(supabase, companyId, item.id, null, log)
   if (verdict === 'failed') return null
   let entry: SpendItemLinkState['entry'] = null
-  // A deleted link leaves the release on the Kortköp verifikat: that one is shown.
+  // With no link, the release the rules read is shown.
   const shownId = item.journal_entry_id ?? verdict.released_entry_id
   if (shownId) {
     const { data, error } = await supabase

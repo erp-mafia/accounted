@@ -37,6 +37,7 @@ function buildMockSupabase({
   referencingIds = [] as { id: string }[],
   chainEntries = [] as ReturnType<typeof makeJournalEntry>[],
   k3Transition = { data: null, error: null } as { data: unknown; error: unknown },
+  spendRefusal = { data: null, error: null } as { data: unknown; error: unknown },
 } = {}) {
   const fromCalls: string[] = []
   // The K3 transition's pointer, read apart from the call order below.
@@ -110,6 +111,8 @@ function buildMockSupabase({
   return {
     auth: { getUser: vi.fn().mockResolvedValue({ data: { user } }), mfa: { listFactors: async () => ({ data: { all: [], totp: [], phone: [] }, error: null }) } },
     from: mockFrom,
+    // spend_item_entry_delete_refusal, the card expense rule delete_last_voucher raises by.
+    rpc: vi.fn().mockResolvedValue(spendRefusal),
     k3Filters,
   }
 }
@@ -285,6 +288,76 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
     expect(status).toBe(200)
     expect(body.data.k3_transition_voucher).toBe(false)
     expect(logRecords.some((r) => r.level === 'warn' && r.msg === 'failed to read the K3 transition for the verifikat page')).toBe(true)
+    expect(logRecords.filter((r) => r.level === 'error')).toEqual([])
+  })
+
+  // A card expense's verifikat (migration 20261214161513): delete_last_voucher
+  // refuses the verifikat a card expense booked before is linked to, and a
+  // storno that released one. The page reads spend_item_delete_block, read
+  // by the same rule, and offers no delete where the database refuses it.
+  type SpendBody = { data: { spend_item_delete_block: string | null; delete_block: string | null; is_last_in_series: boolean } }
+  const getSpendChain = async () =>
+    parseJsonResponse<SpendBody>(
+      await GET(createMockRequest('/api/bookkeeping/journal-entries/entry-1/chain'), createMockRouteParams({ id: 'entry-1' })),
+    )
+
+  it('flags the verifikat a card expense is linked to, read by the rule the delete raises by', async () => {
+    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted' })
+    const client = buildMockSupabase({ singleResult: entry, spendRefusal: { data: 'JOURNAL_ENTRY_DELETE_SPEND_ITEM_LINK', error: null } })
+    mockCreateClient.mockResolvedValue(client)
+
+    const { status, body } = await getSpendChain()
+
+    expect(status).toBe(200)
+    expect(body.data.spend_item_delete_block).toBe('spend_item_link')
+    expect(client.rpc).toHaveBeenCalledWith('spend_item_entry_delete_refusal', { p_company_id: 'company-1', p_entry_id: 'entry-1' })
+    expect(body.data.is_last_in_series).toBe(true)
+    expect(body.data.delete_block).toBeNull()
+  })
+
+  it('flags a storno that released a card expense', async () => {
+    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted' })
+    mockCreateClient.mockResolvedValue(
+      buildMockSupabase({ singleResult: entry, spendRefusal: { data: 'JOURNAL_ENTRY_DELETE_SPEND_ITEM_STORNO', error: null } }),
+    )
+
+    const { body } = await getSpendChain()
+
+    expect(body.data.spend_item_delete_block).toBe('spend_item_storno')
+  })
+
+  it('leaves the card expense flag off for a verifikat the rule does not refuse', async () => {
+    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted' })
+    mockCreateClient.mockResolvedValue(buildMockSupabase({ singleResult: entry }))
+
+    const { body } = await getSpendChain()
+
+    expect(body.data.spend_item_delete_block).toBeNull()
+    expect(logRecords.filter((r) => r.level === 'warn' || r.level === 'error')).toEqual([])
+  })
+
+  it('reads no card expense rule for a draft, which is deleted whatever links it', async () => {
+    const entry = makeJournalEntry({ id: 'entry-1', status: 'draft' })
+    const client = buildMockSupabase({ singleResult: entry, spendRefusal: { data: 'JOURNAL_ENTRY_DELETE_SPEND_ITEM_LINK', error: null } })
+    mockCreateClient.mockResolvedValue(client)
+
+    const { body } = await getSpendChain()
+
+    expect(body.data.spend_item_delete_block).toBeNull()
+    expect(client.rpc).not.toHaveBeenCalled()
+  })
+
+  it('answers the page as before when the card expense rule cannot be read, logged as a warning', async () => {
+    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted' })
+    mockCreateClient.mockResolvedValue(
+      buildMockSupabase({ singleResult: entry, spendRefusal: { data: null, error: { code: '08006', message: 'connection reset' } } }),
+    )
+
+    const { status, body } = await getSpendChain()
+
+    expect(status).toBe(200)
+    expect(body.data.spend_item_delete_block).toBeNull()
+    expect(logRecords.some((r) => r.level === 'warn' && r.msg === 'failed to read the card expense delete rule for the verifikat page')).toBe(true)
     expect(logRecords.filter((r) => r.level === 'error')).toEqual([])
   })
 })
