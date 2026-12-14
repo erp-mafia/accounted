@@ -36,6 +36,7 @@ import { downloadFile, RENDERED_DOWNLOAD_TIMEOUT_MS } from '@/lib/browser/downlo
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { DeclarationWarnings } from '@/components/reports/DeclarationWarnings'
 import { Ink2OutsideFileNotice } from '@/components/reports/Ink2OutsideFileNotice'
+import { IncomeTaxSkatteverketStatus } from '@/components/reports/IncomeTaxSkatteverketStatus'
 
 export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodId: string; ownerTaxHref?: string | null }) {
   const t = useTranslations('reports')
@@ -157,6 +158,10 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
 
       {/* Warnings */}
       <DeclarationWarnings warnings={data.warnings} companyInfo={data.companyInfo} />
+
+      {/* What Skatteverket has registered for the year (Inkomstdeklaration
+          2-4 API): nothing renders while that API is off here. */}
+      <IncomeTaxSkatteverketStatus periodId={periodId} />
 
       {/* Assets section */}
       <section>

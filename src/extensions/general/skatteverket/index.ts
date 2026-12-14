@@ -146,6 +146,7 @@ import { setSkattekontoRowIgnored, SkattekontoLinkError } from '@/lib/skatteverk
 import { isSkatteverketEnabled } from '@/lib/skatteverket/enabled'
 import { incomeTaxApiAvailable } from '@/lib/skatteverket/income-tax-api'
 import { getIncomeTaxStatuses, isIncomeTaxIdentity, statusForYear } from './lib/income-tax-client'
+import { incomeTaxStatusKey, readStoredIncomeTaxStatus, recordIncomeTaxStatus } from './lib/income-tax-status'
 
 const log = createLogger('skatteverket')
 
@@ -2511,12 +2512,51 @@ export const skatteverketExtension: Extension = {
     // lib/income-tax-client.ts.
     // ══════════════════════════════════════════════════════════════
 
+    // ── Income tax: the year as the INK2 page shows it ──────────────
+    // Query: fiscal_period_id. Answers { data: { raTom, form, stored } }:
+    // what Skatteverket last said about the year (lib/income-tax-status.ts),
+    // without a call to Skatteverket. Its 404 while the API is off is how
+    // the page knows to show nothing.
+    {
+      method: 'GET',
+      path: '/income-tax/overview',
+      handler: async (request: Request, ctx: ExtensionContext) => {
+        if (!incomeTaxApiAvailable(ctx.companyId)) return incomeTaxApiOffResponse()
+        const fiscalPeriodId = new URL(request.url).searchParams.get('fiscal_period_id') ?? ''
+        if (!isUuid(fiscalPeriodId)) {
+          return NextResponse.json(
+            { error: 'Ange räkenskapsåret (fiscal_period_id).', code: 'VALIDATION_ERROR' },
+            { status: 400 },
+          )
+        }
+
+        try {
+          const year = await readIncomeTaxYear(ctx, fiscalPeriodId)
+          if (!year.ok) return year.response
+          const stored = readStoredIncomeTaxStatus(await ctx.settings.get<unknown>(incomeTaxStatusKey(fiscalPeriodId)))
+          return NextResponse.json({
+            data: {
+              raTom: year.raTom,
+              form: year.form,
+              // A state stored for another year end (the räkenskapsår was
+              // re-dated since) says nothing about this one.
+              stored: stored && stored.raTom === year.raTom ? stored : null,
+            },
+          })
+        } catch (err) {
+          return handleSkvError(err)
+        }
+      },
+    },
+
     // ── Income tax: status at Skatteverket ──────────────────────────
     // Query: fiscal_period_id. Answers { data: { raTom, form, current,
-    // statuses } }: every räkenskapsår Skatteverket lists for the company,
-    // and the one ending on this year's last day (null when not listed).
-    // Read on a member's own BankID token, the caller's when they have one,
-    // as the other company reads are (#1673): no ombud role is asked for.
+    // statuses, checkedAt } }: every räkenskapsår Skatteverket lists for the
+    // company, and the one ending on this year's last day (null when not
+    // listed). Read on a member's own BankID token, the caller's when they
+    // have one, as the other company reads are (#1673): no ombud role is
+    // asked for. The answer for the year is kept (recordIncomeTaxStatus),
+    // and a return Skatteverket has received ticks off the year's deadline.
     {
       method: 'GET',
       path: '/income-tax/status',
@@ -2544,14 +2584,14 @@ export const skatteverketExtension: Extension = {
           if (!outcome.ok) {
             return NextResponse.json({ error: outcome.messageSv, code: 'SKATTEVERKET_API_ERROR' }, { status: 502 })
           }
-          return NextResponse.json({
-            data: {
-              raTom: year.raTom,
-              form: year.form,
-              current: statusForYear(outcome.statuses, year.raTom),
-              statuses: outcome.statuses,
-            },
-          })
+          const checked = {
+            raTom: year.raTom,
+            form: year.form,
+            current: statusForYear(outcome.statuses, year.raTom),
+            checkedAt: new Date().toISOString(),
+          }
+          await recordIncomeTaxStatus(ctx, fiscalPeriodId, checked)
+          return NextResponse.json({ data: { ...checked, statuses: outcome.statuses } })
         } catch (err) {
           return handleSkvError(err)
         }

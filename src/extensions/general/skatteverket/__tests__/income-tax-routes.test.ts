@@ -28,6 +28,11 @@ vi.mock('../lib/declaration-prep', async (importOriginal) => ({
   resolveRedovisare: (...args: unknown[]) => redovisare(...args),
 }))
 
+const completeMock = vi.fn()
+vi.mock('@/lib/deadlines/complete-tax-deadline', () => ({
+  completeTaxDeadline: (...args: unknown[]) => completeMock(...args),
+}))
+
 const entityType = vi.fn()
 vi.mock('@/lib/company/entity-type', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/company/entity-type')>()),
@@ -43,6 +48,8 @@ const BASE = 'https://api.test.skatteverket.se/foretag/inkomstdeklaration/v1'
 const USER_AUTH = { mode: 'user', supabase: {}, userId: 'user-1', companyId: 'company-1' }
 
 let fiscalPeriod: { data: unknown; error: unknown }
+const settingsGet = vi.fn()
+const settingsSet = vi.fn()
 
 function makeCtx(): ExtensionContext {
   const chain: Record<string, unknown> = {}
@@ -52,19 +59,19 @@ function makeCtx(): ExtensionContext {
     userId: 'user-1',
     companyId: 'company-1',
     supabase: { from: vi.fn(() => chain) },
-    settings: { get: vi.fn(), set: vi.fn(), clear: vi.fn() },
+    settings: { get: settingsGet, set: settingsSet, clear: vi.fn() },
     log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   } as unknown as ExtensionContext
 }
 
-function route() {
-  const found = testRoutes(skatteverketExtension).find((r) => r.method === 'GET' && r.path === '/income-tax/status')
-  if (!found) throw new Error('/income-tax/status not registered')
+function route(path = '/income-tax/status') {
+  const found = testRoutes(skatteverketExtension).find((r) => r.method === 'GET' && r.path === path)
+  if (!found) throw new Error(`${path} not registered`)
   return found
 }
 
-const request = (query: string) =>
-  new Request(`http://localhost/api/extensions/ext/skatteverket/income-tax/status${query}`)
+const request = (query: string, path = '/income-tax/status') =>
+  new Request(`http://localhost/api/extensions/ext/skatteverket${path}${query}`)
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -74,6 +81,9 @@ beforeEach(() => {
   entityType.mockResolvedValue('aktiebolag')
   redovisare.mockResolvedValue('165560000000')
   userReadAuth.mockResolvedValue({ ok: true, auth: USER_AUTH, source: 'user', tokenUserId: 'user-1' })
+  settingsGet.mockResolvedValue(null)
+  settingsSet.mockResolvedValue(undefined)
+  completeMock.mockResolvedValue({ completed: 1 })
 })
 
 afterEach(() => {
@@ -91,11 +101,25 @@ describe('GET /income-tax/status', () => {
     const res = await route().handler(request(`?fiscal_period_id=${FISCAL_PERIOD_ID}`), makeCtx())
 
     expect(res.status).toBe(200)
-    await expect(res.json()).resolves.toEqual({
-      data: { raTom: '2025-12-31', form: 'INK2', current: rows[0], statuses: rows },
+    const body = await res.json()
+    expect(body).toEqual({
+      data: { raTom: '2025-12-31', form: 'INK2', current: rows[0], statuses: rows, checkedAt: expect.any(String) },
     })
     expect(userReadAuth).toHaveBeenCalledWith(expect.anything(), 'company-1', { userId: 'user-1' })
     expect(statusesMock).toHaveBeenCalledWith(USER_AUTH, '165560000000', { companyId: 'company-1', userId: 'user-1' })
+
+    // The year's answer is kept for the page, and the filed return ticks off the year's deadline.
+    expect(settingsSet).toHaveBeenCalledWith(
+      `income_tax_status_${FISCAL_PERIOD_ID}`,
+      JSON.stringify({ raTom: '2025-12-31', form: 'INK2', current: rows[0], checkedAt: body.data.checkedAt }),
+    )
+    expect(completeMock).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      ['inkomstdeklaration_ab', 'inkomstdeklaration_ekonomisk_forening'],
+      '2025',
+      'submitted',
+    )
   })
 
   it('answers current null when Skatteverket lists nothing for the year; an ideell förening reads as INK3', async () => {
@@ -106,8 +130,9 @@ describe('GET /income-tax/status', () => {
 
     expect(res.status).toBe(200)
     await expect(res.json()).resolves.toEqual({
-      data: { raTom: '2025-12-31', form: 'INK3', current: null, statuses: [] },
+      data: { raTom: '2025-12-31', form: 'INK3', current: null, statuses: [], checkedAt: expect.any(String) },
     })
+    expect(completeMock).not.toHaveBeenCalled()
   })
 
   it('404 while the API is off here: no base URL, or the integration off; nothing is read', async () => {
@@ -187,6 +212,7 @@ describe('GET /income-tax/status', () => {
 
     expect(res.status).toBe(502)
     await expect(res.json()).resolves.toMatchObject({ code: 'SKATTEVERKET_API_ERROR' })
+    expect(settingsSet).not.toHaveBeenCalled()
   })
 
   it("the company's missing organisationsnummer is answered as the other doors answer it", async () => {
@@ -197,5 +223,56 @@ describe('GET /income-tax/status', () => {
 
     expect(res.status).toBeGreaterThanOrEqual(400)
     await expect(res.json()).resolves.toMatchObject({ code: 'SKV_ORG_NUMBER_MISSING' })
+  })
+})
+
+describe('GET /income-tax/overview', () => {
+  const overview = (query: string) => route('/income-tax/overview').handler(request(query, '/income-tax/overview'), makeCtx())
+  const STORED = {
+    raTom: '2025-12-31',
+    form: 'INK2',
+    current: { raTom: '2025-12-31', deklarationstyp: 'INK2', status: 'Deklaration utskickad', statusDatum: null },
+    checkedAt: '2026-12-14T09:00:00.000Z',
+  }
+
+  it('answers the year and the last status kept, without calling Skatteverket', async () => {
+    settingsGet.mockResolvedValue(JSON.stringify(STORED))
+
+    const res = await overview(`?fiscal_period_id=${FISCAL_PERIOD_ID}`)
+
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toEqual({ data: { raTom: '2025-12-31', form: 'INK2', stored: STORED } })
+    expect(settingsGet).toHaveBeenCalledWith(`income_tax_status_${FISCAL_PERIOD_ID}`)
+    expect(userReadAuth).not.toHaveBeenCalled()
+    expect(statusesMock).not.toHaveBeenCalled()
+  })
+
+  it('answers stored null when nothing was kept, or what was kept is for another year end', async () => {
+    const none = await overview(`?fiscal_period_id=${FISCAL_PERIOD_ID}`)
+    await expect(none.json()).resolves.toMatchObject({ data: { stored: null } })
+
+    settingsGet.mockResolvedValue(JSON.stringify({ ...STORED, raTom: '2025-06-30' }))
+    const redated = await overview(`?fiscal_period_id=${FISCAL_PERIOD_ID}`)
+    await expect(redated.json()).resolves.toMatchObject({ data: { stored: null } })
+  })
+
+  it('404 while the API is off, which is how the page knows to show nothing', async () => {
+    vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', '')
+
+    const res = await overview(`?fiscal_period_id=${FISCAL_PERIOD_ID}`)
+
+    expect(res.status).toBe(404)
+    expect(settingsGet).not.toHaveBeenCalled()
+  })
+
+  it('400 for a malformed fiscal_period_id, 404 for a year the company does not have, 422 for an enskild firma', async () => {
+    expect((await overview('?fiscal_period_id=x')).status).toBe(400)
+
+    fiscalPeriod = { data: null, error: null }
+    expect((await overview(`?fiscal_period_id=${FISCAL_PERIOD_ID}`)).status).toBe(404)
+
+    fiscalPeriod = { data: { period_end: '2025-12-31' }, error: null }
+    entityType.mockResolvedValue('enskild_firma')
+    expect((await overview(`?fiscal_period_id=${FISCAL_PERIOD_ID}`)).status).toBe(422)
   })
 })
