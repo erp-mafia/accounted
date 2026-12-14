@@ -14318,10 +14318,40 @@ const SPEND: Record<string, StructuredErrorEntry> = {
     message_sv: 'Utgiften behöver granskas innan den bokförs. Läs skälen och bekräfta.',
     message_en: 'The expense needs a review before it is booked. Read the reasons and confirm.',
   },
+  SPEND_ITEM_REPRESENTATION_PARTICIPANTS_REQUIRED: {
+    httpStatus: 400,
+    message_sv: 'Ange hur många som åt vid representationen, värden och er egen personal inräknade: momsavdraget räknas per person och tillfälle.',
+    message_en: 'Enter how many people ate at the representation, the host and your own staff included: the VAT deduction is counted per person and occasion.',
+  },
+  SPEND_ITEM_REPRESENTATION_MEAL_UNCONFIRMED: {
+    httpStatus: 400,
+    message_sv: 'Bekräfta att det är en måltid vid representation, med gäster eller som personalfest: taket på 300 kr per person gäller bara måltider. Biljetter, lokalhyra, hotell eller en lunch bara för personalen bokför du som ett verifikat och kopplar till utgiften.',
+    message_en: 'Confirm that it is a meal at a representation, with guests or as a staff party: the 300 kr per person cap is for meals only. Book tickets, room hire, a hotel or a lunch for staff only as a journal entry and link it to the expense.',
+  },
+  SPEND_ITEM_REPRESENTATION_NAMES_REQUIRED: {
+    httpStatus: 400,
+    message_sv: 'Ange namn på alla som åt utöver deltagarna och kortinnehavaren: momsavdraget får bara räknas på personer som framgår av verifikatet.',
+    message_en: 'Enter the names of everyone who ate beyond the attendees and the card holder: the VAT deduction may only be counted on people the journal entry names.',
+  },
+  SPEND_ITEM_REPRESENTATION_OCCASION_UNCONFIRMED: {
+    httpStatus: 400,
+    message_sv: 'Samma person har fler representationskvitton samma dag eller dagen före eller efter, och taket räknas per tillfälle. Bekräfta att det här är ett eget tillfälle, eller bokför kvittona för samma måltid för hand, med avdraget räknat på hela måltiden, och koppla varje verifikat till sin utgift. Är ett av kvittona redan bokfört har det dragit av momsen för sig: vänd det verifikatet med storno först.',
+    message_en: 'The same person has more representation receipts that day or the day before or after, and the cap is counted per occasion. Confirm that this is an occasion of its own, or book the receipts of one meal by hand with the deduction counted on the whole meal, and link each journal entry to its expense. A receipt already booked deducted its VAT on its own: reverse that journal entry with a storno first.',
+  },
+  SPEND_ITEM_REPRESENTATION_NAMES_TOO_LONG: {
+    httpStatus: 409,
+    message_sv: 'Deltagarna och syftet får inte plats på verifikatet, som rymmer 2 000 tecken. Bokför utgiften som ett verifikat med deltagarlistan som bilaga och koppla verifikatet till utgiften.',
+    message_en: 'The participants and the purpose do not fit on the journal entry, which holds 2,000 characters. Book the expense as a journal entry with the list of participants attached, and link it to the expense.',
+  },
   SPEND_ITEM_REPRESENTATION_VAT: {
     httpStatus: 409,
-    message_sv: 'Representation med svensk moms bokförs inte från Kortköp än: momsavdraget är begränsat per person och tillfälle (ML 13 kap 24-25 §§). Bokför utgiften som ett verifikat och koppla verifikatet till utgiften, så blir kvittot dess underlag.',
-    message_en: 'Representation with Swedish VAT is not booked from card spend yet: the VAT deduction is capped per person and occasion (ML 13 kap 24-25 §§). Book the expense as a journal entry and link it to the expense, and its receipt becomes the entry\'s documentation.',
+    message_sv: 'Momsavdraget för den här representationen räknas inte ut i Kortköp: det görs bara för ett köp med svensk moms från en säljare i Sverige, inte för en återbetalning eller en rad med momskod men utan moms. Bokför utgiften som ett verifikat och koppla verifikatet till utgiften, så blir kvittot dess underlag.',
+    message_en: 'The VAT deduction for this representation is not computed in card spend: only a purchase with Swedish VAT from a seller in Sweden is, not a refund or a line coded with VAT that carries none. Book the expense as a journal entry and link it to the expense, and its receipt becomes the entry\'s documentation.',
+  },
+  SPEND_ITEM_REVERSE_CHARGE_NOT_REGISTERED: {
+    httpStatus: 409,
+    message_sv: 'Utgiften har omvänd moms och företaget är inte momsregistrerat, så det drar inte av någon ingående moms. Det fallet bokförs inte från Kortköp: bokför utgiften som ett verifikat och koppla verifikatet till utgiften.',
+    message_en: 'The expense has reverse-charge VAT and the company is not VAT registered, so it deducts no input VAT. Card spend does not book that case: book the expense as a journal entry and link it to the expense.',
   },
   SPEND_ITEM_REVERSE_CHARGE_HELD: {
     httpStatus: 409,

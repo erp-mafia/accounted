@@ -32,6 +32,31 @@ describe('spend.item-book: staging', () => {
     // A preview without them pins nothing new.
     expect(spendItemBook.mcp?.stage?.pinParams?.(input, { item_id: A })).toEqual(input)
   })
+
+  it('keeps the head count and the meal confirmation of representation the approver saw', () => {
+    const input = {
+      item_id: A,
+      acknowledge_review: true,
+      representation_participants: 3,
+      confirm_representation_meal: true,
+      representation_participant_names: ['Sara Holm'],
+      confirm_separate_occasion: true,
+    }
+    const pinned = spendItemBook.mcp?.stage?.pinParams?.(input, { item_id: A, raw_sha256: SHA_A, lines_sha256: LINES_A })
+    expect(pinned).toEqual({ ...input, expected_raw_sha256: SHA_A, expected_lines_sha256: LINES_A })
+    expect(spendItemBook.input.safeParse(pinned).success).toBe(true)
+    for (const bad of [
+      { representation_participants: -1 },
+      { representation_participants: 1.5 },
+      { representation_participants: 1001 },
+      { confirm_representation_meal: 'yes' },
+      { representation_participant_names: ['x'.repeat(121)] },
+      { representation_participant_names: Array.from({ length: 51 }, (_, i) => `Gäst ${i}`) },
+      { confirm_separate_occasion: 'yes' },
+    ]) {
+      expect(spendItemBook.input.safeParse({ item_id: A, ...bad }).success, JSON.stringify(bad)).toBe(false)
+    }
+  })
 })
 
 describe('spend.item-link-voucher: staging', () => {

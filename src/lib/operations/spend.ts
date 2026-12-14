@@ -12,6 +12,7 @@ import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/accou
 import { SE_PURCHASE_CATEGORY_PACK } from '@/lib/bookkeeping/bas-data/purchase-category-accounts'
 import { resolveExpenseLiabilityAccount } from '@/lib/expenses/payer'
 import { accountNumberSchema, saneIsoDateSchema } from '@/lib/invariants/zod'
+import { representationNamesSchema, representationParticipantsSchema } from '@/lib/spend/schemas'
 import { DEFAULT_SPEND_SETTINGS, spendSettingsPatchSchema } from '@/lib/spend/settings'
 import type { SpendConnectionView } from '@/lib/spend/service'
 import type { SpendItemSummaryRow } from '@/lib/spend/types'
@@ -91,6 +92,36 @@ const ProposalLine = z.object({
   debit_amount: z.number(),
   credit_amount: z.number(),
   line_description: z.string().optional(),
+})
+
+const Representation = z.object({
+  participants: z.number().nullable(),
+  participants_suggested: z.number(),
+  meal_confirmed: z.boolean(),
+  deduction: z
+    .object({
+      rule: z.enum(['actual', 'cap_single_rate', 'schablon_mixed', 'proportional_mixed', 'no_participants']),
+      vat: z.number(),
+      deductible_vat: z.number(),
+      non_deductible_vat: z.number(),
+      per_person_cap: z.number().nullable(),
+    })
+    .nullable(),
+  participant_names: z.array(z.string()),
+  unnamed: z.number(),
+  names_fit: z.boolean(),
+  same_day: z
+    .array(
+      z.object({
+        item_id: z.string(),
+        status: z.string(),
+        journal_entry_id: z.string().nullable(),
+        voucher_series: z.string().nullable(),
+        voucher_number: z.number().nullable(),
+      }),
+    )
+    .nullable(),
+  separate_occasion: z.boolean(),
 })
 
 function connectionOut(c: SpendConnectionView): z.infer<typeof Connection> {
@@ -358,10 +389,13 @@ export const spendItemGet = defineOperation({
   docs: {
     summary: 'One spend expense: its coding, receipts and the verifikat it books as.',
     description:
-      'Everything GET /spend/items returns plus the expense model (lines with account, VAT code and dimensions, the merchant and its country, the person, attendees, the provider\'s reference and link) and the verifikat it books as with the current settings (proposal.lines). reasons lists what a person must look at before booking (a receipt missing for the VAT, representation, a payroll-related kind, a private purchase that needs a debit account). Read-only.',
+      'Everything GET /spend/items returns plus the expense model (lines with account, VAT code and dimensions, the merchant and its country, the person, attendees, the provider\'s reference and link) and the verifikat it books as with the current settings (proposal.lines). reasons lists what a person must look at before booking (a receipt missing for the VAT, representation, a payroll-related kind, a private purchase that needs a debit account). representation is set for representation with Swedish VAT on its receipt whose deduction Kortköp computes (ML 13 kap 24-25 §§): participants_suggested is the attendees the provider sent, deduction the VAT on the receipt and the part deductible for that many participants (rule actual, cap_single_rate, schablon_mixed, proportional_mixed or no_participants; per_person_cap the amount per person the deduction is held to: 18, 36 or 75 kr at one rate, the 46 or 33 kr schablon, else null), unnamed the people in the head count the verifikat names nobody for (the attendees, the names added and the card holder cover the rest), names_fit false when the names and the purpose do not fit on the verifikat notes (it is then booked by hand), and same_day the card holder\'s other representation expenses from the day before to the day after, waiting or booked, voucher_series and voucher_number naming a booked one\'s verifikat while it stands (null when unread): the cap is per occasion, so one meal on several receipts is booked by hand. Read-only.',
     useWhen: 'Before booking an expense, to review it and its verifikat.',
     doNotUseFor: 'Downloading the receipts (they are documents, attached to the verifikat at booking).',
-    pitfalls: ['proposal.lines is empty for a private purchase or a cash withdrawal until a debit account is chosen, and for rejected and no_entry expenses.'],
+    pitfalls: [
+      'proposal.lines is empty for a private purchase or a cash withdrawal until a debit account is chosen, and for rejected and no_entry expenses.',
+      'proposal.lines is empty for representation until it is confirmed as a meal at a representation, everyone in the head count is named and, with other representation that day, it is confirmed an occasion of its own: preview it with a dry run of POST /spend/items/{itemId}/book with those inputs.',
+    ],
     example: {
       response: {
         data: {
@@ -376,6 +410,7 @@ export const spendItemGet = defineOperation({
               { account_number: EXAMPLE_OUT_OF_POCKET_ACCOUNT, debit_amount: 0, credit_amount: 625, line_description: 'Att betala till den som la ut' },
             ],
           },
+          representation: null,
           expense: {},
         },
         meta: META,
@@ -387,6 +422,7 @@ export const spendItemGet = defineOperation({
     description: z.string(),
     provider_name: z.string(),
     proposal: z.object({ lines: z.array(ProposalLine) }),
+    representation: Representation.nullable(),
     expense: z.record(z.string(), z.unknown()),
   }),
   errorCodes: ['SPEND_ITEM_NOT_FOUND', 'SPEND_READ_FAILED'],
@@ -410,6 +446,7 @@ export const spendItemGet = defineOperation({
         description: d.description,
         provider_name: d.connection.provider_name,
         proposal: d.proposal,
+        representation: d.representation,
         expense: d.item.expense as unknown as Record<string, unknown>,
       },
     }
@@ -425,14 +462,17 @@ export const spendItemBook = defineOperation({
   docs: {
     summary: 'Book one spend expense as its verifikat, with its receipts as underlag.',
     description:
-      'Posts the expense as one verifikat (source_type spend_item, dated the expense date) through the bookkeeping engine: each line\'s account debited with the net, Swedish input VAT on 2641 from the receipt, reverse charge on 2645 and 2614 with the basis pair for reverse codes, and the counter side the kind names (the wallet account for card spend, the utlägg account for an utlägg). The lines are the server\'s, from the stored expense and the connection\'s settings, never the caller\'s. The receipts that arrived with it are linked as underlag. Refused when the expense is booked, rejected, no_entry, changed since expected_raw_sha256 (or its lines since expected_lines_sha256), flagged for review without acknowledge_review, or the date is locked. Dry-runnable.',
+      'Posts the expense as one verifikat (source_type spend_item, dated the expense date) through the bookkeeping engine: each line\'s account debited with the net, Swedish input VAT on 2641 from the receipt, reverse charge on 2645 and 2614 with the basis pair for reverse codes, and the counter side the kind names (the wallet account for card spend, the utlägg account for an utlägg). Representation with Swedish VAT on its receipt from a seller in Sweden (a meal, with guests or as a staff party) deducts only the part the cap per person and occasion allows (ML 13 kap 24-25 §§: the VAT on at most 300 kr excl. VAT per person, so at most 18, 36 or 75 kr per person at 6, 12 or 25 %; a bill with several rates above 300 kr per person deducts that VAT shared over the rates, or Skatteverket\'s schablon of 46 or 33 kr per person when that is higher; nothing without participants); the rest of the VAT stays in the cost, and the verifikat notes say how the VAT was split, with the participants and the purpose. The lines are the server\'s, from the stored expense and the connection\'s settings, never the caller\'s. The receipts that arrived with it are linked as underlag. Refused when the expense is booked, rejected, no_entry, changed since expected_raw_sha256 (or its lines since expected_lines_sha256), flagged for review without acknowledge_review, or the date is locked. Dry-runnable.',
     useWhen: 'An expense is ready, or in review and a person has read its reasons.',
     doNotUseFor: 'Wallet top-ups or reimbursements paid outside the platform (no_entry: book them from the bank row) or an expense whose verifikat a storno reversed (book it again as a journal entry and link that: POST /spend/items/{itemId}/link-voucher).',
     pitfalls: [
       'Pass expected_raw_sha256 from the expense you reviewed: a newer export answers 409 SPEND_ITEM_CHANGED instead of booking different figures.',
       'Without a receipt no input VAT is booked: the gross goes to cost (ML 13 kap 31 §).',
-      'Representation with Swedish VAT on its receipt answers 409 SPEND_ITEM_REPRESENTATION_VAT: the deduction is capped per person and occasion (ML 13 kap 24-25 §§), so book it as a journal entry and link that to the expense (POST /spend/items/{itemId}/link-voucher).',
-      'Reverse charge answers 409 SPEND_ITEM_REVERSE_CHARGE_HELD while the receipt has not arrived, or when one expense mixes purchases and refunds under a reverse code: wait for the receipt, or book it as a journal entry and link that to the expense.',
+      'Representation with Swedish VAT on its receipt needs representation_participants (everyone who ate: guests, your own staff and the host or card holder if they ate; ask the person, the attendees the provider sent are only the suggestion in GET /spend/items/{itemId}) and confirm_representation_meal true once the person confirms it is a meal at a representation, else 400 SPEND_ITEM_REPRESENTATION_PARTICIPANTS_REQUIRED or SPEND_ITEM_REPRESENTATION_MEAL_UNCONFIRMED. lines_sha256 pins the head count, the names, the other receipts of the day and the occasion confirmation too.',
+      'The cap is per occasion, not per receipt, and each expense books as its own verifikat: when the card holder has other representation expenses that day or the day before or after (representation.same_day in the preview and in GET /spend/items/{itemId}), it books only with confirm_separate_occasion true once a person confirms it is an occasion of its own, else 400 SPEND_ITEM_REPRESENTATION_OCCASION_UNCONFIRMED. Receipts of one meal are booked by hand, the deduction counted on the whole meal, and each verifikat linked to its expense; one already booked (same_day voucher_number set) deducted on its own and is reversed with storno first.',
+      'The deduction rests only on people the verifikat names: a head count above the attendees the provider sent and the card holder needs representation_participant_names for the rest, else 400 SPEND_ITEM_REPRESENTATION_NAMES_REQUIRED; a name that is an attendee\'s or the card holder\'s in any form ("Name (Company)", "Name, Company", another company) is not counted again. The names and the purpose go on the verifikat notes, uncut: when they do not fit its 2000 characters (names_fit false) it answers 409 SPEND_ITEM_REPRESENTATION_NAMES_TOO_LONG, and is booked as a journal entry with the list of participants attached, then linked to the expense.',
+      'Representation the cap here does not decide answers 409 SPEND_ITEM_REPRESENTATION_VAT: a seller abroad or of no known country (foreign VAT is never deductible, ML 13 kap 4 §), reverse charge on a representation account, a refund, or a line coded with VAT that carries none. Book it as a journal entry and link that to the expense (POST /spend/items/{itemId}/link-voucher); do the same for representation that is not a meal (tickets, room hire, a hotel) or a lunch for staff only.',
+      'Reverse charge answers 409 SPEND_ITEM_REVERSE_CHARGE_HELD while the receipt has not arrived, or when one expense mixes purchases and refunds under a reverse code: wait for the receipt, or book it as a journal entry and link that to the expense. For a company that is not VAT registered it answers 409 SPEND_ITEM_REVERSE_CHARGE_NOT_REGISTERED: such a company deducts no input VAT, so a person books it as a journal entry and links that.',
       'A private purchase or a cash withdrawal needs debit_account: the receivable (1685 from an owner in an AB), the eget uttag (2013 in an EF), or what the company decides.',
       'A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing.',
     ],
@@ -454,6 +494,20 @@ export const spendItemBook = defineOperation({
       .describe('lines_sha256 of the dry run you reviewed. Refused if the verifikat would book other lines now.'),
     acknowledge_review: z.boolean().optional().describe('Book an expense flagged for review; a person read the reasons.'),
     debit_account: accountNumber.optional().describe('For a private purchase or a cash withdrawal: the account the debit side books on.'),
+    representation_participants: representationParticipantsSchema
+      .optional()
+      .describe('Representation with Swedish VAT: everyone who ate (guests, your own staff, the host), as a person confirmed it. The VAT deduction is counted per person.'),
+    confirm_representation_meal: z
+      .boolean()
+      .optional()
+      .describe('Representation: true once a person confirmed it is a meal at a representation (with guests, or a staff party), the only representation the 300 kr per person cap is for: not tickets, room hire, a hotel or a lunch for staff only.'),
+    representation_participant_names: representationNamesSchema
+      .optional()
+      .describe('Representation: the names of those who ate beyond the attendees the provider sent and the card holder. Needed for every person in the head count no attendee or the card holder accounts for.'),
+    confirm_separate_occasion: z
+      .boolean()
+      .optional()
+      .describe('Representation: true once a person confirmed it is an occasion of its own, not the same meal as the card holder\'s other representation from the day before to the day after (representation.same_day).'),
   }),
   output: z.object({
     journal_entry_id: z.string().uuid(),
@@ -470,8 +524,14 @@ export const spendItemBook = defineOperation({
     'SPEND_ITEM_NOT_RECEIVED',
     'SPEND_ITEM_CHANGED',
     'SPEND_ITEM_NEEDS_REVIEW',
+    'SPEND_ITEM_REPRESENTATION_PARTICIPANTS_REQUIRED',
+    'SPEND_ITEM_REPRESENTATION_NAMES_REQUIRED',
+    'SPEND_ITEM_REPRESENTATION_MEAL_UNCONFIRMED',
+    'SPEND_ITEM_REPRESENTATION_OCCASION_UNCONFIRMED',
+    'SPEND_ITEM_REPRESENTATION_NAMES_TOO_LONG',
     'SPEND_ITEM_REPRESENTATION_VAT',
     'SPEND_ITEM_REVERSE_CHARGE_HELD',
+    'SPEND_ITEM_REVERSE_CHARGE_NOT_REGISTERED',
     'SPEND_DEBIT_ACCOUNT_REQUIRED',
     'SPEND_DEBIT_ACCOUNT_UNKNOWN',
     'PERIOD_LOCKED',
@@ -484,7 +544,7 @@ export const spendItemBook = defineOperation({
     name: 'gnubok_book_spend_item',
     title: 'Book Card Expense (Kortköp)',
     description:
-      'Stage booking one card or spend platform expense as its verifikat: lines from its coding, input VAT only with a receipt, reverse charge for reverse codes, the wallet or utlägg account as counter side. Refused if booked, rejected, unacknowledged or changed. Approval books it.',
+      'Stage booking one card or spend platform expense as its verifikat: lines from its coding, input VAT only with a receipt, representation VAT capped per confirmed head count, reverse charge on reverse codes. Refused if booked, rejected, unacknowledged or changed. Approval books it.',
     keywords: ['bokför kortköp', 'bokför pleo', 'bokför utlägg', 'kortköp', 'företagskort', 'kvitto', 'spend'],
     stage: {
       pendingType: 'book_spend_item',
@@ -509,8 +569,8 @@ export const spendItemLinkVoucher = defineOperation({
   docs: {
     summary: 'Close a spend expense with a verifikat a person booked by hand, its receipts becoming that verifikat\'s underlag.',
     description:
-      'Links the expense to a posted verifikat the company booked itself (by hand, from the inbox, imported, or a rättelse of one of those), for an expense Kortköp does not book: representation with Swedish VAT (SPEND_ITEM_REPRESENTATION_VAT), reverse charge waiting for its receipt (SPEND_ITEM_REVERSE_CHARGE_HELD), or an expense whose verifikat a plain storno reversed. The expense then reads booked. No verifikat changes: the link is recorded on the expense with who and when, and the receipts that came with the expense become the verifikat\'s underlag (one the reversed verifikat holds is copied byte for byte and stays there too). Nothing here computes VAT: the verifikat books what the person decided. Refused when the verifikat is not posted, was not booked by hand, is linked to another expense, sits before the storno that released the expense, a receipt is another verifikat\'s underlag, the verifikat\'s period is locked, or no line carries the expense amount (unless confirm_amount_difference). Dry-runnable.',
-    useWhen: 'An expense waits with SPEND_ITEM_REPRESENTATION_VAT or SPEND_ITEM_REVERSE_CHARGE_HELD and a person booked it as a journal entry, or its Kortköp verifikat was reversed with storno and a person booked it again.',
+      'Links the expense to a posted verifikat the company booked itself (by hand, from the inbox, imported, or a rättelse of one of those), for an expense Kortköp does not book: representation whose VAT the cap here does not decide (SPEND_ITEM_REPRESENTATION_VAT: a seller abroad, reverse charge, a refund), whose participants do not fit on the verifikat (SPEND_ITEM_REPRESENTATION_NAMES_TOO_LONG), one meal on several receipts, or representation that is no meal, reverse charge waiting for its receipt (SPEND_ITEM_REVERSE_CHARGE_HELD) or for a company that is not VAT registered (SPEND_ITEM_REVERSE_CHARGE_NOT_REGISTERED), or an expense whose verifikat a plain storno reversed. The expense then reads booked. No verifikat changes: the link is recorded on the expense with who and when, and the receipts that came with the expense become the verifikat\'s underlag (one the reversed verifikat holds is copied byte for byte and stays there too). Nothing here computes VAT: the verifikat books what the person decided. Refused when the verifikat is not posted, was not booked by hand, is linked to another expense, sits before the storno that released the expense, a receipt is another verifikat\'s underlag, the verifikat\'s period is locked, or no line carries the expense amount (unless confirm_amount_difference). Dry-runnable.',
+    useWhen: 'An expense waits with SPEND_ITEM_REPRESENTATION_VAT, SPEND_ITEM_REPRESENTATION_NAMES_TOO_LONG, SPEND_ITEM_REVERSE_CHARGE_HELD or SPEND_ITEM_REVERSE_CHARGE_NOT_REGISTERED and a person booked it as a journal entry, or its Kortköp verifikat was reversed with storno and a person booked it again.',
     doNotUseFor: 'An expense Kortköp books itself (POST /spend/items/{itemId}/book), or one a rättelse corrected: the rättelse books it already.',
     pitfalls: [
       'Book the verifikat first (POST /journal-entries), then link it: the link never posts anything.',
@@ -580,7 +640,7 @@ export const spendItemLinkVoucher = defineOperation({
     name: 'gnubok_link_spend_item_to_voucher',
     title: 'Link Card Expense To Voucher',
     description:
-      'Stage closing a card or spend platform expense with a verifikat a person booked by hand (representation with Swedish VAT, reverse charge without its receipt, or after a storno): the expense reads booked, its receipts become underlag. No verifikat changes. Approval links it.',
+      'Stage closing a card or spend platform expense with a verifikat a person booked by hand (representation Kortköp does not cap, reverse charge without its receipt, or after a storno): the expense reads booked, its receipts become underlag. No verifikat changes. Approval links it.',
     keywords: ['koppla verifikat', 'kortköp', 'pleo', 'representation', 'omvänd moms', 'storno', 'företagskort', 'spend'],
     stage: {
       pendingType: 'link_spend_item_to_voucher',

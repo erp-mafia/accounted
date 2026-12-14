@@ -17,8 +17,16 @@ import { postingPort } from '@/lib/posting/port'
 import type { BusinessEventDraft } from '@/lib/posting/types'
 import type { CreateJournalEntryInput, CreateJournalEntryLineInput, JournalEntry } from '@/types'
 import { linkedEntryCancelled } from './claims'
-import { buildSpendItemEntry, evaluateSpendExpense, spendItemDescription, spendItemNotes } from './evaluate'
+import {
+  buildSpendItemEntry,
+  evaluateSpendExpense,
+  spendItemDescription,
+  spendItemNotes,
+  spendRepresentationJson,
+  type SpendRepresentationPlan,
+} from './evaluate'
 import { loadSpendCompanyContext } from './master-data'
+import { sameDayRepresentation } from './representation-occasion'
 import { resolveSpendSettings } from './settings'
 import { evaluationContextFor, loadBookableAccounts } from './sync'
 import { SPEND_ITEM_SUMMARY_COLUMNS, normalizeItemSummary, type SpendConnectionRow, type SpendItemRow } from './types'
@@ -37,7 +45,10 @@ import { SPEND_ITEM_SUMMARY_COLUMNS, normalizeItemSummary, type SpendConnectionR
  * The lines are the server's, from the stored expense and the connection's
  * settings, never the caller's. An expense waiting for review books only
  * when the person says they looked (acknowledge_review); a private purchase
- * or cash withdrawal also needs the account the person chose (debit_account).
+ * or cash withdrawal also needs the account the person chose (debit_account),
+ * and representation with Swedish VAT the head count and the person's word
+ * that it is a meal at a representation (representation_participants,
+ * confirm_representation_meal), which a batch never gives.
  */
 
 export interface BookSpendItemInput {
@@ -50,6 +61,14 @@ export interface BookSpendItemInput {
   acknowledge_review?: boolean
   /** For a private purchase or a cash withdrawal: the account the debit side books on. */
   debit_account?: string
+  /** Representation with Swedish VAT: everyone who took part, the company's own people included, as a person confirmed it. */
+  representation_participants?: number
+  /** Representation: a person confirmed it is a meal at a representation, the only representation the 300 kr per person cap is for. */
+  confirm_representation_meal?: boolean
+  /** Representation: the names of those who ate beyond the attendees the provider sent and the card holder. */
+  representation_participant_names?: string[]
+  /** Representation: a person confirmed it is not the same meal as the card holder's other representation that day. */
+  confirm_separate_occasion?: boolean
 }
 
 /**
@@ -57,9 +76,15 @@ export interface BookSpendItemInput {
  * its preview showed: account, sides, text and dimensions, in order. The
  * lines follow the expense and also the connection's accounts, the VAT
  * registration and the chart, any of which can change between the preview
- * and the approval.
+ * and the approval. Representation pins what its deduction rests on as
+ * well: the head count (two counts within the cap book the same amounts),
+ * the names added, the other receipts of that day and whether it was
+ * confirmed an occasion of its own.
  */
-export function spendLinesSha256(lines: readonly CreateJournalEntryLineInput[]): string {
+export function spendLinesSha256(
+  lines: readonly CreateJournalEntryLineInput[],
+  representation?: Pick<SpendRepresentationPlan, 'participants' | 'participantNames' | 'sameDay' | 'separateOccasion'> | null,
+): string {
   const canonical = lines.map((line) => [
     line.account_number,
     line.debit_amount,
@@ -67,7 +92,18 @@ export function spendLinesSha256(lines: readonly CreateJournalEntryLineInput[]):
     line.line_description ?? '',
     Object.entries(line.dimensions ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   ])
-  return createHash('sha256').update(JSON.stringify(canonical)).digest('hex')
+  const pinned = representation
+    ? {
+        lines: canonical,
+        representation: {
+          participants: representation.participants,
+          names: representation.participantNames,
+          same_day: representation.sameDay.map((other) => other.item_id).sort(),
+          separate_occasion: representation.separateOccasion,
+        },
+      }
+    : canonical
+  return createHash('sha256').update(JSON.stringify(pinned)).digest('hex')
 }
 
 export interface BookSpendItemResult {
@@ -234,24 +270,47 @@ export async function bookSpendItem(
     return { ok: false, code: 'SPEND_DEBIT_ACCOUNT_UNKNOWN', details: { account: input.debit_account } }
   }
 
+  // The cap is per occasion: the card holder's other representation that day decides whether it books here.
+  const sameDay = await sameDayRepresentation(supabase, companyId, item, log)
+  if (sameDay === 'failed') return { ok: false, code: 'SPEND_READ_FAILED' }
   const plan = buildSpendItemEntry(item.expense, {
     settings,
     vatRegistered: company.vatRegistered,
     chart: await fetchChartVatTreatments(supabase, companyId),
+    providerName: connection.provider_name,
     ...(input.debit_account ? { debitAccount: input.debit_account } : {}),
+    ...(input.representation_participants !== undefined ? { representationParticipants: input.representation_participants } : {}),
+    ...(input.confirm_representation_meal !== undefined ? { representationMealConfirmed: input.confirm_representation_meal } : {}),
+    ...(input.representation_participant_names ? { representationParticipantNames: input.representation_participant_names } : {}),
+    representationSameDay: sameDay,
+    ...(input.confirm_separate_occasion !== undefined ? { representationSeparateOccasion: input.confirm_separate_occasion } : {}),
   })
   if (plan.problems.length > 0) {
-    const code = plan.problems.some((p) => p.code === 'representation_vat')
-      ? 'SPEND_ITEM_REPRESENTATION_VAT'
-      : plan.problems.some((p) => p.code === 'reverse_charge_without_receipt' || p.code === 'reverse_charge_mixed_signs')
-        ? 'SPEND_ITEM_REVERSE_CHARGE_HELD'
-        : plan.problems.some((p) => p.code === 'counter_account_needed')
-          ? 'SPEND_DEBIT_ACCOUNT_REQUIRED'
-          : 'SPEND_ITEM_NEEDS_REVIEW'
+    const has = (...codes: string[]) => plan.problems.some((p) => codes.includes(p.code))
+    const code = has('reverse_charge_not_registered')
+      ? 'SPEND_ITEM_REVERSE_CHARGE_NOT_REGISTERED'
+      : has('representation_vat')
+        ? 'SPEND_ITEM_REPRESENTATION_VAT'
+        : has('representation_names_too_long')
+          ? 'SPEND_ITEM_REPRESENTATION_NAMES_TOO_LONG'
+          : has('representation_participants_needed')
+            ? 'SPEND_ITEM_REPRESENTATION_PARTICIPANTS_REQUIRED'
+            : has('representation_names_needed')
+              ? 'SPEND_ITEM_REPRESENTATION_NAMES_REQUIRED'
+              : has('representation_meal_unconfirmed')
+                ? 'SPEND_ITEM_REPRESENTATION_MEAL_UNCONFIRMED'
+                : has('representation_occasion_unconfirmed')
+                  ? 'SPEND_ITEM_REPRESENTATION_OCCASION_UNCONFIRMED'
+                  : has('reverse_charge_without_receipt', 'reverse_charge_mixed_signs')
+                    ? 'SPEND_ITEM_REVERSE_CHARGE_HELD'
+                    : has('counter_account_needed')
+                      ? 'SPEND_DEBIT_ACCOUNT_REQUIRED'
+                      : 'SPEND_ITEM_NEEDS_REVIEW'
     return { ok: false, code, details: { reasons: plan.problems } }
   }
-  // The approver saw these lines: a settings or chart change since makes another verifikat.
-  const linesSha256 = spendLinesSha256(plan.lines)
+  // The approver saw these lines, and for representation what its deduction
+  // rests on: a settings or chart change since makes another verifikat.
+  const linesSha256 = spendLinesSha256(plan.lines, plan.representation)
   if (input.expected_lines_sha256 && input.expected_lines_sha256 !== linesSha256) {
     return { ok: false, code: 'SPEND_ITEM_CHANGED', details: { raw_sha256: item.raw_sha256, lines_sha256: linesSha256 } }
   }
@@ -267,7 +326,7 @@ export async function bookSpendItem(
     description: spendItemDescription(item.expense, connection.provider_name),
     source_type: 'spend_item',
     source_id: item.id,
-    notes: spendItemNotes(item.expense, connection.provider_name),
+    notes: spendItemNotes(item.expense, connection.provider_name, plan.representation),
     lines: plan.lines,
   }
 
@@ -283,6 +342,8 @@ export async function bookSpendItem(
         lines_sha256: linesSha256,
         acknowledged_reasons: evaluation.status === 'review' ? evaluation.reasons : [],
         receipts: item.document_ids.length,
+        // Representation: the head count and the part of the VAT deducted, as the approver confirms them.
+        ...(plan.representation ? { representation: spendRepresentationJson(plan.representation) } : {}),
         journal_entry: toEntryPreview(entryInput),
       },
     }

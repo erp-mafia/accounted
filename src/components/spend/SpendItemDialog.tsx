@@ -1,12 +1,13 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -16,10 +17,19 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { isAccountNumber } from '@/lib/invariants'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
+import { SPEND_REPRESENTATION_NAME_LENGTH_MAX, SPEND_REPRESENTATION_NAMES_MAX, SPEND_REPRESENTATION_PARTICIPANTS_MAX } from '@/lib/spend/limits'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { useSpendKindText, useSpendReasonText } from './reason-text'
 import SpendVoucherPicker from './SpendVoucherPicker'
-import type { SpendItemDetailJson } from './types'
+import type { SpendItemDetailJson, SpendRepresentationJson } from './types'
+
+/** What a representation proposal is read for: the person's inputs, sent as they are on the booking. */
+interface RepresentationQuery {
+  participants: number
+  meal: boolean
+  names: string[]
+  separate: boolean
+}
 
 interface Props {
   itemId: string
@@ -31,16 +41,31 @@ interface Props {
 const NUM = 'text-right tabular-nums'
 const SECTION = 'font-sans text-xs font-medium text-muted-foreground'
 
+/** Representation inputs the booking found missing: read again, so what changed since (a receipt of the same occasion that arrived) shows. */
+const REPRESENTATION_INPUT_CODES: ReadonlySet<string> = new Set([
+  'SPEND_ITEM_REPRESENTATION_PARTICIPANTS_REQUIRED',
+  'SPEND_ITEM_REPRESENTATION_NAMES_REQUIRED',
+  'SPEND_ITEM_REPRESENTATION_MEAL_UNCONFIRMED',
+  'SPEND_ITEM_REPRESENTATION_OCCASION_UNCONFIRMED',
+])
+
+/** The most vouchers of the occasion's booked receipts named; the rest are counted. */
+const SAME_DAY_VOUCHERS_SHOWN = 5
+
 /**
  * One card or spend platform expense: how it was coded at the provider, the
  * receipts that came with it, what a person must look at, and the verifikat
  * it books as. Booking is confirmed here, up front (convention 10): the
  * outcome sentence says what the click does, and the request pins the
  * version shown (expected_raw_sha256), so a newer export can never be
- * booked unseen. An expense Kortköp does not book (representation with
- * Swedish VAT, reverse charge without its receipt) or whose verifikat a
- * storno reversed is closed by linking the verifikat a person booked by hand
- * (SpendVoucherPicker).
+ * booked unseen. Representation with Swedish VAT books once the person
+ * gives the head count (prefilled from the attendees the provider sent) and
+ * confirms it is a meal at a representation: the proposal is read again for what they
+ * set, and the booking sends the same. An expense Kortköp does not book
+ * (representation the cap does not decide or whose names do not fit on the
+ * verifikat, reverse charge without its receipt or for a company that is
+ * not VAT registered) or whose verifikat a storno reversed is closed by
+ * linking the verifikat a person booked by hand (SpendVoucherPicker).
  */
 export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }: Props) {
   const t = useTranslations('spend')
@@ -56,18 +81,39 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
   const [debitAccount, setDebitAccount] = useState('')
   const [booking, setBooking] = useState(false)
   const [linking, setLinking] = useState(false)
+  /** Representation: the head count and the meal as the person sets them, for the version they were set on. */
+  const [participantsInput, setParticipantsInput] = useState('')
+  const [mealConfirmed, setMealConfirmed] = useState(false)
+  /** Names of those who ate beyond the attendees and the card holder, one per line. */
+  const [namesInput, setNamesInput] = useState('')
+  const [separateOccasion, setSeparateOccasion] = useState(false)
+  const [representationVersion, setRepresentationVersion] = useState<string | null>(null)
+  /** Only the latest read is shown: a head count typed fast never shows an older proposal. */
+  const latestLoad = useRef(0)
 
-  const load = useCallback(async () => {
-    setLoadFailed(false)
-    try {
-      const res = await fetch(`/api/spend/items/${itemId}`)
-      if (!res.ok) throw new Error(`item failed: ${res.status}`)
-      const json = (await res.json()) as { data: SpendItemDetailJson }
-      setDetail(json.data)
-    } catch {
-      setLoadFailed(true)
-    }
-  }, [itemId])
+  const load = useCallback(
+    async (representation?: RepresentationQuery) => {
+      const sequence = ++latestLoad.current
+      setLoadFailed(false)
+      try {
+        const query = representation
+          ? `?${new URLSearchParams({
+              representation_participants: String(representation.participants),
+              confirm_representation_meal: String(representation.meal),
+              ...(representation.names.length > 0 ? { representation_participant_names: representation.names.join('\n') } : {}),
+              confirm_separate_occasion: String(representation.separate),
+            })}`
+          : ''
+        const res = await fetch(`/api/spend/items/${itemId}${query}`)
+        if (!res.ok) throw new Error(`item failed: ${res.status}`)
+        const json = (await res.json()) as { data: SpendItemDetailJson }
+        if (sequence === latestLoad.current) setDetail(json.data)
+      } catch {
+        if (sequence === latestLoad.current) setLoadFailed(true)
+      }
+    },
+    [itemId],
+  )
 
   useEffect(() => {
     if (open) void load()
@@ -80,10 +126,35 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
   const booked = Boolean(item?.journal_entry_id)
   const needsAck = !!detail && detail.reasons.length > 0
   const needsDebitAccount = !!detail && detail.reasons.some((r) => r.code === 'counter_account_needed')
+  // Representation: the inputs start from the server's proposal (the
+  // attendees the provider sent) once per version, then follow the person.
+  const representation = !booked ? (detail?.representation ?? null) : null
+  if (version && representation && representationVersion !== version) {
+    setRepresentationVersion(version)
+    setParticipantsInput(String(representation.participants ?? representation.participants_suggested))
+    setMealConfirmed(representation.meal_confirmed)
+    setNamesInput(representation.participant_names.join('\n'))
+    setSeparateOccasion(representation.separate_occasion)
+  }
+  const participants =
+    /^\d{1,4}$/.test(participantsInput) && Number(participantsInput) <= SPEND_REPRESENTATION_PARTICIPANTS_MAX ? Number(participantsInput) : null
+  const names = namesInput.split('\n').map((name) => name.trim()).filter(Boolean)
+  const namesValid = names.length <= SPEND_REPRESENTATION_NAMES_MAX && names.every((name) => name.length <= SPEND_REPRESENTATION_NAME_LENGTH_MAX)
+  const sameDayCount = representation?.same_day?.length ?? 0
+  const representationQuery: RepresentationQuery | null =
+    representation && participants !== null && namesValid ? { participants, meal: mealConfirmed, names, separate: separateOccasion } : null
+  // The proposal shown was read for what the person set: else it is read again before booking is offered.
+  const representationShown =
+    !representation ||
+    (representationQuery !== null &&
+      representation.participants === representationQuery.participants &&
+      representation.meal_confirmed === representationQuery.meal &&
+      representation.separate_occasion === representationQuery.separate &&
+      representation.participant_names.join('\n') === representationQuery.names.join('\n'))
   // Bookable only while the server proposes a verifikat (or waits for the debit
-  // account): one the live checks refuse now, a period locked since it
-  // arrived, shows why and no booking controls.
-  const proposesEntry = !!detail && (needsDebitAccount || detail.proposal.lines.length > 0)
+  // account, or the representation inputs): one the live checks refuse now, a
+  // period locked since it arrived, shows why and no booking controls.
+  const proposesEntry = !!detail && (needsDebitAccount || representation !== null || detail.proposal.lines.length > 0)
   const bookable =
     !!item && !booked && (item.status === 'ready' || item.status === 'review') && item.ack_outcome === 'received' && proposesEntry
   const debitAccountValid = isAccountNumber(debitAccount)
@@ -96,7 +167,20 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
     canWrite &&
     bookable &&
     (!needsAck || acknowledged) &&
+    (!representation ||
+      (mealConfirmed && representationShown && representation.unnamed === 0 && representation.names_fit && (sameDayCount === 0 || separateOccasion))) &&
     (needsDebitAccount ? debitAccountValid : detail!.proposal.lines.length > 0)
+
+  // Inputs the proposal was not read for are read again, once the person pauses.
+  const reread = representationQuery && !representationShown ? representationQuery : null
+  const rereadParticipants = reread?.participants ?? null
+  const rereadNames = reread ? reread.names.join('\n') : ''
+  useEffect(() => {
+    if (rereadParticipants === null) return
+    const query = { participants: rereadParticipants, meal: mealConfirmed, names: rereadNames ? rereadNames.split('\n') : [], separate: separateOccasion }
+    const timer = setTimeout(() => void load(query), 300)
+    return () => clearTimeout(timer)
+  }, [rereadParticipants, rereadNames, mealConfirmed, separateOccasion, load])
 
   async function book() {
     if (!item) return
@@ -109,6 +193,14 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
           expected_raw_sha256: item.raw_sha256,
           ...(needsAck ? { acknowledge_review: true } : {}),
           ...(needsDebitAccount ? { debit_account: debitAccount } : {}),
+          ...(representationQuery
+            ? {
+                representation_participants: representationQuery.participants,
+                confirm_representation_meal: representationQuery.meal,
+                ...(representationQuery.names.length > 0 ? { representation_participant_names: representationQuery.names } : {}),
+                confirm_separate_occasion: representationQuery.separate,
+              }
+            : {}),
         }),
       })
       const json = await res.json()
@@ -118,7 +210,7 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
           description: getErrorMessage(json, { context: 'transaction', statusCode: res.status, locale: errorLocale }),
           variant: 'destructive',
         })
-        if (res.status === 409) void load()
+        if (res.status === 409 || REPRESENTATION_INPUT_CODES.has(json.error?.code)) void load(representationQuery ?? undefined)
         return
       }
       const voucher = json.data?.voucher_series && json.data?.voucher_number ? formatVoucher(json.data) : ''
@@ -252,6 +344,24 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
               )}
             </section>
 
+            {representation && bookable ? (
+              <RepresentationInputs
+                representation={representation}
+                provider={detail.connection.provider_name}
+                participantsInput={participantsInput}
+                onParticipantsInput={setParticipantsInput}
+                mealConfirmed={mealConfirmed}
+                onMealConfirmed={setMealConfirmed}
+                namesInput={namesInput}
+                onNamesInput={setNamesInput}
+                separateOccasion={separateOccasion}
+                onSeparateOccasion={setSeparateOccasion}
+                shown={representationShown}
+                person={item.person_name}
+                disabled={!canWrite}
+              />
+            ) : null}
+
             {needsDebitAccount && bookable ? (
               <div className="space-y-2">
                 <Label htmlFor="spend-debit-account">{t('debit_account_label')}</Label>
@@ -268,7 +378,7 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
             ) : null}
 
             {lines.length > 0 ? (
-              <section className="space-y-2">
+              <section className={cn('space-y-2', !representationShown && 'opacity-60')}>
                 <h3 className={SECTION}>{booked ? t('section_lines_booked') : t('section_lines')}</h3>
                 <Table>
                   <TableHeader>
@@ -364,5 +474,134 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/**
+ * Representation with Swedish VAT: the head count (everyone who ate, the
+ * host included) and the person's word that it is a meal at a
+ * representation, with what the cap deducts for the proposal shown. The
+ * card holder's other representation receipts from the day before to the
+ * day after are named, since
+ * one meal on several receipts is capped together and is booked by hand.
+ */
+function RepresentationInputs({
+  representation,
+  provider,
+  participantsInput,
+  onParticipantsInput,
+  mealConfirmed,
+  onMealConfirmed,
+  namesInput,
+  onNamesInput,
+  separateOccasion,
+  onSeparateOccasion,
+  shown,
+  person,
+  disabled,
+}: {
+  representation: SpendRepresentationJson
+  provider: string
+  participantsInput: string
+  onParticipantsInput: (value: string) => void
+  mealConfirmed: boolean
+  onMealConfirmed: (value: boolean) => void
+  namesInput: string
+  onNamesInput: (value: string) => void
+  separateOccasion: boolean
+  onSeparateOccasion: (value: boolean) => void
+  shown: boolean
+  person: string | null
+  disabled: boolean
+}) {
+  const t = useTranslations('spend')
+  const deduction = representation.deduction
+  const sameDay = representation.same_day ?? []
+  // Booked here on its own: named, since it is reversed before one meal is booked by hand.
+  const standing = sameDay.filter((other) => other.voucher_number !== null)
+  const summary = (() => {
+    if (!deduction) return null
+    const values = {
+      vat: formatCurrency(deduction.vat),
+      deductible: formatCurrency(deduction.deductible_vat),
+      rest: formatCurrency(deduction.non_deductible_vat),
+      cap: deduction.per_person_cap === null ? '' : formatCurrency(deduction.per_person_cap),
+      participants: representation.participants ?? 0,
+    }
+    switch (deduction.rule) {
+      case 'actual':
+        return t('representation_deduction_actual', values)
+      case 'cap_single_rate':
+        return t('representation_deduction_cap_single_rate', values)
+      case 'schablon_mixed':
+        return t('representation_deduction_schablon_mixed', values)
+      case 'proportional_mixed':
+        return t('representation_deduction_proportional_mixed', values)
+      case 'no_participants':
+        return t('representation_deduction_no_participants', values)
+    }
+  })()
+  return (
+    <section className="space-y-3">
+      <h3 className={SECTION}>{t('representation_title')}</h3>
+      {sameDay.length > 0 ? (
+        <div className="space-y-2">
+          <AttnLine>{t('representation_same_day', { count: sameDay.length, person: person ?? '' })}</AttnLine>
+          {standing.length > 0 ? (
+            <AttnLine>
+              {t('representation_same_day_booked', {
+                count: standing.length,
+                vouchers: standing.slice(0, SAME_DAY_VOUCHERS_SHOWN).map((other) => formatVoucher(other)).join(', '),
+                more: Math.max(0, standing.length - SAME_DAY_VOUCHERS_SHOWN),
+              })}
+            </AttnLine>
+          ) : null}
+          <label className="flex items-center gap-2 text-[13px]">
+            <Checkbox checked={separateOccasion} onCheckedChange={(v) => onSeparateOccasion(v === true)} disabled={disabled} />
+            <span>{t('representation_separate_occasion_label')}</span>
+          </label>
+        </div>
+      ) : null}
+      <div className="space-y-2">
+        <Label htmlFor="spend-representation-participants">{t('representation_participants_label')}</Label>
+        <Input
+          id="spend-representation-participants"
+          inputMode="numeric"
+          maxLength={4}
+          value={participantsInput}
+          onChange={(e) => onParticipantsInput(e.target.value.replace(/\D/g, ''))}
+          disabled={disabled}
+          className="w-24 tabular-nums"
+        />
+        <p className="text-xs text-muted-foreground">
+          {t('representation_participants_help', { suggested: representation.participants_suggested, provider })}
+        </p>
+      </div>
+      {representation.unnamed > 0 || namesInput.trim() !== '' ? (
+        <div className="space-y-2">
+          <Label htmlFor="spend-representation-names">{t('representation_names_label')}</Label>
+          <Textarea
+            id="spend-representation-names"
+            rows={3}
+            value={namesInput}
+            onChange={(e) => onNamesInput(e.target.value)}
+            disabled={disabled}
+          />
+          <p className={cn('text-xs text-muted-foreground', !shown && 'opacity-60')}>
+            {t('representation_names_help', { unnamed: representation.unnamed, max: SPEND_REPRESENTATION_NAMES_MAX })}
+          </p>
+        </div>
+      ) : null}
+      <div className="space-y-1">
+        <label className="flex items-center gap-2 text-[13px]">
+          <Checkbox checked={mealConfirmed} onCheckedChange={(v) => onMealConfirmed(v === true)} disabled={disabled} />
+          <span>{t('representation_meal_label')}</span>
+        </label>
+        <p className="text-xs text-muted-foreground">{t('representation_meal_help')}</p>
+      </div>
+      {!representation.names_fit ? <AttnLine>{t('reason_representation_names_too_long')}</AttnLine> : null}
+      {summary ? <p className={cn('text-[13px]', !shown && 'opacity-60')}>{summary}</p> : null}
+      {!mealConfirmed ? <p className="text-[13px] text-muted-foreground">{t('representation_meal_first')}</p> : null}
+    </section>
   )
 }

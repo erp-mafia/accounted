@@ -168,6 +168,21 @@ describe('/api/spend routes', () => {
       listItems(req('/api/spend/items?limit=500', 'GET'), NO_PARAMS),
       bookItem(req(`/api/spend/items/${ID}/book`, 'POST', { expected_raw_sha256: 'short' }), WITH_ID),
       bookItem(req(`/api/spend/items/${ID}/book`, 'POST', { debit_account: '19' }), WITH_ID),
+      bookItem(req(`/api/spend/items/${ID}/book`, 'POST', { representation_participants: -1 }), WITH_ID),
+      bookItem(req(`/api/spend/items/${ID}/book`, 'POST', { representation_participants: 2.5 }), WITH_ID),
+      bookItem(req(`/api/spend/items/${ID}/book`, 'POST', { representation_participants: 1001 }), WITH_ID),
+      bookItem(req(`/api/spend/items/${ID}/book`, 'POST', { confirm_representation_meal: 'yes' }), WITH_ID),
+      getItem(req(`/api/spend/items/${ID}?representation_participants=two`, 'GET'), WITH_ID),
+      getItem(req(`/api/spend/items/${ID}?representation_participants=-1`, 'GET'), WITH_ID),
+      getItem(req(`/api/spend/items/${ID}?representation_participants=1001`, 'GET'), WITH_ID),
+      getItem(req(`/api/spend/items/${ID}?confirm_representation_meal=yes`, 'GET'), WITH_ID),
+      getItem(req(`/api/spend/items/${ID}?confirm_separate_occasion=yes`, 'GET'), WITH_ID),
+      getItem(req(`/api/spend/items/${ID}?representation_participant_names=${'x'.repeat(121)}`, 'GET'), WITH_ID),
+      getItem(req(`/api/spend/items/${ID}?representation_participant_names=${encodeURIComponent(Array.from({ length: 51 }, (_, i) => `Gäst ${i}`).join('\n'))}`, 'GET'), WITH_ID),
+      bookItem(req(`/api/spend/items/${ID}/book`, 'POST', { representation_participant_names: 'Sara Holm' }), WITH_ID),
+      bookItem(req(`/api/spend/items/${ID}/book`, 'POST', { representation_participant_names: ['  '] }), WITH_ID),
+      bookItem(req(`/api/spend/items/${ID}/book`, 'POST', { representation_participant_names: Array.from({ length: 51 }, (_, i) => `Gäst ${i}`) }), WITH_ID),
+      bookItem(req(`/api/spend/items/${ID}/book`, 'POST', { confirm_separate_occasion: 'yes' }), WITH_ID),
       bookItems(req('/api/spend/items/book', 'POST', { item_ids: [] }), NO_PARAMS),
       bookItems(req('/api/spend/items/book', 'POST', { item_ids: ['not-a-uuid'] }), NO_PARAMS),
       bookItems(req('/api/spend/items/book', 'POST', { item_ids: [ID], expected_raw_sha256: { [ID]: 'short' } }), NO_PARAMS),
@@ -285,6 +300,14 @@ describe('/api/spend routes', () => {
     svc.getSpendItem.mockResolvedValue({ ok: true, data: { item: { id: ID }, proposal: { lines: [] }, reasons: [] } })
     expect((await getItem(req(`/api/spend/items/${ID}`, 'GET'), WITH_ID)).status).toBe(200)
     expect(svc.getSpendItem.mock.calls[0][1]).toEqual({ item_id: ID })
+    // Representation: the proposal for the head count and the meal a person sets, before they book.
+    expect((await getItem(req(`/api/spend/items/${ID}?representation_participants=4&confirm_representation_meal=true`, 'GET'), WITH_ID)).status).toBe(200)
+    expect(svc.getSpendItem.mock.calls[1][1]).toEqual({ item_id: ID, representation_participants: 4, confirm_representation_meal: true })
+    expect((await getItem(req(`/api/spend/items/${ID}?representation_participants=0&confirm_representation_meal=false`, 'GET'), WITH_ID)).status).toBe(200)
+    expect(svc.getSpendItem.mock.calls[2][1]).toEqual({ item_id: ID, representation_participants: 0, confirm_representation_meal: false })
+    const names = encodeURIComponent(' Sara Holm \n\nPer Ek')
+    expect((await getItem(req(`/api/spend/items/${ID}?representation_participant_names=${names}&confirm_separate_occasion=true`, 'GET'), WITH_ID)).status).toBe(200)
+    expect(svc.getSpendItem.mock.calls[3][1]).toEqual({ item_id: ID, representation_participant_names: ['Sara Holm', 'Per Ek'], confirm_separate_occasion: true })
 
     svc.fetchSpendNow.mockResolvedValue({ ok: true, data: { results: [] } })
     expect((await fetchNow(req('/api/spend/fetch', 'POST', { connection_id: ID }), NO_PARAMS)).status).toBe(200)
@@ -306,6 +329,49 @@ describe('/api/spend routes', () => {
     const [ctx, input] = svc.bookSpendItem.mock.calls[0] as [{ companyId: string; userId: string }, unknown]
     expect(ctx).toMatchObject({ companyId: 'company-1', userId: 'user-1' })
     expect(input).toEqual({ item_id: ID, expected_raw_sha256: SHA, acknowledge_review: true, debit_account: '1685' })
+  })
+
+  it('passes the head count and the meal confirmation of representation on to the booking', async () => {
+    svc.bookSpendItem.mockResolvedValue({
+      ok: true,
+      created: true,
+      data: { journal_entry_id: 'je-1', voucher_series: 'A', voucher_number: 7, entry_date: '2026-10-05', amount: 500, linked_documents: 1 },
+    })
+    const body = {
+      expected_raw_sha256: SHA,
+      acknowledge_review: true,
+      representation_participants: 3,
+      confirm_representation_meal: true,
+      representation_participant_names: ['Sara Holm'],
+      confirm_separate_occasion: true,
+    }
+    expect((await bookItem(req(`/api/spend/items/${ID}/book`, 'POST', body), WITH_ID)).status).toBe(200)
+    expect(svc.bookSpendItem.mock.calls[0][1]).toEqual({ item_id: ID, ...body })
+    svc.bookSpendItem.mockResolvedValue({ ok: false, code: 'SPEND_ITEM_REPRESENTATION_MEAL_UNCONFIRMED', details: { reasons: [] } })
+    const unconfirmed = await parseJsonResponse<Envelope>(await bookItem(req(`/api/spend/items/${ID}/book`, 'POST', { representation_participants: 3 }), WITH_ID))
+    expect(unconfirmed.status).toBe(400)
+    expect(unconfirmed.body.error?.code).toBe('SPEND_ITEM_REPRESENTATION_MEAL_UNCONFIRMED')
+    svc.bookSpendItem.mockResolvedValue({ ok: false, code: 'SPEND_ITEM_REPRESENTATION_VAT', details: { reasons: [] } })
+    expect((await bookItem(req(`/api/spend/items/${ID}/book`, 'POST', body), WITH_ID)).status).toBe(409)
+  })
+
+  it('answers what the representation booking still needs with 400, and what Kortköp does not book with 409, each by its code', async () => {
+    const cases = [
+      ['SPEND_ITEM_REPRESENTATION_PARTICIPANTS_REQUIRED', 400],
+      ['SPEND_ITEM_REPRESENTATION_NAMES_REQUIRED', 400],
+      ['SPEND_ITEM_REPRESENTATION_MEAL_UNCONFIRMED', 400],
+      ['SPEND_ITEM_REPRESENTATION_OCCASION_UNCONFIRMED', 400],
+      ['SPEND_ITEM_REPRESENTATION_NAMES_TOO_LONG', 409],
+      ['SPEND_ITEM_REPRESENTATION_VAT', 409],
+      ['SPEND_ITEM_REVERSE_CHARGE_NOT_REGISTERED', 409],
+      ['SPEND_ITEM_REVERSE_CHARGE_HELD', 409],
+    ] as const
+    for (const [code, status] of cases) {
+      svc.bookSpendItem.mockResolvedValue({ ok: false, code, details: { reasons: [] } })
+      const refused = await parseJsonResponse<Envelope>(await bookItem(req(`/api/spend/items/${ID}/book`, 'POST', { acknowledge_review: true }), WITH_ID))
+      expect(refused.status, code).toBe(status)
+      expect(refused.body.error?.code, code).toBe(code)
+    }
   })
 
   it('maps a refused booking to its status and code', async () => {

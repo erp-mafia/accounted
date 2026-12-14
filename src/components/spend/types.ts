@@ -117,8 +117,39 @@ export interface SpendItemDetailJson {
   description: string
   proposal: { lines: SpendProposalLineJson[] }
   reasons: SpendReasonJson[]
+  /** Representation whose VAT deduction Kortköp computes: the head count it used and the part deductible; null when none. */
+  representation: SpendRepresentationJson | null
   /** Whether a verifikat booked by hand may close the expense, and the verifikat it is linked to now; null when unread. */
   link: SpendItemLinkJson | null
+}
+
+export interface SpendRepresentationJson {
+  participants: number | null
+  participants_suggested: number
+  meal_confirmed: boolean
+  /** The names a person added, as the proposal was read for. */
+  participant_names: string[]
+  /** People in the head count the voucher names nobody for. */
+  unnamed: number
+  /** The names and the purpose fit on the voucher; else it is booked by hand, the list of participants attached. */
+  names_fit: boolean
+  separate_occasion: boolean
+  deduction: {
+    rule: 'actual' | 'cap_single_rate' | 'schablon_mixed' | 'proportional_mixed' | 'no_participants'
+    vat: number
+    deductible_vat: number
+    non_deductible_vat: number
+    per_person_cap: number | null
+  } | null
+  /** The card holder's other representation expenses from the day before to the day after: one meal on several receipts is capped together, by hand. Null when unread. */
+  same_day: Array<{
+    item_id: string
+    status: string
+    journal_entry_id: string | null
+    /** The voucher that books it while it stands: reversed with a storno before one meal is booked by hand. */
+    voucher_series: string | null
+    voucher_number: number | null
+  }> | null
 }
 
 export interface SpendItemLinkJson {
