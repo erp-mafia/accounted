@@ -1545,6 +1545,7 @@ Response `200`:
     employer_registered: boolean | null,
     employer_seasonal: boolean | null,
     defer_invoice_booking: boolean | null,
+    income_return_required: boolean | null,
     next_invoice_number: number | null,
     next_quote_number: number | null,
     next_arrival_number: number | null,
@@ -1848,6 +1849,7 @@ Response `200`:
     employer_registered: boolean | null,
     employer_seasonal: boolean | null,
     defer_invoice_booking: boolean | null,
+    income_return_required: boolean | null,
     next_invoice_number: number | null,
     next_quote_number: number | null,
     next_arrival_number: number | null,
@@ -2045,6 +2047,7 @@ Response `200`:
     employer_registered: boolean | null,
     employer_seasonal: boolean | null,
     defer_invoice_booking: boolean | null,
+    income_return_required: boolean | null,
     next_invoice_number: number | null,
     next_quote_number: number | null,
     next_arrival_number: number | null,
@@ -2284,7 +2287,8 @@ Patches the settings that decide how the books are kept and declared: VAT regist
 - Only an owner or admin of the company may change settings: other members get 403 FORBIDDEN.
 - Saving regenerates the system tax deadlines for this year and next; completed deadlines keep their status.
 - preliminary_tax_first_due_date removes the open F-skatt deadlines due from today until its month; one already past due stays: remove it under Deadlines in the app or with accounted_delete_deadline.
-- ink3_exempt_through removes the open Inkomstdeklaration 3 deadlines of the räkenskapsår it covers. A förening that must file an inkomstdeklaration under SFL 30 kap. 4 § (taxable income over the grundavdrag, punkt 2, or underlag for fastighetsskatt, fastighetsavgift, särskild löneskatt or avkastningsskatt, punkt 4) must still file: leave it null then.
+- ink3_exempt_through removes the open Inkomstdeklaration 3 deadlines of the räkenskapsår it covers, unless income_return_required=true: the befrielse covers the särskild uppgift, not an inkomstdeklaration the förening must file under SFL 30 kap. 4 §.
+- income_return_required=false moves an open helårsmoms deadline to the 26th of the second month after the räkenskapsår; one already placed on the later date stays there once the earlier date has passed.
 - vat_registered=true needs vat_number (SE + 12 digits) and moms_period, stored or sent.
 - vat_registered=false also turns off vat_taxable_base_over_40m, vat_has_eu_trade and periodisk_sammanstallning_enabled; vat_registered=true turns off vat_small_business_exemption.
 - vat_taxable_base_over_40m requires moms_period=monthly; periodisk sammanställning requires VAT registration and EU trade.
@@ -2325,6 +2329,7 @@ Request body:
   preliminary_tax_monthly?: number | null,
   preliminary_tax_first_due_date?: string | null,
   ink3_exempt_through?: string | null,
+  income_return_required?: boolean | null,
   pays_salaries?: boolean,
   employer_registered?: boolean | null,
   employer_seasonal?: boolean,
@@ -2450,6 +2455,7 @@ Response `200`:
     employer_registered: boolean | null,
     employer_seasonal: boolean | null,
     defer_invoice_booking: boolean | null,
+    income_return_required: boolean | null,
     next_invoice_number: number | null,
     next_quote_number: number | null,
     next_arrival_number: number | null,

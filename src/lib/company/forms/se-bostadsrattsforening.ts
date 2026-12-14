@@ -40,6 +40,7 @@ export const SE_BOSTADSRATTSFORENING: LegalFormProfile = {
   filings: {
     ...SE_EKONOMISK_FORENING.filings,
     incomeReturn: null,
+    incomeReturnDependsOnIncome: false,
     booksCurrentTax: false,
     corporateTaxDispositions: false,
     frameworks: ['K3'],

@@ -36,6 +36,7 @@ export const SE_ENSKILD_FIRMA: LegalFormProfile = {
   },
   filings: {
     incomeReturn: 'NE',
+    incomeReturnDependsOnIncome: false,
     booksCurrentTax: false,
     corporateTaxDispositions: false,
     arsredovisning: false,

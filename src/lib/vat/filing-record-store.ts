@@ -26,6 +26,7 @@ import {
 } from '@/lib/tax/deadline-config'
 import { createLinkedReportPeriod } from '@/lib/tax/deadline-generator'
 import { readRecordedEuTradeYears } from '@/lib/tax/fiscal-year-eu-trade'
+import { readIncomeReturnAnswer } from '@/lib/company/income-return-answer'
 import { helarsmomsHasEuTrade } from '@/lib/reports/eu-trade'
 import { createLogger } from '@/lib/logger'
 import { adjustDeadlineToNextBankingDay } from '@/lib/tax/swedish-holidays'
@@ -571,7 +572,9 @@ export async function vatPeriodTaxLabel(
  * moved to the next banking day; null when it cannot be placed. A helårsmoms
  * period the nightly job saw EU trade in takes the earlier date, as on the
  * generator's row (vat_eu_trade_fiscal_years); read only for a yearly period
- * whose setting is not on, the one case it changes.
+ * whose setting is not on, the one case it changes. So does the helårsmoms of
+ * a förening that has answered that it files no inkomstdeklaration (SFL 26
+ * kap. 33 b §), read only for a yearly period of a form that answers.
  */
 async function generatedDueDate(
   supabase: SupabaseClient,
@@ -585,12 +588,17 @@ async function generatedDueDate(
     input.periodType === 'yearly' && row !== null && row.vat_has_eu_trade !== true
       ? await recordedEuTrade(supabase, companyId, fiscalYearEndKey({ endYear: input.year, endMonth }))
       : false
+  const incomeReturn =
+    input.periodType === 'yearly' && row !== null
+      ? await readIncomeReturnAnswer(supabase, companyId, row.entity_type)
+      : null
   const instance = getVatDeadlineForPeriod(input.periodType, input.year, input.period, {
     vat_taxable_base_over_40m: row?.vat_taxable_base_over_40m === true,
     entity_type: (row?.entity_type ?? null) as VatDeadlineCalculationSettings['entity_type'],
     fiscal_year_start_month: endMonth % 12 + 1,
     vat_has_eu_trade: row ? helarsmomsHasEuTrade(row.vat_has_eu_trade, booksShowEuTrade) : null,
     vat_filing_method: (row?.vat_filing_method ?? null) as VatDeadlineCalculationSettings['vat_filing_method'],
+    income_return_required: incomeReturn,
   })
   if (!instance) return null
   const dueDate = formatDateISO(adjustDeadlineToNextBankingDay(new Date(instance.year, instance.month, instance.day)))

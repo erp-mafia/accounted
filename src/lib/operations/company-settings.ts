@@ -169,6 +169,7 @@ export const TAX_PROFILE_FIELDS = [
   'preliminary_tax_monthly',
   'preliminary_tax_first_due_date',
   'ink3_exempt_through',
+  'income_return_required',
   'pays_salaries',
   'employer_registered',
   'employer_seasonal',
@@ -277,7 +278,7 @@ const SettingsResource = z.object({
       'vat_registered', 'vat_small_business_exemption', 'vat_taxable_base_over_40m', 'vat_has_eu_trade', 'periodisk_sammanstallning_enabled',
       'kontrolluppgifter_enabled', 'rot_rut_enabled', 'oss_enabled', 'ioss_enabled', 'intrastat_enabled',
       'punktskatt_enabled', 'fyllnadsinbetalning_enabled', 'pays_salaries', 'employer_registered',
-      'employer_seasonal', 'defer_invoice_booking',
+      'employer_seasonal', 'defer_invoice_booking', 'income_return_required',
     ].map((key) => [key, nullableBoolean]),
   ),
   ...Object.fromEntries(
@@ -532,7 +533,10 @@ const TaxProfileInput = z
       "The first förfallodag in Skatteverket's decision on debiterad preliminärskatt, YYYY-MM-DD: no F-skatt payment deadline is created for a month before it. Null clears it.",
     ),
     ink3_exempt_through: S.ink3_exempt_through.describe(
-      "An ideell förening's befrielse from särskild uppgift: the last day of the time Skatteverket's decision covers (SFL 33 kap. 4 §, applied for on SKV 2501), YYYY-MM-DD. No Inkomstdeklaration 3 deadline is created for a räkenskapsår that ends on or before it. Null clears it.",
+      "An ideell förening's befrielse from särskild uppgift: the last day of the time Skatteverket's decision covers (SFL 33 kap. 4 §, applied for on SKV 2501), YYYY-MM-DD. No Inkomstdeklaration 3 deadline is created for a räkenskapsår that ends on or before it, unless income_return_required is true. Null clears it.",
+    ),
+    income_return_required: S.income_return_required.describe(
+      "An ideell förening's own answer whether it files an inkomstdeklaration (SFL 30 kap. 4 §: an allmännyttig förening when its income exceeds the grundavdrag, another förening from 200 kronor of taxable income, any förening with underlag for fastighetsskatt, fastighetsavgift, avkastningsskatt or särskild löneskatt; tax-free income is not counted, 5 §). false: helårsmoms is due the 26th of the second month after the räkenskapsår (26 kap. 33 §) and the Inkomstdeklaration 3 deadline becomes the särskild uppgift an allmännyttig förening still files that day (33 kap. 3 and 10 §§). Null: not answered, the deadlines stay as they were. Read only for a form whose duty depends on its income.",
     ),
     accounting_method_correction_reason: S.accounting_method_correction_reason.describe(
       'Needed to change accounting_method in a fiscal year with posted verifikat: why the setting was wrong (a correction, recorded in the behandlingshistorik).',
@@ -562,7 +566,8 @@ export const settingsUpdateTaxProfile = defineOperation({
       'Only an owner or admin of the company may change settings: other members get 403 FORBIDDEN.',
       'Saving regenerates the system tax deadlines for this year and next; completed deadlines keep their status.',
       'preliminary_tax_first_due_date removes the open F-skatt deadlines due from today until its month; one already past due stays: remove it under Deadlines in the app or with gnubok_delete_deadline.',
-      'ink3_exempt_through removes the open Inkomstdeklaration 3 deadlines of the räkenskapsår it covers. A förening that must file an inkomstdeklaration under SFL 30 kap. 4 § (taxable income over the grundavdrag, punkt 2, or underlag for fastighetsskatt, fastighetsavgift, särskild löneskatt or avkastningsskatt, punkt 4) must still file: leave it null then.',
+      'ink3_exempt_through removes the open Inkomstdeklaration 3 deadlines of the räkenskapsår it covers, unless income_return_required=true: the befrielse covers the särskild uppgift, not an inkomstdeklaration the förening must file under SFL 30 kap. 4 §.',
+      'income_return_required=false moves an open helårsmoms deadline to the 26th of the second month after the räkenskapsår; one already placed on the later date stays there once the earlier date has passed.',
       'vat_registered=true needs vat_number (SE + 12 digits) and moms_period, stored or sent.',
       'vat_registered=false also turns off vat_taxable_base_over_40m, vat_has_eu_trade and periodisk_sammanstallning_enabled; vat_registered=true turns off vat_small_business_exemption.',
       'vat_taxable_base_over_40m requires moms_period=monthly; periodisk sammanställning requires VAT registration and EU trade.',

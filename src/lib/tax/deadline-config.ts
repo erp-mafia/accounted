@@ -4,7 +4,7 @@
  */
 
 import type { TaxDeadlineType, EntityType, MomsPeriod, TaxFilingMethod } from '@/types'
-import { companyLaw, filesIncomeReturn, fiscalYearLockedToCalendar, isEntityType, preparesForenklatArsbokslut } from '@/lib/company/entity-type'
+import { companyLaw, filesIncomeReturn, fiscalYearLockedToCalendar, incomeReturnDependsOnIncome, isEntityType, preparesForenklatArsbokslut } from '@/lib/company/entity-type'
 import { nextFiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { isDeclaredFirstFiscalYearName } from '@/lib/company/compute-fiscal-period'
 import { getNextBankingDay, isBankingDay } from './swedish-holidays'
@@ -69,6 +69,15 @@ export interface CompanySettingsForDeadlines {
    */
   ink3_exempt_through?: string | null
   /**
+   * A förening whose duty to file an inkomstdeklaration depends on its
+   * income: its answer whether it files one (answeredIncomeReturn). False
+   * gives helårsmoms the 26 kap. 33 § date and makes the INK3 row the
+   * särskild uppgift; true keeps the INK3 row through a befrielse. Null: not
+   * answered. Undefined: not resolved (the generator reads it, tolerating a
+   * database that does not have the column yet).
+   */
+  income_return_required?: boolean | null
+  /**
    * Derived, NOT a company_settings column: distinct years with paid ROT/RUT
    * invoices. Populated by the generator from the invoices table (a begäran
    * deadline for year Y only exists when Y actually has ROT/RUT payments,
@@ -114,12 +123,14 @@ export interface CompanySettingsForDeadlines {
   eu_trade_fiscal_year_ends?: readonly string[]
   /**
    * Derived, NOT a company_settings column: the helårsmoms periods whose
-   * EU-trade date has passed, keyed like eu_trade_fiscal_year_ends, with the
-   * EU-trade answer their open row was placed by. Once the earlier date has
-   * passed, no later answer moves the row (the generator writes no row in the
-   * past): a row on that date stays the period's row, a row still ahead stays
-   * on the later date. Read from the open rows by the generator and the
-   * repair's detection alike (helarsmomsSettledByOpenRows). Undefined: none.
+   * earlier date (26 kap. 33 §: EU trade, or a förening that files no
+   * inkomstdeklaration) has passed, keyed like eu_trade_fiscal_year_ends,
+   * with the date their open row was placed on: true the earlier, false the
+   * later (33 a or 33 b §). Once the earlier date has passed, no later answer
+   * moves the row (the generator writes no row in the past): a row on that
+   * date stays the period's row, a row still ahead stays on the later date.
+   * Read from the open rows by the generator and the repair's detection alike
+   * (helarsmomsSettledByOpenRows). Undefined: none.
    */
   helarsmoms_settled?: Readonly<Record<string, boolean>>
 }
@@ -230,6 +241,8 @@ export interface VatDeadlineCalculationSettings {
   fiscal_year_start_month?: number | null
   vat_has_eu_trade?: boolean | null
   vat_filing_method?: TaxFilingMethod | null
+  /** The förening's answer whether it files an inkomstdeklaration (answeredIncomeReturn). */
+  income_return_required?: boolean | null
 }
 
 interface AnnualVatDeadlineSettings {
@@ -237,6 +250,24 @@ interface AnnualVatDeadlineSettings {
   fiscal_year_start_month: number
   vat_has_eu_trade: boolean
   vat_filing_method?: TaxFilingMethod | null
+  income_return_required?: boolean | null
+}
+
+/**
+ * The company's answer whether it files an inkomstdeklaration, as the
+ * deadlines read it: true or false for a form whose duty depends on its
+ * income (incomeReturnDependsOnIncome: an ideell förening, SFL 30 kap. 4 §
+ * 2-4, tax-free income not counted, 5 §) that has answered; null when it has
+ * not, and for a form that files whatever its income, whose return the
+ * deadlines take as due (30 kap. 4 § 1). The answer is the förening's own:
+ * Accounted never infers it from the books.
+ */
+export function answeredIncomeReturn(settings: {
+  entity_type?: EntityType | string | null
+  income_return_required?: boolean | null
+}): boolean | null {
+  if (!isEntityType(settings.entity_type) || !incomeReturnDependsOnIncome(settings.entity_type)) return null
+  return settings.income_return_required ?? null
 }
 
 /**
@@ -502,13 +533,25 @@ function getAnnualVatDeadline(
       : { day: 12, month: 4, year: fiscalYearEndYear + 1 }
   }
 
-  if (settings.vat_has_eu_trade) {
-    const month = (fiscalYearEndMonth + 1) % 12
-    const year = fiscalYearEndYear + (fiscalYearEndMonth >= 11 ? 1 : 0)
-    // A 26 December due date lands on annandag jul; the banking-day
-    // adjustment moves it to Skatteverket's published 27th (or later).
-    return { day: 26, month, year }
-  }
+  // 26 kap. 33 §: "senast den 26 i andra månaden efter redovisningsperiodens
+  // utgång, med undantag för december då deklarationen i stället ska ha
+  // kommit in senast den 27". A 26 December due date lands on annandag jul;
+  // the banking-day adjustment moves it to the 27th (or later).
+  const twentySixthOfSecondMonth = () => ({
+    day: 26,
+    month: (fiscalYearEndMonth + 1) % 12,
+    year: fiscalYearEndYear + (fiscalYearEndMonth >= 11 ? 1 : 0),
+  })
+  // The 33 b § table "gäller inte" with EU trade (its third paragraph).
+  if (settings.vat_has_eu_trade) return twentySixthOfSecondMonth()
+  // Nor for a förening that files no inkomstdeklaration: 33 b § dates only a
+  // juridisk person "som har beskattningsår som redovisningsperiod och ska
+  // lämna inkomstdeklaration". Skatteverket (När ska jag deklarera moms?):
+  // "Du som har helt beskattningsår som redovisningsperiod, men inte ska
+  // lämna inkomstdeklaration eller om du har handel med andra EU-länder, ska
+  // deklarera och betala moms senast den 26:e i andra månaden efter
+  // redovisningsperioden (förutom i december då det är den 27:e som gäller)."
+  if (answeredIncomeReturn(settings) === false) return twentySixthOfSecondMonth()
 
   const paper = settings.vat_filing_method === 'paper'
   switch (groupedBeskattningsarEndMonth(fiscalYearEndMonth)) {
@@ -590,6 +633,7 @@ export function getVatDeadlineForPeriod(
     fiscal_year_start_month: fiscalYearStartMonth,
     vat_has_eu_trade: settings.vat_has_eu_trade,
     vat_filing_method: settings.vat_filing_method,
+    income_return_required: settings.income_return_required,
   })
   const fiscalYearLabel = getFiscalYearLabel(fiscalYearEndMonth, year)
 
@@ -619,7 +663,8 @@ export function helarsmomsPeriodOf(fy: DeadlineFiscalYear, settings: FiscalCalen
 /**
  * A räkenskapsår's helårsmoms deadline, with or without the EU-trade date:
  * the one placement the generator, the repair's detection and the nightly
- * pass read (lib/tax/deadline-generator.ts).
+ * pass read (lib/tax/deadline-generator.ts). A förening that files no
+ * inkomstdeklaration has the earlier date either way (getAnnualVatDeadline).
  */
 export function helarsmomsDeadline(
   fy: DeadlineFiscalYear,
@@ -633,6 +678,20 @@ export function helarsmomsDeadline(
   })
 }
 
+/**
+ * A räkenskapsår's helårsmoms deadline on its later date, the one 26 kap.
+ * 33 a or 33 b § gives a company without EU trade that files an
+ * inkomstdeklaration, whatever the förening answered since: where an open
+ * row placed there stays once the earlier date has passed
+ * (helarsmoms_settled).
+ */
+export function helarsmomsLaterDeadline(
+  fy: DeadlineFiscalYear,
+  settings: CompanySettingsForDeadlines,
+): DeadlineInstance | null {
+  return helarsmomsDeadline(fy, { ...settings, income_return_required: null }, false)
+}
+
 function generateAnnualVatDates(
   deadlineYear: number,
   settings: CompanySettingsForDeadlines,
@@ -643,12 +702,17 @@ function generateAnnualVatDates(
   // 10-11 §§): an extended first year is one period, dated by its own end.
   // EU trade the nightly job saw in that period's rutor dates it as the
   // setting would (eu_trade_fiscal_year_ends), until the earlier date has
-  // passed: then the period's open row stays where it is (helarsmoms_settled).
+  // passed: then the period's open row stays where it is (helarsmoms_settled),
+  // whatever the EU-trade or income-return answer says now.
   for (const fy of fiscalYearsEndingIn([deadlineYear - 1, deadlineYear], settings)) {
     const key = fiscalYearEndKey(helarsmomsPeriodOf(fy, settings))
     const booksShowEuTrade = settings.eu_trade_fiscal_year_ends?.includes(key) ?? false
-    const euTrade = settings.helarsmoms_settled?.[key] ?? helarsmomsHasEuTrade(settings.vat_has_eu_trade, booksShowEuTrade)
-    const instance = helarsmomsDeadline(fy, settings, euTrade)
+    const settled = settings.helarsmoms_settled?.[key]
+    const instance = settled === undefined
+      ? helarsmomsDeadline(fy, settings, helarsmomsHasEuTrade(settings.vat_has_eu_trade, booksShowEuTrade))
+      : settled
+        ? helarsmomsDeadline(fy, settings, true)
+        : helarsmomsLaterDeadline(fy, settings)
     if (instance?.year === deadlineYear) results.push(instance)
   }
 
@@ -718,10 +782,16 @@ function ink2DigitalFilingDates(
  *
  * There is no byråanstånd for INK3 (Skatteverket skrivelse 2022-11-02), so
  * no later date exists for a byrå's clients.
+ *
+ * A befrielse (ink3_exempt_through) covers the särskild uppgift alone:
+ * "Skatteverket får besluta om undantag från skyldigheten att lämna
+ * särskilda uppgifter enligt 3 §" (SFL 33 kap. 4 §). A förening that has
+ * answered that it files an inkomstdeklaration (30 kap. 4 §) keeps its row
+ * through it.
  */
 function ink3FilingDates(year: number, settings: CompanySettingsForDeadlines): DeadlineInstance[] {
   const exemptThrough = settings.ink3_exempt_through ?? null
-  if (!exemptThrough) return ink2DigitalFilingDates(year, settings)
+  if (!exemptThrough || answeredIncomeReturn(settings) === true) return ink2DigitalFilingDates(year, settings)
   // Each räkenskapsår by its own end date, before it becomes a label: a
   // short year after an omläggning can share its label with the year before.
   return ink2DigitalFilingDates(
@@ -1328,13 +1398,45 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
   // ansökan." (Skatteverket's deklarationsguide). A förening that owes an
   // inkomstdeklaration under SFL 30 kap. 4 § (taxable income over the
   // grundavdrag, punkt 2, or underlag for fastighetsskatt, fastighetsavgift,
-  // särskild löneskatt or avkastningsskatt, punkt 4) must still file; the
-  // setting's help text says so.
+  // särskild löneskatt or avkastningsskatt, punkt 4) must still file: its
+  // answer (income_return_required true) keeps the row through the
+  // befrielse. One that has answered that it files no inkomstdeklaration
+  // gets the särskild uppgift row below instead; the two conditions exclude
+  // each other (pinned in deadline-config-ink3.test.ts).
   {
     type: 'inkomstdeklaration_ideell_forening',
     titleTemplate: 'Inkomstdeklaration 3 {periodLabel}',
     description: 'Inkomstdeklaration 3 (INK3) för ideell förening',
-    condition: (s) => isEntityType(s.entity_type) && filesIncomeReturn(s.entity_type) === 'INK3',
+    condition: (s) =>
+      isEntityType(s.entity_type) && filesIncomeReturn(s.entity_type) === 'INK3' && answeredIncomeReturn(s) !== false,
+    priority: 'critical',
+    linkedReportType: 'ink3-declaration',
+    generateDates: ink3FilingDates,
+  },
+
+  // The särskild uppgift of a förening that has answered that it files no
+  // inkomstdeklaration. An allmännyttig förening, undantagen från
+  // skattskyldighet, still files it, by the inkomstdeklaration's last day:
+  // "Stiftelser, ideella föreningar och registrerade trossamfund som är
+  // undantagna från skattskyldighet för inkomst ska lämna särskilda
+  // uppgifter" (SFL 33 kap. 3 §), which "ska ha kommit in till Skatteverket
+  // senast den sista dagen för inkomstdeklaration enligt 32 kap. 2 §" (33
+  // kap. 10 §), late at a förseningsavgift (48 kap. 1 §). Skatteverket:
+  // "Om föreningen eller trossamfundet uppfyller kraven för att vara
+  // allmännyttig och bara har skattefri verksamhet ska du bara lämna in
+  // bilagan särskild uppgift tillsammans med deklarationens första sida."
+  // Whether the förening is allmännyttig is its own statement per
+  // räkenskapsår in the INK3 underlag, not a setting, so the title says whom
+  // the row concerns; a befrielse removes it as before. Same type: the
+  // uppgift is filed on Inkomstdeklaration 3, which the linked report
+  // prepares (INK3SUF and the first page).
+  {
+    type: 'inkomstdeklaration_ideell_forening',
+    titleTemplate: 'Särskild uppgift {periodLabel} (allmännyttig förening)',
+    description:
+      'Särskild uppgift med Inkomstdeklaration 3:s första sida, för en allmännyttig förening som inte ska lämna inkomstdeklaration (33 kap. 3 och 10 §§ skatteförfarandelagen)',
+    condition: (s) =>
+      isEntityType(s.entity_type) && filesIncomeReturn(s.entity_type) === 'INK3' && answeredIncomeReturn(s) === false,
     priority: 'critical',
     linkedReportType: 'ink3-declaration',
     generateDates: ink3FilingDates,
