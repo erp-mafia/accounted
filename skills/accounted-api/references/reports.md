@@ -4500,6 +4500,7 @@ Posts the settlement proposal of GET /reports/vat-declaration/settlement-proposa
 - Pass expected_fingerprint from the proposal you reviewed: if the ledger changed since, 409 VAT_SETTLEMENT_PROPOSAL_CHANGED instead of booking different lines.
 - A locked or closed period, or a date on or before the company lock date, answers 400 PERIOD_LOCKED; no voucher number is spent.
 - A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing.
+- Booked before the period has ended (its last day has not passed in Sweden), the dry run's preview.warnings and the answer's warnings carry VAT_SETTLEMENT_PERIOD_NOT_ENDED: VAT booked in the period afterwards is not in the settlement. It books anyway; usually wait until the period is over.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

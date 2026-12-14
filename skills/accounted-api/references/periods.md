@@ -287,6 +287,7 @@ Sparse update of one kontoplan account: name, description, VAT defaults (code, b
 - At least one field must be sent: an empty body returns 400 ACCOUNT_NOTHING_TO_UPDATE.
 - default_vat_treatment must fit the class (400 ACCOUNT_VAT_TREATMENT_CLASS); null restores the BAS mapping.
 - vat_box only fits 26xx VAT accounts other than 2650; null restores the BAS momsruta.
+- The momsdeklaration reads an account by its settings as they are now, filed periods included: when a change of default_vat_treatment, default_vat_rate, vat_box or the name of a sales account (class 3) changes how it is read while the account has lines in a period already filed, the dry run's preview.warnings and the answer's warnings carry ACCOUNT_VAT_CHANGE_FILED_PERIODS naming those periods. The change is saved anyway.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
