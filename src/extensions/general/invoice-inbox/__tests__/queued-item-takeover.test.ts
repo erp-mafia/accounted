@@ -96,6 +96,7 @@ describe('processArchivedDocument files one item per document (crm#1413)', () =>
     )
 
     expect(result).toMatchObject({ inbox_item_id: 'inserted' })
+    expect(result).not.toHaveProperty('already_on_verifikat')
     expect(mock.findCall('invoice_inbox_items', 'insert')?.[0]).toMatchObject({ document_id: 'doc-1', source: 'upload' })
     expect(mock.findCalls('invoice_inbox_items', 'update')).toHaveLength(0)
   })
@@ -109,7 +110,7 @@ describe('processArchivedDocument files one item per document (crm#1413)', () =>
       document_attachments: { data: { journal_entry_id: 'je-imported', doc_type: null, admission_state: 'admitted' } },
     })
 
-    await processArchivedDocument(
+    const result = await processArchivedDocument(
       mock.supabase as never,
       'user-1',
       'company-1',
@@ -121,5 +122,29 @@ describe('processArchivedDocument files one item per document (crm#1413)', () =>
 
     const stamp = mock.findCalls('invoice_inbox_items', 'update').find(([payload]) => 'created_journal_entry_id' in (payload as object))
     expect(stamp?.[0]).toEqual({ created_journal_entry_id: 'je-imported' })
+    // Booked at birth, the item never shows in the inbox: the answer says so,
+    // and the mail's history can name the file and the verifikat that holds it.
+    expect(result).toMatchObject({ inbox_item_id: 'inserted', already_on_verifikat: true })
+  })
+
+  it('files an open item, with no mark, for a deduplicated document no verifikat holds', async () => {
+    const mock = createTableMockSupabase({
+      invoice_inbox_items: inboxItems([]),
+      document_attachments: { data: { journal_entry_id: null, doc_type: null, admission_state: 'admitted' } },
+    })
+
+    const result = await processArchivedDocument(
+      mock.supabase as never,
+      'user-1',
+      'company-1',
+      { id: 'doc-1', mime_type: 'image/png', deduplicated: true },
+      FILE,
+      'email',
+      { from: 'sender@example.com' },
+    )
+
+    expect(result).toMatchObject({ inbox_item_id: 'inserted' })
+    expect(result).not.toHaveProperty('already_on_verifikat')
+    expect(mock.findCalls('invoice_inbox_items', 'update')).toHaveLength(0)
   })
 })

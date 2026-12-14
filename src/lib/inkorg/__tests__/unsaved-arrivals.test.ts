@@ -146,6 +146,47 @@ describe('readUnsavedArrivals', () => {
     expect(arrivals[0].earlier).toMatchObject({ state: 'inbox', voucher: null, journal_entry_id: null })
   })
 
+  it('names a mailed file a verifikat already held though it never came through the inbox, with that verifikat', async () => {
+    // The document was on the verifikat before (an import, an upload on the
+    // verifikat itself), with no inbox item: the mail filed an item of its own,
+    // booked at birth, which no inbox list shows.
+    const { supabase } = createTableMockSupabase({
+      processing_history: history([
+        mailEvent('ev-1', 'email-1', '2026-12-05T10:00:00+00:00', {
+          attachments: [{ id: 'att-1', outcome: 'filed', inbox_item_id: 'item-own', reason: 'already_on_verifikat' }],
+        }),
+      ]),
+      invoice_inbox_items: {
+        data: [item({ id: 'item-own', document_id: 'doc-earlier', resend_email_id: 'email-1', created_journal_entry_id: 'je-12' })],
+      },
+      document_attachments: { data: [{ id: 'doc-earlier', file_name: 'utlagg.pdf', journal_entry_id: 'je-12' }] },
+      journal_entries: { data: [{ id: 'je-12', voucher_series: 'A', voucher_number: 12, status: 'posted' }] },
+      arrivals: { data: [arrival('email-1', [{ id: 'att-1', filename: 'Kvitto.pdf' }])] },
+    })
+
+    const result = await readUnsavedArrivals(client(supabase), COMPANY)
+
+    expect(result.count).toBe(1)
+    expect(result.arrivals).toEqual([
+      {
+        key: 'ev-1:0',
+        email_id: 'email-1',
+        occurred_at: '2026-12-05T10:00:00+00:00',
+        reason: 'already_had',
+        count: 1,
+        file_names: ['Kvitto.pdf'],
+        earlier: {
+          inbox_item_id: 'item-own',
+          state: 'booked',
+          document_id: 'doc-earlier',
+          journal_entry_id: 'je-12',
+          voucher: 'A12',
+          supplier_invoice_id: null,
+        },
+      },
+    ])
+  })
+
   it('leaves out what is no news: a delivery again, a copy that joined its own mail, a redelivered attachment', async () => {
     const { supabase, findCalls } = createTableMockSupabase({
       processing_history: history([
