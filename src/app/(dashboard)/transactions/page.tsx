@@ -22,7 +22,7 @@ import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar
 import { CreateDrawer } from '@/components/ui/create-drawer'
 import { OpenOnParam } from '@/components/ui/open-on-param'
 import { useViewerLock } from '@/components/ui/viewer-lock'
-import { TH_CLASS, QUIET_LINK_CLASS, SortableTh } from '@/components/ui/dry-table'
+import { TH_CLASS, QUIET_LINK_CLASS, SHOW_MORE_STEP, ShowMoreFooter, SortableTh } from '@/components/ui/dry-table'
 import { AdjustmentsHorizontalIcon, CheckIcon, CreditCardIcon, SpinnerIcon } from '@/components/icons'
 import { useUiState } from '@/lib/hooks/use-ui-state'
 import { persistUiState } from '@/lib/ui-state/client'
@@ -187,7 +187,7 @@ import { countUnderlagForJournalEntries } from '@/lib/core/documents/underlag-co
 import { withLivePointer } from '@/lib/transactions/is-booked'
 import { isWithinBounds, resolvePeriodBounds } from '@/lib/transactions/period-filter'
 import { bankRowMatchesSearch, readSearchPages, rowSearchQuery, skattekontoRowMatchesSearch } from '@/lib/transactions/row-search'
-import { bankRowInSource, countInboxScope, skattekontoInSource } from '@/lib/transactions/inbox-scope'
+import { bankRowInSource, countInboxScope, inboxRowsOnScreen, skattekontoInSource } from '@/lib/transactions/inbox-scope'
 
 // Every list fetch embeds the junction so a row split over several verifikat
 // (journal_entry_id NULL, #1553) renders as booked with its verifikat instead
@@ -1119,6 +1119,17 @@ export default function TransactionsPage() {
     })
   }, [effectiveSourceFilter, exitingIds, periodBounds, searchTerm, skvOpeningDate, skvRows, txSort, uncategorizedTransactions])
 
+  // The list mounts its first SHOW_MORE_STEP rows and more on request, as the
+  // invoice lists do. It mounted every pending row, each a full card with its
+  // menus and suggestions, and a backlog of thousands of unbooked rows froze
+  // the tab. The view above stays whole: the counts, the badge and select-all
+  // still cover every pending row (BFL 5 kap: none may silently drop out).
+  const [inboxShown, setInboxShown] = useState(SHOW_MORE_STEP)
+  const inboxOnScreen = useMemo(
+    () => inboxRowsOnScreen(inboxItems, inboxShown, highlightId),
+    [highlightId, inboxItems, inboxShown],
+  )
+
   // Rows the bulkbar's "Markera alla" can select: the visible bank rows
   // (they feed the /api/transactions/* batch handlers) ...
   const selectableInboxIds = useMemo(
@@ -1154,8 +1165,20 @@ export default function TransactionsPage() {
   // Each selection holds only its own selectable rows of the current view:
   // a search, source, period or exit animation that hides a ticked row drops
   // it, so the bar never counts or acts on a row the user cannot see.
-  const bankSelection = useBulkSelection(selectableInboxIds)
-  const skvSelection = useBulkSelection(selectableSkvIds)
+  // Ranges walk the rows on screen in rendered order; select-all takes the
+  // whole view (useBulkSelection's rangeIds, as on the invoice lists).
+  const bankSelection = useBulkSelection(selectableInboxIds, {
+    rangeIds: inboxOnScreen.flatMap((item) =>
+      item.source === 'bank' && !exitingIds.has(item.data.id) ? [item.data.id] : [],
+    ),
+  })
+  const skvSelection = useBulkSelection(selectableSkvIds, {
+    rangeIds: inboxOnScreen.flatMap((item) =>
+      item.source === 'skatteverket' && isSkvSelectable(item.data) && !exitingIds.has(item.data.id)
+        ? [item.data.id]
+        : [],
+    ),
+  })
   const selectedIds = bankSelection.selectedIds
   const skvSelectedIds = skvSelection.selectedIds
 
@@ -1901,8 +1924,8 @@ export default function TransactionsPage() {
   // failed one (the rows answered so far keep their suggestions). Every
   // answer is merged into what is there.
   const suggestionShownIds = useMemo(
-    () => inboxItems.flatMap((item) => (item.source === 'bank' && !exitingIds.has(item.data.id) ? [item.data.id] : [])),
-    [exitingIds, inboxItems],
+    () => inboxOnScreen.flatMap((item) => (item.source === 'bank' && !exitingIds.has(item.data.id) ? [item.data.id] : [])),
+    [exitingIds, inboxOnScreen],
   )
   const suggestionBatchKey = useMemo(
     () => nextSuggestionBatch(suggestionShownIds, suggestionsAsked, suggestionReach).join(','),
@@ -5096,7 +5119,7 @@ export default function TransactionsPage() {
                 {/* data-ph-mask: session replay masks every text node under it in one
                     lookup instead of walking up from each cell. */}
                 <tbody className="stagger-enter" data-ph-mask="">
-                  {inboxItems.map(item =>
+                  {inboxOnScreen.map(item =>
                     item.source === 'bank' ? (
                       <TransactionInboxCard
                         key={`bank-${item.data.id}`}
@@ -5161,6 +5184,11 @@ export default function TransactionsPage() {
                 </tbody>
               </table>
             </div>
+            <ShowMoreFooter
+              shown={inboxShown}
+              total={inboxItems.length}
+              onMore={() => setInboxShown((count) => count + SHOW_MORE_STEP)}
+            />
           </div>
         )
       ) : (
