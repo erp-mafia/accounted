@@ -454,6 +454,7 @@ describe('transactions', () => {
     ['a bank connection has come to feed', { bank_connection_id: 'bank-connection-1' }],
     ['has become a company card', { kind: 'card' }],
     ["is marked as another provider's balance", { payment_provider: 'stripe' }],
+    ['was switched off', { enabled: false }],
   ])('reads no balance onto an account that %s since it was chosen', async (_what, change) => {
     Object.assign(db.tables.cash_accounts[0], change)
     const { calls, deps } = connect(() => transactionsAnswer([feedTransaction()]))

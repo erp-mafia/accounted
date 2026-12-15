@@ -428,10 +428,12 @@ export async function retryOwedPaymentFeedDisconnects(log: Logger, options: { de
  * Change what a person chose for a connection: the cash account and first
  * day per balance, the first day of payouts. A first day cannot be after
  * today. A cash account must be the company's own, in the balance's
- * currency, and free to hold this feed alone (cash-account-choice.ts): not
- * an account a bank connection feeds, not a company card, not another
- * provider's balance, and not an account another balance, of this connection
- * or of another one, already lands on. The next run reads by the new choices.
+ * currency, in use, and free to hold this feed alone
+ * (cash-account-choice.ts): not an account a bank connection feeds, not a
+ * company card, not another provider's balance, and not an account another
+ * balance, of this connection or of another one, already lands on. Only the
+ * balances the request gives an account are judged. The next run reads by
+ * the new choices.
  */
 export async function updatePaymentFeedSettings(
   ctx: OperationContext,
@@ -462,15 +464,22 @@ export async function updatePaymentFeedSettings(
   const firstDays = [next.payouts_from, ...next.accounts.map((account) => account.sync_from)]
   if (firstDays.some((day) => day !== null && day > today)) return { ok: false, code: 'PAYMENT_FEED_FIRST_DAY_INVALID' }
 
-  const chosen = next.accounts.filter((account) => account.cash_account_id !== null)
+  // Only the balances this request gives an account are judged. A choice
+  // stored earlier that has since stopped qualifying is the run's to report
+  // (it ends needing a person): it must not refuse a save that changes
+  // something else, such as the first day of the payouts.
+  const namedRefs = new Set((patch.data.accounts ?? []).filter((entry) => typeof entry.cash_account_id === 'string').map((entry) => entry.ref))
+  const chosen = next.accounts.filter((account) => account.cash_account_id !== null && namedRefs.has(account.ref))
   if (chosen.length > 0) {
-    const twice = cashAccountChosenTwice(chosen)
+    // The same account for two balances: among the ones named here, or one named here and one stored.
+    const chosenIds = new Set(chosen.map((account) => account.cash_account_id))
+    const twice = cashAccountChosenTwice(next.accounts.filter((account) => chosenIds.has(account.cash_account_id)))
     if (twice) return { ok: false, code: 'PAYMENT_FEED_CASH_ACCOUNT_TWICE', details: { cash_account_id: twice } }
 
     // The member's own read, filtered to the company: another company's cash account is simply not there.
     const { data: cashRows, error: cashError } = await ctx.supabase
       .from('cash_accounts')
-      .select('id, currency, bank_connection_id, kind, payment_provider')
+      .select('id, currency, bank_connection_id, enabled, kind, payment_provider')
       .eq('company_id', ctx.companyId)
       .in('id', chosen.map((account) => account.cash_account_id as string))
     if (cashError) {

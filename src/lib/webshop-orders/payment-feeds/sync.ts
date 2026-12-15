@@ -520,7 +520,7 @@ async function readCashAccount(
 ): Promise<CashAccountBinding | null> {
   const { data, error } = await admin
     .from('cash_accounts')
-    .select('id, currency, ledger_account, bank_connection_id, kind, payment_provider')
+    .select('id, currency, ledger_account, bank_connection_id, enabled, kind, payment_provider')
     .eq('id', cashAccountId)
     .eq('company_id', companyId)
     .maybeSingle()

@@ -26,6 +26,7 @@ const CASH_SEK_2 = '55555555-5555-4555-8555-555555555555'
 const CASH_BANK_FED = '66666666-6666-4666-8666-666666666666'
 const CASH_CARD = '77777777-7777-4777-8777-777777777777'
 const CASH_STRIPE = '88888888-8888-4888-8888-888888888888'
+const CASH_DISABLED = '99999999-9999-4999-8999-999999999999'
 
 /** A cash_accounts row: a manual bank or payment account unless `over` says otherwise. */
 const cash = (id: string, currency: string, ledger: string, over: Record<string, unknown> = {}) => ({
@@ -34,6 +35,7 @@ const cash = (id: string, currency: string, ledger: string, over: Record<string,
   currency,
   ledger_account: ledger,
   bank_connection_id: null,
+  enabled: true,
   kind: 'bank',
   payment_provider: null,
   ...over,
@@ -104,6 +106,7 @@ beforeEach(() => {
       cash(CASH_BANK_FED, 'SEK', '1930', { bank_connection_id: 'bank-connection-1' }),
       cash(CASH_CARD, 'SEK', '2499', { kind: 'card' }),
       cash(CASH_STRIPE, 'SEK', '1686', { payment_provider: 'stripe' }),
+      cash(CASH_DISABLED, 'SEK', '1944', { enabled: false }),
     ],
   })
   setPaymentFeedsConnectDepsForTesting({ config: CONNECT_CONFIG })
@@ -394,11 +397,34 @@ describe('settings', () => {
     expect(h.db.tables.payment_feed_connections[0].settings).toEqual({})
   })
 
-  it('refuses an account that already holds another feed: a bank connection\'s, a company card, another provider\'s balance', async () => {
+  it('judges only the balances the request gives an account: a stored choice that stopped qualifying does not refuse another change', async () => {
+    h.db.tables.payment_feed_connections[0].settings = { accounts: [{ ref: 'acc-sek', cash_account_id: CASH_SEK, sync_from: '2026-11-01' }] }
+    // Since it was chosen, a bank connection has come to feed the account.
+    h.db.tables.cash_accounts[0].bank_connection_id = 'bank-connection-1'
+
+    expect(await save({ payouts_from: '2026-11-15' })).toMatchObject({ ok: true, data: { settings: { payouts_from: '2026-11-15' } } })
+    expect(await save({ accounts: [{ ref: 'acc-sek', sync_from: '2026-11-10' }] })).toMatchObject({ ok: true })
+    expect(await save({ accounts: [{ ref: 'acc-eur', cash_account_id: CASH_EUR }] })).toMatchObject({ ok: true })
+    expect(h.db.tables.payment_feed_connections[0].settings).toMatchObject({
+      accounts: [
+        { ref: 'acc-sek', cash_account_id: CASH_SEK, sync_from: '2026-11-10' },
+        { ref: 'acc-eur', cash_account_id: CASH_EUR },
+      ],
+      payouts_from: '2026-11-15',
+    })
+    // Choosing it again is a choice, and is judged.
+    expect(await save({ accounts: [{ ref: 'acc-sek', cash_account_id: CASH_SEK }] })).toMatchObject({
+      ok: false,
+      code: 'PAYMENT_FEED_CASH_ACCOUNT_BANK_FED',
+    })
+  })
+
+  it('refuses an account that already holds another feed, or is switched off: a bank connection\'s, a company card, another provider\'s balance', async () => {
     const refusals: Array<[string, string]> = [
       [CASH_BANK_FED, 'PAYMENT_FEED_CASH_ACCOUNT_BANK_FED'],
       [CASH_CARD, 'PAYMENT_FEED_CASH_ACCOUNT_CARD'],
       [CASH_STRIPE, 'PAYMENT_FEED_CASH_ACCOUNT_PROVIDER_BALANCE'],
+      [CASH_DISABLED, 'PAYMENT_FEED_CASH_ACCOUNT_DISABLED'],
     ]
     for (const [cashAccountId, code] of refusals) {
       expect(await save({ accounts: [{ ref: 'acc-sek', cash_account_id: cashAccountId }] })).toEqual({

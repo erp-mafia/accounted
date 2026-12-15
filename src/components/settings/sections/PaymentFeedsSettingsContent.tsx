@@ -358,16 +358,15 @@ function ConnectionSettings({
           {connection.accounts.map((account) => {
             const entry = draft.accounts.find((a) => a.ref === account.ref)
             // Only what the settings write accepts (cash-account-choice.ts): an
-            // account of the balance's currency that holds no other feed, and
-            // that no other balance, here or on another connection, lands on.
+            // account in use, of the balance's currency, that holds no other
+            // feed and that no other balance, here or on another connection,
+            // lands on.
             const taken = cashAccountsOfOtherBalances(
               otherConnections.map((other) => other.resolved_settings),
               { accounts: draft.accounts, ref: account.ref },
             )
             // The reference list reads every column of a cash account, the provider mark included.
-            const options = cashAccounts.filter(
-              (cash) => cash.enabled && feedCashAccountRefusal(cash, account.currency) === null && !taken.has(cash.id),
-            )
+            const options = cashAccounts.filter((cash) => feedCashAccountRefusal(cash, account.currency) === null && !taken.has(cash.id))
             const labelOf = (cash: { ledger_account: string; name: string | null }) => (cash.name ? `${cash.ledger_account} ${cash.name}` : cash.ledger_account)
             // The account chosen for the balance can no longer take its rows
             // (a bank connection feeds it now, it was switched off, it is

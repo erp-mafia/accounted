@@ -14289,6 +14289,11 @@ const PAYMENT_FEEDS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Kontot du valde har en annan valuta än kontot hos betaltjänsten. Välj ett konto i samma valuta.',
     message_en: 'The account you chose is in another currency than the account at the payment provider. Choose an account in the same currency.',
   },
+  PAYMENT_FEED_CASH_ACCOUNT_DISABLED: {
+    httpStatus: 400,
+    message_sv: 'Kontot du valde är avstängt. Slå på det under Konton och saldo, eller välj ett annat konto.',
+    message_en: 'The account you chose is switched off. Switch it on under Accounts and balances, or choose another account.',
+  },
   PAYMENT_FEED_CASH_ACCOUNT_BANK_FED: {
     httpStatus: 400,
     message_sv: 'Kontot du valde hämtas redan från en bankkoppling. Välj ett konto som ingen bank är kopplad till.',

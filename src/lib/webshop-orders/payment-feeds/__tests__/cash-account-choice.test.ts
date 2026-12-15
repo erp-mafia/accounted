@@ -11,6 +11,8 @@ describe('feedCashAccountRefusal', () => {
 
   it('refuses another currency, a company card, an account a bank connection feeds and another provider\'s balance', () => {
     expect(feedCashAccountRefusal(account({ currency: 'EUR' }), 'SEK')).toBe('PAYMENT_FEED_CASH_ACCOUNT_CURRENCY')
+    expect(feedCashAccountRefusal(account({ enabled: false }), 'SEK')).toBe('PAYMENT_FEED_CASH_ACCOUNT_DISABLED')
+    expect(feedCashAccountRefusal(account({ enabled: true }), 'SEK')).toBeNull()
     expect(feedCashAccountRefusal(account({ kind: 'card' }), 'SEK')).toBe('PAYMENT_FEED_CASH_ACCOUNT_CARD')
     expect(feedCashAccountRefusal(account({ bank_connection_id: 'bank-1' }), 'SEK')).toBe('PAYMENT_FEED_CASH_ACCOUNT_BANK_FED')
     expect(feedCashAccountRefusal(account({ payment_provider: 'stripe' }), 'SEK')).toBe('PAYMENT_FEED_CASH_ACCOUNT_PROVIDER_BALANCE')
