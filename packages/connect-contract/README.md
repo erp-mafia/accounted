@@ -27,6 +27,7 @@ MIT so that anyone may implement either side.
 | Catalogue | `/api/connect/catalogue` | no | which provider capabilities the key may use, and the provider behind each (`CATALOGUE_OPERATIONS`) |
 | Collections | `/api/connect/collections` | per operation | onboarding, cases and their actions, reported payments and credit notes, the change feed, settlements (`COLLECTIONS_OPERATIONS`) |
 | Delivery | `/api/connect/delivery` | yes | sending an issued invoice by post, digital mailbox or e-invoice (`DELIVERY_OPERATIONS`) |
+| Payment feeds | `/api/connect/payment-feeds` | yes | a payment provider's balance transactions and its payouts to the bank, read with credentials the company creates at the provider: providers, connect, status, transactions, payouts, disconnect (`PAYMENT_FEEDS_OPERATIONS`) |
 
 Each operation table gives the method, the path under the family's base path,
 whether `X-Connector-Company` is required, and the request and response
