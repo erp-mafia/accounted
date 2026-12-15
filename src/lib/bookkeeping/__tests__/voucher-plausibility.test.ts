@@ -172,6 +172,7 @@ describe('personbilVatAboveHalf', () => {
     // A running cost on the same invoice keeps its full moms (23 §), and a motorcykel is hired like a personbil.
     expect(warning?.message_sv).toContain('(23 §)')
     expect(warning?.message_sv).toContain('inte är en personbil eller motorcykel')
+    expect(warning?.message_sv).toContain('skåpbil på högst 3 500 kg utan separat förarhytt räknas som personbil')
     expect(warning?.message_en).toContain('(21 §)')
   })
 
