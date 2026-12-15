@@ -4292,7 +4292,9 @@
     "journey_pending_invite_note": "You have a pending invitation to a company. Open the link in the invitation email to join instead.",
     "journey_fact_vat": "VAT registered",
     "journey_fact_ceased": "Deregistered",
-    "account_deletion_link": "Delete my account"
+    "account_deletion_link": "Delete my account",
+    "sign_out_switch": "Sign out and switch account",
+    "sign_out_switch_failed": "Could not sign out. Check your connection and try again."
   },
   "select_company": {
     "greeting_night": "Good night",
