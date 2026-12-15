@@ -77,7 +77,7 @@ const RISKZON_PATH = 'Inställningar > Företaget > Företagsuppgifter > Riskzon
 const STEP_SV: Partial<Record<CompanyMigrationResetBlockerCode, string>> = {
   live_bank_connections: 'koppla från banken under Inställningar > Kopplingar > Bank',
   active_integrations_or_schedules:
-    'stäng av kopplingar och automatiska körningar som fortfarande skapar data (webbshop, kassa, Skatteverket, återkommande fakturor, periodiseringar)',
+    'stäng av kopplingar och automatiska körningar som fortfarande skapar data (webbshop, kassa, betaltjänst, Skatteverket, återkommande fakturor, periodiseringar)',
   imports_in_progress: 'vänta tills pågående import är klar',
   background_work_in_progress: 'vänta tills pågående bakgrundsjobb är klara',
 }
