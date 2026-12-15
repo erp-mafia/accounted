@@ -35,7 +35,7 @@ vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
 // The attest of utlägg has its own suites (lib/salary/__tests__/expense-claim-lines.test.ts,
 // lib/supplier-invoices/__tests__/expense-claim-attest.test.ts): here no claim waits for it.
 vi.mock('@/lib/composition/payment-attest-gate', () => ({
-  PAYMENT_ATTEST_GATE: { blockedExpenseClaimIds: vi.fn(async () => new Set<string>()) },
+  PAYMENT_ATTEST_GATE: { blockedExpenseClaimIds: vi.fn(async () => new Set<string>()), expenseClaimLinksByServer: vi.fn(async () => false) },
 }))
 
 const mockUser = { id: 'user-1', email: 'test@test.se' }

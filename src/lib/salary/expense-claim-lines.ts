@@ -17,11 +17,15 @@
  * Everything that touches a draft payslip goes through the same gates as the
  * other line commands (lib/salary/payslip-lines.ts): draft only, the
  * employee must be on the run. A claim the company's attest policy holds
- * back until it is attested (PAYMENT_ATTEST_GATE) stays off the payslip.
+ * back until it is attested (PAYMENT_ATTEST_GATE) stays off the payslip, and
+ * where the policy attests utlägg the lines go in as the service role after
+ * that check: the database refuses a session that links a claim itself
+ * (guard_salary_line_expense_claim_link).
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { PAYMENT_ATTEST_GATE } from '@/lib/composition/payment-attest-gate'
+import { createServiceClient } from '@/lib/supabase/server'
 import { roundOre, sumOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { hintedRefusalCode } from '@/lib/errors/get-structured-error'
@@ -102,6 +106,11 @@ async function claimsForPayslip(
   return { ok: true, claims, awaiting: open.length - claims.length }
 }
 
+/** The claim lines' insert, held to the run being before approval, on the client that may link the claims. */
+function insertClaimLines(supabase: SupabaseClient, rows: Array<Record<string, unknown>>) {
+  return whileRunOpen(supabase.from('salary_line_items').insert(rows)).select(LINE_COLUMNS)
+}
+
 /**
  * "Lägg till öppna utlägg": one expense_reimbursement line per open claim,
  * amount and liability account copied from the claim so the booking relieves
@@ -125,6 +134,11 @@ export async function addOpenExpenseClaimsToPayslip(
   const open = await claimsForPayslip(supabase, args.companyId, args.employeeId)
   if (!open.ok) return open
   const { claims } = open
+  // Where the policy attests utlägg, the link is the server's own write,
+  // after the gate above: the database refuses a session that links a claim
+  // (guard_salary_line_expense_claim_link). The run and the employee were
+  // read on the caller's session, so the rows are the caller's company's.
+  const writer = (await PAYMENT_ATTEST_GATE.expenseClaimLinksByServer(supabase, args.companyId)) ? createServiceClient() : supabase
 
   const rows = claims.map((claim, index) => ({
     salary_run_employee_id: sre.data.id,
@@ -149,7 +163,7 @@ export async function addOpenExpenseClaimsToPayslip(
   const inClaimOrder = [...rows].sort((a, b) =>
     a.source_expense_claim_id < b.source_expense_claim_id ? -1 : a.source_expense_claim_id > b.source_expense_claim_id ? 1 : 0,
   )
-  const { data: created, error } = await whileRunOpen(supabase.from('salary_line_items').insert(inClaimOrder)).select(LINE_COLUMNS)
+  const { data: created, error } = await insertClaimLines(writer, inClaimOrder)
   if (error) {
     if ((error as { code?: string }).code === '23505') {
       return { ok: false, code: 'EXPENSE_CLAIM_ALREADY_ON_PAYSLIP' }

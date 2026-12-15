@@ -20,8 +20,12 @@ vi.mock('@/lib/salary/invalidate-calculation', async (original) => ({
 }))
 
 // The attest of utlägg (lib/supplier-invoices/expense-claim-attest.ts) has its own suite; here only what the payslip does with its answer.
-const gate = vi.hoisted(() => ({ blockedExpenseClaimIds: vi.fn() }))
+const gate = vi.hoisted(() => ({ blockedExpenseClaimIds: vi.fn(), expenseClaimLinksByServer: vi.fn() }))
 vi.mock('@/lib/composition/payment-attest-gate', () => ({ PAYMENT_ATTEST_GATE: gate }))
+
+// Where the policy attests utlägg, the claim lines are the service role's write.
+const service = vi.hoisted(() => ({ client: null as unknown }))
+vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => service.client }))
 
 const COMPANY = 'company-1'
 const RUN = 'run-1'
@@ -34,6 +38,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   reset()
   gate.blockedExpenseClaimIds.mockResolvedValue(new Set())
+  gate.expenseClaimLinksByServer.mockResolvedValue(false)
 })
 
 describe('listOpenExpenseClaimsForEmployee', () => {
@@ -151,6 +156,26 @@ describe('addOpenExpenseClaimsToPayslip', () => {
     expect(gate.blockedExpenseClaimIds).toHaveBeenCalledWith(sb, COMPANY, ['c-a', 'c-b'])
     const [rows] = findCall('salary_line_items', 'insert') as [Array<Record<string, unknown>>]
     expect(rows.map((row) => row.source_expense_claim_id)).toEqual(['c-b'])
+  })
+
+  it('links the claims as the service role where the policy attests utlägg, never on the session', async () => {
+    gate.expenseClaimLinksByServer.mockResolvedValue(true)
+    const serviceDb = createQueuedMockSupabase()
+    service.client = serviceDb.supabase
+    serviceDb.enqueue({ data: [{ id: 'li-2', source_expense_claim_id: 'c-b' }] })
+    enqueueMany([
+      { data: { id: RUN, status: 'draft' } },
+      { data: { id: 'sre-1', employee_id: EMPLOYEE } },
+      { data: [{ id: 'c-b', description: 'Tåg', expense_date: '2026-06-03', amount_sek: 1196, liability_account: '2820' }] },
+      { data: [] },
+      { data: [] },
+    ])
+    const result = await addOpenExpenseClaimsToPayslip(sb, { companyId: COMPANY, salaryRunId: RUN, employeeId: EMPLOYEE })
+    expect(result).toMatchObject({ ok: true, data: { claim_count: 1, total_sek: 1196 } })
+    expect(gate.expenseClaimLinksByServer).toHaveBeenCalledWith(sb, COMPANY)
+    expect(findCalls('salary_line_items', 'insert')).toEqual([])
+    const [rows] = serviceDb.findCall('salary_line_items', 'insert') as [Array<Record<string, unknown>>]
+    expect(rows).toEqual([expect.objectContaining({ company_id: COMPANY, salary_run_employee_id: 'sre-1', source_expense_claim_id: 'c-b' })])
   })
 
   it('adds nothing when every open claim waits for its attest, and says so', async () => {

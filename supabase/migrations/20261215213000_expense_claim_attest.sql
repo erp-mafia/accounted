@@ -20,8 +20,36 @@
 --    owed to, the amount and the company. A signed-in session registers a
 --    claim only in its own name (expense_claims_insert) and never changes
 --    them afterwards (guard_expense_claim_attest_facts).
+-- 4. A claim on a payslip line, where the policy attests utlägg: the server
+--    links it as the service role after its attest check, and a session that
+--    links one itself is refused (guard_salary_line_expense_claim_link).
 --
 -- pg-test: tests/pg/expense-claim-attest.pg.test.ts
+
+-- Every lock the changes below take, first and in short attempts (as in
+-- 20261211063040), so no statement upgrades a lock it already holds and a
+-- busy table is waited for without queueing every reader behind it. The
+-- limit is set back once the locks are held.
+DO $$
+DECLARE
+  v_lock_timeout text := current_setting('lock_timeout');
+BEGIN
+  PERFORM set_config('lock_timeout', '500ms', true);
+  FOR attempt IN 1..20 LOOP
+    BEGIN
+      LOCK TABLE public.expense_claims, public.company_attest_policies IN ACCESS EXCLUSIVE MODE;
+      LOCK TABLE public.salary_line_items, public.companies IN SHARE ROW EXCLUSIVE MODE;
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN
+      IF attempt = 20 THEN
+        RAISE;
+      END IF;
+      PERFORM pg_sleep(1);
+    END;
+  END LOOP;
+  PERFORM set_config('lock_timeout', v_lock_timeout, true);
+END;
+$$;
 
 -- 1. The switch -----------------------------------------------------------------
 
@@ -144,8 +172,6 @@ REVOKE ALL ON FUNCTION public.guard_expense_claim_attest_facts() FROM PUBLIC, an
 COMMENT ON FUNCTION public.guard_expense_claim_attest_facts() IS
   'Refuses a session (authenticated, anon) that changes an expense claim''s user_id, employee_id, amount_sek or company_id: the attest of utlägg reads them from the claim.';
 
--- The foreign key of expense_claim_attestations (section 2) already holds the
--- lock on expense_claims that a trigger needs, in this same transaction.
 CREATE TRIGGER guard_expense_claim_attest_facts
   BEFORE UPDATE OF user_id, employee_id, amount_sek, company_id ON public.expense_claims
   FOR EACH ROW
@@ -154,3 +180,52 @@ CREATE TRIGGER guard_expense_claim_attest_facts
         OR NEW.amount_sek IS DISTINCT FROM OLD.amount_sek
         OR NEW.company_id IS DISTINCT FROM OLD.company_id)
   EXECUTE FUNCTION public.guard_expense_claim_attest_facts();
+
+-- 4. A claim on a payslip line ---------------------------------------------------
+--
+-- "Lägg till utlägg" puts a claim on a payslip only after the attest gate
+-- (lib/salary/expense-claim-lines.ts). Where the policy and its switch for
+-- utlägg are on, it writes the line as the service role
+-- (PAYMENT_ATTEST_GATE.expenseClaimLinksByServer reads the same two
+-- columns), and a session that sets or moves a line's source_expense_claim_id
+-- is refused. Clearing a link stays open, and so does every other line. Where
+-- the switch is off, as for every company until it is turned on, nothing
+-- changes: the code served before this migration keeps writing as it did.
+--
+-- SECURITY INVOKER, as guard_expense_claim_attest_facts: current_user is the
+-- role that wrote the row. A session reads its own company's policy under
+-- RLS, the company it writes the line for.
+CREATE FUNCTION public.guard_salary_line_expense_claim_link()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path TO ''
+AS $$
+BEGIN
+  IF current_user NOT IN ('authenticated', 'anon') THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'UPDATE' AND NEW.source_expense_claim_id IS NOT DISTINCT FROM OLD.source_expense_claim_id THEN
+    RETURN NEW;
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.company_attest_policies p
+     WHERE p.company_id = NEW.company_id AND p.enabled AND p.expense_claims
+  ) THEN
+    RAISE EXCEPTION 'Ett utlägg läggs på lönen med Lägg till utlägg, som först ser att det är attesterat.'
+      USING ERRCODE = '42501',
+            DETAIL = format('salary line %s: source_expense_claim_id is written by the server where the attest policy attests utlägg', NEW.id);
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.guard_salary_line_expense_claim_link() FROM PUBLIC, anon, authenticated, service_role;
+
+COMMENT ON FUNCTION public.guard_salary_line_expense_claim_link() IS
+  'Refuses a session (authenticated, anon) that links an expense claim to a payslip line where the company''s attest policy attests utlägg: the server links it as the service role after its attest check.';
+
+CREATE TRIGGER guard_salary_line_expense_claim_link
+  BEFORE INSERT OR UPDATE OF source_expense_claim_id ON public.salary_line_items
+  FOR EACH ROW
+  WHEN (NEW.source_expense_claim_id IS NOT NULL)
+  EXECUTE FUNCTION public.guard_salary_line_expense_claim_link();

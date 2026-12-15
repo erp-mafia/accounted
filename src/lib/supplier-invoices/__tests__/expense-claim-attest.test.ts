@@ -21,6 +21,7 @@ import {
   expenseClaimPolicy,
   loadAttestBlockedExpenseClaimIds,
   loadCompanyAttestsExpenseClaims,
+  loadExpenseClaimSwitchOn,
   withExpenseClaimAttest,
 } from '../expense-claim-attest'
 
@@ -125,6 +126,16 @@ describe('loadCompanyAttestsExpenseClaims', () => {
   it('throws when it cannot read the policy, so no payment reads "no attest" from an error', async () => {
     policyRead.loadAttestPolicy.mockRejectedValue(new Error('read failed'))
     await expect(loadCompanyAttestsExpenseClaims(sessionWith({}), 'company-1')).rejects.toThrow('read failed')
+  })
+})
+
+describe('loadExpenseClaimSwitchOn', () => {
+  it('is the policy and its switch, whatever the accounting method', async () => {
+    expect(await loadExpenseClaimSwitchOn(sessionWith({ method: 'cash' }), 'company-1')).toBe(true)
+    policyRead.loadAttestPolicy.mockResolvedValue({ ...POLICY, expense_claims: false })
+    expect(await loadExpenseClaimSwitchOn(sessionWith({}), 'company-1')).toBe(false)
+    policyRead.loadAttestPolicy.mockResolvedValue({ ...POLICY, enabled: false })
+    expect(await loadExpenseClaimSwitchOn(sessionWith({}), 'company-1')).toBe(false)
   })
 })
 

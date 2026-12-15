@@ -287,6 +287,18 @@ export async function loadCompanyAttestsExpenseClaims(supabase: SupabaseClient, 
 }
 
 /**
+ * True where the company's attest policy is on with its switch for utlägg,
+ * whatever the accounting method: a claim then reaches a payslip line only
+ * through the server's own write, as the service role
+ * (guard_salary_line_expense_claim_link, migration 20261215213000, reads the
+ * same two columns). Throws on a failed read.
+ */
+export async function loadExpenseClaimSwitchOn(supabase: SupabaseClient, companyId: string): Promise<boolean> {
+  const policy = await loadAttestPolicy(supabase, companyId)
+  return policy.enabled && policy.expense_claims === true
+}
+
+/**
  * The registered claims among `claimIds` that a payout must leave out: the
  * policy requires attest for them and it has not been given. Empty when the
  * company does not attest utlägg; a claim not found is not in it. Throws when

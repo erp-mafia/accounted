@@ -15,7 +15,10 @@
  *   7. the facts the attest reads from a claim hold: a session registers a
  *      claim only in its own name (expense_claims_insert) and never changes
  *      who registered it, who it is owed to, the amount or the company
- *      (guard_expense_claim_attest_facts); the service role can.
+ *      (guard_expense_claim_attest_facts); the service role can;
+ *   8. where the policy attests utlägg, a session never links a claim to a
+ *      payslip line (guard_salary_line_expense_claim_link): the server does,
+ *      as the service role, after its attest check.
  *
  * The rules that decide who may attest are TypeScript
  * (lib/supplier-invoices/expense-claim-attest.ts) and tested there.
@@ -258,5 +261,85 @@ describe('expense claim attest: the facts the attest reads from a claim', () => 
     expect(
       await failure(() => runAsServiceRole((client) => client.query('UPDATE public.expense_claims SET amount_sek = 2600 WHERE id = $1', [claim]))),
     ).toBeNull()
+  })
+})
+
+describe('expense claim attest: a claim on a payslip line', () => {
+  let employeeSeq = 0
+
+  async function payslipWorld() {
+    const { userId, companyId } = await seedCompany()
+    const { rows: employee } = await getPool().query<{ id: string }>(
+      `INSERT INTO public.employees
+         (company_id, user_id, first_name, last_name, personnummer, personnummer_last4,
+          employment_type, employment_start, employment_degree, salary_type)
+       VALUES ($1, $2, 'Anna', 'Anställd', $3, '1234', 'employee', '2026-01-01', 100, 'monthly')
+       RETURNING id`,
+      [companyId, userId, `19900101${2000 + employeeSeq++}`],
+    )
+    const employeeId = employee[0].id
+    const claim = async () => {
+      const id = randomUUID()
+      await getPool().query(
+        `INSERT INTO public.expense_claims
+           (id, company_id, user_id, employee_id, claimant_name, description, expense_date,
+            amount_sek, vat_sek, expense_account, liability_account, status)
+         VALUES ($1, $2, $3, $4, 'Anna Anställd', 'Kabel', '2026-06-10', 2500, 0, '5410', '2820', 'registered')`,
+        [id, companyId, userId, employeeId],
+      )
+      return id
+    }
+    const runId = randomUUID()
+    await getPool().query(
+      `INSERT INTO public.salary_runs (id, company_id, user_id, period_year, period_month, payment_date, status)
+       VALUES ($1, $2, $3, 2026, 6, '2026-06-25', 'draft')`,
+      [runId, companyId, userId],
+    )
+    const { rows: sre } = await getPool().query<{ id: string }>(
+      `INSERT INTO public.salary_run_employees
+         (salary_run_id, employee_id, company_id, employment_degree, monthly_salary, salary_type)
+       VALUES ($1, $2, $3, 100, 30000, 'monthly')
+       RETURNING id`,
+      [runId, employeeId, companyId],
+    )
+    await getPool().query(
+      `INSERT INTO public.company_attest_policies (company_id, enabled, attesters, updated_by, expense_claims)
+       VALUES ($1, true, $2::uuid[], $3, true)`,
+      [companyId, [userId], userId],
+    )
+    return { userId, companyId, sreId: sre[0].id, claim }
+  }
+
+  const LINE_INSERT = `INSERT INTO public.salary_line_items
+      (salary_run_employee_id, company_id, item_type, description, amount,
+       is_taxable, is_avgift_basis, is_vacation_basis, account_number, source_expense_claim_id)
+    VALUES ($1, $2, 'expense_reimbursement', 'Utlägg: Kabel', 2500, false, false, false, '2820', $3)
+    RETURNING id`
+
+  it('is linked by the server, never by a session, where the policy attests utlägg', async () => {
+    const w = await payslipWorld()
+    const first = await w.claim()
+    const second = await w.claim()
+    const asSession = (claimId: string | null) =>
+      failure(() => withUserContext(w.userId, (client) => client.query(LINE_INSERT, [w.sreId, w.companyId, claimId])))
+
+    expect(await asSession(first)).toBe('42501')
+    // Every other line stays the session's to write.
+    expect(await asSession(null)).toBeNull()
+    // A line written without a claim cannot be given one afterwards either.
+    const { rows: plain } = await getPool().query<{ id: string }>(LINE_INSERT, [w.sreId, w.companyId, null])
+    expect(
+      await failure(() =>
+        withUserContext(w.userId, (client) =>
+          client.query('UPDATE public.salary_line_items SET source_expense_claim_id = $2 WHERE id = $1', [plain[0].id, first]),
+        ),
+      ),
+    ).toBe('42501')
+    // The server's own write, after its attest check.
+    expect(await failure(() => runAsServiceRole((client) => client.query(LINE_INSERT, [w.sreId, w.companyId, first])))).toBeNull()
+
+    // With the switch off, nothing changes for a session.
+    await getPool().query('UPDATE public.company_attest_policies SET expense_claims = false WHERE company_id = $1', [w.companyId])
+    expect(await asSession(second)).toBeNull()
   })
 })

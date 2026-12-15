@@ -16,7 +16,11 @@
  */
 import type { PaymentAttestGate } from '@/lib/payments/attest-gate'
 import { loadAttestBlockedInvoiceIds, loadCompanyAttestsSupplierInvoices } from '@/lib/supplier-invoices/attest-policy-read'
-import { loadAttestBlockedExpenseClaimIds, loadCompanyAttestsExpenseClaims } from '@/lib/supplier-invoices/expense-claim-attest'
+import {
+  loadAttestBlockedExpenseClaimIds,
+  loadCompanyAttestsExpenseClaims,
+  loadExpenseClaimSwitchOn,
+} from '@/lib/supplier-invoices/expense-claim-attest'
 
 export const PAYMENT_ATTEST_GATE: PaymentAttestGate = Object.freeze<PaymentAttestGate>({
   id: 'supplier-invoice-attest-policy',
@@ -25,4 +29,5 @@ export const PAYMENT_ATTEST_GATE: PaymentAttestGate = Object.freeze<PaymentAttes
   attestsSupplierInvoices: (supabase, companyId) => loadCompanyAttestsSupplierInvoices(supabase, companyId),
   attestsExpenseClaims: (supabase, companyId) => loadCompanyAttestsExpenseClaims(supabase, companyId),
   blockedExpenseClaimIds: (supabase, companyId, claimIds) => loadAttestBlockedExpenseClaimIds(supabase, companyId, claimIds),
+  expenseClaimLinksByServer: (supabase, companyId) => loadExpenseClaimSwitchOn(supabase, companyId),
 })

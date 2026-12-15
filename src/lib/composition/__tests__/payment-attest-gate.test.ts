@@ -20,7 +20,11 @@ vi.mock('@/lib/supplier-invoices/attest-policy-read', () => ({
   loadAttestBlockedInvoiceIds: leaf.loadAttestBlockedInvoiceIds,
   loadCompanyAttestsSupplierInvoices: leaf.loadCompanyAttestsSupplierInvoices,
 }))
-const claimLeaf = vi.hoisted(() => ({ loadAttestBlockedExpenseClaimIds: vi.fn(), loadCompanyAttestsExpenseClaims: vi.fn() }))
+const claimLeaf = vi.hoisted(() => ({
+  loadAttestBlockedExpenseClaimIds: vi.fn(),
+  loadCompanyAttestsExpenseClaims: vi.fn(),
+  loadExpenseClaimSwitchOn: vi.fn(),
+}))
 vi.mock('@/lib/supplier-invoices/expense-claim-attest', () => claimLeaf)
 
 import { PAYMENT_ATTEST_GATE } from '../payment-attest-gate'
@@ -38,6 +42,7 @@ describe('PAYMENT_ATTEST_GATE', () => {
     leaf.loadCompanyAttestsSupplierInvoices.mockReset()
     claimLeaf.loadAttestBlockedExpenseClaimIds.mockReset()
     claimLeaf.loadCompanyAttestsExpenseClaims.mockReset()
+    claimLeaf.loadExpenseClaimSwitchOn.mockReset()
   })
 
   it('is the supplier invoice attest policy, owned by the module of its leaf, and frozen', () => {
@@ -80,6 +85,9 @@ describe('PAYMENT_ATTEST_GATE', () => {
 
     await expect(PAYMENT_ATTEST_GATE.attestsExpenseClaims(supabase, 'company-1')).resolves.toBe(true)
     await expect(PAYMENT_ATTEST_GATE.blockedExpenseClaimIds(supabase, 'company-1', ids)).resolves.toBe(waiting)
+    claimLeaf.loadExpenseClaimSwitchOn.mockResolvedValue(true)
+    await expect(PAYMENT_ATTEST_GATE.expenseClaimLinksByServer(supabase, 'company-1')).resolves.toBe(true)
+    expect(claimLeaf.loadExpenseClaimSwitchOn).toHaveBeenCalledWith(supabase, 'company-1')
     expect(claimLeaf.loadCompanyAttestsExpenseClaims).toHaveBeenCalledWith(supabase, 'company-1')
     expect(claimLeaf.loadAttestBlockedExpenseClaimIds).toHaveBeenCalledWith(supabase, 'company-1', ids)
     expect(leaf.loadAttestBlockedInvoiceIds).not.toHaveBeenCalled()

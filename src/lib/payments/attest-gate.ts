@@ -48,4 +48,11 @@ export interface PaymentAttestGate {
    * utlägg. Throws when it cannot tell.
    */
   blockedExpenseClaimIds(supabase: SupabaseClient, companyId: string, claimIds: readonly string[]): Promise<Set<string>>
+  /**
+   * True where the policy and its switch for utlägg are on, whatever the
+   * accounting method: a claim then goes on a payslip line only through the
+   * server's own write (the service role), which the database holds to.
+   * Throws on a failed read.
+   */
+  expenseClaimLinksByServer(supabase: SupabaseClient, companyId: string): Promise<boolean>
 }
