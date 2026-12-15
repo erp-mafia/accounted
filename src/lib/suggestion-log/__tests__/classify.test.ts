@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { accountProposal, type BookingProposal } from '@/lib/bookkeeping/proposal'
 import { businessAccountOfLines, classifyBankLineDecision, type BankLineFinal } from '../classify'
 import { businessAccountsOfLines } from '../business-account'
+import { finalFromLines } from '../record'
 
 const assistant = accountProposal({
   id: 'assistant:tx-1',
@@ -281,7 +282,7 @@ describe('a suggestion graded against the posted lines of a booking', () => {
   const gradedOn = (proposal: BookingProposal, lines: BankLineFinal['lines'], ledgers?: string[]) =>
     classifyBankLineDecision({
       proposals: [proposal],
-      final: final({ account: businessAccountOfLines(lines, ledgers), vat_treatment: null, lines }),
+      final: finalFromLines('je-1', lines, ledgers),
     }).suggestions[0].matches_final
 
   it('is right when the cost account of a reverse-charge purchase is the one it proposed', () => {
@@ -299,6 +300,11 @@ describe('a suggestion graded against the posted lines of a booking', () => {
     ]
     expect(gradedOn(software, lines)).toBe(true)
     expect(gradedOn(software, lines.map((l) => (l.account === '5420' ? { ...l, account: '6540' } : l)))).toBe(false)
+    const withSwedishMoms = accountProposal({
+      id: 'assistant:tx-1', source: 'assistant', account: '5420', label: 'Programvaror',
+      category: 'expense_software', vat_treatment: 'standard_25', amount: -500,
+    })
+    expect(gradedOn(withSwedishMoms, lines)).toBe(false)
   })
 
   it('is right when a proposed transfer was booked to the ledger it named, money out and money in', () => {

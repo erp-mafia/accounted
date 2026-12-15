@@ -70,7 +70,7 @@ function isMomsAccount(account: string): boolean {
 }
 
 /** Both legs of a reverse-charge basis pair, with the fiktiv moms they are the basis of. */
-function carriesBasisPair(lines: ReadonlyArray<{ account: string }>): boolean {
+export function carriesBasisPair(lines: ReadonlyArray<{ account: string }>): boolean {
   return (
     lines.some((l) => isReverseChargeVatAccount(l.account)) &&
     lines.some((l) => isReverseChargeBasisAccount(l.account)) &&
