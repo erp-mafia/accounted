@@ -21847,6 +21847,7 @@
     "health_rate_limited": "betaltjänsten ber oss vänta en stund",
     "health_account_unknown": "ett konto hos betaltjänsten finns inte längre",
     "health_store_failed": "det hämtade kunde inte sparas",
+    "health_window_unfinished": "en period hos betaltjänsten blir inte färdighämtad, den svarar gång på gång att det finns mer",
     "health_no_owner": "ingen medlem i företaget kan stå för raderna",
     "health_other": "okänt fel ({code})",
     "health_state_action": "Behöver åtgärd: {reason}",

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { PAYMENT_FEEDS_MAX_WINDOW_DAYS, type PaymentFeedPayout } from '@accounted/connect-contract'
+import { PAYMENT_FEEDS_MAX_WINDOW_DAYS, type PaymentFeedKind, type PaymentFeedPayout } from '@accounted/connect-contract'
 import { lockDateFloorOf } from '@/lib/bookkeeping/accruals/service'
 import { connectionFailureHealth, type ConnectionFailure } from '@/lib/connect/instance/failure-health'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
@@ -55,6 +55,15 @@ import { connectionAccounts, connectionFeeds, type PaymentFeedAccountRow, type P
  * read again is found by its stored key and skipped, a payout read again is
  * the same row. A window counts as read only once every row of it is stored.
  *
+ * A run makes at most MAX_CALLS reads through Connect. A window it cannot
+ * finish within that is kept as it stands, with the cursor Connect named for
+ * its next page, and the next run goes on from there instead of from page
+ * one. A run that stopped on its budget is followed by one that reads the
+ * other balances and the payouts first, so one long reading never keeps the
+ * rest waiting. A window that is still unfinished after
+ * MAX_RESUMED_RUNS runs have gone on with it shows on the connection as
+ * degraded: a service that keeps answering "more" is seen, not waited on.
+ *
  * Nothing here books anything. Writes use the service role: members only
  * read these tables.
  */
@@ -80,6 +89,13 @@ const ACTION_REQUIRED_RETRY_MS = 6 * 60 * 60 * 1000
 const FAILURES_UNTIL_ACTION = 6
 /** Reads through Connect one run makes at most; the next run takes the rest. */
 const MAX_CALLS = 40
+/**
+ * Runs that may go on with one unfinished window before the connection says
+ * so. Twelve runs of MAX_CALLS pages are 480 pages of one window, two hours
+ * of the cron's ticks: more than a window of 31 days holds at any provider
+ * this reads, so past it the service is more likely repeating itself.
+ */
+export const MAX_RESUMED_RUNS = 12
 /** How long a read settlement report is remembered, so the overlap does not import it again. */
 const REPORT_MEMORY_DAYS = 45
 
@@ -90,6 +106,8 @@ const SETTLEMENT_REPORT_PLATFORM: PaymentFeedPayoutPlatform = 'kustom'
 export const PAYMENT_FEED_STORE_FAILED = 'PAYMENT_FEED_STORE_FAILED'
 /** No member of the company is left to own the rows the feed stores. */
 export const PAYMENT_FEED_NO_OWNER = 'PAYMENT_FEED_NO_OWNER'
+/** A window is still unfinished after MAX_RESUMED_RUNS runs went on with it. The reading goes on; the connection shows it. */
+export const PAYMENT_FEED_WINDOW_UNFINISHED = 'PAYMENT_FEED_WINDOW_UNFINISHED'
 
 /**
  * Refusals that concern one balance or one feed, never the connection: the
@@ -107,12 +125,39 @@ export interface PaymentFeedCursor {
   through: string
 }
 
+/** One thing a run reads: a balance's rows, or the payouts. */
+export interface PaymentFeedUnit {
+  feed: PaymentFeedKind
+  /** The balance; null for the payouts. */
+  ref: string | null
+}
+
+/**
+ * A window a run began and could not finish within its budget: where it
+ * stands, so the next run goes on with it instead of reading it from page
+ * one.
+ */
+export interface PaymentFeedOpenWindow extends PaymentFeedUnit {
+  /** The feed's first day when the window was begun. */
+  from: string
+  dateFrom: string
+  dateTo: string
+  /** Connect's nextCursor after the last page that was stored. */
+  cursor: string
+  /** Runs that went on with the window and still did not finish it. */
+  resumed: number
+}
+
 /** payment_feed_connections.cursors: machine state, written by the run that holds the lease. */
 export interface PaymentFeedCursors {
   transactions: Array<PaymentFeedCursor & { ref: string }>
   payouts: PaymentFeedCursor | null
   /** The settlement reports read lately, by payout reference. */
   reports: Array<{ reference: string; sha256: string; payout_date: string }>
+  /** The unfinished windows, at most one per balance and one for the payouts. */
+  open: PaymentFeedOpenWindow[]
+  /** Where the last run stopped on its budget; null after a run that read all it set out to. The next run reads the others first. */
+  stopped_in: PaymentFeedUnit | null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -125,6 +170,26 @@ function cursorOf(value: unknown): PaymentFeedCursor | null {
   if (typeof from !== 'string' || typeof through !== 'string' || !isSaneDateString(from) || !isSaneDateString(through)) return null
   return { from, through }
 }
+
+function unitOf(value: unknown): PaymentFeedUnit | null {
+  if (!isRecord(value)) return null
+  const { feed, ref } = value
+  if (feed === 'transactions' && typeof ref === 'string') return { feed, ref }
+  if (feed === 'payouts' && (ref === null || ref === undefined)) return { feed, ref: null }
+  return null
+}
+
+function openWindowOf(value: unknown): PaymentFeedOpenWindow | null {
+  const unit = unitOf(value)
+  if (!unit || !isRecord(value)) return null
+  const { from, dateFrom, dateTo, cursor, resumed } = value
+  if (typeof from !== 'string' || typeof dateFrom !== 'string' || typeof dateTo !== 'string') return null
+  if (!isSaneDateString(from) || !isSaneDateString(dateFrom) || !isSaneDateString(dateTo)) return null
+  if (typeof cursor !== 'string' || cursor === '') return null
+  return { ...unit, from, dateFrom, dateTo, cursor, resumed: typeof resumed === 'number' && Number.isInteger(resumed) && resumed >= 0 ? resumed : 0 }
+}
+
+const sameUnit = (a: PaymentFeedUnit, b: PaymentFeedUnit): boolean => a.feed === b.feed && a.ref === b.ref
 
 /** The stored cursors; anything that does not read as a cursor is as if nothing was read. */
 export function resolvePaymentFeedCursors(stored: unknown): PaymentFeedCursors {
@@ -146,7 +211,23 @@ export function resolvePaymentFeedCursors(stored: unknown): PaymentFeedCursors {
       reports.push({ reference: entry.reference, sha256: entry.sha256, payout_date: entry.payout_date })
     }
   }
-  return { transactions, payouts: cursorOf(source.payouts), reports }
+  const open: PaymentFeedOpenWindow[] = []
+  for (const entry of Array.isArray(source.open) ? source.open : []) {
+    const window = openWindowOf(entry)
+    // One per unit: a second entry for the same balance is not a state the run writes.
+    if (window && !open.some((kept) => sameUnit(kept, window))) open.push(window)
+  }
+  return { transactions, payouts: cursorOf(source.payouts), reports, open, stopped_in: unitOf(source.stopped_in) }
+}
+
+/**
+ * The order a run reads its units in: as given, or, after a run that stopped
+ * on its budget, starting with the unit after the one it stopped in, which
+ * then comes last. Every unit gets its turn at the head of a run.
+ */
+export function unitsInTurn<U extends PaymentFeedUnit>(units: readonly U[], stoppedIn: PaymentFeedUnit | null): U[] {
+  const at = stoppedIn ? units.findIndex((unit) => sameUnit(unit, stoppedIn)) : -1
+  return at < 0 ? [...units] : [...units.slice(at + 1), ...units.slice(0, at + 1)]
 }
 
 /**
@@ -161,9 +242,15 @@ export function feedStartDay(firstDay: string, cursor: PaymentFeedCursor | null)
   return overlapStart > firstDay ? overlapStart : firstDay
 }
 
+/** The days one read through Connect asks for, both included. */
+export interface FeedWindow {
+  dateFrom: string
+  dateTo: string
+}
+
 /** The windows from `start` through `today`, oldest first, each at most the contract's longest window. */
-export function feedWindows(start: string, today: string): Array<{ dateFrom: string; dateTo: string }> {
-  const windows: Array<{ dateFrom: string; dateTo: string }> = []
+export function feedWindows(start: string, today: string): FeedWindow[] {
+  const windows: FeedWindow[] = []
   for (let dateFrom = start; dateFrom <= today; ) {
     const last = addDaysIso(dateFrom, PAYMENT_FEEDS_MAX_WINDOW_DAYS - 1)
     const dateTo = last < today ? last : today
@@ -210,6 +297,8 @@ export interface PaymentFeedSyncResult {
   retryable?: boolean
   /** The time budget or the call budget stopped the run; the next run takes the rest. */
   stoppedEarly?: boolean
+  /** What a run that did not fail still leaves for a person to see: the health it sets and the code behind it. */
+  attention?: { health: 'degraded' | 'action_required'; code: string }
 }
 
 /** Archives the raw pages of one answer; answers with each page's document id, null where a page was not archived. */
@@ -241,6 +330,17 @@ export interface PaymentFeedSyncOptions {
 
 /** A problem that ends the run or is noted on it, in the shape the failure policy reads. */
 type RunFailure = ConnectionFailure & { status?: number | null }
+
+/** One unit as a run reads it: where it starts, and how one page of a window is read and stored. */
+interface UnitPlan extends PaymentFeedUnit {
+  /** The feed's first day: the chosen one, held to the lock date. */
+  firstDay: string
+  /** The first day this run reads when it has no unfinished window to go on with. */
+  startDay: string
+  readPage: (window: FeedWindow, pageCursor: string | null) => Promise<{ more: boolean; nextCursor: string | null }>
+  /** The window is read to its end. */
+  windowRead: (window: FeedWindow) => void
+}
 
 class StoreFailure extends Error {
   readonly name = 'PaymentFeedStoreFailure'
@@ -423,7 +523,9 @@ export async function syncPaymentFeedConnection(
     return true
   }
 
-  const run: { failure: RunFailure | null } = { failure: null }
+  const run: { failure: RunFailure | null; stoppedIn: PaymentFeedUnit | null } = { failure: null, stoppedIn: null }
+  /** What a run that did not fail still leaves for a person to see. */
+  const notes: Array<{ health: 'degraded' | 'action_required'; code: string }> = []
   /** A refusal of one balance or one feed: noted, and the run goes on. Anything else ends the run. */
   const noteOrThrow = (err: unknown): void => {
     if (err instanceof PaymentFeedsConnectError && UNIT_REFUSAL_CODES.has(err.code)) {
@@ -431,6 +533,65 @@ export async function syncPaymentFeedConnection(
       return
     }
     throw err
+  }
+
+  /**
+   * Reads one unit: first the window an earlier run left unfinished, from
+   * the page it stopped before, then the windows from there (or from the
+   * unit's start day) through today. Stops where the budget ends, leaving the
+   * window it was in as it stands.
+   */
+  const readUnit = async (unit: UnitPlan): Promise<void> => {
+    const isThisUnit = (entry: PaymentFeedUnit): boolean => sameUnit(entry, unit)
+    const left = cursors.open.find(isThisUnit) ?? null
+    // Gone on with only while this run would still read it: not once the
+    // first day has moved past it, nor once the reading starts over from an
+    // earlier day than the one it began from.
+    const unfinished = left && left.dateTo >= unit.firstDay && unit.firstDay >= left.from ? left : null
+    if (left && !unfinished) cursors.open = cursors.open.filter((entry) => !isThisUnit(entry))
+
+    /** True when the window was read to its end; false when the budget stopped it. */
+    const readWindow = async (window: FeedWindow, firstCursor: string | null, resumed: number): Promise<boolean> => {
+      let pageCursor = firstCursor
+      for (;;) {
+        if (!mayRead()) {
+          run.stoppedIn = { feed: unit.feed, ref: unit.ref }
+          return false
+        }
+        await holdLease()
+        calls += 1
+        const page = await unit.readPage(window, pageCursor)
+        if (!page.more) break
+        // No cursor, or the one just sent: going on would read the same page for ever.
+        if (!page.nextCursor || page.nextCursor === pageCursor) {
+          throw new PaymentFeedsConnectError('Connect said more waits but named no new cursor', {
+            code: PAYMENT_FEEDS_CONNECT_PROTOCOL_ERROR,
+            retryable: false,
+          })
+        }
+        pageCursor = page.nextCursor
+        // The page is stored: the window stands here, whatever stops the run next.
+        cursors.open = [
+          ...cursors.open.filter((entry) => !isThisUnit(entry)),
+          { feed: unit.feed, ref: unit.ref, from: unit.firstDay, dateFrom: window.dateFrom, dateTo: window.dateTo, cursor: pageCursor, resumed },
+        ]
+        await saveProgress()
+      }
+      cursors.open = cursors.open.filter((entry) => !isThisUnit(entry))
+      unit.windowRead(window)
+      await saveProgress()
+      return true
+    }
+
+    let start = unit.startDay
+    if (unfinished) {
+      const finished = await readWindow({ dateFrom: unfinished.dateFrom, dateTo: unfinished.dateTo }, unfinished.cursor, unfinished.resumed + 1)
+      if (!finished) return
+      start = addDaysIso(unfinished.dateTo, 1)
+    }
+    for (const window of feedWindows(start, today)) {
+      if (!(await readWindow(window, null, 0))) return
+    }
   }
 
   try {
@@ -443,6 +604,8 @@ export async function syncPaymentFeedConnection(
     const bookableFrom = await firstBookableDay(admin, companyId)
     /** A feed's first day: the chosen one, held to the first day the lock date leaves open. */
     const heldToLock = (day: string): string => (bookableFrom !== null && bookableFrom > day ? bookableFrom : day)
+
+    const units: UnitPlan[] = []
 
     if (feeds.includes('transactions')) {
       const archive = options.archive ?? (await import('./archive')).archivePaymentFeedPages
@@ -459,84 +622,69 @@ export async function syncPaymentFeedConnection(
         }
         result.transactions.accounts += 1
         const firstDay = heldToLock(setting.sync_from ?? connectedDay)
-        const stored = cursors.transactions.find((entry) => entry.ref === account.ref) ?? null
-        try {
-          for (const window of feedWindows(feedStartDay(firstDay, stored), today)) {
-            let pageCursor: string | null = null
-            let complete = false
-            while (mayRead()) {
-              await holdLease()
-              calls += 1
-              const answer = await fetchPaymentFeedTransactions(
-                companyId,
-                handle,
-                { accountRef: account.ref, dateFrom: window.dateFrom, dateTo: window.dateTo, ...(pageCursor ? { cursor: pageCursor } : {}) },
-                options.connect,
-              )
-              const archivedPageIds = await archive({
-                admin,
-                companyId,
-                userId,
-                connectionId,
+        const read = cursors.transactions.find((entry) => entry.ref === account.ref) ?? null
+        units.push({
+          feed: 'transactions',
+          ref: account.ref,
+          firstDay,
+          startDay: feedStartDay(firstDay, read),
+          readPage: async (window, pageCursor) => {
+            const answer = await fetchPaymentFeedTransactions(
+              companyId,
+              handle,
+              { accountRef: account.ref, dateFrom: window.dateFrom, dateTo: window.dateTo, ...(pageCursor ? { cursor: pageCursor } : {}) },
+              options.connect,
+            )
+            const archivedPageIds = await archive({
+              admin,
+              companyId,
+              userId,
+              connectionId,
+              provider: connection.provider,
+              accountRef: account.ref,
+              pages: answer.rawPages,
+              now,
+              log,
+            })
+            const rows = answer.transactions.map((tx) =>
+              mapPaymentFeedTransaction(tx, {
                 provider: connection.provider,
+                merchantRef: connection.merchant_ref,
                 accountRef: account.ref,
-                pages: answer.rawPages,
-                now,
-                log,
+                archivedPageIds,
+              }),
+            )
+            // A cash account has one currency: a row in another is never inserted there.
+            const inCurrency = rows.filter((row) => row.currency === cash.currency)
+            result.transactions.otherCurrency += rows.length - inCurrency.length
+            result.transactions.skippedPending += answer.skippedPending
+            if (inCurrency.length > 0) {
+              const ingested = await ingest(admin, companyId, userId, inCurrency, {
+                settlementAccount: cash.ledger_account,
+                settlementCashAccountId: cash.id,
+                skipAutoCategorization: true,
+                stableExternalIds: true,
               })
-              const rows = answer.transactions.map((tx) =>
-                mapPaymentFeedTransaction(tx, {
-                  provider: connection.provider,
-                  merchantRef: connection.merchant_ref,
-                  accountRef: account.ref,
-                  archivedPageIds,
-                }),
-              )
-              // A cash account has one currency: a row in another is never inserted there.
-              const inCurrency = rows.filter((row) => row.currency === cash.currency)
-              result.transactions.otherCurrency += rows.length - inCurrency.length
-              result.transactions.skippedPending += answer.skippedPending
-              if (inCurrency.length > 0) {
-                const ingested = await ingest(admin, companyId, userId, inCurrency, {
-                  settlementAccount: cash.ledger_account,
-                  settlementCashAccountId: cash.id,
-                  skipAutoCategorization: true,
-                  stableExternalIds: true,
-                })
-                result.transactions.imported += ingested.imported
-                result.transactions.duplicates += ingested.duplicates
-                result.transactions.errors += ingested.errors
-                // A row that was not stored keeps its window unread: the next run reads it again.
-                if (ingested.errors > 0) throw new StoreFailure(`${ingested.errors} payment feed rows were not stored`)
-              }
-              if (!answer.more) {
-                complete = true
-                break
-              }
-              if (!answer.nextCursor) {
-                throw new PaymentFeedsConnectError('Connect said more rows wait but named no cursor', {
-                  code: PAYMENT_FEEDS_CONNECT_PROTOCOL_ERROR,
-                  retryable: false,
-                })
-              }
-              pageCursor = answer.nextCursor
+              result.transactions.imported += ingested.imported
+              result.transactions.duplicates += ingested.duplicates
+              result.transactions.errors += ingested.errors
+              // A row that was not stored keeps its page unread: the next run reads it again.
+              if (ingested.errors > 0) throw new StoreFailure(`${ingested.errors} payment feed rows were not stored`)
             }
-            if (!complete) break
-            const read = { ref: account.ref, from: firstDay, through: window.dateTo }
-            cursors.transactions = [...cursors.transactions.filter((entry) => entry.ref !== account.ref), read]
-            await saveProgress()
-          }
-        } catch (err) {
-          noteOrThrow(err)
-        }
-        if (result.stoppedEarly) break
+            return { more: answer.more, nextCursor: answer.nextCursor }
+          },
+          windowRead: (window) => {
+            const done = { ref: account.ref, from: firstDay, through: window.dateTo }
+            cursors.transactions = [...cursors.transactions.filter((entry) => entry.ref !== account.ref), done]
+          },
+        })
       }
     }
 
-    if (feeds.includes('payouts') && !result.stoppedEarly) {
+    const issues = new Set<string>()
+    if (feeds.includes('payouts')) {
       const firstDay = heldToLock(settings.payouts_from ?? connectedDay)
       const context = { provider: connection.provider, merchantRef: connection.merchant_ref }
-      const issues = new Set<string>()
       const readReport = async (payout: PaymentFeedPayout): Promise<void> => {
         const report = payout.report
         if (connection.provider !== SETTLEMENT_REPORT_PLATFORM || !report || !isCsv(report.contentType)) return
@@ -555,59 +703,67 @@ export async function syncPaymentFeedConnection(
           { reference: payout.reference, sha256: report.sha256, payout_date: payout.payoutDate },
         ]
       }
-      try {
-        for (const window of feedWindows(feedStartDay(firstDay, cursors.payouts), today)) {
-          let pageCursor: string | null = null
-          let complete = false
-          while (mayRead()) {
-            await holdLease()
-            calls += 1
-            const answer = await fetchPaymentFeedPayouts(
-              companyId,
-              handle,
-              { dateFrom: window.dateFrom, dateTo: window.dateTo, ...(pageCursor ? { cursor: pageCursor } : {}) },
-              options.connect,
-            )
-            for (const payout of answer.payouts) {
-              const mapped = mapPaymentFeedPayout(payout, context)
-              if (!mapped.ok) {
-                result.payouts.skipped[mapped.reason] = (result.payouts.skipped[mapped.reason] ?? 0) + 1
-                continue
-              }
-              try {
-                await storePayouts(admin, companyId, userId, [mapped.record])
-              } catch (err) {
-                throw new StoreFailure(err instanceof Error ? err.message : 'a payout was not stored')
-              }
-              result.payouts.stored += 1
-              for (const issue of payout.issues) issues.add(issue.code)
-              // After the payout itself: the report is the provider's own
-              // statement, read exactly as an uploaded one.
-              await readReport(payout)
+      units.push({
+        feed: 'payouts',
+        ref: null,
+        firstDay,
+        startDay: feedStartDay(firstDay, cursors.payouts),
+        readPage: async (window, pageCursor) => {
+          const answer = await fetchPaymentFeedPayouts(
+            companyId,
+            handle,
+            { dateFrom: window.dateFrom, dateTo: window.dateTo, ...(pageCursor ? { cursor: pageCursor } : {}) },
+            options.connect,
+          )
+          for (const payout of answer.payouts) {
+            const mapped = mapPaymentFeedPayout(payout, context)
+            if (!mapped.ok) {
+              result.payouts.skipped[mapped.reason] = (result.payouts.skipped[mapped.reason] ?? 0) + 1
+              continue
             }
-            if (!answer.more) {
-              complete = true
-              break
+            try {
+              await storePayouts(admin, companyId, userId, [mapped.record])
+            } catch (err) {
+              throw new StoreFailure(err instanceof Error ? err.message : 'a payout was not stored')
             }
-            if (!answer.nextCursor) {
-              throw new PaymentFeedsConnectError('Connect said more payouts wait but named no cursor', {
-                code: PAYMENT_FEEDS_CONNECT_PROTOCOL_ERROR,
-                retryable: false,
-              })
-            }
-            pageCursor = answer.nextCursor
+            result.payouts.stored += 1
+            for (const issue of payout.issues) issues.add(issue.code)
+            // After the payout itself: the report is the provider's own
+            // statement, read exactly as an uploaded one.
+            await readReport(payout)
           }
-          if (!complete) break
+          return { more: answer.more, nextCursor: answer.nextCursor }
+        },
+        windowRead: (window) => {
           cursors.payouts = { from: firstDay, through: window.dateTo }
           const keepFrom = addDaysIso(today, -REPORT_MEMORY_DAYS)
           cursors.reports = cursors.reports.filter((entry) => entry.payout_date >= keepFrom)
-          await saveProgress()
+        },
+      })
+    }
+
+    try {
+      // After a run that stopped on its budget, the units it did not reach go first.
+      for (const unit of unitsInTurn(units, cursors.stopped_in)) {
+        if (result.stoppedEarly) break
+        try {
+          await readUnit(unit)
+        } catch (err) {
+          // Connect refuses this balance or this window: what was left of it is not gone on with.
+          if (err instanceof PaymentFeedsConnectError && UNIT_REFUSAL_CODES.has(err.code)) {
+            cursors.open = cursors.open.filter((entry) => !sameUnit(entry, unit))
+          }
+          noteOrThrow(err)
         }
-      } catch (err) {
-        noteOrThrow(err)
-      } finally {
-        result.payouts.issues = [...issues].sort()
       }
+    } finally {
+      result.payouts.issues = [...issues].sort()
+    }
+    // A unit the connection no longer has leaves nothing to go on with.
+    cursors.open = cursors.open.filter((entry) => units.some((unit) => sameUnit(unit, entry)))
+    cursors.stopped_in = run.stoppedIn
+    if (cursors.open.some((entry) => entry.resumed >= MAX_RESUMED_RUNS)) {
+      notes.push({ health: 'degraded', code: PAYMENT_FEED_WINDOW_UNFINISHED })
     }
   } catch (err) {
     if (err instanceof PaymentFeedsConnectError) {
@@ -632,6 +788,15 @@ export async function syncPaymentFeedConnection(
       })
     : null
   const reconnect = failure?.code === PAYMENT_FEEDS_RECONNECT_REQUIRED_CODE
+  // Nothing failed, but something is left for a person to see: the gravest of it.
+  const note = failure ? null : (notes.find((entry) => entry.health === 'action_required') ?? notes[0] ?? null)
+  if (note) {
+    result.attention = note
+    // Said once, on the turn, not on every run after it.
+    if (connection.health_code !== note.code) {
+      log.warn('payment feed connection needs a look', { connectionId, companyId, health: note.health, code: note.code })
+    }
+  }
   if (failure) {
     result.status = 'failed'
     result.errorCode = failure.code
@@ -657,8 +822,8 @@ export async function syncPaymentFeedConnection(
       // The provider refuses the stored credentials: nothing is read until a
       // person connects again. Otherwise the row stays what the claim found it.
       status: reconnect ? 'reconnect_required' : 'active',
-      health: failed ? failed.health : 'ok',
-      health_code: failed ? failed.health_code : null,
+      health: failed ? failed.health : note ? note.health : 'ok',
+      health_code: failed ? failed.health_code : note ? note.code : null,
       failures_in_row: failed ? failed.failures_in_row : 0,
       last_error_code: failed ? failed.last_error_code : connection.last_error_code,
       last_error_at: failed ? failed.last_error_at : connection.last_error_at,

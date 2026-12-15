@@ -2,7 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { PaymentFeedPayout, PaymentFeedTransaction } from '@accounted/connect-contract'
 import type { IngestResult, RawTransaction } from '@/types'
-import { feedStartDay, feedWindows, resolvePaymentFeedCursors, syncPaymentFeedConnection, type PaymentFeedSyncOptions } from '../sync'
+import {
+  MAX_RESUMED_RUNS,
+  feedStartDay,
+  feedWindows,
+  resolvePaymentFeedCursors,
+  syncPaymentFeedConnection,
+  unitsInTurn,
+  type PaymentFeedSyncOptions,
+} from '../sync'
 import { createFakeDb, type FakeDb } from './fake-db'
 import { CONNECT_CONFIG, SERVER_TIME, feedPayout, feedTransaction } from './fixtures'
 
@@ -138,18 +146,43 @@ describe('where a run starts and how it windows', () => {
   })
 
   it('reads stored cursors, and anything else as nothing read', () => {
-    expect(resolvePaymentFeedCursors(null)).toEqual({ transactions: [], payouts: null, reports: [] })
+    expect(resolvePaymentFeedCursors(null)).toEqual({ transactions: [], payouts: null, reports: [], open: [], stopped_in: null })
     expect(
       resolvePaymentFeedCursors({
         transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: '2026-12-10' }, { ref: 'bad', from: 'x', through: 'y' }, 7],
         payouts: { from: '2026-12-01', through: '2026-12-09' },
         reports: [{ reference: 'PAY1', sha256: 'a'.repeat(64), payout_date: '2026-12-09' }, { reference: 'PAY2' }],
+        open: [
+          { feed: 'transactions', ref: 'acc-sek', from: '2026-10-01', dateFrom: '2026-10-01', dateTo: '2026-10-31', cursor: 'page-3', resumed: 2 },
+          // A second entry for one balance, an entry without a cursor and one of no feed are not states a run writes.
+          { feed: 'transactions', ref: 'acc-sek', from: '2026-10-01', dateFrom: '2026-11-01', dateTo: '2026-12-01', cursor: 'page-9', resumed: 0 },
+          { feed: 'payouts', ref: null, from: '2026-10-01', dateFrom: '2026-10-01', dateTo: '2026-10-31', cursor: '', resumed: 0 },
+          { feed: 'orders', ref: null, from: '2026-10-01', dateFrom: '2026-10-01', dateTo: '2026-10-31', cursor: 'x', resumed: 0 },
+        ],
+        stopped_in: { feed: 'payouts', ref: null },
       }),
     ).toEqual({
       transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: '2026-12-10' }],
       payouts: { from: '2026-12-01', through: '2026-12-09' },
       reports: [{ reference: 'PAY1', sha256: 'a'.repeat(64), payout_date: '2026-12-09' }],
+      open: [{ feed: 'transactions', ref: 'acc-sek', from: '2026-10-01', dateFrom: '2026-10-01', dateTo: '2026-10-31', cursor: 'page-3', resumed: 2 }],
+      stopped_in: { feed: 'payouts', ref: null },
     })
+  })
+
+  it('reads the units in turn: after a run that stopped on its budget, the others first and the one it stopped in last', () => {
+    const units = [
+      { feed: 'transactions' as const, ref: 'a' },
+      { feed: 'transactions' as const, ref: 'b' },
+      { feed: 'payouts' as const, ref: null },
+    ]
+    const refs = (order: typeof units) => order.map((unit) => unit.ref ?? 'payouts')
+    expect(refs(unitsInTurn(units, null))).toEqual(['a', 'b', 'payouts'])
+    expect(refs(unitsInTurn(units, { feed: 'transactions', ref: 'a' }))).toEqual(['b', 'payouts', 'a'])
+    expect(refs(unitsInTurn(units, { feed: 'transactions', ref: 'b' }))).toEqual(['payouts', 'a', 'b'])
+    expect(refs(unitsInTurn(units, { feed: 'payouts', ref: null }))).toEqual(['a', 'b', 'payouts'])
+    // A unit the connection no longer has changes nothing.
+    expect(refs(unitsInTurn(units, { feed: 'transactions', ref: 'gone' }))).toEqual(['a', 'b', 'payouts'])
   })
 })
 
@@ -196,7 +229,13 @@ describe('transactions', () => {
       ['pf_examplepay_M100_acc-sek_tx-1', 1250, 'payment_feed', 'doc-0'],
       ['pf_examplepay_M100_acc-sek_tx-2', -12.5, 'payment_feed', 'doc-0'],
     ])
-    expect(stored().cursors).toEqual({ transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: TODAY }], payouts: null, reports: [] })
+    expect(stored().cursors).toEqual({
+      transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: TODAY }],
+      payouts: null,
+      reports: [],
+      open: [],
+      stopped_in: null,
+    })
   })
 
   it('archives the raw pages before the rows are stored', async () => {
@@ -348,6 +387,195 @@ describe('transactions', () => {
     db.tables.company_members = []
     stored().lease_until = new Date(0).toISOString()
     expect(await run(deps)).toMatchObject({ status: 'failed', errorCode: 'PAYMENT_FEED_NO_OWNER' })
+  })
+})
+
+describe('a window one run cannot finish', () => {
+  /** A page of the balance that says more waits after it, under the cursor `next`. */
+  const pageWithMore = (id: string, next: string) => transactionsAnswer([feedTransaction({ id })], { more: true, nextCursor: next })
+  const withPayouts = () => {
+    stored().provider = 'kustom'
+    stored().feeds = ['transactions', 'payouts']
+    stored().accounts = [
+      { ref: 'acc-sek', currency: 'SEK', name: null },
+      { ref: 'acc-eur', currency: 'EUR', name: null },
+    ]
+    stored().settings = {
+      accounts: [
+        { ref: 'acc-sek', cash_account_id: CASH_SEK, sync_from: '2026-12-01' },
+        { ref: 'acc-eur', cash_account_id: CASH_EUR, sync_from: '2026-12-01' },
+      ],
+      payouts_from: '2026-12-01',
+    }
+  }
+  const nextRun = () => {
+    stored().lease_until = new Date(0).toISOString()
+  }
+
+  it('is gone on with from the page it stopped before, never from page one', async () => {
+    const first = connect((_call, index) => pageWithMore(`tx-${index + 1}`, `page-${index + 2}`))
+    const stopped = await run(first.deps, { maxCalls: 2 })
+    expect(first.calls.map((call) => call.body.cursor ?? null)).toEqual([null, 'page-2'])
+    expect(stopped).toMatchObject({ status: 'synced', stoppedEarly: true, transactions: { imported: 2 } })
+    expect(stored().cursors).toMatchObject({
+      transactions: [],
+      open: [{ feed: 'transactions', ref: 'acc-sek', from: '2026-12-01', dateFrom: '2026-12-01', dateTo: TODAY, cursor: 'page-3', resumed: 0 }],
+      stopped_in: { feed: 'transactions', ref: 'acc-sek' },
+    })
+    expect(stored().next_run_at).toBe(new Date(NOW.getTime() + 10 * 60 * 1000).toISOString())
+
+    nextRun()
+    const second = connect(() => transactionsAnswer([feedTransaction({ id: 'tx-3' })]))
+    const finished = await run(second.deps, { maxCalls: 2 })
+    expect(second.calls.map((call) => call.body)).toEqual([{ accountRef: 'acc-sek', dateFrom: '2026-12-01', dateTo: TODAY, cursor: 'page-3' }])
+    expect(finished).toMatchObject({ status: 'synced', transactions: { imported: 1 } })
+    expect(finished.stoppedEarly).toBeUndefined()
+    expect(stored().cursors).toMatchObject({
+      transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: TODAY }],
+      open: [],
+      stopped_in: null,
+    })
+    expect(ingested.flatMap((batch) => batch.rows.map((row) => row.external_id))).toEqual([
+      'pf_examplepay_M100_acc-sek_tx-1',
+      'pf_examplepay_M100_acc-sek_tx-2',
+      'pf_examplepay_M100_acc-sek_tx-3',
+    ])
+  })
+
+  it('keeps the page it stands at through a run that is killed: each stored page is saved before the next is read', async () => {
+    const { deps } = connect((_call, index) => {
+      if (index === 1) return refusal('CONNECTOR_PAYMENT_FEEDS_PROVIDER_ERROR', 502, true)
+      return pageWithMore('tx-1', 'page-2')
+    })
+    expect(await run(deps)).toMatchObject({ status: 'failed', retryable: true })
+    expect(stored().cursors).toMatchObject({ open: [{ ref: 'acc-sek', cursor: 'page-2', resumed: 0 }] })
+  })
+
+  it('lets the other balances and the payouts go first in the run after one that stopped on its budget', async () => {
+    withPayouts()
+    const answer = (call: Call) => {
+      if (call.path === '/payouts') return payoutsAnswer([feedPayout()])
+      if (call.body.accountRef === 'acc-eur') return json({ accountRef: 'acc-eur', transactions: [], rawPages: [], skippedPending: 0, more: false, nextCursor: null, fetchedAt: SERVER_TIME })
+      return pageWithMore(`tx-${String(call.body.cursor ?? 'first')}`, `after-${String(call.body.cursor ?? 'first')}`)
+    }
+    const first = connect(answer)
+    await run(first.deps, { maxCalls: 2 })
+    // The whole budget went on the first balance: the other one and the payouts were not reached.
+    expect(first.calls.map((call) => call.body.accountRef ?? call.path)).toEqual(['acc-sek', 'acc-sek'])
+    expect(stored().cursors).toMatchObject({ stopped_in: { feed: 'transactions', ref: 'acc-sek' } })
+
+    nextRun()
+    const second = connect(answer)
+    const result = await run(second.deps, { maxCalls: 3 })
+    expect(second.calls.map((call) => call.body.accountRef ?? call.path)).toEqual(['acc-eur', '/payouts', 'acc-sek'])
+    // The first balance goes on from where it stood.
+    expect(second.calls[2].body.cursor).toBe('after-after-first')
+    expect(result).toMatchObject({ stoppedEarly: true, payouts: { stored: 1 } })
+    expect(stored().cursors).toMatchObject({
+      transactions: [{ ref: 'acc-eur', through: TODAY }],
+      payouts: { through: TODAY },
+      open: [{ ref: 'acc-sek', resumed: 1 }],
+      stopped_in: { feed: 'transactions', ref: 'acc-sek' },
+    })
+  })
+
+  it(`shows on the connection once ${MAX_RESUMED_RUNS} runs have gone on with it and it is still unfinished`, async () => {
+    // A service that answers "more" for ever, each time under a new cursor.
+    let page = 0
+    const endless = () => connect(() => pageWithMore(`tx-${++page}`, `page-${page + 1}`))
+    await run(endless().deps, { maxCalls: 1 })
+    for (let resumed = 1; resumed < MAX_RESUMED_RUNS; resumed += 1) {
+      nextRun()
+      const result = await run(endless().deps, { maxCalls: 1 })
+      expect(result.attention).toBeUndefined()
+      expect(stored()).toMatchObject({ health: 'ok', health_code: null })
+    }
+    nextRun()
+    const result = await run(endless().deps, { maxCalls: 1 })
+    expect(result).toMatchObject({ status: 'synced', attention: { health: 'degraded', code: 'PAYMENT_FEED_WINDOW_UNFINISHED' } })
+    expect(stored()).toMatchObject({ health: 'degraded', health_code: 'PAYMENT_FEED_WINDOW_UNFINISHED', failures_in_row: 0 })
+    expect(stored().cursors).toMatchObject({ open: [{ resumed: MAX_RESUMED_RUNS }] })
+
+    // It is still read, and is healthy again the run it finishes.
+    nextRun()
+    const last = connect(() => transactionsAnswer([]))
+    await run(last.deps, { maxCalls: 1 })
+    expect(stored()).toMatchObject({ health: 'ok', health_code: null })
+    expect(stored().cursors).toMatchObject({ open: [], transactions: [{ through: TODAY }] })
+  })
+
+  it('refuses a service that names the cursor it was just sent, instead of reading the same page for ever', async () => {
+    stored().cursors = {
+      open: [{ feed: 'transactions', ref: 'acc-sek', from: '2026-12-01', dateFrom: '2026-12-01', dateTo: '2026-12-10', cursor: 'page-2', resumed: 0 }],
+    }
+    const { calls, deps } = connect(() => pageWithMore('tx-2', 'page-2'))
+    expect(await run(deps)).toMatchObject({ status: 'failed', errorCode: 'PAYMENT_FEEDS_CONNECT_PROTOCOL_ERROR' })
+    expect(calls).toHaveLength(1)
+  })
+
+  it('reads on from the day after a window it finished late, through today', async () => {
+    stored().cursors = {
+      open: [{ feed: 'transactions', ref: 'acc-sek', from: '2026-12-01', dateFrom: '2026-12-01', dateTo: '2026-12-10', cursor: 'page-2', resumed: 3 }],
+    }
+    const { calls, deps } = connect(() => transactionsAnswer([]))
+    await run(deps)
+    expect(calls.map((call) => [call.body.dateFrom, call.body.dateTo, call.body.cursor ?? null])).toEqual([
+      ['2026-12-01', '2026-12-10', 'page-2'],
+      ['2026-12-11', TODAY, null],
+    ])
+    expect(stored().cursors).toMatchObject({ transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: TODAY }], open: [] })
+  })
+
+  it('starts over instead when the first day has moved: earlier than where it began, or past the window', async () => {
+    const left = { feed: 'transactions', ref: 'acc-sek', from: '2026-12-01', dateFrom: '2026-12-01', dateTo: '2026-12-10', cursor: 'page-2', resumed: 1 }
+    stored().cursors = { open: [left] }
+    stored().settings = { accounts: [{ ref: 'acc-sek', cash_account_id: CASH_SEK, sync_from: '2026-11-25' }] }
+    const earlier = connect(() => transactionsAnswer([]))
+    await run(earlier.deps)
+    expect(earlier.calls.map((call) => [call.body.dateFrom, call.body.cursor ?? null])).toEqual([['2026-11-25', null]])
+
+    nextRun()
+    stored().cursors = { open: [left] }
+    stored().settings = { accounts: [{ ref: 'acc-sek', cash_account_id: CASH_SEK, sync_from: '2026-12-12' }] }
+    const later = connect(() => transactionsAnswer([]))
+    await run(later.deps)
+    expect(later.calls.map((call) => [call.body.dateFrom, call.body.cursor ?? null])).toEqual([['2026-12-12', null]])
+    expect(stored().cursors).toMatchObject({ open: [] })
+  })
+
+  it('reads the window from page one again when Connect refuses to go on with it', async () => {
+    stored().cursors = {
+      open: [{ feed: 'transactions', ref: 'acc-sek', from: '2026-12-01', dateFrom: '2026-12-01', dateTo: '2026-12-10', cursor: 'expired', resumed: 1 }],
+    }
+    const refused = connect(() => refusal('CONNECTOR_PAYMENT_FEEDS_WINDOW_INVALID', 400, false))
+    expect(await run(refused.deps)).toMatchObject({ status: 'failed', errorCode: 'CONNECTOR_PAYMENT_FEEDS_WINDOW_INVALID' })
+    expect(stored().cursors).toMatchObject({ open: [] })
+
+    nextRun()
+    const again = connect(() => transactionsAnswer([]))
+    await run(again.deps)
+    expect(again.calls.map((call) => [call.body.dateFrom, call.body.cursor ?? null])).toEqual([['2026-12-01', null]])
+  })
+
+  it('goes on with an unfinished window of the payouts in the same way', async () => {
+    stored().provider = 'kustom'
+    stored().feeds = ['payouts']
+    stored().accounts = []
+    stored().settings = { payouts_from: '2026-12-01' }
+    const first = connect(() => payoutsAnswer([feedPayout()], { more: true, nextCursor: 'payouts-2' }))
+    await run(first.deps, { maxCalls: 1 })
+    expect(stored().cursors).toMatchObject({
+      payouts: null,
+      open: [{ feed: 'payouts', ref: null, dateFrom: '2026-12-01', dateTo: TODAY, cursor: 'payouts-2', resumed: 0 }],
+      stopped_in: { feed: 'payouts', ref: null },
+    })
+
+    nextRun()
+    const second = connect(() => payoutsAnswer([feedPayout({ reference: 'PAY124' })]))
+    await run(second.deps)
+    expect(second.calls.map((call) => call.body)).toEqual([{ dateFrom: '2026-12-01', dateTo: TODAY, cursor: 'payouts-2' }])
+    expect(stored().cursors).toMatchObject({ payouts: { from: '2026-12-01', through: TODAY }, open: [] })
+    expect(storePayouts).toHaveBeenCalledTimes(2)
   })
 })
 

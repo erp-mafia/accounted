@@ -21847,6 +21847,7 @@
     "health_rate_limited": "the payment provider asks us to wait a while",
     "health_account_unknown": "an account at the payment provider no longer exists",
     "health_store_failed": "what was fetched could not be saved",
+    "health_window_unfinished": "a period at the payment provider never finishes fetching, it keeps answering that there is more",
     "health_no_owner": "no member of the company can stand for the rows",
     "health_other": "unknown error ({code})",
     "health_state_action": "Needs action: {reason}",

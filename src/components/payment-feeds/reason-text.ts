@@ -27,6 +27,8 @@ export function usePaymentFeedHealthText(): (code: string | null) => string {
         return t('health_account_unknown')
       case 'PAYMENT_FEED_STORE_FAILED':
         return t('health_store_failed')
+      case 'PAYMENT_FEED_WINDOW_UNFINISHED':
+        return t('health_window_unfinished')
       case 'PAYMENT_FEED_NO_OWNER':
         return t('health_no_owner')
       case null:
