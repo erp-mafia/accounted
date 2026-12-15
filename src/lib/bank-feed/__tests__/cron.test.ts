@@ -216,6 +216,67 @@ describe('runOpenPaymentsCron', () => {
       expect(rows).toEqual([left()])
     })
 
+    describe('are asked about at the bank first', () => {
+      const asking = (poll: () => Promise<unknown>) => {
+        const connect = { revokeConsent: vi.fn().mockResolvedValue({ revoked: true }), pollConsentSigning: vi.fn(poll), accounts: vi.fn().mockResolvedValue([]) }
+        mocks.connect.mockReturnValue(connect)
+        return connect
+      }
+      const answer = (state: string) => async () => ({ state, challenge: null, failureCode: null, scaStatus: 'asked', validUntil: null })
+      const away = (startedAgo: number) => left({ consent_attempt: { method: 'redirect', state: 'pending', started_at: ago(startedAgo) } })
+
+      it('one signed there without the browser coming back is kept, and its consent not ended', async () => {
+        const connect = asking(answer('valid'))
+        mocks.serviceRpc.mockResolvedValue({ data: { already_finalized: false, accounts: [] }, error: null })
+        const rows = [away(1.5 * HOUR)]
+        expect(await running(rows)).toMatchObject({ signedAttemptsKept: 1, staleAttemptsRemoved: 0 })
+        expect(mocks.serviceRpc).toHaveBeenCalledWith('finalize_open_payments_consent', expect.objectContaining({ p_company_id: 'co-9', p_user_id: 'owner-9', p_connection_id: 'left', p_consent_id: 'consent-second' }))
+        expect(connect.revokeConsent).not.toHaveBeenCalled()
+        expect(rows).toHaveLength(1)
+      })
+
+      it('one still unsigned is removed, though the answer was written on its row', async () => {
+        const connect = asking(answer('pending'))
+        const rows = [away(1.5 * HOUR)]
+        expect(await running(rows)).toMatchObject({ signedAttemptsKept: 0, staleAttemptsRemoved: 1 })
+        expect(connect.revokeConsent).toHaveBeenCalledTimes(1)
+        expect(rows).toEqual([])
+      })
+
+      it('one the bank cannot answer about waits for a later run, for a day', async () => {
+        const down = async () => { throw new ProviderUnavailableError('down', { code: 'CONNECTOR_UNREACHABLE' }) }
+        const connect = asking(down)
+        const young = [away(1.5 * HOUR)]
+        expect(await running(young)).toMatchObject({ staleAttemptsRemoved: 0 })
+        expect(connect.revokeConsent).not.toHaveBeenCalled()
+        expect(young).toHaveLength(1)
+        const old = [away(25 * HOUR)]
+        expect(await running(old)).toMatchObject({ staleAttemptsRemoved: 1 })
+        expect(old).toEqual([])
+      })
+
+      it.each([
+        ['waits for a second signatory', answer('partially_authorised'), 0],
+        ['the bank cannot answer about', async () => { throw new ProviderUnavailableError('down', { code: 'CONNECTOR_UNREACHABLE' }) }, 0],
+        ['was never signed', answer('pending'), 1],
+      ])('a renewal that %s: the renewal mail goes out only when it was dropped', async (_name, poll, mails) => {
+        asking(poll)
+        const old = connection({
+          id: 'old', company_id: 'co-9', bic: 'SVEASESS', bank_name: 'Svea Bank', aggregator: 'open_payments', superseded_by: null,
+          consent_expires: new Date(NOW + 5 * 24 * HOUR).toISOString(), last_synced_at: ago(HOUR),
+        })
+        expect(await running([old, away(1.5 * HOUR)])).toMatchObject({ renewalNoticed: mails })
+      })
+
+      it('one a first signatory has signed waits for the second', async () => {
+        const connect = asking(answer('partially_authorised'))
+        const rows = [away(1.5 * HOUR)]
+        expect(await running(rows)).toMatchObject({ staleAttemptsRemoved: 0, signedAttemptsKept: 0 })
+        expect(connect.revokeConsent).not.toHaveBeenCalled()
+        expect(rows).toHaveLength(1)
+      })
+    })
+
     it('go without a connector key too, when nobody can be asked to end their consents', async () => {
       mocks.connect.mockReturnValue(null)
       const rows = [left()]

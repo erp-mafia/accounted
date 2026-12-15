@@ -917,16 +917,42 @@ export async function startBankFeedConsent(ctx: OperationContext, input: StartIn
   // attempt. A partly signed one waits for its co-signer and is never swept.
   // One at a time: each removal takes the company's lock, and fails while
   // another holds it.
+  //
+  // One this start would only repeat is asked about first: the person may
+  // have signed it at the bank without the browser coming back here, and then
+  // goes on with it to the accounts instead of signing once more.
   const { data: pendingRows } = await ctx.supabase
     .from('bank_connections')
-    .select('id, bic, affiliated_aspsp_id, psu_type, created_at, updated_at, session_id, consent_attempt')
+    .select('id, bic, affiliated_aspsp_id, psu_type, session_id, authorization_id, updated_at, consent_attempt, created_at')
     .eq('company_id', ctx.companyId)
     .eq('aggregator', OPEN_PAYMENTS_AGGREGATOR)
     .eq('status', 'pending')
   const swept = ((pendingRows ?? []) as Array<AbandonedAttempt & { created_at: string }>)
     .filter((r) => !isCoSigning(r.consent_attempt))
     .filter((r) => r.bic === bank.bic || new Date(r.consent_attempt?.started_at ?? r.created_at).getTime() < now - STALE_ATTEMPT_MS)
-  for (const attempt of swept) await dropAttempt(ctx, connect, attempt)
+  const sameStart = async (attempt: AbandonedAttempt): Promise<boolean> =>
+    attempt.bic === bank.bic &&
+    (attempt.affiliated_aspsp_id ?? null) === affiliatedAspspId &&
+    attempt.psu_type === psuType &&
+    (attempt.consent_attempt?.replace_connection_id ?? null) === (renewed ? null : input.replaceConnectionId ?? null) &&
+    (attempt.consent_attempt?.renews_connection_id ?? null) === (renewed?.session_id ? renewed.id : null) &&
+    // Svea's second consent carries the accounts chosen before it; a new start chooses them anew.
+    !attempt.consent_attempt?.selection?.accounts &&
+    (await storedConnectionPsu(attempt.id))?.personalNumber === party.party.personalNumber
+  for (const pending of swept) {
+    let abandoned: AbandonedAttempt | null = pending
+    if (await sameStart(pending)) {
+      const asked = await askBankAboutAttempt(ctx, pending, input.signer)
+      if (asked.state === 'signed') {
+        // The poll the browser asks for next answers valid, with the accounts.
+        const signed = { state: 'pending' as const, challenge: null, failureCode: null, scaStatus: null }
+        return { ok: true, data: { connection_id: pending.id, attempt: attemptView(pending.consent_attempt?.method ?? method, pending.authorization_id, signed) } }
+      }
+      if (asked.state === 'partly_signed') continue
+      if (asked.state === 'unsigned') abandoned = asked.attempt
+    }
+    if (abandoned) await dropAttempt(ctx, connect, abandoned)
+  }
 
   const listingOnly = bank.bic === SVEA_BIC
   const consentInput = { party: consentPartyFor(party.party, method), validUntil: validUntilRequested(now) }
@@ -1929,7 +1955,54 @@ export async function endUnendedConsents(ctx: OperationContext, connect: BankFee
 }
 
 /** A pending attempt as dropping it reads it, updated_at being the state of the row that was read. */
-export type AbandonedAttempt = UnendedConsentRow & Pick<Row, 'session_id'> & { updated_at: string }
+export type AbandonedAttempt = UnendedConsentRow & Pick<Row, 'session_id' | 'authorization_id'> & { updated_at: string }
+
+/** What the bank says about a pending attempt nobody polls any more. */
+export type AttemptAtBank =
+  /** Signed: the row now awaits its accounts, as after any poll that found it so. */
+  | { state: 'signed' }
+  /** One signatory has signed, and the consent waits for another. */
+  | { state: 'partly_signed' }
+  /** The bank could not answer now. */
+  | { state: 'unanswered' }
+  /** Not signed: the attempt as its row reads now, null when it is no longer pending. */
+  | { state: 'unsigned'; attempt: AbandonedAttempt | null }
+
+/**
+ * Asks the bank about an attempt before it is dropped. Only the browser's
+ * poll learns that a consent was signed, and the browser may never come back
+ * from the bank's page (another app opened the return link, the tab was
+ * closed): the row then still reads pending over a signed consent, and
+ * dropping it ended what the person had just signed (2026-12-15). One never
+ * started or refused by the bank is not asked about.
+ */
+export async function askBankAboutAttempt(ctx: OperationContext, attempt: AbandonedAttempt, signer: BankFeedSignerInput = UNATTENDED_SIGNER): Promise<AttemptAtBank> {
+  if (!attempt.session_id || !attempt.authorization_id || attempt.consent_attempt?.state === 'failed') return { state: 'unsigned', attempt }
+  try {
+    const polled = await pollBankFeedConsent(ctx, { connectionId: attempt.id, signer })
+    if (polled.ok && !polled.dryRun) {
+      if (polled.data.state === 'valid') {
+        ctx.log.info('bank consent was signed without the browser coming back: kept', { connectionId: attempt.id })
+        return { state: 'signed' }
+      }
+      if (polled.data.state === 'partially_authorised') return { state: 'partly_signed' }
+    }
+    if (!polled.ok && polled.code === 'BANK_PROVIDER_UNAVAILABLE') return { state: 'unanswered' }
+    // The poll may have written the bank's answer, which moves updated_at.
+    const { data, error } = await ctx.supabase
+      .from('bank_connections')
+      .select('id, bic, affiliated_aspsp_id, psu_type, session_id, authorization_id, updated_at, consent_attempt')
+      .eq('id', attempt.id)
+      .eq('company_id', ctx.companyId)
+      .eq('status', 'pending')
+      .maybeSingle()
+    if (error) throw error
+    return { state: 'unsigned', attempt: (data as AbandonedAttempt | null) ?? null }
+  } catch (error) {
+    ctx.log.warn('bank consent attempt could not be asked about', { connectionId: attempt.id, message: error instanceof Error ? error.message : String(error) })
+    return { state: 'unanswered' }
+  }
+}
 
 /**
  * Drops an attempt nobody finished, the way a connection is removed: its row
