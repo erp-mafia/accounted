@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { PAYMENT_FEED_TRANSACTION_KINDS } from '@accounted/connect-contract'
+import { FEED_CONNECTOR_IMPORT_SOURCES } from '@/lib/bookkeeping/feed-row-coverage'
 import { PROVIDER_BOOKING_ID_SOURCES } from '@/lib/transactions/external-id'
 import { PAYMENT_FEED_PAYOUT_PLATFORMS, TRANSACTION_METHODS } from '@/types'
 import { kustomPayoutExternalId } from '../../kustom-settlement'
@@ -22,6 +23,10 @@ describe('paymentFeedTransactionExternalId', () => {
 
   it('belongs to a feed whose stored ids are the provider\'s own per-booking references', () => {
     expect(PROVIDER_BOOKING_ID_SOURCES.has(PAYMENT_FEED_IMPORT_SOURCE)).toBe(true)
+  })
+
+  it("is a feed whose rows the booking doors refuse on a day the books already hold on their account", () => {
+    expect(FEED_CONNECTOR_IMPORT_SOURCES).toContain(PAYMENT_FEED_IMPORT_SOURCE)
   })
 })
 

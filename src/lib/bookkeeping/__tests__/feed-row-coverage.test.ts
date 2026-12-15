@@ -32,8 +32,9 @@ beforeEach(() => {
 })
 
 describe('isFeedConnectorRow', () => {
-  it('is a Stripe row, never a bank, bank-file or manual row', () => {
+  it('is a Stripe row or a payment feed row, never a bank, bank-file or manual row', () => {
     expect(isFeedConnectorRow({ import_source: 'stripe' })).toBe(true)
+    expect(isFeedConnectorRow({ import_source: 'payment_feed' })).toBe(true)
     for (const import_source of [null, undefined, 'camt053', 'csv_seb', 'enable_banking', 'manual']) {
       expect(isFeedConnectorRow({ import_source })).toBe(false)
     }
@@ -62,6 +63,23 @@ describe('coveredFeedRows', () => {
     expect(result).toEqual([BY_HAND])
     expect(covered).toHaveBeenCalledTimes(1)
     expect(covered).toHaveBeenCalledWith(supabase, 'company-1', ['1686'], '2026-10-10')
+  })
+
+  it("refuses a payment feed's row on a day the books already hold on its account, as a Stripe row", async () => {
+    covered.mockResolvedValue({ through: '2026-10-15', source: 'migrated_ledger' })
+    const result = await coveredFeedRows(
+      supabase,
+      'company-1',
+      [
+        { id: 'feed-early', date: '2026-10-10', import_source: 'payment_feed' },
+        { id: 'feed-late', date: '2026-10-20', import_source: 'payment_feed' },
+      ],
+      ledgerOf({ 'feed-early': '1941', 'feed-late': '1941' }),
+    )
+    expect(result).toEqual([
+      { settlement_account: '1941', covered_through: '2026-10-15', covered_by: 'migrated_ledger', transaction_ids: ['feed-early'] },
+    ])
+    expect(covered).toHaveBeenCalledWith(supabase, 'company-1', ['1941'], '2026-10-10')
   })
 
   it('answers each settlement account with its own day and source', async () => {

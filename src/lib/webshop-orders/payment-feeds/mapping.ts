@@ -15,7 +15,9 @@ import { payoutLines } from '../payouts'
  * transactions.import_source of every payment feed row, whichever provider
  * it came from. It is the namespace of paymentFeedTransactionExternalId, and
  * lib/transactions/external-id.ts lists it among the feeds whose stored id is
- * the provider's own per-booking reference.
+ * the provider's own per-booking reference. lib/bookkeeping/feed-row-coverage.ts
+ * lists it among the feeds whose rows categorize and bulk book refuse on a
+ * day the books already hold on the row's account.
  */
 export const PAYMENT_FEED_IMPORT_SOURCE = 'payment_feed'
 
@@ -28,6 +30,13 @@ export const PAYMENT_FEED_IMPORT_SOURCE = 'payment_feed'
  * amount. Changing the template orphans every stored row and imports the
  * whole feed again on the next read; a change must ship a coordinated
  * backfill.
+ *
+ * The id is only ever compared whole. Nothing splits it into its parts: the
+ * two patterns ingest reads ids by (lib/transactions/external-id.ts) are of
+ * the bank feeds' own `{prefix}_{scope}_{date}_{öre}_{n}` scheme, a batch of
+ * this feed is never re-keyed (it states stableExternalIds), and the `pf_`
+ * head keeps it out of every other scheme's family. The parts are therefore
+ * joined as they are, not escaped.
  */
 export function paymentFeedTransactionExternalId(provider: string, merchantRef: string, accountRef: string, id: string): string {
   return `pf_${provider}_${merchantRef}_${accountRef}_${id}`
