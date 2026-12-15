@@ -104,10 +104,12 @@ import type { Transaction, EntityType, CategorizationTemplate, MappingRule } fro
  * The rules behind a bank line's suggestions, recorded with every decision
  * as suggestion_log.rule_version (with the program version, which pins the
  * exact code). Bump by hand when what proposeForTransactions offers for the
- * same row changes on purpose: a source added or dropped, the order, the
- * contest or box-dispute rules.
+ * same row changes on purpose (a source added or dropped, the order, the
+ * contest or box-dispute rules), or when what counts as booked the proposed
+ * way does (matches_final, through businessAccountOfLines): a count over
+ * decisions can then tell the two gradings apart.
  */
-export const BANK_PROPOSAL_RULES_REVISION = 'bank-proposals.10'
+export const BANK_PROPOSAL_RULES_REVISION = 'bank-proposals.11'
 
 /**
  * The revision the proposals of this company come from: the common one, or
