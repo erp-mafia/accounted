@@ -103,7 +103,8 @@ describe('a year has ended only when its last day has passed in Sweden', () => {
   })
 
   it('reads the same among the imported years to klarmarkera', () => {
-    const years = [fy2026(), year('fy2027', '2027-01-01', '2027-12-31')] as never[]
+    // The latest ended year is left out, so 2025 is offered once 2026 has ended.
+    const years = [year('fy2025', '2025-01-01', '2025-12-31'), fy2026()] as never[]
     expect(closableImportedYears(years, lastDay)).toEqual([])
     expect(closableImportedYears(years, dayAfter)).toHaveLength(1)
   })

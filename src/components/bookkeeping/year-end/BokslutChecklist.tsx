@@ -1,9 +1,9 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { ClipboardDocumentCheckIcon } from '@/components/icons'
+import { FiscalYearLink } from '@/components/common/FiscalYearLink'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
@@ -137,9 +137,9 @@ export function BokslutChecklist({ periodId }: BokslutChecklistProps) {
                     </span>
                     <span className="flex shrink-0 items-center gap-3">
                       {item.href && !done && !na && (
-                        <Link href={item.href} className={QUIET_LINK_CLASS}>
+                        <FiscalYearLink periodId={periodId} href={item.href} className={QUIET_LINK_CLASS}>
                           {t('open')}
-                        </Link>
+                        </FiscalYearLink>
                       )}
                       {na ? (
                         <button type="button" onClick={() => void set(item, 'open')} disabled={!canWrite || busy !== null} title={lockedTitle} className={QUIET_LINK_CLASS}>

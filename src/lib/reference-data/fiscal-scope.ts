@@ -32,6 +32,16 @@ export function closableFiscalPeriods(periods: FiscalPeriod[], today = todayIsoS
 }
 
 /**
+ * The year the Bokslut page opens on when none is named: the latest ended
+ * year still open, the one whose bokslut is due. Older open years (often
+ * imported ones, closed in another program) are one pick away. Null when
+ * nothing can be closed.
+ */
+export function yearEndPeriodToOpen(periods: FiscalPeriod[], today = todayIsoStockholm()): FiscalPeriod | null {
+  return closableFiscalPeriods(periods, today).at(-1) ?? null
+}
+
+/**
  * The periods whose bokslut is done, the ones closableFiscalPeriods leaves
  * out for that reason: closed (here, or klarmarkerad as closed in a previous
  * program) or holding a closing entry. Newest first: the year a company

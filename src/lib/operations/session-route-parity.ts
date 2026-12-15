@@ -315,6 +315,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
     ['gnubok_post_kontantmetod_cutoff'],
     'staged; a person approves the cut-off under Att godkänna',
   ),
+  'POST /api/bookkeeping/fiscal-periods/:id/prior-result-omforing': covered(
+    ['gnubok_create_voucher'],
+    'staged as a voucher; a person approves the omföring under Att godkänna',
+  ),
   'POST /api/bookkeeping/fiscal-periods/:id/close-external': covered([`POST ${V}/fiscal-periods/:id/close-external`, 'gnubok_close_fiscal_period_external']),
   'POST /api/bookkeeping/fiscal-periods/:id/reopen-external': covered([`POST ${V}/fiscal-periods/:id/reopen-external`, 'gnubok_reopen_fiscal_period_external']),
   'POST /api/bookkeeping/fiscal-periods/:id/reset': uiOnly('destructive owner-only fiscal year reset'),

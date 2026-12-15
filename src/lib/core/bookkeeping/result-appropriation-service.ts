@@ -295,6 +295,13 @@ export async function generateResultAppropriation(
   return postResultAppropriation(supabase, companyId, userId, plan, posting)
 }
 
+/** The omföring's verifikat text, naming the two accounts of the plan. */
+export function resultAppropriationDescription(
+  plan: Pick<ResultAppropriationPlan, 'resultAccount' | 'priorResultAccount'>,
+): string {
+  return `Omföring av föregående års resultat (${plan.resultAccount} → ${plan.priorResultAccount})`
+}
+
 /**
  * Post a plan from planResultAppropriation as its own verifikat, dated the
  * period's first day. generateResultAppropriation posts the close's; an SIE
@@ -323,7 +330,7 @@ export async function postResultAppropriation(
     input: {
       fiscal_period_id: periodId,
       entry_date: plan.periodStart,
-      description: `Omföring av föregående års resultat (${plan.resultAccount} → ${plan.priorResultAccount})`,
+      description: resultAppropriationDescription(plan),
       source_type: 'result_appropriation',
       lines: plan.lines,
     },

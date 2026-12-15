@@ -29,6 +29,7 @@ import {
   type ChecklistRow,
 } from '../checklist'
 import { k3TransitionIssue } from '@/lib/bokslut/arsredovisning/eligibility'
+import { getReport } from '@/lib/reports/catalog'
 
 const COMPANY = 'company-1'
 const USER = 'user-1'
@@ -56,6 +57,14 @@ beforeEach(() => {
   readinessMock.mockReset()
   k3FirstYearMock.mockReset()
   k3FirstYearMock.mockResolvedValue({ firstYear: 'unknown', transition: null, issue: null })
+})
+
+describe('the checklist links', () => {
+  it('name reports that exist', () => {
+    const slugs = BOKSLUT_CHECKLIST.flatMap((item) => /^\/reports\/([^?#/]+)/.exec(item.href ?? '')?.[1] ?? [])
+    expect(slugs).toContain('trial-balance')
+    for (const slug of slugs) expect(getReport(slug), slug).toBeDefined()
+  })
 })
 
 describe('catalogue', () => {

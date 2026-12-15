@@ -24,7 +24,6 @@ import {
   createNextPeriod,
   fiscalYearInTheWay,
   findNextPeriod,
-  resolvePreviousFiscalPeriod,
 } from './period-service'
 import { resolvePeriodLockForDate } from './period-status'
 import { unfinishedSieImportMessage } from './sie-import-hold'
@@ -58,9 +57,10 @@ import {
 import { checkPeriodDuration } from '@/lib/bookkeeping/validate-period-duration'
 import { nextFiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { formatCurrency } from '@/lib/utils'
-import { overDisposedAmount, resultAccountLeftover, resultAccountResidual } from './prior-result-guard'
+import { carryStandsOnAccount, overDisposedAmount, resultAccountLeftover, resultAccountResidual } from './prior-result-guard'
 import { ARETS_RESULTAT_CLOSING_ACCOUNT, isAretsResultatAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
-import { priorResultCarry } from './prior-result-carry'
+import { priorResultCarry, type PriorResultCarry } from './prior-result-carry'
+import { previousYearStillOpen, type OpenPreviousYear } from './previous-year-open'
 import { buildOpeningBalanceLines, fetchObjectClosingBalances } from './opening-balance-split'
 import { listVoucherGaps } from './voucher-gaps'
 import {
@@ -196,6 +196,28 @@ async function nextYearBlocker(
       `Nästa räkenskapsår kan inte skapas: tolv månader från ${next.start} går in i räkenskapsåret som börjar ${later.period_start}. ` +
       'Lägg till året mellan dem under Inställningar → Bokföring → Räkenskapsår, så att det slutar dagen före.',
   }
+}
+
+/**
+ * The PRIOR_RESULT_NOT_DISPOSED sentence when the result account does not hold
+ * what is left to move of the prior result (carryStandsOnAccount): usually
+ * part of it was booked straight off the account, and the rest is booked by
+ * hand. Both amounts are named.
+ */
+function priorResultByHandMessage(carry: PriorResultCarry, residual: number): string {
+  const account = `${carry.resultAccount} ${carry.resultAccountName}`
+  const targets = `${carry.priorResultAccount} eller ${carry.retainedAccount}`
+  const partLeft = Math.sign(residual) === Math.sign(carry.remaining) && Math.abs(residual) < Math.abs(carry.remaining)
+  if (partLeft) {
+    return (
+      `En del av föregående års resultat, ${formatCurrency(Math.abs(carry.remaining - residual))}, är redan bokförd direkt från konto ${account}, till exempel som utdelning. ` +
+      `Resten, ${formatCurrency(Math.abs(residual))}, bokför du för hand till ${targets} (resultatdisposition) innan bokslutet, annars räknas det in i årets resultat.`
+    )
+  }
+  return (
+    `Konto ${account} visar ${formatCurrency(Math.abs(residual))} utöver årets resultat, men ${formatCurrency(Math.abs(carry.remaining))} av föregående års resultat är inte flyttat till ${targets}. ` +
+    'Beloppen ska vara lika. Gå igenom bokningarna på kontot och rätta dem för hand innan bokslutet, annars räknas skillnaden in i årets resultat.'
+  )
 }
 
 export async function validateYearEndReadiness(
@@ -457,6 +479,7 @@ export async function validateYearEndReadiness(
   // only a leftover on one of the forms' result accounts, or one that shows
   // once this year's hand-closed result is taken off, is worth resolving.
   const resultAccountCandidates = [...ARETS_RESULTAT_ACCOUNTS]
+  let priorResultByHand = false
   if (
     !period.closing_entry_id &&
     resultAccountCandidates.some(
@@ -478,12 +501,15 @@ export async function validateYearEndReadiness(
       // left of the ingående balans after the omföring and hand-booked
       // dispositions counts.
       const carry = await priorResultCarry(supabase, companyId, period, entityType)
+      const residual = carry ? resultAccountResidual(trialBalance.rows, carry.resultAccount) : 0
       if (carry && carry.remaining !== 0) {
+        priorResultByHand = !carryStandsOnAccount(carry.remaining, residual)
         blockers.push({
           code: 'PRIOR_RESULT_NOT_DISPOSED',
-          message:
-            `Konto ${carry.resultAccount} ${carry.resultAccountName} bär fortfarande ${formatCurrency(Math.abs(carry.remaining))} från föregående års resultat. ` +
-            `Flytta det till ${carry.priorResultAccount} eller ${carry.retainedAccount} (resultatdisposition) innan bokslutet, annars räknas det in i årets resultat.`,
+          message: priorResultByHand
+            ? priorResultByHandMessage(carry, residual)
+            : `Konto ${carry.resultAccount} ${carry.resultAccountName} bär fortfarande ${formatCurrency(Math.abs(carry.remaining))} från föregående års resultat. ` +
+              `Flytta det till ${carry.priorResultAccount} eller ${carry.retainedAccount} (resultatdisposition) innan bokslutet, annars räknas det in i årets resultat.`,
         })
       }
       // The other way round (an SIE-migrated aktiebolag, 2026-09-29): the
@@ -494,9 +520,7 @@ export async function validateYearEndReadiness(
       // year's result already closed onto the account by hand (899x), so the
       // amount is what a correction must move back and the block clears once
       // one is booked.
-      const excess = carry
-        ? overDisposedAmount(carry.overMoved, resultAccountResidual(trialBalance.rows, carry.resultAccount))
-        : 0
+      const excess = carry ? overDisposedAmount(carry.overMoved, residual) : 0
       if (carry && excess !== 0) {
         const amount = formatCurrency(Math.abs(excess))
         const dispositionAccounts = `${carry.priorResultAccount} eller ${carry.retainedAccount}`
@@ -620,34 +644,25 @@ export async function validateYearEndReadiness(
     })
   }
 
-  // Check: the year before no longer takes verifikat. This year's opening
-  // balances are that year's closing balances, and nothing carries a verifikat
-  // posted there after this close into them. A warning, never a blocker.
-  // "Takes verifikat" is the write verdict for that year's last day
-  // (period-status.ts): a closed year, a locked year and a company lock date
-  // on or after that day all refuse it. The previous year is the adjacent one
-  // only (resolvePreviousFiscalPeriod); a first year, or one after a gap, has
-  // none. The year is named by its dates, not its name (see the note on the
-  // next-period check below). A check that could not be made says so.
+  // Check: the year before no longer takes verifikat (previousYearStillOpen).
+  // This year's opening balances are that year's closing balances, and nothing
+  // carries a verifikat posted there after this close into them. A warning,
+  // never a blocker. The year is named by its dates, not its name (see the
+  // note on the next-period check below). A check that could not be made says
+  // so.
   const previousYearCheckFailed =
     'Kontrollen av om föregående räkenskapsår är stängt eller låst kunde inte genomföras: kontrollera det manuellt innan bokslut'
+  let openPreviousYear: OpenPreviousYear | null = null
   try {
-    const previous = await resolvePreviousFiscalPeriod<{ id: string; period_start: string; period_end: string }>(
-      supabase,
-      companyId,
-      period,
-      'id, period_start, period_end',
-    )
-    if (previous) {
-      const { status } = await resolvePeriodLockForDate(supabase, companyId, previous.period_end)
-      if (status.lookup_failed) {
-        warnings.push(previousYearCheckFailed)
-      } else if (status.status === 'open') {
-        warnings.push(
-          `Föregående räkenskapsår (${previous.period_start} till ${previous.period_end}) är varken stängt eller låst: verifikat som bokförs där ändrar det här årets ingående balanser efter bokslutet. ` +
-            'Stäng eller lås det året först, eller klarmarkera det om bokslutet gjordes i ett tidigare program.'
-        )
-      }
+    const previous = await previousYearStillOpen(supabase, companyId, period)
+    if (previous === 'unknown') {
+      warnings.push(previousYearCheckFailed)
+    } else if (previous) {
+      openPreviousYear = previous
+      warnings.push(
+        `Föregående räkenskapsår (${previous.period_start} till ${previous.period_end}) är varken stängt eller låst: verifikat som bokförs där ändrar det här årets ingående balanser efter bokslutet. ` +
+          'Stäng eller lås det året först, eller klarmarkera det om bokslutet gjordes i ett tidigare program.'
+      )
     }
   } catch (err) {
     log.error('year-end readiness: previous fiscal year check failed', err as Error, { companyId, fiscalPeriodId })
@@ -795,6 +810,8 @@ export async function validateYearEndReadiness(
     sequenceMismatches,
     trialBalanceBalanced,
     unbookedTransactionCount,
+    openPreviousYear,
+    priorResultByHand,
   }
 }
 
