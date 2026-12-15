@@ -8,7 +8,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { insertFiscalPeriod, insertPostedJournalEntry, seedCompany } from '@/tests/pg/fixtures'
+import { insertDraftJournalEntry, insertFiscalPeriod, insertPostedJournalEntry, seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
 
 const session = vi.hoisted(() => ({ userId: '', companyId: '' }))
@@ -99,6 +99,15 @@ beforeAll(async () => {
   doc2025 = await document(seeded.companyId, seeded.userId, entry2025, '2026-01-20T09:00:00Z')
   doc2026 = await document(seeded.companyId, seeded.userId, entry2026, '2026-02-03T09:00:00Z')
   await document(seeded.companyId, seeded.userId, null, '2025-11-01T09:00:00Z')
+  // A cancelled draft is no verifikat: its document is in no year.
+  const cancelled2025 = await insertDraftJournalEntry({
+    userId: seeded.userId,
+    companyId: seeded.companyId,
+    fiscalPeriodId: year2025,
+    entryDate: '2025-12-15',
+    status: 'cancelled',
+  })
+  await document(seeded.companyId, seeded.userId, cancelled2025, '2025-12-15T09:00:00Z')
 
   const other = await seedCompany()
   otherCompanyYear = other.fiscalPeriodId
@@ -143,7 +152,7 @@ describe('GET /documents?fiscal_period_id= over PostgREST', () => {
     return (await res.json()).data.documents.map((d: { document_id: string }) => d.document_id)
   }
 
-  it('lists the underlag of the year\'s verifikat by the verifikat\'s year, not the upload date', async () => {
+  it('lists the underlag of the year\'s verifikat by the verifikat\'s year, not the upload date, and not a cancelled draft\'s', async () => {
     expect(await ids(`fiscal_period_id=${year2025}`)).toEqual([doc2025])
     expect(await ids(`fiscal_period_id=${year2026}`)).toEqual([doc2026])
   })
@@ -154,6 +163,6 @@ describe('GET /documents?fiscal_period_id= over PostgREST', () => {
   })
 
   it('the list without the filter still holds every document of the company', async () => {
-    expect(await ids('')).toHaveLength(3)
+    expect(await ids('')).toHaveLength(4)
   })
 })

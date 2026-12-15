@@ -120,7 +120,7 @@ export const documentsList = defineOperation({
     pitfalls: [
       'linked=false still includes documents pinned to a bank transaction or held by an inbox item: GET /documents/{id} shows what holds one. It leaves out the receipt of an expense an employee sent in that waits for a decision under Utlägg.',
       'Dates filter the upload time in UTC, not the invoice date on the document.',
-      'fiscal_period_id lists the documents whose verifikat (journal_entry_id) is in that period, whatever their upload date: an unlinked document is in no period, so with linked=false the list is empty. A verifikat\'s underlag uploaded after the year end is in its year.',
+      'fiscal_period_id lists the documents whose verifikat (journal_entry_id) is in that period, whatever their upload date: an unlinked document is in no period, so with linked=false the list is empty. A verifikat\'s underlag uploaded after the year end is in its year. The document of a cancelled draft is in no period, as the draft is not in GET /journal-entries.',
       'doc_type is a type, a folder (agreements, authority, corporate, receipts, supplier_invoices, customer_invoices, bank_statements, payroll, other) or untyped; anything else is 400. A folder lists every type on its shelf: supplier_invoices is supplier_invoice and credit_note.',
       'A type is a person\'s (PUT /documents/{id}/type, Dokument) or the reading\'s, which can be wrong: check the text (GET /documents/{id}?include=text) before acting on it.',
       'The page is in data.documents with data.next_cursor; a cursor that no longer decodes starts from the first page.',

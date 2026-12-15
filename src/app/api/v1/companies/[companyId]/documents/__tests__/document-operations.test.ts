@@ -228,7 +228,7 @@ describe('GET /api/v1/companies/:companyId/documents', () => {
     const PERIOD_ID = '33333333-3333-4333-8333-333333333333'
     const client = makeClient({
       company_members: MEMBER,
-      document_attachments: { data: [docRow({ journal_entry_id: JE_ID, period_entry: { fiscal_period_id: PERIOD_ID } })], error: null },
+      document_attachments: { data: [docRow({ journal_entry_id: JE_ID, journal_entries: { fiscal_period_id: PERIOD_ID } })], error: null },
     })
     mockServiceClient.mockReturnValue(client)
     const res = await get(`?fiscal_period_id=${PERIOD_ID}`)
@@ -236,12 +236,13 @@ describe('GET /api/v1/companies/:companyId/documents', () => {
     const [doc] = (await res.json()).data.documents
     expect(doc).toMatchObject({ document_id: DOC_ID, linked: true, journal_entry_id: JE_ID })
     // The join only filters: it is not part of the answer.
-    expect(doc.period_entry).toBeUndefined()
+    expect(doc.journal_entries).toBeUndefined()
     const docCalls = client.calls.filter((c) => c.table === 'document_attachments')
     expect(String(docCalls.find((c) => c.method === 'select')?.args[0])).toContain(
-      'period_entry:journal_entries!document_attachments_journal_entry_id_fkey!inner(fiscal_period_id)',
+      'journal_entries!document_attachments_journal_entry_id_fkey!inner(fiscal_period_id)',
     )
-    expect(docCalls).toContainEqual(expect.objectContaining({ method: 'eq', args: ['period_entry.fiscal_period_id', PERIOD_ID] }))
+    expect(docCalls).toContainEqual(expect.objectContaining({ method: 'eq', args: ['journal_entries.fiscal_period_id', PERIOD_ID] }))
+    expect(docCalls).toContainEqual(expect.objectContaining({ method: 'neq', args: ['journal_entries.status', 'cancelled'] }))
     expect(docCalls).toContainEqual(expect.objectContaining({ method: 'eq', args: ['company_id', COMPANY_ID] }))
   })
 
@@ -250,7 +251,7 @@ describe('GET /api/v1/companies/:companyId/documents', () => {
     mockServiceClient.mockReturnValue(client)
     expect((await get('?linked=true')).status).toBe(200)
     const docCalls = client.calls.filter((c) => c.table === 'document_attachments')
-    expect(String(docCalls.find((c) => c.method === 'select')?.args[0])).not.toContain('period_entry')
+    expect(String(docCalls.find((c) => c.method === 'select')?.args[0])).not.toContain('journal_entries')
   })
 
   it('lists as before while the expense reports table is not in the database yet', async () => {

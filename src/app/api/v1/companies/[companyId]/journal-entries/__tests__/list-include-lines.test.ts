@@ -170,18 +170,27 @@ describe('GET /journal-entries?include=lines', () => {
   })
 
   it('pages with the same cursor as without include', async () => {
-    const client = makeClient({
+    makeClient({
       company_members: MEMBER,
       journal_entries: {
         data: [entry(ENTRY_A, '2026-05-13T10:00:00Z', { lines: [line(0)] }), entry(ENTRY_B, '2026-05-12T10:00:00Z', { lines: [line(1)] })],
         error: null,
       },
     })
-    const res = await get('?include=lines&limit=1')
-    const body = await res.json()
+    const body = await (await get('?include=lines&limit=1')).json()
     expect(body.data).toHaveLength(1)
     expect(body.data[0].id).toBe(ENTRY_A)
     expect(body.meta.next_cursor).toEqual(expect.any(String))
+
+    makeClient({
+      company_members: MEMBER,
+      journal_entries: {
+        data: [entry(ENTRY_A, '2026-05-13T10:00:00Z'), entry(ENTRY_B, '2026-05-12T10:00:00Z')],
+        error: null,
+      },
+    })
+    const plain = await (await get('?limit=1')).json()
+    expect(body.meta.next_cursor).toBe(plain.meta.next_cursor)
   })
 
   it('a verifikat with more lines than one PostgREST page is read again in full, never cut', async () => {
@@ -203,7 +212,7 @@ describe('GET /journal-entries?include=lines', () => {
   })
 
   it('answers an error, not a cut verifikat, when the rest of a large one cannot be read', async () => {
-    const client = makeClient({
+    makeClient({
       company_members: MEMBER,
       journal_entries: { data: [entry(ENTRY_A, '2026-05-13T10:00:00Z', { lines: Array.from({ length: PAGE_SIZE }, (_, i) => line(i)) })], error: null },
       journal_entry_lines: { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } },
