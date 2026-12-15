@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { NextResponse } from 'next/server'
 import { createMockRequest, createQueuedMockSupabase, parseJsonResponse } from '@/tests/helpers'
 
 const { supabase: mockSupabase, reset } = createQueuedMockSupabase()
@@ -49,6 +50,7 @@ vi.mock('next/server', async (importOriginal) => ({
   after: (fn: () => void | Promise<void>) => void fn(),
 }))
 
+import { checkRateLimit } from '@/lib/auth/rate-limit-http'
 import { GET as listProviders } from '../providers/route'
 import { GET as listConnections, POST as connect } from '../connections/route'
 import { POST as disconnect } from '../connections/[id]/disconnect/route'
@@ -77,6 +79,7 @@ describe('/api/webshop-orders/payment-feeds routes', () => {
     vi.clearAllMocks()
     reset()
     mockSupabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1', email: 'test@test.se' } } })
+    vi.mocked(checkRateLimit).mockResolvedValue({ ok: true })
   })
 
   it('answers 401 without a session on every route', async () => {
@@ -197,6 +200,26 @@ describe('/api/webshop-orders/payment-feeds routes', () => {
     expect(body.error?.message).toMatch(/inte gjort någon utbetalning/)
     expect(body.error?.message).toMatch(/Koppla igen efter den första utbetalningen/)
     expect(body.error?.message_en).toMatch(/Connect again after the first payout/)
+  })
+
+  it('limits how often a company may try credentials and fetch, ten and twelve an hour, before any service runs', async () => {
+    vi.mocked(checkRateLimit).mockImplementation(async () => ({
+      ok: false,
+      response: NextResponse.json({ error: 'För många förfrågningar. Försök igen om en stund.' }, { status: 429 }),
+    }))
+    expect((await connect(req(`${BASE}/connections`, 'POST', CONNECT_BODY), NO_PARAMS)).status).toBe(429)
+    expect((await fetchNow(req(`${BASE}/fetch`, 'POST', {}), NO_PARAMS)).status).toBe(429)
+    expect(svc.connectPaymentFeedProvider).not.toHaveBeenCalled()
+    expect(svc.fetchPaymentFeedsNow).not.toHaveBeenCalled()
+    expect(vi.mocked(checkRateLimit).mock.calls.map((call) => call[0])).toEqual([
+      { prefix: 'payment_feeds:connect', identifier: 'company-1', maxRequests: 10, windowMs: 60 * 60 * 1000 },
+      { prefix: 'payment_feeds:fetch', identifier: 'company-1', maxRequests: 12, windowMs: 60 * 60 * 1000 },
+    ])
+  })
+
+  it('does not count a malformed connect against the limit', async () => {
+    await connect(req(`${BASE}/connections`, 'POST', { provider: 'examplepay' }), NO_PARAMS)
+    expect(checkRateLimit).not.toHaveBeenCalled()
   })
 
   it('saves settings, disconnects with its warning, and fetches on request', async () => {
