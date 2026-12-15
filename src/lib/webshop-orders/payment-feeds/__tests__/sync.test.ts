@@ -231,6 +231,58 @@ describe('the lease', () => {
   })
 })
 
+describe('a connection written while a run reads it', () => {
+  const DUE_NOW = '2026-12-14T10:00:30.000Z'
+
+  it('stays due at once after a settings save: the release does not push its next run hours ahead', async () => {
+    const { deps } = connect(() => {
+      // What the settings write does, while this run is reading.
+      stored().settings = { accounts: [{ ref: 'acc-sek', cash_account_id: CASH_SEK, sync_from: '2026-11-01' }] }
+      stored().next_run_at = DUE_NOW
+      return transactionsAnswer([feedTransaction()])
+    })
+    expect(await run(deps)).toMatchObject({ status: 'synced', transactions: { imported: 1 } })
+    expect(stored()).toMatchObject({
+      next_run_at: DUE_NOW,
+      lease_until: new Date(0).toISOString(),
+      status: 'active',
+      health: 'ok',
+      last_success_at: NOW.toISOString(),
+    })
+    // What the run read is kept all the same.
+    expect(stored().cursors).toMatchObject({ transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: TODAY }] })
+
+    // The next run reads by the new choice, and then takes its usual pace.
+    stored().lease_until = new Date(0).toISOString()
+    const next = connect(() => transactionsAnswer([]))
+    await run(next.deps)
+    expect(next.calls.map((call) => call.body.dateFrom)).toEqual(['2026-11-01', '2026-12-02'])
+    expect(stored().next_run_at).toBe(new Date(NOW.getTime() + 6 * 60 * 60 * 1000).toISOString())
+  })
+
+  it('stays due at once after a save also when the run failed and would have backed off', async () => {
+    const { deps } = connect(() => {
+      stored().next_run_at = DUE_NOW
+      return refusal('CONNECTOR_PAYMENT_FEEDS_PROVIDER_ERROR', 502, true)
+    })
+    expect(await run(deps)).toMatchObject({ status: 'failed' })
+    expect(stored()).toMatchObject({ next_run_at: DUE_NOW, health: 'degraded', failures_in_row: 1, lease_until: new Date(0).toISOString() })
+  })
+
+  it('keeps the status a reconnect gave it when the run it interrupted was refused on the old handle', async () => {
+    const { deps } = connect(() => {
+      // A person connects again while the run reads: a new handle, active, due at once.
+      stored().connection_handle = 'pf_new_handle_abcdefghijklmnop'
+      stored().status = 'active'
+      stored().next_run_at = DUE_NOW
+      return refusal('CONNECTOR_PAYMENT_FEEDS_RECONNECT_REQUIRED', 409, false)
+    })
+    expect(await run(deps)).toMatchObject({ status: 'failed', errorCode: 'CONNECTOR_PAYMENT_FEEDS_RECONNECT_REQUIRED' })
+    // Not parked as waiting for a reconnect that has just been made: the next run reads with the new handle.
+    expect(stored()).toMatchObject({ status: 'active', next_run_at: DUE_NOW, connection_handle: 'pf_new_handle_abcdefghijklmnop' })
+  })
+})
+
 describe('transactions', () => {
   it('reads from the first day through today and binds the rows to the chosen cash account, as the Stripe feed does', async () => {
     const { calls, deps } = connect(() => transactionsAnswer([feedTransaction(), feedTransaction({ id: 'tx-2', kind: 'fee', amount: -12.5, relatedId: 'tx-1' })]))

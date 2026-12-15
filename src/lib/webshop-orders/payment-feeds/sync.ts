@@ -992,7 +992,14 @@ export async function syncPaymentFeedConnection(
     }
   }
 
-  const { data: released, error: releaseError } = await admin
+  // The release. It names the lease this run holds, and first also the
+  // next_run_at the claim read: a person who saved the settings or connected
+  // again while the run was reading has made the connection due at once, and
+  // a release that pushed its next run hours ahead would undo that.
+  const nextRunAt = failed
+    ? failed.next_run_at
+    : new Date(now.getTime() + (result.stoppedEarly ? CATCH_UP_DELAY_MS : REGULAR_INTERVAL_MS)).toISOString()
+  const release = await admin
     .from('payment_feed_connections')
     .update({
       lease_until: new Date(0).toISOString(),
@@ -1006,15 +1013,38 @@ export async function syncPaymentFeedConnection(
       last_error_code: failed ? failed.last_error_code : connection.last_error_code,
       last_error_at: failed ? failed.last_error_at : connection.last_error_at,
       last_success_at: failed ? connection.last_success_at : now.toISOString(),
-      next_run_at: failed
-        ? failed.next_run_at
-        : new Date(now.getTime() + (result.stoppedEarly ? CATCH_UP_DELAY_MS : REGULAR_INTERVAL_MS)).toISOString(),
+      next_run_at: nextRunAt,
     })
     .eq('id', connectionId)
     .eq('lease_until', lease.until)
+    .eq('next_run_at', connection.next_run_at)
     .select('id')
+  let releaseError = release.error
+  let released = (release.data ?? []).length > 0
+  if (!releaseError && !released) {
+    // The row was written since the claim: it keeps the next run and the
+    // status that writer gave it (a reconnect has stored a new handle, which
+    // a refusal of the old one says nothing about), and is read again at once.
+    const releaseKeepingTheirs = await admin
+      .from('payment_feed_connections')
+      .update({
+        lease_until: new Date(0).toISOString(),
+        cursors,
+        health: failed ? failed.health : note ? note.health : 'ok',
+        health_code: failed ? failed.health_code : note ? note.code : null,
+        failures_in_row: failed ? failed.failures_in_row : 0,
+        last_error_code: failed ? failed.last_error_code : connection.last_error_code,
+        last_error_at: failed ? failed.last_error_at : connection.last_error_at,
+        last_success_at: failed ? connection.last_success_at : now.toISOString(),
+      })
+      .eq('id', connectionId)
+      .eq('lease_until', lease.until)
+      .select('id')
+    releaseError = releaseKeepingTheirs.error
+    released = (releaseKeepingTheirs.data ?? []).length > 0
+  }
   if (releaseError) log.error('payment feed connection release failed', releaseError, { connectionId })
-  else if (!released || released.length === 0) log.warn('payment feed connection was taken by another run before this one released it', { connectionId })
+  else if (!released) log.warn('payment feed connection was taken by another run before this one released it', { connectionId })
 
   // What the run did, and what it left for a person: without this line a run
   // by the cron leaves no trace of a payout it did not store, a report the
