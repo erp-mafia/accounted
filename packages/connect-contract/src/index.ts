@@ -3368,3 +3368,349 @@ export const SPEND_ERROR_CODES = [
   'CONNECTOR_SPEND_PROVIDER_ERROR',
 ] as const
 export type SpendErrorCode = (typeof SPEND_ERROR_CODES)[number]
+
+// ---------------------------------------------------------------------------
+// Payment feeds (installation -> service, /api/connect/payment-feeds/*)
+// ---------------------------------------------------------------------------
+
+/**
+ * What a payment provider holds for a company: the transactions on the
+ * balance it keeps for the company (a payment account) and the payouts it
+ * makes to the company's bank, each with what the payout is made of. One
+ * provider-neutral family; which providers exist, what each delivers and
+ * which credentials a company enters are answered at runtime (`providers`),
+ * never named here. Conventions:
+ *
+ * - The company creates the credentials itself in the provider's own portal
+ *   (an API key, a client id and secret, a merchant login). `connect` carries
+ *   them once: the service checks them with the provider, stores them
+ *   encrypted and never returns them. Every later call carries the handle
+ *   `connect` returned, in PAYMENT_FEEDS_CONNECTION_HEADER; the service keeps
+ *   only its hash and refuses a handle bound to another key or company
+ *   (CONNECTOR_CONNECTION_NOT_OWNED).
+ * - Reads only: nothing in this family writes at the provider.
+ * - Amounts are numbers in the row's `currency`, rounded to two decimals by
+ *   the service. A transaction is signed from the company's side: positive
+ *   is money into the balance. A payout line is signed toward the payout:
+ *   positive adds to what reaches the bank.
+ * - `transactions` answers with booked rows only, one row per movement of
+ *   the balance. A fee the provider states inside a payment is a row of its
+ *   own (`kind` fee, `relatedId` the payment's id), so the rows of a day sum
+ *   to what the balance moved. `id` is the provider's own, unique within the
+ *   account and the same on every read: the installation derives its stored
+ *   key from it and never from the text.
+ * - `payouts` answers with the service's model of each payout and, when the
+ *   provider issues one, its settlement report verbatim (`report`): the same
+ *   file a person downloads from the provider's portal. Where `lines` is not
+ *   empty the service guarantees that their amounts sum to `amount`.
+ * - `rawPages` and `report` are the provider's answers verbatim, which the
+ *   installation archives (BFL 7 kap).
+ * - One call covers at most PAYMENT_FEEDS_MAX_WINDOW_DAYS days. `more` says
+ *   whether rows wait after the answer's last one; `nextCursor` continues.
+ */
+export const PAYMENT_FEEDS_BASE_PATH = '/api/connect/payment-feeds'
+
+/** The connector key scope that opens this family. */
+export const PAYMENT_FEEDS_SCOPE = 'payment_feeds'
+
+/** The connection handle header; the same name the other families use. */
+export const PAYMENT_FEEDS_CONNECTION_HEADER = CONNECTOR_HEADERS.connection
+
+/** The longest window one `transactions` or `payouts` call covers, both days included. */
+export const PAYMENT_FEEDS_MAX_WINDOW_DAYS = 31
+
+/** The most rows one `transactions` call answers with. */
+export const PAYMENT_FEEDS_TRANSACTIONS_PAGE_MAX = 1_000
+
+/** The most payouts one `payouts` call answers with. */
+export const PAYMENT_FEEDS_PAYOUTS_PAGE_MAX = 25
+
+/** In characters: one raw provider page, or one settlement report, verbatim. */
+export const PAYMENT_FEEDS_MAX_RAW_CHARS = 1_000_000
+
+const paymentFeedRefSchema = z.string().trim().min(1).max(128)
+const paymentFeedAmountSchema = z.number().finite()
+const paymentFeedCurrencySchema = z.string().regex(/^[A-Z]{3}$/, 'ISO 4217, upper case')
+const paymentFeedSha256Schema = z.string().regex(/^[0-9a-f]{64}$/, 'lower-case hex sha256')
+const paymentFeedCursorSchema = z.string().min(1).max(2_000)
+
+/** What a provider's connection delivers. */
+export const PAYMENT_FEED_KINDS = ['transactions', 'payouts'] as const
+export const paymentFeedKindSchema = z.enum(PAYMENT_FEED_KINDS)
+export type PaymentFeedKind = z.infer<typeof paymentFeedKindSchema>
+
+/** One value the company enters to connect, as the installation's form shows it. */
+export const paymentFeedCredentialFieldSchema = z.object({
+  /** The key the value is sent under in `connect`. */
+  key: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/),
+  labelSv: z.string().trim().min(1).max(80),
+  /** True for a value the form must not show while it is typed or afterwards. */
+  secret: z.boolean(),
+  /** True when the value may span lines (a key file's text). */
+  multiline: z.boolean(),
+  /** False for a value the provider only needs in some setups. */
+  required: z.boolean(),
+})
+export type PaymentFeedCredentialField = z.infer<typeof paymentFeedCredentialFieldSchema>
+
+/** A payment provider as the installation shows it. */
+export const paymentFeedProviderSchema = z.object({
+  /** Stable opaque slug; the installation stores it on its connection. */
+  ref: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+  displayName: z.string().trim().min(1).max(80),
+  legalName: z.string().trim().min(1).max(200).nullable(),
+  portalUrl: httpsUrlSchema.nullable(),
+  supportUrl: httpsUrlSchema.nullable(),
+  feeds: z.array(paymentFeedKindSchema).min(1),
+  credentials: z.array(paymentFeedCredentialFieldSchema).min(1).max(8),
+  /** Where in the provider's portal the company creates the credentials, in Swedish. */
+  setupNoteSv: z.string().max(4000).nullable(),
+})
+export type PaymentFeedProvider = z.infer<typeof paymentFeedProviderSchema>
+
+export const paymentFeedProvidersResponseSchema = z.object({
+  /** Providers this key may connect. */
+  providers: z.array(paymentFeedProviderSchema),
+  serverTime: z.string(),
+})
+export type PaymentFeedProvidersResponse = z.infer<typeof paymentFeedProvidersResponseSchema>
+
+export const paymentFeedConnectRequestSchema = z.object({
+  provider: z.string().trim().min(1).max(64),
+  orgNumber: orgNumberSchema,
+  /**
+   * The values of the provider's credential fields, by key. In transit only:
+   * the service stores them encrypted and never returns them.
+   */
+  credentials: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/), z.string().min(1).max(8_192)),
+})
+export type PaymentFeedConnectRequest = z.infer<typeof paymentFeedConnectRequestSchema>
+
+/** One balance the provider keeps for the company. A provider with one balance per currency lists one account per currency. */
+export const paymentFeedAccountSchema = z.object({
+  /** The provider's own, non-secret id of the balance; the same on every read. */
+  ref: paymentFeedRefSchema,
+  currency: paymentFeedCurrencySchema,
+  name: z.string().trim().min(1).max(200).nullable(),
+})
+export type PaymentFeedAccount = z.infer<typeof paymentFeedAccountSchema>
+
+export const paymentFeedConnectionSchema = z.object({
+  /** Opaque and secret-free; the installation stores it and sends it as PAYMENT_FEEDS_CONNECTION_HEADER. A new connect rotates it. */
+  connectionHandle: z.string().min(16).max(256),
+  provider: paymentFeedProviderSchema,
+  /** The provider's own id of the connected merchant or account holder. */
+  merchantRef: paymentFeedRefSchema,
+  merchantName: z.string().trim().min(1).max(200).nullable(),
+  /** The balances `transactions` reads; empty for a provider that delivers payouts only. */
+  accounts: z.array(paymentFeedAccountSchema).max(100),
+  connectedAt: z.string(),
+})
+export type PaymentFeedConnection = z.infer<typeof paymentFeedConnectionSchema>
+
+export const paymentFeedStatusResponseSchema = z.object({
+  /** reconnect_required: the provider refuses the stored credentials (revoked, expired); a person connects again. */
+  state: z.enum(['connected', 'reconnect_required']),
+  accounts: z.array(paymentFeedAccountSchema).max(100),
+  checkedAt: z.string(),
+})
+export type PaymentFeedStatusResponse = z.infer<typeof paymentFeedStatusResponseSchema>
+
+/**
+ * What a row of the balance is. `payout` is money leaving the balance for
+ * the company's own bank account and `topup` money arriving from it;
+ * `conversion` is one leg of an exchange between two of the company's
+ * balances. A provider word the service does not recognise is `other`.
+ */
+export const PAYMENT_FEED_TRANSACTION_KINDS = [
+  'payment',
+  'refund',
+  'fee',
+  'payout',
+  'topup',
+  'conversion',
+  'chargeback',
+  'adjustment',
+  'other',
+] as const
+export const paymentFeedTransactionKindSchema = z.enum(PAYMENT_FEED_TRANSACTION_KINDS)
+export type PaymentFeedTransactionKind = z.infer<typeof paymentFeedTransactionKindSchema>
+
+export const paymentFeedTransactionSchema = z.object({
+  /** The provider's own id of the row, unique within the account and the same on every read. */
+  id: z.string().trim().min(1).max(200),
+  /** The day the balance moved, as a calendar day in Europe/Stockholm. */
+  bookingDate: z.iso.date(),
+  /** The moment the balance moved as the provider states it (ISO 8601 with an offset), when it states one. */
+  bookedAt: z.string().max(64).nullable(),
+  amount: paymentFeedAmountSchema,
+  currency: paymentFeedCurrencySchema,
+  kind: paymentFeedTransactionKindSchema,
+  /** Never empty: the provider's own text, or the service's wording of `kind` when the provider gives none. */
+  description: z.string().trim().min(1).max(500),
+  counterpartyName: z.string().trim().min(1).max(200).nullable(),
+  /** What the counterparty or the provider wrote for a person to recognise the row by (an invoice number, an order number, a message). */
+  reference: z.string().trim().min(1).max(200).nullable(),
+  /** The `id` of the row this one belongs to: a fee's payment, a refund's payment. */
+  relatedId: z.string().trim().min(1).max(200).nullable(),
+  /** The amount in the currency the counterparty paid or was paid in, when that is not the balance's. */
+  instructedAmount: paymentFeedAmountSchema.nullable(),
+  instructedCurrency: paymentFeedCurrencySchema.nullable(),
+  /** The provider's rate from `instructedCurrency` to `currency`. */
+  exchangeRate: z.number().positive().nullable(),
+  /** The balance after this row, when the provider states it. */
+  balanceAfter: paymentFeedAmountSchema.nullable(),
+  /** Index into `rawPages` of the page this row arrived in. */
+  rawPageIndex: z.number().int().min(0),
+})
+export type PaymentFeedTransaction = z.infer<typeof paymentFeedTransactionSchema>
+
+const paymentFeedWindowShape = {
+  dateFrom: z.iso.date(),
+  dateTo: z.iso.date(),
+  /** `nextCursor` of the previous answer for the same window; omitted on the first call. */
+  cursor: paymentFeedCursorSchema.nullable().optional(),
+}
+
+export const paymentFeedTransactionsRequestSchema = z.object({
+  /** One of the connection's `accounts[].ref`. */
+  accountRef: paymentFeedRefSchema,
+  ...paymentFeedWindowShape,
+})
+export type PaymentFeedTransactionsRequest = z.infer<typeof paymentFeedTransactionsRequestSchema>
+
+export const paymentFeedTransactionsResponseSchema = z.object({
+  accountRef: paymentFeedRefSchema,
+  transactions: z.array(paymentFeedTransactionSchema).max(PAYMENT_FEEDS_TRANSACTIONS_PAGE_MAX),
+  /** The provider's pages verbatim, for the installation's archive. */
+  rawPages: z.array(z.string().max(PAYMENT_FEEDS_MAX_RAW_CHARS)).max(50),
+  /** Rows the provider has not booked yet: left out, and read again once booked. */
+  skippedPending: z.number().int().min(0),
+  more: z.boolean(),
+  nextCursor: paymentFeedCursorSchema.nullable(),
+  fetchedAt: z.string(),
+})
+export type PaymentFeedTransactionsResponse = z.infer<typeof paymentFeedTransactionsResponseSchema>
+
+/**
+ * What a payout is made of. `sale`, `return` and `reversal` are the
+ * customers' payments, their refunds and the payments taken back;
+ * `fee` is the provider's fees excluding VAT and `fee_vat` the VAT it charges
+ * on them; `holdback` is what the provider keeps as security and `release`
+ * what it pays back of it. Anything else the provider nets into the payout
+ * (a repayment, a correction, a charge) is `adjustment`.
+ */
+export const PAYMENT_FEED_PAYOUT_LINE_KINDS = [
+  'sale',
+  'return',
+  'reversal',
+  'fee',
+  'fee_vat',
+  'holdback',
+  'release',
+  'adjustment',
+] as const
+export const paymentFeedPayoutLineKindSchema = z.enum(PAYMENT_FEED_PAYOUT_LINE_KINDS)
+export type PaymentFeedPayoutLineKind = z.infer<typeof paymentFeedPayoutLineKindSchema>
+
+export const paymentFeedPayoutLineSchema = z.object({
+  kind: paymentFeedPayoutLineKindSchema,
+  /** Signed toward the payout: a sale is positive, a fee negative. */
+  amount: paymentFeedAmountSchema,
+})
+export type PaymentFeedPayoutLine = z.infer<typeof paymentFeedPayoutLineSchema>
+
+export const paymentFeedIssueSchema = z.object({
+  /** Stable, machine readable; the installation decides which codes keep a payout from being proposed. */
+  code: z.string().trim().min(1).max(64),
+  message: z.string().max(500),
+})
+export type PaymentFeedIssue = z.infer<typeof paymentFeedIssueSchema>
+
+export const paymentFeedPayoutSchema = z.object({
+  /** The provider's own reference of the payout: what the bank row carries, and the same on every read. */
+  reference: z.string().trim().min(1).max(200),
+  /** The day the provider sent the money, as it states it. */
+  payoutDate: z.iso.date(),
+  currency: paymentFeedCurrencySchema,
+  /** What reaches the bank. */
+  amount: paymentFeedAmountSchema,
+  /** One line per kind; [] when the provider states the payout's amount only. */
+  lines: z.array(paymentFeedPayoutLineSchema).max(PAYMENT_FEED_PAYOUT_LINE_KINDS.length),
+  /** The provider's settlement report for the payout, verbatim; null when it issues none. */
+  report: z
+    .object({
+      filename: z.string().trim().min(1).max(200),
+      contentType: z.string().max(100),
+      body: z.string().max(PAYMENT_FEEDS_MAX_RAW_CHARS),
+      /** Lower-case hex sha256 of `body` as UTF-8. */
+      sha256: paymentFeedSha256Schema,
+    })
+    .nullable(),
+  /** Where the service had to assume something, for a person to check. */
+  issues: z.array(paymentFeedIssueSchema).max(20),
+})
+export type PaymentFeedPayout = z.infer<typeof paymentFeedPayoutSchema>
+
+export const paymentFeedPayoutsRequestSchema = z.object(paymentFeedWindowShape)
+export type PaymentFeedPayoutsRequest = z.infer<typeof paymentFeedPayoutsRequestSchema>
+
+export const paymentFeedPayoutsResponseSchema = z.object({
+  /** Payouts whose `payoutDate` falls in the window, oldest first. */
+  payouts: z.array(paymentFeedPayoutSchema).max(PAYMENT_FEEDS_PAYOUTS_PAGE_MAX),
+  more: z.boolean(),
+  nextCursor: paymentFeedCursorSchema.nullable(),
+  fetchedAt: z.string(),
+})
+export type PaymentFeedPayoutsResponse = z.infer<typeof paymentFeedPayoutsResponseSchema>
+
+export const paymentFeedDisconnectResponseSchema = z.object({ disconnected: z.literal(true) })
+
+/**
+ * The operation table, paths under PAYMENT_FEEDS_BASE_PATH. `connection`
+ * marks the operations that carry PAYMENT_FEEDS_CONNECTION_HEADER.
+ */
+export const PAYMENT_FEEDS_OPERATIONS = {
+  providers: { method: 'POST', path: '/providers', company: true, connection: false, request: z.object({}), response: paymentFeedProvidersResponseSchema },
+  connect: { method: 'POST', path: '/connect', company: true, connection: false, request: paymentFeedConnectRequestSchema, response: paymentFeedConnectionSchema },
+  status: { method: 'POST', path: '/status', company: true, connection: true, request: z.object({}), response: paymentFeedStatusResponseSchema },
+  transactions: { method: 'POST', path: '/transactions', company: true, connection: true, request: paymentFeedTransactionsRequestSchema, response: paymentFeedTransactionsResponseSchema },
+  payouts: { method: 'POST', path: '/payouts', company: true, connection: true, request: paymentFeedPayoutsRequestSchema, response: paymentFeedPayoutsResponseSchema },
+  disconnect: { method: 'POST', path: '/disconnect', company: true, connection: true, request: z.object({}), response: paymentFeedDisconnectResponseSchema },
+} as const
+export type PaymentFeedsOperation = keyof typeof PAYMENT_FEEDS_OPERATIONS
+
+/**
+ * Error codes of this family, in addition to the shared ones.
+ * CONNECTOR_PAYMENT_FEEDS_CREDENTIALS_INVALID: a credential field is missing
+ * or the provider refuses the values at `connect`.
+ * CONNECTOR_PAYMENT_FEEDS_COMPANY_MISMATCH: the provider holds the merchant
+ * under another organisation number than the one `connect` named.
+ * CONNECTOR_PAYMENT_FEEDS_ALREADY_CONNECTED: another company on this key
+ * already holds the merchant.
+ * CONNECTOR_PAYMENT_FEEDS_MERCHANT_UNNAMED: the credentials work, but the
+ * provider names the merchant only on a payout and has made none yet; the
+ * company connects again after its first payout.
+ * CONNECTOR_PAYMENT_FEEDS_RECONNECT_REQUIRED: the provider refuses the stored
+ * credentials on a read and a person connects again.
+ * CONNECTOR_PAYMENT_FEEDS_PROVIDER_ACCESS_DENIED: the credentials are valid
+ * but may not read this feed (a permission the company switches on at the
+ * provider). CONNECTOR_PAYMENT_FEEDS_PROVIDER_RATE_LIMITED is the PROVIDER's
+ * 429, answered with its Retry-After.
+ */
+export const PAYMENT_FEEDS_ERROR_CODES = [
+  'CONNECTOR_CONNECTION_NOT_OWNED',
+  'CONNECTOR_PAYMENT_FEEDS_PROVIDER_UNKNOWN',
+  'CONNECTOR_PAYMENT_FEEDS_CREDENTIALS_INVALID',
+  'CONNECTOR_PAYMENT_FEEDS_COMPANY_MISMATCH',
+  'CONNECTOR_PAYMENT_FEEDS_ALREADY_CONNECTED',
+  'CONNECTOR_PAYMENT_FEEDS_MERCHANT_UNNAMED',
+  'CONNECTOR_PAYMENT_FEEDS_FEED_UNSUPPORTED',
+  'CONNECTOR_PAYMENT_FEEDS_ACCOUNT_UNKNOWN',
+  'CONNECTOR_PAYMENT_FEEDS_WINDOW_INVALID',
+  'CONNECTOR_PAYMENT_FEEDS_RECONNECT_REQUIRED',
+  'CONNECTOR_PAYMENT_FEEDS_PROVIDER_ACCESS_DENIED',
+  'CONNECTOR_PAYMENT_FEEDS_PROVIDER_RATE_LIMITED',
+  'CONNECTOR_PAYMENT_FEEDS_PROVIDER_ERROR',
+] as const
+export type PaymentFeedsErrorCode = (typeof PAYMENT_FEEDS_ERROR_CODES)[number]

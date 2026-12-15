@@ -18,25 +18,12 @@ import { formatCurrency, formatDate } from '@/lib/utils'
 import { useInitialFile } from '@/components/import/use-initial-file'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { HOSTED_MAX_UPLOAD_BYTES, isHostedDeployment } from '@/lib/documents/upload-size'
-import type { KustomPayout } from '@/lib/webshop-orders/kustom-settlement'
+import type { KustomSettlementImportResult } from '@/lib/webshop-orders/kustom-settlement-import'
 
 const ACCEPTED_EXTENSIONS = ['.csv', '.txt']
 
-/** POST /api/webshop-orders/kustom-settlement, `data`. */
-interface KustomImportResult {
-  /** In file order: one for a payout's report, each payout of a month's. */
-  payouts: KustomPayout[]
-  sales: number
-  refunds: number
-  inserted: number
-  updated: number
-  unchanged: number
-  frozen_flagged: number
-  sales_held: number
-  returns_held: number
-  /** Per currency. */
-  returns_left_out: Array<{ currency: string; count: number; total: number }>
-}
+/** POST /api/webshop-orders/kustom-settlement, `data`: the payouts in file order, one for a payout's report, each payout of a month's. */
+type KustomImportResult = KustomSettlementImportResult
 
 /**
  * Kustom settlement report onto the Orders page (the Import page's Kustom

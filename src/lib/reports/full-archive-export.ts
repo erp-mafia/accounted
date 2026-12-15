@@ -1811,6 +1811,8 @@ export const ARCHIVE_EXCLUDED_TABLES: Record<string, string> = {
   zettle_connections: 'Zettle connection state (encrypted OAuth refresh token)',
   pos_connections: 'POS connection state (venue, fetch schedule, account mapping); the days and their vouchers are dumped',
   spend_connections: 'Spend platform connection state (provider company, delivery schedule, wallet and utlägg accounts); the expenses and their vouchers are dumped',
+  payment_feed_connections:
+    'Payment provider connection state (merchant, fetch schedule, chosen cash accounts, how far each feed is read); the bank rows and payouts it delivered are dumped',
 }
 
 /** Max parent ids per `IN (...)` chunk: keeps the PostgREST URL well under limits. */

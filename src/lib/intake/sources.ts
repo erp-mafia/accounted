@@ -122,18 +122,36 @@ export type ApiUploadCaller = Extract<IntakeSourceId, 'partner_api' | 'mcp' | 'm
 export interface UploadSourceHints {
   /** The door that wrote the row, when the reader knows it (the code path, an inbox item's stamp). Decides 'api'. */
   caller?: ApiUploadCaller | null
-  /** The stored file name: the bank sync archives each raw PSD2 answer as psd2-response_*.json. */
+  /**
+   * The stored file name: the bank sync archives each raw PSD2 answer as
+   * psd2-response_*.json, and a payment feed each raw page of a provider
+   * balance as payment-feed-response_*.
+   */
   fileName?: string | null
 }
 
 const BANK_FEED_ARCHIVE_NAME = /^psd2-response_/
 
 /**
+ * The file name prefix of a payment feed's archived raw pages. The one
+ * definition: lib/webshop-orders/payment-feeds/archive.ts names its files
+ * with it, and intakeSourceFromUploadSource reads such a file as the feed's
+ * own archive.
+ */
+export const PAYMENT_FEED_ARCHIVE_PREFIX = 'payment-feed-response_'
+
+/** A raw answer a feed archived itself: the bank sync's, or a payment feed's. */
+function isFeedArchiveName(fileName: string): boolean {
+  return BANK_FEED_ARCHIVE_NAME.test(fileName) || fileName.startsWith(PAYMENT_FEED_ARCHIVE_PREFIX)
+}
+
+/**
  * document_attachments.upload_source to the canonical door.
  *
  * 'api' names no single door. With a `caller` hint that door wins; a
- * psd2-response_ file is the bank sync's own archive; anything else resolves
- * to partner_api, the honest fallback: 'api' is the value the v1 API stores
+ * psd2-response_ file is the bank sync's own archive and a
+ * payment-feed-response_ file a payment feed's, both the bank_feed door;
+ * anything else resolves to partner_api, the honest fallback: 'api' is the value the v1 API stores
  * by name (a v1 client may even send upload_source=api itself), while MCP,
  * the provider migrations and the bank sync are doors that know who they are
  * and say so through `caller` or the inbox stamp. A bare 'api' row therefore
@@ -164,7 +182,7 @@ export function intakeSourceFromUploadSource(
       return 'mailbox'
     case 'api':
       if (hints.caller) return hints.caller
-      if (hints.fileName && BANK_FEED_ARCHIVE_NAME.test(hints.fileName)) return 'bank_feed'
+      if (hints.fileName && isFeedArchiveName(hints.fileName)) return 'bank_feed'
       return 'partner_api'
     default:
       return null

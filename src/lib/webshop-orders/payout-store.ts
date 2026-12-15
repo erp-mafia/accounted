@@ -1,16 +1,29 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { WebshopPayout } from '@/types'
+import type { WebshopPayout, WebshopPayoutPlatform } from '@/types'
 
 /**
  * What a provider's payout source hands the store (webshop_payouts): Kustom's
  * settlement report (kustom-settlement.ts), Shopify Payments' payouts (the
- * Shopify extension's payout sync). The parts are signed toward the payout
- * and add up to `amount` (payouts.ts).
+ * Shopify extension's payout sync), a payment feed's payouts
+ * (payment-feeds/sync.ts). The parts are signed toward the payout and add up
+ * to `amount` (payouts.ts).
  */
 export type WebshopPayoutRecord = Pick<
   WebshopPayout,
   'platform' | 'store_scope' | 'external_id' | 'reference' | 'payout_date' | 'currency' | 'amount' | 'lines'
 >
+
+/**
+ * ⚠️ STORED-KEY FORMAT. Persisted to webshop_payouts.external_id, the key a
+ * payout is stored once by: `{platform}_{store scope}_payout_{key}`, where the
+ * key is the provider's own payout reference. Kustom's settlement report and
+ * a payment feed both build it here, so the same payout read from an uploaded
+ * report and from the feed is one row. Changing it orphans every payout
+ * stored before and stores each of them a second time.
+ */
+export function webshopPayoutExternalId(platform: WebshopPayoutPlatform, storeScope: string, key: string): string {
+  return `${platform}_${storeScope}_payout_${key}`
+}
 
 /**
  * Store payouts once each: a payout already stored is found by its provider

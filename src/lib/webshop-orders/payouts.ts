@@ -97,6 +97,8 @@ export type PayoutPlanRefusal =
   | 'adjustment'
   /** The fee VAT is not 25 % of the fees, beyond the rounding of one fee line at a time. */
   | 'fee_vat_rate'
+  /** The provider deducts its fees VAT included and invoices them apart: the fee is booked from that invoice. */
+  | 'fee_invoiced_apart'
 
 export interface PayoutVoucherLine {
   account_number: string
@@ -129,7 +131,22 @@ export interface PayoutPlanInput {
 const PROVIDER_LABELS: Record<WebshopPayout['platform'], string> = {
   kustom: 'Kustom',
   shopify: 'Shopify Payments',
+  klarna: 'Klarna',
+  svea: 'Svea',
+  nexi: 'Nexi',
+  sumup: 'SumUp',
+  walley: 'Walley',
+  qliro: 'Qliro',
 }
+
+/**
+ * Providers that deduct their fees from the payout VAT included, state no VAT
+ * in the payout and send an invoice of their own for the fees, which is the
+ * underlag for the cost and its input VAT. Booking the whole deduction as a
+ * cost from the payout would count the fee twice once that invoice is booked,
+ * so a payout of theirs that carries a fee is left to a person.
+ */
+const FEES_INVOICED_APART: ReadonlySet<WebshopPayout['platform']> = new Set<WebshopPayout['platform']>(['qliro'])
 
 /** The provider as the verifikat and the proposal name it. */
 export function payoutProviderLabel(platform: WebshopPayout['platform']): string {
@@ -159,6 +176,7 @@ export function planPayoutVoucher(
   const fees = totalOf(lines, 'fee')
   const feeVat = totalOf(lines, 'fee_vat')
   if (feeVat > 0 && !feeVatFitsRate(fees, feeVat)) return { ok: false, reason: 'fee_vat_rate' }
+  if (fees > 0 && FEES_INVOICED_APART.has(payout.platform)) return { ok: false, reason: 'fee_invoiced_apart' }
   const clearing = sumOre([payout.amount, fees, feeVat])
   if (!(clearing > 0) || !(payout.amount > 0)) return { ok: false, reason: 'nothing_to_clear' }
 

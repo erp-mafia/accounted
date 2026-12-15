@@ -403,6 +403,8 @@ const RETAINED = new Set([
   'pos_connections.ended_by',
   'spend_connections.created_by',
   'spend_connections.ended_by',
+  'payment_feed_connections.created_by',
+  'payment_feed_connections.ended_by',
   'shopify_connections.user_id',
   'skatteverket_company_connections.created_by',
   'stripe_connections.user_id',

@@ -798,6 +798,12 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     // Reads a Kustom settlement file onto the Orders page; books nothing.
     'POST /api/webshop-orders/kustom-settlement': BOOK_HOUSE,
     'PUT /api/webshop-orders/settings': BOOK_RECORD,
+    // Payment feeds (payment providers through Accounted Connect), the same
+    // doors as the kassa: connecting, the choices per balance and
+    // disconnecting are records, the fetch is housekeeping. Nothing here
+    // posts a verifikat.
+    '/api/webshop-orders/payment-feeds': BOOK_RECORD,
+    'POST /api/webshop-orders/payment-feeds/fetch': BOOK_HOUSE,
 
     // ── Bolaget: the company's statutory registers ─────────────────────
     // Ownership and signatories: the aktiebok, the share classes, the roles,
