@@ -904,6 +904,16 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
         'Register the payment through the invoice payment or bank match flow, which clears 1510 / 2440 for a carried invoice.',
     },
   },
+  // The button on Bokslut > Kontroll asked for a cut-off that cannot be
+  // prepared as the books stand (not ended, not the cash method, already
+  // posted, nothing to carry, an invoice the cut-off cannot read): the
+  // sentence written where it is refused names why, in both languages.
+  KONTANTMETOD_CUTOFF_REFUSED: {
+    httpStatus: 409,
+    message_sv: 'Kontantmetodens bokslutsavgränsning kan inte förberedas som bokföringen ser ut nu.',
+    message_en: 'The cash method year-end cut-off cannot be prepared as the books stand.',
+    thrown_message_sv: true,
+  },
   // Pre-flight of the cut-off (lib/vat/kontantmetod-cutoff-preflight.ts), at
   // staging and again at approval, before any write.
   KONTANTMETOD_CUTOFF_PERIOD_LOCKED: {
