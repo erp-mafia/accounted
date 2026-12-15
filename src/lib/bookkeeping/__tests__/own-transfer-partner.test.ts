@@ -34,8 +34,14 @@ describe('ownTransferPartner', () => {
   it('pairs rows dated a day apart, and none further apart', () => {
     expect(pair([out, { ...into, date: '2026-12-04' }])).toEqual(['in', 'out'])
     expect(pair([out, { ...into, date: '2026-12-02' }])).toEqual(['in', 'out'])
-    expect(pair([{ ...out, date: '2026-12-31' }, { ...into, date: '2027-01-01' }])).toEqual(['in', 'out'])
+    expect(pair([{ ...out, date: '2026-11-30' }, { ...into, date: '2026-12-01' }])).toEqual(['in', 'out'])
     expect(pair([out, { ...into, date: '2026-12-05' }])).toEqual([null, null])
+  })
+
+  it('pairs no rows on each their side of New Year: one date would leave one account wrong on 31 December', () => {
+    expect(pair([{ ...out, date: '2026-12-31' }, { ...into, date: '2027-01-01' }])).toEqual([null, null])
+    expect(pair([{ ...out, date: '2027-01-01' }, { ...into, date: '2026-12-31' }])).toEqual([null, null])
+    expect(pair([{ ...out, date: '2026-12-31' }, { ...into, date: '2026-12-31' }])).toEqual(['in', 'out'])
   })
 
   it('reads the amount to the öre, as a number or as text', () => {

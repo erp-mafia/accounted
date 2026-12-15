@@ -195,6 +195,9 @@ function namesAnotherAccount(leg: OwnTransferLeg, account: TransferAccount): boo
  * transfer may be proposed between (CounterLegTopology.transferAccounts), and
  * unique both ways: no other open row could be either one's other side.
  *
+ * Two rows on each their side of New Year are no pair: one verifikat carries
+ * one date, so one of the accounts would differ from its bank on 31 December.
+ *
  * `openRows` is every open row of the company that could rival the pair:
  * both signs of the amount, two such reaches around the row's date, on
  * every account. A row on a card, on a clearing account, or on no known
@@ -225,6 +228,7 @@ export function ownTransferPartner<R extends OwnTransferLeg>(
   if (!own || !partner || rivals.length > 0) return null
   const counter = accounts.get(partner.cash_account_id ?? '')
   if (!counter || namesAnotherAccount(row, counter) || namesAnotherAccount(partner, own)) return null
+  if (row.date.slice(0, 4) !== partner.date.slice(0, 4)) return null
   const back = otherSides(partner)
   return back.length === 1 && back[0].id === row.id ? partner : null
 }

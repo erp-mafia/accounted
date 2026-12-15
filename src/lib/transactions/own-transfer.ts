@@ -43,7 +43,8 @@ import { isManagedPaymentsRow } from './managed-payments'
  * lib/reconciliation/voucher-bank-link.ts), or leaves it as a suggestion when
  * the dates differ. That row is then matched or booked, so it has no pair
  * here, and the booking guard refuses a second verifikat for it
- * (detectLedgerDuplicateVoucher's second leg).
+ * (detectLedgerDuplicateVoucher's second leg), also in a batch that holds both
+ * rows (flagSecondLegs).
  */
 
 /** The columns a row of the pair is judged by, and a clearing proposer reads. */

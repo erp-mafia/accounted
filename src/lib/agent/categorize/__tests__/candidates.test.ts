@@ -61,6 +61,14 @@ describe('gatherCandidates', () => {
     expect(out.map((c) => [c.account, c.source])).toEqual([['6570', 'mapping_rule'], ['5420', 'pattern']])
   })
 
+  it('leaves out a transfer between own accounts: a stored read of it would outlive the pair', async () => {
+    propose.mockResolvedValue({ proposals: { t1: [
+      proposal({ template_id: 'transfer:1940', source: 'transfer', booking: { kind: 'account', account: '1940', vat_treatment: 'exempt', category: 'expense_other' }, debit_account: '1940', transfer_account: '1940', confidence: 0.9 }),
+      proposal({ source: 'catalog', debit_account: '5410', confidence: 0.3 }),
+    ] }, assistant_reads: {} })
+    expect((await gatherCandidates(supabase, 'c1', TX)).map((c) => c.account)).toEqual(['5410'])
+  })
+
   it('leaves out the assistant\'s earlier read and templates merely used lately', async () => {
     propose.mockResolvedValue({ proposals: { t1: [
       proposal({ source: 'assistant', booking: { kind: 'account', account: '6071', vat_treatment: 'reduced_12', category: 'expense_representation' }, debit_account: '6071' }),

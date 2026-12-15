@@ -18,6 +18,7 @@ import { insertCashAccount, insertTransaction, seedCompany, setActiveCompany } f
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { categorizeBodyFor, type BookingProposal } from '@/lib/bookkeeping/proposal'
 import { categorizeTransaction, type CategorizeOutcome } from '@/lib/transactions/categorize-core'
+import type { BookingDuplicateExclusions } from '@/lib/transactions/booking-duplicate-detection'
 import { proposeForTransactions } from '@/lib/transactions/propose'
 import type { Transaction } from '@/types'
 
@@ -73,11 +74,17 @@ async function transfersOf(b: Books): Promise<Record<string, BookingProposal | u
   return Object.fromEntries(Object.entries(proposals).map(([id, list]) => [id, list.find((p) => p.source === 'transfer')]))
 }
 
-function book(b: Books, transactionId: string, proposal: BookingProposal): Promise<CategorizeOutcome> {
+function book(
+  b: Books,
+  transactionId: string,
+  proposal: BookingProposal,
+  exclude?: BookingDuplicateExclusions,
+): Promise<CategorizeOutcome> {
   return runWithActor({ type: 'user' }, () =>
     categorizeTransaction(b.client, b.userId, b.companyId, transactionId, categorizeBodyFor(proposal), {
       onBooked: 'refuse',
       invoiceMatchIntercept: false,
+      exclude,
     }),
   )
 }
@@ -151,6 +158,25 @@ describe('a transfer proposed from its two open bank rows', () => {
 
     expect((await transfersOf(b))[b.rows[second]]).toBeUndefined()
     const again = await book(b, b.rows[second], before[b.rows[second]]!)
+    expect(again, JSON.stringify(again)).toMatchObject({ ok: false, code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE' })
+    expect(await postedEntries(b)).toEqual(posted)
+    expect(b.unsupported).toEqual([])
+  }, 60_000)
+
+  it('a day apart, both rows in one batch: the batch refuses the second, as it passes its own bookings over otherwise', async () => {
+    const b = await books({ '1930': DAY, '1940': NEXT_DAY })
+    const before = await transfersOf(b)
+    const outcome = await book(b, b.rows['1930'], before[b.rows['1930']]!)
+    expect(outcome, JSON.stringify(outcome)).toMatchObject({ ok: true, dryRun: false })
+    const posted = await postedEntries(b)
+    expect(posted).toHaveLength(1)
+
+    // What v1 batch-categorize hands the guard for the item after it.
+    const again = await book(b, b.rows['1940'], before[b.rows['1940']]!, {
+      excludeTransactionIds: [b.rows['1930']],
+      excludeJournalEntryIds: posted,
+      flagSecondLegs: true,
+    })
     expect(again, JSON.stringify(again)).toMatchObject({ ok: false, code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE' })
     expect(await postedEntries(b)).toEqual(posted)
     expect(b.unsupported).toEqual([])
