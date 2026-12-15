@@ -7,7 +7,7 @@ import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { ExclamationTriangleIcon, InformationCircleIcon, XCircleIcon } from '@/components/icons'
-import Link from 'next/link'
+import { FiscalYearLink } from '@/components/common/FiscalYearLink'
 import { useTranslations } from 'next-intl'
 import type { BokslutReadinessReport } from '@/lib/bokslut/readiness-aggregator'
 import { BokslutChecklist } from './BokslutChecklist'
@@ -128,9 +128,9 @@ export function PreflightStep({ report, isLoading, error, onRetry, onContinue }:
             >
               <p className="flex-1">{reminder.message}</p>
               {reminder.href && (
-                <Link href={reminder.href} className={QUIET_LINK_CLASS}>
+                <FiscalYearLink periodId={report.period.id} href={reminder.href} className={QUIET_LINK_CLASS}>
                   Öppna
-                </Link>
+                </FiscalYearLink>
               )}
             </div>
           ))}
@@ -156,8 +156,9 @@ export function PreflightStep({ report, isLoading, error, onRetry, onContinue }:
  */
 /**
  * One blocker line with its remediation link, where a surface exists for the
- * remedy. periodId scopes links into period-oriented lists (the verifikat
- * list's gap rows) to the räkenskapsår this preflight is for.
+ * remedy. periodId is the räkenskapsår this preflight is for: the page a link
+ * opens follows that year (FiscalYearLink), so an unbooked bank row of last
+ * year is on the list it opens, also once the next year is the app's year.
  */
 function BlockerRow({
   blocker,
@@ -174,9 +175,8 @@ function BlockerRow({
   let actionLabel: string | null = null
 
   if (blocker.code === 'DRAFT_ENTRIES') {
-    // The verifikat list has its own Utkast tab; it does not read a status
-    // query param, so the link goes to the plain list.
-    href = '/bookkeeping'
+    // The verifikat list's Utkast view, which lists the drafts of every year.
+    href = '/bookkeeping?status=draft'
     actionLabel = 'Visa utkast'
   } else if (blocker.code === 'UNBOOKED_TRANSACTIONS') {
     // Transaktionslistan is where an unbooked transaction is either booked or
@@ -216,9 +216,9 @@ function BlockerRow({
     <div className="flex items-baseline justify-between gap-3 border-b-hairline px-1 py-3 text-[13px] leading-5 last:border-b-0">
       <p className="flex-1">{blocker.message}</p>
       {href && actionLabel && (
-        <Link href={href} className={QUIET_LINK_CLASS}>
+        <FiscalYearLink periodId={periodId} href={href} className={QUIET_LINK_CLASS}>
           {actionLabel}
-        </Link>
+        </FiscalYearLink>
       )}
     </div>
   )
