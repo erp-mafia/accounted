@@ -23,6 +23,7 @@ Cursor-paginated list of journal entries ordered by created_at DESC, id ASC (new
 - Ordering is by created_at (when the verifikat was booked), not entry_date. A backdated verifikat appears where it was booked: filter on ?date_from / ?date_to when you need entry_date ranges, and walk the whole cursor chain when you need a full period.
 - Cursor pagination: pass ?cursor=<next_cursor> from the previous response. A stale or tampered cursor is ignored and the first page is returned again.
 - include takes only `lines`; any other value is 400 VALIDATION_ERROR. Without it the entries carry no `lines` key at all, which is not the same as an entry with no lines. The lines carry no decision_receipts or links: those stay on GET /{id}.
+- With include=lines, limit counts entries, not lines. On the hosted service the platform refuses a response over its size limit before it reaches you (a plain-text error, no error envelope): when a page of entries with many lines fails that way, ask for the same cursor again with a smaller limit.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
