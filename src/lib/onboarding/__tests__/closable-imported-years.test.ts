@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { closableImportedYears, closeYearsInOrder, type ClosableYearInput } from '../closable-imported-years'
+import { closableImportedYears, closeYearsInOrder, latestEndedYearToProve, type ClosableYearInput } from '../closable-imported-years'
 
 function year(id: string, start: string, end: string, extra: Partial<ClosableYearInput> = {}): ClosableYearInput {
   return { id, name: `FY ${start.slice(0, 4)}`, period_start: start, period_end: end, is_closed: false, closed_externally: false, locked_at: null, ...extra }
@@ -75,6 +75,25 @@ describe('closableImportedYears', () => {
       year('later', '2026-11-01', '2027-10-31'),
     ]
     expect(closableImportedYears(periods, today).map((p) => p.id)).toEqual(['open'])
+  })
+})
+
+describe('latestEndedYearToProve', () => {
+  const y2025 = year('2025', '2025-01-01', '2025-12-31')
+  const y2026 = year('2026', '2026-01-01', '2026-12-31')
+  const y2027 = year('2027', '2027-01-01', '2027-12-31')
+
+  it('is the latest ended year once a later year is recorded', () => {
+    expect(latestEndedYearToProve([y2026, y2025], '2026-09-24')?.id).toBe('2025')
+    expect(latestEndedYearToProve([y2025, y2026, y2027], '2027-01-01')?.id).toBe('2026')
+  })
+
+  it('is null without a later year, and when that year is closed, klarmarkerat or locked', () => {
+    expect(latestEndedYearToProve([y2025, y2026], '2027-01-15')).toBeNull()
+    expect(latestEndedYearToProve([], '2027-01-15')).toBeNull()
+    for (const done of [{ is_closed: true }, { closed_externally: true }, { locked_at: '2026-02-01T00:00:00Z' }]) {
+      expect(latestEndedYearToProve([{ ...y2025, ...done }, y2026], '2026-09-24')).toBeNull()
+    }
   })
 })
 

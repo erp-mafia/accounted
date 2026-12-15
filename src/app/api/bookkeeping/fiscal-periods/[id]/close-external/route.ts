@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateQuery } from '@/lib/api/validate'
 import { closeFiscalPeriodExternally } from '@/lib/core/bookkeeping/fiscal-year-service'
-import { closeEarlierYearExternally } from '@/lib/onboarding/close-earlier-year'
+import { closeEarlierYearExternally, closesWithEarlierYears } from '@/lib/onboarding/close-earlier-year'
 import { sessionFailureResponse } from '@/lib/operations/session'
 
 // "Klarmarkera": mark an imported historical year as closed in a previous
@@ -35,4 +35,21 @@ export const POST = withRouteContext(
     return NextResponse.json({ data: outcome.data })
   },
   { requireWrite: true },
+)
+
+/**
+ * GET: whether the press that closes the earlier years together takes this
+ * year too. The offer asks it for the latest ended year only, which joins
+ * them when the books prove it was closed in the previous system.
+ */
+export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
+  'period.close_external_offer',
+  async (_request, ctx, { params }) => {
+    const { id } = await params
+    const { user, supabase, companyId, log, requestId } = ctx
+    const opLog = log.child({ periodId: id })
+    const answer = await closesWithEarlierYears({ supabase, companyId, userId: user.id, log: opLog }, id)
+    if (!answer.ok) return sessionFailureResponse(answer, opLog, requestId)
+    return NextResponse.json({ data: { offered: answer.offered } })
+  },
 )

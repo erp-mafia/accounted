@@ -5142,9 +5142,9 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
   FISCAL_PERIOD_CLOSE_EXTERNAL_NOT_EARLIER_YEAR: {
     httpStatus: 409,
     message_sv:
-      'Året klarmarkeras inte tillsammans med de tidigare åren, eftersom det är det senast avslutade räkenskapsåret eller redan är låst. Är bokslutet gjort i ett tidigare program klarmarkerar du året för sig på sidan Bokslut.',
+      'Året klarmarkeras inte tillsammans med de tidigare åren: det är det senast avslutade räkenskapsåret, och den importerade bokföringen visar inte att bokslutet är gjort, eller så är året redan låst. Är bokslutet gjort i ett tidigare program klarmarkerar du året för sig på sidan Bokslut.',
     message_en:
-      'The year is not marked as closed together with the earlier years, because it is the latest ended fiscal year or already locked. If its year-end was made in a previous system, mark it as closed on its own on the Year-end page.',
+      'The year is not marked as closed together with the earlier years: it is the latest ended fiscal year and the imported books do not show that its year-end was made, or it is already locked. If its year-end was made in a previous system, mark it as closed on its own on the Year-end page.',
   },
   FISCAL_PERIOD_CLOSE_EXTERNAL_NATIVE_BOOKKEEPING: {
     httpStatus: 409,

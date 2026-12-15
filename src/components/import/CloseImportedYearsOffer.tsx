@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
+import useSWR from 'swr'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
@@ -11,8 +12,16 @@ import { useCompanySettings } from '@/components/settings/useSettings'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useFiscalPeriods } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
-import { closableImportedYears, closeYearsInOrder } from '@/lib/onboarding/closable-imported-years'
+import { closableImportedYears, closeYearsInOrder, latestEndedYearToProve } from '@/lib/onboarding/closable-imported-years'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+
+/** The server's answer for the latest ended year; anything but a yes leaves the year out. */
+async function readOffered(url: string): Promise<boolean> {
+  const res = await fetch(url)
+  if (!res.ok) return false
+  const body = await res.json()
+  return body?.data?.offered === true
+}
 
 /**
  * "Klarmarkera åren": the explicit, user-initiated close of imported
@@ -23,9 +32,10 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
  *
  * Reuses the existing klarmarkera path (close-external, the same route the
  * Årsbokslut page calls) one year at a time, oldest first, and stops at the
- * first refusal. The latest ended year is never among them, and the server
- * refuses it on this door too. Renders nothing when no earlier year is still
- * open.
+ * first refusal. The latest ended year is among them only when the server
+ * answers that the books prove it was closed in the previous system, and the
+ * server holds the close to the same rule. Renders nothing when no earlier
+ * year is still open.
  *
  * For a VAT-registered company it also links to marking the earlier moms
  * periods as filed: the Moms page opens its dialog for that, and the person
@@ -48,9 +58,18 @@ export function CloseImportedYearsOffer({
   const [running, setRunning] = useState(false)
 
   const today = todayIsoStockholm()
-  const targets = useMemo(() => closableImportedYears(periods, today), [periods, today])
+  const earlier = useMemo(() => closableImportedYears(periods, today), [periods, today])
+  const latest = useMemo(() => latestEndedYearToProve(periods, today), [periods, today])
+  const askAbout = role !== 'member' ? latest : null
+  const { data: latestOffered, isLoading } = useSWR(
+    askAbout ? `/api/bookkeeping/fiscal-periods/${askAbout.id}/close-external` : null,
+    readOffered,
+    // A request that failed has no answer, which leaves the year out too.
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  )
+  const targets = askAbout && latestOffered ? [...earlier, askAbout] : earlier
 
-  if (role === 'member' || targets.length === 0) return null
+  if (role === 'member' || isLoading || targets.length === 0) return null
 
   const names = targets.map((p) => p.name).join(', ')
 
