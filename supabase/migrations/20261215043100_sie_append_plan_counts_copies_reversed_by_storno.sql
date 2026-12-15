@@ -13,9 +13,11 @@
 --     itself is read like a posted copy: present when the file holds the
 --     same voucher (skipped), conflict when the file changed it (the whole
 --     append is refused with the list, as for a posted copy the source
---     changed). A posted copy still decides on its own: reversed copies are
---     read only for a voucher the year holds no posted copy of, so every
---     verdict that had a posted copy is unchanged.
+--     changed). A posted copy still decides on its own: a reversed copy
+--     counts only while the year holds no posted copy of its source voucher
+--     (one a re-run or another import booked again stands, and the storno
+--     answers for the old copy only), so every verdict that had a posted copy
+--     is unchanged.
 --   * The possible-duplicate check (same date, same lines, no matching
 --     source number) also reads those reversed copies and the company's
 --     stornos of them, each storno on its own date and on the date of the
@@ -31,7 +33,8 @@
 --     reversed counts for nothing, as before, and neither does the undo's
 --     storno: an undone append, and a year replaced by a re-run, can be
 --     appended again. A copy the company had reversed before its batch was
---     undone still counts, and so does every copy while an undo is paused.
+--     undone still counts; a copy a paused undo has reversed already does
+--     not.
 --
 -- The return shape is unchanged: the same four verdicts, the same keys. The
 -- signature, SECURITY DEFINER, STABLE, search_path, the member check, owner
@@ -80,6 +83,9 @@ BEGIN
   ), company_reversed AS MATERIALIZED (
     -- The year's copies of this program's imports that the company reversed
     -- itself (no undo receipt of their own batch names them), with its storno.
+    -- Not one whose source voucher the year holds a posted copy of (a re-run
+    -- or another import booked it again): that copy stands, and its storno
+    -- answers for the old copy only.
     SELECT o.id, o.entry_date, s.id AS storno_id, s.entry_date AS storno_date
     FROM public.journal_entries o
     JOIN public.sie_imports b ON b.id = o.import_batch_id AND b.company_id = p_company_id
@@ -89,6 +95,12 @@ BEGIN
     WHERE o.company_id = p_company_id AND o.fiscal_period_id = p_period_id
       AND o.status = 'reversed' AND o.source_type = 'import'
       AND NOT EXISTS (SELECT 1 FROM undone d WHERE d.id = o.id AND d.import_id = o.import_batch_id)
+      AND NOT EXISTS (SELECT 1 FROM public.journal_entries p
+        JOIN public.sie_imports pb ON pb.id = p.import_batch_id AND pb.company_id = p_company_id
+          AND (pb.migration_documentation->>'sourceSystem') IS NOT DISTINCT FROM p_source_program
+        WHERE p.company_id = p_company_id AND p.fiscal_period_id = p_period_id AND p.status = 'posted'
+          AND p.source_voucher_number = o.source_voucher_number
+          AND p.source_voucher_series IS NOT DISTINCT FROM o.source_voucher_series)
   ), copies AS (
     -- Each copy the year's imports of this program booked of the voucher:
     -- posted, or reversed by the company itself.

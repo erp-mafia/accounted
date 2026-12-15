@@ -3,7 +3,8 @@
  * an imported voucher the company has reversed itself still counts as booked
  * for an append of the same program, so the append never books it again.
  *   - by source number: the same content is present, other content a conflict;
- *     a posted copy still decides on its own;
+ *     a posted copy still decides on its own, and once the voucher is booked
+ *     again the storno answers for the old copy only;
  *   - by date and lines: the source system's own reversal, dated as the
  *     company's storno or as the voucher it reversed, is a possible duplicate
  *     of that storno, and a voucher without a number like the reversed copy a
@@ -222,6 +223,17 @@ describe('sie_append_plan: a voucher the company reversed itself is not booked a
     expect(await plan('Fortnox', [
       entry({ ordinal: 0, batch: PREVIEW, sourceSeries: 'A', sourceNumber: 1, amount: 150 }),
     ])).toEqual([[0, 'present', 'A3']])
+  })
+
+  it('lets the storno answer for the old copy only once the voucher is booked again', async () => {
+    await stornoByCompany('A', 1)
+    // Booked again after the storno, as A3, as a re-run's new import books it.
+    await append('b'.repeat(64), (batch) => [entry({ ordinal: 0, batch, sourceSeries: 'A', sourceNumber: 1 })])
+    expect(await plan('Fortnox', [
+      entry({ ordinal: 0, batch: PREVIEW, sourceSeries: 'A', sourceNumber: 1 }),
+      // The source system's reversal of A1 now reverses the copy that stands.
+      entry({ ordinal: 1, batch: PREVIEW, sourceSeries: 'A', sourceNumber: 9, reversed: true }),
+    ])).toEqual([[0, 'present', 'A3'], [1, 'new', null]])
   })
 
   it('reads none of it for another program\'s file', async () => {
