@@ -20,7 +20,12 @@ vi.mock('@/lib/bookkeeping/entry-preview', () => ({
   stagedVoucherSeries: (...args: unknown[]) => seriesMock(...args),
 }))
 
-import { movesPriorResult, preparePriorResultOmforing, priorResultOmforingChanged } from '../prior-result-omforing'
+const trialBalanceMock = vi.fn()
+vi.mock('@/lib/reports/trial-balance', () => ({
+  generateTrialBalance: (...args: unknown[]) => trialBalanceMock(...args),
+}))
+
+import { movesPriorResult, preparePriorResultOmforing, priorResultOmforingRefusal } from '../prior-result-omforing'
 
 const PERIOD = { id: 'fy-2026', name: 'Räkenskapsår 2026', period_start: '2026-01-01', previous_period_id: null }
 const OPEN = { status: { period_id: 'fy-2026', status: 'open', lock_date: null }, layer: null }
@@ -39,6 +44,9 @@ const PLAN = {
   ],
 }
 
+/** 2099 holds `credit`; 899x is untouched. */
+const on2099 = (credit: number) => ({ rows: [{ account_number: '2099', closing_debit: 0, closing_credit: credit }] })
+
 const { supabase, enqueue, reset, findCall } = createQueuedMockSupabase()
 const prepare = () => preparePriorResultOmforing(supabase as never, 'company-1', 'fy-2026')
 
@@ -49,6 +57,7 @@ beforeEach(() => {
   previousOpenMock.mockResolvedValue(null)
   planMock.mockResolvedValue(PLAN)
   seriesMock.mockResolvedValue('I')
+  trialBalanceMock.mockResolvedValue(on2099(1000.5))
 })
 
 describe('preparePriorResultOmforing', () => {
@@ -124,35 +133,71 @@ describe('preparePriorResultOmforing', () => {
     expect(await prepare()).toEqual({ ok: false, code: 'PRIOR_RESULT_NOTHING_TO_MOVE' })
   })
 
+  // Opening 2099 credit 1000.50, then a dividend Dr 2099 400 / Cr 2898 400:
+  // the plan still moves the whole carry, the account holds 600.50.
+  it('prepares nothing when part of the result left the account directly', async () => {
+    enqueue({ data: PERIOD })
+    trialBalanceMock.mockResolvedValue(on2099(600.5))
+    expect(await prepare()).toEqual({ ok: false, code: 'PRIOR_RESULT_PARTLY_MOVED' })
+    expect(trialBalanceMock).toHaveBeenCalledWith(supabase, 'company-1', 'fy-2026', { closingEntry: 'include' })
+  })
+
+  it("counts out this year's result closed onto the account by hand", async () => {
+    enqueue({ data: PERIOD })
+    enqueue({ data: [] })
+    trialBalanceMock.mockResolvedValue({
+      rows: [
+        { account_number: '2099', closing_debit: 0, closing_credit: 1300.5 },
+        { account_number: '8999', closing_debit: 300, closing_credit: 0 },
+      ],
+    })
+    expect((await prepare()).ok).toBe(true)
+  })
+
   it('throws on a failed read: no period is not the answer', async () => {
     enqueue({ data: null, error: { message: 'timeout' } })
     await expect(prepare()).rejects.toThrow(/timeout/)
   })
 })
 
-describe('priorResultOmforingChanged', () => {
-  const changed = (over: Partial<{ entryDate: string; lines: typeof PLAN.lines }> = {}) =>
-    priorResultOmforingChanged(supabase as never, 'company-1', {
+describe('priorResultOmforingRefusal (asked at approval)', () => {
+  const refusal = (over: Partial<{ entryDate: string; lines: typeof PLAN.lines }> = {}) =>
+    priorResultOmforingRefusal(supabase as never, 'company-1', {
       fiscalPeriodId: 'fy-2026',
       entryDate: '2026-01-01',
       lines: PLAN.lines,
       ...over,
     })
+  const CHANGED = 'PRIOR_RESULT_OMFORING_CHANGED'
 
-  it('is false while the books still ask for exactly the staged omföring', async () => {
-    expect(await changed()).toBe(false)
+  it('is null while the books still ask for exactly the staged omföring', async () => {
+    expect(await refusal()).toBeNull()
+    expect(previousOpenMock).toHaveBeenCalledWith(supabase, 'company-1', { period_start: '2026-01-01' })
   })
 
-  it('is true once the result is moved', async () => {
+  it('refuses once the result is moved', async () => {
     planMock.mockResolvedValue(null)
-    expect(await changed()).toBe(true)
+    expect(await refusal()).toBe(CHANGED)
   })
 
-  it('is true for another amount, account or date', async () => {
-    expect(await changed({ entryDate: '2026-02-01' })).toBe(true)
-    expect(await changed({ lines: [PLAN.lines[0], { ...PLAN.lines[1], account_number: '2091' }] })).toBe(true)
-    planMock.mockResolvedValue({ ...PLAN, lines: PLAN.lines.map((l) => ({ ...l, debit_amount: l.debit_amount && 900 })) })
-    expect(await changed()).toBe(true)
+  it('refuses a proposal staged before part of the result left the account directly', async () => {
+    trialBalanceMock.mockResolvedValue(on2099(600.5))
+    expect(await refusal()).toBe(CHANGED)
+  })
+
+  it('refuses another amount, account or date', async () => {
+    expect(await refusal({ entryDate: '2026-02-01' })).toBe(CHANGED)
+    expect(await refusal({ lines: [PLAN.lines[0], { ...PLAN.lines[1], account_number: '2091' }] })).toBe(CHANGED)
+    planMock.mockResolvedValue({ ...PLAN, net: 900, lines: PLAN.lines.map((l) => ({ ...l, debit_amount: l.debit_amount && 900 })) })
+    trialBalanceMock.mockResolvedValue(on2099(900))
+    expect(await refusal()).toBe(CHANGED)
+  })
+
+  it('refuses while the year before takes verifikat again', async () => {
+    previousOpenMock.mockResolvedValue({ id: 'fy-2025', period_start: '2025-01-01', period_end: '2025-12-31' })
+    expect(await refusal()).toBe('PRIOR_RESULT_PREVIOUS_YEAR_OPEN')
+    previousOpenMock.mockResolvedValue('unknown')
+    expect(await refusal()).toBe('TRANSIENT_ERROR')
   })
 })
 

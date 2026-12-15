@@ -99,7 +99,7 @@ export function PreflightStep({ report, isLoading, error, onRetry, onContinue, o
               action={
                 i === cutoffActionIndex ? (
                   <KontantmetodCutoffAction periodId={report.period.id} />
-                ) : blocker.code === 'PRIOR_RESULT_NOT_DISPOSED' ? (
+                ) : blocker.code === 'PRIOR_RESULT_NOT_DISPOSED' && !report.rawValidation.priorResultByHand ? (
                   <PriorResultAction
                     periodId={report.period.id}
                     openPreviousYear={report.rawValidation.openPreviousYear ?? null}

@@ -4520,6 +4520,12 @@ export interface YearEndValidation {
    * omföring. Optional: absent on the early period-not-found return.
    */
   openPreviousYear?: { id: string; period_start: string; period_end: string } | null
+  /**
+   * With PRIOR_RESULT_NOT_DISPOSED: the result account does not hold the
+   * amount the omföring would move (part of the result was booked straight off
+   * it), so the row offers no proposal and the person books the rest by hand.
+   */
+  priorResultByHand?: boolean
 }
 
 export interface YearEndPreview {

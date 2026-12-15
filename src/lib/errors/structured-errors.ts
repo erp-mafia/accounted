@@ -931,6 +931,13 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
     message_en:
       'The company lock date covers the first day of the fiscal year, where the transfer is posted. Move the lock date back under Settings → Bookkeeping and try again. If automatic locking is on, turn it off until the transfer is posted.',
   },
+  PRIOR_RESULT_PARTLY_MOVED: {
+    httpStatus: 409,
+    message_sv:
+      'En del av föregående års resultat är redan bokförd direkt från kontot, så omföringen kan inte förberedas. Bokför resten för hand.',
+    message_en:
+      'Part of the previous year\'s result has already been booked straight off the account, so the transfer cannot be prepared. Post the rest by hand.',
+  },
   PRIOR_RESULT_NOTHING_TO_MOVE: {
     httpStatus: 409,
     message_sv:
@@ -5173,9 +5180,9 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
   FISCAL_PERIOD_CLOSE_EXTERNAL_NOT_EARLIER_YEAR: {
     httpStatus: 409,
     message_sv:
-      'Året klarmarkeras inte tillsammans med de tidigare åren: det är det senast avslutade räkenskapsåret, och den importerade bokföringen visar inte att bokslutet är gjort, eller så är året redan låst. Är bokslutet gjort i ett tidigare program klarmarkerar du året för sig på sidan Bokslut.',
+      'Året klarmarkeras inte tillsammans med de tidigare åren: den importerade bokföringen visar inte att bokslutet är gjort i ett tidigare program, eller så är året redan låst. Är bokslutet gjort där klarmarkerar du året för sig på sidan Bokslut.',
     message_en:
-      'The year is not marked as closed together with the earlier years: it is the latest ended fiscal year and the imported books do not show that its year-end was made, or it is already locked. If its year-end was made in a previous system, mark it as closed on its own on the Year-end page.',
+      'The year is not marked as closed together with the earlier years: the imported books do not show that its year-end was made in a previous system, or it is already locked. If it was made there, mark the year as closed on its own on the Year-end page.',
   },
   FISCAL_PERIOD_CLOSE_EXTERNAL_NATIVE_BOOKKEEPING: {
     httpStatus: 409,

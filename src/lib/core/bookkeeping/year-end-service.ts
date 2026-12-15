@@ -57,9 +57,9 @@ import {
 import { checkPeriodDuration } from '@/lib/bookkeeping/validate-period-duration'
 import { nextFiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { formatCurrency } from '@/lib/utils'
-import { overDisposedAmount, resultAccountLeftover, resultAccountResidual } from './prior-result-guard'
+import { carryStandsOnAccount, overDisposedAmount, resultAccountLeftover, resultAccountResidual } from './prior-result-guard'
 import { ARETS_RESULTAT_CLOSING_ACCOUNT, isAretsResultatAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
-import { priorResultCarry } from './prior-result-carry'
+import { priorResultCarry, type PriorResultCarry } from './prior-result-carry'
 import { previousYearStillOpen, type OpenPreviousYear } from './previous-year-open'
 import { buildOpeningBalanceLines, fetchObjectClosingBalances } from './opening-balance-split'
 import { listVoucherGaps } from './voucher-gaps'
@@ -196,6 +196,28 @@ async function nextYearBlocker(
       `Nästa räkenskapsår kan inte skapas: tolv månader från ${next.start} går in i räkenskapsåret som börjar ${later.period_start}. ` +
       'Lägg till året mellan dem under Inställningar → Bokföring → Räkenskapsår, så att det slutar dagen före.',
   }
+}
+
+/**
+ * The PRIOR_RESULT_NOT_DISPOSED sentence when the result account does not hold
+ * what is left to move of the prior result (carryStandsOnAccount): usually
+ * part of it was booked straight off the account, and the rest is booked by
+ * hand. Both amounts are named.
+ */
+function priorResultByHandMessage(carry: PriorResultCarry, residual: number): string {
+  const account = `${carry.resultAccount} ${carry.resultAccountName}`
+  const targets = `${carry.priorResultAccount} eller ${carry.retainedAccount}`
+  const partLeft = Math.sign(residual) === Math.sign(carry.remaining) && Math.abs(residual) < Math.abs(carry.remaining)
+  if (partLeft) {
+    return (
+      `En del av föregående års resultat, ${formatCurrency(Math.abs(carry.remaining - residual))}, är redan bokförd direkt från konto ${account}, till exempel som utdelning. ` +
+      `Resten, ${formatCurrency(Math.abs(residual))}, bokför du för hand till ${targets} (resultatdisposition) innan bokslutet, annars räknas det in i årets resultat.`
+    )
+  }
+  return (
+    `Konto ${account} visar ${formatCurrency(Math.abs(residual))} utöver årets resultat, men ${formatCurrency(Math.abs(carry.remaining))} av föregående års resultat är inte flyttat till ${targets}. ` +
+    'Beloppen ska vara lika. Gå igenom bokningarna på kontot och rätta dem för hand innan bokslutet, annars räknas skillnaden in i årets resultat.'
+  )
 }
 
 export async function validateYearEndReadiness(
@@ -457,6 +479,7 @@ export async function validateYearEndReadiness(
   // only a leftover on one of the forms' result accounts, or one that shows
   // once this year's hand-closed result is taken off, is worth resolving.
   const resultAccountCandidates = [...ARETS_RESULTAT_ACCOUNTS]
+  let priorResultByHand = false
   if (
     !period.closing_entry_id &&
     resultAccountCandidates.some(
@@ -478,12 +501,15 @@ export async function validateYearEndReadiness(
       // left of the ingående balans after the omföring and hand-booked
       // dispositions counts.
       const carry = await priorResultCarry(supabase, companyId, period, entityType)
+      const residual = carry ? resultAccountResidual(trialBalance.rows, carry.resultAccount) : 0
       if (carry && carry.remaining !== 0) {
+        priorResultByHand = !carryStandsOnAccount(carry.remaining, residual)
         blockers.push({
           code: 'PRIOR_RESULT_NOT_DISPOSED',
-          message:
-            `Konto ${carry.resultAccount} ${carry.resultAccountName} bär fortfarande ${formatCurrency(Math.abs(carry.remaining))} från föregående års resultat. ` +
-            `Flytta det till ${carry.priorResultAccount} eller ${carry.retainedAccount} (resultatdisposition) innan bokslutet, annars räknas det in i årets resultat.`,
+          message: priorResultByHand
+            ? priorResultByHandMessage(carry, residual)
+            : `Konto ${carry.resultAccount} ${carry.resultAccountName} bär fortfarande ${formatCurrency(Math.abs(carry.remaining))} från föregående års resultat. ` +
+              `Flytta det till ${carry.priorResultAccount} eller ${carry.retainedAccount} (resultatdisposition) innan bokslutet, annars räknas det in i årets resultat.`,
         })
       }
       // The other way round (an SIE-migrated aktiebolag, 2026-09-29): the
@@ -494,9 +520,7 @@ export async function validateYearEndReadiness(
       // year's result already closed onto the account by hand (899x), so the
       // amount is what a correction must move back and the block clears once
       // one is booked.
-      const excess = carry
-        ? overDisposedAmount(carry.overMoved, resultAccountResidual(trialBalance.rows, carry.resultAccount))
-        : 0
+      const excess = carry ? overDisposedAmount(carry.overMoved, residual) : 0
       if (carry && excess !== 0) {
         const amount = formatCurrency(Math.abs(excess))
         const dispositionAccounts = `${carry.priorResultAccount} eller ${carry.retainedAccount}`
@@ -787,6 +811,7 @@ export async function validateYearEndReadiness(
     trialBalanceBalanced,
     unbookedTransactionCount,
     openPreviousYear,
+    priorResultByHand,
   }
 }
 

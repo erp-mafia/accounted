@@ -90,10 +90,10 @@ vi.mock('@/lib/bookkeeping/receipt-voucher-series', async (importOriginal) => ({
 
 // The omföring's own check (prior-result-omforing.ts, tested there): here only
 // that the door asks for a proposal marked as one, and obeys.
-const priorResultChangedMock = vi.hoisted(() => vi.fn())
+const priorResultRefusalMock = vi.hoisted(() => vi.fn())
 vi.mock('../prior-result-omforing', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../prior-result-omforing')>()),
-  priorResultOmforingChanged: (...args: unknown[]) => priorResultChangedMock(...args),
+  priorResultOmforingRefusal: (...args: unknown[]) => priorResultRefusalMock(...args),
 }))
 
 import { commitPendingOperation } from '../commit'
@@ -1338,18 +1338,18 @@ describe('commitPendingOperation: create_voucher that moves last year\'s result'
   }
 
   beforeEach(() => {
-    priorResultChangedMock.mockReset()
+    priorResultRefusalMock.mockReset()
   })
 
   it('posts it while the books still ask for exactly it', async () => {
-    priorResultChangedMock.mockResolvedValue(false)
+    priorResultRefusalMock.mockResolvedValue(null)
     vi.mocked(createJournalEntry).mockResolvedValueOnce(makeJournalEntry({ id: 'je-7', voucher_number: 3, voucher_series: 'I' }))
     const { supabase } = queued()
 
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', omforing())
 
     expect(result.status).toBe('committed')
-    expect(priorResultChangedMock).toHaveBeenCalledWith(
+    expect(priorResultRefusalMock).toHaveBeenCalledWith(
       expect.anything(),
       'company-1',
       expect.objectContaining({ fiscalPeriodId: 'fp-1', entryDate: '2026-01-01' }),
@@ -1358,7 +1358,7 @@ describe('commitPendingOperation: create_voucher that moves last year\'s result'
   })
 
   it('refuses it, posting nothing, once the result is moved some other way', async () => {
-    priorResultChangedMock.mockResolvedValue(true)
+    priorResultRefusalMock.mockResolvedValue('PRIOR_RESULT_OMFORING_CHANGED')
     const { supabase } = queued()
 
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', omforing())
@@ -1370,12 +1370,22 @@ describe('commitPendingOperation: create_voucher that moves last year\'s result'
   })
 
   it('leaves it waiting when the check could not run', async () => {
-    priorResultChangedMock.mockRejectedValue(new Error('timeout'))
+    priorResultRefusalMock.mockRejectedValue(new Error('timeout'))
     const { supabase } = queued()
 
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', omforing())
 
     expect(result).toMatchObject({ status: 'failed', code: 'TRANSIENT_ERROR', operation_status: 'pending' })
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('refuses it once the year before is open again', async () => {
+    priorResultRefusalMock.mockResolvedValue('PRIOR_RESULT_PREVIOUS_YEAR_OPEN')
+    const { supabase } = queued()
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', omforing())
+
+    expect(result).toMatchObject({ status: 'rejected', code: 'PRIOR_RESULT_PREVIOUS_YEAR_OPEN' })
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 
@@ -1385,7 +1395,7 @@ describe('commitPendingOperation: create_voucher that moves last year\'s result'
 
     await commitPendingOperation(supabase as never, 'user-1', 'company-1', omforing(false))
 
-    expect(priorResultChangedMock).not.toHaveBeenCalled()
+    expect(priorResultRefusalMock).not.toHaveBeenCalled()
   })
 })
 

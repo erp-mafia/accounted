@@ -532,6 +532,31 @@ describe('validateYearEndReadiness', () => {
     expect(blocker?.message).toContain('2099')
     expect(blocker?.message).toContain('2098')
     expect(blocker?.message).toContain('2091')
+    expect(result.priorResultByHand).toBe(false)
+  })
+
+  // Opening 2099 credit 1000, then a dividend Dr 2099 400 / Cr 2898 400.
+  it('says the rest is booked by hand, with both amounts, when part of the result left 2099 directly', async () => {
+    const period = makeFiscalPeriod({ id: 'fp-1', is_closed: false, closing_entry_id: null })
+    results = withFormLookup(noGapResults(period), 'aktiebolag')
+    vi.mocked(priorResultCarry).mockResolvedValueOnce({
+      resultAccount: '2099', resultAccountName: 'Årets resultat', priorResultAccount: '2098',
+      retainedAccount: '2091', ibNet: 1000, remaining: 1000, overMoved: 0, movedBy: [],
+    })
+    vi.mocked(generateTrialBalance).mockResolvedValue({
+      rows: [{ account_number: '2099', closing_debit: 400, closing_credit: 1000 }],
+      isBalanced: true,
+      totalDebit: 0,
+      totalCredit: 0,
+    } as never)
+
+    const result = await validateYearEndReadiness(makeClient() as never, 'company-1', 'user-1', 'fp-1')
+
+    const message = result.blockers.find((b) => b.code === 'PRIOR_RESULT_NOT_DISPOSED')?.message
+    expect(message).toMatch(/resultat, 400\skr, är redan bokförd direkt från konto 2099/)
+    expect(message).toMatch(/Resten, 600\skr, bokför du för hand till 2098 eller 2091/)
+    expect(result.priorResultByHand).toBe(true)
+    expect(result.ready).toBe(false)
   })
 
   it('names 2069, 2068 and 2067 for an ideell förening', async () => {

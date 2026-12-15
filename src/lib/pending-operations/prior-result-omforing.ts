@@ -6,19 +6,22 @@
  *
  * The lines, the date and the text are the ones the year-end close books for
  * itself (planResultAppropriation), staged as a create_voucher proposal a
- * person approves under Att godkänna. The approval works the plan out again
- * (priorResultOmforingChanged) and refuses a proposal the books have moved
- * away from, so a result moved in between is never moved twice.
+ * person approves under Att godkänna. The approval asks the same questions
+ * again (priorResultOmforingRefusal) and refuses a proposal the books have
+ * moved away from, so a result moved in between is never moved twice.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 import { stagedVoucherSeries } from '@/lib/bookkeeping/entry-preview'
 import { resolvePeriodLockForDate } from '@/lib/core/bookkeeping/period-status'
 import { previousYearStillOpen } from '@/lib/core/bookkeeping/previous-year-open'
+import { carryStandsOnAccount, resultAccountResidual } from '@/lib/core/bookkeeping/prior-result-guard'
 import {
   planResultAppropriation,
   resultAppropriationDescription,
+  type ResultAppropriationPlan,
 } from '@/lib/core/bookkeeping/result-appropriation-service'
+import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { stagedTitle, type StagedTitle } from '@/lib/pending-operations/staged-title'
 import type { CreateJournalEntryLineInput } from '@/types'
 
@@ -32,6 +35,22 @@ export type PriorResultOmforing =
     }
   /** A registry code (lib/errors/structured-errors.ts) whose sentence says why. */
   | { ok: false; code: string }
+
+/**
+ * The omföring the books ask for, and whether the result account holds its
+ * amount, by the year-end check's own measure (carryStandsOnAccount). Null
+ * when there is nothing to move.
+ */
+async function plannedOmforing(
+  supabase: SupabaseClient,
+  companyId: string,
+  fiscalPeriodId: string,
+): Promise<{ plan: ResultAppropriationPlan; stands: boolean } | null> {
+  const plan = await planResultAppropriation(supabase, companyId, fiscalPeriodId)
+  if (!plan) return null
+  const { rows } = await generateTrialBalance(supabase, companyId, fiscalPeriodId, { closingEntry: 'include' })
+  return { plan, stands: carryStandsOnAccount(plan.net, resultAccountResidual(rows, plan.resultAccount)) }
+}
 
 /**
  * The omföring of one fiscal period as a proposal, or why it cannot be
@@ -66,8 +85,10 @@ export async function preparePriorResultOmforing(
     return { ok: false, code: lock.status.status === 'closed' ? 'TARGET_PERIOD_CLOSED' : 'PERIOD_LOCKED' }
   }
 
-  const plan = await planResultAppropriation(supabase, companyId, fiscalPeriodId)
-  if (!plan) return { ok: false, code: 'PRIOR_RESULT_NOTHING_TO_MOVE' }
+  const planned = await plannedOmforing(supabase, companyId, fiscalPeriodId)
+  if (!planned) return { ok: false, code: 'PRIOR_RESULT_NOTHING_TO_MOVE' }
+  if (!planned.stands) return { ok: false, code: 'PRIOR_RESULT_PARTLY_MOVED' }
+  const { plan } = planned
 
   // The series the close numbers its own omföring in, stated on the card.
   const series = await stagedVoucherSeries(supabase, companyId, 'result_appropriation')
@@ -114,23 +135,41 @@ export function movesPriorResult(params: Record<string, unknown>): boolean {
 }
 
 /**
- * Whether the books no longer ask for exactly the omföring that was staged:
- * the result was moved meanwhile (by hand, or by the close of the year
- * before), or the carried amount is another. Throws on a failed read.
+ * Why an omföring staged earlier may not be posted as the books stand, as a
+ * registry code, or null when it may:
+ *
+ * - the year before takes verifikat again, so the amount can still change,
+ * - the result was moved meanwhile (by hand, or by the close of the year
+ *   before), in whole or in part, or the carried amount is another.
+ *
+ * TRANSIENT_ERROR when a lock state could not be read. Throws on a failed read.
  */
-export async function priorResultOmforingChanged(
+export async function priorResultOmforingRefusal(
   supabase: SupabaseClient,
   companyId: string,
   staged: { fiscalPeriodId: string; entryDate: string; lines: readonly CreateJournalEntryLineInput[] },
-): Promise<boolean> {
-  const plan = await planResultAppropriation(supabase, companyId, staged.fiscalPeriodId)
-  if (!plan || plan.periodStart !== staged.entryDate || plan.lines.length !== staged.lines.length) return true
-  return plan.lines.some((line, i) => {
-    const other = staged.lines[i]
-    return (
-      line.account_number !== other.account_number ||
-      line.debit_amount !== other.debit_amount ||
-      line.credit_amount !== other.credit_amount
-    )
-  })
+): Promise<string | null> {
+  const planned = await plannedOmforing(supabase, companyId, staged.fiscalPeriodId)
+  if (!planned || !planned.stands || !sameOmforing(planned.plan, staged)) return 'PRIOR_RESULT_OMFORING_CHANGED'
+  const openYear = await previousYearStillOpen(supabase, companyId, { period_start: planned.plan.periodStart })
+  if (openYear === 'unknown') return 'TRANSIENT_ERROR'
+  return openYear ? 'PRIOR_RESULT_PREVIOUS_YEAR_OPEN' : null
+}
+
+function sameOmforing(
+  plan: ResultAppropriationPlan,
+  staged: { entryDate: string; lines: readonly CreateJournalEntryLineInput[] },
+): boolean {
+  return (
+    plan.periodStart === staged.entryDate &&
+    plan.lines.length === staged.lines.length &&
+    plan.lines.every((line, i) => {
+      const other = staged.lines[i]
+      return (
+        line.account_number === other.account_number &&
+        line.debit_amount === other.debit_amount &&
+        line.credit_amount === other.credit_amount
+      )
+    })
+  )
 }
