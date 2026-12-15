@@ -119,10 +119,14 @@ export async function resolveConsent(
 
   // Check expiry (or a refusal of this very token), auto-refresh if needed
   if (expired || refused) {
+    // Nothing can renew the grant: only connecting the provider again can.
+    // Typed for every provider, so each door answers its reconnect 4xx and
+    // marks its run, where a plain object fell through to a generic 500 that
+    // the page retried (Visma, 2026-12-15).
     if (!tokens.refresh_token) {
-      if (consent.provider === 'fortnox') throw new ProviderCallError('PROVIDER_AUTH_EXPIRED', 'fortnox',
-        'Fortnox access token expired without a refresh token', { providerCode: 'refresh_token_missing', credentialRevision: tokens.credential_revision as string });
-      throw { status: 401, message: 'Access token expired and no refresh token available' };
+      throw new ProviderCallError('PROVIDER_AUTH_EXPIRED', consent.provider as string,
+        `${consent.provider} access token expired without a refresh token`,
+        { providerCode: 'refresh_token_missing', credentialRevision: tokens.credential_revision as string | undefined });
     }
 
     let refreshed: TokenResponse;
