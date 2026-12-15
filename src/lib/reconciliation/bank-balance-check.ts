@@ -204,7 +204,11 @@ export async function bankBalanceDayOf(
     throw new Error(`Kunde inte läsa bankens transaktioner: ${err instanceof Error ? err.message : String(err)}`)
   }
   const days = new Map<string, DatedRow[]>()
-  for (const row of rows) days.set(row.date, [...(days.get(row.date) ?? []), row])
+  for (const row of rows) {
+    const day = days.get(row.date)
+    if (day) day.push(row)
+    else days.set(row.date, [row])
+  }
   // From the latest day back; `next` is the closest later day whose rows
   // moved the balance. A day that nets to zero from it leaves it where it was.
   const startsFrom = (starts: number[]) => starts.some((start) => equalOre(start, balance))
