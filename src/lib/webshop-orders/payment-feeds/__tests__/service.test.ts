@@ -272,6 +272,40 @@ describe('connecting', () => {
   })
 })
 
+describe('a reconnect that could not be stored', () => {
+  it('makes the row the company already holds due at once: its old handle is dead and it must not look healthy until its next run', async () => {
+    h.db.tables.payment_feed_connections.push(connectionRow({ next_run_at: '2026-12-20T00:00:00.000Z' }))
+    connectFetch((path) => (path.endsWith('/connect') ? json(connectionAnswer()) : json({ disconnected: true })))
+    // The update that would store the new handle fails.
+    h.db.failNextWrite.payment_feed_connections = { code: 'XX000', message: 'boom' }
+    const before = Date.now()
+    expect(await connectPaymentFeedProvider(ctx(), { provider: 'examplepay', credentials: CREDENTIALS })).toEqual({
+      ok: false,
+      code: 'PAYMENT_FEED_CONNECT_FAILED',
+    })
+    const [row] = h.db.tables.payment_feed_connections
+    // The row keeps what it had, the handle Connect has rotated away included.
+    expect(row).toMatchObject({ connection_handle: 'pf_old_handle_abcdefghijklmnop', status: 'active', health: 'ok' })
+    const due = Date.parse(String(row.next_run_at))
+    expect(due).toBeGreaterThanOrEqual(before)
+    expect(due).toBeLessThanOrEqual(Date.now())
+  })
+
+  it('touches no other row: not another merchant\'s, not an ended one, not another company\'s', async () => {
+    const LATER = '2026-12-20T00:00:00.000Z'
+    h.db.tables.payment_feed_connections.push(
+      connectionRow({ id: 'other-merchant', merchant_ref: 'M200', next_run_at: LATER }),
+      connectionRow({ id: 'ended', status: 'disconnected', ended_at: '2026-12-01T00:00:00.000Z', connection_handle: null, next_run_at: LATER }),
+      connectionRow({ id: 'other-company', company_id: 'company-2', next_run_at: LATER }),
+    )
+    connectFetch((path) => (path.endsWith('/connect') ? json(connectionAnswer()) : json({ disconnected: true })))
+    // No live row for this merchant here: the insert fails.
+    h.db.failNextWrite.payment_feed_connections = { code: 'XX000', message: 'boom' }
+    expect(await connectPaymentFeedProvider(ctx(), { provider: 'examplepay', credentials: CREDENTIALS })).toMatchObject({ ok: false })
+    expect(h.db.tables.payment_feed_connections.map((row) => row.next_run_at)).toEqual([LATER, LATER, LATER])
+  })
+})
+
 describe('disconnecting', () => {
   it('tells Connect, then ends the row and drops the handle', async () => {
     h.db.tables.payment_feed_connections.push(connectionRow())

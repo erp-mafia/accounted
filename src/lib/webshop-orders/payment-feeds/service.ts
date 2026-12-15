@@ -1,4 +1,4 @@
-import type { PaymentFeedProvider } from '@accounted/connect-contract'
+import type { PaymentFeedConnection, PaymentFeedProvider } from '@accounted/connect-contract'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { companyOrgNumber } from '@/lib/company/org-number'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -166,7 +166,7 @@ export async function connectPaymentFeedProvider(
   const orgNumber = await companyOrgNumber(ctx.supabase, ctx.companyId)
   if (!orgNumber) return { ok: false, code: 'PAYMENT_FEED_ORG_NUMBER_MISSING' }
 
-  let connection
+  let connection: PaymentFeedConnection
   try {
     connection = await connectAtConnect(ctx.companyId, { provider: input.provider, orgNumber, credentials: input.credentials }, connectDeps)
   } catch (err) {
@@ -182,6 +182,27 @@ export async function connectPaymentFeedProvider(
       // a new connect rotates the handle anyway
     }
   }
+  /**
+   * A row the company already holds for this merchant still carries the
+   * handle from before, and Connect rotated it at this connect: that handle
+   * is dead while the row looks healthy until its next run, hours away. It
+   * is made due at once, so its next read finds out. For a connect whose
+   * result could not be stored; best effort, as that write just failed.
+   */
+  const makeLiveRowDue = async () => {
+    const { error: dueError } = await client
+      .from('payment_feed_connections')
+      .update({ next_run_at: new Date().toISOString() })
+      .eq('company_id', ctx.companyId)
+      .eq('provider', connection.provider.ref)
+      .eq('merchant_ref', connection.merchantRef)
+      .neq('status', 'disconnected')
+    if (dueError) {
+      ctx.log.error('payment feed connection could not be made due after a connect that was not stored', dueError, {
+        provider: connection.provider.ref,
+      })
+    }
+  }
   const { data: live, error: liveError } = await client
     .from('payment_feed_connections')
     .select('id')
@@ -193,6 +214,7 @@ export async function connectPaymentFeedProvider(
   if (liveError) {
     ctx.log.error('payment feed connection lookup failed', liveError, { provider: connection.provider.ref })
     await releaseAtConnect()
+    await makeLiveRowDue()
     return { ok: false, code: 'PAYMENT_FEED_CONNECT_FAILED' }
   }
   const existingId = (live as { id: string } | null)?.id ?? null
@@ -241,6 +263,7 @@ export async function connectPaymentFeedProvider(
   if (error || !data) {
     ctx.log.error('payment feed connection write failed', error ?? new Error('no row'), { provider: connection.provider.ref })
     await releaseAtConnect()
+    await makeLiveRowDue()
     return { ok: false, code: error?.code === '23505' ? 'PAYMENT_FEED_ALREADY_CONNECTED' : 'PAYMENT_FEED_CONNECT_FAILED' }
   }
   return {
