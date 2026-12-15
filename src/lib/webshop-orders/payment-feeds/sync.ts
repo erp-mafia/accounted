@@ -13,6 +13,7 @@ import {
   type KustomSettlementImportOutcome,
 } from '../kustom-settlement-import'
 import { storeWebshopPayouts, type WebshopPayoutRecord } from '../payout-store'
+import { feedCashAccountRefusal, type FeedCashAccount } from './cash-account-choice'
 import {
   PAYMENT_FEEDS_ACTION_REQUIRED_CODES,
   PAYMENT_FEEDS_CONNECT_PROTOCOL_ERROR,
@@ -170,7 +171,7 @@ export interface PaymentFeedSyncResult {
     accounts: number
     /** Balances left alone: no cash account chosen. */
     unmapped: number
-    /** Balances whose cash account is gone, another company's or in another currency. */
+    /** Balances whose cash account is gone, another company's, or one the settings would refuse today. */
     unreadable: number
     imported: number
     duplicates: number
@@ -290,7 +291,12 @@ interface CashAccountBinding {
   ledger_account: string
 }
 
-/** The cash account a balance's rows land on, or null when it cannot take them. */
+/**
+ * The cash account a balance's rows land on, or null when it cannot take
+ * them: gone, another company's, or one the settings would refuse today
+ * (cash-account-choice.ts), such as an account a bank connection has come to
+ * feed since it was chosen.
+ */
 async function readCashAccount(
   admin: SupabaseClient,
   companyId: string,
@@ -299,13 +305,13 @@ async function readCashAccount(
 ): Promise<CashAccountBinding | null> {
   const { data, error } = await admin
     .from('cash_accounts')
-    .select('id, currency, ledger_account')
+    .select('id, currency, ledger_account, bank_connection_id, kind, payment_provider')
     .eq('id', cashAccountId)
     .eq('company_id', companyId)
     .maybeSingle()
   if (error) throw new StoreFailure(`cash account read failed: ${error.message}`)
-  const row = data as CashAccountBinding | null
-  if (!row || row.currency.toUpperCase() !== account.currency) return null
+  const row = data as (FeedCashAccount & { ledger_account: string }) | null
+  if (!row || feedCashAccountRefusal(row, account.currency) !== null) return null
   return { id: row.id, currency: row.currency.toUpperCase(), ledger_account: row.ledger_account }
 }
 

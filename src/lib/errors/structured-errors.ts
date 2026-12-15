@@ -14282,6 +14282,31 @@ const PAYMENT_FEEDS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Kontot du valde har en annan valuta än kontot hos betaltjänsten. Välj ett konto i samma valuta.',
     message_en: 'The account you chose is in another currency than the account at the payment provider. Choose an account in the same currency.',
   },
+  PAYMENT_FEED_CASH_ACCOUNT_BANK_FED: {
+    httpStatus: 400,
+    message_sv: 'Kontot du valde hämtas redan från en bankkoppling. Välj ett konto som ingen bank är kopplad till.',
+    message_en: 'The account you chose is already fed by a bank connection. Choose an account no bank is connected to.',
+  },
+  PAYMENT_FEED_CASH_ACCOUNT_CARD: {
+    httpStatus: 400,
+    message_sv: 'Kontot du valde är ett företagskort. Välj ett bank- eller betalkonto.',
+    message_en: 'The account you chose is a company card. Choose a bank or payment account.',
+  },
+  PAYMENT_FEED_CASH_ACCOUNT_PROVIDER_BALANCE: {
+    httpStatus: 400,
+    message_sv: 'Kontot du valde är redan saldot hos en annan betaltjänst. Välj ett annat konto.',
+    message_en: "The account you chose is already another payment provider's balance. Choose another account.",
+  },
+  PAYMENT_FEED_CASH_ACCOUNT_IN_USE: {
+    httpStatus: 409,
+    message_sv: 'Kontot du valde används redan av en annan koppling till en betaltjänst. Välj ett annat konto.',
+    message_en: 'The account you chose is already used by another payment provider connection. Choose another account.',
+  },
+  PAYMENT_FEED_CASH_ACCOUNT_TWICE: {
+    httpStatus: 400,
+    message_sv: 'Samma konto är valt för två konton hos betaltjänsten. Välj ett eget konto för vart och ett.',
+    message_en: 'The same account is chosen for two accounts at the payment provider. Choose an account of its own for each.',
+  },
   PAYMENT_FEED_FIRST_DAY_INVALID: {
     httpStatus: 400,
     message_sv: 'Första dagen att hämta kan inte ligga efter dagens datum.',

@@ -27,6 +27,7 @@ import type {
   PaymentFeedSettingsJson,
 } from '@/components/payment-feeds/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { cashAccountsOfOtherBalances, feedCashAccountRefusal } from '@/lib/webshop-orders/payment-feeds/cash-account-choice'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
@@ -147,6 +148,7 @@ export function PaymentFeedsSettingsContent() {
               <ConnectionSettings
                 key={connection.id}
                 connection={connection}
+                otherConnections={live.filter((other) => other.id !== connection.id)}
                 canWrite={canWrite}
                 onReconnect={provider ? () => setConnectingTo(provider) : null}
                 onDisconnect={() => void disconnect(connection)}
@@ -217,12 +219,15 @@ function connectionLabel(connection: PaymentFeedConnectionJson): string {
 
 function ConnectionSettings({
   connection,
+  otherConnections,
   canWrite,
   onReconnect,
   onDisconnect,
   onChanged,
 }: {
   connection: PaymentFeedConnectionJson
+  /** The company's other live connections: an account one of their balances lands on is taken. */
+  otherConnections: PaymentFeedConnectionJson[]
   canWrite: boolean
   /** Null when Accounted Connect no longer lists the provider. */
   onReconnect: (() => void) | null
@@ -351,8 +356,15 @@ function ConnectionSettings({
         <SettingsGroup label={t('group_accounts')} help={t('group_accounts_help')}>
           {connection.accounts.map((account) => {
             const entry = draft.accounts.find((a) => a.ref === account.ref)
-            // A balance has one currency, and so has the account its rows land on.
-            const options = cashAccounts.filter((cash) => cash.kind !== 'card' && cash.currency.toUpperCase() === account.currency)
+            // Only what the settings write accepts (cash-account-choice.ts): an
+            // account of the balance's currency that holds no other feed, and
+            // that no other balance, here or on another connection, lands on.
+            const taken = cashAccountsOfOtherBalances(
+              otherConnections.map((other) => other.resolved_settings),
+              { accounts: draft.accounts, ref: account.ref },
+            )
+            // The reference list reads every column of a cash account, the provider mark included.
+            const options = cashAccounts.filter((cash) => feedCashAccountRefusal(cash, account.currency) === null && !taken.has(cash.id))
             const selectId = `payment-feed-account-${connection.id}-${account.ref}`
             const dateId = `payment-feed-from-${connection.id}-${account.ref}`
             return (

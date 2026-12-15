@@ -107,8 +107,8 @@ beforeEach(() => {
     payment_feed_connections: [connectionRow()],
     company_members: [{ company_id: COMPANY, user_id: 'user-1', role: 'member', created_at: '2026-01-02' }],
     cash_accounts: [
-      { id: CASH_SEK, company_id: COMPANY, currency: 'SEK', ledger_account: '1941' },
-      { id: CASH_EUR, company_id: COMPANY, currency: 'EUR', ledger_account: '1942' },
+      { id: CASH_SEK, company_id: COMPANY, currency: 'SEK', ledger_account: '1941', bank_connection_id: null, kind: 'bank', payment_provider: null },
+      { id: CASH_EUR, company_id: COMPANY, currency: 'EUR', ledger_account: '1942', bank_connection_id: null, kind: 'bank', payment_provider: null },
     ],
   })
 })
@@ -283,6 +283,19 @@ describe('transactions', () => {
     const result = await run(deps)
     expect(calls).toEqual([])
     expect(result).toMatchObject({ status: 'synced', transactions: { accounts: 0, unmapped: 1, unreadable: 2 } })
+  })
+
+  it.each([
+    ['a bank connection has come to feed', { bank_connection_id: 'bank-connection-1' }],
+    ['has become a company card', { kind: 'card' }],
+    ["is marked as another provider's balance", { payment_provider: 'stripe' }],
+  ])('reads no balance onto an account that %s since it was chosen', async (_what, change) => {
+    Object.assign(db.tables.cash_accounts[0], change)
+    const { calls, deps } = connect(() => transactionsAnswer([feedTransaction()]))
+    const result = await run(deps)
+    expect(calls).toEqual([])
+    expect(ingested).toEqual([])
+    expect(result).toMatchObject({ status: 'synced', transactions: { accounts: 0, unreadable: 1 } })
   })
 
   it('never inserts a row in another currency than the cash account', async () => {

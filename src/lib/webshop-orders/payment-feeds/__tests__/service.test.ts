@@ -22,6 +22,22 @@ const COMPANY = 'company-1'
 const CASH_SEK = '11111111-1111-4111-8111-111111111111'
 const CASH_EUR = '22222222-2222-4222-8222-222222222222'
 const CASH_OTHER_COMPANY = '33333333-3333-4333-8333-333333333333'
+const CASH_SEK_2 = '55555555-5555-4555-8555-555555555555'
+const CASH_BANK_FED = '66666666-6666-4666-8666-666666666666'
+const CASH_CARD = '77777777-7777-4777-8777-777777777777'
+const CASH_STRIPE = '88888888-8888-4888-8888-888888888888'
+
+/** A cash_accounts row: a manual bank or payment account unless `over` says otherwise. */
+const cash = (id: string, currency: string, ledger: string, over: Record<string, unknown> = {}) => ({
+  id,
+  company_id: 'company-1',
+  currency,
+  ledger_account: ledger,
+  bank_connection_id: null,
+  kind: 'bank',
+  payment_provider: null,
+  ...over,
+})
 const SECRET = 'sk_live_this_must_never_be_stored'
 const CREDENTIALS = { client_id: 'client-1', client_secret: SECRET }
 
@@ -81,9 +97,13 @@ beforeEach(() => {
     company_settings: [{ company_id: COMPANY, org_number: '556677-8899', is_sandbox: false }],
     payment_feed_connections: [],
     cash_accounts: [
-      { id: CASH_SEK, company_id: COMPANY, currency: 'SEK', ledger_account: '1941' },
-      { id: CASH_EUR, company_id: COMPANY, currency: 'EUR', ledger_account: '1942' },
-      { id: CASH_OTHER_COMPANY, company_id: 'company-2', currency: 'SEK', ledger_account: '1941' },
+      cash(CASH_SEK, 'SEK', '1941'),
+      cash(CASH_EUR, 'EUR', '1942'),
+      cash(CASH_OTHER_COMPANY, 'SEK', '1941', { company_id: 'company-2' }),
+      cash(CASH_SEK_2, 'SEK', '1943'),
+      cash(CASH_BANK_FED, 'SEK', '1930', { bank_connection_id: 'bank-connection-1' }),
+      cash(CASH_CARD, 'SEK', '2499', { kind: 'card' }),
+      cash(CASH_STRIPE, 'SEK', '1686', { payment_provider: 'stripe' }),
     ],
   })
   setPaymentFeedsConnectDepsForTesting({ config: CONNECT_CONFIG })
@@ -371,6 +391,71 @@ describe('settings', () => {
       details: { account_ref: 'acc-sek', currency: 'SEK', cash_account_currency: 'EUR' },
     })
     expect(h.db.tables.payment_feed_connections[0].settings).toEqual({})
+  })
+
+  it('refuses an account that already holds another feed: a bank connection\'s, a company card, another provider\'s balance', async () => {
+    const refusals: Array<[string, string]> = [
+      [CASH_BANK_FED, 'PAYMENT_FEED_CASH_ACCOUNT_BANK_FED'],
+      [CASH_CARD, 'PAYMENT_FEED_CASH_ACCOUNT_CARD'],
+      [CASH_STRIPE, 'PAYMENT_FEED_CASH_ACCOUNT_PROVIDER_BALANCE'],
+    ]
+    for (const [cashAccountId, code] of refusals) {
+      expect(await save({ accounts: [{ ref: 'acc-sek', cash_account_id: cashAccountId }] })).toEqual({
+        ok: false,
+        code,
+        details: { account_ref: 'acc-sek' },
+      })
+    }
+    expect(h.db.tables.payment_feed_connections[0].settings).toEqual({})
+  })
+
+  it('refuses an account another payment feed connection of the company lands on, and takes it once that one has ended', async () => {
+    h.db.tables.payment_feed_connections.push(
+      connectionRow({
+        id: 'conn-2',
+        merchant_ref: 'M200',
+        accounts: [{ ref: 'other-sek', currency: 'SEK', name: null }],
+        settings: { accounts: [{ ref: 'other-sek', cash_account_id: CASH_SEK, sync_from: null }] },
+      }),
+      // Another company's connection on an id that happens to match changes nothing.
+      connectionRow({
+        id: 'conn-3',
+        company_id: 'company-2',
+        accounts: [{ ref: 'theirs', currency: 'SEK', name: null }],
+        settings: { accounts: [{ ref: 'theirs', cash_account_id: CASH_SEK_2, sync_from: null }] },
+      }),
+    )
+    expect(await save({ accounts: [{ ref: 'acc-sek', cash_account_id: CASH_SEK }] })).toEqual({
+      ok: false,
+      code: 'PAYMENT_FEED_CASH_ACCOUNT_IN_USE',
+      details: { account_ref: 'acc-sek' },
+    })
+    expect(await save({ accounts: [{ ref: 'acc-sek', cash_account_id: CASH_SEK_2 }] })).toMatchObject({ ok: true })
+
+    h.db.tables.payment_feed_connections[1].status = 'disconnected'
+    expect(await save({ accounts: [{ ref: 'acc-sek', cash_account_id: CASH_SEK }] })).toMatchObject({ ok: true })
+  })
+
+  it('refuses the same account for two balances, in one request or across two', async () => {
+    h.db.tables.payment_feed_connections[0].accounts = [
+      { ref: 'acc-sek', currency: 'SEK', name: null },
+      { ref: 'acc-sek-2', currency: 'SEK', name: null },
+    ]
+    const both = await save({
+      accounts: [
+        { ref: 'acc-sek', cash_account_id: CASH_SEK },
+        { ref: 'acc-sek-2', cash_account_id: CASH_SEK },
+      ],
+    })
+    expect(both).toEqual({ ok: false, code: 'PAYMENT_FEED_CASH_ACCOUNT_TWICE', details: { cash_account_id: CASH_SEK } })
+    expect(h.db.tables.payment_feed_connections[0].settings).toEqual({})
+
+    expect(await save({ accounts: [{ ref: 'acc-sek', cash_account_id: CASH_SEK }] })).toMatchObject({ ok: true })
+    expect(await save({ accounts: [{ ref: 'acc-sek-2', cash_account_id: CASH_SEK }] })).toMatchObject({
+      ok: false,
+      code: 'PAYMENT_FEED_CASH_ACCOUNT_TWICE',
+    })
+    expect(await save({ accounts: [{ ref: 'acc-sek-2', cash_account_id: CASH_SEK_2 }] })).toMatchObject({ ok: true })
   })
 
   it('refuses a balance the connection does not list, a first day after today, and a shape that is not the settings', async () => {

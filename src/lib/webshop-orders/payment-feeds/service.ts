@@ -5,6 +5,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { Logger } from '@/lib/logger'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
+import { cashAccountChosenTwice, cashAccountsOfOtherBalances, feedCashAccountRefusal, type FeedCashAccount } from './cash-account-choice'
 import {
   PAYMENT_FEEDS_CONNECT_PROTOCOL_ERROR,
   PAYMENT_FEEDS_CONNECT_UNCONFIGURED,
@@ -422,9 +423,12 @@ export async function retryOwedPaymentFeedDisconnects(log: Logger, options: { de
 
 /**
  * Change what a person chose for a connection: the cash account and first
- * day per balance, the first day of payouts. A cash account must be the
- * company's own and in the balance's currency; a first day cannot be after
- * today. The next run reads by the new choices.
+ * day per balance, the first day of payouts. A first day cannot be after
+ * today. A cash account must be the company's own, in the balance's
+ * currency, and free to hold this feed alone (cash-account-choice.ts): not
+ * an account a bank connection feeds, not a company card, not another
+ * provider's balance, and not an account another balance, of this connection
+ * or of another one, already lands on. The next run reads by the new choices.
  */
 export async function updatePaymentFeedSettings(
   ctx: OperationContext,
@@ -457,31 +461,53 @@ export async function updatePaymentFeedSettings(
 
   const chosen = next.accounts.filter((account) => account.cash_account_id !== null)
   if (chosen.length > 0) {
+    const twice = cashAccountChosenTwice(chosen)
+    if (twice) return { ok: false, code: 'PAYMENT_FEED_CASH_ACCOUNT_TWICE', details: { cash_account_id: twice } }
+
     // The member's own read, filtered to the company: another company's cash account is simply not there.
     const { data: cashRows, error: cashError } = await ctx.supabase
       .from('cash_accounts')
-      .select('id, currency')
+      .select('id, currency, bank_connection_id, kind, payment_provider')
       .eq('company_id', ctx.companyId)
-      .in('id', [...new Set(chosen.map((account) => account.cash_account_id as string))])
+      .in('id', chosen.map((account) => account.cash_account_id as string))
     if (cashError) {
       ctx.log.error('payment feed cash accounts read failed', cashError, { connectionId: input.connection_id })
       return { ok: false, code: 'PAYMENT_FEED_SETTINGS_FAILED' }
     }
-    const currencyOf = new Map(((cashRows ?? []) as Array<{ id: string; currency: string }>).map((cash) => [cash.id, cash.currency.toUpperCase()]))
+    const cashById = new Map(((cashRows ?? []) as FeedCashAccount[]).map((cash) => [cash.id, cash]))
     for (const account of chosen) {
-      const cashCurrency = currencyOf.get(account.cash_account_id as string)
-      if (cashCurrency === undefined) {
-        return { ok: false, code: 'PAYMENT_FEED_CASH_ACCOUNT_UNKNOWN', details: { account_ref: account.ref } }
-      }
-      const balanceCurrency = accounts.find((a) => a.ref === account.ref)?.currency
-      if (cashCurrency !== balanceCurrency) {
+      const cash = cashById.get(account.cash_account_id as string)
+      if (!cash) return { ok: false, code: 'PAYMENT_FEED_CASH_ACCOUNT_UNKNOWN', details: { account_ref: account.ref } }
+      const balanceCurrency = accounts.find((a) => a.ref === account.ref)?.currency ?? ''
+      const refusal = feedCashAccountRefusal(cash, balanceCurrency)
+      if (refusal === 'PAYMENT_FEED_CASH_ACCOUNT_CURRENCY') {
         return {
           ok: false,
-          code: 'PAYMENT_FEED_CASH_ACCOUNT_CURRENCY',
-          details: { account_ref: account.ref, currency: balanceCurrency, cash_account_currency: cashCurrency },
+          code: refusal,
+          details: { account_ref: account.ref, currency: balanceCurrency, cash_account_currency: cash.currency.toUpperCase() },
         }
       }
+      if (refusal) return { ok: false, code: refusal, details: { account_ref: account.ref } }
     }
+
+    // The company's other live connections: an account one of their balances lands on is taken.
+    const { data: otherRows, error: otherError } = await ctx.supabase
+      .from('payment_feed_connections')
+      .select('id, accounts, settings')
+      .eq('company_id', ctx.companyId)
+      .neq('status', 'disconnected')
+      .neq('id', input.connection_id)
+    if (otherError) {
+      ctx.log.error('payment feed connections read for the settings failed', otherError, { connectionId: input.connection_id })
+      return { ok: false, code: 'PAYMENT_FEED_SETTINGS_FAILED' }
+    }
+    const takenElsewhere = cashAccountsOfOtherBalances(
+      ((otherRows ?? []) as Array<Pick<PaymentFeedConnectionRow, 'id' | 'accounts' | 'settings'>>).map((other) =>
+        resolvePaymentFeedSettings(other.settings, connectionAccounts(other.accounts)),
+      ),
+    )
+    const taken = chosen.find((account) => takenElsewhere.has(account.cash_account_id as string))
+    if (taken) return { ok: false, code: 'PAYMENT_FEED_CASH_ACCOUNT_IN_USE', details: { account_ref: taken.ref } }
   }
 
   const { error } = await admin()
