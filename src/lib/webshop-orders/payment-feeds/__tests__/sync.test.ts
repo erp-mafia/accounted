@@ -148,7 +148,15 @@ describe('where a run starts and how it windows', () => {
   })
 
   it('reads stored cursors, and anything else as nothing read', () => {
-    expect(resolvePaymentFeedCursors(null)).toEqual({ transactions: [], payouts: null, reports: [], open: [], stopped_in: null, pending: [] })
+    expect(resolvePaymentFeedCursors(null)).toEqual({
+      transactions: [],
+      payouts: null,
+      reports: [],
+      open: [],
+      stopped_in: null,
+      pending: [],
+      refused_reports: [],
+    })
     expect(
       resolvePaymentFeedCursors({
         transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: '2026-12-10' }, { ref: 'bad', from: 'x', through: 'y' }, 7],
@@ -163,6 +171,11 @@ describe('where a run starts and how it windows', () => {
         ],
         stopped_in: { feed: 'payouts', ref: null },
         pending: [{ ref: 'acc-sek', day: '2026-12-08' }, { ref: 'acc-sek', day: '2026-12-01' }, { ref: 'acc-eur', day: 'soon' }, 'x'],
+        refused_reports: [
+          { reference: 'PAY9', sha256: 'd'.repeat(64), payout_date: '2026-12-09', code: 'KUSTOM_SETTLEMENT_NO_CONSUMER_VAT', retry_at: '2026-12-15T10:00:00.000Z' },
+          { reference: 'PAY9', sha256: 'e'.repeat(64), payout_date: '2026-12-09', code: 'X', retry_at: '2026-12-15T10:00:00.000Z' },
+          { reference: 'PAY8', sha256: 'e'.repeat(64), payout_date: '2026-12-09', code: 'X', retry_at: 'tomorrow' },
+        ],
       }),
     ).toEqual({
       transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: '2026-12-10' }],
@@ -171,6 +184,9 @@ describe('where a run starts and how it windows', () => {
       open: [{ feed: 'transactions', ref: 'acc-sek', from: '2026-10-01', dateFrom: '2026-10-01', dateTo: '2026-10-31', cursor: 'page-3', resumed: 2, pending: 0 }],
       stopped_in: { feed: 'payouts', ref: null },
       pending: [{ ref: 'acc-sek', day: '2026-12-08' }],
+      refused_reports: [
+        { reference: 'PAY9', sha256: 'd'.repeat(64), payout_date: '2026-12-09', code: 'KUSTOM_SETTLEMENT_NO_CONSUMER_VAT', retry_at: '2026-12-15T10:00:00.000Z' },
+      ],
     })
   })
 
@@ -240,6 +256,7 @@ describe('transactions', () => {
       open: [],
       stopped_in: null,
       pending: [],
+      refused_reports: [],
     })
   })
 
@@ -945,17 +962,162 @@ describe('payouts', () => {
     expect(importReport).toHaveBeenCalledTimes(2)
   })
 
-  it('stores the payout all the same when the reader refuses its report, and keeps the refusal on the run', async () => {
-    importReport.mockResolvedValue({ ok: false, code: 'KUSTOM_SETTLEMENT_NO_CONSUMER_VAT' })
-    const { deps } = connect(() => payoutsAnswer([feedPayout({ report: REPORT })]))
-    const result = await run(deps)
-    expect(result).toMatchObject({
-      status: 'synced',
-      payouts: { stored: 1, reports: { imported: 0, refused: [{ reference: 'PAY123', code: 'KUSTOM_SETTLEMENT_NO_CONSUMER_VAT' }] } },
+  describe('a report the reader refuses', () => {
+    const REFUSAL = 'KUSTOM_SETTLEMENT_NO_CONSUMER_VAT'
+    const DAY_MS = 24 * 60 * 60 * 1000
+    const nextRun = () => {
+      stored().lease_until = new Date(0).toISOString()
+    }
+    const refusedPayout = () => connect(() => payoutsAnswer([feedPayout({ report: REPORT })]))
+
+    it('stores the payout all the same, shows on the connection, and is not remembered as read', async () => {
+      importReport.mockResolvedValue({ ok: false, code: REFUSAL })
+      const result = await run(refusedPayout().deps)
+      expect(result).toMatchObject({
+        status: 'synced',
+        attention: { health: 'degraded', code: 'PAYMENT_FEED_REPORT_REFUSED' },
+        payouts: { stored: 1, reports: { imported: 0, refused: [{ reference: 'PAY123', code: REFUSAL }] } },
+      })
+      expect(storePayouts).toHaveBeenCalledTimes(1)
+      expect(stored()).toMatchObject({ health: 'degraded', health_code: 'PAYMENT_FEED_REPORT_REFUSED', failures_in_row: 0 })
+      expect(stored().cursors).toMatchObject({
+        payouts: { through: TODAY },
+        reports: [],
+        refused_reports: [
+          { reference: 'PAY123', sha256: REPORT.sha256, payout_date: '2026-12-11', code: REFUSAL, retry_at: new Date(NOW.getTime() + DAY_MS).toISOString() },
+        ],
+      })
     })
-    expect(storePayouts).toHaveBeenCalledTimes(1)
-    expect(stored()).toMatchObject({ health: 'ok' })
-    expect(stored().cursors).toMatchObject({ payouts: { through: TODAY } })
+
+    it('is not tried by every run: within a day the same file is left alone, and the connection still shows it', async () => {
+      importReport.mockResolvedValue({ ok: false, code: REFUSAL })
+      await run(refusedPayout().deps)
+      nextRun()
+      const sixHoursOn = await run(refusedPayout().deps, { now: new Date(NOW.getTime() + 6 * 60 * 60 * 1000) })
+      expect(importReport).toHaveBeenCalledTimes(1)
+      expect(sixHoursOn.payouts.reports.refused).toEqual([])
+      expect(sixHoursOn.attention).toEqual({ health: 'degraded', code: 'PAYMENT_FEED_REPORT_REFUSED' })
+      expect(stored()).toMatchObject({ health: 'degraded', health_code: 'PAYMENT_FEED_REPORT_REFUSED' })
+    })
+
+    it('is tried again at once when the provider issues another file for the payout', async () => {
+      importReport.mockResolvedValueOnce({ ok: false, code: REFUSAL }).mockResolvedValueOnce({ ok: true, data: {} })
+      await run(refusedPayout().deps)
+      nextRun()
+      const corrected = connect(() => payoutsAnswer([feedPayout({ report: { ...REPORT, sha256: 'b'.repeat(64) } })]))
+      const result = await run(corrected.deps, { now: new Date(NOW.getTime() + 60 * 60 * 1000) })
+      expect(importReport).toHaveBeenCalledTimes(2)
+      expect(result.attention).toBeUndefined()
+      expect(stored()).toMatchObject({ health: 'ok', health_code: null })
+      expect(stored().cursors).toMatchObject({ reports: [{ reference: 'PAY123', sha256: 'b'.repeat(64) }], refused_reports: [] })
+    })
+
+    it('is tried again once a day by reading the payouts from its day, also once that day is behind the days every run reads', async () => {
+      // Refused earlier, its payout dated 2026-12-02; the payouts are read through yesterday.
+      stored().cursors = {
+        payouts: { from: '2026-12-01', through: '2026-12-13' },
+        refused_reports: [{ reference: 'PAY100', sha256: REPORT.sha256, payout_date: '2026-12-02', code: REFUSAL, retry_at: '2026-12-14T09:00:00.000Z' }],
+      }
+      importReport.mockResolvedValue({ ok: true, data: {} })
+      const { calls, deps } = connect((call) =>
+        payoutsAnswer(call.body.dateFrom === '2026-12-02' ? [feedPayout({ reference: 'PAY100', payoutDate: '2026-12-02', report: REPORT })] : []),
+      )
+      const result = await run(deps)
+      expect(calls.map((call) => [call.body.dateFrom, call.body.dateTo])).toEqual([
+        ['2026-12-02', '2026-12-10'],
+        ['2026-12-11', TODAY],
+      ])
+      expect(importReport).toHaveBeenCalledTimes(1)
+      expect(result.payouts.reports).toEqual({ imported: 1, refused: [] })
+      expect(result.attention).toBeUndefined()
+      expect(stored()).toMatchObject({ health: 'ok', health_code: null })
+      expect(stored().cursors).toMatchObject({
+        payouts: { from: '2026-12-01', through: TODAY },
+        reports: [{ reference: 'PAY100', sha256: REPORT.sha256 }],
+        refused_reports: [],
+      })
+    })
+
+    it('waits another day when it is refused again, and does not read from its day meanwhile', async () => {
+      stored().cursors = {
+        payouts: { from: '2026-12-01', through: '2026-12-13' },
+        refused_reports: [{ reference: 'PAY100', sha256: REPORT.sha256, payout_date: '2026-12-02', code: REFUSAL, retry_at: '2026-12-14T09:00:00.000Z' }],
+      }
+      importReport.mockResolvedValue({ ok: false, code: 'KUSTOM_SETTLEMENT_TOTALS_MISMATCH' })
+      const answer = (call: Call) =>
+        payoutsAnswer(call.body.dateFrom === '2026-12-02' ? [feedPayout({ reference: 'PAY100', payoutDate: '2026-12-02', report: REPORT })] : [])
+      await run(connect(answer).deps)
+      expect(stored().cursors).toMatchObject({
+        refused_reports: [{ reference: 'PAY100', code: 'KUSTOM_SETTLEMENT_TOTALS_MISMATCH', retry_at: new Date(NOW.getTime() + DAY_MS).toISOString() }],
+      })
+
+      nextRun()
+      const sameDay = connect(answer)
+      await run(sameDay.deps, { now: new Date(NOW.getTime() + 6 * 60 * 60 * 1000) })
+      expect(sameDay.calls.map((call) => call.body.dateFrom)).toEqual(['2026-12-12'])
+      expect(importReport).toHaveBeenCalledTimes(1)
+    })
+
+    it('is given up, with an error line, once its payout is as old as a read report is remembered', async () => {
+      stored().settings = { payouts_from: '2026-10-01' }
+      stored().health = 'degraded'
+      stored().health_code = 'PAYMENT_FEED_REPORT_REFUSED'
+      stored().cursors = {
+        payouts: { from: '2026-10-01', through: '2026-12-13' },
+        refused_reports: [{ reference: 'OLD', sha256: REPORT.sha256, payout_date: '2026-10-29', code: REFUSAL, retry_at: '2026-12-01T09:00:00.000Z' }],
+      }
+      const { calls, deps } = connect(() => payoutsAnswer([]))
+      const result = await run(deps)
+      expect(calls.map((call) => call.body.dateFrom)).toEqual(['2026-12-11'])
+      expect(result.attention).toBeUndefined()
+      expect(stored()).toMatchObject({ health: 'ok', health_code: null })
+      expect(stored().cursors).toMatchObject({ refused_reports: [] })
+      const errors = (log as unknown as { error: { mock: { calls: unknown[][] } } }).error.mock.calls
+      expect(errors).toEqual([[expect.stringContaining('given up'), expect.objectContaining({ connectionId: 'conn-1', reference: 'OLD', code: REFUSAL })]])
+    })
+  })
+
+  describe('the closing line of a run', () => {
+    const logged = (level: 'info' | 'warn') =>
+      (log as unknown as Record<'info' | 'warn', { mock: { calls: unknown[][] } }>)[level].mock.calls.filter((call) =>
+        String(call[0]).startsWith('payment feed sync done'),
+      )
+
+    it('names what was left for a person: the payouts not stored by reason, the refused reports by code, the issue codes', async () => {
+      importReport.mockResolvedValue({ ok: false, code: 'KUSTOM_SETTLEMENT_NO_CONSUMER_VAT' })
+      const { deps } = connect(() =>
+        payoutsAnswer([
+          feedPayout({ reference: 'A', amount: 0 }),
+          feedPayout({ reference: 'B', lines: [] }),
+          feedPayout({ reference: 'C', lines: [] }),
+          feedPayout({ reference: 'D', report: REPORT, issues: [{ code: 'FEE_VAT_ASSUMED', message: 'x' }] }),
+        ]),
+      )
+      await run(deps)
+      expect(logged('info')).toEqual([])
+      expect(logged('warn')).toEqual([
+        [
+          expect.any(String),
+          expect.objectContaining({
+            connectionId: 'conn-1',
+            payoutsStored: 1,
+            payoutsSkipped: { amount_not_positive: 1, no_lines: 2 },
+            reportsRefused: { KUSTOM_SETTLEMENT_NO_CONSUMER_VAT: 1 },
+            payoutIssues: ['FEE_VAT_ASSUMED'],
+            attention: 'PAYMENT_FEED_REPORT_REFUSED',
+          }),
+        ],
+      ])
+    })
+
+    it('is an ordinary line when nothing was left', async () => {
+      const { deps } = connect(() => payoutsAnswer([feedPayout()]))
+      await run(deps)
+      expect(logged('warn')).toEqual([])
+      expect(logged('info')).toEqual([
+        [expect.any(String), expect.objectContaining({ payoutsStored: 1, payoutsSkipped: {}, reportsRefused: {}, payoutIssues: [], attention: null })],
+      ])
+    })
   })
 
   it('reads the report of a payout it does not store, as the upload does', async () => {

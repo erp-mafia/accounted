@@ -32,7 +32,7 @@ const synced = (id: string, over: Record<string, unknown> = {}) => ({
   connectionId: id,
   status: 'synced',
   transactions: { imported: 3 },
-  payouts: { stored: 1 },
+  payouts: { stored: 1, skipped: {}, issues: [], reports: { imported: 0, refused: [] } },
   ...over,
 })
 
@@ -94,6 +94,26 @@ describe('GET /api/webshop-orders/payment-feeds/cron', () => {
     expect(deadlines[0]).toBeGreaterThanOrEqual(before + 200_000)
     expect(deadlines[0]).toBeLessThanOrEqual(Date.now() + 200_000)
     expect(body).toMatchObject({ stoppedEarly: 1, failed: 1, deferred: 0 })
+  })
+
+  it('counts what the runs left for a person: payouts not stored, refused reports, connections that need a look', async () => {
+    h.sync.mockImplementation(async (_db: unknown, id: string) =>
+      id === 'due'
+        ? synced(id, {
+            payouts: {
+              stored: 0,
+              skipped: { no_lines: 2, amount_not_positive: 1 },
+              issues: [],
+              reports: { imported: 0, refused: [{ reference: 'PAY1', code: 'KUSTOM_SETTLEMENT_NO_CONSUMER_VAT' }] },
+            },
+            attention: { health: 'degraded', code: 'PAYMENT_FEED_REPORT_REFUSED' },
+          })
+        : synced(id),
+    )
+    expect(await (await GET(request())).json()).toMatchObject({ payoutsSkipped: 3, reportsRefused: 1, needingALook: 1, payouts: 1 })
+
+    h.sync.mockImplementation(async (_db: unknown, id: string) => synced(id))
+    expect(await (await GET(request())).json()).toMatchObject({ payoutsSkipped: 0, reportsRefused: 0, needingALook: 0 })
   })
 
   it('keeps going when one connection throws', async () => {

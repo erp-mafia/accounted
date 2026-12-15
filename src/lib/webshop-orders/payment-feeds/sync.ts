@@ -72,6 +72,13 @@ import { connectionAccounts, connectionFeeds, type PaymentFeedAccountRow, type P
  * before the usual one, until that read comes back with nothing waiting or
  * PENDING_MEMORY_DAYS have passed (then it is dropped, with a warning).
  *
+ * A settlement report the reader refuses is not an error of the run: its
+ * payout is stored all the same. But it is not counted as read either. It
+ * is remembered as refused, the connection shows degraded for as long, and
+ * once every REPORT_RETRY_MS the payouts are read again from that payout's
+ * day so the report is tried anew, until it reads or REPORT_MEMORY_DAYS have
+ * passed since its payout.
+ *
  * Nothing here books anything. Writes use the service role: members only
  * read these tables.
  */
@@ -106,6 +113,8 @@ const MAX_CALLS = 40
 export const MAX_RESUMED_RUNS = 12
 /** How long a read settlement report is remembered, so the overlap does not import it again. */
 const REPORT_MEMORY_DAYS = 45
+/** How long a refused settlement report waits before it is tried again: once a day, so a reader that has learnt to read it brings it in without every run trying. */
+export const REPORT_RETRY_MS = 24 * 60 * 60 * 1000
 /** How long a balance is read again from a day whose rows the provider had not booked, before the wait is given up. */
 export const PENDING_MEMORY_DAYS = 45
 
@@ -116,6 +125,8 @@ const SETTLEMENT_REPORT_PLATFORM: PaymentFeedPayoutPlatform = 'kustom'
 export const PAYMENT_FEED_STORE_FAILED = 'PAYMENT_FEED_STORE_FAILED'
 /** No member of the company is left to own the rows the feed stores. */
 export const PAYMENT_FEED_NO_OWNER = 'PAYMENT_FEED_NO_OWNER'
+/** The reader refused a settlement report. Its payout is stored; the report is tried again once a day. */
+export const PAYMENT_FEED_REPORT_REFUSED = 'PAYMENT_FEED_REPORT_REFUSED'
 /** A window is still unfinished after MAX_RESUMED_RUNS runs went on with it. The reading goes on; the connection shows it. */
 export const PAYMENT_FEED_WINDOW_UNFINISHED = 'PAYMENT_FEED_WINDOW_UNFINISHED'
 
@@ -172,6 +183,19 @@ export interface PaymentFeedCursors {
   stopped_in: PaymentFeedUnit | null
   /** Per balance, the first day of the earliest window that held rows the provider had not booked yet. */
   pending: Array<{ ref: string; day: string }>
+  /** The settlement reports the reader refused, each with the refusal and when it is tried again. */
+  refused_reports: PaymentFeedRefusedReport[]
+}
+
+/** A settlement report the reader refused: not read, and tried again from `retry_at`. */
+export interface PaymentFeedRefusedReport {
+  reference: string
+  sha256: string
+  payout_date: string
+  /** The reader's refusal. */
+  code: string
+  /** The moment (ISO) from which a run tries it again. */
+  retry_at: string
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -243,7 +267,24 @@ export function resolvePaymentFeedCursors(stored: unknown): PaymentFeedCursors {
     if (typeof ref !== 'string' || typeof day !== 'string' || !isSaneDateString(day)) continue
     if (!pending.some((kept) => kept.ref === ref)) pending.push({ ref, day })
   }
-  return { transactions, payouts: cursorOf(source.payouts), reports, open, stopped_in: unitOf(source.stopped_in), pending }
+  const refused: PaymentFeedRefusedReport[] = []
+  for (const entry of Array.isArray(source.refused_reports) ? source.refused_reports : []) {
+    if (!isRecord(entry)) continue
+    const { reference, sha256, payout_date: payoutDate, code, retry_at: retryAt } = entry
+    if (typeof reference !== 'string' || typeof sha256 !== 'string' || typeof code !== 'string') continue
+    if (typeof payoutDate !== 'string' || !isSaneDateString(payoutDate)) continue
+    if (typeof retryAt !== 'string' || !Number.isFinite(Date.parse(retryAt))) continue
+    if (!refused.some((kept) => kept.reference === reference)) refused.push({ reference, sha256, payout_date: payoutDate, code, retry_at: retryAt })
+  }
+  return {
+    transactions,
+    payouts: cursorOf(source.payouts),
+    reports,
+    open,
+    stopped_in: unitOf(source.stopped_in),
+    pending,
+    refused_reports: refused,
+  }
 }
 
 /**
@@ -326,7 +367,7 @@ export interface PaymentFeedSyncResult {
     issues: string[]
     reports: {
       imported: number
-      /** Reports the reader refused; their payouts are stored all the same. */
+      /** Reports the reader refused in this run; a payout that is one the feed stores is stored all the same. */
       refused: Array<{ reference: string; code: string }>
     }
   }
@@ -515,6 +556,7 @@ export async function syncPaymentFeedConnection(
   const settings = resolvePaymentFeedSettings(connection.settings, accounts)
   const cursors = resolvePaymentFeedCursors(connection.cursors)
   const today = todayIsoStockholm(now)
+  const nowIso = now.toISOString()
   const connectedDay = todayIsoStockholm(new Date(connection.created_at))
   const ingest = options.ingest ?? ingestTransactions
   const storePayouts = options.storePayouts ?? storeWebshopPayouts
@@ -774,6 +816,9 @@ export async function syncPaymentFeedConnection(
         const report = payout.report
         if (connection.provider !== SETTLEMENT_REPORT_PLATFORM || !report || !isCsv(report.contentType)) return
         if (cursors.reports.some((entry) => entry.reference === payout.reference && entry.sha256 === report.sha256)) return
+        // Refused before, the same file, and not yet due again: left until then.
+        const refusedBefore = cursors.refused_reports.find((entry) => entry.reference === payout.reference) ?? null
+        if (refusedBefore && refusedBefore.sha256 === report.sha256 && refusedBefore.retry_at > nowIso) return
         const outcome = await importReport(
           { supabase: admin, service: () => admin, companyId, userId, log, expectedMerchantId: connection.merchant_ref },
           report.body,
@@ -781,18 +826,52 @@ export async function syncPaymentFeedConnection(
         if (!outcome.ok && outcome.code === KUSTOM_SETTLEMENT_IMPORT_FAILED) {
           throw new StoreFailure('a settlement report could not be written to the Orders page')
         }
-        if (outcome.ok) result.payouts.reports.imported += 1
-        else result.payouts.reports.refused.push({ reference: payout.reference, code: outcome.code })
-        cursors.reports = [
-          ...cursors.reports.filter((entry) => entry.reference !== payout.reference),
-          { reference: payout.reference, sha256: report.sha256, payout_date: payout.payoutDate },
-        ]
+        cursors.refused_reports = cursors.refused_reports.filter((entry) => entry.reference !== payout.reference)
+        if (outcome.ok) {
+          result.payouts.reports.imported += 1
+          cursors.reports = [
+            ...cursors.reports.filter((entry) => entry.reference !== payout.reference),
+            { reference: payout.reference, sha256: report.sha256, payout_date: payout.payoutDate },
+          ]
+          return
+        }
+        // Not read, so not remembered as read: remembered as refused, and tried again in a day.
+        result.payouts.reports.refused.push({ reference: payout.reference, code: outcome.code })
+        cursors.refused_reports.push({
+          reference: payout.reference,
+          sha256: report.sha256,
+          payout_date: payout.payoutDate,
+          code: outcome.code,
+          retry_at: new Date(now.getTime() + REPORT_RETRY_MS).toISOString(),
+        })
       }
+      // A refused report is waited for as long as a read one is remembered,
+      // and only while its payout's day is still one the feed reads.
+      const keepFrom = addDaysIso(today, -REPORT_MEMORY_DAYS)
+      for (const given of cursors.refused_reports.filter((entry) => entry.payout_date < keepFrom)) {
+        log.error('payment feed settlement report is given up: the reader refused it for as long as it is remembered', {
+          connectionId,
+          companyId,
+          reference: given.reference,
+          payoutDate: given.payout_date,
+          code: given.code,
+        })
+      }
+      cursors.refused_reports = cursors.refused_reports.filter((entry) => entry.payout_date >= keepFrom && entry.payout_date >= firstDay)
+      // The payouts are read again from the day of the oldest refused report
+      // that is due, in windows of their own before the usual ones.
+      const usualStart = feedStartDay(firstDay, cursors.payouts)
+      const dueDays = cursors.refused_reports.filter((entry) => entry.retry_at <= nowIso).map((entry) => entry.payout_date).sort()
+      const retryFrom: string | undefined = dueDays[0]
+      const windows =
+        retryFrom !== undefined && retryFrom < usualStart
+          ? [...feedWindows(retryFrom, addDaysIso(usualStart, -1)), ...feedWindows(usualStart, today)]
+          : feedWindows(usualStart, today)
       units.push({
         feed: 'payouts',
         ref: null,
         firstDay,
-        windows: feedWindows(feedStartDay(firstDay, cursors.payouts), today),
+        windows,
         readPage: async (window, pageCursor) => {
           const answer = await fetchPaymentFeedPayouts(
             companyId,
@@ -823,7 +902,6 @@ export async function syncPaymentFeedConnection(
         },
         windowRead: (window) => {
           cursors.payouts = cursorAfterWindow(cursors.payouts, firstDay, window)
-          const keepFrom = addDaysIso(today, -REPORT_MEMORY_DAYS)
           cursors.reports = cursors.reports.filter((entry) => entry.payout_date >= keepFrom)
         },
       })
@@ -853,6 +931,8 @@ export async function syncPaymentFeedConnection(
     if (cursors.open.some((entry) => entry.resumed >= MAX_RESUMED_RUNS)) {
       notes.push({ health: 'degraded', code: PAYMENT_FEED_WINDOW_UNFINISHED })
     }
+    if (!feeds.includes('payouts')) cursors.refused_reports = []
+    if (cursors.refused_reports.length > 0) notes.push({ health: 'degraded', code: PAYMENT_FEED_REPORT_REFUSED })
   } catch (err) {
     if (err instanceof PaymentFeedsConnectError) {
       run.failure = err
@@ -926,15 +1006,32 @@ export async function syncPaymentFeedConnection(
   if (releaseError) log.error('payment feed connection release failed', releaseError, { connectionId })
   else if (!released || released.length === 0) log.warn('payment feed connection was taken by another run before this one released it', { connectionId })
 
-  log.info('payment feed sync done', {
+  // What the run did, and what it left for a person: without this line a run
+  // by the cron leaves no trace of a payout it did not store, a report the
+  // reader refused or an assumption Connect made. Codes and counts only.
+  const refusedCodes: Record<string, number> = {}
+  for (const refused of result.payouts.reports.refused) refusedCodes[refused.code] = (refusedCodes[refused.code] ?? 0) + 1
+  const summary = {
     connectionId,
     status: result.status,
     calls,
     imported: result.transactions.imported,
     duplicates: result.transactions.duplicates,
     otherCurrency: result.transactions.otherCurrency,
+    skippedPending: result.transactions.skippedPending,
+    unmapped: result.transactions.unmapped,
+    unreadable: result.transactions.unreadable,
     payoutsStored: result.payouts.stored,
+    payoutsSkipped: result.payouts.skipped,
+    reportsImported: result.payouts.reports.imported,
+    reportsRefused: refusedCodes,
+    payoutIssues: result.payouts.issues,
+    attention: note ? note.code : null,
     stoppedEarly: result.stoppedEarly === true,
-  })
+  }
+  const leftForAPerson =
+    Object.keys(result.payouts.skipped).length > 0 || result.payouts.reports.refused.length > 0 || result.payouts.issues.length > 0
+  if (leftForAPerson) log.warn('payment feed sync done, with payouts or reports left for a person', summary)
+  else log.info('payment feed sync done', summary)
   return result
 }

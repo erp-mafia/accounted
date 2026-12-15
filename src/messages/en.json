@@ -21848,6 +21848,7 @@
     "health_account_unknown": "an account at the payment provider no longer exists",
     "health_store_failed": "what was fetched could not be saved",
     "health_window_unfinished": "a period at the payment provider never finishes fetching, it keeps answering that there is more",
+    "health_report_refused": "a settlement report could not be read in, so its sales and returns are missing under Webshop orders",
     "health_no_owner": "no member of the company can stand for the rows",
     "health_other": "unknown error ({code})",
     "health_state_action": "Needs action: {reason}",

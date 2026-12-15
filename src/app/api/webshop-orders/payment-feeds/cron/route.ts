@@ -70,7 +70,13 @@ export const GET = withCronContext('cron.payment_feeds', async (_request, ctx) =
   const failed = results.filter((r) => r.status === 'failed').length
   // Connections the budget stopped between two reads; they run again next tick.
   const stoppedEarly = results.filter((r) => r.stoppedEarly).length
-  ctx.log.info('payment feeds summary', { connections: ids.length, imported, payouts, failed, deferred, stoppedEarly, owedEnds })
+  // What the runs left for a person; each run's own closing line names the reasons and codes.
+  const payoutsSkipped = results.reduce((sum, r) => sum + Object.values(r.payouts.skipped).reduce((n, count) => n + (count ?? 0), 0), 0)
+  const reportsRefused = results.reduce((sum, r) => sum + r.payouts.reports.refused.length, 0)
+  const needingALook = results.filter((r) => r.attention !== undefined).length
+  const totals = { connections: ids.length, imported, payouts, failed, deferred, stoppedEarly, payoutsSkipped, reportsRefused, needingALook, owedEnds }
+  if (payoutsSkipped > 0 || reportsRefused > 0 || needingALook > 0) ctx.log.warn('payment feeds summary, with something left for a person', totals)
+  else ctx.log.info('payment feeds summary', totals)
   return NextResponse.json({
     success: true,
     connections: ids.length,
@@ -79,6 +85,9 @@ export const GET = withCronContext('cron.payment_feeds', async (_request, ctx) =
     failed,
     deferred,
     stoppedEarly,
+    payoutsSkipped,
+    reportsRefused,
+    needingALook,
     owedEnds,
     errors: summary.failed,
   })
