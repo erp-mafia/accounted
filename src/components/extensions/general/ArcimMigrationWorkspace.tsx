@@ -381,7 +381,7 @@ import AccountMappingStep from '@/components/import/AccountMappingStep'
 import ProviderMigrationProgress from './ProviderMigrationProgress'
 import ProviderMigrationIssues from './ProviderMigrationIssues'
 import {
-  MIGRATION_RESOURCES, emptyMigrationRegisters, migrationRefusalMessageValues, migrationRefusals,
+  MIGRATION_RESOURCES, emptyMigrationRegisters, migrationRecordsNotImported, migrationRefusalMessageValues, migrationRefusals,
   USER_RIGHT_REFUSAL_MESSAGE_KEY, type MigrationResource, type ProviderMigrationIssue, type ProviderMigrationStatus,
 } from '@/lib/providers/migration-contract'
 import ArcimMigrationTheater from '@/components/extensions/general/ArcimMigrationTheater'
@@ -5045,10 +5045,12 @@ export default function ArcimMigrationWorkspace({
         // skipped counts every record not imported, failures included, as the
         // per-step path does; without the job's skipped records here, a
         // resource with failures showed only "N misslyckades" and the skipped
-        // ones vanished (agent feedback seq 939430).
+        // ones vanished (agent feedback seq 939430). A flagged record that was
+        // imported is no failure: the list below the counts names it.
+        const notImported = migrationRecordsNotImported(count)
         results[count.resource] = {
-          total: count.total, imported: count.imported, skipped: count.skipped + count.needs_attention,
-          skipReasons: { failed: count.needs_attention, reasonUnknown: count.skipped },
+          total: count.total, imported: count.imported, skipped: count.skipped + notImported,
+          skipReasons: { failed: notImported, reasonUnknown: count.skipped },
           ...(['salesInvoices', 'supplierInvoices'].includes(count.resource) ? {
             fxUnresolved: count.fx_unresolved, vatUnresolved: count.vat_unresolved, creditNotesUnlinked: count.credit_notes_unlinked,
             creditNotesLinked: count.credit_notes_linked ?? 0,
