@@ -669,7 +669,12 @@ export function GroupMap() {
             >
               <div className="relative stagger-enter" style={{ width: layout.width, height: layout.height }}>
                 {layout.bands.map((b) => (
-                  <div key={`band-${b.key}`} className="absolute rounded-xl bg-secondary/50" style={{ left: b.x, top: b.y, width: b.w, height: b.h }} />
+                  <div key={`band-${b.key}`} className="absolute rounded-xl bg-secondary/50" style={{ left: b.x, top: b.y, width: b.w, height: b.h }}>
+                    {/* A card inside the outline that is not in the group stands on the page's own background. */}
+                    {b.holes.map((h) => (
+                      <div key={`${h.x}:${h.y}`} className="absolute rounded-xl bg-background" style={{ left: h.x, top: h.y, width: h.w, height: h.h }} />
+                    ))}
+                  </div>
                 ))}
                 {layout.loose && (
                   <span className="absolute -translate-y-1/2 whitespace-nowrap text-xs text-muted-foreground" style={{ left: layout.loose.x, top: layout.loose.y }}>
