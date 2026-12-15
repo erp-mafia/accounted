@@ -85,6 +85,20 @@ export const NOTICE_CATEGORIES = [
    */
   'kivra_activation_waiting',
   /**
+   * The imported verifikat came in without their files, because the
+   * connection to the earlier system has no access to them or was refused.
+   * Pending:  the company's latest underlag run (extension_data
+   *           document_import_run) finished without the files on the
+   *           verifikat (underlagRunLacksVoucherFiles) while at least one
+   *           imported verifikat lacks its file (counted once per run,
+   *           vouchers-without-files.ts), or stopped for a reconnect
+   *           (underlagRunAwaitsReconnect); the connection is still active,
+   *           and the caller may reconnect it (not a viewer or an invoicer).
+   * Unsettled: while a run is going, and until a finished one has its number.
+   * Done:     a later run gets through, or the connection is removed.
+   */
+  'voucher_files_missing',
+  /**
    * A connected cloud backup is failing (dead token or errored auto-sync).
    * Pending:  a cloud-backup provider connection exists in extension_data
    *           with status = 'needs_reauth', or its schedule's
@@ -145,11 +159,22 @@ export const NOTICE_PRIORITY: readonly NoticeCategory[] = [
   'pos_connection_action',
   // Invoices that never arrive, like stopped sales; above a failing backup copy.
   'kivra_activation_waiting',
+  // Underlag still only in the earlier system, which may be cancelled; nothing new goes missing meanwhile.
+  'voucher_files_missing',
   'backup_failing',
   'bank_connection_expiring',
   'skv_unexplained',
   'other_account_hint',
 ]
+
+/**
+ * What a detector answers when its condition cannot be judged right now (a run
+ * is going that will decide it): nothing is shown, and the caller's dismissal
+ * is kept, since the category has not recovered.
+ */
+export interface UnsettledNotice {
+  unsettled: NoticeCategory
+}
 
 export interface Notice {
   /**

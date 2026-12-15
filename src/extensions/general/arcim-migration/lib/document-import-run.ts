@@ -131,6 +131,12 @@ export interface DocumentImportRunSummary {
   serverFailures?: number
   /** The server tries again no earlier than this after a failed attempt. */
   serverRetryAt?: string
+  /**
+   * Imported verifikat without a file, counted once after a run that finished
+   * without access to them (vouchers-without-files.ts); negative when the
+   * count failed. A slice's fold leaves it out, so a new run starts without one.
+   */
+  vouchersWithoutFiles?: number
 }
 
 /** Who folds a slice in, against which connection, and for which run. */
@@ -326,7 +332,8 @@ function isDocumentImportRunSummary(value: unknown): value is DocumentImportRunS
     optional(summary.consentId, 'string') &&
     (summary.lease === undefined || isLease(summary.lease)) &&
     optional(summary.serverFailures, 'number') &&
-    optional(summary.serverRetryAt, 'string')
+    optional(summary.serverRetryAt, 'string') &&
+    optional(summary.vouchersWithoutFiles, 'number')
   )
 }
 

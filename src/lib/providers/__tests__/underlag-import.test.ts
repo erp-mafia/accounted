@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { supportsUnderlagImport, underlagRunLacksVoucherFiles } from '../underlag-import'
+import { supportsUnderlagImport, underlagRunAwaitsReconnect, underlagRunLacksVoucherFiles } from '../underlag-import'
 
 describe('supportsUnderlagImport', () => {
   it('names exactly the providers whose underlag the import fetches', () => {
@@ -29,5 +29,14 @@ describe('underlagRunLacksVoucherFiles', () => {
   it('is not a run still going, nor one that got every file', () => {
     expect(underlagRunLacksVoucherFiles({ ...refused('voucher_files', 'permission'), complete: false })).toBe(false)
     expect(underlagRunLacksVoucherFiles({ complete: true, unreachableSources: [] })).toBe(false)
+  })
+})
+
+describe('underlagRunAwaitsReconnect', () => {
+  it('is a run the provider refused, until a run gets through', () => {
+    expect(underlagRunAwaitsReconnect({ complete: false, needsReconnect: true })).toBe(true)
+    expect(underlagRunAwaitsReconnect({ complete: false, needsReconnect: false })).toBe(false)
+    expect(underlagRunAwaitsReconnect({ complete: false })).toBe(false)
+    expect(underlagRunAwaitsReconnect({ complete: true, needsReconnect: true })).toBe(false)
   })
 })

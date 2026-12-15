@@ -1,6 +1,6 @@
 import { sleep } from '@/lib/utils'
 import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
-import { supportsUnderlagImport, type UnderlagImportProvider } from '@/lib/providers/underlag-import'
+import { supportsUnderlagImport, underlagRunAwaitsReconnect, type UnderlagImportProvider } from '@/lib/providers/underlag-import'
 import {
   documentImportRunStartedAfter,
   MAX_FAILED_SAMPLES,
@@ -993,7 +993,7 @@ export async function runArcimDocumentImportToCompletion(
  * would meet the same refusal.
  */
 export function documentRunNeedsReconnect(run: DocumentImportRunStatus): boolean {
-  return (!run.complete && run.needsReconnect === true) || run.voucherFilesNeedReconnect === true
+  return underlagRunAwaitsReconnect(run) || run.voucherFilesNeedReconnect === true
 }
 
 /**

@@ -25,6 +25,11 @@ export interface UnderlagRunOutcome {
   unreachableSources: readonly { source: string; reason: string }[]
 }
 
+/** A run that stopped because the provider refused the connection: only a reconnect moves it on. */
+export function underlagRunAwaitsReconnect(run: { complete: boolean; needsReconnect?: boolean }): boolean {
+  return !run.complete && run.needsReconnect === true
+}
+
 /**
  * A finished run that came back without the files on the verifikat because
  * the connection was not given access to them: an ordinary Fortnox connect
