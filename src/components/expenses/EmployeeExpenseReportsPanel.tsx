@@ -9,8 +9,10 @@
  * posts its verifikat as for a claim typed here. A report the system can
  * propose the whole booking for (lib/expenses/employee-report-proposal.ts)
  * shows the proposal on its row, and Approve registers exactly that with one
- * press; "Ändra" opens the form with it. Reject keeps the report
- * with the decision and an optional note the employee sees. A report the
+ * press; "Ändra" opens the form with it. Reject keeps the report with the
+ * decision and an optional note the employee sees; asked there too is
+ * whether the company's own card paid, which is no expense either: the
+ * receipt then goes to Underlag, to meet the card purchase. A report the
  * reader made through an employee login of their own shows no buttons:
  * someone else decides it. After a refused approve or reject the list is
  * read again, since a refusal most often means the report was decided or
@@ -87,7 +89,7 @@ export function EmployeeExpenseReportsPanel({
   const [approving, setApproving] = useState<PendingReport | null>(null)
   const [rejecting, setRejecting] = useState<PendingReport | null>(null)
   const [rejectNote, setRejectNote] = useState('')
-  const [rejectBusy, setRejectBusy] = useState(false)
+  const [rejectBusy, setRejectBusy] = useState<'reject' | 'company_card' | null>(null)
   const [rejectError, setRejectError] = useState<string | null>(null)
   // One press on a proposed booking: which row is on its way, and what the server said of the last one refused.
   const [approvingNow, setApprovingNow] = useState<string | null>(null)
@@ -187,22 +189,33 @@ export function EmployeeExpenseReportsPanel({
     setRejecting(report)
   }
 
-  const reject = async () => {
+  /** Both ways a report becomes no expense: rejected, or paid with the company's own card. */
+  const decline = async (decision: 'reject' | 'company_card') => {
     if (!rejecting) return
-    setRejectBusy(true)
+    setRejectBusy(decision)
     setRejectError(null)
     try {
       const res = await fetch(`/api/expense-claims/employee-reports/${rejecting.id}/decision`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ decision: 'reject', note: rejectNote.trim() === '' ? null : rejectNote }),
+        body: JSON.stringify({ decision, note: rejectNote.trim() === '' ? null : rejectNote }),
       })
+      const body = (await res.json().catch(() => null)) as { data?: { underlag?: 'filed' | 'already_there' | 'not_filed' } } | null
       if (!res.ok) {
-        const body = await res.json().catch(() => null)
         setRejectError(getErrorMessage(body, { statusCode: res.status, locale }))
         // Refused: the report may have been decided or withdrawn meanwhile, which the list then shows.
         void load()
         return
+      }
+      if (decision === 'company_card') {
+        // Where the receipt is now: the purchase still has to be booked from there.
+        const filed = body?.data?.underlag
+        toast({
+          title: t('company_card_done_title'),
+          description: t(
+            filed === 'filed' ? 'company_card_done_filed' : filed === 'already_there' ? 'company_card_done_there' : 'company_card_done_archive',
+          ),
+        })
       }
       setReports((rows) => rows.filter((r) => r.id !== rejecting.id))
       setRejecting(null)
@@ -211,7 +224,7 @@ export function EmployeeExpenseReportsPanel({
       // No answer at all: said where the action is.
       setRejectError(getErrorMessage(error, { locale }))
     } finally {
-      setRejectBusy(false)
+      setRejectBusy(null)
     }
   }
 
@@ -355,7 +368,7 @@ export function EmployeeExpenseReportsPanel({
         />
       )}
 
-      <Dialog open={rejecting !== null} onOpenChange={(open) => !open && !rejectBusy && setRejecting(null)}>
+      <Dialog open={rejecting !== null} onOpenChange={(open) => !open && rejectBusy === null && setRejecting(null)}>
         <DialogContent size="confirm">
           <DialogHeader>
             <DialogTitle>{t('requests_reject_title')}</DialogTitle>
@@ -369,7 +382,7 @@ export function EmployeeExpenseReportsPanel({
               maxLength={500}
               rows={2}
               onChange={(e) => setRejectNote(e.target.value)}
-              disabled={rejectBusy}
+              disabled={rejectBusy !== null}
             />
             {rejectError && (
               <p role="alert" className="text-sm text-foreground">
@@ -377,11 +390,32 @@ export function EmployeeExpenseReportsPanel({
               </p>
             )}
           </div>
+          {/* The common reason it is no expense: said with its own button, so it is never a debt and the receipt is kept in use. */}
+          {rejecting?.document_id && (
+            <div className="space-y-2 border-t-hairline pt-3">
+              <p className="text-sm text-muted-foreground">{t('company_card_question')}</p>
+              <Button
+                type="button"
+                variant="outline"
+                loading={rejectBusy === 'company_card'}
+                disabled={rejectBusy !== null}
+                onClick={() => void decline('company_card')}
+              >
+                {t('company_card_action')}
+              </Button>
+            </div>
+          )}
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => setRejecting(null)} disabled={rejectBusy}>
+            <Button type="button" variant="ghost" onClick={() => setRejecting(null)} disabled={rejectBusy !== null}>
               {t('requests_cancel')}
             </Button>
-            <Button type="button" variant="destructive" loading={rejectBusy} onClick={() => void reject()}>
+            <Button
+              type="button"
+              variant="destructive"
+              loading={rejectBusy === 'reject'}
+              disabled={rejectBusy !== null}
+              onClick={() => void decline('reject')}
+            >
               {t('requests_reject')}
             </Button>
           </DialogFooter>

@@ -3,15 +3,16 @@ import { formatCurrency } from '@/lib/utils'
 
 /**
  * The mail an employee gets when the employer has decided an expense
- * (utlägg) they reported through their own login: approved, or rejected
- * with the employer's own words. Employee-facing, so Swedish only, like the
+ * (utlägg) they reported through their own login: approved, rejected with
+ * the employer's own words, or no expense at all since the company's own
+ * card paid. Employee-facing, so Swedish only, like the
  * invite and the payslip mail. It says what was decided and nothing about
  * when the money comes: how an approved expense is paid is the employer's
  * to choose afterwards.
  */
 export interface EmployeeExpenseDecisionEmailData {
   companyName: string
-  decision: 'approved' | 'rejected'
+  decision: 'approved' | 'rejected' | 'company_card'
   /** What the expense is called: the employee's own words, else the seller on the receipt. */
   what: string | null
   amount: number | null
@@ -32,6 +33,7 @@ function escapeHtml(value: string): string {
 const employer = (data: EmployeeExpenseDecisionEmailData) => data.companyName || 'Din arbetsgivare'
 
 export function generateEmployeeExpenseDecisionEmailSubject(data: EmployeeExpenseDecisionEmailData): string {
+  if (data.decision === 'company_card') return `${employer(data)} har tagit emot ditt kvitto`
   return data.decision === 'approved' ? `${employer(data)} har godkänt ditt utlägg` : `${employer(data)} har avslagit ditt utlägg`
 }
 
@@ -43,13 +45,19 @@ function theExpense(data: EmployeeExpenseDecisionEmailData): string {
 }
 
 function heading(data: EmployeeExpenseDecisionEmailData): string {
+  if (data.decision === 'company_card') return 'Ditt kvitto är mottaget'
   return data.decision === 'approved' ? 'Ditt utlägg är godkänt' : 'Ditt utlägg är avslaget'
 }
 
 function bodyLines(data: EmployeeExpenseDecisionEmailData): string[] {
   const expense = theExpense(data)
   const lines =
-    data.decision === 'approved'
+    data.decision === 'company_card'
+      ? [
+          expense ? `${employer(data)} har tagit emot ditt kvitto: ${expense}.` : `${employer(data)} har tagit emot ditt kvitto.`,
+          'Köpet betalades med företagets kort, så det blir inget utlägg och inget betalas ut till dig. Du behöver inte göra något mer. Hör av dig till din arbetsgivare om du betalade med egna pengar.',
+        ]
+      : data.decision === 'approved'
       ? [
           expense ? `${employer(data)} har godkänt ditt utlägg: ${expense}.` : `${employer(data)} har godkänt ditt utlägg.`,
           `Det betalas ut av ${employer(data)}. På din sida ser du när det är utbetalt.`,

@@ -147,6 +147,7 @@ async function stateOf(id: string): Promise<ReportState> {
 
 interface Decided {
   status: string
+  decision_reason: string | null
   decided_at: string
   decided_by: string | null
   approved_now: boolean
@@ -919,6 +920,105 @@ describe('employee expense reports (pg)', () => {
     expect(outcome).toMatchObject({ released: 'pending', rejected: 'rejected' })
     expect(outcome.claimAfter).toMatch(/EMPLOYEE_EXPENSE_REPORT_DECIDED/)
     expect(await stateOf(report.id)).toMatchObject({ status: 'rejected', decided_by: seed.owner, expense_claim_id: null })
+  })
+
+  describe("a receipt the company's own card paid (20261215213000)", () => {
+    const reasonOf = async (id: string) =>
+      (
+        await getPool().query<{ status: string; decision_reason: string | null; decision_note: string | null; document_id: string | null }>(
+          `SELECT status, decision_reason, decision_note, document_id FROM public.employee_expense_reports WHERE id = $1`,
+          [id],
+        )
+      ).rows[0]
+
+    it('is decided once, as a rejection with its reason, and keeps its receipt; a plain rejection has no reason', async () => {
+      const card = await insertReport()
+      const plain = await insertReport()
+      const outcome = await runAsServiceRole(async (client) => {
+        const decided = await decide(client, { report: card.id, actor: seed.member, action: 'company_card', note: ' Tack! ' })
+        await decide(client, { report: plain.id, actor: seed.member, action: 'reject' })
+        return {
+          decided,
+          again: await expectRefused(client, decideSql('company_card'), [seed.companyId, card.id, seed.owner]),
+          afterReject: await expectRefused(client, decideSql('company_card'), [seed.companyId, plain.id, seed.owner]),
+          claimAfter: await expectRefused(client, decideSql('claim'), [seed.companyId, card.id, seed.owner]),
+        }
+      })
+      expect(outcome.decided).toMatchObject({ status: 'rejected', decision_reason: 'company_card', expense_claim_id: null })
+      for (const refusal of [outcome.again, outcome.afterReject, outcome.claimAfter]) expect(refusal).toMatch(/EMPLOYEE_EXPENSE_REPORT_DECIDED/)
+      expect(await reasonOf(card.id)).toEqual({
+        status: 'rejected',
+        decision_reason: 'company_card',
+        decision_note: 'Tack!',
+        document_id: card.documentId,
+      })
+      expect(await reasonOf(plain.id)).toMatchObject({ status: 'rejected', decision_reason: null })
+    })
+
+    it('is refused like a reject: for the person who reported it, a viewer, a report being approved, and one without its receipt', async () => {
+      const own = await insertReport({ employeeId: seed.memberEmployeeId, loginId: seed.memberLoginId, user: seed.member })
+      const held = await insertReport()
+      await claim(held)
+      const gone = await insertReport()
+      await getPool().query(`DELETE FROM public.document_attachments WHERE id = $1`, [gone.documentId])
+      const waiting = await insertReport()
+      const refused = await runAsServiceRole(async (client) => ({
+        own: await expectRefused(client, decideSql('company_card'), [seed.companyId, own.id, seed.member]),
+        viewer: await expectRefused(client, decideSql('company_card'), [seed.companyId, waiting.id, seed.viewer]),
+        held: await expectRefused(client, decideSql('company_card'), [seed.companyId, held.id, seed.owner]),
+        gone: await expectRefused(client, decideSql('company_card'), [seed.companyId, gone.id, seed.member]),
+      }))
+      expect(refused.own).toMatch(/EMPLOYEE_EXPENSE_REPORT_OWN/)
+      expect(refused.viewer).toMatch(/FORBIDDEN/)
+      expect(refused.held).toMatch(/EMPLOYEE_EXPENSE_REPORT_BEING_APPROVED/)
+      expect(refused.gone).toMatch(/EMPLOYEE_EXPENSE_REPORT_RECEIPT_MISSING/)
+      expect(await reasonOf(waiting.id)).toMatchObject({ status: 'pending', decision_reason: null })
+    })
+
+    it('is said once an approval that stopped has lapsed, unless a claim is registered from the report', async () => {
+      const lapsed = await insertReport()
+      await claim(lapsed)
+      await lapseClaim(lapsed.id)
+      const decided = await runAsServiceRole((client) => decide(client, { report: lapsed.id, actor: seed.owner, action: 'company_card' }))
+      expect(decided.status).toBe('rejected')
+
+      const registered = await insertReport()
+      await claim(registered)
+      await registerClaimFor(registered, 'linked')
+      await lapseClaimWithItsRow(registered.id)
+      const refusal = await runAsServiceRole((client) =>
+        expectRefused(client, decideSql('company_card'), [seed.companyId, registered.id, seed.owner]),
+      )
+      expect(refusal).toMatch(/EMPLOYEE_EXPENSE_REPORT_CLAIM_REGISTERED/)
+    })
+
+    it('the reason never moves: not added to a plain rejection, not taken back, not given to a report that waits', async () => {
+      const card = await insertReport()
+      const plain = await insertReport()
+      const waiting = await insertReport()
+      await runAsServiceRole(async (client) => {
+        await decide(client, { report: card.id, actor: seed.member, action: 'company_card' })
+        await decide(client, { report: plain.id, actor: seed.member, action: 'reject' })
+      })
+      const set = (value: string) => `UPDATE public.employee_expense_reports SET decision_reason = ${value} WHERE id = $1`
+      const refused = await runAsServiceRole(async (client) => ({
+        added: await expectRefused(client, set(`'company_card'`), [plain.id]),
+        taken: await expectRefused(client, set('NULL'), [card.id]),
+        early: await expectRefused(client, set(`'company_card'`), [waiting.id]),
+        withWords: await expectRefused(
+          client,
+          `UPDATE public.employee_expense_reports SET stated_amount_sek = 10, decision_reason = 'company_card' WHERE id = $1`,
+          [waiting.id],
+        ),
+      }))
+      expect(refused.added).toMatch(/EMPLOYEE_EXPENSE_REPORT_DECIDED/)
+      expect(refused.taken).toMatch(/EMPLOYEE_EXPENSE_REPORT_DECIDED/)
+      expect(refused.early).toMatch(/EMPLOYEE_EXPENSE_REPORT_DECIDED/)
+      expect(refused.withWords).toMatch(/EMPLOYEE_EXPENSE_REPORT_IMMUTABLE/)
+      // Its receipt may still go, as any decided report's: only the reference is cleared.
+      await getPool().query(`DELETE FROM public.document_attachments WHERE id = $1`, [card.documentId])
+      expect(await reasonOf(card.id)).toMatchObject({ decision_reason: 'company_card', document_id: null })
+    })
   })
 
   it('an invoicer reads no report and decides none', async () => {

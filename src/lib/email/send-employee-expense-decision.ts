@@ -22,7 +22,7 @@ export async function sendEmployeeExpenseDecisionMail(params: {
   companyId: string
   to: string
   companyName: string
-  decision: 'approved' | 'rejected'
+  decision: 'approved' | 'rejected' | 'company_card'
   what: string | null
   amount: number | null
   note: string | null

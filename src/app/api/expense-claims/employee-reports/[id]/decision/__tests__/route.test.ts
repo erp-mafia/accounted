@@ -43,6 +43,14 @@ vi.mock('@/lib/supabase/server', () => ({
   createServiceClient: vi.fn(() => service),
 }))
 const decideMock = vi.fn()
+const fileMock = vi.fn()
+vi.mock('@/lib/operations/company-card-receipt', () => ({
+  fileCompanyCardReceipt: (...args: unknown[]) => fileMock(...args),
+}))
+const bankMatchMock = vi.fn()
+vi.mock('@/lib/operations/inbox-bank-match', () => ({
+  proposeBankMatchForInboxItem: (...args: unknown[]) => bankMatchMock(...args),
+}))
 vi.mock('@/lib/expenses/employee-expense-reports', () => ({
   decideEmployeeExpenseReport: (...args: unknown[]) => decideMock(...args),
   employeeExpenseDecisionNotice: (...args: unknown[]) => noticeMock(...args),
@@ -213,6 +221,53 @@ describe('POST /api/expense-claims/employee-reports/[id]/decision', () => {
       expect((await POST(post({ decision: 'reject' }), params)).status).toBe(200)
       await (afterMock.mock.calls[0][0] as () => Promise<void>)()
       expect(sendMailMock).not.toHaveBeenCalled()
+    })
+  })
+
+  describe("a purchase the company's own card paid", () => {
+    const decided = { id: REPORT_ID, status: 'rejected', decision_reason: 'company_card', expense_claim_id: null, decided_now: true }
+
+    it('files the receipt in Underlag on the member session, says so, and looks for the purchase after the answer', async () => {
+      decideMock.mockResolvedValue({ ok: true, data: decided })
+      fileMock.mockResolvedValue({ outcome: 'filed', itemId: 'item-1' })
+      const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await POST(post({ decision: 'company_card' }), params))
+      expect(status).toBe(200)
+      expect(body.data).toEqual({ ...decided, underlag: 'filed' })
+      expect(fileMock).toHaveBeenCalledWith(supabase, mailClient, { companyId: 'company-1', userId: 'user-1', reportId: REPORT_ID }, expect.anything())
+      // Two things wait for the answer: the employee's mail and the bank search.
+      expect(bankMatchMock).not.toHaveBeenCalled()
+      expect(afterMock).toHaveBeenCalledTimes(2)
+      await (afterMock.mock.calls[1][0] as () => Promise<void>)()
+      expect(bankMatchMock).toHaveBeenCalledWith(mailClient, 'company-1', 'item-1')
+    })
+
+    it('answers the decision all the same when the receipt was not filed, and searches for nothing', async () => {
+      decideMock.mockResolvedValue({ ok: true, data: decided })
+      for (const outcome of ['not_filed', 'already_there']) {
+        afterMock.mockClear()
+        fileMock.mockResolvedValue({ outcome })
+        const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await POST(post({ decision: 'company_card' }), params))
+        expect(status).toBe(200)
+        expect(body.data.underlag).toBe(outcome)
+        expect(afterMock).toHaveBeenCalledTimes(1)
+      }
+    })
+
+    it('files again for a decision made before, and tells the employee nothing more', async () => {
+      const { decided_now: _once, ...before } = decided
+      decideMock.mockResolvedValue({ ok: true, data: before })
+      fileMock.mockResolvedValue({ outcome: 'already_there' })
+      expect((await POST(post({ decision: 'company_card' }), params)).status).toBe(200)
+      expect(fileMock).toHaveBeenCalledTimes(1)
+      expect(afterMock).not.toHaveBeenCalled()
+    })
+
+    it('files nothing for a refused decision or a plain reject', async () => {
+      decideMock.mockResolvedValueOnce({ ok: false, code: 'EMPLOYEE_EXPENSE_REPORT_DECIDED' })
+      expect((await POST(post({ decision: 'company_card' }), params)).status).toBe(409)
+      decideMock.mockResolvedValueOnce({ ok: true, data: { id: REPORT_ID, status: 'rejected', expense_claim_id: null, decided_now: true } })
+      expect((await POST(post({ decision: 'reject' }), params)).status).toBe(200)
+      expect(fileMock).not.toHaveBeenCalled()
     })
   })
 })

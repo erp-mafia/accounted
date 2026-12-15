@@ -7138,6 +7138,8 @@ const employeeExpenseDecisionNote = z.string().trim().max(500).nullable().option
  */
 export const DecideEmployeeExpenseReportSchema = z.discriminatedUnion('decision', [
   z.object({ decision: z.literal('reject'), note: employeeExpenseDecisionNote }),
+  // The company's own card paid: no expense claim, and the receipt goes to Underlag.
+  z.object({ decision: z.literal('company_card'), note: employeeExpenseDecisionNote }),
   z.object({
     decision: z.literal('approve'),
     note: employeeExpenseDecisionNote,
