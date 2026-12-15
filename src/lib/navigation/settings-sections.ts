@@ -34,6 +34,7 @@ export const SETTINGS_SECTION_PARENT: Record<string, string> = {
   mail: 'connections',
   pos: 'connections',
   spend: 'connections',
+  'payment-feeds': 'connections',
 }
 
 export interface SettingsSection {
