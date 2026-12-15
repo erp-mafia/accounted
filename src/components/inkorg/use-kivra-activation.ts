@@ -18,10 +18,10 @@ export type KivraActivationEvent =
   | { type: 'fetched'; filed: number; more: boolean }
 
 /** One question to Kivra through the sync route: the run's counts once active, else whether it is still waiting. */
-export type KivraAsk = () => Promise<{ ok: true; result: SyncResult } | { ok: false; waiting: boolean; message: string | null }>
+export type KivraAsk = () => Promise<{ ok: true; result: SyncResult } | { ok: false; waiting: boolean; code: string | null; message: string }>
 
-/** What a question to Kivra came to: confirmed (the moment plays), still waiting, or refused with the server's sentence. */
-export type KivraAskOutcome = { status: 'arrived' } | { status: 'waiting' } | { status: 'failed'; message: string | null }
+/** What a question to Kivra came to: confirmed (the moment plays), still waiting, or refused with the server's code and sentence. */
+export type KivraAskOutcome = { status: 'arrived' } | { status: 'waiting' } | { status: 'failed'; code: string | null; message: string }
 
 /**
  * The watch behind a Kivra row (lib/inkorg/kivra-activation-watch.ts has the
@@ -110,7 +110,7 @@ export function useKivraActivation({
   const askNow = useCallback(async (): Promise<KivraAskOutcome> => {
     lastAskAt.current = Date.now()
     const answer = await askRef.current()
-    if (!answer.ok) return answer.waiting ? { status: 'waiting' } : { status: 'failed', message: answer.message }
+    if (!answer.ok) return answer.waiting ? { status: 'waiting' } : { status: 'failed', code: answer.code, message: answer.message }
     setPlayedByAsk(true)
     setArmedAt(null)
     eventRef.current?.({ type: 'arrived' })

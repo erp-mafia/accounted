@@ -37,6 +37,8 @@ const POLL_DEADLINE_MS = 6 * 60 * 1000
 
 /** Min spacing between billable TIC session starts (mirrors the server cooldown). */
 const START_COOLDOWN_MS = 5_000
+/** When this tab last started a session. Not the component's own: the server counts on when it is mounted anew. */
+let lastStartAt = 0
 
 /**
  * What the client is allowed to know about a BankID order. Note the absence
@@ -57,7 +59,7 @@ export interface BankIdResult {
   tokenHash?: string
   type?: string
   isNewUser?: boolean
-  error?: 'no_account' | 'already_linked' | 'session_invalid' | 'service_unavailable' | 'email_unconfirmed'
+  error?: 'no_account' | 'already_linked' | 'other_bankid_linked' | 'session_invalid' | 'service_unavailable' | 'email_unconfirmed'
   /** Server-provided Swedish explanation for errors that carry one (e.g. email_unconfirmed). */
   message?: string
   givenName?: string
@@ -75,6 +77,8 @@ interface BankIdAuthProps {
    * primary zone; register and settings keep the quieter outline.
    */
   hero?: boolean
+  /** The words on the idle button, where the mode's own do not say why BankID is asked for. */
+  startLabel?: string
 }
 
 const API_BASE = '/api/extensions/ext/tic/bankid'
@@ -90,7 +94,7 @@ function isMobile(): boolean {
  * Handles QR code display (desktop) or app deep link (mobile),
  * polling, and result handling.
  */
-export function BankIdAuth({ mode, onComplete, hero = false }: BankIdAuthProps) {
+export function BankIdAuth({ mode, onComplete, hero = false, startLabel }: BankIdAuthProps) {
   const t = useTranslations('auth')
   const [status, setStatus] = useState<BankIdStatus>('idle')
   const [session, setSession] = useState<BankIdSession | null>(null)
@@ -99,7 +103,6 @@ export function BankIdAuth({ mode, onComplete, hero = false }: BankIdAuthProps) 
   const [errorMessage, setErrorMessage] = useState<string>('')
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const abortRef = useRef<AbortController | null>(null)
-  const lastStartRef = useRef<number>(0)
   const onCompleteRef = useRef(onComplete)
   onCompleteRef.current = onComplete
 
@@ -380,12 +383,12 @@ export function BankIdAuth({ mode, onComplete, hero = false }: BankIdAuthProps) 
       // instead of silently dropping the click: a retry button that does
       // nothing reads as "BankID is broken". Also keeps us under the
       // server-side per-IP cooldown on /start.
-      const sinceLast = Date.now() - lastStartRef.current
+      const sinceLast = Date.now() - lastStartAt
       if (sinceLast < START_COOLDOWN_MS) {
         await new Promise((resolve) => setTimeout(resolve, START_COOLDOWN_MS - sinceLast))
       }
       if (gen !== startGenRef.current) return // cancelled/unmounted while waiting
-      lastStartRef.current = Date.now()
+      lastStartAt = Date.now()
 
       // The mode is pinned server-side into the flow cookie, so the session
       // this opens can only ever be finished as this kind of flow.
@@ -608,7 +611,7 @@ export function BankIdAuth({ mode, onComplete, hero = false }: BankIdAuthProps) 
         {/* On the filled pill the logo must counter-invert: primary is dark in
             light mode (white logo) and light in dark mode (black logo). */}
         <BankIdIcon className={hero ? 'invert dark:invert-0' : undefined} />
-        {label}
+        {startLabel ?? label}
       </Button>
     )
   }
