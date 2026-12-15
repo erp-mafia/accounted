@@ -65,7 +65,7 @@ const CONNECT_BODY = { provider: 'examplepay', credentials: { client_id: 'client
 
 interface Envelope {
   data?: Record<string, unknown>
-  error?: { code: string; message?: string }
+  error?: { code: string; message?: string; message_en?: string }
   warnings?: unknown[]
 }
 
@@ -174,6 +174,7 @@ describe('/api/webshop-orders/payment-feeds routes', () => {
       ['PAYMENT_FEED_CREDENTIALS_INVALID', 400],
       ['PAYMENT_FEED_COMPANY_MISMATCH', 409],
       ['PAYMENT_FEED_ALREADY_CONNECTED', 409],
+      ['PAYMENT_FEED_MERCHANT_UNNAMED', 409],
       ['PAYMENT_FEED_SANDBOX_BLOCKED', 403],
       ['PAYMENT_FEED_CONNECT_UNCONFIGURED', 503],
       ['PAYMENT_FEED_CONNECT_FAILED', 502],
@@ -187,6 +188,15 @@ describe('/api/webshop-orders/payment-feeds routes', () => {
       expect(body.error?.code).toBe(code)
       expect(text).not.toContain(SECRET)
     }
+  })
+
+  it('says in plain words that the provider has made no payout yet, and when to connect again', async () => {
+    svc.connectPaymentFeedProvider.mockResolvedValueOnce({ ok: false, code: 'PAYMENT_FEED_MERCHANT_UNNAMED' })
+    const { status, body } = await parseJsonResponse<Envelope>(await connect(req(`${BASE}/connections`, 'POST', CONNECT_BODY), NO_PARAMS))
+    expect(status).toBe(409)
+    expect(body.error?.message).toMatch(/inte gjort någon utbetalning/)
+    expect(body.error?.message).toMatch(/Koppla igen efter den första utbetalningen/)
+    expect(body.error?.message_en).toMatch(/Connect again after the first payout/)
   })
 
   it('saves settings, disconnects with its warning, and fetches on request', async () => {

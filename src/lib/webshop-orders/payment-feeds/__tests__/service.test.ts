@@ -223,6 +223,7 @@ describe('connecting', () => {
     ['CONNECTOR_PAYMENT_FEEDS_COMPANY_MISMATCH', 'PAYMENT_FEED_COMPANY_MISMATCH'],
     ['CONNECTOR_PAYMENT_FEEDS_ALREADY_CONNECTED', 'PAYMENT_FEED_ALREADY_CONNECTED'],
     ['CONNECTOR_PAYMENT_FEEDS_PROVIDER_UNKNOWN', 'PAYMENT_FEED_PROVIDER_UNKNOWN'],
+    ['CONNECTOR_PAYMENT_FEEDS_MERCHANT_UNNAMED', 'PAYMENT_FEED_MERCHANT_UNNAMED'],
   ])('answers %s as %s, storing nothing and echoing nothing', async (connectCode, code) => {
     connectFetch(() => json({ error: `refused ${SECRET}`, code: connectCode, retryable: false, detail: SECRET }, 400))
     const outcome = await connectPaymentFeedProvider(ctx(), { provider: 'examplepay', credentials: CREDENTIALS })

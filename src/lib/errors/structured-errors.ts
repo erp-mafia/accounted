@@ -14250,6 +14250,13 @@ const PAYMENT_FEEDS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Kontot hos betaltjänsten har ett annat organisationsnummer än det här företaget. Koppla det konto som hör hit.',
     message_en: 'The account at the payment provider has another organisation number than this company. Connect the account that belongs here.',
   },
+  PAYMENT_FEED_MERCHANT_UNNAMED: {
+    httpStatus: 409,
+    message_sv:
+      'Uppgifterna stämmer, men betaltjänsten har inte gjort någon utbetalning till företaget än, och först då går kontot att koppla. Koppla igen efter den första utbetalningen.',
+    message_en:
+      'The details are correct, but the payment provider has not made a payout to the company yet, and the account cannot be connected until it has. Connect again after the first payout.',
+  },
   PAYMENT_FEED_CONNECT_UNCONFIGURED: {
     httpStatus: 503,
     message_sv: 'Kopplingar till betaltjänster är inte tillgängliga på den här installationen (Accounted Connect saknas).',

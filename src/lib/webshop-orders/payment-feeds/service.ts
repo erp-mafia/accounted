@@ -76,6 +76,9 @@ const CONNECT_REFUSALS: Readonly<Record<string, string>> = {
   CONNECTOR_PAYMENT_FEEDS_CREDENTIALS_INVALID: 'PAYMENT_FEED_CREDENTIALS_INVALID',
   CONNECTOR_PAYMENT_FEEDS_COMPANY_MISMATCH: 'PAYMENT_FEED_COMPANY_MISMATCH',
   CONNECTOR_PAYMENT_FEEDS_ALREADY_CONNECTED: 'PAYMENT_FEED_ALREADY_CONNECTED',
+  // The credentials work, but the provider names the merchant only on a
+  // payout and has made none yet: nothing to key a connection by until then.
+  CONNECTOR_PAYMENT_FEEDS_MERCHANT_UNNAMED: 'PAYMENT_FEED_MERCHANT_UNNAMED',
 }
 
 function connectFailure(err: unknown): { ok: false; code: string; details?: Record<string, unknown> } {
