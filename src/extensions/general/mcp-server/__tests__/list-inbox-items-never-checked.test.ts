@@ -1,7 +1,9 @@
 /**
  * gnubok_list_inbox_items heals items the bank was never looked in for, as the
  * Inkorg's own list read does (invoice-inbox never-checked.test.ts): after the
- * answer, the newest few, through the same selection and the same check.
+ * answer, the newest few, through the same selection and the same check. The
+ * check writes its answer on the item, so the dispatcher allows it only to a
+ * connection that may write transactions in that company.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -19,9 +21,26 @@ vi.mock('@/lib/operations/inbox-bank-match', async (importOriginal) => ({
   checkNeverCheckedInboxItems: checkNeverChecked,
 }))
 
+const COMPANY_ID = '11111111-1111-4111-8111-111111111111'
+const auth = vi.hoisted(() => ({ key: {} as Record<string, unknown>, client: null as unknown }))
+vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(), createServiceClient: vi.fn() }))
+vi.mock('@/lib/company/context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/context')>()),
+  getUserCompanies: vi.fn(async () => []),
+}))
+vi.mock('@/lib/entitlements/multi-user', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/entitlements/multi-user')>()),
+  getMultiUserState: vi.fn().mockResolvedValue({ state: 'entitled', graceEndsAt: null }),
+}))
+vi.mock('@/lib/auth/api-keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/api-keys')>()),
+  validateApiKey: vi.fn(async () => auth.key),
+  createServiceClientNoCookies: vi.fn(() => auth.client),
+}))
+
 import { NEVER_CHECKED_PER_LIST_READ } from '@/lib/operations/inbox-bank-match'
-import { createQueuedMockSupabase } from '@/tests/helpers'
-import { tools } from '../server'
+import { createQueuedMockSupabase, createTableMockSupabase } from '@/tests/helpers'
+import { handleMcpRequest, tools } from '../server'
 
 const tool = tools.find((candidate) => candidate.name === 'gnubok_list_inbox_items')!
 
@@ -44,10 +63,10 @@ const item = (id: string, created_at: string, overrides: Record<string, unknown>
   ...overrides,
 })
 
-async function list(rows: unknown[]) {
+async function list(rows: unknown[], args: Record<string, unknown> = { __mayWriteTransactions: true }) {
   const { supabase, enqueue, findCall } = createQueuedMockSupabase()
   enqueue({ data: rows, error: null })
-  const result = (await tool.execute({}, 'company-1', 'user-1', supabase as never)) as { items: Array<Record<string, unknown>>; count: number }
+  const result = (await tool.execute(args, 'company-1', 'user-1', supabase as never)) as { items: Array<Record<string, unknown>>; count: number }
   return { result, supabase, findCall }
 }
 
@@ -83,5 +102,55 @@ describe('gnubok_list_inbox_items: never-checked items', () => {
       item('e', '2026-09-02T00:00:00Z', { bank_match_checked_at: new Date(Date.now() - 1_000).toISOString(), bank_match_source_key: 'v1:0000abcd-r3' }),
     ])
     expect(scheduled).toHaveLength(0)
+  })
+
+  it('checks nothing for a call the dispatcher did not mark: the in-app chat, a cross-company read', async () => {
+    const { result } = await list([item('a', '2026-09-01T00:00:00Z')], {})
+    expect(result.count).toBe(1)
+    expect(scheduled).toHaveLength(0)
+  })
+
+  describe('through the dispatcher', () => {
+    async function listAs(key: Record<string, unknown>, role = 'owner', args: Record<string, unknown> = {}) {
+      auth.key = {
+        userId: 'user-1', companyId: COMPANY_ID, scopes: ['transactions:read', 'transactions:write'], apiKeyId: 'key-1', apiKeyName: 'Nyckel',
+        mode: 'live', unattendedCommitLimit: null, allowedCompanyIds: null, readOnlyCompanyIds: null, ...key,
+      }
+      auth.client = createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role, companies: { archived_at: null, name: 'Bolaget AB', company_settings: { company_name: 'Bolaget AB' } } } },
+        invoice_inbox_items: { data: [item('a', '2026-09-01T00:00:00Z')] },
+      }).supabase
+      const response = await handleMcpRequest(
+        new Request('http://localhost:3000/api/extensions/ext/mcp-server/mcp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer gnubok_sk_x' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'gnubok_list_inbox_items', arguments: args } }),
+        }),
+      )
+      const { result } = (await response.json()) as { result: { isError?: boolean; content: Array<{ text: string }> } }
+      // Telemetry waits for the answer too: run everything, and see what reached the check.
+      for (const work of scheduled.splice(0)) await work()
+      return { isError: result.isError === true, body: JSON.parse(result.content[0]!.text) as { count?: number } }
+    }
+
+    it('a live key that may write transactions: the item is checked', async () => {
+      expect(await listAs({})).toMatchObject({ isError: false, body: { count: 1 } })
+      expect(checkNeverChecked).toHaveBeenCalledWith(auth.client, COMPANY_ID, ['a'], expect.anything())
+    })
+
+    it.each<[string, Record<string, unknown>, string]>([
+      ['a key with transactions:read only', { scopes: ['transactions:read'] }, 'owner'],
+      ['a test key', { mode: 'test' }, 'owner'],
+      ['a connection with read-only access to the company', { allowedCompanyIds: [COMPANY_ID], readOnlyCompanyIds: [COMPANY_ID] }, 'owner'],
+      ['a viewer', {}, 'viewer'],
+    ])('%s gets the list and causes no write', async (_who, key, role) => {
+      expect(await listAs(key, role)).toMatchObject({ isError: false, body: { count: 1 } })
+      expect(checkNeverChecked).not.toHaveBeenCalled()
+    })
+
+    it('the mark is the dispatcher\'s alone: a caller that sends it is refused', async () => {
+      expect((await listAs({ scopes: ['transactions:read'] }, 'owner', { __mayWriteTransactions: true })).isError).toBe(true)
+      expect(checkNeverChecked).not.toHaveBeenCalled()
+    })
   })
 })

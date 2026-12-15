@@ -191,7 +191,25 @@ describe('an uploaded document is matched to its bank row in the upload', () => 
     })
     const result = await run('gnubok_upload_document', UPLOAD, client)
     expect(result).toMatchObject({ inbox_item_id: itemId, bank_match: null, bank_match_no_match_reason: 'no_bank_row' })
+    // A booked payment is not looked at, so "no row" is not "never paid".
+    expect(result.bank_match_note).toContain('open (unbooked) bank transactions only')
     expect(result).not.toHaveProperty('next')
+  })
+
+  it.each([
+    ['gnubok_upload_document', UPLOAD],
+    ['gnubok_complete_document_upload', { upload_id: docId, file_name: 'kvitto.pdf' }],
+  ])('%s: a key that may not read bank rows gets none of it, while the match still runs', async (name, args) => {
+    const { client, tables } = db()
+    const result = await run(name, { ...args, __keyScopes: ['transactions:write'] }, client)
+    expect(mocks.refreshInboxItemBankMatch).toHaveBeenCalledWith(client, companyId, itemId, expect.anything())
+    expect(result).toMatchObject({ document_id: docId, inbox_item_id: itemId, status: 'received' })
+    for (const key of ['bank_match', 'bank_match_no_match_reason', 'bank_match_note', 'next']) expect(result).not.toHaveProperty(key)
+    expect(JSON.stringify(result)).not.toContain(txId)
+    expect(tables()).not.toContain('transactions')
+
+    const reading = await run(name, { ...args, __keyScopes: ['transactions:write', 'transactions:read'] }, db().client)
+    expect(reading).toMatchObject({ bank_match: proposal })
   })
 
   it('a match that fails, or cannot be read back, never fails the upload', async () => {

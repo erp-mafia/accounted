@@ -1,6 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('@/lib/processing-history/append', () => ({ appendProcessingHistory: vi.fn() }))
+vi.mock('../events', () => ({ emitProposalsResolved: vi.fn() }))
+
 import { createTableMockSupabase } from '@/tests/helpers'
-import { PERSON_REJECTION_CATEGORIES } from '../rejection-categories'
+import { rejectPendingForConversation } from '@/lib/agent/pending/reject-conversation-pending'
+import { rejectPendingOperations } from '../reject'
+import { BANKID_LINK_REJECTION_REASON, PERSON_REJECTION_CATEGORIES } from '../rejection-categories'
 import { readRecentRefusals, RECENT_REFUSALS_HOW, RECENT_REFUSALS_LIMIT, REFUSAL_REASON_MAX } from '../recent-refusals'
 
 const row = (overrides: Record<string, unknown> = {}) => ({
@@ -27,12 +33,36 @@ describe('readRecentRefusals', () => {
     expect(calls).toContainEqual(['eq', 'status', 'rejected'])
     expect(calls).toContainEqual(['neq', 'actor_type', 'system'])
     expect(calls).toContainEqual(['not', 'rejection_reason', 'is', null])
+    // Only a no somebody gave: every reject door records who said it, a clean-up does not (below).
+    expect(calls).toContainEqual(['not', 'result_data->>rejected_via', 'is', null])
+    // The BankID link's own sentence is nobody's words.
+    expect(calls).toContainEqual(['neq', 'rejection_reason', BANKID_LINK_REJECTION_REASON])
     // A person's verdicts and a no without one; never expired, superseded (a withdrawal too) or failed.
     expect(calls).toContainEqual(['or', `rejection_category.is.null,rejection_category.in.(${PERSON_REJECTION_CATEGORIES.join(',')})`])
     expect(calls).toContainEqual(['gte', 'resolved_at', '2026-10-16'])
     expect(calls).toContainEqual(['order', 'resolved_at', { ascending: false }])
     expect(calls).toContainEqual(['limit', RECENT_REFUSALS_LIMIT])
     expect(RECENT_REFUSALS_LIMIT).toBe(10)
+  })
+
+  // The filter on rejected_via rests on what the two writers store: the one
+  // write behind every no, with or without a category, and the clearing of a
+  // chat's unanswered proposals, which carries a reason although nobody judged them.
+  it('tells a given no from a cleared assistant chat by what each writes', async () => {
+    type Stored = { rejection_reason?: string; rejection_category?: string; result_data?: { rejected_via?: string } }
+    const given = createTableMockSupabase({ pending_operations: { data: [{ id: 'op-1', status: 'pending', operation_type: 'create_voucher', risk_level: 'low' }] } })
+    for (const type of ['user', 'api_key', 'mcp_oauth', 'service_account']) {
+      await rejectPendingOperations(given.supabase as never, { companyId: 'company-1', ids: ['op-1'], reason: 'Fel konto', actor: { userId: 'user-1', type }, channel: 'app' })
+    }
+    const noes = given.payloads('pending_operations', 'update') as Stored[]
+    expect(noes.map((row) => row.result_data?.rejected_via)).toEqual(['user', 'api_key', 'mcp_oauth', 'service_account'])
+    expect(noes.every((row) => row.rejection_reason === 'Fel konto' && row.rejection_category === undefined)).toBe(true)
+
+    const cleared = createTableMockSupabase({ pending_operations: { data: [] } })
+    await rejectPendingForConversation(cleared.supabase as never, 'company-1', 'conversation-1')
+    const [row] = cleared.payloads('pending_operations', 'update') as Stored[]
+    expect(row!.rejection_reason).toBeTruthy()
+    expect(row!.result_data?.rejected_via).toBeUndefined()
   })
 
   it('says who wrote the reason and the Stockholm day', async () => {

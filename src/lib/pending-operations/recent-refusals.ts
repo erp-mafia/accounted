@@ -6,7 +6,11 @@
  * Only a verdict on a proposal: what expired, was replaced or taken back, or
  * failed at approval says nothing about the proposal (./rejection-categories.ts),
  * and a declined suggestion of Accounted's own (actor_type system) is no
- * agent's. A reject passed on without a category still counts.
+ * agent's. A reject passed on without a category still counts: what tells a
+ * given no from a clean-up is rejected_via, which the one reject write
+ * (./reject.ts) always records and the clearing of an assistant chat's
+ * leftovers (lib/agent/pending/reject-conversation-pending.ts) never does.
+ * The BankID link's fixed sentence is no written reason.
  *
  * The caller checks pending_operations:read first, the scope that lists
  * proposals with their titles (gnubok_list_pending_operations) and their
@@ -18,6 +22,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
 import { maskPersonnummerInText } from '@/lib/salary/personnummer-format'
+import { BANKID_LINK_REJECTION_REASON } from './rejection-categories'
 
 const log = createLogger('pending-operations/recent-refusals')
 
@@ -71,7 +76,9 @@ export async function readRecentRefusals(
       .eq('company_id', companyId)
       .eq('status', 'rejected')
       .neq('actor_type', 'system')
+      .not('result_data->>rejected_via', 'is', null)
       .not('rejection_reason', 'is', null)
+      .neq('rejection_reason', BANKID_LINK_REJECTION_REASON)
       // PERSON_REJECTION_CATEGORIES, spelled out so the phantom-column guard can read it.
       .or('rejection_category.is.null,rejection_category.in.(wrong_category,wrong_amount,duplicate,wrong_period,other)')
       .gte('resolved_at', addDaysIso(today, -RECENT_REFUSALS_DAYS))

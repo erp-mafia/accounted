@@ -487,6 +487,7 @@ import {
   isScopedTool,
   listAccessibleCompanies,
   listPendingOperationCompanies,
+  mcpCompanyWriteRefusal,
   noCompanyYetError,
   parseCompanyPin,
   parseScopeArgument,
@@ -2148,6 +2149,8 @@ interface DocumentInboxResult extends Partial<ItemBankMatch> {
   doc_type?: string
   /** With doc_type on the upload: why the document kept another type. */
   doc_type_note?: string
+  /** With bank_match_no_match_reason no_bank_row: what the look covered (withUploadBankMatch). */
+  bank_match_note?: string
   next?: { tool: string; args?: Record<string, unknown>; hint: string }
 }
 
@@ -2409,15 +2412,32 @@ async function withMcpUploadArrival(
  * proposal, never a link, and never the upload's failure
  * (proposeAndReadBankMatch). Undeclared in the outputSchema, like the other
  * extras: tools/list is frozen.
+ *
+ * Uploading needs transactions:write, which does not include reading bank
+ * rows: without transactions:read the match still runs, for the person in the
+ * Inkorg, and the answer says nothing of it.
  */
 async function withUploadBankMatch(
   supabase: SupabaseClient,
   companyId: string,
+  args: Record<string, unknown>,
   result: DocumentInboxResult,
 ): Promise<DocumentInboxResult> {
   if (!result.inbox_item_id) return result
+  if (!mayNameBankRows(args)) {
+    await proposeBankMatchForInboxItem(supabase, companyId, result.inbox_item_id, log)
+    return result
+  }
   const match = await proposeAndReadBankMatch(supabase, companyId, result.inbox_item_id, log)
-  if (!match.bank_match) return { ...result, ...match }
+  if (!match.bank_match) {
+    return {
+      ...result,
+      ...match,
+      ...(match.bank_match_no_match_reason === 'no_bank_row'
+        ? { bank_match_note: 'Looked among open (unbooked) bank transactions only: the payment may be booked already, or not imported yet.' }
+        : {}),
+    }
+  }
   return {
     ...result,
     ...match,
@@ -5994,7 +6014,16 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // Names a bank row holding the document by its date, amount and text only
   // for a key with transactions:read.
   'gnubok_link_document_to_voucher',
+  // Answer the bank row the document looks paid by only to a key with
+  // transactions:read (withUploadBankMatch); they need transactions:write.
+  'gnubok_upload_document',
+  'gnubok_complete_document_upload',
 ])
+
+/** May this call name bank rows by date, amount and payee? The in-app chat passes no __keyScopes: it runs as the signed-in member. */
+function mayNameBankRows(args: Record<string, unknown>): boolean {
+  return !Array.isArray(args.__keyScopes) || hasScope(args.__keyScopes as ApiKeyScope[], 'transactions:read')
+}
 
 /** Whether the dispatcher hands the tool the caller's key scopes (__keyScopes). */
 function receivesKeyScopes(toolName: string): boolean {
@@ -19803,7 +19832,7 @@ export const tools: McpTool[] = [
         userId,
         uploadId,
       )
-      if (existingInbox) return withUploadBankMatch(supabase, companyId, await withUploadDocType(supabase, companyId, userId, existingInbox, docType))
+      if (existingInbox) return withUploadBankMatch(supabase, companyId, args, await withUploadDocType(supabase, companyId, userId, existingInbox, docType))
 
       // file_name and mime_type default to what the upload was created with
       // (crm#1474): the reservation holds the name, so repeating it is optional.
@@ -19834,12 +19863,12 @@ export const tools: McpTool[] = [
         { extractionOwner: archiveOnly ? 'none' : 'invoice-inbox', dedupeByContent: true },
       )
       if (completed.document.deduplicated) {
-        return withUploadBankMatch(supabase, companyId, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, completed.document.id), docType)))
+        return withUploadBankMatch(supabase, companyId, args, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, completed.document.id), docType)))
       }
       if (archiveOnly) {
         return withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await archiveOnlyResult(completed.document), docType))
       }
-      return withUploadBankMatch(supabase, companyId, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await createDocumentInboxItem(
+      return withUploadBankMatch(supabase, companyId, args, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await createDocumentInboxItem(
         supabase,
         companyId,
         userId,
@@ -19906,9 +19935,9 @@ export const tools: McpTool[] = [
       }, { upload_source: 'api', extractionOwner: 'invoice-inbox', dedupeByContent: true })
       // A repeat is still a delivery: its arrival lands on the archived copy ("Kom även via").
       if (doc.deduplicated) {
-        return withUploadBankMatch(supabase, companyId, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, doc.id), docType)))
+        return withUploadBankMatch(supabase, companyId, args, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, doc.id), docType)))
       }
-      return withUploadBankMatch(supabase, companyId, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await createDocumentInboxItem(
+      return withUploadBankMatch(supabase, companyId, args, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await createDocumentInboxItem(
         supabase,
         companyId,
         userId,
@@ -20024,10 +20053,16 @@ export const tools: McpTool[] = [
       // or by an upload that did not ask): the newest few of this page are
       // checked after the answer, the same bounded batch as the Inkorg's own
       // list read, so they heal for a company whose list only an agent opens.
-      const neverCheckedIds = neverCheckedToCheck(
-        (data || []).map((row) => withDocumentHold(row as unknown as DocumentHoldRow & NeverCheckedRow)),
-        new Date(),
-      )
+      // The check writes its answer on the item, so it runs only where the
+      // dispatcher says this call may write transactions: a read-only or test
+      // key, a viewer, the in-app chat and a cross-company read list and
+      // change nothing.
+      const neverCheckedIds = args.__mayWriteTransactions === true
+        ? neverCheckedToCheck(
+            (data || []).map((row) => withDocumentHold(row as unknown as DocumentHoldRow & NeverCheckedRow)),
+            new Date(),
+          )
+        : []
       if (neverCheckedIds.length > 0) {
         emitAfterResponse(() => checkNeverCheckedInboxItems(supabase, companyId, neverCheckedIds, log).then(() => undefined))
       }
@@ -22091,10 +22126,8 @@ export const tools: McpTool[] = [
       // copied onto a second verifikat gets the double-booking note instead.
       // The tool needs bookkeeping:write, not transactions:read, so a bank
       // row holding the document is named by its date, amount and text only
-      // for a key that may read bank rows; otherwise by id prefix. The in-app
-      // chat passes no __keyScopes: it runs as the signed-in member.
-      const keyScopes = Array.isArray(args.__keyScopes) ? (args.__keyScopes as ApiKeyScope[]) : null
-      const bankRows = keyScopes === null || hasScope(keyScopes, 'transactions:read')
+      // for a key that may read bank rows; otherwise by id prefix.
+      const bankRows = mayNameBankRows(args)
       const note = copy
         ? copyDoubleBookingNote(doc.doc_type)
         : await sharedDocumentWarningFor(supabase, companyId, claims, { journal_entry_id: journalEntryId }, { bankRows })
@@ -33572,6 +33605,9 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       // The company the call ran for, announced first in the text result of
       // every company-scoped tool (null for company-independent tools).
       let companyEcho: CompanyEcho | null = null
+      // Whether this connection may write bank transactions in that company:
+      // the key's scope and mode, its access there and the person's role.
+      let mayWriteTransactions = false
       let companySelection: 'default' | 'explicit' | 'operation' | 'scope' | 'none' = 'none'
       const companyRoutingStartedAt = Date.now()
       try {
@@ -33699,6 +33735,10 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
             stages: isStagingTool(tool),
           })
           effectiveCompanyId = companyContext.companyId
+          mayWriteTransactions =
+            keyMode !== 'test' &&
+            hasScope(keyScopes, 'transactions:write') &&
+            mcpCompanyWriteRefusal(companyContext, 'transactions:write') === null
           companyEcho = companyEchoFromContext(companyContext)
           if (companySelection === 'none') {
             companySelection = extracted.requestedCompanyId !== undefined ? 'explicit' : 'default'
@@ -34116,6 +34156,11 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
         // (crm#1862). Nothing to say to a key that reaches one.
         if (toolName === 'gnubok_create_document_upload' && !(await resolveSimpleCompanyMode())) {
           (toolArgs as Record<string, unknown>).__multiCompany = true
+        }
+        // The list is a read; only a connection that may write has it check
+        // older items for their bank row after the answer.
+        if (toolName === 'gnubok_list_inbox_items' && mayWriteTransactions) {
+          (toolArgs as Record<string, unknown>).__mayWriteTransactions = true
         }
         // Search reads tools/list's view of the company's packages too, so a
         // hit is never called listed when the list leaves it out. The briefing
