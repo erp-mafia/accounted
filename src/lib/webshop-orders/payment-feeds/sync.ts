@@ -675,8 +675,8 @@ export async function syncPaymentFeedConnection(
 
     if (unfinished) {
       // The unfinished window first, then the days after it through today.
-      const left: FeedWindow = { dateFrom: unfinished.dateFrom, dateTo: unfinished.dateTo }
-      if (!(await readWindow(left, unfinished.cursor, unfinished.resumed + 1, unfinished.pending))) return
+      const begun: FeedWindow = { dateFrom: unfinished.dateFrom, dateTo: unfinished.dateTo }
+      if (!(await readWindow(begun, unfinished.cursor, unfinished.resumed + 1, unfinished.pending))) return
       for (const window of feedWindows(addDaysIso(unfinished.dateTo, 1), today)) {
         if (!(await readWindow(window, null, 0, 0))) return
       }
