@@ -134,6 +134,7 @@ const PROVIDER_LABELS: Record<WebshopPayout['platform'], string> = {
   nexi: 'Nexi',
   sumup: 'SumUp',
   walley: 'Walley',
+  qliro: 'Qliro',
 }
 
 /** The provider as the verifikat and the proposal name it. */

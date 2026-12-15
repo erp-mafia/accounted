@@ -4,7 +4,7 @@
 -- insert is refused at the database.
 --
 -- The list is the constraint's current one plus 'klarna', 'svea', 'nexi',
--- 'sumup' and 'walley'. Only webshop_payouts changes: a payout of one of
+-- 'sumup', 'walley' and 'qliro'. Only webshop_payouts changes: a payout of one of
 -- these platforms needs no row in webshop_store_settings (its clearing
 -- account is resolved without one, lib/webshop-orders/payout-proposals.ts)
 -- and none of them writes orders.
@@ -26,7 +26,7 @@ BEGIN
     DROP CONSTRAINT IF EXISTS webshop_payouts_platform_check;
   ALTER TABLE public.webshop_payouts
     ADD CONSTRAINT webshop_payouts_platform_check
-    CHECK (platform IN ('kustom', 'shopify', 'api', 'klarna', 'svea', 'nexi', 'sumup', 'walley'))
+    CHECK (platform IN ('kustom', 'shopify', 'api', 'klarna', 'svea', 'nexi', 'sumup', 'walley', 'qliro'))
     NOT VALID;
 END;
 $$;

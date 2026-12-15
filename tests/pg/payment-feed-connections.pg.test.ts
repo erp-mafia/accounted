@@ -197,7 +197,7 @@ describe("webshop_payouts: a payment feed's platforms", () => {
 
   it('takes each platform of the list, and the ones it held before', async () => {
     const { userId, companyId } = await seedCompany()
-    for (const platform of ['kustom', 'shopify', 'api', 'klarna', 'svea', 'nexi', 'sumup', 'walley']) {
+    for (const platform of ['kustom', 'shopify', 'api', 'klarna', 'svea', 'nexi', 'sumup', 'walley', 'qliro']) {
       expect((await insertPayout(companyId, userId, platform)).rows, platform).toEqual([{ platform }])
     }
   })

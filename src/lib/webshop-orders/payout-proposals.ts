@@ -61,6 +61,7 @@ const PAYMENT_METHOD: Record<WebshopPayout['platform'], string> = {
   nexi: 'nexi',
   sumup: 'sumup',
   walley: 'walley',
+  qliro: 'qliro',
 }
 
 const PAYOUT_COLUMNS =

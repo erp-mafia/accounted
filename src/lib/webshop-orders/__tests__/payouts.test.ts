@@ -126,6 +126,7 @@ describe('payoutDescription', () => {
       'Nexi',
       'SumUp',
       'Walley',
+      'Qliro',
     ])
   })
 })

@@ -5406,7 +5406,7 @@ export interface WebshopPayoutLine {
  * (lib/webshop-orders/payment-feeds): the provider's slug is the payout's
  * platform. The one list; the platform CHECK of webshop_payouts holds each.
  */
-export const PAYMENT_FEED_PAYOUT_PLATFORMS = ['kustom', 'klarna', 'svea', 'nexi', 'sumup', 'walley'] as const
+export const PAYMENT_FEED_PAYOUT_PLATFORMS = ['kustom', 'klarna', 'svea', 'nexi', 'sumup', 'walley', 'qliro'] as const
 export type PaymentFeedPayoutPlatform = (typeof PAYMENT_FEED_PAYOUT_PLATFORMS)[number]
 
 /** Every platform a stored payout carries: a store platform with payouts of its own, or a payment feed's provider. */
