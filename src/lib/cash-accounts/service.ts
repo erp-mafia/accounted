@@ -3,6 +3,7 @@ import type { CashAccount, CashAccountSource, MappingResult } from '@/types'
 import { createLogger } from '@/lib/logger'
 import { dbError } from '@/lib/errors/db-error'
 import { isUuid } from '@/lib/invariants/uuid'
+import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { syncMappedAccounts } from '@/lib/import/account-sync'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
@@ -195,6 +196,16 @@ function twinLedgersOf(
 }
 
 /**
+ * Whether money may be proposed to have moved to or from this account: it is
+ * switched on and no live account has taken its place (the orphaned set the
+ * commit guards refuse, so a proposal is never refused later). An account no
+ * connection reads, such as one fed by bank files, counts.
+ */
+function isTransferEnd(topology: CashAccountTopology, row: CashAccount): boolean {
+  return row.enabled && !topology.orphaned.has(row.ledger_account)
+}
+
+/**
  * Find the cash account an own-account TRANSFER may pair with, by IBAN.
  *
  * Replaces the old findByIban for this purpose (issue #1643): a broken reconnect
@@ -233,9 +244,7 @@ export async function findPairableCashAccountByIban(
   const ownId = opts.excludeCashAccountId ?? null
   const own = ownId ? (onIban.find((row) => row.id === ownId) ?? null) : null
 
-  let rows = onIban.filter(
-    (row) => row.enabled && row.id !== ownId && !topology.orphaned.has(row.ledger_account),
-  )
+  let rows = onIban.filter((row) => row.id !== ownId && isTransferEnd(topology, row))
   if (own) {
     const ownCurrency = currencyKey(own.currency)
     rows = rows.filter((row) => currencyKey(row.currency) !== ownCurrency)
@@ -480,9 +489,26 @@ export interface CounterLegContext {
   twins: ReadonlySet<string>
 }
 
+/** One of the company's own kronor accounts a transfer may be proposed to or from. */
+export interface TransferAccount {
+  /** Its 19xx ledger. */
+  ledger: string
+  name: string | null
+  /** Normalized (normalizeIban); null when the account has none. */
+  iban: string | null
+  /** The bank account the row stands for (physicalAccountKey). */
+  physicalKey: string | null
+}
+
 export interface CounterLegTopology {
   /** Ledgers that must never be PROPOSED or accepted as a counter leg. */
   orphaned: ReadonlySet<string>
+  /**
+   * The accounts a transfer may be proposed between, by cash_accounts id:
+   * isTransferEnd, in kronor, on a 19xx ledger. Cards (28xx) and clearing
+   * accounts (1686) are booked otherwise and are not among them.
+   */
+  transferAccounts: ReadonlyMap<string, TransferAccount>
   /** The ledgers of the company's cards: money ledgers besides 19xx (bank-leg.ts). */
   cardLedgers: readonly string[]
   /** The ledgers of the company's accounts in another currency than kronor. */
@@ -509,6 +535,14 @@ export async function loadCounterLegTopology(
     orphaned: topology.orphaned,
     cardLedgers: topology.rows.filter((row) => row.kind === 'card').map((row) => row.ledger_account),
     foreignLedgers: new Set(topology.rows.filter((row) => !isKronorCurrency(row.currency)).map((row) => row.ledger_account)),
+    transferAccounts: new Map(
+      topology.rows
+        .filter((row) => isTransferEnd(topology, row) && isKronorCurrency(row.currency) && isCashLedger(row.ledger_account))
+        .map((row) => [
+          row.id,
+          { ledger: row.ledger_account, name: row.name, iban: normalizeIban(row.iban), physicalKey: physicalAccountKey(row) },
+        ]),
+    ),
     contextFor: (cashAccountId) => {
       if (!cashAccountId) return { settlementLedger: null, twins: new Set() }
       const cached = cache.get(cashAccountId)
