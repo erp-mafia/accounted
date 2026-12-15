@@ -26601,7 +26601,7 @@
     "company_card_done_title": "Inget utlägg: betalt med företagets kort",
     "company_card_done_filed": "Kvittot ligger i Underlag. Koppla det till kortköpet där.",
     "company_card_done_there": "Kvittot finns redan i Underlag eller på en verifikation.",
-    "company_card_done_archive": "Kvittot kunde inte läggas i Underlag. Det finns kvar i Dokument.",
+    "company_card_not_filed": "Beslutet är sparat, men kvittot kunde inte läggas i Underlag. Tryck på Betalt med företagets kort igen. Kvittot finns kvar i Dokument.",
     "requests_cancel": "Avbryt",
     "requests_load_failed": "Det gick inte att hämta utlägg att godkänna.",
     "requests_retry": "Försök igen",

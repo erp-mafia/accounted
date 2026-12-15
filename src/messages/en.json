@@ -26601,7 +26601,7 @@
     "company_card_done_title": "No expense claim: paid with the company card",
     "company_card_done_filed": "The receipt is in Underlag. Match it with the card purchase there.",
     "company_card_done_there": "The receipt is already in Underlag or on a voucher.",
-    "company_card_done_archive": "The receipt could not be filed in Underlag. It is still in Documents.",
+    "company_card_not_filed": "The decision is saved, but the receipt could not be filed in Underlag. Press Paid with the company card again. The receipt is still in Documents.",
     "requests_cancel": "Cancel",
     "requests_load_failed": "Could not load the expenses waiting for approval.",
     "requests_retry": "Try again",

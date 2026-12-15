@@ -8,8 +8,6 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import type { ReceiptReadingKept } from '@/lib/expenses/employee-expense-reports'
 
-const packageMock = vi.fn()
-vi.mock('@/lib/modules/package-gate', () => ({ packageStartRefusal: (...args: unknown[]) => packageMock(...args) }))
 const twinMock = vi.fn()
 vi.mock('@/lib/documents/queued-inbox-item', () => ({ hasQueuedOrBookedTwin: (...args: unknown[]) => twinMock(...args) }))
 
@@ -79,7 +77,6 @@ describe('fileCompanyCardReceipt', () => {
     vi.clearAllMocks()
     mock.reset()
     serviceMock.reset()
-    packageMock.mockResolvedValue(null)
     twinMock.mockResolvedValue(false)
   })
 
@@ -92,7 +89,9 @@ describe('fileCompanyCardReceipt', () => {
         user_id: 'user-1',
         status: 'received',
         source: 'upload',
-        channel_context: { intake_source: 'upload', employee_expense_report_id: 'report-1' },
+        // One item per report, and named as put there by a person.
+        id: 'report-1',
+        channel_context: { employee_expense_report_id: 'report-1' },
         document_id: 'doc-1',
         kind_hint: 'receipt',
         extraction_skipped: false,
@@ -150,17 +149,20 @@ describe('fileCompanyCardReceipt', () => {
     expect(mock.findCall('invoice_inbox_items', 'insert')).toBeUndefined()
   })
 
-  it('files nothing for a report decided otherwise, without its receipt, or while Underlag is switched off', async () => {
+  it('files nothing for a report decided otherwise, or without its receipt', async () => {
     answers(report({ decision_reason: null }))
     expect(await run()).toEqual({ outcome: 'not_filed' })
     answers(report({ document_id: null }))
     expect(await run()).toEqual({ outcome: 'not_filed' })
     answers(null)
     expect(await run()).toEqual({ outcome: 'not_filed' })
-    packageMock.mockResolvedValueOnce({ code: 'PACKAGE_OFF' })
-    answers(report())
-    expect(await run()).toEqual({ outcome: 'not_filed' })
-    expect(packageMock).toHaveBeenCalledWith(client, 'company-1', 'inbox')
+    expect(log.error).not.toHaveBeenCalled()
+  })
+
+  it('answers that it is there already when a colleague filed it at the same moment', async () => {
+    answers(report(), receipt(), [])
+    mock.enqueue({ data: null, error: { code: '23505', message: 'duplicate key' } })
+    expect(await run()).toEqual({ outcome: 'already_there' })
     expect(log.error).not.toHaveBeenCalled()
   })
 

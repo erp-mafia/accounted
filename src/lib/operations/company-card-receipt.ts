@@ -22,7 +22,6 @@ import { ARCHIVE_ONLY_STAMP } from '@/lib/documents/archive-only'
 import { hasQueuedOrBookedTwin } from '@/lib/documents/queued-inbox-item'
 import type { ReceiptReadingKept } from '@/lib/expenses/employee-expense-reports'
 import type { Logger } from '@/lib/logger'
-import { packageStartRefusal } from '@/lib/modules/package-gate'
 import { roundOre } from '@/lib/money'
 import type { InvoiceExtractionResult } from '@/types'
 
@@ -149,8 +148,6 @@ export async function fileCompanyCardReceipt(
       decision_reason: string | null
     } | null
     if (!report?.document_id || report.decision_reason !== 'company_card') return { outcome: 'not_filed' }
-    // Underlag switched off for the company: an item nobody can open helps nobody.
-    if (await packageStartRefusal(supabase, companyId, 'inbox')) return { outcome: 'not_filed' }
 
     const { data: document, error: documentError } = await supabase
       .from('document_attachments')
@@ -177,11 +174,17 @@ export async function fileCompanyCardReceipt(
     const { data: filed, error: insertError } = await supabase
       .from('invoice_inbox_items')
       .insert({
+        // The report's own id: one report files one item, also when two
+        // people say the same thing at the same moment.
+        id: reportId,
         company_id: companyId,
         user_id: userId,
         status: 'received',
         source: 'upload',
-        channel_context: { intake_source: 'upload', employee_expense_report_id: reportId },
+        // No machine's door (intake_source) is named: a person put it here, so
+        // a type the archive gives it later never moves it out again
+        // (putInUnderlagByAPerson, invoice-inbox route-from-arkiv.ts).
+        channel_context: { employee_expense_report_id: reportId },
         document_id: receipt.id,
         kind_hint: 'receipt',
         extracted_data: itemReading,
@@ -189,6 +192,7 @@ export async function fileCompanyCardReceipt(
       })
       .select('id')
       .single()
+    if (insertError?.code === '23505') return { outcome: 'already_there' }
     if (insertError || !filed) throw new Error(insertError?.message ?? 'the item was not answered')
     if (report.reading) await recordReadingOnDocument(service, companyId, receipt.id, report.reading, log)
     return { outcome: 'filed', itemId: (filed as { id: string }).id }

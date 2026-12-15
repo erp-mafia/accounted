@@ -189,6 +189,12 @@ export function EmployeeExpenseReportsPanel({
     setRejecting(report)
   }
 
+  /** Closed after something was said in the dialog: the report may be decided by now, which the list then shows. */
+  const closeReject = () => {
+    setRejecting(null)
+    if (rejectError) void load()
+  }
+
   /** Both ways a report becomes no expense: rejected, or paid with the company's own card. */
   const decline = async (decision: 'reject' | 'company_card') => {
     if (!rejecting) return
@@ -208,13 +214,17 @@ export function EmployeeExpenseReportsPanel({
         return
       }
       if (decision === 'company_card') {
-        // Where the receipt is now: the purchase still has to be booked from there.
         const filed = body?.data?.underlag
+        if (filed !== 'filed' && filed !== 'already_there') {
+          // Decided, but the receipt is not in Underlag: the dialog stays, and the same press files it again.
+          // The list is read again when it closes (a last report gone from the list would take the dialog with it).
+          setRejectError(t('company_card_not_filed'))
+          return
+        }
+        // Where the receipt is now: the purchase still has to be booked from there.
         toast({
           title: t('company_card_done_title'),
-          description: t(
-            filed === 'filed' ? 'company_card_done_filed' : filed === 'already_there' ? 'company_card_done_there' : 'company_card_done_archive',
-          ),
+          description: t(filed === 'filed' ? 'company_card_done_filed' : 'company_card_done_there'),
         })
       }
       setReports((rows) => rows.filter((r) => r.id !== rejecting.id))
@@ -368,7 +378,7 @@ export function EmployeeExpenseReportsPanel({
         />
       )}
 
-      <Dialog open={rejecting !== null} onOpenChange={(open) => !open && rejectBusy === null && setRejecting(null)}>
+      <Dialog open={rejecting !== null} onOpenChange={(open) => !open && rejectBusy === null && closeReject()}>
         <DialogContent size="confirm">
           <DialogHeader>
             <DialogTitle>{t('requests_reject_title')}</DialogTitle>
@@ -406,7 +416,7 @@ export function EmployeeExpenseReportsPanel({
             </div>
           )}
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => setRejecting(null)} disabled={rejectBusy !== null}>
+            <Button type="button" variant="ghost" onClick={closeReject} disabled={rejectBusy !== null}>
               {t('requests_cancel')}
             </Button>
             <Button
