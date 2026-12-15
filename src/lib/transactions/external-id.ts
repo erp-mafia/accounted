@@ -568,8 +568,12 @@ export function bridgesFormerPlaceholder(
  * - 'stripe': `stripe_{account}_{balance_txn}` and its `_fee` row
  *   (extensions/general/stripe/lib/transaction-sync.ts). A Stripe balance
  *   transaction id names one movement on the Stripe balance for good.
+ * - 'payment_feed': `pf_{provider}_{merchant}_{account}_{id}`
+ *   (lib/webshop-orders/payment-feeds/mapping.ts). The id is the provider's
+ *   own for one movement of a balance it keeps for the company, the same on
+ *   every read.
  */
-export const PROVIDER_BOOKING_ID_SOURCES: ReadonlySet<string> = new Set(['stripe'])
+export const PROVIDER_BOOKING_ID_SOURCES: ReadonlySet<string> = new Set(['stripe', 'payment_feed'])
 
 /**
  * Bank feeds whose stored external_id is the buildStableExternalIds key

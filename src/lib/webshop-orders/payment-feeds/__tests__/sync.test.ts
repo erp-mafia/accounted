@@ -1,0 +1,532 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { PaymentFeedPayout, PaymentFeedTransaction } from '@accounted/connect-contract'
+import type { IngestResult, RawTransaction } from '@/types'
+import { feedStartDay, feedWindows, resolvePaymentFeedCursors, syncPaymentFeedConnection, type PaymentFeedSyncOptions } from '../sync'
+import { createFakeDb, type FakeDb } from './fake-db'
+import { CONNECT_CONFIG, SERVER_TIME, feedPayout, feedTransaction } from './fixtures'
+
+const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn() } as never
+const COMPANY = 'company-1'
+const CASH_SEK = '11111111-1111-4111-8111-111111111111'
+const CASH_EUR = '22222222-2222-4222-8222-222222222222'
+// 11:00 Swedish time on 2026-12-14.
+const NOW = new Date('2026-12-14T10:00:00Z')
+const TODAY = '2026-12-14'
+const HANDLE = 'pf_handle_abcdefghijklmnop'
+
+function connectionRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'conn-1',
+    company_id: COMPANY,
+    provider: 'examplepay',
+    provider_name: 'Examplepay',
+    route: 'connect',
+    merchant_ref: 'M100',
+    merchant_name: 'Exempelbutiken AB',
+    feeds: ['transactions'],
+    accounts: [{ ref: 'acc-sek', currency: 'SEK', name: 'SEK' }],
+    connection_handle: HANDLE,
+    status: 'active',
+    health: 'ok',
+    health_code: null,
+    next_run_at: NOW.toISOString(),
+    lease_until: new Date(0).toISOString(),
+    last_success_at: null,
+    last_error_code: null,
+    last_error_at: null,
+    failures_in_row: 0,
+    settings: { accounts: [{ ref: 'acc-sek', cash_account_id: CASH_SEK, sync_from: '2026-12-01' }] },
+    cursors: {},
+    created_by: 'user-1',
+    created_at: '2026-12-10T08:00:00.000Z',
+    ended_by: null,
+    ended_at: null,
+    ...overrides,
+  }
+}
+
+type Call = { path: string; body: Record<string, unknown> }
+
+/** A Connect stand-in: `answer` is asked per call, in order, and every call is kept. */
+function connect(answer: (call: Call, index: number) => Response) {
+  const calls: Call[] = []
+  const fetchImpl = vi.fn(async (url: string, init: RequestInit) => {
+    const call = { path: new URL(url).pathname.replace('/api/connect/payment-feeds', ''), body: JSON.parse(init.body as string) as Record<string, unknown> }
+    calls.push(call)
+    expect((init.headers as Record<string, string>)['X-Connector-Connection']).toBe(HANDLE)
+    return answer(call, calls.length - 1)
+  })
+  return { calls, deps: { config: CONNECT_CONFIG, fetch: fetchImpl as unknown as typeof fetch } }
+}
+
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers })
+
+function transactionsAnswer(rows: PaymentFeedTransaction[], over: Record<string, unknown> = {}) {
+  return json({ accountRef: 'acc-sek', transactions: rows, rawPages: ['{"page":1}'], skippedPending: 0, more: false, nextCursor: null, fetchedAt: SERVER_TIME, ...over })
+}
+
+function payoutsAnswer(payouts: PaymentFeedPayout[], over: Record<string, unknown> = {}) {
+  return json({ payouts, more: false, nextCursor: null, fetchedAt: SERVER_TIME, ...over })
+}
+
+const refusal = (code: string, status: number, retryable: boolean, headers: Record<string, string> = {}) =>
+  json({ error: 'refused', code, retryable }, status, headers)
+
+let db: FakeDb
+let ingested: Array<{ rows: RawTransaction[]; options: unknown; userId: string }>
+let ingestErrors = 0
+const ingest: NonNullable<PaymentFeedSyncOptions['ingest']> = async (_client, _companyId, userId, rows, options) => {
+  ingested.push({ rows, options, userId })
+  return { imported: rows.length - ingestErrors, duplicates: 0, reconciled: 0, auto_categorized: 0, auto_matched_invoices: 0, errors: ingestErrors, transaction_ids: [] } as IngestResult
+}
+const archive = vi.fn(async ({ pages }: { pages: readonly string[] }) => pages.map((_page, i) => `doc-${i}`))
+const storePayouts = vi.fn(async () => {})
+const importReport = vi.fn()
+
+function run(deps: ReturnType<typeof connect>['deps'], over: Partial<PaymentFeedSyncOptions> = {}) {
+  return syncPaymentFeedConnection(db.client as unknown as SupabaseClient, 'conn-1', {
+    now: NOW,
+    log,
+    connect: deps,
+    ingest,
+    archive: archive as never,
+    storePayouts: storePayouts as never,
+    importReport: importReport as never,
+    ...over,
+  })
+}
+
+const stored = () => db.tables.payment_feed_connections[0]
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  ingested = []
+  ingestErrors = 0
+  db = createFakeDb({
+    payment_feed_connections: [connectionRow()],
+    company_members: [{ company_id: COMPANY, user_id: 'user-1', role: 'member', created_at: '2026-01-02' }],
+    cash_accounts: [
+      { id: CASH_SEK, company_id: COMPANY, currency: 'SEK', ledger_account: '1941' },
+      { id: CASH_EUR, company_id: COMPANY, currency: 'EUR', ledger_account: '1942' },
+    ],
+  })
+})
+
+describe('where a run starts and how it windows', () => {
+  it('starts at the first day when nothing is read, or when the first day moved earlier than where the reading began', () => {
+    expect(feedStartDay('2026-12-01', null)).toBe('2026-12-01')
+    expect(feedStartDay('2026-11-01', { from: '2026-12-01', through: '2026-12-10' })).toBe('2026-11-01')
+  })
+
+  it('reads the last three days again, never from before the first day', () => {
+    expect(feedStartDay('2026-12-01', { from: '2026-12-01', through: '2026-12-10' })).toBe('2026-12-08')
+    expect(feedStartDay('2026-12-10', { from: '2026-12-10', through: '2026-12-10' })).toBe('2026-12-10')
+    // A first day moved later than what is read skips the days between.
+    expect(feedStartDay('2026-12-12', { from: '2026-12-01', through: '2026-12-05' })).toBe('2026-12-12')
+  })
+
+  it('cuts the days through today into windows of at most 31 days', () => {
+    expect(feedWindows('2026-12-08', '2026-12-14')).toEqual([{ dateFrom: '2026-12-08', dateTo: '2026-12-14' }])
+    expect(feedWindows('2026-10-01', '2026-12-14')).toEqual([
+      { dateFrom: '2026-10-01', dateTo: '2026-10-31' },
+      { dateFrom: '2026-11-01', dateTo: '2026-12-01' },
+      { dateFrom: '2026-12-02', dateTo: '2026-12-14' },
+    ])
+    expect(feedWindows('2026-12-14', '2026-12-14')).toEqual([{ dateFrom: '2026-12-14', dateTo: '2026-12-14' }])
+    expect(feedWindows('2026-12-15', '2026-12-14')).toEqual([])
+  })
+
+  it('reads stored cursors, and anything else as nothing read', () => {
+    expect(resolvePaymentFeedCursors(null)).toEqual({ transactions: [], payouts: null, reports: [] })
+    expect(
+      resolvePaymentFeedCursors({
+        transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: '2026-12-10' }, { ref: 'bad', from: 'x', through: 'y' }, 7],
+        payouts: { from: '2026-12-01', through: '2026-12-09' },
+        reports: [{ reference: 'PAY1', sha256: 'a'.repeat(64), payout_date: '2026-12-09' }, { reference: 'PAY2' }],
+      }),
+    ).toEqual({
+      transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: '2026-12-10' }],
+      payouts: { from: '2026-12-01', through: '2026-12-09' },
+      reports: [{ reference: 'PAY1', sha256: 'a'.repeat(64), payout_date: '2026-12-09' }],
+    })
+  })
+})
+
+describe('the lease', () => {
+  it('leaves a connection another run holds, and one that is not active', async () => {
+    const { calls, deps } = connect(() => transactionsAnswer([]))
+    stored().lease_until = new Date(NOW.getTime() + 60_000).toISOString()
+    expect(await run(deps)).toMatchObject({ status: 'locked' })
+    stored().lease_until = new Date(0).toISOString()
+    stored().status = 'reconnect_required'
+    expect(await run(deps)).toMatchObject({ status: 'inactive' })
+    expect(calls).toEqual([])
+  })
+
+  it('is released when the run ends, with the next run six hours on', async () => {
+    const { deps } = connect(() => transactionsAnswer([]))
+    expect(await run(deps)).toMatchObject({ status: 'synced' })
+    expect(stored()).toMatchObject({
+      lease_until: new Date(0).toISOString(),
+      health: 'ok',
+      health_code: null,
+      failures_in_row: 0,
+      last_success_at: NOW.toISOString(),
+      next_run_at: new Date(NOW.getTime() + 6 * 60 * 60 * 1000).toISOString(),
+    })
+  })
+})
+
+describe('transactions', () => {
+  it('reads from the first day through today and binds the rows to the chosen cash account, as the Stripe feed does', async () => {
+    const { calls, deps } = connect(() => transactionsAnswer([feedTransaction(), feedTransaction({ id: 'tx-2', kind: 'fee', amount: -12.5, relatedId: 'tx-1' })]))
+    const result = await run(deps)
+    expect(calls).toEqual([{ path: '/transactions', body: { accountRef: 'acc-sek', dateFrom: '2026-12-01', dateTo: TODAY } }])
+    expect(result).toMatchObject({ status: 'synced', transactions: { accounts: 1, imported: 2, errors: 0, otherCurrency: 0 } })
+    expect(ingested).toHaveLength(1)
+    expect(ingested[0].userId).toBe('user-1')
+    expect(ingested[0].options).toEqual({
+      settlementAccount: '1941',
+      settlementCashAccountId: CASH_SEK,
+      skipAutoCategorization: true,
+      stableExternalIds: true,
+    })
+    expect(ingested[0].rows.map((row) => [row.external_id, row.amount, row.import_source, row.raw_document_id])).toEqual([
+      ['pf_examplepay_M100_acc-sek_tx-1', 1250, 'payment_feed', 'doc-0'],
+      ['pf_examplepay_M100_acc-sek_tx-2', -12.5, 'payment_feed', 'doc-0'],
+    ])
+    expect(stored().cursors).toEqual({ transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: TODAY }], payouts: null, reports: [] })
+  })
+
+  it('archives the raw pages before the rows are stored', async () => {
+    const { deps } = connect(() => transactionsAnswer([feedTransaction()], { rawPages: ['{"page":1}', '{"page":2}'] }))
+    await run(deps)
+    expect(archive).toHaveBeenCalledTimes(1)
+    expect(archive.mock.calls[0][0]).toMatchObject({
+      companyId: COMPANY,
+      userId: 'user-1',
+      connectionId: 'conn-1',
+      provider: 'examplepay',
+      accountRef: 'acc-sek',
+      pages: ['{"page":1}', '{"page":2}'],
+    })
+  })
+
+  it('starts three days back on the next run, and reads a long gap window by window', async () => {
+    stored().cursors = { transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: '2026-12-10' }] }
+    const next = connect(() => transactionsAnswer([]))
+    await run(next.deps)
+    expect(next.calls.map((call) => call.body)).toEqual([{ accountRef: 'acc-sek', dateFrom: '2026-12-08', dateTo: TODAY }])
+
+    stored().cursors = {}
+    stored().settings = { accounts: [{ ref: 'acc-sek', cash_account_id: CASH_SEK, sync_from: '2026-10-01' }] }
+    const long = connect(() => transactionsAnswer([]))
+    await run(long.deps)
+    expect(long.calls.map((call) => [call.body.dateFrom, call.body.dateTo])).toEqual([
+      ['2026-10-01', '2026-10-31'],
+      ['2026-11-01', '2026-12-01'],
+      ['2026-12-02', TODAY],
+    ])
+    expect(stored().cursors).toMatchObject({ transactions: [{ ref: 'acc-sek', from: '2026-10-01', through: TODAY }] })
+  })
+
+  it('starts over from a first day moved earlier than where the reading began', async () => {
+    stored().cursors = { transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: '2026-12-13' }] }
+    stored().settings = { accounts: [{ ref: 'acc-sek', cash_account_id: CASH_SEK, sync_from: '2026-11-20' }] }
+    const { calls, deps } = connect(() => transactionsAnswer([]))
+    await run(deps)
+    expect(calls.map((call) => call.body.dateFrom)).toEqual(['2026-11-20'])
+    expect(stored().cursors).toMatchObject({ transactions: [{ ref: 'acc-sek', from: '2026-11-20', through: TODAY }] })
+  })
+
+  it('reads from the day the connection was made when no first day is chosen', async () => {
+    stored().settings = { accounts: [{ ref: 'acc-sek', cash_account_id: CASH_SEK, sync_from: null }] }
+    const { calls, deps } = connect(() => transactionsAnswer([]))
+    await run(deps)
+    expect(calls.map((call) => call.body.dateFrom)).toEqual(['2026-12-10'])
+  })
+
+  it('follows more and nextCursor to the end of a window before the window counts as read', async () => {
+    const { calls, deps } = connect((_call, index) =>
+      index === 0
+        ? transactionsAnswer([feedTransaction()], { more: true, nextCursor: 'page-2' })
+        : transactionsAnswer([feedTransaction({ id: 'tx-2' })]),
+    )
+    const result = await run(deps)
+    expect(calls.map((call) => call.body.cursor ?? null)).toEqual([null, 'page-2'])
+    expect(result.transactions.imported).toBe(2)
+    expect(stored().cursors).toMatchObject({ transactions: [{ through: TODAY }] })
+  })
+
+  it('does not count a window as read when Connect says more rows wait but names no cursor', async () => {
+    const { deps } = connect(() => transactionsAnswer([feedTransaction()], { more: true, nextCursor: null }))
+    expect(await run(deps)).toMatchObject({ status: 'failed', errorCode: 'PAYMENT_FEEDS_CONNECT_PROTOCOL_ERROR', retryable: false })
+    expect(stored().cursors).toMatchObject({ transactions: [] })
+    expect(stored()).toMatchObject({ health: 'action_required', lease_until: new Date(0).toISOString() })
+  })
+
+  it('reads no balance without a cash account, and none whose cash account is in another currency or gone', async () => {
+    stored().accounts = [
+      { ref: 'acc-sek', currency: 'SEK', name: null },
+      { ref: 'acc-eur', currency: 'EUR', name: null },
+      { ref: 'acc-usd', currency: 'USD', name: null },
+    ]
+    stored().settings = {
+      accounts: [
+        { ref: 'acc-sek', cash_account_id: null, sync_from: '2026-12-01' },
+        { ref: 'acc-eur', cash_account_id: CASH_SEK, sync_from: '2026-12-01' },
+        { ref: 'acc-usd', cash_account_id: '44444444-4444-4444-8444-444444444444', sync_from: '2026-12-01' },
+      ],
+    }
+    const { calls, deps } = connect(() => transactionsAnswer([]))
+    const result = await run(deps)
+    expect(calls).toEqual([])
+    expect(result).toMatchObject({ status: 'synced', transactions: { accounts: 0, unmapped: 1, unreadable: 2 } })
+  })
+
+  it('never inserts a row in another currency than the cash account', async () => {
+    const { deps } = connect(() => transactionsAnswer([feedTransaction(), feedTransaction({ id: 'tx-eur', currency: 'EUR', amount: 100 })]))
+    const result = await run(deps)
+    expect(result.transactions).toMatchObject({ imported: 1, otherCurrency: 1 })
+    expect(ingested[0].rows.map((row) => row.external_id)).toEqual(['pf_examplepay_M100_acc-sek_tx-1'])
+
+    stored().lease_until = new Date(0).toISOString()
+    stored().cursors = {}
+    ingested = []
+    const onlyOther = connect(() => transactionsAnswer([feedTransaction({ id: 'tx-eur', currency: 'EUR', amount: 100 })]))
+    expect((await run(onlyOther.deps)).transactions).toMatchObject({ imported: 0, otherCurrency: 1 })
+    expect(ingested).toEqual([])
+  })
+
+  it('keeps the window unread when a row could not be stored, and tries again after a backoff', async () => {
+    ingestErrors = 1
+    const { deps } = connect(() => transactionsAnswer([feedTransaction(), feedTransaction({ id: 'tx-2' })]))
+    const result = await run(deps)
+    expect(result).toMatchObject({ status: 'failed', errorCode: 'PAYMENT_FEED_STORE_FAILED', retryable: true, transactions: { errors: 1 } })
+    expect(stored().cursors).toMatchObject({ transactions: [] })
+    expect(stored()).toMatchObject({
+      health: 'degraded',
+      health_code: 'PAYMENT_FEED_STORE_FAILED',
+      failures_in_row: 1,
+      next_run_at: new Date(NOW.getTime() + 15 * 60 * 1000).toISOString(),
+    })
+  })
+
+  it('stops on its call budget with what it has read, and is due again at the next tick', async () => {
+    stored().settings = { accounts: [{ ref: 'acc-sek', cash_account_id: CASH_SEK, sync_from: '2026-10-01' }] }
+    const { calls, deps } = connect(() => transactionsAnswer([]))
+    const result = await run(deps, { maxCalls: 2 })
+    expect(calls).toHaveLength(2)
+    expect(result).toMatchObject({ status: 'synced', stoppedEarly: true })
+    expect(stored().cursors).toMatchObject({ transactions: [{ ref: 'acc-sek', from: '2026-10-01', through: '2026-12-01' }] })
+    expect(stored().next_run_at).toBe(new Date(NOW.getTime() + 10 * 60 * 1000).toISOString())
+  })
+
+  it('stores the rows as the member who connected, or as the first owner once that member has left', async () => {
+    db.tables.company_members = [
+      { company_id: COMPANY, user_id: 'owner-2', role: 'owner', created_at: '2026-02-01' },
+      { company_id: 'company-2', user_id: 'user-1', role: 'owner', created_at: '2026-01-01' },
+    ]
+    const { deps } = connect(() => transactionsAnswer([feedTransaction()]))
+    await run(deps)
+    expect(ingested[0].userId).toBe('owner-2')
+
+    db.tables.company_members = []
+    stored().lease_until = new Date(0).toISOString()
+    expect(await run(deps)).toMatchObject({ status: 'failed', errorCode: 'PAYMENT_FEED_NO_OWNER' })
+  })
+})
+
+describe('failures', () => {
+  it('waits for a person to connect again when the provider refuses the stored credentials', async () => {
+    const { deps } = connect(() => refusal('CONNECTOR_PAYMENT_FEEDS_RECONNECT_REQUIRED', 409, false))
+    expect(await run(deps)).toMatchObject({ status: 'failed', errorCode: 'CONNECTOR_PAYMENT_FEEDS_RECONNECT_REQUIRED', retryable: false })
+    expect(stored()).toMatchObject({
+      status: 'reconnect_required',
+      health: 'action_required',
+      health_code: 'CONNECTOR_PAYMENT_FEEDS_RECONNECT_REQUIRED',
+      connection_handle: HANDLE,
+      lease_until: new Date(0).toISOString(),
+    })
+    // Not read again until then.
+    const again = connect(() => transactionsAnswer([]))
+    expect(await run(again.deps)).toMatchObject({ status: 'inactive' })
+    expect(again.calls).toEqual([])
+  })
+
+  it('backs off after a failure that may pass, and waits what a rate limit names', async () => {
+    const down = connect(() => refusal('CONNECTOR_PAYMENT_FEEDS_PROVIDER_ERROR', 502, true))
+    expect(await run(down.deps)).toMatchObject({ status: 'failed', errorCode: 'CONNECTOR_PAYMENT_FEEDS_PROVIDER_ERROR', retryable: true })
+    expect(stored()).toMatchObject({
+      status: 'active',
+      health: 'degraded',
+      failures_in_row: 1,
+      next_run_at: new Date(NOW.getTime() + 15 * 60 * 1000).toISOString(),
+    })
+
+    const limited = connect(() => refusal('CONNECTOR_PAYMENT_FEEDS_PROVIDER_RATE_LIMITED', 429, true, { 'retry-after': '3600' }))
+    await run(limited.deps)
+    expect(stored()).toMatchObject({ health: 'degraded', failures_in_row: 2, next_run_at: new Date(NOW.getTime() + 3600 * 1000).toISOString() })
+  })
+
+  it('needs a person when the provider denies the feed, and keeps the connection active', async () => {
+    const { deps } = connect(() => refusal('CONNECTOR_PAYMENT_FEEDS_PROVIDER_ACCESS_DENIED', 403, false))
+    await run(deps)
+    expect(stored()).toMatchObject({ status: 'active', health: 'action_required', health_code: 'CONNECTOR_PAYMENT_FEEDS_PROVIDER_ACCESS_DENIED' })
+  })
+
+  it('goes on with the other balances and the payouts when Connect refuses one balance', async () => {
+    stored().provider = 'klarna'
+    stored().feeds = ['transactions', 'payouts']
+    stored().accounts = [
+      { ref: 'acc-gone', currency: 'SEK', name: null },
+      { ref: 'acc-sek', currency: 'SEK', name: null },
+    ]
+    stored().settings = {
+      accounts: [
+        { ref: 'acc-gone', cash_account_id: CASH_SEK, sync_from: '2026-12-01' },
+        { ref: 'acc-sek', cash_account_id: CASH_SEK, sync_from: '2026-12-01' },
+      ],
+      payouts_from: '2026-12-01',
+    }
+    const { calls, deps } = connect((call) => {
+      if (call.path === '/payouts') return payoutsAnswer([feedPayout()])
+      return call.body.accountRef === 'acc-gone' ? refusal('CONNECTOR_PAYMENT_FEEDS_ACCOUNT_UNKNOWN', 404, false) : transactionsAnswer([feedTransaction()])
+    })
+    const result = await run(deps)
+    expect(calls.map((call) => call.body.accountRef ?? call.path)).toEqual(['acc-gone', 'acc-sek', '/payouts'])
+    expect(result).toMatchObject({
+      status: 'failed',
+      errorCode: 'CONNECTOR_PAYMENT_FEEDS_ACCOUNT_UNKNOWN',
+      transactions: { imported: 1 },
+      payouts: { stored: 1 },
+    })
+    expect(stored().cursors).toMatchObject({
+      transactions: [{ ref: 'acc-sek', through: TODAY }],
+      payouts: { from: '2026-12-01', through: TODAY },
+    })
+    expect(stored()).toMatchObject({ status: 'active', health: 'action_required', health_code: 'CONNECTOR_PAYMENT_FEEDS_ACCOUNT_UNKNOWN' })
+  })
+})
+
+describe('payouts', () => {
+  const REPORT = { filename: 'Settlement_Report_PAY123.csv', contentType: 'text/csv; charset=utf-8', body: 'total_sale_amount;...', sha256: 'a'.repeat(64) }
+
+  beforeEach(() => {
+    db.tables.payment_feed_connections = [connectionRow({ provider: 'kustom', provider_name: 'Kustom', feeds: ['payouts'], accounts: [], settings: { payouts_from: '2026-12-01' } })]
+    importReport.mockResolvedValue({ ok: true, data: {} })
+  })
+
+  it('stores each payout a feed may store, under the store\'s own key, and books nothing', async () => {
+    const { calls, deps } = connect(() => payoutsAnswer([feedPayout(), feedPayout({ reference: 'PAY124', payoutDate: '2026-12-12' })]))
+    const result = await run(deps)
+    expect(calls).toEqual([{ path: '/payouts', body: { dateFrom: '2026-12-01', dateTo: TODAY } }])
+    expect(result).toMatchObject({ status: 'synced', payouts: { stored: 2, skipped: {} } })
+    expect(storePayouts.mock.calls.map((call) => [call[1], call[2], (call[3] as Array<{ external_id: string }>)[0].external_id])).toEqual([
+      [COMPANY, 'user-1', 'kustom_M100_payout_PAY123'],
+      [COMPANY, 'user-1', 'kustom_M100_payout_PAY124'],
+    ])
+    expect((storePayouts.mock.calls[0][3] as unknown[])[0]).toMatchObject({ platform: 'kustom', store_scope: 'M100', amount: 934.37, payout_date: '2026-12-11' })
+    expect(stored().cursors).toMatchObject({ payouts: { from: '2026-12-01', through: TODAY } })
+    expect(ingested).toEqual([])
+  })
+
+  it('counts the payouts it does not store, each with its reason', async () => {
+    const { deps } = connect(() =>
+      payoutsAnswer([
+        feedPayout({ reference: 'A', amount: 0 }),
+        feedPayout({ reference: 'B', lines: [] }),
+        feedPayout({ reference: 'C', amount: 1000 }),
+        feedPayout({ reference: 'D' }),
+      ]),
+    )
+    const result = await run(deps)
+    expect(result.payouts).toMatchObject({ stored: 1, skipped: { amount_not_positive: 1, no_lines: 1, lines_do_not_add_up: 1 } })
+    expect(storePayouts).toHaveBeenCalledTimes(1)
+  })
+
+  it('stores no payout of a provider outside the list', async () => {
+    stored().provider = 'examplepay'
+    const { deps } = connect(() => payoutsAnswer([feedPayout()]))
+    expect((await run(deps)).payouts).toMatchObject({ stored: 0, skipped: { platform_not_listed: 1 } })
+    expect(storePayouts).not.toHaveBeenCalled()
+  })
+
+  it('names the issue codes Connect put on the payouts it stored', async () => {
+    const { deps } = connect(() =>
+      payoutsAnswer([
+        feedPayout({ issues: [{ code: 'FEE_VAT_ASSUMED', message: 'x' }] }),
+        feedPayout({ reference: 'PAY124', issues: [{ code: 'FEE_VAT_ASSUMED', message: 'x' }, { code: 'DATE_ASSUMED', message: 'y' }] }),
+      ]),
+    )
+    expect((await run(deps)).payouts.issues).toEqual(['DATE_ASSUMED', 'FEE_VAT_ASSUMED'])
+  })
+
+  it("reads a Kustom payout's settlement report onto the Orders page with the upload's own import, once per report", async () => {
+    const { deps } = connect(() => payoutsAnswer([feedPayout({ report: REPORT })]))
+    const result = await run(deps)
+    expect(result.payouts).toMatchObject({ stored: 1, reports: { imported: 1, refused: [] } })
+    expect(importReport).toHaveBeenCalledTimes(1)
+    const [context, content] = importReport.mock.calls[0] as [Record<string, unknown>, string]
+    expect(content).toBe(REPORT.body)
+    expect(context).toMatchObject({ companyId: COMPANY, userId: 'user-1', expectedMerchantId: 'M100' })
+    // The payout itself is stored before its report is read.
+    expect(storePayouts.mock.invocationCallOrder[0]).toBeLessThan(importReport.mock.invocationCallOrder[0])
+    expect(stored().cursors).toMatchObject({ reports: [{ reference: 'PAY123', sha256: REPORT.sha256, payout_date: '2026-12-11' }] })
+
+    // The next run reads the same days again: the same report is not imported twice, a changed one is.
+    stored().lease_until = new Date(0).toISOString()
+    await run(deps)
+    expect(importReport).toHaveBeenCalledTimes(1)
+    stored().lease_until = new Date(0).toISOString()
+    const corrected = connect(() => payoutsAnswer([feedPayout({ report: { ...REPORT, sha256: 'b'.repeat(64) } })]))
+    await run(corrected.deps)
+    expect(importReport).toHaveBeenCalledTimes(2)
+  })
+
+  it('stores the payout all the same when the reader refuses its report, and keeps the refusal on the run', async () => {
+    importReport.mockResolvedValue({ ok: false, code: 'KUSTOM_SETTLEMENT_NO_CONSUMER_VAT' })
+    const { deps } = connect(() => payoutsAnswer([feedPayout({ report: REPORT })]))
+    const result = await run(deps)
+    expect(result).toMatchObject({
+      status: 'synced',
+      payouts: { stored: 1, reports: { imported: 0, refused: [{ reference: 'PAY123', code: 'KUSTOM_SETTLEMENT_NO_CONSUMER_VAT' }] } },
+    })
+    expect(storePayouts).toHaveBeenCalledTimes(1)
+    expect(stored()).toMatchObject({ health: 'ok' })
+    expect(stored().cursors).toMatchObject({ payouts: { through: TODAY } })
+  })
+
+  it('reads no report that is not a CSV, and none of another provider', async () => {
+    const pdf = connect(() => payoutsAnswer([feedPayout({ report: { ...REPORT, contentType: 'application/pdf' } })]))
+    await run(pdf.deps)
+    stored().lease_until = new Date(0).toISOString()
+    stored().provider = 'klarna'
+    stored().cursors = {}
+    const other = connect(() => payoutsAnswer([feedPayout({ report: REPORT })]))
+    expect((await run(other.deps)).payouts).toMatchObject({ stored: 1, reports: { imported: 0, refused: [] } })
+    expect(importReport).not.toHaveBeenCalled()
+  })
+
+  it('keeps the window unread when a payout or a report could not be written', async () => {
+    storePayouts.mockRejectedValueOnce(new Error('payout kustom_M100_payout_PAY123 not stored: boom'))
+    const { deps } = connect(() => payoutsAnswer([feedPayout()]))
+    expect(await run(deps)).toMatchObject({ status: 'failed', errorCode: 'PAYMENT_FEED_STORE_FAILED', retryable: true })
+    expect(stored().cursors).toMatchObject({ payouts: null })
+
+    stored().lease_until = new Date(0).toISOString()
+    importReport.mockResolvedValue({ ok: false, code: 'KUSTOM_SETTLEMENT_IMPORT_FAILED' })
+    const withReport = connect(() => payoutsAnswer([feedPayout({ report: REPORT })]))
+    expect(await run(withReport.deps)).toMatchObject({ status: 'failed', errorCode: 'PAYMENT_FEED_STORE_FAILED' })
+    expect(stored().cursors).toMatchObject({ payouts: null, reports: [] })
+  })
+
+  it('follows more and nextCursor through the payouts of a window', async () => {
+    const { calls, deps } = connect((_call, index) =>
+      index === 0 ? payoutsAnswer([feedPayout()], { more: true, nextCursor: 'next' }) : payoutsAnswer([feedPayout({ reference: 'PAY124' })]),
+    )
+    expect((await run(deps)).payouts.stored).toBe(2)
+    expect(calls.map((call) => call.body.cursor ?? null)).toEqual([null, 'next'])
+  })
+})

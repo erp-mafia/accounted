@@ -2,35 +2,13 @@ import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { decodeFileContent } from '@/lib/import/shared/encoding'
-import type { Logger } from '@/lib/logger'
-import { roundOre } from '@/lib/money'
 import { createServiceClient } from '@/lib/supabase/server'
-import { upsertWebshopOrders } from '@/lib/webshop-orders/ingest'
-import { storeWebshopPayouts, withdrawWebshopPayouts } from '@/lib/webshop-orders/payout-store'
-import {
-  kustomImport,
-  kustomOrderNumbers,
-  kustomPayoutExternalId,
-  kustomPayoutRecord,
-  parseKustomSettlementReport,
-  type KustomPayout,
-} from '@/lib/webshop-orders/kustom-settlement'
-import type { WebshopOrderUpsert } from '@/lib/webshop-orders/types'
+import { importKustomSettlementReport } from '@/lib/webshop-orders/kustom-settlement-import'
 
 /** A month's report holds a busy shop's every sale and return, and each of its payouts. */
 export const maxDuration = 300
 
 const MAX_BYTES = 10 * 1024 * 1024
-
-/**
- * The shop feeds a Kustom Checkout sale can also arrive through: the
- * WooCommerce and Shopify syncs, and the orders a shop's own system sends
- * over the API (platform api).
- */
-const SHOP_FEEDS = ['woocommerce', 'shopify', 'api']
-
-/** Order numbers per lookup: a short IN list, far below PostgREST's 1,000-row cap. */
-const LOOKUP_CHUNK = 100
 
 /**
  * POST /api/webshop-orders/kustom-settlement
@@ -68,109 +46,12 @@ export const POST = withRouteContext(
     }
 
     const opLog = log.child({ filename: file.name, sizeBytes: file.size })
-    const outcome = parseKustomSettlementReport(decodeFileContent(await file.arrayBuffer()))
+    const outcome = await importKustomSettlementReport(
+      { supabase, companyId, userId: user.id, log: opLog, service: () => createServiceClient() },
+      decodeFileContent(await file.arrayBuffer()),
+    )
     if (!outcome.ok) return errorResponseFromCode(outcome.code, opLog, { requestId })
-
-    const numbers = Array.from(new Set(outcome.files.flatMap(kustomOrderNumbers)))
-    const knownElsewhere = new Set<string>()
-    for (let i = 0; i < numbers.length; i += LOOKUP_CHUNK) {
-      const { data, error } = await supabase
-        .from('webshop_orders')
-        .select('order_number')
-        .eq('company_id', companyId)
-        .in('platform', SHOP_FEEDS)
-        .in('order_number', numbers.slice(i, i + LOOKUP_CHUNK))
-      if (error) {
-        opLog.error('kustom settlement shop-feed lookup failed', { error: error.message })
-        return errorResponseFromCode('KUSTOM_SETTLEMENT_IMPORT_FAILED', opLog, { requestId })
-      }
-      for (const row of (data ?? []) as Array<{ order_number: string }>) knownElsewhere.add(row.order_number)
-    }
-
-    const payouts: KustomPayout[] = []
-    const rows: WebshopOrderUpsert[] = []
-    let salesHeld = 0
-    let returnsHeld = 0
-    // Per currency: a month's report holds payouts in each currency the shop sells in.
-    const returnsLeftOut = new Map<string, { count: number; total: number }>()
-    for (const file of outcome.files) {
-      const read = kustomImport(file, knownElsewhere)
-      payouts.push(read.payout)
-      rows.push(...read.rows)
-      salesHeld += read.salesHeld
-      returnsHeld += read.returnsHeld
-      if (read.returnsLeftOut.count > 0) {
-        const sum = returnsLeftOut.get(read.payout.currency) ?? { count: 0, total: 0 }
-        returnsLeftOut.set(read.payout.currency, {
-          count: sum.count + read.returnsLeftOut.count,
-          total: roundOre(sum.total + read.returnsLeftOut.total),
-        })
-      }
-    }
-    const service = createServiceClient()
-    const result = await upsertWebshopOrders(service, companyId, user.id, rows)
-    if (result.errors > 0) {
-      opLog.error('kustom settlement rows not saved', { errors: result.errors, firstError: result.firstError })
-      return errorResponseFromCode('KUSTOM_SETTLEMENT_IMPORT_FAILED', opLog, { requestId })
-    }
-
-    let payoutsRecorded = 0
-    for (const payout of payouts) {
-      const stored = await storePayout(service, companyId, user.id, payout, opLog)
-      if (stored === 'failed') return errorResponseFromCode('KUSTOM_SETTLEMENT_IMPORT_FAILED', opLog, { requestId })
-      if (stored === 'recorded') payoutsRecorded += 1
-    }
-
-    return NextResponse.json({
-      data: {
-        payouts,
-        sales: rows.filter((r) => r.row_type === 'order').length,
-        refunds: rows.filter((r) => r.row_type === 'refund').length,
-        inserted: result.inserted,
-        updated: result.updated,
-        unchanged: result.unchanged,
-        frozen_flagged: result.frozenFlagged,
-        sales_held: salesHeld,
-        returns_held: returnsHeld,
-        returns_left_out: Array.from(returnsLeftOut, ([currency, sum]) => ({ currency, ...sum })),
-        payouts_recorded: payoutsRecorded,
-      },
-    })
+    return NextResponse.json({ data: outcome.data })
   },
   { requireWrite: true },
 )
-
-/**
- * A report's payout, once: a second upload finds it by its key, and a payout
- * no bank row has claimed takes a corrected report's figures
- * (storeWebshopPayouts).
- */
-async function storePayout(
-  service: ReturnType<typeof createServiceClient>,
-  companyId: string,
-  userId: string,
-  payout: KustomPayout,
-  log: Logger,
-): Promise<'recorded' | 'none' | 'failed'> {
-  const record = kustomPayoutRecord(payout)
-  if (record) {
-    try {
-      await storeWebshopPayouts(service, companyId, userId, [record])
-    } catch (err) {
-      log.error('kustom payout not saved', { reference: payout.reference, error: err instanceof Error ? err.message : String(err) })
-      return 'failed'
-    }
-    return 'recorded'
-  }
-  if (!payout.reference) return 'none'
-  // A corrected report whose payout reached no bank: the payout an earlier
-  // upload stored under the same reference is not proposed any more, unless a
-  // bank row already claimed or booked it.
-  try {
-    await withdrawWebshopPayouts(service, companyId, [kustomPayoutExternalId(payout)])
-  } catch (err) {
-    log.error('kustom payout not withdrawn', { reference: payout.reference, error: err instanceof Error ? err.message : String(err) })
-    return 'failed'
-  }
-  return 'none'
-}
