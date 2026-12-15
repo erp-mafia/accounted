@@ -812,6 +812,16 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/webshop-orders/bulk-book': gap('P3'),
   'POST /api/webshop-orders/kustom-settlement': gap('P3', 'read a Kustom settlement report (CSV) onto the Orders page'),
   'PUT /api/webshop-orders/settings': gap('P3', 'payment-method mapping and accounts per country'),
+  // Payment feeds (payment providers via Accounted Connect): lib/webshop-orders/payment-feeds
+  'POST /api/webshop-orders/payment-feeds/connections': uiOnly(
+    'the provider\'s credentials are secrets a person types once; they go to Accounted Connect and are never handed to an agent',
+  ),
+  'POST /api/webshop-orders/payment-feeds/connections/:id/disconnect': gap('P3', 'end a payment feed connection'),
+  'PATCH /api/webshop-orders/payment-feeds/connections/:id/settings': gap(
+    'P3',
+    'the cash account and first day per provider balance, the first day of payouts',
+  ),
+  'POST /api/webshop-orders/payment-feeds/fetch': gap('P3', 'read the payment feeds now instead of at the next scheduled run'),
   // POS sales (kassasystem via Accounted Connect): lib/operations/pos-sales.ts
   'POST /api/pos-sales/connections': covered([`POST ${V}/pos-sales/connections`, 'gnubok_connect_pos_venue']),
   'POST /api/pos-sales/connections/:id/disconnect': covered([
@@ -1371,5 +1381,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 166 -> 167: approving an expense an employee reported through their own
  * login (POST /api/expense-claims/employee-reports/:id/decision); the claim
  * itself is registered through POST .../expense-claims.
+ * 167 -> 170: ending a payment feed connection, its choices per balance and
+ * "Hämta nu" (POST .../payment-feeds/connections/:id/disconnect, PATCH
+ * .../settings, POST .../payment-feeds/fetch), new and dashboard first.
  */
-export const GAP_CEILING = 167
+export const GAP_CEILING = 170

@@ -14078,6 +14078,12 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
     message_en: 'Not every order from the report could be saved. Try again: orders already saved are not imported twice.',
     retryable: true,
   },
+  // A report read for one merchant (a payment feed's payout) that names another.
+  KUSTOM_SETTLEMENT_OTHER_MERCHANT: {
+    httpStatus: 400,
+    message_sv: 'Rapporten gäller ett annat Kustom-konto än det som är kopplat. Inget lästes in.',
+    message_en: 'The report belongs to another Kustom account than the connected one. Nothing was imported.',
+  },
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -14194,6 +14200,98 @@ const POS_SALES: Record<string, StructuredErrorEntry> = {
     httpStatus: 500,
     message_sv: 'Dagen kunde inte bokföras. Inget verifikat skapades.',
     message_en: 'The day could not be booked. No journal entry was created.',
+  },
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Payment feeds (a payment provider's balance rows and payouts):
+// lib/webshop-orders/payment-feeds
+// ─────────────────────────────────────────────────────────────────
+
+const PAYMENT_FEEDS: Record<string, StructuredErrorEntry> = {
+  PAYMENT_FEED_READ_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Kopplingarna till betaltjänster kunde inte läsas. Försök igen.',
+    message_en: 'The payment provider connections could not be read. Try again.',
+    retryable: true,
+  },
+  PAYMENT_FEED_CONNECTION_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Kopplingen till betaltjänsten hittades inte.',
+    message_en: 'The payment provider connection was not found.',
+  },
+  PAYMENT_FEED_ALREADY_CONNECTED: {
+    httpStatus: 409,
+    message_sv: 'Betaltjänstens konto är redan kopplat till ett annat företag.',
+    message_en: 'The account at the payment provider is already connected to another company.',
+  },
+  PAYMENT_FEED_SANDBOX_BLOCKED: {
+    httpStatus: 403,
+    message_sv: 'Betaltjänster kan inte kopplas i testföretaget.',
+    message_en: 'Payment providers cannot be connected in the sandbox company.',
+  },
+  PAYMENT_FEED_ORG_NUMBER_MISSING: {
+    httpStatus: 400,
+    message_sv: 'Företaget saknar organisationsnummer. Lägg till det under Inställningar innan du kopplar betaltjänsten.',
+    message_en: 'The company has no organisation number. Add it under Settings before connecting the payment provider.',
+  },
+  PAYMENT_FEED_PROVIDER_UNKNOWN: {
+    httpStatus: 400,
+    message_sv: 'Betaltjänsten finns inte bland dem som går att koppla.',
+    message_en: 'The payment provider is not among those that can be connected.',
+  },
+  PAYMENT_FEED_CREDENTIALS_INVALID: {
+    httpStatus: 400,
+    message_sv: 'Betaltjänsten godkände inte uppgifterna. Kontrollera att de är rätt inskrivna och att inget fält saknas.',
+    message_en: 'The payment provider did not accept the details. Check that they are entered correctly and that no field is missing.',
+  },
+  PAYMENT_FEED_COMPANY_MISMATCH: {
+    httpStatus: 409,
+    message_sv: 'Kontot hos betaltjänsten har ett annat organisationsnummer än det här företaget. Koppla det konto som hör hit.',
+    message_en: 'The account at the payment provider has another organisation number than this company. Connect the account that belongs here.',
+  },
+  PAYMENT_FEED_CONNECT_UNCONFIGURED: {
+    httpStatus: 503,
+    message_sv: 'Kopplingar till betaltjänster är inte tillgängliga på den här installationen (Accounted Connect saknas).',
+    message_en: 'Payment provider connections are not available on this installation (Accounted Connect is not configured).',
+  },
+  PAYMENT_FEED_CONNECT_FAILED: {
+    httpStatus: 502,
+    message_sv: 'Betaltjänsten kunde inte nås via Accounted Connect. Försök igen om en stund.',
+    message_en: 'The payment provider could not be reached through Accounted Connect. Try again shortly.',
+    retryable: true,
+  },
+  PAYMENT_FEED_DISCONNECT_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Kopplingen kunde inte avslutas. Försök igen.',
+    message_en: 'The connection could not be ended. Try again.',
+    retryable: true,
+  },
+  PAYMENT_FEED_ACCOUNT_UNKNOWN: {
+    httpStatus: 400,
+    message_sv: 'Kopplingen har inget sådant konto hos betaltjänsten. Ladda om sidan och försök igen.',
+    message_en: 'The connection has no such account at the payment provider. Reload the page and try again.',
+  },
+  PAYMENT_FEED_CASH_ACCOUNT_UNKNOWN: {
+    httpStatus: 400,
+    message_sv: 'Kontot du valde finns inte bland företagets bank- och betalkonton. Välj ett som finns.',
+    message_en: "The account you chose is not among the company's bank and payment accounts. Choose one that exists.",
+  },
+  PAYMENT_FEED_CASH_ACCOUNT_CURRENCY: {
+    httpStatus: 400,
+    message_sv: 'Kontot du valde har en annan valuta än kontot hos betaltjänsten. Välj ett konto i samma valuta.',
+    message_en: 'The account you chose is in another currency than the account at the payment provider. Choose an account in the same currency.',
+  },
+  PAYMENT_FEED_FIRST_DAY_INVALID: {
+    httpStatus: 400,
+    message_sv: 'Första dagen att hämta kan inte ligga efter dagens datum.',
+    message_en: 'The first day to fetch cannot be after today.',
+  },
+  PAYMENT_FEED_SETTINGS_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Inställningarna kunde inte sparas. Försök igen.',
+    message_en: 'The settings could not be saved. Try again.',
+    retryable: true,
   },
 }
 
@@ -17668,6 +17766,7 @@ const REGISTRY: Record<string, StructuredErrorEntry> = {
   ...COMPANY_SETTINGS,
   ...WEBSHOP_ORDERS,
   ...POS_SALES,
+  ...PAYMENT_FEEDS,
   ...SPEND,
   ...RECONCILIATION_SIGNOFF,
   ...RECONCILIATION_LINK,
