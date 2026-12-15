@@ -14,6 +14,7 @@ import { useFiscalPeriods } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { closableImportedYears, closeYearsInOrder, latestEndedYearToProve } from '@/lib/onboarding/closable-imported-years'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { cn } from '@/lib/utils'
 
 /** The server's answer for the latest ended year; anything but a yes leaves the year out. */
 async function readOffered(url: string): Promise<boolean> {
@@ -44,10 +45,15 @@ async function readOffered(url: string): Promise<boolean> {
  */
 export function CloseImportedYearsOffer({
   showUnderlagLink = false,
+  minYears = 1,
   onClosed,
+  className,
 }: {
   showUnderlagLink?: boolean
+  /** Render only from this many open earlier years (the Bokslut page marks a single one itself). */
+  minYears?: number
   onClosed?: () => void
+  className?: string
 }) {
   const t = useTranslations('import')
   const { toast } = useToast()
@@ -60,7 +66,8 @@ export function CloseImportedYearsOffer({
   const today = todayIsoStockholm()
   const earlier = useMemo(() => closableImportedYears(periods, today), [periods, today])
   const latest = useMemo(() => latestEndedYearToProve(periods, today), [periods, today])
-  const askAbout = role !== 'member' ? latest : null
+  // Asked only when the offer would be shown with the year in it.
+  const askAbout = role !== 'member' && earlier.length + 1 >= minYears ? latest : null
   const { data: latestOffered, isLoading } = useSWR(
     askAbout ? `/api/bookkeeping/fiscal-periods/${askAbout.id}/close-external` : null,
     readOffered,
@@ -69,7 +76,7 @@ export function CloseImportedYearsOffer({
   )
   const targets = askAbout && latestOffered ? [...earlier, askAbout] : earlier
 
-  if (role === 'member' || isLoading || targets.length === 0) return null
+  if (role === 'member' || isLoading || targets.length < minYears) return null
 
   const names = targets.map((p) => p.name).join(', ')
 
@@ -94,7 +101,8 @@ export function CloseImportedYearsOffer({
       })
       if (result.closed.length > 0) {
         void refresh()
-        void invalidateReferenceData('ref:fiscal-periods')
+        // Waited for, so onClosed runs when the cached list knows the years are closed.
+        await invalidateReferenceData('ref:fiscal-periods')
         onClosed?.()
       }
       if (result.failed) {
@@ -112,7 +120,7 @@ export function CloseImportedYearsOffer({
   }
 
   return (
-    <div className="space-y-2 rounded-lg p-4 text-sm bg-control shadow-raised">
+    <div className={cn('space-y-2 rounded-lg bg-control p-4 text-sm shadow-raised', className)}>
       <p className="font-medium">{t('close_years_title', { count: targets.length, years: names })}</p>
       <p className="text-muted-foreground">{t('close_years_body')}</p>
       <div className="flex flex-wrap items-center gap-3 pt-1">
