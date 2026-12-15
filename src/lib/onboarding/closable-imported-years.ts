@@ -22,17 +22,21 @@ export interface ClosableYearInput {
 }
 
 /**
- * Years that ended before `today`, are not the latest year, and are still
- * open and unlocked. Oldest first, which is the order closing must run in:
- * a later year closed while an earlier one stays open reads as a gap.
+ * The earlier years one press may klarmarkera: years that have ended, except
+ * the latest of them, and are still open and unlocked. The latest ended year
+ * is the one the company has its own bokslut to make for, also once the next
+ * year is recorded, so it is never among them: it is klarmarkerat on its own
+ * on the Bokslut page when its bokslut was made in another program. The
+ * server holds the same list for this door (close-earlier-year.ts). Oldest
+ * first, which is the order closing must run in: a later year closed while an
+ * earlier one stays open reads as a gap.
  */
-export function closableImportedYears<T extends ClosableYearInput>(periods: T[], today: string): T[] {
-  if (periods.length < 2) return []
-  const sorted = [...periods].sort((a, b) => a.period_start.localeCompare(b.period_start))
-  const latest = sorted[sorted.length - 1]
-  return sorted.filter(
-    (p) => p.id !== latest.id && hasEnded(p.period_end, today) && !p.is_closed && !p.closed_externally && !p.locked_at,
-  )
+export function closableImportedYears<T extends ClosableYearInput>(periods: readonly T[], today: string): T[] {
+  return periods
+    .filter((p) => hasEnded(p.period_end, today))
+    .sort((a, b) => a.period_start.localeCompare(b.period_start))
+    .slice(0, -1)
+    .filter((p) => !p.is_closed && !p.closed_externally && !p.locked_at)
 }
 
 export interface CloseYearsResult {

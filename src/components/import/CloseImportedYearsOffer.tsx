@@ -23,7 +23,9 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
  *
  * Reuses the existing klarmarkera path (close-external, the same route the
  * Årsbokslut page calls) one year at a time, oldest first, and stops at the
- * first refusal. Renders nothing when no earlier year is still open.
+ * first refusal. The latest ended year is never among them, and the server
+ * refuses it on this door too. Renders nothing when no earlier year is still
+ * open.
  *
  * For a VAT-registered company it also links to marking the earlier moms
  * periods as filed: the Moms page opens its dialog for that, and the person
@@ -64,7 +66,7 @@ export function CloseImportedYearsOffer({
     setRunning(true)
     try {
       const result = await closeYearsInOrder(targets, async (id) => {
-        const res = await fetch(`/api/bookkeeping/fiscal-periods/${id}/close-external`, { method: 'POST' })
+        const res = await fetch(`/api/bookkeeping/fiscal-periods/${id}/close-external?earlier_years=1`, { method: 'POST' })
         if (res.ok) return null
         // The route answers with the { error: { code, message } } envelope;
         // the refusal (for example unbooked bank transactions) is the useful part.
