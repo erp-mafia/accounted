@@ -293,6 +293,14 @@
       "schedule": "15 6 * * *"
     },
     {
+      "path": "/api/salary/employee-reports/waiting-mail/cron",
+      "schedule": "40 6 * * 1-5"
+    },
+    {
+      "path": "/api/salary/employee-absence/back-question-mail/cron",
+      "schedule": "35 5 * * 1-5"
+    },
+    {
       "path": "/api/health/cron-runs/cron",
       "schedule": "7-59/10 * * * *"
     },

@@ -54,7 +54,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { AGI_RECEIPT_STATUSES } from '@/lib/deadlines/agi-filed'
 import { agiReportingPeriod } from '@/lib/deadlines/agi-reporting-period'
-import { isSwedishHolidayISO } from '@/lib/tax/swedish-holidays'
+import { isWorkday } from './workday'
 
 /** The later run that takes late days: the same request field on every register write door. */
 export const CarriedToRunIdSchema = z
@@ -327,11 +327,8 @@ export function registerRowReadByRun(
   return inWindow
 }
 
-/** Monday to Friday and not a public holiday (Midsummer, Christmas and New Year's Eve count as one). */
-export function isWorkday(iso: string): boolean {
-  const weekday = new Date(`${iso}T00:00:00Z`).getUTCDay()
-  return weekday !== 0 && weekday !== 6 && !isSwedishHolidayISO(iso)
-}
+// Monday to Friday and not a public holiday: one definition, in ./workday.ts.
+export { isWorkday }
 
 function nextDay(iso: string): string {
   const d = new Date(`${iso}T00:00:00Z`)
