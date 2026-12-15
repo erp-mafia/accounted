@@ -35,9 +35,10 @@ export type MigrationUnderlagStatus =
       /** Sources the provider did not let through, as "scope:reason". */
       left_out: string[]
       /**
-       * The files behind `failed`, the first 100 the run saved (the import
-       * page lists the same under "Visa vilka"). Absent when the run was
-       * stored before it named them.
+       * Files behind `failed`, up to 100 the run saved (the import page lists
+       * the same under "Visa vilka"). Can hold fewer than `failed`: a run
+       * resumed from a summary stored before it named them keeps the older
+       * count without the files. Absent when the run never named them.
        */
       failed_files?: MigrationUnderlagFailedFile[]
     }
