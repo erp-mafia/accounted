@@ -73,6 +73,7 @@ import { POST as v1UncategorizeRoute } from '@/app/api/v1/companies/[companyId]/
 import { testRoutes } from '../helpers'
 import { seedCompany } from './fixtures'
 import { getPool } from './setup'
+import { swedishDaysOf } from './swedish-days'
 import type { PgRest } from './postgrest-over-pg'
 
 const shim = vi.hoisted(() => ({ rest: null as PgRest | null }))
@@ -1352,7 +1353,7 @@ describe('posting port parity, supplier payments and bank-line booking (pg)', ()
       vi.stubEnv('POSTING_EVENTS', 'off')
       const off = await runFlows()
       vi.stubEnv('POSTING_EVENTS', 'shadow')
-      const shadow = await runFlows()
+      const [shadow, days] = await swedishDaysOf(runFlows)
 
       expect({ dumps: shadow.dumps, register: shadow.register }).toEqual({ dumps: off.dumps, register: off.register })
       expect({ dumps: shadow.dumps, register: shadow.register }).toEqual(JSON.parse(fs.readFileSync(FIXTURE, 'utf8')))
@@ -1367,7 +1368,7 @@ describe('posting port parity, supplier payments and bank-line booking (pg)', ()
       const links = await eventLinks(companyId)
       const doorEvents = new Set(links.filter((l) => written.includes(l.journal_entry_id ?? '')).map((l) => l.id))
       expect(doorEvents.size).toBe(FLOWS.reduce((n, f) => n + f.events.length, 0))
-      const today = (await getPool().query<{ d: string }>(`SELECT (now() AT TIME ZONE 'Europe/Stockholm')::date::text AS d`)).rows[0]!.d
+      const today = expect.toBeOneOf(days)
       for (const [i, flow] of FLOWS.entries()) {
         const posted = shadow.posted[i]!
         // Every verifikat the door wrote belongs to one of its events.

@@ -57,6 +57,7 @@ import type { JournalEntrySourceType } from '@/types'
 import { projectBusinessEvent } from '@/lib/posting/project'
 import { seedCompany } from './fixtures'
 import { getPool } from './setup'
+import { swedishDaysOf } from './swedish-days'
 import type { PgRest } from './postgrest-over-pg'
 
 const shim = vi.hoisted(() => ({
@@ -484,11 +485,11 @@ describe('posting port parity, SIE import job (pg)', () => {
       const off = await runFlow()
       vi.stubEnv('POSTING_EVENTS', 'shadow')
       const seed = await seedAll()
-      const importId = await importFile(seed)
+      const [importId, days] = await swedishDaysOf(() => importFile(seed))
       const imported = { job: jobSummary(await jobRow(importId)), entries: await dumpEntries(seed.companyId) }
       expect(imported).toEqual(off.imported)
 
-      const today = (await getPool().query<{ d: string }>(`SELECT (now() AT TIME ZONE 'Europe/Stockholm')::date::text AS d`)).rows[0]!.d
+      const today = expect.toBeOneOf(days)
       const { rows: files } = await getPool().query<{ file_hash: string }>(`SELECT file_hash FROM public.sie_imports WHERE id = $1`, [
         importId,
       ])

@@ -70,6 +70,7 @@ import { runInOperationCommit } from '@/lib/pending-operations/commit-scope'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { insertFiscalPeriod, seedCompany, setActiveCompany } from './fixtures'
 import { getPool } from './setup'
+import { swedishDaysOf } from './swedish-days'
 import type { PgRest } from './postgrest-over-pg'
 
 const shim = vi.hoisted(() => ({
@@ -573,7 +574,7 @@ describe('posting port parity, opening balances (pg)', () => {
       vi.stubEnv('POSTING_EVENTS', 'off')
       const off = await runFlows()
       vi.stubEnv('POSTING_EVENTS', 'shadow')
-      const shadow = await runFlows()
+      const [shadow, days] = await swedishDaysOf(runFlows)
 
       expect({ dumps: shadow.dumps, register: shadow.register }).toEqual({ dumps: off.dumps, register: off.register })
       expect({ dumps: shadow.dumps, register: shadow.register }).toEqual(JSON.parse(fs.readFileSync(FIXTURE, 'utf8')))
@@ -590,7 +591,7 @@ describe('posting port parity, opening balances (pg)', () => {
       expect(new Set(links.map((l) => l.id)).size).toBe(FLOWS.reduce((n, f) => n + f.events.length, 0))
       // Every event is linked: none stands alone.
       expect(links.filter((l) => l.journal_entry_id === null)).toEqual([])
-      const today = (await getPool().query<{ d: string }>(`SELECT (now() AT TIME ZONE 'Europe/Stockholm')::date::text AS d`)).rows[0]!.d
+      const today = expect.toBeOneOf(days)
       const operations = new Set<string>()
       for (const [i, flow] of FLOWS.entries()) {
         const posted = shadow.posted[i]!
