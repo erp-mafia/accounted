@@ -905,10 +905,11 @@ async function sendSkvRequest(
   // A body goes with Content-Type application/json unless the caller names
   // another type (AGI's POST /underlag passes its XML as a string body with
   // application/xml). A named contentType is sent even without a body:
-  // Ombudshantering answers a GET without it with 400 "Required header
-  // 'Content-Type' not specified", while moms, skattekonto and AGI never
-  // asked for it on a GET, and Skatteverket warns that headers outside a
-  // service's list can block a call. So it stays opt-in, like Accept.
+  // Ombudshantering answers a GET, and AGI's lasUpp a POST, without it with
+  // 400 "Required header 'Content-Type' not specified", while moms,
+  // skattekonto and the rest of AGI never asked for it, and Skatteverket
+  // warns that headers outside a service's list can block a call. So it
+  // stays opt-in, like Accept.
   const contentType = options?.contentType ?? (body !== undefined ? 'application/json' : undefined)
   if (contentType) {
     headers['Content-Type'] = contentType
