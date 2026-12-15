@@ -26602,6 +26602,7 @@
     "band_range": "{from}-{to} %",
     "band_over": "> {from} %",
     "owner": "Ägare",
+    "share_not_stated": "Ej angiven",
     "as_of": "per {date}",
     "col_owner": "Ägare",
     "col_company": "Bolag",

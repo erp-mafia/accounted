@@ -26602,6 +26602,7 @@
     "band_range": "{from}-{to} %",
     "band_over": "> {from} %",
     "owner": "Owner",
+    "share_not_stated": "Not stated",
     "as_of": "as of {date}",
     "col_owner": "Owner",
     "col_company": "Company",

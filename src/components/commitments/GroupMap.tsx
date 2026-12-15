@@ -409,14 +409,19 @@ export function GroupMap() {
     return { x, y, w: Math.max(...ps.map((p) => p.x + CARD_W)) - x, h: Math.max(...ps.map((p) => p.y + CARD_H)) - y }
   }, [layout, lit])
 
-  const shareLabel = useCallback((e: Pick<GroupMapEdge, 'capital_pct' | 'shares' | 'band'>): string => {
+  /** A share in words. With no figure the list and the details say it is not stated; a line on the map just says owner. */
+  const shareLabel = useCallback((e: Pick<GroupMapEdge, 'capital_pct' | 'shares' | 'band'>, unknown?: string): string => {
     if (e.capital_pct !== null) return t('pct', { value: pct.format(e.capital_pct) })
     if (e.shares !== null) return t('shares', { count: e.shares })
     if (e.band) return bandShort(e.band, t)
-    return t('owner')
+    return unknown ?? t('share_not_stated')
   }, [pct, t])
   /** A share on a line of the map: short, so it fits beside the line; the details show it in full. */
   const mapPct = useCallback((value: number) => t('pct', { value: new Intl.NumberFormat(numberLocale, mapShareDigits(value)).format(value) }), [numberLocale, t])
+  /** The list reads by owner: each owner's holdings together, the largest share first. */
+  const nameOf = (key: string) => nodeByKey.get(key)?.name ?? ''
+  const byOwner = (a: GroupMapEdge, b: GroupMapEdge) =>
+    nameOf(a.owner).localeCompare(nameOf(b.owner), numberLocale, { numeric: true }) || (b.capital_pct ?? -1) - (a.capital_pct ?? -1) || nameOf(a.owned).localeCompare(nameOf(b.owned), numberLocale, { numeric: true })
 
   // Only the group's own companies are offered: an investor's company with a small stake is not the reader's to add.
   const outside = useMemo(() => (map ? companiesToAdd(map.nodes, map.edges) : []), [map])
@@ -740,7 +745,7 @@ export function GroupMap() {
                   const group = groupByEdgeKey.get(pe.key)
                   const e = group ? null : edgeByKey.get(pe.key)
                   if (!group && !e) return null
-                  const text = group ? (group.capital_pct !== null ? mapPct(group.capital_pct) : null) : e!.capital_pct !== null ? mapPct(e!.capital_pct) : shareLabel(e!)
+                  const text = group ? (group.capital_pct !== null ? mapPct(group.capital_pct) : null) : e!.capital_pct !== null ? mapPct(e!.capital_pct) : shareLabel(e!, t('owner'))
                   if (!text) return null
                   const isSelected = group ? selected?.kind === 'group' && selected.key === group.key : selected?.kind === 'edge' && selected.key === e!.key
                   return (
@@ -777,7 +782,7 @@ export function GroupMap() {
                   </tr>
                 </thead>
                 <tbody>
-                  {map.edges.map((e) => (
+                  {[...map.edges].sort(byOwner).map((e) => (
                     <tr key={e.key} className="cursor-pointer hover:bg-secondary/35" onClick={() => setSelected({ kind: 'edge', key: e.key })}>
                       <td className={TD_CLASS} data-ph-mask="">{nodeByKey.get(e.owner)?.name}</td>
                       <td className={TD_CLASS} data-ph-mask="">{nodeByKey.get(e.owned)?.name}</td>
