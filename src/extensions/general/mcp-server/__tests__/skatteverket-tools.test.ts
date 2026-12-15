@@ -884,24 +884,30 @@ describe('gnubok_agi_status: run-scoped filing state', () => {
     expect(result.kvittens_read).toBe('unavailable')
   })
 
-  it('reports kvittens_read ok otherwise, and still throws on a dead session', async () => {
+  it('reports kvittens_read ok otherwise, with no note', async () => {
     const live = createQueuedMockSupabase()
     enqueueStatusReads(live.enqueue, {
       id: 'sr-fresh', period_year: 2026, period_month: 6, agi_generated_at: null, agi_submitted_at: null,
     }, null)
     const ok = (await agiStatus.execute(
       { salary_run_id: 'sr-fresh' }, 'company-1', 'user-1', live.supabase as never, { type: 'api_key' },
-    )) as { kvittens_read: string }
+    )) as Record<string, unknown>
     expect(ok.kvittens_read).toBe('ok')
+    expect(ok).not.toHaveProperty('note')
+    expect(ok).not.toHaveProperty('next')
+  })
 
-    mockKvittenser.mockRejectedValue(new SkatteverketAuthError('Sessionen har gått ut.', 'SESSION_EXPIRED'))
-    const dead = createQueuedMockSupabase()
-    enqueueStatusReads(dead.enqueue, {
-      id: 'sr-fresh', period_year: 2026, period_month: 6, agi_generated_at: null, agi_submitted_at: null,
-    }, null)
-    await expect(
-      agiStatus.execute({ salary_run_id: 'sr-fresh' }, 'company-1', 'user-1', dead.supabase as never, { type: 'api_key' }),
-    ).rejects.toBeTruthy()
+  it('a throttled or refused read is still an error: a login would not help', async () => {
+    for (const code of ['RATE_LIMITED', 'BEHORIGHET_SAKNAS'] as const) {
+      mockKvittenser.mockRejectedValue(new SkatteverketAuthError('Nej.', code))
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueueStatusReads(enqueue, {
+        id: 'sr-fresh', period_year: 2026, period_month: 6, agi_generated_at: null, agi_submitted_at: null,
+      }, null)
+      await expect(
+        agiStatus.execute({ salary_run_id: 'sr-fresh' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' }),
+      ).rejects.toBeTruthy()
+    }
   })
 })
 
@@ -944,141 +950,274 @@ describe('gnubok_vat_declaration_status: the company-scoped read the v1 route an
       vatStatus.execute({ period_type: 'quarterly', year: 2026, period: 1 }, 'company-1', 'user-1', supabase as never, { type: 'api_key' }),
     ).rejects.toMatchObject({ code, message: error })
   })
+
+  it('says the beslut is unknown, not undecided, when only the filing could be read', async () => {
+    mockFetchVatDeclarationStatus.mockResolvedValue({
+      ok: true, redovisare: '165560000000', redovisningsperiod: '202603',
+      submitted: [{ kvittensnummer: 'K1' }], decided: null,
+      decidedUnread: { code: 'SKATTEVERKET_RATE_LIMITED', error: 'Försök igen om en stund.' },
+    })
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { bookkeeping_locked_through: '2026-03-31' } })
+
+    const result = await vatStatus.execute(
+      { period_type: 'quarterly', year: 2026, period: 1 }, 'company-1', 'user-1', supabase as never, { type: 'api_key' },
+    )
+
+    expect(result).toEqual({
+      redovisare: '165560000000', redovisningsperiod: '202603', submitted: [{ kvittensnummer: 'K1' }], decided: null,
+      decided_read: 'unavailable',
+      note: expect.stringContaining('decided is unknown, not undecided'),
+    })
+  })
 })
 
-// 2026-10 session autopsy: Skatteverket's bare "Sessionen har gått ut. Logga
-// in med BankID igen." answered the status reads 167 times in 30 days, with
-// no next step. The read may run on another member's login, so the refusal
-// says whose session it was, and never "your own" unless it was.
-describe('Skatteverket read tools: a session that is gone', () => {
+// Without a live login a third of the status calls answered
+// SKATTEVERKET_NOT_CONNECTED although Accounted knew the filing. They now
+// answer Accounted's own record, marked as that, with whose session is missing
+// (never "your own" unless it was) and how to connect. What is not on record
+// here is never said as "not filed".
+describe('Skatteverket status tools: no live login, so the own record answers', () => {
   const NOT_CONNECTED = {
     ok: false,
     code: 'SKATTEVERKET_NOT_CONNECTED',
     http_status: 401,
     error: 'Sessionen har gått ut. Logga in med BankID igen.',
   }
-  const statusRefusal = async (tokens: unknown[]) => {
-    mockFetchVatDeclarationStatus.mockResolvedValue(NOT_CONNECTED)
-    const { supabase } = createTableMockSupabase({
-      skatteverket_tokens: { data: tokens },
-      company_members: membersOf(tokens),
-      profiles: { data: { full_name: 'Anna Admin' } },
-    })
-    const thrown = await vatStatus
-      .execute({ period_type: 'quarterly', year: 2026, period: 3 }, 'company-1', 'user-1', supabase as never, { type: 'api_key' })
-      .then(() => null, (err: unknown) => err)
-    return toToolError(thrown, { toolName: 'gnubok_vat_declaration_status' }).error
-  }
   const row = (userId: string) => ({ user_id: userId, status: 'active', created_at: '2026-10-26T08:00:00Z' })
+  const CONNECT = { tool: 'gnubok_connect_skatteverket', description: expect.stringContaining('connect_url') }
 
-  it('names the member whose connection the read ran on, never the caller', async () => {
-    const error = await statusRefusal([row('user-2')])
-    expect(error).toMatchObject({
-      code: 'SKATTEVERKET_NOT_CONNECTED',
-      retryable: false,
-      remediation: { tool: 'gnubok_connect_skatteverket' },
+  interface OnRecord {
+    skatteverket_read: string
+    accounted_record: {
+      filing: { filed_on: string | null; source: string; reference: string | null } | null
+      waiting_for_signature: { signing_url: string; locked_at: string | null } | null
+    }
+    note: string
+    next: unknown
+  }
+
+  describe('gnubok_vat_declaration_status', () => {
+    const filedQuarter = (extra: Record<string, unknown> = {}) => ({
+      id: 'deadline-1',
+      tax_deadline_type: 'moms_quarterly',
+      tax_period: '2026-Q3',
+      is_completed: true,
+      completed_at: '2026-11-10T09:00:00.000Z',
+      status: 'confirmed',
+      notes: 'Skatteverkets referens: KV-1',
+      due_date: '2026-11-12',
+      ...extra,
     })
-    expect(error.message_en).toContain('made by Anna Admin, another member of the company')
-    expect(error.message_en).not.toMatch(/your own/i)
-    expect(error.message_en).toContain('gnubok_connect_skatteverket')
-  })
+    const vatRead = (tables: Parameters<typeof createTableMockSupabase>[0] = {}, tokens: unknown[] = []) => {
+      mockFetchVatDeclarationStatus.mockResolvedValue(NOT_CONNECTED)
+      const double = createTableMockSupabase({
+        company_settings: { data: { org_number: '556000-0000', entity_type: 'aktiebolag' } },
+        fiscal_periods: { data: [] },
+        skatteverket_tokens: { data: tokens },
+        company_members: membersOf(tokens),
+        profiles: { data: { full_name: 'Anna Admin' } },
+        ...tables,
+      })
+      const answer = vatStatus.execute(
+        { period_type: 'quarterly', year: 2026, period: 3 }, 'company-1', 'user-1', double.supabase as never, { type: 'api_key' },
+      ) as Promise<OnRecord & Record<string, unknown>>
+      return { answer, ...double }
+    }
+    const state = (value: Record<string, unknown>) => ({ data: { value: JSON.stringify(value) } })
 
-  it('says "your own" when the read ran on the caller\'s own login', async () => {
-    const error = await statusRefusal([row('user-2'), row('user-1')])
-    expect(error.message_en).toMatch(/^This read uses your own Skatteverket BankID login/)
-  })
+    it('answers the filing on record with its kvittens, and that Skatteverket was not asked', async () => {
+      const { answer, findCalls } = vatRead({ deadlines: { data: [filedQuarter()] } })
+      const result = await answer
 
-  it('says no session serves the reads when no member has connected', async () => {
-    const error = await statusRefusal([])
-    expect(error.message_en).toMatch(/^No live Skatteverket session serves this company's reads/)
-    expect(error.remediation?.tool).toBe('gnubok_connect_skatteverket')
+      expect(result).toMatchObject({
+        redovisare: '165560000000',
+        redovisningsperiod: '202609',
+        skatteverket_read: 'not_connected',
+        accounted_record: {
+          filing: { filed_on: '2026-11-10', source: 'skatteverket', reference: 'KV-1' },
+          waiting_for_signature: null,
+        },
+        next: CONNECT,
+      })
+      expect(result.note).toMatch(/^Skatteverket was not asked: No live Skatteverket session/)
+      expect(result.note).toContain('on record as filed on 2026-11-10, confirmed by a Skatteverket kvittens')
+      expect(findCalls('extension_data', 'eq')).toContainEqual(['key', 'submission_202609'])
+      expect(findCalls('deadlines', 'eq')).toContainEqual(['company_id', 'company-1'])
+    })
+
+    // null under submitted otherwise means "nothing on file at Skatteverket",
+    // and an agent that reads it so files the period a second time. The keys
+    // stay (output-required-keys.test.ts): the reason stands before them.
+    it('says submitted and decided are null because Skatteverket was not asked, before the nulls', async () => {
+      for (const deadlines of [[filedQuarter()], []]) {
+        const result = await vatRead({ deadlines: { data: deadlines } }).answer
+        expect(result).toMatchObject({ submitted: null, decided: null })
+        expect(result.note).toContain('submitted and decided are null for that reason, not because nothing is on file there')
+        const keys = Object.keys(result)
+        expect(keys.indexOf('skatteverket_read')).toBeLessThan(keys.indexOf('submitted'))
+        expect(keys.indexOf('note')).toBeLessThan(keys.indexOf('submitted'))
+      }
+      const { properties } = vatStatus.outputSchema as { properties: Record<string, { description: string }> }
+      expect(properties.submitted.description).toContain('or not asked (see note)')
+    })
+
+    it('nothing on record is not "not filed"', async () => {
+      const result = await vatRead({ deadlines: { data: [filedQuarter({ tax_period: '2026-Q2' })] } }).answer
+      expect(result.accounted_record).toEqual({ filing: null, waiting_for_signature: null })
+      expect(result.note).toContain('No filing of the period is on record here. That does not mean it is not filed at Skatteverket')
+    })
+
+    it('a filing a person marked is said as that', async () => {
+      const result = await vatRead({ deadlines: { data: [filedQuarter({ status: 'submitted', notes: null })] } }).answer
+      expect(result.accounted_record.filing).toEqual({ filed_on: '2026-11-10', source: 'manual', reference: null })
+      expect(result.note).toContain('recorded in Accounted without a Skatteverket kvittens')
+    })
+
+    it('a signed state answers when the calendar holds no record of it', async () => {
+      const result = await vatRead({
+        deadlines: { data: [] },
+        extension_data: state({ status: 'signed', kvittensnummer: 'KV-2', filedAt: '2026-11-10T09:00:00.000Z' }),
+      }).answer
+      expect(result.accounted_record.filing).toEqual({ filed_on: '2026-11-10', source: 'skatteverket', reference: 'KV-2' })
+    })
+
+    it('a declaration locked for signing waits, over a filed period too, until its own kvittens is on record', async () => {
+      const locked = (kvittenserAtLock: string[]) =>
+        state({
+          status: 'draft_locked',
+          signeringsLank: 'https://skv.test/sign',
+          lockedAt: '2026-11-20T09:00:00.000Z',
+          updatedAt: '2026-11-20T09:00:00.000Z',
+          kvittenserAtLock,
+        })
+      const waiting = { signing_url: 'https://skv.test/sign', locked_at: '2026-11-20T09:00:00.000Z' }
+
+      const first = await vatRead({ deadlines: { data: [] }, extension_data: locked([]) }).answer
+      expect(first.accounted_record).toEqual({ filing: null, waiting_for_signature: waiting })
+      expect(first.note).toContain('It may have been signed since: ask the user before sending them to signing_url')
+
+      // A correction: the kvittens on record is the one it corrects.
+      const correction = await vatRead({ deadlines: { data: [filedQuarter()] }, extension_data: locked(['KV-1']) }).answer
+      expect(correction.accounted_record).toMatchObject({ filing: { reference: 'KV-1' }, waiting_for_signature: waiting })
+
+      // Signed: the kvittens on record came after the lock.
+      const signed = await vatRead({ deadlines: { data: [filedQuarter()] }, extension_data: locked([]) }).answer
+      expect(signed.accounted_record).toMatchObject({ filing: { reference: 'KV-1' }, waiting_for_signature: null })
+    })
+
+    it('names the member whose connection the read ran on, and says "your own" only when it was', async () => {
+      const other = await vatRead({}, [row('user-2')]).answer
+      expect(other.note).toContain('made by Anna Admin, another member of the company')
+      expect(other.note).not.toMatch(/your own/i)
+
+      const own = await vatRead({}, [row('user-2'), row('user-1')]).answer
+      expect(own.note).toMatch(/^Skatteverket was not asked: This read uses your own Skatteverket BankID login/)
+    })
+
+    it('a record that cannot be read is refused as before, never answered as nothing on record', async () => {
+      for (const table of ['deadlines', 'extension_data']) {
+        const { answer } = vatRead({ [table]: { data: null, error: { message: 'timeout' } } })
+        const thrown = await answer.then(() => null, (err: unknown) => err)
+        const error = toToolError(thrown, { toolName: 'gnubok_vat_declaration_status' }).error
+        expect(error, table).toMatchObject({
+          code: 'SKATTEVERKET_NOT_CONNECTED',
+          retryable: false,
+          remediation: { tool: 'gnubok_connect_skatteverket' },
+        })
+        expect(error.message_en).toContain('Do not retry until the user confirms.')
+        expect(error.message_en).toContain('Meanwhile: gnubok_list_vat_filings needs no connection')
+      }
+      expect(tools.some((t) => t.name === 'gnubok_list_vat_filings')).toBe(true)
+    })
+
+    it('says in its description what it answers without a login', () => {
+      expect(vatStatus.description).toContain("Accounted's own record (skatteverket_read not_connected)")
+    })
   })
 
   // crm#1263: the receipts were read on the caller's own token only, so a
   // member who never connected was told NOT_CONNECTED for a connected company.
-  const agiStatusRead = (tokens: unknown[]) => {
-    mockResolveArbetsgivare.mockResolvedValue('165560000000')
-    const { supabase } = createTableMockSupabase({
-      salary_runs: { data: { id: 'sr-1', period_year: 2026, period_month: 9, agi_generated_at: null, agi_submitted_at: null } },
-      skatteverket_tokens: { data: tokens },
-      company_members: membersOf(tokens),
-      profiles: { data: { full_name: 'Anna Admin' } },
-    })
-    return agiStatus.execute({ salary_run_id: 'sr-1' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' })
-  }
-  const agiStatusRefusal = async (tokens: unknown[]) => {
-    const thrown = await agiStatusRead(tokens).then(() => null, (err: unknown) => err)
-    return toToolError(thrown, { toolName: 'gnubok_agi_status' }).error
-  }
-
-  it('gnubok_agi_status reads the receipts on another member\'s token when the caller has none', async () => {
-    mockKvittenser.mockResolvedValue({ ok: true, data: { kvittenser: [{ uuidKvittens: 'kv-1' }] } })
-
-    const result = (await agiStatusRead([row('user-2')])) as { kvittenser: unknown; kvittens_read: string }
-
-    expect(mockKvittenser).toHaveBeenCalledTimes(1)
-    // The token that serves the read is the connected member's ...
-    expect(mockKvittenser.mock.calls[0][0]).toMatchObject({ mode: 'user', userId: 'user-2', companyId: 'company-1' })
-    // ... and the audit row names the caller who asked.
-    expect(mockKvittenser.mock.calls[0][3]).toEqual({ companyId: 'company-1', userId: 'user-1' })
-    expect(result.kvittenser).toEqual([{ uuidKvittens: 'kv-1' }])
-    expect(result.kvittens_read).toBe('ok')
-  })
-
-  it('gnubok_agi_status prefers the caller\'s own token when they have one', async () => {
-    mockKvittenser.mockResolvedValue({ ok: true, data: { kvittenser: [] } })
-
-    await agiStatusRead([row('user-2'), row('user-1')])
-
-    expect(mockKvittenser.mock.calls[0][0]).toMatchObject({ mode: 'user', userId: 'user-1', companyId: 'company-1' })
-  })
-
-  it('gnubok_agi_status never reads on a session flagged for reconsent, and names whose it is', async () => {
-    const error = await agiStatusRefusal([{ ...row('user-2'), status: 'needs_reconsent' }])
-
-    expect(mockKvittenser).not.toHaveBeenCalled()
-    expect(error).toMatchObject({ code: 'SKATTEVERKET_NOT_CONNECTED', retryable: false, remediation: { tool: 'gnubok_connect_skatteverket' } })
-    expect(error.message_en).toContain('made by Anna Admin, another member of the company')
-  })
-
-  it('gnubok_agi_status makes no Skatteverket call when no member is connected', async () => {
-    const error = await agiStatusRefusal([])
-
-    expect(mockKvittenser).not.toHaveBeenCalled()
-    expect(error).toMatchObject({ code: 'SKATTEVERKET_NOT_CONNECTED', retryable: false, remediation: { tool: 'gnubok_connect_skatteverket' } })
-    expect(error.message_en).toMatch(/^No live Skatteverket session serves this company's reads/)
-  })
-
-  it('gnubok_agi_status names the member whose session expired during the read', async () => {
-    mockKvittenser.mockRejectedValue(new SkatteverketAuthError('Sessionen har gått ut. Logga in med BankID igen.', 'SESSION_EXPIRED'))
-
-    const error = await agiStatusRefusal([row('user-2')])
-
-    expect(error).toMatchObject({ code: 'SKATTEVERKET_NOT_CONNECTED', retryable: false, remediation: { tool: 'gnubok_connect_skatteverket' } })
-    expect(error.message_en).toContain('made by Anna Admin, another member of the company')
-    expect(error.message_en).not.toMatch(/your own/i)
-    // Only a person can connect: the refusal also names the read that works
-    // without the login, with the run it was asked about.
-    expect(error.message_en).toContain('Meanwhile: gnubok_get_salary_run with salary_run_id sr-1 needs no connection')
-    expect(tools.some((t) => t.name === 'gnubok_get_salary_run')).toBe(true)
-  })
-
-  // Replays the 281 gnubok_vat_declaration_status refusals of 2026-10-29..
-  // 11-12: 36 in 100 went on to a call that answered whether
-  // the period was filed. Connecting is the user's step, so the refusal now
-  // also names the agent's own next call, and the description says up front
-  // that this is a live read.
-  it('gnubok_vat_declaration_status names the local record that needs no connection', async () => {
-    for (const tokens of [[], [row('user-1')], [row('user-2')]]) {
-      const error = await statusRefusal(tokens)
-      expect(error.code).toBe('SKATTEVERKET_NOT_CONNECTED')
-      expect(error.message_en).toContain('Do not retry until the user confirms.')
-      expect(error.message_en).toContain('Meanwhile: gnubok_list_vat_filings needs no connection')
-      expect(error.message_en).toContain('not what Skatteverket holds')
+  describe('gnubok_agi_status', () => {
+    const agiStatusRead = (tokens: unknown[], run: Record<string, unknown> = {}) => {
+      mockResolveArbetsgivare.mockResolvedValue('165560000000')
+      const { supabase } = createTableMockSupabase({
+        salary_runs: {
+          data: { id: 'sr-1', period_year: 2026, period_month: 9, agi_generated_at: null, agi_submitted_at: null, ...run },
+        },
+        skatteverket_tokens: { data: tokens },
+        company_members: membersOf(tokens),
+        profiles: { data: { full_name: 'Anna Admin' } },
+      })
+      return agiStatus.execute(
+        { salary_run_id: 'sr-1' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' },
+      ) as Promise<{ filing_state: string; kvittenser: unknown; kvittens_read: string; note: string; next: unknown }>
     }
-    expect(tools.some((t) => t.name === 'gnubok_list_vat_filings')).toBe(true)
-    expect(vatStatus.description).toContain('needs a Skatteverket connection')
-    expect(vatStatus.description).toContain('gnubok_list_vat_filings')
+
+    it("reads the receipts on another member's token when the caller has none", async () => {
+      mockKvittenser.mockResolvedValue({ ok: true, data: { kvittenser: [{ uuidKvittens: 'kv-1' }] } })
+
+      const result = await agiStatusRead([row('user-2')])
+
+      expect(mockKvittenser).toHaveBeenCalledTimes(1)
+      // The token that serves the read is the connected member's ...
+      expect(mockKvittenser.mock.calls[0][0]).toMatchObject({ mode: 'user', userId: 'user-2', companyId: 'company-1' })
+      // ... and the audit row names the caller who asked.
+      expect(mockKvittenser.mock.calls[0][3]).toEqual({ companyId: 'company-1', userId: 'user-1' })
+      expect(result.kvittenser).toEqual([{ uuidKvittens: 'kv-1' }])
+      expect(result.kvittens_read).toBe('ok')
+    })
+
+    it("prefers the caller's own token when they have one", async () => {
+      mockKvittenser.mockResolvedValue({ ok: true, data: { kvittenser: [] } })
+
+      await agiStatusRead([row('user-2'), row('user-1')])
+
+      expect(mockKvittenser.mock.calls[0][0]).toMatchObject({ mode: 'user', userId: 'user-1', companyId: 'company-1' })
+    })
+
+    it('makes no Skatteverket call when no member is connected, and answers the record', async () => {
+      const result = await agiStatusRead([], { agi_generated_at: '2026-10-01T10:00:00Z' })
+
+      expect(mockKvittenser).not.toHaveBeenCalled()
+      expect(result).toMatchObject({ filing_state: 'generated', kvittenser: null, kvittens_read: 'not_connected', next: CONNECT })
+      expect(result.note).toMatch(/^Skatteverket was not asked: No live Skatteverket session serves this company's reads/)
+      expect(result.note).toContain('does not mean the AGI is not filed at Skatteverket')
+    })
+
+    it('a filed run is answered as filed without any login', async () => {
+      const result = await agiStatusRead([], {
+        agi_generated_at: '2026-10-01T10:00:00Z',
+        agi_submitted_at: '2026-10-08T09:00:00Z',
+      })
+      expect(result).toMatchObject({ filing_state: 'signed', kvittens_read: 'not_connected' })
+      expect(result.note).toContain('on record as filed, confirmed by a Skatteverket kvittens')
+      expect(result.note).not.toContain('does not mean')
+    })
+
+    it('never reads on a session flagged for reconsent, and names whose it is', async () => {
+      const result = await agiStatusRead([{ ...row('user-2'), status: 'needs_reconsent' }])
+
+      expect(mockKvittenser).not.toHaveBeenCalled()
+      expect(result.kvittens_read).toBe('not_connected')
+      expect(result.note).toContain('made by Anna Admin, another member of the company')
+    })
+
+    it('a session that dies during the read answers the same, naming the member', async () => {
+      mockKvittenser.mockRejectedValue(new SkatteverketAuthError('Sessionen har gått ut. Logga in med BankID igen.', 'SESSION_EXPIRED'))
+
+      const result = await agiStatusRead([row('user-2')])
+
+      expect(result).toMatchObject({ filing_state: 'none', kvittenser: null, kvittens_read: 'not_connected', next: CONNECT })
+      expect(result.note).toContain('made by Anna Admin, another member of the company')
+      expect(result.note).not.toMatch(/your own/i)
+    })
+
+    it('declares the marker', () => {
+      const props = (agiStatus.outputSchema as { properties: Record<string, { enum?: string[]; description?: string }> }).properties
+      expect(props.kvittens_read.enum).toEqual(['ok', 'unavailable', 'not_connected'])
+      expect(props.kvittens_read.description).toContain('does not mean unfiled at Skatteverket')
+    })
   })
 })
 

@@ -11,9 +11,23 @@ export const HANDLED_ELSEWHERE_REASON = 'already_booked'
 /** result_data.reason when the account the proposal would add is in the chart already. */
 export const ACCOUNT_EXISTS_REASON = 'account_exists'
 
-export type HandledElsewhereReason = typeof HANDLED_ELSEWHERE_REASON | typeof ACCOUNT_EXISTS_REASON
+/** result_data.reason when the underlag the proposal would book is booked, or registered as a supplier invoice, already. */
+export const UNDERLAG_BOOKED_REASON = 'underlag_booked'
 
-const REASONS: ReadonlySet<string> = new Set([HANDLED_ELSEWHERE_REASON, ACCOUNT_EXISTS_REASON])
+/** result_data.reason when every row the proposal would link to a verifikat is linked already. */
+export const ROWS_LINKED_REASON = 'already_linked'
+
+/** The words per reason: keys in the `pending` messages. */
+export const HANDLED_ELSEWHERE_TEXT = {
+  [HANDLED_ELSEWHERE_REASON]: { badge: 'badge_handled_elsewhere', detail: 'handled_elsewhere_detail' },
+  [ACCOUNT_EXISTS_REASON]: { badge: 'badge_account_exists', detail: 'account_exists_detail' },
+  [UNDERLAG_BOOKED_REASON]: { badge: 'badge_handled_elsewhere', detail: 'underlag_booked_detail' },
+  [ROWS_LINKED_REASON]: { badge: 'badge_already_linked', detail: 'already_linked_detail' },
+} as const
+
+export type HandledElsewhereReason = keyof typeof HANDLED_ELSEWHERE_TEXT
+
+const REASONS: ReadonlySet<string> = new Set(Object.keys(HANDLED_ELSEWHERE_TEXT))
 
 /** Why the system closed this proposal as handled another way; null for every other proposal. */
 export function handledElsewhereReason(

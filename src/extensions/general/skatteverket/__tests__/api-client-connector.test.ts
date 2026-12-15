@@ -180,6 +180,7 @@ describe('skvRequestWithAuth: connector mode', () => {
     } catch (e) {
       expect((e as SkatteverketAuthError).code).toBe('RATE_LIMITED')
     }
+    expect(global.fetch).toHaveBeenCalledTimes(1)
   })
 
   // A connector key acts only for the companies on its list, and the broker
@@ -199,6 +200,8 @@ describe('skvRequestWithAuth: connector mode', () => {
     expect((thrown as SkatteverketAuthError).code).toBe(code)
     expect((thrown as SkatteverketAuthError).message).toMatch(text)
     expect((thrown as SkatteverketAuthError).message).not.toMatch(/GNUBOK_CONNECTOR_KEY|SKATTEVERKET_APIGW_CLIENT_ID/)
+    // The broker's own limit is no throttle of Skatteverket's: the read is not sent again.
+    expect(global.fetch).toHaveBeenCalledTimes(1)
   })
 
   it('still maps an upstream SKV body passed through the proxy with the normal rules', async () => {

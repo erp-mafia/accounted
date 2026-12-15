@@ -319,7 +319,13 @@ export async function agiGetKvittenser(
   return { ok: true, status: response.status, data }
 }
 
-/** POST /arbetsgivare/{x}/redovisningsperioder/{y}/lasUpp (hantera API). */
+/**
+ * POST /arbetsgivare/{x}/redovisningsperioder/{y}/lasUpp (hantera API).
+ *
+ * Names its Content-Type although it has no body: without it this service
+ * answers 400 "Required header 'Content-Type' not specified". The body-less
+ * POST /skapaGranskningsunderlag (inlämning API) is accepted without one.
+ */
 export async function agiLasUppPeriod(
   supabase: SupabaseClient,
   userId: string,
@@ -335,7 +341,7 @@ export async function agiLasUppPeriod(
     `${periodPath(arbetsgivare, period)}/lasUpp`,
     { endpoint: 'agi/lasUpp', ...periodScope(arbetsgivare, period) },
     undefined,
-    { baseUrl: getHanteraBaseUrl() },
+    { baseUrl: getHanteraBaseUrl(), contentType: 'application/json' },
   )
   if (!response.ok) {
     const { error, body } = await readErrorBody(response)

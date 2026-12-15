@@ -10,6 +10,7 @@
  * (approved in /pending, or before a reload) showed nothing there, so nobody
  * was prompted to sign and the filing never reached Skatteverket (crm#1478).
  */
+import { skvInstant } from '@/lib/skatteverket/inlamnat'
 
 export interface AwaitingSignature {
   /** Skatteverket's BankID signing page for the locked declaration. */
@@ -47,6 +48,20 @@ function readState(raw: unknown): Record<string, unknown> | null {
 }
 
 const isoOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null)
+
+/**
+ * The filing of a signed declaration, as the kvittens cron stored it, else
+ * null. Both facts can be missing on a state stored before they were read.
+ */
+export function signedFilingOf(raw: unknown): { kvittensnummer: string | null; filedAt: string | null } | null {
+  const state = readState(raw)
+  if (!state || state.status !== 'signed') return null
+  const { kvittensnummer, filedAt } = state
+  return {
+    kvittensnummer: typeof kvittensnummer === 'string' && kvittensnummer ? kvittensnummer : null,
+    filedAt: skvInstant(filedAt),
+  }
+}
 
 /** The period's signing link while its declaration waits for a signature, else null. */
 export function awaitingSignatureOf(raw: unknown): AwaitingSignature | null {

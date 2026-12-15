@@ -40,6 +40,7 @@ import {
 } from '../lib/api-client'
 import { __resetSystemTokenCacheForTests } from '../lib/system-auth/token-provider'
 import { getOmbudRoleDescriptions, listOmbudGrants } from '../lib/ombud-client'
+import { agiLasUppPeriod, agiSkapaGranskningsunderlag } from '../lib/agi-client'
 
 const fakeSupabase = {} as unknown as Parameters<typeof skvRequest>[0]
 
@@ -321,7 +322,9 @@ describe('skvRequest: error mapping', () => {
   })
 
   it('maps 429 → RATE_LIMITED (new behavior)', async () => {
-    mockFetchStatus(429)
+    // A wait this long is not waited out, so the read is refused at once; the
+    // one retry of a shorter one is pinned in transport-audit.test.ts.
+    mockFetchStatus(429, '', { 'Retry-After': '60' })
     try {
       await skvRequest(fakeSupabase, 'user-1', 'comp-1', 'GET', '/x', AUDIT)
       expect.fail('expected throw')
@@ -560,7 +563,7 @@ describe('skvRequestWithAuth: system mode', () => {
   // other services never asked for it on a GET, and Skatteverket warns that
   // headers outside a service's list can block a call, so only the register
   // gets it.
-  describe('Content-Type on a body-less GET', () => {
+  describe('Content-Type on a body-less call', () => {
     const headersOfLastCall = () =>
       ((global.fetch as ReturnType<typeof vi.fn>).mock.calls.at(-1)![1] as RequestInit).headers as Record<string, string>
 
@@ -571,6 +574,24 @@ describe('skvRequestWithAuth: system mode', () => {
       mockFetchStatus(200, '[]')
       await listOmbudGrants({}, 'ombud_register')
       expect(headersOfLastCall()).toMatchObject({ Accept: 'application/json', 'Content-Type': 'application/json' })
+    })
+
+    // Skatteverket answered the unlock 400 "Required header 'Content-Type'
+    // not specified" (production, 2026-12-14), so "Lås upp" never worked.
+    it('the AGI unlock (POST lasUpp) names Content-Type: application/json, with no body', async () => {
+      mockFetchStatus(200, '{}')
+      await agiLasUppPeriod(fakeSupabase, 'user-1', 'comp-1', '165560000000', '202606')
+      const [url, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls.at(-1)! as [string, RequestInit]
+      expect(url).toMatch(/\/arbetsgivare\/165560000000\/redovisningsperioder\/202606\/lasUpp$/)
+      expect(init.method).toBe('POST')
+      expect(init.body).toBeUndefined()
+      expect(headersOfLastCall()).toMatchObject({ 'Content-Type': 'application/json' })
+    })
+
+    it('the AGI signing link (POST skapaGranskningsunderlag), accepted without one, still carries none', async () => {
+      mockFetchStatus(200, '{"link":"https://skv.test/agi","tillstand":"LOCKED_FOR_SIGNING"}')
+      await agiSkapaGranskningsunderlag(fakeSupabase, 'user-1', 'comp-1', '165560000000', '202606')
+      expect(headersOfLastCall()).not.toHaveProperty('Content-Type')
     })
 
     it('a GET on the other services still carries none', async () => {

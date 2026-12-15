@@ -35,6 +35,11 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Skatteverket: status reads that answer what is known (2026-12)
+
+- **New: \`decided_read\` on \`GET /skatteverket/vat-declarations\`** (2026-12-16), optional. The read asks Skatteverket for the filing first and the beslut second. When the filing is on file and the beslut cannot be read, the answer is now \`200\` with the filing, \`decided: null\` and \`decided_read: "unavailable"\`, where it was an error: \`decided\` is then unknown, so read it again with \`state=decided\`. With nothing on file the whole read still fails. The MCP tool \`gnubok_vat_declaration_status\` answers the same way.
+- **Changed: the MCP tools \`gnubok_vat_declaration_status\` and \`gnubok_agi_status\` answer without a live Skatteverket login** (2026-12-16), where they answered \`SKATTEVERKET_NOT_CONNECTED\`. The answer is Accounted's own record, marked \`skatteverket_read: "not_connected"\` and \`kvittens_read: "not_connected"\`, with a note and how to connect in \`next\`. Nothing on record there does not mean nothing is filed at Skatteverket. The REST read still answers \`SKATTEVERKET_NOT_CONNECTED\`.
+
 ### Company lookup: SNI 2025 codes (2026-12)
 
 - **Fix: \`sni_codes\` lists the company's SNI 2025 codes** (2026-12-14). \`POST /companies/{companyId}/company-lookup\` and the MCP tool \`gnubok_lookup_company\` read only the SNI 2007 codes from the register, so a company that changed its codes after SNI 2025 replaced SNI 2007 got its old ones back. \`sni_codes\` now holds the SNI 2025 codes in the register's rank order, and the SNI 2007 codes only for a company the register lists no SNI 2025 code for. The shape is unchanged; the API version date is unchanged.
