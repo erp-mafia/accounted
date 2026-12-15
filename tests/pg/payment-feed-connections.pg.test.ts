@@ -5,12 +5,12 @@ import { getPool, runAsServiceRole, withUserContext } from '@/tests/pg/setup'
 
 /**
  * pg-real coverage for the payment feeds migrations:
- *   - 20261214190000_payment_feed_connections.sql: members read, never write;
+ *   - 20261214205500_payment_feed_connections.sql: members read, never write;
  *     the connection handle is withheld from members; one live connection per
  *     merchant; status, end time and handle stay consistent; the feeds and
  *     the jsonb columns hold their shapes;
- *   - 20261214190100_webshop_payouts_payment_feed_platforms.sql and its
- *     validation (20261214190200): webshop_payouts takes a payment feed's
+ *   - 20261214205600_webshop_payouts_payment_feed_platforms.sql and its
+ *     validation (20261214205700): webshop_payouts takes a payment feed's
  *     platforms, still refuses a platform nobody writes, and is validated.
  */
 

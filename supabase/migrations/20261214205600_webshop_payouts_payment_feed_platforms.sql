@@ -10,7 +10,7 @@
 -- and none of them writes orders.
 --
 -- Added NOT VALID, so this migration reads no row under its ACCESS EXCLUSIVE
--- lock and binds every new and changed row at once; 20261214190200 validates
+-- lock and binds every new and changed row at once; 20261214205700 validates
 -- it in a transaction of its own.
 --
 -- pg-test: tests/pg/payment-feed-connections.pg.test.ts
