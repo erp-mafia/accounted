@@ -45,6 +45,15 @@ export const FIXABLE_REFUSALS: Readonly<Record<string, FixableRefusal>> = {
   // the pay has not left, and the approval is sent again with this code in
   // acknowledged_warnings (lib/operations/salary-run-bank-payment.ts).
   SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED: { operationTypes: ['prepare_salary_payment_orders'] },
+  // book_salary_run: no fiscal year covers the run's payment date (next
+  // year's first run, approved before that year is created). The walk
+  // answers it after reads only (bookingPeriodRefusal in
+  // lib/salary/book-run.ts), before the run's status moves, before the
+  // booking claim and before any verifikat. The person creates the year
+  // under Räkenskapsår, and the same proposal is right. The approvals page
+  // words it for a salary run: another operation type listed here needs
+  // its own words there.
+  NO_OPEN_PERIOD_FOR_DATE: { operationTypes: ['book_salary_run'], fixHref: '/settings/fiscal-years' },
   // The Skatteverket filings and skattekonto bookings: the person's BankID
   // session with Skatteverket is missing or has run out (they last about ten
   // hours). Answered before anything is sent or booked, and already kept

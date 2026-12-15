@@ -833,6 +833,51 @@ describe('commitPendingOperation: book_salary_run', () => {
     expect(updates.some((args) => (args[0] as { status?: string }).status === 'rejected')).toBe(false)
   })
 
+  // Next year's first run, approved before that year exists: the walk refuses
+  // before anything moves (bookingPeriodRefusal). The app's single approval
+  // used to close the proposal; the person now creates the year and approves
+  // the same proposal again (fixable-refusals.ts).
+  it("keeps the proposal for the app's single approval on 400 NO_OPEN_PERIOD_FOR_DATE, so it is approved again once the fiscal year exists", async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: null, error: null }) // back to pending
+    mockAdvanceAndBook.mockResolvedValue({ ok: false, code: 'NO_OPEN_PERIOD_FOR_DATE', details: { date: '2027-01-25' } })
+
+    const op = makePendingOp({ operation_type: 'book_salary_run', risk_level: 'high', params: { salary_run_id: 'run-1' } })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op, {
+      commitMethod: 'user_accept',
+      keepFixableRefusals: true,
+    })
+
+    expect(result).toMatchObject({
+      status: 'failed',
+      operation_status: 'pending',
+      http_status: 400,
+      code: 'NO_OPEN_PERIOD_FOR_DATE',
+    })
+    expect(result.error).toMatch(/Skapa eller öppna räkenskapsåret först/)
+    expect(findCalls('pending_operations', 'update').map(([row]) => (row as { status?: string }).status)).toEqual([
+      'committing',
+      'pending',
+    ])
+  })
+
+  it('still closes it for an agent, which stages the booking again once the fiscal year exists', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: null, error: null }) // closed as failed
+    mockAdvanceAndBook.mockResolvedValue({ ok: false, code: 'NO_OPEN_PERIOD_FOR_DATE', details: { date: '2027-01-25' } })
+
+    const op = makePendingOp({ operation_type: 'book_salary_run', risk_level: 'high', params: { salary_run_id: 'run-1' } })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op, { commitMethod: 'api_key' })
+
+    expect(result).toMatchObject({ status: 'failed', operation_status: 'rejected', http_status: 400, code: 'NO_OPEN_PERIOD_FOR_DATE' })
+    expect(findCalls('pending_operations', 'update').map(([row]) => (row as { status?: string }).status)).toEqual([
+      'committing',
+      'rejected',
+    ])
+  })
+
   it('answers 409 with the vouchers to reverse when the run has posted vouchers that do not match', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim

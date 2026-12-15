@@ -1920,6 +1920,8 @@
     "refusal_fix_filing_personnummer": "Approving a filing needs BankID linked to your Accounted login. Link BankID under Security, then approve the proposal again.",
     "refusal_fix_filing_signer": "The person who signs the certificate of adoption, a board member or the managing director, approves the filing themselves, signed in to Accounted.",
     "refusal_fix_security_link": "Security",
+    "refusal_fix_salary_fiscal_year": "No fiscal year covers the salary run's payment date. Create the fiscal year under Fiscal years, then approve the proposal.",
+    "refusal_fix_fiscal_years_link": "Fiscal years",
     "empty_pending_title": "All clear.",
     "empty_committed_title": "No approved proposals",
     "empty_rejected_title": "No rejected proposals",
