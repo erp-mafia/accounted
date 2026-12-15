@@ -13,6 +13,7 @@ describe('bankLogoUrl', () => {
       ['Nordea', 'nordea'],
       ['Nordea Corporate', 'nordea'],
       ['Svea Bank', 'svea'],
+      ['Svea', 'svea'],
       ['Länsförsäkringar Bank', 'lansforsakringar'],
       ['Revolut', 'revolut'],
       ['Wise', 'wise'],
