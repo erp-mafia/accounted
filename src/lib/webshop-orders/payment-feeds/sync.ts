@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { PAYMENT_FEEDS_MAX_WINDOW_DAYS, type PaymentFeedPayout } from '@accounted/connect-contract'
+import { lockDateFloorOf } from '@/lib/bookkeeping/accruals/service'
 import { connectionFailureHealth, type ConnectionFailure } from '@/lib/connect/instance/failure-health'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { isSaneDateString } from '@/lib/invariants'
@@ -45,7 +46,10 @@ import { connectionAccounts, connectionFeeds, type PaymentFeedAccountRow, type P
  *      the same import as the upload.
  *
  * Each feed is read in windows of at most PAYMENT_FEEDS_MAX_WINDOW_DAYS days
- * from its first day through today. What has been read is kept per feed as
+ * from its first day through today. The first day is the one a person chose
+ * (else the day the connection was made), and never a day on or before the
+ * company's lock date: nothing dated there can be booked, so it is not read,
+ * as the Stripe feed does not read it either. What has been read is kept per feed as
  * the first day it started from and the last day read through; the next run
  * starts OVERLAP_DAYS before that day, because providers report late. A row
  * read again is found by its stored key and skipped, a payout read again is
@@ -285,6 +289,22 @@ async function rowOwner(admin: SupabaseClient, connection: Pick<PaymentFeedConne
   return (firstOwner as { user_id: string } | null)?.user_id ?? null
 }
 
+/**
+ * The first day the company's lock date leaves open (lockDateFloorOf), or
+ * null without a lock date. No feed is read before it.
+ */
+async function firstBookableDay(admin: SupabaseClient, companyId: string): Promise<string | null> {
+  const { data, error } = await admin
+    .from('company_settings')
+    .select('bookkeeping_locked_through')
+    .eq('company_id', companyId)
+    .maybeSingle()
+  // A failed read is not "no lock date".
+  if (error) throw new StoreFailure(`company lock date read failed: ${error.message}`)
+  const lockedThrough = (data as { bookkeeping_locked_through?: string | null } | null)?.bookkeeping_locked_through
+  return typeof lockedThrough === 'string' && isSaneDateString(lockedThrough) ? lockDateFloorOf(lockedThrough) : null
+}
+
 interface CashAccountBinding {
   id: string
   currency: string
@@ -412,6 +432,9 @@ export async function syncPaymentFeedConnection(
     }
     const userId = await rowOwner(admin, connection)
     if (!userId) throw new PaymentFeedsConnectError('No member owns the rows', { code: PAYMENT_FEED_NO_OWNER, retryable: false })
+    const bookableFrom = await firstBookableDay(admin, companyId)
+    /** A feed's first day: the chosen one, held to the first day the lock date leaves open. */
+    const heldToLock = (day: string): string => (bookableFrom !== null && bookableFrom > day ? bookableFrom : day)
 
     if (feeds.includes('transactions')) {
       const archive = options.archive ?? (await import('./archive')).archivePaymentFeedPages
@@ -427,7 +450,7 @@ export async function syncPaymentFeedConnection(
           continue
         }
         result.transactions.accounts += 1
-        const firstDay = setting.sync_from ?? connectedDay
+        const firstDay = heldToLock(setting.sync_from ?? connectedDay)
         const stored = cursors.transactions.find((entry) => entry.ref === account.ref) ?? null
         try {
           for (const window of feedWindows(feedStartDay(firstDay, stored), today)) {
@@ -503,7 +526,7 @@ export async function syncPaymentFeedConnection(
     }
 
     if (feeds.includes('payouts') && !result.stoppedEarly) {
-      const firstDay = settings.payouts_from ?? connectedDay
+      const firstDay = heldToLock(settings.payouts_from ?? connectedDay)
       const context = { provider: connection.provider, merchantRef: connection.merchant_ref }
       const issues = new Set<string>()
       const readReport = async (payout: PaymentFeedPayout): Promise<void> => {

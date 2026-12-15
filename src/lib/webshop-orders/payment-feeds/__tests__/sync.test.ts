@@ -351,6 +351,75 @@ describe('transactions', () => {
   })
 })
 
+describe('the company lock date', () => {
+  const lockThrough = (day: string | null) => {
+    db.tables.company_settings = [{ company_id: COMPANY, bookkeeping_locked_through: day }]
+  }
+  const withPayouts = () => {
+    stored().provider = 'kustom'
+    stored().feeds = ['transactions', 'payouts']
+    stored().settings = { accounts: [{ ref: 'acc-sek', cash_account_id: CASH_SEK, sync_from: '2026-12-01' }], payouts_from: '2026-11-20' }
+  }
+  const answer = (call: Call) => (call.path === '/payouts' ? payoutsAnswer([]) : transactionsAnswer([]))
+
+  it('reads neither feed on or before it: the first day is the day after the lock date', async () => {
+    withPayouts()
+    lockThrough('2026-12-05')
+    const { calls, deps } = connect(answer)
+    await run(deps)
+    expect(calls.map((call) => [call.path, call.body.dateFrom, call.body.dateTo])).toEqual([
+      ['/transactions', '2026-12-06', TODAY],
+      ['/payouts', '2026-12-06', TODAY],
+    ])
+    expect(stored().cursors).toMatchObject({
+      transactions: [{ ref: 'acc-sek', from: '2026-12-06', through: TODAY }],
+      payouts: { from: '2026-12-06', through: TODAY },
+    })
+  })
+
+  it('leaves a first day after the lock date as chosen, and reads as before without a lock date', async () => {
+    withPayouts()
+    lockThrough('2026-11-25')
+    const locked = connect(answer)
+    await run(locked.deps)
+    expect(locked.calls.map((call) => call.body.dateFrom)).toEqual(['2026-12-01', '2026-11-26'])
+
+    stored().cursors = {}
+    stored().lease_until = new Date(0).toISOString()
+    lockThrough(null)
+    const open = connect(answer)
+    await run(open.deps)
+    expect(open.calls.map((call) => call.body.dateFrom)).toEqual(['2026-12-01', '2026-11-20'])
+  })
+
+  it('reads nothing while the lock date covers today, and keeps what it had read', async () => {
+    withPayouts()
+    stored().cursors = { transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: '2026-12-10' }], payouts: { from: '2026-11-20', through: '2026-12-10' } }
+    lockThrough(TODAY)
+    const { calls, deps } = connect(answer)
+    expect(await run(deps)).toMatchObject({ status: 'synced' })
+    expect(calls).toEqual([])
+    expect(stored().cursors).toMatchObject({
+      transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: '2026-12-10' }],
+      payouts: { from: '2026-11-20', through: '2026-12-10' },
+    })
+  })
+
+  it('reads the days a lock date moved back has opened again', async () => {
+    lockThrough('2026-12-05')
+    const first = connect(() => transactionsAnswer([]))
+    await run(first.deps)
+    expect(first.calls.map((call) => call.body.dateFrom)).toEqual(['2026-12-06'])
+
+    stored().lease_until = new Date(0).toISOString()
+    lockThrough('2026-12-02')
+    const reopened = connect(() => transactionsAnswer([]))
+    await run(reopened.deps)
+    expect(reopened.calls.map((call) => call.body.dateFrom)).toEqual(['2026-12-03'])
+    expect(stored().cursors).toMatchObject({ transactions: [{ ref: 'acc-sek', from: '2026-12-03', through: TODAY }] })
+  })
+})
+
 describe('failures', () => {
   it('waits for a person to connect again when the provider refuses the stored credentials', async () => {
     const { deps } = connect(() => refusal('CONNECTOR_PAYMENT_FEEDS_RECONNECT_REQUIRED', 409, false))
