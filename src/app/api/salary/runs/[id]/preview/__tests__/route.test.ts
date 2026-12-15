@@ -204,6 +204,52 @@ describe('GET /api/salary/runs/[id]/preview', () => {
     expect(data.pensionEntry).toBeNull()
   })
 
+  // Next year's first run, prepared before that year exists: the
+  // remeasurement has no fiscal year to read the booked liability in. That
+  // is the person's to fix (create the year), so a 400 that says so, not a
+  // 500 (prod 2026-12-14).
+  const REMEASURE_RUN = {
+    ...CALCULATED_RUN,
+    status: 'draft',
+    period_year: 2027,
+    period_month: 1,
+    payment_date: '2027-01-25',
+    calculation_params: { ...CALCULATED_RUN.calculation_params, salary_vacation_liability_method: 'remeasure' },
+  }
+
+  it('answers 400 NO_OPEN_PERIOD_FOR_DATE, saying to create the fiscal year, for a remeasure run whose payment date no fiscal year covers', async () => {
+    enqueue({ data: REMEASURE_RUN }) // salary_runs
+    enqueue({ data: [EMPLOYEE_ROW] }) // salary_run_employees
+    enqueue({ data: null }) // fiscal_periods: none covers 2027-01-25
+
+    const response = await GET(
+      createMockRequest('/api/salary/runs/run-1/preview'),
+      createMockRouteParams({ id: 'run-1' }),
+    )
+
+    expect(response.status).toBe(400)
+    const { error } = await response.json()
+    expect(error.code).toBe('NO_OPEN_PERIOD_FOR_DATE')
+    expect(error.message).toBe(
+      'Det finns ingen räkenskapsperiod som täcker det valda datumet. Skapa eller öppna räkenskapsåret först.',
+    )
+    expect(error.details).toEqual({ date: '2027-01-25' })
+  })
+
+  it('still answers 500 when the remeasurement cannot read the books', async () => {
+    enqueue({ data: REMEASURE_RUN }) // salary_runs
+    enqueue({ data: [EMPLOYEE_ROW] }) // salary_run_employees
+    enqueue({ data: null, error: { message: 'statement timeout' } }) // fiscal_periods
+
+    const response = await GET(
+      createMockRequest('/api/salary/runs/run-1/preview'),
+      createMockRouteParams({ id: 'run-1' }),
+    )
+
+    // A failed read is no answer about the fiscal year: retrying may work.
+    expect(response.status).toBe(500)
+  })
+
   it('keeps the link target for an entry that has no voucher number yet', async () => {
     enqueue({
       data: { ...CALCULATED_RUN, status: 'booked', salary_entry_id: 'je-1' },

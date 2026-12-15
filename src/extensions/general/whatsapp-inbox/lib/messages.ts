@@ -60,6 +60,7 @@ export const TEMPLATE = {
   m17RateLimitedDay: 'm17_rate_limited_day',
   m18Error: 'm18_error',
   m19NoCompany: 'm19_no_company',
+  m19NoCompanyLink: 'm19_no_company_link',
   m20ReceiptsExpired: 'm20_receipts_expired',
   m21CodeRetry: 'm21_code_retry',
   m22LookupRetry: 'm22_lookup_retry',
@@ -248,6 +249,11 @@ const SV = {
   // the old silent parking.
   m19NoCompany: () =>
     'Jag kunde inte koppla kvittot till något företag. Öppna Accounted och kontrollera WhatsApp-kopplingen under *Inställningar → Kopplingar → WhatsApp*, och skicka sedan kvittot igen.',
+
+  // A company link (a customer with no login) that files nowhere: the member
+  // who made it no longer keeps the books there, or the company is archived.
+  m19NoCompanyLink: () =>
+    'Jag kunde inte ta emot kvittot: ditt nummer är inte längre kopplat till något företag. Be den som skickade länken till dig om en ny, och skicka sedan kvittot igen.',
 
   // Receipts parked behind the company question whose media WhatsApp no
   // longer serves (asked per file, not assumed from an age: #2363 saw a file
@@ -470,6 +476,9 @@ const EN: typeof SV = {
 
   m19NoCompany: () =>
     'I could not assign the receipt to any company. Open Accounted and check the WhatsApp linking under *Settings → Connections → WhatsApp*, then send the receipt again.',
+
+  m19NoCompanyLink: () =>
+    'I could not take the receipt: your number is no longer linked to a company. Ask the person who sent you the link for a new one, then send the receipt again.',
 
   m20ReceiptsExpired: ({ count }: { count: number }) =>
     count > 1

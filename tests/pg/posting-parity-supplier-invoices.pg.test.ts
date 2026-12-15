@@ -61,6 +61,7 @@ import type { OperationContext } from '@/lib/operations/types'
 import type { PendingOperation } from '@/types'
 import { seedCompany } from './fixtures'
 import { getPool } from './setup'
+import { swedishDaysOf } from './swedish-days'
 import type { PgRest } from './postgrest-over-pg'
 
 const shim = vi.hoisted(() => ({ rest: null as PgRest | null }))
@@ -772,7 +773,7 @@ describe('posting port parity, supplier invoices (pg)', () => {
       vi.stubEnv('POSTING_EVENTS', 'off')
       const off = await runFlows()
       vi.stubEnv('POSTING_EVENTS', 'shadow')
-      const shadow = await runFlows()
+      const [shadow, days] = await swedishDaysOf(runFlows)
 
       expect({ dumps: shadow.dumps, register: shadow.register }).toEqual({ dumps: off.dumps, register: off.register })
       expect({ dumps: shadow.dumps, register: shadow.register }).toEqual(JSON.parse(fs.readFileSync(FIXTURE, 'utf8')))
@@ -786,7 +787,7 @@ describe('posting port parity, supplier invoices (pg)', () => {
       const links = await eventLinks(companyId)
       const eventIds = [...new Set(links.map((l) => l.id))]
       expect(eventIds).toHaveLength(FLOWS.reduce((n, f) => n + f.events.length, 0))
-      const today = (await getPool().query<{ d: string }>(`SELECT (now() AT TIME ZONE 'Europe/Stockholm')::date::text AS d`)).rows[0]!.d
+      const today = expect.toBeOneOf(days)
       const operations = new Set<string>()
       for (const [i, flow] of FLOWS.entries()) {
         const posted = shadow.posted[i]!

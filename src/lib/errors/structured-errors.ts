@@ -904,6 +904,16 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
         'Register the payment through the invoice payment or bank match flow, which clears 1510 / 2440 for a carried invoice.',
     },
   },
+  // The button on Bokslut > Kontroll asked for a cut-off that cannot be
+  // prepared as the books stand (not ended, not the cash method, already
+  // posted, nothing to carry, an invoice the cut-off cannot read): the
+  // sentence written where it is refused names why, in both languages.
+  KONTANTMETOD_CUTOFF_REFUSED: {
+    httpStatus: 409,
+    message_sv: 'Kontantmetodens bokslutsavgränsning kan inte förberedas som bokföringen ser ut nu.',
+    message_en: 'The cash method year-end cut-off cannot be prepared as the books stand.',
+    thrown_message_sv: true,
+  },
   // Pre-flight of the cut-off (lib/vat/kontantmetod-cutoff-preflight.ts), at
   // staging and again at approval, before any write.
   KONTANTMETOD_CUTOFF_PERIOD_LOCKED: {
@@ -1174,7 +1184,7 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv:
       'Det finns ingen räkenskapsperiod som täcker det valda datumet. Skapa eller öppna räkenskapsåret först.',
-    message_en: 'No fiscal period covers the selected date.',
+    message_en: 'No fiscal period covers the selected date. Create or open the fiscal year first.',
     remediation: {
       description: 'Create or open the fiscal year that covers the date before retrying.',
       resource: 'Accounted://period/active',
@@ -1377,6 +1387,27 @@ const TRANSACTIONS: Record<string, StructuredErrorEntry> = {
       'Mallens moms är okänd: tidigare bokningar hade moms som inte är 25, 12 eller 6 procent av beloppet. Bokför på kontot med momsen som underlaget anger.',
     message_en:
       "The learned template's VAT is unknown: earlier bookings carried VAT that is not 25, 12 or 6 % of the amount. Book on its account (account_override with a category) with vat_treatment and the document's vat_amount instead of counterparty_template_id.",
+  },
+  TX_CATEGORIZE_REPRESENTATION_NOT_APPLICABLE: {
+    httpStatus: 400,
+    message_sv:
+      'Antalet deltagare gäller bara ett köp i kronor med ett läst svenskt kvitto, bokfört på ett representationskonto med svensk moms. Utländsk moms dras aldrig av: en nota från utlandet bokförs utan antalet deltagare, med momsbehandlingen undantagen (exempt).',
+    message_en:
+      'representation_participants applies only to a purchase in kronor with a Swedish receipt read, booked on a representation account with Swedish VAT. Foreign VAT is never deductible: book a bill from abroad without representation_participants, with vat_treatment "exempt".',
+  },
+  TX_CATEGORIZE_REPRESENTATION_RATE_UNSUPPORTED: {
+    httpStatus: 400,
+    message_sv:
+      'Kvittot visar en momssats som inte är svensk (25, 12 eller 6 %). Utländsk moms dras aldrig av: kontrollera kvittot, och bokför en nota från utlandet utan antalet deltagare, med momsbehandlingen undantagen (exempt).',
+    message_en:
+      'The receipt shows a rate that is not Swedish (25, 12 or 6 %). Foreign VAT is never deductible: check the receipt, and book a bill from abroad without representation_participants, with vat_treatment "exempt".',
+  },
+  TX_CATEGORIZE_REPRESENTATION_VAT_ABOVE_CAP: {
+    httpStatus: 400,
+    message_sv:
+      'Momsen är högre än det som får dras av för representationen med det antalet deltagare (ML 13 kap 24-25 §§). Bokför utan eget momsbelopp så bokförs den avdragsgilla delen.',
+    message_en:
+      'The VAT is more than the representation deduction allows for that number of participants (ML 13 kap 24-25 §§). Book without vat_amount to book the deductible part.',
   },
   TRANSACTION_TITLE_LOCKED: {
     httpStatus: 409,
@@ -9286,7 +9317,7 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_en: 'The file gives more rows than can be read in at once. Split it by month.',
     remediation: {
       description:
-        'details.rows and details.max_rows (pay inputs), or details.register_calls and details.max_register_calls (absence ranges and worked-day chunks). Export a shorter period.',
+        'details.rows and details.max_rows (pay inputs), or details.register_calls and details.max_register_calls (absence ranges, worked-day chunks and new pay types). Export a shorter period.',
     },
     retryable: false,
   },
@@ -14047,6 +14078,12 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
     message_en: 'Not every order from the report could be saved. Try again: orders already saved are not imported twice.',
     retryable: true,
   },
+  // A report read for one merchant (a payment feed's payout) that names another.
+  KUSTOM_SETTLEMENT_OTHER_MERCHANT: {
+    httpStatus: 400,
+    message_sv: 'Rapporten gäller ett annat Kustom-konto än det som är kopplat. Inget lästes in.',
+    message_en: 'The report belongs to another Kustom account than the connected one. Nothing was imported.',
+  },
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -14163,6 +14200,135 @@ const POS_SALES: Record<string, StructuredErrorEntry> = {
     httpStatus: 500,
     message_sv: 'Dagen kunde inte bokföras. Inget verifikat skapades.',
     message_en: 'The day could not be booked. No journal entry was created.',
+  },
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Payment feeds (a payment provider's balance rows and payouts):
+// lib/webshop-orders/payment-feeds
+// ─────────────────────────────────────────────────────────────────
+
+const PAYMENT_FEEDS: Record<string, StructuredErrorEntry> = {
+  PAYMENT_FEED_READ_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Kopplingarna till betaltjänster kunde inte läsas. Försök igen.',
+    message_en: 'The payment provider connections could not be read. Try again.',
+    retryable: true,
+  },
+  PAYMENT_FEED_CONNECTION_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Kopplingen till betaltjänsten hittades inte.',
+    message_en: 'The payment provider connection was not found.',
+  },
+  PAYMENT_FEED_ALREADY_CONNECTED: {
+    httpStatus: 409,
+    message_sv: 'Betaltjänstens konto är redan kopplat till ett annat företag.',
+    message_en: 'The account at the payment provider is already connected to another company.',
+  },
+  PAYMENT_FEED_SANDBOX_BLOCKED: {
+    httpStatus: 403,
+    message_sv: 'Betaltjänster kan inte kopplas i testföretaget.',
+    message_en: 'Payment providers cannot be connected in the sandbox company.',
+  },
+  PAYMENT_FEED_ORG_NUMBER_MISSING: {
+    httpStatus: 400,
+    message_sv: 'Företaget saknar organisationsnummer. Lägg till det under Inställningar innan du kopplar betaltjänsten.',
+    message_en: 'The company has no organisation number. Add it under Settings before connecting the payment provider.',
+  },
+  PAYMENT_FEED_PROVIDER_UNKNOWN: {
+    httpStatus: 400,
+    message_sv: 'Betaltjänsten finns inte bland dem som går att koppla.',
+    message_en: 'The payment provider is not among those that can be connected.',
+  },
+  PAYMENT_FEED_CREDENTIALS_INVALID: {
+    httpStatus: 400,
+    message_sv: 'Betaltjänsten godkände inte uppgifterna. Kontrollera att de är rätt inskrivna och att inget fält saknas.',
+    message_en: 'The payment provider did not accept the details. Check that they are entered correctly and that no field is missing.',
+  },
+  PAYMENT_FEED_COMPANY_MISMATCH: {
+    httpStatus: 409,
+    message_sv: 'Kontot hos betaltjänsten har ett annat organisationsnummer än det här företaget. Koppla det konto som hör hit.',
+    message_en: 'The account at the payment provider has another organisation number than this company. Connect the account that belongs here.',
+  },
+  PAYMENT_FEED_MERCHANT_UNNAMED: {
+    httpStatus: 409,
+    message_sv:
+      'Uppgifterna stämmer, men betaltjänsten har inte gjort någon utbetalning till företaget än, och först då går kontot att koppla. Koppla igen efter den första utbetalningen.',
+    message_en:
+      'The details are correct, but the payment provider has not made a payout to the company yet, and the account cannot be connected until it has. Connect again after the first payout.',
+  },
+  PAYMENT_FEED_CONNECT_UNCONFIGURED: {
+    httpStatus: 503,
+    message_sv: 'Kopplingar till betaltjänster är inte tillgängliga på den här installationen (Accounted Connect saknas).',
+    message_en: 'Payment provider connections are not available on this installation (Accounted Connect is not configured).',
+  },
+  PAYMENT_FEED_CONNECT_FAILED: {
+    httpStatus: 502,
+    message_sv: 'Betaltjänsten kunde inte nås via Accounted Connect. Försök igen om en stund.',
+    message_en: 'The payment provider could not be reached through Accounted Connect. Try again shortly.',
+    retryable: true,
+  },
+  PAYMENT_FEED_DISCONNECT_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Kopplingen kunde inte avslutas. Försök igen.',
+    message_en: 'The connection could not be ended. Try again.',
+    retryable: true,
+  },
+  PAYMENT_FEED_ACCOUNT_UNKNOWN: {
+    httpStatus: 400,
+    message_sv: 'Kopplingen har inget sådant konto hos betaltjänsten. Ladda om sidan och försök igen.',
+    message_en: 'The connection has no such account at the payment provider. Reload the page and try again.',
+  },
+  PAYMENT_FEED_CASH_ACCOUNT_UNKNOWN: {
+    httpStatus: 400,
+    message_sv: 'Kontot du valde finns inte bland företagets bank- och betalkonton. Välj ett som finns.',
+    message_en: "The account you chose is not among the company's bank and payment accounts. Choose one that exists.",
+  },
+  PAYMENT_FEED_CASH_ACCOUNT_CURRENCY: {
+    httpStatus: 400,
+    message_sv: 'Kontot du valde har en annan valuta än kontot hos betaltjänsten. Välj ett konto i samma valuta.',
+    message_en: 'The account you chose is in another currency than the account at the payment provider. Choose an account in the same currency.',
+  },
+  PAYMENT_FEED_CASH_ACCOUNT_DISABLED: {
+    httpStatus: 400,
+    message_sv: 'Kontot du valde är avstängt. Slå på det under Konton och saldo, eller välj ett annat konto.',
+    message_en: 'The account you chose is switched off. Switch it on under Accounts and balances, or choose another account.',
+  },
+  PAYMENT_FEED_CASH_ACCOUNT_BANK_FED: {
+    httpStatus: 400,
+    message_sv: 'Kontot du valde hämtas redan från en bankkoppling. Välj ett konto som ingen bank är kopplad till.',
+    message_en: 'The account you chose is already fed by a bank connection. Choose an account no bank is connected to.',
+  },
+  PAYMENT_FEED_CASH_ACCOUNT_CARD: {
+    httpStatus: 400,
+    message_sv: 'Kontot du valde är ett företagskort. Välj ett bank- eller betalkonto.',
+    message_en: 'The account you chose is a company card. Choose a bank or payment account.',
+  },
+  PAYMENT_FEED_CASH_ACCOUNT_PROVIDER_BALANCE: {
+    httpStatus: 400,
+    message_sv: 'Kontot du valde är redan saldot hos en annan betaltjänst. Välj ett annat konto.',
+    message_en: "The account you chose is already another payment provider's balance. Choose another account.",
+  },
+  PAYMENT_FEED_CASH_ACCOUNT_IN_USE: {
+    httpStatus: 409,
+    message_sv: 'Kontot du valde används redan av en annan koppling till en betaltjänst. Välj ett annat konto.',
+    message_en: 'The account you chose is already used by another payment provider connection. Choose another account.',
+  },
+  PAYMENT_FEED_CASH_ACCOUNT_TWICE: {
+    httpStatus: 400,
+    message_sv: 'Samma konto är valt för två konton hos betaltjänsten. Välj ett eget konto för vart och ett.',
+    message_en: 'The same account is chosen for two accounts at the payment provider. Choose an account of its own for each.',
+  },
+  PAYMENT_FEED_FIRST_DAY_INVALID: {
+    httpStatus: 400,
+    message_sv: 'Första dagen att hämta kan inte ligga efter dagens datum.',
+    message_en: 'The first day to fetch cannot be after today.',
+  },
+  PAYMENT_FEED_SETTINGS_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Inställningarna kunde inte sparas. Försök igen.',
+    message_en: 'The settings could not be saved. Try again.',
+    retryable: true,
   },
 }
 
@@ -14297,10 +14463,40 @@ const SPEND: Record<string, StructuredErrorEntry> = {
     message_sv: 'Utgiften behöver granskas innan den bokförs. Läs skälen och bekräfta.',
     message_en: 'The expense needs a review before it is booked. Read the reasons and confirm.',
   },
+  SPEND_ITEM_REPRESENTATION_PARTICIPANTS_REQUIRED: {
+    httpStatus: 400,
+    message_sv: 'Ange hur många som åt vid representationen, värden och er egen personal inräknade: momsavdraget räknas per person och tillfälle.',
+    message_en: 'Enter how many people ate at the representation, the host and your own staff included: the VAT deduction is counted per person and occasion.',
+  },
+  SPEND_ITEM_REPRESENTATION_MEAL_UNCONFIRMED: {
+    httpStatus: 400,
+    message_sv: 'Bekräfta att det är en måltid vid representation, med gäster eller som personalfest: taket på 300 kr per person gäller bara måltider. Biljetter, lokalhyra, hotell eller en lunch bara för personalen bokför du som ett verifikat och kopplar till utgiften.',
+    message_en: 'Confirm that it is a meal at a representation, with guests or as a staff party: the 300 kr per person cap is for meals only. Book tickets, room hire, a hotel or a lunch for staff only as a journal entry and link it to the expense.',
+  },
+  SPEND_ITEM_REPRESENTATION_NAMES_REQUIRED: {
+    httpStatus: 400,
+    message_sv: 'Ange namn på alla som åt utöver deltagarna och kortinnehavaren: momsavdraget får bara räknas på personer som framgår av verifikatet.',
+    message_en: 'Enter the names of everyone who ate beyond the attendees and the card holder: the VAT deduction may only be counted on people the journal entry names.',
+  },
+  SPEND_ITEM_REPRESENTATION_OCCASION_UNCONFIRMED: {
+    httpStatus: 400,
+    message_sv: 'Samma person har fler representationskvitton samma dag eller dagen före eller efter, och taket räknas per tillfälle. Bekräfta att det här är ett eget tillfälle, eller bokför kvittona för samma måltid för hand, med avdraget räknat på hela måltiden, och koppla varje verifikat till sin utgift. Är ett av kvittona redan bokfört har det dragit av momsen för sig: vänd det verifikatet med storno först.',
+    message_en: 'The same person has more representation receipts that day or the day before or after, and the cap is counted per occasion. Confirm that this is an occasion of its own, or book the receipts of one meal by hand with the deduction counted on the whole meal, and link each journal entry to its expense. A receipt already booked deducted its VAT on its own: reverse that journal entry with a storno first.',
+  },
+  SPEND_ITEM_REPRESENTATION_NAMES_TOO_LONG: {
+    httpStatus: 409,
+    message_sv: 'Deltagarna och syftet får inte plats på verifikatet, som rymmer 2 000 tecken. Bokför utgiften som ett verifikat med deltagarlistan som bilaga och koppla verifikatet till utgiften.',
+    message_en: 'The participants and the purpose do not fit on the journal entry, which holds 2,000 characters. Book the expense as a journal entry with the list of participants attached, and link it to the expense.',
+  },
   SPEND_ITEM_REPRESENTATION_VAT: {
     httpStatus: 409,
-    message_sv: 'Representation med svensk moms bokförs inte från Kortköp än: momsavdraget är begränsat per person och tillfälle (ML 13 kap 24-25 §§). Bokför utgiften som ett verifikat och koppla verifikatet till utgiften, så blir kvittot dess underlag.',
-    message_en: 'Representation with Swedish VAT is not booked from card spend yet: the VAT deduction is capped per person and occasion (ML 13 kap 24-25 §§). Book the expense as a journal entry and link it to the expense, and its receipt becomes the entry\'s documentation.',
+    message_sv: 'Momsavdraget för den här representationen räknas inte ut i Kortköp: det görs bara för ett köp med svensk moms från en säljare i Sverige, inte för en återbetalning eller en rad med momskod men utan moms. Bokför utgiften som ett verifikat och koppla verifikatet till utgiften, så blir kvittot dess underlag.',
+    message_en: 'The VAT deduction for this representation is not computed in card spend: only a purchase with Swedish VAT from a seller in Sweden is, not a refund or a line coded with VAT that carries none. Book the expense as a journal entry and link it to the expense, and its receipt becomes the entry\'s documentation.',
+  },
+  SPEND_ITEM_REVERSE_CHARGE_NOT_REGISTERED: {
+    httpStatus: 409,
+    message_sv: 'Utgiften har omvänd moms och företaget är inte momsregistrerat, så det drar inte av någon ingående moms. Det fallet bokförs inte från Kortköp: bokför utgiften som ett verifikat och koppla verifikatet till utgiften.',
+    message_en: 'The expense has reverse-charge VAT and the company is not VAT registered, so it deducts no input VAT. Card spend does not book that case: book the expense as a journal entry and link it to the expense.',
   },
   SPEND_ITEM_REVERSE_CHARGE_HELD: {
     httpStatus: 409,
@@ -17607,6 +17803,7 @@ const REGISTRY: Record<string, StructuredErrorEntry> = {
   ...COMPANY_SETTINGS,
   ...WEBSHOP_ORDERS,
   ...POS_SALES,
+  ...PAYMENT_FEEDS,
   ...SPEND,
   ...RECONCILIATION_SIGNOFF,
   ...RECONCILIATION_LINK,

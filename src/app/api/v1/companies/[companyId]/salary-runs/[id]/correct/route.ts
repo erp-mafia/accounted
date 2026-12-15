@@ -65,6 +65,7 @@ registerEndpoint({
     'Only `booked` runs can be corrected: any other status returns 409 SALARY_RUN_CORRECT_NOT_BOOKED with `details.current_status`.',
     'The original\'s verifikat are reversed with storno (new reversing entries in the same series); nothing is edited or deleted. All reversed entry IDs are returned in `reversed_entry_ids`.',
     'The correction run is a fresh draft for the same period: it must be attached (roster is copied for you), calculated, approved, paid, booked and its AGI regenerated. Nothing is posted by this verb.',
+    'POST /salary-runs/{id}/calculate prices each copied payslip on what the corrected month was paid on: its salary type and monthly salary, and the hourly rate and employment degree the paid run\'s calculation saved, whatever the employee has today. A payslip calculated before the rate and degree were saved, and an employee added to the correction, is priced on the employee\'s rate and degree today, and the calculation warns about it.',
     'A second call on the same run returns 409 SALARY_RUN_ALREADY_CORRECTED with `details.correction_run_id`: continue in that run instead.',
     'Payslip links of the original are revoked immediately (employees see "ersatt"); fresh links are issued when the correction run\'s payslips are sent.',
     'The arbetsgivardeklaration (AGI) for the period must be re-filed after the correction run books; Skatteverket receives the corrected figures, not a delta.',

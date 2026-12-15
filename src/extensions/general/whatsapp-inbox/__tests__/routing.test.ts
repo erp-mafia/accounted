@@ -100,3 +100,44 @@ describe('resolveRoutedCompany', () => {
     expect(writes).toEqual([])
   })
 })
+
+describe('resolveRoutedCompany for a company link', () => {
+  const both = [{ company_id: COMPANY_A }, { company_id: COMPANY_B }]
+  /** A number linked to COMPANY_A, minted by USER, with no person of its own. */
+  const companyLink = (overrides: { created_by?: string | null; default_company_id?: string | null } = {}) => ({
+    user_id: null,
+    company_id: COMPANY_A,
+    created_by: USER,
+    default_company_id: null,
+    ...overrides,
+  })
+
+  it('files into its company only, whatever else the maker is a member of', async () => {
+    expect(await resolveRoutedCompany(db(both), companyLink(), makeConversation(), NOW)).toEqual({ companyId: COMPANY_A, via: 'default' })
+  })
+
+  it('ignores a pin and a default pointing elsewhere', async () => {
+    expect(
+      await resolveRoutedCompany(db(both), companyLink({ default_company_id: COMPANY_B }), pinnedTo(COMPANY_B, HOUR), NOW),
+    ).toEqual({ companyId: COMPANY_A, via: 'default' })
+  })
+
+  it('stops once the maker has left the company, and never files into their other company', async () => {
+    expect(await resolveRoutedCompany(db([{ company_id: COMPANY_B }]), companyLink(), makeConversation(), NOW)).toBeNull()
+  })
+
+  it('stops once the maker only reads or invoices there, or the company is archived', async () => {
+    expect(await resolveRoutedCompany(db([{ company_id: COMPANY_A, role: 'viewer' }]), companyLink(), null, NOW)).toBeNull()
+    expect(await resolveRoutedCompany(db([{ company_id: COMPANY_A, role: 'invoicer' }]), companyLink(), null, NOW)).toBeNull()
+    expect(await resolveRoutedCompany(db([{ company_id: COMPANY_A, archived: true }]), companyLink(), null, NOW)).toBeNull()
+  })
+
+  it('files nowhere when the maker is gone', async () => {
+    expect(await resolveRoutedCompany(db(both), companyLink({ created_by: null }), null, NOW)).toBeNull()
+  })
+
+  it('answers transient_error when the membership cannot be read', async () => {
+    const mock = createTableMockSupabase({ company_members: { error: { message: 'statement timeout' } } })
+    expect(await resolveRoutedCompany(mock.supabase as unknown as SupabaseClient, companyLink(), null, NOW)).toBe('transient_error')
+  })
+})

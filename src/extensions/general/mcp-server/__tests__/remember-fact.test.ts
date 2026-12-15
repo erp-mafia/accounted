@@ -160,9 +160,16 @@ describe("gnubok_remember_fact's description", () => {
   const PURCHASE_NOTE_PLACE =
     "A note about one purchase or verifikat (who took part, what a receipt was for) goes on that verifikat with gnubok_set_voucher_note or in the booking's description, not here."
 
-  it('says memory is for what holds for the company over time, and that the fact is saved at once', () => {
-    expect(tool.description).toMatch(/^Save what holds for the company over time: /)
+  it('says memory is for what holds over time, and that the fact is saved at once', () => {
+    expect(tool.description).toMatch(/^Save unprompted what the user says holds over time: /)
     expect(tool.description).toMatch(/ Saves at once\.$/)
+  })
+
+  it('tells the agent to save what the user says without waiting to be asked', () => {
+    // The agent read "saves at once" as "saves when the user asks", so a
+    // fact stated in passing was never kept and had to be told again.
+    expect(tool.description).toContain('unprompted')
+    expect(tool.description).toContain('what the user says')
   })
 
   it('says a note about one purchase goes on its verifikat or in the booking, not into memory', () => {

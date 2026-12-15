@@ -32,7 +32,8 @@ import {
   type AccountVatTreatment,
 } from '@/lib/vat/account-vat-treatment'
 import { isVatBoxAccount, type AccountVatBox } from '@/lib/vat/account-vat-box'
-import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import type { DynamicVatAccountRow } from '@/lib/reports/vat-revenue-accounts'
+import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import type { z } from 'zod'
 import type { UpdateAccountSchema } from '@/lib/api/schemas'
 
@@ -336,6 +337,23 @@ const UPDATABLE_FIELDS = [
 const CLEARABLE_TEXT = new Set(['description', 'default_vat_code', 'sru_code'])
 
 /**
+ * What an account edit does to momsperioder already declared, handed in by
+ * the doors (the vat block's FILED_VAT_DECLARATION_CHECK): the ledger reads
+ * no filing record itself. `touches` answers from the edit alone, so an edit
+ * of nothing the declaration reads costs no read.
+ */
+export interface AccountEditDeclarationCheck {
+  touches: (accountNumber: string, edit: UpdateAccountInput) => boolean
+  warning: (
+    supabase: OperationContext['supabase'],
+    companyId: string,
+    log: OperationContext['log'],
+    before: DynamicVatAccountRow,
+    after: DynamicVatAccountRow,
+  ) => Promise<OperationWarning | null>
+}
+
+/**
  * Sparse update: only the fields the caller sent reach the row. The number,
  * class, type and normal balance are immutable here: an account that should
  * be something else is a new account.
@@ -344,7 +362,7 @@ export async function updateAccount(
   ctx: OperationContext,
   accountNumber: string,
   input: UpdateAccountInput,
-  options: { dryRun?: boolean } = {},
+  options: { dryRun?: boolean; declarationCheck?: AccountEditDeclarationCheck } = {},
 ): Promise<OperationOutcome<ChartAccountRow>> {
   const { supabase, companyId, log } = ctx
   const badNumber = existingNumberFailure(accountNumber)
@@ -378,9 +396,13 @@ export async function updateAccount(
   const accountClass = Number(accountNumber[0])
   const treatment = input.default_vat_treatment
   const needsStoredRate = Boolean(treatment) && input.default_vat_rate === undefined
+  // An edit of what the momsdeklaration reads the account by is compared with
+  // the account as it is, to warn when it moves a period already filed.
+  const check = options.declarationCheck
+  const touchesDeclaration = check ? check.touches(accountNumber, input) : false
 
   let current: Record<string, unknown> | null = null
-  if (options.dryRun || needsStoredRate) {
+  if (options.dryRun || needsStoredRate || touchesDeclaration) {
     const { data, error } = await supabase
       .from('chart_of_accounts')
       .select('account_number, account_name, description, default_vat_code, default_vat_rate, default_vat_treatment, vat_box, sru_code, is_active')
@@ -405,8 +427,26 @@ export async function updateAccount(
     changes.default_vat_rate = defaultRateForVatTreatment(treatment, accountClass)
   }
 
+  const readingOf = (row: Record<string, unknown>): DynamicVatAccountRow => ({
+    account_number: accountNumber,
+    account_name: String(row.account_name ?? ''),
+    account_class: accountClass,
+    default_vat_rate: (row.default_vat_rate ?? null) as number | string | null,
+    default_vat_treatment: (row.default_vat_treatment ?? null) as string | null,
+    vat_box: (row.vat_box ?? null) as string | null,
+  })
+  const filedWarning =
+    check && touchesDeclaration && current
+      ? await check.warning(supabase, companyId, log, readingOf(current), readingOf({ ...current, ...changes }))
+      : null
+  const warnings = filedWarning ? [filedWarning] : []
+
   if (options.dryRun) {
-    return { ok: true, dryRun: true, preview: { account_number: accountNumber, current, changes } }
+    return {
+      ok: true,
+      dryRun: true,
+      preview: { account_number: accountNumber, current, changes, ...(warnings.length > 0 ? { warnings } : {}) },
+    }
   }
 
   const { data, error } = await supabase
@@ -424,7 +464,7 @@ export async function updateAccount(
     log.error('account update failed', error)
     return { ok: false, code: 'UNKNOWN_ERROR', error }
   }
-  return { ok: true, data: data as ChartAccountRow }
+  return { ok: true, data: data as ChartAccountRow, ...(warnings.length > 0 ? { warnings } : {}) }
 }
 
 /** This company's journal-line count per account (all entry statuses). */

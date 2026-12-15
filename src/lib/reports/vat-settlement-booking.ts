@@ -47,6 +47,7 @@ import {
   buildVatSettlementProposal,
   findDraftVatSettlement,
   postedVatSettlements,
+  settlementBeforePeriodEnd,
   vatSettlementBookingStatus,
   type VatSettlementProposal,
 } from '@/lib/reports/vat-settlement'
@@ -199,6 +200,25 @@ const DRAFT_EXISTS: OperationWarning = {
 }
 
 /**
+ * The period is not over yet: VAT booked in it after this momsredovisning is
+ * left out of it (settlementBeforePeriodEnd). Said on the dry run, so the
+ * approver reads it before the verifikat is booked, and on the booking.
+ */
+function periodNotEndedWarning(proposal: VatSettlementProposal): OperationWarning {
+  const { period_label: label } = proposal
+  const end = proposal.period.end
+  return {
+    code: 'VAT_SETTLEMENT_PERIOD_NOT_ENDED',
+    message_sv:
+      `${label} är inte slut förrän ${end}. Moms som bokförs i perioden efter momsredovisningen kommer inte med i den ` +
+      'och får bokföras i ett eget verifikat.',
+    message_en:
+      `${label} does not end until ${end}. VAT booked in the period after this settlement is not in it ` +
+      'and has to be booked in a verifikat of its own.',
+  }
+}
+
+/**
  * The 409 for a booking that lost the race on the live-unique index: the
  * winner's verifikat in details when it can be read (still a draft for the
  * moment its commit runs), the bare code when it cannot.
@@ -307,6 +327,7 @@ export async function bookVatSettlement(
     })),
   }
   const draft = findDraftVatSettlement(proposal.existing_entries)
+  const early = settlementBeforePeriodEnd(proposal.period.end) ? periodNotEndedWarning(proposal) : null
 
   if (options.dryRun) {
     return {
@@ -320,6 +341,7 @@ export async function bookVatSettlement(
         fingerprint,
         draft_settlement_journal_entry_id: draft?.id ?? null,
         journal_entry: toEntryPreview(entryInput),
+        ...(early ? { warnings: [early] } : {}),
       },
     }
   }
@@ -346,6 +368,7 @@ export async function bookVatSettlement(
     return { ok: false, code: 'VAT_SETTLEMENT_FAILED' }
   }
 
+  const warnings = [...(draft ? [DRAFT_EXISTS] : []), ...(early ? [early] : [])]
   return {
     ok: true,
     created: true,
@@ -358,7 +381,7 @@ export async function bookVatSettlement(
       filed_net: proposal.filed_net,
       rounding_amount: proposal.rounding_amount,
     },
-    ...(draft ? { warnings: [DRAFT_EXISTS] } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
   }
 }
 

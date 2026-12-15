@@ -50,6 +50,15 @@ describe('groupSmallOwners', () => {
     expect(view.nodes.map((n) => n.key)).not.toContain('person:o7')
   })
 
+  it('ranks owners by their number of shares when the register gives no share, not by name', () => {
+    const counts = [10, 15031, 20120, 1503, 5781, 300, 40]
+    const owners = counts.map((_, i) => node(`person:o${i}`, { name: `Ägare ${String.fromCharCode(65 + i)}` }))
+    const edges = owners.map((o, i) => edge(o.key, company.key, null, { shares: counts[i]! }))
+    const view = groupSmallOwners([company, ...owners], edges)
+    expect(view.edges.map((e) => e.owner).sort()).toEqual(['person:o1', 'person:o2', 'person:o3', 'person:o4'])
+    expect(view.groups[0]!.owners).toEqual(['person:o5', 'person:o6', 'person:o0'])
+  })
+
   it('keeps a card for the reader\'s own company and for a majority owner, whatever their share', () => {
     const own = node('org:5590000002', { kind: 'company', name: 'Eget AB', company_id: 'c-2' })
     const small = Array.from({ length: 6 }, (_, i) => node(`person:s${i}`))

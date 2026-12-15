@@ -94,6 +94,7 @@ import {
   setActiveCompany,
 } from './fixtures'
 import { getPool } from './setup'
+import { swedishDaysOf } from './swedish-days'
 import { createPgRest, type PgRest } from './postgrest-over-pg'
 
 const shim = vi.hoisted(() => ({ rest: null as PgRest | null }))
@@ -1324,7 +1325,7 @@ describe('posting port parity, the ledger\'s own doors (pg)', () => {
       vi.stubEnv('POSTING_EVENTS', 'off')
       const off = await runFlows()
       vi.stubEnv('POSTING_EVENTS', 'shadow')
-      const shadow = await runFlows()
+      const [shadow, days] = await swedishDaysOf(runFlows)
 
       expect({ dumps: shadow.dumps, register: shadow.register }).toEqual({ dumps: off.dumps, register: off.register })
       expect({ dumps: shadow.dumps, register: shadow.register }).toEqual(JSON.parse(fs.readFileSync(FIXTURE, 'utf8')))
@@ -1341,7 +1342,7 @@ describe('posting port parity, the ledger\'s own doors (pg)', () => {
       expect(links.filter((l) => !written.includes(l.journal_entry_id ?? ''))).toEqual([])
       // Each event names the actor its verifikat names.
       expect(links.filter((l) => l.actor_type !== l.entry_actor_type)).toEqual([])
-      const today = (await getPool().query<{ d: string }>(`SELECT (now() AT TIME ZONE 'Europe/Stockholm')::date::text AS d`)).rows[0]!.d
+      const today = expect.toBeOneOf(days)
 
       for (const [i, flow] of FLOWS.entries()) {
         const posted = shadow.posted[i]!

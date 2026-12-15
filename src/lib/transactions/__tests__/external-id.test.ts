@@ -544,7 +544,7 @@ describe('idsProveDistinctBookings (crm#1271)', () => {
   })
 
   it('lists only feeds whose stored ids are the provider\'s own per-booking references', () => {
-    expect([...PROVIDER_BOOKING_ID_SOURCES]).toEqual(['stripe'])
+    expect([...PROVIDER_BOOKING_ID_SOURCES]).toEqual(['stripe', 'payment_feed'])
   })
 
   it('proves two Stripe rows with different balance-transaction ids distinct', () => {

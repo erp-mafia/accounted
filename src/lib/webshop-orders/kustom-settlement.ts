@@ -50,7 +50,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { isSaneDateString } from '@/lib/invariants'
 import { splitCsvRecords } from '@/lib/csv-records'
 import type { WebshopVatBreakdownLine } from '@/types'
-import type { WebshopPayoutRecord } from './payout-store'
+import { webshopPayoutExternalId, type WebshopPayoutRecord } from './payout-store'
 import { payoutLines } from './payouts'
 import type { WebshopOrderUpsert } from './types'
 
@@ -626,11 +626,12 @@ export type KustomPayoutRecord = WebshopPayoutRecord & { platform: 'kustom' }
 
 /**
  * ⚠️ STORED-KEY FORMAT, as kustomCaptureExternalId: the payout's identity,
- * Kustom's payment reference, else the payout day and amount.
+ * Kustom's payment reference, else the payout day and amount. The template
+ * is the payout store's (webshopPayoutExternalId).
  */
 export function kustomPayoutExternalId(payout: Pick<KustomPayout, 'merchantId' | 'reference' | 'payoutDate' | 'settlement'>): string {
   const key = payout.reference ?? `${payout.payoutDate}_${roundOre(payout.settlement)}`
-  return `kustom_${payout.merchantId}_payout_${key}`
+  return webshopPayoutExternalId('kustom', payout.merchantId, key)
 }
 
 /**

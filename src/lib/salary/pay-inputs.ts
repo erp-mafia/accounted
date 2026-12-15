@@ -689,6 +689,13 @@ export async function upsertPayInputs(
     /** Validate only: the would-be rows and how many a replace deletes, nothing written. */
     dryRun?: boolean
     /**
+     * Dry run only: pay types the caller creates before it sends the write
+     * (the pay-file import's new pay types), as they will be stored. Rows
+     * naming them are priced and judged against the register locks as the
+     * write will judge them.
+     */
+    newPayTypes?: ReadonlyArray<Omit<PayInputPayType, 'id'>>
+    /**
      * Asked right before the write is sent (and before the calculations are
      * cleared): false stops it with PAY_INPUTS_WRITE_TOO_LATE. An approval's
      * window (./report-claim.ts approvalWriteWindow).
@@ -717,7 +724,13 @@ export async function upsertPayInputs(
   if (!employeesLoad.ok) return internal(employeesLoad.error)
   if (!payTypesLoad.ok) return internal(payTypesLoad.error)
 
-  const { resolved, problems } = resolveRows(request.rows, employeesLoad.employees, payTypesLoad.payTypes, request.replace)
+  // A pay type still to be created has no stored row: an id no row carries
+  // stands in for the one the database will give it.
+  const payTypes =
+    args.dryRun && args.newPayTypes
+      ? [...payTypesLoad.payTypes, ...args.newPayTypes.map((payType) => ({ ...payType, id: crypto.randomUUID() }))]
+      : payTypesLoad.payTypes
+  const { resolved, problems } = resolveRows(request.rows, employeesLoad.employees, payTypes, request.replace)
   if (problems.length > 0) {
     return { ok: false, code: 'PAY_INPUT_ROWS_REFUSED', details: { rows: problems } }
   }

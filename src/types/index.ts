@@ -3913,7 +3913,12 @@ export interface InboxChannelContext {
 
 export interface WhatsAppPhoneLink {
   id: string
-  user_id: string
+  /** The person the number belongs to. Null on a company link (migration 20261214171347). */
+  user_id: string | null
+  /** A company link: the one company the number files into, for a sender with no login. */
+  company_id: string | null
+  /** A company link: the member who minted its code; receipts are filed on their behalf. */
+  created_by: string | null
   phone_hash: string
   phone_enc: string
   phone_masked: string
@@ -5396,12 +5401,23 @@ export interface WebshopPayoutLine {
   amount: number
 }
 
+/**
+ * The payment providers whose payouts a payment feed may store
+ * (lib/webshop-orders/payment-feeds): the provider's slug is the payout's
+ * platform. The one list; the platform CHECK of webshop_payouts holds each.
+ */
+export const PAYMENT_FEED_PAYOUT_PLATFORMS = ['kustom', 'klarna', 'svea', 'nexi', 'sumup', 'walley', 'qliro'] as const
+export type PaymentFeedPayoutPlatform = (typeof PAYMENT_FEED_PAYOUT_PLATFORMS)[number]
+
+/** Every platform a stored payout carries: a store platform with payouts of its own, or a payment feed's provider. */
+export type WebshopPayoutPlatform = Extract<WebshopPlatform, 'kustom' | 'shopify'> | PaymentFeedPayoutPlatform
+
 /** Row shape of public.webshop_payouts. */
 export interface WebshopPayout {
   id: string
   company_id: string
   user_id: string | null
-  platform: Extract<WebshopPlatform, 'kustom' | 'shopify'>
+  platform: WebshopPayoutPlatform
   store_scope: string
   external_id: string
   reference: string | null
@@ -5903,6 +5919,11 @@ export interface SalaryRunEmployee {
    *  reads as 1. */
   vacation_paid_days_per_day_off: number | null
   calculation_breakdown: Record<string, unknown> | null
+  /** The hourly rate and employment degree the calculation of an ordinary run
+   *  priced this payslip on; a correction copies them and prices from them
+   *  (line-item-roles.ts pricedRateAndDegree). NULL degree: none saved. */
+  priced_hourly_rate?: number | null
+  priced_employment_degree?: number | null
   ytd_gross: number
   ytd_tax: number
   /** null = unknown: the cutover opening balance had no historical net

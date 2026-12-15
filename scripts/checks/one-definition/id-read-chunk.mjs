@@ -11,7 +11,6 @@ const rule = {
   sanctioned: ['lib/supabase/read-in-slices.ts'],
   allowed: {
     'app/(dashboard)/transactions/page.tsx': BEFORE_HOME,
-    'app/api/webshop-orders/kustom-settlement/route.ts': BEFORE_HOME,
     'components/transactions/potential-matches.ts': BEFORE_HOME,
     'extensions/general/arcim-migration/lib/deduction-backfill.ts': BEFORE_HOME,
     'extensions/general/arcim-migration/lib/import-documents.ts': BEFORE_HOME,

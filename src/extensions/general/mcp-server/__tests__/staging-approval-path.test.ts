@@ -62,7 +62,7 @@ function stageReversal() {
   mock.enqueue({ data: { id: 'si-1', supplier_invoice_number: '3744267', status: 'approved', credited_invoice_id: null }, error: null })
   mock.enqueue({ data: { bookkeeping_locked_through: null }, error: null })
   mock.enqueue({ data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null })
-  mock.enqueue({ data: { id: 'op-new' }, error: null }) // the insert
+  mock.enqueue({ data: { id: 'op-new', operation_number: 7 }, error: null }) // the insert, numbered by the database
   const run = (actor: ActorContext) =>
     reverseEntry.execute({ entry_id: ENTRY_ID }, 'company-1', 'user-1', mock.supabase as never, actor) as Promise<
       Record<string, unknown>

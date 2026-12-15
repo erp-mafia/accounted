@@ -55,6 +55,7 @@ import { POST } from '../route'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { eventBus } from '@/lib/events'
 import { createSalaryRunEntries, SalaryRunPartiallyBookedError } from '@/lib/salary/salary-entries'
+import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 
 const mockUser = { id: 'user-1', email: 'test@test.se' }
 
@@ -342,5 +343,43 @@ describe('POST /api/salary/runs/[id]/book: payment date still ahead', () => {
 
     expect(status).toBe(200)
     expect(createSalaryRunEntries).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Next year's first run, booked before that year exists: the verifikat has no
+// fiscal year to post in. It used to fail inside the posting as a 500
+// "Lönekörningen kunde inte bokföras."; the person is now told to create the
+// year, before anything is claimed or posted.
+describe('POST /api/salary/runs/[id]/book: no fiscal year covers the payment date', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('answers 400 NO_OPEN_PERIOD_FOR_DATE in Swedish and posts nothing', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    vi.mocked(requireAuth).mockResolvedValue({ user: mockUser as never, supabase: supabase as never, error: null })
+    vi.mocked(checkPeriodLock).mockResolvedValueOnce({ locked: false, reason: 'no_fiscal_period' })
+    // What the posting does on such a date (createSalaryRunEntries).
+    vi.mocked(createSalaryRunEntries).mockRejectedValue(new Error('Ingen öppen räkenskapsperiod för datum 2026-04-25'))
+    enqueueMany([
+      { data: makePaidRun({ total_gross: 30000, total_tax: 7000, total_net: 23000, total_avgifter: 9426 }) },
+      { data: [{ employee_id: 'e1', employee: { employment_type: 'employee' }, line_items: [] }] },
+      { data: 'booking-claim-1' }, // claim_salary_run_booking
+    ])
+
+    const request = createMockRequest('/api/salary/runs/run-1/book', { method: 'POST' })
+    const response = await POST(request, createMockRouteParams({ id: 'run-1' }))
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; message: string; details: Record<string, unknown> }
+    }>(response)
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('NO_OPEN_PERIOD_FOR_DATE')
+    expect(body.error.message).toBe(
+      'Det finns ingen räkenskapsperiod som täcker det valda datumet. Skapa eller öppna räkenskapsåret först.',
+    )
+    expect(body.error.details).toEqual({ date: '2026-04-25' })
+    expect(supabase.rpc).not.toHaveBeenCalled()
+    expect(createSalaryRunEntries).not.toHaveBeenCalled()
   })
 })

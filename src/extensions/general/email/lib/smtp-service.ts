@@ -180,13 +180,51 @@ export function resetSmtpTransportForTests(): void {
   cachedTransport = null
 }
 
+/** The relay's reply code on a nodemailer error (`responseCode`), if the relay answered. */
+function smtpReplyCode(error: unknown): number | null {
+  const code = (error as { responseCode?: unknown } | null | undefined)?.responseCode
+  return typeof code === 'number' && Number.isInteger(code) ? code : null
+}
+
+/**
+ * Whether the relay refused the message, so nothing went out: it answered a
+ * step of the session (the greeting, EHLO, STARTTLS, AUTH, MAIL FROM, RCPT
+ * TO, DATA or the end of the message data) with a 4xx or 5xx reply, which
+ * nodemailer reports as the error's `responseCode`. Such a reply means "the
+ * command was not accepted" (RFC 5321 4.2.1), and a relay takes a message
+ * only with its OK reply to the end of the data (4.1.1.4, 6.1). An error
+ * without a reply (a timeout, a connection that dropped or was reset) can
+ * come after the relay took the message and before that reply arrived, so
+ * the mail may have gone out (RFC 5321 4.5.3.2.6). Exported for unit tests.
+ */
+export function isSmtpRefusal(error: unknown): boolean {
+  const code = smtpReplyCode(error)
+  return code !== null && code >= 400 && code < 600
+}
+
+/** The steps where the relay has the sender, as nodemailer names them in the error's `command`. */
+const SENDER_STEPS = new Set(['MAIL FROM', 'RCPT TO', 'DATA'])
+
+/**
+ * Whether a retry as the platform sender can help: the relay refused for
+ * good (5xx) at a step where it has the sender. A transient refusal (4xx) is
+ * about the relay's state, such as a rate limit, not the sender (the Resend
+ * fallback skips 429 for the same reason), and a refusal before MAIL FROM
+ * (the connection, TLS, the login) would refuse the platform sender too.
+ */
+function refusedTheSender(error: unknown): boolean {
+  const code = smtpReplyCode(error)
+  const command = (error as { command?: unknown } | null | undefined)?.command
+  return code !== null && code >= 500 && code < 600 && typeof command === 'string' && SENDER_STEPS.has(command)
+}
+
 export class SmtpEmailService implements EmailService {
   async sendEmail(options: SendEmailOptions): Promise<SendEmailResult> {
     const { to, cc, bcc, subject, html, text, replyTo, fromName, fromAddress, attachments } = options
 
     const settings = readSmtpSettings()
     if (!settings) {
-      return { success: false, error: 'Email service is not configured' }
+      return { success: false, error: 'Email service is not configured', outcomeUnknown: false }
     }
 
     const from = buildSmtpFromHeader({ fromName, from: options.from, fromAddress, defaultFromEmail: settings.fromEmail })
@@ -209,18 +247,21 @@ export class SmtpEmailService implements EmailService {
       })),
     }
 
+    let attempted = false
     try {
       const transport = await getTransport(settings)
       let info: { messageId?: string }
       try {
+        attempted = true
         info = await transport.sendMail({ from, ...mail })
       } catch (error) {
         // Same fallback as the Resend service: a relay may refuse to send as
         // an address it does not own (e.g. a Microsoft 365 "send as" policy).
-        // The relay rejected the message, so nothing went out: retry once as
+        // When it refused the company sender, nothing went out: retry once as
         // the platform sender rather than failing every invoice for that
-        // company.
-        if (from === platformFrom) throw error
+        // company. Never after an error that may have come after the relay
+        // took the message (a lost reply): the retry would deliver it twice.
+        if (from === platformFrom || !refusedTheSender(error)) throw error
         log.warn('SMTP relay rejected the company sender, retrying as the platform sender', {
           from,
           error: error instanceof Error ? error.message : String(error),
@@ -229,11 +270,15 @@ export class SmtpEmailService implements EmailService {
       }
       return { success: true, provider: 'smtp', messageId: info.messageId }
     } catch (error) {
-      log.error('Failed to send email over SMTP:', error)
+      // Only a refusal says that nothing went out. The retry runs only after
+      // one, so its error alone decides the outcome.
+      const outcomeUnknown = attempted && !isSmtpRefusal(error)
+      log.error('Failed to send email over SMTP:', error, { outcomeUnknown })
       return {
         success: false,
         provider: 'smtp',
         error: error instanceof Error ? error.message : 'Unknown error',
+        outcomeUnknown,
       }
     }
   }

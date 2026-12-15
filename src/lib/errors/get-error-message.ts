@@ -341,6 +341,22 @@ const FINANCE_LEASE_NAMED_REFUSALS: ReadonlySet<string> = new Set([
 ])
 
 /**
+ * The kontantmetoden cut-off's refusals to the button on Bokslut > Kontroll,
+ * each written where it is refused with the invoices or the filed VAT
+ * periods named (kontantmetod-cutoff-staging.ts).
+ */
+const KONTANTMETOD_CUTOFF_NAMED_REFUSALS: ReadonlySet<string> = new Set([
+  'KONTANTMETOD_CUTOFF_REFUSED',
+  'KONTANTMETOD_CUTOFF_VAT_PERIOD_FILED',
+  'KONTANTMETOD_CUTOFF_PERIOD_LOCKED',
+  'KONTANTMETOD_CUTOFF_ROWLESS_SUPPLIER_INVOICE',
+  'KONTANTMETOD_CUTOFF_INVOICE_NOT_CARRIABLE',
+  'KONTANTMETOD_LEGACY_COVERED',
+  'KONTANTMETOD_CUTOFF_ROT_PARTIAL_MANUAL',
+  'KONTANTMETOD_CUTOFF_PAID_BEFORE_POSTING_MANUAL',
+])
+
+/**
  * Whether `code` is registered but its entry is not in this runtime yet: in
  * the browser, a code outside FIRST_LOAD_ERROR_CODES in the moment before
  * the registry's sentences have arrived. The caller then answers with the
@@ -857,10 +873,12 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // issued on a date no fiscal year covers (it names the date), a
       // finance lease the register refuses (it names the lease or the
       // account), and a giro payment Nordea takes from another account (it
-      // names that account).
+      // names that account), and the kontantmetoden cut-off the year-end
+      // check prepares (it names the invoices or the filed VAT periods).
       if (
         locale === 'en' &&
         (FINANCE_LEASE_NAMED_REFUSALS.has(structured.code as string) ||
+          KONTANTMETOD_CUTOFF_NAMED_REFUSALS.has(structured.code as string) ||
           structured.code === 'SALARY_RUN_VACATION_PAY_UNDETERMINED' ||
           structured.code === 'SALARY_RUN_PAYMENT_FILE_MISSING_BANK_DETAILS' ||
           structured.code === 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE' ||

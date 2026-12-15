@@ -10,10 +10,13 @@ import { toNumber } from './types'
 /**
  * A card expense closed by the verifikat a person booked by hand.
  *
- * Some expenses are never booked from Kortköp: representation with Swedish
- * VAT (SPEND_ITEM_REPRESENTATION_VAT: the deduction is capped per person and
- * occasion, which the expense does not say), reverse charge whose receipt
- * has not arrived (SPEND_ITEM_REVERSE_CHARGE_HELD), and an expense whose
+ * Some expenses are never booked from Kortköp: representation whose VAT
+ * deduction the cap there does not decide (SPEND_ITEM_REPRESENTATION_VAT: a
+ * seller abroad, a refund), whose participants do not fit on the verifikat
+ * (SPEND_ITEM_REPRESENTATION_NAMES_TOO_LONG) or that is no meal, reverse
+ * charge whose receipt has not arrived (SPEND_ITEM_REVERSE_CHARGE_HELD) or
+ * for a company that is not VAT registered
+ * (SPEND_ITEM_REVERSE_CHARGE_NOT_REGISTERED), and an expense whose
  * Kortköp verifikat a plain storno reversed. A person books those by hand
  * and links the verifikat here; the expense then reads booked, as one
  * booked from Kortköp does (normalizeItemSummary: booked is having a

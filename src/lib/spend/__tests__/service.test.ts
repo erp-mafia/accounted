@@ -299,11 +299,22 @@ describe('providers', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps every other answer a failure: a 404 Connect states itself, a gateway page, a refused key, a wrong shape, no answer', async () => {
+  it('offers no provider, without a failure, while the connector key has no spend scope', async () => {
+    const fetchImpl = connectFetch({
+      '/providers': () =>
+        json({ error: 'This connector key does not include the spend family', code: 'CONNECTOR_SCOPE_MISSING', retryable: false }, 403),
+    })
+    expect(await listAvailableSpendProviders(ctx())).toEqual({ ok: true, data: { providers: [] } })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps every other answer a failure: a 404 Connect states itself, a gateway page, a refused key, the scope code on a 500, a wrong shape, no answer', async () => {
     const failures: Array<[Handler, string, boolean]> = [
       [() => json({ error: 'not yours', code: 'CONNECTOR_NOT_OWNED', retryable: false }, 404), 'CONNECTOR_NOT_OWNED', false],
       [() => new Response('<html><body>502 Bad Gateway</body></html>', { status: 502 }), 'HTTP_502', true],
       [() => json({ error: 'invalid key', code: 'CONNECTOR_KEY_INVALID', retryable: false }, 401), 'CONNECTOR_KEY_INVALID', false],
+      [() => json({ error: 'suspended', code: 'CONNECTOR_KEY_SUSPENDED', retryable: false }, 403), 'CONNECTOR_KEY_SUSPENDED', false],
+      [() => json({ error: 'scope check failed', code: 'CONNECTOR_SCOPE_MISSING', retryable: true }, 500), 'CONNECTOR_SCOPE_MISSING', true],
       [() => json({ providers: 'none' }), 'SPEND_CONNECT_PROTOCOL_ERROR', false],
     ]
     for (const [answer, connectCode, retryable] of failures) {
@@ -352,6 +363,19 @@ describe('starting a connection through the consent page', () => {
       code: 'SPEND_MODE_UNSUPPORTED',
       details: { mode: 'oauth' },
     })
+    expect(h.db.tables.spend_connections).toEqual([])
+  })
+
+  it('refuses every provider as not offered while the connector key has no spend scope', async () => {
+    const fetchImpl = connectFetch({
+      '/providers': () => json({ error: 'no spend scope', code: 'CONNECTOR_SCOPE_MISSING', retryable: false }, 403),
+    })
+    expect(await startSpendConnect(ctx(), { provider: 'pleo' })).toEqual({
+      ok: false,
+      code: 'SPEND_PROVIDER_UNKNOWN',
+      details: { provider: 'pleo' },
+    })
+    expect(pathsOf(fetchImpl)).toEqual(['/api/connect/spend/providers'])
     expect(h.db.tables.spend_connections).toEqual([])
   })
 
@@ -1105,14 +1129,109 @@ describe('reads', () => {
     expect(await getSpendItem(ctx(), { item_id: 'item-1' })).toMatchObject({ ok: true, data: { proposal: { lines: [] }, reasons: [] } })
   })
 
-  it('proposes no verifikat for representation with Swedish VAT on its receipt, and says why', async () => {
-    h.db.tables.spend_connections.push(connectionRow())
-    const lunch = expenseModel({ lines: [{ account: '6071', amount: 125, vat: { code: 'SE12', type: 'standard', rate: 0.12, amount: 13.39 }, dimensions: {}, description: 'Lunch med kund' }] })
-    h.db.tables.spend_items.push(itemRow({ status: 'review' }, lunch))
-    const outcome = await getSpendItem(ctx(), { item_id: 'item-1' })
-    if (!outcome.ok || outcome.dryRun) throw new Error('expected data')
-    expect(outcome.data.proposal.lines).toEqual([])
-    expect(outcome.data.reasons.map((reason) => reason.code)).toEqual(['representation', 'representation_vat'])
+  describe('representation with Swedish VAT on its receipt', () => {
+    // 446,43 kr excl. VAT at 12 %: within the cap for two, above it for one.
+    const lunch = (overrides: Partial<SpendExpenseModel> = {}) =>
+      expenseModel({
+        amount: 500,
+        lines: [{ account: '6071', amount: 500, vat: { code: 'SE12', type: 'standard', rate: 0.12, amount: 53.57 }, dimensions: {}, description: 'Lunch med kund' }],
+        merchant: { name: 'Restaurang Kajen', country: 'SE', taxId: null, categoryCode: null },
+        attendees: [
+          { name: 'Kim Exempel', company: null, internal: true },
+          { name: 'Alex Kund', company: 'Kund AB', internal: false },
+        ],
+        ...overrides,
+      })
+
+    it('proposes the deduction for the attendees the provider sent, and the verifikat only once the meal is confirmed', async () => {
+      h.db.tables.spend_connections.push(connectionRow())
+      h.db.tables.spend_items.push(itemRow({ status: 'review', amount: 500 }, lunch()))
+      const first = await getSpendItem(ctx(), { item_id: 'item-1' })
+      if (!first.ok || first.dryRun) throw new Error('expected data')
+      expect(first.data.proposal.lines).toEqual([])
+      // What a person gives is shown by representation, not as a reason it waits.
+      expect(first.data.reasons.map((reason) => reason.code)).toEqual(['representation'])
+      expect(first.data.representation).toEqual({
+        participants: 2,
+        participants_suggested: 2,
+        meal_confirmed: false,
+        participant_names: [],
+        unnamed: 0,
+        names_fit: true,
+        same_day: [],
+        separate_occasion: false,
+        deduction: { rule: 'actual', vat: 53.57, deductible_vat: 53.57, non_deductible_vat: 0, per_person_cap: 36 },
+      })
+
+      const one = await getSpendItem(ctx(), { item_id: 'item-1', representation_participants: 1, confirm_representation_meal: true })
+      if (!one.ok || one.dryRun) throw new Error('expected data')
+      expect(one.data.representation).toMatchObject({ participants: 1, meal_confirmed: true, deduction: { rule: 'cap_single_rate', deductible_vat: 36 } })
+      expect(one.data.proposal.lines.map((line) => [line.account_number, line.debit_amount, line.credit_amount])).toEqual([
+        ['6071', 464, 0],
+        ['2641', 36, 0],
+        ['1940', 0, 500],
+      ])
+    })
+
+    it('proposes no verifikat for representation the cap here does not decide, and says why', async () => {
+      h.db.tables.spend_connections.push(connectionRow())
+      h.db.tables.spend_items.push(itemRow({ status: 'review', amount: 500 }, lunch({ merchant: { name: 'Kro i Köpenhamn', country: 'DK', taxId: null, categoryCode: null } })))
+      const outcome = await getSpendItem(ctx(), { item_id: 'item-1', representation_participants: 2, confirm_representation_meal: true })
+      if (!outcome.ok || outcome.dryRun) throw new Error('expected data')
+      expect(outcome.data.proposal.lines).toEqual([])
+      expect(outcome.data.representation).toBeNull()
+      expect(outcome.data.reasons.map((reason) => reason.code)).toEqual(['representation', 'foreign_merchant_domestic_vat', 'representation_vat'])
+    })
+
+    it("names the card holder's other representation from the day before to the day after, waiting or booked: one meal is capped on all its receipts", async () => {
+      h.db.tables.spend_connections.push(connectionRow())
+      h.db.tables.spend_items.push(
+        itemRow({ status: 'review', amount: 500 }, lunch()),
+        // The second receipt of the same dinner, already booked.
+        itemRow({ id: 'item-2', external_id: 'exp-2', status: 'booked', journal_entry_id: 'je-2' }, lunch({ externalId: 'exp-2' })),
+        itemRow({ id: 'item-3', external_id: 'exp-3', status: 'review' }, lunch({ externalId: 'exp-3' })),
+        // A dinner past midnight pays on two dates: the day before is the same occasion.
+        itemRow({ id: 'item-4', external_id: 'exp-4', status: 'review', expense_date: '2026-10-04' }, lunch({ externalId: 'exp-4', date: '2026-10-04' })),
+        // Not the same occasion: two days away, another person, no representation, sent back.
+        itemRow({ id: 'item-8', external_id: 'exp-8', status: 'review', expense_date: '2026-10-07' }, lunch({ externalId: 'exp-8', date: '2026-10-07' })),
+        itemRow({ id: 'item-5', external_id: 'exp-5', status: 'review', person_name: 'Robin Annan' }, lunch({ externalId: 'exp-5', person: { name: 'Robin Annan', ref: null } })),
+        itemRow({ id: 'item-6', external_id: 'exp-6' }, expenseModel({ externalId: 'exp-6' })),
+        itemRow({ id: 'item-7', external_id: 'exp-7', status: 'rejected' }, lunch({ externalId: 'exp-7' })),
+      )
+      h.db.tables.journal_entries = [{ id: 'je-2', company_id: COMPANY, status: 'posted', entry_date: '2026-10-05', voucher_series: 'A', voucher_number: 12 }]
+      h.db.tables.journal_entry_lines = [{ id: 'jel-2', journal_entry_id: 'je-2', account_number: '6071' }]
+      const outcome = await getSpendItem(ctx(), { item_id: 'item-1' })
+      if (!outcome.ok || outcome.dryRun) throw new Error('expected data')
+      expect(outcome.data.representation?.same_day).toEqual([
+        { item_id: 'item-2', status: 'booked', journal_entry_id: 'je-2', voucher_series: 'A', voucher_number: 12 },
+        { item_id: 'item-3', status: 'review', journal_entry_id: null, voucher_series: null, voucher_number: null },
+        { item_id: 'item-4', status: 'review', journal_entry_id: null, voucher_series: null, voucher_number: null },
+      ])
+      // Proposed for a meal it is still no verifikat until a person confirms it is an occasion of its own.
+      const meal = { item_id: 'item-1', representation_participants: 2, confirm_representation_meal: true }
+      const held = await getSpendItem(ctx(), meal)
+      if (!held.ok || held.dryRun) throw new Error('expected data')
+      expect(held.data.proposal.lines).toEqual([])
+      expect(held.data.reasons.map((reason) => reason.code)).toEqual(['representation'])
+      const separate = await getSpendItem(ctx(), { ...meal, confirm_separate_occasion: true })
+      if (!separate.ok || separate.dryRun) throw new Error('expected data')
+      expect(separate.data.representation).toMatchObject({ separate_occasion: true })
+      expect(separate.data.proposal.lines.map((line) => line.account_number)).toEqual(['6071', '2641', '1940'])
+    })
+
+    it('says how many in the head count the verifikat names nobody for, and proposes it once they are named', async () => {
+      h.db.tables.spend_connections.push(connectionRow())
+      h.db.tables.spend_items.push(itemRow({ status: 'review', amount: 500 }, lunch()))
+      const four = { item_id: 'item-1', representation_participants: 4, confirm_representation_meal: true }
+      const unnamed = await getSpendItem(ctx(), four)
+      if (!unnamed.ok || unnamed.dryRun) throw new Error('expected data')
+      expect(unnamed.data.representation).toMatchObject({ unnamed: 2, participant_names: [] })
+      expect(unnamed.data.proposal.lines).toEqual([])
+      const named = await getSpendItem(ctx(), { ...four, representation_participant_names: ['Sara Holm', 'Per Ek'] })
+      if (!named.ok || named.dryRun) throw new Error('expected data')
+      expect(named.data.representation).toMatchObject({ unnamed: 0, participant_names: ['Sara Holm', 'Per Ek'] })
+      expect(named.data.proposal.lines.length).toBeGreaterThan(0)
+    })
   })
 })
 

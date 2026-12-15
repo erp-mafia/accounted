@@ -1801,12 +1801,18 @@ export const ARCHIVE_EXCLUDED_TABLES: Record<string, string> = {
   webhook_deliveries: 'automation delivery log',
   whatsapp_conversations:
     'WhatsApp bot conversation state (company_id is only a which-company pin); receipts live in document_attachments',
+  whatsapp_link_codes:
+    'one-time WhatsApp link codes (hashes, expire within days), secrets; the numbers they linked send receipts that live in document_attachments',
+  whatsapp_phone_links:
+    'which phone numbers send receipts to the company over WhatsApp (encrypted numbers, channel state); the receipts live in document_attachments',
   webhooks: 'automation config with signing secrets',
   woocommerce_connections: 'WooCommerce connection state (encrypted API secrets)',
   shopify_connections: 'Shopify connection state (encrypted API secrets)',
   zettle_connections: 'Zettle connection state (encrypted OAuth refresh token)',
   pos_connections: 'POS connection state (venue, fetch schedule, account mapping); the days and their vouchers are dumped',
   spend_connections: 'Spend platform connection state (provider company, delivery schedule, wallet and utlägg accounts); the expenses and their vouchers are dumped',
+  payment_feed_connections:
+    'Payment provider connection state (merchant, fetch schedule, chosen cash accounts, how far each feed is read); the bank rows and payouts it delivered are dumped',
 }
 
 /** Max parent ids per `IN (...)` chunk: keeps the PostgREST URL well under limits. */

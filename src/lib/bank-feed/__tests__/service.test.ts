@@ -499,6 +499,77 @@ describe('startBankFeedConsent', () => {
       expect(rows[0].consent_attempt).not.toHaveProperty('unended_consent_id')
     })
 
+    describe('that the new start would only repeat', () => {
+      const SIGNER = '199001011239'
+      /** Sent to the bank's own page ten minutes ago; the browser never came back. */
+      const away = (overrides: Record<string, unknown> = {}) => row({
+        id: 'away', bic: 'NOHLSESS', bank_name: 'Northmill Bank', session_id: 'consent-away', authorization_id: 'auth-away', created_at: '2026-10-12T09:50:00Z', updated_at: 'as-read',
+        consent_attempt: { method: 'redirect', state: 'pending', started_at: '2026-10-12T09:50:00Z', listing_only: false, replace_connection_id: null },
+        ...overrides,
+      })
+      const progress = (state: string, rest: Record<string, unknown> = {}) => ({ state, challenge: null, failureCode: null, scaStatus: null, validUntil: null, ...rest })
+      const again = async (rows: Record<string, unknown>[], poll: () => Promise<unknown>, input: Record<string, unknown> = {}) => {
+        mocks.serviceRpc.mockImplementation(async (name: string) =>
+          name === 'claim_bank_session_revocation' ? { data: { claimed: true, token: 'claim-1' }, error: null } : { data: { already_finalized: false, accounts: [] }, error: null })
+        mocks.storedPsu.mockResolvedValue({ personalNumber: SIGNER, source: 'on_file' })
+        const connect = fakeConnect({
+          bank: vi.fn(async (_companyId: string, bic: string) => ({ ...BANK, bic, name: 'Northmill Bank', decoupled: false, redirect: true, affiliates: [] })),
+          startConsentSigning: vi.fn().mockResolvedValue(REDIRECT_STARTED('https://bank.example/sign')),
+          pollConsentSigning: vi.fn(poll) as never,
+        })
+        mocks.door.mockResolvedValue({ ok: true, connect })
+        mocks.connect.mockReturnValue(connect)
+        const { supabase } = stub({ ...orgAnswers(), companies: [{ data: { entity_type: 'aktiebolag' }, error: null }], bank_connections: [connectionRows(rows)] })
+        const result = await startBankFeedConsent({ ...ctx, supabase }, { bic: 'NOHLSESS', method: 'redirect', signer, returnTo: 'banking', returnOrigin: ORIGIN, now: NOW, ...input })
+        return { connect, result }
+      }
+
+      it('goes on with the one the person signed at the bank: no new consent, and the signed one is not ended', async () => {
+        const rows = [away()]
+        const { connect, result } = await again(rows, async () => progress('valid', { validUntil: '2027-04-10' }))
+        expect(result).toEqual({
+          ok: true,
+          data: { connection_id: 'away', attempt: { authorisation_id: 'auth-away', method: 'redirect', state: 'pending', challenge: null, sca_status: null, step: null, failure_code: null, failure_text: null } },
+        })
+        expect(connect.pollConsentSigning).toHaveBeenCalledWith('co-1', expect.objectContaining({ consentId: 'consent-away', providerAuthorisationId: 'auth-away', method: 'redirect' }))
+        expect(mocks.serviceRpc).toHaveBeenCalledWith('finalize_open_payments_consent', expect.objectContaining({ p_connection_id: 'away', p_consent_id: 'consent-away' }))
+        expect(connect.createConsent).not.toHaveBeenCalled()
+        expect(connect.revokeConsent).not.toHaveBeenCalled()
+        expect(rows.map((r) => r.id)).toEqual(['away'])
+      })
+
+      it.each([
+        ['is still waiting', async () => progress('pending', { scaStatus: 'started' })],
+        ['was refused', async () => progress('failed', { failureCode: 'SIGNING_SESSION_EXPIRED' })],
+        ['cannot be read now', async () => { throw DOWN }],
+      ])('drops one whose signing %s, and starts anew', async (_name, poll) => {
+        const rows = [away()]
+        const { connect, result } = await again(rows, poll)
+        expect(result).toMatchObject({ ok: true, data: { connection_id: 'new', attempt: { challenge: { redirectUrl: 'https://bank.example/sign' } } } })
+        expect(endsAsked(connect).map((end) => end.consentId)).toEqual(['consent-away'])
+        expect(rows.map((r) => r.id)).toEqual(['new'])
+      })
+
+      it('leaves one that now waits for a co-signer', async () => {
+        const rows = [away()]
+        const { connect } = await again(rows, async () => progress('partially_authorised'))
+        expect(endsAsked(connect)).toEqual([])
+        expect(rows.map((r) => r.id)).toEqual(['away', 'new'])
+      })
+
+      it.each([
+        ['another agreement', { psu_type: 'personal' }, {}],
+        ['another replaced connection', { consent_attempt: { method: 'redirect', state: 'pending', started_at: '2026-10-12T09:50:00Z', replace_connection_id: EB_ROW } }, {}],
+        ['another signer', {}, { signer: { ...signer, personalNumber: '199001012385' } }],
+      ])('never goes on with one made for %s', async (_name, overrides, input) => {
+        const rows = [away(overrides)]
+        const { connect, result } = await again(rows, async () => progress('valid', { validUntil: '2027-04-10' }), input)
+        expect(connect.pollConsentSigning).not.toHaveBeenCalled()
+        expect(result).toMatchObject({ ok: true, data: { connection_id: 'new' } })
+        expect(rows.map((r) => r.id)).toEqual(['new'])
+      })
+    })
+
     it('are never the ones waiting for a co-signer, however the co-signer\'s own try went', async () => {
       const waiting = () => [
         left({ id: 'partly', consent_attempt: { state: 'partially_authorised', started_at: '2026-10-01T08:00:00Z' } }),

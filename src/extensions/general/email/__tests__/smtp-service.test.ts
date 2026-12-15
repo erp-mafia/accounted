@@ -12,9 +12,57 @@ vi.mock('@/lib/branding/service', () => ({
 
 import {
   SmtpEmailService,
+  isSmtpRefusal,
   readSmtpSettings,
   resetSmtpTransportForTests,
 } from '../lib/smtp-service'
+
+/**
+ * An error built the way nodemailer's SMTP connection builds one
+ * (_formatError): the step's code, the command in flight and, when the relay
+ * answered, its reply and the reply's code. smtp-service-relay.test.ts gets
+ * a MAIL FROM refusal, a refusal at the end of the data and a dropped
+ * connection from nodemailer itself.
+ */
+function smtpError(message: string, props: { code?: string; command?: string; response?: string; [k: string]: unknown }): Error {
+  const { response, ...rest } = props
+  const responseCode = Number(response?.match(/^\d+/)?.[0]) || undefined
+  return Object.assign(new Error(response ? `${message}: ${response}` : message), {
+    ...rest,
+    ...(response ? { response, responseCode } : {}),
+  })
+}
+
+const SENDER_REFUSALS: Array<[string, Error]> = [
+  ['MAIL FROM refused', smtpError('Mail command failed', { code: 'EENVELOPE', command: 'MAIL FROM', response: '550 5.7.1 Sender address rejected: not owned by user' })],
+  ['every RCPT TO refused (a sender check answered at RCPT TO)', smtpError("Can't send mail - all recipients were rejected", { code: 'EENVELOPE', command: 'RCPT TO', response: '553 5.7.1 <faktura@nordvik.se>: Sender address rejected' })],
+  ['the DATA command refused', smtpError('Data command failed', { code: 'EENVELOPE', command: 'DATA', response: '554 5.7.1 Transaction failed' })],
+  ['the end of the data refused (a "send as" policy)', smtpError('Message failed', { code: 'EMESSAGE', command: 'DATA', response: '550 5.7.60 SMTP; Client does not have permissions to send as this sender' })],
+]
+
+// Errors without a reply from the relay: each can come after it took the
+// message (the end of the data was sent) and before its reply arrived.
+const NO_REPLY: Array<[string, Error]> = [
+  ['the socket timed out waiting for the reply', smtpError('Timeout', { code: 'ETIMEDOUT', command: 'CONN', timeoutType: 'SOCKET_TIMEOUT' })],
+  ['the relay dropped the connection', smtpError('Connection closed unexpectedly', { code: 'ECONNECTION', command: 'CONN' })],
+  ['the connection was reset', smtpError('read ECONNRESET', { code: 'ESOCKET', command: 'CONN', originalCode: 'ECONNRESET', syscall: 'read' })],
+  ['any other error, with no code or reply', new Error('any other error')],
+]
+
+// Refusals that a retry as the platform sender cannot help: nothing went out,
+// and the relay did not refuse the sender for good.
+const REFUSED_NOT_RETRIED: Array<[string, Error]> = [
+  ['a transient refusal of MAIL FROM (a rate limit)', smtpError('Mail command failed', { code: 'EENVELOPE', command: 'MAIL FROM', response: '451 4.7.1 Rate limit exceeded, try again later' })],
+  ['a refused login, before MAIL FROM', smtpError('Invalid login', { code: 'EAUTH', command: 'AUTH PLAIN', response: '535 5.7.8 Authentication credentials invalid' })],
+  ['a 421 as the relay closes the connection', smtpError('Server closed the connection', { code: 'ECONNECTION', command: 'CONN', response: '421 4.3.2 Service shutting down' })],
+  ['a failure reply left unterminated as the connection closed', smtpError('Connection closed unexpectedly', { code: 'ECONNECTION', command: 'CONN', response: '554 5.7.1 Access denied' })],
+]
+
+const COMPANY_SENDER = { name: 'Nordvik Bygg AB', address: 'faktura@nordvik.se' }
+
+function sendAsCompany(svc = new SmtpEmailService()) {
+  return svc.sendEmail({ to: 'kund@example.se', subject: 'Faktura 1010', html: '<p>Hej</p>', fromName: 'Nordvik', from: COMPANY_SENDER })
+}
 
 const ENV = ['SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM_EMAIL', 'SMTP_TLS_REJECT_UNAUTHORIZED', 'SMTP_REQUIRE_TLS'] as const
 
@@ -61,8 +109,18 @@ describe('SmtpEmailService', () => {
     const svc = new SmtpEmailService()
     expect(svc.isConfigured()).toBe(false)
     const result = await svc.sendEmail({ to: 'a@b.se', subject: 's', html: '<p/>' })
-    expect(result).toEqual({ success: false, error: 'Email service is not configured' })
+    expect(result).toEqual({ success: false, error: 'Email service is not configured', outcomeUnknown: false })
     expect(createTransportMock).not.toHaveBeenCalled()
+  })
+
+  it('reports nothing sent when the transport cannot be built', async () => {
+    configure()
+    createTransportMock.mockImplementationOnce(() => {
+      throw new Error('bad transport options')
+    })
+    const result = await new SmtpEmailService().sendEmail({ to: 'a@b.se', subject: 's', html: '<p/>' })
+    expect(result).toEqual({ success: false, provider: 'smtp', error: 'bad transport options', outcomeUnknown: false })
+    expect(sendMailMock).not.toHaveBeenCalled()
   })
 
   it('builds the transport from the settings (auth only when a user is set, STARTTLS required by default)', async () => {
@@ -188,7 +246,7 @@ describe('SmtpEmailService', () => {
     expect(sendMailMock.mock.calls[0][0].from).toBe('Siffra <noreply@post.siffra.se>')
     expect(sendMailMock).toHaveBeenCalledTimes(1)
 
-    sendMailMock.mockRejectedValueOnce(new Error('5.7.60 SMTP; Client does not have permissions to send as this sender'))
+    sendMailMock.mockRejectedValueOnce(SENDER_REFUSALS[3][1])
     const result = await service.sendEmail({
       to: 'a@b.se',
       subject: 'Faktura 1007',
@@ -219,27 +277,69 @@ describe('SmtpEmailService', () => {
     expect(from).toBe('EvilName <noreply@post.siffra.seevil@x.se>')
   })
 
-  it('retries once as the platform sender when the relay refuses the company sender', async () => {
+  it('sends once as the company sender when the relay takes it', async () => {
     configure()
-    sendMailMock.mockRejectedValueOnce(new Error('5.7.60 SMTP; Client does not have permissions to send as this sender'))
-    const result = await new SmtpEmailService().sendEmail({
-      to: 'a@b.se',
-      subject: 'Faktura 1005',
-      html: '<p>Hej</p>',
-      fromName: 'Nordvik',
-      from: { name: 'Nordvik Bygg AB', address: 'faktura@nordvik.se' },
-    })
+    const result = await sendAsCompany()
+    expect(result).toEqual({ success: true, provider: 'smtp', messageId: '<abc@relay>' })
+    expect(sendMailMock).toHaveBeenCalledTimes(1)
+    expect(sendMailMock.mock.calls[0][0].from).toBe('Nordvik Bygg AB <faktura@nordvik.se>')
+  })
+
+  it.each(SENDER_REFUSALS)('retries once as the platform sender when %s', async (_label, refusal) => {
+    configure()
+    sendMailMock.mockRejectedValueOnce(refusal)
+    const result = await sendAsCompany()
     expect(result).toEqual({ success: true, provider: 'smtp', messageId: '<abc@relay>' })
     expect(sendMailMock).toHaveBeenCalledTimes(2)
     expect(sendMailMock.mock.calls[0][0].from).toBe('Nordvik Bygg AB <faktura@nordvik.se>')
     expect(sendMailMock.mock.calls[1][0].from).toBe('Nordvik <faktura@example.se>')
   })
 
+  // The lost reply: the relay may have taken the message, so a retry as the
+  // platform sender could deliver it twice. The caller hears that the outcome
+  // is unknown, never that it was sent.
+  it.each(NO_REPLY)('never resends and reports the outcome unknown when %s', async (_label, error) => {
+    configure()
+    sendMailMock.mockRejectedValueOnce(error)
+    const result = await sendAsCompany()
+    expect(result).toEqual({ success: false, provider: 'smtp', error: error.message, outcomeUnknown: true })
+    expect(sendMailMock).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(REFUSED_NOT_RETRIED)('reports nothing sent, without a retry, after %s', async (_label, refusal) => {
+    configure()
+    sendMailMock.mockRejectedValueOnce(refusal)
+    expect(await sendAsCompany()).toEqual({ success: false, provider: 'smtp', error: refusal.message, outcomeUnknown: false })
+    expect(sendMailMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes the outcome from the retry once the company sender was refused', async () => {
+    configure()
+    const svc = new SmtpEmailService()
+    sendMailMock.mockRejectedValueOnce(SENDER_REFUSALS[0][1]).mockRejectedValueOnce(NO_REPLY[0][1])
+    expect(await sendAsCompany(svc)).toEqual({ success: false, provider: 'smtp', error: 'Timeout', outcomeUnknown: true })
+    expect(sendMailMock).toHaveBeenCalledTimes(2)
+
+    const refusedAgain = smtpError('Mail command failed', { code: 'EENVELOPE', command: 'MAIL FROM', response: '550 5.7.1 Relaying denied' })
+    sendMailMock.mockRejectedValueOnce(SENDER_REFUSALS[0][1]).mockRejectedValueOnce(refusedAgain)
+    expect(await sendAsCompany(svc)).toEqual({ success: false, provider: 'smtp', error: refusedAgain.message, outcomeUnknown: false })
+    expect(sendMailMock).toHaveBeenCalledTimes(4)
+  })
+
   it('does not retry when the platform sender itself is refused', async () => {
     configure()
-    sendMailMock.mockRejectedValueOnce(new Error('421 relay busy'))
+    const refusal = smtpError('Mail command failed', { code: 'EENVELOPE', command: 'MAIL FROM', response: '550 5.7.1 Relaying denied' })
+    sendMailMock.mockRejectedValueOnce(refusal)
     const result = await new SmtpEmailService().sendEmail({ to: 'a@b.se', subject: 'x', html: 'x', fromName: 'Nordvik' })
-    expect(result).toEqual({ success: false, provider: 'smtp', error: '421 relay busy' })
+    expect(result).toEqual({ success: false, provider: 'smtp', error: refusal.message, outcomeUnknown: false })
+    expect(sendMailMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports the outcome unknown when the platform sender gets no reply', async () => {
+    configure()
+    sendMailMock.mockRejectedValueOnce(NO_REPLY[1][1])
+    const result = await new SmtpEmailService().sendEmail({ to: 'a@b.se', subject: 'x', html: 'x', fromName: 'Nordvik' })
+    expect(result).toEqual({ success: false, provider: 'smtp', error: 'Connection closed unexpectedly', outcomeUnknown: true })
     expect(sendMailMock).toHaveBeenCalledTimes(1)
   })
 
@@ -256,8 +356,32 @@ describe('SmtpEmailService', () => {
 
   it('returns the relay error instead of throwing', async () => {
     configure()
-    sendMailMock.mockRejectedValueOnce(new Error('535 Authentication failed'))
+    sendMailMock.mockRejectedValueOnce(smtpError('Invalid login', { code: 'EAUTH', command: 'AUTH PLAIN', response: '535 Authentication failed' }))
     const result = await new SmtpEmailService().sendEmail({ to: 'a@b.se', subject: 's', html: '<p/>' })
-    expect(result).toEqual({ success: false, provider: 'smtp', error: '535 Authentication failed' })
+    expect(result).toEqual({ success: false, provider: 'smtp', error: 'Invalid login: 535 Authentication failed', outcomeUnknown: false })
+  })
+})
+
+describe('isSmtpRefusal', () => {
+  it.each([421, 450, 451, 452, 500, 503, 535, 550, 553, 554])('a %i reply is a refusal: nothing went out', (code) => {
+    expect(isSmtpRefusal({ responseCode: code })).toBe(true)
+  })
+
+  it.each<[string, unknown]>([
+    ['a 250 reply (the relay took it)', { responseCode: 250 }],
+    ['a 354 reply', { responseCode: 354 }],
+    ['no reply code', { code: 'ETIMEDOUT' }],
+    ['a reply code that is not a number', { responseCode: '550' }],
+    ['a plain error', new Error('550 looks like a refusal but no relay said it')],
+    ['nothing', undefined],
+    ['null', null],
+    ['a string', 'Connection closed'],
+  ])('%s is not', (_label, error) => {
+    expect(isSmtpRefusal(error)).toBe(false)
+  })
+
+  it('reads the error shapes the tests above use', () => {
+    for (const [, refusal] of [...SENDER_REFUSALS, ...REFUSED_NOT_RETRIED]) expect(isSmtpRefusal(refusal)).toBe(true)
+    for (const [, error] of NO_REPLY) expect(isSmtpRefusal(error)).toBe(false)
   })
 })

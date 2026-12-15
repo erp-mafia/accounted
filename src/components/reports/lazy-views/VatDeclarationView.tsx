@@ -50,7 +50,7 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { compareVatPeriods, mostRecentEndedVatPeriod, previousVatPeriod } from '@/lib/vat/period-defaults'
 import { vatLandingStep } from '@/lib/vat/landing-step'
 import { partlySettledRestBooksAlone } from '@/lib/vat/partly-settled-rest'
-import { postedVatSettlements } from '@/lib/reports/vat-settlement'
+import { postedVatSettlements, settlementBeforePeriodEnd } from '@/lib/reports/vat-settlement'
 import { resolveInitialVatPeriodSelection } from '@/lib/vat/period-selection'
 import { fiscalPeriodForVatYear } from '@/lib/reports/period-dates'
 import { fiscalYearEndMonthIn, fiscalYearEndMonthOn, fiscalYearForDeadlines } from '@/lib/tax/deadline-config'
@@ -487,6 +487,14 @@ function VatBookingCard({
           <p className="text-[13px] leading-6 text-muted-foreground">
             {SETTLEMENT_DATE_REASON[proposal.entry_date_reason]} Förslaget dateras
             därför {formatDate(proposal.entry_date)}, första dagen som går att bokföra.
+          </p>
+        )}
+
+        {proposal && !booked && !proposal.is_empty && settlementBeforePeriodEnd(proposal.period.end) && (
+          // The period is not over: VAT booked in it later is left out of
+          // the verifikat (the booking door warns the same way).
+          <p className="text-xs leading-5 text-attn">
+            {t('vat_settlement_period_not_ended', { end: formatDate(proposal.period.end) })}
           </p>
         )}
 

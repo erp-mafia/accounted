@@ -110,6 +110,21 @@ describe('listArchiveHistory', () => {
     expect(events.filter((e) => e.id.startsWith('audit:')).map((e) => e.actor.user_id)).toEqual(['sponsor-1', 'u1', 'u1'])
   })
 
+  it('reads the file names in slices, so a long history never puts every document id in one URL', async () => {
+    const docs = Array.from({ length: 150 }, (_, i) => `d${i}`)
+    enqueue({ data: [] })
+    enqueue({ data: [] })
+    enqueue({ data: [] })
+    enqueue({ data: docs.map((d, i) => ({ id: `c${i}`, document_id: d, doc_type: 'supplier_invoice', decided_by: 'model', created_at: `2026-09-22T12:00:${String(i % 60).padStart(2, '0')}Z` })) })
+    enqueue({ data: docs.slice(0, 100).map((d) => ({ id: d, file_name: `${d}.pdf`, mime_type: 'application/pdf' })) })
+    enqueue({ data: docs.slice(100).map((d) => ({ id: d, file_name: `${d}.pdf`, mime_type: 'application/pdf' })) })
+
+    const events = await listArchiveHistory(supabase, 'co-1', 200)
+    expect(findCalls('document_attachments', 'in').map(([, ids]) => (ids as string[]).length)).toEqual([100, 50])
+    expect(events).toHaveLength(150)
+    expect(events.every((e) => e.document?.file_name === `${e.document?.id}.pdf`)).toBe(true)
+  })
+
   it('throws with the failing read', async () => {
     enqueue({ error: { message: 'timeout' } })
     enqueue({ data: [] })

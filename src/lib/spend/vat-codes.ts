@@ -1,6 +1,5 @@
 import type { SpendVatCode } from '@accounted/connect-contract'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
-import { SE_PURCHASE_CATEGORY_PACK } from '@/lib/bookkeeping/bas-data/purchase-category-accounts'
 import type { ReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
 import { isNotVatRegistered, type VatRegistration } from '@/lib/bookkeeping/vat-registration'
 
@@ -51,16 +50,8 @@ const INPUT_VAT_DOMESTIC = resolveAccountRole(PINNED_JURISDICTION, 'input_vat')
 const REVERSE_CHARGE_INPUT_VAT = resolveAccountRole(PINNED_JURISDICTION, 'input_vat_reverse_charge_foreign')
 const REVERSE_CHARGE_OUTPUT_VAT = resolveAccountRole(PINNED_JURISDICTION, 'output_vat_reverse_charge_25')
 
-/**
- * Representation accounts (BAS 6070-6072 extern, 7630-7632 intern): the VAT
- * base is capped per person and occasion (ML 13 kap 24-25 §§), which the
- * coding alone cannot say. The chart's two representation purchase
- * categories name them.
- */
-export const REPRESENTATION_ACCOUNTS: ReadonlySet<string> = new Set([
-  ...SE_PURCHASE_CATEGORY_PACK.accountsFor('expense.representation.client'),
-  ...SE_PURCHASE_CATEGORY_PACK.accountsFor('expense.representation.staff'),
-])
+/** Representation accounts: defined with the chart data, where every module may read them. */
+export { REPRESENTATION_ACCOUNTS } from '@/lib/bookkeeping/bas-data/purchase-category-accounts'
 
 /** A förenklad faktura gives no VAT deduction above this amount including VAT (ML 17 kap 26-28 §§). */
 export const SIMPLIFIED_RECEIPT_VAT_LIMIT = 4000

@@ -91,6 +91,7 @@ import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
 import { companyQuestionsRollout, isCompanyQuestionsEnabled } from '@/lib/env/company-questions-switch'
 import { isUuid } from '@/lib/invariants/uuid'
 import { createLogger } from '@/lib/logger'
+import { keepsTheBooks } from './keeps-the-books'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { APP_ANSWER_MAX, WHATSAPP_DOOR, answerAsPerson, closeAsPerson } from '@/lib/questions/app-answer'
 import { listOpenQuestionsAcross, type OpenQuestionOfCompany } from '@/lib/questions/list'
@@ -257,26 +258,6 @@ export function conversationTakesListQuestion(
   return true
 }
 
-/**
- * Whether the person keeps the books of the company: a membership with a
- * bookkeeping role in a company that is not archived. Null when the read
- * failed.
- */
-async function keepsTheBooks(supabase: SupabaseClient, userId: string, companyId: string): Promise<boolean | null> {
-  const { data, error } = await supabase
-    .from('company_members')
-    .select('role, companies!inner(archived_at)')
-    .eq('user_id', userId)
-    .eq('company_id', companyId)
-    .is('companies.archived_at', null)
-    .limit(1)
-    .maybeSingle()
-  if (error) {
-    log.warn('membership read failed', { companyId, error: error.message })
-    return null
-  }
-  return isBookkeepingWriterRole((data as { role?: string | null } | null)?.role)
-}
 
 /**
  * Whether the company said yes to the agent's questions, with the question
@@ -305,7 +286,9 @@ interface BookkeptCompany {
  * The companies the person keeps the books of: owner, admin or member of a
  * company that is not archived. Throws when the read fails.
  */
-async function bookkeptCompanies(supabase: SupabaseClient, userId: string): Promise<BookkeptCompany[]> {
+async function bookkeptCompanies(supabase: SupabaseClient, userId: string | null): Promise<BookkeptCompany[]> {
+  // A company link (no person) keeps the books of no company.
+  if (!userId) return []
   type Named = { name: string | null }
   const rows = await fetchAllRows<{ company_id: string; role: string | null; companies: Named | Named[] | null }>(({ from, to }) =>
     supabase
@@ -901,6 +884,9 @@ interface AnswerListQuestionArgs {
  */
 async function answerListQuestion(supabase: SupabaseClient, args: AnswerListQuestionArgs): Promise<void> {
   const { link, conversation, companyId, questionId, answer } = args
+  // Only a person answers the question list; a company link never gets one.
+  const userId = link.user_id
+  if (!userId) return
   const copy = botCopy('sv')
   let closed = false
   try {
@@ -909,7 +895,7 @@ async function answerListQuestion(supabase: SupabaseClient, args: AnswerListQues
         companyId,
         questionId,
         reason: 'dont_know',
-        userId: link.user_id,
+        userId,
         door: WHATSAPP_DOOR,
       })
       closed = true
@@ -919,7 +905,7 @@ async function answerListQuestion(supabase: SupabaseClient, args: AnswerListQues
         questionId,
         optionId: 'optionId' in answer ? answer.optionId : null,
         text: 'text' in answer ? answer.text : null,
-        userId: link.user_id,
+        userId,
         locale: 'sv',
         door: WHATSAPP_DOOR,
       })
@@ -974,8 +960,8 @@ interface EndedQuestionRow {
 }
 
 /** Whether the question already carries exactly what this tap would write, by this person, through this door. */
-function isOwnAnswer(row: EndedQuestionRow, tap: QuestionTap, userId: string): boolean {
-  if (row.answered_via !== WHATSAPP_DOOR || row.answered_by !== userId) return false
+function isOwnAnswer(row: EndedQuestionRow, tap: QuestionTap, userId: string | null): boolean {
+  if (!userId || row.answered_via !== WHATSAPP_DOOR || row.answered_by !== userId) return false
   return tap.kind === 'option'
     ? row.status === 'answered' && row.answer_option === tap.optionId
     : row.status === 'closed' && row.close_reason === 'dont_know'

@@ -37,7 +37,8 @@ const CANDIDATE_LIMIT = 200
  * corrected the same way twice, the same SIE file imported twice, the same
  * verifikat linked to the same invoice twice (invoice_payments holds one row
  * per verifikat and invoice), the same inbox item deleted twice, the same
- * draft verifikat posted twice. Every other
+ * draft verifikat posted twice, the same kontantmetoden cut-off staged twice
+ * (the year-end button pressed again). Every other
  * type is left alone without a read.
  */
 const ONE_INTENTION_TYPES: ReadonlySet<string> = new Set([
@@ -48,6 +49,9 @@ const ONE_INTENTION_TYPES: ReadonlySet<string> = new Set([
   'link_invoice_voucher',
   'delete_inbox_item',
   'post_draft_entry',
+  // The same kontantmetoden cut-off of one fiscal year: identical params hold
+  // the same preview fingerprint, so the same carries.
+  'post_kontantmetod_cutoff',
 ])
 
 /** The operation just staged, as its row reads. */
@@ -57,20 +61,30 @@ export interface StagedProposal {
   params: Record<string, unknown>
   /** Set inside gnubok_stage_across_companies: a batch is its own proposal. */
   batchId: string | null
+  /**
+   * The row's operation_number. Only a twin with a lower number is superseded:
+   * the number is handed out under the company's counter lock, so it follows
+   * commit order, which created_at (the transaction's start) does not. Null
+   * supersedes nothing: a twin that cannot be ordered is left waiting.
+   */
+  operationNumber: number | null
 }
 
 /**
  * Reject the stager's older open operations that hold exactly `staged`'s
  * proposal: same company, type, stager and batch, identical params. Returns
  * the ids actually rejected (CAS on 'pending': one approved meanwhile stays).
+ * Only older ones, by number: two twins staged at the same moment would
+ * otherwise each reject the other and leave none waiting, and ordered by
+ * created_at both could stay waiting.
  */
 export async function supersedeIdenticalProposals(
   supabase: SupabaseClient,
   companyId: string,
   staged: StagedProposal,
-  replacement: { stager: Stager; actorLabel?: string | null; channel: 'mcp' | 'api' },
+  replacement: { stager: Stager; actorLabel?: string | null; channel: 'app' | 'mcp' | 'api' },
 ): Promise<string[]> {
-  if (!ONE_INTENTION_TYPES.has(staged.operationType)) return []
+  if (!ONE_INTENTION_TYPES.has(staged.operationType) || staged.operationNumber === null) return []
   const { stager } = replacement
   try {
     let query = supabase
@@ -81,6 +95,7 @@ export async function supersedeIdenticalProposals(
       .eq('status', 'pending')
       .eq('user_id', stager.userId)
       .neq('id', staged.id)
+      .lt('operation_number', staged.operationNumber)
     // A key is its id, whichever type its older proposals carry (transaction-claims.ts).
     query = stager.actorId
       ? query.eq('actor_id', stager.actorId)

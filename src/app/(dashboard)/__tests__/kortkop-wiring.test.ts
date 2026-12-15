@@ -65,10 +65,31 @@ describe('the expense dialog', () => {
     expect(dialog).not.toContain('setAcknowledged(')
   })
 
-  it('offers booking only while the server proposes a verifikat or waits for the debit account', () => {
-    expect(dialog).toContain('const proposesEntry = !!detail && (needsDebitAccount || detail.proposal.lines.length > 0)')
+  it('offers booking only while the server proposes a verifikat or waits for the debit account or the representation inputs', () => {
+    expect(dialog).toContain('const proposesEntry = !!detail && (needsDebitAccount || representation !== null || detail.proposal.lines.length > 0)')
     const bookable = slice(dialog, 'const bookable =', '\n  const ')
     expect(bookable).toContain('&& proposesEntry')
+  })
+
+  it('books representation only for the head count and meal the proposal shown was read for, and sends the same', () => {
+    const shown = slice(dialog, 'const representationShown =', '\n  const ')
+    for (const input of ['participants', 'meal_confirmed', 'separate_occasion', 'participant_names']) expect(shown).toContain(`representation.${input}`)
+    const canBook = slice(dialog, 'const canBook =', '\n\n')
+    expect(canBook).toContain('representation.unnamed === 0 && representation.names_fit && (sameDayCount === 0 || separateOccasion)')
+    const body = slice(dialog, 'body: JSON.stringify({', '\n        }),')
+    for (const input of ['representation_participants', 'confirm_representation_meal', 'representation_participant_names', 'confirm_separate_occasion']) expect(body).toContain(input)
+    // A head count typed fast never shows an older proposal.
+    expect(dialog).toContain('if (sequence === latestLoad.current) setDetail(json.data)')
+    expect(dialog).toContain("t('representation_same_day'")
+    // A booked receipt of the day is named by its voucher; names that do not fit say so.
+    expect(dialog).toContain("t('representation_same_day_booked'")
+    expect(dialog).toContain("{!representation.names_fit ? <AttnLine>{t('reason_representation_names_too_long')}</AttnLine> : null}")
+  })
+
+  it('reads the expense again after a refused booking: a 409, or a representation input the booking found missing', () => {
+    expect(dialog).toContain('if (res.status === 409 || REPRESENTATION_INPUT_CODES.has(json.error?.code)) void load(representationQuery ?? undefined)')
+    const codes = slice(dialog, 'const REPRESENTATION_INPUT_CODES', '])')
+    for (const code of ['PARTICIPANTS_REQUIRED', 'NAMES_REQUIRED', 'MEAL_UNCONFIRMED', 'OCCASION_UNCONFIRMED']) expect(codes).toContain(`'SPEND_ITEM_REPRESENTATION_${code}'`)
   })
 
   it('shows the amounts in the expense currency, and what a booking left for a person', () => {

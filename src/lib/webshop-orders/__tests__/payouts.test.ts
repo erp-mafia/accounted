@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { WebshopPayout } from '@/types'
-import { feeVatFitsRate, payoutDescription, payoutLine, payoutLines, planPayoutVoucher } from '../payouts'
+import { PAYMENT_FEED_PAYOUT_PLATFORMS, type WebshopPayout } from '@/types'
+import { feeVatFitsRate, payoutDescription, payoutLine, payoutLines, payoutProviderLabel, planPayoutVoucher } from '../payouts'
 
 /** Kustom's report of the route test: 1 250 sold, 300 returned, 12,50 fees and 3,13 VAT on them, 934,37 paid out. */
 const kustom: Pick<WebshopPayout, 'platform' | 'reference' | 'payout_date' | 'currency' | 'amount' | 'lines'> = {
@@ -100,6 +100,16 @@ describe('what a person books instead', () => {
     const payout = { ...kustom, amount: 931.94, lines: payoutLines([['sale', 1250], ['return', 300], ['fee', 12.5], ['fee_vat', 5.56]]) }
     expect(planPayoutVoucher({ payout, clearingAccount: '1686', vatRegistered: true })).toEqual({ ok: false, reason: 'fee_vat_rate' })
   })
+
+  it('proposes no payout with a fee the provider invoices apart, and still one without a fee', () => {
+    const withFee = { ...kustom, platform: 'qliro' as const, amount: 494, lines: payoutLines([['sale', 500], ['fee', 6]]) }
+    for (const vatRegistered of [true, false]) {
+      expect(planPayoutVoucher({ payout: withFee, clearingAccount: '1686', vatRegistered })).toEqual({ ok: false, reason: 'fee_invoiced_apart' })
+    }
+    const withoutFee = { ...withFee, amount: 500, lines: payoutLines([['sale', 500]]) }
+    const planned = planPayoutVoucher({ payout: withoutFee, clearingAccount: '1686', vatRegistered: true })
+    expect(planned.ok && rows(planned.plan)).toEqual([['1686', 0, 500]])
+  })
 })
 
 describe('feeVatFitsRate', () => {
@@ -116,5 +126,17 @@ describe('payoutDescription', () => {
   it('names the provider, the reference and the day', () => {
     expect(payoutDescription(kustom)).toBe('Utbetalning Kustom PAY123 2026-11-19')
     expect(payoutDescription({ platform: 'shopify', reference: null, payout_date: '2026-11-05' })).toBe('Utbetalning Shopify Payments 2026-11-05')
+  })
+
+  it("names every provider a payment feed's payout can carry", () => {
+    expect(PAYMENT_FEED_PAYOUT_PLATFORMS.map((platform) => payoutProviderLabel(platform))).toEqual([
+      'Kustom',
+      'Klarna',
+      'Svea',
+      'Nexi',
+      'SumUp',
+      'Walley',
+      'Qliro',
+    ])
   })
 })

@@ -256,6 +256,19 @@ export function businessAccount(p: Pick<BookingProposal, 'debit_account' | 'cred
   return p.debit_account.startsWith('19') ? p.credit_account : p.debit_account
 }
 
+/**
+ * A proposal, or a learned counterpart, with a revenue account (class 3)
+ * among the lines it books besides the bank.
+ */
+export function booksRevenue(
+  p: Pick<BookingProposal, 'debit_account' | 'credit_account' | 'transfer_account' | 'line_pattern'>,
+): boolean {
+  const accounts = p.line_pattern?.some((l) => l.type === 'business')
+    ? p.line_pattern.filter((l) => l.type === 'business').map((l) => l.account)
+    : [businessAccount(p)]
+  return accounts.some((a) => groupForAccount(a) === 'revenue')
+}
+
 /** transfer_account of a booking on `account` against the bank: set when the account is itself one of the cash ledgers. */
 function transferTo(account: string): Pick<BookingProposal, 'transfer_account'> {
   return isCashLedger(account) ? { transfer_account: account } : {}

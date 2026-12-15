@@ -1,7 +1,7 @@
 import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
 import { resolvePrimaryBankAccount } from '@/lib/bookkeeping/settlement-account'
 import { activateAccounts } from '@/lib/bookkeeping/chart-of-accounts-service'
-import { AccountsNotInChartError } from '@/lib/bookkeeping/errors'
+import { AccountsNotInChartError, NoOpenPeriodForDateError } from '@/lib/bookkeeping/errors'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import {
   coerceDimensionsBag,
@@ -561,6 +561,12 @@ export function vacationVoucherDescription(desc: string, remeasure: boolean): st
  * payment date, counting the run itself as booked. Shared by the booking and
  * the journal preview route, so the previewed vacation verifikat is the one
  * that posts on unchanged books.
+ *
+ * A payment date no fiscal year covers (next year's first run, prepared
+ * before that year exists) throws NoOpenPeriodForDateError, which the
+ * journal preview answers 400 with its way forward: create the fiscal year
+ * first (the booking refuses such a date before it gets here,
+ * bookingPeriodRefusal). A failed read stays a plain error, a server failure.
  */
 export async function planRunVacationRemeasure(
   supabase: SupabaseClient,
@@ -569,11 +575,8 @@ export async function planRunVacationRemeasure(
 ): Promise<RemeasurePlan> {
   const planned = await planVacationLiabilityRemeasure(supabase, companyId, run.payment_date, { inFlightRunId: run.id })
   if (!planned.ok) {
-    throw new Error(
-      planned.code === 'VALIDATION_ERROR'
-        ? `Ingen räkenskapsperiod täcker ${run.payment_date}, så semesterlöneskulden kan inte räknas om.`
-        : 'Semesterlöneskulden kunde inte räknas om. Försök igen.',
-    )
+    if (planned.code === 'VALIDATION_ERROR') throw new NoOpenPeriodForDateError(run.payment_date)
+    throw new Error('Semesterlöneskulden kunde inte räknas om. Försök igen.')
   }
   return planned.data
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { withdrawWebshopPayouts } from '../payout-store'
+import { kustomPayoutExternalId } from '../kustom-settlement'
+import { webshopPayoutExternalId, withdrawWebshopPayouts } from '../payout-store'
 
 /** A service client that records the delete's filters and answers `error`. */
 function deleteClient(error: { message: string } | null = null) {
@@ -37,5 +38,19 @@ describe('withdrawWebshopPayouts', () => {
   it('throws when the delete fails', async () => {
     const { client } = deleteClient({ message: 'boom' })
     await expect(withdrawWebshopPayouts(client, 'company-1', ['payout-a'])).rejects.toThrow('boom')
+  })
+})
+
+describe('webshopPayoutExternalId', () => {
+  // Frozen: the key every stored payout is found by.
+  it('is {platform}_{store scope}_payout_{key}', () => {
+    expect(webshopPayoutExternalId('kustom', 'M100', 'PAY123')).toBe('kustom_M100_payout_PAY123')
+    expect(webshopPayoutExternalId('klarna', 'K55', '2026-12-01/7')).toBe('klarna_K55_payout_2026-12-01/7')
+  })
+
+  it("is the key Kustom's settlement report stores its payout under", () => {
+    const report = { merchantId: 'M100', reference: 'PAY123', payoutDate: '2026-11-19', settlement: 934.37 }
+    expect(kustomPayoutExternalId(report)).toBe(webshopPayoutExternalId('kustom', 'M100', 'PAY123'))
+    expect(kustomPayoutExternalId({ ...report, reference: null })).toBe('kustom_M100_payout_2026-11-19_934.37')
   })
 })

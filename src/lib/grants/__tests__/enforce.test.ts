@@ -90,6 +90,20 @@ describe('applyCompanyGrant', () => {
     expect(commitMock).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['a head count', { category: 'expense_representation', representation_participants: 2, notes: 'Anna (Acme AB), kundmöte' }],
+    ['a head count of 0', { category: 'expense_other', account_override: '6072', representation_participants: 0 }],
+    ['a receipt breakdown', { category: 'expense_representation', representation_vat_breakdown: [{ vat_rate: 12, vat_amount: 72 }] }],
+  ])('never asks the gate for a representation meal staged with %s: a person confirms who took part', async (_case, params) => {
+    const mock = db({ data: MATCH }, {
+      pending_operations: { data: { ...ROW, params, preview_data: {} } },
+    })
+    const outcome = await applyCompanyGrant(mock.supabase as never, { companyId: COMPANY, userId: USER, operationId: OP, credential, log })
+    expect(outcome).toEqual({ applied: false, reason: 'representation' })
+    expect(mock.findCall('rpc:claim_company_grant', 'rpc')).toBeUndefined()
+    expect(commitMock).not.toHaveBeenCalled()
+  })
+
   it('never asks the gate for a booking that also attaches a document: a rule names no underlag', async () => {
     const mock = db({ data: MATCH }, {
       pending_operations: { data: { ...ROW, params: { category: 'expense_software', document_id: '66666666-6666-4666-8666-666666666666' }, preview_data: {} } },

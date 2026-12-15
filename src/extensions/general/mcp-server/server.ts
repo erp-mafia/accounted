@@ -10,7 +10,6 @@ import {
   ENTITY_TYPES,
   ENTITY_TYPE_LABELS_SV,
   creatableEntityTypes,
-  parseEntityType,
   resolveCompanyEntityType,
   resultClosingAccounts,
 } from '@/lib/company/entity-type'
@@ -115,7 +114,7 @@ import {
 import { planRegistrationBeforeSettlement } from '@/lib/supplier-invoices/registration-first'
 import { ORE_ROUNDING_SETTLEMENT_MAX, roundOre, sumOre } from '@/lib/money'
 import { grossVat, netVat } from '@/lib/bookkeeping/gross-split'
-import { hasEnded, invoiceDueDate, todayIsoStockholm } from '@/lib/dates/iso'
+import { invoiceDueDate, todayIsoStockholm } from '@/lib/dates/iso'
 import { currentAppVersion } from '@/lib/reports/app-version'
 import {
   assertNoDeviationOverlap,
@@ -241,6 +240,7 @@ import { loadOpenPaymentInstructions } from '@/lib/supplier-invoices/lifecycle-s
 import { releasedForRegistration } from '@/lib/supplier-invoices/released-underlag'
 import { readAttestHold, type AttestHold } from '@/lib/supplier-invoices/attest-hold'
 import { loadAttestPolicyOn } from '@/lib/supplier-invoices/attest-policy-read'
+import { balanceAccountLineWarning } from '@/lib/supplier-invoices/balance-account-lines'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/payments/batch-eligibility'
 import { isToPayInList, type ListTabInvoice } from '@/lib/supplier-invoices/list-tabs'
 import { SETTLED_SUPPLIER_INVOICE_STATUSES } from '@/lib/supplier-invoices/stages'
@@ -732,24 +732,8 @@ import { stagedAdvisories } from '@/lib/pending-operations/staged-advisories'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { assertNoUnfinishedSieImport } from '@/lib/core/bookkeeping/sie-import-hold'
 import { validateYearEndReadiness, previewYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
-import {
-  assessKontantmetodCutoff,
-  cutoffPreviewFingerprint,
-  KontantmetodManualCarryError,
-  legacyKontantmetodVandningWarning,
-  manualCarryInputOf,
-  overpaidInvoicesNote,
-  previewPaidBeforePostingCorrections,
-  resolveKontantmetodManualCarries,
-  uncarriableInvoicesMessage,
-  undatedSettlementsNote,
-} from '@/lib/core/bookkeeping/kontantmetod-cutoff'
+import { prepareKontantmetodCutoffStaging } from '@/lib/pending-operations/kontantmetod-cutoff-staging'
 import { allocateDocumentVat, statedVatFromExtraction, type DocumentRateVat } from '@/lib/vat/document-vat'
-import {
-  describeFiledVatPeriodsSv,
-  kontantmetodCutoffPreflight,
-  kontantmetodCutoffWriteDates,
-} from '@/lib/vat/kontantmetod-cutoff-preflight'
 import { previewIngestDedup } from '@/lib/transactions/dedup-preview'
 import { batchAllocationsFromParts } from '@/lib/transactions/parts-read'
 import { giroCounterpartyForWire, mayReadGiro, readGiroCounterparty, type GiroRow } from '@/lib/transactions/giro-counterparty'
@@ -764,8 +748,10 @@ import { CannotReverseStornoError, CorrectionChainTooDeepError, MeaninglessCorre
 import { correctionChainDepth, CORRECTION_CHAIN_GUARD_DEPTH } from '@/lib/core/bookkeeping/correction-chain'
 import { voucherOwnerOrNull } from '@/lib/core/bookkeeping/voucher-owner'
 import { negatesOriginal } from '@/lib/core/bookkeeping/correction-shape'
-import { getSuggestedCategories, buildMerchantHistory, merchantHistoryFor } from '@/lib/transactions/category-suggestions'
+import { getSuggestedCategories, buildMerchantHistory, merchantHistoryFor, type SuggestedCategory } from '@/lib/transactions/category-suggestions'
 import { proposeForTransactions } from '@/lib/transactions/propose'
+import { groupForAccount } from '@/lib/bookkeeping/template-groups'
+import { getDefaultAccountForCategory } from '@/lib/bookkeeping/category-mapping'
 import { isAutoLearnedMappingRule, mappingRulesBesideSwitchedOff, mappingRulesRead } from '@/lib/bookkeeping/mapping-engine'
 import {
   findSalaryRunPayouts,
@@ -781,9 +767,10 @@ import {
   stripeManagedPaymentsProposal,
 } from './stripe-sales'
 import { precedentLinesProposal, withPrecedentLines } from './precedent-lines'
-import { businessAccount, categorizeArgsFor, OWN_TRANSFER_HINT_SV, reverseChargeBoxDispute, reverseChargeBoxNumber, whyTextSv } from '@/lib/bookkeeping/proposal'
+import { booksRevenue, businessAccount, categorizeArgsFor, OWN_TRANSFER_HINT_SV, reverseChargeBoxDispute, reverseChargeBoxNumber, whyTextSv } from '@/lib/bookkeeping/proposal'
 import { reviewRequired } from '@/lib/transactions/direct-booking'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
+import type { RepresentationVatBreakdownEntry } from '@/lib/transactions/representation-vat-override'
 import {
   agentDuplicateMessage,
   categorizeInputFromStaged,
@@ -3216,19 +3203,18 @@ async function stagePendingOperation(
   // while the first was open (identical-proposal.ts): the older card leaves
   // the queue the same way, instead of waiting out the expiry after its twin
   // was approved.
-  const supersededTwins = await supersedeIdenticalProposals(
-    supabase,
-    companyId,
-    { id: data.id, operationType, params, batchId: currentStagingBatchId() },
-    { stager, actorLabel: actor.label, channel: 'mcp' },
-  )
-
   // The proposal's number in its company, as the database assigned it: what
   // the person sees as "Förslag 128" (lib/pending-operations/
   // operation-number.ts). None while the column is not there yet. Not in
   // STAGED_OPERATION_SCHEMA, like superseded_operation_ids: every listed
   // staging tool repeats that schema in tools/list, whose budget is frozen.
   const operationNumber = operationNumberOf(data)
+  const supersededTwins = await supersedeIdenticalProposals(
+    supabase,
+    companyId,
+    { id: data.id, operationType, params, batchId: currentStagingBatchId(), operationNumber },
+    { stager, actorLabel: actor.label, channel: 'mcp' },
+  )
   const bankIdLink = personDecides ? await stagedBankIdLink(supabase, companyId, data.id, operationType) : null
 
   // approve.args carries only the operation_id. For high-risk operations the
@@ -8706,7 +8692,7 @@ export const tools: McpTool[] = [
   {
     name: 'gnubok_remember_fact',
     title: 'Remember Company Fact',
-    description: `Save what holds for the company over time: an employee, lease, loan, how the owner is paid. ${PURCHASE_NOTE_PLACE} Saves at once.`,
+    description: `Save unprompted what the user says holds over time: staff, a lease, a loan, owner pay. ${PURCHASE_NOTE_PLACE} Saves at once.`,
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -10437,20 +10423,26 @@ export const tools: McpTool[] = [
       type: 'object',
       additionalProperties: false,
       properties: {
-        transaction_id: { type: 'string', description: 'UUID of the transaction to categorize' },
-        category: { type: 'string', description: 'Transaction category', enum: [...VALID_CATEGORIES] },
+        transaction_id: { type: 'string' },
+        category: { type: 'string', enum: [...VALID_CATEGORIES] },
         vat_treatment: { type: 'string', description: 'Default standard_25. reverse_charge: seller charged no VAT (else confirm_foreign_seller_vat). Basis: _eu_services ruta 21, _non_eu_services 22, _eu_goods 20; plain: seller on underlag.', enum: [...CATEGORIZE_VAT_TREATMENTS] },
-        vat_amount: { type: 'number', exclusiveMinimum: 0, description: 'The underlag\'s exact moms (> 0) when it differs from rate × belopp: e.g. dricks carries no VAT. In the transaction\'s currency, like belopp; booked in SEK at its exchange rate. Requires a rate-based vat_treatment. Swedish moms only: foreign VAT is never deductible. For a 0-moms document use vat_treatment="exempt".' },
-        account_override: { type: 'string', pattern: '^\\d{4}$', description: 'Books the business side (debit when money goes out, credit when money comes in) on this kontoplan account instead of the category default: the ONLY way to reach company-custom accounts (e.g. VMB). category is still required: it decides direction and VAT; the override only replaces its default account. Must exist and be active (gnubok_list_accounts; create via gnubok_create_account). VMB purchases/sales carry no deductible moms: use vat_treatment "exempt". Without an explicit vat_treatment (or vat_amount) the override books GROSS with no auto-VAT line: a moms leg is never guessed onto a custom account. Class-2 overrides outside 2610-2649 always drop auto-VAT. Not valid with category "private". State the actual affärshändelse in notes (BFL 5 kap).' },
-        notes: { type: 'string', description: 'Audit-trail context appended to the verifikation description. For category=representation use this to record deltagare + syfte. For project work, include the project ref. Keep under 200 chars.' },
+        vat_amount: { type: 'number', exclusiveMinimum: 0, description: 'The underlag\'s moms (> 0) when not rate × belopp (dricks), in the row\'s currency. Rate-based vat_treatment; Swedish moms only (none: vat_treatment "exempt").' },
+        representation_participants: { type: 'number', minimum: 0, description: 'Swedish representation MEAL only (not tickets, hire, hotel, staff lunch): everyone who ate, you and colleagues too. Books the deductible moms: no vat_amount. One meal on several receipts: ask the user.' },
+        representation_vat_breakdown: {
+          type: 'array',
+          description: 'Optional check: receipt moms per rate, as read.',
+          items: { type: 'object', properties: { vat_rate: { type: 'number' }, vat_amount: { type: 'number' } } },
+        },
+        account_override: { type: 'string', pattern: '^\\d{4}$', description: 'Books the business side (debit when money goes out, credit when money comes in) on this kontoplan account instead of the category default: the ONLY way to reach company-custom accounts (e.g. VMB). category still decides direction and VAT. Must exist and be active (gnubok_list_accounts; create via gnubok_create_account). VMB carries no deductible moms: vat_treatment "exempt". Without an explicit vat_treatment (or vat_amount) it books GROSS, no moms line. Class-2 overrides outside 2610-2649 drop auto-VAT. Not with category "private". State the affärshändelse in notes (BFL 5 kap).' },
+        notes: { type: 'string', description: 'Appended to the verifikat text, under 200 chars: deltagare (namn, företag) and syfte for representation, the project ref for project work.' },
         dimensions: {
           type: 'object',
           additionalProperties: { type: 'string' },
           description: 'Dims bag {sie_dim_no: kod eller namn}, e.g. {"1":"KS01","6":"P001"}. Tags the expense/business lines of the generated voucher: never the bank or VAT lines. Unknown values rejected, never auto-created.',
         },
-        allow_duplicate: { type: 'boolean', description: 'Override the duplicate-booking guard. Set true ONLY after the user confirms this bank line is a separate event.' },
+        allow_duplicate: { type: 'boolean', description: 'Books past the duplicate guard: ONLY after the user confirms this row is a separate event.' },
         confirm_foreign_seller_vat: { type: 'boolean', description: 'reverse_charge on an underlag with VAT: charged in error (FOREIGN VAT, or an SE VAT number abroad and the seller not established here for the sale). Never deducted.' },
-        proposal_id: { type: 'string', maxLength: 200, description: 'Id of the suggestion booked from (in its categorize_args). Recorded only.' },
+        proposal_id: { type: 'string', maxLength: 200, description: 'From categorize_args; recorded only.' },
         // Bare, named in the description: pinned on approval as
         // gnubok_attach_document_to_transaction pins it, then booked;
         // mismatch_reason is what DOC_ROW_MISMATCH's remediation asks for.
@@ -10465,7 +10457,7 @@ export const tools: McpTool[] = [
       examples: [
         { transaction_id: '3f1a...', category: 'expense_office' },
         { transaction_id: '3f1a...', category: 'expense_other', account_override: '4600', vat_treatment: 'standard_25' },
-        { transaction_id: '3f1a...', category: 'expense_representation', notes: 'Anna Andersson (Acme AB), kundmöte om ramavtal' },
+        { transaction_id: '3f1a...', category: 'expense_representation', representation_participants: 2, notes: 'Anna Andersson (Acme AB) och jag, kundmöte om ramavtal' },
       ],
     },
     outputSchema: STAGED_OPERATION_SCHEMA,
@@ -10474,6 +10466,31 @@ export const tools: McpTool[] = [
       const vatAmount = typeof args.vat_amount === 'number' && Number.isFinite(args.vat_amount)
         ? args.vat_amount
         : undefined
+      // A representation meal's head count and the receipt's moms per rate:
+      // checked by the rule's step in the booking service, which refuses a
+      // malformed value with the field it names.
+      const representationParticipants = args.representation_participants == null
+        ? undefined
+        : (args.representation_participants as number)
+      const representationVatBreakdown = args.representation_vat_breakdown == null
+        ? undefined
+        : (args.representation_vat_breakdown as RepresentationVatBreakdownEntry[])
+      if (representationVatBreakdown !== undefined && representationParticipants === undefined) {
+        throw badArgument(
+          'representation_vat_breakdown',
+          'representation_vat_breakdown goes with representation_participants: it is the receipt\'s moms per rate for the representation rule.',
+        )
+      }
+      // The deduction rests on who took part and why (ML 13 kap 24-25 §§):
+      // a head count above 0 is booked only with them on the verifikat.
+      const representationNotes = typeof args.notes === 'string' ? args.notes.trim() : ''
+      if (typeof representationParticipants === 'number' && representationParticipants > 0 && representationNotes.length === 0) {
+        throw fieldValidationError('Invalid arguments', [{
+          field: 'notes',
+          en: 'representation_participants above 0 needs notes with deltagare (name and company) and syfte: the deduction rests on them.',
+          sv: 'representation_participants över 0 kräver notes med deltagare (namn och företag) och syfte: momsavdraget vilar på dem.',
+        }])
+      }
 
       // MCP boundary gate: reject a malformed dims bag before the DB-heavy
       // categorization preview runs. Resolution happens right before staging.
@@ -10559,6 +10576,8 @@ export const tools: McpTool[] = [
           vatTreatment,
           reverseChargeKind,
           vatAmount,
+          ...(representationParticipants !== undefined ? { representationParticipants } : {}),
+          ...(representationVatBreakdown !== undefined ? { representationVatBreakdown } : {}),
           accountOverride,
           allowDuplicate: args.allow_duplicate === true,
           confirmForeignSellerVat: args.confirm_foreign_seller_vat === true,
@@ -10691,6 +10710,9 @@ export const tools: McpTool[] = [
           // approval holds it against the cost account's own box again.
           ...(reverseChargeKind ? { reverse_charge_box_param: 'vat_treatment' } : {}),
           vat_amount: vatAmount ?? null,
+          // The approval holds the VAT line to the same rule (commitCategorizeTransaction).
+          ...(representationParticipants !== undefined ? { representation_participants: representationParticipants } : {}),
+          ...(representationVatBreakdown !== undefined ? { representation_vat_breakdown: representationVatBreakdown } : {}),
           account_override: accountOverride ?? null,
           notes: typeof args.notes === 'string' && args.notes.trim().length > 0
             ? (args.notes as string).trim()
@@ -10727,6 +10749,9 @@ export const tools: McpTool[] = [
           // users and agents into seeing an unbalanced entry.
           lines: result.lines ?? [],
           vat_lines: result.vat_lines || [],
+          // How the moms line of a representation meal was held to the rule:
+          // the head count, the rule, the deductible and non-deductible moms.
+          ...(preview.representation ? { representation: preview.representation } : {}),
           // Which ruta the reverse-charge basis lands in, and whether that was
           // chosen or the EU-services default (#2919).
           ...(result.reverse_charge ? { reverse_charge: result.reverse_charge } : {}),
@@ -15137,6 +15162,18 @@ export const tools: McpTool[] = [
         if (payment.direction_mismatch) shown.direction_mismatch = true
         else delete shown.direction_mismatch
       }
+      // A row a payout's clearing proposal leads is money already booked as
+      // sales (leadWithClearing): the categories and the learned counterpart
+      // never offer it as revenue either. A category without an account books
+      // its default one.
+      for (const tx of transactions as Transaction[]) {
+        if (!(proposed[tx.id] ?? []).some((p) => p.source === 'clearing')) continue
+        suggestions[tx.id] = (suggestions[tx.id] as SuggestedCategory[]).filter(
+          (s) => groupForAccount(s.account ?? (entityType ? getDefaultAccountForCategory(s.category, entityType) : null)) !== 'revenue',
+        )
+        const cpMatch = counterpartyMatches.get(tx.id)
+        if (cpMatch && booksRevenue(cpMatch.template)) delete counterpartyResult[tx.id]
+      }
       // A catalog template that names the skattekonto (1630) books the
       // company's skattekonto account (2012 for an enskild firma that runs it
       // there, PH 175): read once, only when a proposal names it.
@@ -18987,7 +19024,7 @@ export const tools: McpTool[] = [
     keywords: ['ränta', 'intäktsränta', 'kostnadsränta', 'skattetillägg', 'förseningsavgift', 'avgift', 'preliminärskatt', 'slutlig skatt', 'interest', 'tax account', '8314', '8423', '6992'],
     title: 'Book Skattekonto Row',
     description:
-      'Book one settled skattekonto row: 1630 against the rule-matched account (intäktsränta 8314, kostnadsränta 8423, skattetillägg 6992, prelskatt 2518, slutlig skatt 2512, moms 2650). Refuses rows booked/ignored/upcoming/rule-less or already in the ledger. Stages; dry_run previews.',
+      'Book one settled skattekonto row: 1630 against the rule-matched account (intäktsränta 8314, kostnadsränta 8423, skattetillägg 6992, prelskatt 2518/2510, slutlig skatt 2512, moms 2650). Refuses rows booked/ignored/upcoming/rule-less or already ledgered. Stages; dry_run previews.',
     catalogVisibility: 'search',
     inputSchema: {
       type: 'object',
@@ -19172,7 +19209,7 @@ export const tools: McpTool[] = [
     keywords: ['ränta', 'intäktsränta', 'kostnadsränta', 'skattetillägg', 'förseningsavgift', 'avgift', 'preliminärskatt', 'slutlig skatt', 'interest', 'tax account', '8314', '8423', '6992'],
     title: 'Book Skattekonto Rows (Batch)',
     description:
-      'Book up to 200 settled skattekonto rows as verifikat (1630 + rule-matched account: ränta 8314/8423, skattetillägg 6992, prelskatt 2518, slutlig skatt 2512, moms 2650). Booked, ignored, upcoming, rule-less or already-ledgered rows are skipped, listed. Stages; dry_run previews.',
+      'Book up to 200 settled skattekonto rows as verifikat (1630 + matched account: ränta 8314/8423, skattetillägg 6992, prelskatt 2518/2510, slutlig skatt 2512, moms 2650). Booked, ignored, upcoming, rule-less or already-ledgered rows are skipped, listed. Stages; dry_run previews.',
     catalogVisibility: 'search',
     inputSchema: {
       type: 'object',
@@ -21438,6 +21475,8 @@ export const tools: McpTool[] = [
       const complianceNotes = [
         payeeAssessment.alert ? payeeAlertWarning(payeeAssessment.alert).message_sv : null,
         referenceReuse?.message_sv ?? null,
+        // A line on a balance sheet account a purchase rarely lands on (2893, 1930).
+        balanceAccountLineWarning(lineItems)?.message_sv ?? null,
         reverseChargeOverridden
           ? `Leverantören är ${supplierType === 'eu_business' ? 'ett företag i ett annat EU-land' : 'ett företag utanför EU'}, så köp från den bokförs normalt med omvänd skattskyldighet (beräknad moms på 2645 och 2614). `
             + `Momsbehandlingen är ändå satt till ${vatTreatment}, vilket bara stämmer när köpet inte omfattas av omvänd skattskyldighet, till exempel en momsfri finansiell tjänst eller försäkring, en persontransport eller en leverantör som tar ut svensk moms.`
@@ -26879,281 +26918,22 @@ export const tools: McpTool[] = [
       const acknowledgedFiledVatPeriods = stringList('acknowledge_filed_vat_periods')
       const acknowledgedLegacyInvoiceIds = stringList('acknowledge_legacy_invoice_ids')
 
-      const [{ data: period }, { data: settings }] = await Promise.all([
-        supabase
-          .from('fiscal_periods')
-          .select('id, name, period_start, period_end, is_closed, locked_at')
-          .eq('id', fiscalPeriodId)
-          .eq('company_id', companyId)
-          .maybeSingle(),
-        supabase
-          .from('company_settings')
-          .select('accounting_method, entity_type')
-          .eq('company_id', companyId)
-          .maybeSingle(),
-      ])
-
-      if (!period) throw periodNotFound()
-      if (period.is_closed || period.locked_at) {
-        throw new Error('Räkenskapsperioden är stängd eller låst')
-      }
-      if (!hasEnded(period.period_end, todayIsoStockholm())) {
-        throw new Error('Kontantmetodens bokslutsavgränsning kan bokföras först efter periodens slut')
-      }
-      if (settings?.accounting_method !== 'cash') {
-        throw new Error('Företaget använder inte kontantmetoden')
-      }
-
-      const entityType = parseEntityType(settings.entity_type)
-      // Per invoice (#3440) the cut-off needs no next period: there is no
-      // vändning, every carry is dated on this period's end.
-      const assessment = await assessKontantmetodCutoff(
-        supabase,
-        companyId,
-        period,
-        null,
-        entityType,
-        { acknowledgedLegacyInvoiceIds },
-      )
-      if (assessment.mode === 'legacy') {
-        throw new Error(
-          'Perioden har redan en äldre bokslutsavgränsning med vändning. Den bedöms som tidigare och inget nytt bokförs i den; rätta den manuellt om reskontran har ändrats.',
-        )
-      }
-      const { collection } = assessment
-      if (collection.unknownVatTreatment.length > 0) {
-        throw new Error(
-          `${collection.unknownVatTreatment.length} fakturor saknar momsinställning: ` +
-            `${collection.unknownVatTreatment.slice(0, 10).join(', ')}. Komplettera dem och försök igen.`,
-        )
-      }
-      if (collection.strayVatOnZeroRate.length > 0) {
-        throw new Error(
-          `${collection.strayVatOnZeroRate.length} fakturor har moms trots en momsfri momsinställning: ` +
-          `${collection.strayVatOnZeroRate.slice(0, 10).join(', ')}. Rätta dem och försök igen.`,
-        )
-      }
-      if (collection.rowlessSupplierInvoices.length > 0) {
-        throw codedRefusal(
-          'KONTANTMETOD_CUTOFF_ROWLESS_SUPPLIER_INVOICE',
-          `${collection.rowlessSupplierInvoices.length} supplier invoice(s) unpaid at the year end have no rows, so no cost account or moms can be carried: ` +
-            `${collection.rowlessSupplierInvoices.slice(0, 10).join(', ')}. Add their rows, or link the verifikat that already booked them, then stage again.`,
-        )
-      }
-      // Disclosed wherever the cut-off is shown, including when the
-      // assumption leaves nothing to post: that answer rests on it too.
-      const undatedNote = undatedSettlementsNote(collection.undatedSettlements.length, period.period_end)
-      // Invoices paid beyond their amount are carried by nobody: said, never blocking.
-      const overpaidNote = overpaidInvoicesNote(collection.overpaid)
-      // Invoices whose own data gives no carry: named with why, the others go on.
-      const uncarriableNote = uncarriableInvoicesMessage(collection.uncarriable)
-
-      let manualPlans
-      try {
-        manualPlans = resolveKontantmetodManualCarries(collection, args.manual_carries)
-      } catch (err) {
-        if (err instanceof KontantmetodManualCarryError) {
-          throw codedRefusal(err.code, `The manual carry was refused, nothing was staged: ${err.message}`)
-        }
-        throw err
-      }
-      const manuallyCarried = new Set(manualPlans.map((plan) => plan.invoiceId))
-      const rotPartialLeft = collection.rotPartialManualInvoices
-        .filter((item) => !manuallyCarried.has(item.invoiceId))
-        .map((item) => item.reference)
-      const allPlans = [...assessment.plans, ...manualPlans]
-
-      const { corrections, refusals } = await previewPaidBeforePostingCorrections(
-        supabase,
-        companyId,
-        collection.paidBeforePosting,
-        assessment.plans,
-      )
-      const manualPayments = [
-        ...collection.paidBeforePostingManual.map((m) => ({
-          side: m.side,
-          invoice_id: m.invoiceId,
-          reference: m.reference,
-          cash_entry_id: m.entryId,
-          entry_date: m.entryDate,
-          reason: m.reason,
-        })),
-        ...refusals.map((r) => ({
-          side: r.side,
-          invoice_id: r.invoiceId,
-          reference: r.reference,
-          cash_entry_id: r.entryId,
-          entry_date: r.entryDate,
-          reason: r.reason,
-        })),
-      ]
-
-      if (allPlans.length === 0 && corrections.length === 0) {
-        // Nothing automatic left. What remains (if anything) needs a person;
-        // name the first kind by its code so the agent can branch on it.
-        if (collection.uncarriable.length > 0) {
-          throw codedRefusal(
-            'KONTANTMETOD_CUTOFF_INVOICE_NOT_CARRIABLE',
-            `${collection.uncarriable.length} invoice(s) unpaid at the year end cannot be carried as they stand: ` +
-              `${collection.uncarriable.slice(0, 10).map((u) => `${u.reference} (${u.reason})`).join(', ')}. Nothing was staged. ` +
-              'Correct each invoice as its reason says, then stage again: a 244x row that holds the cost is moved to its cost account (gnubok_update_supplier_invoice_item_account); a 244x row beside rows that already add up to the invoice is its own skuld and has to be removed, which support does; a foreign invoice needs its exchange rate; rows that do not add up to the invoice need correcting.',
-          )
-        }
-        const legacyRefs = collection.legacyCovered.map((c) => c.reference)
-        if (legacyRefs.length > 0) {
-          throw codedRefusal(
-            'KONTANTMETOD_LEGACY_COVERED',
-            `${legacyRefs.length} invoices were already covered by an earlier legacy cut-off with vändning: ${legacyRefs.slice(0, 10).join(', ')}. Nothing was staged. Ask the accountant whether to carry them; if so, stage again with acknowledge_legacy_invoice_ids.`,
-          )
-        }
-        if (rotPartialLeft.length > 0) {
-          throw codedRefusal(
-            'KONTANTMETOD_CUTOFF_ROT_PARTIAL_MANUAL',
-            `${rotPartialLeft.length} ROT/RUT invoices were partly paid in the closed year and cannot be carried by rule: ${rotPartialLeft.slice(0, 10).join(', ')}. Nothing was staged. Have the accountant write each open part and stage again with manual_carries.`,
-          )
-        }
-        if (manualPayments.length > 0) {
-          // Nothing is written, but a manual verifikat dated in a filed VAT
-          // period still needs a corrected momsdeklaration: name it here as
-          // the staged result would, or a re-run hides it.
-          const manualPreflight = await kontantmetodCutoffPreflight(supabase, companyId, {
-            dates: [],
-            manualCorrectionDates: manualPayments
-              .map((m) => m.entry_date)
-              .filter((date): date is string => !!date),
-          })
-          const amendedVatPeriodsRequired = manualPreflight.ok ? manualPreflight.amendedVatPeriodsRequired : []
-          const amendedNote = amendedVatPeriodsRequired.length > 0
-            ? ` A corrected momsdeklaration is required for the filed VAT periods these verifikat fall in (amended_vat_periods_required): ${amendedVatPeriodsRequired.map((p) => `${p.tax_period} (filed ${p.filed_on})`).join(', ')}.`
-            : ''
-          throw Object.assign(
-            codedRefusal(
-              'KONTANTMETOD_CUTOFF_PAID_BEFORE_POSTING_MANUAL',
-              `${manualPayments.length} payments after period end cannot be corrected by rule: ${manualPayments.slice(0, 10).map((m) => `${m.reference} (${m.reason})`).join(', ')}. Nothing was staged.${amendedNote}`,
-            ),
-            { amended_vat_periods_required: amendedVatPeriodsRequired },
-          )
-        }
-        if (assessment.postings.hasAny) {
-          throw new Error(
-            'Kontantmetodens bokslutsavgränsning är redan bokförd för perioden: inga fler fakturor att årsomföra.',
-          )
-        }
-        const nothingNotes = [undatedNote, overpaidNote].filter((note): note is string => !!note)
-        throw new Error(
-          nothingNotes.length > 0
-            ? `Inga obetalda kund- eller leverantörsfakturor finns vid periodens slut. ${nothingNotes.join(' ')}`
-            : 'Inga obetalda kund- eller leverantörsfakturor finns vid periodens slut',
-        )
-      }
-
-      const preflight = await kontantmetodCutoffPreflight(supabase, companyId, {
-        dates: kontantmetodCutoffWriteDates(period.period_end, allPlans, corrections),
+      const prepared = await prepareKontantmetodCutoffStaging(supabase, companyId, {
+        fiscalPeriodId,
         acknowledgedFiledVatPeriods,
-        manualCorrectionDates: manualPayments
-          .map((m) => m.entry_date)
-          .filter((date): date is string => !!date),
+        acknowledgedLegacyInvoiceIds,
+        manualCarries: args.manual_carries,
       })
-      if (!preflight.ok) {
-        throw codedRefusal(preflight.code, preflight.message_en)
-      }
-
-      const entries = allPlans.map((plan) => ({
-        kind: plan.mode === 'manual' ? 'manual_carry' : 'carry',
-        side: plan.side,
-        invoice_id: plan.invoiceId,
-        reference: plan.reference,
-        credit_note: plan.creditNote,
-        mode: plan.mode,
-        fiscal_period_id: fiscalPeriodId,
-        entry_date: period.period_end,
-        description: plan.description,
-        notes: plan.notes,
-        total: plan.total,
-        lines: plan.lines,
-      }))
-      const correctionPreviews = corrections.map((c) => ({
-        side: c.side,
-        invoice_id: c.invoiceId,
-        reference: c.reference,
-        cash_entry_id: c.entryId,
-        entry_date: c.entryDate,
-        carry_entry_id: c.carryEntryId,
-        storno_lines: c.stornoLines,
-        corrected_lines: c.correctedLines,
-      }))
-      const legacyWarning = legacyKontantmetodVandningWarning(assessment.legacyCutoffs)
-      const amendedNote = preflight.amendedVatPeriodsRequired.length > 0
-        ? `Momsdeklarationen är redan inlämnad för ${describeFiledVatPeriodsSv(preflight.amendedVatPeriodsRequired)}. ` +
-          'Efter bokföringen ska en rättad momsdeklaration lämnas för perioden. ' +
-          'Är periodens momsredovisning redan bokförd, för den tillkommande momsen till 2650 med en kompletterande momsredovisning daterad i perioden.'
-        : null
-      const manualNote =
-        rotPartialLeft.length + manualPayments.length + collection.legacyCovered.length + collection.uncarriable.length > 0
-          ? 'Fakturor som inte kan hanteras automatiskt finns kvar (se manual i förhandsgranskningen): bokslutet blockeras tills de är hanterade.'
-          : null
-      const complianceNote = [uncarriableNote, overpaidNote, undatedNote, amendedNote, legacyWarning, manualNote]
-        .filter((note): note is string => !!note)
-        .join(' ')
+      if (!prepared) throw periodNotFound()
 
       return stage({
         supabase,
         companyId,
         userId,
         type: 'post_kontantmetod_cutoff',
-        title: stagedTitle('post_kontantmetod_cutoff')`Kontantmetodens bokslutsavgränsning: ${period.name}`,
-        params: {
-          fiscal_period_id: fiscalPeriodId,
-          period_end: period.period_end,
-          entity_type: entityType,
-          acknowledge_filed_vat_periods: acknowledgedFiledVatPeriods,
-          acknowledge_legacy_invoice_ids: acknowledgedLegacyInvoiceIds,
-          manual_carries: manualPlans.map(manualCarryInputOf),
-          preview_fingerprint: cutoffPreviewFingerprint({
-            collection,
-            lines: assessment.lines,
-            entityType,
-            periodEnd: period.period_end,
-            plans: allPlans,
-            corrections,
-            correctionRefusals: refusals,
-            acknowledgedFiledVatPeriods,
-            acknowledgedLegacyInvoiceIds,
-          }),
-        },
-        preview: {
-          fiscal_period_id: fiscalPeriodId,
-          period_end: period.period_end,
-          carry_count: entries.length,
-          correction_count: correctionPreviews.length,
-          entries,
-          corrections: correctionPreviews,
-          manual: {
-            rot_partial: rotPartialLeft,
-            paid_before_posting: manualPayments,
-            legacy_covered: collection.legacyCovered.map((c) => ({
-              side: c.side,
-              invoice_id: c.invoiceId,
-              reference: c.reference,
-              legacy_period_end: c.legacyPeriodEnd,
-            })),
-            not_carriable: collection.uncarriable.map((u) => ({
-              side: u.side,
-              invoice_id: u.invoiceId,
-              reference: u.reference,
-              reason: u.reason,
-            })),
-          },
-          legacy_cutoffs: assessment.legacyCutoffs.map((c) => ({
-            fiscal_period_id: c.fiscalPeriodId,
-            period_end: c.periodEnd,
-          })),
-          amended_vat_periods_required: preflight.amendedVatPeriodsRequired,
-          acknowledged_filed_vat_periods: acknowledgedFiledVatPeriods,
-          acknowledged_legacy_invoice_ids: acknowledgedLegacyInvoiceIds,
-          undated_settlement_count: collection.undatedSettlements.length,
-          undated_settlements_sample: collection.undatedSettlements.slice(0, 10),
-        },
+        title: prepared.title,
+        params: prepared.params,
+        preview: prepared.preview,
         actor,
         next: {
           description: 'Re-run year-end readiness after the cut-off is posted.',
@@ -27162,10 +26942,10 @@ export const tools: McpTool[] = [
         },
         idempotencyKey:
           typeof args.idempotency_key === 'string' ? args.idempotency_key : undefined,
-        dateForPeriodCheck: period.period_end,
+        dateForPeriodCheck: prepared.periodEnd,
         // The approval guidance for this high-risk operation tells the
         // agent to surface compliance_warning and get it acknowledged.
-        ...(complianceNote ? { complianceNote } : {}),
+        ...(prepared.complianceNote ? { complianceNote: prepared.complianceNote } : {}),
       })
     },
   },
@@ -28970,7 +28750,7 @@ export const tools: McpTool[] = [
                     `To add only the vouchers the books do not hold, call gnubok_import_sie with this file, the returned mappings and on_existing_year='append': ` +
                     `${appendPlan.counts.toAdd} would be added, ${appendPlan.counts.present} are already booked` +
                     (appendPlan.counts.possibleDuplicates > 0
-                      ? `, ${appendPlan.counts.possibleDuplicates} look like duplicates of posted entries (append.vouchers, verdict possible_duplicate) and are skipped; ask the user, and only on their word use on_existing_year='append_with_duplicates'`
+                      ? `, ${appendPlan.counts.possibleDuplicates} look like duplicates of booked entries (append.vouchers, verdict possible_duplicate) and are skipped; ask the user, and only on their word use on_existing_year='append_with_duplicates'`
                       : '') +
                     '. Summarize append.vouchers and append.warnings for the user first.'
                   : appendPlan?.refusal

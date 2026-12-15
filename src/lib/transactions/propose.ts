@@ -17,7 +17,7 @@ import type { AssistantRead } from '@/lib/agent/categorize/read'
 import { ASSISTANT_READS } from '@/lib/composition/assistant-reads'
 import { CLEARING_PROPOSERS } from '@/lib/composition/clearing-proposals'
 import { createLogger } from '@/lib/logger'
-import { booksSwedishInputVat, proposalFromTemplate, reverseChargeBoxesOf, slateAccount, type BookingProposal } from '@/lib/bookkeeping/proposal'
+import { booksRevenue, booksSwedishInputVat, proposalFromTemplate, reverseChargeBoxesOf, slateAccount, type BookingProposal } from '@/lib/bookkeeping/proposal'
 import { getTemplateById } from '@/lib/bookkeeping/booking-templates'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
@@ -62,7 +62,7 @@ import type { Transaction, EntityType, CategorizationTemplate, MappingRule } fro
  * Money another block already booked onto a clearing account (the till's
  * card and Swish on 1686) leads above everything, since any other booking
  * of it counts the revenue twice (leadWithClearing); it never books from
- * the row.
+ * the row, and no proposal that books the row as revenue stays beside it.
  *
  * For a company in BOOKING_PRECEDENT_COMPANY_IDS, a row no counterparty rule
  * matches and no rule of the company's own proposes for leads with how the
@@ -107,7 +107,7 @@ import type { Transaction, EntityType, CategorizationTemplate, MappingRule } fro
  * same row changes on purpose: a source added or dropped, the order, the
  * contest or box-dispute rules.
  */
-export const BANK_PROPOSAL_RULES_REVISION = 'bank-proposals.9'
+export const BANK_PROPOSAL_RULES_REVISION = 'bank-proposals.10'
 
 /**
  * The revision the proposals of this company come from: the common one, or
@@ -486,11 +486,13 @@ export async function proposeForTransactions(
 /**
  * A clearing proposal (lib/transactions/clearing-proposals.ts) leads the
  * row's list: the money is already booked onto the clearing account, so a
- * learned counterpart, the catalog or the assistant booking it as revenue
- * would count it twice. The others stay below it for the picker.
+ * learned counterpart, the catalog, a saved fact or the assistant booking it
+ * as revenue would count it twice. Those are taken off the row; the others
+ * stay below it for the picker, and the picker's search still finds every
+ * template and account.
  */
 export function leadWithClearing(list: BookingProposal[], clearing: BookingProposal): BookingProposal[] {
-  return [clearing, ...list.filter((p) => p.template_id !== clearing.template_id)]
+  return [clearing, ...list.filter((p) => p.template_id !== clearing.template_id && !booksRevenue(p))]
 }
 
 /** The company's own sources: they lead the row, and the saved memory goes after them. */

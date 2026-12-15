@@ -244,6 +244,50 @@ export function pricedPayType(
   return employeeSalaryType || payslipSalaryType || null
 }
 
+/** The hourly rate and employment degree a payslip is priced on (pricedRateAndDegree). */
+export interface PricedRateAndDegree {
+  hourlyRate: number | null
+  employmentDegree: number
+  /** A correction priced on the employee's today: the payslip it corrects has no saved figures. */
+  fromEmployeeToday: boolean
+}
+
+/**
+ * The hourly rate and employment degree a run before approval prices a
+ * payslip on, beside its pay type (pricedPayType). An ordinary run prices the
+ * employee's today, and its calculation saves what it priced on the payslip
+ * (salary_run_employees.priced_hourly_rate and .priced_employment_degree).
+ *
+ * A correction prices the month that was paid: the paid payslip's saved
+ * figures, copied onto the correction with the rest of the payslip
+ * (correct-run.ts) and never written by the correction's own calculation. A
+ * saved degree is never NULL (every employee has one), so a NULL degree says
+ * nothing was saved: a payslip calculated before the figures were kept, a
+ * correction of one, or an employee added to the correction itself. Those are
+ * priced on the employee's today, as before the figures were kept, and
+ * fromEmployeeToday says so for the calculation's warning. The work schedule
+ * (hours_per_week, workdays_per_week), which weighs absence by the hour, is
+ * not kept: a correction reads the employee's today.
+ */
+export function pricedRateAndDegree(
+  run: { corrects_run_id?: string | null },
+  payslip: { priced_hourly_rate?: number | null; priced_employment_degree?: number | null },
+  employee: { hourly_rate?: number | null; employment_degree: number },
+): PricedRateAndDegree {
+  if (run.corrects_run_id && payslip.priced_employment_degree != null) {
+    return {
+      hourlyRate: payslip.priced_hourly_rate ?? null,
+      employmentDegree: Number(payslip.priced_employment_degree),
+      fromEmployeeToday: false,
+    }
+  }
+  return {
+    hourlyRate: employee.hourly_rate ?? null,
+    employmentDegree: employee.employment_degree,
+    fromEmployeeToday: Boolean(run.corrects_run_id),
+  }
+}
+
 /**
  * True for a payslip's Grundlön or Timlön display row: a base-salary row of
  * the base type of one of the given pay types. Several pay types are passed

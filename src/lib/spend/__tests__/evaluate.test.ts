@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SpendExpenseKind } from '@accounted/connect-contract'
 import { roundOre } from '@/lib/money'
+import { formatCurrency } from '@/lib/utils'
 import { chartVatTreatmentsOf } from '@/lib/bookkeeping/vat-entries'
 import type { CreateJournalEntryLineInput } from '@/types'
 import {
@@ -10,6 +11,7 @@ import {
   resolveWalletAccount,
   spendItemDescription,
   spendItemNotes,
+  spendRepresentationJson,
   type SpendEntryContext,
   type SpendEvaluationContext,
 } from '../evaluate'
@@ -85,7 +87,7 @@ function ctx(overrides: Partial<SpendEvaluationContext> = {}): SpendEvaluationCo
 const EMPTY_CHART = chartVatTreatmentsOf([])
 
 function entryCtx(overrides: Partial<SpendEntryContext> = {}): SpendEntryContext {
-  return { settings: DEFAULT_SPEND_SETTINGS, vatRegistered: true, chart: EMPTY_CHART, ...overrides }
+  return { settings: DEFAULT_SPEND_SETTINGS, vatRegistered: true, chart: EMPTY_CHART, providerName: 'Pleo', ...overrides }
 }
 
 function sides(lines: CreateJournalEntryLineInput[]) {
@@ -465,21 +467,29 @@ describe('buildSpendItemEntry', () => {
       expectBalanced(entry.lines)
     })
 
-    it('books reverse charge for a company that is not VAT registered too, like every other booking path', () => {
-      const entry = buildSpendItemEntry(
-        expense({ amount: 1000, lines: [line({ account: '6540', amount: 1000, vat: { code: 'EUTJ', type: 'reverse', rate: 0.25, amount: 250 } })] }),
-        entryCtx({ vatRegistered: false }),
-      )
-      expect(entry.problems).toEqual([])
-      expect(sides(entry.lines)).toEqual([
-        ['6540', 1000, 0],
-        ['2645', 250, 0],
-        ['2614', 0, 250],
-        ['4535', 1000, 0],
-        ['4598', 0, 1000],
-        ['1940', 0, 1000],
-      ])
-      expectBalanced(entry.lines)
+    it('holds reverse charge for a company that is not VAT registered, on any account, and asks a person from the start', () => {
+      // EUTJ 1 000 kr on 6540: the set would deduct 250 kr on 2645 for a company that deducts no input VAT.
+      const services = expense({ amount: 1000, lines: [line({ account: '6540', amount: 1000, vat: { code: 'EUTJ', type: 'reverse', rate: 0.25, amount: 250 } })] })
+      const held = buildSpendItemEntry(services, entryCtx({ vatRegistered: false }))
+      expect(held.lines).toEqual([])
+      expect(held.problems).toEqual([{ code: 'reverse_charge_not_registered', params: {} }])
+      // Beside an ordinary line, on a representation account, or a refund: the same.
+      const mixed = expense({
+        amount: 1500,
+        lines: [line({ amount: 500 }), line({ account: '6540', amount: 1000, vat: { code: 'EUTJ', type: 'reverse', rate: 0.25, amount: 250 } })],
+      })
+      const dinner = expense({ amount: 1000, lines: [line({ account: '6071', amount: 1000, vat: { code: 'EUTJ', type: 'reverse', rate: 0.25, amount: 250 } })] })
+      const refund = expense({ kind: 'refund', amount: -1000, lines: [line({ account: '6540', amount: -1000, vat: { code: 'EUTJ', type: 'reverse', rate: 0.25, amount: -250 } })] })
+      for (const other of [mixed, dinner, refund]) {
+        expect(buildSpendItemEntry(other, entryCtx({ vatRegistered: false })).problems).toEqual([{ code: 'reverse_charge_not_registered', params: {} }])
+      }
+      // It waits for a person, so a batch never books it.
+      const evaluation = evaluateSpendExpense(services, ctx({ vatRegistered: false }))
+      expect(evaluation.status).toBe('review')
+      expect(evaluation.reasons).toContainEqual({ code: 'reverse_charge_not_registered', params: {} })
+      // A registered company books it as before.
+      expect(buildSpendItemEntry(services, entryCtx()).problems).toEqual([])
+      expect(evaluateSpendExpense(services, ctx()).reasons.map((reason) => reason.code)).not.toContain('reverse_charge_not_registered')
     })
 
     it('adds no second basis pair on a cost account that reports ruta 21 itself', () => {
@@ -724,6 +734,335 @@ describe('buildSpendItemEntry', () => {
   })
 })
 
+describe('buildSpendItemEntry: representation with Swedish VAT', () => {
+  /** A representation line (6071) with its receipt VAT stated, as a receipt shows it. */
+  const meal = (gross: number, vat: number, code: 'SE6' | 'SE12' | 'SE25' = 'SE12', overrides: Partial<Line> = {}) =>
+    line({ account: '6071', amount: gross, vat: { code, type: 'standard', rate: Number(code.slice(2)) / 100, amount: vat }, description: 'Kundlunch', ...overrides })
+  const lunch = (lines: Line[], overrides: Partial<SpendExpenseModel> = {}) =>
+    expense({ amount: sum(lines.map((l) => l.amount)), lines, merchant: { name: 'Restaurang Kajen', country: 'SE', taxId: null, categoryCode: null }, ...overrides })
+  /** Confirmed for `participants` people: the card holder (Anna Berg) and guests named for the rest. */
+  const guests = (count: number) => Array.from({ length: Math.max(0, count) }, (_, i) => `Gäst ${i + 1}`)
+  const confirmed = (participants: number, overrides: Partial<SpendEntryContext> = {}) =>
+    entryCtx({
+      representationParticipants: participants,
+      representationMealConfirmed: true,
+      representationParticipantNames: guests(participants - 1),
+      ...overrides,
+    })
+
+  it('deducts the VAT on at most 300 kr per person and books the rest of it as cost', () => {
+    // Three people, 1 000 kr excl. VAT at 12 %: at most 36 kr per person, 108 kr of the 120 kr.
+    const entry = buildSpendItemEntry(lunch([meal(1120, 120)]), confirmed(3))
+    expect(entry.problems).toEqual([])
+    expect(entry.lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount, l.line_description])).toEqual([
+      ['6071', 1012, 0, 'Kundlunch'],
+      ['2641', 108, 0, 'Ingående moms representation, 3 deltagare'],
+      ['1940', 0, 1120, 'Betalt med företagskort'],
+    ])
+    expectBalanced(entry.lines)
+    expect(entry.deductibleVat).toBe(108)
+    expect(entry.representation).toEqual({
+      participants: 3,
+      suggestedParticipants: 0,
+      mealConfirmed: true,
+      participantNames: ['Gäst 1', 'Gäst 2'],
+      namedParticipants: ['Gäst 1', 'Gäst 2', 'Anna Berg'],
+      unnamed: 0,
+      namesFit: true,
+      sameDay: [],
+      separateOccasion: false,
+      deduction: { rule: 'cap_single_rate', vat: 120, deductibleVat: 108, nonDeductibleVat: 12, perPersonCap: 36 },
+    })
+  })
+
+  it('deducts all of the VAT within the cap, and none without participants', () => {
+    const within = buildSpendItemEntry(lunch([meal(672, 72)]), confirmed(2))
+    expect(sides(within.lines)).toEqual([
+      ['6071', 600, 0],
+      ['2641', 72, 0],
+      ['1940', 0, 672],
+    ])
+    expect(within.representation?.deduction?.rule).toBe('actual')
+
+    const nobody = buildSpendItemEntry(lunch([meal(560, 60)]), confirmed(0))
+    expect(nobody.problems).toEqual([])
+    expect(sides(nobody.lines)).toEqual([
+      ['6071', 560, 0],
+      ['1940', 0, 560],
+    ])
+    expect(nobody.deductibleVat).toBe(0)
+    expect(nobody.representation?.deduction).toMatchObject({ rule: 'no_participants', deductibleVat: 0, nonDeductibleVat: 60 })
+  })
+
+  it('caps the representation lines only: an ordinary line on the same receipt keeps its VAT', () => {
+    const entry = buildSpendItemEntry(lunch([meal(1120, 120), line({ amount: 1250 })]), confirmed(3))
+    expect(sides(entry.lines)).toEqual([
+      ['6071', 1012, 0],
+      ['5410', 1000, 0],
+      ['2641', 250, 0],
+      ['2641', 108, 0],
+      ['1940', 0, 2370],
+    ])
+    expectBalanced(entry.lines)
+    expect(entry.deductibleVat).toBe(358)
+  })
+
+  it('shares what is deducted over the lines by their VAT, to the öre', () => {
+    // One person, 444 kr excl. VAT at 25 %: 75 kr of 111 kr, shared 31 : 37 : 43.
+    const entry = buildSpendItemEntry(lunch([meal(155, 31, 'SE25'), meal(185, 37, 'SE25'), meal(215, 43, 'SE25')]), confirmed(1))
+    expect(sides(entry.lines)).toEqual([
+      ['6071', 134.05, 0],
+      ['6071', 160, 0],
+      ['6071', 185.95, 0],
+      ['2641', 75, 0],
+      ['1940', 0, 555],
+    ])
+    expectBalanced(entry.lines)
+  })
+
+  it("shares a bill with several rates above 300 kr per person over the rates (Skatteverket's example)", () => {
+    // Three people, 900 kr at 12 % and 600 kr at 25 %: 258 kr x 900 / 1 500 = 154,80 kr, above the 46 kr schablon (138 kr).
+    const entry = buildSpendItemEntry(lunch([meal(1008, 108), meal(750, 150, 'SE25')]), confirmed(3))
+    expect(entry.representation?.deduction).toEqual({ rule: 'proportional_mixed', vat: 258, deductibleVat: 154.8, nonDeductibleVat: 103.2, perPersonCap: null })
+    expect(sides(entry.lines)).toEqual([
+      ['6071', 943.2, 0],
+      ['6071', 660, 0],
+      ['2641', 154.8, 0],
+      ['1940', 0, 1758],
+    ])
+    expectBalanced(entry.lines)
+  })
+
+  it('caps food at 6 % at 18 kr per person', () => {
+    const entry = buildSpendItemEntry(lunch([meal(424, 24, 'SE6')]), confirmed(1))
+    expect(entry.representation?.deduction).toMatchObject({ rule: 'cap_single_rate', deductibleVat: 18, nonDeductibleVat: 6, perPersonCap: 18 })
+    expect(sides(entry.lines)).toEqual([
+      ['6071', 406, 0],
+      ['2641', 18, 0],
+      ['1940', 0, 424],
+    ])
+  })
+
+  it('builds no verifikat until a person gives the head count and confirms the meal, and says which is missing', () => {
+    const attendees = [
+      { name: 'Anna Berg', company: null, internal: true },
+      { name: 'Erik Lund', company: 'Kund AB', internal: false },
+    ]
+    const receipt = lunch([meal(1120, 120)], { attendees })
+    const neither = buildSpendItemEntry(receipt, entryCtx())
+    expect(neither.lines).toEqual([])
+    expect(neither.problems).toEqual([
+      { code: 'representation_participants_needed', params: { suggested: 2 } },
+      { code: 'representation_meal_unconfirmed', params: {} },
+    ])
+    expect(neither.representation).toMatchObject({ participants: null, suggestedParticipants: 2, mealConfirmed: false, unnamed: 0, deduction: null })
+
+    // The head count alone shows what would be deducted, and still waits for the meal.
+    const counted = buildSpendItemEntry(receipt, entryCtx({ representationParticipants: 2 }))
+    expect(counted.lines).toEqual([])
+    expect(counted.problems.map((p) => p.code)).toEqual(['representation_meal_unconfirmed'])
+    expect(counted.representation?.deduction).toMatchObject({ rule: 'cap_single_rate', deductibleVat: 72 })
+
+    const meal_ = buildSpendItemEntry(receipt, entryCtx({ representationMealConfirmed: true }))
+    expect(meal_.problems.map((p) => p.code)).toEqual(['representation_participants_needed'])
+  })
+
+  it('holds representation it cannot compute, whoever took part: a seller abroad or unknown, a refund, a VAT line without VAT', () => {
+    const held = (receipt: SpendExpenseModel) => buildSpendItemEntry(receipt, confirmed(2))
+    for (const [receipt, cause] of [
+      [lunch([meal(1120, 120)], { merchant: { name: 'Kro i Köpenhamn', country: 'DK', taxId: null, categoryCode: null } }), 'vat_not_swedish'],
+      [lunch([meal(1120, 120)], { merchant: null }), 'vat_not_swedish'],
+      [lunch([meal(1120, 120)], { merchant: { name: 'Restaurang Kajen', country: null, taxId: null, categoryCode: null } }), 'vat_not_swedish'],
+      [lunch([meal(-1120, -120)], { kind: 'refund' }), 'invalid_input'],
+      [lunch([meal(500, 0)]), 'invalid_input'],
+    ] as const) {
+      const entry = held(receipt)
+      expect(entry.lines, cause).toEqual([])
+      expect(entry.problems, cause).toEqual([{ code: 'representation_vat', params: { account: '6071', cause } }])
+      expect(entry.representation, cause).toBeUndefined()
+    }
+  })
+
+  it('books the gross as cost and asks nothing without the receipt or for a company that is not VAT registered', () => {
+    const noReceipt = buildSpendItemEntry(lunch([meal(1120, 120)], { files: [] }), entryCtx())
+    expect(noReceipt.problems).toEqual([])
+    expect(sides(noReceipt.lines)).toEqual([
+      ['6071', 1120, 0],
+      ['1940', 0, 1120],
+    ])
+    expect(noReceipt.representation).toBeUndefined()
+    const unregistered = buildSpendItemEntry(lunch([meal(1120, 120, 'SE12', { vat: { code: 'EJMOMS', type: 'standard', rate: 0, amount: null } })]), entryCtx({ vatRegistered: false }))
+    expect(unregistered.problems).toEqual([])
+    expect(unregistered.deductibleVat).toBe(0)
+    expect(unregistered.representation).toBeUndefined()
+  })
+
+  it('holds reverse charge on a representation account, whoever took part, with or without the receipt', () => {
+    // 4 000 kr from a seller in Denmark for four: the self-assessed 1 000 kr would be deducted in full.
+    const abroad = lunch([line({ account: '6071', amount: 4000, vat: { code: 'EUTJ', type: 'reverse', rate: 0.25, amount: null }, description: 'Konferensmiddag' })], {
+      merchant: { name: 'Restaurant Nyhavn', country: 'DK', taxId: null, categoryCode: null },
+    })
+    const cases: Array<[SpendExpenseModel, SpendEntryContext]> = [
+      [abroad, confirmed(4)],
+      [{ ...abroad, files: [] }, confirmed(4)],
+      [abroad, entryCtx()],
+    ]
+    for (const [receipt, context] of cases) {
+      const entry = buildSpendItemEntry(receipt, context)
+      expect(entry.lines).toEqual([])
+      expect(entry.problems).toEqual([{ code: 'representation_vat', params: { account: '6071', cause: 'reverse_charge' } }])
+    }
+    // A company that is not VAT registered books no reverse charge from here at all.
+    expect(buildSpendItemEntry(abroad, confirmed(4, { vatRegistered: false })).problems).toEqual([{ code: 'reverse_charge_not_registered', params: {} }])
+  })
+
+  it('needs a name for everyone in the head count beyond the attendees and the card holder, and puts them on the verifikat', () => {
+    // Alex from the customer and the card holder are named: a count of four rests on two people nobody named.
+    const receipt = lunch([meal(1120, 120)], { attendees: [{ name: 'Alex Kund', company: 'Kund AB', internal: false }], note: 'Avtalsmöte' })
+    const unnamed = buildSpendItemEntry(receipt, entryCtx({ representationParticipants: 4, representationMealConfirmed: true }))
+    expect(unnamed.lines).toEqual([])
+    expect(unnamed.problems).toEqual([{ code: 'representation_names_needed', params: { unnamed: 2 } }])
+    expect(unnamed.representation).toMatchObject({ unnamed: 2, namedParticipants: ['Alex Kund (Kund AB)', 'Anna Berg'] })
+    // A name already there, in another case or spacing, names nobody new.
+    const repeated = buildSpendItemEntry(receipt, entryCtx({ representationParticipants: 4, representationMealConfirmed: true, representationParticipantNames: ['alex  kund', 'Sara Holm'] }))
+    expect(repeated.problems).toEqual([{ code: 'representation_names_needed', params: { unnamed: 1 } }])
+
+    const named = buildSpendItemEntry(receipt, entryCtx({ representationParticipants: 4, representationMealConfirmed: true, representationParticipantNames: [' Sara Holm ', 'Per Ek'] }))
+    expect(named.problems).toEqual([])
+    expect(named.deductibleVat).toBe(120)
+    expect(named.representation?.participantNames).toEqual(['Sara Holm', 'Per Ek'])
+    expect(spendItemNotes(receipt, 'Pleo', named.representation)).toContain('Syfte: Avtalsmöte. Deltagare: Alex Kund (Kund AB), Sara Holm, Per Ek, Anna Berg')
+    // The card holder is named only when the count needs them.
+    const two = buildSpendItemEntry(receipt, entryCtx({ representationParticipants: 1, representationMealConfirmed: true }))
+    expect(two.representation?.namedParticipants).toEqual(['Alex Kund (Kund AB)'])
+  })
+
+  it('counts a person once in any form of their name, and tells two people of one name apart only by two companies', () => {
+    const receipt = lunch([meal(1120, 120)], { attendees: [{ name: 'Alex Kund', company: 'Kund AB', internal: false }] })
+    const three = (names: string[]) => entryCtx({ representationParticipants: 3, representationMealConfirmed: true, representationParticipantNames: names })
+    // Alex typed as the dialog shows the attendees names nobody new: three people rest on two names.
+    const typed = buildSpendItemEntry(receipt, three(['Alex Kund (Kund AB)']))
+    expect(typed.problems).toEqual([{ code: 'representation_names_needed', params: { unnamed: 1 } }])
+    expect(typed.representation?.namedParticipants).toEqual(['Alex Kund (Kund AB)', 'Anna Berg'])
+    // Nor does the name without its company, or a name in another Unicode form (Å as A and a ring).
+    expect(buildSpendItemEntry(receipt, three(['alex kund'])).problems).toEqual([{ code: 'representation_names_needed', params: { unnamed: 1 } }])
+    const asa = lunch([meal(1120, 120)], { attendees: [{ name: 'Åsa Lind', company: null, internal: false }] })
+    expect(buildSpendItemEntry(asa, three(['A\u030asa Lind'])).problems).toEqual([{ code: 'representation_names_needed', params: { unnamed: 1 } }])
+    // Two attendees of one name from two companies are two people, both on the verifikat.
+    const namesakes = lunch([meal(1120, 120)], {
+      attendees: [
+        { name: 'Kim Berg', company: 'Kund AB', internal: false },
+        { name: 'Kim Berg', company: 'Lev AB', internal: false },
+      ],
+    })
+    const both = buildSpendItemEntry(namesakes, three([]))
+    expect(both.problems).toEqual([])
+    expect(both.representation?.namedParticipants).toEqual(['Kim Berg (Kund AB)', 'Kim Berg (Lev AB)', 'Anna Berg'])
+    // The card holder among the attendees, with a company, is counted once.
+    const host = lunch([meal(1120, 120)], { attendees: [{ name: 'Anna Berg', company: 'Exempel AB', internal: true }] })
+    expect(buildSpendItemEntry(host, entryCtx({ representationParticipants: 2, representationMealConfirmed: true })).problems).toEqual([
+      { code: 'representation_names_needed', params: { unnamed: 1 } },
+    ])
+  })
+
+  it('asks for another name instead of counting a variant of an attendee or the card holder, and names a namesake guest beside the card holder', () => {
+    // Alex Kund (Kund AB) and the card holder Anna Berg are two of three: a variant of Alex as the third would deduct 3 x 36 = 108 on two names.
+    const receipt = lunch([meal(1120, 120)], { attendees: [{ name: 'Alex Kund', company: 'Kund AB', internal: false }] })
+    const three = (names: string[]) => entryCtx({ representationParticipants: 3, representationMealConfirmed: true, representationParticipantNames: names })
+    for (const variant of ['Alex Kund, Kund AB', 'Alex Kund (Kund)', 'Alex Kund (Annat AB)', 'Kund, Alex', 'Anna Berg (Kund AB)', 'Berg, Anna']) {
+      const held = buildSpendItemEntry(receipt, three([variant]))
+      expect(held.lines, variant).toEqual([])
+      expect(held.deductibleVat, variant).toBe(0)
+      expect(held.problems, variant).toEqual([{ code: 'representation_names_needed', params: { unnamed: 1 } }])
+      expect(held.representation?.namedParticipants, variant).toEqual(['Alex Kund (Kund AB)', 'Anna Berg'])
+    }
+    // Two names added for one person count once, whatever company each gives.
+    expect(buildSpendItemEntry(receipt, three(['Bo Ek (X AB)', 'Bo Ek, Y AB'])).representation?.namedParticipants).toEqual([
+      'Alex Kund (Kund AB)',
+      'Bo Ek (X AB)',
+      'Anna Berg',
+    ])
+    // Another person books the three.
+    const named = buildSpendItemEntry(receipt, three(['Cia Ny, Kund AB']))
+    expect(named.problems).toEqual([])
+    expect(named.deductibleVat).toBe(108)
+    expect(named.representation?.namedParticipants).toEqual(['Alex Kund (Kund AB)', 'Cia Ny, Kund AB', 'Anna Berg'])
+
+    // Two attendees of one name and no company are two people: the provider listed them apart.
+    const twins = lunch([meal(1120, 120)], {
+      attendees: [
+        { name: 'Kim Berg', company: null, internal: false },
+        { name: 'Kim Berg', company: null, internal: false },
+      ],
+    })
+    const both = buildSpendItemEntry(twins, three([]))
+    expect(both.problems).toEqual([])
+    expect(both.representation?.namedParticipants).toEqual(['Kim Berg', 'Kim Berg', 'Anna Berg'])
+    // A guest of the card holder's name is someone else: the card holder is named beside them, not in their place.
+    const holder = { ref: 'person-kim', name: 'Kim Berg' }
+    for (const guest of [
+      { name: 'Kim Berg', company: 'Kund AB', internal: false },
+      { name: 'Kim Berg', company: null, internal: false },
+    ]) {
+      const namesake = buildSpendItemEntry(lunch([meal(1120, 120)], { person: holder, attendees: [guest] }), entryCtx({ representationParticipants: 2, representationMealConfirmed: true }))
+      expect(namesake.problems).toEqual([])
+      expect(namesake.representation?.namedParticipants).toEqual([guest.company ? 'Kim Berg (Kund AB)' : 'Kim Berg', 'Kim Berg'])
+    }
+  })
+
+  it('holds representation whose names and purpose do not fit on the verifikat notes, never cutting them', () => {
+    // Fifty at 12 %: 1 800 kr deducted on fifty people, whose notes would lose names, the card holder and the purpose.
+    const receipt = lunch([meal(20160, 2160)], { attendees: [{ name: 'Alex Kund', company: 'Kund AB', internal: false }], note: 'Kundkonferens' })
+    const fifty = (names: string[]) => entryCtx({ representationParticipants: 50, representationMealConfirmed: true, representationParticipantNames: names })
+    const crowd = buildSpendItemEntry(receipt, fifty(Array.from({ length: 48 }, (_, i) => `Gäst nummer ${i + 1} från Kund och Partner i Sverige AB`)))
+    expect(crowd.lines).toEqual([])
+    expect(crowd.deductibleVat).toBe(0)
+    expect(crowd.problems).toEqual([{ code: 'representation_names_too_long', params: { max: 2000 } }])
+    expect(crowd.representation).toMatchObject({ unnamed: 0, namesFit: false })
+    expect(spendRepresentationJson(crowd.representation!).names_fit).toBe(false)
+    // Shorter names fit, every one with the card holder and the purpose, and it books.
+    const fits = buildSpendItemEntry(receipt, fifty(Array.from({ length: 48 }, (_, i) => `Gäst ${i + 1}`)))
+    expect(fits.problems).toEqual([])
+    expect(fits.deductibleVat).toBe(1800)
+    const notes = spendItemNotes(receipt, 'Pleo', fits.representation)
+    expect(notes.length).toBeLessThanOrEqual(2000)
+    expect(notes).toContain('Syfte: Kundkonferens. Deltagare: Alex Kund (Kund AB), Gäst 1, Gäst 2,')
+    expect(notes.endsWith('Gäst 48, Anna Berg')).toBe(true)
+  })
+
+  it("books here only once a person confirms it is an occasion of its own when the card holder has other representation that day", () => {
+    const other = [{ item_id: 'item-2', status: 'booked', journal_entry_id: 'je-2', voucher_series: 'A', voucher_number: 12 }]
+    const held = buildSpendItemEntry(lunch([meal(672, 72)]), confirmed(2, { representationSameDay: other }))
+    expect(held.lines).toEqual([])
+    // It says how many of them stand booked: those deducted on their own and are reversed before one meal is booked by hand.
+    expect(held.problems).toEqual([{ code: 'representation_occasion_unconfirmed', params: { same_day: 1, booked: 1 } }])
+    expect(held.representation).toMatchObject({ sameDay: other, separateOccasion: false })
+    const waiting = [{ item_id: 'item-3', status: 'review', journal_entry_id: null, voucher_series: null, voucher_number: null }]
+    expect(buildSpendItemEntry(lunch([meal(672, 72)]), confirmed(2, { representationSameDay: [...other, ...waiting] })).problems).toEqual([
+      { code: 'representation_occasion_unconfirmed', params: { same_day: 2, booked: 1 } },
+    ])
+
+    const separate = buildSpendItemEntry(lunch([meal(672, 72)]), confirmed(2, { representationSameDay: other, representationSeparateOccasion: true }))
+    expect(separate.problems).toEqual([])
+    expect(separate.deductibleVat).toBe(72)
+  })
+
+  it('reads as snake_case for the API', () => {
+    const entry = buildSpendItemEntry(lunch([meal(1120, 120)]), confirmed(3))
+    expect(spendRepresentationJson(entry.representation!)).toEqual({
+      participants: 3,
+      participants_suggested: 0,
+      meal_confirmed: true,
+      participant_names: ['Gäst 1', 'Gäst 2'],
+      unnamed: 0,
+      names_fit: true,
+      same_day: [],
+      separate_occasion: false,
+      deduction: { rule: 'cap_single_rate', vat: 120, deductible_vat: 108, non_deductible_vat: 12, per_person_cap: 36 },
+    })
+  })
+})
+
 describe('spendItemDescription', () => {
   it('says what, who and from which system', () => {
     expect(spendItemDescription(expense(), 'Pleo')).toBe('Kortköp Clas Ohlson (Anna Berg), Pleo')
@@ -759,6 +1098,32 @@ describe('spendItemNotes', () => {
       'Pleo',
     )
     expect(notes).toBe('Pleo P-1001. Ursprungligt belopp 109.5 EUR. Deltagare: Anna Berg, Erik Lund (Kund AB)')
+  })
+
+  it('says for representation how its VAT was split, then the purpose and the participants', () => {
+    const receipt = expense({
+      amount: 1120,
+      lines: [line({ account: '6071', amount: 1120, vat: { code: 'SE12', type: 'standard', rate: 0.12, amount: 120 } })],
+      note: 'Avtalsmöte\n med Kund AB',
+      attendees: [
+        { name: 'Anna Berg', company: null, internal: true },
+        { name: 'Erik Lund', company: 'Kund AB', internal: false },
+      ],
+    })
+    const plan = buildSpendItemEntry(receipt, entryCtx({ representationParticipants: 3, representationMealConfirmed: true })).representation
+    expect(spendItemNotes(receipt, 'Pleo', plan)).toBe(
+      `Pleo P-1001. Representation, 3 deltagare: ${formatCurrency(108)} av momsen ${formatCurrency(120)} dras av, högst ${formatCurrency(36)} per person, ` +
+        `och ${formatCurrency(12)} bokförs som kostnad (ML 13 kap 24-25 §§). Syfte: Avtalsmöte med Kund AB. Deltagare: Anna Berg, Erik Lund (Kund AB)`,
+    )
+    // The split and the purpose come before the names, so a long list never cuts them; one too long is not booked here.
+    const crowd = { ...receipt, attendees: Array.from({ length: 100 }, (_, i) => ({ name: `Gäst nummer ${i} med ett långt namn`, company: 'Kund AB', internal: false })) }
+    const crowdEntry = buildSpendItemEntry(crowd, entryCtx({ representationParticipants: 100, representationMealConfirmed: true }))
+    expect(crowdEntry.problems).toEqual([{ code: 'representation_names_too_long', params: { max: 2000 } }])
+    const long = spendItemNotes(crowd, 'Pleo', crowdEntry.representation)
+    expect(long).toHaveLength(2000)
+    expect(long).toContain(`Representation, 100 deltagare: hela momsen ${formatCurrency(120)} dras av. Syfte: Avtalsmöte med Kund AB. Deltagare: Gäst nummer 0`)
+    // Without the cap, the note is no purpose of representation.
+    expect(spendItemNotes(receipt, 'Pleo')).toBe('Pleo P-1001. Deltagare: Anna Berg, Erik Lund (Kund AB)')
   })
 
   it('says when no receipt came with the expense', () => {

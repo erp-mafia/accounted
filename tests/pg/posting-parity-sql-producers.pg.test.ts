@@ -76,6 +76,7 @@ import { bulkBookTransactions } from '@/lib/transactions/bulk-book'
 import { matchTransactionBatch } from '@/lib/transactions/match-batch'
 import { insertFiscalPeriod, seedCompany, setActiveCompany } from './fixtures'
 import { getPool } from './setup'
+import { swedishDaysOf } from './swedish-days'
 import type { PgRest } from './postgrest-over-pg'
 
 /** The six SQL posting functions whose requests the rpc-input record keeps. */
@@ -978,7 +979,7 @@ describe('posting port parity, the SQL posting functions (pg)', () => {
       vi.stubEnv('POSTING_EVENTS', 'off')
       const off = await runFlows()
       vi.stubEnv('POSTING_EVENTS', 'shadow')
-      const shadow = await runFlows()
+      const [shadow, days] = await swedishDaysOf(runFlows)
 
       // Verifikat and outcomes: as off, as the fixture.
       const booked = (run: FlowRun | { dumps: FlowDump[] }) => run.dumps.map(({ flow, outcomes, entries }) => ({ flow, outcomes, entries }))
@@ -996,7 +997,6 @@ describe('posting port parity, the SQL posting functions (pg)', () => {
       const links = await eventLinks(seed.companyId)
       // Every event the doors recorded is linked: none stands alone.
       expect(links.filter((l) => l.journal_entry_id === null)).toEqual([])
-      const today = (await getPool().query<{ d: string }>(`SELECT (now() AT TIME ZONE 'Europe/Stockholm')::date::text AS d`)).rows[0]!.d
       for (const [i, flow] of FLOWS.entries()) {
         const posted = shadow.posted[i]!
         const names = new Map<string, string>([
@@ -1022,7 +1022,8 @@ describe('posting port parity, the SQL posting functions (pg)', () => {
             currency: e.currency,
             amount: e.amount,
             amount_sek: e.amount_sek,
-            occurred_on: e.occurred_on === today ? 'today' : e.occurred_on,
+            // Only a storno is dated the day it is made: the 2027 IB keeps its own date on 2027-01-01 too.
+            occurred_on: e.kind === 'ledger.storno' && days.includes(e.occurred_on) ? 'today' : e.occurred_on,
             link_basis: e.evidence.link_basis ?? null,
             direction: e.evidence.direction ?? null,
             template: e.evidence.template_id === seed.templateId,

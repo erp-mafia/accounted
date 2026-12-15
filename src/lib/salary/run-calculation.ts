@@ -112,7 +112,7 @@ import { effectiveRow } from './effective-figures'
 import { rowsTheSwapTakesOver, rowTheSwapTakesOverMessage, runMonthlySalaryFor, swapBaseSalaryLine } from './base-salary-line'
 import { calculationClearedColumn } from './invalidate-calculation'
 import { heldToSave, heldToSaveOf, onlyOpenRuns, saveTakenOver } from './open-run'
-import { isBaseSalaryDisplayLine, payslipLineFlags, pricedPayType, type PayslipLineFlags } from './line-item-roles'
+import { isBaseSalaryDisplayLine, payslipLineFlags, pricedPayType, pricedRateAndDegree, type PayslipLineFlags } from './line-item-roles'
 import { loadCompanyPayTypes, pricePayInput, type PayInputPayType } from './pay-inputs'
 import { computePriorYtd, loadOpeningBalances } from './ytd'
 import { dailyDivisor, degreeAdjustedMonthlySalary, scheduledHoursPerDay } from './work-schedule'
@@ -460,13 +460,25 @@ export async function runSalaryCalculation(
   // then yields all-zero totals plus a frozen calculation_params snapshot,
   // and every downstream loop simply iterates zero times.
   // Each employee as this run prices them: a correction keeps the pay type
-  // the corrected month was paid on (line-item-roles.ts pricedPayType), so
-  // every step below reads that one and no later move to the other pay type.
-  const runEmployees = (runEmployeesData ?? []).map((sre) =>
-    sre.employee
-      ? { ...sre, employee: { ...sre.employee, salary_type: pricedPayType(run, sre.salary_type, sre.employee.salary_type) } }
-      : sre,
-  )
+  // the corrected month was paid on (line-item-roles.ts pricedPayType), and
+  // the hourly rate and employment degree it was priced on where the paid
+  // payslip saved them (pricedRateAndDegree), so every step below reads
+  // those and no later change on the employee.
+  const pricedFromEmployeeToday: string[] = []
+  const runEmployees = (runEmployeesData ?? []).map((sre) => {
+    if (!sre.employee) return sre
+    const priced = pricedRateAndDegree(run, sre, sre.employee)
+    if (priced.fromEmployeeToday) pricedFromEmployeeToday.push(`${sre.employee.first_name} ${sre.employee.last_name}`)
+    return {
+      ...sre,
+      employee: {
+        ...sre.employee,
+        salary_type: pricedPayType(run, sre.salary_type, sre.employee.salary_type),
+        hourly_rate: priced.hourlyRate,
+        employment_degree: priced.employmentDegree,
+      },
+    }
+  })
   const supportAreaEmployeeIds = runEmployees
     .filter((sre) => sre.employee && worksInSupportArea(sre.employee))
     .map((sre) => sre.employee_id as string)
@@ -1996,6 +2008,12 @@ export async function runSalaryCalculation(
       ...(swapsBaseLine ? { monthly_salary: runMonthlySalary } : {}),
       hours_worked: snapshotHoursWorked,
       hours_worked_from_calendar: snapshotHoursFromCalendar,
+      // The hourly rate and degree this payslip was priced on, for a
+      // correction of it (pricedRateAndDegree). A correction keeps the ones
+      // it copied from the paid payslip, or none.
+      ...(correctedRunId
+        ? {}
+        : { priced_hourly_rate: emp.hourly_rate ?? null, priced_employment_degree: emp.employment_degree }),
       gross_salary: result.grossSalary,
       gross_deductions: result.grossDeductions,
       benefit_values: result.benefitValues,
@@ -2446,6 +2464,17 @@ export async function runSalaryCalculation(
         'Tick those who work only at a permanent establishment in the support area and calculate again.',
     })
   }
+  if (pricedFromEmployeeToday.length > 0) {
+    const names = pricedFromEmployeeToday.join(', ')
+    pushBilingual({
+      sv:
+        `Timlön och sysselsättningsgrad kommer från den anställdes uppgifter i dag, inte från månaden som rättas, eftersom lönebeskedet som rättas inte har dem sparade: ${names}. ` +
+        'Har de ändrats sedan dess, justera skillnaden med en egen rad på lönebeskedet.',
+      en:
+        `The hourly rate and employment degree come from the employee's details today, not from the month being corrected, because the payslip being corrected does not have them saved: ${names}. ` +
+        'If they have changed since, adjust the difference with a line of its own on the payslip.',
+    })
+  }
   if (supportChangedSinceCorrected.length > 0) {
     const names = supportChangedSinceCorrected.join(', ')
     pushBilingual({
@@ -2497,15 +2526,21 @@ export async function runSalaryCalculation(
 }
 
 /**
+ * Roster columns the code writes that a database a migration behind may not
+ * have yet: the code can reach production before the migration that adds
+ * them (the migration job does not wait for the deploy).
+ */
+const RECENT_ROSTER_COLUMNS: readonly string[] = ['hours_worked_from_calendar', 'priced_hourly_rate', 'priced_employment_degree']
+
+/**
  * Step 9e's write of one roster row, held to the row as the calculation read
  * it: the update matches only while the row's updated_at is still `readAt`,
  * and, given the save's token, only while that save still holds the run.
  * No row back means the row was cleared, edited or removed since the read.
  *
- * The code can reach production before the migration that adds
- * hours_worked_from_calendar (the migration job does not wait for the
- * deploy). While PostgREST does not know the column, the row is written
- * without it, as before it existed; a write that fails that way wrote nothing.
+ * While PostgREST does not know one of the RECENT_ROSTER_COLUMNS, the row is
+ * written without the one it names, as before it existed, and a column it
+ * does know is still written; a write that fails that way wrote nothing.
  */
 export async function writeRosterRowAsRead(
   supabase: SupabaseClient,
@@ -2522,10 +2557,19 @@ export async function writeRosterRowAsRead(
       .select('id')
       .maybeSingle()
   }
-  const saved = await attempt(write.columns)
-  if (!isMissingColumnError(saved.error) || !('hours_worked_from_calendar' in write.columns)) return saved
-  const { hours_worked_from_calendar: _unknownColumn, ...columns } = write.columns
-  return attempt(columns)
+  let columns = write.columns
+  let saved = await attempt(columns)
+  while (isMissingColumnError(saved.error)) {
+    const message = String((saved.error as { message?: unknown } | null)?.message ?? '')
+    const present = RECENT_ROSTER_COLUMNS.filter((column) => column in columns)
+    if (present.length === 0) break
+    // The one the error names, else every recent column still in the write.
+    const named = present.filter((column) => new RegExp(`\\b${column}\\b`).test(message))
+    const unknown = named.length > 0 ? named : present
+    columns = Object.fromEntries(Object.entries(columns).filter(([column]) => !unknown.includes(column)))
+    saved = await attempt(columns)
+  }
+  return saved
 }
 
 /**

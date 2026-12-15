@@ -478,6 +478,7 @@ Creates 1-4 journal entries (1 if the run pays, withholds or expenses anything: 
 - An employee whose net pay is negative (net deductions larger than the pay) returns 400 SALARY_RUN_NEGATIVE_NET_PAY, naming each employee in details.reason; nothing is posted. The dry run answers the same.
 - A bank row that already booked the run's net pay as a personnel cost (the same bank account, the exact net amount, within 7 days of payment_date) returns 409 SALARY_RUN_NET_PAY_BOOKED_FROM_BANK with details.voucher and details.journal_entry_id; nothing is posted, since the salary verifikation would take the net pay out of the bank a second time. Reverse that verifikation, book the run, then link the bank row to the salary verifikation. The dry run answers the same.
 - payment_date must fall in an open fiscal period: locked period returns 400 PERIOD_LOCKED with `fiscal_period_id` and a hint of what unlock action is needed.
+- A payment_date that no fiscal period covers (next year's first run, booked before that fiscal year is created) returns 400 NO_OPEN_PERIOD_FOR_DATE with details.date; nothing is posted and the run stays in `paid`. Create the fiscal year first (POST /fiscal-periods), then retry. The dry run answers the same.
 - A run that pays out with a payment_date after today (Swedish calendar day) returns 422 SALARY_RUN_PAYMENT_DATE_AHEAD_UNCONFIRMED (details.payment_date) unless the body has confirm_payment_date_ahead: true: the salary verifikation credits the net pay to the bank account on payment_date. Confirm only when the salaries have gone out or the payment is scheduled in the bank; otherwise book on or after payment_date.
 - BFL 5 kap immutability: once `:book` succeeds the verifikationer cannot be edited or deleted. Corrections require `:correct` (Phase 5 PR-3) which does a storno-then-rebook.
 - The salary verifikation is the primary one; its voucher_number appears in the response audit block. The avgifter, vacation, and pension entries get separate voucher numbers (returned as `entry_ids`).
@@ -664,6 +665,7 @@ Per Bokföringslagen 5 kap 5 § a booked salary run is never edited: this verb r
 - Only `booked` runs can be corrected: any other status returns 409 SALARY_RUN_CORRECT_NOT_BOOKED with `details.current_status`.
 - The original's verifikat are reversed with storno (new reversing entries in the same series); nothing is edited or deleted. All reversed entry IDs are returned in `reversed_entry_ids`.
 - The correction run is a fresh draft for the same period: it must be attached (roster is copied for you), calculated, approved, paid, booked and its AGI regenerated. Nothing is posted by this verb.
+- POST /salary-runs/{id}/calculate prices each copied payslip on what the corrected month was paid on: its salary type and monthly salary, and the hourly rate and employment degree the paid run's calculation saved, whatever the employee has today. A payslip calculated before the rate and degree were saved, and an employee added to the correction, is priced on the employee's rate and degree today, and the calculation warns about it.
 - A second call on the same run returns 409 SALARY_RUN_ALREADY_CORRECTED with `details.correction_run_id`: continue in that run instead.
 - Payslip links of the original are revoked immediately (employees see "ersatt"); fresh links are issued when the correction run's payslips are sent.
 - The arbetsgivardeklaration (AGI) for the period must be re-filed after the correction run books; Skatteverket receives the corrected figures, not a delta.
@@ -998,6 +1000,7 @@ Sets the per-run base salary (salary_run_employees.monthly_salary) that the calc
 - Run POST /calculate afterwards: gross, tax and totals reflect the new salary only after recalculation.
 - On an ordinary run, do NOT edit the monthly_salary line item instead: recalculation rebuilds base salary lines from this per-run value.
 - monthly_salary is for a monthly-paid employee: for an hourly one it returns 400 SALARY_RUN_SALARY_FIELD_MISMATCH (details.salary_type). On a correction run the payslip keeps the salary type the corrected month was paid on, whatever the employee has today.
+- employment_degree in the answer is the degree the run prices the payslip at: the employee's today on an ordinary run, and on a correction the degree the paid run's calculation saved, else the employee's today.
 - A run created with external_pay_lines pays the Grundlön or Timlön lines it was sent, so this returns 409 SALARY_RUN_PAY_LINES_GIVEN: change that line through the lines endpoints instead.
 
 | Parameter | In | Type | Required | Notes |

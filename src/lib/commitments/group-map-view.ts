@@ -32,7 +32,14 @@ export interface MapView {
   groups: OwnersGroup[]
 }
 
-const shareOf = (e: GroupMapEdge) => e.capital_pct ?? -1
+/**
+ * Which of two owners of one company holds more: the larger capital share, and where neither share is
+ * known, the larger number of shares (a register that lists shares only). Owners of one company only:
+ * share counts in different companies do not compare.
+ */
+export function byHolding(a: Pick<GroupMapEdge, 'capital_pct' | 'shares'>, b: Pick<GroupMapEdge, 'capital_pct' | 'shares'>): number {
+  return (b.capital_pct ?? -1) - (a.capital_pct ?? -1) || (b.shares ?? -1) - (a.shares ?? -1)
+}
 
 export function groupSmallOwners(nodes: readonly GroupMapNode[], edges: readonly GroupMapEdge[], shown: number = MAP_OWNERS_SHOWN): MapView {
   const byKey = new Map(nodes.map((n) => [n.key, n]))
@@ -45,7 +52,7 @@ export function groupSmallOwners(nodes: readonly GroupMapNode[], edges: readonly
     // Grouping one owner saves nothing: a company shows every owner up to one past the limit.
     if (list.length <= shown + 1) continue
     const name = (e: GroupMapEdge) => byKey.get(e.owner)?.name ?? ''
-    const sorted = [...list].sort((a, b) => shareOf(b) - shareOf(a) || name(a).localeCompare(name(b), 'sv'))
+    const sorted = [...list].sort((a, b) => byHolding(a, b) || name(a).localeCompare(name(b), 'sv'))
     const keep = new Set(sorted.slice(0, shown).map((e) => e.key))
     // The reader's own companies and a majority owner always keep their card: they make the group.
     for (const e of sorted) if (byKey.get(e.owner)?.company_id || (e.capital_pct ?? 0) > 50) keep.add(e.key)

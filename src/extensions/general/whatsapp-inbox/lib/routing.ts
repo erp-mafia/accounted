@@ -13,6 +13,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import type { WhatsAppConversation, WhatsAppPhoneLink } from '@/types'
 import { hasLivePin } from './conversation'
+import { keepsTheBooks } from './keeps-the-books'
 
 const log = createLogger('whatsapp-inbox/routing')
 
@@ -50,10 +51,16 @@ export async function isMember(
  */
 export async function resolveRoutedCompany(
   supabase: SupabaseClient,
-  link: Pick<WhatsAppPhoneLink, 'user_id' | 'default_company_id'>,
+  link: Pick<WhatsAppPhoneLink, 'user_id' | 'default_company_id'> &
+    Partial<Pick<WhatsAppPhoneLink, 'company_id' | 'created_by'>>,
   conversation: WhatsAppConversation | null,
   now: Date = new Date(),
 ): Promise<RoutedCompany | null | 'transient_error'> {
+  // A company link files into its one company and nowhere else: no pin, no
+  // default, no other membership is ever read for it.
+  if (link.company_id) return resolveCompanyLink(supabase, link.company_id, link.created_by ?? null)
+  if (!link.user_id) return null
+
   if (conversation && hasLivePin(conversation, now) && conversation.company_id) {
     if (await isMember(supabase, link.user_id, conversation.company_id)) {
       return { companyId: conversation.company_id, via: 'pin' }
@@ -80,4 +87,20 @@ export async function resolveRoutedCompany(
   const companyIds = [...new Set((memberships ?? []).map((m) => m.company_id as string))]
   if (companyIds.length === 1) return { companyId: companyIds[0], via: 'single' }
   return null
+}
+
+/**
+ * A company link's company. The link stands on the authority of the member
+ * who made it: it files only while they still keep the books of the live
+ * company. When they leave or lose the role the link stops (the settings
+ * panel shows it stopped) until a bookkeeper sends the customer a new one.
+ */
+async function resolveCompanyLink(
+  supabase: SupabaseClient,
+  companyId: string,
+  createdBy: string | null,
+): Promise<RoutedCompany | null | 'transient_error'> {
+  const keeps = await keepsTheBooks(supabase, createdBy, companyId)
+  if (keeps === null) return 'transient_error'
+  return keeps ? { companyId, via: 'default' } : null
 }

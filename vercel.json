@@ -85,6 +85,10 @@
       "schedule": "25 * * * *"
     },
     {
+      "path": "/api/webshop-orders/payment-feeds/cron",
+      "schedule": "*/10 * * * *"
+    },
+    {
       "path": "/api/spend/cron",
       "schedule": "*/5 * * * *"
     },

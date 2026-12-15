@@ -26,6 +26,19 @@ vi.mock('@/lib/auth/require-write', () => ({
   requireWritePermission: (...args: unknown[]) => requireWriteMock(...args),
 }))
 
+// The filed-momsperiod check has its own tests; here only what the route answers with it.
+const filedWarningMock = vi.fn()
+vi.mock('@/lib/vat/account-vat-change-filed', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/vat/account-vat-change-filed')>()
+  return {
+    ...actual,
+    FILED_VAT_DECLARATION_CHECK: {
+      touches: actual.editTouchesDeclarationReading,
+      warning: (...args: unknown[]) => filedWarningMock(...args),
+    },
+  }
+})
+
 import { GET as listGET, POST as createPOST } from '../route'
 import { DELETE, PUT } from '../[number]/route'
 import { POST as activatePOST } from '../activate/route'
@@ -472,6 +485,35 @@ describe('PUT /api/bookkeeping/accounts/[number]', () => {
     expect(status).toBe(404)
     expect(body.error.code).toBe('ACCOUNT_NOT_FOUND')
     expect(body.error.message).toBe('Kontot hittades inte.')
+  })
+
+  it('saves a momskod that moves a filed momsperiod and says so in Swedish', async () => {
+    filedWarningMock.mockResolvedValue({
+      code: 'ACCOUNT_VAT_CHANGE_FILED_PERIODS',
+      message_sv: 'Konto 3010 har bokförda rader i momsperioder som redan är deklarerade: 2026-Q1.',
+      message_en: 'Account 3010 has posted lines in VAT periods already filed: 2026-Q1.',
+    })
+    const { supabase } = createCapturingSupabase([
+      { data: { account_number: '3010', account_name: 'Försäljning', default_vat_treatment: null, default_vat_rate: null } },
+      { data: { account_number: '3010', account_name: 'Försäljning', default_vat_treatment: 'exempt' } },
+    ])
+    auth(supabase)
+    const req = createMockRequest('/api/bookkeeping/accounts/3010', {
+      method: 'PUT',
+      body: { default_vat_treatment: 'exempt' },
+    })
+    const { status, body } = await parseJsonResponse<{
+      data: { default_vat_treatment: string }
+      warnings: Array<{ code: string; message: string }>
+    }>(await PUT(req, { params: Promise.resolve({ number: '3010' }) }))
+    expect(status).toBe(200)
+    expect(body.data.default_vat_treatment).toBe('exempt')
+    expect(body.warnings).toEqual([
+      {
+        code: 'ACCOUNT_VAT_CHANGE_FILED_PERIODS',
+        message: 'Konto 3010 har bokförda rader i momsperioder som redan är deklarerade: 2026-Q1.',
+      },
+    ])
   })
 
   it('updates the account', async () => {

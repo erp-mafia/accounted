@@ -6,12 +6,14 @@ import { calculateMerchantSimilarity } from '@/lib/documents/core-receipt-matche
 import { NAME_AGREEMENT } from '@/lib/documents/bank-match/decide'
 
 const uploadDocumentMock = vi.hoisted(() => vi.fn())
+const deleteDocumentMock = vi.hoisted(() => vi.fn())
 const matchSupplierIdMock = vi.hoisted(() => vi.fn())
 const recordDocumentArrivalMock = vi.hoisted(() => vi.fn())
 const proposeBankMatchMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@/lib/core/documents/document-service', () => ({
   uploadDocument: (...args: unknown[]) => uploadDocumentMock(...args),
+  deleteDocument: (...args: unknown[]) => deleteDocumentMock(...args),
 }))
 vi.mock('@/lib/suppliers/match-supplier', () => ({
   matchSupplierId: (...args: unknown[]) => matchSupplierIdMock(...args),
@@ -232,6 +234,7 @@ describe('deliverBillingInvoiceToInbox', () => {
     retrieve.mockResolvedValue(paidInvoice())
     fetchPdf.mockResolvedValue(PDF)
     uploadDocumentMock.mockResolvedValue({ id: 'doc-1' })
+    deleteDocumentMock.mockResolvedValue({ ok: true, document: { id: 'doc-1', file_name: 'x.pdf' }, discardedInboxItemIds: [] })
     matchSupplierIdMock.mockResolvedValue(null)
     recordDocumentArrivalMock.mockResolvedValue(null)
     proposeBankMatchMock.mockResolvedValue(undefined)
@@ -303,6 +306,95 @@ describe('deliverBillingInvoiceToInbox', () => {
     expect(lookup).toContainEqual(['channel_context->>stripe_invoice_id', 'in_test_1'])
     expect(retrieve).not.toHaveBeenCalled()
     expect(uploadDocumentMock).not.toHaveBeenCalled()
+  })
+
+  // Two deliveries of one event at the same moment both pass the lookup
+  // above; the unique index on the invoice id lets only one insert stand.
+  it('returns the item a concurrent delivery filed when the insert loses the race', async () => {
+    enqueue({ data: { id: 'company-1', archived_at: null } }) // company
+    enqueue({ data: null }) // nothing filed yet when this delivery looked
+    enqueue({ data: [] }) // the company brings none in itself
+    enqueue({ data: { user_id: 'user-owner' } }) // first owner
+    enqueue({ data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } }) // insert
+    enqueue({ data: [] }) // no item holds the PDF this delivery archived
+    enqueue({ data: { id: 'inbox-winner' } }) // the item the other delivery filed
+
+    const result = await deliver()
+
+    expect(result).toEqual({ inboxItemId: 'inbox-winner', skipped: 'already_filed' })
+    const lookups = calls.filter((c) => c.table === 'invoice_inbox_items' && c.method === 'eq').map((c) => c.args)
+    expect(lookups.filter((args) => args[0] === 'channel_context->>stripe_invoice_id')).toHaveLength(2)
+    // The winner records the arrival and asks the bank; the loser does neither.
+    expect(recordDocumentArrivalMock).not.toHaveBeenCalled()
+    expect(proposeBankMatchMock).not.toHaveBeenCalled()
+    // Its own copy of the PDF goes: left unlinked, Arkiv would queue it as a second item.
+    expect(lookups).toContainEqual(['document_id', 'doc-1'])
+    expect(deleteDocumentMock).toHaveBeenCalledWith(supabase, 'company-1', 'doc-1')
+  })
+
+  it('keeps a PDF the content dedupe found when the insert loses the race: another door filed it', async () => {
+    uploadDocumentMock.mockResolvedValue({ id: 'doc-forwarded', deduplicated: true })
+    enqueue({ data: { id: 'company-1', archived_at: null } })
+    enqueue({ data: null })
+    enqueue({ data: [] })
+    enqueue({ data: { user_id: 'user-owner' } })
+    enqueue({ data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } })
+    enqueue({ data: { id: 'inbox-winner' } })
+
+    expect(await deliver()).toEqual({ inboxItemId: 'inbox-winner', skipped: 'already_filed' })
+    expect(deleteDocumentMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the PDF when an inbox item holds it: the winner filed the same document', async () => {
+    enqueue({ data: { id: 'company-1', archived_at: null } })
+    enqueue({ data: null })
+    enqueue({ data: [] })
+    enqueue({ data: { user_id: 'user-owner' } })
+    enqueue({ data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } })
+    enqueue({ data: [{ id: 'inbox-winner' }] }) // the winner's item carries this document
+    enqueue({ data: { id: 'inbox-winner' } })
+
+    expect(await deliver()).toEqual({ inboxItemId: 'inbox-winner', skipped: 'already_filed' })
+    expect(deleteDocumentMock).not.toHaveBeenCalled()
+  })
+
+  it('still returns the filed item when its copy cannot be removed', async () => {
+    deleteDocumentMock.mockRejectedValue(new Error('storage down'))
+    enqueue({ data: { id: 'company-1', archived_at: null } })
+    enqueue({ data: null })
+    enqueue({ data: [] })
+    enqueue({ data: { user_id: 'user-owner' } })
+    enqueue({ data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } })
+    enqueue({ data: [] })
+    enqueue({ data: { id: 'inbox-winner' } })
+
+    expect(await deliver()).toEqual({ inboxItemId: 'inbox-winner', skipped: 'already_filed' })
+    expect(log.warn).toHaveBeenCalled()
+  })
+
+  it('throws on any other insert failure, so Stripe delivers the event again', async () => {
+    enqueue({ data: { id: 'company-1', archived_at: null } })
+    enqueue({ data: null })
+    enqueue({ data: [] })
+    enqueue({ data: { user_id: 'user-owner' } })
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    enqueue({ data: [] }) // no item holds the PDF
+
+    await expect(deliver()).rejects.toThrow('inbox item insert failed')
+    // The redelivery archives a fresh copy; this one would be queued by Arkiv beside it.
+    expect(deleteDocumentMock).toHaveBeenCalledWith(supabase, 'company-1', 'doc-1')
+  })
+
+  it('throws on a unique violation when no filed item can be found, so Stripe delivers the event again', async () => {
+    enqueue({ data: { id: 'company-1', archived_at: null } })
+    enqueue({ data: null })
+    enqueue({ data: [] })
+    enqueue({ data: { user_id: 'user-owner' } })
+    enqueue({ data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } })
+    enqueue({ data: [] }) // no item holds the PDF
+    enqueue({ data: null }) // the lookup after the violation finds nothing
+
+    await expect(deliver()).rejects.toThrow('inbox item insert failed')
   })
 
   // Measured 2026-10-26: about half the paying companies forward Stripe's

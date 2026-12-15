@@ -560,7 +560,9 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     layer: 'process',
     // An utlägg is owed on the liability an employee's expense claim books
     // to (resolveExpenseLiabilityAccount, lib/expenses/payer.ts).
-    uses: ['expenses'],
+    // vat: representation deducts only the VAT the cap allows
+    // (representationVatDeduction, lib/vat/representation-cap.ts).
+    uses: ['expenses', 'vat'],
     libFolders: ['spend'],
     operationPrefixes: ['spend'],
     v1Segments: ['spend'],

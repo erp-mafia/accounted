@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react'
 import { declaredAvgifterNote, effectiveRow, effectiveRunTotals } from '@/lib/salary/effective-figures'
 import { regionalSupportForRun } from '@/lib/salary/regional-support'
 import { runRowVacation } from '@/lib/salary/run-row-vacation'
-import { pricedPayType } from '@/lib/salary/line-item-roles'
+import { pricedPayType, pricedRateAndDegree } from '@/lib/salary/line-item-roles'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -50,11 +50,12 @@ type SreWithEmployee = SalaryRunEmployee & {
 
 /**
  * How a row is paid, in the figures the next calculation uses. A draft
- * prices the employee's live pay type (a correction the row's own:
- * pricedPayType), rate and degree, and the row's own monthly salary unless
- * the pay type changed since the employee joined the run: then the
- * employee's (lib/salary/run-calculation.ts, base-salary-line.ts).
- * Past draft the row's own columns are the only figures there are.
+ * prices the employee's live pay type, rate and degree (a correction the
+ * paid payslip's own: pricedPayType, pricedRateAndDegree), and the row's own
+ * monthly salary unless the pay type changed since the employee joined the
+ * run: then the employee's (lib/salary/run-calculation.ts,
+ * base-salary-line.ts). Past draft the row's own columns are the only
+ * figures there are.
  */
 function payBasis(sre: SalaryRunEmployee, run: RunDetail) {
   const isDraft = run.status === 'draft'
@@ -62,11 +63,17 @@ function payBasis(sre: SalaryRunEmployee, run: RunDetail) {
   const live = isDraft ? employee : undefined
   const salaryType = pricedPayType(run, sre.salary_type, live?.salary_type) || sre.salary_type
   const typeChanged = salaryType !== sre.salary_type
+  const priced = live
+    ? pricedRateAndDegree(run, sre, {
+        hourly_rate: live.hourly_rate,
+        employment_degree: Number(live.employment_degree ?? sre.employment_degree),
+      })
+    : null
   return {
     salaryType,
     monthlySalary: typeChanged ? (salaryType === 'monthly' ? live?.monthly_salary || 0 : 0) : sre.monthly_salary,
-    hourlyRate: live?.hourly_rate ?? null,
-    degree: Number(live?.employment_degree ?? sre.employment_degree),
+    hourlyRate: priced?.hourlyRate ?? null,
+    degree: priced ? priced.employmentDegree : Number(sre.employment_degree),
   }
 }
 

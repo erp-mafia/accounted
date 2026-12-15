@@ -47,10 +47,21 @@ export const WEBSHOP_PAYOUT_PROPOSER_ID = 'webshop-payouts'
 const DAYS_BEFORE = 1
 const DAYS_AFTER = 5
 
-/** The payment method each provider's orders carry, which the store maps to its clearing account. */
+/**
+ * The payment method each provider's orders carry, which the store maps to
+ * its clearing account. A payment feed's provider without a store of its own
+ * has no store settings to map it in, so its payouts clear the default
+ * payment account (resolvePaymentAccount).
+ */
 const PAYMENT_METHOD: Record<WebshopPayout['platform'], string> = {
   kustom: 'kustom',
   shopify: 'shopify_payments',
+  klarna: 'klarna',
+  svea: 'svea',
+  nexi: 'nexi',
+  sumup: 'sumup',
+  walley: 'walley',
+  qliro: 'qliro',
 }
 
 const PAYOUT_COLUMNS =

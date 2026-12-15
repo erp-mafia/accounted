@@ -36,6 +36,7 @@ import { DocumentViewButton } from '@/components/bookkeeping/DocumentViewButton'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { formatPeriodMonth } from '@/components/bookkeeping/AccrualPeriodControl'
 import { computeLineNet } from '@/lib/bookkeeping/invoice-line-amounts'
+import { REPRESENTATION_BASE_PER_PERSON } from '@/lib/vat/representation-cap'
 import { voucherLineViews, type PostingLineLike } from '@/lib/bookkeeping/voucher-line-view'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import { complianceWarningOf, type ComplianceWarning } from './vocabulary'
@@ -71,6 +72,88 @@ function money(v: unknown, currency: string): string {
   return typeof v === 'number' && Number.isFinite(v) ? formatCurrency(v, currency) : '-'
 }
 
+/** preview.representation as the categorize staging puts it (RepresentationVatApplied). */
+interface StagedRepresentation {
+  participants: number
+  rule: string
+  deductible_vat: number
+  non_deductible_vat: number
+  per_person_cap: number | null
+  lines: Array<{ rate: number; vat: number }>
+  /** Where the receipt's rates come from: its VAT breakdown (receipt), its line items, inferred from its net and VAT, or an edited reading alone (an agent's, or any other door's). */
+  basis: 'receipt' | 'line_items' | 'inferred' | 'agent_reading' | 'edited_reading'
+  stated_vat_amount?: number
+}
+
+function stagedRepresentation(value: unknown): StagedRepresentation | null {
+  if (!value || typeof value !== 'object') return null
+  const one = value as Partial<StagedRepresentation>
+  if (typeof one.participants !== 'number' || typeof one.deductible_vat !== 'number' || typeof one.non_deductible_vat !== 'number') return null
+  return {
+    participants: one.participants,
+    rule: typeof one.rule === 'string' ? one.rule : '',
+    deductible_vat: one.deductible_vat,
+    non_deductible_vat: one.non_deductible_vat,
+    per_person_cap: typeof one.per_person_cap === 'number' ? one.per_person_cap : null,
+    lines: Array.isArray(one.lines)
+      ? one.lines.filter((line) => line && typeof line.rate === 'number' && typeof line.vat === 'number')
+      : [],
+    basis:
+      one.basis === 'line_items' || one.basis === 'inferred' || one.basis === 'agent_reading' || one.basis === 'edited_reading'
+        ? one.basis
+        : 'receipt',
+    ...(typeof one.stated_vat_amount === 'number' ? { stated_vat_amount: one.stated_vat_amount } : {}),
+  }
+}
+
+/** The receipt's VAT line, labelled by where its rate comes from. */
+const REPRESENTATION_LINE_LABEL = {
+  receipt: 'preview_representation_line',
+  line_items: 'preview_representation_line_items',
+  inferred: 'preview_representation_line_inferred',
+  agent_reading: 'preview_representation_line_agent',
+  edited_reading: 'preview_representation_line_edited',
+} as const
+
+/**
+ * How the VAT line of a representation meal was held to the rule: the head
+ * count, the receipt's VAT per rate, the rule and what is deducted, so the
+ * approver sees the basis and not only the line it gave.
+ */
+function RepresentationBasis({ value }: { value: unknown }) {
+  const t = useTranslations('pending')
+  const applied = stagedRepresentation(value)
+  if (!applied) return null
+  const cap = applied.per_person_cap ?? 0
+  const rule = applied.stated_vat_amount !== undefined
+    ? t('preview_representation_rule_stated')
+    : applied.rule === 'cap_single_rate'
+      ? t('preview_representation_rule_cap_single_rate', { cap })
+      : applied.rule === 'schablon_mixed'
+        ? t('preview_representation_rule_schablon_mixed', { cap })
+        : applied.rule === 'proportional_mixed'
+          ? t('preview_representation_rule_proportional_mixed', { base: REPRESENTATION_BASE_PER_PERSON })
+          : applied.rule === 'no_participants'
+            ? t('preview_representation_rule_no_participants')
+            : t('preview_representation_rule_actual', { base: REPRESENTATION_BASE_PER_PERSON })
+  return (
+    <div className="space-y-1">
+      <p className="text-xs text-muted-foreground mb-1">{t('preview_representation_title')}</p>
+      <FactList>
+        <Fact label={t('preview_representation_participants')} numeric>{applied.participants}</Fact>
+        {applied.lines.map((line) => (
+          <Fact key={line.rate} label={t(REPRESENTATION_LINE_LABEL[applied.basis], { rate: line.rate })} numeric>
+            {formatCurrency(line.vat)}
+          </Fact>
+        ))}
+        <Fact label={t('preview_representation_rule')}>{rule}</Fact>
+        <Fact label={t('preview_representation_deductible')} numeric>{formatCurrency(applied.deductible_vat)}</Fact>
+        <Fact label={t('preview_representation_non_deductible')} numeric>{formatCurrency(applied.non_deductible_vat)}</Fact>
+      </FactList>
+    </div>
+  )
+}
+
 function CategorizePreview({ data }: { data: Record<string, unknown> }) {
   const template = useIsTemplate()
   // The exact journal lines the approval will post (net cost line, VAT line,
@@ -89,6 +172,7 @@ function CategorizePreview({ data }: { data: Record<string, unknown> }) {
         <FactRows groups={facts} />
         {caption}
         <StagedLinesTable lines={lines} />
+        <RepresentationBasis value={data.representation} />
       </div>
     )
   }

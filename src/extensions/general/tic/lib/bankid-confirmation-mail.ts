@@ -48,7 +48,18 @@ export interface SendBankIdConfirmationInput {
 
 export type SendBankIdConfirmationResult =
   | { ok: true }
-  | { ok: false; step: 'resolve_origin' | 'generate_link' | 'send'; message?: string }
+  | {
+      ok: false
+      step: 'resolve_origin' | 'generate_link' | 'send'
+      message?: string
+      /**
+       * Step 'send' only: true when the mail may have gone out anyway (the
+       * email service's outcomeUnknown, absent read as unknown), false when
+       * the service refused it or has no provider configured. Before the
+       * send nothing went out.
+       */
+      outcomeUnknown?: boolean
+    }
 
 /**
  * The verify link on an already-trusted application origin. Callers resolve
@@ -110,7 +121,8 @@ export async function sendBankIdSignupConfirmation(
     actionUrl: buildConfirmationUrl(origin, link.properties.hashed_token),
   })
 
-  const result = await (await getEmailService()).sendEmail({
+  const emailService = await getEmailService()
+  const result = await emailService.sendEmail({
     to: input.email,
     subject: mail.subject,
     html: mail.html,
@@ -121,7 +133,10 @@ export async function sendBankIdSignupConfirmation(
   })
   if (!result.success) {
     log.error('bankid confirmation mail send failed', new Error(result.error ?? 'unknown'))
-    return { ok: false, step: 'send', message: result.error }
+    // A service without a provider sends nothing; from one that has a
+    // provider an absent flag means it cannot tell (lib/email/service.ts).
+    const outcomeUnknown = emailService.isConfigured() && result.outcomeUnknown !== false
+    return { ok: false, step: 'send', message: result.error, outcomeUnknown }
   }
   return { ok: true }
 }

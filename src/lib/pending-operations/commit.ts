@@ -895,12 +895,35 @@ async function commitCategorizeTransaction(
     }
   }
 
+  // A representation meal staged with its head count (and the receipt's VAT
+  // per rate): the approval holds the VAT line to the rule the preview used
+  // (lib/transactions/representation-vat-override.ts), which also checks the
+  // breakdown's entries. A present but malformed value is drift.
+  const rawParticipants = params.representation_participants
+  const rawVatBreakdown = params.representation_vat_breakdown
+  if (
+    (rawParticipants != null &&
+      !(typeof rawParticipants === 'number' && Number.isSafeInteger(rawParticipants) && rawParticipants >= 0)) ||
+    (rawVatBreakdown != null && !Array.isArray(rawVatBreakdown))
+  ) {
+    return {
+      error:
+        'Ogiltigt representation_participants eller representation_vat_breakdown i den stagade operationen. ' +
+        'Avvisa operationen och stagea om kategoriseringen.',
+      status: 400,
+    }
+  }
+
   const booking: CategorizeMatchedTransactionOpts = {
     category,
     vatTreatment,
     reverseChargeKind: rawReverseChargeKind ?? undefined,
     ...(rawReverseChargeBoxParam ? { reverseChargeBoxParam: rawReverseChargeBoxParam } : {}),
     vatAmount,
+    ...(rawParticipants != null ? { representationParticipants: rawParticipants as number } : {}),
+    ...(rawVatBreakdown != null
+      ? { representationVatBreakdown: rawVatBreakdown as NonNullable<CategorizeMatchedTransactionOpts['representationVatBreakdown']> }
+      : {}),
     notes,
     allowDuplicate: params.allow_duplicate === true,
     // The approver saw the foreign-VAT note the staging put on the proposal.

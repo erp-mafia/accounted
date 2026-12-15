@@ -797,6 +797,9 @@ const POS_AND_WEBSHOP: PackageDoors = {
     'POST /api/extensions/ext/woocommerce/verify-store',
     'POST /api/extensions/ext/zettle/connect',
     'POST /api/pos-sales/connections',
+    // Connecting a payment provider opens a connection that keeps delivering
+    // (a reconnect of one the company holds goes through the same door).
+    'POST /api/webshop-orders/payment-feeds/connections',
     'op:pos-sales.connect',
   ],
   continue: [
@@ -825,6 +828,9 @@ const POS_AND_WEBSHOP: PackageDoors = {
     // A Kustom settlement report read by hand opens no connection, as a
     // document upload opens no mailbox: it starts nothing that stays open.
     'POST /api/webshop-orders/kustom-settlement',
+    'POST /api/webshop-orders/payment-feeds/connections/:id/disconnect',
+    'PATCH /api/webshop-orders/payment-feeds/connections/:id/settings',
+    'POST /api/webshop-orders/payment-feeds/fetch',
     'PUT /api/webshop-orders/settings',
     'op:pos-sales.day-book',
     'op:pos-sales.disconnect',
