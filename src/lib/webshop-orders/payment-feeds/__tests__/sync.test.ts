@@ -4,6 +4,8 @@ import type { PaymentFeedPayout, PaymentFeedTransaction } from '@accounted/conne
 import type { IngestResult, RawTransaction } from '@/types'
 import {
   MAX_RESUMED_RUNS,
+  PENDING_MEMORY_DAYS,
+  cursorAfterWindow,
   feedStartDay,
   feedWindows,
   resolvePaymentFeedCursors,
@@ -146,7 +148,7 @@ describe('where a run starts and how it windows', () => {
   })
 
   it('reads stored cursors, and anything else as nothing read', () => {
-    expect(resolvePaymentFeedCursors(null)).toEqual({ transactions: [], payouts: null, reports: [], open: [], stopped_in: null })
+    expect(resolvePaymentFeedCursors(null)).toEqual({ transactions: [], payouts: null, reports: [], open: [], stopped_in: null, pending: [] })
     expect(
       resolvePaymentFeedCursors({
         transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: '2026-12-10' }, { ref: 'bad', from: 'x', through: 'y' }, 7],
@@ -160,13 +162,15 @@ describe('where a run starts and how it windows', () => {
           { feed: 'orders', ref: null, from: '2026-10-01', dateFrom: '2026-10-01', dateTo: '2026-10-31', cursor: 'x', resumed: 0 },
         ],
         stopped_in: { feed: 'payouts', ref: null },
+        pending: [{ ref: 'acc-sek', day: '2026-12-08' }, { ref: 'acc-sek', day: '2026-12-01' }, { ref: 'acc-eur', day: 'soon' }, 'x'],
       }),
     ).toEqual({
       transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: '2026-12-10' }],
       payouts: { from: '2026-12-01', through: '2026-12-09' },
       reports: [{ reference: 'PAY1', sha256: 'a'.repeat(64), payout_date: '2026-12-09' }],
-      open: [{ feed: 'transactions', ref: 'acc-sek', from: '2026-10-01', dateFrom: '2026-10-01', dateTo: '2026-10-31', cursor: 'page-3', resumed: 2 }],
+      open: [{ feed: 'transactions', ref: 'acc-sek', from: '2026-10-01', dateFrom: '2026-10-01', dateTo: '2026-10-31', cursor: 'page-3', resumed: 2, pending: 0 }],
       stopped_in: { feed: 'payouts', ref: null },
+      pending: [{ ref: 'acc-sek', day: '2026-12-08' }],
     })
   })
 
@@ -235,6 +239,7 @@ describe('transactions', () => {
       reports: [],
       open: [],
       stopped_in: null,
+      pending: [],
     })
   })
 
@@ -576,6 +581,151 @@ describe('a window one run cannot finish', () => {
     expect(second.calls.map((call) => call.body)).toEqual([{ dateFrom: '2026-12-01', dateTo: TODAY, cursor: 'payouts-2' }])
     expect(stored().cursors).toMatchObject({ payouts: { from: '2026-12-01', through: TODAY }, open: [] })
     expect(storePayouts).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('rows the provider had not booked when their days were read', () => {
+  const READ = { ref: 'acc-sek', from: '2026-12-01', through: '2026-12-13' }
+  /** A read of the balance whose answer leaves `pending` rows out as not booked yet. */
+  const answerWith = (pendingOf: (call: Call) => number) =>
+    connect((call) => transactionsAnswer([], { skippedPending: pendingOf(call) }))
+  const windowsOf = (calls: Call[]) => calls.map((call) => [call.body.dateFrom, call.body.dateTo])
+  const nextRun = () => {
+    stored().lease_until = new Date(0).toISOString()
+  }
+  const warnedAboutGivingUp = () =>
+    (log as unknown as { warn: { mock: { calls: unknown[][] } } }).warn.mock.calls.filter((call) => String(call[0]).includes('never booked'))
+
+  it('never moves the cursor back for a window of days already read', () => {
+    const cursor = { from: '2026-12-01', through: '2026-12-13' }
+    expect(cursorAfterWindow(cursor, '2026-12-01', { dateFrom: '2026-12-05', dateTo: '2026-12-10' })).toEqual(cursor)
+    expect(cursorAfterWindow(cursor, '2026-12-01', { dateFrom: '2026-12-11', dateTo: TODAY })).toEqual({ from: '2026-12-01', through: TODAY })
+    // A reading that starts over from another first day begins its own count.
+    expect(cursorAfterWindow(cursor, '2026-11-01', { dateFrom: '2026-11-01', dateTo: '2026-12-01' })).toEqual({ from: '2026-11-01', through: '2026-12-01' })
+    expect(cursorAfterWindow(null, '2026-12-01', { dateFrom: '2026-12-01', dateTo: '2026-12-05' })).toEqual({ from: '2026-12-01', through: '2026-12-05' })
+  })
+
+  it("remembers the first day of a window that left rows out, and reads the balance from that day again in a read of its own", async () => {
+    stored().cursors = { transactions: [{ ...READ, through: '2026-12-10' }] }
+    const first = answerWith(() => 2)
+    const result = await run(first.deps)
+    expect(windowsOf(first.calls)).toEqual([['2026-12-08', TODAY]])
+    expect(result.transactions.skippedPending).toBe(2)
+    expect(stored().cursors).toMatchObject({ transactions: [{ ...READ, through: TODAY }], pending: [{ ref: 'acc-sek', day: '2026-12-08' }] })
+
+    // Four days on, the usual read starts three days back: the days before it are read on their own.
+    nextRun()
+    const later = new Date('2026-12-18T10:00:00Z')
+    const second = answerWith((call) => (call.body.dateFrom === '2026-12-08' ? 1 : 0))
+    await run(second.deps, { now: later })
+    expect(windowsOf(second.calls)).toEqual([
+      ['2026-12-08', '2026-12-11'],
+      ['2026-12-12', '2026-12-18'],
+    ])
+    // The older days still hold a row that waits: the day stands, and the cursor did not move back for them.
+    expect(stored().cursors).toMatchObject({
+      transactions: [{ ...READ, through: '2026-12-18' }],
+      pending: [{ ref: 'acc-sek', day: '2026-12-08' }],
+    })
+  })
+
+  it('stops reading from that day once a read of it comes back with nothing waiting', async () => {
+    stored().cursors = { transactions: [READ], pending: [{ ref: 'acc-sek', day: '2026-12-03' }] }
+    const first = answerWith(() => 0)
+    await run(first.deps)
+    expect(windowsOf(first.calls)).toEqual([
+      ['2026-12-03', '2026-12-10'],
+      ['2026-12-11', TODAY],
+    ])
+    expect(stored().cursors).toMatchObject({ pending: [] })
+
+    nextRun()
+    const second = answerWith(() => 0)
+    await run(second.deps)
+    expect(windowsOf(second.calls)).toEqual([['2026-12-12', TODAY]])
+  })
+
+  it('moves the day forward when only the later days still hold rows that wait', async () => {
+    stored().cursors = { transactions: [READ], pending: [{ ref: 'acc-sek', day: '2026-12-03' }] }
+    const { deps } = answerWith((call) => (call.body.dateFrom === '2026-12-11' ? 3 : 0))
+    await run(deps)
+    expect(stored().cursors).toMatchObject({ pending: [{ ref: 'acc-sek', day: '2026-12-11' }] })
+  })
+
+  it(`gives the wait up after ${PENDING_MEMORY_DAYS} days, and says so once`, async () => {
+    stored().settings = { accounts: [{ ref: 'acc-sek', cash_account_id: CASH_SEK, sync_from: '2026-10-01' }] }
+    stored().cursors = { transactions: [{ ref: 'acc-sek', from: '2026-10-01', through: '2026-12-13' }], pending: [{ ref: 'acc-sek', day: '2026-10-30' }] }
+    // 45 days back from 2026-12-14 is 2026-10-30: still waited for on that day.
+    const lastDay = answerWith((call) => (call.body.dateFrom === '2026-10-30' ? 1 : 0))
+    await run(lastDay.deps)
+    expect(windowsOf(lastDay.calls)).toEqual([
+      ['2026-10-30', '2026-11-29'],
+      ['2026-11-30', '2026-12-10'],
+      ['2026-12-11', TODAY],
+    ])
+    expect(stored().cursors).toMatchObject({ pending: [{ ref: 'acc-sek', day: '2026-10-30' }] })
+    expect(warnedAboutGivingUp()).toEqual([])
+
+    nextRun()
+    const dayAfter = answerWith(() => 0)
+    await run(dayAfter.deps, { now: new Date('2026-12-15T10:00:00Z') })
+    expect(windowsOf(dayAfter.calls)).toEqual([['2026-12-12', '2026-12-15']])
+    expect(stored().cursors).toMatchObject({ pending: [] })
+    expect(warnedAboutGivingUp()).toEqual([
+      [expect.any(String), { connectionId: 'conn-1', companyId: COMPANY, accountRef: 'acc-sek', day: '2026-10-30' }],
+    ])
+
+    nextRun()
+    await run(answerWith(() => 0).deps, { now: new Date('2026-12-15T16:00:00Z') })
+    expect(warnedAboutGivingUp()).toHaveLength(1)
+  })
+
+  it('holds the day to the first day the lock date leaves open', async () => {
+    db.tables.company_settings = [{ company_id: COMPANY, bookkeeping_locked_through: '2026-12-05' }]
+    stored().cursors = { transactions: [{ ref: 'acc-sek', from: '2026-12-06', through: '2026-12-13' }], pending: [{ ref: 'acc-sek', day: '2026-12-02' }] }
+    const { calls, deps } = answerWith(() => 0)
+    await run(deps)
+    expect(windowsOf(calls)).toEqual([
+      ['2026-12-06', '2026-12-10'],
+      ['2026-12-11', TODAY],
+    ])
+  })
+
+  it('goes on with an unfinished window first, and keeps what its earlier pages left out', async () => {
+    stored().cursors = {
+      transactions: [READ],
+      pending: [{ ref: 'acc-sek', day: '2026-12-03' }],
+      open: [{ feed: 'transactions', ref: 'acc-sek', from: '2026-12-01', dateFrom: '2026-12-11', dateTo: '2026-12-13', cursor: 'page-2', resumed: 0, pending: 4 }],
+    }
+    const { calls, deps } = answerWith(() => 0)
+    await run(deps)
+    expect(calls.map((call) => [call.body.dateFrom, call.body.dateTo, call.body.cursor ?? null])).toEqual([
+      ['2026-12-11', '2026-12-13', 'page-2'],
+      [TODAY, TODAY, null],
+    ])
+    // The day stands: this run did not read from it. The window it finished had left rows out on an earlier page, and its own first day is later.
+    expect(stored().cursors).toMatchObject({ pending: [{ ref: 'acc-sek', day: '2026-12-03' }], open: [] })
+
+    // The next run reads from the remembered day.
+    nextRun()
+    const next = answerWith(() => 0)
+    await run(next.deps)
+    expect(windowsOf(next.calls)).toEqual([
+      ['2026-12-03', '2026-12-11'],
+      ['2026-12-12', TODAY],
+    ])
+    expect(stored().cursors).toMatchObject({ pending: [] })
+  })
+
+  it('remembers what a window that was finished over two runs left out on its first pages', async () => {
+    stored().cursors = { transactions: [{ ...READ, through: '2026-12-10' }] }
+    const first = connect(() => transactionsAnswer([feedTransaction()], { skippedPending: 1, more: true, nextCursor: 'page-2' }))
+    await run(first.deps, { maxCalls: 1 })
+    expect(stored().cursors).toMatchObject({ open: [{ ref: 'acc-sek', dateFrom: '2026-12-08', cursor: 'page-2', pending: 1 }], pending: [] })
+
+    nextRun()
+    await run(answerWith(() => 0).deps)
+    expect(stored().cursors).toMatchObject({ open: [], pending: [{ ref: 'acc-sek', day: '2026-12-08' }] })
   })
 })
 

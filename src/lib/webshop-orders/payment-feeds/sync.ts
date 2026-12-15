@@ -64,6 +64,13 @@ import { connectionAccounts, connectionFeeds, type PaymentFeedAccountRow, type P
  * MAX_RESUMED_RUNS runs have gone on with it shows on the connection as
  * degraded: a service that keeps answering "more" is seen, not waited on.
  *
+ * A provider can hold a row unbooked for longer than the overlap and then
+ * book it under its own day; Connect leaves such rows out and says how many.
+ * When a window of a balance says so, its first day is remembered, and the
+ * next runs read that balance from that day again, in a read of its own
+ * before the usual one, until that read comes back with nothing waiting or
+ * PENDING_MEMORY_DAYS have passed (then it is dropped, with a warning).
+ *
  * Nothing here books anything. Writes use the service role: members only
  * read these tables.
  */
@@ -98,6 +105,8 @@ const MAX_CALLS = 40
 export const MAX_RESUMED_RUNS = 12
 /** How long a read settlement report is remembered, so the overlap does not import it again. */
 const REPORT_MEMORY_DAYS = 45
+/** How long a balance is read again from a day whose rows the provider had not booked, before the wait is given up. */
+export const PENDING_MEMORY_DAYS = 45
 
 /** The one provider whose settlement report this ledger reads onto the Orders page. */
 const SETTLEMENT_REPORT_PLATFORM: PaymentFeedPayoutPlatform = 'kustom'
@@ -146,6 +155,8 @@ export interface PaymentFeedOpenWindow extends PaymentFeedUnit {
   cursor: string
   /** Runs that went on with the window and still did not finish it. */
   resumed: number
+  /** Rows the provider had not booked, on the pages read so far. */
+  pending: number
 }
 
 /** payment_feed_connections.cursors: machine state, written by the run that holds the lease. */
@@ -158,6 +169,8 @@ export interface PaymentFeedCursors {
   open: PaymentFeedOpenWindow[]
   /** Where the last run stopped on its budget; null after a run that read all it set out to. The next run reads the others first. */
   stopped_in: PaymentFeedUnit | null
+  /** Per balance, the first day of the earliest window that held rows the provider had not booked yet. */
+  pending: Array<{ ref: string; day: string }>
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -182,11 +195,16 @@ function unitOf(value: unknown): PaymentFeedUnit | null {
 function openWindowOf(value: unknown): PaymentFeedOpenWindow | null {
   const unit = unitOf(value)
   if (!unit || !isRecord(value)) return null
-  const { from, dateFrom, dateTo, cursor, resumed } = value
+  const { from, dateFrom, dateTo, cursor, resumed, pending } = value
   if (typeof from !== 'string' || typeof dateFrom !== 'string' || typeof dateTo !== 'string') return null
   if (!isSaneDateString(from) || !isSaneDateString(dateFrom) || !isSaneDateString(dateTo)) return null
   if (typeof cursor !== 'string' || cursor === '') return null
-  return { ...unit, from, dateFrom, dateTo, cursor, resumed: typeof resumed === 'number' && Number.isInteger(resumed) && resumed >= 0 ? resumed : 0 }
+  return { ...unit, from, dateFrom, dateTo, cursor, resumed: countOf(resumed), pending: countOf(pending) }
+}
+
+/** A stored count: a whole number from zero up, else zero. */
+function countOf(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : 0
 }
 
 const sameUnit = (a: PaymentFeedUnit, b: PaymentFeedUnit): boolean => a.feed === b.feed && a.ref === b.ref
@@ -217,7 +235,25 @@ export function resolvePaymentFeedCursors(stored: unknown): PaymentFeedCursors {
     // One per unit: a second entry for the same balance is not a state the run writes.
     if (window && !open.some((kept) => sameUnit(kept, window))) open.push(window)
   }
-  return { transactions, payouts: cursorOf(source.payouts), reports, open, stopped_in: unitOf(source.stopped_in) }
+  const pending: PaymentFeedCursors['pending'] = []
+  for (const entry of Array.isArray(source.pending) ? source.pending : []) {
+    if (!isRecord(entry)) continue
+    const { ref, day } = entry
+    if (typeof ref !== 'string' || typeof day !== 'string' || !isSaneDateString(day)) continue
+    if (!pending.some((kept) => kept.ref === ref)) pending.push({ ref, day })
+  }
+  return { transactions, payouts: cursorOf(source.payouts), reports, open, stopped_in: unitOf(source.stopped_in), pending }
+}
+
+/**
+ * The cursor after a window is read to its end. A window of days already
+ * read (a balance read again from a day whose rows were not booked yet)
+ * leaves the cursor where it stands: it never moves back while the feed's
+ * first day is the same.
+ */
+export function cursorAfterWindow(cursor: PaymentFeedCursor | null, firstDay: string, window: FeedWindow): PaymentFeedCursor {
+  if (cursor && cursor.from === firstDay && cursor.through >= window.dateTo) return cursor
+  return { from: firstDay, through: window.dateTo }
 }
 
 /**
@@ -335,11 +371,14 @@ type RunFailure = ConnectionFailure & { status?: number | null }
 interface UnitPlan extends PaymentFeedUnit {
   /** The feed's first day: the chosen one, held to the lock date. */
   firstDay: string
-  /** The first day this run reads when it has no unfinished window to go on with. */
-  startDay: string
-  readPage: (window: FeedWindow, pageCursor: string | null) => Promise<{ more: boolean; nextCursor: string | null }>
-  /** The window is read to its end. */
-  windowRead: (window: FeedWindow) => void
+  /** The windows this run reads, oldest first, when it has no unfinished window to go on with. */
+  windows: FeedWindow[]
+  /** Reads one page and stores it. `pending`: the rows the provider had not booked, which the page leaves out. */
+  readPage: (window: FeedWindow, pageCursor: string | null) => Promise<{ more: boolean; nextCursor: string | null; pending: number }>
+  /** The window is read to its end; `pending` is what its pages left out. */
+  windowRead: (window: FeedWindow, pending: number) => void
+  /** Every window of `windows` is read to its end, in one run. */
+  passRead?: () => void
 }
 
 class StoreFailure extends Error {
@@ -551,8 +590,9 @@ export async function syncPaymentFeedConnection(
     if (left && !unfinished) cursors.open = cursors.open.filter((entry) => !isThisUnit(entry))
 
     /** True when the window was read to its end; false when the budget stopped it. */
-    const readWindow = async (window: FeedWindow, firstCursor: string | null, resumed: number): Promise<boolean> => {
+    const readWindow = async (window: FeedWindow, firstCursor: string | null, resumed: number, pendingSoFar: number): Promise<boolean> => {
       let pageCursor = firstCursor
+      let pending = pendingSoFar
       for (;;) {
         if (!mayRead()) {
           run.stoppedIn = { feed: unit.feed, ref: unit.ref }
@@ -561,6 +601,7 @@ export async function syncPaymentFeedConnection(
         await holdLease()
         calls += 1
         const page = await unit.readPage(window, pageCursor)
+        pending += page.pending
         if (!page.more) break
         // No cursor, or the one just sent: going on would read the same page for ever.
         if (!page.nextCursor || page.nextCursor === pageCursor) {
@@ -573,25 +614,29 @@ export async function syncPaymentFeedConnection(
         // The page is stored: the window stands here, whatever stops the run next.
         cursors.open = [
           ...cursors.open.filter((entry) => !isThisUnit(entry)),
-          { feed: unit.feed, ref: unit.ref, from: unit.firstDay, dateFrom: window.dateFrom, dateTo: window.dateTo, cursor: pageCursor, resumed },
+          { feed: unit.feed, ref: unit.ref, from: unit.firstDay, dateFrom: window.dateFrom, dateTo: window.dateTo, cursor: pageCursor, resumed, pending },
         ]
         await saveProgress()
       }
       cursors.open = cursors.open.filter((entry) => !isThisUnit(entry))
-      unit.windowRead(window)
+      unit.windowRead(window, pending)
       await saveProgress()
       return true
     }
 
-    let start = unit.startDay
     if (unfinished) {
-      const finished = await readWindow({ dateFrom: unfinished.dateFrom, dateTo: unfinished.dateTo }, unfinished.cursor, unfinished.resumed + 1)
-      if (!finished) return
-      start = addDaysIso(unfinished.dateTo, 1)
+      // The unfinished window first, then the days after it through today.
+      const left: FeedWindow = { dateFrom: unfinished.dateFrom, dateTo: unfinished.dateTo }
+      if (!(await readWindow(left, unfinished.cursor, unfinished.resumed + 1, unfinished.pending))) return
+      for (const window of feedWindows(addDaysIso(unfinished.dateTo, 1), today)) {
+        if (!(await readWindow(window, null, 0, 0))) return
+      }
+      return
     }
-    for (const window of feedWindows(start, today)) {
-      if (!(await readWindow(window, null, 0))) return
+    for (const window of unit.windows) {
+      if (!(await readWindow(window, null, 0, 0))) return
     }
+    unit.passRead?.()
   }
 
   try {
@@ -623,11 +668,35 @@ export async function syncPaymentFeedConnection(
         result.transactions.accounts += 1
         const firstDay = heldToLock(setting.sync_from ?? connectedDay)
         const read = cursors.transactions.find((entry) => entry.ref === account.ref) ?? null
+        const usualStart = feedStartDay(firstDay, read)
+        // Rows the provider had not booked when their days were read: the
+        // balance is read again from the remembered day, in windows of their
+        // own before the usual ones, so each says for itself what still waits.
+        const waiting = cursors.pending.find((entry) => entry.ref === account.ref) ?? null
+        let readAgainFrom: string | null = null
+        if (waiting && waiting.day < addDaysIso(today, -PENDING_MEMORY_DAYS)) {
+          cursors.pending = cursors.pending.filter((entry) => entry.ref !== account.ref)
+          log.warn('payment feed rows the provider never booked are no longer waited for; the balance may be short of them', {
+            connectionId,
+            companyId,
+            accountRef: account.ref,
+            day: waiting.day,
+          })
+        } else if (waiting) {
+          // Never before the feed's first day, which the lock date holds.
+          readAgainFrom = waiting.day > firstDay ? waiting.day : firstDay
+        }
+        const windows =
+          readAgainFrom !== null && readAgainFrom < usualStart
+            ? [...feedWindows(readAgainFrom, addDaysIso(usualStart, -1)), ...feedWindows(usualStart, today)]
+            : feedWindows(usualStart, today)
+        /** The first day of the earliest window of this run that left rows out as not booked yet. */
+        const stillWaiting: { from: string | null } = { from: null }
         units.push({
           feed: 'transactions',
           ref: account.ref,
           firstDay,
-          startDay: feedStartDay(firstDay, read),
+          windows,
           readPage: async (window, pageCursor) => {
             const answer = await fetchPaymentFeedTransactions(
               companyId,
@@ -671,11 +740,26 @@ export async function syncPaymentFeedConnection(
               // A row that was not stored keeps its page unread: the next run reads it again.
               if (ingested.errors > 0) throw new StoreFailure(`${ingested.errors} payment feed rows were not stored`)
             }
-            return { more: answer.more, nextCursor: answer.nextCursor }
+            return { more: answer.more, nextCursor: answer.nextCursor, pending: answer.skippedPending }
           },
-          windowRead: (window) => {
-            const done = { ref: account.ref, from: firstDay, through: window.dateTo }
-            cursors.transactions = [...cursors.transactions.filter((entry) => entry.ref !== account.ref), done]
+          windowRead: (window, pending) => {
+            const before = cursors.transactions.find((entry) => entry.ref === account.ref) ?? null
+            const after = cursorAfterWindow(before, firstDay, window)
+            cursors.transactions = [...cursors.transactions.filter((entry) => entry.ref !== account.ref), { ref: account.ref, ...after }]
+            if (pending === 0) return
+            if (stillWaiting.from === null || window.dateFrom < stillWaiting.from) stillWaiting.from = window.dateFrom
+            // Remembered at once, so a run that stops before its last window does not forget it.
+            const known = cursors.pending.find((entry) => entry.ref === account.ref) ?? null
+            if (!known || window.dateFrom < known.day) {
+              cursors.pending = [...cursors.pending.filter((entry) => entry.ref !== account.ref), { ref: account.ref, day: window.dateFrom }]
+            }
+          },
+          passRead: () => {
+            // Every day from the remembered one through today is read: what
+            // still waits begins at the earliest window that said so, and
+            // nothing is remembered when none did.
+            cursors.pending = cursors.pending.filter((entry) => entry.ref !== account.ref)
+            if (stillWaiting.from !== null) cursors.pending.push({ ref: account.ref, day: stillWaiting.from })
           },
         })
       }
@@ -707,7 +791,7 @@ export async function syncPaymentFeedConnection(
         feed: 'payouts',
         ref: null,
         firstDay,
-        startDay: feedStartDay(firstDay, cursors.payouts),
+        windows: feedWindows(feedStartDay(firstDay, cursors.payouts), today),
         readPage: async (window, pageCursor) => {
           const answer = await fetchPaymentFeedPayouts(
             companyId,
@@ -732,10 +816,10 @@ export async function syncPaymentFeedConnection(
             // statement, read exactly as an uploaded one.
             await readReport(payout)
           }
-          return { more: answer.more, nextCursor: answer.nextCursor }
+          return { more: answer.more, nextCursor: answer.nextCursor, pending: 0 }
         },
         windowRead: (window) => {
-          cursors.payouts = { from: firstDay, through: window.dateTo }
+          cursors.payouts = cursorAfterWindow(cursors.payouts, firstDay, window)
           const keepFrom = addDaysIso(today, -REPORT_MEMORY_DAYS)
           cursors.reports = cursors.reports.filter((entry) => entry.payout_date >= keepFrom)
         },
@@ -761,6 +845,7 @@ export async function syncPaymentFeedConnection(
     }
     // A unit the connection no longer has leaves nothing to go on with.
     cursors.open = cursors.open.filter((entry) => units.some((unit) => sameUnit(unit, entry)))
+    cursors.pending = cursors.pending.filter((entry) => units.some((unit) => unit.feed === 'transactions' && unit.ref === entry.ref))
     cursors.stopped_in = run.stoppedIn
     if (cursors.open.some((entry) => entry.resumed >= MAX_RESUMED_RUNS)) {
       notes.push({ health: 'degraded', code: PAYMENT_FEED_WINDOW_UNFINISHED })
