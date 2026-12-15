@@ -392,7 +392,7 @@ export function GroupMap() {
     return layoutGroupMap(
       [...mapView.nodes.map((n) => ({ key: n.key, name: n.name, groupNameWidth: Math.ceil(t('group_band', { name: n.name }).length * 6.5) })), ...mapView.groups.map((g) => ({ key: g.key, name: g.key }))],
       [
-        ...mapView.edges.map((e) => ({ key: e.key, owner: e.owner, owned: e.owned, weight: e.capital_pct, majority: (e.capital_pct ?? 0) > 50 && nodeByKey.get(e.owner)?.kind === 'company', labelWidth: labelWidth(e.key) })),
+        ...mapView.edges.map((e) => ({ key: e.key, owner: e.owner, owned: e.owned, weight: e.capital_pct, shares: e.shares, majority: (e.capital_pct ?? 0) > 50 && nodeByKey.get(e.owner)?.kind === 'company', labelWidth: labelWidth(e.key) })),
         ...mapView.groups.map((g) => ({ key: groupEdgeKey(g), owner: g.key, owned: g.owned, weight: g.capital_pct, majority: false, labelWidth: labelWidth(groupEdgeKey(g)) })),
       ],
     )

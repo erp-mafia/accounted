@@ -252,4 +252,17 @@ describe('layoutGroupMap', () => {
     expect(line.label.y - 9).toBeGreaterThanOrEqual(band.y)
     expect(Math.min(...line.segments.map(([, y1, , y2]) => Math.min(y1, y2)))).toBeLessThan(band.y)
   })
+
+  it('draws a company under the owner with the most shares when no share is known', () => {
+    const out = layoutGroupMap(
+      [{ key: 'a', name: 'Alfa AB' }, { key: 'z', name: 'Zeta AB' }, { key: 'c', name: 'Bolaget AB' }],
+      [
+        { key: 'ac', owner: 'a', owned: 'c', majority: false, weight: null, shares: 1503 },
+        { key: 'zc', owner: 'z', owned: 'c', majority: false, weight: null, shares: 20120 },
+      ],
+    )
+    const at = (k: string) => out.nodes.find((n) => n.key === k)!
+    expect(at('z').x).toBe(at('c').x)
+    expect(at('a').x).not.toBe(at('c').x)
+  })
 })
