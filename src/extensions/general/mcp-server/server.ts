@@ -903,7 +903,8 @@ import { booksLockOffer } from '@/lib/operations/vat-filings'
 import { resolveUserReadAuth } from '@/extensions/general/skatteverket/lib/resolve-auth'
 import type { SkvVatDeclarationState } from '@/lib/skatteverket/declaration-status'
 import { skvAuthCodeToStructured } from '@/extensions/general/skatteverket/lib/error-map'
-import { getSkvConnectionHealth, getSkvFilingReadiness, skvReadSessionMessage, SKV_NEEDS_RECONSENT_MESSAGE } from './skv-connection-health'
+import { getSkvConnectionHealth, getSkvFilingReadiness, skvReadSessionMessage, skvReadSessionState, SKV_NEEDS_RECONSENT_MESSAGE, SKV_READ_NEXT } from './skv-connection-health'
+import { vatStatusOnRecord } from './vat-status-on-record'
 import { suggestToolNames } from './tool-suggest'
 // Stage-time preview for book_skattekonto_row(s): same deterministic rule
 // matcher the skattekonto list page and the booking commit path use. The
@@ -3526,8 +3527,9 @@ async function mapFilingSkvError(
 }
 
 /**
- * gnubok_vat_declaration_status without a live Skatteverket session: the
- * read that answers "was this period filed" from Accounted's own record.
+ * gnubok_vat_declaration_status when Skatteverket gives no answer, or when its
+ * own record could not be read for a company without a live login: the read
+ * that answers "was this period filed" from Accounted's own record.
  */
 const VAT_STATUS_WITHOUT_SKATTEVERKET =
   'gnubok_list_vat_filings needs no connection and lists the periods Accounted has on record as filed (through a Skatteverket kvittens or marked by hand). It is the local record, not what Skatteverket holds.'
@@ -5082,8 +5084,8 @@ const SKV_VAT_STATUS_OUTPUT_SCHEMA = {
     // period), and clients that validate structuredContent refused the whole
     // result when the schema said object (feedback seq 694132). Passed through
     // as Skatteverket sends it, so both shapes are allowed.
-    submitted: { type: ['object', 'array', 'null'], description: 'Inlämnad deklaration as Skatteverket returns it (a list of submissions, or one object), or null if none on file' },
-    decided: { type: ['object', 'array', 'null'], description: 'Beslutad deklaration as Skatteverket returns it, or null if not yet decided' },
+    submitted: { type: ['object', 'array', 'null'], description: 'As Skatteverket returns it (a list of submissions, or one object); null: none on file, or not asked (see note)' },
+    decided: { type: ['object', 'array', 'null'], description: 'Beslut as Skatteverket returns it; null: not decided, or not read (see note)' },
   },
   required: ['redovisare', 'redovisningsperiod', 'submitted', 'decided'],
 } as const
@@ -5109,9 +5111,11 @@ const SKV_AGI_STATUS_OUTPUT_SCHEMA = {
     kvittenser: { type: ['array', 'null'], description: 'Signed receipts from Skatteverket, or null when unavailable' },
     kvittens_read: {
       type: 'string',
-      enum: ['ok', 'unavailable'],
-      description: "unavailable: Skatteverket refuses receipt reads for this installation, so filing_state cannot reach signed. Stop polling; the user verifies the filing in Skatteverket's Arbetsgivardeklaration e-service.",
+      enum: ['ok', 'unavailable', 'not_connected'],
+      description: "unavailable: Skatteverket refuses receipt reads for this installation, so filing_state cannot reach signed. Stop polling; the user verifies the filing in Skatteverket's Arbetsgivardeklaration e-service. not_connected: no live login, so Skatteverket was not asked; filing_state is Accounted's own record, and any state but signed does not mean unfiled at Skatteverket (see note).",
     },
+    note: { type: 'string', description: 'With not_connected: whose login is missing and what the record says' },
+    next: { type: 'object', description: 'With not_connected: how to connect' },
   },
   required: ['salary_run_id', 'period', 'filing_state', 'kvittensnummer', 'local_state', 'kvittenser'],
 } as const
@@ -23714,10 +23718,9 @@ export const tools: McpTool[] = [
     name: 'gnubok_vat_declaration_status',
     keywords: ['momsdeklaration', 'moms'],
     title: 'VAT Declaration Status (Momsdeklaration)',
-    // Says up front that it is a live read and names the local record: 281
-    // calls in 14 days met SKATTEVERKET_NOT_CONNECTED. Kept at the length of
+    // Says up front what the answer is without a login. Kept at the length of
     // the sentence it replaces: the tools/list budget is frozen.
-    description: 'Live read, needs a Skatteverket connection (else gnubok_list_vat_filings): momsdeklaration inlämnat and/or beslutat, null when not on file.',
+    description: "Momsdeklaration at Skatteverket, inlämnat and/or beslutat, null when not on file. Without a live login: Accounted's own record (skatteverket_read not_connected).",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -23743,7 +23746,14 @@ export const tools: McpTool[] = [
       const result = await fetchVatDeclarationStatus(supabase, userId, companyId, { periodType, year, period, state })
       if (!result.ok) {
         if (result.code === 'SKATTEVERKET_NOT_CONNECTED') {
-          throw await skvReadRefusal(supabase, companyId, userId, { meanwhile: VAT_STATUS_WITHOUT_SKATTEVERKET })
+          // No login to ask Skatteverket with: the app's own record answers,
+          // marked as that. Unreadable, the refusal says where it is listed.
+          try {
+            return await vatStatusOnRecord(supabase, companyId, userId, { periodType, year, period })
+          } catch (err) {
+            log.warn('vat status: own record not read', { companyId, message: err instanceof Error ? err.message : String(err) })
+            throw await skvReadRefusal(supabase, companyId, userId, { meanwhile: VAT_STATUS_WITHOUT_SKATTEVERKET })
+          }
         }
         if (result.code === 'SKATTEVERKET_UNAVAILABLE') throw skvUnavailableRefusal(VAT_STATUS_WITHOUT_SKATTEVERKET)
         throw codedRefusal(result.code, result.error)
@@ -23757,7 +23767,7 @@ export const tools: McpTool[] = [
         ...(decidedUnread
           ? {
               decided_read: 'unavailable',
-              decided_note: `The beslut could not be read (${decidedUnread.code}: ${decidedUnread.error}). decided is unknown, not undecided: ask again with state decided if it matters. submitted is Skatteverket's own answer.`,
+              note: `The beslut could not be read (${decidedUnread.code}: ${decidedUnread.error}). decided is unknown, not undecided: ask again with state decided if it matters. submitted is Skatteverket's own answer.`,
             }
           : {}),
       }
@@ -23872,7 +23882,7 @@ export const tools: McpTool[] = [
     catalogVisibility: 'search',
     keywords: ['arbetsgivardeklaration'],
     title: 'AGI Declaration Status (Arbetsgivardeklaration)',
-    description: "Fetch AGI filing status for a salary run: run-scoped filing_state and kvittensnummer (a correction run never inherits the superseded original's receipt), plus live Skatteverket kvittenser.",
+    description: "Fetch AGI filing status for a salary run: run-scoped filing_state and kvittensnummer (a correction run never inherits the superseded original's receipt), plus live Skatteverket kvittenser. Without a live login it answers from Accounted's own record.",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -23933,15 +23943,19 @@ export const tools: McpTool[] = [
         const kvittensnummer = resolveRunAgiKvittensnummer(runForFiling, periodRecord)
         // Live kvittenser (read-only). Nothing signed yet is an empty list;
         // any other non-ok read leaves kvittenser null rather than
-        // hard-failing the status check; auth errors throw and map to
-        // SKATTEVERKET_NOT_CONNECTED.
+        // hard-failing the status check.
         let kvittenser: unknown = null
         // Skatteverket's gateway refusing the APIGW client (#2226) is an
         // installation-level state, not this caller's authorisation: failing
         // the whole status read with SKATTEVERKET_ACCESS_DENIED told the agent
         // to send the user off to fix a behörighet that is not the problem,
         // and hid the local filing state it had already resolved.
-        let kvittensRead: 'ok' | 'unavailable' = 'ok'
+        //
+        // No live login (none connected, or one that died during the read) is
+        // the same for the local state: a third of the calls failed on it
+        // although the filing state was resolved above. Its own marker, since
+        // here a login does help.
+        let kvittensRead: 'ok' | 'unavailable' | 'not_connected' = 'ok'
         // The receipts belong to the company, so any member's live BankID
         // login serves the read, the caller's own first (crm#1263): the pick
         // the kvittens reconciler makes (resolveUserReadAuth, #1673). Reading
@@ -23950,19 +23964,19 @@ export const tools: McpTool[] = [
         // ombud role Accounted holds covers the AGI API.
         const resolved = await resolveUserReadAuth(supabase, companyId, { userId })
         if (!resolved.ok) {
-          throw new SkatteverketAuthError(
-            'No live Skatteverket session serves this company.',
-            resolved.reason === 'needs_reconsent' ? 'SESSION_EXPIRED' : 'NOT_CONNECTED',
-          )
-        }
-        try {
-          // The transport audits the call (as the caller who asked), the
-          // gateway refusal included.
-          const res = await agiGetKvittenser(resolved.auth, arbetsgivare, period, { companyId, userId })
-          if (res.ok) kvittenser = res.data.kvittenser
-        } catch (err) {
-          if (!isApigwClientRefusal(err)) throw err
-          kvittensRead = 'unavailable'
+          kvittensRead = 'not_connected'
+        } else {
+          try {
+            // The transport audits the call (as the caller who asked), the
+            // gateway refusal included.
+            const res = await agiGetKvittenser(resolved.auth, arbetsgivare, period, { companyId, userId })
+            if (res.ok) kvittenser = res.data.kvittenser
+          } catch (err) {
+            if (isApigwClientRefusal(err)) kvittensRead = 'unavailable'
+            else if (err instanceof SkatteverketAuthError && skvAuthCodeToStructured(err.code).code === 'SKATTEVERKET_NOT_CONNECTED') {
+              kvittensRead = 'not_connected'
+            } else throw err
+          }
         }
         return {
           salary_run_id: salaryRunId,
@@ -23974,19 +23988,23 @@ export const tools: McpTool[] = [
           local_state: ownSubmission,
           kvittenser,
           kvittens_read: kvittensRead,
+          ...(kvittensRead === 'not_connected'
+            ? {
+                note:
+                  `Skatteverket was not asked: ${await skvReadSessionState(supabase, companyId, userId)} ` +
+                  (filingState === 'signed'
+                    ? 'The run is on record as filed, confirmed by a Skatteverket kvittens.'
+                    : "filing_state is Accounted's own record and shows no signed filing for the run. That does not mean the AGI is not filed at Skatteverket: it may have been signed since, or filed there directly, so do not tell the user it is unfiled."),
+                next: SKV_READ_NEXT,
+              }
+            : {}),
         }
       } catch (err) {
-        // What answers for the run without Skatteverket, whether the session
-        // is gone or Skatteverket gives no answer.
-        const localRecord = `gnubok_get_salary_run with salary_run_id ${salaryRunId} needs no connection and shows what Accounted has on record for the run (status, agi_generated_at, agi_submitted_at).`
-        const mapped = mapSkatteverketError(err, localRecord) as Error & { code?: string }
-        // Names the session the read used: the caller's own or another member's.
-        if (mapped.code === 'SKATTEVERKET_NOT_CONNECTED') {
-          throw await skvReadRefusal(supabase, companyId, userId, {
-            meanwhile: `${localRecord} Only the Skatteverket receipts need the login.`,
-          })
-        }
-        throw mapped
+        // What answers for the run when Skatteverket gives no answer.
+        throw mapSkatteverketError(
+          err,
+          `gnubok_get_salary_run with salary_run_id ${salaryRunId} needs no connection and shows what Accounted has on record for the run (status, agi_generated_at, agi_submitted_at).`,
+        )
       }
     },
   },
