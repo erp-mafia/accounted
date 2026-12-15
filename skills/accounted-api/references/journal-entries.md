@@ -12,16 +12,17 @@ are in SKILL.md and are not repeated per endpoint.
 **List journal entries (verifikationer).**
 `scope:reports:read · risk:low · idempotent`
 
-Cursor-paginated list of journal entries ordered by created_at DESC, id ASC (newest-booked first; the `entry_date` column is the verifikationsdatum and is filterable via ?date_from / ?date_to but is not the sort key). Filters: fiscal_period_id, status, date_from, date_to. Excludes status=cancelled by default; pass status=cancelled to inspect storno-cancelled drafts.
+Cursor-paginated list of journal entries ordered by created_at DESC, id ASC (newest-booked first; the `entry_date` column is the verifikationsdatum and is filterable via ?date_from / ?date_to but is not the sort key). Filters: fiscal_period_id, status, date_from, date_to. Excludes status=cancelled by default; pass status=cancelled to inspect storno-cancelled drafts. ?include=lines returns each entry with its lines, so a whole period reads page by page instead of one GET /{id} per verifikat.
 
-**Use when:** You need to walk the verifikationsserie for a period (audit, SIE export, gap detection) or list recent activity for a UI.
-**Do not use for:** Reading a single verifikation (use GET /{id}). Reading lines without the header (no separate endpoint: they ride in /{id}).
+**Use when:** You need to walk the verifikationsserie for a period (audit, SIE export, gap detection) or list recent activity for a UI. With ?include=lines: every verifikat of a period with its lines, such as an audit or a sync of a full year.
+**Do not use for:** Reading a single verifikation with its decision receipts and links (use GET /{id}). Reading lines without the header (no separate endpoint: they ride in /{id}, or here with ?include=lines).
 
 **Pitfalls:**
 - Cancelled drafts are hidden by default. They are NOT a löpnummer gap (no voucher_number is allocated for drafts); the filter is for noise reduction.
 - voucher_number=0 indicates a draft that has not been committed. Posted entries always have voucher_number > 0.
 - Ordering is by created_at (when the verifikat was booked), not entry_date. A backdated verifikat appears where it was booked: filter on ?date_from / ?date_to when you need entry_date ranges, and walk the whole cursor chain when you need a full period.
 - Cursor pagination: pass ?cursor=<next_cursor> from the previous response. A stale or tampered cursor is ignored and the first page is returned again.
+- include takes only `lines`; any other value is 400 VALIDATION_ERROR. Without it the entries carry no `lines` key at all, which is not the same as an entry with no lines. The lines carry no decision_receipts or links: those stay on GET /{id}.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -30,13 +31,14 @@ Cursor-paginated list of journal entries ordered by created_at DESC, id ASC (new
 | `status` | query | `"draft" \| "posted" \| "cancelled"` | no | draft, posted or cancelled. Default: every status except cancelled. |
 | `date_from` | query | `string` | no | YYYY-MM-DD. Entries whose entry_date (verifikationsdatum) is on or after this date. |
 | `date_to` | query | `string` | no | YYYY-MM-DD. Entries whose entry_date is on or before this date. |
+| `include` | query | `"lines"` | no | lines: each entry carries its lines (account, amounts, text, currency, tax code, dimensions), the same rows GET /{id} returns. Default: the header only. |
 | `cursor` | query | `string` | no | Opaque cursor from the previous page's meta.next_cursor. Omit for the first page. |
 | `limit` | query | `number` | no | Page size, 1-100 (default 50). Larger values are clamped to 100. |
 
 Response `200`:
 ```ts
 {
-  data: { id: string, handle?: string, fiscal_period_id: string, voucher_series: string, voucher_number: number, entry_date: string, description: string, status: "draft" | "posted" | "cancelled", source_type: string, created_at: string }[],
+  data: { id: string, handle?: string, fiscal_period_id: string, voucher_series: string, voucher_number: number, entry_date: string, description: string, status: "draft" | "posted" | "cancelled", source_type: string, created_at: string, lines?: { id: string, account_number: string, debit_amount: number, credit_amount: number, line_description: string | null, currency: string | null, amount_in_currency: number | null, exchange_rate: number | null, tax_code: string | null, dimensions: Record<string, string>, cost_center: string | null, project: string | null, sort_order: number }[] }[],
   meta: {
     request_id: string,
     api_version: string,

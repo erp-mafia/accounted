@@ -2,7 +2,8 @@
  * /api/v1/companies/{companyId}/journal-entries: list + create draft.
  *
  * GET   : cursor-paginated list with filters (fiscal_period_id, status, date range).
- *         Cursor on (created_at DESC, id ASC).
+ *         Cursor on (created_at DESC, id ASC). ?include=lines puts each
+ *         entry's lines on it, the rows GET /{id} returns.
  * POST  : create a draft verifikation. Idempotent (mandatory Idempotency-Key).
  *         Dry-runnable. The draft has no voucher number until you call
  *         /commit, so a draft that's never committed produces no löpnummer gap
@@ -27,6 +28,7 @@ import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
 import { readV1JsonBody } from '@/lib/api/v1/body'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
+import { withAllLines } from '@/lib/bookkeeping/entry-lines'
 import { ownsFiscalPeriod } from '@/lib/api/v1/owns-fiscal-period'
 import { CreateApiJournalEntrySchema } from '@/lib/api/schemas'
 import { validateBalance } from '@/lib/bookkeeping/engine'
@@ -60,8 +62,6 @@ const JournalEntrySummary = z.object({
   created_at: z.string(),
 })
 
-const JournalEntriesListResponse = listEnvelope(JournalEntrySummary)
-
 const JournalEntryLine = z.object({
   id: z.string().uuid(),
   account_number: z.string(),
@@ -78,6 +78,15 @@ const JournalEntryLine = z.object({
   cost_center: z.string().nullable().describe('Mirror of dimensions["1"].'),
   project: z.string().nullable().describe('Mirror of dimensions["6"].'),
 })
+
+const JournalEntryListItem = JournalEntrySummary.extend({
+  lines: z
+    .array(JournalEntryLine.extend({ sort_order: z.number().int() }))
+    .optional()
+    .describe('Only with ?include=lines: every line of the entry, as GET /{id} returns them, ordered by sort_order.'),
+})
+
+const JournalEntriesListResponse = listEnvelope(JournalEntryListItem)
 
 const JournalEntryDetail = JournalEntrySummary.extend({
   notes: z.string().nullable(),
@@ -106,6 +115,10 @@ const ListFilters = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional()
     .describe('YYYY-MM-DD. Entries whose entry_date is on or before this date.'),
+  include: z
+    .enum(['lines'])
+    .optional()
+    .describe('lines: each entry carries its lines (account, amounts, text, currency, tax code, dimensions), the same rows GET /{id} returns. Default: the header only.'),
 })
 
 const ListQuery = ListFilters.extend(PaginationQueryShape)
@@ -116,16 +129,17 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/journal-entries',
   summary: 'List journal entries (verifikationer).',
   description:
-    'Cursor-paginated list of journal entries ordered by created_at DESC, id ASC (newest-booked first; the `entry_date` column is the verifikationsdatum and is filterable via ?date_from / ?date_to but is not the sort key). Filters: fiscal_period_id, status, date_from, date_to. Excludes status=cancelled by default; pass status=cancelled to inspect storno-cancelled drafts.',
+    'Cursor-paginated list of journal entries ordered by created_at DESC, id ASC (newest-booked first; the `entry_date` column is the verifikationsdatum and is filterable via ?date_from / ?date_to but is not the sort key). Filters: fiscal_period_id, status, date_from, date_to. Excludes status=cancelled by default; pass status=cancelled to inspect storno-cancelled drafts. ?include=lines returns each entry with its lines, so a whole period reads page by page instead of one GET /{id} per verifikat.',
   useWhen:
-    'You need to walk the verifikationsserie for a period (audit, SIE export, gap detection) or list recent activity for a UI.',
+    'You need to walk the verifikationsserie for a period (audit, SIE export, gap detection) or list recent activity for a UI. With ?include=lines: every verifikat of a period with its lines, such as an audit or a sync of a full year.',
   doNotUseFor:
-    'Reading a single verifikation (use GET /{id}). Reading lines without the header (no separate endpoint: they ride in /{id}).',
+    'Reading a single verifikation with its decision receipts and links (use GET /{id}). Reading lines without the header (no separate endpoint: they ride in /{id}, or here with ?include=lines).',
   pitfalls: [
     'Cancelled drafts are hidden by default. They are NOT a löpnummer gap (no voucher_number is allocated for drafts); the filter is for noise reduction.',
     'voucher_number=0 indicates a draft that has not been committed. Posted entries always have voucher_number > 0.',
     'Ordering is by created_at (when the verifikat was booked), not entry_date. A backdated verifikat appears where it was booked: filter on ?date_from / ?date_to when you need entry_date ranges, and walk the whole cursor chain when you need a full period.',
     'Cursor pagination: pass ?cursor=<next_cursor> from the previous response. A stale or tampered cursor is ignored and the first page is returned again.',
+    'include takes only `lines`; any other value is 400 VALIDATION_ERROR. Without it the entries carry no `lines` key at all, which is not the same as an entry with no lines. The lines carry no decision_receipts or links: those stay on GET /{id}.',
   ],
   example: {
     response: {
@@ -166,9 +180,11 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
       status: url.searchParams.get('status') ?? undefined,
       date_from: url.searchParams.get('date_from') ?? undefined,
       date_to: url.searchParams.get('date_to') ?? undefined,
+      include: url.searchParams.get('include') ?? undefined,
     })
     if (!fr.success) return v1ValidationError(ctx, fr.error)
     const filters = fr.data
+    const includeLines = filters.include === 'lines'
 
     // Sort by (created_at DESC, id ASC). created_at is the stable cursor
     // anchor: it's a real timestamp (passes ISO-8601 validation in
@@ -181,7 +197,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
     // transactions list.
     let query = ctx.supabase
       .from('journal_entries')
-      .select(JE_COLUMNS)
+      .select(includeLines ? `${JE_COLUMNS}, lines:journal_entry_lines(${JE_LINE_COLUMNS})` : JE_COLUMNS)
       .eq('company_id', ctx.companyId!)
       .order('created_at', { ascending: false })
       .order('id', { ascending: true })
@@ -217,10 +233,20 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
       status: string
       source_type: string
       created_at: string
+      lines?: Array<{ sort_order: number | null } & Record<string, unknown>> | null
     } & Record<string, unknown>
 
     const rows = ((data ?? []) as unknown) as Row[]
-    const trimmed = rows.slice(0, limit)
+    let trimmed = rows.slice(0, limit)
+    if (includeLines) {
+      // The embed holds at most one PostgREST page of lines per entry; a
+      // larger verifikat is read again in full, as GET /{id} does.
+      try {
+        trimmed = await Promise.all(trimmed.map((r) => withAllLines(ctx.supabase, r, JE_LINE_COLUMNS)))
+      } catch (err) {
+        return v1ErrorResponse(err, ctx.log, { requestId: ctx.requestId })
+      }
+    }
     const hasMore = rows.length > limit
     const last = trimmed[trimmed.length - 1]
     const nextCursor = hasMore && last
@@ -238,6 +264,9 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
         status: r.status,
         source_type: r.source_type,
         created_at: r.created_at,
+        ...(includeLines
+          ? { lines: [...(r.lines ?? [])].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)) }
+          : {}),
       })),
       { requestId: ctx.requestId, nextCursor: nextCursor ?? undefined },
     )

@@ -112,14 +112,15 @@ export const documentsList = defineOperation({
   docs: {
     summary: 'List documents in the archive, linked or not, newest upload first.',
     description:
-      'Returns document metadata (file name, MIME type, size, SHA-256, version, upload source and time), what each document is (doc_type) and whether it is the underlag of a verifikat (linked, journal_entry_id). Filter by doc_type (a type such as supplier_invoice, a folder of Dokument such as agreements, or untyped), linked, journal_entry_id or upload date range (uploaded_from/uploaded_to, YYYY-MM-DD, UTC). Current versions only unless current_only=false. Cursor pagination: pass next_cursor back as cursor; null on the last page. Never returns file bytes or extracted text.',
+      'Returns document metadata (file name, MIME type, size, SHA-256, version, upload source and time), what each document is (doc_type) and whether it is the underlag of a verifikat (linked, journal_entry_id). Filter by doc_type (a type such as supplier_invoice, a folder of Dokument such as agreements, or untyped), linked, journal_entry_id, fiscal_period_id (the underlag of the verifikat in one räkenskapsår) or upload date range (uploaded_from/uploaded_to, YYYY-MM-DD, UTC). Current versions only unless current_only=false. Cursor pagination: pass next_cursor back as cursor; null on the last page. Never returns file bytes or extracted text.',
     useWhen:
-      'You need the documents not yet attached to anything (linked=false) before matching receipts, the documents of one verifikat, every document of a kind (doc_type=agreements, doc_type=minutes.board), or an inventory for a period.',
+      'You need the documents not yet attached to anything (linked=false) before matching receipts, the documents of one verifikat, the underlag of every verifikat in a fiscal year (fiscal_period_id), every document of a kind (doc_type=agreements, doc_type=minutes.board), or an inventory for a period.',
     doNotUseFor:
       'Downloading a file (GET /documents/{id}/download), reading its text (the Arkiv tools), or the inbox work queue with its extracted totals (GET /inbox-items).',
     pitfalls: [
       'linked=false still includes documents pinned to a bank transaction or held by an inbox item: GET /documents/{id} shows what holds one. It leaves out the receipt of an expense an employee sent in that waits for a decision under Utlägg.',
       'Dates filter the upload time in UTC, not the invoice date on the document.',
+      'fiscal_period_id lists the documents whose verifikat (journal_entry_id) is in that period, whatever their upload date: an unlinked document is in no period, so with linked=false the list is empty. A verifikat\'s underlag uploaded after the year end is in its year.',
       'doc_type is a type, a folder (agreements, authority, corporate, receipts, supplier_invoices, customer_invoices, bank_statements, payroll, other) or untyped; anything else is 400. A folder lists every type on its shelf: supplier_invoices is supplier_invoice and credit_note.',
       'A type is a person\'s (PUT /documents/{id}/type, Dokument) or the reading\'s, which can be wrong: check the text (GET /documents/{id}?include=text) before acting on it.',
       'The page is in data.documents with data.next_cursor; a cursor that no longer decodes starts from the first page.',
@@ -136,6 +137,11 @@ export const documentsList = defineOperation({
       .optional()
       .describe('true = only documents linked to a verifikat, false = only unlinked ones. Default: both.'),
     journal_entry_id: z.string().uuid().optional().describe('Only the documents of this verifikat.'),
+    fiscal_period_id: z
+      .string()
+      .uuid()
+      .optional()
+      .describe('Only the underlag of verifikat in this fiscal period (räkenskapsår, id from GET /fiscal-periods).'),
     uploaded_from: DATE.optional().describe('Uploaded on or after this date (UTC).'),
     uploaded_to: DATE.optional().describe('Uploaded on or before this date (UTC).'),
     current_only: z
