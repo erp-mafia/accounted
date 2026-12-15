@@ -66,12 +66,11 @@ export function sharedNames(names: readonly string[]): Set<string> {
  * ("sedan 28 mars 2026", "since Sep 30, 2026"), so that it is shown whole
  * with its date, the part that tells two such rows apart.
  *
- * A row of the connection list is one line. At the settings column's full
- * width (880px) the row's fixed parts (the mark, the sign-in column, the
- * permissions, the company control of a person with several companies, last
- * used, the button and the gaps between them) leave the name cell about
- * 194px. Beside the name "MCP-klient" (68px and an 8px gap) that is about
- * 118px: 18 characters of this text at 12px, which average 6.5px each.
+ * A row of the connection list is one line, and it shows a column only
+ * where the name cell keeps at least 212px (columnAt in
+ * McpConnectionsPanel). Beside the name "MCP-klient" (68px and an 8px gap)
+ * and a badge squeezed to its padding (14px and a gap) that is about 114px:
+ * 18 characters of this text at 12px, which average 6.3px each.
  */
 export const SHARED_NAME_TEXT_BUDGET = 18
 
