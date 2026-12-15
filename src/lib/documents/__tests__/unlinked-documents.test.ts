@@ -88,6 +88,15 @@ describe('fetchUnlinkedDocuments', () => {
     }
   })
 
+  it("asks an employee's expense report only where it holds its receipt: one the company card paid is loose until it is in Underlag", async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [doc('d-1')] })
+    enqueueNoReferences(enqueue)
+    await fetchUnlinkedDocuments(supabase as never, 'company-1')
+    expect(findCalls('employee_expense_reports', 'is')).toEqual([['decision_reason', null]])
+    expect(findCalls('invoice_inbox_items', 'is')).toEqual([])
+  })
+
   it('reports capped when the candidate scan hits the limit', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     const many = Array.from({ length: 3 }, (_, i) => doc(`d-${i}`))

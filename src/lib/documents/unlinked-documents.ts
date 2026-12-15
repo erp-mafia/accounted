@@ -108,7 +108,9 @@ const REFERENCING_COLUMNS: ReadonlyArray<readonly [table: string, column: string
   ['rot_rut_payout_requests', 'file_document_id'],
   // The receipt of an expense an employee reported, whatever became of the
   // report: handled where the report is decided, and one the employer
-  // rejected there is no loose document waiting for a verifikat either.
+  // rejected there is no loose document waiting for a verifikat either. One
+  // the company's own card paid is: it waits for its purchase in Underlag,
+  // and is loose until it has its item there (the lookup below).
   ['employee_expense_reports', 'document_id'],
 ]
 
@@ -150,7 +152,8 @@ export async function fetchUnlinkedDocuments(
   // would hide real work because an unrelated feature's table misbehaved.
   await Promise.all(
     REFERENCING_COLUMNS.map(async ([table, column]) => {
-      const { data } = await supabase.from(table).select(column).in(column, ids)
+      const claims = supabase.from(table).select(column).in(column, ids)
+      const { data } = await (table === 'employee_expense_reports' ? claims.is('decision_reason', null) : claims)
       // The column name is resolved at runtime, so the client cannot infer a
       // row type here; `unknown` first because the inferred error union does
       // not overlap the record shape.

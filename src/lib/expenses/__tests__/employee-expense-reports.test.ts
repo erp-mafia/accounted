@@ -100,7 +100,7 @@ const storedRow = {
 }
 /** As the module answers it: the receipt has been read, so nothing more is on its way. */
 const { read_at: _readAt, ...readRow } = storedRow
-const row = { ...readRow, amount_sek: 349.5, stated_amount_sek: null, merchant: null, receipt_kind: null, reading_pending: false, question: null, claim: null }
+const row = { ...readRow, decision_reason: null, amount_sek: 349.5, stated_amount_sek: null, merchant: null, receipt_kind: null, reading_pending: false, question: null, claim: null }
 
 const pdf = (bytes = 1024) => ({ name: 'kvitto.pdf', type: 'application/pdf', buffer: new ArrayBuffer(bytes) })
 const photo = (bytes = 1024) => ({ name: 'IMG_0001.jpg', type: 'image/jpeg', buffer: new ArrayBuffer(bytes) })
@@ -574,6 +574,13 @@ describe('employeeExpenseDecisionNotice', () => {
     if ((report as { expense_claim_id?: string | null } | null)?.expense_claim_id) mock.enqueue({ data: claim })
   }
   const notice = () => employeeExpenseDecisionNotice(client, COMPANY_ID, REPORT_ID)
+
+  it("tells apart a plain rejection and a receipt the company's own card paid", async () => {
+    read({ ...decided, status: 'rejected', decision_reason: 'company_card', expense_claim_id: null })
+    expect(await notice()).toMatchObject({ decision: 'company_card', what: 'Taxi Stockholm', amount: 445 })
+    read({ ...decided, status: 'rejected', decision_reason: null, expense_claim_id: null })
+    expect(await notice()).toMatchObject({ decision: 'rejected' })
+  })
 
   it('tells an approval to the address of the employee\'s own login, with the amount that was registered', async () => {
     read(decided)
@@ -1197,6 +1204,40 @@ describe('decideEmployeeExpenseReport', () => {
     expect(service.supabase.rpc).toHaveBeenCalledTimes(1)
     expect(service.supabase.rpc).toHaveBeenCalledWith(...step('reject', { p_note: 'Privat inköp' }))
     expect(createExpenseClaim).not.toHaveBeenCalled()
+  })
+
+  it("says the company's own card paid through the same locked decision, as a reject with its reason, and registers nothing", async () => {
+    service.enqueue({ data: { ...claimed, status: 'rejected', decision_reason: 'company_card' } })
+    const result = await decide({ decision: 'company_card', note: ' Tack! ' })
+    expect(result).toEqual({
+      ok: true,
+      data: { id: REPORT_ID, status: 'rejected', decision_reason: 'company_card', expense_claim_id: null, decided_now: true },
+    })
+    expect(service.supabase.rpc).toHaveBeenCalledTimes(1)
+    expect(service.supabase.rpc).toHaveBeenCalledWith(...step('company_card', { p_note: 'Tack!' }))
+    expect(createExpenseClaim).not.toHaveBeenCalled()
+  })
+
+  it('answers a report that was decided meanwhile, or has no receipt, with the refusal of the decision', async () => {
+    for (const code of ['EMPLOYEE_EXPENSE_REPORT_RECEIPT_MISSING', 'EMPLOYEE_EXPENSE_REPORT_OWN']) {
+      service.enqueue(refusedBy(code))
+      expect(await decide({ decision: 'company_card' })).toEqual({ ok: false, code })
+    }
+    // Rejected or approved by a colleague, or not readable: the refusal stands.
+    for (const read of [{ data: { decision_reason: null } }, { data: null, error: { message: 'boom' } }]) {
+      service.enqueue(refusedBy('EMPLOYEE_EXPENSE_REPORT_DECIDED'))
+      mock.enqueue(read)
+      expect(await decide({ decision: 'company_card' })).toEqual({ ok: false, code: 'EMPLOYEE_EXPENSE_REPORT_DECIDED' })
+    }
+  })
+
+  it('answers the company card said again as it stands, without the mark of having decided', async () => {
+    service.enqueue(refusedBy('EMPLOYEE_EXPENSE_REPORT_DECIDED'))
+    mock.enqueue({ data: { decision_reason: 'company_card' } })
+    expect(await decide({ decision: 'company_card' })).toEqual({
+      ok: true,
+      data: { id: REPORT_ID, status: 'rejected', decision_reason: 'company_card', expense_claim_id: null },
+    })
   })
 
   it('answers a reject of a report that is being approved with its own refusal', async () => {

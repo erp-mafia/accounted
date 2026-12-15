@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { absenceCovering, absenceJustEnded, sickSince, type AbsenceReport } from '../absence'
 import { addDays, daysBetween, daysOfMonth, firstOfMonth, isoWeekNumber, isWeekend, isWorkday, mondayOf, weekdayOf } from '../days'
-import { claimMoneyWords } from '../receipts'
+import { claimMoneyWords, paidByCompanyCard } from '../receipts'
 import { draftFromEarlier, draftHours, emptyDay, needsRest, reportOf, type WorkedReport } from '../worked'
 
 describe('days', () => {
@@ -222,3 +222,11 @@ describe('what the page says of an approved expense\'s money', () => {
   })
 })
 
+describe('a receipt the company card paid', () => {
+  it('is told apart from a plain rejection, which may be sent again', () => {
+    expect(paidByCompanyCard({ status: 'rejected', decision_reason: 'company_card' })).toBe(true)
+    expect(paidByCompanyCard({ status: 'rejected', decision_reason: null })).toBe(false)
+    expect(paidByCompanyCard({ status: 'rejected' })).toBe(false)
+    expect(paidByCompanyCard({ status: 'pending', decision_reason: null })).toBe(false)
+  })
+})

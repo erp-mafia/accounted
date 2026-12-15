@@ -35,6 +35,15 @@ describe('employee expense decision mail', () => {
     expect(text).toContain('Inget betalas ut för det.')
   })
 
+  it("says the receipt is received and that no money comes when the company's own card paid, never that it was rejected", () => {
+    const card = { ...approved, decision: 'company_card' as const }
+    expect(generateEmployeeExpenseDecisionEmailSubject(card)).toBe('Bolaget & Co AB har tagit emot ditt kvitto')
+    const text = generateEmployeeExpenseDecisionEmailText(card)
+    expect(text).toContain('Köpet betalades med företagets kort, så det blir inget utlägg och inget betalas ut till dig.')
+    expect(text).toContain('Hör av dig till din arbetsgivare om du betalade med egna pengar.')
+    expect(text + generateEmployeeExpenseDecisionEmailHtml(card)).not.toMatch(/avslag|avslagit/i)
+  })
+
   it('names the expense by what is known of it: the words, the amount, or neither', () => {
     expect(generateEmployeeExpenseDecisionEmailText({ ...approved, amount: null })).toContain('ditt utlägg: Taxi Stockholm.')
     expect(generateEmployeeExpenseDecisionEmailText({ ...approved, what: null })).toMatch(/ditt utlägg: 459[,.\d\s]*kr\./)

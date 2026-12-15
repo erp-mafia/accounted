@@ -12,7 +12,7 @@ import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { BottomBar, PHONE_BUTTON, PHONE_FIELD, PHONE_LEAD, PHONE_TEXT, PhoneNotice, QuietRow } from './phone'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { dayInWords } from './days'
-import { answerReceipt, claimMoneyWords, readingNow, shownAmount, withdrawReceipt, type ExpenseReport } from './receipts'
+import { answerReceipt, claimMoneyWords, paidByCompanyCard, readingNow, shownAmount, withdrawReceipt, type ExpenseReport } from './receipts'
 
 /**
  * One receipt, from the moment its picture is taken: on its way, sent and
@@ -150,13 +150,16 @@ export function ReceiptScreen({
     }
   }
 
+  /** A rejected receipt may be sent again with a better picture; one the company's card paid is done. */
+  const wantsNewPicture = !!report && report.status === 'rejected' && !paidByCompanyCard(report)
+
   const statusLine = () => {
     if (!report) return null
     if (report.status === 'approved') {
       if (!report.claim) return t('status_removed')
       return claimMoneyWords(report.claim, t, (day) => dayInWords(day, locale), todayIsoStockholm())
     }
-    if (report.status === 'rejected') return t('status_rejected')
+    if (report.status === 'rejected') return paidByCompanyCard(report) ? t('status_company_card') : t('status_rejected')
     if (report.status === 'withdrawn') return t('status_withdrawn')
     return t('status_waiting', { company })
   }
@@ -333,14 +336,14 @@ export function ReceiptScreen({
       )}
 
       {/* The screen's one main button, by where the receipt stands. */}
-      {(refusal || (report && !reading && (question === 'retake' || report.status === 'rejected'))) && (
+      {(refusal || (report && !reading && (question === 'retake' || wantsNewPicture))) && (
         <BottomBar>
           <Button size="lg" className={PHONE_BUTTON} onClick={() => (refusal ? onNext() : retakeInput.current?.click())}>
             <PhotoIcon className="h-5 w-5" /> {refusal ? t('retry') : t('retake_button')}
           </Button>
         </BottomBar>
       )}
-      {report && !amountOpen && (reading || (!question && report.status !== 'rejected')) && (
+      {report && !amountOpen && (reading || (!question && !wantsNewPicture)) && (
         <BottomBar>
           <div className="grid grid-cols-[1fr_2fr] gap-2">
             <Button size="lg" variant="outline" className={PHONE_BUTTON} onClick={onDone}>

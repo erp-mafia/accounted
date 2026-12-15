@@ -96,6 +96,9 @@ export type EmployeeExpenseReportResult<T> =
 /** approving: claimed by an approver while the expense claim is registered (decideEmployeeExpenseReport). */
 export type EmployeeExpenseReportStatus = 'pending' | 'approving' | 'approved' | 'rejected' | 'withdrawn'
 
+/** Why a rejected report became no expense claim (employee_expense_reports.decision_reason). */
+export type EmployeeExpenseDecisionReason = 'company_card'
+
 /** A report as the employee's own page shows it. */
 export interface OwnEmployeeExpenseReport {
   id: string
@@ -114,6 +117,8 @@ export interface OwnEmployeeExpenseReport {
   status: EmployeeExpenseReportStatus
   decided_at: string | null
   decision_note: string | null
+  /** Why a rejected report became no expense: company_card, the company's own card paid. Null for a plain rejection. */
+  decision_reason: EmployeeExpenseDecisionReason | null
   created_at: string
   /** The receipt of a waiting report has not been read yet: its date and amount may still come. */
   reading_pending: boolean
@@ -207,6 +212,8 @@ interface StoredReport {
   status: EmployeeExpenseReportStatus
   decided_at: string | null
   decision_note: string | null
+  /** Absent where a read does not ask for it: only a decided report has one. */
+  decision_reason?: EmployeeExpenseDecisionReason | null
   created_at: string
   read_at: string | null
   reading: ReceiptReadingKept | null
@@ -276,6 +283,7 @@ function ownReport(
     amount_sek: amountOf(row.amount_sek),
     stated_amount_sek: amountOf(row.stated_amount_sek),
     description: row.description ?? null,
+    decision_reason: row.decision_reason ?? null,
     merchant: reading?.supplier?.name ?? null,
     receipt_kind: employeeReceiptKind(reading),
     reading_pending: read_at === null && row.status === 'pending',
@@ -383,7 +391,7 @@ export async function listOwnEmployeeExpenseReports(
 ): Promise<EmployeeExpenseReportResult<OwnEmployeeExpenseReport[]>> {
   const { data, error } = await service
     .from('employee_expense_reports')
-    .select('id, expense_date, amount_sek, stated_amount_sek, description, status, decided_at, decision_note, created_at, read_at, reading, expense_claim_id')
+    .select('id, expense_date, amount_sek, stated_amount_sek, description, status, decided_at, decision_note, decision_reason, created_at, read_at, reading, expense_claim_id')
     .eq('company_id', employment.companyId)
     .eq('employee_id', employment.employeeId)
     .eq('requested_by', userId)
@@ -1002,7 +1010,8 @@ export interface EmployeeExpenseDecisionNotice {
   /** The address of the employee's own login. */
   to: string
   companyName: string
-  decision: 'approved' | 'rejected'
+  /** company_card: no expense, since the company's own card paid. */
+  decision: 'approved' | 'rejected' | 'company_card'
   /** What the report says it is: the employee's own words, else the seller on the receipt. */
   what: string | null
   /** The amount that was registered (approved), or the one on the report. */
@@ -1025,7 +1034,7 @@ export async function employeeExpenseDecisionNotice(
 ): Promise<EmployeeExpenseDecisionNotice | null> {
   const { data: report, error } = await service
     .from('employee_expense_reports')
-    .select('status, decision_note, description, amount_sek, stated_amount_sek, reading, login_id, expense_claim_id')
+    .select('status, decision_note, decision_reason, description, amount_sek, stated_amount_sek, reading, login_id, expense_claim_id')
     .eq('id', reportId)
     .eq('company_id', companyId)
     .maybeSingle()
@@ -1033,6 +1042,7 @@ export async function employeeExpenseDecisionNotice(
   const row = report as {
     status: EmployeeExpenseReportStatus
     decision_note: string | null
+    decision_reason: EmployeeExpenseDecisionReason | null
     description: string | null
     amount_sek: number | string | null
     stated_amount_sek: number | string | null
@@ -1055,7 +1065,7 @@ export async function employeeExpenseDecisionNotice(
   return {
     to,
     companyName: (company.data as { name?: string | null } | null)?.name?.trim() || '',
-    decision: row.status,
+    decision: row.status === 'rejected' && row.decision_reason === 'company_card' ? 'company_card' : row.status,
     what: row.description ?? row.reading?.supplier?.name ?? null,
     amount: amountOf(registered) ?? amountOf(row.stated_amount_sek) ?? amountOf(row.amount_sek),
     note: row.decision_note?.trim() || null,
@@ -1118,7 +1128,7 @@ interface DecisionStepArgs {
   companyId: string
   reportId: string
   userId: string
-  action: 'claim' | 'approve' | 'release' | 'reject'
+  action: 'claim' | 'approve' | 'release' | 'reject' | 'company_card'
   claimedAt?: string | null
   note?: string | null
 }
@@ -1139,6 +1149,17 @@ async function decisionStep(
   return { ok: true, data: data as DecidedReport }
 }
 
+/** Whether the report was decided as paid with the company's own card; false when the read fails. */
+async function decidedAsCompanyCard(ctx: Pick<OperationContext, 'supabase' | 'companyId'>, reportId: string): Promise<boolean> {
+  const { data, error } = await ctx.supabase
+    .from('employee_expense_reports')
+    .select('decision_reason')
+    .eq('id', reportId)
+    .eq('company_id', ctx.companyId)
+    .maybeSingle()
+  return !error && (data as { decision_reason?: string | null } | null)?.decision_reason === 'company_card'
+}
+
 /** Whether an expense claim that stays (claimStands) names the report right now, asked of the database; false when the read fails. */
 async function claimIsRegistered(service: SupabaseClient, companyId: string, reportId: string): Promise<boolean> {
   const { data, error } = await service.rpc('employee_expense_report_claim_state', {
@@ -1153,6 +1174,8 @@ export type EmployeeExpenseDecision = z.infer<typeof DecideEmployeeExpenseReport
 export interface DecidedEmployeeExpenseReport {
   id: string
   status: 'approved' | 'rejected'
+  /** company_card: rejected since the company's own card paid; the receipt belongs in Underlag. */
+  decision_reason?: EmployeeExpenseDecisionReason
   /** The expense claim an approval registered, or found registered already. */
   expense_claim_id: string | null
   /**
@@ -1240,6 +1263,20 @@ export async function decideEmployeeExpenseReport(
     const rejected = await step('reject', { note: decision.note })
     if (!rejected.ok) return rejected
     return { ok: true, data: { id: rejected.data.id, status: 'rejected', expense_claim_id: null, decided_now: true } }
+  }
+  if (decision.decision === 'company_card') {
+    const decided = await step('company_card', { note: decision.note })
+    if (!decided.ok) {
+      // Said already, by an answer that may have been lost: answered as it
+      // stands, so the receipt is filed if it was not. Nobody is told twice.
+      return decided.code === 'EMPLOYEE_EXPENSE_REPORT_DECIDED' && (await decidedAsCompanyCard(ctx, args.reportId))
+        ? { ok: true, data: { id: args.reportId, status: 'rejected', decision_reason: 'company_card', expense_claim_id: null } }
+        : decided
+    }
+    return {
+      ok: true,
+      data: { id: decided.data.id, status: 'rejected', decision_reason: 'company_card', expense_claim_id: null, decided_now: true },
+    }
   }
 
   // Approves the report, or finds it approved. The database names the person

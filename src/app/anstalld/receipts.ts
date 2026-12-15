@@ -12,6 +12,8 @@ export interface ExpenseReport {
   id: string
   status: 'pending' | 'approving' | 'approved' | 'rejected' | 'withdrawn'
   decision_note: string | null
+  /** Why a rejected report became no expense: the company's own card paid. Null for a plain rejection. */
+  decision_reason?: 'company_card' | null
   /** The date and the amount on the receipt, once it has been read; null before that, and when it gave none. */
   expense_date: string | null
   amount_sek: number | null
@@ -64,6 +66,10 @@ export function claimMoneyWords(
   }
   return t('status_approved_unpaid')
 }
+
+/** The company's own card paid: no expense, and nothing for the person to send again. */
+export const paidByCompanyCard = (report: Pick<ExpenseReport, 'status' | 'decision_reason'>): boolean =>
+  report.status === 'rejected' && report.decision_reason === 'company_card'
 
 /** How long a new report is shown as being read, whatever the server says: a reading that never ends is not waited for. */
 const READING_SHOWN_MS = 120_000
