@@ -23720,7 +23720,7 @@ export const tools: McpTool[] = [
     title: 'VAT Declaration Status (Momsdeklaration)',
     // Says up front what the answer is without a login. Kept at the length of
     // the sentence it replaces: the tools/list budget is frozen.
-    description: "Momsdeklaration at Skatteverket, inlämnat and/or beslutat, null when not on file. Without a live login: Accounted's own record (skatteverket_read not_connected).",
+    description: "Momsdeklaration at Skatteverket, inlämnat and/or beslutat, null when not on file. No login: Accounted's own record (skatteverket_read not_connected).",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
