@@ -7,7 +7,8 @@ vi.mock('@/lib/documents/bank-match/refresh', () => ({
   refreshInboxBankMatchesForTransactions: (...args: unknown[]) => refreshInboxBankMatchesForTransactions(...args),
 }))
 
-import { BANK_MATCH_RULES_VERSION, bankMatchCheckKey, bankMatchSourceKey } from '@/lib/documents/inbox-bank-match'
+import { createTableMockSupabase } from '@/tests/helpers'
+import { BANK_MATCH_RULES_VERSION, bankMatchCheckKey, bankMatchSourceKey, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
 import { findSupplierInvoiceMatch } from '@/lib/invoices/supplier-invoice-matching'
 import { peppolReader } from '@/lib/invoices/peppol-reading'
 import { counterpartyGiroDigits, giroKey } from '@/lib/transactions/giro-counterparty'
@@ -18,6 +19,7 @@ import {
   NEVER_CHECKED_PER_LIST_READ,
   neverChecked,
   neverCheckedToCheck,
+  proposeAndReadBankMatch,
   proposeBankMatchesForArrivedRows,
   proposeBankMatchForInboxItem,
 } from '../inbox-bank-match'
@@ -51,6 +53,56 @@ describe('proposeBankMatchForInboxItem', () => {
     refreshInboxItemBankMatch.mockRejectedValue(new Error('statement timeout'))
     await expect(proposeBankMatchForInboxItem(supabase, 'company-1', 'item-1', log)).resolves.toBeUndefined()
     expect(log.warn).toHaveBeenCalledWith('inbox bank match failed', { inboxItemId: 'item-1', reason: 'statement timeout' })
+  })
+})
+
+describe('proposeAndReadBankMatch', () => {
+  const TX = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+  function item(overrides: Record<string, unknown> = {}) {
+    const row = {
+      id: 'item-1',
+      document_id: 'doc-1',
+      extracted_data: { totals: { total: 125 } },
+      bank_match_transaction_id: TX,
+      bank_match_basis: 'rule_amount_date',
+      bank_match_evidence_level: 'trolig',
+      bank_match_no_match_reason: null,
+      document_hold: { journal_entry_id: null, entry: null },
+      ...overrides,
+    }
+    return { ...row, bank_match_source_key: bankMatchCheckKey(row as BankMatchItemRow) }
+  }
+  const row = { id: TX, date: '2026-09-25', amount: -125, currency: 'SEK', description: 'Pappershandeln', journal_entry_id: null, is_ignored: false, transaction_voucher_links: [] }
+  const db = (read: { data?: unknown; error?: { message: string } }, bankRow: unknown = row) =>
+    createTableMockSupabase({
+      invoice_inbox_items: (calls) => (calls.some((c) => c.method === 'maybeSingle') ? read : { data: [] }),
+      transactions: { data: bankRow },
+      invoice_payments: { data: [] },
+      supplier_invoice_payments: { data: [] },
+    }).supabase as never
+
+  it('checks first, then answers the row the check left on the item', async () => {
+    refreshInboxItemBankMatch.mockResolvedValue({ status: 'updated', decision: null })
+    const client = db({ data: item() })
+    expect(await proposeAndReadBankMatch(client, 'company-1', 'item-1', log)).toEqual({
+      bank_match: { transaction_id: TX, date: '2026-09-25', amount: -125, currency: 'SEK', counterparty: 'Pappershandeln', basis: 'rule_amount_date', evidence_level: 'trolig' },
+      bank_match_no_match_reason: null,
+    })
+    expect(refreshInboxItemBankMatch).toHaveBeenCalledWith(client, 'company-1', 'item-1', INBOX_BANK_MATCH_RULES)
+  })
+
+  it('answers why when nothing was proposed, and neither when a verifikat holds the document', async () => {
+    refreshInboxItemBankMatch.mockResolvedValue({ status: 'updated', decision: null })
+    const none = { bank_match_transaction_id: null, bank_match_basis: null, bank_match_evidence_level: null, bank_match_no_match_reason: 'several_bank_rows' }
+    expect(await proposeAndReadBankMatch(db({ data: item(none) }), 'company-1', 'item-1', log)).toEqual({ bank_match: null, bank_match_no_match_reason: 'several_bank_rows' })
+    const held = { document_hold: { journal_entry_id: 'je-1', entry: { status: 'posted' } } }
+    expect(await proposeAndReadBankMatch(db({ data: item(held) }), 'company-1', 'item-1', log)).toEqual({ bank_match: null, bank_match_no_match_reason: null })
+  })
+
+  it('never throws: a failed check and a failed read answer no proposal, and are logged', async () => {
+    refreshInboxItemBankMatch.mockRejectedValue(new Error('statement timeout'))
+    expect(await proposeAndReadBankMatch(db({ error: { message: 'down' } }), 'company-1', 'item-1', log)).toEqual({ bank_match: null, bank_match_no_match_reason: null })
+    expect(log.warn).toHaveBeenCalledWith('inbox bank match: proposal not read back', { inboxItemId: 'item-1', reason: 'down' })
   })
 })
 

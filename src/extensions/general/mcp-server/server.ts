@@ -559,7 +559,7 @@ import { intakeSourceForInboxItem, type IntakeSourceId } from '@/lib/intake/sour
 import { loadDocumentReading } from '@/lib/documents/reading/load'
 import { peppolReader } from '@/lib/invoices/peppol-reading'
 import { readInboxBankMatch, storedNoMatchReason, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
-import { proposeBankMatchForInboxItem } from '@/lib/operations/inbox-bank-match'
+import { checkNeverCheckedInboxItems, neverCheckedToCheck, proposeAndReadBankMatch, proposeBankMatchForInboxItem, type ItemBankMatch, type NeverCheckedRow } from '@/lib/operations/inbox-bank-match'
 import type { ReadingItemRow } from '@/lib/documents/reading/resolve'
 import type { DocumentReading } from '@/lib/documents/reading/types'
 import { isPeriodLocked } from '@/lib/documents/underlag-import'
@@ -2127,7 +2127,7 @@ function inboxItemNotFound(inboxItemId: string): Error {
   })
 }
 
-interface DocumentInboxResult {
+interface DocumentInboxResult extends Partial<ItemBankMatch> {
   document_id: string
   inbox_item_id: string | null
   status: string
@@ -2145,7 +2145,7 @@ interface DocumentInboxResult {
   doc_type?: string
   /** With doc_type on the upload: why the document kept another type. */
   doc_type_note?: string
-  next?: { tool: string; hint: string }
+  next?: { tool: string; args?: Record<string, unknown>; hint: string }
 }
 
 /**
@@ -2394,6 +2394,39 @@ async function withMcpUploadArrival(
     fetchedBy: mcpArrivalActor(actor, userId),
   })
   return result
+}
+
+/**
+ * Match on arrival, as every other door that files an inbox item runs it, and
+ * the answer told at once: the bank row the document looks already paid by,
+ * or why none was proposed. It runs when the upload is otherwise done, so the
+ * item carries its reading (made in this call) and its doc_type. A repeat of
+ * the same bytes or of the same upload_id looks again, which rewrites nothing
+ * that did not change; an item something already holds gets no proposal. A
+ * proposal, never a link, and never the upload's failure
+ * (proposeAndReadBankMatch). Undeclared in the outputSchema, like the other
+ * extras: tools/list is frozen.
+ */
+async function withUploadBankMatch(
+  supabase: SupabaseClient,
+  companyId: string,
+  result: DocumentInboxResult,
+): Promise<DocumentInboxResult> {
+  if (!result.inbox_item_id) return result
+  const match = await proposeAndReadBankMatch(supabase, companyId, result.inbox_item_id, log)
+  if (!match.bank_match) return { ...result, ...match }
+  return {
+    ...result,
+    ...match,
+    next: {
+      tool: 'gnubok_attach_document_to_transaction',
+      args: { transaction_id: match.bank_match.transaction_id, document_id: result.document_id },
+      hint:
+        'bank_match is the bank transaction this document looks already paid by: a proposal, nothing is linked yet. ' +
+        'Check date, amount and payee, then stage the link with this call' +
+        (match.bank_match.evidence_level === 'mojlig' ? '; only the amount agrees here, so ask the user first.' : '.'),
+    },
+  }
 }
 
 async function createDocumentInboxItem(
@@ -19720,7 +19753,7 @@ export const tools: McpTool[] = [
         userId,
         uploadId,
       )
-      if (existingInbox) return withUploadDocType(supabase, companyId, userId, existingInbox, docType)
+      if (existingInbox) return withUploadBankMatch(supabase, companyId, await withUploadDocType(supabase, companyId, userId, existingInbox, docType))
 
       // file_name and mime_type default to what the upload was created with
       // (crm#1474): the reservation holds the name, so repeating it is optional.
@@ -19751,12 +19784,12 @@ export const tools: McpTool[] = [
         { extractionOwner: archiveOnly ? 'none' : 'invoice-inbox', dedupeByContent: true },
       )
       if (completed.document.deduplicated) {
-        return withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, completed.document.id), docType))
+        return withUploadBankMatch(supabase, companyId, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, completed.document.id), docType)))
       }
       if (archiveOnly) {
         return withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await archiveOnlyResult(completed.document), docType))
       }
-      return withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await createDocumentInboxItem(
+      return withUploadBankMatch(supabase, companyId, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await createDocumentInboxItem(
         supabase,
         companyId,
         userId,
@@ -19765,7 +19798,7 @@ export const tools: McpTool[] = [
         completed.document.mime_type ?? mimeType,
         Buffer.from(completed.buffer),
         uploadId,
-      ), docType))
+      ), docType)))
     },
   },
 
@@ -19823,9 +19856,9 @@ export const tools: McpTool[] = [
       }, { upload_source: 'api', extractionOwner: 'invoice-inbox', dedupeByContent: true })
       // A repeat is still a delivery: its arrival lands on the archived copy ("Kom även via").
       if (doc.deduplicated) {
-        return withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, doc.id), docType))
+        return withUploadBankMatch(supabase, companyId, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, doc.id), docType)))
       }
-      return withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await createDocumentInboxItem(
+      return withUploadBankMatch(supabase, companyId, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await createDocumentInboxItem(
         supabase,
         companyId,
         userId,
@@ -19833,7 +19866,7 @@ export const tools: McpTool[] = [
         fileName,
         doc.mime_type ?? mimeType,
         buffer,
-      ), docType))
+      ), docType)))
     },
   }),
 
@@ -19912,7 +19945,7 @@ export const tools: McpTool[] = [
         .select(`
           id, document_id, status, source, created_at, extracted_data, matched_supplier_id,
           matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id,
-          routed_to_arkiv_at, email_from, email_subject, error_message, document_attachments(file_name, upload_source),
+          routed_to_arkiv_at, email_from, email_subject, error_message, bank_match_checked_at, bank_match_source_key, document_attachments(file_name, upload_source),
           intake_stamp:channel_context->>intake_source, intake_channel:channel_context->>channel, ${INBOX_ITEM_DOCUMENT_HOLD}
         `)
         .eq('company_id', companyId)
@@ -19936,6 +19969,18 @@ export const tools: McpTool[] = [
         resolveInboxAddress(supabase, companyId),
       ])
       if (error) throw dbError(error)
+
+      // Items the bank was never looked in for (filed before match on arrival,
+      // or by an upload that did not ask): the newest few of this page are
+      // checked after the answer, the same bounded batch as the Inkorg's own
+      // list read, so they heal for a company whose list only an agent opens.
+      const neverCheckedIds = neverCheckedToCheck(
+        (data || []).map((row) => withDocumentHold(row as unknown as DocumentHoldRow & NeverCheckedRow)),
+        new Date(),
+      )
+      if (neverCheckedIds.length > 0) {
+        emitAfterResponse(() => checkNeverCheckedInboxItems(supabase, companyId, neverCheckedIds, log).then(() => undefined))
+      }
 
       // Pages or copies of one supplier invoice, within this read window
       // (lib/inkorg/same-invoice.ts): register it once, the rest is underlag.
@@ -32106,8 +32151,8 @@ function jsonRpcError(
 }
 
 /**
- * Schedule a fire-and-forget telemetry emit so it cannot race Vercel function
- * suspension: `after()` keeps the function alive past the JSON-RPC response
+ * Schedule fire-and-forget work (a telemetry emit, a task, a list read's
+ * never-checked batch) so it cannot race Vercel function suspension: `after()` keeps the function alive past the JSON-RPC response
  * until the emit settles, which is why event_log inserts used to die with
  * "TypeError: fetch failed". Falls back to a plain fire-and-forget emit when
  * no Next request scope exists (direct handler invocation in tests).
