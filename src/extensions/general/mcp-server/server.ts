@@ -14,7 +14,7 @@ import {
   resultClosingAccounts,
 } from '@/lib/company/entity-type'
 import { requireAccountingMethod } from '@/lib/company/accounting-method'
-import { currentRegelverk } from '@/lib/company/accounting-framework'
+import { currentRegelverk, listFiscalYears, pickCurrentFiscalYear } from '@/lib/company/accounting-framework'
 import {
   REMEMBER_ORIGINS,
   agentMemoryRequiresApproval,
@@ -164,6 +164,7 @@ import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
 import type { SIEAppendPlan } from '@/lib/import/sie-append'
 import { ACCOUNTS_NOT_IN_CHART } from '@/lib/bookkeeping/errors'
 import { UnusableAccountsError } from '@/lib/bookkeeping/unusable-accounts'
+import { readRecentRefusals, RECENT_REFUSALS_HOW } from '@/lib/pending-operations/recent-refusals'
 import { dbError, errorCauseTag } from '@/lib/errors/db-error'
 import { errorResponseFromCode, getStructuredError } from '@/lib/errors/get-structured-error'
 import { userFacing } from '@/lib/errors/user-facing'
@@ -728,6 +729,7 @@ import {
 import { resolveSupplierSettlementSide } from '@/lib/invoices/supplier-settlement-side'
 import { findFiscalPeriod, validateBalance } from '@/lib/bookkeeping/engine'
 import { countUnbookedInPeriod, resolvePeriodLockForDate, type PeriodLockForDate, type PeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
+import { periodLockVerdict } from '@/lib/core/bookkeeping/period-status'
 import { stagedPeriodLockNote } from '@/lib/pending-operations/period-lock'
 import { referenceReuseNotice } from '@/lib/supplier-invoices/reference-reuse-notice'
 import { stagedAdvisories } from '@/lib/pending-operations/staged-advisories'
@@ -9356,6 +9358,35 @@ export const tools: McpTool[] = [
       // like the blocks above: a failed read reports no address.
       const inboxAddressRead = resolveInboxAddress(supabase, companyId)
 
+      // The räkenskapsår running today, picked as accounting_framework picks
+      // its year (the latest started one when none covers today), with the id
+      // year_end_readiness and the reports ask for. Best-effort: null when it
+      // could not be read, as when there is none.
+      const fiscalYearRead = (async () => {
+        try {
+          const today = todayIsoStockholm()
+          const year = pickCurrentFiscalYear(await listFiscalYears(supabase, companyId), today)
+          if (!year) return null
+          return {
+            fiscal_period_id: year.id,
+            period_start: year.period_start,
+            period_end: year.period_end,
+            // The year's own state; a company lock date inside it is period_status's to say, per date.
+            status: periodLockVerdict(today, null, year).status.status,
+          }
+        } catch (error) {
+          log.warn('agent briefing: fiscal year read failed', { companyId, error: error instanceof Error ? error.message : String(error) })
+          return null
+        }
+      })()
+
+      // Why the company's latest proposals were refused, only for a key that
+      // may list proposals: the scope gnubok_list_pending_operations asks. No
+      // scopes (the in-app chat hands none on) reads none.
+      const refusalsRead = hasScope([...grantedScopes] as ApiKeyScope[], 'pending_operations:read')
+        ? readRecentRefusals(supabase, companyId)
+        : Promise.resolve([])
+
       const [profile, remembered, userRes, companyRes, settingsRes, dimensionsRes, bankSyncRes] = await Promise.all([
         // The profile's items with the company-form items its records call
         // for (Fåmansbolag from the aktiebok). Throws when a read fails.
@@ -9385,7 +9416,7 @@ export const tools: McpTool[] = [
           .maybeSingle(),
         supabase
           .from('company_settings')
-          .select('accounting_method, dimensions_enabled, company_name')
+          .select('accounting_method, dimensions_enabled, company_name, vat_registered, moms_period')
           .eq('company_id', companyId)
           .maybeSingle(),
         safeDimensionsRead,
@@ -9420,7 +9451,7 @@ export const tools: McpTool[] = [
         | { name: string | null; org_number: string | null; entity_type: string | null }
         | null
       const settingsRow = settingsRes.data as
-        | { accounting_method: string | null; dimensions_enabled?: boolean | null; company_name?: string | null }
+        | { accounting_method: string | null; dimensions_enabled?: boolean | null; company_name?: string | null; vat_registered?: boolean | null; moms_period?: string | null }
         | null
       const agentQuestions = await agentQuestionsRead
       const company = {
@@ -9439,6 +9470,14 @@ export const tools: McpTool[] = [
           log.warn('agent briefing: regelverk read failed', { companyId, error: error instanceof Error ? error.message : String(error) })
           return null
         }),
+        // The VAT registration and its period, as vat_profile in the ledger
+        // context reads them (lib/agent-context/ledger-context.ts): moms_period
+        // is the period_type the VAT tools take (monthly, quarterly, yearly).
+        // Null when the settings could not be read. These and fiscal_year are
+        // undeclared in outputSchema, like agent_questions (tools/list budget).
+        vat_registered: settingsRow ? settingsRow.vat_registered ?? false : null,
+        moms_period: settingsRow?.moms_period ?? null,
+        fiscal_year: await fiscalYearRead,
         ...(agentQuestions ? { agent_questions: agentQuestions } : {}),
       }
 
@@ -9572,6 +9611,7 @@ export const tools: McpTool[] = [
       const unexplainedBlock = await unexplainedRead
       const bolagetBlock = await bolagetRead
       const grantReview = await grantReviewRead
+      const recentRefusals = await refusalsRead
       const capabilityDigestRows = capabilities ? capabilityDigest(capabilities) : null
       // The company's profile beside the digest: which starting point decides
       // the packages tools/list shows, and the packages that are off (by the
@@ -9662,6 +9702,10 @@ export const tools: McpTool[] = [
               })),
               suggestions_how: SUGGESTIONS_HOW,
             }
+          : {}),
+        // Undeclared in outputSchema (catalog ceiling), like suggestions. Absent without a refusal.
+        ...(recentRefusals.length > 0
+          ? { recent_refusals: recentRefusals, recent_refusals_how: RECENT_REFUSALS_HOW }
           : {}),
         // Undeclared in outputSchema (catalog ceiling), like suggestions.
         ...(openQuestions.length > 0
