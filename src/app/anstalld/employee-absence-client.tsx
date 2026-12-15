@@ -407,7 +407,7 @@ export function EmployeeAbsenceClient() {
     if (report.status === 'pending' && report.question) return t('status_question')
     if (report.status === 'approved') {
       if (!report.claim) return t('status_removed')
-      return claimMoneyWords(report.claim, t, (day) => dayInWords(day, locale))
+      return claimMoneyWords(report.claim, t, (day) => dayInWords(day, locale), today)
     }
     return statusWords(report.status)
   }

@@ -208,13 +208,17 @@ describe('what the page says of an approved expense\'s money', () => {
   const claim = { amount_sek: 349, expense_date: '2026-12-07', paid: false }
 
   it('says the day it was paid, how and when it is planned, or that it waits', () => {
-    expect(claimMoneyWords({ ...claim, paid: true, paid_date: '2026-12-10' }, t, dayOf)).toBe('status_paid_on:day(2026-12-10)')
-    expect(claimMoneyWords({ ...claim, paid: true, paid_date: null }, t, dayOf)).toBe('status_paid')
-    expect(claimMoneyWords({ ...claim, planned: { with: 'salary', date: '2026-12-23' } }, t, dayOf)).toBe('status_planned_salary:day(2026-12-23)')
-    expect(claimMoneyWords({ ...claim, planned: { with: 'bank', date: '2026-12-16' } }, t, dayOf)).toBe('status_planned_bank:day(2026-12-16)')
-    expect(claimMoneyWords({ ...claim, planned: null }, t, dayOf)).toBe('status_approved_unpaid')
+    const today = '2026-12-14'
+    expect(claimMoneyWords({ ...claim, paid: true, paid_date: '2026-12-10' }, t, dayOf, today)).toBe('status_paid_on:day(2026-12-10)')
+    expect(claimMoneyWords({ ...claim, paid: true, paid_date: today }, t, dayOf, today)).toBe('status_paid_on:day(2026-12-14)')
+    expect(claimMoneyWords({ ...claim, paid: true, paid_date: null }, t, dayOf, today)).toBe('status_paid')
+    // Marked paid when the salary run was booked, for a payment day still ahead: it is not paid yet.
+    expect(claimMoneyWords({ ...claim, paid: true, paid_date: '2026-12-23' }, t, dayOf, today)).toBe('status_planned_day:day(2026-12-23)')
+    expect(claimMoneyWords({ ...claim, planned: { with: 'salary', date: '2026-12-23' } }, t, dayOf, today)).toBe('status_planned_salary:day(2026-12-23)')
+    expect(claimMoneyWords({ ...claim, planned: { with: 'bank', date: '2026-12-16' } }, t, dayOf, today)).toBe('status_planned_bank:day(2026-12-16)')
+    expect(claimMoneyWords({ ...claim, planned: null }, t, dayOf, today)).toBe('status_approved_unpaid')
     // An older answer without the new fields reads as before.
-    expect(claimMoneyWords(claim, t, dayOf)).toBe('status_approved_unpaid')
+    expect(claimMoneyWords(claim, t, dayOf, today)).toBe('status_approved_unpaid')
   })
 })
 

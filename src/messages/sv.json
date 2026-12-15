@@ -26421,6 +26421,7 @@
     "status_paid_on": "Utbetalt {day}",
     "status_planned_salary": "Godkänt, betalas med lönen {day}",
     "status_planned_bank": "Godkänt, betalas via banken {day}",
+    "status_planned_day": "Godkänt, betalas {day}",
     "status_paid": "Utbetalt",
     "status_rejected": "Avslaget",
     "status_withdrawn": "Återkallat",

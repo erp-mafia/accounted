@@ -43,14 +43,22 @@ export interface ExpenseReport {
 /**
  * What the page says of an approved report's money: paid (and the day), how
  * and when it is planned to be paid, or that it waits. One wording for the
- * start page's list and the receipt's own screen.
+ * start page's list and the receipt's own screen. A claim on a payslip is
+ * marked paid when the salary run is booked, with the run's payment day,
+ * which may still lie ahead: then the page says when it is paid, never that
+ * it has been.
  */
 export function claimMoneyWords(
   claim: NonNullable<ExpenseReport['claim']>,
   t: (key: string, values?: Record<string, string>) => string,
   dayOf: (iso: string) => string,
+  /** Today in Stockholm (YYYY-MM-DD). */
+  today: string,
 ): string {
-  if (claim.paid) return claim.paid_date ? t('status_paid_on', { day: dayOf(claim.paid_date) }) : t('status_paid')
+  if (claim.paid) {
+    if (!claim.paid_date) return t('status_paid')
+    return t(claim.paid_date > today ? 'status_planned_day' : 'status_paid_on', { day: dayOf(claim.paid_date) })
+  }
   if (claim.planned) {
     return t(claim.planned.with === 'salary' ? 'status_planned_salary' : 'status_planned_bank', { day: dayOf(claim.planned.date) })
   }

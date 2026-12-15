@@ -10,6 +10,7 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { parseDecimalInput } from '@/lib/money'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { BottomBar, PHONE_BUTTON, PHONE_FIELD, PHONE_LEAD, PHONE_TEXT, PhoneNotice, QuietRow } from './phone'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { dayInWords } from './days'
 import { answerReceipt, claimMoneyWords, readingNow, shownAmount, withdrawReceipt, type ExpenseReport } from './receipts'
 
@@ -153,7 +154,7 @@ export function ReceiptScreen({
     if (!report) return null
     if (report.status === 'approved') {
       if (!report.claim) return t('status_removed')
-      return claimMoneyWords(report.claim, t, (day) => dayInWords(day, locale))
+      return claimMoneyWords(report.claim, t, (day) => dayInWords(day, locale), todayIsoStockholm())
     }
     if (report.status === 'rejected') return t('status_rejected')
     if (report.status === 'withdrawn') return t('status_withdrawn')
