@@ -6,10 +6,14 @@ vi.mock('@/lib/auth/api-keys', () => ({ createServiceClientNoCookies: vi.fn(() =
 vi.mock('@/extensions/general/arcim-migration/lib/document-import-continuation', () => ({
   runDocumentImportContinuation: vi.fn(),
 }))
+vi.mock('@/extensions/general/arcim-migration/lib/vouchers-without-files', () => ({
+  countVouchersWithoutFiles: vi.fn(),
+}))
 import { GET, maxDuration } from '../route'
 import { extensionRegistry } from '@/lib/extensions/registry'
 import { verifyCronSecret } from '@/lib/auth/cron'
 import { runDocumentImportContinuation } from '@/extensions/general/arcim-migration/lib/document-import-continuation'
+import { countVouchersWithoutFiles } from '@/extensions/general/arcim-migration/lib/vouchers-without-files'
 
 const request = () => new Request('http://localhost/api/extensions/arcim-migration/document-import/cron')
 
@@ -17,6 +21,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(verifyCronSecret).mockReturnValue(null)
   vi.mocked(extensionRegistry.get).mockResolvedValue({ id: 'arcim-migration' } as never)
+  vi.mocked(countVouchersWithoutFiles).mockResolvedValue(0)
 })
 afterEach(() => vi.useRealTimers())
 
@@ -49,6 +54,13 @@ describe('underlag continuation cron (crm#1581)', () => {
       hardDeadline: start + 770_000,
     })
     expect(await response.json()).toEqual({ data: result })
+  })
+
+  it('carries the runs on even when the verifikat without files cannot be counted', async () => {
+    vi.mocked(countVouchersWithoutFiles).mockRejectedValue(new Error('statement timeout'))
+    vi.mocked(runDocumentImportContinuation).mockResolvedValue({} as never)
+    expect((await GET(request())).status).toBe(200)
+    expect(runDocumentImportContinuation).toHaveBeenCalledTimes(1)
   })
 
   it('surfaces a failure instead of an empty successful run', async () => {

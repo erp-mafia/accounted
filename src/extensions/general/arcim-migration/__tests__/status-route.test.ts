@@ -443,6 +443,16 @@ describe('GET /status: latest underlag run (crm#1410)', () => {
     expect(body.latestDocumentImport).toEqual({ ...STORED_RUN, stalled: false, continuesOnServer: false })
   })
 
+  it('says a finished run without the files on the verifikat needs the reconnect, and a missing licence does not', async () => {
+    const held = (reason: string) => ({ ...STORED_RUN, unreachableSources: [
+      { source: 'voucher_files', scope: 'connectfile', reason, providerMessage: null },
+    ] })
+    expect((await latestDocumentImport(held('permission'))).body.latestDocumentImport)
+      .toMatchObject({ complete: true, voucherFilesNeedReconnect: true })
+    expect((await latestDocumentImport(held('license'))).body.latestDocumentImport)
+      .not.toHaveProperty('voucherFilesNeedReconnect')
+  })
+
   it('answers null before any run, and for a value that is not a run', async () => {
     expect((await latestDocumentImport(null)).body.latestDocumentImport).toBeNull()
     expect((await latestDocumentImport({ linked: 3 })).body.latestDocumentImport).toBeNull()

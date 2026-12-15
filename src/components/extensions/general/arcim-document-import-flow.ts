@@ -1,6 +1,6 @@
 import { sleep } from '@/lib/utils'
 import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
-import { supportsUnderlagImport, type UnderlagImportProvider } from '@/lib/providers/underlag-import'
+import { supportsUnderlagImport, underlagRunAwaitsReconnect, type UnderlagImportProvider } from '@/lib/providers/underlag-import'
 import {
   documentImportRunStartedAfter,
   MAX_FAILED_SAMPLES,
@@ -984,6 +984,38 @@ export async function runArcimDocumentImportToCompletion(
     requestId: null,
     reconnectRequired: false,
   })
+}
+
+/**
+ * The latest run goes no further until the connection is made again: the
+ * provider refused it (B11), or the run finished without the files on the
+ * verifikat, which only the reconnect asks for access to. Fetching again
+ * would meet the same refusal.
+ */
+export function documentRunNeedsReconnect(run: DocumentImportRunStatus): boolean {
+  return underlagRunAwaitsReconnect(run) || run.voucherFilesNeedReconnect === true
+}
+
+/**
+ * What the reconnect on the connection's row goes on to once Fortnox answers,
+ * and the problem it shows if the login fails. After a run that finished
+ * without the files on the verifikat the files are fetched at once, as the
+ * row says: the person asked for exactly those, and a look would lead with
+ * the finished run. After a refused connection it looks for underlag first.
+ */
+export function documentRunReconnectPlan(run: DocumentImportRunStatus | null | undefined): {
+  resume: ArcimDocumentOAuthResumeAction
+  problem: ArcimDocumentImportProblem
+} {
+  const filesNeedAccess = run?.voucherFilesNeedReconnect === true
+  return {
+    resume: filesNeedAccess ? 'import' : 'discover',
+    problem: {
+      code: filesNeedAccess ? PROVIDER_DOCUMENT_SCOPES_REQUIRED : 'PROVIDER_AUTH_EXPIRED',
+      requestId: null,
+      reconnectRequired: true,
+    },
+  }
 }
 
 /**

@@ -182,6 +182,17 @@ export function migrationProgress(status: ProviderMigrationStatus): number {
   return Math.min(99, Math.floor(done / total * 100))
 }
 
+/**
+ * A finished job's records that are not in Accounted and were not skipped.
+ * needs_attention alone counts too many: a record that was imported and only
+ * lacks its verifikat link is flagged as well, and it did not fail.
+ */
+export function migrationRecordsNotImported(
+  count: Pick<MigrationResourceCounts, 'total' | 'imported' | 'skipped'>,
+): number {
+  return Math.max(0, count.total - count.imported - count.skipped)
+}
+
 export function migrationRetrySeconds(failures: number): number {
   return Math.min(900, 15 * 2 ** Math.min(Math.max(0, failures - 1), 6))
 }
