@@ -1511,6 +1511,14 @@ export const ticExtension: Extension = {
           }
 
           if (existing && existing.user_id === userId) {
+            // The account's own BankID: nothing to bind, but its roles may
+            // never have been stored (the read at the link failed, or the link
+            // is older than that read), and this identification can bring
+            // them. Claimed like any other, so a second tab with the same one
+            // gets the same answer and reads nothing.
+            if (await consumeBankIdSession(supabase, sessionId)) {
+              await refreshCompanyRoles(sessionId, userId, personalNumber, supabase)
+            }
             return settle(NextResponse.json({ data: { linked: true, alreadyLinked: true } }))
           }
 

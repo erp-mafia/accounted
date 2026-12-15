@@ -75,6 +75,8 @@ interface BankIdAuthProps {
    * primary zone; register and settings keep the quieter outline.
    */
   hero?: boolean
+  /** The words on the idle button, where the mode's own do not say why BankID is asked for. */
+  startLabel?: string
 }
 
 const API_BASE = '/api/extensions/ext/tic/bankid'
@@ -90,7 +92,7 @@ function isMobile(): boolean {
  * Handles QR code display (desktop) or app deep link (mobile),
  * polling, and result handling.
  */
-export function BankIdAuth({ mode, onComplete, hero = false }: BankIdAuthProps) {
+export function BankIdAuth({ mode, onComplete, hero = false, startLabel }: BankIdAuthProps) {
   const t = useTranslations('auth')
   const [status, setStatus] = useState<BankIdStatus>('idle')
   const [session, setSession] = useState<BankIdSession | null>(null)
@@ -608,7 +610,7 @@ export function BankIdAuth({ mode, onComplete, hero = false }: BankIdAuthProps) 
         {/* On the filled pill the logo must counter-invert: primary is dark in
             light mode (white logo) and light in dark mode (black logo). */}
         <BankIdIcon className={hero ? 'invert dark:invert-0' : undefined} />
-        {label}
+        {startLabel ?? label}
       </Button>
     )
   }

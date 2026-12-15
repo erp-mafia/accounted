@@ -839,7 +839,7 @@ export function ConnectionsSettingsContent() {
           })}
         {/* Connected here, in the row: Kivra and Billo have no settings page of their own. */}
         {offersBillo && <BilloRow {...digitalMailboxes.rowProps('billo')} Row={DigitalMailboxConnectionRow} connectVariant="outline" />}
-        {offersKivra && <KivraRow {...digitalMailboxes.rowProps('kivra')} Row={DigitalMailboxConnectionRow} connectVariant="outline" />}
+        {offersKivra && <KivraRow {...digitalMailboxes.rowProps('kivra')} Row={DigitalMailboxConnectionRow} connectVariant="outline" refusalInRow />}
       </SettingsGroup>
 
       {!isSandbox || hasStripe || hasShopify || hasWooCommerce || hasZettle || showCollections ? (
