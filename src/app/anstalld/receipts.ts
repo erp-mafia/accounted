@@ -29,7 +29,32 @@ export interface ExpenseReport {
   /** What the employee is asked about it, when the receipt does not say it. */
   question: EmployeeExpenseQuestion | null
   /** What an approved report was registered as, and whether it has been paid out; null when not approved, or removed since. */
-  claim: { amount_sek: number; expense_date: string; paid: boolean } | null
+  claim: {
+    amount_sek: number
+    expense_date: string
+    paid: boolean
+    /** The day it was paid out, when that is known. */
+    paid_date?: string | null
+    /** How it is scheduled while it is not paid: with a salary or by a bank payment, and the day. A plan the employer can still change. */
+    planned?: { with: 'salary' | 'bank'; date: string } | null
+  } | null
+}
+
+/**
+ * What the page says of an approved report's money: paid (and the day), how
+ * and when it is planned to be paid, or that it waits. One wording for the
+ * start page's list and the receipt's own screen.
+ */
+export function claimMoneyWords(
+  claim: NonNullable<ExpenseReport['claim']>,
+  t: (key: string, values?: Record<string, string>) => string,
+  dayOf: (iso: string) => string,
+): string {
+  if (claim.paid) return claim.paid_date ? t('status_paid_on', { day: dayOf(claim.paid_date) }) : t('status_paid')
+  if (claim.planned) {
+    return t(claim.planned.with === 'salary' ? 'status_planned_salary' : 'status_planned_bank', { day: dayOf(claim.planned.date) })
+  }
+  return t('status_approved_unpaid')
 }
 
 /** How long a new report is shown as being read, whatever the server says: a reading that never ends is not waited for. */

@@ -78,6 +78,7 @@ import { roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { ResolvedEmployment } from '@/lib/salary/employee-logins'
 import { withEmployeeNames } from '@/lib/salary/employee-names'
+import { withExpenseClaimPayoutState } from '@/lib/salary/expense-claim-payout-state'
 import { approvalWriteWindow, failedWriteOutcome } from '@/lib/salary/report-claim'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readSandboxFlag } from '@/lib/sandbox/guard'
@@ -124,7 +125,20 @@ export interface OwnEmployeeExpenseReport {
    * out. Null for a report that is not approved, and for an approved one
    * whose claim the employer has removed since.
    */
-  claim: { amount_sek: number; expense_date: string; paid: boolean } | null
+  claim: {
+    amount_sek: number
+    expense_date: string
+    paid: boolean
+    /** The day a paid claim was paid out; null when it is not paid, or the day could not be read. */
+    paid_date: string | null
+    /**
+     * How a claim that is not paid yet is scheduled: on a payslip (the
+     * salary run's payment day) or in a bank payment (the day the money
+     * leaves). Null: nothing is scheduled. A plan, which the employer can
+     * still change, never a promise.
+     */
+    planned: { with: 'salary' | 'bank'; date: string } | null
+  } | null
 }
 
 /**
@@ -390,15 +404,19 @@ export async function listOwnEmployeeExpenseReports(
   if (claimIds.length > 0) {
     const { data: claimRows, error: claimError } = await service
       .from('expense_claims')
-      .select('id, amount_sek, expense_date, status')
+      .select('id, amount_sek, expense_date, status, payout_batch_id')
       .eq('company_id', employment.companyId)
       .in('id', claimIds)
     if (claimError) return { ok: false, code: 'INTERNAL_ERROR' }
-    for (const claim of (claimRows ?? []) as Array<{ id: string; amount_sek: number | string; expense_date: string; status: string }>) {
+    const read = (claimRows ?? []) as ClaimOfReport[]
+    const payout = await payoutOfClaims(service, employment.companyId, read)
+    for (const claim of read) {
       claims.set(claim.id, {
         amount_sek: roundOre(Number(claim.amount_sek)),
         expense_date: claim.expense_date,
         paid: claim.status === 'paid',
+        paid_date: payout.paidDate.get(claim.id) ?? null,
+        planned: payout.planned.get(claim.id) ?? null,
       })
     }
   }
@@ -407,6 +425,61 @@ export async function listOwnEmployeeExpenseReports(
     ok: true,
     data: rows.map(({ expense_claim_id, ...row }) => ownReport(row, expense_claim_id ? (claims.get(expense_claim_id) ?? null) : null)),
   }
+}
+
+interface ClaimOfReport {
+  id: string
+  amount_sek: number | string
+  expense_date: string
+  status: string
+  payout_batch_id: string | null
+}
+
+/**
+ * When each claim was paid, and how each that is not paid yet is scheduled:
+ * the payout state every other reader of a claim asks
+ * (lib/salary/expense-claim-payout-state.ts), and the payout batch's own
+ * day. Told to the employee beside "approved", so they need not ask when the
+ * money comes. Best effort: a read that fails says nothing about any claim,
+ * and the page shows what it showed before.
+ */
+async function payoutOfClaims(
+  service: SupabaseClient,
+  companyId: string,
+  claims: ClaimOfReport[],
+): Promise<{
+  paidDate: Map<string, string>
+  planned: Map<string, NonNullable<NonNullable<OwnEmployeeExpenseReport['claim']>['planned']>>
+}> {
+  const paidDate = new Map<string, string>()
+  const planned = new Map<string, NonNullable<NonNullable<OwnEmployeeExpenseReport['claim']>['planned']>>()
+  try {
+    const batchIds = [...new Set(claims.map((claim) => claim.payout_batch_id).filter((id): id is string => id !== null))]
+    const [states, batches] = await Promise.all([
+      withExpenseClaimPayoutState(service, companyId, claims),
+      batchIds.length > 0
+        ? service.from('expense_payout_batches').select('id, payout_date').eq('company_id', companyId).in('id', batchIds)
+        : Promise.resolve({ data: [], error: null }),
+    ])
+    if (batches.error) throw batches.error
+    const dayOfBatch = new Map(((batches.data ?? []) as Array<{ id: string; payout_date: string }>).map((batch) => [batch.id, batch.payout_date]))
+    for (const claim of states) {
+      if (claim.status === 'paid') {
+        const day = claim.payout_batch_id ? dayOfBatch.get(claim.payout_batch_id) : undefined
+        if (day) paidDate.set(claim.id, day)
+      } else if (claim.salary_run) {
+        planned.set(claim.id, { with: 'salary', date: claim.salary_run.payment_date })
+      } else if (claim.bank_payment) {
+        planned.set(claim.id, { with: 'bank', date: claim.bank_payment.requested_execution_date })
+      }
+    }
+  } catch (err) {
+    log.warn('how the claims of expense reports are paid was not read: no day is shown', {
+      company_id: companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+  }
+  return { paidDate, planned }
 }
 
 /**
