@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { WebshopPayout } from '@/types'
-import { feeVatFitsRate, payoutDescription, payoutLine, payoutLines, planPayoutVoucher } from '../payouts'
+import { PAYMENT_FEED_PAYOUT_PLATFORMS, type WebshopPayout } from '@/types'
+import { feeVatFitsRate, payoutDescription, payoutLine, payoutLines, payoutProviderLabel, planPayoutVoucher } from '../payouts'
 
 /** Kustom's report of the route test: 1 250 sold, 300 returned, 12,50 fees and 3,13 VAT on them, 934,37 paid out. */
 const kustom: Pick<WebshopPayout, 'platform' | 'reference' | 'payout_date' | 'currency' | 'amount' | 'lines'> = {
@@ -116,5 +116,16 @@ describe('payoutDescription', () => {
   it('names the provider, the reference and the day', () => {
     expect(payoutDescription(kustom)).toBe('Utbetalning Kustom PAY123 2026-11-19')
     expect(payoutDescription({ platform: 'shopify', reference: null, payout_date: '2026-11-05' })).toBe('Utbetalning Shopify Payments 2026-11-05')
+  })
+
+  it("names every provider a payment feed's payout can carry", () => {
+    expect(PAYMENT_FEED_PAYOUT_PLATFORMS.map((platform) => payoutProviderLabel(platform))).toEqual([
+      'Kustom',
+      'Klarna',
+      'Svea',
+      'Nexi',
+      'SumUp',
+      'Walley',
+    ])
   })
 })
