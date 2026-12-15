@@ -981,6 +981,9 @@ export async function buildCategorizeMapping(
       if (typeof code !== 'string') throw err
       return refuse(code, { accountNumber: input.account_override }, {
         message: { sv: err instanceof Error ? err.message : String(err) },
+        // The agent door answers with the error itself: its English sentence
+        // and the call that makes the account bookable.
+        cause: err,
       })
     }
   }
