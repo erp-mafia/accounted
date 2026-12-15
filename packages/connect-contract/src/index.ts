@@ -3688,6 +3688,9 @@ export type PaymentFeedsOperation = keyof typeof PAYMENT_FEEDS_OPERATIONS
  * under another organisation number than the one `connect` named.
  * CONNECTOR_PAYMENT_FEEDS_ALREADY_CONNECTED: another company on this key
  * already holds the merchant.
+ * CONNECTOR_PAYMENT_FEEDS_MERCHANT_UNNAMED: the credentials work, but the
+ * provider names the merchant only on a payout and has made none yet; the
+ * company connects again after its first payout.
  * CONNECTOR_PAYMENT_FEEDS_RECONNECT_REQUIRED: the provider refuses the stored
  * credentials on a read and a person connects again.
  * CONNECTOR_PAYMENT_FEEDS_PROVIDER_ACCESS_DENIED: the credentials are valid
@@ -3701,6 +3704,7 @@ export const PAYMENT_FEEDS_ERROR_CODES = [
   'CONNECTOR_PAYMENT_FEEDS_CREDENTIALS_INVALID',
   'CONNECTOR_PAYMENT_FEEDS_COMPANY_MISMATCH',
   'CONNECTOR_PAYMENT_FEEDS_ALREADY_CONNECTED',
+  'CONNECTOR_PAYMENT_FEEDS_MERCHANT_UNNAMED',
   'CONNECTOR_PAYMENT_FEEDS_FEED_UNSUPPORTED',
   'CONNECTOR_PAYMENT_FEEDS_ACCOUNT_UNKNOWN',
   'CONNECTOR_PAYMENT_FEEDS_WINDOW_INVALID',
