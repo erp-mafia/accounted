@@ -149,6 +149,10 @@
       "schedule": "40 */2 * * *"
     },
     {
+      "path": "/api/extensions/skatteverket/declaration-reminders/cron",
+      "schedule": "15 6-9 * * *"
+    },
+    {
       "path": "/api/extensions/bolagsverket/arelle-validator/cron",
       "schedule": "8-59/15 * * * *"
     },
