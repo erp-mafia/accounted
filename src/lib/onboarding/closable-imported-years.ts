@@ -36,8 +36,9 @@ function endedYears<T extends ClosableYearInput>(periods: readonly T[], today: s
  * is the one the company has its own bokslut to make for, also once the next
  * year is recorded, so it joins them only when the imported books prove that
  * its bokslut was made in the previous system (latestEndedYearToProve).
- * Otherwise it is klarmarkerat on its own on the Bokslut page. The server
- * holds the same rule for this door (close-earlier-year.ts). Oldest first,
+ * Otherwise it is klarmarkerat on its own on the Bokslut page. These are the
+ * candidates by date; the server reads the books and answers which of them
+ * the press takes (yearsClosableTogether, close-earlier-year.ts). Oldest first,
  * which is the order closing must run in: a later year closed while an
  * earlier one stays open reads as a gap.
  */

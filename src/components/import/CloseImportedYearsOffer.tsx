@@ -16,12 +16,13 @@ import { closableImportedYears, closeYearsInOrder, latestEndedYearToProve } from
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { cn } from '@/lib/utils'
 
-/** The server's answer for the latest ended year; anything but a yes leaves the year out. */
-async function readOffered(url: string): Promise<boolean> {
-  const res = await fetch(url)
-  if (!res.ok) return false
+/** The years the server lets one press close; no answer offers none. */
+async function readClosableYears(): Promise<string[]> {
+  const res = await fetch('/api/bookkeeping/fiscal-periods/closable-earlier-years')
+  if (!res.ok) return []
   const body = await res.json()
-  return body?.data?.offered === true
+  const ids = body?.data?.fiscal_period_ids
+  return Array.isArray(ids) ? ids : []
 }
 
 /**
@@ -33,10 +34,11 @@ async function readOffered(url: string): Promise<boolean> {
  *
  * Reuses the existing klarmarkera path (close-external, the same route the
  * Årsbokslut page calls) one year at a time, oldest first, and stops at the
- * first refusal. The latest ended year is among them only when the server
- * answers that the books prove it was closed in the previous system, and the
- * server holds the close to the same rule. Renders nothing when no earlier
- * year is still open.
+ * first refusal. The server reads the books and answers which years are among
+ * them (yearsClosableTogether): never one with a result booked here, and the
+ * latest ended year only when it is proven closed in the previous system. It
+ * holds the close to the same rule. Renders nothing when no earlier year is
+ * still open.
  *
  * For a VAT-registered company it also links to marking the earlier moms
  * periods as filed: the Moms page opens its dialog for that, and the person
@@ -57,26 +59,28 @@ export function CloseImportedYearsOffer({
 }) {
   const t = useTranslations('import')
   const { toast } = useToast()
-  const { role } = useCompany()
+  const { company, role } = useCompany()
   const { dialogProps, confirm } = useDestructiveConfirm()
   const { periods, refresh } = useFiscalPeriods()
   const { settings } = useCompanySettings()
   const [running, setRunning] = useState(false)
 
   const today = todayIsoStockholm()
-  const earlier = useMemo(() => closableImportedYears(periods, today), [periods, today])
-  const latest = useMemo(() => latestEndedYearToProve(periods, today), [periods, today])
-  // Asked only when the offer would be shown with the year in it.
-  const askAbout = role !== 'member' && earlier.length + 1 >= minYears ? latest : null
-  const { data: latestOffered, isLoading } = useSWR(
-    askAbout ? `/api/bookkeeping/fiscal-periods/${askAbout.id}/close-external` : null,
-    readOffered,
-    // A request that failed has no answer, which leaves the year out too.
+  // The years that can be in the offer by their dates, oldest first.
+  const candidates = useMemo(() => {
+    const latest = latestEndedYearToProve(periods, today)
+    return [...closableImportedYears(periods, today), ...(latest ? [latest] : [])]
+  }, [periods, today])
+  // Asked only when there are years enough to offer, and again when they change.
+  const asks = role !== 'member' && candidates.length > 0 && candidates.length >= minYears
+  const { data: closableIds } = useSWR(
+    asks ? ['closable-earlier-years', company?.id, candidates.map((p) => p.id).join()] : null,
+    readClosableYears,
     { revalidateOnFocus: false, shouldRetryOnError: false },
   )
-  const targets = askAbout && latestOffered ? [...earlier, askAbout] : earlier
+  const targets = asks ? candidates.filter((p) => closableIds?.includes(p.id)) : []
 
-  if (role === 'member' || isLoading || targets.length < minYears) return null
+  if (targets.length === 0 || targets.length < minYears) return null
 
   const names = targets.map((p) => p.name).join(', ')
 

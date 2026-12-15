@@ -26,16 +26,18 @@ vi.mock('@/lib/core/bookkeeping/period-service', () => ({
   assertPeriodExternallyClosable: vi.fn(),
 }))
 
-// The proof for the latest ended year (closed-in-previous-system.ts, tested there).
+// What the books say about the years (closed-in-previous-system.ts, tested there).
 const provenMock = vi.fn()
+const ownResultMock = vi.fn()
 vi.mock('@/lib/onboarding/closed-in-previous-system', () => ({
   closedInPreviousSystem: (...args: unknown[]) => provenMock(...args),
+  yearsWithOwnResult: (...args: unknown[]) => ownResultMock(...args),
 }))
 
 import { assertPeriodExternallyClosable, markPeriodClosedExternally } from '@/lib/core/bookkeeping/period-service'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { userFacing } from '@/lib/errors/user-facing'
-import { GET, POST } from '../route'
+import { POST } from '../route'
 
 const mockMark = vi.mocked(markPeriodClosedExternally)
 const mockAssert = vi.mocked(assertPeriodExternallyClosable)
@@ -137,6 +139,7 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/close-external?earlier_years
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2027-01-15T09:00:00Z'))
     provenMock.mockResolvedValue(false)
+    ownResultMock.mockResolvedValue(new Set())
   })
   afterEach(() => {
     vi.useRealTimers()
@@ -150,11 +153,24 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/close-external?earlier_years
     expect(mockMark).toHaveBeenCalledWith(expect.anything(), 'company-1', 'user-1', 'fy-2025')
   })
 
-  it('asks for no proof of an earlier year', async () => {
+  // 2024 imported to June and kept here from July, with no bokslut made.
+  it('refuses an earlier year with a result booked here, and closes nothing', async () => {
+    ownResultMock.mockResolvedValue(new Set(['fy-2024']))
+    signedInWith({ data: years }, { data: year(2024) })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await press('fy-2024'))
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('FISCAL_PERIOD_CLOSE_EXTERNAL_NOT_EARLIER_YEAR')
+    expect(ownResultMock).toHaveBeenCalledWith(expect.anything(), 'company-1', ['fy-2024'])
+    expect(mockMark).not.toHaveBeenCalled()
+  })
+
+  it('closes nothing when it cannot read whether an earlier year was kept here', async () => {
+    ownResultMock.mockRejectedValue(new Error('timeout'))
     signedInWith({ data: years })
-    mockMark.mockResolvedValue(year(2024, { is_closed: true, closed_externally: true }) as never)
-    expect((await press('fy-2024')).status).toBe(200)
-    expect(provenMock).not.toHaveBeenCalled()
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await press('fy-2024'))
+    expect(status).toBe(503)
+    expect(body.error.code).toBe('FISCAL_PERIOD_CLOSE_EXTERNAL_CHECK_FAILED')
+    expect(mockMark).not.toHaveBeenCalled()
   })
 
   // 2024 and 2025 imported with their bokslut during 2026.
@@ -183,7 +199,7 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/close-external?earlier_years
     const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(await press('fy-2026'))
     expect(status).toBe(409)
     expect(body.error.code).toBe('FISCAL_PERIOD_CLOSE_EXTERNAL_NOT_EARLIER_YEAR')
-    expect(body.error.message).toMatch(/senast avslutade/)
+    expect(body.error.message).toMatch(/visar inte att bokslutet är gjort/)
     expect(mockMark).not.toHaveBeenCalled()
   })
 
@@ -214,68 +230,5 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/close-external?earlier_years
     const res = await POST(createMockRequest('/x', { method: 'POST' }), { params: Promise.resolve({ id: 'fy-2026' }) })
     expect(res.status).toBe(200)
     expect(mockMark).toHaveBeenCalledWith(expect.anything(), 'company-1', 'user-1', 'fy-2026')
-  })
-})
-
-// What the offer asks before it lists the latest ended year.
-describe('GET /api/bookkeeping/fiscal-periods/[id]/close-external', () => {
-  const year = (n: number) => ({
-    id: `fy-${n}`,
-    name: `Räkenskapsår ${n}`,
-    period_start: `${n}-01-01`,
-    period_end: `${n}-12-31`,
-    is_closed: false,
-    closed_externally: false,
-    locked_at: null,
-  })
-  const ask = async (id: string, result: { data?: unknown; error?: unknown }) => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue(result)
-    requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase, error: null })
-    return parseJsonResponse<{ data?: { offered: boolean }; error?: { code: string } }>(
-      await GET(createMockRequest('/x'), { params: Promise.resolve({ id }) }),
-    )
-  }
-
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(new Date('2027-01-15T09:00:00Z'))
-  })
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
-  it('returns 401 when not authenticated', async () => {
-    requireAuthMock.mockResolvedValue({
-      user: null,
-      supabase: {},
-      error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }),
-    })
-    expect((await GET(createMockRequest('/x'), { params: Promise.resolve({ id: 'fy-2026' }) })).status).toBe(401)
-  })
-
-  it.each([true, false])('answers the proof for the latest ended year (%s)', async (proven) => {
-    provenMock.mockResolvedValue(proven)
-    const { status, body } = await ask('fy-2026', { data: [year(2025), year(2026), year(2027)] })
-    expect(status).toBe(200)
-    expect(body.data).toEqual({ offered: proven })
-  })
-
-  it('answers no when the proof could not be read', async () => {
-    provenMock.mockRejectedValue(new Error('timeout'))
-    const { body } = await ask('fy-2026', { data: [year(2025), year(2026), year(2027)] })
-    expect(body.data).toEqual({ offered: false })
-  })
-
-  it('answers no, without reading the proof, for the running year', async () => {
-    const { body } = await ask('fy-2027', { data: [year(2025), year(2026), year(2027)] })
-    expect(body.data).toEqual({ offered: false })
-    expect(provenMock).not.toHaveBeenCalled()
-  })
-
-  it('answers 404 for a year of another company', async () => {
-    const { status, body } = await ask('fy-other', { data: [year(2026), year(2027)] })
-    expect(status).toBe(404)
-    expect(body.error?.code).toBe('PERIOD_NOT_FOUND')
   })
 })

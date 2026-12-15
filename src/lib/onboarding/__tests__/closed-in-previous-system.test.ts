@@ -2,12 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 
 const accountLinesMock = vi.fn()
+const entryLinesMock = vi.fn()
 vi.mock('@/lib/bookkeeping/entry-lines', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bookkeeping/entry-lines')>()),
   fetchEntriesWithAccountLines: (...args: unknown[]) => accountLinesMock(...args),
+  fetchEntryLines: (...args: unknown[]) => entryLinesMock(...args),
 }))
 
-import { closedInPreviousSystem } from '../closed-in-previous-system'
+import { closedInPreviousSystem, yearsWithOwnResult } from '../closed-in-previous-system'
 
 const { supabase, enqueueMany, reset, findCalls } = createQueuedMockSupabase()
 const YEAR = { id: 'fy-2025', period_start: '2025-01-01', period_end: '2025-12-31' }
@@ -82,5 +84,45 @@ describe('closedInPreviousSystem', () => {
     enqueueMany([NONE, NONE])
     accountLinesMock.mockRejectedValue(new Error('rpc timeout'))
     await expect(ask()).rejects.toThrow(/rpc timeout/)
+  })
+})
+
+describe('yearsWithOwnResult', () => {
+  it('names the years with a verifikat made here on a result account, in one read over them all', async () => {
+    entryLinesMock.mockResolvedValue([
+      { journal_entries: { fiscal_period_id: 'fy-2024' } },
+      { journal_entries: { fiscal_period_id: 'fy-2024' } },
+    ])
+    expect([...(await yearsWithOwnResult(supabase as never, 'company-1', ['fy-2023', 'fy-2024']))]).toEqual(['fy-2024'])
+    expect(entryLinesMock).toHaveBeenCalledTimes(1)
+
+    // What it asks for: verifikat made here, on classes 3-8.
+    const options = entryLinesMock.mock.calls[0][0] as {
+      filterEntries: (q: unknown) => unknown
+      filterLines: (q: unknown) => unknown
+    }
+    const asked: unknown[][] = []
+    const query: Record<string, unknown> = {}
+    for (const method of ['eq', 'in', 'not', 'gte', 'lt']) {
+      query[method] = (...args: unknown[]) => {
+        asked.push([method, ...args])
+        return query
+      }
+    }
+    options.filterEntries(query)
+    options.filterLines(query)
+    expect(asked).toEqual([
+      ['eq', 'company_id', 'company-1'],
+      ['in', 'fiscal_period_id', ['fy-2023', 'fy-2024']],
+      ['in', 'status', ['posted', 'reversed']],
+      ['not', 'source_type', 'in', '("import","opening_balance")'],
+      ['gte', 'account_number', '3'],
+      ['lt', 'account_number', '9'],
+    ])
+  })
+
+  it('reads nothing without a year to ask about', async () => {
+    expect((await yearsWithOwnResult(supabase as never, 'company-1', [])).size).toBe(0)
+    expect(entryLinesMock).not.toHaveBeenCalled()
   })
 })

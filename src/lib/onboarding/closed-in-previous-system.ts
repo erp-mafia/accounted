@@ -1,11 +1,40 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ARETS_RESULTAT_CLOSING_ACCOUNT } from '@/lib/bookkeeping/bas-data/result-accounts'
-import { fetchEntriesWithAccountLines } from '@/lib/bookkeeping/entry-lines'
+import { fetchEntriesWithAccountLines, fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { IMPORTED_ENTRIES, mailedFilesOnly } from '@/lib/bookkeeping/imported-entries'
 import { isZeroOre } from '@/lib/money'
 
 /** What a year holds besides verifikat made here: the imported ones and its opening balance. */
 const NOT_MADE_HERE = '("import","opening_balance")'
+
+/**
+ * Which of `yearIds` hold a verifikat made in Accounted on a result account
+ * (BAS class 3-8): years kept here at least in part, whose result the
+ * previous system's bokslut cannot have closed. One read over all the years,
+ * which finds no verifikat at all for years that are only imported. Throws on
+ * a failed read.
+ */
+export async function yearsWithOwnResult(
+  supabase: SupabaseClient,
+  companyId: string,
+  yearIds: readonly string[],
+): Promise<ReadonlySet<string>> {
+  if (yearIds.length === 0) return new Set()
+  const lines = await fetchEntryLines<{ journal_entries: { fiscal_period_id: string } }>({
+    supabase,
+    entryColumns: 'fiscal_period_id',
+    lineColumns: 'account_number',
+    filterEntries: (query: EntryLinesQuery) =>
+      query
+        .eq('company_id', companyId)
+        .in('fiscal_period_id', [...yearIds])
+        .in('status', ['posted', 'reversed'])
+        .not('source_type', 'in', NOT_MADE_HERE),
+    // Account numbers are strings: classes 3-8 sort from '3' up to '9'.
+    filterLines: (query: EntryLinesQuery) => query.gte('account_number', '3').lt('account_number', '9'),
+  })
+  return new Set(lines.map((line) => line.journal_entries.fiscal_period_id))
+}
 
 /**
  * Whether the books prove that the year was closed in the previous system:
