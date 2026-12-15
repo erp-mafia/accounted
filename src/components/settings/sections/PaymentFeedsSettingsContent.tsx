@@ -239,7 +239,8 @@ function ConnectionSettings({
   const fetchToast = usePaymentFeedFetchToast()
   const errorLocale = useLocale() as ErrorLocale
   const { toast } = useToast()
-  const { cashAccounts } = useCashAccounts({ enabledOnly: true })
+  // Every account, the switched-off ones too: a choice made earlier is named even when it can no longer be made.
+  const { cashAccounts } = useCashAccounts()
   const [draft, setDraft] = useState<PaymentFeedSettingsJson>(connection.resolved_settings)
   const [saving, setSaving] = useState(false)
   const [fetching, setFetching] = useState(false)
@@ -364,7 +365,17 @@ function ConnectionSettings({
               { accounts: draft.accounts, ref: account.ref },
             )
             // The reference list reads every column of a cash account, the provider mark included.
-            const options = cashAccounts.filter((cash) => feedCashAccountRefusal(cash, account.currency) === null && !taken.has(cash.id))
+            const options = cashAccounts.filter(
+              (cash) => cash.enabled && feedCashAccountRefusal(cash, account.currency) === null && !taken.has(cash.id),
+            )
+            const labelOf = (cash: { ledger_account: string; name: string | null }) => (cash.name ? `${cash.ledger_account} ${cash.name}` : cash.ledger_account)
+            // The account chosen for the balance can no longer take its rows
+            // (a bank connection feeds it now, it was switched off, it is
+            // gone): the run reads nothing onto it. Shown as the choice it is,
+            // with what to do, instead of an empty picker over a stored choice.
+            const chosenId = entry?.cash_account_id ?? null
+            const unusable = chosenId !== null && !options.some((cash) => cash.id === chosenId)
+            const chosen = unusable ? cashAccounts.find((cash) => cash.id === chosenId) : undefined
             const selectId = `payment-feed-account-${connection.id}-${account.ref}`
             const dateId = `payment-feed-from-${connection.id}-${account.ref}`
             return (
@@ -382,13 +393,22 @@ function ConnectionSettings({
                     onChange={(e) => setAccount(account.ref, { cash_account_id: e.target.value === '' ? null : e.target.value })}
                   >
                     <option value="">{t('account_none')}</option>
+                    {unusable && chosenId !== null ? (
+                      <option value={chosenId} disabled>
+                        {chosen ? labelOf(chosen) : t('account_unusable_option')}
+                      </option>
+                    ) : null}
                     {options.map((cash) => (
                       <option key={cash.id} value={cash.id}>
-                        {cash.name ? `${cash.ledger_account} ${cash.name}` : cash.ledger_account}
+                        {labelOf(cash)}
                       </option>
                     ))}
                   </SettingsSelect>
-                  {options.length === 0 ? <SettingsRowNote>{t('account_no_match', { currency: account.currency })}</SettingsRowNote> : null}
+                  {unusable ? (
+                    <SettingsRowNote className="text-attn">{t('account_unusable')}</SettingsRowNote>
+                  ) : options.length === 0 ? (
+                    <SettingsRowNote>{t('account_no_match', { currency: account.currency })}</SettingsRowNote>
+                  ) : null}
                 </SettingsRow>
                 {entry?.cash_account_id ? (
                   <SettingsRow label={t('sync_from_label', { name: accountName(account) })} htmlFor={dateId} help={t('first_day_help')} align="baseline">

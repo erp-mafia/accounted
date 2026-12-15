@@ -125,6 +125,12 @@ const SETTLEMENT_REPORT_PLATFORM: PaymentFeedPayoutPlatform = 'kustom'
 export const PAYMENT_FEED_STORE_FAILED = 'PAYMENT_FEED_STORE_FAILED'
 /** No member of the company is left to own the rows the feed stores. */
 export const PAYMENT_FEED_NO_OWNER = 'PAYMENT_FEED_NO_OWNER'
+/**
+ * A balance has a cash account chosen that can no longer take its rows (gone,
+ * or one the settings would refuse today). That balance is not read until a
+ * person picks another; everything else is.
+ */
+export const PAYMENT_FEED_CASH_ACCOUNT_UNUSABLE = 'PAYMENT_FEED_CASH_ACCOUNT_UNUSABLE'
 /** The reader refused a settlement report. Its payout is stored; the report is tried again once a day. */
 export const PAYMENT_FEED_REPORT_REFUSED = 'PAYMENT_FEED_REPORT_REFUSED'
 /** A window is still unfinished after MAX_RESUMED_RUNS runs went on with it. The reading goes on; the connection shows it. */
@@ -348,7 +354,7 @@ export interface PaymentFeedSyncResult {
     accounts: number
     /** Balances left alone: no cash account chosen. */
     unmapped: number
-    /** Balances whose cash account is gone, another company's, or one the settings would refuse today. */
+    /** Balances whose cash account is gone, another company's, or one the settings would refuse today: not read, and the run ends needing a person. */
     unreadable: number
     imported: number
     duplicates: number
@@ -928,6 +934,8 @@ export async function syncPaymentFeedConnection(
     cursors.open = cursors.open.filter((entry) => units.some((unit) => sameUnit(unit, entry)))
     cursors.pending = cursors.pending.filter((entry) => units.some((unit) => unit.feed === 'transactions' && unit.ref === entry.ref))
     cursors.stopped_in = run.stoppedIn
+    // A balance that is silently no longer read is a balance that drifts: said on the connection until a person picks another account.
+    if (result.transactions.unreadable > 0) notes.push({ health: 'action_required', code: PAYMENT_FEED_CASH_ACCOUNT_UNUSABLE })
     if (cursors.open.some((entry) => entry.resumed >= MAX_RESUMED_RUNS)) {
       notes.push({ health: 'degraded', code: PAYMENT_FEED_WINDOW_UNFINISHED })
     }
@@ -962,7 +970,9 @@ export async function syncPaymentFeedConnection(
     result.attention = note
     // Said once, on the turn, not on every run after it.
     if (connection.health_code !== note.code) {
-      log.warn('payment feed connection needs a look', { connectionId, companyId, health: note.health, code: note.code })
+      const turn = { connectionId, companyId, health: note.health, code: note.code }
+      if (note.health === 'action_required') log.error('payment feed connection needs action; part of it is no longer read', turn)
+      else log.warn('payment feed connection needs a look', turn)
     }
   }
   if (failure) {

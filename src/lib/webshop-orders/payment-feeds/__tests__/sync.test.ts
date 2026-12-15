@@ -346,6 +346,58 @@ describe('transactions', () => {
     expect(result).toMatchObject({ status: 'synced', transactions: { accounts: 0, unmapped: 1, unreadable: 2 } })
   })
 
+  it('needs a person when a chosen account can no longer take the rows, reads everything else, and is healthy again once another is chosen', async () => {
+    stored().provider = 'kustom'
+    stored().feeds = ['transactions', 'payouts']
+    stored().accounts = [
+      { ref: 'acc-sek', currency: 'SEK', name: null },
+      { ref: 'acc-eur', currency: 'EUR', name: null },
+    ]
+    stored().settings = {
+      accounts: [
+        { ref: 'acc-sek', cash_account_id: CASH_SEK, sync_from: '2026-12-01' },
+        { ref: 'acc-eur', cash_account_id: CASH_EUR, sync_from: '2026-12-01' },
+      ],
+      payouts_from: '2026-12-01',
+    }
+    // A bank connection has come to feed the account chosen for the SEK balance.
+    db.tables.cash_accounts[0].bank_connection_id = 'bank-connection-1'
+    const answer = (call: Call) =>
+      call.path === '/payouts'
+        ? payoutsAnswer([feedPayout()])
+        : json({ accountRef: 'acc-eur', transactions: [], rawPages: [], skippedPending: 0, more: false, nextCursor: null, fetchedAt: SERVER_TIME })
+    const first = connect(answer)
+    const result = await run(first.deps)
+    expect(first.calls.map((call) => call.body.accountRef ?? call.path)).toEqual(['acc-eur', '/payouts'])
+    expect(result).toMatchObject({
+      status: 'synced',
+      attention: { health: 'action_required', code: 'PAYMENT_FEED_CASH_ACCOUNT_UNUSABLE' },
+      transactions: { accounts: 1, unreadable: 1 },
+      payouts: { stored: 1 },
+    })
+    expect(stored()).toMatchObject({
+      status: 'active',
+      health: 'action_required',
+      health_code: 'PAYMENT_FEED_CASH_ACCOUNT_UNUSABLE',
+      failures_in_row: 0,
+      // Read at its usual pace meanwhile: nothing failed.
+      next_run_at: new Date(NOW.getTime() + 6 * 60 * 60 * 1000).toISOString(),
+    })
+    const errors = (log as unknown as { error: { mock: { calls: unknown[][] } } }).error.mock.calls
+    expect(errors).toEqual([[expect.stringContaining('needs action'), expect.objectContaining({ code: 'PAYMENT_FEED_CASH_ACCOUNT_UNUSABLE' })]])
+
+    // Said once, not by every run after it.
+    stored().lease_until = new Date(0).toISOString()
+    await run(connect(answer).deps)
+    expect(errors).toHaveLength(1)
+
+    stored().lease_until = new Date(0).toISOString()
+    db.tables.cash_accounts[0].bank_connection_id = null
+    const healed = await run(connect((call) => (call.path === '/payouts' ? payoutsAnswer([]) : transactionsAnswer([]))).deps)
+    expect(healed.attention).toBeUndefined()
+    expect(stored()).toMatchObject({ health: 'ok', health_code: null })
+  })
+
   it.each([
     ['a bank connection has come to feed', { bank_connection_id: 'bank-connection-1' }],
     ['has become a company card', { kind: 'card' }],
@@ -356,7 +408,12 @@ describe('transactions', () => {
     const result = await run(deps)
     expect(calls).toEqual([])
     expect(ingested).toEqual([])
-    expect(result).toMatchObject({ status: 'synced', transactions: { accounts: 0, unreadable: 1 } })
+    expect(result).toMatchObject({
+      status: 'synced',
+      attention: { health: 'action_required', code: 'PAYMENT_FEED_CASH_ACCOUNT_UNUSABLE' },
+      transactions: { accounts: 0, unreadable: 1 },
+    })
+    expect(stored()).toMatchObject({ health: 'action_required', health_code: 'PAYMENT_FEED_CASH_ACCOUNT_UNUSABLE' })
   })
 
   it('never inserts a row in another currency than the cash account', async () => {
