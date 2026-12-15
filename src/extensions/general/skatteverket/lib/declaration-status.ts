@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createExtensionContext } from '@/lib/extensions/context-factory'
 import type {
+  SkvUnreadView,
   SkvVatDeclarationStatusInput,
   SkvVatDeclarationStatusResult,
 } from '@/lib/skatteverket/declaration-status'
@@ -36,6 +37,12 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
  * return `{ ok: false, code, http_status, error }` with structured codes so
  * the v1 route maps them deterministically;
  * unexpected errors are thrown and handled by the route wrapper.
+ *
+ * With state 'both' the filing is read first. When it is on file and the
+ * beslut read then fails in a known way, the filing is still answered, with
+ * `decidedUnread` naming what is missing. With nothing on file the whole read
+ * fails as before: both parts empty is the answer for a period Skatteverket
+ * has nothing on, and an unread beslut cannot say that.
  */
 export async function fetchVatDeclarationStatus(
   supabase: SupabaseClient,
@@ -102,15 +109,28 @@ export async function fetchVatDeclarationStatus(
 
     let submitted: unknown = null
     let decided: unknown = null
+    let decidedUnread: SkvUnreadView | null = null
     if (state === 'submitted' || state === 'both') {
       const result = await fetchView('inlamnat')
       if (!result.ok) return result.failure
       submitted = result.body
     }
     if (state === 'decided' || state === 'both') {
-      const result = await fetchView('beslutat')
-      if (!result.ok) return result.failure
-      decided = result.body
+      let result: DeclarationViewFetch
+      try {
+        result = await fetchView('beslutat')
+      } catch (err) {
+        const failure = knownReadFailure(err, ctx.log)
+        if (!failure) throw err
+        result = { ok: false, failure }
+      }
+      if (result.ok) {
+        decided = result.body
+      } else if (vatDeclarationOnFile(submitted, null)) {
+        decidedUnread = { code: result.failure.code, error: result.failure.error }
+      } else {
+        return result.failure
+      }
     }
 
     // A declaration this app locked for signing rides along with its lock, as
@@ -131,24 +151,38 @@ export async function fetchVatDeclarationStatus(
       }
     }
 
-    return { ok: true, redovisare, redovisningsperiod, submitted, decided, ...(lock ? { lock } : {}) }
+    return {
+      ok: true, redovisare, redovisningsperiod, submitted, decided,
+      ...(decidedUnread ? { decidedUnread } : {}),
+      ...(lock ? { lock } : {}),
+    }
   } catch (err) {
-    if (err instanceof SkatteverketAuthError) {
-      const mapped = skvAuthCodeToStructured(err.code)
-      return { ok: false, code: mapped.code, http_status: mapped.httpStatus, error: err.message }
-    }
-    // No answer from Skatteverket (the transport's timeout, or no connection)
-    // is a failure with a code, like the ones above: thrown, it reached an
-    // agent as UNKNOWN_ERROR and the v1 route as a 500.
-    if (skvUnreachable(err)) {
-      ctx.log.warn('skv declaration-status: no answer from Skatteverket', {
-        cause: err.cause instanceof Error ? err.cause.message : String(err.cause),
-      })
-      const answer = skvUnavailableAnswer()
-      return { ok: false, code: answer.code, http_status: answer.httpStatus, error: answer.messageSv }
-    }
+    const failure = knownReadFailure(err, ctx.log)
+    if (failure) return failure
     throw err
   }
+}
+
+/** A thrown read failure this service answers with a structured code; null for any other error. */
+function knownReadFailure(
+  err: unknown,
+  log: { warn: (message: string, ...rest: unknown[]) => void },
+): Extract<SkvVatDeclarationStatusResult, { ok: false }> | null {
+  if (err instanceof SkatteverketAuthError) {
+    const mapped = skvAuthCodeToStructured(err.code)
+    return { ok: false, code: mapped.code, http_status: mapped.httpStatus, error: err.message }
+  }
+  // No answer from Skatteverket (the transport's timeout, or no connection)
+  // is a failure with a code, like the ones above: thrown, it reached an
+  // agent as UNKNOWN_ERROR and the v1 route as a 500.
+  if (skvUnreachable(err)) {
+    log.warn('skv declaration-status: no answer from Skatteverket', {
+      cause: err.cause instanceof Error ? err.cause.message : String(err.cause),
+    })
+    const answer = skvUnavailableAnswer()
+    return { ok: false, code: answer.code, http_status: answer.httpStatus, error: answer.messageSv }
+  }
+  return null
 }
 
 /**

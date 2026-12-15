@@ -5,7 +5,7 @@ import {
   CONNECTOR_UPSTREAM_AUTH_HEADER,
   CONNECTOR_UPSTREAM_CONTENT_TYPE_HEADER,
 } from '@/lib/connect/instance/upstreams'
-import { connectorHeaders } from '@/lib/connect/instance/connector-fetch'
+import { connectorHeaders, parseRetryAfterSeconds } from '@/lib/connect/instance/connector-fetch'
 import { requireHttpsUrl } from '@/lib/http/require-https'
 import { isTimeoutError } from '@/lib/http/fetch-with-timeout'
 import { getErrorEntry, type StructuredErrorRemediation } from '@/lib/errors/structured-errors'
@@ -93,6 +93,12 @@ interface SkvCallTrace {
   status: number | null
   correlationId: string | null
   requestSizeBytes: number | null
+  /**
+   * Set when Skatteverket itself throttled the call (429), with the wait its
+   * Retry-After names in seconds, if any. A limit of the connector in between
+   * never sets it: its daily cap is not over in a second.
+   */
+  throttled?: { retryAfterSeconds: number | null }
   /**
    * The stored personal token the call went out with (user mode). Every
    * verdict about the call names it, so a flag or a delete it leads to acts
@@ -255,6 +261,11 @@ const TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000 // Refresh 5 min before expiry
 // a request may leave this process.
 let nextRequestSlotAt = 0
 const MIN_REQUEST_INTERVAL_MS = 250 // 1000ms / 4 = 250ms
+
+/** Test hook: forget the reserved slots (a test on a fake clock leaves them ahead of the real one). */
+export function resetSendSlotsForTests(): void {
+  nextRequestSlotAt = 0
+}
 
 function getApiBaseUrl(): string {
   return process.env.SKATTEVERKET_API_BASE_URL || DEFAULT_API_BASE_URL
@@ -727,11 +738,34 @@ export interface SkvRequestOptions {
   clientSoftware?: string
 }
 
+/** The longest a throttled read waits before it is sent again. */
+const THROTTLE_RETRY_MAX_WAIT_MS = 2_000
+
+/**
+ * How long a read Skatteverket throttled waits before it is sent once more:
+ * the wait Retry-After names, or a second to a second and a half when it names
+ * none (spread, so reads throttled together do not come back together). Null
+ * when Skatteverket asks for longer than THROTTLE_RETRY_MAX_WAIT_MS: an
+ * earlier try would be refused too, so the caller is told at once.
+ */
+function throttleRetryWaitMs(retryAfterSeconds: number | null): number | null {
+  if (retryAfterSeconds === null || retryAfterSeconds <= 0) return 1_000 + Math.floor(Math.random() * 500)
+  const askedMs = retryAfterSeconds * 1_000
+  return askedMs <= THROTTLE_RETRY_MAX_WAIT_MS ? askedMs : null
+}
+
 /**
  * Make an authenticated request to the Skatteverket API and write exactly one
  * row to skatteverket_api_audit_log for it (product decision D4: every
  * outbound call, reads included). The audit is a required argument so no
  * call site can skip it, and no route writes its own row on top.
+ *
+ * A GET that Skatteverket throttles (429) is sent once more after a short
+ * wait (throttleRetryWaitMs), through the rate limiter like any call: two
+ * outbound calls, two rows. Skatteverket counts every caller behind one
+ * client id, and this process's limiter knows only its own, so a burst gets
+ * through now and then and is over within a second. A write (POST, PUT,
+ * DELETE) is never sent twice.
  *
  * Outcome, recorded once the call has left:
  *   - a response in 2xx (or in audit.okStatuses)   -> 'ok' (see skvStatusOf / expectJson)
@@ -749,26 +783,34 @@ export async function skvRequestWithAuth(
   body?: unknown,
   options?: SkvRequestOptions
 ): Promise<Response> {
-  const trace: SkvCallTrace = { sent: false, status: null, correlationId: null, requestSizeBytes: null }
-  let response: Response
-  try {
-    response = await sendSkvRequest(auth, method, path, body, options, trace)
-  } catch (err) {
-    // A user-mode verdict names the stored token it is about: whose it is (a
-    // company can hold one row per connected member), and which version, so
-    // a caller that flags the connection flags that row only while it is
-    // still that token. A refresh verdict names the token it refreshed; a
-    // verdict on the call (a 401 SESSION_EXPIRED, MISSING_SCOPE, the
-    // connector's NOT_OWNED for a token rotated away) the one it called with.
-    if (auth.mode === 'user' && err instanceof SkatteverketAuthError) {
-      err.tokenRow = { userId: auth.userId, version: err.tokenRow?.version ?? trace.tokenVersion }
+  for (let retried = false; ; retried = true) {
+    const trace: SkvCallTrace = { sent: false, status: null, correlationId: null, requestSizeBytes: null }
+    let response: Response
+    try {
+      response = await sendSkvRequest(auth, method, path, body, options, trace)
+    } catch (err) {
+      // A user-mode verdict names the stored token it is about: whose it is (a
+      // company can hold one row per connected member), and which version, so
+      // a caller that flags the connection flags that row only while it is
+      // still that token. A refresh verdict names the token it refreshed; a
+      // verdict on the call (a 401 SESSION_EXPIRED, MISSING_SCOPE, the
+      // connector's NOT_OWNED for a token rotated away) the one it called with.
+      if (auth.mode === 'user' && err instanceof SkatteverketAuthError) {
+        err.tokenRow = { userId: auth.userId, version: err.tokenRow?.version ?? trace.tokenVersion }
+      }
+      const thrown = withFetchFaultNamed(err, audit)
+      if (trace.sent) await recordCall(audit, auth.mode, trace, outcomeOfError(thrown, trace))
+      const waitMs =
+        method === 'GET' && !retried && trace.throttled
+          ? throttleRetryWaitMs(trace.throttled.retryAfterSeconds)
+          : null
+      if (waitMs === null) throw asSkvUnavailable(thrown)
+      await new Promise((resolve) => setTimeout(resolve, waitMs))
+      continue
     }
-    const thrown = withFetchFaultNamed(err, audit)
-    if (trace.sent) await recordCall(audit, auth.mode, trace, outcomeOfError(thrown, trace))
-    throw asSkvUnavailable(thrown)
+    await recordCall(audit, auth.mode, trace, await outcomeOfResponse(response, audit))
+    return response
   }
-  await recordCall(audit, auth.mode, trace, await outcomeOfResponse(response, audit))
-  return response
 }
 
 /**
@@ -1228,11 +1270,19 @@ async function sendSkvRequest(
   }
 
   if (response.status === 429) {
-    // Skatteverket may include a Retry-After header. We surface a generic
-    // Swedish message: callers can inspect the header on the thrown error
-    // if they need to schedule a retry. The 4 req/sec local rate limiter
-    // should normally prevent this; a 429 here implies the per-consumer
-    // gateway quota was exceeded.
+    // The 4 req/sec local rate limiter should normally prevent this; a 429
+    // here implies the per-consumer gateway quota was exceeded. The wait
+    // Skatteverket names goes to skvRequestWithAuth, which sends a read once
+    // more; a caller gets the generic Swedish message.
+    const retryAfterSeconds = parseRetryAfterSeconds(response.headers.get('Retry-After'))
+    trace.throttled = { retryAfterSeconds }
+    log.warn('429 from Skatteverket API', {
+      ...requestDiagnostics(url, effectiveBase, connector !== null),
+      method,
+      statusCode: 429,
+      authMode: auth.mode,
+      retryAfterSeconds,
+    })
     throw new SkatteverketAuthError(
       'Skatteverket är överbelastat eller har strypt anropen. Försök igen om en stund.',
       'RATE_LIMITED'

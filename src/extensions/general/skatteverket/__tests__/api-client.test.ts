@@ -321,7 +321,9 @@ describe('skvRequest: error mapping', () => {
   })
 
   it('maps 429 → RATE_LIMITED (new behavior)', async () => {
-    mockFetchStatus(429)
+    // A wait this long is not waited out, so the read is refused at once; the
+    // one retry of a shorter one is pinned in transport-audit.test.ts.
+    mockFetchStatus(429, '', { 'Retry-After': '60' })
     try {
       await skvRequest(fakeSupabase, 'user-1', 'comp-1', 'GET', '/x', AUDIT)
       expect.fail('expected throw')

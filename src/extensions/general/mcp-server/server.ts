@@ -23748,7 +23748,19 @@ export const tools: McpTool[] = [
         if (result.code === 'SKATTEVERKET_UNAVAILABLE') throw skvUnavailableRefusal(VAT_STATUS_WITHOUT_SKATTEVERKET)
         throw codedRefusal(result.code, result.error)
       }
-      const { redovisare, redovisningsperiod, submitted, decided, lock } = result
+      const { redovisare, redovisningsperiod, submitted, decided, decidedUnread, lock } = result
+      // The filing is on file and the beslut could not be read: `decided` is
+      // null because it is unknown, and the answer says so beside it. Like
+      // `next` below, the marker is not in the output schema.
+      const answer = {
+        redovisare, redovisningsperiod, submitted, decided,
+        ...(decidedUnread
+          ? {
+              decided_read: 'unavailable',
+              decided_note: `The beslut could not be read (${decidedUnread.code}: ${decidedUnread.error}). decided is unknown, not undecided: ask again with state decided if it matters. submitted is Skatteverket's own answer.`,
+            }
+          : {}),
+      }
       // `next` is left out of the output schema on purpose: this tool is in
       // tools/list, whose budget is frozen (payload-size.bench.test.ts), and
       // output schemas are open, so a client takes the key as it comes.
@@ -23758,10 +23770,10 @@ export const tools: McpTool[] = [
       // cron and the Moms panel read it: until then the agent polls again. A
       // beslut alone (state decided) cannot say which filing it decided, so
       // with a lock and no list the answer offers nothing.
-      if (lock && state === 'decided') return { redovisare, redovisningsperiod, submitted, decided }
+      if (lock && state === 'decided') return answer
       if (lock && !vatFilingAfterLock(readVatFilings(submitted), lock)) {
         return {
-          redovisare, redovisningsperiod, submitted, decided,
+          ...answer,
           next: {
             description:
               'Not filed yet: the momsdeklaration locked for signing for this period has no filing at Skatteverket made after the lock (a filing in submitted from before it is the one a correction corrects). It is filed once the user signs it with BankID through its signing link; poll again then.',
@@ -23775,7 +23787,7 @@ export const tools: McpTool[] = [
       const lockOffer = vatDeclarationOnFile(submitted, decided)
         ? await booksLockOffer(supabase, companyId, skvPeriodToEndDate(redovisningsperiod), 'filed')
         : null
-      return { redovisare, redovisningsperiod, submitted, decided, ...(lockOffer ? { next: lockOffer } : {}) }
+      return { ...answer, ...(lockOffer ? { next: lockOffer } : {}) }
     },
   },
 

@@ -170,6 +170,27 @@ describe('GET /api/v1/companies/:companyId/skatteverket/vat-declarations', () =>
     expect(body.error.details).toMatchObject({ message: 'Inte ansluten till Skatteverket.' })
   })
 
+  it('says the beslut is unknown when only the filing could be read', async () => {
+    mockFetchStatus.mockResolvedValue({
+      ok: true,
+      redovisare: '165560000167',
+      redovisningsperiod: '202603',
+      submitted: [{ kvittensnummer: 'K1' }],
+      decided: null,
+      decidedUnread: { code: 'SKATTEVERKET_RATE_LIMITED', error: 'Försök igen om en stund.' },
+    })
+    const res = await GET(makeRequest(`${BASE}?period_type=quarterly&year=2026&period=1`), params)
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.data).toEqual({
+      redovisare: '165560000167',
+      redovisningsperiod: '202603',
+      submitted: [{ kvittensnummer: 'K1' }],
+      decided: null,
+      decided_read: 'unavailable',
+    })
+  })
+
   it('happy path: forwards the parsed period and returns the envelope', async () => {
     const res = await GET(
       makeRequest(`${BASE}?period_type=quarterly&year=2026&period=1&state=submitted`),

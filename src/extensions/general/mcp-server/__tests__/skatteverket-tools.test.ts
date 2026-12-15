@@ -944,6 +944,26 @@ describe('gnubok_vat_declaration_status: the company-scoped read the v1 route an
       vatStatus.execute({ period_type: 'quarterly', year: 2026, period: 1 }, 'company-1', 'user-1', supabase as never, { type: 'api_key' }),
     ).rejects.toMatchObject({ code, message: error })
   })
+
+  it('says the beslut is unknown, not undecided, when only the filing could be read', async () => {
+    mockFetchVatDeclarationStatus.mockResolvedValue({
+      ok: true, redovisare: '165560000000', redovisningsperiod: '202603',
+      submitted: [{ kvittensnummer: 'K1' }], decided: null,
+      decidedUnread: { code: 'SKATTEVERKET_RATE_LIMITED', error: 'Försök igen om en stund.' },
+    })
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { bookkeeping_locked_through: '2026-03-31' } })
+
+    const result = await vatStatus.execute(
+      { period_type: 'quarterly', year: 2026, period: 1 }, 'company-1', 'user-1', supabase as never, { type: 'api_key' },
+    )
+
+    expect(result).toEqual({
+      redovisare: '165560000000', redovisningsperiod: '202603', submitted: [{ kvittensnummer: 'K1' }], decided: null,
+      decided_read: 'unavailable',
+      decided_note: expect.stringContaining('decided is unknown, not undecided'),
+    })
+  })
 })
 
 // 2026-10 session autopsy: Skatteverket's bare "Sessionen har gått ut. Logga
