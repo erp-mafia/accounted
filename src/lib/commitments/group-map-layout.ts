@@ -27,6 +27,8 @@ const BAND_LABEL = 20
 const NAME_INSET = 16
 const NAME_STRIP: readonly [number, number] = [26, 10]
 const NAME_CLEAR = 8
+/** A card inside a group's outline that is not in the group is cut out of it with this much room around it. */
+const HOLE_PAD = 12
 /** Two cards side by side with a group's outline running between them sit this far apart, so the outline clears both. */
 const BAND_GAP = 2 * BAND_PAD + GAP_X / 2
 /** The main owner's line turns this far above the card it owns (a row of shares higher for each extra row of shares); each other owner's runs a track higher. */
@@ -92,6 +94,8 @@ export interface PlacedBand {
   /** Where the group's name starts, from the outline's left, and the room it has: clear of the lines that leave the group when a stretch between them holds it, else the outline's whole width with a line passing behind it. A longer name is cut short. */
   nameX: number
   nameW: number
+  /** Cards inside the outline that are not in the group (a member's holding of under half), from the outline's corner: the page cuts them out of it. */
+  holes: Array<{ x: number; y: number; w: number; h: number }>
 }
 
 export interface GroupMapLayout {
@@ -376,15 +380,16 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
     return { nameX: Math.round(spot[0] - x1), nameW: Math.round(spot[1] - spot[0]) }
   }
 
-  // A group's outline is drawn only when no other card falls inside it.
+  // A card that falls inside a group's outline without being in the group is cut out of it.
   const groupNameWidth = new Map(nodes.map((n) => [n.key, n.groupNameWidth ?? Math.ceil((n.name.length + 10) * 6.5)]))
   const bands: PlacedBand[] = []
   for (const g of groups) {
     const y1 = rowY[g.lo]! - busOf(g.lo) + BAND_UNDER_BUS
     const y2 = rowY[g.hi]! + CARD_H + BAND_PAD + BAND_LABEL
-    const stranger = placed.some((p) => !g.members.has(p.key) && p.x < g.x2 && p.x + CARD_W > g.x1 && p.y < y2 && p.y + CARD_H > y1)
-    if (stranger) continue
-    bands.push({ key: g.key, name: names.get(g.key) ?? '', x: Math.round(g.x1), y: y1, w: Math.round(g.x2 - g.x1), h: y2 - y1, ...nameSpot(Math.round(g.x1), Math.round(g.x2), y2, groupNameWidth.get(g.key)!) })
+    const x1 = Math.round(g.x1)
+    const strangers = placed.filter((p) => !g.members.has(p.key) && p.x < g.x2 && p.x + CARD_W > g.x1 && p.y < y2 && p.y + CARD_H > y1)
+    const holes = strangers.map((p) => ({ x: p.x - HOLE_PAD - x1, y: p.y - HOLE_PAD - y1, w: CARD_W + 2 * HOLE_PAD, h: CARD_H + 2 * HOLE_PAD }))
+    bands.push({ key: g.key, name: names.get(g.key) ?? '', x: x1, y: y1, w: Math.round(g.x2) - x1, h: y2 - y1, ...nameSpot(x1, Math.round(g.x2), y2, groupNameWidth.get(g.key)!), holes })
   }
 
   const shift = -Math.min(0, ...bands.map((b) => b.x), ...placed.map((p) => p.x))

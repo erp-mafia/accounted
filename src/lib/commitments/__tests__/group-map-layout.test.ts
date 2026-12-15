@@ -265,4 +265,31 @@ describe('layoutGroupMap', () => {
     expect(at('z').x).toBe(at('c').x)
     expect(at('a').x).not.toBe(at('c').x)
   })
+
+  it('keeps a group\'s outline when a member\'s smaller holding falls inside it, and cuts that card out', () => {
+    const kids = ['c1', 'c2', 'c3', 'c4']
+    const out = layoutGroupMap(
+      [{ key: 'h', name: 'Holding AB' }, { key: 'a', name: 'A AB' }, ...kids.map((k) => ({ key: k, name: `${k} AB` })), { key: 'm', name: 'M AB' }, { key: 's', name: 'S AB' }],
+      [
+        { key: 'ha', owner: 'h', owned: 'a', majority: true, weight: 100 },
+        ...kids.map((k) => ({ key: `a${k}`, owner: 'a', owned: k, majority: true, weight: 100 })),
+        { key: 'c2m', owner: 'c2', owned: 'm', majority: true, weight: 100 },
+        { key: 'c2s', owner: 'c2', owned: 's', majority: false, weight: null },
+      ],
+    )
+    const band = out.bands.find((b) => b.key === 'h')!
+    expect(band).toBeDefined()
+    const s = out.nodes.find((n) => n.key === 's')!
+    expect(s.x > band.x && s.x < band.x + band.w && s.y > band.y && s.y < band.y + band.h).toBe(true)
+    expect(band.holes).toHaveLength(1)
+    const hole = band.holes[0]!
+    expect(band.x + hole.x).toBeLessThan(s.x)
+    expect(band.x + hole.x + hole.w).toBeGreaterThan(s.x + CARD_W)
+    expect(band.y + hole.y).toBeLessThan(s.y)
+    expect(band.y + hole.y + hole.h).toBeGreaterThan(s.y + CARD_H)
+    for (const k of ['h', 'a', 'm', ...kids]) {
+      const n = out.nodes.find((x) => x.key === k)!
+      expect(band.holes.some((x) => band.x + x.x < n.x + CARD_W && band.x + x.x + x.w > n.x && band.y + x.y < n.y + CARD_H && band.y + x.y + x.h > n.y), k).toBe(false)
+    }
+  })
 })
