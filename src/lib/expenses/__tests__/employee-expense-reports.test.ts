@@ -706,7 +706,7 @@ describe('answerEmployeeExpenseReport', () => {
 
 describe('listOwnEmployeeExpenseReports', () => {
   /** Nothing scheduled for any claim, unless a test says otherwise. */
-  const unscheduled = (claims: Array<Record<string, unknown>>) =>
+  const unscheduled = (claims: Array<Record<string, unknown>>): Array<Record<string, unknown>> =>
     claims.map((claim) => ({ ...claim, awaits_payout: claim.status === 'registered', salary_run: null, bank_payment: null }))
   beforeEach(() => {
     payoutStateMock.mockReset().mockImplementation(async (_client: unknown, _companyId: string, claims: Array<Record<string, unknown>>) => unscheduled(claims))
