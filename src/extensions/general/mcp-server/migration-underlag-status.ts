@@ -18,7 +18,8 @@ const log = createLogger('mcp-server/migration-underlag-status')
  *   incomplete       a run that has not reached the end of the provider's list
  *                    (running, continuing on the server, or stopped)
  *   needs_reconnect  a run stopped until the provider connection is renewed
- *   complete         a run reached the end; left_out names what did not come
+ *   complete         a run reached the end; left_out names what did not come,
+ *                    failed_files the files that failed
  *   unknown          the summary could not be read
  */
 export type MigrationUnderlagStatus =
@@ -33,10 +34,51 @@ export type MigrationUnderlagStatus =
       locked: number
       /** Sources the provider did not let through, as "scope:reason". */
       left_out: string[]
+      /**
+       * Files behind `failed`, up to 100 the run saved (the import page lists
+       * the same under "Visa vilka"). Can hold fewer than `failed`: a run
+       * resumed from a summary stored before it named them keeps the older
+       * count without the files. Absent when the run never named them.
+       */
+      failed_files?: MigrationUnderlagFailedFile[]
     }
+
+/**
+ * One file counted in `failed`, from the run's failedSamples
+ * (arcim-migration document-import-run.ts FailedUnderlagSample).
+ *
+ *   kind              voucher, supplier_invoice or customer_invoice
+ *   label             the verifikat's series and number, or the invoice
+ *                     number, as the provider shows it
+ *   date              the verifikat's date, '' when not known
+ *   journal_entry_id  the verifikat here the file was meant for, when known
+ *   refused           the provider will not hand this customer invoice out
+ *                     as PDF: asking again does not bring it
+ */
+export interface MigrationUnderlagFailedFile {
+  kind: string
+  label: string
+  date: string
+  journal_entry_id: string | null
+  refused?: true
+}
 
 function count(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0
+}
+
+function failedFiles(samples: unknown): MigrationUnderlagFailedFile[] | undefined {
+  if (!Array.isArray(samples)) return undefined
+  return samples
+    .filter((s): s is Record<string, unknown> =>
+      typeof s?.kind === 'string' && typeof s?.label === 'string')
+    .map((s) => ({
+      kind: s.kind as string,
+      label: s.label as string,
+      date: typeof s.date === 'string' ? s.date : '',
+      journal_entry_id: typeof s.journalEntryId === 'string' ? s.journalEntryId : null,
+      ...(s.refused === true ? { refused: true as const } : {}),
+    }))
 }
 
 export async function migrationUnderlagStatus(
@@ -60,6 +102,7 @@ export async function migrationUnderlagStatus(
     if (!run || typeof run !== 'object' || run.provider !== provider) return { status: 'not_fetched' }
 
     const unreachable = Array.isArray(run.unreachableSources) ? run.unreachableSources : []
+    const failed = failedFiles(run.failedSamples)
     return {
       status: run.needsReconnect === true ? 'needs_reconnect' : run.complete === true ? 'complete' : 'incomplete',
       updated_at: typeof run.updatedAt === 'string' ? run.updatedAt : null,
@@ -72,6 +115,7 @@ export async function migrationUnderlagStatus(
         .filter((entry): entry is { scope: string; reason: string } =>
           typeof entry?.scope === 'string' && typeof entry?.reason === 'string')
         .map((entry) => `${entry.scope}:${entry.reason}`),
+      ...(failed ? { failed_files: failed } : {}),
     }
   } catch (error) {
     // The connect card must still render: the status is extra, never the point.

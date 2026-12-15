@@ -17,6 +17,7 @@ import {
   type BankLineFinal,
   type LoggedRead,
 } from './classify'
+import { carriesBasisPair } from './business-account'
 import type { DecisionCheck } from './checks'
 import type { DirectBookingSwitch } from './bank-line-suggestions'
 import { bankLineInputHash, reasoningSha256, withProgramVersion } from './provenance'
@@ -292,7 +293,9 @@ export function finalFromCategorize(input: {
 /**
  * What a door that posts explicit lines booked (book route, bulk-book). The
  * row's settlement ledger, when given, is left out of the business account
- * like 19xx is: a card row's 2890 is its bank leg.
+ * like 19xx is: a card row's 2890 is its bank leg. The moms is read off the
+ * lines only where they say it outright, on a reverse charge with its basis
+ * pair: a suggestion of the same account with another moms was not followed.
  */
 export function finalFromLines(
   journalEntryId: string,
@@ -303,7 +306,7 @@ export function finalFromLines(
     journal_entry_id: journalEntryId,
     booking: null,
     account: businessAccountOfLines(lines, settlementLedgers),
-    vat_treatment: null,
+    vat_treatment: carriesBasisPair(lines) ? 'reverse_charge' : null,
     lines,
   }
 }

@@ -48,6 +48,7 @@ import {
   planRegistrationBeforeSettlement,
   type RegistrationFirstPlan,
 } from '@/lib/supplier-invoices/registration-first'
+import { isSupplierPaymentAccount } from '@/lib/invoices/supplier-payment-account'
 import { supplierMovedFrom } from '@/lib/bookkeeping/supplier-invoice-moved'
 import type { CreateJournalEntryInput, CreateJournalEntryLineInput, Supplier, SupplierInvoice, SupplierInvoiceItem } from '@/types'
 
@@ -185,6 +186,14 @@ export async function planSupplierSettlement(
 
   const futureDate = futurePaymentDateRefusal(paymentDate)
   if (futureDate) return { ok: false, ...futureDate }
+
+  // The account the money came from: a balance-sheet account, never a
+  // resultatkonto (a remembered 3740 booked a payment as income) and never
+  // the 2440 debt itself. Checked with edited rows too: the dashboard keeps
+  // the field as the next payment's default.
+  if (input.paymentAccount && !isSupplierPaymentAccount(input.paymentAccount)) {
+    return { ok: false, code: 'SI_PAID_ACCOUNT_NOT_ALLOWED', details: { payment_account: input.paymentAccount } }
+  }
 
   const notPayable = payableRefusal(invoice)
   if (notPayable) return notPayable

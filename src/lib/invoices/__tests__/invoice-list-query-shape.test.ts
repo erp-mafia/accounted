@@ -19,10 +19,12 @@ describe('invoice list query shape', () => {
   // The list holds every invoice of the company in memory, so a row carries
   // the columns the list reads and no more: `*` was 1.7 kB of JSON per
   // invoice against 0.56 kB, 54 MB against 18 MB for the largest register
-  // in production (2026-11-12).
+  // in production (2026-11-12). The märkning is the one free-text column it
+  // carries: short (the API caps it at 200 characters), shown under the
+  // customer and searched.
   it('selects the columns the list reads, never the whole invoice', () => {
     expect(source).toContain(
-      "'id, customer_id, invoice_number, external_invoice_number, is_self_billed, document_type, status, quote_status, invoice_date, due_date, valid_until, subtotal, total, total_sek, currency, ore_rounding, credited_invoice_id, credit_undone_at, remaining_amount, paid_at, deduction_total, journal_entry_id, customer:customers(name)'",
+      "'id, customer_id, invoice_number, external_invoice_number, is_self_billed, document_type, status, quote_status, invoice_date, due_date, valid_until, subtotal, total, total_sek, currency, ore_rounding, credited_invoice_id, credit_undone_at, remaining_amount, paid_at, deduction_total, journal_entry_id, invoice_marking, customer:customers(name)'",
     )
     expect(source).not.toMatch(/\.from\('invoices'\)\s*\.select\(\s*'\*/)
   })

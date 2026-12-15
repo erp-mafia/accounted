@@ -71,11 +71,14 @@ import { CAPABILITY } from '@/lib/entitlements/keys'
 import { isSaneDateString } from '@/lib/invariants'
 import { createLogger } from '@/lib/logger'
 import { packageStartRefusal } from '@/lib/modules/package-gate'
+import { getActor } from '@/lib/bookkeeping/actor-context'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { ResolvedEmployment } from '@/lib/salary/employee-logins'
 import { withEmployeeNames } from '@/lib/salary/employee-names'
+import { withExpenseClaimPayoutState } from '@/lib/salary/expense-claim-payout-state'
 import { approvalWriteWindow, failedWriteOutcome } from '@/lib/salary/report-claim'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readSandboxFlag } from '@/lib/sandbox/guard'
@@ -92,6 +95,9 @@ export type EmployeeExpenseReportResult<T> =
 
 /** approving: claimed by an approver while the expense claim is registered (decideEmployeeExpenseReport). */
 export type EmployeeExpenseReportStatus = 'pending' | 'approving' | 'approved' | 'rejected' | 'withdrawn'
+
+/** Why a rejected report became no expense claim (employee_expense_reports.decision_reason). */
+export type EmployeeExpenseDecisionReason = 'company_card'
 
 /** A report as the employee's own page shows it. */
 export interface OwnEmployeeExpenseReport {
@@ -111,6 +117,8 @@ export interface OwnEmployeeExpenseReport {
   status: EmployeeExpenseReportStatus
   decided_at: string | null
   decision_note: string | null
+  /** Why a rejected report became no expense: company_card, the company's own card paid. Null for a plain rejection. */
+  decision_reason: EmployeeExpenseDecisionReason | null
   created_at: string
   /** The receipt of a waiting report has not been read yet: its date and amount may still come. */
   reading_pending: boolean
@@ -122,7 +130,20 @@ export interface OwnEmployeeExpenseReport {
    * out. Null for a report that is not approved, and for an approved one
    * whose claim the employer has removed since.
    */
-  claim: { amount_sek: number; expense_date: string; paid: boolean } | null
+  claim: {
+    amount_sek: number
+    expense_date: string
+    paid: boolean
+    /** The day a paid claim was paid out; null when it is not paid, or the day could not be read. */
+    paid_date: string | null
+    /**
+     * How a claim that is not paid yet is scheduled: on a payslip (the
+     * salary run's payment day) or in a bank payment (the day the money
+     * leaves). Null: nothing is scheduled. A plan, which the employer can
+     * still change, never a promise.
+     */
+    planned: { with: 'salary' | 'bank'; date: string } | null
+  } | null
 }
 
 /**
@@ -191,6 +212,8 @@ interface StoredReport {
   status: EmployeeExpenseReportStatus
   decided_at: string | null
   decision_note: string | null
+  /** Absent where a read does not ask for it: only a decided report has one. */
+  decision_reason?: EmployeeExpenseDecisionReason | null
   created_at: string
   read_at: string | null
   reading: ReceiptReadingKept | null
@@ -260,6 +283,7 @@ function ownReport(
     amount_sek: amountOf(row.amount_sek),
     stated_amount_sek: amountOf(row.stated_amount_sek),
     description: row.description ?? null,
+    decision_reason: row.decision_reason ?? null,
     merchant: reading?.supplier?.name ?? null,
     receipt_kind: employeeReceiptKind(reading),
     reading_pending: read_at === null && row.status === 'pending',
@@ -367,7 +391,7 @@ export async function listOwnEmployeeExpenseReports(
 ): Promise<EmployeeExpenseReportResult<OwnEmployeeExpenseReport[]>> {
   const { data, error } = await service
     .from('employee_expense_reports')
-    .select('id, expense_date, amount_sek, stated_amount_sek, description, status, decided_at, decision_note, created_at, read_at, reading, expense_claim_id')
+    .select('id, expense_date, amount_sek, stated_amount_sek, description, status, decided_at, decision_note, decision_reason, created_at, read_at, reading, expense_claim_id')
     .eq('company_id', employment.companyId)
     .eq('employee_id', employment.employeeId)
     .eq('requested_by', userId)
@@ -388,15 +412,19 @@ export async function listOwnEmployeeExpenseReports(
   if (claimIds.length > 0) {
     const { data: claimRows, error: claimError } = await service
       .from('expense_claims')
-      .select('id, amount_sek, expense_date, status')
+      .select('id, amount_sek, expense_date, status, payout_batch_id')
       .eq('company_id', employment.companyId)
       .in('id', claimIds)
     if (claimError) return { ok: false, code: 'INTERNAL_ERROR' }
-    for (const claim of (claimRows ?? []) as Array<{ id: string; amount_sek: number | string; expense_date: string; status: string }>) {
+    const read = (claimRows ?? []) as ClaimOfReport[]
+    const payout = await payoutOfClaims(service, employment.companyId, read)
+    for (const claim of read) {
       claims.set(claim.id, {
         amount_sek: roundOre(Number(claim.amount_sek)),
         expense_date: claim.expense_date,
         paid: claim.status === 'paid',
+        paid_date: payout.paidDate.get(claim.id) ?? null,
+        planned: payout.planned.get(claim.id) ?? null,
       })
     }
   }
@@ -405,6 +433,61 @@ export async function listOwnEmployeeExpenseReports(
     ok: true,
     data: rows.map(({ expense_claim_id, ...row }) => ownReport(row, expense_claim_id ? (claims.get(expense_claim_id) ?? null) : null)),
   }
+}
+
+interface ClaimOfReport {
+  id: string
+  amount_sek: number | string
+  expense_date: string
+  status: string
+  payout_batch_id: string | null
+}
+
+/**
+ * When each claim was paid, and how each that is not paid yet is scheduled:
+ * the payout state every other reader of a claim asks
+ * (lib/salary/expense-claim-payout-state.ts), and the payout batch's own
+ * day. Told to the employee beside "approved", so they need not ask when the
+ * money comes. Best effort: a read that fails says nothing about any claim,
+ * and the page shows what it showed before.
+ */
+async function payoutOfClaims(
+  service: SupabaseClient,
+  companyId: string,
+  claims: ClaimOfReport[],
+): Promise<{
+  paidDate: Map<string, string>
+  planned: Map<string, NonNullable<NonNullable<OwnEmployeeExpenseReport['claim']>['planned']>>
+}> {
+  const paidDate = new Map<string, string>()
+  const planned = new Map<string, NonNullable<NonNullable<OwnEmployeeExpenseReport['claim']>['planned']>>()
+  try {
+    const batchIds = [...new Set(claims.map((claim) => claim.payout_batch_id).filter((id): id is string => id !== null))]
+    const [states, batches] = await Promise.all([
+      withExpenseClaimPayoutState(service, companyId, claims),
+      batchIds.length > 0
+        ? service.from('expense_payout_batches').select('id, payout_date').eq('company_id', companyId).in('id', batchIds)
+        : Promise.resolve({ data: [], error: null }),
+    ])
+    if (batches.error) throw batches.error
+    const dayOfBatch = new Map(((batches.data ?? []) as Array<{ id: string; payout_date: string }>).map((batch) => [batch.id, batch.payout_date]))
+    for (const claim of states) {
+      if (claim.status === 'paid') {
+        const day = claim.payout_batch_id ? dayOfBatch.get(claim.payout_batch_id) : undefined
+        if (day) paidDate.set(claim.id, day)
+      } else if (claim.salary_run) {
+        planned.set(claim.id, { with: 'salary', date: claim.salary_run.payment_date })
+      } else if (claim.bank_payment) {
+        planned.set(claim.id, { with: 'bank', date: claim.bank_payment.requested_execution_date })
+      }
+    }
+  } catch (err) {
+    log.warn('how the claims of expense reports are paid was not read: no day is shown', {
+      company_id: companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+  }
+  return { paidDate, planned }
 }
 
 /**
@@ -927,7 +1010,8 @@ export interface EmployeeExpenseDecisionNotice {
   /** The address of the employee's own login. */
   to: string
   companyName: string
-  decision: 'approved' | 'rejected'
+  /** company_card: no expense, since the company's own card paid. */
+  decision: 'approved' | 'rejected' | 'company_card'
   /** What the report says it is: the employee's own words, else the seller on the receipt. */
   what: string | null
   /** The amount that was registered (approved), or the one on the report. */
@@ -950,7 +1034,7 @@ export async function employeeExpenseDecisionNotice(
 ): Promise<EmployeeExpenseDecisionNotice | null> {
   const { data: report, error } = await service
     .from('employee_expense_reports')
-    .select('status, decision_note, description, amount_sek, stated_amount_sek, reading, login_id, expense_claim_id')
+    .select('status, decision_note, decision_reason, description, amount_sek, stated_amount_sek, reading, login_id, expense_claim_id')
     .eq('id', reportId)
     .eq('company_id', companyId)
     .maybeSingle()
@@ -958,6 +1042,7 @@ export async function employeeExpenseDecisionNotice(
   const row = report as {
     status: EmployeeExpenseReportStatus
     decision_note: string | null
+    decision_reason: EmployeeExpenseDecisionReason | null
     description: string | null
     amount_sek: number | string | null
     stated_amount_sek: number | string | null
@@ -980,7 +1065,7 @@ export async function employeeExpenseDecisionNotice(
   return {
     to,
     companyName: (company.data as { name?: string | null } | null)?.name?.trim() || '',
-    decision: row.status,
+    decision: row.status === 'rejected' && row.decision_reason === 'company_card' ? 'company_card' : row.status,
     what: row.description ?? row.reading?.supplier?.name ?? null,
     amount: amountOf(registered) ?? amountOf(row.stated_amount_sek) ?? amountOf(row.amount_sek),
     note: row.decision_note?.trim() || null,
@@ -1043,7 +1128,7 @@ interface DecisionStepArgs {
   companyId: string
   reportId: string
   userId: string
-  action: 'claim' | 'approve' | 'release' | 'reject'
+  action: 'claim' | 'approve' | 'release' | 'reject' | 'company_card'
   claimedAt?: string | null
   note?: string | null
 }
@@ -1064,6 +1149,17 @@ async function decisionStep(
   return { ok: true, data: data as DecidedReport }
 }
 
+/** Whether the report was decided as paid with the company's own card; false when the read fails. */
+async function decidedAsCompanyCard(ctx: Pick<OperationContext, 'supabase' | 'companyId'>, reportId: string): Promise<boolean> {
+  const { data, error } = await ctx.supabase
+    .from('employee_expense_reports')
+    .select('decision_reason')
+    .eq('id', reportId)
+    .eq('company_id', ctx.companyId)
+    .maybeSingle()
+  return !error && (data as { decision_reason?: string | null } | null)?.decision_reason === 'company_card'
+}
+
 /** Whether an expense claim that stays (claimStands) names the report right now, asked of the database; false when the read fails. */
 async function claimIsRegistered(service: SupabaseClient, companyId: string, reportId: string): Promise<boolean> {
   const { data, error } = await service.rpc('employee_expense_report_claim_state', {
@@ -1078,6 +1174,8 @@ export type EmployeeExpenseDecision = z.infer<typeof DecideEmployeeExpenseReport
 export interface DecidedEmployeeExpenseReport {
   id: string
   status: 'approved' | 'rejected'
+  /** company_card: rejected since the company's own card paid; the receipt belongs in Underlag. */
+  decision_reason?: EmployeeExpenseDecisionReason
   /** The expense claim an approval registered, or found registered already. */
   expense_claim_id: string | null
   /**
@@ -1166,6 +1264,20 @@ export async function decideEmployeeExpenseReport(
     if (!rejected.ok) return rejected
     return { ok: true, data: { id: rejected.data.id, status: 'rejected', expense_claim_id: null, decided_now: true } }
   }
+  if (decision.decision === 'company_card') {
+    const decided = await step('company_card', { note: decision.note })
+    if (!decided.ok) {
+      // Said already, by an answer that may have been lost: answered as it
+      // stands, so the receipt is filed if it was not. Nobody is told twice.
+      return decided.code === 'EMPLOYEE_EXPENSE_REPORT_DECIDED' && (await decidedAsCompanyCard(ctx, args.reportId))
+        ? { ok: true, data: { id: args.reportId, status: 'rejected', decision_reason: 'company_card', expense_claim_id: null } }
+        : decided
+    }
+    return {
+      ok: true,
+      data: { id: decided.data.id, status: 'rejected', decision_reason: 'company_card', expense_claim_id: null, decided_now: true },
+    }
+  }
 
   // Approves the report, or finds it approved. The database names the person
   // whose registration stands as the approver (the one who registered the
@@ -1234,7 +1346,7 @@ export async function decideEmployeeExpenseReport(
   const report = claimed.data
   if (claimStands(report.claim_state)) return approve()
 
-  const registered = await registerClaim(ctx, report, claim.data, stillOnTime)
+  const registered = await registerClaim(ctx, report, claim.data, stillOnTime, decision.review_shown === false)
   if (!registered.ok) {
     let released: EmployeeExpenseReportResult<DecidedReport> | null = null
     const outcome = await failedWriteOutcome({
@@ -1319,17 +1431,25 @@ async function registerClaim(
   report: DecidedReport,
   claim: RegisterExpenseClaimInput,
   stillOnTime: () => boolean,
+  /** One press on a proposed booking: the approver did not see the form. */
+  withoutReview: boolean,
 ): Promise<{ ok: true } | DecisionFailure> {
   if (!stillOnTime()) return { ok: false, code: 'EMPLOYEE_EXPENSE_REPORT_APPROVAL_TIMED_OUT' }
   try {
-    const outcome = await createExpenseClaim(ctx, {
-      ...claim,
-      employee_id: report.employee_id,
-      document_id: report.document_id ?? undefined,
-      inbox_item_id: undefined,
-      // The registration asks the same clock again right before it posts.
-      employee_expense_report: { id: report.id, claimed_at: report.decided_at ?? '', stillOnTime },
-    })
+    const register = () =>
+      createExpenseClaim(ctx, {
+        ...claim,
+        employee_id: report.employee_id,
+        document_id: report.document_id ?? undefined,
+        inbox_item_id: undefined,
+        // The registration asks the same clock again right before it posts.
+        employee_expense_report: { id: report.id, claimed_at: report.decided_at ?? '', stillOnTime },
+      })
+    // A one press is never stamped as a reviewed booking: a booking review
+    // rule that matches it refuses the registration (BOOKING_REVIEW_REQUIRED),
+    // the report is released, and the form is where it is approved.
+    const actor = withoutReview ? getActor() : undefined
+    const outcome = await (actor ? runWithActor({ ...actor, withoutReview: true }, register) : register())
     if (outcome.ok) return { ok: true }
     // The registration stopped itself at the same clock, right before it posted.
     if (outcome.code === 'EXPENSE_CLAIM_SAVE_FAILED' && !stillOnTime()) {

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
@@ -26,6 +26,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import { formatAmountInput, parseAmountInput } from '@/lib/money'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { isSupplierPaymentAccount } from '@/lib/invoices/supplier-payment-account'
 import type { SupplierInvoice } from '@/types'
 
 interface MarkPaidPreview {
@@ -99,13 +100,21 @@ export function SupplierPaymentDialog({
   const [paySek, setPaySek] = useState('')
   const [paymentDate, setPaymentDate] = useState(() => todayIsoStockholm())
   // The last-used account, then whatever the person picks; else the primary.
+  // A remembered resultatkonto is no payment account: the primary instead.
+  const rememberedAccount =
+    defaultPaymentAccount && isSupplierPaymentAccount(defaultPaymentAccount) ? defaultPaymentAccount : null
   const paymentLedger = usePaymentBankLedger()
-  const [pickedAccount, setPaymentAccount] = useState(defaultPaymentAccount || null)
+  const [pickedAccount, setPaymentAccount] = useState(rememberedAccount)
   const paymentAccount = pickedAccount ?? paymentLedger
   const [isProcessing, setIsProcessing] = useState(false)
   const [duplicateCandidates, setDuplicateCandidates] = useState<DuplicateCandidate[] | null>(null)
-  // Chart of accounts for the payment account, from the session cache.
+  // Chart of accounts for the payment account, from the session cache: the
+  // balance-sheet accounts the server takes as one.
   const { accounts, isLoading: areAccountsLoading } = useAccounts()
+  const paymentAccounts = useMemo(
+    () => accounts.filter((account) => isSupplierPaymentAccount(account.account_number)),
+    [accounts],
+  )
   const [markPaidPreview, setMarkPaidPreview] = useState<MarkPaidPreview | null>(null)
   const [markPaidPreviewFailed, setMarkPaidPreviewFailed] = useState(false)
   // The refusal the preview returned (its Swedish message and code), shown in
@@ -145,7 +154,7 @@ export function SupplierPaymentDialog({
     setPayAmount(formatAmountInput(invoice.remaining_amount))
     setPaySek('')
     setPaymentDate(todayIsoStockholm())
-    if (defaultPaymentAccount) setPaymentAccount(defaultPaymentAccount)
+    if (rememberedAccount) setPaymentAccount(rememberedAccount)
   } else if (!open && wasOpen) {
     setWasOpen(false)
     setPayTab('new')
@@ -347,7 +356,7 @@ export function SupplierPaymentDialog({
                   ) : (
                     <AccountCombobox
                       value={paymentAccount}
-                      accounts={accounts}
+                      accounts={paymentAccounts}
                       onChange={setPaymentAccount}
                     />
                   )}

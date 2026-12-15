@@ -15,7 +15,7 @@ import type { CreditedInvoiceRefDto, CustomerDto, SupplierDto, SalesInvoiceDto, 
 import { linkMigratedRegistrationVouchers, type MigratedInvoiceLinkInput, type RegistrationLinkReport } from '@/lib/invoices/link-migrated-registration-vouchers'
 import { supplierPayableEffectSek } from '@/lib/supplier-invoices/credit-note'
 import { ORE_TOLERANCE } from '@/lib/money'
-import { reconcileSupplierInvoiceVouchers } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
+import { reconcileSupplierInvoiceVouchers, type ReconcileReviewReason } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
 import { findMissingActiveAccounts } from '@/lib/bookkeeping/account-validation'
 import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 import { chartAccountNamesLoader } from '@/lib/bookkeeping/chart-vat-treatments'
@@ -622,6 +622,15 @@ async function importBatch(supabase: SupabaseClient, job: ProviderMigrationJob, 
   }
 }
 
+/**
+ * The reconciliation's reasons that rule out every verifikat it proposed: each
+ * is dated before the invoice, or names another invoice. None of them can be
+ * this invoice's payment, so the invoice is open, as the source system lists
+ * it, and the job records no match instead of something to look at. The
+ * maintenance scan still lists both.
+ */
+const NOT_ITS_PAYMENT: ReadonlySet<ReconcileReviewReason> = new Set<ReconcileReviewReason>(['paid_before_invoice', 'names_other_invoice'])
+
 async function followupBatch(supabase: SupabaseClient, job: ProviderMigrationJob, chunks: MigrationChunk[], deadline: number): Promise<void> {
   let records: Record<string, unknown>[]
   if (job.phase === 'link') {
@@ -643,7 +652,8 @@ async function followupBatch(supabase: SupabaseClient, job: ProviderMigrationJob
     const result = await reconcileSupplierInvoiceVouchers({ supabase, companyId: job.company_id, userId: job.user_id,
       dryRun: true, invoiceIds: chunks.map(c => c.target_id!), maxInvoices: BATCH_SIZE })
     records = chunks.map(c => {
-      const review = result.review.find(item => item.supplier_invoice_id === c.target_id)
+      const found = result.review.find(item => item.supplier_invoice_id === c.target_id)
+      const review = found && !NOT_ITS_PAYMENT.has(found.reason) ? found : undefined
       return { id: c.id, payment: result.links.find(link => link.supplier_invoice_id === c.target_id) ?? null,
         ...(review ? { error: 'MIGRATION_PAYMENT_REVIEW', review: { kind: 'payment', reason: review.reason } } : {}) }
     })

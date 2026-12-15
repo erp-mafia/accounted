@@ -10,6 +10,7 @@ import { LegalAcceptanceGate } from '@/components/legal/LegalAcceptanceGate'
 import { readAcceptanceState } from '@/lib/legal/acceptance'
 import AnalyticsIdentify from '@/components/AnalyticsIdentify'
 import { computeIdentityHash } from '@/lib/analytics/identity-hash'
+import { OnboardingSignOut } from '@/components/onboarding/OnboardingSignOut'
 
 type MembershipCompany = { archived_at: string | null }
 
@@ -73,6 +74,15 @@ export default async function OnboardingLayout({
       <div className="relative z-10 w-full max-w-lg px-5">
         {children}
       </div>
+
+      {/* Every signed-in person can leave the account they are in, whether
+          or not it has a company: /login sends a signed-in person back here,
+          so without it the wrong account held them. Fixed above the journey's
+          full-screen layer, over the empty corner above its band. Not for an
+          anonymous sandbox session, whose own exit keeps the sandbox. */}
+      {user && !user.is_anonymous && (
+        <OnboardingSignOut className="fixed top-2 right-2 z-50 flex flex-col items-end gap-1" />
+      )}
 
       {/* Escape hatch: a quiet link straight to the delete-account action,
           which the middleware keeps reachable without a company. It used to

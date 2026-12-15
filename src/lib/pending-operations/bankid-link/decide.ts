@@ -42,6 +42,7 @@ import type { PendingOperation } from '@/types'
 import { commitPendingOperation } from '../commit'
 import { recordAppApproval } from '../record-app-approval'
 import { rejectPendingOperations } from '../reject'
+import { BANKID_LINK_REJECTION_REASON } from '../rejection-categories'
 import { bankIdLinkExpired, type BankIdLinkDecision, type BankIdLinkRow } from './links'
 import { decisionPayload, decisionVisibleText, loadDecisionSubject, settledOutcome } from './subject'
 
@@ -51,9 +52,6 @@ type Failure = Extract<OperationOutcome<never>, { ok: false }>
 const POLL_LEASE_MS = 10_000
 /** Two starts this close are one click twice: the second is refused. */
 const START_COOLDOWN_MS = 3_000
-
-/** The rejection reason the proposal records (pending_operations.rejection_reason). */
-const REJECTION_REASON = 'Avvisat med BankID.'
 
 export interface BankIdLinkScope {
   service: SupabaseClient
@@ -272,7 +270,7 @@ async function rejectAsPerson(scope: BankIdLinkScope, userId: string): Promise<D
       companyId: link.company_id,
       ids: [link.pending_operation_id],
       category: 'other',
-      reason: REJECTION_REASON,
+      reason: BANKID_LINK_REJECTION_REASON,
       actor: { userId, type: 'user' },
       channel: 'bankid_link',
     }),

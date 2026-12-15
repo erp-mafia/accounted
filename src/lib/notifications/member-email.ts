@@ -83,6 +83,18 @@ export async function resolveMemberEmail(
  * Best-effort: a failed read logs and resolves to no recipients.
  */
 export async function resolveCompanyAdminEmails(supabase: SupabaseClient, companyId: string): Promise<string[]> {
+  return [...new Set((await resolveCompanyAdminRecipients(supabase, companyId)).map((recipient) => recipient.email))]
+}
+
+/**
+ * The same people as resolveCompanyAdminEmails, each with their user id: for
+ * a mail that asks something of the person first (their own mail setting).
+ * One entry per person; two people who share an address are both listed.
+ */
+export async function resolveCompanyAdminRecipients(
+  supabase: SupabaseClient,
+  companyId: string,
+): Promise<Array<{ userId: string; email: string }>> {
   const { data: members, error: memberError } = await supabase
     .from('company_members')
     .select('user_id, role')
@@ -103,13 +115,13 @@ export async function resolveCompanyAdminEmails(supabase: SupabaseClient, compan
     log.warn('could not read profile emails for notification recipients', { companyId, error: profileError.message })
     return []
   }
-  const emails = new Set<string>()
+  const recipients: Array<{ userId: string; email: string }> = []
   for (const profile of (profiles ?? []) as Array<{ id: string; email: string | null; deleted_at: string | null }>) {
     if (profile.deleted_at) continue
     const email = profile.email?.trim().toLowerCase()
-    if (email) emails.add(email)
+    if (email) recipients.push({ userId: profile.id, email })
   }
-  return [...emails]
+  return recipients
 }
 
 /**

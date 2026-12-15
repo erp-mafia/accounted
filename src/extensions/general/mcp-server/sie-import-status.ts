@@ -10,6 +10,7 @@ export const SIE_IMPORT_STATUS_SCHEMA = {
     state: { type: 'string' }, chunks_done: { type: ['integer', 'null'] }, chunks_total: { type: ['integer', 'null'] },
     vouchers_written: { type: ['integer', 'null'] }, error_message: { type: ['string', 'null'] },
     result: { type: ['object', 'null'], additionalProperties: true },
+    not_in_file: { type: 'string', description: 'Once completed: what an SIE 4 file never carries and the company adds in Accounted itself.' },
     opening_balance_review: {
       type: 'object',
       description: 'The next year\'s opening balance review this import raised (result.nextPeriodOpeningBalanceReview), as it stands now.',
@@ -172,6 +173,15 @@ async function openingBalanceReviewNow(supabase: SupabaseClient, companyId: stri
   }
 }
 
+/**
+ * What an SIE 4 file never carries: it has no record for an asset register or
+ * an accrual schedule, so a completed import says so, as the app's result
+ * page does (import.sie_result.not_in_file).
+ */
+export const SIE_NOT_IN_FILE_NOTE =
+  'An SIE 4 file carries no fixed asset register and no running periodiseringar (accrual schedules): add them in Accounted, ' +
+  'the assets under Bokföring > Tillgångar with the depreciation already taken in the old system, the periodiseringar under Bokföring > Periodiseringar.'
+
 /** Keep the durable progress contract, and label legacy observations without inventing job progress. */
 export async function readSIEImportStatus(supabase: SupabaseClient, companyId: string, importId: string) {
   const job = await getSIEJob(supabase, companyId, importId)
@@ -179,6 +189,7 @@ export async function readSIEImportStatus(supabase: SupabaseClient, companyId: s
     const review = await openingBalanceReviewNow(supabase, companyId, job.job_result)
     return { import_id: job.id, kind: 'durable', state: job.job_state, chunks_done: job.chunks_done,
       chunks_total: job.chunks_total, vouchers_written: job.transactions_count, error_message: job.error_message, result: job.job_result,
+      ...(job.job_state === 'completed' ? { not_in_file: SIE_NOT_IN_FILE_NOTE } : {}),
       ...(review ? { opening_balance_review: review } : {}) }
   }
 

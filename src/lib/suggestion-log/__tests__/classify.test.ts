@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { accountProposal, type BookingProposal } from '@/lib/bookkeeping/proposal'
 import { businessAccountOfLines, classifyBankLineDecision, type BankLineFinal } from '../classify'
 import { businessAccountsOfLines } from '../business-account'
+import { finalFromLines } from '../record'
 
 const assistant = accountProposal({
   id: 'assistant:tx-1',
@@ -213,6 +214,112 @@ describe('businessAccountOfLines', () => {
     // Without it 2890 is a second business account (a bank row paying a debt).
     expect(businessAccountOfLines(cardPurchase)).toBeNull()
   })
+
+  /** A purchase under reverse charge as the engine books it: the cost, the fiktiv moms and the basis pair. */
+  const reverseCharge = (basis: string, offset = '4598') => [
+    { account: '5420', debit: 500, credit: 0 },
+    { account: basis, debit: 500, credit: 0 },
+    { account: offset, debit: 0, credit: 500 },
+    { account: '2645', debit: 125, credit: 0 },
+    { account: '2614', debit: 0, credit: 125 },
+    { account: '1930', debit: 0, credit: 500 },
+  ]
+
+  it('is the cost account of a reverse-charge purchase, whichever box its basis pair reports', () => {
+    // EU goods, EU services, services from outside the EU, and Swedish services under omvänd skattskyldighet.
+    for (const basis of ['4515', '4535', '4531', '4425']) {
+      expect(businessAccountOfLines(reverseCharge(basis))).toBe('5420')
+    }
+    // A chart that offsets on its own 4599.
+    expect(businessAccountOfLines(reverseCharge('4531', '4599'))).toBe('5420')
+  })
+
+  it('is the basis account of a purchase booked straight on it, which has no offset', () => {
+    expect(businessAccountOfLines([
+      { account: '4531', debit: 500, credit: 0 },
+      { account: '2645', debit: 125, credit: 0 },
+      { account: '2614', debit: 0, credit: 125 },
+      { account: '1930', debit: 0, credit: 500 },
+    ])).toBe('4531')
+  })
+
+  it('counts a basis pair without reverse-charge moms, and one beside two cost accounts', () => {
+    const withoutMoms = reverseCharge('4531').filter((l) => !l.account.startsWith('26'))
+    expect(businessAccountOfLines(withoutMoms)).toBeNull()
+    expect(businessAccountOfLines([...reverseCharge('4531'), { account: '6540', debit: 100, credit: 0 }])).toBeNull()
+  })
+
+  it('leaves an öre rounding line out beside one other account, and is 3740 when nothing else is booked', () => {
+    const rounding = { account: '3740', debit: 0.4, credit: 0 }
+    const purchase = [
+      { account: '6540', debit: 399.6, credit: 0 },
+      { account: '2641', debit: 100, credit: 0 },
+      { account: '1930', debit: 0, credit: 500 },
+    ]
+    expect(businessAccountOfLines([...purchase, rounding])).toBe('6540')
+    expect(businessAccountOfLines([...reverseCharge('4535'), rounding])).toBe('5420')
+    expect(businessAccountOfLines([rounding, { account: '1930', debit: 0, credit: 0.4 }])).toBe('3740')
+    expect(businessAccountOfLines([...purchase, rounding, { account: '6110', debit: 50, credit: 0 }])).toBeNull()
+  })
+
+  it('is the other ledger of a move between two own cash ledgers, told from the row\'s own', () => {
+    const move = [
+      { account: '1940', debit: 500, credit: 0 },
+      { account: '1930', debit: 0, credit: 500 },
+    ]
+    expect(businessAccountOfLines(move, ['1930'])).toBe('1940')
+    expect(businessAccountOfLines(move, ['1940'])).toBe('1930')
+    // Which of the two is the row's is not said, or neither is.
+    expect(businessAccountOfLines(move)).toBeNull()
+    expect(businessAccountOfLines(move, ['1920'])).toBeNull()
+    // A bank charge beside the move is an account of its own.
+    expect(businessAccountOfLines([...move, { account: '6570', debit: 5, credit: 0 }], ['1930'])).toBe('6570')
+    expect(businessAccountOfLines([...move, { account: '1950', debit: 5, credit: 0 }], ['1930'])).toBeNull()
+  })
+})
+
+describe('a suggestion graded against the posted lines of a booking', () => {
+  const gradedOn = (proposal: BookingProposal, lines: BankLineFinal['lines'], ledgers?: string[]) =>
+    classifyBankLineDecision({
+      proposals: [proposal],
+      final: finalFromLines('je-1', lines, ledgers),
+    }).suggestions[0].matches_final
+
+  it('is right when the cost account of a reverse-charge purchase is the one it proposed', () => {
+    const software = accountProposal({
+      id: 'assistant:tx-1', source: 'assistant', account: '5420', label: 'Programvaror',
+      category: 'expense_software', vat_treatment: 'reverse_charge', amount: -500,
+    })
+    const lines = [
+      { account: '5420', debit: 500, credit: 0 },
+      { account: '4531', debit: 500, credit: 0 },
+      { account: '4598', debit: 0, credit: 500 },
+      { account: '2645', debit: 125, credit: 0 },
+      { account: '2614', debit: 0, credit: 125 },
+      { account: '1930', debit: 0, credit: 500 },
+    ]
+    expect(gradedOn(software, lines)).toBe(true)
+    expect(gradedOn(software, lines.map((l) => (l.account === '5420' ? { ...l, account: '6540' } : l)))).toBe(false)
+    const withSwedishMoms = accountProposal({
+      id: 'assistant:tx-1', source: 'assistant', account: '5420', label: 'Programvaror',
+      category: 'expense_software', vat_treatment: 'standard_25', amount: -500,
+    })
+    expect(gradedOn(withSwedishMoms, lines)).toBe(false)
+  })
+
+  it('is right when a proposed transfer was booked to the ledger it named, money out and money in', () => {
+    const transfer = (amount: number) =>
+      accountProposal({
+        id: 'precedent:1940', source: 'precedent', account: '1940', label: 'Sparkonto',
+        category: amount < 0 ? 'expense_other' : 'income_other', vat_treatment: 'exempt', amount,
+      })
+    const out = [{ account: '1940', debit: 500, credit: 0 }, { account: '1930', debit: 0, credit: 500 }]
+    const back = [{ account: '1930', debit: 500, credit: 0 }, { account: '1940', debit: 0, credit: 500 }]
+    expect(gradedOn(transfer(-500), out, ['1930'])).toBe(true)
+    expect(gradedOn(transfer(500), back, ['1930'])).toBe(true)
+    const toAnother = [{ account: '1950', debit: 500, credit: 0 }, { account: '1930', debit: 0, credit: 500 }]
+    expect(gradedOn(transfer(-500), toAnother, ['1930'])).toBe(false)
+  })
 })
 
 describe('businessAccountsOfLines', () => {
@@ -228,5 +335,11 @@ describe('businessAccountsOfLines', () => {
     expect(businessAccountsOfLines(lines)).toEqual(['1630', '2710', '2731'])
     expect(businessAccountsOfLines([{ account: '6540' }, { account: '2890' }], ['2890'])).toEqual(['6540'])
     expect(businessAccountsOfLines([])).toEqual([])
+  })
+
+  it('keeps a basis pair and an öre line: a reader that repeats or lists a booking needs them', () => {
+    const lines = [{ account: '5420' }, { account: '4531' }, { account: '4598' }, { account: '3740' }, { account: '2614' }, { account: '1930' }]
+    expect(businessAccountsOfLines(lines)).toEqual(['3740', '4531', '4598', '5420'])
+    expect(businessAccountsOfLines([{ account: '1940' }, { account: '1930' }], ['1930'])).toEqual([])
   })
 })

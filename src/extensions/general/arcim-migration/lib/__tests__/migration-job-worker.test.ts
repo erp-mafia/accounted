@@ -1593,6 +1593,20 @@ describe('records the review lists', () => {
         review: { kind: 'payment', reason: 'multiple_candidates' } }],
     }))
   })
+  it.each(['paid_before_invoice', 'names_other_invoice'] as const)(
+    'leaves an invoice open without a review when no verifikat can be its payment (%s)', async reason => {
+      const db = database({ phase: 'reconcile', resources: ['supplierInvoices'] })
+      withFollowup(db, 'done')
+      db.rows.push({ id: 'chunk', source_id: 'si-1', resource: 'supplierInvoices', state: 'linked', target_id: 'supplier-invoice-1',
+        payload: '', receipt: {} })
+      mocks.reconcile.mockResolvedValueOnce({ links: [], review: [{ supplier_invoice_id: 'supplier-invoice-1',
+        supplier_invoice_number: '1', reason, candidates: [] }] })
+      await runProviderMigrationWorker({ supabase: db.supabase, jobId: db.job.id })
+      expect(db.rpc).toHaveBeenCalledWith('commit_provider_migration_followup', expect.objectContaining({
+        p_records: [{ id: 'chunk', payment: null }],
+      }))
+      expect(db.job.state).toBe('completed')
+    })
 })
 
 describe('a number-less Bokio draft (crm#1084)', () => {

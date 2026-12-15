@@ -6,6 +6,7 @@ import DashboardNav from '@/components/dashboard/DashboardNav'
 import DashboardLoading from './loading'
 import { navRollouts } from '@/lib/navigation/nav-rollouts'
 import { DashboardRouteShell } from '@/components/dashboard/DashboardRouteShell'
+import { OnboardingSignOut } from '@/components/onboarding/OnboardingSignOut'
 import { MainContainer } from '@/components/dashboard/MainContainer'
 import CompanyTabSync from '@/components/dashboard/CompanyTabSync'
 import AnalyticsIdentify from '@/components/AnalyticsIdentify'
@@ -783,6 +784,11 @@ export default async function DashboardLayout({
                 own first request. */}
             <CompanyTabSync />
             <OnboardingBackdrop />
+            {/* The act hides the app's menu, so its way out of the account
+                is here, as on the journey before it. */}
+            {!user.is_anonymous && (
+              <OnboardingSignOut className="fixed top-2 right-2 z-50 flex flex-col items-end gap-1" />
+            )}
             <main id="main-content" className="relative z-10">
               {showSignpost ? (
                 <HomeDomainSignpost

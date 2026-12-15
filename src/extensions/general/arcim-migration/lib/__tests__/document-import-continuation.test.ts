@@ -287,6 +287,30 @@ describe('runDocumentImportContinuation (crm#1581)', () => {
     expect(documentImportServerMayClaim(db.stored(), clock + 60 * MINUTE)).toBe(false)
   })
 
+  // What resolveConsent throws for a token that expired with no refresh token
+  // to renew it, for every provider (a Visma connection, 2026-12-15): the run
+  // waits for the member's reconnect instead of failing on every cron run.
+  it('marks a run whose connection expired with no refresh token as waiting for a reconnect, once', async () => {
+    const db = database(clock, {
+      run: stoppedRun(clock, { provider: 'visma' }),
+      consents: [{ id: 'consent-1', provider: 'visma', created_at: iso(clock - 26 * 60 * MINUTE) }],
+    })
+    const importDocuments = vi.fn().mockRejectedValue(
+      new ProviderCallError('PROVIDER_AUTH_EXPIRED', 'visma', 'visma access token expired without a refresh token', {
+        providerCode: 'refresh_token_missing',
+      }),
+    )
+
+    const outcome = await run(db, importDocuments)
+
+    expect(db.stored()).toMatchObject({ provider: 'visma', needsReconnect: true, nextCursor: 'file-2740', scanned: 2740 })
+    expect(db.stored()).not.toHaveProperty('lease')
+    expect(db.stored()).not.toHaveProperty('serverFailures')
+    expect(outcome).toMatchObject({ reconnect: 1, failed: 0 })
+    expect(logError).not.toHaveBeenCalled()
+    expect(documentImportServerMayClaim(db.stored(), clock + 24 * 60 * MINUTE)).toBe(false)
+  })
+
   it('counts a failed attempt and waits before the next, five in a row stop the tries', async () => {
     const db = database(clock, { run: stoppedRun(clock) })
     const importDocuments = vi.fn().mockRejectedValue(new Error('Fortnox 503'))

@@ -4,7 +4,8 @@
  *
  * The bank's side is the booked balance the last PSD2 balance refresh stored
  * on the cash account (cash_accounts.balance), dated by the bank's own day
- * for it when the bank gave one, else by the fetch (bankBalanceDay): the
+ * for it when the bank gave one, else by its rows or the fetch
+ * (bankBalanceDayOf): the
  * figure the reconciliation page prints as "Banken visar". The ledger side is
  * the balance sheet's figure for that account at the end of that day (the
  * trial balance with the closing entry, as the bank_balance measure reads
@@ -25,7 +26,7 @@ import { toHandle } from '@/lib/handles'
 import { tiesOut } from '@/lib/measures/explain'
 import { fiscalPeriodContaining } from '@/lib/measures/params'
 import { roundOre } from '@/lib/money'
-import { bankBalanceDay, bookedBalancesAt } from '@/lib/reconciliation/bank-balance-check'
+import { bankBalanceDayOf, bookedBalancesAt } from '@/lib/reconciliation/bank-balance-check'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { cannotCheck, companyFacts, kronor, noFiscalPeriod, sourceFailed, statusFor, sumOre } from '../shared'
 import type { CheckBreakdown, CheckContext, CheckDefinition, CheckItem, CheckNextAction, CheckRun, CheckSide, CheckSource, CheckSubject } from '../types'
@@ -162,7 +163,12 @@ async function run(ctx: CheckContext): Promise<CheckRun<BankSource>[]> {
         })
       }
       const reported = roundOre(Number(row.balance))
-      const day = bankBalanceDay(row.balance_updated_at, row.balance_reference)
+      let day: { date: string; type: string | null }
+      try {
+        day = await bankBalanceDayOf(ctx.supabase, ctx.companyId, row, row.balance_updated_at)
+      } catch (err) {
+        return cannotCheck(subject, ctx.today, sourceFailed('bank_balance_vs_bank', 'Bankens transaktioner', err))
+      }
       const asOf = day.date
       try {
         const period = await fiscalPeriodContaining(ctx, asOf)
@@ -262,9 +268,9 @@ export const bankBalanceVsBank: CheckDefinition<BankSource> = {
   name_sv: 'Bokfört banksaldo mot bankens saldo',
   name_en: 'Booked bank balance against the bank\'s balance',
   definition:
-    'Per bank account in the cash account register (giro and bank accounts; a reconnect duplicate counted once): the booked balance the bank reported at its last balance refresh (cash_accounts.balance) minus the booked balance (debit minus credit) of the ledger account the bank account books on, at the end of the bank\'s day for that balance (the day the bank gave with it, else the Stockholm day of the refresh), read as the balance sheet reads it. Zero means the books hold exactly what the bank held that day. Accounts without a reported balance, in another currency than the ledger, or sharing a ledger account cannot be checked.',
+    'Per bank account in the cash account register (giro and bank accounts; a reconnect duplicate counted once): the booked balance the bank reported at its last balance refresh (cash_accounts.balance) minus the booked balance (debit minus credit) of the ledger account the bank account books on, at the end of the bank\'s day for that balance (the day the bank gave with it; else, when the bank rows of the refresh day and the five days before it moved on from that balance, the day before the first rows after the latest day whose rows end on exactly that balance; else the Stockholm day of the refresh), read as the balance sheet reads it. Zero means the books hold exactly what the bank held that day. Accounts without a reported balance, in another currency than the ledger, or sharing a ledger account cannot be checked.',
   definition_sv:
-    'Per bankkonto i kontoregistret: saldot banken rapporterade vid senaste saldohämtningen minus bokfört saldo (debet minus kredit) på kontot bankkontot bokförs på, vid slutet av bankens dag för saldot (den dag banken angav, annars dagen saldot hämtades), så som balansräkningen läser det. Noll betyder att bokföringen har exakt det banken hade den dagen. Konton utan saldo från banken, i annan valuta än bokföringen eller som delar bokföringskonto kan inte kontrolleras.',
+    'Per bankkonto i kontoregistret: saldot banken rapporterade vid senaste saldohämtningen minus bokfört saldo (debet minus kredit) på kontot bankkontot bokförs på, vid slutet av bankens dag för saldot (den dag banken angav; annars, när banktransaktionerna på hämtningsdagen och de fem dagarna före den gått vidare från saldot, dagen före de första transaktionerna efter den senaste dag vars transaktioner slutar på exakt det saldot; annars dagen saldot hämtades), så som balansräkningen läser det. Noll betyder att bokföringen har exakt det banken hade den dagen. Konton utan saldo från banken, i annan valuta än bokföringen eller som delar bokföringskonto kan inte kontrolleras.',
   basis:
     'Bank accounts (1920 Plusgiro, 1930 Företagskonto) are reconciled against the bank statement, Phase 1 of the bokslut (swedish-year-end-closing). A bank movement that is not booked also breaks BFL 5 kap. 2 § timing once it is old enough (see unbooked_bank_lines_overdue).',
   unit: 'SEK',

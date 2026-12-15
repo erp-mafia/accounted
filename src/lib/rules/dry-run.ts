@@ -20,8 +20,8 @@ import { ruleCategoryAccount } from './model'
  * (ruleCategoryAccount, the account the rule's page shows), among its
  * business accounts as the decision log reads them (businessAccountsOfLines:
  * neither a cash ledger, moms nor the row's own settlement ledger). Moms is
- * not compared, as the track record does not compare it on a booking read
- * from its lines. A transfer between own accounts has no business account,
+ * not compared; the track record compares it on a booking read from its
+ * lines only for a reverse charge. A transfer between own accounts has no business account,
  * so for it the verifikat's other money ledgers count. A row no verifikat books
  * that is still open work (open_bank_rows) waits to be booked; a private or
  * ignored row is left out.

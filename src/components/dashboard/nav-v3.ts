@@ -344,10 +344,13 @@ export const NAV_V3_AREAS: NavV3Area[] = [
     groups: [
       {
         items: [
+          // Nyckeltal first, so the area opens on the company's overview
+          // (result, cash, what is owed both ways, VAT), each figure linking
+          // to the report it comes from.
+          { href: '/kpi', module: 'ledger', labelKey: 'kpi', icon: ArrowTrendingUpIcon },
           { href: '/reports/resultatrapport', module: 'ledger', labelKey: 'v3_report_result', icon: ChartBarIcon },
           { href: '/reports/balansrapport', module: 'ledger', labelKey: 'v3_report_balance', icon: TableCellsIcon },
           { href: '/reports/huvudbok', module: 'ledger', labelKey: 'v3_report_ledger', icon: BookOpenIcon },
-          { href: '/kpi', module: 'ledger', labelKey: 'kpi', icon: ArrowTrendingUpIcon },
           { href: '/budget', module: 'ledger', labelKey: 'budget', icon: CalculatorIcon },
           { href: '/reports', module: 'ledger', labelKey: 'v3_more_reports', icon: DocumentChartBarIcon },
         ],

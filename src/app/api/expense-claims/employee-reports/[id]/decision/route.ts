@@ -6,6 +6,8 @@ import { validateBody } from '@/lib/api/validate'
 import { DecideEmployeeExpenseReportSchema } from '@/lib/api/schemas'
 import { decideEmployeeExpenseReport, employeeExpenseDecisionNotice } from '@/lib/expenses/employee-expense-reports'
 import { sendEmployeeExpenseDecisionMail } from '@/lib/email/send-employee-expense-decision'
+import { fileCompanyCardReceipt } from '@/lib/operations/company-card-receipt'
+import { proposeBankMatchForInboxItem } from '@/lib/operations/inbox-bank-match'
 import { sessionFailureResponse } from '@/lib/operations/session'
 
 type Params = { params: Promise<{ id: string }> }
@@ -16,6 +18,11 @@ type Params = { params: Promise<{ id: string }> }
  * (owner, admin or member).
  *
  *   { decision: 'reject', note? }
+ *   { decision: 'company_card', note? }: the company's own card paid, so
+ *     nobody is owed. Nothing is booked; the receipt is filed in Underlag
+ *     (lib/operations/company-card-receipt.ts), and the answer's `underlag`
+ *     says whether it was: filed, already_there or not_filed. Said again of
+ *     a report decided so already, it files the receipt if it was not
  *   { decision: 'approve', note?, description, expense_date, amount,
  *     vat_amount, expense_account, dimensions?, reverse_charge?, lines? }
  *
@@ -64,7 +71,14 @@ export const POST = withRouteContext<Params>(
         if (notice) await sendEmployeeExpenseDecisionMail({ companyId, ...notice, log })
       })
     }
-    return NextResponse.json({ data: result.data })
+    if (result.data.decision_reason !== 'company_card') return NextResponse.json({ data: result.data })
+
+    const filing = await fileCompanyCardReceipt(supabase, createServiceClientNoCookies(), { companyId, userId: user.id, reportId: id }, log)
+    if (filing.outcome === 'filed') {
+      // The card purchase is looked for once this has answered: a proposal is a hint.
+      after(() => proposeBankMatchForInboxItem(createServiceClientNoCookies(), companyId, filing.itemId))
+    }
+    return NextResponse.json({ data: { ...result.data, underlag: filing.outcome } })
   },
   { requireWrite: true, uuidParams: { id: 'EMPLOYEE_EXPENSE_REPORT_NOT_FOUND' } },
 )

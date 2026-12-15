@@ -705,7 +705,8 @@ describe('MCP model-free document upload tools', () => {
       userId,
       { from } as never,
     )
-    expect(result).toEqual({ document_id: existingDocumentId, inbox_item_id: 'inbox-old', status: 'booked', extracted_data: { invoice: { number: 'A-1' } }, matched_supplier_id: null, deduplicated: true, duplicate_of: existingDocumentId })
+    // bank_match: the bank is asked about the item it already is (upload-bank-match.test.ts); this double has no rows for that.
+    expect(result).toEqual({ document_id: existingDocumentId, inbox_item_id: 'inbox-old', status: 'booked', extracted_data: { invoice: { number: 'A-1' } }, matched_supplier_id: null, deduplicated: true, duplicate_of: existingDocumentId, bank_match: null, bank_match_no_match_reason: null })
     expect(mocks.extractInvoiceFields).not.toHaveBeenCalled()
     expect(inboxLookups).toHaveLength(0)
   })

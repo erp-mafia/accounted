@@ -163,7 +163,7 @@ Every verifikat needs an underlag (BFL 5 kap). First look in Accounted (unmatche
 
 Read the message; never retry a write blindly.
 
-- **Validation** (bad argument, unknown account, unbalanced lines): fix the argument from the schema and the message. Unknown account: check \`gnubok_list_accounts\`; creating an account (\`gnubok_create_account\`) is a change to the kontoplan, ask first.
+- **Validation** (bad argument, unknown account, unbalanced lines): fix the argument from the schema and the message. Unknown account: keep the account you chose when it is a BAS account, never swap it for one that happens to be active. \`gnubok_activate_accounts({ account_numbers })\` (search-only: through \`gnubok_stage_tool\` when it is not listed) adds it; then stage the booking again on the same account. Creating an account outside BAS (\`gnubok_create_account\`) is a change to the kontoplan, ask first.
 - **Not found**: re-list; the row may be booked or belong to another company. Check you passed the right \`company_id\`.
 - **Already booked / conflict (409, TX_CATEGORIZE_RACE)**: someone booked it meanwhile. Re-read and drop it from your list.
 - **Period locked or closed** (\`period_status\` locked/closed, PERIOD_LOCKED, TX_CATEGORIZE_PRIVATE_PERIOD_LOCKED): do not unlock anything and do not move the date. Report it: "Perioden juni är låst; de här 3 raderna kan inte bokföras förrän du låser upp den." A row that is not a business event can still be ignored (\`gnubok_ignore_transaction\` writes no verifikat). A closed year is a stop: hand it over.
