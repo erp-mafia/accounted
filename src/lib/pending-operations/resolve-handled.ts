@@ -7,8 +7,9 @@
  * but dead: the commit refuses a booked row, so the approval answers
  * "Misslyckades", and until then the person has to reject it by hand.
  * "Redan gjort manuellt" was the most common reason people typed on a
- * rejection. A proposed account that was added to the chart meanwhile is the
- * same story.
+ * rejection. A proposed account that was added to the chart meanwhile, an
+ * underlag booked on another verifikat and a row linked by hand are the same
+ * story.
  *
  * This reads the pending operations a list is about to show and closes the
  * ones the database says can never commit. Each type is closed only on a
@@ -32,6 +33,17 @@
  *     The insert would meet the chart's unique number and answer
  *     ACCOUNT_EXISTS. A deactivated one stays: its refusal tells the person
  *     to reactivate it, which is theirs to decide.
+ *   - create_voucher and create_expense_claim that name an inbox item: the
+ *     item is booked (readBookedInboxItemIds, the reading both commits ask
+ *     through readInboxItemBookingState before they post anything). An item
+ *     whose verifikat was reversed is open again and stays.
+ *   - reconciliation_match: every row of every pair is linked. The approval
+ *     links pair by pair and fails only when none of them could be linked, so
+ *     one open row keeps the proposal. A bank row counts as linked when it is
+ *     anchored (rowsAnchored: the links ask prepareBankLink or the stricter
+ *     split), a skattekonto row when its pointer is set, which every
+ *     skattekonto link refuses. A pair of verifikat settled against each other
+ *     has no row to read: its proposal stays.
  *
  * They are rejected as 'superseded', the system's word for "handled another
  * way": nobody judged the proposal, and nothing was booked by it.
@@ -51,12 +63,22 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { findMissingActiveAccounts } from '@/lib/bookkeeping/account-validation'
+import { readBookedInboxItemIds } from '@/lib/documents/inbox-item-claim'
 import { isAccountNumber } from '@/lib/invariants'
+import { isUuid } from '@/lib/invariants/uuid'
 import { createLogger } from '@/lib/logger'
+import { stagedMatchPairs } from '@/lib/reconciliation/approval-batch'
+import { parseAccountKey } from '@/lib/reconciliation/schemas'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import type { PendingOperation } from '@/types'
 import { emitProposalsResolved } from './events'
-import { ACCOUNT_EXISTS_REASON, HANDLED_ELSEWHERE_REASON, type HandledElsewhereReason } from './handled-elsewhere'
+import {
+  ACCOUNT_EXISTS_REASON,
+  HANDLED_ELSEWHERE_REASON,
+  ROWS_LINKED_REASON,
+  UNDERLAG_BOOKED_REASON,
+  type HandledElsewhereReason,
+} from './handled-elsewhere'
 import { claimedTransactionIds } from './transaction-claims'
 
 const log = createLogger('pending-operations/resolve-handled')
@@ -81,6 +103,12 @@ const CLOSED_WHEN_THE_ROW_IS_ANCHORED: ReadonlySet<string> = new Set([
   'link_transaction_journal_entry',
 ])
 
+/**
+ * Types that book the inbox item in params.inbox_item_id and refuse a booked
+ * one before anything is posted (INBOX_ITEM_ALREADY_BOOKED).
+ */
+const CLOSED_WHEN_THE_UNDERLAG_IS_BOOKED: ReadonlySet<string> = new Set(['create_voucher', 'create_expense_claim'])
+
 /** The bank rows an open proposal needs unbooked in order to commit. */
 function rowsItNeedsUnbooked(operation: Candidate): string[] {
   if (operation.operation_type === 'ignore_transaction' || CLOSED_WHEN_THE_ROW_IS_ANCHORED.has(operation.operation_type)) {
@@ -97,6 +125,48 @@ function accountItWouldAdd(operation: Candidate): string | null {
   if (typeof number !== 'string') return null
   const trimmed = number.trim()
   return isAccountNumber(trimmed) ? trimmed : null
+}
+
+/** The inbox item a voucher or expense claim proposal would book; null when it names none. */
+function underlagItWouldBook(operation: Candidate): string | null {
+  if (!CLOSED_WHEN_THE_UNDERLAG_IS_BOOKED.has(operation.operation_type)) return null
+  const id = operation.params?.inbox_item_id
+  return isUuid(id) ? id : null
+}
+
+/** The outside rows a reconciliation_match would link, and where their links are kept. */
+interface RowsToLink {
+  kind: 'bank' | 'skattekonto'
+  rows: string[]
+}
+
+/** The rows a reconciliation_match would link; null when a pair has none, or the params are not the staged shape. */
+function rowsItWouldLink(operation: Candidate): RowsToLink | null {
+  if (operation.operation_type !== 'reconciliation_match') return null
+  const accountKey = operation.params?.account_key
+  const account = typeof accountKey === 'string' ? parseAccountKey(accountKey) : null
+  const pairs = stagedMatchPairs(operation.params?.pairs)
+  if (!account || account.kind === 'manual' || !pairs) return null
+  if (pairs.some((pair) => pair.external_ids.length === 0)) return null
+  return { kind: account.kind, rows: pairs.flatMap((pair) => pair.external_ids) }
+}
+
+/** Of these bank rows, the booked ones (transactions.is_booked) with their pointers. Throws on a failed read. */
+async function readBookedRows(
+  supabase: SupabaseClient,
+  companyId: string,
+  rowIds: readonly string[],
+): Promise<Map<string, string | null>> {
+  const read = await readInSlices<{ id: string; is_booked: boolean | null; journal_entry_id: string | null }>(
+    [...new Set(rowIds)],
+    (slice) => supabase.from('transactions').select('id, is_booked, journal_entry_id').eq('company_id', companyId).in('id', slice),
+  )
+  if (read.error) throw new Error(read.error.message)
+  const booked = new Map<string, string | null>()
+  for (const row of read.data) {
+    if (row.is_booked === true) booked.set(row.id, row.journal_entry_id ?? null)
+  }
+  return booked
 }
 
 /**
@@ -147,16 +217,8 @@ async function bookedElsewhere(
   typeOf: ReadonlyMap<string, string>,
 ): Promise<string[]> {
   if (needs.size === 0) return []
-  const read = await readInSlices<{ id: string; is_booked: boolean | null; journal_entry_id: string | null }>(
-    [...new Set([...needs.values()].flat())],
-    (slice) => supabase.from('transactions').select('id, is_booked, journal_entry_id').eq('company_id', companyId).in('id', slice),
-  )
   // An unreadable row decides nothing: its proposal stays.
-  if (read.error) throw new Error(read.error.message)
-  const booked = new Map<string, string | null>()
-  for (const row of read.data) {
-    if (row.is_booked === true) booked.set(row.id, row.journal_entry_id ?? null)
-  }
+  const booked = await readBookedRows(supabase, companyId, [...needs.values()].flat())
 
   // Only a booked row can be anchored: the anchors are read for those alone.
   const anchoredTypeRows = new Map<string, string | null>()
@@ -198,6 +260,60 @@ async function accountsInChart(
     return []
   }
   return [...accounts.entries()].filter(([, number]) => !missing.has(number)).map(([id]) => id)
+}
+
+/**
+ * The proposals among `underlag` (operation id to its inbox item) whose item
+ * is booked already. A failed read is logged and closes none of them: the rest
+ * of the sweep goes on.
+ */
+async function underlagBookedElsewhere(
+  supabase: SupabaseClient,
+  companyId: string,
+  underlag: ReadonlyMap<string, string>,
+): Promise<string[]> {
+  if (underlag.size === 0) return []
+  try {
+    const booked = await readBookedInboxItemIds(supabase, companyId, [...underlag.values()])
+    return [...underlag.entries()].filter(([, itemId]) => booked.has(itemId)).map(([id]) => id)
+  } catch (err) {
+    log.warn('inbox items not read: proposals that book an underlag stay', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return []
+  }
+}
+
+/**
+ * The proposals among `links` whose every row is linked to a verifikat
+ * already. A failed read is logged and closes none of them: the rest of the
+ * sweep goes on.
+ */
+async function rowsLinkedElsewhere(
+  supabase: SupabaseClient,
+  companyId: string,
+  links: ReadonlyMap<string, RowsToLink>,
+): Promise<string[]> {
+  if (links.size === 0) return []
+  const rowsOf = (kind: RowsToLink['kind']) =>
+    [...new Set([...links.values()].filter((link) => link.kind === kind).flatMap((link) => link.rows))]
+  try {
+    const bank = await rowsAnchored(supabase, companyId, await readBookedRows(supabase, companyId, rowsOf('bank')))
+    const skattekontoRows = await readInSlices<{ id: string; journal_entry_id: string | null }>(rowsOf('skattekonto'), (slice) =>
+      supabase.from('skattekonto_transactions').select('id, journal_entry_id').eq('company_id', companyId).in('id', slice),
+    )
+    if (skattekontoRows.error) throw new Error(skattekontoRows.error.message)
+    const skattekonto = new Set(skattekontoRows.data.filter((row) => row.journal_entry_id).map((row) => row.id))
+    const linked = { bank, skattekonto }
+    return [...links.entries()].filter(([, link]) => link.rows.every((row) => linked[link.kind].has(row))).map(([id]) => id)
+  } catch (err) {
+    log.warn('rows to link not read: reconciliation proposals stay', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return []
+  }
 }
 
 /**
@@ -278,25 +394,35 @@ export async function resolveHandledProposals(
   try {
     const needs = new Map<string, string[]>()
     const accounts = new Map<string, string>()
+    const underlag = new Map<string, string>()
+    const links = new Map<string, RowsToLink>()
     for (const operation of operations) {
       if (operation.status !== 'pending') continue
       const rows = rowsItNeedsUnbooked(operation)
       if (rows.length > 0) needs.set(operation.id, rows)
       const account = accountItWouldAdd(operation)
       if (account) accounts.set(operation.id, account)
+      const item = underlagItWouldBook(operation)
+      if (item) underlag.set(operation.id, item)
+      const link = rowsItWouldLink(operation)
+      if (link) links.set(operation.id, link)
     }
-    if (needs.size === 0 && accounts.size === 0) return []
+    if (needs.size === 0 && accounts.size === 0 && underlag.size === 0 && links.size === 0) return []
 
     const typeOf = new Map(operations.map((operation) => [operation.id, operation.operation_type as string]))
     const booked = await bookedElsewhere(supabase, companyId, needs, typeOf)
     const added = await accountsInChart(supabase, companyId, accounts)
-    if (booked.length === 0 && added.length === 0) return []
+    const underlagBooked = await underlagBookedElsewhere(supabase, companyId, underlag)
+    const rowsLinked = await rowsLinkedElsewhere(supabase, companyId, links)
+    if (booked.length + added.length + underlagBooked.length + rowsLinked.length === 0) return []
 
     const byId = new Map(operations.map((operation) => [operation.id, operation]))
     const closedIds: string[] = []
     for (const [ids, reason] of [
       [booked, HANDLED_ELSEWHERE_REASON],
       [added, ACCOUNT_EXISTS_REASON],
+      [underlagBooked, UNDERLAG_BOOKED_REASON],
+      [rowsLinked, ROWS_LINKED_REASON],
     ] as const) {
       if (ids.length > 0) closedIds.push(...(await closeAs(supabase, companyId, ids, reason, byId)))
     }
