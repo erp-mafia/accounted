@@ -11803,6 +11803,7 @@
     "ext_arcim_documents_last_run_resuming": "Fetching documents carries on by itself shortly: {scanned} of {total} so far.",
     "ext_arcim_documents_last_run_stopped": "Fetching documents stopped {date} at {scanned} of {total}. Fetch documents again; whatever is already linked is skipped.",
     "ext_arcim_documents_last_run_reconnect": "Fetching documents stopped {date}: {provider} needs to be reconnected. Whatever is already linked stays and is skipped when you fetch again.",
+    "ext_arcim_documents_last_run_voucher_files_reconnect": "The documents on the vouchers and supplier invoices are missing: the connection to {provider} has no access to the files. Press \"Reconnect {provider}\" and approve Archive and Connect file, and they are fetched right away.",
     "ext_arcim_documents_reconnect_provider": "Reconnect {provider}",
     "ext_arcim_documents_refused_title": "{provider} needs to be reconnected",
     "ext_arcim_documents_refused": "The {provider} login has expired or lacks the permission, so fetching stopped here instead of trying every document. Whatever is already linked stays and is skipped when fetching continues.",

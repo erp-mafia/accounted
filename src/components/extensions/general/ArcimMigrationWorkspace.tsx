@@ -61,6 +61,8 @@ import {
   documentImportRunNote,
   documentOAuthProblemFromReason,
   documentReconnectRefused,
+  documentRunNeedsReconnect,
+  documentRunReconnectPlan,
   fetchKeptDocumentImport,
   fetchResumableDocumentImport,
   parseArcimDocumentResumeMarker,
@@ -795,7 +797,7 @@ export interface ReplacedCopyUnderlagOffer {
   provider: ArcimProvider
   /** Live verifikat whose underlag sits on a reversed copy. */
   count: number
-  /** The latest run on this connection stopped for a reconnect (B11). */
+  /** The latest run on this connection goes no further without a reconnect (documentRunNeedsReconnect). */
   reconnect: boolean
 }
 
@@ -821,7 +823,7 @@ export function replacedCopyUnderlagOffer(
   const runHere = run?.provider === consent.provider ? run : null
   const note = documentImportRunNote(runHere)
   if (note?.kind === 'running' || note?.kind === 'resuming' || note?.kind === 'queued') return null
-  return { consentId: consent.id, provider: consent.provider, count, reconnect: note?.kind === 'reconnect' }
+  return { consentId: consent.id, provider: consent.provider, count, reconnect: runHere !== null && documentRunNeedsReconnect(runHere) }
 }
 
 /** A provider without a mark file here shows its initial (ProviderMark). */
@@ -932,7 +934,13 @@ export function DocumentImportRunLine({ run }: { run: DocumentImportRunStatus })
       </p>
     )
   }
-  const left = documentRunLeftOut(note, t)
+  // The files on the verifikat get a line of their own when the reconnect on
+  // the row brings them: what is missing, and what the button does.
+  const filesNeedReconnect = run.voucherFilesNeedReconnect === true
+  const left = documentRunLeftOut(
+    filesNeedReconnect ? { ...note, unreachable: note.unreachable.filter(source => source !== 'voucher_files') } : note,
+    t,
+  )
   const provider = ARCIM_PROVIDERS.find(p => p.id === run.provider)?.name ?? run.provider
   return (
     <>
@@ -941,6 +949,9 @@ export function DocumentImportRunLine({ run }: { run: DocumentImportRunStatus })
       </p>
       {left.length > 0 && <p className={line}>{t('ext_arcim_documents_last_run_left', { items: left.join(', ') })}</p>}
       <FailedUnderlagList samples={note.failedSamples} failed={note.failed} provider={provider} />
+      {filesNeedReconnect && (
+        <p className="mt-0.5 text-xs text-foreground">{t('ext_arcim_documents_last_run_voucher_files_reconnect', { provider })}</p>
+      )}
     </>
   )
 }
@@ -992,9 +1003,9 @@ export function ProviderStep({
   // theirs keeps "Synka igen" and the SIE upload above is the way forward.
   // The provider list quotes the same label.
   const continuesImport = (provider: ArcimProvider) => !hasSieImport && sieViaApi(provider)
-  const documentRunNeedsReconnect = (provider: ArcimProvider) => {
+  const reconnectsForDocuments = (provider: ArcimProvider) => {
     const run = connectionStatus?.latestDocumentImport
-    return run?.provider === provider && !run.complete && run.needsReconnect === true
+    return run?.provider === provider && documentRunNeedsReconnect(run)
   }
   const connectionAction = (provider: ArcimProvider) =>
     continuesImport(provider) ? t('ext_arcim_continue_import') : t('ext_arcim_resync')
@@ -1079,6 +1090,9 @@ export function ProviderStep({
               const completedImports = connectionStatus?.sieImports.filter(i => i.status === 'completed') ?? []
               const lastImport = connectionStatus?.latestCompletedSieImport ?? completedImports[0]
               const underlagWaitsForLedger = !hasSieImport && supportsUnderlagImport(consent.provider)
+              // A row that asks for the reconnect still needs its connection:
+              // it does not offer to remove the key in the same breath.
+              const keyIdle = consent.keyUse === 'idle' && !reconnectsForDocuments(consent.provider)
 
               return (
                 <div key={consent.id} className="flex flex-wrap items-center gap-3 py-3 sm:flex-nowrap sm:gap-4">
@@ -1127,7 +1141,7 @@ export function ProviderStep({
                     {/* What the stored key is for now (crm#1476): customers
                         asked whether it is still used and whether Accounted
                         can change anything in the source. It only reads. */}
-                    {consent.keyUse === 'idle' && (
+                    {keyIdle && (
                       <p className="mt-0.5 text-xs text-muted-foreground">
                         {t('ext_arcim_key_idle', { provider: providerInfo?.name ?? consent.provider })}
                       </p>
@@ -1176,9 +1190,11 @@ export function ProviderStep({
                         re-run says plainly what it is. */}
                     {hasSieImport && supportsUnderlagImport(consent.provider) && (
                       // The latest run stopped because the provider refused
-                      // the connection: fetching again would meet the same
-                      // refusal, so the one way on is the reconnect (B11).
-                      documentRunNeedsReconnect(consent.provider) ? (
+                      // the connection, or finished without the files on the
+                      // verifikat because it has no access to them: fetching
+                      // again would meet the same refusal, so the one way on
+                      // is the reconnect (B11).
+                      reconnectsForDocuments(consent.provider) ? (
                         <Button
                           onClick={() => (onReconnectDocuments ?? onFetchDocuments)(consent.id, consent.provider)}
                         >
@@ -1220,14 +1236,14 @@ export function ProviderStep({
                     )}
                     {/* A key nothing needs any more gets a named way out
                         instead of the bare icon below. */}
-                    {consent.keyUse === 'idle' && (
+                    {keyIdle && (
                       <Button variant="outline" onClick={() => onDisconnect(consent.id)}>
                         <TrashIcon className="h-3.5 w-3.5" />
                         {t('ext_arcim_key_remove')}
                       </Button>
                     )}
                   </div>
-                  {consent.keyUse !== 'idle' && (
+                  {!keyIdle && (
                     <Button
                       variant="ghost"
                       size="icon"
@@ -4468,9 +4484,11 @@ export default function ArcimMigrationWorkspace({
   ])
 
   // "Koppla Fortnox igen" on a connection whose latest underlag run the
-  // provider refused (B11): straight to the login, then a fresh look for
-  // underlag, on the standalone documents page. The popup opens inside the
-  // click, so nothing is awaited before startDocumentReconnect.
+  // provider refused (B11), or finished without the files on the verifikat:
+  // straight to the login, then a fresh look for underlag or the fetch itself
+  // (documentRunReconnectPlan), on the standalone documents page. The popup
+  // opens inside the click, so nothing is awaited before
+  // startDocumentReconnect.
   const handleReconnectDocuments = useCallback((existingConsentId: string, provider: ArcimProvider) => {
     if (provider !== 'fortnox') {
       void handleReconnect(provider, existingConsentId)
@@ -4487,14 +4505,9 @@ export default function ArcimMigrationWorkspace({
     setDocumentsOnly(true)
     setStep('result')
     dispatchDocumentImport({ type: 'discovery-started', provider: 'fortnox', migrationSucceeded: true })
-    startDocumentReconnect(
-      existingConsentId,
-      'discover',
-      null,
-      { code: 'PROVIDER_AUTH_EXPIRED', requestId: null, reconnectRequired: true },
-      true,
-    )
-  }, [handleReconnect, startDocumentReconnect])
+    const { resume, problem } = documentRunReconnectPlan(connectionStatus?.latestDocumentImport)
+    startDocumentReconnect(existingConsentId, resume, null, problem, true)
+  }, [connectionStatus, handleReconnect, startDocumentReconnect])
 
   // Disconnect an existing consent
   const handleDisconnect = useCallback(async (consentIdToDelete: string) => {
@@ -4576,6 +4589,9 @@ export default function ArcimMigrationWorkspace({
         if (documentResume.action === 'discover') {
           await runDocumentDiscovery(callbackConsentId, 'fortnox', true)
         } else {
+          // A reloaded page knows no provider yet: without one the panel
+          // names nobody.
+          dispatchDocumentImport({ type: 'discovery-started', provider: 'fortnox', migrationSucceeded: true })
           await runDocumentImport(callbackConsentId)
         }
       } else {

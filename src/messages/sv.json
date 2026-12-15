@@ -11803,6 +11803,7 @@
     "ext_arcim_documents_last_run_resuming": "Hämtningen av underlag fortsätter strax av sig själv: {scanned} av {total} hittills.",
     "ext_arcim_documents_last_run_stopped": "Hämtningen av underlag stannade {date} vid {scanned} av {total}. Hämta underlag igen, det som redan kopplats hoppas över.",
     "ext_arcim_documents_last_run_reconnect": "Hämtningen av underlag stannade {date}: {provider} behöver kopplas igen. Det som redan kopplats ligger kvar och hoppas över när du hämtar igen.",
+    "ext_arcim_documents_last_run_voucher_files_reconnect": "Underlagen på verifikaten och leverantörsfakturorna saknas: kopplingen till {provider} har inte åtkomst till filerna. Tryck på \"Koppla {provider} igen\" och godkänn Arkiv och Koppla fil, så hämtas de direkt.",
     "ext_arcim_documents_reconnect_provider": "Koppla {provider} igen",
     "ext_arcim_documents_refused_title": "{provider} behöver kopplas igen",
     "ext_arcim_documents_refused": "Inloggningen till {provider} har gått ut eller saknar behörigheten, så hämtningen stannade här i stället för att försöka med varje underlag. Det som redan kopplats ligger kvar och hoppas över när hämtningen fortsätter.",

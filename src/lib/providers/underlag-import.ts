@@ -18,3 +18,23 @@ export function supportsUnderlagImport(
 ): provider is UnderlagImportProvider {
   return (UNDERLAG_IMPORT_PROVIDERS as readonly string[]).includes(provider ?? '')
 }
+
+/** What a kept underlag run (document_import_run) says about where it ended. */
+export interface UnderlagRunOutcome {
+  complete: boolean
+  unreachableSources: readonly { source: string; reason: string }[]
+}
+
+/**
+ * A finished run that came back without the files on the verifikat because
+ * the connection was not given access to them: an ordinary Fortnox connect
+ * does not ask for Arkiv and Koppla fil, only the underlag reconnect does. It
+ * brings the customer invoice copies and ends complete, so nothing but this
+ * says the verifikat still lack their files. Another fetch meets the same
+ * refusal; the reconnect is what brings them. A missing licence is not one of
+ * these: no reconnect changes that.
+ */
+export function underlagRunLacksVoucherFiles(run: UnderlagRunOutcome): boolean {
+  return run.complete
+    && run.unreachableSources.some((entry) => entry.source === 'voucher_files' && entry.reason === 'permission')
+}

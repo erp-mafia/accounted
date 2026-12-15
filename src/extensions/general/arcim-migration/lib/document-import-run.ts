@@ -552,6 +552,12 @@ export interface DocumentImportRunStatus extends DocumentImportRunSummary {
    * Always set by this server; a page served by an older one reads it absent.
    */
   continuesOnServer?: boolean
+  /**
+   * The run finished without the files on the verifikat, and a reconnect that
+   * asks for access to them brings them (underlagRunLacksVoucherFiles). Set by
+   * the status route only where the connect request can ask for that access.
+   */
+  voucherFilesNeedReconnect?: true
 }
 
 /**
