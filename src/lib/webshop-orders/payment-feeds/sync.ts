@@ -7,8 +7,10 @@ import { isSaneDateString } from '@/lib/invariants'
 import type { Logger } from '@/lib/logger'
 import { ingestTransactions } from '@/lib/transactions/ingest'
 import type { IngestOptions, IngestResult, PaymentFeedPayoutPlatform, RawTransaction } from '@/types'
+import type { KustomSettlementRefusal } from '../kustom-settlement'
 import {
   KUSTOM_SETTLEMENT_IMPORT_FAILED,
+  companyHasShopFeedOrders,
   importKustomSettlementReport,
   type KustomSettlementImportContext,
   type KustomSettlementImportOutcome,
@@ -79,6 +81,14 @@ import { connectionAccounts, connectionFeeds, type PaymentFeedAccountRow, type P
  * day so the report is tried anew, until it reads or REPORT_MEMORY_DAYS have
  * passed since its payout.
  *
+ * One refusal is not waited on: a report without VAT per sale is the same
+ * file on every later day. It is remembered like a read report, marked, and
+ * never tried again unless the provider issues another file for the payout.
+ * While the newest report remembered is such a one, a company that holds no
+ * order from a shop feed sees it on the connection as degraded, with what to
+ * switch on at the provider; a company that holds such orders sees nothing,
+ * and the count is in the run's closing log line.
+ *
  * Nothing here books anything. Writes use the service role: members only
  * read these tables.
  */
@@ -133,6 +143,14 @@ export const PAYMENT_FEED_NO_OWNER = 'PAYMENT_FEED_NO_OWNER'
 export const PAYMENT_FEED_CASH_ACCOUNT_UNUSABLE = 'PAYMENT_FEED_CASH_ACCOUNT_UNUSABLE'
 /** The reader refused a settlement report. Its payout is stored; the report is tried again once a day. */
 export const PAYMENT_FEED_REPORT_REFUSED = 'PAYMENT_FEED_REPORT_REFUSED'
+/**
+ * The newest settlement report has no VAT per sale, and the company holds no
+ * order from a shop feed: its sales reach the Orders page from nowhere until
+ * a person switches the VAT on in the provider's report settings.
+ */
+export const PAYMENT_FEED_REPORT_NO_CONSUMER_VAT = 'PAYMENT_FEED_REPORT_NO_CONSUMER_VAT'
+/** The reader's refusal of a report without VAT per sale: how the provider lays the report out, nothing a later read of the same file changes. */
+const REPORT_WITHOUT_CONSUMER_VAT: KustomSettlementRefusal = 'KUSTOM_SETTLEMENT_NO_CONSUMER_VAT'
 /** A window is still unfinished after MAX_RESUMED_RUNS runs went on with it. The reading goes on; the connection shows it. */
 export const PAYMENT_FEED_WINDOW_UNFINISHED = 'PAYMENT_FEED_WINDOW_UNFINISHED'
 
@@ -182,7 +200,7 @@ export interface PaymentFeedCursors {
   transactions: Array<PaymentFeedCursor & { ref: string }>
   payouts: PaymentFeedCursor | null
   /** The settlement reports read lately, by payout reference. */
-  reports: Array<{ reference: string; sha256: string; payout_date: string }>
+  reports: PaymentFeedReadReport[]
   /** The unfinished windows, at most one per balance and one for the payouts. */
   open: PaymentFeedOpenWindow[]
   /** Where the last run stopped on its budget; null after a run that read all it set out to. The next run reads the others first. */
@@ -191,6 +209,15 @@ export interface PaymentFeedCursors {
   pending: Array<{ ref: string; day: string }>
   /** The settlement reports the reader refused, each with the refusal and when it is tried again. */
   refused_reports: PaymentFeedRefusedReport[]
+}
+
+/** A settlement report that is not read again while the provider issues the same file for its payout. */
+export interface PaymentFeedReadReport {
+  reference: string
+  sha256: string
+  payout_date: string
+  /** Set when the report had no VAT per sale: none of its sales reached the Orders page. */
+  no_consumer_vat?: true
 }
 
 /** A settlement report the reader refused: not read, and tried again from `retry_at`. */
@@ -257,7 +284,9 @@ export function resolvePaymentFeedCursors(stored: unknown): PaymentFeedCursors {
       typeof entry.payout_date === 'string' &&
       isSaneDateString(entry.payout_date)
     ) {
-      reports.push({ reference: entry.reference, sha256: entry.sha256, payout_date: entry.payout_date })
+      const read: PaymentFeedReadReport = { reference: entry.reference, sha256: entry.sha256, payout_date: entry.payout_date }
+      if (entry.no_consumer_vat === true) read.no_consumer_vat = true
+      reports.push(read)
     }
   }
   const open: PaymentFeedOpenWindow[] = []
@@ -373,7 +402,9 @@ export interface PaymentFeedSyncResult {
     issues: string[]
     reports: {
       imported: number
-      /** Reports the reader refused in this run; a payout that is one the feed stores is stored all the same. */
+      /** Reports without VAT per sale met in this run: not read onto the Orders page, and not tried again. */
+      withoutConsumerVat: number
+      /** Reports the reader refused in this run for any other reason; a payout that is one the feed stores is stored all the same. */
       refused: Array<{ reference: string; code: string }>
     }
   }
@@ -409,6 +440,7 @@ export interface PaymentFeedSyncOptions {
   ingest?: (supabase: SupabaseClient, companyId: string, userId: string, rows: RawTransaction[], options?: IngestOptions) => Promise<IngestResult>
   storePayouts?: (service: SupabaseClient, companyId: string, userId: string | null, records: readonly WebshopPayoutRecord[]) => Promise<void>
   importReport?: (context: KustomSettlementImportContext, content: string) => Promise<KustomSettlementImportOutcome>
+  hasShopFeedOrders?: (supabase: SupabaseClient, companyId: string, log: Logger) => Promise<boolean | null>
   archive?: ArchivePaymentFeedPages
 }
 
@@ -547,7 +579,7 @@ export async function syncPaymentFeedConnection(
     connectionId,
     status: 'synced',
     transactions: { accounts: 0, unmapped: 0, unreadable: 0, imported: 0, duplicates: 0, otherCurrency: 0, skippedPending: 0, errors: 0 },
-    payouts: { stored: 0, skipped: {}, issues: [], reports: { imported: 0, refused: [] } },
+    payouts: { stored: 0, skipped: {}, issues: [], reports: { imported: 0, withoutConsumerVat: 0, refused: [] } },
   }
 
   const claimed = await claimLease(admin, connectionId, now)
@@ -567,6 +599,7 @@ export async function syncPaymentFeedConnection(
   const ingest = options.ingest ?? ingestTransactions
   const storePayouts = options.storePayouts ?? storeWebshopPayouts
   const importReport = options.importReport ?? importKustomSettlementReport
+  const hasShopFeedOrders = options.hasShopFeedOrders ?? companyHasShopFeedOrders
   const maxCalls = options.maxCalls ?? MAX_CALLS
   let calls = 0
 
@@ -833,12 +866,17 @@ export async function syncPaymentFeedConnection(
           throw new StoreFailure('a settlement report could not be written to the Orders page')
         }
         cursors.refused_reports = cursors.refused_reports.filter((entry) => entry.reference !== payout.reference)
-        if (outcome.ok) {
-          result.payouts.reports.imported += 1
-          cursors.reports = [
-            ...cursors.reports.filter((entry) => entry.reference !== payout.reference),
-            { reference: payout.reference, sha256: report.sha256, payout_date: payout.payoutDate },
-          ]
+        if (outcome.ok || outcome.code === REPORT_WITHOUT_CONSUMER_VAT) {
+          // A report without VAT per sale is remembered like a read one: the
+          // same file is not tried again, another file for the payout is.
+          const remembered: PaymentFeedReadReport = { reference: payout.reference, sha256: report.sha256, payout_date: payout.payoutDate }
+          if (outcome.ok) {
+            result.payouts.reports.imported += 1
+          } else {
+            result.payouts.reports.withoutConsumerVat += 1
+            remembered.no_consumer_vat = true
+          }
+          cursors.reports = [...cursors.reports.filter((entry) => entry.reference !== payout.reference), remembered]
           return
         }
         // Not read, so not remembered as read: remembered as refused, and tried again in a day.
@@ -941,6 +979,21 @@ export async function syncPaymentFeedConnection(
     }
     if (!feeds.includes('payouts')) cursors.refused_reports = []
     if (cursors.refused_reports.length > 0) notes.push({ health: 'degraded', code: PAYMENT_FEED_REPORT_REFUSED })
+    // The reports of the newest payout day remembered say how the provider
+    // lays its report out today: an older one without VAT per sale says
+    // nothing once a later one was read.
+    const newestReportDay = cursors.reports.reduce<string | null>(
+      (newest, entry) => (newest === null || entry.payout_date > newest ? entry.payout_date : newest),
+      null,
+    )
+    const newestWithoutVat =
+      feeds.includes('payouts') && cursors.reports.some((entry) => entry.payout_date === newestReportDay && entry.no_consumer_vat === true)
+    if (newestWithoutVat && run.failure === null) {
+      const elsewhere = await hasShopFeedOrders(admin, companyId, log)
+      // Could not be asked: the connection goes on saying what it said before.
+      const nowhereElse = elsewhere === null ? connection.health_code === PAYMENT_FEED_REPORT_NO_CONSUMER_VAT : !elsewhere
+      if (nowhereElse) notes.push({ health: 'degraded', code: PAYMENT_FEED_REPORT_NO_CONSUMER_VAT })
+    }
   } catch (err) {
     if (err instanceof PaymentFeedsConnectError) {
       run.failure = err
@@ -1064,6 +1117,7 @@ export async function syncPaymentFeedConnection(
     payoutsStored: result.payouts.stored,
     payoutsSkipped: result.payouts.skipped,
     reportsImported: result.payouts.reports.imported,
+    reportsWithoutConsumerVat: result.payouts.reports.withoutConsumerVat,
     reportsRefused: refusedCodes,
     payoutIssues: result.payouts.issues,
     attention: note ? note.code : null,

@@ -36,6 +36,20 @@ import type { WebshopOrderUpsert } from './types'
  */
 const SHOP_FEEDS = ['woocommerce', 'shopify', 'api']
 
+/**
+ * Whether the company holds an order from one of the shop feeds: its sales
+ * reach the Orders page that way, with or without a settlement report. Null
+ * when the Orders page could not be asked.
+ */
+export async function companyHasShopFeedOrders(supabase: SupabaseClient, companyId: string, log: Logger): Promise<boolean | null> {
+  const { data, error } = await supabase.from('webshop_orders').select('id').eq('company_id', companyId).in('platform', SHOP_FEEDS).limit(1)
+  if (error) {
+    log.error('shop-feed order lookup failed', { error: error.message })
+    return null
+  }
+  return (data ?? []).length > 0
+}
+
 /** The write failed, or the shop feeds could not be asked: nothing is known to be complete. */
 export const KUSTOM_SETTLEMENT_IMPORT_FAILED = 'KUSTOM_SETTLEMENT_IMPORT_FAILED'
 

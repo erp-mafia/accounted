@@ -4,6 +4,17 @@ import { useTranslations } from 'next-intl'
 import { useToast } from '@/components/ui/use-toast'
 import type { PaymentFeedFetchResultJson } from './types'
 
+/** The newest settlement report has no VAT per sale, and no shop feed brings the sales in. */
+const REPORT_NO_CONSUMER_VAT = 'PAYMENT_FEED_REPORT_NO_CONSUMER_VAT'
+
+/**
+ * Whether a health code names something only a person ends, by a setting at
+ * the provider: said as needing action, not as a fetch that is tried again.
+ */
+export function paymentFeedHealthAsksForAction(code: string | null): boolean {
+  return code === REPORT_NO_CONSUMER_VAT
+}
+
 /** Why a connection's reading stopped or stumbles, in words a person acts on. */
 export function usePaymentFeedHealthText(): (code: string | null) => string {
   const t = useTranslations('payment_feeds')
@@ -33,6 +44,8 @@ export function usePaymentFeedHealthText(): (code: string | null) => string {
         return t('health_window_unfinished')
       case 'PAYMENT_FEED_REPORT_REFUSED':
         return t('health_report_refused')
+      case REPORT_NO_CONSUMER_VAT:
+        return t('health_report_no_consumer_vat')
       case 'PAYMENT_FEED_NO_OWNER':
         return t('health_no_owner')
       case null:

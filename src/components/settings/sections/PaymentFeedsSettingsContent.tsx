@@ -18,7 +18,7 @@ import {
   SettingsSelect,
 } from '@/components/settings/SettingsRows'
 import { ConnectPaymentFeedDialog } from '@/components/payment-feeds/ConnectPaymentFeedDialog'
-import { usePaymentFeedFetchToast, usePaymentFeedHealthText } from '@/components/payment-feeds/reason-text'
+import { paymentFeedHealthAsksForAction, usePaymentFeedFetchToast, usePaymentFeedHealthText } from '@/components/payment-feeds/reason-text'
 import type {
   PaymentFeedAccountJson,
   PaymentFeedConnectionJson,
@@ -260,7 +260,7 @@ function ConnectionSettings({
 
   const state = waitsForReconnect
     ? t('health_state_action', { reason: t('health_reconnect') })
-    : connection.health === 'action_required'
+    : connection.health === 'action_required' || paymentFeedHealthAsksForAction(connection.health_code)
       ? t('health_state_action', { reason: healthText(connection.health_code) })
       : connection.health === 'degraded'
         ? t('health_state_degraded', { reason: healthText(connection.health_code) })

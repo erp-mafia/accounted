@@ -12,9 +12,9 @@ vi.mock('../payout-store', async (importOriginal) => ({
   withdrawWebshopPayouts: (...args: unknown[]) => withdrawMock(...args),
 }))
 
-import { importKustomSettlementReport } from '../kustom-settlement-import'
+import { companyHasShopFeedOrders, importKustomSettlementReport } from '../kustom-settlement-import'
 
-const { supabase, enqueue, reset } = createQueuedMockSupabase()
+const { supabase, enqueue, reset, findCall } = createQueuedMockSupabase()
 const service = { marker: 'service' } as unknown as SupabaseClient
 const serviceFactory = vi.fn(() => service)
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn() } as never
@@ -93,5 +93,32 @@ describe('importKustomSettlementReport', () => {
     enqueue({ data: [] })
     storeMock.mockRejectedValueOnce(new Error('not stored'))
     expect(await importKustomSettlementReport(context(), REPORT)).toEqual({ ok: false, code: 'KUSTOM_SETTLEMENT_IMPORT_FAILED' })
+  })
+})
+
+describe('companyHasShopFeedOrders', () => {
+  const ask = () => companyHasShopFeedOrders(supabase as unknown as SupabaseClient, 'company-1', log)
+
+  it("answers whether the company holds an order from a shop feed, asking for the same feeds the import holds a sale against", async () => {
+    enqueue({ data: [{ id: 'order-1' }] })
+    expect(await ask()).toBe(true)
+    expect(findCall('webshop_orders', 'eq')).toEqual(['company_id', 'company-1'])
+    const shopFeeds = findCall('webshop_orders', 'in')
+    expect(shopFeeds).toEqual(['platform', ['woocommerce', 'shopify', 'api']])
+
+    // The import's own lookup names the same feeds.
+    reset()
+    enqueue({ data: [] })
+    await importKustomSettlementReport(context(), REPORT)
+    expect(findCall('webshop_orders', 'in')).toEqual(shopFeeds)
+
+    reset()
+    enqueue({ data: [] })
+    expect(await ask()).toBe(false)
+  })
+
+  it('answers null when the orders cannot be asked for', async () => {
+    enqueue({ data: null, error: { message: 'boom' } })
+    expect(await ask()).toBeNull()
   })
 })

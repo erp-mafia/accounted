@@ -21851,6 +21851,7 @@
     "health_store_failed": "det hämtade kunde inte sparas",
     "health_window_unfinished": "en period hos betaltjänsten blir inte färdighämtad, den svarar gång på gång att det finns mer",
     "health_report_refused": "en avräkningsrapport gick inte att läsa in, så dess köp och returer saknas under Webshop-order",
+    "health_report_no_consumer_vat": "avräkningsrapporten saknar moms per köp, så köpen kan inte läsas in som order här. Slå på kundmomsen i rapportinställningarna i betaltjänstens portal, så läses köpen i kommande utbetalningar in.",
     "health_account_unusable": "ett valt konto kan inte längre ta emot transaktionerna, välj ett annat här nedanför",
     "health_no_owner": "ingen medlem i företaget kan stå för raderna",
     "health_other": "okänt fel ({code})",

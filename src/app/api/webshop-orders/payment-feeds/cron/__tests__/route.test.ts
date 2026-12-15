@@ -32,7 +32,7 @@ const synced = (id: string, over: Record<string, unknown> = {}) => ({
   connectionId: id,
   status: 'synced',
   transactions: { imported: 3 },
-  payouts: { stored: 1, skipped: {}, issues: [], reports: { imported: 0, refused: [] } },
+  payouts: { stored: 1, skipped: {}, issues: [], reports: { imported: 0, withoutConsumerVat: 0, refused: [] } },
   ...over,
 })
 
@@ -104,7 +104,7 @@ describe('GET /api/webshop-orders/payment-feeds/cron', () => {
               stored: 0,
               skipped: { no_lines: 2, amount_not_positive: 1 },
               issues: [],
-              reports: { imported: 0, refused: [{ reference: 'PAY1', code: 'KUSTOM_SETTLEMENT_NO_CONSUMER_VAT' }] },
+              reports: { imported: 0, withoutConsumerVat: 0, refused: [{ reference: 'PAY1', code: 'KUSTOM_SETTLEMENT_TOTALS_MISMATCH' }] },
             },
             attention: { health: 'degraded', code: 'PAYMENT_FEED_REPORT_REFUSED' },
           })
