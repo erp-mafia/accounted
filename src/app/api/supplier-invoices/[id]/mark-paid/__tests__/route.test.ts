@@ -331,6 +331,26 @@ describe('POST /api/supplier-invoices/[id]/mark-paid', () => {
     expect(mockCreateSupplierInvoicePaymentEntry).not.toHaveBeenCalled()
   })
 
+  it('refuses a resultatkonto as the payment account, books nothing and does not remember it', async () => {
+    enqueue({
+      data: makeSupplierInvoice({ id: 'si-1', status: 'approved', total: 5516, remaining_amount: 5516, paid_amount: 0, supplier: makeSupplier(), items: [] }),
+      error: null,
+    })
+
+    const request = createMockRequest('/api/supplier-invoices/si-1/mark-paid', {
+      method: 'POST',
+      body: { payment_date: '2026-05-12', payment_account: '3740' },
+    })
+    const response = await POST(request, createMockRouteParams({ id: 'si-1' }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: Record<string, unknown> } }>(response)
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('SI_PAID_ACCOUNT_NOT_ALLOWED')
+    expect(body.error.details).toEqual({ payment_account: '3740' })
+    expect(mockCreateSupplierInvoicePaymentEntry).not.toHaveBeenCalled()
+    expect(findCalls('company_settings', 'update')).toEqual([])
+  })
+
   it('marks as fully paid with accrual method', async () => {
     const supplier = makeSupplier()
     const invoice = makeSupplierInvoice({
