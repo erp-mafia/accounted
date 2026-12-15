@@ -54,7 +54,8 @@ import { connectionAccounts, connectionFeeds, type PaymentFeedAccountRow, type P
  * company's lock date: nothing dated there can be booked, so it is not read,
  * as the Stripe feed does not read it either. What has been read is kept per feed as
  * the first day it started from and the last day read through; the next run
- * starts OVERLAP_DAYS before that day, because providers report late. A row
+ * starts some days before that day, because providers report late (three for
+ * a balance, fourteen for payouts). A row
  * read again is found by its stored key and skipped, a payout read again is
  * the same row. A window counts as read only once every row of it is stored.
  *
@@ -101,8 +102,15 @@ const SERVER_COLUMNS =
   'id, company_id, provider, provider_name, route, merchant_ref, merchant_name, feeds, accounts, status, health, health_code, next_run_at, lease_until, last_success_at, last_error_code, last_error_at, failures_in_row, settings, cursors, created_by, created_at, ended_by, ended_at, updated_at, connection_handle'
 
 const LEASE_MS = 5 * 60 * 1000
-/** The trailing days every run reads again. */
+/** The trailing days of a balance every run reads again. */
 export const PAYMENT_FEED_OVERLAP_DAYS = 3
+/**
+ * The trailing days of payouts every run reads again. A payout is dated the
+ * day the money was sent but can be listed days later (a settlement file the
+ * provider imports after a weekend or a holiday), and nothing says that one
+ * is still to come, so payouts are read again further back than a balance.
+ */
+export const PAYMENT_FEED_PAYOUT_OVERLAP_DAYS = 14
 /** How long a connection that is read through today waits for its next run. */
 const REGULAR_INTERVAL_MS = 6 * 60 * 60 * 1000
 /** How long a connection with days left to read waits: the cron's next tick. */
@@ -346,12 +354,12 @@ export function unitsInTurn<U extends PaymentFeedUnit>(units: readonly U[], stop
 /**
  * The first day a run reads of a feed. Nothing read yet, or a first day
  * moved earlier than where the reading began: the first day itself.
- * Otherwise PAYMENT_FEED_OVERLAP_DAYS before the day after the last day
- * read, never before the first day.
+ * Otherwise `overlapDays` before the day after the last day read, never
+ * before the first day.
  */
-export function feedStartDay(firstDay: string, cursor: PaymentFeedCursor | null): string {
+export function feedStartDay(firstDay: string, cursor: PaymentFeedCursor | null, overlapDays: number = PAYMENT_FEED_OVERLAP_DAYS): string {
   if (!cursor || firstDay < cursor.from) return firstDay
-  const overlapStart = addDaysIso(cursor.through, 1 - PAYMENT_FEED_OVERLAP_DAYS)
+  const overlapStart = addDaysIso(cursor.through, 1 - overlapDays)
   return overlapStart > firstDay ? overlapStart : firstDay
 }
 
@@ -904,7 +912,7 @@ export async function syncPaymentFeedConnection(
       cursors.refused_reports = cursors.refused_reports.filter((entry) => entry.payout_date >= keepFrom && entry.payout_date >= firstDay)
       // The payouts are read again from the day of the oldest refused report
       // that is due, in windows of their own before the usual ones.
-      const usualStart = feedStartDay(firstDay, cursors.payouts)
+      const usualStart = feedStartDay(firstDay, cursors.payouts, PAYMENT_FEED_PAYOUT_OVERLAP_DAYS)
       const dueDays = cursors.refused_reports.filter((entry) => entry.retry_at <= nowIso).map((entry) => entry.payout_date).sort()
       const retryFrom: string | undefined = dueDays[0]
       const windows =

@@ -6,6 +6,7 @@ import {
   MAX_RESUMED_RUNS,
   PENDING_MEMORY_DAYS,
   cursorAfterWindow,
+  PAYMENT_FEED_PAYOUT_OVERLAP_DAYS,
   feedStartDay,
   feedWindows,
   resolvePaymentFeedCursors,
@@ -134,6 +135,11 @@ describe('where a run starts and how it windows', () => {
     expect(feedStartDay('2026-12-10', { from: '2026-12-10', through: '2026-12-10' })).toBe('2026-12-10')
     // A first day moved later than what is read skips the days between.
     expect(feedStartDay('2026-12-12', { from: '2026-12-01', through: '2026-12-05' })).toBe('2026-12-12')
+  })
+
+  it('reads the last fourteen days of payouts again', () => {
+    expect(feedStartDay('2026-11-01', { from: '2026-11-01', through: '2026-12-14' }, PAYMENT_FEED_PAYOUT_OVERLAP_DAYS)).toBe('2026-12-01')
+    expect(feedStartDay('2026-12-05', { from: '2026-12-05', through: '2026-12-14' }, PAYMENT_FEED_PAYOUT_OVERLAP_DAYS)).toBe('2026-12-05')
   })
 
   it('cuts the days through today into windows of at most 31 days', () => {
@@ -1029,6 +1035,17 @@ describe('payouts', () => {
     expect(ingested).toEqual([])
   })
 
+  it('stores a payout the provider lists a week after the day it is dated', async () => {
+    // Read through yesterday with no payout on 2026-12-07; today the provider lists one with that date.
+    stored().cursors = { payouts: { from: '2026-12-01', through: '2026-12-13' } }
+    const { calls, deps } = connect((call) =>
+      payoutsAnswer((call.body.dateFrom as string) <= '2026-12-07' ? [feedPayout({ reference: 'LATE', payoutDate: '2026-12-07' })] : []),
+    )
+    const result = await run(deps)
+    expect(calls.map((call) => call.body.dateFrom)).toEqual(['2026-12-01'])
+    expect(result.payouts.stored).toBe(1)
+  })
+
   it('counts the payouts it does not store, each with its reason', async () => {
     const { deps } = connect(() =>
       payoutsAnswer([
@@ -1133,39 +1150,41 @@ describe('payouts', () => {
     })
 
     it('is tried again once a day by reading the payouts from its day, also once that day is behind the days every run reads', async () => {
-      // Refused earlier, its payout dated 2026-12-02; the payouts are read through yesterday.
+      // Refused earlier, its payout dated 2026-11-20; the payouts are read through yesterday.
+      stored().settings = { payouts_from: '2026-11-01' }
       stored().cursors = {
-        payouts: { from: '2026-12-01', through: '2026-12-13' },
-        refused_reports: [{ reference: 'PAY100', sha256: REPORT.sha256, payout_date: '2026-12-02', code: REFUSAL, retry_at: '2026-12-14T09:00:00.000Z' }],
+        payouts: { from: '2026-11-01', through: '2026-12-13' },
+        refused_reports: [{ reference: 'PAY100', sha256: REPORT.sha256, payout_date: '2026-11-20', code: REFUSAL, retry_at: '2026-12-14T09:00:00.000Z' }],
       }
       importReport.mockResolvedValue({ ok: true, data: {} })
       const { calls, deps } = connect((call) =>
-        payoutsAnswer(call.body.dateFrom === '2026-12-02' ? [feedPayout({ reference: 'PAY100', payoutDate: '2026-12-02', report: REPORT })] : []),
+        payoutsAnswer(call.body.dateFrom === '2026-11-20' ? [feedPayout({ reference: 'PAY100', payoutDate: '2026-11-20', report: REPORT })] : []),
       )
       const result = await run(deps)
       expect(calls.map((call) => [call.body.dateFrom, call.body.dateTo])).toEqual([
-        ['2026-12-02', '2026-12-10'],
-        ['2026-12-11', TODAY],
+        ['2026-11-20', '2026-11-29'],
+        ['2026-11-30', TODAY],
       ])
       expect(importReport).toHaveBeenCalledTimes(1)
       expect(result.payouts.reports).toEqual({ imported: 1, withoutConsumerVat: 0, refused: [] })
       expect(result.attention).toBeUndefined()
       expect(stored()).toMatchObject({ health: 'ok', health_code: null })
       expect(stored().cursors).toMatchObject({
-        payouts: { from: '2026-12-01', through: TODAY },
+        payouts: { from: '2026-11-01', through: TODAY },
         reports: [{ reference: 'PAY100', sha256: REPORT.sha256 }],
         refused_reports: [],
       })
     })
 
     it('waits another day when it is refused again, and does not read from its day meanwhile', async () => {
+      stored().settings = { payouts_from: '2026-11-01' }
       stored().cursors = {
-        payouts: { from: '2026-12-01', through: '2026-12-13' },
-        refused_reports: [{ reference: 'PAY100', sha256: REPORT.sha256, payout_date: '2026-12-02', code: REFUSAL, retry_at: '2026-12-14T09:00:00.000Z' }],
+        payouts: { from: '2026-11-01', through: '2026-12-13' },
+        refused_reports: [{ reference: 'PAY100', sha256: REPORT.sha256, payout_date: '2026-11-20', code: REFUSAL, retry_at: '2026-12-14T09:00:00.000Z' }],
       }
       importReport.mockResolvedValue({ ok: false, code: 'KUSTOM_SETTLEMENT_TOTALS_MISMATCH' })
       const answer = (call: Call) =>
-        payoutsAnswer(call.body.dateFrom === '2026-12-02' ? [feedPayout({ reference: 'PAY100', payoutDate: '2026-12-02', report: REPORT })] : [])
+        payoutsAnswer(call.body.dateFrom === '2026-11-20' ? [feedPayout({ reference: 'PAY100', payoutDate: '2026-11-20', report: REPORT })] : [])
       await run(connect(answer).deps)
       expect(stored().cursors).toMatchObject({
         refused_reports: [{ reference: 'PAY100', code: 'KUSTOM_SETTLEMENT_TOTALS_MISMATCH', retry_at: new Date(NOW.getTime() + DAY_MS).toISOString() }],
@@ -1174,7 +1193,7 @@ describe('payouts', () => {
       nextRun()
       const sameDay = connect(answer)
       await run(sameDay.deps, { now: new Date(NOW.getTime() + 6 * 60 * 60 * 1000) })
-      expect(sameDay.calls.map((call) => call.body.dateFrom)).toEqual(['2026-12-12'])
+      expect(sameDay.calls.map((call) => call.body.dateFrom)).toEqual(['2026-12-01'])
       expect(importReport).toHaveBeenCalledTimes(1)
     })
 
@@ -1188,7 +1207,7 @@ describe('payouts', () => {
       }
       const { calls, deps } = connect(() => payoutsAnswer([]))
       const result = await run(deps)
-      expect(calls.map((call) => call.body.dateFrom)).toEqual(['2026-12-11'])
+      expect(calls.map((call) => call.body.dateFrom)).toEqual(['2026-11-30'])
       expect(result.attention).toBeUndefined()
       expect(stored()).toMatchObject({ health: 'ok', health_code: null })
       expect(stored().cursors).toMatchObject({ refused_reports: [] })
@@ -1229,7 +1248,7 @@ describe('payouts', () => {
       const later = payoutWithReport()
       const twoDaysOn = await run(later.deps, { now: new Date(NOW.getTime() + 2 * DAY_MS) })
       expect(importReport).toHaveBeenCalledTimes(1)
-      expect(later.calls.map((call) => call.body.dateFrom)).toEqual(['2026-12-12'])
+      expect(later.calls.map((call) => call.body.dateFrom)).toEqual(['2026-12-01'])
       expect(twoDaysOn.payouts.reports).toEqual({ imported: 0, withoutConsumerVat: 0, refused: [] })
       expect(twoDaysOn.attention).toEqual({ health: 'degraded', code: 'PAYMENT_FEED_REPORT_NO_CONSUMER_VAT' })
       expect(stored()).toMatchObject({ health: 'degraded', health_code: 'PAYMENT_FEED_REPORT_NO_CONSUMER_VAT' })
