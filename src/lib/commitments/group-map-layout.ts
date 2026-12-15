@@ -14,6 +14,8 @@
  * behind the row above or through a group's name.
  */
 
+import { byHolding } from './group-map-view'
+
 export const CARD_W = 224
 export const CARD_H = 60
 const GAP_X = 40
@@ -59,6 +61,8 @@ export interface LayoutEdge {
   majority: boolean
   /** The share, to pick a company's main owner; null when unknown. */
   weight?: number | null
+  /** The holding in shares, to pick the main owner among owners whose share is unknown. */
+  shares?: number | null
   /** How wide the share on this line is drawn, in px; a percentage's width when left out. */
   labelWidth?: number
 }
@@ -102,7 +106,7 @@ export interface GroupMapLayout {
 
 const byName = (names: Map<string, string>) => (a: string, b: string) => (names.get(a) ?? '').localeCompare(names.get(b) ?? '', 'sv')
 
-/** Each company's main owner: the largest known share, then the name. A link that would close a cycle is not a main link. */
+/** Each company's main owner: the largest known holding (byHolding), then the name. A link that would close a cycle is not a main link. */
 function mainOwners(nodes: readonly LayoutNode[], links: readonly LayoutEdge[]): Map<string, string> {
   const names = new Map(nodes.map((n) => [n.key, n.name]))
   const parent = new Map<string, string>()
@@ -117,7 +121,7 @@ function mainOwners(nodes: readonly LayoutNode[], links: readonly LayoutEdge[]):
   for (const n of nodes) {
     const incoming = links
       .filter((e) => e.owned === n.key)
-      .sort((a, b) => (b.weight ?? -1) - (a.weight ?? -1) || byName(names)(a.owner, b.owner))
+      .sort((a, b) => byHolding({ capital_pct: a.weight ?? null, shares: a.shares ?? null }, { capital_pct: b.weight ?? null, shares: b.shares ?? null }) || byName(names)(a.owner, b.owner))
     for (const e of incoming) {
       if (!isAncestor(e.owner, n.key)) {
         parent.set(n.key, e.owner)
