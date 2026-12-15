@@ -154,5 +154,37 @@ describe('layoutGroupMap', () => {
       for (const [x1, y1, x2, y2] of e.segments) expect(x1 === x2 || y1 === y2).toBe(true)
     }
   })
+
+  it('keeps a group\'s outline when the parent also owns companies outside the group, and sits over its group', () => {
+    // h owns all of a; b and c it owns at a share nobody has stated, so they are outside the group.
+    const out = layoutGroupMap(
+      [{ key: 'h', name: 'Holding AB' }, { key: 'a', name: 'A AB' }, { key: 'b', name: 'B AB' }, { key: 'c', name: 'C AB' }],
+      [
+        { key: 'ha', owner: 'h', owned: 'a', majority: true, weight: 100 },
+        { key: 'hb', owner: 'h', owned: 'b', majority: false, weight: null },
+        { key: 'hc', owner: 'h', owned: 'c', majority: false, weight: null },
+      ],
+    )
+    const at = (k: string) => out.nodes.find((n) => n.key === k)!
+    expect(out.bands.map((b) => b.key)).toEqual(['h'])
+    const band = out.bands[0]!
+    expect(at('h').x).toBe(at('a').x)
+    for (const k of ['b', 'c']) expect(at(k).x).toBeGreaterThanOrEqual(band.x + band.w + 16)
+  })
+
+  it('leaves room between two group outlines side by side', () => {
+    const out = layoutGroupMap(
+      [{ key: 'p', name: 'Person' }, { key: 'h1', name: 'Ett AB' }, { key: 'h2', name: 'Två AB' }, { key: 'a', name: 'A AB' }, { key: 'b', name: 'B AB' }],
+      [
+        { key: 'ph1', owner: 'p', owned: 'h1', majority: false, weight: 100 },
+        { key: 'ph2', owner: 'p', owned: 'h2', majority: false, weight: 100 },
+        { key: 'h1a', owner: 'h1', owned: 'a', majority: true, weight: 100 },
+        { key: 'h2b', owner: 'h2', owned: 'b', majority: true, weight: 100 },
+      ],
+    )
+    expect(out.bands).toHaveLength(2)
+    const [left, right] = [...out.bands].sort((x, y) => x.x - y.x)
+    expect(right!.x - (left!.x + left!.w)).toBeGreaterThanOrEqual(16)
+  })
 })
 

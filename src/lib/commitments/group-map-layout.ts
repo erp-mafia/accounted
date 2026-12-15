@@ -20,6 +20,8 @@ const ROW_STEP = CARD_H + 96
 /** The outline around a group: this far around its cards, and room for its name on the bottom edge, where no line comes in. */
 const BAND_PAD = 24
 const BAND_LABEL = 20
+/** Two cards side by side with a group's outline running between them sit this far apart, so the outline clears both. */
+const BAND_GAP = 2 * BAND_PAD + GAP_X / 2
 /** The main owner's line turns this far above the card it owns; each other owner's runs a track higher. */
 const BUS = 44
 const TRACK = 16
@@ -118,7 +120,17 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
   const children = new Map<string, string[]>()
   for (const [child, p] of parent) children.set(p, [...(children.get(p) ?? []), child])
   const weightOf = (owner: string, owned: string) => links.find((e) => e.owner === owner && e.owned === owned)?.weight ?? -1
-  for (const [p, list] of children) list.sort((a, b) => weightOf(p, b) - weightOf(p, a) || byName(names)(a, b))
+  const width = new Map<string, number>()
+  const majorityLink = new Set(links.filter((e) => e.majority).map((e) => `${e.owner}>${e.owned}`))
+  const inGroupOf = (p: string, k: string) => majorityLink.has(`${p}>${k}`)
+  const headsGroup = (k: string) => links.some((e) => e.majority && e.owner === k)
+  // A parent's majority holdings come first and side by side, so its group's outline takes in them
+  // and nothing else; the parent sits over them, and what it owns less of follows to the right.
+  for (const [p, list] of children) list.sort((a, b) => Number(inGroupOf(p, b)) - Number(inGroupOf(p, a)) || weightOf(p, b) - weightOf(p, a) || byName(names)(a, b))
+  // Which outline a card sits in, seen from its owner: the owner's group (''), one it heads itself, or none.
+  const zone = (p: string, k: string) => (inGroupOf(p, k) ? '' : headsGroup(k) ? k : null)
+  const gap = (p: string, a: string, b: string) => (zone(p, a) === zone(p, b) ? GAP_X : BAND_GAP)
+  const spanOf = (p: string, kids: readonly string[]) => kids.reduce((sum, c, i) => sum + width.get(c)! + (i > 0 ? gap(p, kids[i - 1]!, c) : 0), 0)
 
   // A company with no known owner and nothing it owns is not part of the map: it waits in a row of
   // its own below it, so a person's other companies never stretch the map's top row.
@@ -131,11 +143,10 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
     .filter((k) => !parent.has(k) && !coOwner(k) && !isolated.has(k))
     .sort((a, b) => Number(children.has(b)) - Number(children.has(a)) || byName(names)(a, b))
 
-  const width = new Map<string, number>()
   const measure = (k: string): number => {
     const kids = children.get(k) ?? []
-    const span = kids.reduce((sum, c, i) => sum + measure(c) + (i > 0 ? GAP_X : 0), 0)
-    const w = Math.max(CARD_W, span)
+    kids.forEach(measure)
+    const w = Math.max(CARD_W, spanOf(k, kids))
     width.set(k, w)
     return w
   }
@@ -151,15 +162,15 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
       x.set(k, left + (width.get(k)! - CARD_W) / 2)
       return
     }
-    const span = kids.reduce((sum, c, i) => sum + width.get(c)! + (i > 0 ? GAP_X : 0), 0)
-    let at = left + (width.get(k)! - span) / 2
-    for (const c of kids) {
+    let at = left + (width.get(k)! - spanOf(k, kids)) / 2
+    kids.forEach((c, i) => {
+      if (i > 0) at += gap(k, kids[i - 1]!, c)
       place(c, at, depth + 1)
-      at += width.get(c)! + GAP_X
-    }
-    const first = x.get(kids[0]!)!
-    const last = x.get(kids[kids.length - 1]!)!
-    x.set(k, (first + last) / 2)
+      at += width.get(c)!
+    })
+    const group = kids.filter((c) => inGroupOf(k, c))
+    const over = group.length > 0 ? group : kids
+    x.set(k, (x.get(over[0]!)! + x.get(over[over.length - 1]!)!) / 2)
   }
   let left = 0
   for (const r of roots) {
