@@ -4292,7 +4292,9 @@
     "journey_pending_invite_note": "Du har en väntande inbjudan till ett företag. Öppna länken i inbjudningsmejlet för att gå med istället.",
     "journey_fact_vat": "Momsregistrerat",
     "journey_fact_ceased": "Avregistrerat",
-    "account_deletion_link": "Radera mitt konto"
+    "account_deletion_link": "Radera mitt konto",
+    "sign_out_switch": "Logga ut och byt konto",
+    "sign_out_switch_failed": "Det gick inte att logga ut. Kontrollera anslutningen och försök igen."
   },
   "select_company": {
     "greeting_night": "God natt",
