@@ -124,6 +124,7 @@ exports[`every dashboard route belongs to an area > places each route as the cov
   "/settings/invoicing": "settings",
   "/settings/mail": "settings",
   "/settings/members": "settings",
+  "/settings/payment-feeds": "settings",
   "/settings/peppol": "settings",
   "/settings/pos": "settings",
   "/settings/salary": "settings",

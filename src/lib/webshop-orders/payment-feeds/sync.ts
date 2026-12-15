@@ -120,8 +120,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function cursorOf(value: unknown): PaymentFeedCursor | null {
-  if (!isRecord(value) || !isSaneDateString(value.from) || !isSaneDateString(value.through)) return null
-  return { from: value.from as string, through: value.through as string }
+  if (!isRecord(value)) return null
+  const { from, through } = value
+  if (typeof from !== 'string' || typeof through !== 'string' || !isSaneDateString(from) || !isSaneDateString(through)) return null
+  return { from, through }
 }
 
 /** The stored cursors; anything that does not read as a cursor is as if nothing was read. */
@@ -134,8 +136,14 @@ export function resolvePaymentFeedCursors(stored: unknown): PaymentFeedCursors {
   }
   const reports: PaymentFeedCursors['reports'] = []
   for (const entry of Array.isArray(source.reports) ? source.reports : []) {
-    if (isRecord(entry) && typeof entry.reference === 'string' && typeof entry.sha256 === 'string' && isSaneDateString(entry.payout_date)) {
-      reports.push({ reference: entry.reference, sha256: entry.sha256, payout_date: entry.payout_date as string })
+    if (
+      isRecord(entry) &&
+      typeof entry.reference === 'string' &&
+      typeof entry.sha256 === 'string' &&
+      typeof entry.payout_date === 'string' &&
+      isSaneDateString(entry.payout_date)
+    ) {
+      reports.push({ reference: entry.reference, sha256: entry.sha256, payout_date: entry.payout_date })
     }
   }
   return { transactions, payouts: cursorOf(source.payouts), reports }

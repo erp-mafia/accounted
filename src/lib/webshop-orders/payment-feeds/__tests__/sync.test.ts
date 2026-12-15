@@ -81,7 +81,7 @@ const ingest: NonNullable<PaymentFeedSyncOptions['ingest']> = async (_client, _c
   return { imported: rows.length - ingestErrors, duplicates: 0, reconciled: 0, auto_categorized: 0, auto_matched_invoices: 0, errors: ingestErrors, transaction_ids: [] } as IngestResult
 }
 const archive = vi.fn(async ({ pages }: { pages: readonly string[] }) => pages.map((_page, i) => `doc-${i}`))
-const storePayouts = vi.fn(async () => {})
+const storePayouts = vi.fn(async (..._args: unknown[]) => {})
 const importReport = vi.fn()
 
 function run(deps: ReturnType<typeof connect>['deps'], over: Partial<PaymentFeedSyncOptions> = {}) {
