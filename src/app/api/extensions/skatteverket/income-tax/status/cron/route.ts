@@ -9,9 +9,10 @@ export const maxDuration = 60
 /**
  * Started companies get this long; the slowest is a token refresh, the
  * Skatteverket read (up to 35 s, Tjänstebeskrivning Inkomstdeklaration 2-4
- * v1.04 avsnitt 3.3) and the writes, which still end inside the 60 s.
+ * v1.04 avsnitt 3.3), once more after a 429 and its wait (3 s), and the
+ * writes, which still end inside the 60 s.
  */
-const TIME_BUDGET_MS = 15_000
+const TIME_BUDGET_MS = 12_000
 
 /**
  * GET /api/extensions/skatteverket/income-tax/status/cron: every two hours.

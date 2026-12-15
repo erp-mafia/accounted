@@ -1071,7 +1071,7 @@ describe('Skatteverket status tools: no live login, so the own record answers', 
     it('a filing a person marked is said as that', async () => {
       const result = await vatRead({ deadlines: { data: [filedQuarter({ status: 'submitted', notes: null })] } }).answer
       expect(result.accounted_record.filing).toEqual({ filed_on: '2026-11-10', source: 'manual', reference: null })
-      expect(result.note).toContain('marked as filed in Accounted and not read from Skatteverket')
+      expect(result.note).toContain('recorded in Accounted without a Skatteverket kvittens')
     })
 
     it('a signed state answers when the calendar holds no record of it', async () => {
@@ -1095,7 +1095,7 @@ describe('Skatteverket status tools: no live login, so the own record answers', 
 
       const first = await vatRead({ deadlines: { data: [] }, extension_data: locked([]) }).answer
       expect(first.accounted_record).toEqual({ filing: null, waiting_for_signature: waiting })
-      expect(first.note).toContain('it is filed only once the user signs it')
+      expect(first.note).toContain('It may have been signed since: ask the user before sending them to signing_url')
 
       // A correction: the kvittens on record is the one it corrects.
       const correction = await vatRead({ deadlines: { data: [filedQuarter()] }, extension_data: locked(['KV-1']) }).answer

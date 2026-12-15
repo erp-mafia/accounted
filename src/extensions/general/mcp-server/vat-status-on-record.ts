@@ -95,7 +95,7 @@ export async function vatStatusOnRecord(
       filingSentence(filing),
       ...(awaiting
         ? [
-            'A declaration for the period was locked for signing here and Accounted has not seen it signed: it is filed only once the user signs it through signing_url.',
+            'A declaration for the period was locked for signing here and Accounted has not seen it signed. It may have been signed since: ask the user before sending them to signing_url, and do not say it is unfiled.',
           ]
         : []),
     ].join(' '),
@@ -112,5 +112,5 @@ function filingSentence(filing: VatStatusOnRecord['accounted_record']['filing'])
   const on = filing.filed_on ? ` on ${filing.filed_on}` : ''
   return filing.source === 'skatteverket'
     ? `The period is on record as filed${on}, confirmed by a Skatteverket kvittens.`
-    : `The period is on record as filed${on}, marked as filed in Accounted and not read from Skatteverket.`
+    : `The period is on record as filed${on}, recorded in Accounted without a Skatteverket kvittens.`
 }

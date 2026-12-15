@@ -110,10 +110,11 @@ export const GET = withCronContext('cron.skatteverket_agi_kvittenser', async () 
   const startTime = Date.now()
   // The slowest declaration is a token refresh (10 s before it is given up),
   // a second look at the stored token after a refresh race (1 s), the
-  // Skatteverket call (15 s) and a handful of writes: started at 30 s it still
-  // ends inside the route's 60 s. At 50 s (what the comment above the handler
-  // still says) it could be cut off mid-write.
-  const TIME_BUDGET_MS = 30_000
+  // Skatteverket call (15 s), once more after a 429 and its wait (3 s), and a
+  // handful of writes: started at 27 s it still ends inside the route's 60 s.
+  // At 50 s (what the comment above the handler still says) it could be cut
+  // off mid-write.
+  const TIME_BUDGET_MS = 27_000
   // The cron's schedule (vercel.json): every 15 minutes.
   const CRON_INTERVAL_MS = 15 * 60 * 1000
 
