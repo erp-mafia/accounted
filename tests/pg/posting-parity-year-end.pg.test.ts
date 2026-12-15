@@ -76,6 +76,7 @@ import { commitPendingOperation } from '@/lib/pending-operations/commit'
 import type { PendingOperation } from '@/types'
 import { insertAuthUser, insertCompany, insertCompanyMember, insertFiscalPeriod } from './fixtures'
 import { getPool } from './setup'
+import { swedishDaysOf } from './swedish-days'
 import type { PgRest } from './postgrest-over-pg'
 
 const shim = vi.hoisted(() => ({
@@ -1254,7 +1255,7 @@ describe('posting port, step 3: the kontantmetod cut-off corrects a cash verifik
 
       vi.stubEnv('POSTING_EVENTS', 'shadow')
       const seed = await seedCorrection()
-      const shadow = await runCorrection(seed)
+      const [shadow, days] = await swedishDaysOf(() => runCorrection(seed))
       expect(withoutIds(shadow.entries)).toEqual(withoutIds(off.entries))
 
       const written = (sourceType: string) => shadow.entries.find((e) => e.source_type === sourceType)
@@ -1266,7 +1267,7 @@ describe('posting port, step 3: the kontantmetod cut-off corrects a cash verifik
       // One event per verifikat; E, booked before, has none.
       expect(linkedTo(seed.cashEntryId)).toEqual([])
       expect(linkedTo(carry!.id)).toEqual([expect.objectContaining({ kind: 'year_end.closing', role: 'produced', subject_type: 'fiscal_period' })])
-      const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm' }).format(new Date())
+      const today = expect.toBeOneOf(days)
       const operation = linkedTo(carry!.id)[0]!.pending_operation_id
       expect(operation).toMatch(/^[0-9a-f-]{36}$/)
       for (const [entry, kind, role] of [[storno!, 'ledger.storno', 'reversal'], [rattelse!, 'ledger.correction', 'correction']] as const) {
