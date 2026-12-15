@@ -6,7 +6,10 @@
  * receipt, waiting for the employer. Approve opens the expense form
  * (RegisterExpenseDialog) with what the employee stated, locked to that
  * employee and that receipt; confirming it registers the expense claim and
- * posts its verifikat as for a claim typed here. Reject keeps the report
+ * posts its verifikat as for a claim typed here. A report the system can
+ * propose the whole booking for (lib/expenses/employee-report-proposal.ts)
+ * shows the proposal on its row, and Approve registers exactly that with one
+ * press; "Ändra" opens the form with it. Reject keeps the report
  * with the decision and an optional note the employee sees. A report the
  * reader made through an employee login of their own shows no buttons:
  * someone else decides it. After a refused approve or reject the list is
@@ -36,6 +39,7 @@ import RegisterExpenseDialog from '@/components/extensions/general/RegisterExpen
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { Badge } from '@/components/ui/badge'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
+import { useToast } from '@/components/ui/use-toast'
 import type { ReceiptReadingKept } from '@/lib/expenses/employee-expense-reports'
 
 interface PendingReport {
@@ -54,6 +58,15 @@ interface PendingReport {
   reading: ReceiptReadingKept | null
   /** Made by the reader through an employee login of their own: someone else decides it. */
   own: boolean
+  /** The whole booking, when the system can propose it: one press registers exactly this. */
+  proposal?: {
+    description: string
+    expense_date: string
+    amount: number
+    vat_amount: number
+    expense_account: string
+    expense_account_name: string | null
+  } | null
 }
 
 export function EmployeeExpenseReportsPanel({
@@ -76,6 +89,10 @@ export function EmployeeExpenseReportsPanel({
   const [rejectNote, setRejectNote] = useState('')
   const [rejectBusy, setRejectBusy] = useState(false)
   const [rejectError, setRejectError] = useState<string | null>(null)
+  // One press on a proposed booking: which row is on its way, and what the server said of the last one refused.
+  const [approvingNow, setApprovingNow] = useState<string | null>(null)
+  const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null)
+  const { toast } = useToast()
   // Only the newest load's answer is shown: an older one arriving late never
   // overwrites it.
   const loadSeq = useRef(0)
@@ -106,6 +123,63 @@ export function EmployeeExpenseReportsPanel({
     () => (approving ? { id: approving.id, document_id: approving.document_id, extracted_data: approving.reading ?? null } : null),
     [approving],
   )
+
+  /** Approve with one press: the proposal the row shows, sent as the decision. A report without one opens the form. */
+  const approveNow = async (report: PendingReport) => {
+    const proposal = report.proposal
+    if (!proposal) return setApproving(report)
+    setApprovingNow(report.id)
+    setRowError(null)
+    try {
+      const res = await fetch(`/api/expense-claims/employee-reports/${report.id}/decision`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          decision: 'approve',
+          description: proposal.description,
+          expense_date: proposal.expense_date,
+          amount: proposal.amount,
+          vat_amount: proposal.vat_amount,
+          expense_account: proposal.expense_account,
+          // Not seen in the form: a booking review rule stops it, and the form is then where it is approved.
+          review_shown: false,
+        }),
+      })
+      const body = (await res.json().catch(() => null)) as { data?: { verifikat_missing?: boolean; others_figures?: boolean } } | null
+      if (!res.ok) {
+        setRowError({ id: report.id, message: getErrorMessage(body, { context: 'journal_entry', statusCode: res.status, locale }) })
+        // Refused: the report may have been decided or withdrawn meanwhile, which the list then shows.
+        void load()
+        return
+      }
+      if (body?.data?.verifikat_missing) {
+        // Approved with a claim that was used before it was booked: said, never as an ordinary success.
+        toast({ title: t('approve_done_unbooked_title'), description: t('approve_done_unbooked_body'), variant: 'destructive' })
+      } else if (body?.data?.others_figures) {
+        // A colleague had registered the expense already: approved now, with their figures.
+        toast({ title: t('approve_done_others_title'), description: t('approve_done_others_body') })
+      } else {
+        toast({
+          title: t('approve_done_title'),
+          description: t('requests_approved_now', {
+            name: report.employee_name,
+            amount: formatRowAmount(proposal.amount),
+            account: proposal.expense_account,
+          }),
+        })
+      }
+      // A read of the list that is still on its way was made before this approval: it is dropped.
+      loadSeq.current += 1
+      setLoading(false)
+      setReports((rows) => rows.filter((r) => r.id !== report.id))
+      onDecided?.()
+    } catch (error) {
+      // No answer at all: said on the row, where the press was.
+      setRowError({ id: report.id, message: getErrorMessage(error, { locale }) })
+    } finally {
+      setApprovingNow(null)
+    }
+  }
 
   const startReject = (report: PendingReport) => {
     setRejectNote('')
@@ -180,10 +254,28 @@ export function EmployeeExpenseReportsPanel({
                 <td className={cn(TD_CLASS, 'whitespace-nowrap date-figures')}>
                   {report.expense_date ? formatDate(report.expense_date) : null}
                 </td>
-                <td className={cn(TD_CLASS, 'max-w-0 w-full truncate')} data-ph-mask="">
-                  {/* What the employee said it was for; else the seller on the receipt; else nothing is known yet. */}
-                  {report.description ?? report.reading?.supplier?.name ?? (
-                    <span className="text-muted-foreground">{t('requests_no_description')}</span>
+                <td className={cn(TD_CLASS, 'max-w-0 w-full')} data-ph-mask="">
+                  <div className="truncate">
+                    {/* What the employee said it was for; else the seller on the receipt; else nothing is known yet. */}
+                    {report.description ?? report.reading?.supplier?.name ?? (
+                      <span className="text-muted-foreground">{t('requests_no_description')}</span>
+                    )}
+                  </div>
+                  {/* The whole booking one press registers: shown before the press, never booked unseen. */}
+                  {report.proposal && !report.own && (
+                    // Never cut short: it is what the press books.
+                    <div className="text-xs text-muted-foreground">
+                      {t('requests_proposal', {
+                        account: report.proposal.expense_account,
+                        name: report.proposal.expense_account_name ?? '',
+                        vat: formatRowAmount(report.proposal.vat_amount),
+                      })}
+                    </div>
+                  )}
+                  {rowError?.id === report.id && (
+                    <div className="text-xs text-destructive" role="alert">
+                      {rowError.message}
+                    </div>
                   )}
                 </td>
                 <td className={cn(TD_CLASS, 'whitespace-nowrap')}>
@@ -220,10 +312,21 @@ export function EmployeeExpenseReportsPanel({
                 {canWrite && !report.own && (
                   <td className={cn(TD_CLASS, 'whitespace-nowrap text-right')}>
                     <span className="inline-flex gap-1">
-                      <Button type="button" variant="row" onClick={() => startReject(report)}>
+                      <Button type="button" variant="row" disabled={approvingNow !== null} onClick={() => startReject(report)}>
                         {t('requests_reject')}
                       </Button>
-                      <Button type="button" variant="row-primary" onClick={() => setApproving(report)}>
+                      {report.proposal && (
+                        <Button type="button" variant="row" disabled={approvingNow !== null} onClick={() => setApproving(report)}>
+                          {t('requests_change')}
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        variant="row-primary"
+                        loading={approvingNow === report.id}
+                        disabled={approvingNow !== null}
+                        onClick={() => void approveNow(report)}
+                      >
                         {t('requests_approve')}
                       </Button>
                     </span>
