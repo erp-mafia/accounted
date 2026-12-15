@@ -12073,6 +12073,8 @@
     "cash_covers_days": "Täcker cirka {days} dagars utgifter",
     "print": "Skriv ut",
     "print_hint": "Skriv ut eller spara som PDF",
+    "figure_link_title": "Öppna {report}",
+    "figure_link_aria": "{figure}: {amount}. Öppna {report}",
     "freshness_unbooked": "{count, plural, =0 {Inga obokade banktransaktioner i perioden} one {# obokad banktransaktion i perioden} other {# obokade banktransaktioner i perioden}}",
     "freshness_bank_synced": "banken synkades senast {date}",
     "freshness_bank_none": "ingen bankkoppling",

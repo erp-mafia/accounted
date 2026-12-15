@@ -12073,6 +12073,8 @@
     "cash_covers_days": "Covers roughly {days} days of expenses",
     "print": "Print",
     "print_hint": "Print or save as PDF",
+    "figure_link_title": "Open {report}",
+    "figure_link_aria": "{figure}: {amount}. Open {report}",
     "freshness_unbooked": "{count, plural, =0 {No unbooked bank transactions in the period} one {# unbooked bank transaction in the period} other {# unbooked bank transactions in the period}}",
     "freshness_bank_synced": "bank last synced {date}",
     "freshness_bank_none": "no bank connection",

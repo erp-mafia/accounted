@@ -16,10 +16,12 @@
 import { isInvoicerPagePath, isInvoicerRole } from '@/lib/auth/invoicer-role'
 
 /**
- * The pages a person can start on, each the page its area's menu button
- * opens (components/dashboard/nav-v3.ts), and the nav label it goes by.
- * Nyckeltal is the one menu row among them: the overview of the company,
- * which people asked to land on.
+ * The pages a person can start on, each a page of the menu
+ * (components/dashboard/nav-v3.ts), and the nav label it goes by. Nyckeltal
+ * is the page Rapporter opens: the overview of the company, which people
+ * asked to land on. The id 'reports' is Resultat, the page Rapporter opened
+ * before Nyckeltal led it: it keeps its id, so a stored choice still lands
+ * where it did, and is named for the page it opens.
  */
 export const START_PAGES = [
   { id: 'todo', path: '/', labelKey: 'v2_todo' },
@@ -27,8 +29,8 @@ export const START_PAGES = [
   { id: 'to_book', path: '/att-bokfora', labelKey: 'v3_to_book' },
   { id: 'supplier_invoices', path: '/supplier-invoices', labelKey: 'supplier_invoices' },
   { id: 'invoices', path: '/invoices', labelKey: 'invoices' },
-  { id: 'reports', path: '/reports/resultatrapport', labelKey: 'reports' },
   { id: 'kpi', path: '/kpi', labelKey: 'kpi' },
+  { id: 'reports', path: '/reports/resultatrapport', labelKey: 'v3_report_result' },
 ] as const
 
 export type StartPage = (typeof START_PAGES)[number]

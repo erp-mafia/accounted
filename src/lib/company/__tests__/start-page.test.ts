@@ -46,6 +46,12 @@ describe('startPageFor', () => {
     expect(isStartPagePath('/kpi')).toBe(true)
   })
 
+  it('keeps a stored Rapporter choice on Resultat, the page it always opened, and names it so', () => {
+    const page = startPageFor({ [COMPANY_A]: 'reports' }, COMPANY_A, owner)
+    expect(page.path).toBe('/reports/resultatrapport')
+    expect(page.labelKey).toBe('v3_report_result')
+  })
+
   it('lands the invoicing role on Att göra when it chose a page it cannot open', () => {
     const invoicer: StartPageContext = { role: 'invoicer', bookingScreenEnabled: true }
     expect(startPageFor({ [COMPANY_A]: 'bookkeeping' }, COMPANY_A, invoicer).path).toBe('/')

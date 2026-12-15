@@ -299,6 +299,7 @@ export default function KpiPage() {
             <KPIPanes
               report={report}
               preferences={dimensionFilter ? dimensionScopedPreferences(preferences) : preferences}
+              linked={!dimensionFilter}
             />
           )}
           {/* Same rule as the panes: a layout flag is only honoured once the
