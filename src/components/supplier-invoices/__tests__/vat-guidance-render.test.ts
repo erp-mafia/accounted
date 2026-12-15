@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderInLocale, visibleText } from '@/tests/i18n-render'
-import { InputVatRowHint, RowsCarryNoVatLine } from '../VatGuidanceLines'
+import { InputVatRowHint, PersonbilFullVatRowHint, RowsCarryNoVatLine } from '../VatGuidanceLines'
 
 /** The line as one sentence: its text nodes joined, spaces normalised. */
 const read = (html: string) => visibleText(html).join(' ')
@@ -55,3 +55,21 @@ describe('InputVatRowHint', () => {
     expect(html).not.toContain('text-destructive')
   })
 })
+
+describe('PersonbilFullVatRowHint', () => {
+  it('says half the moms is the rule on a personbil leasing row and points at the row\'s control', () => {
+    expect(read(renderInLocale(createElement(PersonbilFullVatRowHint), 'sv'))).toBe(
+      'Leasing eller hyra av personbil: som regel är bara halva momsen avdragsgill. Tryck på % på raden för att dra av hälften.',
+    )
+    expect(read(renderInLocale(createElement(PersonbilFullVatRowHint), 'en'))).toBe(
+      'Leasing or hiring a passenger car: as a rule only half the VAT is deductible. Press % on the row to deduct half.',
+    )
+  })
+
+  it('is a quiet caption: the row still books as typed', () => {
+    const html = renderInLocale(createElement(PersonbilFullVatRowHint), 'sv')
+    expect(html).toContain('text-muted-foreground')
+    expect(html).not.toContain('text-destructive')
+  })
+})
+

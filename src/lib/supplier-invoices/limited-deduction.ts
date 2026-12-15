@@ -28,7 +28,7 @@
  * the share, the rest on the row's cost account.
  */
 
-import { BOOKING_TEMPLATES } from '@/lib/bookkeeping/booking-templates'
+import { isPersonbilLeaseOrHireAccount } from '@/lib/bookkeeping/personbil-accounts'
 import { netVat } from '@/lib/bookkeeping/gross-split'
 import { roundOre } from '@/lib/money'
 import { reverseChargeRateOf } from './reverse-charge-rate'
@@ -71,21 +71,25 @@ export function deductibleRowVat(row: Pick<LimitedDeductionRow, 'amount' | 'vat_
   return held === 0 ? 0 : held
 }
 
-/**
- * The accounts personbil leasing and hire are booked on, read from the
- * booking templates: the vehicle templates whose moms is conditionally
- * deductible (Billeasing on 5615, Hyrbil on 5820: "max 50 % momsavdrag för
- * personbil"). Half the moms is the rule on these rows, so the editor shows
- * their deduction control at rest.
- */
-export const PERSONBIL_LEASE_HIRE_ACCOUNTS: ReadonlySet<string> = new Set(
-  BOOKING_TEMPLATES
-    .filter((template) => template.group === 'vehicle' && template.deductibility === 'conditional')
-    .flatMap((template) => [template.debit_account, template.debit_account_ab ?? template.debit_account]),
-)
+// The personbil leasing and hire accounts have their home in the ledger,
+// beside the booking templates they are read from, so the voucher warnings
+// guard can ask them too. Re-exported for this module's callers.
+export { PERSONBIL_LEASE_HIRE_ACCOUNTS, isPersonbilLeaseOrHireAccount } from '@/lib/bookkeeping/personbil-accounts'
 
-export function isPersonbilLeaseOrHireAccount(account: string | null | undefined): boolean {
-  return account != null && PERSONBIL_LEASE_HIRE_ACCOUNTS.has(account)
+/**
+ * Whether a supplier invoice row deducts all the moms on leasing or hiring a
+ * personbil: a row on one of those accounts with moms and no share given.
+ * Hiring a personbil gives at most half the moms on the hire (ML 2023:200
+ * 13 kap. 22 §), all of it only when the car is hired out again, used as a
+ * taxi, for transporting the dead or in taxable driving instruction (13 kap.
+ * 21 §), so the row is warned about, never stopped. The editor's caption and
+ * the MCP inbox door's note to the agent ask it.
+ */
+export function personbilRowDeductsAllVat(
+  row: { account_number?: string | null; vat_deduction_share?: number | null },
+  rowVat: number,
+): boolean {
+  return isPersonbilLeaseOrHireAccount(row.account_number) && rowVat > 0 && row.vat_deduction_share == null
 }
 
 /**

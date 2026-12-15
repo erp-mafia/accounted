@@ -333,6 +333,25 @@ export default function ImportResultStep({
         </DefList>
       )}
 
+      {/* What an SIE 4 file never carries: the asset register and running
+          periodiseringar stay in the old system until they are added here. */}
+      {result.success && (
+        <p className="text-[13px] text-muted-foreground">
+          {tStep.rich('not_in_file', {
+            assets: (chunks) => (
+              <Link href="/assets" className="underline underline-offset-4">
+                {chunks}
+              </Link>
+            ),
+            accruals: (chunks) => (
+              <Link href="/bookkeeping/periodiseringar" className="underline underline-offset-4">
+                {chunks}
+              </Link>
+            ),
+          })}
+        </p>
+      )}
+
       {/* Deviations: one line each, the explanation behind the "?". */}
 
       {/* A year missing between the imported ones: say so here, where the next file is one click away. */}

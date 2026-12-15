@@ -295,6 +295,17 @@ describe('SIE import wizard under the English locale (crm#1356)', () => {
     expect(visibleText(render(done, 'sv'))).toContainEqual(expect.stringMatching(/^11\s850,00\skr omfört till 2091, verifikation A2$/))
   })
 
+  it('says the asset register and running accruals stay behind, with the pages that take them, in both languages', () => {
+    const done = STEPS.find(([name]) => name === 'result, done')![1]
+    const failed = STEPS.find(([name]) => name === 'result, failed')![1]
+    const swedish = render(done, 'sv')
+    expect(visibleText(swedish).join(' ')).toContain('Anläggningsregistret och pågående periodiseringar följer inte med i en SIE-fil.')
+    expect(swedish).toContain('href="/assets"')
+    expect(swedish).toContain('href="/bookkeeping/periodiseringar"')
+    expect(visibleText(render(done, 'en')).join(' ')).toContain('The fixed asset register and running accruals are not part of an SIE file.')
+    expect(visibleText(render(failed, 'sv')).join(' ')).not.toContain('Anläggningsregistret')
+  })
+
   it('names what the mapper did with a row in English', () => {
     const html = render(STEPS.find(([name]) => name === 'mapping, all rows')![1], 'en')
     for (const label of ['Match', 'BAS account', 'From the file', 'Moved', 'Manual']) {
