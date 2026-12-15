@@ -131,6 +131,8 @@ function toPublic(row: DocumentRow): DocumentPublic {
 export interface ListDocumentsFilters {
   linked?: 'true' | 'false'
   journal_entry_id?: string
+  /** Only the underlag of a verifikat in this fiscal period (PERIOD_ENTRY_JOIN). */
+  fiscal_period_id?: string
   uploaded_from?: string
   uploaded_to?: string
   current_only?: 'true' | 'false'
@@ -142,6 +144,15 @@ export interface ListDocumentsFilters {
   cursor?: string
   limit?: number
 }
+
+/**
+ * The verifikat a document is underlag for (journal_entry_id), joined only to
+ * filter on its fiscal period: a document belongs to the year of its
+ * verifikat, not to the year it was uploaded in. Inner, so a document with no
+ * verifikat is never in a period's list. Not aliased, so the filter names the
+ * table (journal_entries.fiscal_period_id) and the schema guard can check it.
+ */
+const PERIOD_ENTRY_JOIN = 'journal_entries!document_attachments_journal_entry_id_fkey!inner(fiscal_period_id)'
 
 /** The day after a YYYY-MM-DD date, for an exclusive upper bound. */
 function nextDay(date: string): string {
@@ -162,9 +173,14 @@ export async function listDocumentsPage(
   const limit = filters.limit ?? 50
   const decoded = decodeDefaultCursor(filters.cursor)
   const byType = filters.types !== undefined
+  const columns = [
+    DOCUMENT_COLUMNS,
+    ...(byType ? [EFFECTIVE_TYPE_JOIN] : []),
+    ...(filters.fiscal_period_id ? [PERIOD_ENTRY_JOIN] : []),
+  ].join(', ')
   let query = ctx.supabase
     .from('document_attachments')
-    .select(byType ? `${DOCUMENT_COLUMNS}, ${EFFECTIVE_TYPE_JOIN}` : DOCUMENT_COLUMNS)
+    .select(columns)
     .eq('company_id', ctx.companyId)
     .order('created_at', { ascending: false })
     .order('id', { ascending: false })
@@ -184,6 +200,13 @@ export async function listDocumentsPage(
     if (held.size > 0) query = query.not('id', 'in', `(${[...held].join(',')})`)
   }
   if (filters.journal_entry_id) query = query.eq('journal_entry_id', filters.journal_entry_id)
+  if (filters.fiscal_period_id) {
+    // A cancelled draft is no verifikat, and GET /journal-entries hides it by
+    // default: its document would point at an entry the period's list lacks.
+    query = query
+      .eq('journal_entries.fiscal_period_id', filters.fiscal_period_id)
+      .neq('journal_entries.status', 'cancelled')
+  }
   if (filters.uploaded_from) query = query.gte('created_at', `${filters.uploaded_from}T00:00:00Z`)
   if (filters.uploaded_to) query = query.lt('created_at', `${nextDay(filters.uploaded_to)}T00:00:00Z`)
   if (filters.types !== undefined) query = whereEffectiveType(query, filters.types)

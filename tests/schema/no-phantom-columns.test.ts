@@ -371,7 +371,12 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // PostgREST answers 42703, because Vercel ships before migration
 // 20261213174500 runs. Both column lists are constants in
 // attest-policy-read.ts.
-const UNRESOLVED_CEILING = 470
+// 471 (2026-12-15): +1 for the v1 journal entry list's select
+// (app/api/v1/companies/[companyId]/journal-entries/route.ts): it adds the
+// lines embed only with ?include=lines, so a request without it runs the
+// query it ran before. Both arms are the file's JE_COLUMNS and
+// JE_LINE_COLUMNS constants.
+const UNRESOLVED_CEILING = 471
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change
