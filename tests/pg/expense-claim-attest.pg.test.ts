@@ -11,7 +11,11 @@
  *      takes its trail with it;
  *   5. each role holds exactly its verbs on the trail, anon none;
  *   6. the trail outlives its attester: the account cannot be deleted from
- *      under a decision, as on supplier_invoice_attestations.
+ *      under a decision, as on supplier_invoice_attestations;
+ *   7. the facts the attest reads from a claim hold: a session registers a
+ *      claim only in its own name (expense_claims_insert) and never changes
+ *      who registered it, who it is owed to, the amount or the company
+ *      (guard_expense_claim_attest_facts); the service role can.
  *
  * The rules that decide who may attest are TypeScript
  * (lib/supplier-invoices/expense-claim-attest.ts) and tested there.
@@ -208,5 +212,51 @@ describe('expense claim attest: the trail outlives its attester', () => {
       [claim],
     )
     expect(rows).toEqual([{ user_id: attester, on_behalf_of: absent }])
+  })
+})
+
+describe('expense claim attest: the facts the attest reads from a claim', () => {
+  const CLAIM_COLUMNS = `id, company_id, user_id, claimant_name, description, expense_date,
+    amount_sek, vat_sek, expense_account, liability_account, status`
+
+  it('are registered by a session only in its own name', async () => {
+    const { userId, companyId } = await seedCompany()
+    const colleague = await insertAuthUser()
+    await insertCompanyMember({ companyId, userId: colleague, role: 'member' })
+    const register = (owner: string) =>
+      withUserContext(userId, (client) =>
+        client.query(
+          `INSERT INTO public.expense_claims (${CLAIM_COLUMNS})
+           VALUES ($1, $2, $3, 'PG claimant', 'PG claim', '2026-06-01', 2500, 0, '5410', '2893', 'registered')`,
+          [randomUUID(), companyId, owner],
+        ),
+      )
+    expect(await failure(() => register(colleague))).toBe('42501')
+    expect(await failure(() => register(userId))).toBeNull()
+  })
+
+  it('are never changed by a session, while the rest of the claim is', async () => {
+    const { userId, companyId } = await seedCompany()
+    const colleague = await insertAuthUser()
+    await insertCompanyMember({ companyId, userId: colleague, role: 'member' })
+    const claim = await insertClaim(companyId, userId)
+    const change = (set: string, value: unknown) =>
+      failure(() =>
+        withUserContext(userId, (client) => client.query(`UPDATE public.expense_claims SET ${set} = $2 WHERE id = $1`, [claim, value])),
+      )
+
+    expect(await change('user_id', colleague)).toBe('42501')
+    expect(await change('employee_id', randomUUID())).toBe('42501')
+    expect(await change('amount_sek', 9999)).toBe('42501')
+    expect(await change('amount_sek', 2500)).toBeNull()
+    expect(await change('description', 'PG claim, renamed')).toBeNull()
+  })
+
+  it('stay open to the service role', async () => {
+    const { userId, companyId } = await seedCompany()
+    const claim = await insertClaim(companyId, userId)
+    expect(
+      await failure(() => runAsServiceRole((client) => client.query('UPDATE public.expense_claims SET amount_sek = 2600 WHERE id = $1', [claim]))),
+    ).toBeNull()
   })
 })

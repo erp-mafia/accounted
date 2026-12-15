@@ -16,6 +16,10 @@
 --    Protected as supplier_invoice_attestations is today: the attester and
 --    the attester a substitute acted for are RESTRICT into auth.users
 --    (20261028214917, 20261108180000), the grants name each role's verbs.
+-- 3. The facts the attest reads from the claim: who registered it, who it is
+--    owed to, the amount and the company. A signed-in session registers a
+--    claim only in its own name (expense_claims_insert) and never changes
+--    them afterwards (guard_expense_claim_attest_facts).
 --
 -- pg-test: tests/pg/expense-claim-attest.pg.test.ts
 
@@ -91,3 +95,62 @@ REVOKE ALL ON TABLE public.expense_claim_attestations FROM PUBLIC, anon, authent
 GRANT SELECT ON TABLE public.expense_claim_attestations TO authenticated;
 GRANT SELECT, INSERT ON TABLE public.expense_claim_attestations TO service_role;
 -- no-grant: anon on public.expense_claim_attestations (audit trail, members only)
+
+-- 3. The facts the attest reads ---------------------------------------------------
+--
+-- The attest of a claim is read from the claim each time: user_id (who
+-- registered it, never its attester), employee_id (who it is owed to, never
+-- its attester either, and who a bank payment pays), amount_sek (the
+-- threshold, the two-step amount, the limits) and company_id. The app
+-- registers a claim in the signed-in person's name (expense-claims-service.ts)
+-- and never changes these afterwards: the payout functions write only status
+-- and payout_batch_id. A signed-in session is held to that: it registers a
+-- claim only in its own name (the insert policy) and changes none of the four
+-- (the trigger). The service role (v1, MCP) and SECURITY DEFINER functions
+-- pass, as with guard_supplier_invoice_attest_marker (20261028214917); so do
+-- referential actions, which run as the table's owner.
+
+-- The policy of 20261027060817, plus the registrant: the signed-in person.
+ALTER POLICY expense_claims_insert ON public.expense_claims
+  WITH CHECK (
+    user_id = (SELECT auth.uid())
+    AND company_id IN (
+      SELECT cm.company_id FROM public.company_members cm
+      WHERE cm.user_id = (SELECT auth.uid())
+        AND cm.role = ANY (ARRAY['owner'::text, 'admin'::text, 'member'::text])
+    )
+  );
+
+-- SECURITY INVOKER on purpose: current_user is the role that wrote the row.
+-- The trigger fires whatever EXECUTE grants say, so nobody needs to call it.
+CREATE FUNCTION public.guard_expense_claim_attest_facts()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path TO ''
+AS $$
+BEGIN
+  IF current_user IN ('authenticated', 'anon') THEN
+    RAISE EXCEPTION 'Vem som registrerade utlägget, vem det gäller och beloppet ändras inte efter registreringen.'
+      USING ERRCODE = '42501',
+            DETAIL = format('expense claim %s: user_id, employee_id, amount_sek and company_id are set when it is registered', NEW.id),
+            HINT = 'Ta bort utlägget och registrera det igen.';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.guard_expense_claim_attest_facts() FROM PUBLIC, anon, authenticated, service_role;
+
+COMMENT ON FUNCTION public.guard_expense_claim_attest_facts() IS
+  'Refuses a session (authenticated, anon) that changes an expense claim''s user_id, employee_id, amount_sek or company_id: the attest of utlägg reads them from the claim.';
+
+-- The foreign key of expense_claim_attestations (section 2) already holds the
+-- lock on expense_claims that a trigger needs, in this same transaction.
+CREATE TRIGGER guard_expense_claim_attest_facts
+  BEFORE UPDATE OF user_id, employee_id, amount_sek, company_id ON public.expense_claims
+  FOR EACH ROW
+  WHEN (NEW.user_id IS DISTINCT FROM OLD.user_id
+        OR NEW.employee_id IS DISTINCT FROM OLD.employee_id
+        OR NEW.amount_sek IS DISTINCT FROM OLD.amount_sek
+        OR NEW.company_id IS DISTINCT FROM OLD.company_id)
+  EXECUTE FUNCTION public.guard_expense_claim_attest_facts();
