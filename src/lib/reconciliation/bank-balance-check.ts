@@ -32,6 +32,7 @@ import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
 import { equalOre, roundOre } from '@/lib/money'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { scopeTransactionsToAccount } from './bank-reconciliation'
 
 export interface BankBalanceCheck {
@@ -43,7 +44,7 @@ export interface BankBalanceCheck {
    * with `on`).
    */
   fetched_at: string | null
-  /** The bank's type for its balance (closingBooked, CLBD, expected, ...); null when it gave no day or the balance is a row's. */
+  /** The bank's type for its balance (closingBooked, CLBD, expected, ...); null when it gave no day (the day is then the rows' or the fetch's) or the balance is a row's. */
   balance_type: string | null
   bank_balance: number
   /** Booked balance (debit minus credit) on the account at the end of as_of, as the balance sheet reads it. */
@@ -110,17 +111,8 @@ interface BankBalanceFacts {
 /** The opening booked balance, as a bank names it (Berlin Group, ISO 20022). */
 const OPENING_BALANCE_TYPE = /^(openingBooked|OPBD)$/i
 
-/**
- * The day a bank balance belongs to, and its type. The bank's own day when
- * the stored reference came with this very balance (its fetched_at is the
- * row's balance_updated_at) and is a real day no later than the fetch;
- * otherwise the Stockholm day of the fetch. A closingBooked balance is the
- * close of its day, often yesterday: read on the fetch day, the rows booked
- * since would count on the book side only. An opening balance is the close of
- * the day before the one it opens.
- */
-export function bankBalanceDay(balanceUpdatedAt: string, reference: unknown): { date: string; type: string | null } {
-  const fetchDay = todayIsoStockholm(new Date(balanceUpdatedAt))
+/** The bank's own day and type for its balance (bankBalanceDay); null when it gave none with this balance. */
+function bankOwnDay(balanceUpdatedAt: string, reference: unknown, fetchDay: string): { date: string; type: string | null } | null {
   const ref = reference !== null && typeof reference === 'object' ? (reference as Record<string, unknown>) : null
   if (
     ref &&
@@ -133,7 +125,104 @@ export function bankBalanceDay(balanceUpdatedAt: string, reference: unknown): { 
     const type = typeof ref.type === 'string' ? ref.type : null
     return { date: type !== null && OPENING_BALANCE_TYPE.test(type) ? addDaysIso(ref.date, -1) : ref.date, type }
   }
-  return { date: fetchDay, type: null }
+  return null
+}
+
+/**
+ * The day a bank balance belongs to, and its type. The bank's own day when
+ * the stored reference came with this very balance (its fetched_at is the
+ * row's balance_updated_at) and is a real day no later than the fetch;
+ * otherwise the Stockholm day of the fetch. A closingBooked balance is the
+ * close of its day, often yesterday: read on the fetch day, the rows booked
+ * since would count on the book side only. An opening balance is the close of
+ * the day before the one it opens. The checks date a balance the bank named
+ * no day for by its rows first (bankBalanceDayOf).
+ */
+export function bankBalanceDay(balanceUpdatedAt: string, reference: unknown): { date: string; type: string | null } {
+  const fetchDay = todayIsoStockholm(new Date(balanceUpdatedAt))
+  return bankOwnDay(balanceUpdatedAt, reference, fetchDay) ?? { date: fetchDay, type: null }
+}
+
+/** How many days before the fetch the bank's rows may date a balance it named no day for (bankBalanceDayOf). */
+const ROW_DAY_MAX_LAG_DAYS = 5
+
+/** The cash account fields that scope its bank rows. */
+type BankRowScope = Pick<BankBalanceCheckAccount, 'id' | 'currency' | 'is_primary'>
+
+/**
+ * The account's bank rows as get_bank_balance_facts scopes them. The query is
+ * built before it is scoped and each result is cast to its row type by the
+ * caller: the builder's own type is too deep to infer through a generic.
+ */
+function accountRows(supabase: SupabaseClient, companyId: string, account: BankRowScope, columns: string) {
+  const query = supabase.from('transactions').select(columns).eq('company_id', companyId)
+  return scopeTransactionsToAccount(query, account.id, account.currency ?? 'SEK', Boolean(account.is_primary))
+}
+
+/**
+ * The day a bank balance belongs to, as bankBalanceDay gives it, except for a
+ * balance the bank named no day for: that one is dated by the bank's own rows
+ * when they show it. A booked balance read late on a day can be the close of
+ * the day before although the day's rows have already come; dated by the
+ * fetch, those rows then count on the book side only. The rows read are those
+ * from the fetch day back ROW_DAY_MAX_LAG_DAYS. When the latest day with rows
+ * ends on exactly that balance (dayEndBalance), the balance holds through the
+ * fetch: the fetch day, as bankBalanceDay. When only an older day ends on it,
+ * the balance held from that day's end until the next day with rows, which
+ * moved it: the day before that one, so the books are read where the balance
+ * still held. That holds only when the next day's rows began from the balance;
+ * when they did not (rows dated out of the bank's own order, or a row with no
+ * balance after it), the fetch day. A day whose rows net to zero from that
+ * balance (dayChain) moves nothing and is passed over. No day ends on it: the
+ * fetch day. The bank's figure is never changed, only its day. Throws on a
+ * failed read.
+ */
+export async function bankBalanceDayOf(
+  supabase: SupabaseClient,
+  companyId: string,
+  account: BankRowScope & Pick<BankBalanceCheckAccount, 'balance' | 'balance_reference'>,
+  balanceUpdatedAt: string,
+): Promise<{ date: string; type: string | null }> {
+  const fetchDay = todayIsoStockholm(new Date(balanceUpdatedAt))
+  const own = bankOwnDay(balanceUpdatedAt, account.balance_reference, fetchDay)
+  if (own !== null) return own
+  const byFetch = { date: fetchDay, type: null }
+  if (account.balance == null) return byFetch
+  const balance = ore(Number(account.balance))
+  type DatedRow = DayRow & { date: string }
+  let rows: DatedRow[]
+  try {
+    rows = await fetchAllRows<DatedRow>(({ from, to }) =>
+      accountRows(supabase, companyId, account, 'id, date, amount, balance_after')
+        .gte('date', addDaysIso(fetchDay, -ROW_DAY_MAX_LAG_DAYS))
+        .lte('date', fetchDay)
+        .order('date', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<RowRead<DatedRow[]>>,
+    )
+  } catch (err) {
+    throw new Error(`Kunde inte läsa bankens transaktioner: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  const days = new Map<string, DatedRow[]>()
+  for (const row of rows) {
+    const day = days.get(row.date)
+    if (day) day.push(row)
+    else days.set(row.date, [row])
+  }
+  // From the latest day back; `next` is the closest later day whose rows
+  // moved the balance. A day that nets to zero from it leaves it where it was.
+  const startsFrom = (starts: number[]) => starts.some((start) => equalOre(start, balance))
+  let next: { day: string; starts: number[] } | null = null
+  for (const day of [...days.keys()].sort().reverse()) {
+    const chain = dayChain(days.get(day)!)
+    if (chain.end !== null && equalOre(chain.end, balance)) {
+      if (next === null || !startsFrom(next.starts)) return byFetch
+      return { date: addDaysIso(next.day, -1), type: null }
+    }
+    if (chain.closed && startsFrom(chain.starts)) continue
+    next = { day, starts: chain.starts }
+  }
+  return byFetch
 }
 
 /** A balance the bank stated and the day it belongs to. */
@@ -144,10 +233,10 @@ interface BankBalanceClaim {
   fetched_at: string | null
 }
 
-/** The balance the bank reported at its last refresh, on its own day (bankBalanceDay); null without one. */
-function reportedBalance(account: BankBalanceCheckAccount): BankBalanceClaim | null {
+/** The balance the bank reported at its last refresh, on its day (bankBalanceDayOf); null without one. */
+async function reportedBalance(supabase: SupabaseClient, companyId: string, account: BankBalanceCheckAccount): Promise<BankBalanceClaim | null> {
   if (account.balance == null || account.balance_updated_at == null) return null
-  const day = bankBalanceDay(account.balance_updated_at, account.balance_reference)
+  const day = await bankBalanceDayOf(supabase, companyId, account, account.balance_updated_at)
   return { balance: ore(Number(account.balance)), date: day.date, type: day.type, fetched_at: account.balance_updated_at }
 }
 
@@ -157,7 +246,9 @@ type DayRow = { amount: number | string; balance_after: number | string | null |
  * The chain of one day's rows. `end` is the balance after the day's last row
  * (see dayEndBalance). `closed` is a day whose every balance after a row is
  * another row's start: it nets to zero and ends where it began, which its
- * rows alone cannot place; `starts` are the balances it may have begun from.
+ * rows alone cannot place. `starts` are the balances it may have begun from:
+ * for a closed day the balance before any of its rows, for any other day the
+ * balance before its first row (none when a row has no balance after it).
  */
 function dayChain(rows: ReadonlyArray<DayRow>): { end: number | null; closed: boolean; starts: number[] } {
   if (rows.length === 0) return { end: null, closed: false, starts: [] }
@@ -177,7 +268,8 @@ function dayChain(rows: ReadonlyArray<DayRow>): { end: number | null; closed: bo
     return false
   })
   if (ends.length === 0) return { end: null, closed: true, starts }
-  return { end: ends.every((end) => equalOre(end, ends[0])) ? ends[0] : null, closed: false, starts }
+  // The befores no row's after matched: where the day began.
+  return { end: ends.every((end) => equalOre(end, ends[0])) ? ends[0] : null, closed: false, starts: befores }
 }
 
 /**
@@ -217,15 +309,7 @@ async function rowBalanceOn(
   date: string,
   reportedDay: string | null,
 ): Promise<BankBalanceClaim | null> {
-  const currency = account.currency ?? 'SEK'
-  const includeUnassigned = Boolean(account.is_primary)
-  // The account's rows as get_bank_balance_facts scopes them. The query is
-  // built before it is scoped and each result is cast to its row type: the
-  // builder's own type is too deep to infer through a generic.
-  const rowsOf = (columns: string) => {
-    const query = supabase.from('transactions').select(columns).eq('company_id', companyId)
-    return scopeTransactionsToAccount(query, account.id, currency, includeUnassigned)
-  }
+  const rowsOf = (columns: string) => accountRows(supabase, companyId, account, columns)
   const readFailed = (message: string) => new Error(`Kunde inte läsa bankens transaktioner: ${message}`)
   /** The latest day with a row through `day` (lte) or before it (lt). */
   const lastDayWithRow = async (op: 'lte' | 'lt', day: string): Promise<string | null> => {
@@ -338,11 +422,17 @@ export async function checkBankBalance(
   account: BankBalanceCheckAccount,
   options: { on?: string } = {},
 ): Promise<BankBalanceCheckResult> {
-  const reported = reportedBalance(account)
+  const reported = await reportedBalance(supabase, companyId, account)
+  // How far the bank's history reaches: the day the balance was read for
+  // (its own day, else the fetch), even when its rows date it earlier.
+  const reached =
+    reported !== null && account.balance_updated_at != null
+      ? bankBalanceDay(account.balance_updated_at, account.balance_reference).date
+      : null
   const claim =
     options.on === undefined || reported?.date === options.on
       ? reported
-      : await rowBalanceOn(supabase, companyId, account, options.on, reported?.date ?? null)
+      : await rowBalanceOn(supabase, companyId, account, options.on, reached)
   if (claim === null) {
     return { check: null, refusal: 'NO_BANK_BALANCE' }
   }
