@@ -1892,11 +1892,14 @@ describe('validateYearEndReadiness: the year before still takes verifikat', () =
     expect(checkFailedWarning(result)).toBeUndefined()
     expect(result.blockers).toEqual([])
     expect(result.ready).toBe(true)
+    // For the prior-result row, which points there instead of preparing the omföring.
+    expect(result.openPreviousYear).toMatchObject({ id: 'fp-0', period_start: PREVIOUS_START, period_end: PREVIOUS_END })
   })
 
   it('does not warn when the year before is closed', async () => {
     const result = await readiness({ is_closed: true, closed_at: LOCKED_AT, locked_at: LOCKED_AT })
     expect(openYearWarning(result)).toBeUndefined()
+    expect(result.openPreviousYear).toBeNull()
     expect(checkFailedWarning(result)).toBeUndefined()
     expect(result.ready).toBe(true)
   })

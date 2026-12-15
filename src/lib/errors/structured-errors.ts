@@ -914,6 +914,37 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
     message_en: 'The cash method year-end cut-off cannot be prepared as the books stand.',
     thrown_message_sv: true,
   },
+  // The button on Bokslut > Kontroll that prepares the omföring of last
+  // year's result (lib/pending-operations/prior-result-omforing.ts), and the
+  // approval that checks it again.
+  PRIOR_RESULT_PREVIOUS_YEAR_OPEN: {
+    httpStatus: 409,
+    message_sv:
+      'Föregående räkenskapsår tar fortfarande emot verifikat, så resultatet kan ändras. Stäng det året först, eller klarmarkera det om bokslutet gjordes i ett tidigare program.',
+    message_en:
+      'The previous fiscal year still takes vouchers, so its result can change. Close that year first, or mark it as closed if its year-end was made in a previous system.',
+  },
+  PRIOR_RESULT_COMPANY_LOCK_DATE: {
+    httpStatus: 409,
+    message_sv:
+      'Bokföringens låsdatum täcker räkenskapsårets första dag, där omföringen bokförs. Flytta tillbaka låsdatumet under Inställningar → Bokföring och försök igen. Är automatisk låsning på: stäng av den tills omföringen är bokförd.',
+    message_en:
+      'The company lock date covers the first day of the fiscal year, where the transfer is posted. Move the lock date back under Settings → Bookkeeping and try again. If automatic locking is on, turn it off until the transfer is posted.',
+  },
+  PRIOR_RESULT_NOTHING_TO_MOVE: {
+    httpStatus: 409,
+    message_sv:
+      'Omföringen av föregående års resultat är redan bokförd, eller så finns inget att flytta. Ligger ett belopp ändå kvar på kontot bokför du resten med ett eget verifikat.',
+    message_en:
+      'The transfer of the previous year\'s result is already posted, or there is nothing to move. If an amount is still left on the account, post the rest with a voucher of your own.',
+  },
+  PRIOR_RESULT_OMFORING_CHANGED: {
+    httpStatus: 409,
+    message_sv:
+      'Föregående års resultat är redan flyttat, eller har ändrats sedan förslaget gjordes. Inget är bokfört. Öppna Bokslut och förbered omföringen igen om den fortfarande behövs.',
+    message_en:
+      'The previous year\'s result has already been moved, or has changed since the proposal was made. Nothing was posted. Open Year-end and prepare the transfer again if it is still needed.',
+  },
   // Pre-flight of the cut-off (lib/vat/kontantmetod-cutoff-preflight.ts), at
   // staging and again at approval, before any write.
   KONTANTMETOD_CUTOFF_PERIOD_LOCKED: {

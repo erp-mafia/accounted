@@ -1621,6 +1621,7 @@
       "prepare_skattekonto_payment_agi": "Förbered bankbetalning till Skatteverket: arbetsgivardeklaration {0}-{1}",
       "prepare_skattekonto_payment_due": "Förbered bankbetalning till Skatteverket: allt som förfaller {0}",
       "prepare_skattekonto_payment_vat": "Förbered bankbetalning till Skatteverket: moms {0}",
+      "prior_result_omforing": "Omföring av föregående års resultat: {0}",
       "proforma_noun": "proforma",
       "purchase_category_change": "Ändra kategori",
       "purchase_category_clear": "Ta bort vald kategori",
@@ -18433,7 +18434,13 @@
     "cutoff_staged": "Förslaget väntar under Att godkänna. Inget är bokfört förrän du godkänner det.",
     "cutoff_review": "Granska och godkänn",
     "cutoff_stage_anyway": "Förbered ändå",
-    "cutoff_failed": "Avgränsningen kunde inte förberedas. Försök igen."
+    "cutoff_failed": "Avgränsningen kunde inte förberedas. Försök igen.",
+    "prior_result_stage": "Förbered omföringen",
+    "prior_result_staged": "Förslaget väntar under Att godkänna. Inget är bokfört förrän du godkänner det.",
+    "prior_result_review": "Granska och godkänn",
+    "prior_result_failed": "Omföringen kunde inte förberedas. Försök igen.",
+    "prior_result_close_first": "Stäng räkenskapsåret {start} till {end} först. Beloppet kan ändras så länge det året är öppet.",
+    "prior_result_open_year": "Öppna det året"
   },
   "bokslut_checklist": {
     "heading": "Bokslutschecklista",

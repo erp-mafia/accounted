@@ -23,6 +23,7 @@ import { parseEntityType, resolveCompanyEntityType } from '@/lib/company/entity-
 import { eventBus } from '@/lib/events'
 import { createSelfBilledSaleInvoice, type SelfBilledSaleFailure } from '@/lib/invoices/self-billed-sale'
 import { CreateSelfBilledInvoiceParamsSchema, selfBilledInvoiceFailure } from './schemas/create-self-billed-invoice'
+import { movesPriorResult, priorResultOmforingChanged } from './prior-result-omforing'
 import { emitInvoiceSent } from '@/lib/invoices/invoice-sent-event'
 import {
   bulkBookMatchedInboxItems,
@@ -5311,6 +5312,36 @@ async function commitCreateVoucher(
       }
     }
     fiscalPeriodId = resolved
+  }
+
+  // The omföring of last year's result, prepared on Bokslut > Kontroll
+  // (prior-result-omforing.ts): posted only while the books still ask for
+  // exactly it. Moved meanwhile, by hand or by the close of the year before,
+  // the result would leave its account twice. Nothing is written yet, so a
+  // check that could not run leaves the proposal waiting.
+  if (movesPriorResult(params)) {
+    let changed: boolean
+    try {
+      changed = await priorResultOmforingChanged(supabase, companyId, { fiscalPeriodId, entryDate, lines })
+    } catch (err) {
+      log.warn('create_voucher: prior-result check failed, nothing posted', {
+        fiscalPeriodId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return {
+        error: getErrorEntry('TRANSIENT_ERROR')?.message_sv ?? 'Tillfälligt fel: försök igen om en stund.',
+        errorCode: 'TRANSIENT_ERROR',
+        status: 503,
+        returnToPending: true,
+      }
+    }
+    if (changed) {
+      return {
+        error: getErrorEntry('PRIOR_RESULT_OMFORING_CHANGED')?.message_sv ?? 'Föregående års resultat har ändrats sedan förslaget gjordes.',
+        errorCode: 'PRIOR_RESULT_OMFORING_CHANGED',
+        status: 409,
+      }
+    }
   }
 
   // source_type is derived here: never trust params.source_type. The MCP tool

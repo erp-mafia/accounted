@@ -292,6 +292,15 @@ export default function YearEndPage() {
     }
   }, [selectedPeriodId, selectedOption?.name, toast])
 
+  // Another year on the page, from the picker or from a row that points to it.
+  const openYear = useCallback((periodId: string) => {
+    setSelectedPeriodId(periodId)
+    setStep('preflight')
+    setPreview(null)
+    setResult(null)
+    setExecuteError(null)
+  }, [])
+
   // Several earlier years marked as closed in one press: the year shown may be
   // one of them, and its readiness check reads the year before. With no
   // selection the effect above opens the year again and the check runs anew.
@@ -330,13 +339,7 @@ export default function YearEndPage() {
               }))}
               value={selectedPeriodId}
               disabled={navigationBlocked}
-              onChange={(value) => {
-                setSelectedPeriodId(value)
-                setStep('preflight')
-                setPreview(null)
-                setResult(null)
-                setExecuteError(null)
-              }}
+              onChange={openYear}
               triggerLabel={
                 periods.find((p) => p.id === selectedPeriodId)?.name ?? 'Välj period'
               }
@@ -437,6 +440,7 @@ export default function YearEndPage() {
           error={reportError}
           onRetry={() => setReportAttempt((n) => n + 1)}
           onContinue={() => setStep('accruals')}
+          onOpenYear={openYear}
         /></div>
       )}
 

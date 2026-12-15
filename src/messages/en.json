@@ -1621,6 +1621,7 @@
       "prepare_skattekonto_payment_agi": "Prepare bank payment to the Swedish Tax Agency: employer declaration {0}-{1}",
       "prepare_skattekonto_payment_due": "Prepare bank payment to the Swedish Tax Agency: everything due {0}",
       "prepare_skattekonto_payment_vat": "Prepare bank payment to the Swedish Tax Agency: VAT {0}",
+      "prior_result_omforing": "Transfer of the previous year's result: {0}",
       "proforma_noun": "proforma",
       "purchase_category_change": "Change category",
       "purchase_category_clear": "Remove the chosen category",
@@ -18433,7 +18434,13 @@
     "cutoff_staged": "The proposal is waiting under To approve. Nothing is booked until you approve it.",
     "cutoff_review": "Review and approve",
     "cutoff_stage_anyway": "Prepare anyway",
-    "cutoff_failed": "The cut-off could not be prepared. Try again."
+    "cutoff_failed": "The cut-off could not be prepared. Try again.",
+    "prior_result_stage": "Prepare the transfer",
+    "prior_result_staged": "The proposal is waiting under To approve. Nothing is booked until you approve it.",
+    "prior_result_review": "Review and approve",
+    "prior_result_failed": "The transfer could not be prepared. Try again.",
+    "prior_result_close_first": "Close the fiscal year {start} to {end} first. The amount can change while that year is open.",
+    "prior_result_open_year": "Open that year"
   },
   "bokslut_checklist": {
     "heading": "Closing checklist",

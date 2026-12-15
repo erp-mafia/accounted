@@ -13,6 +13,7 @@ import type { BokslutReadinessReport } from '@/lib/bokslut/readiness-aggregator'
 import { BokslutChecklist } from './BokslutChecklist'
 import { K3TransitionCard } from './K3TransitionCard'
 import { KontantmetodCutoffAction } from './KontantmetodCutoffAction'
+import { PriorResultAction } from './PriorResultAction'
 
 interface PreflightStepProps {
   report: BokslutReadinessReport | null
@@ -21,6 +22,8 @@ interface PreflightStepProps {
   /** Runs the readiness check again after a failed load. */
   onRetry: () => void
   onContinue: () => void
+  /** Shows another räkenskapsår on the page (the year before, when it has to be closed first). */
+  onOpenYear: (periodId: string) => void
 }
 
 /** A blocker as rendered: code is null for legacy responses without codes. */
@@ -42,7 +45,7 @@ function SectionHead({ icon, children }: { icon?: React.ReactNode; children: Rea
   )
 }
 
-export function PreflightStep({ report, isLoading, error, onRetry, onContinue }: PreflightStepProps) {
+export function PreflightStep({ report, isLoading, error, onRetry, onContinue, onOpenYear }: PreflightStepProps) {
   if (isLoading) {
     return (
       <LateReveal className="space-y-3">
@@ -93,7 +96,17 @@ export function PreflightStep({ report, isLoading, error, onRetry, onContinue }:
               key={`${blocker.code ?? 'blocker'}-${i}`}
               blocker={blocker}
               periodId={report.period.id}
-              withCutoffAction={i === cutoffActionIndex}
+              action={
+                i === cutoffActionIndex ? (
+                  <KontantmetodCutoffAction periodId={report.period.id} />
+                ) : blocker.code === 'PRIOR_RESULT_NOT_DISPOSED' ? (
+                  <PriorResultAction
+                    periodId={report.period.id}
+                    openPreviousYear={report.rawValidation.openPreviousYear ?? null}
+                    onOpenYear={onOpenYear}
+                  />
+                ) : null
+              }
             />
           ))}
         </section>
@@ -163,12 +176,12 @@ export function PreflightStep({ report, isLoading, error, onRetry, onContinue }:
 function BlockerRow({
   blocker,
   periodId,
-  withCutoffAction,
+  action,
 }: {
   blocker: DisplayBlocker
   periodId: string
-  /** The kontantmetoden cut-off's proposal button, on its first row. */
-  withCutoffAction: boolean
+  /** The row's own way to settle it: a button that stages the proposal. */
+  action: React.ReactNode
 }) {
   const t = useTranslations('year_end_preflight')
   let href: string | null = null
@@ -203,11 +216,11 @@ function BlockerRow({
     actionLabel = t('open_bookkeeping_settings')
   }
 
-  if (withCutoffAction) {
+  if (action) {
     return (
       <div className="border-b-hairline px-1 py-3 text-[13px] leading-5 last:border-b-0">
         <p>{blocker.message}</p>
-        <KontantmetodCutoffAction periodId={periodId} />
+        {action}
       </div>
     )
   }

@@ -24,6 +24,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { hashRequest } from '@/lib/api/idempotency'
 import { createLogger } from '@/lib/logger'
 import type { PendingOperation } from '@/types'
+import { movesPriorResult } from './prior-result-omforing'
 import { rejectPendingOperations } from './reject'
 import type { Stager } from './transaction-claims'
 
@@ -53,6 +54,17 @@ const ONE_INTENTION_TYPES: ReadonlySet<string> = new Set([
   // the same preview fingerprint, so the same carries.
   'post_kontantmetod_cutoff',
 ])
+
+/**
+ * Two identical vouchers can be two real events, but not the omföring of last
+ * year's result: a fiscal year has one (the year-end button pressed again).
+ */
+function isOneIntention(staged: Pick<StagedProposal, 'operationType' | 'params'>): boolean {
+  return (
+    ONE_INTENTION_TYPES.has(staged.operationType) ||
+    (staged.operationType === 'create_voucher' && movesPriorResult(staged.params))
+  )
+}
 
 /** The operation just staged, as its row reads. */
 export interface StagedProposal {
@@ -84,7 +96,7 @@ export async function supersedeIdenticalProposals(
   staged: StagedProposal,
   replacement: { stager: Stager; actorLabel?: string | null; channel: 'app' | 'mcp' | 'api' },
 ): Promise<string[]> {
-  if (!ONE_INTENTION_TYPES.has(staged.operationType) || staged.operationNumber === null) return []
+  if (!isOneIntention(staged) || staged.operationNumber === null) return []
   const { stager } = replacement
   try {
     let query = supabase

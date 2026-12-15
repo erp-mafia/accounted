@@ -4513,6 +4513,13 @@ export interface YearEndValidation {
    * period-not-found return.
    */
   unbookedTransactionCount?: number
+  /**
+   * The year before while it still takes verifikat, else null (none, closed,
+   * locked or behind the company lock date). Its result can still change, so
+   * the PRIOR_RESULT_NOT_DISPOSED row points there before it offers the
+   * omföring. Optional: absent on the early period-not-found return.
+   */
+  openPreviousYear?: { id: string; period_start: string; period_end: string } | null
 }
 
 export interface YearEndPreview {
