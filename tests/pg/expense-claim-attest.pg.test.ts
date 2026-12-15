@@ -336,7 +336,14 @@ describe('expense claim attest: a claim on a payslip line', () => {
       ),
     ).toBe('42501')
     // The server's own write, after its attest check.
-    expect(await failure(() => runAsServiceRole((client) => client.query(LINE_INSERT, [w.sreId, w.companyId, first])))).toBeNull()
+    const linked = await runAsServiceRole(async (client) => (await client.query<{ id: string }>(LINE_INSERT, [w.sreId, w.companyId, first])).rows[0].id)
+    const onLinked = (set: string, value: unknown) =>
+      failure(() =>
+        withUserContext(w.userId, (client) => client.query(`UPDATE public.salary_line_items SET ${set} = $2 WHERE id = $1`, [linked, value])),
+      )
+    // The session still edits the linked line, but does not move its link.
+    expect(await onLinked('description', 'Utlägg: Kabel, ändrad')).toBeNull()
+    expect(await onLinked('source_expense_claim_id', second)).toBe('42501')
 
     // With the switch off, nothing changes for a session.
     await getPool().query('UPDATE public.company_attest_policies SET expense_claims = false WHERE company_id = $1', [w.companyId])

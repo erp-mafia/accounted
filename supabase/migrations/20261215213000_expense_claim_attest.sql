@@ -26,10 +26,36 @@
 --
 -- pg-test: tests/pg/expense-claim-attest.pg.test.ts
 
--- Every lock the changes below take, first and in short attempts (as in
--- 20261211063040), so no statement upgrades a lock it already holds and a
--- busy table is waited for without queueing every reader behind it. The
--- limit is set back once the locks are held.
+-- The locks ----------------------------------------------------------------------
+--
+-- The decisions' table (section 2) is made first, without its keys. Then
+-- every lock the changes below take is taken in one short attempt, retried
+-- (as in 20261214170000): ACCESS EXCLUSIVE on expense_claims and
+-- company_attest_policies, SHARE ROW EXCLUSIVE on salary_line_items and
+-- companies, and on auth.users through the table's keys, added in the same
+-- attempt. So no statement upgrades a lock it holds, and none waits without a
+-- limit while it holds one. The limit is set back once the locks are held.
+
+CREATE TABLE public.expense_claim_attestations (
+  id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id        uuid NOT NULL,
+  -- The claim, bound to the same company: a decision never names another company's claim.
+  expense_claim_id  uuid NOT NULL,
+  -- The attester. RESTRICT: the company keeps the record of who attested or
+  -- rejected (accounts are erased as tombstones, never deleted).
+  user_id           uuid NOT NULL,
+  decision          text NOT NULL CHECK (decision IN ('approved', 'rejected')),
+  comment           text CHECK (comment IS NULL OR char_length(comment) <= 1000),
+  -- Where the decision was made: in the app, signed in. Other doors come later.
+  source            text NOT NULL DEFAULT 'app' CHECK (source IN ('app', 'email_link', 'api', 'mcp')),
+  -- The approval's place in the round, and the limit in SEK that applied to it (null: none).
+  step              integer CHECK (step IS NULL OR step > 0),
+  limit_sek         numeric(15,2),
+  -- The attester a substitute acted for: the approval counts as theirs.
+  on_behalf_of      uuid,
+  decided_at        timestamptz NOT NULL DEFAULT now()
+);
+
 DO $$
 DECLARE
   v_lock_timeout text := current_setting('lock_timeout');
@@ -39,8 +65,22 @@ BEGIN
     BEGIN
       LOCK TABLE public.expense_claims, public.company_attest_policies IN ACCESS EXCLUSIVE MODE;
       LOCK TABLE public.salary_line_items, public.companies IN SHARE ROW EXCLUSIVE MODE;
+
+      ALTER TABLE public.expense_claim_attestations
+        ADD CONSTRAINT expense_claim_attestations_company_id_fkey
+          FOREIGN KEY (company_id) REFERENCES public.companies (id) ON DELETE CASCADE,
+        -- A deleted claim takes its attest trail with it, as a deleted supplier invoice does.
+        ADD CONSTRAINT expense_claim_attestations_expense_claim_id_company_id_fkey
+          FOREIGN KEY (expense_claim_id, company_id)
+          REFERENCES public.expense_claims (id, company_id) ON DELETE CASCADE,
+        ADD CONSTRAINT expense_claim_attestations_user_id_fkey
+          FOREIGN KEY (user_id) REFERENCES auth.users (id) ON DELETE RESTRICT,
+        ADD CONSTRAINT expense_claim_attestations_on_behalf_of_fkey
+          FOREIGN KEY (on_behalf_of) REFERENCES auth.users (id) ON DELETE RESTRICT;
+
       EXIT;
     EXCEPTION WHEN lock_not_available THEN
+      -- Everything this attempt did is undone and its locks are let go.
       IF attempt = 20 THEN
         RAISE;
       END IF;
@@ -81,28 +121,7 @@ CREATE TRIGGER audit_company_attest_policies_update
 
 -- 2. The decisions --------------------------------------------------------------
 
-CREATE TABLE public.expense_claim_attestations (
-  id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  company_id        uuid NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
-  -- The claim, bound to the same company: a decision never names another company's claim.
-  expense_claim_id  uuid NOT NULL,
-  -- The attester. RESTRICT: the company keeps the record of who attested or
-  -- rejected (accounts are erased as tombstones, never deleted).
-  user_id           uuid NOT NULL REFERENCES auth.users(id) ON DELETE RESTRICT,
-  decision          text NOT NULL CHECK (decision IN ('approved', 'rejected')),
-  comment           text CHECK (comment IS NULL OR char_length(comment) <= 1000),
-  -- Where the decision was made: in the app, signed in. Other doors come later.
-  source            text NOT NULL DEFAULT 'app' CHECK (source IN ('app', 'email_link', 'api', 'mcp')),
-  -- The approval's place in the round, and the limit in SEK that applied to it (null: none).
-  step              integer CHECK (step IS NULL OR step > 0),
-  limit_sek         numeric(15,2),
-  -- The attester a substitute acted for: the approval counts as theirs.
-  on_behalf_of      uuid REFERENCES auth.users(id) ON DELETE RESTRICT,
-  decided_at        timestamptz NOT NULL DEFAULT now(),
-  -- A deleted claim takes its attest trail with it, as a deleted supplier invoice does.
-  FOREIGN KEY (expense_claim_id, company_id)
-    REFERENCES public.expense_claims(id, company_id) ON DELETE CASCADE
-);
+-- The table is created above, its keys with the locks.
 
 COMMENT ON TABLE public.expense_claim_attestations IS
   'Every attest decision on an utlägg (expense claim): who approved or rejected it, when and with what comment. Append only, written by the server. A rejection starts a new round: approvals before it no longer count.';
