@@ -5,6 +5,8 @@
  * Matches, in order of what users actually paste into the box:
  *   - invoice number / external (self-billed) number, substring
  *   - customer name, substring
+ *   - the invoice's märkning (invoice_marking), substring: the line the list
+ *     shows under the customer, so what a row says is what finds it
  *   - an amount, against BOTH the net (subtotal) and gross (total): a user
  *     checking an avtalad avgift knows the net ("14 000"); the list shows
  *     the gross ("17 500 kr"). Amount terms accept Swedish formatting:
@@ -19,6 +21,7 @@ export interface SearchableInvoice {
   invoice_number?: string | null
   external_invoice_number?: string | null
   customer?: { name?: string | null } | null
+  invoice_marking?: string | null
   subtotal?: number | string | null
   total?: number | string | null
 }
@@ -37,7 +40,8 @@ export function matchesInvoiceSearch(invoice: SearchableInvoice, rawTerm: string
   if (
     (invoice.invoice_number ?? '').toLocaleLowerCase('sv-SE').includes(term) ||
     (invoice.external_invoice_number ?? '').toLocaleLowerCase('sv-SE').includes(term) ||
-    (invoice.customer?.name ?? '').toLocaleLowerCase('sv-SE').includes(term)
+    (invoice.customer?.name ?? '').toLocaleLowerCase('sv-SE').includes(term) ||
+    (invoice.invoice_marking ?? '').toLocaleLowerCase('sv-SE').includes(term)
   ) {
     return true
   }
