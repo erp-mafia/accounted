@@ -100,6 +100,16 @@ describe('what a person books instead', () => {
     const payout = { ...kustom, amount: 931.94, lines: payoutLines([['sale', 1250], ['return', 300], ['fee', 12.5], ['fee_vat', 5.56]]) }
     expect(planPayoutVoucher({ payout, clearingAccount: '1686', vatRegistered: true })).toEqual({ ok: false, reason: 'fee_vat_rate' })
   })
+
+  it('proposes no payout with a fee the provider invoices apart, and still one without a fee', () => {
+    const withFee = { ...kustom, platform: 'qliro' as const, amount: 494, lines: payoutLines([['sale', 500], ['fee', 6]]) }
+    for (const vatRegistered of [true, false]) {
+      expect(planPayoutVoucher({ payout: withFee, clearingAccount: '1686', vatRegistered })).toEqual({ ok: false, reason: 'fee_invoiced_apart' })
+    }
+    const withoutFee = { ...withFee, amount: 500, lines: payoutLines([['sale', 500]]) }
+    const planned = planPayoutVoucher({ payout: withoutFee, clearingAccount: '1686', vatRegistered: true })
+    expect(planned.ok && rows(planned.plan)).toEqual([['1686', 0, 500]])
+  })
 })
 
 describe('feeVatFitsRate', () => {
