@@ -11199,7 +11199,7 @@ const PROVIDER: Record<string, StructuredErrorEntry> = {
   PROVIDER_AUTH_EXPIRED: {
     httpStatus: 401,
     message_sv: 'Anslutningen till leverantören har gått ut. Återanslut för att fortsätta.',
-    message_en: 'Provider authentication expired or refresh failed.',
+    message_en: 'The connection to the provider has expired. Reconnect to continue.',
   },
   // The provider refused ONE register while the same access token keeps
   // answering for the rest (Fortnox: "Saknar behörighet för

@@ -24,7 +24,7 @@ import { refreshWintToken } from '@/lib/providers/wint/oauth';
 import { wintAppCredential } from '@/lib/providers/wint/client';
 import { resolveConsent } from '../resolve-consent';
 import { FortnoxOAuthError } from '../fortnox/oauth-error';
-import { ProviderCallError } from '../with-provider-call';
+import { ProviderCallError, classifyProviderError, isProviderRefusal } from '../with-provider-call';
 import { currentExecutionBudget, ExecutionBudgetExceeded, withExecutionDeadline } from '@/lib/http/execution-budget';
 import { TimeoutError } from '@/lib/http/fetch-with-timeout';
 import { openConsentToken, sealConsentToken } from '../consent-tokens';
@@ -303,6 +303,27 @@ describe('resolveConsent: Briox token refresh concurrency', () => {
     });
     expect(refreshFortnoxToken).not.toHaveBeenCalled();
   });
+
+  // Seen in production on 2026-12-15: a Visma connection stored without a
+  // refresh token threw a plain object here, which every door answered with
+  // a generic 500 and the page retried, instead of asking for a reconnect.
+  it.each(['visma', 'briox', 'wint'])(
+    'requires reconnection when an expired %s token has no refresh token',
+    async (provider) => {
+      mock.enqueue({ data: [{ ...consentRow, provider }] });
+      mock.enqueue({ data: [{ ...expiredTokens, refresh_token: null }] });
+
+      const err = await resolveConsent('co1', 'c1').catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ProviderCallError);
+      expect(err).toMatchObject({ code: 'PROVIDER_AUTH_EXPIRED', provider, providerCode: 'refresh_token_missing' });
+      expect(classifyProviderError(err)).toBe('PROVIDER_AUTH_EXPIRED');
+      expect(isProviderRefusal(err)).toBe(true);
+      expect(refreshBrioxToken).not.toHaveBeenCalled();
+      expect(refreshWintToken).not.toHaveBeenCalled();
+      expect(mock.findCall('provider_consent_tokens', 'update')).toBeUndefined();
+    },
+  );
 
   it('preserves definitive failure evidence when credential reconciliation cannot read the row', async () => {
     mock.enqueue({ data: [{ ...consentRow, provider: 'fortnox' }] });
