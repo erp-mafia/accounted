@@ -38,6 +38,14 @@ import type { AccountMapping, OpeningBalanceDifference, ParsedSIEFile, SIEVouche
  *                       user includes it
  *   new                 added
  *
+ * An imported voucher the company has reversed itself (storno) still counts
+ * as booked when the year holds no posted copy of it: by number it is present
+ * or a conflict, and it and its storno (on its own date and the voucher's)
+ * make a voucher with the same lines a possible duplicate, so the append
+ * never books it again (migration 20261215043100). One the undo of its own
+ * batch reversed, as that undo's receipts name it, counts for nothing: an
+ * undone append can be made again.
+ *
  * Refused as a whole besides: an #IB that differs from what the year opens
  * on, a new voucher that does not balance to the öre (no 1 kr öresutjämning,
  * a top-up must match its source) or uses an unmapped account, and a new

@@ -29027,7 +29027,7 @@ export const tools: McpTool[] = [
                     `To add only the vouchers the books do not hold, call gnubok_import_sie with this file, the returned mappings and on_existing_year='append': ` +
                     `${appendPlan.counts.toAdd} would be added, ${appendPlan.counts.present} are already booked` +
                     (appendPlan.counts.possibleDuplicates > 0
-                      ? `, ${appendPlan.counts.possibleDuplicates} look like duplicates of posted entries (append.vouchers, verdict possible_duplicate) and are skipped; ask the user, and only on their word use on_existing_year='append_with_duplicates'`
+                      ? `, ${appendPlan.counts.possibleDuplicates} look like duplicates of booked entries (append.vouchers, verdict possible_duplicate) and are skipped; ask the user, and only on their word use on_existing_year='append_with_duplicates'`
                       : '') +
                     '. Summarize append.vouchers and append.warnings for the user first.'
                   : appendPlan?.refusal

@@ -18,8 +18,9 @@
  *
  * What the books received from Fortnox and reversed since, by storno or by
  * undoing its import, is left out of the night's file and never added again
- * (withoutSourceVouchers): the append matches posted entries only, so it
- * would come back every night after every storno.
+ * (withoutSourceVouchers): the append skips a voucher reversed by storno, but
+ * books the vouchers of an undone import again, so an undone night would
+ * come back the next night.
  *
  * Stopping. A refusal answers the same the next night: a changed voucher, an
  * #IB that differs, a new voucher behind the lock date, an unbalanced or
@@ -488,9 +489,9 @@ const sourceRef = (series: string, number: number) => `${series}\u0000${number}`
 /**
  * The vouchers a year received from Fortnox and has reversed since, by
  * storno or by undoing their import, that no posted entry of a Fortnox import
- * holds. The append matches source numbers among posted entries only (so an
- * undone append can be made again by hand), so the night would book each of
- * them again, and again after every storno of it.
+ * holds. The append skips one reversed by storno, but reads one its import's
+ * undo reversed as never booked (so an undone append can be made again by
+ * hand), so the night would book an undone night's vouchers again.
  */
 async function reversedFortnoxVouchers(supabase: SupabaseClient, companyId: string, year: SIEAppendYear): Promise<Set<string>> {
   // The year's batches of Fortnox files: a completed one records the program
