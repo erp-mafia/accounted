@@ -48,7 +48,8 @@
  * are one mail. Most deadlines share a day, so a run stops starting
  * companies when its time budget is spent and the next run (the cron runs
  * several times each morning) takes the rest: the claims make the order
- * irrelevant.
+ * irrelevant, and a person already claimed for every deadline is left out
+ * before any per-company read, so a later run is not spent on them.
  *
  * Never throws for one company: the others are still told.
  */
@@ -150,8 +151,18 @@ export async function sendSkvDeclarationReminders(
   if (deadlines.length === 0) return result
 
   const deadPeople = await readPeopleToReconnect(supabase, [...new Set(deadlines.map((d) => d.company_id))], now)
-  const companies = [...deadPeople]
-  for (const [index, [companyId, userIds]] of companies.entries()) {
+  // A person an earlier run already claimed for every deadline is left out
+  // before any read of their company, so a later run spends its budget on
+  // the people still owed a mail, not on checking the ones already told.
+  const claimed = await readRecentClaims(supabase, [...new Set([...deadPeople.values()].flat())], now)
+  const companies: Array<[string, string[], DueDeadline[]]> = []
+  for (const [companyId, userIds] of deadPeople) {
+    const due = deadlines.filter((d) => d.company_id === companyId)
+    const references = due.map((d) => deadlineReference(companyId, d))
+    const owed = userIds.filter((userId) => references.some((reference) => !claimed.has(`${userId}:${reference}`)))
+    if (owed.length > 0) companies.push([companyId, owed, due])
+  }
+  for (const [index, [companyId, userIds, due]] of companies.entries()) {
     if (options.budgetMs !== undefined && Date.now() - started >= options.budgetMs) {
       result.deferred = companies.length - index
       log.info('declaration reminder budget spent; the next run takes the rest', { deferred: result.deferred })
@@ -159,7 +170,6 @@ export async function sendSkvDeclarationReminders(
     }
     try {
       if (!(await hasCapability(supabase, companyId, CAPABILITY.skatteverket))) continue
-      const due = deadlines.filter((d) => d.company_id === companyId)
       await remindCompany(supabase, log, email, companyId, userIds, due, today, result)
     } catch (err) {
       result.failed += 1
@@ -188,7 +198,8 @@ async function readDueDeadlines(supabase: SupabaseClient, from: string, to: stri
 
 /**
  * Per company, the people whose stored connection needs a new BankID login
- * now. The refresh token's ciphertext is read for a null check only.
+ * now. The refresh token's ciphertext is read for a null check only. Paged:
+ * a slice of companies can hold more connections than one PostgREST answer.
  */
 async function readPeopleToReconnect(
   supabase: SupabaseClient,
@@ -197,12 +208,15 @@ async function readPeopleToReconnect(
 ): Promise<Map<string, string[]>> {
   const people = new Map<string, string[]>()
   for (const ids of chunk(companyIds, ID_READ_CHUNK)) {
-    const { data, error } = await supabase
-      .from('skatteverket_tokens')
-      .select('user_id, company_id, status, expires_at, refresh_token, refresh_count')
-      .in('company_id', ids)
-    if (error) throw error
-    for (const row of (data ?? []) as TokenRow[]) {
+    const rows = await fetchAllRows<TokenRow>(({ from, to }) =>
+      supabase
+        .from('skatteverket_tokens')
+        .select('user_id, company_id, status, expires_at, refresh_token, refresh_count')
+        .in('company_id', ids)
+        .order('id')
+        .range(from, to),
+    )
+    for (const row of rows) {
       const session = {
         status: row.status,
         expires_at: row.expires_at,
@@ -214,6 +228,38 @@ async function readPeopleToReconnect(
     }
   }
   return people
+}
+
+/**
+ * How far back a claim on a deadline now inside the window can lie: it was
+ * made at most REMIND_DAYS_BEFORE days ago, unless the deadline was re-dated
+ * further out since, which the claim insert still catches.
+ */
+const CLAIM_LOOKBACK_DAYS = 7
+
+/**
+ * The reminder claims these people got in the last CLAIM_LOOKBACK_DAYS days,
+ * as `user:reference` keys. A shortcut only: the claim insert still decides
+ * who is mailed, so a claim this read misses means one extra insert, never a
+ * second mail.
+ */
+async function readRecentClaims(supabase: SupabaseClient, userIds: string[], now: Date): Promise<Set<string>> {
+  const since = new Date(now.getTime() - CLAIM_LOOKBACK_DAYS * 24 * 60 * 60 * 1000).toISOString()
+  const claimed = new Set<string>()
+  for (const ids of chunk(userIds, ID_READ_CHUNK)) {
+    const rows = await fetchAllRows<{ user_id: string; reference_id: string }>(({ from, to }) =>
+      supabase
+        .from('notification_log')
+        .select('user_id, reference_id')
+        .eq('notification_type', SKV_DECLARATION_REMINDER_TYPE)
+        .in('user_id', ids)
+        .gte('sent_at', since)
+        .order('id')
+        .range(from, to),
+    )
+    for (const row of rows) claimed.add(`${row.user_id}:${row.reference_id}`)
+  }
+  return claimed
 }
 
 async function remindCompany(

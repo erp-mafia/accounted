@@ -43,8 +43,12 @@ function deadToken(userId = FILER, overrides: Record<string, unknown> = {}) {
 
 type Claim = { user_id: string; reference_id: string; delivery_status: string; days_before?: number }
 
-/** notification_log as the migration makes it: one claim per (user, reference), the second insert a 23505. */
-function claimStore(insertError: { code: string; message: string } | null = null) {
+/**
+ * notification_log as the migration makes it: one claim per (user, reference),
+ * the second insert a 23505. `readable: false` hides the claims from the
+ * run's read of recent claims, as for a claim older than its lookback.
+ */
+function claimStore(insertError: { code: string; message: string } | null = null, { readable = true } = {}) {
   const rows: Claim[] = []
   const resolver = (calls: Array<{ method: string; args: unknown[] }>) => {
     const insert = calls.find((c) => c.method === 'insert')
@@ -56,6 +60,12 @@ function claimStore(insertError: { code: string; message: string } | null = null
       }
       rows.push({ ...row })
       return { data: null }
+    }
+    // The read of recent claims, by user.
+    const userIn = calls.find((c) => c.method === 'in' && c.args[0] === 'user_id')?.args[1] as string[] | undefined
+    if (userIn && calls.some((c) => c.method === 'select')) {
+      const seen = readable ? rows.filter((r) => userIn.includes(r.user_id)) : []
+      return { data: seen.map(({ user_id, reference_id }) => ({ user_id, reference_id })) }
     }
     const userEq = calls.find((c) => c.method === 'eq' && c.args[0] === 'user_id')?.args[1]
     const refIn = (calls.find((c) => c.method === 'in' && c.args[0] === 'reference_id')?.args[1] ?? []) as string[]
@@ -343,5 +353,55 @@ describe('sendSkvDeclarationReminders', () => {
     expect(result.deferred).toBe(1)
     expect(sendEmail).not.toHaveBeenCalled()
     expect(claims.rows).toEqual([])
+  })
+
+  it('reads every connection in pages, so a slice of companies with many connections is read whole', async () => {
+    const { db } = database({})
+    await run(db)
+
+    expect(db.findCall('skatteverket_tokens', 'order')).toEqual(['id'])
+    expect(db.findCall('skatteverket_tokens', 'range')).toEqual([0, 999])
+  })
+
+  it('leaves out a person already told before any read of the company, so a later run is spent on the rest', async () => {
+    const claims = claimStore()
+    const { db } = database({ claims, tokens: [deadToken(FILER), deadToken(COLLEAGUE)] })
+    await run(db)
+    expect(sendEmail).toHaveBeenCalledTimes(2)
+
+    hasCapability.mockClear()
+    // A spent budget defers nothing: nobody is owed a mail.
+    const result = await sendSkvDeclarationReminders(db.supabase as unknown as SupabaseClient, log, {
+      now: new Date('2027-01-10T07:15:00Z'),
+      budgetMs: 0,
+    })
+    expect(result.deferred).toBe(0)
+    expect(hasCapability).not.toHaveBeenCalled()
+    expect(sendEmail).toHaveBeenCalledTimes(2)
+    // The read asks for this reminder's claims of the dead connections' owners, a week back.
+    const read = db.findCalls('notification_log', 'in').find(([column]) => column === 'user_id')
+    expect(read).toEqual(['user_id', [FILER, COLLEAGUE]])
+    expect(db.findCalls('notification_log', 'eq')).toContainEqual(['notification_type', 'skv_declaration_reminder'])
+    expect(db.findCalls('notification_log', 'gte')).toContainEqual(['sent_at', '2027-01-03T07:15:00.000Z'])
+  })
+
+  it('still mails only the person not yet told when a colleague was', async () => {
+    const claims = claimStore()
+    const { db } = database({ claims })
+    await run(db)
+
+    const both = database({ claims, tokens: [deadToken(FILER), deadToken(COLLEAGUE)] })
+    await run(both.db, new Date('2027-01-10T07:15:00Z'))
+    expect(sendEmail.mock.calls.map(([m]) => m.to)).toEqual([`${FILER}@example.se`, `${COLLEAGUE}@example.se`])
+  })
+
+  it('never mails twice when the read of recent claims misses one: the claim insert still decides', async () => {
+    const claims = claimStore(null, { readable: false })
+    const { db } = database({ claims })
+    await run(db)
+    await run(db, new Date('2027-01-10T07:15:00Z'))
+
+    expect(sendEmail).toHaveBeenCalledTimes(1)
+    expect(claims.rows).toHaveLength(1)
   })
 })

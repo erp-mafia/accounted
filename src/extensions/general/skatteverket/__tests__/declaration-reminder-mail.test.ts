@@ -34,7 +34,7 @@ describe('declaration reminder mail', () => {
         `Momsdeklarationen: ${VAT_LINK}`,
         `Arbetsgivardeklarationen skickas från lönekörningen: ${AGI_LINK}`,
         '',
-        'Har du redan lämnat in kan du bortse från det här mejlet. Du får det för att du har kopplat Bygg & Co AB till Skatteverket i Accounted.',
+        'Har du redan lämnat in båda kan du bortse från det här mejlet. Du får det för att du har kopplat Bygg & Co AB till Skatteverket i Accounted.',
       ].join('\n'),
     )
   })
@@ -47,6 +47,7 @@ describe('declaration reminder mail', () => {
     expect(declarationReminderText(agiOnly)).not.toContain(VAT_LINK)
     expect(declarationReminderHtml(agiOnly)).toContain('>Öppna lönekörningarna</a>')
     expect(declarationReminderHtml(agiOnly)).not.toContain('vat-declaration')
+    expect(declarationReminderText(agiOnly)).toContain('Har du redan lämnat in kan du bortse från det här mejlet.')
   })
 
   it('makes the moms page the button and the payroll a link above it when both are due', () => {

@@ -79,9 +79,11 @@ function connection(appName: string): string {
   )
 }
 
+/** With two declarations due, "båda": having filed one is no reason to set the mail aside. */
 function footer(data: DeclarationReminderMailData, appName: string): string {
+  const filed = inOrder(data).length > 1 ? 'Har du redan lämnat in båda' : 'Har du redan lämnat in'
   return (
-    'Har du redan lämnat in kan du bortse från det här mejlet. ' +
+    `${filed} kan du bortse från det här mejlet. ` +
     `Du får det för att du har kopplat ${data.companyName} till Skatteverket i ${appName}.`
   )
 }
