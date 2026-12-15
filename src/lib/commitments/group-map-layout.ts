@@ -9,26 +9,36 @@
  * a second owner's link is drawn to the same card on a line of its own, a
  * little higher than the main owner's, so no two owners share a line. An
  * owner that is nobody's main owner (a co-owner, a second shareholder) joins
- * the top row last, on the free spot nearest above what it owns.
+ * the top row last, on the free spot nearest above what it owns. The space
+ * above a row grows with the lines and shares it holds, so a line never runs
+ * behind the row above or through a group's name.
  */
 
 export const CARD_W = 224
 export const CARD_H = 60
 const GAP_X = 40
 const ROOT_GAP = 80
-const ROW_STEP = CARD_H + 96
 /** The outline around a group: this far around its cards, and room for its name on the bottom edge, where no line comes in. */
 const BAND_PAD = 24
 const BAND_LABEL = 20
+/** A group's name sits this far in from the outline's sides, in the strip this far above its bottom edge, and keeps this far from a line that leaves the group there. */
+const NAME_INSET = 16
+const NAME_STRIP: readonly [number, number] = [26, 10]
+const NAME_CLEAR = 8
 /** Two cards side by side with a group's outline running between them sit this far apart, so the outline clears both. */
 const BAND_GAP = 2 * BAND_PAD + GAP_X / 2
-/** The main owner's line turns this far above the card it owns; each other owner's runs a track higher. */
+/** The main owner's line turns this far above the card it owns (a row of shares higher for each extra row of shares); each other owner's runs a track higher. */
 const BUS = 44
 const TRACK = 16
-/** The share sits this far above the card, on the line's last leg. */
+/** The highest line above a row clears the row above by this much: room for a group's outline and name there. */
+const LANE_CLEAR = BAND_PAD + BAND_LABEL + 8
+/** A group's outline reaches up to this far under where the lines into its top cards turn, so the shares on them sit inside it. */
+const BAND_UNDER_BUS = 8
+/** The share sits this far above the card, on the line's last leg; a share that would overlap the one to its left goes a row higher. */
 const LABEL_RISE = 22
-/** Lines into one card closer than this put every other share a row higher, so two never overlap. */
-const LABEL_ROOM = 64
+/** A share's width when the page does not give one (a percentage), and the room kept between two shares on one row. */
+const LABEL_W = 60
+const LABEL_SEP = 4
 /** The row of companies with no known owner: this far below the map, its caption above it, cards this far apart. */
 const LOOSE_GAP = 40
 const LOOSE_ROW = CARD_H + 20
@@ -37,6 +47,8 @@ const LABEL_STEP = 18
 export interface LayoutNode {
   key: string
   name: string
+  /** How wide the name of the group this company heads is drawn, in px; estimated from the name when left out. */
+  groupNameWidth?: number
 }
 
 export interface LayoutEdge {
@@ -47,6 +59,8 @@ export interface LayoutEdge {
   majority: boolean
   /** The share, to pick a company's main owner; null when unknown. */
   weight?: number | null
+  /** How wide the share on this line is drawn, in px; a percentage's width when left out. */
+  labelWidth?: number
 }
 
 export interface PlacedNode {
@@ -71,6 +85,9 @@ export interface PlacedBand {
   y: number
   w: number
   h: number
+  /** Where the group's name starts, from the outline's left, and the room it has: clear of the lines that leave the group when a stretch between them holds it, else the outline's whole width with a line passing behind it. A longer name is cut short. */
+  nameX: number
+  nameW: number
 }
 
 export interface GroupMapLayout {
@@ -182,7 +199,7 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
   const majorityChildren = new Map<string, string[]>()
   for (const e of links) if (e.majority) majorityChildren.set(e.owner, [...(majorityChildren.get(e.owner) ?? []), e.owned])
   const ownedByMajority = new Set(links.filter((e) => e.majority).map((e) => e.owned))
-  const groups: Array<{ key: string; members: Set<string>; x1: number; y1: number; x2: number; y2: number }> = []
+  const groups: Array<{ key: string; members: Set<string>; x1: number; x2: number; lo: number; hi: number }> = []
   for (const n of nodes) {
     if (!majorityChildren.has(n.key) || ownedByMajority.has(n.key) || !level.has(n.key)) continue
     const members = new Set<string>([n.key])
@@ -200,9 +217,9 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
       key: n.key,
       members,
       x1: Math.min(...ks.map((k) => x.get(k)!)) - BAND_PAD,
-      y1: top + Math.min(...ks.map((k) => level.get(k)!)) * ROW_STEP - BAND_PAD,
       x2: Math.max(...ks.map((k) => x.get(k)!)) + CARD_W + BAND_PAD,
-      y2: top + Math.max(...ks.map((k) => level.get(k)!)) * ROW_STEP + CARD_H + BAND_PAD + BAND_LABEL,
+      lo: Math.min(...ks.map((k) => level.get(k)!)),
+      hi: Math.max(...ks.map((k) => level.get(k)!)),
     })
   }
 
@@ -225,7 +242,7 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
       // The line runs down from the card's middle through the rows above what it owns.
       if (l > 0 && l < lvl && Math.abs(x.get(k)! + CARD_W / 2 - (cx + CARD_W / 2)) < CARD_W / 2 + 12) return false
     }
-    return !groups.some((g) => cx < g.x2 + GAP_X / 2 && cx + CARD_W > g.x1 - GAP_X / 2 && top < g.y2 && top + CARD_H > g.y1)
+    return !groups.some((g) => g.lo === 0 && cx < g.x2 + GAP_X / 2 && cx + CARD_W > g.x1 - GAP_X / 2)
   }
   const step = (CARD_W + GAP_X) / 4
   for (const c of coOwners) {
@@ -238,36 +255,44 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
     level.set(c.k, 0)
   }
 
-  // The row of companies with no known owner: under the map, as wide as it, wrapped, by name.
   const mainKeys = nodes.map((n) => n.key).filter((k) => !isolated.has(k))
   const mainLevel = Math.max(0, ...mainKeys.map((k) => level.get(k)!))
-  const mainLeft = Math.min(...mainKeys.map((k) => x.get(k)!))
-  const mainRight = Math.max(...mainKeys.map((k) => x.get(k)! + CARD_W))
-  const looseTop = top + mainLevel * ROW_STEP + CARD_H + BAND_PAD + BAND_LABEL + LOOSE_GAP
-  const perRow = Math.max(3, Math.floor((mainRight - mainLeft + GAP_X) / (CARD_W + GAP_X)))
-  const looseY = new Map<string, number>()
-  ;[...isolated].sort(byName(names)).forEach((k, i) => {
-    x.set(k, mainLeft + (i % perRow) * (CARD_W + GAP_X))
-    level.set(k, mainLevel + 1 + Math.floor(i / perRow))
-    looseY.set(k, looseTop + Math.floor(i / perRow) * LOOSE_ROW)
-  })
-
-  const placed: PlacedNode[] = nodes.map((n) => ({ key: n.key, x: Math.round(x.get(n.key)!), y: looseY.get(n.key) ?? top + level.get(n.key)! * ROW_STEP, level: level.get(n.key)! }))
-  const at = new Map(placed.map((p) => [p.key, p]))
+  const px = (k: string) => Math.round(x.get(k)!)
+  const fromAbove = (e: LayoutEdge) => level.get(e.owner)! < level.get(e.owned)!
 
   // Incoming links share the child's top edge, spread in the order of their owners.
   const incoming = new Map<string, LayoutEdge[]>()
   for (const e of links) incoming.set(e.owned, [...(incoming.get(e.owned) ?? []), e])
-  for (const list of incoming.values()) list.sort((a, b) => at.get(a.owner)!.x - at.get(b.owner)!.x)
+  for (const list of incoming.values()) list.sort((a, b) => px(a.owner) - px(b.owner))
+  const entryX = (e: LayoutEdge) => {
+    const list = incoming.get(e.owned)!
+    return Math.round(px(e.owned) + (CARD_W * (list.indexOf(e) + 1)) / (list.length + 1))
+  }
+
+  // Each share sits on the lowest row where it clears the share to its left; a row of cards is as
+  // tall above as its most crowded card needs.
+  const labelRow = new Map<LayoutEdge, number>()
+  const labelRows = new Map<number, number>()
+  for (const [owned, list] of incoming) {
+    const ends: number[] = []
+    for (const e of list.filter(fromAbove)) {
+      const from = entryX(e) + 3
+      const free = ends.findIndex((end) => from >= end + LABEL_SEP)
+      const row = free < 0 ? ends.length : free
+      ends[row] = from + (e.labelWidth ?? LABEL_W)
+      labelRow.set(e, row)
+    }
+    labelRows.set(level.get(owned)!, Math.max(labelRows.get(level.get(owned)!) ?? 1, ends.length))
+  }
 
   // Every owner that is not a company's main owner gets a track of its own in that row. The one
   // that reaches farthest runs lowest, so the shorter lines pass over it instead of crossing it.
   const track = new Map<string, number>()
   const others = new Map<number, Map<string, number>>()
   for (const e of links) {
-    if (parent.get(e.owned) === e.owner) continue
-    const row = at.get(e.owned)!.level
-    const reach = Math.abs(at.get(e.owner)!.x - at.get(e.owned)!.x)
+    if (parent.get(e.owned) === e.owner || !fromAbove(e)) continue
+    const row = level.get(e.owned)!
+    const reach = Math.abs(px(e.owner) - px(e.owned))
     const owners = others.get(row) ?? new Map<string, number>()
     owners.set(e.owner, Math.max(owners.get(e.owner) ?? 0, reach))
     others.set(row, owners)
@@ -276,13 +301,31 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
     ;[...owners].sort((a, b) => b[1] - a[1]).forEach(([owner], i) => track.set(`${row}:${owner}`, i + 1))
   }
 
+  // How far down each row sits: the space above it holds its shares, the main owners' lines, one
+  // track per other owner, and the outline of a group on the row above.
+  const busOf = (lvl: number) => BUS + ((labelRows.get(lvl) ?? 1) - 1) * LABEL_STEP
+  const rowY: number[] = [top]
+  for (let l = 1; l <= mainLevel; l++) rowY.push(rowY[l - 1]! + CARD_H + busOf(l) + (others.get(l)?.size ?? 0) * TRACK + LANE_CLEAR)
+
+  // The row of companies with no known owner: under the map, as wide as it, wrapped, by name.
+  const mainLeft = Math.min(...mainKeys.map((k) => x.get(k)!))
+  const mainRight = Math.max(...mainKeys.map((k) => x.get(k)! + CARD_W))
+  const looseTop = rowY[mainLevel]! + CARD_H + BAND_PAD + BAND_LABEL + LOOSE_GAP
+  const perRow = Math.max(3, Math.floor((mainRight - mainLeft + GAP_X) / (CARD_W + GAP_X)))
+  const looseY = new Map<string, number>()
+  ;[...isolated].sort(byName(names)).forEach((k, i) => {
+    x.set(k, mainLeft + (i % perRow) * (CARD_W + GAP_X))
+    level.set(k, mainLevel + 1 + Math.floor(i / perRow))
+    looseY.set(k, looseTop + Math.floor(i / perRow) * LOOSE_ROW)
+  })
+
+  const placed: PlacedNode[] = nodes.map((n) => ({ key: n.key, x: px(n.key), y: looseY.get(n.key) ?? rowY[level.get(n.key)!]!, level: level.get(n.key)! }))
+  const at = new Map(placed.map((p) => [p.key, p]))
+
   const placedEdges: PlacedEdge[] = links.map((e) => {
     const o = at.get(e.owner)!
     const c = at.get(e.owned)!
-    const list = incoming.get(e.owned)!
-    const slot = list.indexOf(e)
-    const entryX = Math.round(c.x + (CARD_W * (slot + 1)) / (list.length + 1))
-    const labelY = c.y - LABEL_RISE - (CARD_W / (list.length + 1) < LABEL_ROOM && slot % 2 === 1 ? LABEL_STEP : 0)
+    const entry = entryX(e)
     const startX = Math.round(o.x + CARD_W / 2)
     const startY = o.y + CARD_H
     if (c.y <= o.y) {
@@ -294,32 +337,55 @@ export function layoutGroupMap(nodes: readonly LayoutNode[], edges: readonly Lay
         key: e.key,
         segments: [
           [startX, startY, startX, below],
-          [startX, below, entryX, below],
-          [entryX, below, entryX, up],
+          [startX, below, entry, below],
+          [entry, below, entry, up],
         ],
-        label: { x: entryX, y: up + LABEL_RISE },
+        label: { x: entry, y: up + LABEL_RISE },
       }
     }
     const lane = track.get(`${c.level}:${e.owner}`) ?? 0
-    const midY = Math.max(startY + 8, c.y - BUS - lane * TRACK)
+    const midY = Math.max(startY + 8, c.y - busOf(c.level) - lane * TRACK)
     const segments: Array<[number, number, number, number]> = [
       [startX, startY, startX, midY],
-      [startX, midY, entryX, midY],
-      [entryX, midY, entryX, c.y],
+      [startX, midY, entry, midY],
+      [entry, midY, entry, c.y],
     ]
-    return { key: e.key, segments: segments.filter(([x1, y1, x2, y2]) => x1 !== x2 || y1 !== y2), label: { x: entryX, y: labelY } }
+    return { key: e.key, segments: segments.filter(([x1, y1, x2, y2]) => x1 !== x2 || y1 !== y2), label: { x: entry, y: c.y - LABEL_RISE - (labelRow.get(e) ?? 0) * LABEL_STEP } }
   })
 
+  // A group's name goes on the outline's bottom edge, in the first stretch no line crosses that holds
+  // it; when none does, at the left over the whole width (the page draws it over the lines then).
+  const nameSpot = (x1: number, x2: number, y2: number, want: number) => {
+    const crossing = placedEdges
+      .flatMap((pe) => pe.segments)
+      .filter(([, sy1, , sy2]) => Math.min(sy1, sy2) < y2 - NAME_STRIP[1] && Math.max(sy1, sy2) > y2 - NAME_STRIP[0])
+      .map(([sx1, , sx2]) => [Math.min(sx1, sx2) - NAME_CLEAR, Math.max(sx1, sx2) + NAME_CLEAR] as const)
+      .sort((a, b) => a[0] - b[0])
+    const stretches: Array<readonly [number, number]> = []
+    let from = x1 + NAME_INSET
+    for (const [lo, hi] of crossing) {
+      if (lo > from) stretches.push([from, Math.min(lo, x2 - NAME_INSET)])
+      from = Math.max(from, hi)
+    }
+    stretches.push([from, x2 - NAME_INSET])
+    const spot = stretches.find(([a, b]) => b - a >= want) ?? [x1 + NAME_INSET, x2 - NAME_INSET]
+    return { nameX: Math.round(spot[0] - x1), nameW: Math.round(spot[1] - spot[0]) }
+  }
+
   // A group's outline is drawn only when no other card falls inside it.
+  const groupNameWidth = new Map(nodes.map((n) => [n.key, n.groupNameWidth ?? Math.ceil((n.name.length + 10) * 6.5)]))
   const bands: PlacedBand[] = []
   for (const g of groups) {
-    const stranger = placed.some((p) => !g.members.has(p.key) && p.x < g.x2 && p.x + CARD_W > g.x1 && p.y < g.y2 && p.y + CARD_H > g.y1)
-    if (!stranger) bands.push({ key: g.key, name: names.get(g.key) ?? '', x: Math.round(g.x1), y: g.y1, w: Math.round(g.x2 - g.x1), h: g.y2 - g.y1 })
+    const y1 = rowY[g.lo]! - busOf(g.lo) + BAND_UNDER_BUS
+    const y2 = rowY[g.hi]! + CARD_H + BAND_PAD + BAND_LABEL
+    const stranger = placed.some((p) => !g.members.has(p.key) && p.x < g.x2 && p.x + CARD_W > g.x1 && p.y < y2 && p.y + CARD_H > y1)
+    if (stranger) continue
+    bands.push({ key: g.key, name: names.get(g.key) ?? '', x: Math.round(g.x1), y: y1, w: Math.round(g.x2 - g.x1), h: y2 - y1, ...nameSpot(Math.round(g.x1), Math.round(g.x2), y2, groupNameWidth.get(g.key)!) })
   }
 
   const shift = -Math.min(0, ...bands.map((b) => b.x), ...placed.map((p) => p.x))
   const right = Math.max(CARD_W, ...placed.map((p) => p.x + CARD_W), ...bands.map((b) => b.x + b.w))
-  const bottom = Math.max(top + mainLevel * ROW_STEP + CARD_H + BAND_PAD + BAND_LABEL, ...placed.map((p) => p.y + CARD_H), ...bands.map((b) => b.y + b.h))
+  const bottom = Math.max(rowY[mainLevel]! + CARD_H + BAND_PAD + BAND_LABEL, ...placed.map((p) => p.y + CARD_H), ...bands.map((b) => b.y + b.h))
   return {
     nodes: placed.map((p) => ({ ...p, x: p.x + shift })),
     edges: placedEdges.map((e) => ({

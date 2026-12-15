@@ -51,6 +51,8 @@ const PUBLIC_LABELS: Record<string, string> = { Minutes: 'label_minutes', Annual
 
 /** The line from a card of grouped owners to the company they own. */
 const groupEdgeKey = (g: Pick<OwnersGroup, 'key' | 'owned'>) => `${g.key}>${g.owned}`
+/** A group outline's colour, opaque: what sits on the outline (its name, a share) covers the line behind it without standing out. */
+const ON_BAND_BG = 'bg-[color-mix(in_srgb,var(--color-secondary)_50%,var(--color-background))]'
 
 /** A line through its bends, with each corner rounded. */
 function roundedPath(segments: ReadonlyArray<readonly [number, number, number, number]>, radius = 8): string {
@@ -367,16 +369,34 @@ export function GroupMap() {
   const mapView = useMemo(() => (map ? groupSmallOwners(map.nodes, map.edges) : null), [map])
   const groupByKey = useMemo(() => new Map((mapView?.groups ?? []).map((g) => [g.key, g])), [mapView])
   const groupByEdgeKey = useMemo(() => new Map((mapView?.groups ?? []).map((g) => [groupEdgeKey(g), g])), [mapView])
+  /** A share in words. With no figure the list and the details say it is not stated; a line on the map just says owner. */
+  const shareLabel = useCallback((e: Pick<GroupMapEdge, 'capital_pct' | 'shares' | 'band'>, unknown?: string): string => {
+    if (e.capital_pct !== null) return t('pct', { value: pct.format(e.capital_pct) })
+    if (e.shares !== null) return t('shares', { count: e.shares })
+    if (e.band) return bandShort(e.band, t)
+    return unknown ?? t('share_not_stated')
+  }, [pct, t])
+  /** A share on a line of the map: short, so it fits beside the line; the details show it in full. */
+  const mapPct = useCallback((value: number) => t('pct', { value: new Intl.NumberFormat(numberLocale, mapShareDigits(value)).format(value) }), [numberLocale, t])
+  /** The share each line on the map carries, by the line's key; a grouped owners' line with no figure carries none. */
+  const mapLabels = useMemo(() => {
+    const out = new Map<string, string>()
+    for (const e of mapView?.edges ?? []) out.set(e.key, e.capital_pct !== null ? mapPct(e.capital_pct) : shareLabel(e, t('owner')))
+    for (const g of mapView?.groups ?? []) if (g.capital_pct !== null) out.set(groupEdgeKey(g), mapPct(g.capital_pct))
+    return out
+  }, [mapView, mapPct, shareLabel, t])
   const layout = useMemo(() => {
     if (!mapView) return null
+    // Drawn widths (text-xs, a share with its padding), so the layout keeps shares and a group's name clear of each other and of the lines.
+    const labelWidth = (key: string) => Math.ceil((mapLabels.get(key)?.length ?? 0) * 6.5) + 8
     return layoutGroupMap(
-      [...mapView.nodes.map((n) => ({ key: n.key, name: n.name })), ...mapView.groups.map((g) => ({ key: g.key, name: g.key }))],
+      [...mapView.nodes.map((n) => ({ key: n.key, name: n.name, groupNameWidth: Math.ceil(t('group_band', { name: n.name }).length * 6.5) })), ...mapView.groups.map((g) => ({ key: g.key, name: g.key }))],
       [
-        ...mapView.edges.map((e) => ({ key: e.key, owner: e.owner, owned: e.owned, weight: e.capital_pct, majority: (e.capital_pct ?? 0) > 50 && nodeByKey.get(e.owner)?.kind === 'company' })),
-        ...mapView.groups.map((g) => ({ key: groupEdgeKey(g), owner: g.key, owned: g.owned, weight: g.capital_pct, majority: false })),
+        ...mapView.edges.map((e) => ({ key: e.key, owner: e.owner, owned: e.owned, weight: e.capital_pct, majority: (e.capital_pct ?? 0) > 50 && nodeByKey.get(e.owner)?.kind === 'company', labelWidth: labelWidth(e.key) })),
+        ...mapView.groups.map((g) => ({ key: groupEdgeKey(g), owner: g.key, owned: g.owned, weight: g.capital_pct, majority: false, labelWidth: labelWidth(groupEdgeKey(g)) })),
       ],
     )
-  }, [mapView, nodeByKey])
+  }, [mapView, nodeByKey, mapLabels, t])
 
   // What a selection touches stays lit; the rest of the map steps back.
   const lit = useMemo(() => {
@@ -409,15 +429,6 @@ export function GroupMap() {
     return { x, y, w: Math.max(...ps.map((p) => p.x + CARD_W)) - x, h: Math.max(...ps.map((p) => p.y + CARD_H)) - y }
   }, [layout, lit])
 
-  /** A share in words. With no figure the list and the details say it is not stated; a line on the map just says owner. */
-  const shareLabel = useCallback((e: Pick<GroupMapEdge, 'capital_pct' | 'shares' | 'band'>, unknown?: string): string => {
-    if (e.capital_pct !== null) return t('pct', { value: pct.format(e.capital_pct) })
-    if (e.shares !== null) return t('shares', { count: e.shares })
-    if (e.band) return bandShort(e.band, t)
-    return unknown ?? t('share_not_stated')
-  }, [pct, t])
-  /** A share on a line of the map: short, so it fits beside the line; the details show it in full. */
-  const mapPct = useCallback((value: number) => t('pct', { value: new Intl.NumberFormat(numberLocale, mapShareDigits(value)).format(value) }), [numberLocale, t])
   /** The list reads by owner: each owner's holdings together, the largest share first. */
   const nameOf = (key: string) => nodeByKey.get(key)?.name ?? ''
   const byOwner = (a: GroupMapEdge, b: GroupMapEdge) =>
@@ -658,11 +669,7 @@ export function GroupMap() {
             >
               <div className="relative stagger-enter" style={{ width: layout.width, height: layout.height }}>
                 {layout.bands.map((b) => (
-                  <div key={`band-${b.key}`} className="absolute rounded-xl bg-secondary/50" style={{ left: b.x, top: b.y, width: b.w, height: b.h }}>
-                    <span className="absolute bottom-2.5 left-4 whitespace-nowrap text-xs font-medium text-foreground/80" data-ph-mask="">
-                      {t('group_band', { name: b.name })}
-                    </span>
-                  </div>
+                  <div key={`band-${b.key}`} className="absolute rounded-xl bg-secondary/50" style={{ left: b.x, top: b.y, width: b.w, height: b.h }} />
                 ))}
                 {layout.loose && (
                   <span className="absolute -translate-y-1/2 whitespace-nowrap text-xs text-muted-foreground" style={{ left: layout.loose.x, top: layout.loose.y }}>
@@ -688,6 +695,18 @@ export function GroupMap() {
                       )
                     })}
                 </svg>
+                {/* A group's name over the lines, on the outline's colour: a line that leaves the group across it passes behind it. */}
+                {layout.bands.map((b) => (
+                  <span
+                    key={`band-name-${b.key}`}
+                    className={cn('absolute -translate-y-1/2 truncate whitespace-nowrap rounded-md px-1 text-xs font-medium text-foreground/80', ON_BAND_BG)}
+                    style={{ left: b.x + b.nameX - 4, top: b.y + b.h - 18, maxWidth: b.nameW + 8 }}
+                    title={t('group_band', { name: b.name })}
+                    data-ph-mask=""
+                  >
+                    {t('group_band', { name: b.name })}
+                  </span>
+                ))}
                 {layout.nodes.map((p) => {
                   const group = groupByKey.get(p.key)
                   if (group) {
@@ -745,9 +764,10 @@ export function GroupMap() {
                   const group = groupByEdgeKey.get(pe.key)
                   const e = group ? null : edgeByKey.get(pe.key)
                   if (!group && !e) return null
-                  const text = group ? (group.capital_pct !== null ? mapPct(group.capital_pct) : null) : e!.capital_pct !== null ? mapPct(e!.capital_pct) : shareLabel(e!, t('owner'))
+                  const text = mapLabels.get(pe.key)
                   if (!text) return null
                   const isSelected = group ? selected?.kind === 'group' && selected.key === group.key : selected?.kind === 'edge' && selected.key === e!.key
+                  const onBand = layout.bands.some((b) => pe.label.x > b.x && pe.label.x < b.x + b.w && pe.label.y > b.y && pe.label.y < b.y + b.h)
                   return (
                     <button
                       key={`share-${pe.key}`}
@@ -756,7 +776,8 @@ export function GroupMap() {
                       aria-pressed={isSelected}
                       className={cn(
                         // A background, so a line that passes behind never runs through the figure.
-                        'date-figures absolute -translate-y-1/2 whitespace-nowrap rounded-md bg-background px-1 text-xs font-medium transition-opacity duration-150 ease-out hover:bg-secondary/60',
+                        'date-figures absolute -translate-y-1/2 whitespace-nowrap rounded-md px-1 text-xs font-medium transition-opacity duration-150 ease-out hover:bg-secondary/60',
+                        onBand ? ON_BAND_BG : 'bg-background',
                         (group ? group.public_only : e!.public_only) ? 'text-muted-foreground' : 'text-strong',
                         isSelected && 'bg-secondary text-strong',
                         lit && !lit.edges.has(pe.key) && 'opacity-40',
