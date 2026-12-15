@@ -958,6 +958,26 @@ describe('payouts', () => {
     expect(stored().cursors).toMatchObject({ payouts: { through: TODAY } })
   })
 
+  it('reads the report of a payout it does not store, as the upload does', async () => {
+    // Nothing reached the bank, and a payout that states its amount only: neither is stored.
+    const { deps } = connect(() =>
+      payoutsAnswer([
+        feedPayout({ reference: 'ZERO', amount: 0, lines: [{ kind: 'sale', amount: 300 }, { kind: 'return', amount: -300 }], report: REPORT }),
+        feedPayout({ reference: 'BARE', lines: [], report: { ...REPORT, sha256: 'c'.repeat(64) } }),
+      ]),
+    )
+    const result = await run(deps)
+    expect(result.payouts).toMatchObject({ stored: 0, skipped: { amount_not_positive: 1, no_lines: 1 }, reports: { imported: 2, refused: [] } })
+    expect(storePayouts).not.toHaveBeenCalled()
+    expect(importReport).toHaveBeenCalledTimes(2)
+    expect(stored().cursors).toMatchObject({
+      reports: [
+        { reference: 'ZERO', sha256: REPORT.sha256 },
+        { reference: 'BARE', sha256: 'c'.repeat(64) },
+      ],
+    })
+  })
+
   it('reads no report that is not a CSV, and none of another provider', async () => {
     const pdf = connect(() => payoutsAnswer([feedPayout({ report: { ...REPORT, contentType: 'application/pdf' } })]))
     await run(pdf.deps)

@@ -43,7 +43,8 @@ import { connectionAccounts, connectionFeeds, type PaymentFeedAccountRow, type P
  *   2. the payouts: each one a feed may store goes to webshop_payouts, where
  *      its bank row is proposed as one verifikat. A Kustom payout that
  *      carries its settlement report is also read onto the Orders page, by
- *      the same import as the upload.
+ *      the same import as the upload, whether or not the payout itself is
+ *      one the feed stores.
  *
  * Each feed is read in windows of at most PAYMENT_FEEDS_MAX_WINDOW_DAYS days
  * from its first day through today. The first day is the one a person chose
@@ -801,19 +802,21 @@ export async function syncPaymentFeedConnection(
           )
           for (const payout of answer.payouts) {
             const mapped = mapPaymentFeedPayout(payout, context)
-            if (!mapped.ok) {
+            if (mapped.ok) {
+              try {
+                await storePayouts(admin, companyId, userId, [mapped.record])
+              } catch (err) {
+                throw new StoreFailure(err instanceof Error ? err.message : 'a payout was not stored')
+              }
+              result.payouts.stored += 1
+              for (const issue of payout.issues) issues.add(issue.code)
+            } else {
               result.payouts.skipped[mapped.reason] = (result.payouts.skipped[mapped.reason] ?? 0) + 1
-              continue
             }
-            try {
-              await storePayouts(admin, companyId, userId, [mapped.record])
-            } catch (err) {
-              throw new StoreFailure(err instanceof Error ? err.message : 'a payout was not stored')
-            }
-            result.payouts.stored += 1
-            for (const issue of payout.issues) issues.add(issue.code)
-            // After the payout itself: the report is the provider's own
-            // statement, read exactly as an uploaded one.
+            // The report is read whether or not the payout itself is stored,
+            // as an uploaded one is: a payout that reached no bank still has
+            // sales and returns that belong on the Orders page. After the
+            // payout, so the report's own figures are the last word on it.
             await readReport(payout)
           }
           return { more: answer.more, nextCursor: answer.nextCursor, pending: 0 }
