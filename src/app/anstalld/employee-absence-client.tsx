@@ -25,7 +25,7 @@ import { EmployeePayInputSection, type PayInputReportsState } from './employee-p
 import { LeaveScreen } from './leave-screen'
 import { BackRow, BottomBar, PHONE_BAR_ROOM, PHONE_BUTTON, PHONE_LEAD, PHONE_PRESS, PHONE_TEXT, PhoneNotice, PhoneScreen, PhoneTitle, QuietRow } from './phone'
 import { ReceiptScreen } from './receipt-screen'
-import { loadExpenseReports, readingNow, sendReceipt, shownAmount, withdrawReceipt, type ExpenseReport, type ReceiptRefusal } from './receipts'
+import { claimMoneyWords, loadExpenseReports, readingNow, sendReceipt, shownAmount, withdrawReceipt, type ExpenseReport, type ReceiptRefusal } from './receipts'
 import { WeekScreen } from './week-screen'
 import { workedDaysOf, type WorkedReport } from './worked'
 
@@ -407,7 +407,7 @@ export function EmployeeAbsenceClient() {
     if (report.status === 'pending' && report.question) return t('status_question')
     if (report.status === 'approved') {
       if (!report.claim) return t('status_removed')
-      return report.claim.paid ? t('status_paid') : t('status_approved_unpaid')
+      return claimMoneyWords(report.claim, t, (day) => dayInWords(day, locale), today)
     }
     return statusWords(report.status)
   }
