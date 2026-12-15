@@ -20,3 +20,10 @@ export const PERSON_REJECTION_CATEGORIES = [
 ] as const
 
 export type PersonRejectionCategory = (typeof PERSON_REJECTION_CATEGORIES)[number]
+
+/**
+ * The reason a no given through a BankID link records (./bankid-link/decide.ts):
+ * the door's own sentence, not words the person wrote, so a reader of written
+ * reasons leaves it out (./recent-refusals.ts).
+ */
+export const BANKID_LINK_REJECTION_REASON = 'Avvisat med BankID.'

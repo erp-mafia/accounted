@@ -29,6 +29,7 @@ import { batchRotRutPayoutDoor } from '@/lib/invoices/batch-rot-rut-payouts'
 import { checkBankHeldPayments, withBankHeldPaymentWarnings } from '@/lib/payments/orders/signed-payment'
 import { bulkBookTransactions } from '@/lib/transactions/bulk-book'
 import { coveredDayReason, type CoveredFeedRows } from '@/lib/bookkeeping/feed-row-coverage'
+import { unusableAccountsError } from '@/lib/bookkeeping/unusable-accounts'
 import { hasScope, type ApiKeyScope } from '@/lib/auth/api-keys'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
@@ -1075,11 +1076,7 @@ export const transactionsBulkBook = defineOperation({
           case 'BULK_BOOK_INVALID_ACCOUNT': {
             const d = (failure.details ?? {}) as { inactive_accounts?: string[]; not_in_chart?: string[] }
             if (!d.inactive_accounts && !d.not_in_chart) return undefined
-            const accounts = [...(d.inactive_accounts ?? []), ...(d.not_in_chart ?? [])].join(', ')
-            return codedRefusal(
-              failure.code,
-              `Not active in the chart: ${accounts}. Ask the user, then activate them with gnubok_activate_accounts (BAS 2026 numbers; it also reactivates a deactivated one) and stage again.`,
-            )
+            return unusableAccountsError(failure.code, { missing: d.not_in_chart, inactive: d.inactive_accounts })
           }
           // Which rows, through which day and what holds it (crm#1901): the
           // registry sentence named none of them, so an agent probed day by

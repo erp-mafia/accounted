@@ -14,7 +14,7 @@ import {
   resultClosingAccounts,
 } from '@/lib/company/entity-type'
 import { requireAccountingMethod } from '@/lib/company/accounting-method'
-import { currentRegelverk } from '@/lib/company/accounting-framework'
+import { currentRegelverk, listFiscalYears, pickCurrentFiscalYear } from '@/lib/company/accounting-framework'
 import {
   REMEMBER_ORIGINS,
   agentMemoryRequiresApproval,
@@ -163,6 +163,8 @@ import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
 import type { SIEAppendPlan } from '@/lib/import/sie-append'
 import { ACCOUNTS_NOT_IN_CHART } from '@/lib/bookkeeping/errors'
+import { UnusableAccountsError } from '@/lib/bookkeeping/unusable-accounts'
+import { readRecentRefusals, RECENT_REFUSALS_HOW } from '@/lib/pending-operations/recent-refusals'
 import { dbError, errorCauseTag } from '@/lib/errors/db-error'
 import { errorResponseFromCode, getStructuredError } from '@/lib/errors/get-structured-error'
 import { userFacing } from '@/lib/errors/user-facing'
@@ -485,6 +487,7 @@ import {
   isScopedTool,
   listAccessibleCompanies,
   listPendingOperationCompanies,
+  mcpCompanyWriteRefusal,
   noCompanyYetError,
   parseCompanyPin,
   parseScopeArgument,
@@ -559,7 +562,7 @@ import { intakeSourceForInboxItem, type IntakeSourceId } from '@/lib/intake/sour
 import { loadDocumentReading } from '@/lib/documents/reading/load'
 import { peppolReader } from '@/lib/invoices/peppol-reading'
 import { readInboxBankMatch, storedNoMatchReason, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
-import { proposeBankMatchForInboxItem } from '@/lib/operations/inbox-bank-match'
+import { checkNeverCheckedInboxItems, neverCheckedToCheck, proposeAndReadBankMatch, proposeBankMatchForInboxItem, type ItemBankMatch, type NeverCheckedRow } from '@/lib/operations/inbox-bank-match'
 import type { ReadingItemRow } from '@/lib/documents/reading/resolve'
 import type { DocumentReading } from '@/lib/documents/reading/types'
 import { isPeriodLocked } from '@/lib/documents/underlag-import'
@@ -727,6 +730,7 @@ import {
 import { resolveSupplierSettlementSide } from '@/lib/invoices/supplier-settlement-side'
 import { findFiscalPeriod, validateBalance } from '@/lib/bookkeeping/engine'
 import { countUnbookedInPeriod, resolvePeriodLockForDate, type PeriodLockForDate, type PeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
+import { periodLockVerdict } from '@/lib/core/bookkeeping/period-status'
 import { stagedPeriodLockNote } from '@/lib/pending-operations/period-lock'
 import { referenceReuseNotice } from '@/lib/supplier-invoices/reference-reuse-notice'
 import { stagedAdvisories } from '@/lib/pending-operations/staged-advisories'
@@ -2127,7 +2131,7 @@ function inboxItemNotFound(inboxItemId: string): Error {
   })
 }
 
-interface DocumentInboxResult {
+interface DocumentInboxResult extends Partial<ItemBankMatch> {
   document_id: string
   inbox_item_id: string | null
   status: string
@@ -2145,7 +2149,9 @@ interface DocumentInboxResult {
   doc_type?: string
   /** With doc_type on the upload: why the document kept another type. */
   doc_type_note?: string
-  next?: { tool: string; hint: string }
+  /** With bank_match_no_match_reason no_bank_row: what the look covered (withUploadBankMatch). */
+  bank_match_note?: string
+  next?: { tool: string; args?: Record<string, unknown>; hint: string }
 }
 
 /**
@@ -2394,6 +2400,56 @@ async function withMcpUploadArrival(
     fetchedBy: mcpArrivalActor(actor, userId),
   })
   return result
+}
+
+/**
+ * Match on arrival, as every other door that files an inbox item runs it, and
+ * the answer told at once: the bank row the document looks already paid by,
+ * or why none was proposed. It runs when the upload is otherwise done, so the
+ * item carries its reading (made in this call) and its doc_type. A repeat of
+ * the same bytes or of the same upload_id looks again, which rewrites nothing
+ * that did not change; an item something already holds gets no proposal. A
+ * proposal, never a link, and never the upload's failure
+ * (proposeAndReadBankMatch). Undeclared in the outputSchema, like the other
+ * extras: tools/list is frozen.
+ *
+ * Uploading needs transactions:write, which does not include reading bank
+ * rows: without transactions:read the match still runs, for the person in the
+ * Inkorg, and the answer says nothing of it.
+ */
+async function withUploadBankMatch(
+  supabase: SupabaseClient,
+  companyId: string,
+  args: Record<string, unknown>,
+  result: DocumentInboxResult,
+): Promise<DocumentInboxResult> {
+  if (!result.inbox_item_id) return result
+  if (!mayNameBankRows(args)) {
+    await proposeBankMatchForInboxItem(supabase, companyId, result.inbox_item_id, log)
+    return result
+  }
+  const match = await proposeAndReadBankMatch(supabase, companyId, result.inbox_item_id, log)
+  if (!match.bank_match) {
+    return {
+      ...result,
+      ...match,
+      ...(match.bank_match_no_match_reason === 'no_bank_row'
+        ? { bank_match_note: 'Looked among open (unbooked) bank transactions only: the payment may be booked already, or not imported yet.' }
+        : {}),
+    }
+  }
+  return {
+    ...result,
+    ...match,
+    next: {
+      tool: 'gnubok_attach_document_to_transaction',
+      args: { transaction_id: match.bank_match.transaction_id, document_id: result.document_id },
+      hint:
+        'bank_match is the bank transaction this document looks already paid by: a proposal, nothing is linked yet. ' +
+        'Check date, amount and payee, then stage the link with this call' +
+        (match.bank_match.evidence_level === 'mojlig' ? '; only the amount agrees here, so ask the user first.' : '.'),
+    },
+  }
 }
 
 async function createDocumentInboxItem(
@@ -4312,6 +4368,11 @@ function categorizeStagingRefusal(refusal: CategorizeRefusal, transactionId: str
     }
   }
   if (refusal.cause instanceof Error && refusal.code === 'TX_MISSING_SEK_VALUE') return refusal.cause
+  // An account the chart lacks: the call that adds it, as the bulk door answers.
+  if (refusal.cause instanceof UnusableAccountsError) {
+    const { message: messageSv, messageEn, remediation } = refusal.cause
+    return new OperationError(refusal.code, { details: refusal.details, messageSv, messageEn, remediation })
+  }
   log.info('categorize staging refused', { transactionId, code: refusal.code })
   return new OperationError(refusal.code, { details: refusal.details, messageSv: refusal.message?.sv })
 }
@@ -5953,7 +6014,16 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // Names a bank row holding the document by its date, amount and text only
   // for a key with transactions:read.
   'gnubok_link_document_to_voucher',
+  // Answer the bank row the document looks paid by only to a key with
+  // transactions:read (withUploadBankMatch); they need transactions:write.
+  'gnubok_upload_document',
+  'gnubok_complete_document_upload',
 ])
+
+/** May this call name bank rows by date, amount and payee? The in-app chat passes no __keyScopes: it runs as the signed-in member. */
+function mayNameBankRows(args: Record<string, unknown>): boolean {
+  return !Array.isArray(args.__keyScopes) || hasScope(args.__keyScopes as ApiKeyScope[], 'transactions:read')
+}
 
 /** Whether the dispatcher hands the tool the caller's key scopes (__keyScopes). */
 function receivesKeyScopes(toolName: string): boolean {
@@ -9317,6 +9387,35 @@ export const tools: McpTool[] = [
       // like the blocks above: a failed read reports no address.
       const inboxAddressRead = resolveInboxAddress(supabase, companyId)
 
+      // The räkenskapsår running today, picked as accounting_framework picks
+      // its year (the latest started one when none covers today), with the id
+      // year_end_readiness and the reports ask for. Best-effort: null when it
+      // could not be read, as when there is none.
+      const fiscalYearRead = (async () => {
+        try {
+          const today = todayIsoStockholm()
+          const year = pickCurrentFiscalYear(await listFiscalYears(supabase, companyId), today)
+          if (!year) return null
+          return {
+            fiscal_period_id: year.id,
+            period_start: year.period_start,
+            period_end: year.period_end,
+            // The year's own state; a company lock date inside it is period_status's to say, per date.
+            status: periodLockVerdict(today, null, year).status.status,
+          }
+        } catch (error) {
+          log.warn('agent briefing: fiscal year read failed', { companyId, error: error instanceof Error ? error.message : String(error) })
+          return null
+        }
+      })()
+
+      // Why the company's latest proposals were refused, only for a key that
+      // may list proposals: the scope gnubok_list_pending_operations asks. No
+      // scopes (the in-app chat hands none on) reads none.
+      const refusalsRead = hasScope([...grantedScopes] as ApiKeyScope[], 'pending_operations:read')
+        ? readRecentRefusals(supabase, companyId)
+        : Promise.resolve([])
+
       const [profile, remembered, userRes, companyRes, settingsRes, dimensionsRes, bankSyncRes] = await Promise.all([
         // The profile's items with the company-form items its records call
         // for (Fåmansbolag from the aktiebok). Throws when a read fails.
@@ -9346,7 +9445,7 @@ export const tools: McpTool[] = [
           .maybeSingle(),
         supabase
           .from('company_settings')
-          .select('accounting_method, dimensions_enabled, company_name')
+          .select('accounting_method, dimensions_enabled, company_name, vat_registered, moms_period')
           .eq('company_id', companyId)
           .maybeSingle(),
         safeDimensionsRead,
@@ -9381,7 +9480,7 @@ export const tools: McpTool[] = [
         | { name: string | null; org_number: string | null; entity_type: string | null }
         | null
       const settingsRow = settingsRes.data as
-        | { accounting_method: string | null; dimensions_enabled?: boolean | null; company_name?: string | null }
+        | { accounting_method: string | null; dimensions_enabled?: boolean | null; company_name?: string | null; vat_registered?: boolean | null; moms_period?: string | null }
         | null
       const agentQuestions = await agentQuestionsRead
       const company = {
@@ -9400,6 +9499,14 @@ export const tools: McpTool[] = [
           log.warn('agent briefing: regelverk read failed', { companyId, error: error instanceof Error ? error.message : String(error) })
           return null
         }),
+        // The VAT registration and its period, as vat_profile in the ledger
+        // context reads them (lib/agent-context/ledger-context.ts): moms_period
+        // is the period_type the VAT tools take (monthly, quarterly, yearly).
+        // Null when the settings could not be read. These and fiscal_year are
+        // undeclared in outputSchema, like agent_questions (tools/list budget).
+        vat_registered: settingsRow ? settingsRow.vat_registered ?? false : null,
+        moms_period: settingsRow?.moms_period ?? null,
+        fiscal_year: await fiscalYearRead,
         ...(agentQuestions ? { agent_questions: agentQuestions } : {}),
       }
 
@@ -9533,6 +9640,7 @@ export const tools: McpTool[] = [
       const unexplainedBlock = await unexplainedRead
       const bolagetBlock = await bolagetRead
       const grantReview = await grantReviewRead
+      const recentRefusals = await refusalsRead
       const capabilityDigestRows = capabilities ? capabilityDigest(capabilities) : null
       // The company's profile beside the digest: which starting point decides
       // the packages tools/list shows, and the packages that are off (by the
@@ -9623,6 +9731,10 @@ export const tools: McpTool[] = [
               })),
               suggestions_how: SUGGESTIONS_HOW,
             }
+          : {}),
+        // Undeclared in outputSchema (catalog ceiling), like suggestions. Absent without a refusal.
+        ...(recentRefusals.length > 0
+          ? { recent_refusals: recentRefusals, recent_refusals_how: RECENT_REFUSALS_HOW }
           : {}),
         // Undeclared in outputSchema (catalog ceiling), like suggestions.
         ...(openQuestions.length > 0
@@ -10434,7 +10546,7 @@ export const tools: McpTool[] = [
           description: 'Optional check: receipt moms per rate, as read.',
           items: { type: 'object', properties: { vat_rate: { type: 'number' }, vat_amount: { type: 'number' } } },
         },
-        account_override: { type: 'string', pattern: '^\\d{4}$', description: 'Books the business side (debit when money goes out, credit when money comes in) on this kontoplan account instead of the category default: the ONLY way to reach company-custom accounts (e.g. VMB). category still decides direction and VAT. Must exist and be active (gnubok_list_accounts; create via gnubok_create_account). VMB carries no deductible moms: vat_treatment "exempt". Without an explicit vat_treatment (or vat_amount) it books GROSS, no moms line. Class-2 overrides outside 2610-2649 drop auto-VAT. Not with category "private". State the affärshändelse in notes (BFL 5 kap).' },
+        account_override: { type: 'string', pattern: '^\\d{4}$', description: 'Books the business side (debit when money goes out, credit when money comes in) on this kontoplan account instead of the category default: the ONLY way to reach company-custom accounts (e.g. VMB). category still decides direction and VAT. Must be active in the chart (gnubok_list_accounts; a missing BAS account: gnubok_activate_accounts). VMB carries no deductible moms: vat_treatment "exempt". Without an explicit vat_treatment (or vat_amount) it books GROSS, no moms line. Class-2 overrides outside 2610-2649 drop auto-VAT. Not with category "private". State the affärshändelse in notes (BFL 5 kap).' },
         notes: { type: 'string', description: 'Appended to the verifikat text, under 200 chars: deltagare (namn, företag) and syfte for representation, the project ref for project work.' },
         dimensions: {
           type: 'object',
@@ -19720,7 +19832,7 @@ export const tools: McpTool[] = [
         userId,
         uploadId,
       )
-      if (existingInbox) return withUploadDocType(supabase, companyId, userId, existingInbox, docType)
+      if (existingInbox) return withUploadBankMatch(supabase, companyId, args, await withUploadDocType(supabase, companyId, userId, existingInbox, docType))
 
       // file_name and mime_type default to what the upload was created with
       // (crm#1474): the reservation holds the name, so repeating it is optional.
@@ -19751,12 +19863,12 @@ export const tools: McpTool[] = [
         { extractionOwner: archiveOnly ? 'none' : 'invoice-inbox', dedupeByContent: true },
       )
       if (completed.document.deduplicated) {
-        return withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, completed.document.id), docType))
+        return withUploadBankMatch(supabase, companyId, args, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, completed.document.id), docType)))
       }
       if (archiveOnly) {
         return withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await archiveOnlyResult(completed.document), docType))
       }
-      return withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await createDocumentInboxItem(
+      return withUploadBankMatch(supabase, companyId, args, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await createDocumentInboxItem(
         supabase,
         companyId,
         userId,
@@ -19765,7 +19877,7 @@ export const tools: McpTool[] = [
         completed.document.mime_type ?? mimeType,
         Buffer.from(completed.buffer),
         uploadId,
-      ), docType))
+      ), docType)))
     },
   },
 
@@ -19823,9 +19935,9 @@ export const tools: McpTool[] = [
       }, { upload_source: 'api', extractionOwner: 'invoice-inbox', dedupeByContent: true })
       // A repeat is still a delivery: its arrival lands on the archived copy ("Kom även via").
       if (doc.deduplicated) {
-        return withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, doc.id), docType))
+        return withUploadBankMatch(supabase, companyId, args, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, doc.id), docType)))
       }
-      return withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await createDocumentInboxItem(
+      return withUploadBankMatch(supabase, companyId, args, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await createDocumentInboxItem(
         supabase,
         companyId,
         userId,
@@ -19833,7 +19945,7 @@ export const tools: McpTool[] = [
         fileName,
         doc.mime_type ?? mimeType,
         buffer,
-      ), docType))
+      ), docType)))
     },
   }),
 
@@ -19912,7 +20024,7 @@ export const tools: McpTool[] = [
         .select(`
           id, document_id, status, source, created_at, extracted_data, matched_supplier_id,
           matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id,
-          routed_to_arkiv_at, email_from, email_subject, error_message, document_attachments(file_name, upload_source),
+          routed_to_arkiv_at, email_from, email_subject, error_message, bank_match_checked_at, bank_match_source_key, document_attachments(file_name, upload_source),
           intake_stamp:channel_context->>intake_source, intake_channel:channel_context->>channel, ${INBOX_ITEM_DOCUMENT_HOLD}
         `)
         .eq('company_id', companyId)
@@ -19936,6 +20048,24 @@ export const tools: McpTool[] = [
         resolveInboxAddress(supabase, companyId),
       ])
       if (error) throw dbError(error)
+
+      // Items the bank was never looked in for (filed before match on arrival,
+      // or by an upload that did not ask): the newest few of this page are
+      // checked after the answer, the same bounded batch as the Inkorg's own
+      // list read, so they heal for a company whose list only an agent opens.
+      // The check writes its answer on the item, so it runs only where the
+      // dispatcher says this call may write transactions: a read-only or test
+      // key, a viewer, the in-app chat and a cross-company read list and
+      // change nothing.
+      const neverCheckedIds = args.__mayWriteTransactions === true
+        ? neverCheckedToCheck(
+            (data || []).map((row) => withDocumentHold(row as unknown as DocumentHoldRow & NeverCheckedRow)),
+            new Date(),
+          )
+        : []
+      if (neverCheckedIds.length > 0) {
+        emitAfterResponse(() => checkNeverCheckedInboxItems(supabase, companyId, neverCheckedIds, log).then(() => undefined))
+      }
 
       // Pages or copies of one supplier invoice, within this read window
       // (lib/inkorg/same-invoice.ts): register it once, the rest is underlag.
@@ -21996,10 +22126,8 @@ export const tools: McpTool[] = [
       // copied onto a second verifikat gets the double-booking note instead.
       // The tool needs bookkeeping:write, not transactions:read, so a bank
       // row holding the document is named by its date, amount and text only
-      // for a key that may read bank rows; otherwise by id prefix. The in-app
-      // chat passes no __keyScopes: it runs as the signed-in member.
-      const keyScopes = Array.isArray(args.__keyScopes) ? (args.__keyScopes as ApiKeyScope[]) : null
-      const bankRows = keyScopes === null || hasScope(keyScopes, 'transactions:read')
+      // for a key that may read bank rows; otherwise by id prefix.
+      const bankRows = mayNameBankRows(args)
       const note = copy
         ? copyDoubleBookingNote(doc.doc_type)
         : await sharedDocumentWarningFor(supabase, companyId, claims, { journal_entry_id: journalEntryId }, { bankRows })
@@ -32106,8 +32234,8 @@ function jsonRpcError(
 }
 
 /**
- * Schedule a fire-and-forget telemetry emit so it cannot race Vercel function
- * suspension: `after()` keeps the function alive past the JSON-RPC response
+ * Schedule fire-and-forget work (a telemetry emit, a task, a list read's
+ * never-checked batch) so it cannot race Vercel function suspension: `after()` keeps the function alive past the JSON-RPC response
  * until the emit settles, which is why event_log inserts used to die with
  * "TypeError: fetch failed". Falls back to a plain fire-and-forget emit when
  * no Next request scope exists (direct handler invocation in tests).
@@ -33477,6 +33605,9 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       // The company the call ran for, announced first in the text result of
       // every company-scoped tool (null for company-independent tools).
       let companyEcho: CompanyEcho | null = null
+      // Whether this connection may write bank transactions in that company:
+      // the key's scope and mode, its access there and the person's role.
+      let mayWriteTransactions = false
       let companySelection: 'default' | 'explicit' | 'operation' | 'scope' | 'none' = 'none'
       const companyRoutingStartedAt = Date.now()
       try {
@@ -33604,6 +33735,10 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
             stages: isStagingTool(tool),
           })
           effectiveCompanyId = companyContext.companyId
+          mayWriteTransactions =
+            keyMode !== 'test' &&
+            hasScope(keyScopes, 'transactions:write') &&
+            mcpCompanyWriteRefusal(companyContext, 'transactions:write') === null
           companyEcho = companyEchoFromContext(companyContext)
           if (companySelection === 'none') {
             companySelection = extracted.requestedCompanyId !== undefined ? 'explicit' : 'default'
@@ -34021,6 +34156,11 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
         // (crm#1862). Nothing to say to a key that reaches one.
         if (toolName === 'gnubok_create_document_upload' && !(await resolveSimpleCompanyMode())) {
           (toolArgs as Record<string, unknown>).__multiCompany = true
+        }
+        // The list is a read; only a connection that may write has it check
+        // older items for their bank row after the answer.
+        if (toolName === 'gnubok_list_inbox_items' && mayWriteTransactions) {
+          (toolArgs as Record<string, unknown>).__mayWriteTransactions = true
         }
         // Search reads tools/list's view of the company's packages too, so a
         // hit is never called listed when the list leaves it out. The briefing

@@ -16,8 +16,16 @@ import {
   type ArrivedBankRow,
   type BankMatchRefreshRules,
 } from '@/lib/documents/bank-match/refresh'
-import { BANK_MATCH_RULES_VERSION, bankMatchRulesOf } from '@/lib/documents/inbox-bank-match'
-import { isOpenInboxItem, whereInboxItemOpen } from '@/lib/documents/inbox-item-state'
+import {
+  BANK_MATCH_RULES_VERSION,
+  bankMatchRulesOf,
+  readInboxBankMatch,
+  storedNoMatchReason,
+  type BankMatch,
+  type BankMatchItemRow,
+  type BankMatchNoMatchReason,
+} from '@/lib/documents/inbox-bank-match'
+import { INBOX_ITEM_DOCUMENT_HOLD, isOpenInboxItem, whereInboxItemOpen, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import { findSupplierInvoiceMatch } from '@/lib/invoices/supplier-invoice-matching'
 import { peppolReader } from '@/lib/invoices/peppol-reading'
 import { counterpartyGiroDigits, giroKey } from '@/lib/transactions/giro-counterparty'
@@ -49,6 +57,44 @@ export async function proposeBankMatchForInboxItem(
     if (failed > 0) log.warn('inbox bank match: other items not looked at again', { inboxItemId, failed })
   } catch (err) {
     log.warn('inbox bank match failed', { inboxItemId, reason: reason(err) })
+  }
+}
+
+/** What the bank says about one item, under the names every item read answers with (gnubok_get_inbox_item, v1). */
+export interface ItemBankMatch {
+  bank_match: BankMatch | null
+  /** Why nothing was proposed; null with a proposal, and when it could not be read. */
+  bank_match_no_match_reason: BankMatchNoMatchReason | null
+}
+
+/**
+ * proposeBankMatchForInboxItem, and the answer it left on the item: for a door
+ * that tells its caller at once which bank row the document looks paid by (an
+ * agent's upload). The row is checked as on every read (readInboxBankMatch).
+ * Never throws: a check or a read that fails is logged and answers no proposal.
+ */
+export async function proposeAndReadBankMatch(
+  supabase: SupabaseClient,
+  companyId: string,
+  inboxItemId: string,
+  log: Pick<Logger, 'warn'> = defaultLog,
+): Promise<ItemBankMatch> {
+  await proposeBankMatchForInboxItem(supabase, companyId, inboxItemId, log)
+  try {
+    const { data, error } = await supabase
+      .from('invoice_inbox_items')
+      .select(`id, document_id, extracted_data, kind_hint, matched_supplier_id, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id, routed_to_arkiv_at, bank_match_transaction_id, bank_match_basis, bank_match_evidence_level, bank_match_source_key, bank_match_no_match_reason, ${INBOX_ITEM_DOCUMENT_HOLD}`)
+      .eq('id', inboxItemId)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    if (error) throw new Error(error.message)
+    if (!data) return { bank_match: null, bank_match_no_match_reason: null }
+    const item: BankMatchItemRow = withDocumentHold(data as unknown as BankMatchItemRow & DocumentHoldRow)
+    const bankMatch = await readInboxBankMatch(supabase, companyId, item)
+    return { bank_match: bankMatch, bank_match_no_match_reason: bankMatch ? null : storedNoMatchReason(item) }
+  } catch (err) {
+    log.warn('inbox bank match: proposal not read back', { inboxItemId, reason: reason(err) })
+    return { bank_match: null, bank_match_no_match_reason: null }
   }
 }
 

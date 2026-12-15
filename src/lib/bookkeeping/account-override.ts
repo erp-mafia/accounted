@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { MappingResult } from '@/types'
+import { unusableAccountsError } from './unusable-accounts'
 
 /**
  * Apply an explicit account override to a category-derived MappingResult.
@@ -33,10 +34,11 @@ import type { MappingResult } from '@/types'
  * settles it on the final account afterwards (reconcileRcBasisWithChart in
  * lib/bookkeeping/rc-basis-reconcile.ts), as every bank-categorization door does.
  *
- * Throws on unknown/inactive account (TX_CATEGORIZE_INVALID_ACCOUNT) or a
- * degenerate same-account entry (TX_CATEGORIZE_INVALID_MAPPING); the message
- * is Swedish and actionable for both the agent and the approval UI. A thrown
- * error without a code is a database failure.
+ * Throws on unknown/inactive account (TX_CATEGORIZE_INVALID_ACCOUNT, worded
+ * with its next step in ./unusable-accounts.ts) or a degenerate same-account
+ * entry (TX_CATEGORIZE_INVALID_MAPPING); the message is Swedish and actionable
+ * for both the agent and the approval UI. A thrown error without a code is a
+ * database failure.
  *
  * `allowUnlisted` is the proposal preview's: it places an account the chart
  * lacks or has inactive (the review activates the person's pick as it books)
@@ -62,16 +64,10 @@ export async function applyAccountOverride(
     throw new Error(`Database error: ${error.message}`)
   }
   if (!account && !options.allowUnlisted) {
-    throw unusableOverride(
-      `Konto ${accountOverride} finns inte i kontoplanen: account_override kräver ett befintligt aktivt konto. ` +
-      'Skapa det först (gnubok_create_account) eller välj ett annat konto.',
-    )
+    throw unusableAccountsError('TX_CATEGORIZE_INVALID_ACCOUNT', { missing: [accountOverride] })
   }
   if (account && !account.is_active && !options.allowUnlisted) {
-    throw unusableOverride(
-      `Konto ${accountOverride} är inaktivt i kontoplanen. ` +
-      'Aktivera det först (gnubok_update_account med is_active=true) eller välj ett annat konto.',
-    )
+    throw unusableAccountsError('TX_CATEGORIZE_INVALID_ACCOUNT', { inactive: [accountOverride] })
   }
 
   if (transactionAmount < 0) {
@@ -99,14 +95,4 @@ export async function applyAccountOverride(
   }
 
   return mappingResult
-}
-
-/**
- * An override account the chart cannot take (missing or inactive), coded
- * TX_CATEGORIZE_INVALID_ACCOUNT as the v1 categorize route answers for the
- * same argument; uncoded, an MCP agent got UNKNOWN_ERROR and retry advice.
- * The text stays Swedish: the approval commit shows it to the user as is.
- */
-function unusableOverride(message: string): Error {
-  return Object.assign(new Error(message), { code: 'TX_CATEGORIZE_INVALID_ACCOUNT' })
 }
