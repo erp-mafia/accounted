@@ -8675,12 +8675,12 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
   SI_PAID_ACCOUNT_NOT_ALLOWED: {
     httpStatus: 400,
     message_sv:
-      'Betalkontot ska vara kontot pengarna kom från, till exempel 1930 Företagskonto, 1630 Skattekonto, eller 2893 eller 2018 om ägaren betalade privat. Ett intäkts- eller kostnadskonto, eller leverantörsskulden själv, kan inte vara betalkonto. Ska skulden regleras på annat sätt, till exempel vid ett ackord, redigera raderna i bokföringen.',
+      'Betalkontot ska vara kontot pengarna kom från, till exempel 1930 Företagskonto, 1630 Skattekonto, eller 2893 eller 2018 om ägaren betalade privat. Ett intäkts- eller kostnadskonto, ett momskonto, årets resultat, kundfordringar eller leverantörsskulden själv kan inte vara betalkonto. Ska skulden regleras på annat sätt, till exempel vid ett ackord eller en kvittning, redigera raderna i bokföringen.',
     message_en:
-      'The payment account is the account the money came from, such as 1930 business account, 1630 tax account, or 2893 or 2018 when the owner paid privately. An income or cost account, or the supplier debt itself, cannot be the payment account. To settle the debt another way, such as a composition with creditors, edit the booking rows.',
+      'The payment account is the account the money came from, such as 1930 business account, 1630 tax account, or 2893 or 2018 when the owner paid privately. An income or cost account, a VAT account, the profit or loss for the year, accounts receivable or the supplier debt itself cannot be the payment account. To settle the debt another way, such as a composition with creditors or a set-off, edit the booking rows.',
     remediation: {
       description:
-        'Name a balance-sheet account (BAS class 1-2) other than 2440: a 19xx bank or cash account, 1630, or a debt account (2893, 2018, 2820) when someone else paid. To settle against any other account (an ackord on 3995, for example), send explicit `lines` and leave payment_account out.',
+        'Name a balance-sheet account (BAS class 1-2) other than 2440, 1510, the 26xx VAT accounts and årets resultat (2099, 2069): a 19xx bank or cash account, 1630, or a debt account (2893, 2018, 2820) when someone else paid. To settle against any other account (an ackord on 3995 or a set-off against 1510, for example), send explicit `lines` and leave payment_account out.',
     },
   },
   SI_BANK_ENTERED_NOT_PAYABLE: {

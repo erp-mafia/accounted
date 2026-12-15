@@ -145,8 +145,31 @@ describe('planSupplierSettlement: what every door refuses', () => {
     })
   })
 
+  it('refuses the balance-sheet accounts another flow keeps: kundfordringar, moms, årets resultat', async () => {
+    for (const account of ['1510', '2611', '2641', '2650', '2099', '2069']) {
+      expect((await plan(invoice(), { paymentAccount: account, paymentDate: '2026-05-12' })).outcome).toMatchObject({
+        ok: false,
+        code: 'SI_PAID_ACCOUNT_NOT_ALLOWED',
+      })
+    }
+  })
+
+  it('refuses a resultatkonto sent beside edited rows: the dashboard keeps it as the next default', async () => {
+    const { outcome, db } = await plan(invoice(), {
+      paymentAccount: '3740',
+      paymentDate: '2026-05-12',
+      lines: [
+        { account_number: '2440', debit_amount: 1000, credit_amount: 0 },
+        { account_number: '1930', debit_amount: 0, credit_amount: 1000 },
+      ],
+    })
+
+    expect(outcome).toMatchObject({ ok: false, code: 'SI_PAID_ACCOUNT_NOT_ALLOWED' })
+    expect(db.supabase.from).not.toHaveBeenCalled()
+  })
+
   it('takes any balance-sheet account: bank, the tax account, and a debt when someone else paid', async () => {
-    for (const account of ['1930', '1910', '1630', '2893', '2018', '2820']) {
+    for (const account of ['1930', '1910', '1630', '1686', '2893', '2018', '2820', '2890']) {
       const { outcome } = await plan(invoice(), { paymentAccount: account, paymentDate: '2026-05-12' })
       expect(outcome).toMatchObject({ ok: true, plan: { paymentAccount: account } })
     }
