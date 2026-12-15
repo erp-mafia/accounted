@@ -19,6 +19,14 @@ describe('matchesInvoiceSearch', () => {
     expect(matchesInvoiceSearch(invoice, 'annat bolag')).toBe(false)
   })
 
+  it('matches the märkning the list shows under the customer (case-insensitive)', () => {
+    const marked = { ...invoice, invoice_marking: 'Projekt Östra hamnen' }
+    expect(matchesInvoiceSearch(marked, 'östra')).toBe(true)
+    expect(matchesInvoiceSearch(marked, 'PROJEKT')).toBe(true)
+    expect(matchesInvoiceSearch(marked, 'västra')).toBe(false)
+    expect(matchesInvoiceSearch({ ...invoice, invoice_marking: null }, 'östra')).toBe(false)
+  })
+
   it('matches the net amount, not only the gross (the user-report case)', () => {
     // The list displays 17 500 kr; the user knows the avtalad avgift is 14 000.
     expect(matchesInvoiceSearch(invoice, '14 000')).toBe(true)

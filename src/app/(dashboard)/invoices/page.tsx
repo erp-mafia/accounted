@@ -616,7 +616,7 @@ export default function InvoicesPage() {
         const query = supabase
           .from('invoices')
           .select(
-            'id, customer_id, invoice_number, external_invoice_number, is_self_billed, document_type, status, quote_status, invoice_date, due_date, valid_until, subtotal, total, total_sek, currency, ore_rounding, credited_invoice_id, credit_undone_at, remaining_amount, paid_at, deduction_total, journal_entry_id, customer:customers(name)',
+            'id, customer_id, invoice_number, external_invoice_number, is_self_billed, document_type, status, quote_status, invoice_date, due_date, valid_until, subtotal, total, total_sek, currency, ore_rounding, credited_invoice_id, credit_undone_at, remaining_amount, paid_at, deduction_total, journal_entry_id, invoice_marking, customer:customers(name)',
           )
           .eq('company_id', company.id)
         // /quotes asks the database for quotes only instead of paging
@@ -1803,6 +1803,7 @@ export default function InvoicesPage() {
                 const number = invoice.is_self_billed
                   ? invoiceDisplayNumber(invoice)
                   : invoice.invoice_number
+                const marking = invoice.invoice_marking?.trim() || null
                 // Doc-type marker only where the view doesn't already imply it.
                 const typeMarker =
                   activeTab === 'all' && !isQuotesList
@@ -1867,6 +1868,13 @@ export default function InvoicesPage() {
                       <span className="block truncate" title={(invoice.customer as { name: string })?.name ?? undefined}>
                         {(invoice.customer as { name: string })?.name ?? '-'}
                       </span>
+                      {/* What the invoice is about, so several invoices to the
+                          same customer tell apart without opening each one. */}
+                      {marking && (
+                        <span className="block truncate text-xs text-muted-foreground" title={marking}>
+                          {marking}
+                        </span>
+                      )}
                     </td>
                     <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-right date-figures text-muted-foreground sm:table-cell')}>
                       {docType === 'quote'
