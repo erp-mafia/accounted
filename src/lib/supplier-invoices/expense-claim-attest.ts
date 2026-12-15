@@ -21,9 +21,9 @@
  * What differs from an invoice:
  *   - Who registered the claim never attests it, whatever
  *     preparer_may_attest says, and neither does the employee it is owed to
- *     where their own login (employee_logins) is also a member who attests:
- *     nobody attests their own utlägg. An owner's claim names no login, so
- *     there only who registered it is held out.
+ *     where their own login (employee_logins, a revoked one too) is also a
+ *     member who attests: nobody attests their own utlägg. An owner's claim
+ *     names no login, so there only who registered it is held out.
  *   - No förattest and no rules per supplier: a claim has no supplier, and
  *     its projects route nothing. Left out on purpose.
  *   - No marker: whether a claim is attested is read from its decisions each
@@ -106,21 +106,21 @@ export function expenseClaimAttestStep(
 /**
  * The policy as it governs one claim: on when the company attests utlägg
  * (`step`), without the förattest and the rules per supplier, the registrant
- * never an attester, and the claimant's own login neither an attester nor a
+ * never an attester, and the claimant's own logins neither an attester nor a
  * substitute.
  */
-export function expenseClaimPolicy(policy: AttestPolicy, step: boolean, claimantUserId: string | null): AttestPolicy {
+export function expenseClaimPolicy(policy: AttestPolicy, step: boolean, claimantUserIds: ReadonlySet<string>): AttestPolicy {
   const out: AttestPolicy = {
     enabled: step,
     threshold_amount: policy.threshold_amount,
     mode: policy.mode,
-    attesters: policy.attesters.filter((id) => id !== claimantUserId),
+    attesters: policy.attesters.filter((id) => !claimantUserIds.has(id)),
     preparer_may_attest: false,
     two_step_from_sek: policy.two_step_from_sek,
     updated_by: policy.updated_by,
     updated_at: policy.updated_at,
   }
-  const substitutes = (policy.substitutes ?? []).filter((s) => s.substitute_user_id !== claimantUserId)
+  const substitutes = (policy.substitutes ?? []).filter((s) => !claimantUserIds.has(s.substitute_user_id))
   if (substitutes.length > 0) out.substitutes = substitutes
   return out
 }
@@ -139,12 +139,12 @@ export function expenseClaimAttestProgress(
   policy: AttestPolicy,
   step: boolean,
   claim: Pick<ExpenseClaimAttestFacts, 'user_id' | 'amount_sek'>,
-  claimantUserId: string | null,
+  claimantUserIds: ReadonlySet<string>,
   attestations: readonly AttestationRecord[],
   activeMembers?: ReadonlySet<string>,
   limits?: AttestLimits,
 ): AttestProgress {
-  return attestProgress(expenseClaimPolicy(policy, step, claimantUserId), null, expenseClaimFacts(claim), attestations, activeMembers, limits)
+  return attestProgress(expenseClaimPolicy(policy, step, claimantUserIds), null, expenseClaimFacts(claim), attestations, activeMembers, limits)
 }
 
 /** What the rules read beside the claims, for a company that attests utlägg. */
@@ -179,25 +179,34 @@ async function loadAttestingMembers(companyId: string): Promise<Set<string>> {
   return new Set(((data ?? []) as Array<{ user_id: string; role: string }>).filter((m) => isAttestRole(m.role)).map((m) => m.user_id))
 }
 
-/** The employees' own logins, by employee id: accepted and not revoked. Read as the service role. */
-async function loadClaimantUsers(companyId: string, employeeIds: ReadonlyArray<string | null>): Promise<Map<string, string>> {
-  const users = new Map<string, string>()
+/**
+ * Every user who has held an employee's own login, by employee id: each
+ * accepted login, a revoked one too, so a login taken away never lets its
+ * user attest the employee's own utlägg. Read as the service role, paged.
+ */
+async function loadClaimantUsers(companyId: string, employeeIds: ReadonlyArray<string | null>): Promise<Map<string, Set<string>>> {
+  const users = new Map<string, Set<string>>()
   const ids = [...new Set(employeeIds.filter((id): id is string => !!id))]
   if (ids.length === 0) return users
   const service = createServiceClient()
   for (const part of chunk(ids, ID_READ_CHUNK)) {
-    const { data, error } = await service
-      .from('employee_logins')
-      .select('employee_id, user_id')
-      .eq('company_id', companyId)
-      .in('employee_id', part)
-      .is('revoked_at', null)
-      .not('user_id', 'is', null)
-    if (error) throw error
-    for (const row of (data ?? []) as Array<{ employee_id: string; user_id: string }>) users.set(row.employee_id, row.user_id)
+    const rows = await fetchAllRows<{ employee_id: string; user_id: string }>(({ from, to }) =>
+      service
+        .from('employee_logins')
+        .select('employee_id, user_id')
+        .eq('company_id', companyId)
+        .in('employee_id', part)
+        .not('user_id', 'is', null)
+        .order('id', { ascending: true })
+        .range(from, to),
+    )
+    for (const row of rows) users.set(row.employee_id, (users.get(row.employee_id) ?? new Set<string>()).add(row.user_id))
   }
   return users
 }
+
+/** No login: a claim owed to nobody with a login of their own. */
+const NO_CLAIMANTS: ReadonlySet<string> = new Set()
 
 /** The claims, by id, of the company. Throws on a failed read. */
 async function loadClaims(supabase: SupabaseClient, companyId: string, claimIds: readonly string[]): Promise<ExpenseClaimAttestFacts[]> {
@@ -245,7 +254,8 @@ export async function loadExpenseClaimAttestTrails(
 /** One claim's attest under the context: its progress, and who it is owed to. */
 interface ClaimAttestState {
   claim: ExpenseClaimAttestFacts
-  claimant: string | null
+  /** The users who have held the claimant's own login: never attesters of the claim. */
+  claimants: ReadonlySet<string>
   trail: AttestationRecord[]
   progress: AttestProgress
 }
@@ -261,10 +271,10 @@ async function claimAttestStates(
     loadExpenseClaimAttestTrails(supabase, companyId, claims.map((c) => c.id)),
   ])
   return claims.map((claim) => {
-    const claimant = claim.employee_id ? (claimants.get(claim.employee_id) ?? null) : null
+    const claimantUsers = (claim.employee_id ? claimants.get(claim.employee_id) : undefined) ?? NO_CLAIMANTS
     const trail = trails.get(claim.id) ?? []
-    const progress = expenseClaimAttestProgress(context.policy, true, claim, claimant, trail, context.members, context.limits)
-    return { claim, claimant, trail, progress }
+    const progress = expenseClaimAttestProgress(context.policy, true, claim, claimantUsers, trail, context.members, context.limits)
+    return { claim, claimants: claimantUsers, trail, progress }
   })
 }
 
@@ -296,13 +306,13 @@ export async function loadAttestBlockedExpenseClaimIds(
 }
 
 function viewOf(context: ClaimAttestContext, state: ClaimAttestState, userId: string): ExpenseClaimAttestView | null {
-  const { claim, claimant, trail, progress } = state
+  const { claim, claimants, trail, progress } = state
   if (!progress.required) return null
-  const policy = expenseClaimPolicy(context.policy, true, claimant)
+  const policy = expenseClaimPolicy(context.policy, true, claimants)
   const facts = expenseClaimFacts(claim)
   const rejection = latestRejection(trail)
   const rejected = !progress.satisfied && rejection !== null && currentRound(trail).length === 0
-  const open = !progress.satisfied && userId !== claimant
+  const open = !progress.satisfied && !claimants.has(userId)
   return {
     status: progress.satisfied ? 'attested' : rejected ? 'rejected' : 'waiting',
     can_approve: open && ruleOnApproval(policy, null, facts, trail, userId, context.members, { limits: context.limits }).kind === 'record',
@@ -370,15 +380,15 @@ export async function decideExpenseClaimAttest(
   if (error) return { ok: false, code: 'INTERNAL_ERROR', error }
   if (!data) return { ok: false, code: 'EXPENSE_CLAIM_NOT_FOUND' }
   const claim = data as ExpenseClaimAttestFacts
-  if (claim.status !== 'registered') return { ok: false, code: 'EXPENSE_CLAIM_ALREADY_PAID' }
+  if (claim.status !== 'registered') return { ok: false, code: 'EXPENSE_CLAIM_ATTEST_ALREADY_PAID' }
   const context = await loadClaimAttestContext(supabase, companyId)
   if (!context) return { ok: false, code: 'EXPENSE_CLAIM_ATTEST_NOT_REQUIRED' }
   const [state] = await claimAttestStates(supabase, companyId, context, [claim])
   if (!state.progress.required) return { ok: false, code: 'EXPENSE_CLAIM_ATTEST_NOT_REQUIRED' }
   if (state.progress.satisfied) return { ok: false, code: 'EXPENSE_CLAIM_ALREADY_ATTESTED' }
-  if (state.claimant === userId) return { ok: false, code: 'EXPENSE_CLAIM_ATTEST_NOT_ALLOWED', details: { reason: 'claimant' } }
+  if (state.claimants.has(userId)) return { ok: false, code: 'EXPENSE_CLAIM_ATTEST_NOT_ALLOWED', details: { reason: 'claimant' } }
 
-  const policy = expenseClaimPolicy(context.policy, true, state.claimant)
+  const policy = expenseClaimPolicy(context.policy, true, state.claimants)
   const facts = expenseClaimFacts(claim)
   let decided: { step: number | null; limit_sek: number | null; on_behalf_of: string | null }
   if (input.decision === 'approved') {

@@ -22678,7 +22678,7 @@
     "two_step_label": "Two attesters from (SEK)",
     "two_step_help": "Invoices of this amount or more, counted in SEK, must be approved by two different attesters, at least one of them with an attest limit that covers the amount. The order does not matter. Leave it empty and one attester is enough.",
     "expense_claims_label": "Attest expense claims too",
-    "expense_claims_help": "Expense claims follow the same amount, attesters and attest limits as the invoices and are attested before they are paid through the bank or added to a payslip. The person who registered the claim never attests it, nor does an employee with their own login attest their own claims.",
+    "expense_claims_help": "Expense claims follow the same amount, attesters and attest limits as the invoices and are attested before they are paid through the bank or added to a payslip. The person who registered the claim never attests it, nor does an employee with their own login attest their own claims. An expense an employee reported is registered by whoever approved it.",
     "two_step_placeholder": "Never",
     "two_step_needs_two": "Choose at least two attesters to require two attesters.",
     "group_attesters": "Attesters",

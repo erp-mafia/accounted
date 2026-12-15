@@ -22678,7 +22678,7 @@
     "two_step_label": "Två attestanter från (kr)",
     "two_step_help": "Fakturor på det här beloppet eller mer, räknat i kronor, ska godkännas av två olika attestanter, minst en av dem med en attestgräns som räcker för beloppet. Ordningen spelar ingen roll. Lämna tomt så räcker en attestant.",
     "expense_claims_label": "Attestera även utlägg",
-    "expense_claims_help": "Utlägg följer samma belopp, attestanter och attestgränser som fakturorna och attesteras innan de betalas via banken eller läggs på lönen. Den som registrerade utlägget attesterar det aldrig, inte heller en anställd med egen inloggning sina egna utlägg.",
+    "expense_claims_help": "Utlägg följer samma belopp, attestanter och attestgränser som fakturorna och attesteras innan de betalas via banken eller läggs på lönen. Den som registrerade utlägget attesterar det aldrig, inte heller en anställd med egen inloggning sina egna utlägg. Ett utlägg som en anställd rapporterat är registrerat av den som godkände det.",
     "two_step_placeholder": "Aldrig",
     "two_step_needs_two": "Välj minst två attestanter för att kräva två attestanter.",
     "group_attesters": "Attestanter",

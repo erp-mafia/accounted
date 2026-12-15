@@ -104,7 +104,7 @@ describe('expenseClaimPolicy', () => {
         ],
       },
       true,
-      EMPLOYEE_LOGIN,
+      new Set([EMPLOYEE_LOGIN]),
     )
     expect(policy.attesters).toEqual([BOSS, CFO])
     expect(policy.preparer_may_attest).toBe(false)
@@ -246,6 +246,26 @@ describe('decideExpenseClaimAttest', () => {
     expect(service.payloads('expense_claim_attestations', 'insert')).toEqual([])
   })
 
+  it('refuses a login the employee held before, revoked since: nobody attests their own utlägg', async () => {
+    // The employee's earlier login, revoked, belongs to a member who attests.
+    service.setTable('employee_logins', {
+      data: [
+        { employee_id: 'emp-1', user_id: CFO },
+        { employee_id: 'emp-1', user_id: EMPLOYEE_LOGIN },
+      ],
+    })
+    const supabase = sessionWith({ claims: claim('claim-1') })
+    expect(await decideExpenseClaimAttest(ctx(supabase, CFO), { claimId: 'claim-1', decision: 'approved' })).toEqual({
+      ok: false,
+      code: 'EXPENSE_CLAIM_ATTEST_NOT_ALLOWED',
+      details: { reason: 'claimant' },
+    })
+    const claims = [claim('claim-1')]
+    const [row] = await withExpenseClaimAttest(sessionWith({ claims }), 'company-1', CFO, claims)
+    expect(row.attest).toMatchObject({ status: 'waiting', can_approve: false, can_reject: false })
+    expect(service.payloads('expense_claim_attestations', 'insert')).toEqual([])
+  })
+
   it('refuses an attester whose limit does not cover the amount', async () => {
     policyRead.loadAttestLimits.mockResolvedValue(new Map([[CFO, 2000]]))
     const supabase = sessionWith({ claims: claim('claim-1') })
@@ -287,7 +307,7 @@ describe('decideExpenseClaimAttest', () => {
     })
     expect(await decideExpenseClaimAttest(ctx(sessionWith({ claims: claim('claim-1', { status: 'paid' }) }), BOSS), { claimId: 'claim-1', decision: 'approved' })).toEqual({
       ok: false,
-      code: 'EXPENSE_CLAIM_ALREADY_PAID',
+      code: 'EXPENSE_CLAIM_ATTEST_ALREADY_PAID',
     })
     expect(await decideExpenseClaimAttest(ctx(sessionWith({ claims: null }), BOSS), { claimId: 'claim-1', decision: 'approved' })).toEqual({
       ok: false,

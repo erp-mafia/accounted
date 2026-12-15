@@ -2827,6 +2827,11 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Utlägget är redan attesterat.',
     message_en: 'The expense claim is already attested.',
   },
+  EXPENSE_CLAIM_ATTEST_ALREADY_PAID: {
+    httpStatus: 409,
+    message_sv: 'Utlägget är redan utbetalt och attesteras inte längre.',
+    message_en: 'The expense claim is already paid out and takes no more attest.',
+  },
   EXPENSE_BANK_PAYMENT_NOT_AN_EMPLOYEE: {
     httpStatus: 422,
     message_sv:
