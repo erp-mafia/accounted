@@ -28,4 +28,18 @@ describe('a refused Kivra connect', () => {
     expect(dialog).toContain('void connect({ afterBankId: true })')
     expect(dialog).toContain("afterBankId ? null : window.open('', '_blank')")
   })
+
+  it('says whose BankID it has to be before the button that starts it', () => {
+    const said = dialog.indexOf("t('kivra_bankid_own_account')")
+    expect(said).toBeGreaterThan(-1)
+    expect(dialog.indexOf('<BankIdAuth mode="link"')).toBeGreaterThan(said)
+  })
+
+  it('keeps "Kolla igen" on a waiting row: only the button that connects gives way to BankID', () => {
+    const waiting = dialog.slice(dialog.indexOf("if (view.receive === 'pending') {\n    return (\n      <Row door=\"kivra\""))
+    const given = waiting.slice(waiting.indexOf('{bankIdFirst ? null : ('), waiting.indexOf('        )}\n'))
+    expect(given).toContain("t('kivra_open')")
+    expect(given).not.toContain("t('kivra_check')")
+    expect(waiting).toContain("t('kivra_check')")
+  })
 })

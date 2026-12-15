@@ -17,14 +17,15 @@ import type { KivraOwnershipRefusal } from '@/lib/digital-mailboxes/connect'
 const ROLES_UNREAD = 'DIGITAL_MAILBOX_SIGNATORY_BANKID_REQUIRED' satisfies KivraOwnershipRefusal
 
 /**
- * bankid: BankID is what is missing, offered in the row; `failed` after an
- * attempt that did not go through. checking: BankID is done and the connect
+ * bankid: BankID is what is missing, offered in the row; `why` says what came
+ * before (nothing yet, an attempt that did not go through, BankID not
+ * answering, another BankID than the one the account has). checking: BankID is done and the connect
  * runs again. register_late: the roles had still not arrived when it stopped
  * asking. other_account: the BankID belongs to another account. refused: the
  * server's sentence.
  */
 export type KivraNotice =
-  | { kind: 'bankid'; failed: boolean }
+  | { kind: 'bankid'; why: 'needed' | 'failed' | 'unavailable' | 'other_bankid' }
   | { kind: 'checking' }
   | { kind: 'register_late' }
   | { kind: 'other_account' }
@@ -36,13 +37,15 @@ export function kivraRefusalNotice(
   { canBankId, afterBankId }: { canBankId: boolean; afterBankId: boolean },
 ): KivraNotice {
   if (refusal.code !== ROLES_UNREAD || !canBankId) return { kind: 'refused', message: refusal.message }
-  return afterBankId ? { kind: 'register_late' } : { kind: 'bankid', failed: false }
+  return afterBankId ? { kind: 'register_late' } : { kind: 'bankid', why: 'needed' }
 }
 
 /** The notice once the BankID step has ended, from its error (none: it went through). */
 export function kivraBankIdNotice(error: string | undefined): KivraNotice {
   if (!error) return { kind: 'checking' }
-  return error === 'already_linked' ? { kind: 'other_account' } : { kind: 'bankid', failed: true }
+  if (error === 'already_linked') return { kind: 'other_account' }
+  if (error === 'other_bankid_linked') return { kind: 'bankid', why: 'other_bankid' }
+  return { kind: 'bankid', why: error === 'service_unavailable' ? 'unavailable' : 'failed' }
 }
 
 /** The pauses between the connects after BankID: the answer to BankID waits three seconds for the roles, and a slow read ends after it. */
@@ -53,16 +56,19 @@ type ConnectAnswer<T> = { ok: true; data: T } | { ok: false; code: string | null
 
 /**
  * Connects after BankID, again after each pause while the roles have not
- * arrived. Any other answer, yes or no, is final at once.
+ * arrived. Any other answer, yes or no, is final at once. `stopped`: the row
+ * is gone, so nothing more is asked.
  */
 export async function connectOnceRolesAreRead<T>(
   connect: () => Promise<ConnectAnswer<T>>,
+  stopped: () => boolean,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 ): Promise<ConnectAnswer<T>> {
   let answer = await connect()
   for (const pause of KIVRA_ROLES_WAITS_MS) {
     if (answer.ok || answer.code !== ROLES_UNREAD) return answer
     await wait(pause)
+    if (stopped()) return answer
     answer = await connect()
   }
   return answer

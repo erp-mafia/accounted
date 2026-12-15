@@ -390,3 +390,17 @@ describe('linking a BankID the account already has', () => {
     expect(db.stored()).toEqual([])
   })
 })
+
+describe('linking a BankID to an account that has another', () => {
+  it('is refused with a code of its own, and spends, binds and reads nothing', async () => {
+    const db = database({ bankid_identities: [{ ...linkedIdentity(), personal_number_hash: hashPersonalNumber('198001011234') }] })
+    const { status, body } = await parseJsonResponse<{ error?: string }>(await ask('/bankid/link', 'link'))
+
+    expect(status).toBe(409)
+    expect(body.error).toBe('other_bankid_linked')
+    expect(requestEnrichment).not.toHaveBeenCalled()
+    expect(db.claimed()).toEqual([])
+    expect(db.bound()).toEqual([])
+    expect(db.stored()).toEqual([])
+  })
+})

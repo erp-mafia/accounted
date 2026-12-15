@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useId, useState, type ComponentType, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ComponentType, type FormEvent, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
@@ -791,17 +791,20 @@ function KivraNoticeLine({ notice, onBankId }: { notice: KivraNotice; onBankId: 
     notice.kind === 'refused' ? notice.message
     : notice.kind === 'register_late' ? t('kivra_register_late')
     : notice.kind === 'other_account' ? t('kivra_bankid_other_account')
-    : notice.failed ? t('kivra_bankid_failed')
-    : t('kivra_bankid_needed')
+    : t(`kivra_bankid_${notice.why}`)
   return (
     <div className="animate-rise space-y-3">
       <div role="alert">
         <AttnLine>{sentence}</AttnLine>
       </div>
       {notice.kind === 'bankid' ? (
-        <div className="max-w-xs">
-          <BankIdAuth mode="link" startLabel={t('kivra_bankid_start')} onComplete={onBankId} />
-        </div>
+        <>
+          {/* Whoever identifies here gets their BankID linked to this account, so it says so before the press. */}
+          <p className="text-xs text-muted-foreground">{t('kivra_bankid_own_account')}</p>
+          <div className="max-w-xs">
+            <BankIdAuth mode="link" startLabel={t('kivra_bankid_start')} onComplete={onBankId} />
+          </div>
+        </>
       ) : null}
     </div>
   )
@@ -817,8 +820,8 @@ function KivraNoticeLine({ notice, onBankId }: { notice: KivraNotice; onBankId: 
  *
  * With `refusalInRow` a refused connect says why under the row and stays
  * there until the next answer. When what is missing is the person's BankID,
- * the BankID step takes the buttons' place, and the connect is repeated once
- * it is done (lib/inkorg/kivra-refusal.ts).
+ * the BankID step takes the place of the button that connects, and the
+ * connect is repeated once it is done (lib/inkorg/kivra-refusal.ts).
  */
 export function KivraRow({
   slot,
@@ -842,6 +845,14 @@ export function KivraRow({
   const [onboardingUrl, setOnboardingUrl] = useState<string | null>(null)
   // `nr` counts the answers: each one lands anew, also when it says the same as the last.
   const [refusal, setRefusal] = useState<{ nr: number; notice: KivraNotice } | null>(null)
+  // The connect after BankID runs on its own for a while: closing the dialog ends it.
+  const gone = useRef(false)
+  useEffect(() => {
+    gone.current = false
+    return () => {
+      gone.current = true
+    }
+  }, [])
   const view = slot.status === 'ready' ? digitalMailboxRowView(slot.answer.available, slot.answer.connection) : null
   const ask = useCallback<KivraAsk>(async () => {
     const answer = await mailboxRequest<SyncResult>('kivra/sync', 'POST', locale)
@@ -873,7 +884,7 @@ export function KivraRow({
     actions.setBusy('connect')
     const request = () =>
       mailboxRequest<{ connection: ConnectionSummary; onboarding_url: string | null }>('kivra/receive', 'POST', actions.locale)
-    const answer = await (afterBankId ? connectOnceRolesAreRead(request) : request())
+    const answer = await (afterBankId ? connectOnceRolesAreRead(request, () => gone.current) : request())
     actions.setBusy(null)
     if (!answer.ok) {
       tab?.close()
@@ -900,6 +911,7 @@ export function KivraRow({
 
   /** The BankID step ended: connect again, or say what kept it from going through. */
   function onBankId(result: BankIdResult) {
+    if (gone.current) return
     const notice = kivraBankIdNotice(result.error)
     showNotice(notice)
     if (notice.kind === 'checking') void connect({ afterBankId: true })
@@ -921,7 +933,8 @@ export function KivraRow({
       refused(t('digital_sync_failed'), outcome)
       return
     }
-    setRefusal(null)
+    // Still waiting says nothing about the BankID step beside it, which may be running.
+    setRefusal((prev) => (outcome.status === 'waiting' && prev?.notice.kind === 'bankid' ? prev : null))
     if (outcome.status === 'waiting') actions.toast({ title: t('kivra_not_active_yet') })
   }
 
@@ -948,7 +961,7 @@ export function KivraRow({
   ) : (
     sending
   )
-  // One thing to press while BankID is what is missing.
+  // BankID takes the place of the button that connects while it is what is missing.
   const bankIdFirst = refusal?.notice.kind === 'bankid'
 
   if (activation.moment) {
@@ -973,15 +986,14 @@ export function KivraRow({
     return (
       <Row door="kivra" status={activation.watching ? t('kivra_watching') : status} notes={notes} extra={under}>
         {bankIdFirst ? null : (
-          <>
-            <Button variant="outline" loading={busy === 'connect'} onClick={openKivra}>
-              {t('kivra_open')}
-            </Button>
-            <Button variant="outline" loading={busy === 'sync'} onClick={() => void check()}>
-              {t('kivra_check')}
-            </Button>
-          </>
+          <Button variant="outline" loading={busy === 'connect'} onClick={openKivra}>
+            {t('kivra_open')}
+          </Button>
         )}
+        {/* Asks about the one who connected, who may be someone else: it stays. */}
+        <Button variant="outline" loading={busy === 'sync'} onClick={() => void check()}>
+          {t('kivra_check')}
+        </Button>
       </Row>
     )
   }
