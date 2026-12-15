@@ -89,3 +89,21 @@ export function countInboxScope({
   }
   return counts
 }
+
+/**
+ * The inbox rows the list mounts: the first `shown` rows of the view, in
+ * order, and the row a link points at (`?highlight=`) when it lies below
+ * them, so the link lands on its row without mounting every row above it.
+ * Only the DOM is cut: the view itself (the counts, the badge, select-all)
+ * stays whole, so no pending row is hidden from the person's numbers.
+ */
+export function inboxRowsOnScreen<T extends { data: { id: string } }>(
+  rows: readonly T[],
+  shown: number,
+  linkedId: string | null,
+): T[] {
+  const head = rows.slice(0, shown)
+  if (!linkedId || rows.length <= shown) return head
+  const linked = rows.findIndex((row) => row.data.id === linkedId)
+  return linked >= shown ? [...head, rows[linked]] : head
+}
