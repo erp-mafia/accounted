@@ -13,6 +13,11 @@
 -- 1. The switch on the policy, in the policy's audit.
 -- 2. The decisions: expense_claim_attestations, append only, written by the
 --    server as the service role after its own checks. Members read them.
+--    Protected as supplier_invoice_attestations is today: the attester and
+--    the attester a substitute acted for are RESTRICT into auth.users
+--    (20261028214917, 20261108180000), the grants name each role's verbs.
+--
+-- pg-test: tests/pg/expense-claim-attest.pg.test.ts
 
 -- 1. The switch -----------------------------------------------------------------
 
@@ -49,8 +54,9 @@ CREATE TABLE public.expense_claim_attestations (
   company_id        uuid NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
   -- The claim, bound to the same company: a decision never names another company's claim.
   expense_claim_id  uuid NOT NULL,
-  -- The attester. The company keeps the record of who attested.
-  user_id           uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  -- The attester. RESTRICT: the company keeps the record of who attested or
+  -- rejected (accounts are erased as tombstones, never deleted).
+  user_id           uuid NOT NULL REFERENCES auth.users(id) ON DELETE RESTRICT,
   decision          text NOT NULL CHECK (decision IN ('approved', 'rejected')),
   comment           text CHECK (comment IS NULL OR char_length(comment) <= 1000),
   -- Where the decision was made: in the app, signed in. Other doors come later.
@@ -59,7 +65,7 @@ CREATE TABLE public.expense_claim_attestations (
   step              integer CHECK (step IS NULL OR step > 0),
   limit_sek         numeric(15,2),
   -- The attester a substitute acted for: the approval counts as theirs.
-  on_behalf_of      uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  on_behalf_of      uuid REFERENCES auth.users(id) ON DELETE RESTRICT,
   decided_at        timestamptz NOT NULL DEFAULT now(),
   -- A deleted claim takes its attest trail with it, as a deleted supplier invoice does.
   FOREIGN KEY (expense_claim_id, company_id)
@@ -80,6 +86,8 @@ ALTER TABLE public.expense_claim_attestations ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "expense_claim_attestations_select_member" ON public.expense_claim_attestations
   FOR SELECT USING (company_id IN (SELECT public.user_company_ids()));
 
+-- Each role gets exactly its verbs, whatever a database's default privileges.
+REVOKE ALL ON TABLE public.expense_claim_attestations FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON TABLE public.expense_claim_attestations TO authenticated;
 GRANT SELECT, INSERT ON TABLE public.expense_claim_attestations TO service_role;
 -- no-grant: anon on public.expense_claim_attestations (audit trail, members only)

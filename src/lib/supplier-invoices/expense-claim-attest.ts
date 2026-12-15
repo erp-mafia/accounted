@@ -2,7 +2,7 @@
  * Attest of utlägg (expense claims) before their payout: the supplier
  * invoices' attest policy (./attest-policy.ts) applied to a claim, where the
  * company has switched it on (company_attest_policies.expense_claims,
- * migration 20261214223500).
+ * migration 20261215213000).
  *
  * The step (expenseClaimAttestStep): a company attests its utlägg where it
  * attests its supplier invoices (companyAttestsSupplierInvoices:

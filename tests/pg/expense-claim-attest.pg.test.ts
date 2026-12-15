@@ -1,5 +1,5 @@
 /**
- * The attest of utlägg in the database (migration 20261214223500):
+ * The attest of utlägg in the database (migration 20261215213000):
  *
  *   1. the switch on the policy is off by default, and turning it on is in
  *      the policy's audit like every other rule;
@@ -8,7 +8,10 @@
  *   3. no session writes, changes or deletes a decision: the service role
  *      records one, and the trail is append only for it too;
  *   4. a decision never names another company's claim, and a deleted claim
- *      takes its trail with it.
+ *      takes its trail with it;
+ *   5. each role holds exactly its verbs on the trail, anon none;
+ *   6. the trail outlives its attester: the account cannot be deleted from
+ *      under a decision, as on supplier_invoice_attestations.
  *
  * The rules that decide who may attest are TypeScript
  * (lib/supplier-invoices/expense-claim-attest.ts) and tested there.
@@ -151,5 +154,59 @@ describe('expense claim attest: the decisions', () => {
     await getPool().query('DELETE FROM public.expense_claims WHERE id = $1', [claim])
     const { rows } = await getPool().query('SELECT 1 FROM public.expense_claim_attestations WHERE expense_claim_id = $1', [claim])
     expect(rows).toEqual([])
+  })
+})
+
+describe('expense claim attest: the grants', () => {
+  it('give each role exactly its verbs, and anon none', async () => {
+    const verbs = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']
+    const held = async (role: string) => {
+      const { rows } = await getPool().query<{ verb: string }>(
+        `SELECT verb FROM unnest($2::text[]) AS verb
+          WHERE has_table_privilege($1, 'public.expense_claim_attestations', verb)`,
+        [role, verbs],
+      )
+      return rows.map((r) => r.verb).sort()
+    }
+    expect(await held('anon')).toEqual([])
+    expect(await held('authenticated')).toEqual(['SELECT'])
+    expect(await held('service_role')).toEqual(['INSERT', 'SELECT'])
+  })
+})
+
+describe('expense claim attest: the trail outlives its attester', () => {
+  it('keeps the decision: neither the attester\'s account nor the one a substitute acted for can be deleted from under it', async () => {
+    const { userId, companyId } = await seedCompany()
+    const claim = await insertClaim(companyId, userId)
+    const attester = await insertAuthUser()
+    const absent = await insertAuthUser()
+    await getPool().query(
+      `INSERT INTO public.expense_claim_attestations (company_id, expense_claim_id, user_id, decision, step, on_behalf_of)
+       VALUES ($1, $2, $3, 'approved', 1, $4)`,
+      [companyId, claim, attester, absent],
+    )
+
+    const { rows: fks } = await getPool().query<{ conname: string; confdeltype: string }>(
+      `SELECT conname, confdeltype FROM pg_constraint
+        WHERE conname IN ('expense_claim_attestations_user_id_fkey', 'expense_claim_attestations_on_behalf_of_fkey')
+        ORDER BY conname`,
+    )
+    expect(fks).toEqual([
+      { conname: 'expense_claim_attestations_on_behalf_of_fkey', confdeltype: 'r' },
+      { conname: 'expense_claim_attestations_user_id_fkey', confdeltype: 'r' },
+    ])
+    await expect(getPool().query('DELETE FROM auth.users WHERE id = $1', [attester])).rejects.toMatchObject({
+      code: '23503',
+      constraint: 'expense_claim_attestations_user_id_fkey',
+    })
+    await expect(getPool().query('DELETE FROM auth.users WHERE id = $1', [absent])).rejects.toMatchObject({
+      code: '23503',
+      constraint: 'expense_claim_attestations_on_behalf_of_fkey',
+    })
+    const { rows } = await getPool().query(
+      'SELECT user_id, on_behalf_of FROM public.expense_claim_attestations WHERE expense_claim_id = $1',
+      [claim],
+    )
+    expect(rows).toEqual([{ user_id: attester, on_behalf_of: absent }])
   })
 })
