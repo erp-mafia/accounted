@@ -1,5 +1,6 @@
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { recordDocumentArrival } from '@/lib/intake/arrivals'
+import { PAYMENT_FEED_ARCHIVE_PREFIX } from '@/lib/intake/sources'
 import type { ArchivePaymentFeedPages } from './sync'
 
 /**
@@ -30,7 +31,8 @@ export const archivePaymentFeedPages: ArchivePaymentFeedPages = async (input) =>
         userId,
         companyId,
         {
-          name: `payment-feed-response_${connectionId}_${account}_${stamp}_p${i + 1}.${json ? 'json' : 'txt'}`,
+          // The prefix is what names the file as this feed's own archive (lib/intake/sources.ts).
+          name: `${PAYMENT_FEED_ARCHIVE_PREFIX}${connectionId}_${account}_${stamp}_p${i + 1}.${json ? 'json' : 'txt'}`,
           buffer,
           ...(json ? { type: 'application/json' } : {}),
         },

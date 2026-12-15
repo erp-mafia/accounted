@@ -5,6 +5,7 @@ import type { DocumentUploadSource, InboxItemSource } from '@/types'
 import {
   INTAKE_SOURCE_IDS,
   INTAKE_SOURCES,
+  PAYMENT_FEED_ARCHIVE_PREFIX,
   inboxSourceForIntake,
   intakeSourceForInboxItem,
   intakeSourceFromChannel,
@@ -107,6 +108,18 @@ describe('intakeSourceFromUploadSource', () => {
     expect(intakeSourceFromUploadSource('api', { fileName: name })).toBe('bank_feed')
     expect(intakeSourceFromUploadSource('api', { fileName: 'kvitto.pdf' })).toBe('partner_api')
     expect(intakeSourceFromUploadSource('api', { caller: 'mcp', fileName: name })).toBe('mcp')
+  })
+
+  it("reads a payment feed's raw-page archive as bank_feed too, by the one prefix its archive names files with", () => {
+    expect(PAYMENT_FEED_ARCHIVE_PREFIX).toBe('payment-feed-response_')
+    const json = `${PAYMENT_FEED_ARCHIVE_PREFIX}conn_acc-sek_2026-12-14T10-00-00-000Z_p1.json`
+    const text = `${PAYMENT_FEED_ARCHIVE_PREFIX}conn_acc-sek_2026-12-14T10-00-00-000Z_p2.txt`
+    expect(intakeSourceFromUploadSource('api', { fileName: json })).toBe('bank_feed')
+    expect(intakeSourceFromUploadSource('api', { fileName: text })).toBe('bank_feed')
+    expect(intakeSourceFromUploadSource('api', { caller: 'partner_api', fileName: json })).toBe('partner_api')
+    // Only at the start of the name, and only for a row a door wrote as 'api'.
+    expect(intakeSourceFromUploadSource('api', { fileName: `kopia-av-${json}` })).toBe('partner_api')
+    expect(intakeSourceFromUploadSource('file_upload', { fileName: json })).toBe('upload')
   })
 
   it('ignores hints for every value but api', () => {
