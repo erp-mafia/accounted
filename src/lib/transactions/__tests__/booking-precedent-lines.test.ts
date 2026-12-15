@@ -101,6 +101,22 @@ describe('precedentLines', () => {
     expect(precedentLines(refund, [sale], '1930', evidence([sale]))).toBeNull()
   })
 
+  it('replays a reverse charge with the basis pair it was booked with, and an öre line', () => {
+    const outsideEu = [
+      line('5420', 14614, 0),
+      line('4531', 14614, 0),
+      line('4598', 0, 14614),
+      line('2645', 3653.5, 0),
+      line('2614', 0, 3653.5),
+      line('1930', 0, 14614),
+    ]
+    const rounded = [line('6110', 14613.6, 0), line('3740', 0.4, 0), line('1930', 0, 14614)]
+    for (const lines of [outsideEu, rounded]) {
+      const earlier = booking(lines, { settlement_ledger: '1930' })
+      expect(precedentLines(row, [earlier], '1930', evidence([earlier]))?.lines).toEqual(lines)
+    }
+  })
+
   it('has none for another amount', () => {
     const earlier = booking(pension(), { amount: -14615 })
     expect(precedentLines(row, [earlier], '1930', evidence([earlier]))).toBeNull()

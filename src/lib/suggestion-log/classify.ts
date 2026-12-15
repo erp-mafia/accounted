@@ -92,7 +92,7 @@ export interface BankLineFinal {
   journal_entry_id: string | null
   /** The booking shape the caller named, when it named one (categorize doors). */
   booking: ProposalBooking | null
-  /** The business account booked: the leg that is neither bank nor VAT. Null when ambiguous. */
+  /** The business account booked (businessAccountOfLines, at a door that posts lines). Null when ambiguous. */
   account: string | null
   vat_treatment: VatTreatment | null
   lines: Array<{ account: string; debit: number; credit: number }>

@@ -20,7 +20,7 @@ import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import type { Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { ID_READ_CHUNK } from '@/lib/reconciliation/limits'
-import { businessAccountOfLines, carriesMomsLine } from '@/lib/suggestion-log/business-account'
+import { businessAccountsOfLines, carriesMomsLine } from '@/lib/suggestion-log/business-account'
 import { readInvoiceVerifikat } from '@/lib/transactions/link-learning'
 import { readBankLegHolders } from '@/lib/transactions/voucher-bank-leg'
 import { chunk } from '@/lib/utils'
@@ -38,10 +38,12 @@ import type { EntityType, Transaction, TransactionCategory, VatTreatment } from 
  * booking says is read here, by the definitions the rest of the bank side
  * reads a verifikat by:
  *
- *   - the account is businessAccountOfLines, the rule the decision log reads
- *     a final booking by: the one account that is neither a cash ledger, moms
- *     nor the row's own settlement ledger. A booking with none or several is
- *     passed over for the next most recent one;
+ *   - the account is the only one of businessAccountsOfLines: neither a cash
+ *     ledger, moms nor the row's own settlement ledger. A booking with none
+ *     or several is passed over for the next most recent one. A basis pair
+ *     and an öre line count here, unlike where a booking is graded
+ *     (businessAccountOfLines): one account with its moms would not book
+ *     them again as they were, and precedentLines below does;
  *   - the moms is none when the verifikat carries no moms line, otherwise
  *     what verifikatTemplateShape reads off it, the reading the counterparty
  *     templates are learned by: a rate, or reverse charge. A booking whose
@@ -171,8 +173,9 @@ const READABLE_TREATMENTS: ReadonlySet<string> = new Set(['standard_25', 'reduce
 export function bookedAs(booking: Pick<PrecedentBooking, 'lines' | 'settlement_ledger'>): BookedAs | null {
   if (clearsAnInvoice(booking.lines.map((line) => line.account))) return null
   const ledgers = booking.settlement_ledger ? [booking.settlement_ledger] : []
-  const account = businessAccountOfLines(booking.lines, ledgers)
-  if (!account) return null
+  const accounts = businessAccountsOfLines(booking.lines, ledgers)
+  if (accounts.length !== 1) return null
+  const account = accounts[0]
   if (!carriesMomsLine(booking.lines)) {
     return { account, vat_treatment: 'exempt', nature: null }
   }
