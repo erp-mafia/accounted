@@ -51,7 +51,7 @@ function render(keys: ApiKeyRow[], locale: 'sv' | 'en' = 'sv'): string {
 }
 /** The text of each row's name cell: the name, its badges and the quiet text, tags stripped. */
 const nameCells = (html: string): string[] =>
-  [...html.matchAll(/<li class="flex items-center gap-3 border-b-hairline px-1 py-2">[\s\S]*?<span class="flex min-w-0 flex-1 items-center gap-2 text-\[13px\]">([\s\S]*?)<\/span><span class="hidden w-40/g)].map((m) =>
+  [...html.matchAll(/<li class="col-span-full grid grid-cols-subgrid [^"]*">[\s\S]*?<span class="col-start-2 [^"]*">([\s\S]*?)<\/span><span class="col-start-3 /g)].map((m) =>
     m[1]
       .split('<')
       .map((part, index) => (index === 0 ? part : part.slice(part.indexOf('>') + 1)))
@@ -62,7 +62,7 @@ const nameCells = (html: string): string[] =>
 
 /** The quiet text of each row that has one, with the title a pointer shows over it. */
 const quietTexts = (html: string): Array<{ text: string; title: string }> =>
-  [...html.matchAll(/<span class="min-w-0 truncate text-xs text-muted-foreground" title="([^"]*)">([^<]*)<\/span>/g)].map((m) => ({ title: m[1], text: m[2] }))
+  [...html.matchAll(/<span class="min-w-0 shrink-\[0\.001\] truncate text-xs text-muted-foreground" title="([^"]*)">([^<]*)<\/span>/g)].map((m) => ({ title: m[1], text: m[2] }))
 
 /** The classes of each badge that names an owner or a service account. */
 const ownerBadges = (html: string): string[] => [...html.matchAll(/class="([^"]*max-w-(?:56|48) truncate[^"]*)"/g)].map((m) => m[1])
@@ -171,5 +171,49 @@ describe('the room for the quiet text', () => {
     expect(ownerBadges(html).map((badge) => badge.split(' ').filter((name) => name.startsWith('shrink')))).toEqual([['shrink']])
     expect(html).toContain('<span class="truncate">Rapporter</span>')
     expect(html).not.toContain('shrink-[100]')
+  })
+})
+
+describe('the columns', () => {
+  /** Each row's cells, as the grid column each one sits in and its classes. */
+  const rowCells = (html: string): Array<Array<{ col: string; classes: string }>> =>
+    [...html.matchAll(/<li class="col-span-full grid grid-cols-subgrid [^"]*">([\s\S]*?)<\/li>/g)].map((m) =>
+      [...m[1].matchAll(/<(?:span|button)[^>]*class="([^"]*\bcol-start-(\d)\b[^"]*)"/g)].map((c) => ({ col: c[2], classes: c[1] })),
+    )
+  const companies = [
+    { company_id: 'a', name: 'A AB', is_active: true },
+    { company_id: 'b', name: 'B AB', is_active: false },
+  ]
+  const renderWith = (keys: ApiKeyRow[]): string =>
+    renderToStaticMarkup(
+      createElement(
+        IntlProvider,
+        { locale: 'sv', messages: sv, timeZone: 'Europe/Stockholm' },
+        createElement(TooltipProvider, null, createElement(McpConnectionsPanel, { keys, companies, isLoading: false, onRevoke: async () => {} })),
+      ),
+    )
+
+  it("puts a cell in the same column on every row, whether or not the row has the company control", () => {
+    // The viewer's own row has the company control; a colleague's has not.
+    const [own, colleague] = rowCells(renderWith([row('m1', { client: null }), row('m2', { client: null, is_own: false, owner_name: 'Anna Ek' })]))
+    expect(own.map((cell) => cell.col)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8'])
+    expect(colleague.map((cell) => cell.col)).toEqual(['1', '2', '3', '4', '6', '7', '8'])
+  })
+
+  it("shows or hides a column by the list's own width, never the viewport's", () => {
+    const rows = rowCells(renderWith([row('c1'), row('k1', { name: 'Nattjobbet', client: null, source: 'manual' })]))
+    expect(rows).toHaveLength(2)
+    for (const cells of rows) {
+      for (const { classes } of cells) expect(classes.split(' ').filter((name) => /^(?:(?:max-|min-)?(?:sm|md|lg|xl|2xl)|(?:max|min)-\[[^\]]*\]):/.test(name)), classes).toEqual([])
+    }
+  })
+})
+
+describe('a partner name', () => {
+  it('truncates with the whole name in its title, where a client name stays whole', () => {
+    const long = 'Ett mycket långt partnernamn som fortsätter långt förbi namncellens bredd i listan'
+    const html = render([row('p1', { client: 'partner:acme', client_label: long }), row('c1')])
+    expect(html).toContain(`<span title="${long}" class="truncate">${long}</span>`)
+    expect(html).toContain('<span class="truncate shrink-0">Claude</span>')
   })
 })
