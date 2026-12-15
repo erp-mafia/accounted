@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import {
   ArrowUpTrayIcon,
   BanknotesIcon,
@@ -15,7 +15,6 @@ import {
   EnvelopeIcon,
   ExclamationTriangleIcon,
   Square2StackIcon,
-  WalletIcon,
 } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
@@ -34,6 +33,8 @@ import { BANK_FILE_IMPORT_PATH, SWITCH_DEEP_LINK_PARAM } from '@/lib/bank-feed/s
 import { bankCoveredByOpenPayments } from '@/lib/bank-feed/bank-coverage'
 import { useFormat } from '@/lib/hooks/use-format'
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
+import { PaymentProviderMark } from '@/components/payment-feeds/PaymentProviderMark'
+import { ImgLogo, LogoTile } from '@/components/settings/ConnectionLogo'
 import { collectionsEntryShown, useCollectionsAvailability } from '@/components/collections/collections-client'
 import { GoogleMark } from '@/components/ui/provider-marks'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -68,22 +69,6 @@ import { isSelfHosted } from '@/lib/env/public-flags'
 import { skvConnectionState, type SkvStatusLike } from '@/lib/notices/predicates'
 import { peppolConnectionState } from '@/lib/invoices/peppol-access'
 import { firstSentence } from '@/lib/settings/first-sentence'
-
-// Bank logos shipped in public/logos/banks, matched against the connected
-// bank's display name (lowercased, spaces removed).
-/** 28px tile holding a brand mark, so every connection row starts the same way. */
-function LogoTile({ children }: { children: React.ReactNode }) {
-  return (
-    <span className="grid h-7 w-7 shrink-0 place-items-center overflow-hidden bg-secondary">
-      {children}
-    </span>
-  )
-}
-
-function ImgLogo({ src }: { src: string }) {
-  // eslint-disable-next-line @next/next/no-img-element
-  return <img src={src} alt="" className="h-full w-full bg-white object-contain p-1" />
-}
 
 /**
  * A provider's square mark filling the tile: the collections provider's from
@@ -177,7 +162,7 @@ interface Status {
   /** The connected spend platform(s); null when none, 'unknown' when they could not be read. */
   spend: { label: string; attention: boolean } | null | 'unknown'
   /** The connected payment provider(s); null when none, 'unknown' when they could not be read. */
-  paymentFeeds: { label: string; attention: boolean } | null | 'unknown'
+  paymentFeeds: { label: string; provider: string; attention: boolean } | null | 'unknown'
 }
 
 /**
@@ -190,6 +175,7 @@ interface Status {
  */
 export function ConnectionsSettingsContent() {
   const t = useTranslations('settings_connections')
+  const locale = useLocale()
   const tNav = useTranslations('settings_nav')
   const tIntro = useTranslations('settings_intro')
   const { company, isSandbox, role, entitlementState } = useCompany()
@@ -363,6 +349,7 @@ export function ConnectionsSettingsContent() {
           if (rows.length === 0) return null
           return {
             label: rows.map((r) => (r.merchant_name ? `${r.provider_name} (${r.merchant_name})` : r.provider_name)).join(', '),
+            provider: rows[0].provider_name,
             attention: rows.some((r) => r.status === 'reconnect_required' || r.health === 'action_required'),
           }
         })(),
@@ -454,18 +441,18 @@ export function ConnectionsSettingsContent() {
 
   // Betaltjänster is offered once Accounted Connect lists a payment provider
   // for this company; a company that already has a connection keeps the row
-  // whatever Connect says.
-  const [paymentFeedsOffered, setPaymentFeedsOffered] = useState(false)
+  // whatever Connect says. The names say which, so a person sees theirs here.
+  const [paymentFeedsOffered, setPaymentFeedsOffered] = useState<string[]>([])
   useEffect(() => {
     if (!companyId) return
     let cancelled = false
     fetch('/api/webshop-orders/payment-feeds/providers')
       .then(async (res) => {
-        const json = (await res.json()) as { data?: { providers?: unknown[] } }
-        if (!cancelled) setPaymentFeedsOffered(res.ok && (json.data?.providers?.length ?? 0) > 0)
+        const json = (await res.json()) as { data?: { providers?: Array<{ displayName: string }> } }
+        if (!cancelled) setPaymentFeedsOffered(res.ok ? (json.data?.providers ?? []).map((p) => p.displayName) : [])
       })
       .catch(() => {
-        if (!cancelled) setPaymentFeedsOffered(false)
+        if (!cancelled) setPaymentFeedsOffered([])
       })
     return () => {
       cancelled = true
@@ -473,6 +460,13 @@ export function ConnectionsSettingsContent() {
   }, [companyId])
 
   const bankLogo = bankLogoUrl(status?.bankName)
+  // The connected provider's mark; before that, the offered one's while there is only one to choose.
+  const paymentFeedsMarkName =
+    status?.paymentFeeds && status.paymentFeeds !== 'unknown'
+      ? status.paymentFeeds.provider
+      : paymentFeedsOffered.length === 1
+        ? paymentFeedsOffered[0]
+        : null
 
   function row(opts: {
     logo: React.ReactNode
@@ -881,11 +875,14 @@ export function ConnectionsSettingsContent() {
             })}
           {/* Betaltjänster: core, not an extension (provider code lives in Accounted Connect). */}
           {!isSandbox &&
-            (paymentFeedsOffered || (status?.paymentFeeds && status.paymentFeeds !== 'unknown')) &&
+            (paymentFeedsOffered.length > 0 || (status?.paymentFeeds && status.paymentFeeds !== 'unknown')) &&
             row({
-              logo: <WalletIcon className="h-4 w-4 text-muted-foreground" aria-hidden="true" />,
+              logo: <PaymentProviderMark name={paymentFeedsMarkName} />,
               name: t('payment_feeds'),
-              help: t('payment_feeds_help'),
+              help:
+                paymentFeedsOffered.length > 0
+                  ? t('payment_feeds_help_named', { providers: new Intl.ListFormat(locale, { type: 'conjunction' }).format(paymentFeedsOffered) })
+                  : t('payment_feeds_help'),
               state:
                 status?.paymentFeeds && status.paymentFeeds !== 'unknown'
                   ? status.paymentFeeds.attention

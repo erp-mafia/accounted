@@ -20587,6 +20587,7 @@
     "spend_state_attention": "{provider}: behöver åtgärd",
     "payment_feeds": "Betaltjänster",
     "payment_feeds_help": "Hämtar transaktioner och utbetalningar från en betaltjänst.",
+    "payment_feeds_help_named": "Hämtar betalningar från {providers}.",
     "payment_feeds_state_attention": "{provider}: behöver åtgärd",
     "manage": "Hantera",
     "connect": "Koppla",

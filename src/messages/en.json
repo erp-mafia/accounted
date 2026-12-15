@@ -20587,6 +20587,7 @@
     "spend_state_attention": "{provider}: needs action",
     "payment_feeds": "Payment providers",
     "payment_feeds_help": "Fetches transactions and payouts from a payment provider.",
+    "payment_feeds_help_named": "Fetches payments from {providers}.",
     "payment_feeds_state_attention": "{provider}: needs action",
     "manage": "Manage",
     "connect": "Connect",
