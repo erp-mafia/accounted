@@ -61,16 +61,22 @@ export interface StagedProposal {
   params: Record<string, unknown>
   /** Set inside gnubok_stage_across_companies: a batch is its own proposal. */
   batchId: string | null
-  /** The row's created_at: only a twin staged before it is superseded. */
-  createdAt: string
+  /**
+   * The row's operation_number. Only a twin with a lower number is superseded:
+   * the number is handed out under the company's counter lock, so it follows
+   * commit order, which created_at (the transaction's start) does not. Null
+   * supersedes nothing: a twin that cannot be ordered is left waiting.
+   */
+  operationNumber: number | null
 }
 
 /**
  * Reject the stager's older open operations that hold exactly `staged`'s
  * proposal: same company, type, stager and batch, identical params. Returns
  * the ids actually rejected (CAS on 'pending': one approved meanwhile stays).
- * Only older ones: two twins staged at the same moment would otherwise each
- * reject the other and leave none waiting.
+ * Only older ones, by number: two twins staged at the same moment would
+ * otherwise each reject the other and leave none waiting, and ordered by
+ * created_at both could stay waiting.
  */
 export async function supersedeIdenticalProposals(
   supabase: SupabaseClient,
@@ -78,7 +84,7 @@ export async function supersedeIdenticalProposals(
   staged: StagedProposal,
   replacement: { stager: Stager; actorLabel?: string | null; channel: 'app' | 'mcp' | 'api' },
 ): Promise<string[]> {
-  if (!ONE_INTENTION_TYPES.has(staged.operationType)) return []
+  if (!ONE_INTENTION_TYPES.has(staged.operationType) || staged.operationNumber === null) return []
   const { stager } = replacement
   try {
     let query = supabase
@@ -89,7 +95,7 @@ export async function supersedeIdenticalProposals(
       .eq('status', 'pending')
       .eq('user_id', stager.userId)
       .neq('id', staged.id)
-      .lt('created_at', staged.createdAt)
+      .lt('operation_number', staged.operationNumber)
     // A key is its id, whichever type its older proposals carry (transaction-claims.ts).
     query = stager.actorId
       ? query.eq('actor_id', stager.actorId)

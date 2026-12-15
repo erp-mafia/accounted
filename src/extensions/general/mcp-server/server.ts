@@ -3199,19 +3199,18 @@ async function stagePendingOperation(
   // while the first was open (identical-proposal.ts): the older card leaves
   // the queue the same way, instead of waiting out the expiry after its twin
   // was approved.
-  const supersededTwins = await supersedeIdenticalProposals(
-    supabase,
-    companyId,
-    { id: data.id, operationType, params, batchId: currentStagingBatchId(), createdAt: data.created_at },
-    { stager, actorLabel: actor.label, channel: 'mcp' },
-  )
-
   // The proposal's number in its company, as the database assigned it: what
   // the person sees as "Förslag 128" (lib/pending-operations/
   // operation-number.ts). None while the column is not there yet. Not in
   // STAGED_OPERATION_SCHEMA, like superseded_operation_ids: every listed
   // staging tool repeats that schema in tools/list, whose budget is frozen.
   const operationNumber = operationNumberOf(data)
+  const supersededTwins = await supersedeIdenticalProposals(
+    supabase,
+    companyId,
+    { id: data.id, operationType, params, batchId: currentStagingBatchId(), operationNumber },
+    { stager, actorLabel: actor.label, channel: 'mcp' },
+  )
   const bankIdLink = personDecides ? await stagedBankIdLink(supabase, companyId, data.id, operationType) : null
 
   // approve.args carries only the operation_id. For high-risk operations the

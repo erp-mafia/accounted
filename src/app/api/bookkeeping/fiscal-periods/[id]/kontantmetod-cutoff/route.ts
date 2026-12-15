@@ -9,6 +9,7 @@ import {
 } from '@/lib/pending-operations/kontantmetod-cutoff-staging'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { supersedeIdenticalProposals } from '@/lib/pending-operations/identical-proposal'
+import { operationNumberOf } from '@/lib/pending-operations/operation-number'
 import { insertStagedOperation } from '@/lib/pending-operations/stage'
 import { createServiceClient } from '@/lib/supabase/server'
 
@@ -76,7 +77,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       await supersedeIdenticalProposals(
         service,
         companyId,
-        { id: row.id, operationType: 'post_kontantmetod_cutoff', params: prepared.params, batchId: null, createdAt: row.created_at },
+        { id: row.id, operationType: 'post_kontantmetod_cutoff', params: prepared.params, batchId: null, operationNumber: operationNumberOf(row) },
         { stager: { userId: user.id, actorType: 'user', actorId: null }, actorLabel: user.email ?? null, channel: 'app' },
       )
       return NextResponse.json({ data: { operation_id: row.id } })
