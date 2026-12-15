@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { InfoTooltip } from '@/components/ui/info-tooltip'
 import { cn, formatCurrency } from '@/lib/utils'
@@ -310,20 +311,51 @@ function metricPane(id: string, report: KPIReport, t: TFn): MetricPane | null {
   }
 }
 
+/**
+ * The report each figure is read from, with its name in the `reports`
+ * namespace. All are Rapporter's own pages, in the ledger module as
+ * Nyckeltal is, so whoever sees a figure can open its report. Moms points at
+ * the balansrapport, where the 26xx accounts it sums stand: the
+ * momsdeklaration shows one period's rutor, which is another number.
+ */
+const FIGURE_SOURCES: Record<string, { href: string; nameKey: string }> = {
+  netResult: { href: '/reports/resultatrapport', nameKey: 'name_resultatrapport' },
+  grossMargin: { href: '/reports/resultatrapport', nameKey: 'name_resultatrapport' },
+  expenseRatio: { href: '/reports/resultatrapport', nameKey: 'name_resultatrapport' },
+  cashPosition: { href: '/reports/balansrapport', nameKey: 'name_balansrapport' },
+  vatLiability: { href: '/reports/balansrapport', nameKey: 'name_balansrapport' },
+  outstandingReceivables: { href: '/reports/kundreskontra', nameKey: 'name_kundreskontra' },
+  avgPaymentDays: { href: '/reports/kundreskontra', nameKey: 'name_kundreskontra' },
+  outstandingPayables: { href: '/reports/supplier-ledger', nameKey: 'name_supplier_ledger' },
+}
+
+/** The report a figure links to, or null for an id without one. */
+export function figureSource(id: string): { href: string; nameKey: string } | null {
+  return FIGURE_SOURCES[id] ?? null
+}
+
 /** Visible KPI ids in user order (includes netResult when toggled on). */
 export function orderedVisibleKpiIds(preferences: KPIPreferences): string[] {
   return preferences.kpiOrder.filter((id) => preferences.visibleKpis.includes(id))
 }
 
-/** The instrument grid: result bars + one pane per visible preference KPI. */
+/**
+ * The instrument grid: result bars + one pane per visible preference KPI.
+ * With `linked`, each figure opens the report it is read from. The page
+ * turns it off under a dimension filter, where a figure is one part of the
+ * company and its report would show the whole.
+ */
 export function KPIPanes({
   report,
   preferences,
+  linked = true,
 }: {
   report: KPIReport
   preferences: KPIPreferences
+  linked?: boolean
 }) {
   const t = useTranslations('kpi')
+  const tReports = useTranslations('reports')
 
   const orderedIds = orderedVisibleKpiIds(preferences)
   const panes = orderedIds
@@ -335,16 +367,35 @@ export function KPIPanes({
   // their own width underneath, so nothing has to share a row height with
   // something of another size.
 
+  const figure = (pane: MetricPane) => {
+    const value = (
+      <p
+        className={cn(
+          'mt-2 font-display text-2xl tabular-nums tracking-tight',
+          pane.destructive && 'text-destructive',
+        )}
+      >
+        {pane.value}
+      </p>
+    )
+    const source = linked ? figureSource(pane.id) : null
+    if (!source) return value
+    const reportName = tReports(source.nameKey as never)
+    return (
+      <Link
+        href={source.href}
+        title={t('figure_link_title', { report: reportName })}
+        aria-label={t('figure_link_aria', { figure: pane.title, amount: pane.value, report: reportName })}
+        className="block w-fit rounded-sm decoration-foreground/30 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {value}
+      </Link>
+    )
+  }
+
   const body = (pane: MetricPane) => (
     <>
-          <p
-            className={cn(
-              'mt-2 font-display text-2xl tabular-nums tracking-tight',
-              pane.destructive && 'text-destructive',
-            )}
-          >
-            {pane.value}
-          </p>
+          {figure(pane)}
           {pane.aging && total(pane) > 0 && (
             <div
               className="mt-3 flex h-1.5 gap-[2px] overflow-hidden rounded-full"
