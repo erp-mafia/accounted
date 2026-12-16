@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { getAiService } from '@/lib/ai'
+import { getAiService, type AiService } from '@/lib/ai'
 import { roundOre } from '@/lib/money'
 import type { AskTier } from '@/lib/agent/ask/ask-service'
 import {
@@ -176,6 +176,8 @@ export interface SelectAccountInput {
   /** Self-consistency samples. Default 3; 1 disables self-consistency. */
   samples?: number
   maxTokens?: number
+  /** What asks the model, instead of the deployment's own service: an evaluation run brings the model it measures. */
+  service?: Pick<AiService, 'generateStructured'>
 }
 
 export type SelectionChoice =
@@ -268,6 +270,22 @@ function buildOptions(candidates: AccountCandidate[]): {
   lines.push(`- ${NEEDS_REVIEW} → inget passar / för lite underlag`)
 
   return { ids: rows.map((r) => r.id), rows, prompt: lines.join('\n') }
+}
+
+/** The account a category books on: its travel option's catalog template, else the category's default. */
+function accountOfCategory(choice: Extract<SelectionChoice, { kind: 'category' }>, entityType: EntityType): string {
+  const template = choice.template ? getTemplateById(choice.template) : undefined
+  return template?.debit_account ?? getDefaultAccountForCategory(choice.category, entityType)
+}
+
+/** Every account the model can answer with for this slate. A booking on another one is out of its reach. */
+export function accountsOnOffer(candidates: AccountCandidate[], entityType: EntityType): Set<string> {
+  const accounts = new Set<string>()
+  for (const { choice } of buildOptions(candidates).rows) {
+    if (choice.kind === 'candidate') accounts.add(choice.account)
+    if (choice.kind === 'category') accounts.add(accountOfCategory(choice, entityType))
+  }
+  return accounts
 }
 
 function buildPrompt(input: SelectAccountInput, optionsPrompt: string): string {
@@ -371,7 +389,7 @@ export async function selectAccount(input: SelectAccountInput): Promise<AccountS
   const schema = selectionSchema(ids)
   const samples = Math.max(1, input.samples ?? DEFAULT_SAMPLES)
 
-  const service = getAiService()
+  const service = input.service ?? getAiService()
   // Self-consistency samples are independent draws of the same prompt, so
   // they run together: three sequential calls made the person wait three
   // times for one answer.
@@ -423,7 +441,7 @@ export async function selectAccount(input: SelectAccountInput): Promise<AccountS
   } else if (choice.kind === 'category') {
     category = choice.category
     const template = choice.template ? getTemplateById(choice.template) : undefined
-    account = template?.debit_account ?? getDefaultAccountForCategory(choice.category, input.entityType)
+    account = accountOfCategory(choice, input.entityType)
     vatTreatment = template ? template.vat_treatment : getDefaultVatTreatmentForCategory(choice.category)
   }
 

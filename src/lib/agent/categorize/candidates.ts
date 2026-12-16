@@ -26,7 +26,12 @@ export async function gatherCandidates(
   limit = 8,
 ): Promise<AccountCandidate[]> {
   const { proposals } = await proposeForTransactions(supabase, companyId, [transaction], { withReads: false })
-  const raw = (proposals[transaction.id] ?? [])
+  return slateFromProposals(proposals[transaction.id] ?? [], limit)
+}
+
+/** The slate a row's proposals make: gatherCandidates without the reading, for proposals already in hand. */
+export function slateFromProposals(proposals: readonly BookingProposal[], limit = 8): AccountCandidate[] {
+  const raw = proposals
     .filter((p) => p.source !== 'assistant' && p.source !== 'recent' && p.source !== 'transfer')
     .map(candidateFromProposal)
   return dedupeByAccount(raw).slice(0, limit)

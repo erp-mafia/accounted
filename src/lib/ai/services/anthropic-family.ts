@@ -1,4 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk'
+import { StructuredAnswerError } from '../structured-answer-error'
 import { createAiClient, toProviderModelId, type AiClient } from '../provider'
 import type { ResolvedAiConfig } from '../config'
 import { capabilitiesFor } from '../config'
@@ -196,6 +197,92 @@ export function buildAnthropicDocumentContent(
   ]
 }
 
+// Claude Sonnet 5.5, Opus 5.5, and Fable and Mythos from 5.1 answer a forced
+// tool_choice, and thinking switched off with {type: 'disabled'}, with a 400.
+// They get the same question as structured outputs instead. A bare id, a
+// Bedrock profile id, either way.
+const NO_FORCED_TOOL = /claude-(?:(?:sonnet|opus)-5-5|(?:fable|mythos)-5-[12])(?!\d)/
+const TAKES_BETWEEN_TOOLS = /claude-sonnet-5-5(?!\d)/
+
+/**
+ * Room for thinking on top of the caller's maxTokens, on a model that always
+ * thinks (all of those but Sonnet 5.5). Thinking counts toward max_tokens, and a caller's number
+ * is the size of the answer: 700 for an account choice would be spent before
+ * the answer began. Only what is used is billed.
+ */
+const THINKING_ROOM_TOKENS = 8_000
+
+/** Whether the model refuses a forced tool_choice, so generateStructured asks it for JSON output instead. */
+export function refusesForcedTool(model: string): boolean {
+  return NO_FORCED_TOOL.test(model)
+}
+
+/** The max_tokens generateStructured sends this model for an answer of maxTokens. */
+export function structuredMaxTokens(model: string, maxTokens: number): number {
+  return refusesForcedTool(model) && !TAKES_BETWEEN_TOOLS.test(model) ? maxTokens + THINKING_ROOM_TOKENS : maxTokens
+}
+
+// What the API's schema compiler refuses and a caller here may write. Leaving
+// one out loses nothing: the answer is never taken as valid, callers check it.
+const UNCOMPILED_KEYWORDS: ReadonlySet<string> = new Set([
+  'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'minLength', 'maxLength', 'maxItems', 'uniqueItems',
+])
+
+/**
+ * A caller's schema as output_config.format takes it: without the keywords
+ * above, every object closed. Not the SDK's own helper
+ * (helpers/json-schema): in the installed version it moves `enum` into the
+ * description, and a closed choice would no longer be one.
+ */
+function compilableSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(schema)) {
+    if (UNCOMPILED_KEYWORDS.has(key)) continue
+    if (key === 'items') out.items = compilableSchema(value as Record<string, unknown>)
+    else if (key === 'properties') {
+      out.properties = Object.fromEntries(
+        Object.entries(value as Record<string, Record<string, unknown>>).map(([name, property]) => [name, compilableSchema(property)]),
+      )
+    } else out[key] = value
+  }
+  if ([out.type].flat().includes('object')) out.additionalProperties = false
+  return out
+}
+
+/**
+ * The structured question for a model that refuses a forced tool: the schema
+ * as output_config.format, so the answer is JSON text that follows it.
+ *
+ * Sonnet 5.5 is asked with 'between_tools', its way of turning thinking off,
+ * so the caller's maxTokens stays the size of the answer. The others always
+ * think: effort limits how much, and they get room for it. Effort is 'low'
+ * unless the caller says otherwise.
+ */
+function jsonOutputParams(model: string, req: GenerateStructuredRequest): MessageCreateParams {
+  return {
+    model,
+    max_tokens: structuredMaxTokens(model, req.maxTokens),
+    ...(req.system ? { system: req.system } : {}),
+    // The installed SDK's types do not list between_tools yet; the API takes it.
+    ...(TAKES_BETWEEN_TOOLS.test(model)
+      ? { thinking: { type: 'between_tools' } as unknown as Anthropic.Messages.ThinkingConfigParam }
+      : {}),
+    output_config: { effort: req.effort ?? 'low', format: { type: 'json_schema', schema: compilableSchema(req.schema.jsonSchema) } },
+    messages: [{ role: 'user', content: req.prompt }],
+  }
+}
+
+/** The object in a JSON-output answer, or undefined when the text is not one (a refusal, an answer cut off at max_tokens). */
+function jsonOutputOf(resp: Anthropic.Messages.Message): unknown {
+  if (resp.stop_reason === 'refusal' || resp.stop_reason === 'max_tokens') return undefined
+  try {
+    return JSON.parse(textOf(resp))
+  } catch {
+    // Not JSON is no answer: generateStructured throws on undefined, with the stop reason.
+    return undefined
+  }
+}
+
 export function createAnthropicFamilyService(cfg: ResolvedAiConfig): AiService {
   let client: AiClient | null = null
   const getClient = async (): Promise<AiClient> => {
@@ -355,6 +442,15 @@ export function createAnthropicFamilyService(cfg: ResolvedAiConfig): AiService {
 
     async generateStructured(req: GenerateStructuredRequest): Promise<GenerateStructuredResult> {
       const model = modelFor(req.tier)
+      const options = req.signal ? { signal: req.signal } : undefined
+      if (refusesForcedTool(model)) {
+        const resp = await (await getClient()).messages.create(jsonOutputParams(model, req), options)
+        const value = jsonOutputOf(resp)
+        if (value === undefined) {
+          throw new StructuredAnswerError(`Model answered without the JSON "${req.schema.name}"`, model, usageOf(resp), resp.stop_reason)
+        }
+        return { value, model, usage: usageOf(resp) }
+      }
       // Forced tool choice is the reliable way to get schema-shaped output
       // from Claude (mirrors receipt-hunt's adjudicate/mail-intelligence).
       const params: MessageCreateParams = {
@@ -371,16 +467,17 @@ export function createAnthropicFamilyService(cfg: ResolvedAiConfig): AiService {
           },
         ],
         tool_choice: { type: 'tool', name: req.schema.name },
+        ...(req.effort ? { output_config: { effort: req.effort } } : {}),
         messages: [{ role: 'user', content: req.prompt }],
       }
-      const resp = await (await getClient()).messages.create(params, req.signal ? { signal: req.signal } : undefined)
+      const resp = await (await getClient()).messages.create(params, options)
       const toolUse = resp.content.find(
         (b): b is Anthropic.Messages.ToolUseBlock => b.type === 'tool_use' && b.name === req.schema.name
       )
       if (!toolUse) {
         // The stop reason tells a safety refusal (Haiku 5.5 declines some
         // requests and has no server-side fallback) from a cut-off answer.
-        throw new Error(`Model answered without the forced tool "${req.schema.name}" (stop_reason: ${resp.stop_reason ?? 'unknown'})`)
+        throw new StructuredAnswerError(`Model answered without the forced tool "${req.schema.name}"`, model, usageOf(resp), resp.stop_reason)
       }
       return { value: toolUse.input, model, usage: usageOf(resp) }
     },

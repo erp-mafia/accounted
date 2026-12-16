@@ -12,7 +12,8 @@ vi.mock('@anthropic-ai/bedrock-sdk', () => {
 })
 
 import { readAiConfig } from '../config'
-import { createAnthropicFamilyService, buildAnthropicDocumentContent } from '../services/anthropic-family'
+import { createAnthropicFamilyService, buildAnthropicDocumentContent, refusesForcedTool, structuredMaxTokens } from '../services/anthropic-family'
+import { StructuredAnswerError } from '../structured-answer-error'
 
 const ENV = ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'ANTHROPIC_API_KEY', 'AI_PROVIDER', 'AI_BASE_URL', 'AI_API_KEY', 'BEDROCK_MODEL_ID', 'AI_EXTRACTION_MODEL', 'AI_MODEL'] as const
 let saved: Record<string, string | undefined> = {}
@@ -272,6 +273,105 @@ describe('generateText / generateStructured', () => {
     await expect(
       svc.generateStructured({ tier: 'cheap', prompt: 'x', maxTokens: 10, schema: { name: 'v', jsonSchema: {} } })
     ).rejects.toThrow(/stop_reason: refusal/)
+  })
+})
+
+describe('generateStructured on a model that refuses a forced tool', () => {
+  const jsonSchema = {
+    type: 'object',
+    properties: { why: { type: 'string', description: 'Kort.' }, choice: { type: 'string', enum: ['a', 'b'] } },
+    required: ['why', 'choice'],
+    additionalProperties: false,
+  }
+  const REQUEST = { tier: 'assistant' as const, system: 'S', prompt: 'Pick', maxTokens: 700, schema: { name: 'pick', description: 'd', jsonSchema } }
+  const serviceOn = (model: string) => {
+    const cfg = readAiConfig()
+    return createAnthropicFamilyService({ ...cfg, models: { assistant: model, heavy: model, extraction: model, cheap: model } })
+  }
+
+  it.each(['claude-sonnet-5', 'claude-haiku-5-5'])('%s, which takes one, is sent the same bytes as before', async (model) => {
+    mockCreate.mockResolvedValueOnce({ content: [{ type: 'tool_use', id: 't1', name: 'pick', input: { why: 'w', choice: 'a' } }], usage: {} })
+    await serviceOn(model).generateStructured(REQUEST)
+    expect(JSON.stringify(mockCreate.mock.calls[0][0])).toBe(
+      `{"model":"eu.anthropic.${model}","max_tokens":700,"system":"S",` +
+        `"tools":[{"name":"pick","description":"d","input_schema":${JSON.stringify(jsonSchema)}}],` +
+        '"tool_choice":{"type":"tool","name":"pick"},"messages":[{"role":"user","content":"Pick"}]}',
+    )
+    expect(mockCreate.mock.calls[0][1]).toBeUndefined()
+  })
+
+  it('asks Sonnet 5.5 for JSON output with thinking off, and Opus 5.5 with room to think, both at low effort', async () => {
+    mockCreate.mockResolvedValue({ stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '', signature: 's' }, { type: 'text', text: '{"why":"w","choice":"b"}' }], usage: { input_tokens: 3, output_tokens: 4 } })
+    const sonnet = await serviceOn('claude-sonnet-5-5').generateStructured(REQUEST)
+    expect(mockCreate.mock.calls[0][0]).toEqual({
+      model: 'eu.anthropic.claude-sonnet-5-5',
+      max_tokens: 700,
+      system: 'S',
+      thinking: { type: 'between_tools' },
+      output_config: { effort: 'low', format: { type: 'json_schema', schema: jsonSchema } },
+      messages: [{ role: 'user', content: 'Pick' }],
+    })
+    expect(sonnet).toMatchObject({ value: { why: 'w', choice: 'b' }, model: 'eu.anthropic.claude-sonnet-5-5', usage: { inputTokens: 3, outputTokens: 4 } })
+
+    await serviceOn('claude-opus-5-5').generateStructured(REQUEST)
+    const opus = mockCreate.mock.calls[1][0]
+    expect(opus).toEqual({
+      model: 'eu.anthropic.claude-opus-5-5',
+      max_tokens: structuredMaxTokens('claude-opus-5-5', 700),
+      system: 'S',
+      output_config: { effort: 'low', format: { type: 'json_schema', schema: jsonSchema } },
+      messages: [{ role: 'user', content: 'Pick' }],
+    })
+    expect(opus.max_tokens).toBeGreaterThan(700)
+  })
+
+  it('takes the effort from the call on either kind of model, and sends none to the others without one', async () => {
+    mockCreate.mockResolvedValue({ content: [{ type: 'text', text: '{}' }, { type: 'tool_use', name: 'pick', input: {} }], usage: {} })
+    await serviceOn('claude-opus-5-5').generateStructured({ ...REQUEST, effort: 'high' })
+    await serviceOn('claude-sonnet-5').generateStructured({ ...REQUEST, effort: 'medium' })
+    await serviceOn('claude-sonnet-5').generateStructured(REQUEST)
+    expect(mockCreate.mock.calls[0][0].output_config.effort).toBe('high')
+    expect(mockCreate.mock.calls[1][0].output_config).toEqual({ effort: 'medium' })
+    expect(mockCreate.mock.calls[2][0]).not.toHaveProperty('output_config')
+  })
+
+  it('sends a schema the API compiles when the caller\'s is wider, a closed choice still closed', async () => {
+    mockCreate.mockResolvedValueOnce({ content: [{ type: 'text', text: '{"picks":[]}' }], usage: {} })
+    const pick = { type: 'object', properties: { id: { type: 'string', enum: ['a', 'b'] }, maxLength: { type: 'integer', minimum: 1 } } }
+    await serviceOn('claude-sonnet-5-5').generateStructured({
+      ...REQUEST,
+      schema: { name: 'picks', jsonSchema: { type: 'object', properties: { picks: { type: 'array', maxItems: 3, items: pick } }, required: ['picks'] } },
+    })
+    expect(mockCreate.mock.calls[0][0].output_config.format.schema).toEqual({
+      type: 'object',
+      properties: {
+        picks: {
+          type: 'array',
+          items: { type: 'object', properties: { id: { type: 'string', enum: ['a', 'b'] }, maxLength: { type: 'integer' } }, additionalProperties: false },
+        },
+      },
+      required: ['picks'],
+      additionalProperties: false,
+    })
+  })
+
+  it.each([
+    ['refusal', [{ type: 'text', text: '{"why":"no' }]],
+    ['max_tokens', [{ type: 'text', text: '{"why":"w","choice":"b"}' }]],
+    ['end_turn', []],
+  ])('a %s answer is an error that says why and what it cost', async (stop_reason, content) => {
+    mockCreate.mockResolvedValueOnce({ stop_reason, content, usage: { input_tokens: 9, output_tokens: 8 } })
+    const err = await serviceOn('claude-opus-5-5').generateStructured(REQUEST).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(StructuredAnswerError)
+    expect(err).toMatchObject({ stopReason: stop_reason, usage: { inputTokens: 9, outputTokens: 8 } })
+    expect((err as Error).message).toContain(`stop_reason: ${stop_reason}`)
+  })
+
+  it('knows the models by their id in either form', () => {
+    for (const id of ['claude-sonnet-5-5', 'eu.anthropic.claude-sonnet-5-5', 'claude-opus-5-5', 'anthropic.claude-opus-5-5', 'claude-fable-5-1', 'claude-fable-5-2', 'claude-mythos-5-2']) expect(refusesForcedTool(id)).toBe(true)
+    for (const id of ['claude-sonnet-5', 'eu.anthropic.claude-sonnet-5', 'claude-haiku-5-5', 'claude-opus-5', 'claude-fable-5', 'claude-sonnet-4-5', 'claude-opus-4-8']) expect(refusesForcedTool(id)).toBe(false)
+    expect(structuredMaxTokens('eu.anthropic.claude-sonnet-5-5', 700)).toBe(700)
+    expect(structuredMaxTokens('claude-sonnet-5', 700)).toBe(700)
   })
 })
 

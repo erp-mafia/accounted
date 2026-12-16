@@ -185,10 +185,18 @@ export interface GenerateStructuredRequest {
      * then stay inside the structured-outputs subset (additionalProperties
      * false on every object, no minimum/maximum or length constraints), or
      * the request is refused. The OpenAI-compatible service ignores it and
-     * follows AI_STRICT_JSON.
+     * follows AI_STRICT_JSON. A model that refuses a forced tool
+     * (Sonnet 5.5, Opus 5.5) is always asked for JSON that follows the schema.
      */
     strict?: boolean
   }
+  /**
+   * Reasoning depth on the Anthropic family (output_config.effort). Absent
+   * leaves the request exactly as it was, except on a model that refuses a
+   * forced tool (Sonnet 5.5, Opus 5.5), which then answers at 'low'. Ignored
+   * by the other backends.
+   */
+  effort?: AiEffort
   /**
    * Ends the call when it fires: the request is aborted and not retried. A
    * caller that sets none gets the service's own limit (lib/ai/call-limit.ts).
