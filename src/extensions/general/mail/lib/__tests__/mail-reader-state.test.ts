@@ -155,6 +155,7 @@ describe('recordReadFailure', () => {
       nextReadAt: Date.parse('2026-12-17T12:00:00Z'),
       failures: {},
       newestFiledAt: null,
+      pageFiled: ['g1'],
       onlyForGrant: 'enc-m1',
     })
     expect(calls[0].ops).toEqual([
@@ -166,6 +167,7 @@ describe('recordReadFailure', () => {
           reader_next_read_at: '2026-12-17T12:00:00.000Z',
           reader_failures: {},
           reader_newest_filed_at: null,
+          reader_page_filed: ['g1'],
         },
       ],
       ['eq', 'id', 'm1'],

@@ -6,7 +6,9 @@
 -- only; an enabled row adds a company, as for every other key.
 --
 -- Redefines the key CHECK with the keys src/lib/company-features/registry.ts
--- names; tests/pg/company-features.pg.test.ts keeps the two lists equal.
+-- names: every key of the latest redefinition (20261216201000, which added
+-- att_gora_list) and mail_reader. tests/pg/company-features.pg.test.ts keeps
+-- the two lists equal.
 -- The table is read only by the server's service role, once a minute, so the
 -- brief lock the constraint swap takes is waited for at most 5 s.
 
@@ -29,6 +31,7 @@ ALTER TABLE public.company_features
     'support_assistant',
     'inkorg_v2',
     'booking_screen',
+    'att_gora_list',
     'booking_precedent',
     'salary_extra_runs',
     'autogiro',
