@@ -762,10 +762,11 @@ describe('processInboundMessage (media intake)', () => {
       expect(lastUpdate(findCalls)).toMatchObject({ processing_status: 'skipped', error_message: 'Duplicate document (sha256)', inbox_item_id: null })
     })
 
-    it('says Dokument or Inkommande as the place reads, and no date when the earlier copy was a verifikat file', async () => {
+    it('names the places the rest of the chat names (Inkommande, Arkiv), and no date when the earlier copy was a verifikat file', async () => {
       expect(botCopy('sv').m4Duplicate({ date: '3 nov. 2026', place: { kind: 'document', voucher: null, href: null } })).toBe(
-        'Den finns redan: den kom in 3 nov. 2026 och ligger i Dokument.',
+        'Den finns redan: den kom in 3 nov. 2026 och ligger i Arkiv.',
       )
+      expect(botCopy('en').m4Duplicate({ date: null, place: { kind: 'document', voucher: null, href: null } })).toBe('Already here, and it is in Arkiv.')
       expect(botCopy('sv').m4Duplicate({ date: null, place: { kind: 'inbox', voucher: null, href: null } })).toBe('Den finns redan och ligger i Inkommande.')
 
       // Filed onto the verifikat that already holds it: booked at birth, this message's item, the same answer.

@@ -176,15 +176,20 @@ export async function answerSavedMailUpload(ctx: ExtensionContext, file: File): 
  */
 export async function answerSavedMailFromStorage(ctx: ExtensionContext, uploadId: string, fileName: string): Promise<NextResponse> {
   const bytes = await readPendingDocumentUpload(ctx.companyId, ctx.userId, uploadId, fileName)
-  // The browser's size was its own report: the stored object is measured again.
-  const answer = bytes.byteLength > MAX_RAW_EMAIL_BYTES ? savedMailTooLargeResponse(ctx) : await answerSavedMail(ctx, bytes, fileName)
-  // Whatever the answer, the object goes: sending again (after a minute's wait, or a failure) puts the file up anew.
   try {
-    await removePendingDocumentUpload(ctx.companyId, ctx.userId, uploadId, fileName)
-  } catch (error) {
-    ctx.log.warn('[invoice-inbox/upload/complete] Pending saved mail not removed', { reason: error instanceof Error ? error.message : String(error) })
+    // The browser's size was its own report: the stored object is measured again.
+    if (bytes.byteLength > MAX_RAW_EMAIL_BYTES) return savedMailTooLargeResponse(ctx)
+    return await answerSavedMail(ctx, bytes, fileName)
+  } finally {
+    // Whatever the answer, a throw included, the object goes: sending again
+    // (after a minute's wait, or a failure) puts the file up anew, and the
+    // same mail sent again files nothing twice (its key is its content).
+    try {
+      await removePendingDocumentUpload(ctx.companyId, ctx.userId, uploadId, fileName)
+    } catch (error) {
+      ctx.log.warn('[invoice-inbox/upload/complete] Pending saved mail not removed', { reason: error instanceof Error ? error.message : String(error) })
+    }
   }
-  return answer
 }
 
 /** A saved mail's bytes filed through fileReceivedMail as the person's upload, with the answer for the browser. */

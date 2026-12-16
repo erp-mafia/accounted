@@ -493,7 +493,7 @@ describe('a saved mail (.eml) over the platform body limit, through the signed u
     const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(res)
 
     expect(status).toBe(200)
-    expect(body.data).toEqual({ inbox_item_id: 'inbox-1', inbox_item_ids: ['inbox-1'], pending_operation_ids: [], nothing_to_file: false, truncated: 0 })
+    expect(body.data).toEqual({ inbox_item_id: 'inbox-1', inbox_item_ids: ['inbox-1'], pending_operation_ids: [], nothing_to_file: false, already_had: false, truncated: 0 })
     expect(readPendingDocumentUpload).toHaveBeenCalledWith('company-1', 'user-1', UPLOAD_ID, 'kvitto.eml')
     expect(fileReceivedMail).toHaveBeenCalledWith(
       mock.supabase,
@@ -522,6 +522,19 @@ describe('a saved mail (.eml) over the platform body limit, through the signed u
     expect(body.error.code).toBe('INBOX_UPLOAD_TOO_LARGE')
     expect(fileReceivedMail).not.toHaveBeenCalled()
     expect(removePendingDocumentUpload).toHaveBeenCalledTimes(1)
+  })
+
+  it('removes the pending object even when filing throws', async () => {
+    vi.mocked(readPendingDocumentUpload).mockResolvedValueOnce(emlBytes())
+    vi.mocked(fileReceivedMail).mockRejectedValueOnce(new Error('database unavailable'))
+    const mock = createQueuedMockSupabase()
+
+    const res = await completeRoute.handler(
+      createMockRequest('/upload/complete', { method: 'POST', body: completeBody({ file_name: 'kvitto.eml', mime_type: 'message/rfc822' }) }),
+      buildCtx(mock.supabase),
+    )
+    expect(res.status).toBeGreaterThanOrEqual(500)
+    expect(removePendingDocumentUpload).toHaveBeenCalledWith('company-1', 'user-1', UPLOAD_ID, 'kvitto.eml')
   })
 
   it('maps a pending object that is gone to 404 in Swedish', async () => {

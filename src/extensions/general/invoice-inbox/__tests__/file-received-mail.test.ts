@@ -583,6 +583,65 @@ describe('fileReceivedMail: a forwarded mail of many parts, per door', () => {
     expect(result).toMatchObject({ filings: [{ truncated: 1 }] })
   })
 
+  it('files every receipt of a batch forwarded as attachments, each with its inline logos, and reports nothing dropped', async () => {
+    // A receipt mail forwarded as an attachment: its HTML shows 12 logos by content id, and the receipt is a PDF.
+    function receiptForward(n: number): ArrayBuffer {
+      const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString('base64')
+      const lines = [
+        'From: Butiken <no-reply@butik.example>',
+        `Subject: Kvitto ${n}`,
+        'MIME-Version: 1.0',
+        'Content-Type: multipart/mixed; boundary="OUTER"',
+        '',
+        '--OUTER',
+        'Content-Type: multipart/related; boundary="REL"',
+        '',
+        '--REL',
+        'Content-Type: text/html; charset=utf-8',
+        '',
+        `<p>Kvitto ${n}</p>` + Array.from({ length: 12 }, (_, i) => `<img src="cid:logo${i}@butik">`).join(''),
+      ]
+      for (let i = 0; i < 12; i++) {
+        lines.push('--REL', 'Content-Type: image/png', 'Content-Transfer-Encoding: base64', `Content-ID: <logo${i}@butik>`, `Content-Disposition: inline; filename="logo${i}.png"`, '', png)
+      }
+      lines.push(
+        '--REL--',
+        '--OUTER',
+        `Content-Type: application/pdf; name="kvitto-${n}.pdf"`,
+        'Content-Transfer-Encoding: base64',
+        `Content-Disposition: attachment; filename="kvitto-${n}.pdf"`,
+        '',
+        Buffer.from(`%PDF-1.4 kvitto ${n}`).toString('base64'),
+        '--OUTER--',
+        '',
+      )
+      return new TextEncoder().encode(lines.join('\r\n')).buffer as ArrayBuffer
+    }
+    const batch = Array.from({ length: 8 }, (_, n) =>
+      part({
+        id: `fwd-${n}`,
+        filename: `kvitto-${n}.eml`,
+        contentType: 'message/rfc822',
+        download: vi.fn(async () => ({ filename: `kvitto-${n}.eml`, contentType: 'message/rfc822', buffer: receiptForward(n) })),
+      }),
+    )
+
+    for (const door of [RESEND_DOOR, DOOR]) {
+      vi.mocked(uploadAndExtract).mockClear()
+      vi.mocked(appendProcessingHistory).mockClear()
+      const result = await fileReceivedMail(
+        db().client,
+        input({ door, dedupeKey: door === RESEND_DOOR ? 'em_1' : MESSAGE_ID, mail: mail({ attachments: batch }) }),
+      )
+
+      // 8 x 12 logos is past the parts the history names: none of them costs a receipt.
+      const files = vi.mocked(uploadAndExtract).mock.calls.map((call) => call[3].name)
+      expect(files).toEqual(Array.from({ length: 8 }, (_, n) => `kvitto-${n}.pdf`))
+      expect(historyEvents('AttachmentsTruncated')).toEqual([])
+      expect(result.handedBack === false && result.filings[0]).not.toHaveProperty('truncated')
+    }
+  })
+
   it("counts a forwarded mail's parts against the caps at the intake address too, and records the rest for its Inkorg line", async () => {
     const { client } = db()
     const result = await fileReceivedMail(client, input({ door: RESEND_DOOR, dedupeKey: 'em_1', mail: mail({ attachments: [forwarded(30)] }) }))
@@ -646,16 +705,25 @@ describe('fileReceivedMail: one mail whose body is the receipt, through two door
    * The body another door filed: answered only to a read by the mail's
    * Message-ID (in any of its stored forms), never to this door's own key.
    */
-  function dbWithOtherDoorsBody(storedMessageId = '<m1@supplier.example>') {
+  function dbWithOtherDoorsBody(
+    storedMessageId = '<m1@supplier.example>',
+    { storedFrom = 'Leverantoren <billing@supplier.example>', alreadyRecorded = false } = {},
+  ) {
     const items: TableMockResolver = (calls) => {
       const byMessageId = calls.find((c) => c.method === 'in' && c.args[0] === 'raw_email_payload->>messageId')
       if (byMessageId) {
-        return { data: (byMessageId.args[1] as string[]).includes(storedMessageId) ? [{ id: EXISTING_ITEM, document_id: EARLIER_DOC }] : [] }
+        return {
+          data: (byMessageId.args[1] as string[]).includes(storedMessageId)
+            ? [{ id: EXISTING_ITEM, document_id: EARLIER_DOC, email_from: storedFrom }]
+            : [],
+        }
       }
       if (calls.some((c) => c.method === 'is')) return { data: [] }
       return { data: null }
     }
-    const mock = createTableMockSupabase({ invoice_inbox_items: items, arrivals: { data: null }, arrival_outputs: { data: null } })
+    // This door's key has recorded the repeat already (a redelivery), or not.
+    const history: TableMockResolver = () => ({ data: alreadyRecorded ? [{ event_id: 'ev-1' }] : [] })
+    const mock = createTableMockSupabase({ invoice_inbox_items: items, processing_history: history, arrivals: { data: null }, arrival_outputs: { data: null } })
     return { ...mock, client: mock.supabase as unknown as SupabaseClient }
   }
 
@@ -690,6 +758,24 @@ describe('fileReceivedMail: one mail whose body is the receipt, through two door
     expect(upload).toMatchObject({ filings: [{ reason: 'email_body_duplicate' }] })
     expect(uploadAndExtract).not.toHaveBeenCalled()
     expect(historyEvents('DocumentDuplicateSkipped')[1]).toMatchObject({ payload: { channel: 'upload' }, actor: { type: 'user', id: 'person-1' } })
+  })
+
+  it('files its own body when the same Message-ID came from another sender: a Message-ID alone is the sender\'s word', async () => {
+    const { client } = dbWithOtherDoorsBody('<m1@supplier.example>', { storedFrom: 'someone@elsewhere.example' })
+    expect(await fileReceivedMail(client, input({ mail: bodyMail() }))).toMatchObject({ filings: [{ processed: 1, reason: 'email_body' }] })
+    expect(uploadAndExtract).toHaveBeenCalledTimes(1)
+    expect(historyEvents('DocumentDuplicateSkipped')).toEqual([])
+  })
+
+  it('records the repeat once per door key: the same door delivering the mail again adds nothing', async () => {
+    const { client, findCalls } = dbWithOtherDoorsBody('<m1@supplier.example>', { alreadyRecorded: true })
+    const result = await fileReceivedMail(client, input({ mail: bodyMail() }))
+
+    expect(result).toMatchObject({ filings: [{ reason: 'email_body_duplicate', inbox_item_id: EXISTING_ITEM }] })
+    expect(historyEvents('DocumentDuplicateSkipped')).toEqual([])
+    expect(findCalls('processing_history', 'eq')).toEqual(
+      expect.arrayContaining([['event_type', 'DocumentDuplicateSkipped'], ['correlation_id', KEY], ['payload->>inbox_item_id', EXISTING_ITEM]]),
+    )
   })
 
   it("files the body when no door has this mail's Message-ID yet, and keys by the door alone for a mail without one", async () => {

@@ -21,6 +21,7 @@
 import {
   messageIdForms,
   receivedMailKey,
+  senderAddressKey,
   receivedMailKeyProblem,
   type FileReceivedMail,
   type FileReceivedMailInput,
@@ -356,15 +357,17 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
     // mail-client note next to signature images, a render or upload
     // failure): the caller decides what stays behind then.
     // The body item another door filed for this mail in this company: one
-    // with no attachment id, a document, and the mail's Message-ID. Null for
-    // a mail without one, or when no other door has filed it. Fails closed,
-    // as the door's own lookup does.
+    // with no attachment id, a document, the mail's Message-ID and the same
+    // sender (a Message-ID alone is the sender's word). Null for a mail
+    // without either, or when no other door has filed it. Fails closed, as
+    // the door's own lookup does.
     const readBodyOfSameMail = async (): Promise<{ id: string; document_id: string } | null> => {
       const forms = messageIdForms(messageId)
-      if (forms.length === 0) return null
+      const sender = senderAddressKey(from)
+      if (forms.length === 0 || !sender) return null
       const { data, error } = await supabase
         .from('invoice_inbox_items')
-        .select('id, document_id')
+        .select('id, document_id, email_from')
         .eq('company_id', companyId)
         .is('resend_attachment_id', null)
         .neq('resend_email_id', dedupeKey)
@@ -372,15 +375,28 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         .not('document_id', 'is', null)
         .in('raw_email_payload->>messageId', forms)
         .order('created_at', { ascending: true })
-        .limit(1)
+        .limit(5)
       if (error) throw new Error(`Body dedupe lookup across doors failed: ${error.message}`)
-      return (data as Array<{ id: string; document_id: string }> | null)?.[0] ?? null
+      const rows = (data as Array<{ id: string; document_id: string; email_from: string | null }> | null) ?? []
+      const same = rows.find((row) => senderAddressKey(row.email_from) === sender)
+      return same ? { id: same.id, document_id: same.document_id } : null
     }
 
     // The mail's body joined the copy another door filed: recorded as every
     // door records a file that came in again (DocumentDuplicateSkipped,
-    // which Gjort lists), under this door's name.
+    // which Gjort lists), under this door's name, once per door key: this
+    // door delivering the mail again files nothing and is no new repeat.
     const recordBodyRepeat = async (earlier: { id: string; document_id: string }) => {
+      const { data: recorded, error: recordedError } = await supabase
+        .from('processing_history')
+        .select('event_id')
+        .eq('company_id', companyId)
+        .eq('event_type', 'DocumentDuplicateSkipped')
+        .eq('correlation_id', dedupeKey)
+        .eq('payload->>inbox_item_id', earlier.id)
+        .limit(1)
+      // A failed read records it again: a repeat listed twice beats one not recorded.
+      if (!recordedError && ((recorded as unknown[] | null) ?? []).length > 0) return
       try {
         await appendProcessingHistory({
           companyId,
@@ -656,11 +672,11 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
       (att) => !isTextAlternative(att.contentType, att.filename) && !isMailMachineryPart(att.contentType),
     )
 
-    // What is left of the mail's caps for a forwarded mail's parts: parts
-    // looked at, and documents among them. Only
-    // a part that can become a document counts as one: not a forwarded
-    // mail's wrapper (its parts are counted as they are met), a text
-    // alternative or a part a mail carries for its own sake.
+    // What is left of the mail's caps for a forwarded mail's parts: the
+    // documents, and the parts the history names. Only a part that can
+    // become a document counts as one: not a forwarded mail's wrapper (its
+    // parts are counted as they are met), a text alternative or a part a
+    // mail carries for its own sake.
     let forwardedPartsLeft = MAX_PARTS_PER_EMAIL - attachments.length
     let forwardedDocumentsLeft =
       MAX_ATTACHMENTS_PER_EMAIL -
@@ -760,9 +776,14 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
               !isMailMachineryPart(inner.contentType),
           )
           // The forwarded mail is classified whole first (body-only or
-          // not, which parts can become documents), then each part takes
-          // what is left of the mail's caps; one past them is left unread
-          // and counted. Every part keeps its position, and so its key.
+          // not, which parts can become documents). Only a part that can
+          // become a document takes from the mail's documents: one past
+          // them is left unread and counted. A part that is no document
+          // (an inline logo, a text alternative) is never a file and never
+          // costs one: it takes from the parts the mail's history names
+          // while any are left, and past them is left out uncounted. A
+          // batch of forwarded receipts, each with its logos, files every
+          // receipt. Every part keeps its position, and so its key.
           const innerDropped = innerAttachments.map(() => false)
           const bodyOnly = innerSignatureCount === innerAttachments.length
           for (let i = 0; i < innerAttachments.length; i++) {
@@ -772,15 +793,20 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
               !innerIsSignature[i] &&
               !(innerHasNonTextPart && isTextAlternative(inner.contentType, inner.filename)) &&
               !(innerHasDocumentPart && isMailMachineryPart(inner.contentType))
-            if (forwardedPartsLeft <= 0 || (document && forwardedDocumentsLeft <= 0)) {
+            if (document) {
+              if (forwardedDocumentsLeft <= 0) {
+                innerDropped[i] = true
+                forwardedDropped += 1
+                continue
+              }
+              forwardedDocumentsLeft -= 1
+            } else if (forwardedPartsLeft <= 0) {
               innerDropped[i] = true
-              continue
+            } else {
+              forwardedPartsLeft -= 1
             }
-            forwardedPartsLeft -= 1
-            if (document) forwardedDocumentsLeft -= 1
           }
           forwardedTotal += innerAttachments.length
-          forwardedDropped += innerDropped.filter(Boolean).length
           // A body-only forward becomes one document: its body.
           if (bodyOnly) {
             if (forwardedDocumentsLeft <= 0) {

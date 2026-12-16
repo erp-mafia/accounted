@@ -56,6 +56,19 @@ function invoiceKey(item: SameInvoiceItem): { key: string; date: string | null }
   return { key: JSON.stringify([supplier, number]), date: ISO_DATE_RE.test(raw) ? raw : null }
 }
 
+/**
+ * True when two readings are one supplier invoice by this rule: both read as
+ * supplier invoices with the same supplier and number, and no two read dates
+ * that disagree. A credit note, a receipt or a reading without either is
+ * never the same invoice as anything.
+ */
+export function readsAsSameInvoice(a: unknown, b: unknown): boolean {
+  const left = invoiceKey({ id: 'a', extracted_data: a } as SameInvoiceItem)
+  const right = invoiceKey({ id: 'b', extracted_data: b } as SameInvoiceItem)
+  if (!left || !right || left.key !== right.key) return false
+  return !left.date || !right.date || left.date === right.date
+}
+
 /** Still waiting in the inbox: the items a person or an agent is about to act on. */
 function open(item: SameInvoiceItem): boolean {
   if (item.routed_to_arkiv_at) return false

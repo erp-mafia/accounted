@@ -279,6 +279,18 @@ export function messageIdForms(raw: string | null | undefined): string[] {
   return [bare, `<${bare}>`]
 }
 
+/**
+ * A mail's sender as one key across doors: the address, lowercased, without
+ * the display name a door may keep with it ("Butiken <kvitto@butik.se>" and
+ * "kvitto@butik.se" are one sender). Null when no address can be read.
+ */
+export function senderAddressKey(from: string | null | undefined): string | null {
+  const text = (from ?? '').trim()
+  const bracketed = /<([^<>]+)>\s*$/.exec(text)
+  const address = (bracketed ? bracketed[1] : text).trim().toLowerCase()
+  return /^[^\s@]+@[^\s@]+$/.test(address) ? address : null
+}
+
 /** A door prefix, as receivedMailKey writes one. */
 const DOOR_PREFIX = /^[a-z_]+:/
 

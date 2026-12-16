@@ -159,7 +159,8 @@ const SV = {
     '*Mottaget.* Det ligger i Inkommande men lästes inte av automatiskt, så fyll i belopp och datum i appen när du bokför det.',
 
   // One short line: when the earlier copy came in and where it is now, the
-  // upload's answer in the chat's words. The page names are the app's own.
+  // upload's answer in the chat's words: the same two places every other
+  // message of the chat names (Inkommande, Arkiv).
   m4Duplicate: ({ date, place }: DuplicateCopyArgs) => {
     const where =
       place.kind === 'voucher' && place.voucher
@@ -169,7 +170,7 @@ const SV = {
           : place.kind === 'voucher' || place.kind === 'booked'
             ? 'är bokförd'
             : place.kind === 'document'
-              ? 'ligger i Dokument'
+              ? 'ligger i Arkiv'
               : 'ligger i Inkommande'
     return date ? `Den finns redan: den kom in ${date} och ${where}.` : `Den finns redan och ${where}.`
   },
@@ -421,8 +422,8 @@ const EN: typeof SV = {
           : place.kind === 'voucher' || place.kind === 'booked'
             ? 'is booked'
             : place.kind === 'document'
-              ? 'is in Documents'
-              : 'is in Incoming'
+              ? 'is in Arkiv'
+              : 'is in Inkommande'
     return date ? `Already here: it came in on ${date} and ${where}.` : `Already here, and it ${where}.`
   },
 
