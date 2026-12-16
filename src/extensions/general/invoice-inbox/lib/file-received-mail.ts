@@ -145,6 +145,10 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
   // its own, its mails could pass for another door's redeliveries.
   const keyProblem = receivedMailKeyProblem(door.arrivalSource, mailId)
   if (keyProblem) throw new Error(`fileReceivedMail: ${keyProblem}`)
+  // Only a person's upload pays its quota before the mail is read.
+  if (input.quotaAlreadyCharged && door.arrivalSource !== 'upload') {
+    throw new Error('fileReceivedMail: only the upload door may have charged its quota already')
+  }
   // The key in the columns doors share (resend_email_id, the history's
   // correlation id); the arrival keeps the door's own id.
   const dedupeKey = receivedMailKey(door.arrivalSource, mailId)
@@ -233,6 +237,11 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
   // its increment back, so a redelivery spends no budget.
   const limits = new Map<string, InboxLimitResult>()
   for (const target of targets) {
+    // An upload charged once already, before its file was read.
+    if (input.quotaAlreadyCharged) {
+      limits.set(target.companyId, { ok: true })
+      continue
+    }
     limits.set(target.companyId, await checkInboxUploadRateLimit(supabase, target.companyId))
   }
   // Over the minute cap, a mail the door can have delivered again goes

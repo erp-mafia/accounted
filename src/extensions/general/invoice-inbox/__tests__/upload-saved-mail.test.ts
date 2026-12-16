@@ -15,6 +15,11 @@ vi.mock('@/extensions/general/invoice-inbox/lib/upload-and-extract', async (impo
 })
 vi.mock('@/lib/rate-limits/inbox', () => ({ checkInboxUploadRateLimit: vi.fn() }))
 vi.mock('@/lib/processing-history/append', () => ({ appendProcessingHistory: vi.fn().mockResolvedValue('event-id') }))
+// The real parser, watched: a refused request must not reach it.
+vi.mock('mailparser', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('mailparser')>()
+  return { ...actual, simpleParser: vi.fn(actual.simpleParser) }
+})
 // The SIE import's mail module is real: an uploaded mail must never reach its proposal.
 
 import { invoiceInboxExtension } from '@/extensions/general/invoice-inbox'
@@ -22,6 +27,7 @@ import { uploadAndExtract, MAX_FILE_SIZE } from '@/extensions/general/invoice-in
 import { MAX_RAW_EMAIL_BYTES } from '@/extensions/general/invoice-inbox/lib/inbound-arrival'
 import { checkInboxUploadRateLimit } from '@/lib/rate-limits/inbox'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
+import { simpleParser } from 'mailparser'
 
 const route = testRoutes(invoiceInboxExtension).find((r) => r.method === 'POST' && r.path === '/upload')!
 
@@ -127,8 +133,9 @@ describe('POST /upload with a saved mail (.eml)', () => {
 
     expect(status).toBe(200)
     expect(body.data).toEqual({ inbox_item_id: ITEM, inbox_item_ids: [ITEM], pending_operation_ids: [], nothing_to_file: false, truncated: 0 })
-    // One mail, one charge against the company's quota.
+    // One request, one charge against the company's quota: the route's, before the file was read.
     expect(checkInboxUploadRateLimit).toHaveBeenCalledTimes(1)
+    expect(simpleParser).toHaveBeenCalled()
     expect(uploadAndExtract).toHaveBeenCalledTimes(1)
     const [, userId, companyId, file, source, meta, matched, options] = vi.mocked(uploadAndExtract).mock.calls[0]
     expect([userId, companyId, file.name, file.type, source, matched]).toEqual([PERSON, COMPANY, 'faktura.pdf', 'application/pdf', 'upload', null])
@@ -230,7 +237,7 @@ describe('POST /upload with a saved mail (.eml)', () => {
     expect(received?.payload).toMatchObject({ attachments: [{ id: '0', outcome: 'rejected', reason: 'sie_refused' }] })
   })
 
-  it('answers the day quota with when it takes mail again', async () => {
+  it('answers the day quota with when it takes mail again, before reading the mail', async () => {
     vi.mocked(checkInboxUploadRateLimit)
       .mockResolvedValueOnce({ ok: false, scope: 'day', retryAfterSec: 3600 })
     const mock = db()
@@ -239,6 +246,7 @@ describe('POST /upload with a saved mail (.eml)', () => {
     expect(response.status).toBe(429)
     expect(response.headers.get('Retry-After')).toBe('3600')
     expect(await response.json()).toMatchObject({ error: { code: 'RATE_LIMITED' }, retry_after: 3600 })
+    expect(simpleParser).not.toHaveBeenCalled()
   })
 
   it('says how many parts a mail with too many went unread', async () => {
@@ -268,12 +276,14 @@ describe('POST /upload with a saved mail (.eml)', () => {
   })
 
   it('hands the mail back over the minute quota as a 429 the browser waits out', async () => {
-    // The mail's own count, the only one, is over.
+    // Refused before the form or the mail is read: an over-quota request costs no parsing.
     vi.mocked(checkInboxUploadRateLimit).mockResolvedValueOnce({ ok: false, scope: 'minute', retryAfterSec: 12 })
     const { status, body } = await upload(eml({ text: RECEIPT_TEXT }))
 
     expect(status).toBe(429)
     expect(body.error?.code).toBe('RATE_LIMITED')
+    expect(simpleParser).not.toHaveBeenCalled()
     expect(uploadAndExtract).not.toHaveBeenCalled()
+    expect(checkInboxUploadRateLimit).toHaveBeenCalledTimes(1)
   })
 })

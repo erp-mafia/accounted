@@ -137,7 +137,7 @@ export function savedMailAnswer(filing: ReceivedMailFiling) {
 /**
  * POST /upload with a saved mail. The size limit is the intake address's for
  * a whole mail; each part then meets the inbox's own (fileReceivedMail). The
- * quota is charged once, by fileReceivedMail, as for any mail.
+ * route charged the quota before reading the file, once for the request.
  */
 export async function answerSavedMailUpload(ctx: ExtensionContext, file: File): Promise<NextResponse> {
   const megabytes = MAX_RAW_EMAIL_BYTES / 1024 / 1024
@@ -169,6 +169,8 @@ export async function answerSavedMailUpload(ctx: ExtensionContext, file: File): 
       targets: [
         { companyId: ctx.companyId, userId: ctx.userId, inboxId: null, tags: [], unknownTagCount: 0, kindHint: null, tagConflict: false },
       ],
+      // POST /upload charged this request before reading the file.
+      quotaAlreadyCharged: true,
       // The person's browser sends it again after a minute quota's wait.
       mayHandBack: () => true,
       // As the dashboard's own upload: the answer does not wait for every

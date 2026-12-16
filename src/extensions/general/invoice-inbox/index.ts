@@ -302,21 +302,21 @@ export const invoiceInboxExtension: Extension = {
       method: 'POST',
       path: '/upload',
       handler: async (request: Request, ctx: ExtensionContext) => {
-        const formData = await request.formData().catch(() => null) // unreadable multipart has no file: the 400 below
-        const file = formData?.get('file') as File | null
-
-        // A saved mail (.eml) is filed as the mail it is, through the mail
-        // doors' function, as the person's own upload (lib/saved-mail.ts),
-        // which counts it against the quota once, as a mail.
-        if (file && isSavedMailFile(file)) return answerSavedMailUpload(ctx, file)
-
         // Per-company rate limit (30/min, 500/day). Defense against script
         // floods and compromised sessions; never hit by real users in normal
-        // monthly receipt-clearing.
+        // monthly receipt-clearing. Checked before the body is read, so a
+        // refused request costs no parsing.
         const limit = await checkInboxUploadRateLimit(ctx.supabase, ctx.companyId)
         if (!limit.ok) return uploadRateLimitedResponse(limit)
 
+        const formData = await request.formData().catch(() => null) // unreadable multipart has no file: the 400 below
+        const file = formData?.get('file') as File | null
+
         if (!file) return errorResponseFromCode('INBOX_UPLOAD_NO_FILE', ctx.log)
+        // A saved mail (.eml) is filed as the mail it is, through the mail
+        // doors' function, as the person's own upload (lib/saved-mail.ts),
+        // which is told this request has paid its quota above.
+        if (isSavedMailFile(file)) return answerSavedMailUpload(ctx, file)
         if (file.size > MAX_FILE_SIZE) {
           return errorResponseFromCode('INBOX_UPLOAD_TOO_LARGE', ctx.log, {
             messageSv: `Filen är för stor. Maxstorlek är ${MAX_FILE_SIZE / 1024 / 1024} MB.`,

@@ -181,6 +181,13 @@ export interface FileReceivedMailInput {
    * read before the function returns (the intake address).
    */
   deferExtraction?: boolean
+  /**
+   * A person's upload only (the upload door): the request was already
+   * charged against the company's inbox quota before its file was read, so
+   * the function charges it no second time. Never derived from the mail;
+   * refused for any other door.
+   */
+  quotaAlreadyCharged?: boolean
 }
 
 /** What became of one part, for the mail's history event (codes only). */

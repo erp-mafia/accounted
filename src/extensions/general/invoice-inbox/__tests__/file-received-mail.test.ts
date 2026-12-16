@@ -593,7 +593,18 @@ describe('fileReceivedMail: a forwarded mail of many parts, per door', () => {
 })
 
 describe('fileReceivedMail: what a door asks of the pipeline and the quota', () => {
-  it('defers the reading of every document when the door asks', async () => {
+  it("charges no quota for a person's upload the route already charged, and refuses that for any other door", async () => {
+    const upload: ReceivedMailDoor = { arrivalSource: 'upload', fetchedBy: { type: 'user', user_id: 'person-1' }, historyActor: { type: 'user', id: 'person-1' } }
+    await fileReceivedMail(db().client, input({ door: upload, dedupeKey: 'abc', quotaAlreadyCharged: true }))
+    expect(checkInboxUploadRateLimit).not.toHaveBeenCalled()
+    expect(uploadAndExtract).toHaveBeenCalledTimes(1)
+
+    const { client, tables } = db()
+    await expect(fileReceivedMail(client, input({ quotaAlreadyCharged: true }))).rejects.toThrow(/upload door/)
+    expect(tables()).toEqual([])
+  })
+
+    it('defers the reading of every document when the door asks', async () => {
     const { client } = db()
     await fileReceivedMail(client, input({ deferExtraction: true }))
     expect(vi.mocked(uploadAndExtract).mock.calls[0][7]).toEqual({
