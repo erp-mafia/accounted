@@ -7,11 +7,17 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { ArrowTrendingUpIcon, CalendarIcon, ExclamationTriangleIcon, UsersIcon, type Icon as AppIcon } from '@/components/icons'
 import { SupportLink } from '@/components/ui/support-link'
+import { BrandLogos, type BrandLogo } from '@/components/ui/brand-logos'
 
 type StateTone = 'empty' | 'done' | 'error'
 
 interface EmptyStateProps {
   icon?: AppIcon
+  /**
+   * A block that asks to connect something shows that thing's logos (the
+   * banks, the shop platforms) in place of the icon.
+   */
+  logos?: readonly BrandLogo[]
   /**
    * Usually static i18n strings. The empty state is data-ph-unmask chrome in
    * session replays, so a title or description carrying user data (e.g. an
@@ -48,11 +54,12 @@ const TONE_ICON_CLASS: Record<StateTone, string> = {
  * first row when there is nothing to list, everything is done, or the page
  * could not load. The shell, title bar and toolbar stay where they are. One
  * sentence as the title, at most one more sentence, at most one primary and
- * one quiet link; a 20px line icon or none. Centered in the space the rows
- * would fill (product call 2026-11-02).
+ * one quiet link; a 20px line icon, the logos of what it asks to connect, or
+ * none. Centered in the space the rows would fill (product call 2026-11-02).
  */
 export function EmptyState({
   icon: Icon,
+  logos,
   title,
   description,
   actionLabel,
@@ -75,7 +82,11 @@ export function EmptyState({
       role={tone === 'error' ? 'alert' : undefined}
       className={cn('mx-auto flex max-w-[560px] flex-col items-center gap-1 pb-2 pt-10 text-center animate-rise', className)}
     >
-      {Icon && <Icon aria-hidden="true" className={cn('mb-2 h-5 w-5', TONE_ICON_CLASS[tone])} />}
+      {logos && logos.length > 0 ? (
+        <BrandLogos logos={logos} className="mb-4" />
+      ) : (
+        Icon && <Icon aria-hidden="true" className={cn('mb-2 h-5 w-5', TONE_ICON_CLASS[tone])} />
+      )}
       <h2 className="text-[15px] font-medium leading-[22px] text-strong">{title}</h2>
       {description && <div className="text-[13px] text-muted-foreground text-balance">{description}</div>}
 

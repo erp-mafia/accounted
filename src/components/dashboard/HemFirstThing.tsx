@@ -7,10 +7,12 @@ import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useBankConnectFlow, type BankConnectFlow } from '@/components/bank-feed/use-bank-connect-flow'
 import { useOpenPaymentsAvailability } from '@/components/bank-feed/use-open-payments-availability'
+import { BrandLogos } from '@/components/ui/brand-logos'
 import { Button } from '@/components/ui/button'
 import { DrawnCheck } from '@/components/ui/done-chip'
 import { useBookingScreenEnabled } from '@/contexts/CompanyContext'
 import { toBookDoor } from '@/lib/bookkeeping/to-book'
+import { BIG_BANK_LOGOS } from '@/lib/cash-accounts/bank-logos'
 import {
   AI_CLIENTS,
   aiPrefilledChatLink,
@@ -183,6 +185,9 @@ export function HemFirstThing({
           ))}
         </ul>
       )}
+
+      {/* What the block asks to connect, by its logos: the person sees their bank before pressing. */}
+      {kind === 'connect_bank' && <BrandLogos logos={BIG_BANK_LOGOS} className="mb-6" />}
 
       {/* Said only until what the answers lead to is on the page: the prepared bookings then say it themselves. */}
       {readingAnswers && kind !== 'approve_proposals' && (

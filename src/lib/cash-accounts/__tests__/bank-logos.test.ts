@@ -1,7 +1,7 @@
-import { readdirSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, expect } from 'vitest'
-import { bankLogoUrl } from '../bank-logos'
+import { BIG_BANK_LOGOS, bankLogoUrl } from '../bank-logos'
 
 describe('bankLogoUrl', () => {
   it('maps every prod bank name (2026-08-24 inventory) to an icon', () => {
@@ -43,6 +43,21 @@ describe('bankLogoUrl', () => {
     const slugs = ['handelsbanken', 'swedbank', 'seb', 'nordea', 'lunar', 'svea', 'lansforsakringar', 'revolut', 'wise', 'danske', 'klarna', 'northmill', 'paypal', 'stripe', 'qliro']
     for (const slug of slugs) {
       expect(files.has(`${slug}.png`), slug).toBe(true)
+    }
+  })
+})
+
+describe('BIG_BANK_LOGOS', () => {
+  it('names a file under public/ for each of the four big banks', () => {
+    expect(BIG_BANK_LOGOS.map((logo) => logo.src)).toEqual([
+      '/logos/banks/wordmarks/swedbank.png',
+      '/logos/banks/wordmarks/seb.png',
+      '/logos/banks/wordmarks/nordea.png',
+      '/logos/banks/wordmarks/handelsbanken.png',
+    ])
+    for (const logo of BIG_BANK_LOGOS) {
+      expect(existsSync(join(process.cwd(), 'public', logo.src)), logo.src).toBe(true)
+      expect(logo.height).toBeGreaterThan(0)
     }
   })
 })

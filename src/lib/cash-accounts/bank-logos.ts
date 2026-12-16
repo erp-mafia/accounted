@@ -26,6 +26,20 @@ const BANK_LOGO_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
 ]
 
 /**
+ * The four big banks' full logos (public/logos/banks/wordmarks/), for a block
+ * that asks the company to connect its bank: most companies bank with one of
+ * them. In the bank list's popular order (components/bank-feed/bank-help.ts);
+ * the heights make the row read as one size. Every other bank is in the list
+ * the button opens.
+ */
+export const BIG_BANK_LOGOS: ReadonlyArray<{ src: string; height: number }> = [
+  { src: '/logos/banks/wordmarks/swedbank.png', height: 22 },
+  { src: '/logos/banks/wordmarks/seb.png', height: 20 },
+  { src: '/logos/banks/wordmarks/nordea.png', height: 16 },
+  { src: '/logos/banks/wordmarks/handelsbanken.png', height: 13 },
+]
+
+/**
  * First matching brand icon for any of the candidate names (checked in
  * order), or null for the monogram fallback.
  */
