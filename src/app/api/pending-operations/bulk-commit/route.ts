@@ -4,6 +4,8 @@ import { validateBody } from '@/lib/api/validate'
 import { PendingOperationsBulkSchema } from '@/lib/api/schemas'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
 import { pinnedApprovalClient } from '@/lib/pending-operations/approval-client'
+import { approvalStanding } from '@/lib/pending-operations/approval-standing'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { oldestStagedFirst } from '@/lib/pending-operations/commit-order'
 import { recordAppApproval } from '@/lib/pending-operations/record-app-approval'
 import { sharedAcknowledgmentGroup } from '@/lib/pending-operations/shared-acknowledgment'
@@ -68,8 +70,17 @@ export const POST = withRouteContext(
     // Every approval of the run is pinned to this company: a company switch
     // in another tab cannot move the ones still to come (approval-client.ts).
     const pinned = pinnedApprovalClient()
+    // The door checked the person's standing as the run began, and a run
+    // lasts minutes: each proposal asks again before it starts, so one whose
+    // membership, role or seat was taken away meanwhile starts nothing more.
+    let standingLost = false
+    const notAllowed = getErrorEntry('FORBIDDEN')?.message_sv ?? 'Du har inte behörighet att göra det här i företaget.'
     try {
       for (const id of commitOrder) {
+        if (standingLost) {
+          results.push({ id, status: 'not_started', error: notAllowed })
+          continue
+        }
         const op = opsById.get(id)
         if (!op) {
           results.push({ id, status: 'failed', error: 'Åtgärden kunde inte hittas.' })
@@ -98,6 +109,21 @@ export const POST = withRouteContext(
         // commit off halfway and leaving it in 'committing'.
         if (!budget.tryStart()) {
           results.push({ id, status: 'not_started' })
+          continue
+        }
+
+        let standing: Awaited<ReturnType<typeof approvalStanding>> | 'unknown'
+        try {
+          standing = await approvalStanding(pinned, companyId, user.id)
+        } catch (err) {
+          // Not checked is not allowed: nothing more starts.
+          log.error('bulk approval: the approver\'s standing could not be read', err as Error)
+          standing = 'unknown'
+        }
+        if (standing !== 'may_approve') {
+          log.warn('bulk approval stopped: the approver may no longer approve in this company', { operationId: id, standing })
+          standingLost = true
+          results.push({ id, status: 'not_started', error: notAllowed })
           continue
         }
 

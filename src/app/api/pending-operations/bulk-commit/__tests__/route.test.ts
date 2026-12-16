@@ -42,6 +42,11 @@ const pinnedClient = vi.hoisted(() => ({ pinned: true }))
 vi.mock('@/lib/pending-operations/approval-client', () => ({
   pinnedApprovalClient: () => pinnedClient,
 }))
+// Asked again before each proposal starts; may approve unless a test says not.
+const mockStanding = vi.fn()
+vi.mock('@/lib/pending-operations/approval-standing', () => ({
+  approvalStanding: (...args: unknown[]) => mockStanding(...args),
+}))
 
 // The staged attests' answers: one batch per request, flushed once after the loop.
 const attestBatch = vi.hoisted(() => ({ add: vi.fn(), size: 0, flush: vi.fn() }))
@@ -84,6 +89,7 @@ describe('POST /api/pending-operations/bulk-commit', () => {
     reset()
     requireAuthMock.mockResolvedValue({ user: mockUser, supabase: mockSupabase, error: null })
     requireWriteMock.mockResolvedValue({ ok: true })
+    mockStanding.mockResolvedValue('may_approve')
   })
 
   it('returns 401 when not authenticated', async () => {
@@ -801,6 +807,60 @@ describe('POST /api/pending-operations/bulk-commit', () => {
         { id: VALID_ID_3, status: 'committed' },
       ])
       expect(body.data).not.toHaveProperty('stopped')
+    })
+  })
+
+  describe('the approver\'s standing, asked again before each proposal', () => {
+    const forbidden = getErrorEntry('FORBIDDEN')!.message_sv
+
+    beforeEach(() => {
+      vi.mocked(getActiveCompanyId).mockResolvedValue('company-1')
+    })
+
+    async function approveThree() {
+      const response = await POST(
+        createMockRequest('/api/pending-operations/bulk-commit', {
+          method: 'POST',
+          body: { ids: [VALID_ID_1, VALID_ID_2, VALID_ID_3] },
+        }),
+        emptyParams,
+      )
+      return parseJsonResponse<{ data: { results: Array<Record<string, unknown>>; summary: Record<string, number> } }>(response)
+    }
+
+    it('asks on the pinned client, in the door\'s company, for the person', async () => {
+      enqueue({ data: [makeOp({ id: VALID_ID_1 })] })
+      mockCommit.mockResolvedValue({ status: 'committed', data: {} })
+      await POST(createMockRequest('/api/pending-operations/bulk-commit', { method: 'POST', body: { ids: [VALID_ID_1] } }), emptyParams)
+      expect(mockStanding).toHaveBeenCalledWith(pinnedClient, 'company-1', 'user-1')
+    })
+
+    it('starts nothing more once the person may no longer approve, as when their membership is removed mid-run', async () => {
+      enqueue({ data: [VALID_ID_1, VALID_ID_2, VALID_ID_3].map((id) => makeOp({ id })) })
+      mockCommit.mockResolvedValue({ status: 'committed', data: {} })
+      mockStanding.mockResolvedValueOnce('may_approve').mockResolvedValueOnce('not_member')
+
+      const { status, body } = await approveThree()
+
+      expect(status).toBe(200)
+      expect(mockCommit).toHaveBeenCalledTimes(1)
+      expect(body.data.results).toEqual([
+        { id: VALID_ID_1, status: 'committed' },
+        { id: VALID_ID_2, status: 'not_started', error: forbidden },
+        { id: VALID_ID_3, status: 'not_started', error: forbidden },
+      ])
+      // Asked once for the one it stopped at, never for the ones after.
+      expect(mockStanding).toHaveBeenCalledTimes(2)
+    })
+
+    it('starts nothing when the standing cannot be read', async () => {
+      enqueue({ data: [VALID_ID_1, VALID_ID_2, VALID_ID_3].map((id) => makeOp({ id })) })
+      mockStanding.mockRejectedValueOnce(new Error('read failed'))
+
+      const { body } = await approveThree()
+
+      expect(mockCommit).not.toHaveBeenCalled()
+      expect(body.data.results.map((r) => r.status)).toEqual(['not_started', 'not_started', 'not_started'])
     })
   })
 })
