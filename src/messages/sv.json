@@ -23464,6 +23464,7 @@
     "mark_own_invoice_failed": "Det gick inte att ändra dokumentet",
     "marked_own_invoice": "Hanteras nu som din egen faktura",
     "action_book_sale": "Bokför mot kundfordringar",
+    "action_book_sale_failed": "Försäljningen kunde inte öppnas. Ladda om sidan och försök igen.",
     "action_book_without_invoice": "Bokför direkt, utan leverantörsfaktura",
     "action_pick_other_row": "Välj annan bankrad",
     "action_not_paid": "Nej, obetald",

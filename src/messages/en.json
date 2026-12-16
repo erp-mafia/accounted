@@ -23464,6 +23464,7 @@
     "mark_own_invoice_failed": "Could not change the document",
     "marked_own_invoice": "Now handled as your own invoice",
     "action_book_sale": "Book against accounts receivable",
+    "action_book_sale_failed": "The sale could not be opened. Reload the page and try again.",
     "action_book_without_invoice": "Book directly, without a supplier invoice",
     "action_pick_other_row": "Pick another bank row",
     "action_not_paid": "No, unpaid",

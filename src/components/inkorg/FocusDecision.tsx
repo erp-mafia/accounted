@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
@@ -33,7 +33,7 @@ import { removalPutsBack, type DecisionAction, type DecisionEvidence, type Focus
 import type { BankMatchNoMatchReason } from '@/lib/documents/inbox-bank-match'
 import { itemHeadline, type InkorgItem } from '@/lib/inkorg/items'
 import { ownerPaidLines, templateCostAccount, type CounterpartyTemplateMatch } from '@/lib/inkorg/owner-paid'
-import { ownSaleBooking } from '@/lib/inkorg/own-sale'
+import type { OwnSale } from '@/lib/inkorg/own-sale'
 import type { InkorgPaymentAccount } from '@/lib/inkorg/payment-accounts'
 import type { PackageId } from '@/lib/modules/packages'
 import type { InvoiceExtractionResult } from '@/types'
@@ -220,12 +220,22 @@ export function FocusDecision({
   const [busy, setBusy] = useState<DecisionAction | null>(null)
   const data = item.extracted_data
   // What "Bokför mot kundfordringar" opens with: the sale on the invoice date (lib/inkorg/own-sale.ts).
-  const offersSale = decision.actions.includes('book_sale')
-  const vatRegistered = companySettings?.vat_registered
-  const ownSale = useMemo(
-    () => (offersSale ? ownSaleBooking(data ?? null, { vatRegistered, entityType }) : null),
-    [offersSale, data, vatRegistered, entityType],
-  )
+  const [ownSale, setOwnSale] = useState<OwnSale | null>(null)
+
+  /**
+   * "Bokför mot kundfordringar": the sale's lines are worked out on the click, and
+   * their code (the invoice registration's line builder) loads only then, so the
+   * Inkorg's first load stays inside its JavaScript budget.
+   */
+  async function openSale() {
+    try {
+      const { ownSaleBooking } = await import('@/lib/inkorg/own-sale')
+      setOwnSale(ownSaleBooking(data ?? null, { vatRegistered: companySettings?.vat_registered, entityType }))
+      setOpen('sale')
+    } catch {
+      toast({ title: t('action_book_sale_failed'), variant: 'destructive' })
+    }
+  }
 
   /** "Tankkort (1939)": the account's name and ledger; a nameless one by its kind. */
   function paymentAccountLabel(account: InkorgPaymentAccount): string {
@@ -660,7 +670,7 @@ export function FocusDecision({
       case 'book_sale':
         // The sale against kundfordringar on the invoice date, in the verifikat form, the document beside it.
         return (
-          <Button key={action} variant={variant} className={width} onClick={() => setOpen('sale')}>
+          <Button key={action} variant={variant} className={width} onClick={() => void openSale()}>
             {t('action_book_sale')}
           </Button>
         )

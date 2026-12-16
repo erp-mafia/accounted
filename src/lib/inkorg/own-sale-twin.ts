@@ -34,15 +34,23 @@ export async function ownInvoiceTwinWarnings(
   const number = typeof raw === 'string' ? raw.trim() : ''
   if (!number) return []
   try {
-    const lookup = (column: 'invoice_number' | 'external_invoice_number') =>
+    // Two literal queries, not one with the column passed in: the schema guard checks each column by name.
+    const [issued, selfBilled] = await Promise.all([
       supabase
         .from('invoices')
         .select('id')
         .eq('company_id', companyId)
-        .eq(column, number)
+        .eq('invoice_number', number)
         .not('status', 'in', NOT_BOOKED)
-        .limit(1)
-    const [issued, selfBilled] = await Promise.all([lookup('invoice_number'), lookup('external_invoice_number')])
+        .limit(1),
+      supabase
+        .from('invoices')
+        .select('id')
+        .eq('company_id', companyId)
+        .eq('external_invoice_number', number)
+        .not('status', 'in', NOT_BOOKED)
+        .limit(1),
+    ])
     if (issued.error) throw new Error(issued.error.message)
     if (selfBilled.error) throw new Error(selfBilled.error.message)
     const twin = (issued.data ?? [])[0] ?? (selfBilled.data ?? [])[0]
