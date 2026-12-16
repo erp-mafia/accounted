@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { buildCounterpartySuggestion } from '../category-suggestions'
 import { categorizeBodyFor } from '@/lib/bookkeeping/proposal'
+import { booksWithoutReview } from '../direct-booking'
 import { isCounterpartyTemplateId } from '@/lib/bookkeeping/counterparty-templates'
 import type { CategorizationTemplate } from '@/types'
 
@@ -162,11 +163,12 @@ describe('buildCounterpartySuggestion: a personbil hire learned at its deductibl
     makeTemplate({ counterparty_name: 'leasebolaget', debit_account: '5615', vat_treatment: 'unknown', vat_account: '2641', occurrence_count: 3, source: 'user_approved', ...overrides })
   const row = { amount: -1250, entityType: 'aktiebolag' as const, vatRegistered: true }
 
-  it('books through the Billeasing template, keeping the counterpart\'s name and habit', () => {
-    const s = buildCounterpartySuggestion(lease(), 0.9, row)
+  it('opens its review on the Billeasing template, keeping the counterpart\'s name, count and unknown moms', () => {
+    const s = buildCounterpartySuggestion(lease({ mode: 'auto' }), 0.9, row)
     expect(s.booking).toEqual({ kind: 'template', template_id: 'vehicle_leasing', category: 'expense_travel' })
-    expect(s).toMatchObject({ source: 'counterparty', seen_count: 3, vat_treatment: 'standard_25', name_sv: 'Leasebolaget' })
-    expect(s.vat_unknown).toBeUndefined()
+    expect(s).toMatchObject({ source: 'counterparty', seen_count: 3, name_sv: 'Leasebolaget', vat_unknown: true, requires_review: true })
+    // Never one click, whatever the counterpart's mode: the underlag's moms is read first.
+    expect(booksWithoutReview(s)).toBe(false)
     expect(categorizeBodyFor(s)).toMatchObject({ template_id: 'vehicle_leasing', proposal_id: s.template_id })
   })
 

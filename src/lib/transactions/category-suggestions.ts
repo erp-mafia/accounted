@@ -508,12 +508,16 @@ export function buildCounterpartySuggestion(
     ? sharedVatTemplate(template, opts.entityType, opts.vatRegistered)
     : undefined
   if (shared) {
-    const { vat_unknown: _unknown, ...learned } = counterpartyProposal(template, confidence, opts.vatRegistered)
+    // Still a counterpart whose moms the underlag states: reviewed every time
+    // (vat_unknown), never booked with one click, and the assistant and an
+    // agent read its moms as unknown. Only the booking it opens on is the
+    // template's share instead of the account's whole rate.
     return {
-      ...learned,
+      ...counterpartyProposal(template, confidence, opts.vatRegistered),
       booking: { kind: 'template', template_id: shared.id, category: shared.fallback_category },
-      vat_treatment: shared.vat_treatment,
-      requires_review: shared.requires_review,
+      vat_treatment: null,
+      requires_review: true,
+      vat_unknown: true,
     }
   }
   if (opts.amount !== undefined && reviewsUnknownVat(template, opts.vatRegistered)) {
