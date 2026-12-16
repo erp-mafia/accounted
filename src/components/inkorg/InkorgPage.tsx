@@ -22,7 +22,20 @@ import { useNavClickTo } from '@/components/dashboard/nav-click'
 import { ALL_STARTABLE, offersRemoval, type InkorgStartable } from '@/lib/inkorg/decision'
 import type { InkorgPaymentAccount } from '@/lib/inkorg/payment-accounts'
 import { focusAfterChange, focusKeyAction, neighbour } from '@/lib/inkorg/focus'
-import { companionOf, doorsInUse, mailProviderOf, needCount, parseViewKey, queueFor, recentlyRoutedAway, viewKey, type InkorgItem, type InkorgView } from '@/lib/inkorg/items'
+import {
+  companionOf,
+  DEFAULT_VIEW,
+  doorsInUse,
+  focusViewFor,
+  mailProviderOf,
+  needCount,
+  parseViewKey,
+  queueFor,
+  recentlyRoutedAway,
+  viewKey,
+  type InkorgItem,
+  type InkorgView,
+} from '@/lib/inkorg/items'
 import {
   dragCarriesFiles,
   keepAttachedInPlace,
@@ -367,8 +380,19 @@ function InkorgPageInner({
   // otherwise the next one opens by itself, or the list comes back.
   // A link from Att göra (a Börja step) asks for one document, or the first
   // of the queue, in the focus view: opened once, when the list has loaded.
-  // One that is not waiting any more leaves the list as it is.
+  // One that is not waiting any more leaves the list as it is. A document
+  // still being read is not in Behöver dig yet: it opens in the door it came
+  // through, where its row is (an upload's Visa, a hit in the palette).
   const wantedFocus = useRef<string | null>(searchParams.get(INKORG_FOCUS_QUERY))
+  // A link that asks for a document while the page is showing (the palette, an
+  // upload's Visa) arrives as a new address on the same page: the same request.
+  const focusParam = searchParams.get(INKORG_FOCUS_QUERY)
+  const [focusAsked, setFocusAsked] = useState(0)
+  useEffect(() => {
+    if (!focusParam || focusParam === wantedFocus.current) return
+    wantedFocus.current = focusParam
+    setFocusAsked((asked) => asked + 1)
+  }, [focusParam])
   // Opened from Att bokföra (a document row): the way back leads there, with
   // its filter, and the list stays lit in the menu.
   const router = useRouter()
@@ -376,17 +400,29 @@ function InkorgPageInner({
   useClaimNavRow(INKORG_HREF, returnTo ? TO_BOOK_PATH : null)
   useEffect(() => {
     const wanted = wantedFocus.current
-    if (!wanted || itemsState !== 'ready' || view.kind !== 'need') return
+    if (!wanted || itemsState !== 'ready') return
+    // The view that lists it first; the effect runs again with that view's queue.
+    const home = wanted === INKORG_FOCUS_FIRST ? DEFAULT_VIEW : focusViewFor(items.find((item) => item.id === wanted))
+    if (home && viewKey(home) !== viewKey(view)) {
+      setView(home)
+      setFocusId(null)
+      return
+    }
     wantedFocus.current = null
     const id = wanted === INKORG_FOCUS_FIRST ? (queueIds[0] ?? null) : queueIds.includes(wanted) ? wanted : null
-    if (id) setFocusId(id)
-    else if (returnTo) router.replace(returnTo)
-    // The address keeps no stale focus: a reload shows the list, as before.
+    if (id) {
+      setMotionState({ direction: 0, completed: false })
+      setFocusId(id)
+      scrollContentTop()
+    } else if (returnTo) router.replace(returnTo)
+    // The address keeps no stale focus: a reload shows the list, as before, in the view it opened.
     const url = new URL(window.location.href)
     url.searchParams.delete(INKORG_FOCUS_QUERY)
     url.searchParams.delete(TO_BOOK_RETURN_PARAM)
+    if (view.kind === 'need') url.searchParams.delete(INKORG_VIEW_QUERY)
+    else url.searchParams.set(INKORG_VIEW_QUERY, viewKey(view))
     window.history.replaceState(window.history.state, '', url)
-  }, [itemsState, queueIds, view.kind, returnTo, router])
+  }, [itemsState, items, queueIds, view, returnTo, router, focusAsked])
 
   const previousQueue = useRef<string[]>(queueIds)
   useEffect(() => {

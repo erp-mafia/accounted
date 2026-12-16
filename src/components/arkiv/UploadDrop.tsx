@@ -2,14 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import type { PipelineView } from '@/app/api/documents/[id]/pipeline/route'
+import type { DocumentPlaceView } from '@/app/api/documents/[id]/place/route'
 import { DOC_TYPES } from '@/lib/documents/classify/taxonomy'
 import { uploadToArchive } from '@/lib/documents/archive-upload'
 import { DOCUMENT_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
-import { cn } from '@/lib/utils'
+import { readUnderlagPlace, type UnderlagPlace } from '@/lib/inkorg/underlag-place'
+import { cn, formatDateLong } from '@/lib/utils'
 import { ARKIV } from './palette'
 
 /**
@@ -18,6 +20,9 @@ import { ARKIV } from './palette'
  * line that says so: Underlag for what will be booked, its own page for
  * what describes the company, Granska for what nobody could place. The
  * pipeline is advanced while the person watches, so it lands in seconds.
+ * A file the company already had is not read again: the row says when the
+ * earlier copy came in and where it is now, on its verifikat, in the Inkorg
+ * or in Dokument, as the inbox's upload says it (lib/inkorg/underlag-place.ts).
  */
 interface Tracked {
   key: string
@@ -29,6 +34,22 @@ interface Tracked {
   leaving: boolean
   /** The bytes were already in the archive: the row tracks that document, nothing new was stored. */
   duplicate?: boolean
+  /** For a file the company already had: when the earlier copy came in and where it is now. */
+  already?: { receivedAt: string; place: UnderlagPlace }
+}
+
+/** Where a document the company already had is now; null when that cannot be read (the row then tracks it as before). */
+async function readPlace(documentId: string): Promise<{ receivedAt: string; place: UnderlagPlace } | null> {
+  try {
+    const res = await fetch(`/api/documents/${documentId}/place`)
+    if (!res.ok) return null
+    const { data } = (await res.json()) as { data?: DocumentPlaceView }
+    const place = readUnderlagPlace(data?.place)
+    return data && place ? { receivedAt: data.created_at, place } : null
+  } catch {
+    // Offline or refused: the pipeline line still says where it landed.
+    return null
+  }
 }
 
 const POLL_MS = 1500
@@ -37,6 +58,9 @@ const LINGER_MS = 3200
 
 export function UploadDrop({ onLanded, className }: { onLanded?: (view: PipelineView) => void; className?: string }) {
   const t = useTranslations('arkiv')
+  // The words for where a document is, as the inbox's upload and the palette say them.
+  const tPlace = useTranslations('inkorg')
+  const locale = useLocale()
   const [rows, setRows] = useState<Tracked[]>([])
   const [over, setOver] = useState(false)
   const input = useRef<HTMLInputElement>(null)
@@ -95,7 +119,9 @@ export function UploadDrop({ onLanded, className }: { onLanded?: (view: Pipeline
           continue
         }
         patch(key, { documentId: result.documentId, duplicate: result.deduplicated })
-        void track(key, result.documentId)
+        const already = result.deduplicated ? await readPlace(result.documentId) : null
+        if (already) patch(key, { already })
+        else void track(key, result.documentId)
       }
     },
     [patch, t, track],
@@ -181,8 +207,19 @@ export function UploadDrop({ onLanded, className }: { onLanded?: (view: Pipeline
                   {r.view?.title && r.view.title !== r.fileName ? r.view.title : r.fileName}
                 </span>
                 {type ? <Badge variant="secondary">{type}</Badge> : null}
-                {r.duplicate ? <span className="text-xs text-muted-foreground">{t('upload_already_archived')}</span> : null}
-                {r.failed ? (
+                {r.duplicate && !r.already ? <span className="text-xs text-muted-foreground">{t('upload_already_archived')}</span> : null}
+                {r.already ? (
+                  <span className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                    <span>{t('upload_already_sent', { date: formatDateLong(r.already.receivedAt, locale) })}</span>
+                    {r.already.place.href ? (
+                      <Link href={r.already.place.href} className="text-[13px] text-foreground underline decoration-foreground/25 underline-offset-4">
+                        → {tPlace(`place_${r.already.place.kind}`, { voucher: r.already.place.voucher ?? '' })}
+                      </Link>
+                    ) : (
+                      <span>{tPlace(`place_${r.already.place.kind}`, { voucher: r.already.place.voucher ?? '' })}</span>
+                    )}
+                  </span>
+                ) : r.failed ? (
                   <span className="text-attn">{r.failed}</span>
                 ) : r.done && r.view?.landed ? (
                   <Link href={r.view.landed.href} className="underline decoration-foreground/25 underline-offset-4 hover:text-foreground">

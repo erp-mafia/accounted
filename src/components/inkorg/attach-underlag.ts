@@ -4,6 +4,7 @@ import { uploadViaSignedUrl } from '@/lib/documents/direct-upload'
 import { sendPacedUpload, type PacedUploadOptions } from '@/lib/documents/upload-pacing'
 import { shrinkImageForUpload } from '@/lib/documents/shrink-image'
 import { exceedsHostedUploadLimit, exceedsInboxUploadLimit } from '@/lib/documents/upload-size'
+import { inboxPlace, readUnderlagPlace, type UnderlagPlace } from '@/lib/inkorg/underlag-place'
 
 const INBOX_URL = '/api/extensions/ext/invoice-inbox'
 
@@ -17,8 +18,13 @@ export interface UploadDuplicate {
   state: 'booked' | 'arkiv' | 'inbox'
 }
 
+/**
+ * `place`: where the item is now and the page that shows it there, as the
+ * route answers it (lib/inkorg/underlag-place.ts): the inbox for a new file,
+ * wherever the earlier item is for a file the company already had.
+ */
 export type UploadOutcome =
-  | { ok: true; itemId: string; duplicateOf?: UploadDuplicate }
+  | { ok: true; itemId: string; place: UnderlagPlace; duplicateOf?: UploadDuplicate }
   | { ok: false; reason: 'too_large'; size: number }
   /**
    * `limited`: still refused by the inbox's upload limit after waiting it out
@@ -44,11 +50,30 @@ function reportUploadFailure(report: { status: number; size: number; type: strin
 
 const DUPLICATE_STATES = new Set<UploadDuplicate['state']>(['booked', 'arkiv', 'inbox'])
 
-/** The earlier copy a content duplicate joined, as the upload route names it; nothing for a new item. */
-function duplicateOf(data: {
+/** The upload route's answer, as far as this door reads it. */
+interface UploadAnswerData {
+  inbox_item_id?: string
   skip_reason?: string | null
   duplicate_of?: { received_at?: string | null; state?: string }
-} | undefined): { duplicateOf?: UploadDuplicate } {
+  place?: unknown
+}
+
+/**
+ * Where the answer says the item is. An answer without a place (a server
+ * from before it carried one) reads as the earlier item's state with no
+ * link, or the inbox with none for a new item: the toast then names the
+ * place and offers no action it cannot keep.
+ */
+function placeOf(data: UploadAnswerData, itemId: string, duplicate: UploadDuplicate | undefined): UnderlagPlace {
+  const read = readUnderlagPlace(data.place)
+  if (read) return read
+  if (duplicate?.state === 'booked') return { kind: 'booked', voucher: null, href: null }
+  if (duplicate?.state === 'arkiv') return { kind: 'document', voucher: null, href: null }
+  return { ...inboxPlace(itemId, { inkorgV2: false, arkivSection: false }), href: null }
+}
+
+/** The earlier copy a content duplicate joined, as the upload route names it; nothing for a new item. */
+function duplicateOf(data: UploadAnswerData | undefined): { duplicateOf?: UploadDuplicate } {
   if (data?.skip_reason !== 'duplicate_content') return {}
   const state = data.duplicate_of?.state
   return {
@@ -100,16 +125,11 @@ export async function uploadToInbox(
         ...(res.status === 429 ? { limited: true } : {}),
       }
     }
-    const json = (await res.json()) as {
-      data?: {
-        inbox_item_id?: string
-        skip_reason?: string | null
-        duplicate_of?: { received_at?: string | null; state?: string }
-      }
-    }
+    const json = (await res.json()) as { data?: UploadAnswerData }
     const itemId = json.data?.inbox_item_id
-    if (!itemId) return { ok: false, reason: 'failed', message: getErrorMessage(null, { locale }) }
-    return { ok: true, itemId, ...duplicateOf(json.data) }
+    if (!json.data || !itemId) return { ok: false, reason: 'failed', message: getErrorMessage(null, { locale }) }
+    const duplicate = duplicateOf(json.data)
+    return { ok: true, itemId, place: placeOf(json.data, itemId, duplicate.duplicateOf), ...duplicate }
   } catch {
     // fetch rejected before a response existed: the network, not the route.
     reportUploadFailure({ status: 0, size: file.size, type: file.type || 'unknown', reason: 'network' })

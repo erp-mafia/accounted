@@ -248,7 +248,7 @@ describe('POST /upload/complete (signed direct-to-storage upload)', () => {
     const { status, body } = await parseJsonResponse<{ data: typeof pipelineResult }>(res)
 
     expect(status).toBe(200)
-    expect(body.data).toEqual(pipelineResult)
+    expect(body.data).toEqual({ ...pipelineResult, place: { kind: 'inbox', voucher: null, href: '/e/general/invoice-inbox' } })
 
     // The complete step never spends rate-limit quota: create already did.
     expect(checkInboxUploadRateLimit).not.toHaveBeenCalled()
@@ -307,6 +307,7 @@ describe('POST /upload/complete (signed direct-to-storage upload)', () => {
       skip_reason: null,
       page_count: null,
       already_completed: true,
+      place: { kind: 'inbox', voucher: null, href: '/e/general/invoice-inbox' },
     })
     expect(completePendingDocumentUpload).not.toHaveBeenCalled()
     expect(processArchivedDocument).not.toHaveBeenCalled()

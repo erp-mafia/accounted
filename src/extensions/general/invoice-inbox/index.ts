@@ -46,6 +46,7 @@ import { fileInboxDelivery } from './lib/inbox-delivery'
 import { fileReceivedMail } from './lib/file-received-mail'
 import { RESEND_INBOUND_DOOR, receivedMailFromResend } from './lib/resend-received-mail'
 import { recordDocumentArrival } from '@/lib/intake/arrivals'
+import { withUploadPlace } from '@/lib/inkorg/underlag-place-read'
 import { FILE_RECEIVED_MAIL_SERVICE, type ReceivedMailRouting } from '@/lib/intake/received-mail'
 import {
   verifyInboundWebhook,
@@ -364,7 +365,9 @@ export const invoiceInboxExtension: Extension = {
             inboxItemId: result.inbox_item_id,
             fetchedBy: { type: 'user', user_id: ctx.userId },
           })
-          return NextResponse.json({ data: result })
+          // Where the item is now, for the answer the person gets: the inbox for a new
+          // file, wherever the earlier item is for one the company already had.
+          return NextResponse.json({ data: await withUploadPlace(ctx.supabase, ctx.companyId, result) })
         } catch (error) {
           // A file whose bytes are not the type it claims is the person's,
           // a 400 (DOC_UPLOAD_INVALID_CONTENT), not a failure of ours.
@@ -477,7 +480,7 @@ export const invoiceInboxExtension: Extension = {
           // dropped) must return the item that already exists, not file a
           // second one. The document id IS the upload id.
           const existing = await findInboxItemForDocument(ctx.supabase, ctx.companyId, uploadId)
-          if (existing) return NextResponse.json({ data: existing })
+          if (existing) return NextResponse.json({ data: await withUploadPlace(ctx.supabase, ctx.companyId, existing) })
 
           const completed = await completePendingDocumentUpload(
             ctx.supabase,
@@ -516,7 +519,9 @@ export const invoiceInboxExtension: Extension = {
             inboxItemId: result.inbox_item_id,
             fetchedBy: { type: 'user', user_id: ctx.userId },
           })
-          return NextResponse.json({ data: result })
+          // Where the item is now, for the answer the person gets: the inbox for a new
+          // file, wherever the earlier item is for one the company already had.
+          return NextResponse.json({ data: await withUploadPlace(ctx.supabase, ctx.companyId, result) })
         } catch (error) {
           return uploadFailureResponse(error, ctx, 'upload/complete')
         }
