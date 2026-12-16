@@ -1,7 +1,8 @@
 /**
  * The cron shell around the assistant reads: authorization, the kill
- * switch, the AI gate, and one stored read per planned transaction. The
- * plan and the read itself are covered in lib/agent/categorize/__tests__.
+ * switch, the AI gate, and one stored read per planned transaction that got
+ * its reservation. The plan and the read itself are covered in
+ * lib/agent/categorize/__tests__, the day's ceiling in ./daily-ceiling.test.ts.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextResponse } from 'next/server'
@@ -14,8 +15,16 @@ vi.mock('@/lib/ai', () => ({ getAiStatus: () => aiStatus() }))
 const planAssistantReads = vi.fn()
 const readTransaction = vi.fn()
 const storeRead = vi.fn()
-vi.mock('@/lib/agent/categorize/read', () => ({
+const loadAssistantReadBudget = vi.fn()
+const reserveAssistantRead = vi.fn()
+vi.mock('@/lib/agent/categorize/plan-reads', () => ({
   planAssistantReads: (...a: unknown[]) => planAssistantReads(...a),
+}))
+vi.mock('@/lib/agent/categorize/read-budget', () => ({
+  loadAssistantReadBudget: (...a: unknown[]) => loadAssistantReadBudget(...a),
+  reserveAssistantRead: (...a: unknown[]) => reserveAssistantRead(...a),
+}))
+vi.mock('@/lib/agent/categorize/read', () => ({
   readTransaction: (...a: unknown[]) => readTransaction(...a),
   storeRead: (...a: unknown[]) => storeRead(...a),
 }))
@@ -32,6 +41,8 @@ beforeEach(() => {
   vi.mocked(verifyCronSecret).mockReturnValue(null)
   aiStatus.mockReturnValue({ configured: true })
   planAssistantReads.mockResolvedValue([])
+  loadAssistantReadBudget.mockResolvedValue({ used: 3, usedByCompany: new Map() })
+  reserveAssistantRead.mockResolvedValue(true)
   readTransaction.mockResolvedValue({ read: { transaction_id: 'tx-1', account: '5410', confidence: 0.7, has_underlag: false } })
   storeRead.mockResolvedValue(undefined)
   delete process.env.ASSISTANT_READS_MODE
@@ -69,8 +80,8 @@ describe('GET /api/agent/categorize/cron', () => {
   it('reads and stores each planned transaction, and one failure does not stop the rest', async () => {
     const tx = (id: string) => ({ id, company_id: 'co-1', amount: -100, description: 'x' })
     planAssistantReads.mockResolvedValue([
-      { companyId: 'co-1', entityType: 'aktiebolag', vatRegistered: true, tx: tx('tx-1') },
-      { companyId: 'co-1', entityType: 'aktiebolag', vatRegistered: true, tx: tx('tx-2') },
+      { companyId: 'co-1', entityType: 'aktiebolag', vatRegistered: true, kind: 'document', tx: tx('tx-1') },
+      { companyId: 'co-1', entityType: 'aktiebolag', vatRegistered: true, kind: 'bank_line', tx: tx('tx-2') },
     ])
     readTransaction
       .mockRejectedValueOnce(new Error('model down'))
@@ -80,5 +91,16 @@ describe('GET /api/agent/categorize/cron', () => {
     expect(storeRead).toHaveBeenCalledTimes(1)
     expect(storeRead.mock.calls[0][2]).toMatchObject({ transaction_id: 'tx-2' })
     expect(readTransaction.mock.calls[0][3]).toMatchObject({ entityType: 'aktiebolag', vatRegistered: true, samples: 2 })
+    expect(reserveAssistantRead.mock.calls.map((call) => call.slice(1))).toEqual([['co-1', 'document'], ['co-1', 'bank_line']])
+  })
+
+  it('plans from what the day has spent, and asks the model nothing for a row that got no reservation', async () => {
+    const item = (id: string) => ({ companyId: 'co-1', entityType: 'aktiebolag', vatRegistered: true, kind: 'document', tx: { id } })
+    planAssistantReads.mockResolvedValue([item('tx-1'), item('tx-2')])
+    reserveAssistantRead.mockResolvedValueOnce(false)
+    const body = await (await GET(request())).json()
+    expect(planAssistantReads.mock.calls[0][1]).toMatchObject({ budget: { used: 3 } })
+    expect(body).toMatchObject({ success: true, planned: 2, succeeded: 1, refused: 1, failed: 0 })
+    expect(readTransaction.mock.calls.map((call) => call[2].id)).toEqual(['tx-2'])
   })
 })
