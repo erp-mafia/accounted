@@ -601,12 +601,6 @@ export async function getAuthUrl(
   provider: ProviderName,
   state?: string,
   redirectUri?: string,
-  /**
-   * Ask Fortnox for the voucher-attachment scopes as well. Opt-in, so only a
-   * user who wants their underlag is put in front of the extra permissions
-   * (and their licence requirements).
-   */
-  options?: { documentScopes?: boolean },
 ): Promise<{ url: string }> {
   const config = getOAuthConfig(provider)
 
@@ -618,7 +612,7 @@ export async function getAuthUrl(
   if (provider === 'fortnox') {
     const url = buildFortnoxAuthUrl(effectiveConfig, {
       state,
-      scopes: fortnoxConsentScopes({ documents: options?.documentScopes }),
+      scopes: fortnoxConsentScopes(),
     })
     return { url }
   }

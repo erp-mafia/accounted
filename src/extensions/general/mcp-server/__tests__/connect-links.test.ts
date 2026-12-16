@@ -405,7 +405,7 @@ describe('gnubok_connect_migration', () => {
 
       expect(result.underlag).toEqual({ status: 'not_fetched' })
       expect(result.instructions).toContain('Hämta underlag')
-      expect(result.instructions).toContain('approves Fortnox file access once')
+      expect(result.instructions).toContain('asks for it once')
       expect(result.instructions).not.toMatch(/suppliers and documents/)
       expect(migrationTool.description).not.toMatch(/documents/)
     })

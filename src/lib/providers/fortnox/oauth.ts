@@ -53,9 +53,9 @@ export function fortnoxScopeFlag(
  * loses them, rather than leaving the underlag reconnect pointed at a scope
  * Fortnox will refuse.
  *
- * It gates the opt-in document consent below and the document-import error
- * message, never the ordinary connect: a user is never told to reconnect for a
- * permission we don't ask for.
+ * It gates the document scopes in every consent below and the document-import
+ * error message together: a user is never told to reconnect for a permission
+ * we don't ask for.
  */
 export const FORTNOX_DOCUMENT_SCOPES_APPROVED: boolean = fortnoxScopeFlag(
   process.env.FORTNOX_DOCUMENT_SCOPES_APPROVED,
@@ -70,9 +70,7 @@ export const FORTNOX_ASSET_SCOPES = ['assets'];
  * enabled. Hosted default false until the portal registration is confirmed to
  * carry it.
  *
- * When true, the ordinary connect requests the scope. Unlike Arkivplats and
- * Koppla filer, the asset register carries no separate Fortnox customer
- * licence, so no per-user opt-in is needed. A consent minted without the
+ * When true, every consent requests the scope. A consent minted without the
  * scope degrades gracefully: the migration reports assets as skipped instead
  * of failing (see arcim-migration import-assets).
  */
@@ -82,24 +80,23 @@ export const FORTNOX_ASSET_SCOPES_APPROVED: boolean = fortnoxScopeFlag(
 );
 
 /**
- * The scopes a Fortnox consent is minted with. The document scopes are opt-in
- * per authorize call, because Fortnox derives its customer licence
- * requirements from what an integration requests: a customer who never imports
- * receipts should not be asked to hold an Arkivplats licence to connect at all.
+ * The scopes every Fortnox consent is minted with: the first connect, a
+ * renewal of a dead token and the underlag reconnect all ask for the same set.
  *
- * The base scopes always ride along. The OAuth callback overwrites the
- * consent's tokens in place, so a document consent minted from the two extra
- * scopes alone would strip the migration's own access to the ledger.
+ * The document scopes ride along whenever the registration carries them, so a
+ * migration brings the files on the verifikat without a second login. They add
+ * no licence the base scopes do not already need: Fortnox lists Archive as
+ * "Any" and File Connection as "Bokföring or Anläggning or Arkivplats"
+ * (developer docs, Scopes), and supplier and supplierinvoice already require
+ * Bokföring.
+ *
+ * One set for every login, because the OAuth callback overwrites the consent's
+ * tokens in place: a login that asked for less would take back what an
+ * earlier one granted.
  */
-export function fortnoxConsentScopes(options?: { documents?: boolean }): string[] {
-  const withDocuments =
-    options?.documents === true && FORTNOX_DOCUMENT_SCOPES_APPROVED;
-  const scopes = withDocuments
-    ? [...BASE_SCOPES, ...FORTNOX_DOCUMENT_SCOPES]
-    : [...BASE_SCOPES];
-  // The asset register rides along on every consent once the portal
-  // registration carries the scope: it needs no extra customer licence, so
-  // there is nothing to opt in to.
+export function fortnoxConsentScopes(): string[] {
+  const scopes = [...BASE_SCOPES];
+  if (FORTNOX_DOCUMENT_SCOPES_APPROVED) scopes.push(...FORTNOX_DOCUMENT_SCOPES);
   if (FORTNOX_ASSET_SCOPES_APPROVED) scopes.push(...FORTNOX_ASSET_SCOPES);
   return scopes;
 }

@@ -54,8 +54,8 @@
  * Driven from its own /import-documents route rather than the migration's
  * critical path: provider document APIs are rate-limited and a full sweep can
  * issue hundreds of download calls. Fortnox's voucher and supplier-invoice
- * files need the archive and connectfile scopes, which only the underlag
- * reconnect asks for; without them the customer invoice copies (below) still
+ * files need the archive and connectfile scopes, which a connection made
+ * before every login asked for them lacks; without them the customer invoice copies (below) still
  * come, and the files they hold back are reported.
  *
  * Fortnox keeps underlag in two places: on the verifikat (voucher file
