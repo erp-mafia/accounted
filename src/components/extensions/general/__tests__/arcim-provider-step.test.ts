@@ -255,7 +255,7 @@ describe('ProviderStep, a finished run without the files on the verifikat', () =
 
   it('says it in English', () => {
     const html = render({ ...status(true), latestDocumentImport: finishedRun }, 'en')
-    expect(html).toContain('the connection to Fortnox has no access to the files')
+    expect(html).toContain('The documents on the vouchers and supplier invoices are still in Fortnox.')
     expect(html).toContain('Reconnect Fortnox</button>')
   })
 })

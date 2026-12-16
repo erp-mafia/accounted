@@ -544,7 +544,7 @@ export async function detectVoucherFilesMissing(
     return {
       id: `voucher_files_missing:${(consent.data as { id: string }).id}`,
       category: 'voucher_files_missing',
-      severity: 'warning',
+      severity: 'info',
       // A run that stopped has no number of its own.
       messageKey: stopped ? 'voucher_files_stopped' : 'voucher_files_missing',
       messageParams: stopped ? { provider } : { count, provider },

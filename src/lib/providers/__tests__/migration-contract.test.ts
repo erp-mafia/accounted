@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   MIGRATION_RESOURCES, isTransientIssueCode, migrationIssueHref, migrationIssueKind, migrationIssueReason,
-  emptyMigrationRegisters, migrationJobErrorMessageKey, migrationRecordsNotImported, migrationRefusalMessageKey, migrationRefusalMessageValues,
-  migrationRefusals, USER_RIGHT_REFUSAL_MESSAGE_KEY,
+  emptyMigrationRegisters, migrationJobErrorMessageKey, migrationNotedCounts, migrationRecordsNotImported, migrationRefusalMessageKey,
+  migrationRefusalMessageValues, migrationRefusals, USER_RIGHT_REFUSAL_MESSAGE_KEY, type ProviderMigrationStatus,
 } from '../migration-contract'
 import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
@@ -162,8 +162,9 @@ describe('refused registers', () => {
 })
 
 describe('migrationIssueReason', () => {
-  const reason = (error_code: string, review: Parameters<typeof migrationIssueReason>[0]['review'] = null) =>
-    migrationIssueReason({ error_code, review })
+  const reason = (error_code: string) => migrationIssueReason({ error_code, review: null, imported: false })
+  const noted = (error_code: string, review: Parameters<typeof migrationIssueReason>[0]['review'] = null) =>
+    migrationIssueReason({ error_code, review, imported: true })
 
   it('explains the verdicts PH 143, PH 145 and PH 149 stopped on', () => {
     expect(reason('MIGRATION_INVOICE_NUMBER_TAKEN')).toBe('number_taken')
@@ -171,10 +172,30 @@ describe('migrationIssueReason', () => {
     // Records refused before the named code existed carry the bare SQLSTATE.
     expect(reason('23502')).toBe('missing_value')
     expect(reason('MIGRATION_SOURCE_LINES_MISSING')).toBe('lines_missing')
-    expect(reason('MIGRATION_REGISTRATION_REVIEW', { kind: 'registration', outcome: 'amountMismatch' })).toBe('registration_amount')
-    expect(reason('MIGRATION_REGISTRATION_REVIEW', { kind: 'registration', outcome: 'ambiguous' })).toBe('registration_ambiguous')
-    // Reviewed before the review detail was stored.
-    expect(reason('MIGRATION_REGISTRATION_REVIEW')).toBe('registration_review')
+  })
+
+  it('names another amount only when both amounts are there to show', () => {
+    expect(noted('MIGRATION_REGISTRATION_REVIEW', { kind: 'registration', outcome: 'amountMismatch', bookedSek: 0, expectedSek: 1250 })).toBe('noted_amount')
+    // The invoice had no SEK total, or the detail was not stored at the time.
+    expect(noted('MIGRATION_REGISTRATION_REVIEW', { kind: 'registration', outcome: 'amountMismatch', bookedSek: null, expectedSek: null })).toBe('noted_voucher')
+    expect(noted('MIGRATION_REGISTRATION_REVIEW')).toBe('noted_voucher')
+  })
+
+  it('explains a record that came in as one to look at, never as a fault in it', () => {
+    // Another invoice on the same verifikat, or either that or several verifikat: never "no verifikat".
+    expect(noted('MIGRATION_REGISTRATION_AMBIGUOUS')).toBe('noted_shared')
+    expect(noted('MIGRATION_REGISTRATION_REVIEW', { kind: 'registration', outcome: 'ambiguous' })).toBe('noted_several')
+    expect(noted('MIGRATION_VOUCHER_UNAVAILABLE')).toBe('noted_voucher')
+    expect(noted('MIGRATION_PAYMENT_REVIEW', { kind: 'payment', reason: 'multiple_candidates' })).toBe('noted_payment')
+    expect(noted('MIGRATION_PAYMENT_AMBIGUOUS')).toBe('noted_payment')
+    expect(noted('MIGRATION_PAYMENT_REJECTED')).toBe('noted_payment')
+    expect(noted('MIGRATION_LINK_RESULT_MISSING')).toBe('noted_retry')
+    expect(noted('40001')).toBe('noted_retry')
+    expect(noted('MIGRATION_BOKIO_COMPLETION_REJECTED')).toBe('noted_check')
+    expect(noted('BOKIO_SOURCE_IDENTITY_MISMATCH')).toBe('noted_check')
+    // Raised by the link: the invoice's own number and values were accepted.
+    expect(noted('23505')).toBe('noted_check')
+    expect(noted('23502')).toBe('noted_check')
   })
 
   it('groups the other codes the worker and its RPCs store', () => {
@@ -190,11 +211,6 @@ describe('migrationIssueReason', () => {
     expect(reason('MIGRATION_INVOICE_TOO_LARGE')).toBe('too_large')
     expect(reason('MIGRATION_DETAIL_RETRY')).toBe('temporary')
     expect(reason('40001')).toBe('temporary')
-    expect(reason('MIGRATION_VOUCHER_UNAVAILABLE')).toBe('voucher_unavailable')
-    expect(reason('MIGRATION_PAYMENT_REVIEW', { kind: 'payment', reason: 'multiple_candidates' })).toBe('payment_review')
-    expect(reason('MIGRATION_PAYMENT_AMBIGUOUS')).toBe('payment_review')
-    expect(reason('BOKIO_SOURCE_IDENTITY_MISMATCH')).toBe('source_check')
-    expect(reason('MIGRATION_BOKIO_COMPLETION_REJECTED')).toBe('source_check')
     expect(reason('PROVIDER_AUTH_EXPIRED')).toBe('connection')
     expect(reason('P0001')).toBe('unknown')
   })
@@ -204,10 +220,12 @@ describe('migrationIssueReason', () => {
       'MIGRATION_INVOICE_AMBIGUOUS', 'MIGRATION_PARTY_AMBIGUOUS', 'MIGRATION_PARTY_CHANGED', 'MIGRATION_SOURCE_ID_MISSING',
       'MIGRATION_INVOICE_CHANGED', 'MIGRATION_ROWS_MISMATCH', 'MIGRATION_CURRENCY_TOTAL_MISSING',
       'MIGRATION_SOURCE_LINES_MISSING', 'MIGRATION_INVOICE_TOO_LARGE',
-      'MIGRATION_DETAIL_RETRY', 'MIGRATION_REGISTRATION_AMBIGUOUS', 'MIGRATION_REGISTRATION_REVIEW',
-      'MIGRATION_VOUCHER_UNAVAILABLE', 'MIGRATION_PAYMENT_REVIEW', 'BOKIO_X', 'PROVIDER_AUTH_EXPIRED', 'P0001']
+      'MIGRATION_DETAIL_RETRY', 'PROVIDER_AUTH_EXPIRED', 'P0001']
     const reasons = new Set([...codes.map(code => reason(code)),
-      reason('MIGRATION_REGISTRATION_REVIEW', { kind: 'registration', outcome: 'amountMismatch' })])
+      ...['MIGRATION_REGISTRATION_REVIEW', 'MIGRATION_REGISTRATION_AMBIGUOUS', 'MIGRATION_PAYMENT_REVIEW',
+        'MIGRATION_LINK_RESULT_MISSING', 'BOKIO_X'].map(code => noted(code)),
+      noted('MIGRATION_REGISTRATION_REVIEW', { kind: 'registration', outcome: 'ambiguous' }),
+      noted('MIGRATION_REGISTRATION_REVIEW', { kind: 'registration', outcome: 'amountMismatch', bookedSek: 1, expectedSek: 2 })])
     for (const messages of [sv, en]) {
       for (const r of reasons) expect(messages.extensions[`ext_arcim_review_reason_${r}`], r).toEqual(expect.any(String))
     }
@@ -286,5 +304,20 @@ describe('emptyMigrationRegisters', () => {
       expect(ext.ext_arcim_register_empty_detail).toContain('{provider}')
       expect(ext.ext_arcim_register_empty_detail).toContain('{what}')
     }
+  })
+})
+
+describe('migrationNotedCounts', () => {
+  const status = (phase: string, review: { total: number }, listed: boolean[]) => ({
+    job: { phase }, review, issues: listed.map(imported => ({ imported })),
+    counts: [{ total: 10, imported: 9, skipped: 1 }, { total: 700, imported: 698, skipped: 0 }],
+  }) as unknown as ProviderMigrationStatus
+
+  it('counts the whole finished job, also the records past the ones it lists', () => {
+    expect(migrationNotedCounts(status('completed', { total: 602 }, [true, true, false]))).toEqual({ missing: 2, noted: 600 })
+  })
+
+  it('goes by the listed records while the job is stopped part-way: the rest may only be waiting', () => {
+    expect(migrationNotedCounts(status('import', { total: 3 }, [true, true, false]))).toEqual({ missing: 1, noted: 2 })
   })
 })

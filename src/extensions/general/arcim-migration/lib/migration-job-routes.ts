@@ -5,7 +5,7 @@ import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { validateBody } from '@/lib/api/validate'
 import {
   MIGRATION_RESOURCES, isTransientIssueCode,
-  type MigrationIssueLabel, type MigrationIssuePhase, type MigrationIssueReview, type MigrationResource,
+  type EarlierMigrationReview, type MigrationIssueLabel, type MigrationIssuePhase, type MigrationIssueReview, type MigrationResource,
   type MigrationResourceCounts, type ProviderMigrationIssue, type ProviderMigrationJob, type ProviderMigrationStatus,
 } from '@/lib/providers/migration-contract'
 import { openMigrationPayload } from '@/lib/providers/migration-payload'
@@ -33,6 +33,8 @@ const AcceptSchema = z.object({ jobId: z.uuid() }).strict()
 const ISSUE_LIMIT = 500
 /** Source snapshots opened per read to name the listed records. */
 const LABEL_LIMIT = 200
+/** Finished jobs before the latest one whose records the import page offers. */
+const EARLIER_LIMIT = 20
 
 const CONTINUE_FAILED = { message: 'Importen kunde inte fortsätta. Dina sparade framsteg finns kvar.',
   message_en: 'The import could not continue. Your saved progress is preserved.' }
@@ -240,6 +242,28 @@ export async function readMigrationStatus(ctx: ExtensionContext, jobId?: string)
   return { job, counts: resourceCounts, issues, review: { total, acceptable, truncated, unchanged, staleOutsideYears } }
 }
 
+/**
+ * The finished jobs before the latest one that noted records. The import page
+ * opens the latest job by itself; without these a later fetch, of any
+ * register, left the earlier lists with no way in. Each opens with its own
+ * id, like the latest. The page works without them, so a failed read is
+ * logged and offers none.
+ */
+async function readEarlierReviews(ctx: ExtensionContext, latestId: string): Promise<EarlierMigrationReview[]> {
+  const { data, error: readError } = await ctx.supabase.from('migration_jobs')
+    .select('id,provider,created_at,migration_job_chunks(count)')
+    .eq('company_id', ctx.companyId).eq('state', 'completed').neq('id', latestId)
+    .eq('migration_job_chunks.state', 'needs_attention')
+    .order('created_at', { ascending: false }).limit(EARLIER_LIMIT)
+  if (readError) {
+    ctx.log.warn('earlier migration jobs not read', { pgCode: readError.code ?? null })
+    return []
+  }
+  return ((data ?? []) as { id: string; provider: string; created_at: string; migration_job_chunks: { count: number }[] }[])
+    .map(({ migration_job_chunks: chunks, ...job }) => ({ ...job, records: chunks[0]?.count ?? 0 }))
+    .filter(job => job.records > 0)
+}
+
 export const migrationJobRoutes: ApiRouteDefinition[] = [
   {
     method: 'POST', path: '/migration-jobs',
@@ -281,7 +305,9 @@ export const migrationJobRoutes: ApiRouteDefinition[] = [
       if (id && !z.uuid().safeParse(id).success) return error('VALIDATION_ERROR', 400)
       const result = await readMigrationStatus(ctx, id)
       if (!result && id) return error('NOT_FOUND', 404)
-      return NextResponse.json({ data: result }, { headers: { 'Cache-Control': 'no-store' } })
+      // Progress is polled by id: only the page's own first read asks for these.
+      const data = result && !id ? { ...result, earlier: await readEarlierReviews(ctx, result.job.id) } : result
+      return NextResponse.json({ data }, { headers: { 'Cache-Control': 'no-store' } })
     },
   },
   ...(['run', 'retry'] as const).map(action => ({
