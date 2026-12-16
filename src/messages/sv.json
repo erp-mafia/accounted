@@ -16812,7 +16812,7 @@
     },
     "register_employees": {
       "upload_title": "Ladda upp fil med anställda",
-      "upload_description": "Ladda upp en Excel- eller CSV-fil med personalregistret från ditt tidigare lönesystem. Varje rad behöver namn, personnummer, anställningsdatum, lön och folkbokföringskommun. Saknar filen skattetabell hämtas den från kommunen.",
+      "upload_description": "Ladda upp en Excel- eller CSV-fil med personalregistret från ditt tidigare lönesystem, eller PAXml-filen från Fortnox Lön. Varje rad behöver namn, personnummer, anställningsdatum, lön och folkbokföringskommun. Saknar filen kommun väljer du den på raden, och saknas skattetabell hämtas den från kommunen.",
       "upload_hint": "Vanliga kolumner identifieras automatiskt: t.ex. \"Förnamn\", \"Efternamn\", \"Personnummer\", \"Anställningsnummer\", \"Anställningsdatum\", \"Månadslön\", \"Skattetabell\", \"Clearingnummer\", \"Kontonummer\". Med \"Brytdatum\" och \"Ingående bruttolön\", \"Ingående skatt\" eller \"Kvarvarande semesterdagar\" sparas ingående saldon också.",
       "result_success_title": "Anställda importerade",
       "result_fail_title": "Importen misslyckades",
@@ -16823,6 +16823,7 @@
       "field_personnummer": "Personnummer",
       "field_employee_number": "Anställningsnummer",
       "field_employment_start": "Anställningsdatum",
+      "field_employment_end": "Slutdatum",
       "field_employment_degree": "Sysselsättningsgrad",
       "field_personnel_category": "Personalkategori",
       "field_salary_type": "Löneform",
@@ -16853,6 +16854,7 @@
       "col_employee_number": "Anst.nr",
       "col_salary": "Lön",
       "col_tax": "Skatt",
+      "col_kommun": "Kommun",
       "salary_monthly": "{amount} kr/mån",
       "salary_hourly": "{amount} kr/tim",
       "tax_table_column": "Tabell {table}, kol. {column}"
@@ -19559,7 +19561,8 @@
     "employees_no_rows": "Inga anställda hittades i filen. Kontrollera att kolumnerna för namn och personnummer är rätt valda.",
     "employees_kommun_unmapped": "{count, plural, one {# rad har} other {# rader har}} en kommun men ingen skattetabell, och kommunen kunde inte matchas mot Skatteverkets tabeller. Ange skattetabellen på den anställda efter importen.",
     "employees_opening_balances_detected": "Ingående saldon finns för {count, plural, one {# anställd} other {# anställda}} och sparas med importen.",
-    "employees_opening_balances_set": "Ingående saldon sparades för {count, plural, one {# anställd} other {# anställda}}."
+    "employees_opening_balances_set": "Ingående saldon sparades för {count, plural, one {# anställd} other {# anställda}}.",
+    "employees_paxml_ended": "{count, plural, one {# anställd} other {# anställda}} i filen har slutat och importeras inte."
   },
   "import_review": {
     "columns_all_imported": "Alla {total} kolumner i filen importeras.",
