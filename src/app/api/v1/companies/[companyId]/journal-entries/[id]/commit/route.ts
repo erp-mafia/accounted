@@ -26,6 +26,7 @@ import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { AcknowledgedWarningsSchema, DASHBOARD_VOUCHER_SOURCE_TYPES } from '@/lib/api/schemas'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
 import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
+import { releaseSkattekontoRowsTheDraftNoLongerBooks } from '@/lib/skatteverket/skattekonto-draft-release'
 
 const JE_RESPONSE_COLUMNS =
   'id, fiscal_period_id, voucher_series, voucher_number, entry_date, description, status, source_type, source_id, created_at, updated_at'
@@ -41,6 +42,10 @@ const JournalEntryCommitted = z.object({
   voucher_number: z.number().int(),
   status: z.literal('posted'),
   entry_date: z.string(),
+  /** Only when the draft no longer booked the skattekonto rows linked to it: they were unlinked before the commit. */
+  skattekonto_rows_released: z
+    .object({ skattekonto_transaction_ids: z.array(z.string().uuid()), message: z.string() })
+    .optional(),
 })
 
 registerEndpoint({
@@ -61,6 +66,7 @@ registerEndpoint({
     'If the key has an unattended commit limit, an entry above it returns 403 UNATTENDED_COMMIT_LIMIT_EXCEEDED and stays a draft for a human to commit. Do not split it into smaller entries: one affärshändelse is one verifikat (BFL 5 kap. 6 §).',
     'A manual draft that needs a person\'s confirmation (VAT above 25 % of what it applies to, VAT on the wrong kind of account, one-sided reverse charge, a revenue account debited in a purchase, a duplicate of a posted verifikat or of booked bank money, or lines that change a momsdeklaration already filed) returns 409 VOUCHER_NEEDS_CONFIRMATION with error.details.warnings and stays a draft. Show the warnings to a person; commit again with acknowledged_warnings only if they confirm.',
     'A draft with source_type bank_transaction whose bank_booking_context does not name its source_id returns 409 BANK_BOOKING_CONTEXT_REQUIRED and stays a draft: book the transaction itself instead, or create the draft again with a bank_booking_context entry for it.',
+    'A draft linked to skattekonto rows that it no longer books on the skattekonto account (its lines were edited) is posted as it stands, and the rows are unlinked first: the response then carries skattekonto_rows_released, and the rows are open to book again.',
   ],
   example: {
     request: { acknowledged_warnings: ['INPUT_VAT_ABOVE_RATE'] },
@@ -230,6 +236,13 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     }
 
     try {
+      // Skattekonto rows the draft no longer books are released first, as
+      // the app's Bokför does (lib/skatteverket/skattekonto-draft-release.ts).
+      const skattekontoRowsReleased = await releaseSkattekontoRowsTheDraftNoLongerBooks(
+        ctx.supabase,
+        ctx.companyId!,
+        entryId,
+      )
       // Posting port (step 2i): the draft's event was linked when it was made.
       const committed = await postingPort.commitJournalEntry({
         supabase: ctx.supabase,
@@ -263,7 +276,10 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         .eq('company_id', ctx.companyId!)
         .eq('id', entryId)
         .maybeSingle()
-      return ok(data ?? committed, { requestId: ctx.requestId })
+      const posted = data ?? committed
+      return ok(skattekontoRowsReleased ? { ...posted, skattekonto_rows_released: skattekontoRowsReleased } : posted, {
+        requestId: ctx.requestId,
+      })
     } catch (err) {
       if (isBookkeepingError(err)) {
         return v1ErrorResponse(err, ctx.log, { requestId: ctx.requestId })

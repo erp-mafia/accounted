@@ -53,6 +53,13 @@ vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
   linkOpenBankRowsToVoucher: (...args: unknown[]) => mockLink(...args),
 }))
 
+// The release of skattekonto rows an edited draft no longer books
+// (lib/skatteverket/skattekonto-draft-release.ts, tested there).
+const mockRelease = vi.fn()
+vi.mock('@/lib/skatteverket/skattekonto-draft-release', () => ({
+  releaseSkattekontoRowsTheDraftNoLongerBooks: (...args: unknown[]) => mockRelease(...args),
+}))
+
 /**
  * The draft the route reads before committing, as every query answers it:
  * one thenable chain whose terminal call resolves to `result`.
@@ -93,6 +100,7 @@ describe('POST /api/bookkeeping/journal-entries/[id]/commit', () => {
       from: clientWithDraft(null).from,
     })
     requireWriteMock.mockResolvedValue({ ok: true })
+    mockRelease.mockResolvedValue(null)
   })
 
   it('returns 401 when not authenticated', async () => {
@@ -145,6 +153,34 @@ describe('POST /api/bookkeeping/journal-entries/[id]/commit', () => {
     expect(status).toBe(404)
     expect(body.error.code).toBe('JOURNAL_ENTRY_NOT_FOUND')
     expect(from).not.toHaveBeenCalled()
+    expect(mockCommitEntry).not.toHaveBeenCalled()
+  })
+
+  it('says so with the posted entry when the edited draft no longer booked its skattekonto rows, released before the commit', async () => {
+    const postedEntry = makeJournalEntry({ id: ENTRY_1, status: 'posted', voucher_series: 'A', voucher_number: 43 })
+    mockCommitEntry.mockResolvedValue(postedEntry)
+    const released = {
+      skattekonto_transaction_ids: ['5e0f0c8a-1111-4111-8111-111111111111'],
+      message:
+        'Verifikatet bokför inte längre skattekontohändelsen på konto 1630, så kopplingen till den togs bort. Händelsen ligger åter under Att bokföra.',
+    }
+    mockRelease.mockResolvedValue(released)
+
+    const request = createMockRequest(`/api/bookkeeping/journal-entries/${ENTRY_1}/commit`, { method: 'POST' })
+    const response = await POST(request, createMockRouteParams({ id: ENTRY_1 }))
+    const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(response)
+
+    expect(status).toBe(200)
+    expect(body.data).toEqual({ ...postedEntry, skattekonto_rows_released: released })
+    expect(mockRelease).toHaveBeenCalledWith(expect.anything(), 'company-1', ENTRY_1)
+    expect(mockRelease.mock.invocationCallOrder[0]).toBeLessThan(mockCommitEntry.mock.invocationCallOrder[0])
+  })
+
+  it('posts nothing when the skattekonto rows cannot be read', async () => {
+    mockRelease.mockRejectedValue(new Error('Kunde inte läsa kopplade rader'))
+    const request = createMockRequest(`/api/bookkeeping/journal-entries/${ENTRY_1}/commit`, { method: 'POST' })
+    const response = await POST(request, createMockRouteParams({ id: ENTRY_1 }))
+    expect(response.status).toBeGreaterThanOrEqual(500)
     expect(mockCommitEntry).not.toHaveBeenCalled()
   })
 

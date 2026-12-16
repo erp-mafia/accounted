@@ -21,6 +21,10 @@ import {
 import type { Logger } from '@/lib/logger'
 import { postingPort } from '@/lib/posting/port'
 import { linkOpenBankRowsToVoucher, type VoucherBankLinkResult } from '@/lib/reconciliation/voucher-bank-link'
+import {
+  releaseSkattekontoRowsTheDraftNoLongerBooks,
+  type ReleasedSkattekontoRows,
+} from '@/lib/skatteverket/skattekonto-draft-release'
 import { previewVoucherVatDeclaration } from '@/lib/vat/voucher-vat-impact'
 import type { JournalEntry, JournalEntryLine } from '@/types'
 import { canonicalJson } from './preview-token'
@@ -67,7 +71,15 @@ async function draftWarningsGuard(
 
 type GuardRefusal = Extract<VoucherWarningsGuardResult, { ok: false }>
 
-export type PostDraftResult = GuardRefusal | { ok: true; entry: JournalEntry; bankLink: VoucherBankLinkResult | null }
+export type PostDraftResult =
+  | GuardRefusal
+  | {
+      ok: true
+      entry: JournalEntry
+      bankLink: VoucherBankLinkResult | null
+      /** Skattekonto rows the draft no longer booked, released to Att bokföra before it was posted. */
+      skattekontoRowsReleased: ReleasedSkattekontoRows | null
+    }
 
 /**
  * Post the draft: the warnings, the commit, the record of the warnings the
@@ -91,6 +103,18 @@ export async function postDraftVoucher(params: {
 
   const guard = draft ? await draftWarningsGuard(supabase, companyId, entryId, draft, acknowledged, log) : null
   if (guard && !guard.ok) return guard
+
+  // A draft edited until it no longer books the skattekonto rows linked to
+  // it lets them go first (lib/skatteverket/skattekonto-draft-release.ts):
+  // posted with the link, the rows read as booked while the ledger never
+  // moved, and the row could never be booked again.
+  const skattekontoRowsReleased = await releaseSkattekontoRowsTheDraftNoLongerBooks(supabase, companyId, entryId)
+  if (skattekontoRowsReleased) {
+    log.info('skattekonto rows released from an edited draft before posting', {
+      entryId,
+      rows: skattekontoRowsReleased.skattekonto_transaction_ids.length,
+    })
+  }
 
   // Posting port (step 2i): a draft made through the port carries its
   // event link already, so the commit records nothing in any mode.
@@ -133,7 +157,7 @@ export async function postDraftVoucher(params: {
           log,
         )
       : null
-  return { ok: true, entry, bankLink }
+  return { ok: true, entry, bankLink, skattekontoRowsReleased }
 }
 
 // ---------------------------------------------------------------------------
@@ -336,6 +360,8 @@ export interface PostedDraft {
   fiscal_period_id: string
   bank_rows_linked?: number
   bank_rows_suggested?: number
+  /** Skattekonto rows the draft no longer booked: unlinked before posting, back in Att bokföra. */
+  skattekonto_rows_released?: ReleasedSkattekontoRows
 }
 
 /** journal-entries.post-draft: a preview on a dry run, posted once the proposal is approved. */
@@ -369,7 +395,7 @@ export async function postDraftEntry(
       door: ctx.acknowledgedWarnings?.length ? 'pending_approval' : 'mcp_post_draft',
     })
     if (!posted.ok) return guardFailure(posted)
-    const { entry, bankLink } = posted
+    const { entry, bankLink, skattekontoRowsReleased } = posted
     return {
       ok: true,
       data: {
@@ -382,6 +408,7 @@ export async function postDraftEntry(
         // once more (gnubok_reconcile_match would answer ALREADY_LINKED).
         ...(bankLink && bankLink.linked > 0 ? { bank_rows_linked: bankLink.linked } : {}),
         ...(bankLink && bankLink.suggested > 0 ? { bank_rows_suggested: bankLink.suggested } : {}),
+        ...(skattekontoRowsReleased ? { skattekonto_rows_released: skattekontoRowsReleased } : {}),
       },
     }
   } catch (err) {

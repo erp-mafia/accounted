@@ -599,6 +599,33 @@ export async function unlinkSkattekontoRow(
 }
 
 /**
+ * Remove the links of several rows from ONE verifikat at once: the unlink
+ * above for a group, written in a single UPDATE guarded on the verifikat, so
+ * the group is released whole or not at all and a row linked elsewhere
+ * meanwhile is left alone. Returns the ids it released. The verifikat is
+ * untouched.
+ */
+export async function unlinkSkattekontoRowsFromEntry(
+  supabase: SupabaseClient,
+  companyId: string,
+  journalEntryId: string,
+  transactionIds: string[],
+): Promise<string[]> {
+  if (transactionIds.length === 0) return []
+  const { data, error } = await supabase
+    .from('skattekonto_transactions')
+    .update({ journal_entry_id: null })
+    .eq('company_id', companyId)
+    .eq('journal_entry_id', journalEntryId)
+    .in('id', transactionIds)
+    .select('id')
+  if (error) {
+    throw new SkattekontoLinkError(`Kunde inte koppla bort: ${error.message}`, 'LINK_RACE')
+  }
+  return ((data ?? []) as Array<{ id: string }>).map((r) => r.id)
+}
+
+/**
  * Ignore / restore a row. An ignored row never carries a link (DB CHECK,
  * migration 20260819200000), so ignoring a linked row is refused here with a
  * clean code instead of a constraint error.

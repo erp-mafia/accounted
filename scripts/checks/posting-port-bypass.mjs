@@ -118,6 +118,9 @@ export const ENGINE_HELPERS = {
       'edits a draft in place: no number is drawn and nothing is posted; the draft was made through ' +
       'draftJournalEntry, which linked its event, and its commit goes through commitJournalEntry',
     cancelDraftEntry: 'cancels a draft, which holds no number: nothing is posted or numbered',
+    detachDraftFromSource:
+      "clears a draft's source_id when the draft no longer books its record: a draft only, " +
+      'nothing is posted or numbered',
     cancelOrphanedEntry:
       "compensation of a verifikat the same request just created, through the database-gated " +
       'cancel_orphaned_entry RPC: nothing is posted or numbered (the cancelled header keeps its number), ' +

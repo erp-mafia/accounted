@@ -57,7 +57,11 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       throw err
     }
     if (!posted.ok) return errorResponseFromCode(posted.code, log, { details: { ...posted.details }, requestId })
-    return NextResponse.json({ data: posted.entry })
+    // Skattekonto rows the edited draft no longer booked were released before
+    // the commit (lib/skatteverket/skattekonto-draft-release.ts): said with
+    // the posted verifikat, so the page can tell the person.
+    const released = posted.skattekontoRowsReleased
+    return NextResponse.json({ data: released ? { ...posted.entry, skattekonto_rows_released: released } : posted.entry })
   },
   { requireWrite: true, uuidParams: { id: 'JOURNAL_ENTRY_NOT_FOUND' } },
 )
