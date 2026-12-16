@@ -148,7 +148,7 @@ import { generateSlpLines, isSlpPensionAccount, SLP_CREDIT_ACCOUNT, SLP_DEBIT_AC
 import { invoiceMonthOnlyAccrualRows } from '@/lib/bookkeeping/accruals/compute'
 import { accrualSuggestionForReading, accrualSummary, statedPeriodDefaults } from '@/lib/operations/stated-period-defaults'
 import { invoiceAmountOfRows } from '@/lib/bookkeeping/accruals/stated-period'
-import { foldSellerVatIntoCost, sellerVatAsCostNote, sellerVatIsCost } from '@/lib/bookkeeping/vat-registration'
+import { foldSellerVatIntoCost, readVatRegistration, sellerVatAsCostNote, sellerVatIsCost } from '@/lib/bookkeeping/vat-registration'
 import { supplierInvoiceRoundingItem } from '@/lib/bookkeeping/supplier-invoice-rounding-item'
 import { isWholeKronaRoundingOf } from '@/lib/bookkeeping/invoice-rounding'
 import {
@@ -778,7 +778,7 @@ import {
   stripeManagedPaymentsProposal,
 } from './stripe-sales'
 import { precedentLinesProposal, withPrecedentLines } from './precedent-lines'
-import { booksRevenue, businessAccount, categorizeArgsFor, OWN_TRANSFER_HINT_SV, reverseChargeBoxDispute, reverseChargeBoxNumber, whyTextSv } from '@/lib/bookkeeping/proposal'
+import { booksRevenue, businessAccount, categorizeArgsFor, OWN_TRANSFER_HINT_SV, reverseChargeBoxDispute, reverseChargeBoxNumber, templateBehind, whyTextSv } from '@/lib/bookkeeping/proposal'
 import { reviewRequired } from '@/lib/transactions/direct-booking'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 import type { RepresentationVatBreakdownEntry } from '@/lib/transactions/representation-vat-override'
@@ -15315,6 +15315,14 @@ export const tools: McpTool[] = [
         .some((p) => p.booking.kind === 'template' && templateTouchesSkattekonto([p.debit_account, p.credit_account]))
         ? await resolveSkattekontoAccount(supabase, companyId)
         : undefined
+      // A template that deducts part of a purchase's moms (Billeasing, Hyrbil)
+      // states that part in its arguments, as moms only a VAT-registered
+      // company books (categorizeArgsFor): read once, only when one is offered.
+      const vatRegistered = Object.values(proposed)
+        .flat()
+        .some((p) => templateBehind(p)?.input_vat_share !== undefined)
+        ? await readVatRegistration(supabase, companyId)
+        : undefined
       const proposals: Record<string, unknown[]> = {}
       for (const tx of transactions as Transaction[]) {
         const offered = (proposed[tx.id] ?? []).filter((p) => p.source !== 'recent')
@@ -15360,7 +15368,7 @@ export const tools: McpTool[] = [
               vat_treatment: p.vat_unknown
                 ? 'unknown'
                 : p.booking.kind === 'account' ? p.booking.vat_treatment : (p.vat_treatment ?? null),
-              categorize_args: categorizeArgsFor(p, entityType, skattekontoAccount),
+              categorize_args: categorizeArgsFor(p, entityType, skattekontoAccount, { amount: tx.amount, vatRegistered }),
             }
           })
       }

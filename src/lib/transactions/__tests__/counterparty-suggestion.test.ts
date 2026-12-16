@@ -152,3 +152,37 @@ describe('buildCounterpartySuggestion', () => {
     })
   })
 })
+
+// Leasing or hiring a personbil: half the moms is ingående moms (ML 2023:200
+// 13 kap. 22 §). A hire booked at the half teaches moms of no one rate; the
+// counterpart then books through the template that books the half, never on
+// its account at the whole rate.
+describe('buildCounterpartySuggestion: a personbil hire learned at its deductible half', () => {
+  const lease = (overrides: Partial<CategorizationTemplate> = {}) =>
+    makeTemplate({ counterparty_name: 'leasebolaget', debit_account: '5615', vat_treatment: 'unknown', vat_account: '2641', occurrence_count: 3, source: 'user_approved', ...overrides })
+  const row = { amount: -1250, entityType: 'aktiebolag' as const, vatRegistered: true }
+
+  it('books through the Billeasing template, keeping the counterpart\'s name and habit', () => {
+    const s = buildCounterpartySuggestion(lease(), 0.9, row)
+    expect(s.booking).toEqual({ kind: 'template', template_id: 'vehicle_leasing', category: 'expense_travel' })
+    expect(s).toMatchObject({ source: 'counterparty', seen_count: 3, vat_treatment: 'standard_25', name_sv: 'Leasebolaget' })
+    expect(s.vat_unknown).toBeUndefined()
+    expect(categorizeBodyFor(s)).toMatchObject({ template_id: 'vehicle_leasing', proposal_id: s.template_id })
+  })
+
+  it('does the same for a hire on 5820 learned at a lower rate from a small sum', () => {
+    const s = buildCounterpartySuggestion(lease({ debit_account: '5820', vat_treatment: 'reduced_12' }), 0.9, row)
+    expect(s.booking).toMatchObject({ kind: 'template', template_id: 'vehicle_rental' })
+  })
+
+  it('keeps a counterpart learned at the whole rate or without moms: a taxi or a car hired out deducts all of it', () => {
+    expect(buildCounterpartySuggestion(lease({ vat_treatment: 'standard_25' }), 0.9, row).booking.kind).toBe('counterparty')
+    expect(buildCounterpartySuggestion(lease({ vat_treatment: null, vat_account: null }), 0.9, row).booking.kind).toBe('counterparty')
+  })
+
+  it('leaves a refund, a company that is not VAT-registered and an account no template halves as they were', () => {
+    expect(buildCounterpartySuggestion(lease(), 0.9, { ...row, amount: 1250, directionMismatch: true }).booking.kind).not.toBe('template')
+    expect(buildCounterpartySuggestion(lease(), 0.9, { ...row, vatRegistered: false }).booking.kind).toBe('counterparty')
+    expect(buildCounterpartySuggestion(lease({ debit_account: '5010' }), 0.9, row)).toMatchObject({ vat_unknown: true, booking: { kind: 'account' } })
+  })
+})

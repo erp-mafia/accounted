@@ -352,6 +352,27 @@ describe('categorizeArgsFor', () => {
     expect(categorizeArgsFor(proposalFromTemplate(getTemplateById('it_saas_non_eu')!, 'catalog'))?.vat_treatment).toBe('reverse_charge_non_eu_services')
     expect(categorizeArgsFor(proposalFromTemplate(getTemplateById('it_saas_eu')!, 'catalog'))?.vat_treatment).toBe('reverse_charge')
   })
+  // Leasing or hiring a personbil: half the moms is ingående moms (ML 2023:200
+  // 13 kap. 22 §). The tool's account and rate would book all of it, so the
+  // arguments state the half as vat_amount, and book what the template books.
+  it('states the deductible half of a personbil hire template as vat_amount, so an agent books what the app books', () => {
+    const leasing = proposalFromTemplate(getTemplateById('vehicle_leasing')!, 'catalog')
+    const args = categorizeArgsFor(leasing, 'aktiebolag', undefined, { amount: -1250.05, vatRegistered: true })
+    expect(args).toMatchObject({ account_override: '5615', vat_treatment: 'standard_25', vat_amount: 125.01, proposal_id: 'vehicle_leasing' })
+
+    const tx = { amount: -1250.05, currency: 'SEK', amount_sek: null, exchange_rate: null, description: 'Leasing' } as unknown as Transaction
+    const booked = buildMappingResultFromCategory(args!.category, tx, true, 'aktiebolag', 'standard_25', args!.vat_amount, true)
+    expect(booked.vat_lines).toEqual([expect.objectContaining({ account_number: '2641', debit_amount: 125.01 })])
+
+    expect(categorizeArgsFor(proposalFromTemplate(getTemplateById('vehicle_rental')!, 'catalog'), 'aktiebolag', undefined, { amount: -1000, vatRegistered: null })?.vat_amount).toBe(100)
+  })
+  it('states no vat_amount for a company that is not VAT-registered, money in, or a template that deducts all its moms', () => {
+    const leasing = proposalFromTemplate(getTemplateById('vehicle_leasing')!, 'catalog')
+    expect(categorizeArgsFor(leasing, 'aktiebolag', undefined, { amount: -1250, vatRegistered: false })).not.toHaveProperty('vat_amount')
+    expect(categorizeArgsFor(leasing, 'aktiebolag', undefined, { amount: 1250, vatRegistered: true })).not.toHaveProperty('vat_amount')
+    expect(categorizeArgsFor(leasing, 'aktiebolag')).not.toHaveProperty('vat_amount')
+    expect(categorizeArgsFor(proposalFromTemplate(mobile, 'catalog'), 'aktiebolag', undefined, { amount: -1250, vatRegistered: true })).not.toHaveProperty('vat_amount')
+  })
 })
 
 describe('categorizeBodyFor: the body the preview shows and the booking posts', () => {

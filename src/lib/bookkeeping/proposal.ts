@@ -11,6 +11,8 @@ import { groupForAccount } from './template-groups'
 import { formatCurrency } from '@/lib/utils'
 import {
   DEFAULT_REVERSE_CHARGE_KIND,
+  getVatRate,
+  inputVatAtShare,
   isBasisOffsetAccount,
   REVERSE_CHARGE_TREATMENT_KINDS,
   reverseChargeKindForBasisAccount,
@@ -18,6 +20,8 @@ import {
   reverseChargeKindRuta,
   type ReverseChargeKind,
 } from './vat-entries'
+import { grossVat } from './gross-split'
+import { isNotVatRegistered, type VatRegistration } from './vat-registration'
 import type {
   CategorizationTemplate,
   EntityType,
@@ -824,16 +828,34 @@ function toolVatTreatment(p: BookingProposal, vat: VatTreatment): CategorizeTool
  * A reverse charge that names its basis box is spelled the way
  * categorize_transaction takes it, so the agent's booking lands in the box
  * the proposal shows.
+ *
+ * `row` is the bank row the arguments book. A catalog template that deducts
+ * part of a purchase's moms (input_vat_share: half on leasing or hiring a
+ * personbil) books that part; the tool's account_override and vat_treatment
+ * would book all of it, so the part rides along as vat_amount, in the row's
+ * currency as the tool takes it. A company that is not VAT-registered books
+ * no moms and gets none.
  */
 export function categorizeArgsFor(
   p: BookingProposal,
   entityType?: EntityType,
   skattekontoAccount?: SkattekontoLedgerAccount,
-): { category: TransactionCategory; account_override: string; vat_treatment: CategorizeToolVatTreatment; proposal_id: string } | null {
+  row?: { amount: number; vatRegistered: VatRegistration },
+): { category: TransactionCategory; account_override: string; vat_treatment: CategorizeToolVatTreatment; vat_amount?: number; proposal_id: string } | null {
   const booking = agentBookingFor(p, entityType, skattekontoAccount)
-  return booking
-    ? { ...booking, vat_treatment: toolVatTreatment(p, booking.vat_treatment), proposal_id: p.template_id }
-    : null
+  if (!booking) return null
+  const share = templateBehind(p)?.input_vat_share
+  const rate = getVatRate(booking.vat_treatment)
+  const sharedVat =
+    row && share !== undefined && share < 1 && row.amount < 0 && rate > 0 && !isNotVatRegistered(row.vatRegistered)
+      ? inputVatAtShare(grossVat(Math.abs(row.amount), rate), share)
+      : 0
+  return {
+    ...booking,
+    vat_treatment: toolVatTreatment(p, booking.vat_treatment),
+    ...(sharedVat > 0 ? { vat_amount: sharedVat } : {}),
+    proposal_id: p.template_id,
+  }
 }
 
 function clearingWhyKey(p: BookingProposal): { key: string; values?: Record<string, string | number> } {
