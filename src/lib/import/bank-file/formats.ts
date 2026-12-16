@@ -23,6 +23,7 @@ import { myntFormat } from './formats/mynt'
 import { paypalFormat } from './formats/paypal'
 import { pleoFormat } from './formats/pleo'
 import { camt053Format } from './formats/camt053'
+import { bokioFormat } from './formats/bokio'
 import { genericCSVFormat } from './formats/generic-csv'
 
 /**
@@ -40,6 +41,7 @@ import { genericCSVFormat } from './formats/generic-csv'
  */
 const FORMATS: BankFileFormat[] = [
   camt053Format,
+  bokioFormat,
   nordeaFormat,
   nordeaBusinessFormat,
   sebFormat,
