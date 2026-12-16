@@ -503,7 +503,9 @@ export default function SupplierInvoiceDetailPage() {
       if (!res.ok) {
         toast({ title: t('auto_debit_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
       }
-      await fetchInvoice()
+      // A refusal can mean a payment the page had not read yet: read both
+      // again, so the checkbox follows what the server found.
+      await Promise.all([fetchInvoice(), mutateLifecycle()])
     } catch (err) {
       toast({ title: t('auto_debit_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
     } finally {

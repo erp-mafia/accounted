@@ -346,6 +346,44 @@ describe('updateSupplierInvoiceHeader: "dras automatiskt" where the app offers i
       expect(mock.tables()).not.toContain('payment_orders')
     }
   })
+
+  it('the write holds only while the mark is what the checks read: a change made in between is never overwritten', async () => {
+    const pinnedMark = (mock: ReturnType<typeof setup>['mock']) =>
+      mock.findCalls('supplier_invoices', 'eq').filter(([column]) => column === 'auto_debit').map(([, value]) => value)
+    for (const [stored, patch] of [
+      [UNMARKED, { auto_debit: true }],
+      [UNMARKED, { auto_debit: false }],
+      [{ ...UNMARKED, auto_debit: true }, { auto_debit: false }],
+    ] as const) {
+      const { ctx, mock } = setup(invoiceTable(stored), COMPANY, payments())
+      const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, patch)
+      expect(outcome.ok).toBe(true)
+      expect(pinnedMark(mock)).toEqual([stored.auto_debit])
+    }
+
+    // A patch without the mark leaves it out of the write's conditions.
+    const notes = setup(invoiceTable(UNMARKED), COMPANY, payments())
+    await updateSupplierInvoiceHeader(notes.ctx, INVOICE, { notes: 'Autogiro' })
+    expect(pinnedMark(notes.mock)).toEqual([])
+
+    // Set meanwhile by someone else: the stored value sent back matches no row.
+    const { ctx } = setup(invoiceTable(UNMARKED, { writeMatches: false, after: { ...UNMARKED, auto_debit: true } }), COMPANY, payments())
+    const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { auto_debit: false })
+    expect(outcome).toMatchObject({ ok: false, code: 'SI_EDIT_CONFLICT' })
+  })
+
+  it('finds the payment when the id comes in upper case', async () => {
+    const ID = '3b4c5d6e-7f80-4a1b-9c2d-0e1f2a3b4c5d'
+    const stored = { ...UNMARKED, id: ID }
+    const table: TableMockResolver = (chain) =>
+      !isWrite(chain) && String(eqValue(chain, 'id')).toLowerCase() === ID ? { data: stored } : { data: null }
+    const { ctx, written } = setup(table, COMPANY, payments([], [{ ...ORDER, supplier_invoice_id: ID }]))
+
+    const outcome = await updateSupplierInvoiceHeader(ctx, ID.toUpperCase(), { auto_debit: true })
+
+    expect(outcome).toMatchObject({ ok: false, code: 'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY', details: { reason: 'bank_payment' } })
+    expect(written()).toEqual([])
+  })
 })
 
 describe('updateSupplierInvoiceHeader: what it refuses', () => {

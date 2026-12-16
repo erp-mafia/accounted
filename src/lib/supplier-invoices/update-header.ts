@@ -122,9 +122,12 @@ async function autoDebitRefusal(
   if (autoDebitBlock(row, null) === 'credit_note') {
     return { ok: false, code: 'SI_AUTO_DEBIT_CREDIT_NOTE' }
   }
+  // The payments come back under the stored id, which Postgres prints in
+  // lower case; a door may pass the same uuid in upper case.
+  const key = supplierInvoiceId.toLowerCase()
   let open
   try {
-    open = (await loadOpenPaymentInstructions(ctx.supabase, ctx.companyId, [supplierInvoiceId])).get(supplierInvoiceId)
+    open = (await loadOpenPaymentInstructions(ctx.supabase, ctx.companyId, [key])).get(key)
   } catch (error) {
     ctx.log.warn('open payment read for an auto_debit change failed', {
       supplierInvoiceId,
@@ -346,6 +349,15 @@ export async function updateSupplierInvoiceHeader(
   if (attachesDocument) {
     // Never in place of an underlag attached meanwhile.
     query = query.is('document_id', null)
+  }
+
+  if (update.auto_debit !== undefined) {
+    // The payment check and a door's scope check (the v1 PATCH lets a
+    // register-only key send back the stored mark) read the mark a moment
+    // ago: the write holds only while it is still that value, so a change
+    // made in between is never overwritten. The column is NOT NULL DEFAULT
+    // false, as the v1 scope check reads it.
+    query = query.eq('auto_debit', row.auto_debit ?? false)
   }
 
   if (findChangedVerifikatFields(update, row).length > 0) {
