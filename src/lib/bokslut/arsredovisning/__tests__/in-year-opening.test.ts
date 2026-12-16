@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { roundOre } from '@/lib/money'
-import { isAccumulatedContraAccount } from '@/lib/bookkeeping/bas-data/accumulated-contra-accounts'
+import { isAccumulatedContraAccount } from '@/lib/bookkeeping/accumulated-contra-accounts'
 import { k2BrPostForAccount } from '@/lib/bokslut/ixbrl/k2-mapper'
 import type { AnlaggningAsset } from '../anlaggningstillgangar-note'
 import { computeAssetNoteFigures, noteAsset, type AssetDepreciationFigures, type PeriodLike, type TransitionSplitOpening } from '../asset-note-figures'

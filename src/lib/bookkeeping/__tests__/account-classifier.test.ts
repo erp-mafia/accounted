@@ -36,3 +36,18 @@ describe('classifyAccount: non-BAS accounts use heuristic fallback', () => {
     expect(classifyAccount(num)).toEqual({ account_type: type, normal_balance: balance })
   })
 })
+
+// Accumulated av- and nedskrivningar on a number BAS 2026 no longer names (the
+// pre-2026 installationer 1238/1239) are assets with a credit balance, like
+// every BAS contra beside them. Förskott and pågående (1x8x) stay debit.
+describe('classifyAccount: non-BAS accumulated av- and nedskrivningar', () => {
+  it.each([
+    ['1239', 'asset', 'credit'],
+    ['1238', 'asset', 'credit'],
+    ['1139', 'asset', 'credit'],
+    ['1288', 'asset', 'debit'],
+    ['1231', 'asset', 'debit'],
+  ] as const)('%s -> %s/%s', (num, type, balance) => {
+    expect(classifyAccount(num)).toEqual({ account_type: type, normal_balance: balance })
+  })
+})

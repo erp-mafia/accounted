@@ -1,6 +1,6 @@
 import type { TrialBalanceRow } from '@/types'
 import { roundOre } from '@/lib/money'
-import { isAccumulatedContraAccount } from '@/lib/bookkeeping/bas-data/accumulated-contra-accounts'
+import { isAccumulatedContraAccount } from '@/lib/bookkeeping/accumulated-contra-accounts'
 import { isAretsResultatAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { isCashFlowTaxBridgeAccount } from './cash-flow-tax'
 

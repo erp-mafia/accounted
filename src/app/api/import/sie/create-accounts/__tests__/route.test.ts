@@ -10,7 +10,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextResponse } from 'next/server'
 import { createQueuedMockSupabase, createMockRequest, parseJsonResponse } from '@/tests/helpers'
 
-const { supabase, enqueue, reset } = createQueuedMockSupabase()
+const { supabase, enqueue, reset, findCall } = createQueuedMockSupabase()
 
 const requireAuthMock = vi.fn()
 vi.mock('@/lib/auth/require-auth', () => ({
@@ -149,5 +149,33 @@ describe('POST /api/import/sie/create-accounts', () => {
     expect(status).toBe(200)
     expect(body.success).toBe(true)
     expect(body.created).toBe(2)
+  })
+
+  // The accounts are classified as the rest of the import classifies them:
+  // an accumulated avskrivningar account from an older chart is credit, an
+  // obeskattad reserv is not a plain liability.
+  it('classifies the new accounts with the shared classifier', async () => {
+    enqueue({ data: [{ account_number: '1230' }, { account_number: '1239' }, { account_number: '2199' }] })
+
+    const request = createMockRequest('/api/import/sie/create-accounts', {
+      method: 'POST',
+      body: {
+        accounts: [
+          { number: '1230', name: 'Installationer' },
+          { number: '1239', name: 'Ackumulerade avskrivningar på installationer' },
+          { number: '2199', name: 'Övriga obeskattade reserver' },
+        ],
+      },
+    })
+
+    const response = await POST(request, emptyParams)
+    expect(response.status).toBe(200)
+
+    const [rows] = findCall('chart_of_accounts', 'upsert') as [Array<{ account_number: string; account_type: string; normal_balance: string }>]
+    expect(rows.map(({ account_number, account_type, normal_balance }) => [account_number, account_type, normal_balance])).toEqual([
+      ['1230', 'asset', 'debit'],
+      ['1239', 'asset', 'credit'],
+      ['2199', 'untaxed_reserves', 'credit'],
+    ])
   })
 })

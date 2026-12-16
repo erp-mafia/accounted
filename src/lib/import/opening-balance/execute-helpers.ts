@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
+import { classifyAccount } from '@/lib/bookkeeping/account-classifier'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
@@ -118,12 +119,7 @@ export async function activateMissingAccounts(
 
       const accountClass = parseInt(num.charAt(0), 10)
       const accountGroup = num.substring(0, 2)
-      const accountType =
-        accountClass === 1 ? 'asset'
-          : accountClass === 2 ? 'liability'
-            : accountClass === 3 ? 'revenue'
-              : 'expense'
-      const normalBalance = accountClass <= 1 || accountClass >= 4 ? 'debit' : 'credit'
+      const { account_type: accountType, normal_balance: normalBalance } = classifyAccount(num)
 
       return {
         user_id: userId,
