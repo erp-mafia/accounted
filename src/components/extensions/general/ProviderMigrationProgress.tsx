@@ -6,22 +6,31 @@ import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { failureEndsPolling } from '@/lib/http/failed-request'
 import {
-  migrationProgress, migrationIssueKind, migrationJobErrorMessageKey, migrationNotedCounts, migrationRecordsNotImported,
-  migrationRefusalMessageValues, migrationRefusals, type MigrationResource, type ProviderMigrationStatus,
+  MIGRATION_RESOURCES, emptyMigrationRegisters, migrationProgress, migrationIssueKind, migrationJobErrorMessageKey,
+  migrationNotedCounts, migrationRecordsNotImported, migrationRefusalMessageValues, migrationRefusals,
+  type MigrationResource, type ProviderMigrationStatus,
 } from '@/lib/providers/migration-contract'
 import { migrationStatusPollDelay } from '@/lib/providers/migration-status-poll'
 import ProviderMigrationIssues, { migrationProviderName } from './ProviderMigrationIssues'
-import { inPlaceSentence } from './migration-in-place'
+import { inPlaceSentence, leftOutSentences } from './migration-in-place'
 
 const ROOT = '/api/extensions/ext/arcim-migration/migration-jobs'
 
-/** What came in, from the finished job's own counts; null when nothing did. */
-function reviewTitle(t: (key: string, values?: Record<string, string | number>) => string, status: ProviderMigrationStatus): string | null {
-  const imported = (resource: MigrationResource) => status.counts.find(row => row.resource === resource)?.imported ?? 0
-  const leftOut = status.counts.some(row => row.skipped > 0 || migrationRecordsNotImported(row) > 0)
-    || migrationRefusals(status.job).length > 0
-  return inPlaceSentence(t, { customers: imported('customers'), suppliers: imported('suppliers'),
-    invoices: imported('salesInvoices') + imported('supplierInvoices') }, !leftOut)
+/** What came in, from the finished job's own counts (null when nothing did), and what it left out. */
+function reviewOpening(t: (key: string, values?: Record<string, string | number>) => string,
+  status: ProviderMigrationStatus): { title: string | null; leftOut: string[] } {
+  const { job, counts } = status
+  const imported = (resource: MigrationResource) => counts.find(row => row.resource === resource)?.imported ?? 0
+  const leftOut = leftOutSentences(t, migrationProviderName(job.provider), {
+    unpaidSupplierInvoicesOnly: job.provider === 'fortnox' && job.resources.includes('supplierInvoices')
+      && !job.refused_resources?.supplierInvoices && !job.fiscal_year_scope?.allSupplierInvoices,
+    emptyRegisters: emptyMigrationRegisters(job, counts),
+  })
+  // A refused register has no counts row either, so it is never "everything".
+  const everything = leftOut.length === 0 && MIGRATION_RESOURCES.every(resource =>
+    counts.some(row => row.resource === resource && row.skipped === 0 && migrationRecordsNotImported(row) === 0))
+  return { leftOut, title: inPlaceSentence(t, { customers: imported('customers'), suppliers: imported('suppliers'),
+    invoices: imported('salesInvoices') + imported('supplierInvoices') }, everything) }
 }
 
 export default function ProviderMigrationProgress({ jobId, onResult, onReconnect }: {
@@ -116,6 +125,7 @@ export default function ProviderMigrationProgress({ jobId, onResult, onReconnect
   const needsAttention = status?.job.state === 'needs_attention'
   // Every record has an outcome: the import is done, only the review remains.
   const review = needsAttention && status?.review.acceptable ? status.review : null
+  const opening = review && status ? reviewOpening(t, status) : null
   const { missing, noted } = status ? migrationNotedCounts(status) : { missing: 0, noted: 0 }
   const provider = migrationProviderName(status?.job.provider)
   // A dead token and a refused permission are both fixed by a new connection.
@@ -124,12 +134,13 @@ export default function ProviderMigrationProgress({ jobId, onResult, onReconnect
     <div className="space-y-6" aria-live="polite">
       <div className="space-y-2">
         {review
-          ? <h2 className="text-xl text-balance">{status && reviewTitle(t, status) || t('ext_arcim_review_title')}</h2>
+          ? <h2 className="text-xl text-balance">{opening?.title ?? t('ext_arcim_review_title')}</h2>
           : <p className="text-sm">{t(needsAttention ? 'ext_arcim_job_attention' : 'ext_arcim_job_running')}</p>}
         <p className="text-sm text-muted-foreground">
           {review ? t(missing > 0 ? 'ext_arcim_review_lede' : 'ext_arcim_review_lede_all_in')
             : t(needsAttention ? 'ext_arcim_job_attention_detail' : 'ext_arcim_job_background')}
         </p>
+        {opening && opening.leftOut.length > 0 && <p className="text-[13px] text-muted-foreground">{opening.leftOut.join(' ')}</p>}
       </div>
       {status && <>
         {!review && <>

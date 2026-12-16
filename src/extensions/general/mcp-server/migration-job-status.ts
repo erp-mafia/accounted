@@ -20,7 +20,9 @@ const log = createLogger('mcp-server/migration-job-status')
  *   otherwise    the job's own state: queued, running, retry_wait,
  *                needs_attention (it stopped, or a record did not come in:
  *                the user goes on from the import page) or completed, also
- *                with records that came in and are noted there
+ *                with records that came in and are noted there. Once
+ *                accepted_at is set, total - imported - skipped of them did
+ *                not come in
  */
 export type MigrationJobStatus =
   | { status: 'not_started' | 'unknown' }

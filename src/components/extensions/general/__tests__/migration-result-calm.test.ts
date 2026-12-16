@@ -10,6 +10,7 @@ import NoticeLines from '@/components/dashboard/NoticeLines'
 import type { Notice } from '@/lib/notices/types'
 import { ResultStep } from '../ArcimMigrationWorkspace'
 import EarlierMigrationsMenu from '../EarlierMigrationsMenu'
+import { leftOutSentences } from '../migration-in-place'
 
 const IntlProvider = NextIntlClientProvider as (
   props: Omit<ComponentProps<typeof NextIntlClientProvider>, 'children'>,
@@ -25,10 +26,13 @@ function html(child: ReactElement, locale: 'sv' | 'en' = 'sv'): string {
 const words = (markup: string) => markup.replace(/<!-- -->/g, '').replace(/<[^>]+>/g, ' ')
   .replace(/&quot;/g, '"').replace(/[\s\u00a0\u202f]+/g, ' ')
 
-type Review = ComponentProps<typeof ResultStep>['review']
-function result(review: Review, results: MigrationResults, locale: 'sv' | 'en' = 'sv'): string {
+type Props = ComponentProps<typeof ResultStep>
+type Review = Props['review']
+function result(review: Review, results: MigrationResults, locale: 'sv' | 'en' = 'sv',
+  props: Partial<Pick<Props, 'provider' | 'omittedYears'>> = {}): string {
   return html(createElement(ResultStep, {
     provider: 'fortnox', results, sieResults: [], omittedYears: [], error: null, documentsOnly: false, theaterModel: null, review,
+    ...props,
     documentImportState: { phase: 'hidden', provider: 'fortnox', found: 0, result: null, problem: null },
     onDone: noop, onRetry: noop, onDiscoverDocuments: noop, onImportDocuments: noop, onDismissDocuments: noop, onReconnectDocuments: noop,
   }), locale)
@@ -36,7 +40,9 @@ function result(review: Review, results: MigrationResults, locale: 'sv' | 'en' =
 
 const everyRecordIn: MigrationResults = {
   customers: { total: 412, imported: 412, skipped: 0 },
-  salesInvoices: { total: 1903, imported: 1903, skipped: 0 },
+  suppliers: { total: 87, imported: 87, skipped: 0 },
+  salesInvoices: { total: 1500, imported: 1500, skipped: 0 },
+  supplierInvoices: { total: 403, imported: 403, skipped: 0, paidIncluded: true },
 }
 function issue(overrides: Partial<ProviderMigrationIssue>): ProviderMigrationIssue {
   return { id: 'a', resource: 'salesInvoices', source_id: '1003', error_code: 'MIGRATION_REGISTRATION_REVIEW', error_phase: 'link',
@@ -53,16 +59,18 @@ const ALARM_LOOK = /text-destructive|fill-destructive|fill-warning|text-warning|
 describe('a finished import whose noted records all came in', () => {
   const noted = review([
     issue({ id: 'a', review: { kind: 'registration', outcome: 'amountMismatch', bookedSek: 11240, expectedSek: 11200 } }),
-    issue({ id: 'b', source_id: '1004', error_code: 'MIGRATION_REGISTRATION_AMBIGUOUS' }),
+    issue({ id: 'b', source_id: '1004', error_code: 'MIGRATION_VOUCHER_UNAVAILABLE' }),
+    issue({ id: 'f', source_id: '1005', error_code: 'MIGRATION_REGISTRATION_AMBIGUOUS' }),
+    issue({ id: 'g', source_id: '1006', review: { kind: 'registration', outcome: 'ambiguous' } }),
     issue({ id: 'c', resource: 'supplierInvoices', error_code: 'MIGRATION_PAYMENT_REVIEW', error_phase: 'reconcile', voucher: null }),
     issue({ id: 'd', resource: 'supplierInvoices', error_code: '40001', error_phase: 'settle', voucher: null }),
     issue({ id: 'e', resource: 'supplierInvoices', error_code: '23505', voucher: null }),
-  ], { missing: 0, noted: 5 })
+  ], { missing: 0, noted: 7 })
 
   it('says first that everything is in place, then what there is to look through', () => {
     const text = words(result(noted, everyRecordIn))
-    const first = text.indexOf('Allt är på plats: 412 kunder, 1 903 fakturor.')
-    const then = text.indexOf('5 fakturor att titta igenom när du har tid')
+    const first = text.indexOf('Allt är på plats: 412 kunder, 87 leverantörer, 1 903 fakturor.')
+    const then = text.indexOf('7 fakturor att titta igenom när du har tid')
     expect(first).toBeGreaterThan(-1)
     expect(then).toBeGreaterThan(first)
     expect(text).toContain('De finns i registret och öppnas härifrån.')
@@ -81,6 +89,12 @@ describe('a finished import whose noted records all came in', () => {
     expect(text).toContain('Verifikation K 5: 11 240 kr på kundfordringar, fakturan 11 200 kr')
   })
 
+  it('says when a verifikat may belong to another invoice too, instead of that none was found', () => {
+    const text = words(result(review([issue({ error_code: 'MIGRATION_REGISTRATION_AMBIGUOUS' })], { missing: 0, noted: 1 }), everyRecordIn))
+    expect(text).toContain('Verifikatet kan höra till fler än en faktura, så vi lät bli att koppla. Titta om samma faktura finns två gånger.')
+    expect(text).not.toContain('inget säkert verifikat')
+  })
+
   it('points a paid invoice at the verifikat it already has, by the names on that page', () => {
     for (const messages of [sv, en]) {
       const text = messages.extensions.ext_arcim_review_reason_noted_payment
@@ -89,10 +103,43 @@ describe('a finished import whose noted records all came in', () => {
     }
   })
 
-  it('does not say everything while some records were skipped', () => {
-    const text = words(result(null, { ...everyRecordIn, customers: { total: 415, imported: 412, skipped: 3 } }))
-    expect(text).toContain('På plats: 412 kunder, 1 903 fakturor.')
+})
+
+describe('"Allt är på plats" is said only when it is true', () => {
+  const unpaidOnly = { ...everyRecordIn, supplierInvoices: { total: 12, imported: 12, skipped: 0 } }
+  const YEAR = { year: 2021, fromDate: null, toDate: null } as Props['omittedYears'][number]
+
+  it.each<[string, MigrationResults, Partial<Pick<Props, 'provider' | 'omittedYears'>>, string]>([
+    ['Fortnox left the paid supplier invoices out', unpaidOnly, {},
+      'Bara bokförda och obetalda leverantörsfakturor följer med från Fortnox. De betalda finns som verifikat i bokföringen för de år du har importerat.'],
+    ['a register came back empty', { ...everyRecordIn, suppliers: { total: 0, imported: 0, skipped: 0 } }, { provider: 'visma' },
+      'Visma skickade inga leverantörer.'],
+    ['a fiscal year was not chosen', everyRecordIn, { omittedYears: [YEAR] }, 'Räkenskapsåret 2021 valdes inte i den här körningen.'],
+    ['the asset register could not be read', { ...everyRecordIn, assets: { total: 0, imported: 0, skipped: 0, scopesMissing: true } }, {},
+      'Anläggningsregistret följer inte med'],
+    ['some records were skipped', { ...everyRecordIn, customers: { total: 415, imported: 412, skipped: 3, skipReasons: { reasonUnknown: 3 } } }, {},
+      'Överhoppade poster importerades inte.'],
+  ])('not when %s, and it says so as calmly', (_label, results, props, sentence) => {
+    const text = words(result(null, results, 'sv', props))
+    expect(text).toContain(' På plats: 412 kunder')
     expect(text).not.toContain('Allt är på plats')
+    expect(text).toContain(sentence)
+  })
+
+  it('nor for a fetch of one register alone', () => {
+    expect(words(result(null, { customers: { total: 412, imported: 412, skipped: 0 } }))).toContain(' På plats: 412 kunder.')
+  })
+
+  it('the same import from a system that lists every supplier invoice leaves nothing out', () => {
+    expect(words(result(null, unpaidOnly, 'sv', { provider: 'visma' }))).toContain('Allt är på plats')
+  })
+
+  it('does not call Fortnox supplier invoices empty when the paid ones were left out', () => {
+    const t = (key: string) => key
+    expect(leftOutSentences(t, 'Fortnox', { unpaidSupplierInvoicesOnly: true, emptyRegisters: ['supplierInvoices'] }))
+      .toEqual(['ext_arcim_left_out_paid_supplier_invoices'])
+    expect(leftOutSentences(t, 'Bokio', { unpaidSupplierInvoicesOnly: false, emptyRegisters: ['supplierInvoices'] }))
+      .toEqual(['ext_arcim_left_out_empty'])
   })
 })
 
@@ -140,7 +187,7 @@ describe('the Hem line about files still in the earlier system', () => {
     ['voucher_files_missing', { count: 1240, provider: 'Fortnox' },
       'Underlag för upp till 1 240 verifikat finns kvar i Fortnox. Hämta hit dem när du vill, innan du säger upp Fortnox.'],
     ['voucher_files_stopped', { provider: 'Bokio' },
-      'Det finns underlag kvar att hämta i Bokio. Koppla Bokio igen när du vill, så går det att hämta hit dem.'],
+      'Det finns underlag kvar att hämta i Bokio. Koppla Bokio igen och hämta hit dem när du vill, innan du säger upp Bokio.'],
   ]
   it.each(LINES)('says what there is to gain, with the quiet glyph (%s)', (key, params, sentence) => {
     const markup = line(key, params)

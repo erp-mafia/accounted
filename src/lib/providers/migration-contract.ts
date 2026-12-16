@@ -288,6 +288,8 @@ export function migrationIssueHref(issue: Pick<ProviderMigrationIssue, 'resource
 export type MigrationIssueReason =
   | 'noted_amount'
   | 'noted_voucher'
+  | 'noted_shared'
+  | 'noted_several'
   | 'noted_payment'
   | 'noted_retry'
   | 'noted_check'
@@ -367,16 +369,20 @@ export function migrationIssueReason(issue: Pick<ProviderMigrationIssue, 'error_
 /**
  * An invoice that came in, whose verifikat or payment the import left alone.
  * "Another amount" is said only when both amounts are known, since the list
- * shows them. A bare SQLSTATE here comes from the link, not from the
+ * shows them. MIGRATION_REGISTRATION_AMBIGUOUS is another invoice on the
+ * same verifikat; the outcome 'ambiguous' is either that or several verifikat
+ * for one invoice, and the record does not say which. A bare SQLSTATE here comes from the link, not from the
  * invoice, so it is never explained as a fault in the record.
  */
 function importedIssueReason(code: string, review: MigrationIssueReview | null): MigrationIssueReason {
   if (isTransientIssueCode(code)) return 'noted_retry'
   switch (code) {
     case 'MIGRATION_REGISTRATION_REVIEW':
+      if (review?.outcome === 'ambiguous') return 'noted_several'
       return review?.outcome === 'amountMismatch' && typeof review.bookedSek === 'number' && typeof review.expectedSek === 'number'
         ? 'noted_amount' : 'noted_voucher'
     case 'MIGRATION_REGISTRATION_AMBIGUOUS':
+      return 'noted_shared'
     case 'MIGRATION_VOUCHER_UNAVAILABLE':
       return 'noted_voucher'
     case 'MIGRATION_PAYMENT_REVIEW':

@@ -182,8 +182,9 @@ describe('migrationIssueReason', () => {
   })
 
   it('explains a record that came in as one to look at, never as a fault in it', () => {
-    expect(noted('MIGRATION_REGISTRATION_REVIEW', { kind: 'registration', outcome: 'ambiguous' })).toBe('noted_voucher')
-    expect(noted('MIGRATION_REGISTRATION_AMBIGUOUS')).toBe('noted_voucher')
+    // Another invoice on the same verifikat, or either that or several verifikat: never "no verifikat".
+    expect(noted('MIGRATION_REGISTRATION_AMBIGUOUS')).toBe('noted_shared')
+    expect(noted('MIGRATION_REGISTRATION_REVIEW', { kind: 'registration', outcome: 'ambiguous' })).toBe('noted_several')
     expect(noted('MIGRATION_VOUCHER_UNAVAILABLE')).toBe('noted_voucher')
     expect(noted('MIGRATION_PAYMENT_REVIEW', { kind: 'payment', reason: 'multiple_candidates' })).toBe('noted_payment')
     expect(noted('MIGRATION_PAYMENT_AMBIGUOUS')).toBe('noted_payment')
@@ -221,7 +222,9 @@ describe('migrationIssueReason', () => {
       'MIGRATION_SOURCE_LINES_MISSING', 'MIGRATION_INVOICE_TOO_LARGE',
       'MIGRATION_DETAIL_RETRY', 'PROVIDER_AUTH_EXPIRED', 'P0001']
     const reasons = new Set([...codes.map(code => reason(code)),
-      ...['MIGRATION_REGISTRATION_REVIEW', 'MIGRATION_PAYMENT_REVIEW', 'MIGRATION_LINK_RESULT_MISSING', 'BOKIO_X'].map(code => noted(code)),
+      ...['MIGRATION_REGISTRATION_REVIEW', 'MIGRATION_REGISTRATION_AMBIGUOUS', 'MIGRATION_PAYMENT_REVIEW',
+        'MIGRATION_LINK_RESULT_MISSING', 'BOKIO_X'].map(code => noted(code)),
+      noted('MIGRATION_REGISTRATION_REVIEW', { kind: 'registration', outcome: 'ambiguous' }),
       noted('MIGRATION_REGISTRATION_REVIEW', { kind: 'registration', outcome: 'amountMismatch', bookedSek: 1, expectedSek: 2 })])
     for (const messages of [sv, en]) {
       for (const r of reasons) expect(messages.extensions[`ext_arcim_review_reason_${r}`], r).toEqual(expect.any(String))

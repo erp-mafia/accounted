@@ -384,7 +384,7 @@ import AccountMappingStep from '@/components/import/AccountMappingStep'
 import ProviderMigrationProgress from './ProviderMigrationProgress'
 import ProviderMigrationIssues from './ProviderMigrationIssues'
 import EarlierMigrationsMenu from './EarlierMigrationsMenu'
-import { inPlaceParts, inPlaceSentence } from './migration-in-place'
+import { inPlaceParts, inPlaceSentence, leftOutSentences } from './migration-in-place'
 import {
   MIGRATION_RESOURCES, emptyMigrationRegisters, migrationNotedCounts, migrationRecordsNotImported, migrationRefusalMessageValues,
   migrationRefusals, USER_RIGHT_REFUSAL_MESSAGE_KEY, type EarlierMigrationReview, type MigrationResource, type ProviderMigrationIssue,
@@ -3383,11 +3383,23 @@ export function ResultStep({
     suppliers: results?.suppliers?.imported ?? 0,
     invoices: (results?.salesInvoices?.imported ?? 0) + (results?.supplierInvoices?.imported ?? 0),
   }
-  const leftOut = (review?.missing ?? 0) > 0 || !!results?.assets?.scopesMissing
-    || [...MIGRATION_RESOURCES, 'assets' as const].some((register) => (results?.[register]?.skipped ?? 0) > 0)
+  const providerName = ARCIM_PROVIDERS.find(p => p.id === provider)?.name ?? provider ?? ''
+  const unpaidSupplierInvoicesOnly = provider === 'fortnox' && !!results?.supplierInvoices && !results.supplierInvoices.paidIncluded
+  const leftOut = leftOutSentences(t, providerName, {
+    unpaidSupplierInvoicesOnly,
+    emptyRegisters: MIGRATION_RESOURCES.filter((register) => results?.[register]?.total === 0),
+    // With years imported in this run they have a section of their own below.
+    years: sieResults.length > 0 ? [] : omittedYears.map(fiscalYearSpanLabel),
+    assetRegister: results?.assets?.scopesMissing,
+    assets: (results?.assets?.skipped ?? 0) > 0
+      ? formatSkipReasons(results?.assets?.skipReasons, 'asset', results?.assets?.errorSample) ?? `${results?.assets?.skipped}` : undefined,
+  })
+  const everything = leftOut.length === 0 && omittedYears.length === 0 && (review?.missing ?? 0) === 0
+    // A register with no result was not chosen; a skipped record is explained under the rows.
+    && MIGRATION_RESOURCES.every((register) => results?.[register]?.skipped === 0)
   // Registers with no new verifikat beside them: what came in is the verdict.
   const inPlaceVerdict = nothingNew || apiFailed || totalJournalEntries > 0 || sieRemarks
-    ? null : inPlaceSentence(t, inPlace, !leftOut)
+    ? null : inPlaceSentence(t, inPlace, everything)
 
   // ── The reveal: a serif verdict derived from the real results ──
   const verdict = nothingNew
@@ -3419,7 +3431,6 @@ export function ResultStep({
   )
   // A register the provider answered with no records at all (crm#1516): its
   // line says so and what to check, instead of the line going missing.
-  const providerName = ARCIM_PROVIDERS.find(p => p.id === provider)?.name ?? provider ?? ''
   const emptyRegister = (resource: MigrationResource) => ({
     label: t(`ext_arcim_job_resource_${resource}`),
     value: t('ext_arcim_register_empty_value'),
@@ -3513,8 +3524,7 @@ export function ResultStep({
       const skipDetail = results.supplierInvoices.skipped > 0
         ? formatSkipReasons(results.supplierInvoices.skipReasons, 'invoice', results.supplierInvoices.errorSample) ?? `${results.supplierInvoices.skipped} hoppades över`
         : undefined
-      const scopeDetail = provider === 'fortnox' && !results.supplierInvoices.paidIncluded
-        ? t('ext_arcim_supplier_invoices_unpaid_only') : undefined
+      const scopeDetail = unpaidSupplierInvoicesOnly ? t('ext_arcim_supplier_invoices_unpaid_only') : undefined
       entityLines.push({
         label: 'Leverantörsfakturor',
         value: `${results.supplierInvoices.imported} importerade`,
@@ -3602,6 +3612,8 @@ export function ResultStep({
             <p className="mt-3 text-[13px] text-muted-foreground tabular-nums">
               {statParts.join(' · ')}
             </p>
+          ) : inPlaceVerdict && leftOut.length > 0 ? (
+            <p className="mt-3 text-[13px] text-muted-foreground">{leftOut.join(' ')}</p>
           ) : null}
         </div>
         {showCanvas && theaterModel && (
@@ -5060,6 +5072,17 @@ export default function ArcimMigrationWorkspace({
     fetchStatus()
   }, [clearDocumentReconnectFailureCleanup, fetchStatus])
 
+  /** Open a job's own result: nothing a run of this visit left behind belongs in it. */
+  const openFinishedJob = (jobId: string) => {
+    setError(null)
+    setMigrationResults(null)
+    setSieData(null)
+    setSieImportResults([])
+    setTheaterModel(null)
+    setDocumentsOnly(false)
+    setProviderJobId(jobId)
+  }
+
   // ── Render ─────────────────────────────────────────────────────
 
   if (providerJobId) {
@@ -5109,11 +5132,13 @@ export default function ArcimMigrationWorkspace({
       // latest nor what is left to fetch. A job that just finished makes the
       // one before it an earlier one.
       const reopened = earlierReviews.some(job => job.id === status.job.id)
-      setMigrationResults(previous => reopened ? results : mergeMigrationResults(previous ?? {}, results))
-      setProviderReview(status.issues.length ? {
+      setMigrationResults(previous => mergeMigrationResults(previous ?? {}, results))
+      // A finished import is not the failure an earlier attempt left behind.
+      setError(null)
+      setProviderReview({
         ...migrationNotedCounts(status), issues: status.issues, truncated: status.review.truncated, provider: status.job.provider,
         earlierFrom: reopened ? status.job.created_at : null,
-      } : null)
+      })
       if (!reopened && status.job.id !== latestJobId) {
         setLatestJobId(status.job.id)
         void readLatestJob().catch(() => {}) // only the earlier imports' menu waits, until the page opens again
@@ -5135,8 +5160,8 @@ export default function ArcimMigrationWorkspace({
         void handleReconnect('fortnox', id)
       }} />}
       {step === 'provider' && latestJobId && <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" onClick={() => setProviderJobId(latestJobId)}>{t('ext_arcim_job_latest')}</Button>
-        <EarlierMigrationsMenu earlier={earlierReviews} onOpen={setProviderJobId} />
+        <Button variant="outline" onClick={() => openFinishedJob(latestJobId)}>{t('ext_arcim_job_latest')}</Button>
+        <EarlierMigrationsMenu earlier={earlierReviews} onOpen={openFinishedJob} />
       </div>}
       {/* Step indicator: only during interactive steps */}
       {step !== 'provider' && isInteractiveStep && (
@@ -5237,7 +5262,7 @@ export default function ArcimMigrationWorkspace({
 
       {step === 'result' && (
         <ResultStep
-          provider={preview?.consent.provider ?? selectedProvider}
+          provider={providerReview?.provider ?? preview?.consent.provider ?? selectedProvider}
           results={migrationResults}
           sieResults={sieImportResults}
           omittedYears={sieData?.omittedYears ?? []}
