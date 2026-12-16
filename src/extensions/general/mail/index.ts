@@ -28,6 +28,7 @@ import { isMailConnectEnabled } from './lib/connect-gate'
 import { requireFlowInitiator } from '@/lib/auth/oauth-flow-binding'
 import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { createClient } from '@/lib/supabase/server'
+import { WAYS_IN_HREF } from '@/lib/navigation/settings-sections'
 
 // Registered as soon as the extension loads, so the receipt hunt can search
 // mail without core ever importing from @/extensions.
@@ -118,8 +119,9 @@ export const mailExtension: Extension = {
         const verified = state ? verifyOAuthState(state) : null
         // Google redirects to the canonical host, which carries no session
         // for someone who started on a brand domain: every outcome lands on
-        // the origin sealed in the state (the app or that brand domain).
-        const settingsUrl = `${verified?.origin ?? resolveCallbackOrigin(url.origin)}/settings/mail`
+        // the origin sealed in the state (the app or that brand domain), on
+        // Vägar in, where the company's mailboxes are listed.
+        const settingsUrl = `${verified?.origin ?? resolveCallbackOrigin(url.origin)}${WAYS_IN_HREF}`
 
         // The user declining is a normal outcome, not an error to shout about.
         if (error) return NextResponse.redirect(`${settingsUrl}?mail=denied`)
@@ -187,7 +189,7 @@ export const mailExtension: Extension = {
             return NextResponse.redirect(`${settingsUrl}?mail=no_address`)
           }
 
-          await saveConnection(createServiceClientNoCookies(), {
+          const saved = await saveConnection(createServiceClientNoCookies(), {
             companyId: verified.companyId,
             userId: verified.userId,
             provider: 'gmail',
@@ -197,6 +199,13 @@ export const mailExtension: Extension = {
             expiresAt: tokens.expiresAt,
             scopes: tokens.scopes,
           })
+          // Google answered with a mailbox this company already reads: the
+          // grant is refreshed, but nothing new was connected, and the page
+          // says which one it was. The id, not the address, goes in the URL:
+          // the page names the mailbox from its own list.
+          if (saved.alreadyActive) {
+            return NextResponse.redirect(`${settingsUrl}?mail=already_connected&connection=${encodeURIComponent(saved.id)}`)
+          }
           return NextResponse.redirect(`${settingsUrl}?mail=connected`)
         } catch {
           return NextResponse.redirect(`${settingsUrl}?mail=failed`)
@@ -209,7 +218,7 @@ export const mailExtension: Extension = {
       method: 'GET',
       path: '/connections',
       handler: async (_request, ctx) => {
-        const connections = await listConnections(createServiceClientNoCookies(), ctx.companyId)
+        const connections = await listConnections(createServiceClientNoCookies(), ctx.companyId, ctx.userId)
         return NextResponse.json({
           data: {
             connections,

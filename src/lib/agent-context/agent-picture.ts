@@ -11,6 +11,7 @@ import { isCompanyQuestionsEnabled } from '@/lib/env/company-questions-switch'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { inboxHref, isInkorgV2Enabled, LEGACY_INBOX_HREF } from '@/lib/inkorg/flag'
 import { createLogger } from '@/lib/logger'
+import { WAYS_IN_HREF } from '@/lib/navigation/settings-sections'
 import { buildReportDataStatus } from '@/lib/reports/data-status'
 import { connectionKind, type ConnectionKind } from '@/lib/settings/mcp-connections'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -319,7 +320,7 @@ const HREF: Record<PictureSourceKey, string> = {
   whatsapp: '/settings/whatsapp',
   kivra: '/settings/connections',
   billo: '/settings/connections',
-  gmail: '/settings/mail',
+  gmail: WAYS_IN_HREF,
   stripe: '/import?mode=stripe',
   pos: '/settings/pos',
   shopify: '/import?mode=shopify',

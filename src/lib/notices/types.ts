@@ -85,6 +85,19 @@ export const NOTICE_CATEGORIES = [
    */
   'kivra_activation_waiting',
   /**
+   * A mailbox the person connected to search for receipts has stopped
+   * answering: Google refused its grant (revoked, expired, a changed
+   * password), so "Leta nu" can no longer search it.
+   * Pending:  a mail_connections row of the company, connected by the person
+   *           looking (connected_by = the caller), whose status is not
+   *           'active' ('needs_reconsent', set when a search was refused).
+   *           Only the person who connected a mailbox can connect it again
+   *           (it is their Google login), so only they are told.
+   * Done:     they connect it again (status back to 'active') or disconnect
+   *           it (the row is deleted).
+   */
+  'mail_connection_broken',
+  /**
    * The imported verifikat came in without their files, because the
    * connection to the earlier system has no access to them or was refused.
    * Pending:  the company's latest underlag run (extension_data
@@ -166,6 +179,9 @@ export const NOTICE_PRIORITY: readonly NoticeCategory[] = [
   // Underlag still only in the earlier system, which may be cancelled; nothing new goes missing meanwhile.
   'voucher_files_missing',
   'backup_failing',
+  // A mailbox only searched when someone asks: nothing stops arriving while it
+  // waits, so below a failing backup, above a consent that merely runs out.
+  'mail_connection_broken',
   'bank_connection_expiring',
   'skv_unexplained',
   'other_account_hint',

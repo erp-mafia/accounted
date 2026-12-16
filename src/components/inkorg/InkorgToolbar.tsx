@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { PlusIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -18,8 +19,8 @@ type Segment = 'need' | 'missing'
  * (one row per door in use, with what waits there) and Portal (one row per
  * supplier whose invoices wait behind a login, each opening Saknar underlag
  * for that supplier, with its state as the row's note). Lägg till brevlåda
- * sits at the right end; the page's one primary, Ladda upp, is in the top
- * bar. A view has one door: while a mailbox or a portal is chosen no
+ * sits at the right end and opens Vägar in, the one page for every way in;
+ * the page's one primary, Ladda upp, is in the top bar. A view has one door: while a mailbox or a portal is chosen no
  * segment is selected.
  */
 export function InkorgToolbar({
@@ -29,7 +30,7 @@ export function InkorgToolbar({
   missingCount,
   doors,
   portals,
-  onAddMailbox,
+  addMailboxHref,
   mailProvider = null,
   className,
 }: {
@@ -41,8 +42,8 @@ export function InkorgToolbar({
   doors: DoorRow[]
   /** The suppliers with a known portal among the purchases without underlag; the picker is left out when empty. */
   portals: PortalRow[]
-  /** Absent for someone who may not add one (a viewer): the button is left out. */
-  onAddMailbox?: () => void
+  /** Vägar in; absent for someone who may not add one (a viewer): the button is left out. */
+  addMailboxHref?: string
   /** A connected mailbox's provider, so it wears the right name. */
   mailProvider?: MailProvider
   className?: string
@@ -99,16 +100,12 @@ export function InkorgToolbar({
           }))}
         />
       )}
-      {onAddMailbox && (
-        <Button
-          type="button"
-          variant="outline"
-          size="toolbar"
-          onClick={onAddMailbox}
-          className="ml-auto"
-        >
-          <PlusIcon className="h-4 w-4" />
-          {t('add_mailbox')}
+      {addMailboxHref && (
+        <Button asChild variant="outline" size="toolbar" className="ml-auto">
+          <Link href={addMailboxHref}>
+            <PlusIcon className="h-4 w-4" />
+            {t('add_mailbox')}
+          </Link>
         </Button>
       )}
     </nav>

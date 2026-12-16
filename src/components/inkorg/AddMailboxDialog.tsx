@@ -56,30 +56,16 @@ type AddressState =
   | { status: 'failed' }
 
 /**
- * Lägg till brevlåda: every door a document can come in through, with how
- * to connect it, each over the path that already exists (the intake address
- * here, the WhatsApp, Peppol and Gmail pages under Kopplingar) or, for Kivra
- * and Billo, right in the row. Kivra and Billo are coming soon, not
- * clickable, in a deployment without Accounted's credentials for them.
+ * Every door a document can come in through, with how to connect it, each
+ * over the path that already exists (the intake address here, the WhatsApp,
+ * Peppol and Gmail pages) or, for Kivra and Billo, right in the row. Kivra
+ * and Billo are coming soon, not clickable, in a deployment without
+ * Accounted's credentials for them. The onboarding's receipts step lists
+ * them; Vägar in (WaysInSettingsContent) lays the same rows out as settings
+ * rows through their `Row` frame.
+ *
+ * `doors` limits the list to those ways in.
  */
-export function AddMailboxDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const t = useTranslations('inkorg')
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="form">
-        <DialogHeader>
-          <DialogTitle>{t('add_mailbox')}</DialogTitle>
-          <DialogDescription>{t('add_mailbox_intro')}</DialogDescription>
-        </DialogHeader>
-        {/* Radix mounts the body only while open, so each open reads the doors' states anew. */}
-        <MailboxList refusalInRow />
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-/** `doors` limits the list to those ways in (the dialog shows them all). */
 export function MailboxList({
   doors,
   receiveOnly = false,
@@ -181,7 +167,47 @@ function MailboxRow({
   )
 }
 
-function IntakeAddressRow() {
+/**
+ * What a door's row hands the frame that lays it out: the list row of
+ * MailboxList, or a settings row on Vägar in. The row owns the state, the
+ * buttons and the dialogs; the frame only places them.
+ */
+export interface DoorRowFrameProps {
+  door: MailboxDoor
+  /** The door's state in one line (the address, a linked number); the door's own description when absent. */
+  status?: ReactNode
+  /** The door is in use. */
+  connected?: boolean
+  /** Lines under the state: an earlier address, a failed copy. */
+  notes?: ReactNode
+  /** A line under the row, spanning the text and the actions. */
+  extra?: ReactNode
+  /** The row's buttons. */
+  children?: ReactNode
+}
+
+/** The list's frame: the state and its notes take the place of the door's description. */
+function ListDoorRow({ door, status, notes, extra, children }: DoorRowFrameProps) {
+  const detail =
+    status || notes ? (
+      <>
+        {status ? <div>{status}</div> : null}
+        {notes}
+      </>
+    ) : undefined
+  return (
+    <MailboxRow door={door} detail={detail} extra={extra}>
+      {children}
+    </MailboxRow>
+  )
+}
+
+/**
+ * The company's intake address: copy it, create it on a company that has
+ * none, rename it after the company's name changed, and stop an earlier one.
+ * `line` is one more line under the address (Vägar in's "forward here").
+ */
+export function IntakeAddressRow({ Row = ListDoorRow, line }: { Row?: ComponentType<DoorRowFrameProps>; line?: ReactNode } = {}) {
   const t = useTranslations('inkorg')
   const tCommon = useTranslations('common')
   const locale = useLocale()
@@ -296,30 +322,32 @@ function IntakeAddressRow() {
   }
 
   if (state.status === 'loading') {
-    return (
-      <MailboxRow door="intake_email" detail={<Skeleton className="mt-1 h-4 w-48 rounded-sm" />} />
-    )
+    return <Row door="intake_email" status={<Skeleton className="mt-1 h-4 w-48 rounded-sm" />} />
   }
   if (state.status === 'failed') {
-    return <MailboxRow door="intake_email" detail={<AttnLine>{t('address_load_failed')}</AttnLine>} />
+    return <Row door="intake_email" status={<AttnLine>{t('address_load_failed')}</AttnLine>} />
   }
   if (state.status === 'none') {
     return (
-      <MailboxRow door="intake_email">
+      <Row door="intake_email">
         <Button onClick={() => void onCreate()} loading={creating}>
           {t('address_create')}
         </Button>
-      </MailboxRow>
+      </Row>
     )
   }
   return (
-    <MailboxRow
+    <Row
       door="intake_email"
-      detail={
+      connected
+      status={
+        <code data-ph-mask="" className="break-all text-xs text-foreground">
+          {state.address}
+        </code>
+      }
+      notes={
         <>
-          <code data-ph-mask="" className="break-all text-xs text-foreground">
-            {state.address}
-          </code>
+          {line ? <p className="text-xs text-muted-foreground">{line}</p> : null}
           {copy === 'failed' && <AttnLine>{t('address_copy_failed')}</AttnLine>}
           {state.previous.map((previous) => (
             <p key={previous} className="mt-0.5 text-xs">
@@ -356,11 +384,12 @@ function IntakeAddressRow() {
         {copy === 'copied' ? t('copied') : ''}
       </span>
       <DestructiveConfirmDialog {...dialogProps} />
-    </MailboxRow>
+    </Row>
   )
 }
 
-function WhatsAppRow() {
+/** WhatsApp: the linked number, and the WhatsApp page that links one. */
+export function WhatsAppRow({ Row = ListDoorRow }: { Row?: ComponentType<DoorRowFrameProps> } = {}) {
   const t = useTranslations('inkorg')
   const [linked, setLinked] = useState<{ linked: boolean; phoneMasked?: string } | null>(null)
 
@@ -382,14 +411,16 @@ function WhatsAppRow() {
   }, [])
 
   return (
-    <MailboxRow
+    <Row
       door="whatsapp"
-      detail={linked?.linked ? t('whatsapp_linked', { phone: linked.phoneMasked ?? '' }) : undefined}
+      // Unknown until the read is in: a frame says "not connected" only when it knows.
+      connected={linked ? linked.linked : undefined}
+      status={linked?.linked ? t('whatsapp_linked', { phone: linked.phoneMasked ?? '' }) : undefined}
     >
       <Button asChild variant={linked?.linked ? 'outline' : 'default'}>
         <Link href="/settings/whatsapp">{linked?.linked ? t('open') : t('connect')}</Link>
       </Button>
-    </MailboxRow>
+    </Row>
   )
 }
 
@@ -973,7 +1004,7 @@ export function KivraRow({
   }
   if (view.receive === 'off') {
     return (
-      <Row door="kivra" status={companyMailboxLine} extra={under}>
+      <Row door="kivra" status={companyMailboxLine} connected={false} extra={under}>
         {bankIdFirst ? null : (
           <Button variant={connectVariant} loading={busy === 'connect'} onClick={() => void connect()}>
             {connectLabel ?? t('connect_kivra')}
@@ -1038,7 +1069,7 @@ export function BilloRow({ slot, onConnection, reload, Row = DialogDigitalRow, c
 
   if (view.receive === 'off') {
     return (
-      <Row door="billo" extra={sending}>
+      <Row door="billo" connected={false} extra={sending}>
         <Button variant={connectVariant} onClick={() => setCreating(true)}>
           {connectLabel ?? t('billo_create')}
         </Button>

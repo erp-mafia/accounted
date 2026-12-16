@@ -1,6 +1,5 @@
 'use client'
 
-import dynamic from 'next/dynamic'
 import { Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type DragEvent } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
@@ -16,6 +15,7 @@ import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { removalCanBePutBack } from '@/lib/documents/inbox-item-state'
 import { cn } from '@/lib/utils'
 import { INKORG_FOCUS_FIRST, INKORG_FOCUS_QUERY, INKORG_HREF, INKORG_VIEW_QUERY } from '@/lib/inkorg/flag'
+import { WAYS_IN_HREF } from '@/lib/navigation/settings-sections'
 import { TO_BOOK_PATH, TO_BOOK_RETURN_PARAM, toBookReturnPath } from '@/lib/bookkeeping/to-book'
 import { useClaimNavRow } from '@/components/dashboard/nav-row-claim'
 import { useNavClickTo } from '@/components/dashboard/nav-click'
@@ -48,6 +48,7 @@ import { PortalLinkForm } from './PortalLinkForm'
 import { addPortal, changePortal, removePortal } from './company-portals-client'
 import { FocusStage, type FinePrintOpen } from './FocusStage'
 import { FetchWithAiButton } from './FetchWithAiButton'
+import { GmailConnectLine } from './GmailConnectLine'
 import { followCompanion } from './follow-companion'
 import { WORK_AREA_CLASS } from './frame'
 import { UploadButton, useInboxUpload } from './UploadButton'
@@ -71,7 +72,6 @@ import { voucherWarningsOfRefusal } from '@/lib/bookkeeping/voucher-warnings-ref
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 
 /** The mailbox dialog, loaded when it is first opened: the page's first view does not render it. */
-const AddMailboxDialog = dynamic(() => import('./AddMailboxDialog').then((mod) => mod.AddMailboxDialog), { ssr: false })
 
 /** How long "Klart" stays on a finished item when it did not leave the queue after all. */
 const DONE_MARK_MS = 600
@@ -170,9 +170,6 @@ function InkorgPageInner({
   const [revision, setRevision] = useState(0)
   const [finishingId, setFinishingId] = useState<string | null>(null)
   const [lastOpenedId, setLastOpenedId] = useState<string | null>(null)
-  const [addOpen, setAddOpen] = useState(false)
-  // The dialog's code loads the first time it is opened, then stays mounted.
-  const [addLoaded, setAddLoaded] = useState(false)
   const [finePrint, setFinePrint] = useState<FinePrintOpen>({ booking: false, fields: false })
   // "Jag betalar i banken": what to type in the bank, open over whatever comes next.
   const [payInBank, setPayInBank] = useState<PayInBankTarget | null>(null)
@@ -869,7 +866,7 @@ function InkorgPageInner({
             doors={doors}
             portals={portals}
             mailProvider={mailProvider}
-            onAddMailbox={canWrite ? () => { setAddLoaded(true); setAddOpen(true) } : undefined}
+            addMailboxHref={canWrite ? WAYS_IN_HREF : undefined}
           />
         )}
 
@@ -969,6 +966,10 @@ function InkorgPageInner({
                   onRemove={() => removeCompanyPortal(companyPortal.id, portal)}
                 />
               )}
+              {/* Where receipts are missing and no mailbox is connected yet: one quiet line to connect Gmail. */}
+              {view.kind === 'missing' && !portal && canWrite && (missingNeedCount ?? 0) > 0 && (
+                <GmailConnectLine className="mb-4 px-2" />
+              )}
               {view.kind === 'missing' ? (
                 <MissingUnderlagList
                   portal={portal ?? undefined}
@@ -1022,7 +1023,6 @@ function InkorgPageInner({
         </div>
       </div>
 
-      {addLoaded ? <AddMailboxDialog open={addOpen} onOpenChange={setAddOpen} /> : null}
       <PayInBankDialog target={payInBank} onClose={() => setPayInBank(null)} />
       <VoucherWarningsDialog
         warnings={voucherConfirm?.warnings ?? null}

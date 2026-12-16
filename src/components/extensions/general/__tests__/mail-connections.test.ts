@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   disconnectMailbox,
   isGoogleConsentUrl,
+  MAIL_SETTINGS_HREF,
+  mailboxOwnerInitials,
+  offersGmailConnect,
   parseMailCallback,
   parseMailConnections,
   reconnectReason,
@@ -20,6 +23,9 @@ function mailbox(overrides: Partial<MailConnection> = {}): MailConnection {
     status: 'active',
     lastSearchedAt: null,
     lastErrorCode: null,
+    lastErrorAt: null,
+    ownedByYou: false,
+    ownerName: null,
     ...overrides,
   }
 }
@@ -119,7 +125,60 @@ describe('summarizeMailboxes', () => {
   })
 })
 
+describe('the owner and the stop of a mailbox', () => {
+  it('reads who connected it and when it stopped, and fails closed on anything else', () => {
+    const parsed = parseMailConnections({
+      data: {
+        connections: [
+          { ...mailbox(), ownedByYou: true, ownerName: ' Anna Berg ', lastErrorAt: '2026-12-03T06:12:00Z' },
+          { ...mailbox({ id: 'c2' }), ownedByYou: 'yes', ownerName: '   ', lastErrorAt: 42 },
+        ],
+        configured: true,
+        connectEnabled: true,
+      },
+    })
+    expect(parsed?.connections.map((c) => [c.ownedByYou, c.ownerName, c.lastErrorAt])).toEqual([
+      [true, 'Anna Berg', '2026-12-03T06:12:00Z'],
+      [false, null, null],
+    ])
+  })
+
+  it('puts the owner\'s initials on the avatar, else the address\'s first letter', () => {
+    expect(mailboxOwnerInitials({ ownerName: 'Anna Berg', emailAddress: 'x@y.se' })).toBe('AB')
+    expect(mailboxOwnerInitials({ ownerName: 'åsa', emailAddress: 'x@y.se' })).toBe('Å')
+    expect(mailboxOwnerInitials({ ownerName: null, emailAddress: 'kvitton@example.se' })).toBe('K')
+    expect(mailboxOwnerInitials({ ownerName: ' ', emailAddress: '' })).toBe('?')
+  })
+})
+
+describe('offersGmailConnect', () => {
+  it('offers Gmail to a company that may connect and has no mailbox yet', () => {
+    expect(offersGmailConnect(view())).toBe(true)
+  })
+
+  it('never to a company with a mailbox, working or stopped: those have their own lines', () => {
+    expect(offersGmailConnect(view({ connections: [mailbox()] }))).toBe(false)
+    expect(offersGmailConnect(view({ connections: [mailbox({ status: 'needs_reconsent' })] }))).toBe(false)
+  })
+
+  it('never where connecting is closed or not configured, or before the mailboxes are read', () => {
+    expect(offersGmailConnect(view({ connectEnabled: false }))).toBe(false)
+    expect(offersGmailConnect(view({ configured: false }))).toBe(false)
+    expect(offersGmailConnect(null)).toBe(false)
+  })
+})
+
+describe('where a mailbox is managed', () => {
+  it('is Vägar in, which the OAuth callback lands on', () => {
+    expect(MAIL_SETTINGS_HREF).toBe('/settings/ways-in')
+  })
+})
+
 describe('parseMailCallback', () => {
+  it('knows the answer for a mailbox that was already connected', () => {
+    expect(parseMailCallback('already_connected')).toBe('already_connected')
+  })
+
   it('accepts every code the OAuth callback sends, scope_missing included', () => {
     for (const code of ['connected', 'denied', 'invalid', 'expired', 'mismatch', 'no_refresh_token', 'no_address', 'failed', 'scope_missing']) {
       expect(parseMailCallback(code)).toBe(code)

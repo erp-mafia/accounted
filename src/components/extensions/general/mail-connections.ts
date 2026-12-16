@@ -1,14 +1,15 @@
 import { notifySessionExpired } from '@/lib/auth/session-timeout-shared'
+import { WAYS_IN_HREF } from '@/lib/navigation/settings-sections'
 
 /**
  * The Gmail connections, as the browser sees them.
  *
- * Three surfaces show a mailbox: its own settings page (connect, list,
- * disconnect), the Kopplingar hub row (its state) and the Gmail door in
- * Underlag (what is searched, and whether a mailbox has stopped working).
- * What counts as connected, as needing reconnection, or as worth offering at
- * all is decided here once, so the three can never disagree about the same
- * mailbox.
+ * Several surfaces show a mailbox: Vägar in (connect, list, disconnect), the
+ * Kopplingar hub row (its state), the Gmail door in Underlag (what is
+ * searched, and whether a mailbox has stopped working) and the Inkorg's
+ * Saknar underlag (the offer to connect one). What counts as connected, as
+ * needing reconnection, or as worth offering at all is decided here once, so
+ * they can never disagree about the same mailbox.
  *
  * The routes answer a safe projection and never a token: see
  * extensions/general/mail/lib/connections.ts.
@@ -16,8 +17,8 @@ import { notifySessionExpired } from '@/lib/auth/session-timeout-shared'
 
 export const MAIL_ROUTE_BASE = '/api/extensions/ext/mail'
 
-/** Kopplingar > Gmail: where a mailbox is connected, reconnected and disconnected. */
-export const MAIL_SETTINGS_HREF = '/settings/mail'
+/** Vägar in: where a mailbox is connected, reconnected and disconnected. */
+export const MAIL_SETTINGS_HREF = WAYS_IN_HREF
 
 /**
  * Where a request to open Gmail goes: Accounted's own inbox, never a
@@ -52,6 +53,12 @@ export interface MailConnection {
   status: MailConnectionStatus
   lastSearchedAt: string | null
   lastErrorCode: string | null
+  /** When the mailbox last refused to answer; null when it never did, or never could. */
+  lastErrorAt: string | null
+  /** The person looking connected it. */
+  ownedByYou: boolean
+  /** Who connected it, when known. */
+  ownerName: string | null
 }
 
 export interface MailConnectionsView {
@@ -96,6 +103,9 @@ export function parseMailConnections(body: unknown): MailConnectionsView | null 
       status: row.status,
       lastSearchedAt: typeof row.lastSearchedAt === 'string' ? row.lastSearchedAt : null,
       lastErrorCode: typeof row.lastErrorCode === 'string' ? row.lastErrorCode : null,
+      lastErrorAt: typeof row.lastErrorAt === 'string' ? row.lastErrorAt : null,
+      ownedByYou: row.ownedByYou === true,
+      ownerName: typeof row.ownerName === 'string' && row.ownerName.trim() ? row.ownerName.trim() : null,
     })),
     // Fail closed: an answer that does not say it may connect offers no
     // connect button.
@@ -148,6 +158,26 @@ export interface MailboxSummary {
   available: boolean
 }
 
+/**
+ * Whether to offer connecting Gmail where a purchase lacks its underlag: the
+ * company may start a consent and has no mailbox yet. A company with a
+ * mailbox, a working one or one that stopped, has its own lines for it
+ * (Vägar in, and the Hem line for one that stopped).
+ */
+export function offersGmailConnect(view: MailConnectionsView | null): boolean {
+  return summarizeMailboxes(view).canConnect && (view?.connections.length ?? 0) === 0
+}
+
+/**
+ * The letters on a mailbox owner's avatar: the first letters of the first two
+ * words of their name, else the first letter of the address.
+ */
+export function mailboxOwnerInitials(connection: Pick<MailConnection, 'ownerName' | 'emailAddress'>): string {
+  const words = (connection.ownerName ?? '').trim().split(/\s+/).filter(Boolean)
+  const letters = words.length > 1 ? `${words[0]![0]}${words[1]![0]}` : (words[0]?.[0] ?? connection.emailAddress.trim()[0] ?? '')
+  return letters.toUpperCase() || '?'
+}
+
 export function summarizeMailboxes(view: MailConnectionsView | null): MailboxSummary {
   const connections = view?.connections ?? []
   const canConnect = !!view && view.configured && view.connectEnabled
@@ -159,9 +189,14 @@ export function summarizeMailboxes(view: MailConnectionsView | null): MailboxSum
   }
 }
 
-/** Where the OAuth callback sends the browser back: /settings/mail?mail=<code>. */
+/**
+ * Where the OAuth callback sends the browser back: Vägar in, ?mail=<code>.
+ * `already_connected` comes with ?connection=<id>: Google answered with a
+ * mailbox the company already reads.
+ */
 export const MAIL_CALLBACK_CODES = [
   'connected',
+  'already_connected',
   'denied',
   'invalid',
   'expired',

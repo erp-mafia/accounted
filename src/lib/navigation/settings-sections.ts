@@ -3,6 +3,14 @@ import { isInvoicerPagePath, isInvoicerRole } from '@/lib/auth/invoicer-role'
 export type SettingsGroupKey = 'company' | 'accounting' | 'sales' | 'tools' | 'account' | 'byra'
 
 /**
+ * Vägar in: every way a document comes into the company (the mailboxes, the
+ * intake address, Kivra, WhatsApp, Peppol, upload) on one page. Gmail's OAuth
+ * callback lands here, and /settings/mail, where Gmail lived before, sends
+ * the browser here with its query.
+ */
+export const WAYS_IN_HREF = '/settings/ways-in'
+
+/**
  * Group order of the Inställningar sidebar (the V7 shell, 2026-11-14): the
  * company first (Företaget, Bokföring, Försäljning, Kopplingar), then the
  * person (Du), then the byrå's own sections (Byrå, byrå scope only).
@@ -20,10 +28,10 @@ export const SETTINGS_SECTIONS_IN_AGENTS: ReadonlySet<string> = new Set(['api'])
 /**
  * Sections that have a page but no rail entry: each is reached from a hub
  * section and highlights that hub in the rail. Kopplingar lists the bank,
- * WhatsApp, Skatteverket, Peppol and Gmail connections and links to their
- * pages, which stay at their own URLs because OAuth callbacks and deep links
- * (bank consent renewal, ?select_accounts=, ?skv_connected=, ?mail=) land
- * there.
+ * WhatsApp, Skatteverket and Peppol connections and links to their pages,
+ * which stay at their own URLs because OAuth callbacks and deep links (bank
+ * consent renewal, ?select_accounts=, ?skv_connected=) land there. Gmail
+ * has its rows on Vägar in, a section of its own.
  */
 export const SETTINGS_SECTION_PARENT: Record<string, string> = {
   banking: 'connections',
@@ -31,7 +39,6 @@ export const SETTINGS_SECTION_PARENT: Record<string, string> = {
   skatteverket: 'connections',
   peppol: 'connections',
   'bank-payments': 'connections',
-  mail: 'connections',
   pos: 'connections',
   spend: 'connections',
   'payment-feeds': 'connections',
@@ -120,6 +127,8 @@ export function visibleSettingsSections(scope: SettingsSectionScope): SettingsSe
     // reached only through Fakturor and Kopplingar before the V7 shell).
     section('collections', '/settings/collections', 'sales', hasCompany),
     section('connections', '/settings/connections', 'tools', hasCompany),
+    // Vägar in: how documents reach the company, the mailboxes included.
+    section('ways-in', WAYS_IN_HREF, 'tools', hasCompany),
     // API och MCP is personal: a connection belongs to the person who made it
     // and reaches the companies picked when it was made, whichever company is
     // open. A byrå user connects their clients from the cockpit, without

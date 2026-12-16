@@ -225,7 +225,7 @@ describe('GET /api/extensions/ext/mail/oauth/callback', () => {
     const url = new URL(`${APP_URL}/api/extensions/ext/mail/oauth/callback`)
     url.searchParams.set('state', createOAuthState(USER, COMPANY))
     const res = await GET(new Request(url.toString()), params('oauth', 'callback'))
-    expect(res.headers.get('location')).toBe(`${APP_URL}/settings/mail?mail=invalid`)
+    expect(res.headers.get('location')).toBe(`${APP_URL}/settings/ways-in?mail=invalid`)
   })
 
   it('saves the grant for the company the flow was started in', async () => {
@@ -236,10 +236,11 @@ describe('GET /api/extensions/ext/mail/oauth/callback', () => {
       scopes: [GMAIL_READONLY_SCOPE],
     })
     ;(getMailboxAddress as Mock).mockResolvedValue('ekonomi@example.se')
+    ;(saveConnection as Mock).mockResolvedValue({ id: CONNECTION, alreadyActive: false })
 
     const res = await GET(callback(createOAuthState(USER, COMPANY)), params('oauth', 'callback'))
 
-    expect(res.headers.get('location')).toBe(`${APP_URL}/settings/mail?mail=connected`)
+    expect(res.headers.get('location')).toBe(`${APP_URL}/settings/ways-in?mail=connected`)
     expect(saveConnection).toHaveBeenCalledWith(
       serviceClient,
       expect.objectContaining({ companyId: COMPANY, userId: USER, emailAddress: 'ekonomi@example.se' }),
@@ -260,7 +261,8 @@ describe('GET /api/extensions/ext/mail/connections', () => {
     const res = await GET(request('/connections'), params('connections'))
     expect(res.status).toBe(200)
     expect((await res.json()).data.connections).toHaveLength(1)
-    expect(listConnections).toHaveBeenCalledWith(serviceClient, COMPANY)
+    // The asker is passed on, so their own mailboxes are marked as theirs.
+    expect(listConnections).toHaveBeenCalledWith(serviceClient, COMPANY, USER)
   })
 })
 

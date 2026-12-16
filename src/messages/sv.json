@@ -848,7 +848,17 @@
     "sign_in_again": "Logga in igen"
   },
   "mail": {
-    "group_mailboxes": "Kopplade brevlådor",
+    "owner_you": "Gmail · din",
+    "owner_named": "Gmail · {name}",
+    "owner_unknown": "Gmail",
+    "stopped_since": "Slutade svara {date}",
+    "stopped": "Slutade svara",
+    "stopped_scope": "Saknar läsbehörighet",
+    "connecting": "Kopplar…",
+    "connect_other_account": "Välj ett annat konto",
+    "callback_already_connected": "{address} är redan kopplad, så ingen ny brevlåda lades till.",
+    "callback_already_connected_unnamed": "Brevlådan är redan kopplad, så ingen ny brevlåda lades till.",
+    "group_mailboxes": "Brevlådor",
     "group_mailboxes_help": "Varje brevlåda kopplas av sin egen ägare, som loggar in hos Google. Vi kan aldrig koppla en kollegas brevlåda åt dem.",
     "none_label": "Ingen brevlåda kopplad",
     "connect": "Koppla Gmail",
@@ -864,9 +874,6 @@
     "disconnect_not_allowed": "Bara den som kopplade brevlådan, eller en ägare eller administratör, kan koppla från den.",
     "last_searched": "Senast genomsökt {date}",
     "never_searched": "Inte genomsökt än",
-    "needs_reconnect": "Behöver kopplas igen innan den kan läsas.",
-    "needs_reconnect_scope": "Läsbehörigheten saknas. Koppla igen och kryssa i rutan för Gmail hos Google.",
-    "needs_reconnect_ended": "Åtkomsten har upphört hos Google. Koppla igen för att fortsätta.",
     "not_configured": "Gmail är inte konfigurerat i den här installationen.",
     "connect_closed": "Gmail kan inte kopplas till det här företaget än.",
     "request_access": "Mejla oss så öppnar vi Gmail för er.",
@@ -886,7 +893,6 @@
     "callback_no_address": "Brevlådans adress gick inte att läsa, så den kopplades inte. Försök igen.",
     "callback_invalid": "Svaret från Google var ofullständigt, så ingen brevlåda kopplades. Försök igen.",
     "callback_failed": "Kopplingen misslyckades, så ingen brevlåda kopplades. Försök igen.",
-    "hunt_group": "Leta efter kvitton",
     "hunt_help": "Vi söker i de kopplade brevlådorna efter kvitton och fakturor till köp som saknar underlag. Det som hittas läggs i Underlag, och kopplingen till köpet väntar på ditt godkännande i Att godkänna. Inget bokförs.",
     "hunt_row": "Leta i mejlen",
     "hunt_action": "Leta nu",
@@ -914,7 +920,15 @@
     "access_revoke_label": "När du kopplar från",
     "access_revoke": "Åtkomsten återkallas hos Google direkt. Kvitton som redan hämtats ligger kvar."
   },
+  "ways_in": {
+    "group_mail_in": "Mejla in",
+    "mail_in_line": "Vidarebefordra hit från en annan brevlåda, regel eller grupp.",
+    "group_other": "Andra vägar",
+    "not_connected": "Inte kopplad",
+    "upload_state": "Filer du laddar upp hamnar i Inkommande."
+  },
   "settings_intro": {
+    "ways_in": "Alla vägar som kvitton, fakturor och brev kommer in till företaget. Allt som kommer in hamnar i Inkommande.",
     "pos": "Koppla kassasystemet i restaurangen eller butiken. Varje affärsdag hämtas morgonen efter och väntar under Kassarapporter tills ni bokför den.",
     "spend": "Koppla företagskortet eller utgiftsplattformen, till exempel Pleo. Varje köp och utlägg kommer med kvitto och kontering och väntar under Kortköp tills du bokför det.",
     "payment_feeds": "Koppla en betaltjänst med uppgifter ni skapar i tjänstens egen portal. Transaktionerna på kontot hos tjänsten hämtas som bankrader, och utbetalningarna till banken hämtas med vad de består av. Inget bokförs förrän ni godkänner det.",
@@ -937,10 +951,11 @@
     "skatteverket": "Moms, arbetsgivardeklaration och skattekonto går direkt till och från Skatteverket när {appName} är ombud för företaget.",
     "peppol": "Ta emot leverantörsfakturor som e-faktura. De hamnar i Underlag.",
     "bank_payments": "Företagsverifieringen hos betalningsleverantören och de konton betalningar kan lämna.",
-    "attest": "Vem som attesterar leverantörsfakturor, i vilken ordning och från vilket belopp, och vem som ersätter den som är borta. En faktura som behöver attest betalas inte förrän den är attesterad.",
-    "mail": "Kvitton till köp som saknar underlag letas upp i din mejl. {appName} kan bara läsa, aldrig skicka, ändra eller radera något."
+    "attest": "Vem som attesterar leverantörsfakturor, i vilken ordning och från vilket belopp, och vem som ersätter den som är borta. En faktura som behöver attest betalas inte förrän den är attesterad."
   },
   "settings_nav": {
+    "ways_in": "Vägar in",
+    "keywords_ways_in": "Gmail, Brevlåda, Koppla en brevlåda till, Kvitton i mejlen, Leta nu, Inkorgsadress, Mejla in, Vidarebefordra, Kivra, Billo, WhatsApp, Peppol, E-faktura, Ladda upp",
     "pos": "Kassasystem",
     "spend": "Kortköp",
     "payment_feeds": "Betaltjänster",
@@ -958,7 +973,6 @@
     "api": "API och MCP",
     "billing": "Abonnemang",
     "whatsapp": "WhatsApp",
-    "mail": "Gmail",
     "group_account": "Du",
     "group_company": "Företaget",
     "group_accounting": "Bokföring",
@@ -13808,6 +13822,9 @@
     "older_load_retry": "Försök igen"
   },
   "notices": {
+    "mail_connection_broken_one": "Kopplingen till {address} har slutat fungera.",
+    "mail_connection_broken_many": "Kopplingen till {count} brevlådor har slutat fungera.",
+    "mail_connection_broken_action": "Koppla igen",
     "no_fiscal_year": "Företaget har inget räkenskapsår än, så inget kan bokföras. Importera bokföringen igen eller lägg upp räkenskapsåret själv.",
     "no_fiscal_year_action": "Lägg upp räkenskapsår",
     "bank_broken_one": "Bankkopplingen till {bank} har slutat fungera och hämtar inte längre transaktioner.",
@@ -23193,6 +23210,7 @@
     "portal": "Leverantörsportal"
   },
   "inkorg": {
+    "missing_gmail_line": "Kvittona kan ligga i din mejl.",
     "title": "Inkommande",
     "rail_label": "Inkorgens vyer och brevlådor",
     "view_need": "Behöver dig",
@@ -23367,7 +23385,6 @@
     "field_payment_account_bankgiro": "Bankgiro",
     "field_payment_account_plusgiro": "Plusgiro",
     "field_payment_account_iban": "IBAN",
-    "add_mailbox_intro": "Varje brevlåda är en väg in. Allt som kommer in hamnar i Inkorgen.",
     "coming_soon": "Kommer snart",
     "open": "Öppna",
     "connect": "Koppla",

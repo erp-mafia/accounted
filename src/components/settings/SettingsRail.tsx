@@ -15,6 +15,7 @@ import {
   CreditCardIcon,
   DocumentTextIcon,
   EnvelopeIcon,
+  InboxArrowDownIcon,
   KeyIcon,
   LinkIcon,
   MagnifyingGlassIcon,
@@ -69,6 +70,8 @@ const SECTION_ICON: Readonly<Record<string, Icon>> = {
   sending: EnvelopeIcon,
   collections: BellIcon,
   connections: LinkIcon,
+  // Vägar in: where documents come into the company.
+  'ways-in': InboxArrowDownIcon,
   api: KeyIcon,
   'data-sharing': SparklesIcon,
   account: UserCircleIcon,
