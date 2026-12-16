@@ -9,7 +9,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { createLogger } from '@/lib/logger'
-import { webshopOrdersBook, webshopOrdersBookDay, webshopOrdersGet, webshopOrdersList } from '../webshop-orders'
+import { webshopOrdersBook, webshopOrdersBookDay, webshopOrdersCreateInvoice, webshopOrdersGet, webshopOrdersList } from '../webshop-orders'
 import { webshopOrderBookingStatus } from '@/lib/webshop-orders/booking-status'
 import { webshopOrderWarnings } from '@/lib/webshop-orders/service'
 import { resolveOrderFx } from '@/lib/webshop-orders/book-order'
@@ -109,6 +109,13 @@ describe('webshop-orders: contract', () => {
     })
     expect(webshopOrdersBook.mcp?.name).toBe('gnubok_book_webshop_order')
     expect(webshopOrdersBook.mcp?.stage?.pendingType).toBe('book_webshop_order')
+  })
+
+  it('names the refusals of the same order from Kustom and from the shop feed to an agent (#3810)', () => {
+    for (const code of ['WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE', 'WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED']) {
+      expect(webshopOrdersBook.errorCodes).toContain(code)
+      expect(webshopOrdersCreateInvoice.errorCodes).toContain(code)
+    }
   })
 
   it('books a day as a high-risk, irreversible bookkeeping:write staged as book_webshop_day, pinning the reviewed rows', () => {

@@ -704,6 +704,28 @@ describe('POST /api/webshop-orders/bulk-book', () => {
     expect(mockCommitEntry).toHaveBeenCalledTimes(1)
   })
 
+  it("refuses per order a row whose order the Kustom report already booked (#3810), and books the rest", async () => {
+    enqueue({
+      data: [makeOrderRow(), makeOrderRow({ id: ORDER_2, order_number: '1002', external_id: 'x2' })],
+    })
+    enqueue({ data: [] }) // store settings
+    enqueue({ data: [{ id: ORDER_2 }] }) // claim order 2
+    mockSameOrderRefusal.mockResolvedValueOnce('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE') // order 1, asked first
+    const { status, body } = await parseJsonResponse<BulkResponse>(await postBulk())
+    expect(status).toBe(200)
+    expect(body.data.booked_count).toBe(1)
+    const refused = body.data.results.find((r) => r.order_id === ORDER_1)
+    expect(refused).toMatchObject({
+      success: false,
+      order_number: '1001',
+      error: { code: 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE', details: { order_number: '1001' } },
+    })
+    expect(refused?.error?.message).toContain('Kustom')
+    expect(refused?.error?.message_en).toContain('Kustom')
+    expect(mockSameOrderRefusal.mock.calls[0][2]).toMatchObject({ id: ORDER_1 })
+    expect(mockCommitEntry).toHaveBeenCalledTimes(1)
+  })
+
   it('books an order a storno released again in its series and year, and refuses one released in another year', async () => {
     const reversed = (id: string, fiscal_period_id: string) => ({ data: [{ id, status: 'reversed', voucher_series: 'L', fiscal_period_id }] })
     enqueue({

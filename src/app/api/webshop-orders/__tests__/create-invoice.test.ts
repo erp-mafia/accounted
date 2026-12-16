@@ -347,6 +347,27 @@ describe('POST /api/webshop-orders/[id]/create-invoice', () => {
     expect(mockBuildInvoiceWriteData).not.toHaveBeenCalled()
   })
 
+  it("returns 409 for an order the Kustom report already booked (#3810): no invoice for the same sale", async () => {
+    enqueue({ data: makeOrderRow() })
+    mockSameOrderRefusal.mockResolvedValueOnce('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details?: Record<string, unknown> } }>(
+      await postCreate(),
+    )
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
+    expect(body.error.details).toMatchObject({ order_number: makeOrderRow().order_number })
+    expect(mockSameOrderRefusal).toHaveBeenCalledWith(expect.anything(), 'company-1', expect.objectContaining({ id: 'order-1' }))
+    expect(mockBuildInvoiceWriteData).not.toHaveBeenCalled()
+  })
+
+  it('refuses rather than invoices when the same-order read fails', async () => {
+    enqueue({ data: makeOrderRow() })
+    mockSameOrderRefusal.mockRejectedValueOnce(new Error('read failed'))
+    const { status } = await parseJsonResponse(await postCreate())
+    expect(status).toBeGreaterThanOrEqual(500)
+    expect(mockBuildInvoiceWriteData).not.toHaveBeenCalled()
+  })
+
   it('creates the draft when the legacy feed transaction was ignored', async () => {
     enqueue({ data: makeOrderRow({ legacy_transaction_id: 'txn-1' }) })
     enqueue({ data: { id: 'txn-1', journal_entry_id: null, is_ignored: true } })
