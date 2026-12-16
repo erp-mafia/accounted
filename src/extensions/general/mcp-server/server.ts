@@ -284,6 +284,7 @@ import { KPI_REPORT_OUTPUT_SCHEMA, parseKpiMetrics, pickKpiMetrics } from './kpi
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { parseLedgerAsOfDate } from '@/lib/reports/ledger-as-of'
 import { dimensionFilterPartialView } from '@/lib/reports/dimension-filter'
+import { runRowPersonnelCategory } from '@/lib/reports/salary-journal'
 // The momsdeklaration completeness verdict lives in core (vatFilingVerdict,
 // lib/reports/vat-close-check.ts) and is the web UI's "Kontroll av underlaget"
 // gate. The MCP surface imports it instead of mirroring it: a hand-rolled copy
@@ -23034,8 +23035,9 @@ export const tools: McpTool[] = [
         // The embed deliberately excludes personnummer_last4: the mask plus
         // last4 reconstructs the full personnummer (see maskEmployeeForResponse).
         // f_skatt_status feeds the effective figures (an F-skatt row ignores
-        // an avgifter override).
-        .select('*, employee:employees(first_name, last_name, personnummer, f_skatt_status)')
+        // an avgifter override); personnel_category is what an unbooked run
+        // books with.
+        .select('*, employee:employees(first_name, last_name, personnummer, f_skatt_status, personnel_category)')
         .eq('salary_run_id', id)
       const rows = (employees || []) as Array<Record<string, unknown> & EffectiveFiguresInput>
       // total_* and per-employee amounts are the stored (calculated) values;
@@ -23046,6 +23048,13 @@ export const tools: McpTool[] = [
         effective_totals: effectiveRunTotals(rows),
         employees: rows.map(e => ({
           ...e,
+          // The row's own column is the booking's stamp and holds only its
+          // default until the run books: show what the run books with.
+          personnel_category: runRowPersonnelCategory(
+            run.status as string,
+            e.personnel_category as string | null | undefined,
+            (e.employee as { personnel_category?: string | null } | null)?.personnel_category,
+          ),
           effective: effectiveRow(e),
           employee: e.employee ? maskEmployeeForResponse(e.employee as Record<string, unknown>) : null,
         })),
