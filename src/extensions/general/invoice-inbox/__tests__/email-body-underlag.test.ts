@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFStream, PDFString, decodePDFRawStream } from 'pdf-lib'
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRawStream, PDFStream, PDFString, decodePDFRawStream } from 'pdf-lib'
 import {
   SIGNATURE_IMAGE_MAX_BYTES,
   SUBSTANTIVE_BODY_MIN_CHARS,
@@ -16,7 +16,7 @@ import {
 import { validateDocumentMagicBytes } from '@/lib/core/documents/document-service'
 import { readPdfTextLayer } from '@/lib/documents/read/pdf'
 import { FULL_WIDTH_BOX_PT, approxWidthPt } from '@/lib/invoices/pdf/text-fit'
-import { fitToTextColumn } from '@/extensions/general/invoice-inbox/lib/email-body-underlag-pdf'
+import { fitToTextColumn, fittedLinkSegments, linkSegments } from '@/extensions/general/invoice-inbox/lib/email-body-underlag-pdf'
 
 const RECEIPT_HTML = `
 <html><body>
@@ -205,6 +205,23 @@ describe('buildEmailBodyUnderlagModel', () => {
   })
 })
 
+/** Every link annotation in the PDF: its address and the bottom of its box. */
+async function linkAnnotations(buffer: ArrayBuffer): Promise<Array<{ uri: string; row: number }>> {
+  const pdf = await PDFDocument.load(buffer)
+  const links: Array<{ uri: string; row: number }> = []
+  for (const page of pdf.getPages()) {
+    const annots = page.node.Annots()
+    for (let i = 0; i < (annots?.size() ?? 0); i++) {
+      const annot = annots!.lookup(i, PDFDict)
+      if (annot.lookup(PDFName.of('Subtype')) !== PDFName.of('Link')) continue
+      const uri = annot.lookup(PDFName.of('A'), PDFDict).lookup(PDFName.of('URI')) as PDFString | PDFHexString
+      const bottom = annot.lookup(PDFName.of('Rect'), PDFArray).lookup(1, PDFNumber).asNumber()
+      links.push({ uri: uri.decodeText(), row: Math.round(bottom) })
+    }
+  }
+  return links
+}
+
 describe('renderEmailBodyUnderlag', () => {
   const input = {
     from: 'Anna Andersson <anna@example.se>',
@@ -275,11 +292,106 @@ describe('renderEmailBodyUnderlag', () => {
     }
   })
 
+  it('makes a link printed over several lines open the whole address from each of them', async () => {
+    // Text alone is no link in a PDF: a viewer guesses one from the text, and
+    // Chrome's joins two lines only where the first ends in a hyphen, so a
+    // wrapped confirmation link opened cut and Gmail refused it.
+    const link = `https://mail.example.com/mail/vf-%5B${'Ab3x9Yz'.repeat(20)}_${'Qr7'.repeat(20)}%5D-${'q'.repeat(30)}`
+    const help = 'http://support.example.com/mail/bin/answer.py?answer=184973'
+    const out = await renderEmailBodyUnderlag(
+      { ...input, html: null, text: `Klicka på länken nedan för att godkänna:\n\n${link}\n\nLäs mer på: ${help}.` },
+      { generatedAt: '2026-09-20' },
+    )
+    const links = await linkAnnotations(out!.buffer)
+    const uris = links.map((l) => l.uri)
+    const { pages } = await readPdfTextLayer(Buffer.from(out!.buffer))
+    const printedLines = pages.flatMap((p) => p.text.split('\n')).filter((l) => l.trim() && link.includes(l.trim()))
+    expect(printedLines.length).toBeGreaterThan(1)
+    // Every printed line of the link opens the whole address (a line may be
+    // covered by more than one annotation, one per text run).
+    expect(new Set(links.filter((l) => l.uri === link).map((l) => l.row)).size).toBe(printedLines.length)
+    // The full stop after an address ends the sentence, not the address.
+    expect(uris).toContain(help)
+    expect(uris.every((u) => u === link || u === help)).toBe(true)
+  })
+
+  it('prints text glued to a link as the mail has it, and opens an address with letters outside ASCII', async () => {
+    // Fitted apart, the text before the address and the address did not fit
+    // the column together, and react-pdf broke between them with a hyphen.
+    const glued = `Ref:${'X'.repeat(45)}https://example.com/${'abcdefgh/'.repeat(20)}`
+    const out = await renderEmailBodyUnderlag(
+      { ...input, html: null, text: `${glued}\n\nSe https://example.se/räkning/€ här` },
+      { generatedAt: '2026-09-20' },
+    )
+    const { pages } = await readPdfTextLayer(Buffer.from(out!.buffer))
+    const printed = pages.map((p) => p.text).join('\n')
+    expect(printed.replace(/\s+/g, '')).toContain(glued)
+    expect(printed).not.toContain('X-')
+    // A PDF link's address is ASCII; written as UTF-16 a viewer cannot open it.
+    const uris = (await linkAnnotations(out!.buffer)).map((l) => l.uri)
+    expect(uris).toContain('https://example.se/r%C3%A4kning/%E2%82%AC')
+    expect(uris.every((u) => /^[\x21-\x7e]+$/.test(u))).toBe(true)
+  })
+
   it('returns null when there is nothing to render', async () => {
     expect(await renderEmailBodyUnderlag({ ...input, html: null, text: null })).toBeNull()
     expect(
       await renderEmailBodyUnderlag({ ...input, html: null, text: 'Skickat från min iPhone' }, { requireSubstantive: true }),
     ).toBeNull()
+  })
+})
+
+describe('linkSegments', () => {
+  it('splits a line into its text and its web addresses, and joins back to the line', () => {
+    const line = 'Se (https://example.com/a?b=1&c=2), eller http://x.example.se/v-1_2. Klart'
+    const segments = linkSegments(line)
+    expect(segments.map((s) => s.text).join('')).toBe(line)
+    expect(segments.filter((s) => s.href).map((s) => s.href)).toEqual(['https://example.com/a?b=1&c=2', 'http://x.example.se/v-1_2'])
+  })
+
+  it('keeps a closing bracket that belongs to the address', () => {
+    expect(linkSegments('https://sv.example.org/wiki/Moms_(Sverige).').filter((s) => s.href)).toEqual([
+      { text: 'https://sv.example.org/wiki/Moms_(Sverige)', href: 'https://sv.example.org/wiki/Moms_(Sverige)' },
+    ])
+  })
+
+  it('leaves a line without an address, or with a bare scheme, as one text', () => {
+    expect(linkSegments('Ordernummer: 4711-2026')).toEqual([{ text: 'Ordernummer: 4711-2026' }])
+    expect(linkSegments('Skriv http://. här')).toEqual([{ text: 'Skriv http://. här' }])
+  })
+
+  it('links an address with letters outside ASCII to it percent-encoded, and prints it as it is', () => {
+    expect(linkSegments('https://example.se/räkning?x=1')).toEqual([
+      { text: 'https://example.se/räkning?x=1', href: 'https://example.se/r%C3%A4kning?x=1' },
+    ])
+  })
+
+  it('trims a long run of closing brackets after an address in linear time', () => {
+    // Recounting the brackets at each trimmed one took minutes for this line.
+    const brackets = ']'.repeat(200_000)
+    expect(linkSegments(`https://example.com/${brackets}`)).toEqual([
+      { text: 'https://example.com/', href: 'https://example.com/' },
+      { text: brackets },
+    ])
+  })
+})
+
+describe('fittedLinkSegments', () => {
+  it('prints the line as fitToTextColumn fits it whole, each address linked to the whole of it', () => {
+    const address = `https://example.com/${'abcdefgh/'.repeat(20)}`
+    for (const line of [
+      `Ref:${'X'.repeat(45)}${address}`,
+      `Se ${address}. Och ${address})`,
+      `${'Y'.repeat(120)} ${address}`,
+    ]) {
+      const segments = fittedLinkSegments(line)
+      expect(segments.map((s) => s.text).join('')).toBe(fitToTextColumn(line))
+      expect(segments.map((s) => s.text.replace(/\n/g, '')).join('')).toBe(line)
+      for (const s of segments.filter((s) => s.href)) {
+        expect(s.href).toBe(address)
+        expect(s.text.replace(/\n/g, '')).toBe(address)
+      }
+    }
   })
 })
 
