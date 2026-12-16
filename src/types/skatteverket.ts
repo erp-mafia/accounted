@@ -94,15 +94,20 @@ export interface SkattekontoBookingSuggestion {
 export interface SkattekontoTransactionWithSuggestion extends StoredSkattekontoTransaction {
   match_suggestion?: SkattekontoMatchSuggestion | null
   booking_suggestion?: SkattekontoBookingSuggestion | null
-  /**
-   * Why booking_suggestion is null despite a rule matching the text.
-   * 'requires_employer': the matched rule is employer-gated and this is an
-   * enskild firma without employer_registered, so "Avdragen skatt" is most
-   * likely the owner's private A-skatt, not the firm's payroll liability.
-   * The UI shows a distinct hint instead of the generic "no rule matched".
-   */
-  booking_gate?: 'requires_employer' | null
+  /** Why booking_suggestion is null when the reason is known (SkattekontoBookingGate). */
+  booking_gate?: SkattekontoBookingGate | null
 }
+
+/**
+ * Why a row gets no booking suggestion, when the reason is known; the UI
+ * shows a distinct hint instead of the generic "no rule matched".
+ * 'requires_employer': the matched rule is employer-gated and this is an
+ * enskild firma without employer_registered, so "Avdragen skatt" is most
+ * likely the owner's private A-skatt, not the firm's payroll liability.
+ * 'deferral_not_booked': an ended anstånd while 2852 holds no anstånd, so it
+ * needs no booking if the anstånd was never booked; the row can be ignored.
+ */
+export type SkattekontoBookingGate = 'requires_employer' | 'deferral_not_booked'
 
 /**
  * A live verifikat that already carries a Skatteverket event on 1630: a

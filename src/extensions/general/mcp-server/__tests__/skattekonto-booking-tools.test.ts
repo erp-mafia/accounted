@@ -63,6 +63,7 @@ vi.mock('@/extensions/general/skatteverket/lib/skattekonto-booking', async (impo
     buildSkattekontoEntry: actual.buildSkattekontoEntry,
     counterLineOf: actual.counterLineOf,
     ledgerDirectMessage: actual.ledgerDirectMessage,
+    deferralNotBookedMessage: actual.deferralNotBookedMessage,
     attachBookingSuggestions: (...a: unknown[]) => mockAttach(...a),
     findSkattekontoLedgerTwins: (...a: unknown[]) => mockTwins(...a),
     findSkattekontoLedgerHolding: async (...a: unknown[]) => {
@@ -265,6 +266,22 @@ describe('gnubok_book_skattekonto_row: validation gates', () => {
     await expect(
       single.execute({ skattekonto_transaction_id: ROW.id }, 'company-1', 'user-1', supabase as never),
     ).rejects.toMatchObject({ code: 'SKATTEKONTO_ROW_NO_RULE', message: expect.stringMatching(/motkontoregel/) })
+  })
+
+  it('answers an ended anstånd 2852 does not hold with no booking needed and the ignore tool', async () => {
+    mockAttach.mockImplementation(async (_s, _c, rows: (typeof ROW)[]) =>
+      rows.map((r) => ({ ...r, booking_suggestion: null, booking_gate: 'deferral_not_booked' })),
+    )
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { ...ROW, transaktionstext: 'Tillfälligt betalningsanstånd upphör' } })
+    await expect(
+      single.execute({ skattekonto_transaction_id: ROW.id }, 'company-1', 'user-1', supabase as never),
+    ).rejects.toMatchObject({
+      code: 'SKATTEKONTO_ROW_NO_RULE',
+      message: expect.stringMatching(/behövs ingen bokföring.*gnubok_ignore_transaction/),
+      // Ignoring is the way out, not the registry's "book it by hand".
+      remediation: { tool: 'gnubok_ignore_transaction', args: { transaction_id: ROW.id, company_id: 'company-1' } },
+    })
   })
 })
 

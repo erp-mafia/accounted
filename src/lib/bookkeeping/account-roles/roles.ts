@@ -97,6 +97,12 @@ export const ACCOUNT_ROLES = [
   'payment_provider_balance',
   /** Exercise and wellness the employer pays for its staff (in Sweden friskvård). */
   'staff_wellness',
+  /**
+   * Tax and contributions whose payment the tax authority has deferred (a
+   * granted deferral, in Sweden anstånd): a liability split out of the tax
+   * account's balance until the deferral ends and the amount is charged back.
+   */
+  'tax_payment_deferral',
 ] as const
 
 export type AccountRole = (typeof ACCOUNT_ROLES)[number]

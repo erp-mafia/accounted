@@ -69,6 +69,8 @@ export const SE_BAS_ACCOUNT_ROLES: Readonly<Record<AccountRole, string>> = Objec
   payment_provider_balance: '1686',
   /** 7699 Övriga personalkostnader. */
   staff_wellness: '7699',
+  /** 2852 Anståndsbelopp för moms, arbetsgivaravgifter och personalskatt. */
+  tax_payment_deferral: '2852',
 })
 
 /**
