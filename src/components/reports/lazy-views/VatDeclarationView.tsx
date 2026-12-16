@@ -37,7 +37,7 @@ import { ReportBodyLoading } from '@/components/reports/ReportLoading'
 import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import { useReportRowExpansion } from '@/components/reports/ReportRowExpansion'
 import { VatFilingStatusCard } from '@/components/reports/VatFilingStatusCard'
-import { VatFiledChangesLine } from '@/components/reports/VatFiledChangesLine'
+import { VatFiledPeriodNotice } from '@/components/reports/VatFiledPeriodNotice'
 import { VatHelarsmomsDecisionsLine } from '@/components/reports/VatHelarsmomsDecisionsLine'
 import { VatVmbForenkladLine } from '@/components/reports/VatVmbForenkladLine'
 import { VatMarkEarlierFiledDialog, useEarlierVatPeriods } from '@/components/reports/VatMarkEarlierFiledDialog'
@@ -1560,9 +1560,19 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
 
       {error && <LoadError title={error} onRetry={() => setRetryKey((k) => k + 1)} />}
 
-      {filingsReady && filings.changed.length > 0 && (
-        <VatFiledChangesLine
+      {filingsReady && periodType && (
+        <VatFiledPeriodNotice
           changed={filings.changed}
+          booked={filings.booked}
+          selected={{
+            period_type: periodType,
+            year,
+            period,
+            declaration: bookedDeclaration,
+            rutor: upToDate ? (data?.rutor ?? null) : null,
+          }}
+          fiscalPeriods={fiscalPeriods}
+          refreshKey={`${companyKey}:${retryKey}:${filingsRefreshKey}`}
           onOpen={(record) => {
             setPeriodType(record.period_type)
             setYear(record.year)

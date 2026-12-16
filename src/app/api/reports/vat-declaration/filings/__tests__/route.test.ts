@@ -127,7 +127,7 @@ describe('GET /api/reports/vat-declaration/filings', () => {
 
   it('says beside the records which momsdeklarationer Skatteverket has booked', async () => {
     auth()
-    const vat = { kind: 'vat', from: '2026-07', to: '2026-09', booked_on: '2026-11-12' }
+    const vat = { kind: 'vat', from: '2026-07', to: '2026-09', booked_on: '2026-11-12', amount: 12400 }
     changes.listVatFilingsWithChanges.mockResolvedValue([])
     skattekonto.readBookedDeclarations.mockResolvedValue([{ ...vat, kind: 'agi' }, vat])
     const { body } = await parseJsonResponse<{ data: unknown[]; booked: unknown[] }>(

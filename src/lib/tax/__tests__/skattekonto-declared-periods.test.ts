@@ -12,7 +12,12 @@ import {
   readBookedDeclarations,
 } from '../skattekonto-declared-periods'
 
-const row = (transaktionstext: string, transaktionsdatum = '2026-11-12') => ({ transaktionstext, transaktionsdatum })
+const row = (transaktionstext: string, transaktionsdatum = '2026-11-12', belopp_skatteverket: number | string = -1000, status = 'booked') => ({
+  transaktionstext,
+  transaktionsdatum,
+  belopp_skatteverket,
+  status,
+})
 
 describe('parseDeclaredPeriod', () => {
   it.each([
@@ -71,15 +76,65 @@ describe('bookedDeclarations', () => {
         row('Slutlig skatt', '2026-11-12'),
       ]),
     ).toEqual([
-      { kind: 'agi', from: '2026-10', to: '2026-10', booked_on: '2026-11-16' },
-      { kind: 'vat', from: '2026-07', to: '2026-09', booked_on: '2026-11-12' },
-      { kind: 'vat', from: '2026-04', to: '2026-06', booked_on: '2026-08-17' },
+      { kind: 'agi', from: '2026-10', to: '2026-10', booked_on: '2026-11-16', amount: 2000 },
+      { kind: 'vat', from: '2026-07', to: '2026-09', booked_on: '2026-11-12', amount: 1000 },
+      { kind: 'vat', from: '2026-04', to: '2026-06', booked_on: '2026-08-17', amount: 1000 },
     ])
+  })
+
+  it('a row still to be booked is not booked', () => {
+    expect(bookedDeclarations([row('Moms okt 2026', '2026-11-26', -500, 'upcoming')])).toEqual([])
   })
 
   it('leaves out a row booked before its period was over', () => {
     expect(bookedDeclarations([row('Moms juli 2026 - sept 2026', '2026-09-30')])).toEqual([])
     expect(bookedDeclarations([row('Moms juli 2026 - sept 2026', '2026-10-01')])).toHaveLength(1)
+  })
+})
+
+describe('what Skatteverket has booked for a period', () => {
+  const amountOf = (...rows: ReturnType<typeof row>[]) => bookedDeclarations(rows)[0]?.amount
+
+  it('has the sign of ruta 49', () => {
+    expect(amountOf(row('Moms juli 2026 - sept 2026', '2026-11-12', -12400))).toBe(12400)
+    expect(amountOf(row('Moms juli 2026 - sept 2026', '2026-10-20', '3150.00'))).toBe(-3150)
+    expect(amountOf(row('Moms juli 2026 - sept 2026', '2026-11-12', 0))).toBe(0)
+  })
+
+  it('counts a beslut on the moms, and keeps the day the declaration was booked', () => {
+    const rows = [
+      row('Moms juli 2026 - sept 2026', '2026-11-12', -12400),
+      row('Beslut 261203 moms juli 2026 - sept 2026', '2026-12-03', 400),
+      row('Beslut 261210 moms juli 2026 - sept 2026', '2026-12-10', -50.5),
+    ]
+    expect(bookedDeclarations(rows)).toEqual([
+      { kind: 'vat', from: '2026-07', to: '2026-09', booked_on: '2026-11-12', amount: 12050.5 },
+    ])
+  })
+
+  it('leaves out fees, and the moms of other periods', () => {
+    expect(
+      amountOf(
+        row('Moms juli 2026 - sept 2026', '2026-11-12', -12400),
+        row('Skattetillägg moms juli 2026 - sept 2026', '2026-12-03', -2480),
+        row('Beslut 261203 ST moms juli 2026 - sept 2026', '2026-12-03', 2480),
+        row('Förs.avgift moms/arbetsgivardeklaration 202609', '2026-12-03', -625),
+        row('Beslut 261203 moms april 2026 - juni 2026', '2026-12-03', -900),
+      ),
+    ).toBe(12400)
+  })
+
+  it('is not settled while a row for the period is still to be booked', () => {
+    expect(
+      amountOf(
+        row('Moms juli 2026 - sept 2026', '2026-11-12', -12400),
+        row('Beslut 261203 moms juli 2026 - sept 2026', '2027-01-12', -400, 'upcoming'),
+      ),
+    ).toBeNull()
+  })
+
+  it('a beslut without a declaration is no booked declaration', () => {
+    expect(bookedDeclarations([row('Beslut 261203 moms juli 2026 - sept 2026', '2026-12-03', -8000)])).toEqual([])
   })
 })
 
@@ -129,16 +184,13 @@ describe('bookedDeclarationFor', () => {
 })
 
 describe('readBookedDeclarations', () => {
-  it("reads the company's booked rows once", async () => {
+  it("reads the company's rows once", async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
-    enqueue({ data: [{ id: 'r1', ...row('Moms okt 2026', '2026-11-26') }] })
+    enqueue({ data: [{ id: 'r1', ...row('Moms okt 2026', '2026-11-26', '-700.00') }] })
     await expect(readBookedDeclarations(supabase as never, 'company-1')).resolves.toEqual([
-      { kind: 'vat', from: '2026-10', to: '2026-10', booked_on: '2026-11-26' },
+      { kind: 'vat', from: '2026-10', to: '2026-10', booked_on: '2026-11-26', amount: 700 },
     ])
-    expect(findCalls('skattekonto_transactions', 'eq')).toEqual([
-      ['company_id', 'company-1'],
-      ['status', 'booked'],
-    ])
+    expect(findCalls('skattekonto_transactions', 'eq')).toEqual([['company_id', 'company-1']])
     expect(findCalls('skattekonto_transactions', 'select')).toHaveLength(1)
   })
 

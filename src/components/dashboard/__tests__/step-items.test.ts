@@ -69,7 +69,7 @@ describe('inbox documents in a step', () => {
 })
 
 describe('deadlines in a step', () => {
-  const booked = [{ kind: 'vat' as const, from: '2026-07', to: '2026-09', booked_on: '2026-11-12' }]
+  const booked = [{ kind: 'vat' as const, from: '2026-07', to: '2026-09', booked_on: '2026-11-12', amount: 1000 }]
   const moms = { id: 'd1', title: 'Momsdeklaration Q3 2026', due_date: '2026-11-12', tax_deadline_type: 'moms_quarterly', tax_period: '2026-Q3' }
 
   it('one Skatteverket has booked says so instead of when it was due', () => {

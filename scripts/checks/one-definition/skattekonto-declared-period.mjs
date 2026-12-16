@@ -1,6 +1,6 @@
 export default {
   rule: 'skattekonto-declared-period',
-  says: 'Which declaration a skattekonto row is the booking of (the moms of a period, the AGI of a month) is read off the whole row text in one place; a beslut, a skönsbeskattning or a fee for the same period never counts.',
+  says: 'Which declaration a skattekonto row is the booking of (the moms of a period, the AGI of a month) is read off the whole row text in one place; a beslut, a skönsbeskattning or a fee for the same period never says that one was filed, and the moms booked for a period is its row plus the beslut on it.',
   home: 'src/lib/tax/skattekonto-declared-periods.ts: parseDeclaredPeriod, bookedDeclarationFor',
   why: 'Frister, Hem and the Moms page each say that Skatteverket has booked a declaration, and the skattekonto shortens months its own way (febr, sept): a second reading would answer differently per page.',
   match: [

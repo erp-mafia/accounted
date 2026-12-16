@@ -15,6 +15,12 @@
  * exist without a declaration, so they never say that one was filed. Any
  * text this module does not know is no match.
  *
+ * What Skatteverket has booked for a period's moms is another question, and
+ * there a "Beslut ... moms <period>" counts: a corrected declaration does not
+ * come as a second "Moms <period>" row but as a beslut on the same period
+ * with the change, so the moms stands at the sum of them. Skattetillägg and
+ * förseningsavgift are no moms, and stay out.
+ *
  * A booked row is a fact to show, with one press that records the filing
  * (POST /api/deadlines/:id/complete). Nothing here completes a deadline.
  *
@@ -23,11 +29,16 @@
  */
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
+import { roundOre } from '@/lib/money'
 
 /** The fields of a skattekonto_transactions row the reading uses. */
 export interface SkattekontoDeclarationRow {
   transaktionsdatum: string
   transaktionstext: string
+  /** Skatteverket's sign: negative is a debit. */
+  belopp_skatteverket: number | string
+  /** 'booked', or 'upcoming' for one still to be booked. */
+  status: string
 }
 
 /** A declared period, first and last month as YYYY-MM. */
@@ -41,6 +52,12 @@ export interface DeclaredPeriod {
 export interface BookedDeclaration extends DeclaredPeriod {
   /** YYYY-MM-DD, the newest day a row of the period was booked. */
   booked_on: string
+  /**
+   * What Skatteverket has booked for the period, the beslut on its moms
+   * included, with the sign of ruta 49: positive to pay, negative to get
+   * back. Null while a row for the period is still to be booked.
+   */
+  amount: number | null
 }
 
 const MONTH_NUMBERS: Readonly<Record<string, number>> = {
@@ -60,6 +77,8 @@ const MONTH_NUMBERS: Readonly<Record<string, number>> = {
 
 const MONTH = '([a-zåäö]+) (\\d{4})'
 const VAT_TEXT = new RegExp(`^moms ${MONTH}(?: - ${MONTH})?$`, 'i')
+/** Before the period of a beslut that changes it: "Beslut 261103 ". */
+const VAT_DECISION_PREFIX = /^beslut \d{6} (?=moms )/i
 const AGI_TEXT = new RegExp(`^(?:arbetsgivaravgift|avdragen skatt) ${MONTH}$`, 'i')
 
 /** "sept", "2026" as 2026-09; null for a word that is no month. */
@@ -68,9 +87,11 @@ function monthKey(name: string, year: string): string | null {
   return month ? `${year}-${String(month).padStart(2, '0')}` : null
 }
 
+const normalized = (transaktionstext: string) => transaktionstext.trim().replace(/\s+/g, ' ')
+
 /** The declaration a skattekonto row's text is the booking of, or null. */
 export function parseDeclaredPeriod(transaktionstext: string): DeclaredPeriod | null {
-  const text = transaktionstext.trim().replace(/\s+/g, ' ')
+  const text = normalized(transaktionstext)
   const vat = VAT_TEXT.exec(text)
   const match = vat ?? AGI_TEXT.exec(text)
   if (!match) return null
@@ -81,22 +102,35 @@ export function parseDeclaredPeriod(transaktionstext: string): DeclaredPeriod | 
 }
 
 /**
- * The declarations among booked skattekonto rows, the newest period first.
- * A row booked before its period was over says nothing about the period's
- * declaration (it is filed after the period ends) and is left out.
+ * The declarations among skattekonto rows, the newest period first. A row
+ * booked before its period was over says nothing about the period's
+ * declaration (it is filed after the period ends), a beslut does not either,
+ * and one still to be booked is not booked: a period with nothing else is
+ * left out.
  */
 export function bookedDeclarations(rows: readonly SkattekontoDeclarationRow[]): BookedDeclaration[] {
-  const periods = new Map<string, BookedDeclaration>()
+  const periods = new Map<string, DeclaredPeriod & { booked_on: string | null; booked: number; upcoming: boolean }>()
   for (const row of rows) {
-    const period = parseDeclaredPeriod(row.transaktionstext)
-    if (!period || row.transaktionsdatum.slice(0, 7) <= period.to) continue
+    const text = normalized(row.transaktionstext)
+    const decision = VAT_DECISION_PREFIX.test(text)
+    const period = parseDeclaredPeriod(text.replace(VAT_DECISION_PREFIX, ''))
+    if (!period) continue
     const key = `${period.kind}:${period.from}:${period.to}`
-    const seen = periods.get(key)
-    if (!seen || seen.booked_on < row.transaktionsdatum) {
-      periods.set(key, { ...period, booked_on: row.transaktionsdatum })
+    const found = periods.get(key) ?? { ...period, booked_on: null, booked: 0, upcoming: false }
+    periods.set(key, found)
+    if (row.status !== 'booked') {
+      found.upcoming = true
+      continue
     }
+    found.booked = roundOre(found.booked - Number(row.belopp_skatteverket))
+    if (decision || row.transaktionsdatum.slice(0, 7) <= period.to) continue
+    if (found.booked_on === null || found.booked_on < row.transaktionsdatum) found.booked_on = row.transaktionsdatum
   }
-  return [...periods.values()].sort((a, b) => (a.to === b.to ? 0 : a.to < b.to ? 1 : -1))
+  return [...periods.values()]
+    .flatMap(({ kind, from, to, booked_on, booked, upcoming }) =>
+      booked_on === null ? [] : [{ kind, from, to, booked_on, amount: upcoming ? null : booked }],
+    )
+    .sort((a, b) => (a.to === b.to ? 0 : a.to < b.to ? 1 : -1))
 }
 
 /** How many calendar months a period spans, both ends counted. */
@@ -157,11 +191,10 @@ export async function readBookedDeclarations(
     await fetchAllRows<SkattekontoDeclarationRow & { id: string }>(({ from, to }) =>
       supabase
         .from('skattekonto_transactions')
-        .select('id, transaktionsdatum, transaktionstext')
+        .select('id, transaktionsdatum, transaktionstext, belopp_skatteverket, status')
         .eq('company_id', companyId)
-        .eq('status', 'booked')
         .or(
-          'transaktionstext.like."Moms %",transaktionstext.like."Arbetsgivaravgift %",transaktionstext.like."Avdragen skatt %"',
+          'transaktionstext.like."Moms %",transaktionstext.like."Beslut % moms %",transaktionstext.like."Arbetsgivaravgift %",transaktionstext.like."Avdragen skatt %"',
         )
         .order('id', { ascending: true })
         .range(from, to),
