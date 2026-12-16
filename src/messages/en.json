@@ -4456,6 +4456,7 @@
     "members_role_change_failed": "Could not change the role.",
     "members_owner_transfer_title": "Hand over ownership?",
     "members_owner_transfer_description": "{email} becomes the owner of {companyName} and you become an admin. Only the owner can change other people's roles, so only the new owner can hand ownership back.",
+    "members_owner_transfer_frozen": "Without a paid plan only the owner can open the company, so you lose access when you hand it over.",
     "members_owner_transfer_confirm": "Make owner",
     "members_owner_transfer_done": "{email} is now the owner",
     "members_owner_transfer_failed": "Could not hand over ownership.",

@@ -747,12 +747,18 @@ export function CompanyMembersSection() {
         }}
         title={t('members_owner_transfer_title')}
         description={
-          ownerTarget
-            ? t('members_owner_transfer_description', {
+          ownerTarget ? (
+            <>
+              {t('members_owner_transfer_description', {
                 email: ownerTarget.email,
                 companyName: company?.name ?? '',
-              })
-            : undefined
+              })}
+              {/* Frozen (no multi-user plan, which is what inviteRequiresUpgrade
+                  says for the owner): only the owner keeps access, so the
+                  former owner loses the company at the hand-over. */}
+              {inviteRequiresUpgrade && <> {t('members_owner_transfer_frozen')}</>}
+            </>
+          ) : undefined
         }
         confirmLabel={t('members_owner_transfer_confirm')}
         onConfirm={async () => {

@@ -2,6 +2,8 @@
  * PATCH (role change) and DELETE (remove) /api/company/members/[id]: one
  * gate chain, owner or admin to remove and owner only to change a role, and
  * both refuse the caller's own row, the owner's row and a team-sourced row.
+ * The writes skip a row that holds the owner role when they run: an owner
+ * hand-over can land between the read and the write.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextResponse } from 'next/server'
@@ -194,7 +196,7 @@ describe('PATCH /api/company/members/[id]', () => {
     enqueue({ data: { role: 'owner' } })
     enqueue({ data: { ...directMember, role: 'admin' } })
     enqueue({ data: null, count: 2 })
-    enqueue({ data: null }) // update
+    enqueue({ data: [{ id: MEMBER_ID }] }) // the row written
 
     const { status, body } = await parseJsonResponse<{ data: { role: string } }>(await patch({ role: 'member' }))
 
@@ -206,7 +208,7 @@ describe('PATCH /api/company/members/[id]', () => {
   it('changes a member to the invoicing role, scoped to the member and the company', async () => {
     enqueue({ data: { role: 'owner' } })
     enqueue({ data: directMember })
-    enqueue({ data: null }) // update
+    enqueue({ data: [{ id: MEMBER_ID }] }) // the row written
 
     const { status, body } = await parseJsonResponse<{ data: { id: string; user_id: string; role: string } }>(
       await patch({ role: 'invoicer' }),
@@ -215,11 +217,13 @@ describe('PATCH /api/company/members/[id]', () => {
     expect(status).toBe(200)
     expect(body.data).toEqual({ id: MEMBER_ID, user_id: 'user-2', role: 'invoicer' })
     expect(findCalls('company_members', 'update')).toEqual([[{ role: 'invoicer' }]])
-    // The update filters: id and company (the reads before it filter the same way).
+    // The update filters: id and company (the reads before it filter the same way),
+    // and it skips a row that holds the owner role at write time.
     expect(findCalls('company_members', 'eq').slice(-2)).toEqual([
       ['id', MEMBER_ID],
       ['company_id', 'company-1'],
     ])
+    expect(findCalls('company_members', 'neq')).toEqual([['role', 'owner']])
     // Only an admin leaving the admin role is counted.
     expect(findCalls('company_members', 'in')).toHaveLength(0)
   })
@@ -227,7 +231,7 @@ describe('PATCH /api/company/members/[id]', () => {
   it('lets the owner promote a member to admin', async () => {
     enqueue({ data: { role: 'owner' } })
     enqueue({ data: directMember })
-    enqueue({ data: null }) // update
+    enqueue({ data: [{ id: MEMBER_ID }] }) // the row written
 
     const { status } = await parseJsonResponse(await patch({ role: 'admin' }))
 
@@ -243,6 +247,21 @@ describe('PATCH /api/company/members/[id]', () => {
 
     expect(status).toBe(200)
     expect(findCalls('company_members', 'update')).toHaveLength(0)
+  })
+
+  it('answers 409 and changes nothing when the member became the owner before the write', async () => {
+    // Read as an admin; an owner hand-over committed before the update, so the
+    // update's role filter matches no row.
+    enqueue({ data: { role: 'owner' } })
+    enqueue({ data: { ...directMember, role: 'admin' } })
+    enqueue({ data: null, count: 2 })
+    enqueue({ data: [] }) // update: no row written
+
+    const { status, body } = await parseJsonResponse<{ error: string }>(await patch({ role: 'member' }))
+
+    expect(status).toBe(409)
+    expect(body.error).toBe('Medlemmen ändrades under tiden. Ladda om sidan och försök igen.')
+    expect(findCalls('company_members', 'neq')).toEqual([['role', 'owner']])
   })
 
   it('returns 500 when the update fails', async () => {
@@ -269,13 +288,39 @@ describe('DELETE /api/company/members/[id] (shared gate)', () => {
   it('removes a direct member', async () => {
     enqueue({ data: { role: 'admin' } })
     enqueue({ data: directMember })
-    enqueue({ data: null }) // delete
+    enqueue({ data: [{ id: MEMBER_ID }] }) // the row deleted
 
     const { status, body } = await parseJsonResponse<{ data: { removed: string } }>(await del())
 
     expect(status).toBe(200)
     expect(body.data.removed).toBe(MEMBER_ID)
     expect(findCalls('company_members', 'delete')).toHaveLength(1)
+    // The delete skips a row that holds the owner role at write time.
+    expect(findCalls('company_members', 'neq')).toEqual([['role', 'owner']])
+  })
+
+  it('answers 409 when the member became the owner before the delete', async () => {
+    // Read as an admin; an owner hand-over committed before the delete, so the
+    // delete's role filter matches no row and the new owner stays.
+    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: { ...directMember, role: 'admin' } })
+    enqueue({ data: [] }) // delete: no row removed
+
+    const { status, body } = await parseJsonResponse<{ error: string }>(await del())
+
+    expect(status).toBe(409)
+    expect(body.error).toBe('Medlemmen ändrades under tiden. Ladda om sidan och försök igen.')
+    expect(findCalls('company_members', 'neq')).toEqual([['role', 'owner']])
+  })
+
+  it('returns 500 when the delete fails', async () => {
+    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: directMember })
+    enqueue({ data: null, error: { message: 'boom' } })
+
+    const { status } = await parseJsonResponse(await del())
+
+    expect(status).toBe(500)
   })
 
   it('still refuses the owner (400)', async () => {

@@ -6,6 +6,14 @@ import { CompanyRoleChangeSchema } from '@/lib/company/member-roles'
 import { COMPANY_ADMIN_ROLES } from '@/lib/operations/access'
 import { toError } from '@/lib/errors/to-error'
 
+/**
+ * The member's row changed between the read and the write: the write itself
+ * skips a row that holds the owner role, because an owner hand-over
+ * (transfer_company_ownership) can make this member the owner after the read,
+ * and removing or re-roling that row would leave the company without one.
+ */
+const MEMBER_CHANGED = 'Medlemmen ändrades under tiden. Ladda om sidan och försök igen.'
+
 interface CompanyMemberRow {
   id: string
   user_id: string
@@ -87,6 +95,8 @@ async function loadMemberForManagement(
  *   - a team-sourced row (400): its role follows the team role
  *     (team_member_sync_role_update), so it is changed in the team
  *   - demoting the company's last owner or admin (409)
+ *   - a row that became the owner's after the read (409): the write skips
+ *     the owner role, see MEMBER_CHANGED
  *
  * The write goes through the service client, as remove does, so the route
  * holds the trigger's owner-only rule itself (the trigger lets service-role
@@ -151,15 +161,20 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
       }
     }
 
-    const { error } = await serviceClient
+    const { data: updated, error } = await serviceClient
       .from('company_members')
       .update({ role: newRole })
       .eq('id', member.id)
       .eq('company_id', companyId)
+      .neq('role', 'owner')
+      .select('id')
 
     if (error) {
       log.error('member role update failed', toError(error))
       return NextResponse.json({ error: 'Kunde inte ändra rollen.' }, { status: 500 })
+    }
+    if (!updated || updated.length === 0) {
+      return NextResponse.json({ error: MEMBER_CHANGED }, { status: 409 })
     }
 
     log.info('company member role changed', { memberId: member.id, fromRole: member.role, toRole: newRole })
@@ -173,6 +188,8 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
  * Remove a member from the current company.
  * Only company owners and admins can remove members.
  * Cannot remove team-sourced members (they must be removed from the team).
+ * A row that became the owner's after the read is not removed (409), see
+ * MEMBER_CHANGED.
  */
 export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
   'company_members.remove',
@@ -199,15 +216,20 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
     }, { status: 400 })
   }
 
-  const { error } = await serviceClient
+  const { data: removed, error } = await serviceClient
     .from('company_members')
     .delete()
     .eq('id', memberId)
     .eq('company_id', companyId)
+    .neq('role', 'owner')
+    .select('id')
 
   if (error) {
     ctx.log.error('member delete failed', toError(error))
     return NextResponse.json({ error: 'Kunde inte ta bort medlem.' }, { status: 500 })
+  }
+  if (!removed || removed.length === 0) {
+    return NextResponse.json({ error: MEMBER_CHANGED }, { status: 409 })
   }
 
   return NextResponse.json({ data: { removed: memberId } })
