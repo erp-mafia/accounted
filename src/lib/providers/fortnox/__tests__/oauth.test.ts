@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   buildFortnoxAuthUrl,
@@ -10,22 +10,43 @@ import {
   FORTNOX_ASSET_SCOPES_APPROVED,
 } from '../oauth';
 
-describe('Fortnox OAuth scopes', () => {
-  // Pins the 2026-08-13 incident fix: the registered Fortnox app does not
-  // have the archive/connectfile scopes approved, and requesting a scope the
-  // app lacks makes Fortnox reject the authorize request with invalid_scope
-  // before the user can even log in. Do not add them back here until the
-  // Fortnox Developer Portal registration includes them.
-  it('does not request archive or connectfile until the Fortnox app has them approved', () => {
-    const url = new URL(
-      buildFortnoxAuthUrl({
-        clientId: 'client-id',
-        clientSecret: 'client-secret',
-        redirectUri: 'https://accounted.example.test/callback',
-      }),
-    );
-    const scopes = new Set(url.searchParams.get('scope')?.split(' ') ?? []);
+const CONFIG = {
+  clientId: 'client-id',
+  clientSecret: 'client-secret',
+  redirectUri: 'https://accounted.example.test/callback',
+};
 
+const scopesOf = (url: string) => new Set(new URL(url).searchParams.get('scope')?.split(' ') ?? []);
+
+describe('Fortnox OAuth scopes', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  // Every login asks for the attachment scopes, so a migration brings the
+  // files on the verifikat without a second Fortnox login. They need no
+  // licence the base scopes do not: Archive is "Any", File Connection is
+  // "Bokföring or Anläggning or Arkivplats", and supplier already needs
+  // Bokföring (Fortnox developer docs, Scopes).
+  it('asks for archive and connectfile in every login while the registration carries them', () => {
+    const scopes = scopesOf(buildFortnoxAuthUrl(CONFIG));
+
+    expect(scopes).toContain('bookkeeping');
+    expect(scopes).toContain('supplier');
+    expect(scopes).toContain('archive');
+    expect(scopes).toContain('connectfile');
+  });
+
+  // Pins the 2026-08-13 incident: a scope the registered app lacks makes
+  // Fortnox reject the authorize request with invalid_scope before login. A
+  // registration without them (a self-hosted app) must still connect.
+  it('leaves archive and connectfile out when the registration lacks them', async () => {
+    vi.stubEnv('FORTNOX_DOCUMENT_SCOPES_APPROVED', 'false');
+    vi.resetModules();
+    const oauth = await import('../oauth');
+
+    const scopes = scopesOf(oauth.buildFortnoxAuthUrl(CONFIG));
     expect(scopes).toContain('bookkeeping');
     expect(scopes).not.toContain('archive');
     expect(scopes).not.toContain('connectfile');
@@ -38,16 +59,6 @@ describe('Fortnox OAuth scopes', () => {
   it('has the document scopes approved in the portal, and names both of them', () => {
     expect(FORTNOX_DOCUMENT_SCOPES_APPROVED).toBe(true);
     expect(FORTNOX_DOCUMENT_SCOPES).toEqual(['archive', 'connectfile']);
-  });
-
-  // The whole point of the opt-in consent: this is the only scope list that
-  // carries the attachment permissions, and the ordinary connect above still
-  // must not, so no customer is asked for an Arkivplats licence to connect.
-  it('puts the attachment scopes in the document consent only', () => {
-    expect(fortnoxConsentScopes({ documents: true })).toContain('archive');
-    expect(fortnoxConsentScopes({ documents: true })).toContain('connectfile');
-    expect(fortnoxConsentScopes()).not.toContain('archive');
-    expect(fortnoxConsentScopes()).not.toContain('connectfile');
   });
 
   // The env override exists for self-hosted deployments running their own
@@ -73,36 +84,19 @@ describe('Fortnox OAuth scopes', () => {
     expect(FORTNOX_ASSET_SCOPES).toEqual(['assets']);
     if (FORTNOX_ASSET_SCOPES_APPROVED) {
       expect(fortnoxConsentScopes()).toContain('assets');
-      expect(fortnoxConsentScopes({ documents: true })).toContain('assets');
     } else {
       expect(fortnoxConsentScopes()).not.toContain('assets');
-      expect(fortnoxConsentScopes({ documents: true })).not.toContain('assets');
     }
   });
 
-  // Even once the portal registration lands, opting in must never cost the
-  // consent its ledger access: the callback overwrites its tokens in place.
-  it('keeps a document consent a superset of an ordinary one', () => {
-    const withDocuments = fortnoxConsentScopes({ documents: true });
-    for (const scope of fortnoxConsentScopes()) {
-      expect(withDocuments).toContain(scope);
-    }
+  it('asks for no scope twice', () => {
+    const scopes = fortnoxConsentScopes();
+    expect(new Set(scopes).size).toBe(scopes.length);
   });
 
-  it('requests the document scopes only when they are explicitly passed in', () => {
-    const url = new URL(
-      buildFortnoxAuthUrl(
-        {
-          clientId: 'client-id',
-          clientSecret: 'client-secret',
-          redirectUri: 'https://accounted.example.test/callback',
-        },
-        { scopes: ['bookkeeping', ...FORTNOX_DOCUMENT_SCOPES] },
-      ),
-    );
-    const scopes = new Set(url.searchParams.get('scope')?.split(' ') ?? []);
+  it('requests exactly the scopes passed in', () => {
+    const scopes = scopesOf(buildFortnoxAuthUrl(CONFIG, { scopes: ['bookkeeping', ...FORTNOX_DOCUMENT_SCOPES] }));
 
-    expect(scopes).toContain('archive');
-    expect(scopes).toContain('connectfile');
+    expect([...scopes]).toEqual(['bookkeeping', 'archive', 'connectfile']);
   });
 });

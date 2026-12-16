@@ -279,7 +279,6 @@ async function buildArcimOAuthUrl(
   provider: ArcimProvider,
   initiatedByUserId: string,
   origin: string,
-  options?: { documentScopes?: boolean },
 ): Promise<string> {
   // Server-side state row: consent id, provider (via the consent), the user who
   // started the flow, expiry and a consumed marker all live in provider_otc.
@@ -293,9 +292,7 @@ async function buildArcimOAuthUrl(
   // above. It deliberately encodes NOTHING. The previous base64url JSON payload
   // was attacker-authored input the callback trusted, so anyone who learned a
   // consent id could redirect their own provider tokens onto that consent.
-  const { url } = await getAuthUrl(provider, otc.code, callbackUrl, {
-    documentScopes: options?.documentScopes,
-  })
+  const { url } = await getAuthUrl(provider, otc.code, callbackUrl)
   return url
 }
 
@@ -595,18 +592,11 @@ export const arcimMigrationExtension: Extension = {
           companyName,
           orgNumber,
           reconnect,
-          documentScopes,
         } = await request.json() as {
           provider: ArcimProvider
           companyName?: string
           orgNumber?: string
           reconnect?: boolean
-          /**
-           * Reconnect specifically to grant the voucher-attachment scopes.
-           * Only the underlag follow-up sets it, so an ordinary connect never
-           * asks the customer for Arkivplats and Koppla filer.
-           */
-          documentScopes?: boolean
         }
 
         if (!provider) {
@@ -643,9 +633,7 @@ export const arcimMigrationExtension: Extension = {
                 await ctx.settings.set('provider', provider)
               }
               if (providerInfo.authType === 'oauth') {
-                const authUrl = await buildArcimOAuthUrl(stale.id, provider, ctx.userId, await resolveOAuthOrigin(request), {
-                  documentScopes: documentScopes === true,
-                })
+                const authUrl = await buildArcimOAuthUrl(stale.id, provider, ctx.userId, await resolveOAuthOrigin(request))
                 return NextResponse.json({
                   consentId: stale.id,
                   authType: 'oauth',
