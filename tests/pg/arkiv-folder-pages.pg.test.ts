@@ -7,8 +7,9 @@ import { insertAuthUser, insertFiscalPeriod, insertPostedJournalEntry, seedCompa
 /**
  * arkiv_document_type_counts and arkiv_document_page: the Dokument tree counts
  * and pages its folders over the whole archive, with the list's filters (no
- * structured archives, admitted or held) and its date (the date the inbox read
- * off a receipt or invoice, the upload day otherwise). A booked document with
+ * structured archives, admitted or held), newest added first, and its date
+ * (the date the inbox read off a receipt or invoice, the upload day
+ * otherwise), which the year filter reads. A booked document with
  * no type is a verifikat's underlag, apart from a loose one that awaits its
  * type, and a type set on a document in a closed period counts under that type
  * although the period lock keeps it off the row. A booked document is dated
@@ -62,8 +63,8 @@ describe('arkiv_document_type_counts and arkiv_document_page', () => {
   beforeAll(async () => {
     ;({ userId, companyId, fiscalPeriodId } = await seedCompany())
     const c = { userId, companyId }
-    // A receipt uploaded in 2026 but dated 2025: it counts in 2025.
-    ids.receipt2025 = await insertDocument({ ...c, docType: 'receipt', createdAt: '2026-02-01T10:00:00Z', invoiceDate: '2025-12-30' })
+    // A receipt uploaded in 2026 but dated 2025: it counts in 2025. Uploaded after the 2026 receipt, so it lists before it.
+    ids.receipt2025 = await insertDocument({ ...c, docType: 'receipt', createdAt: '2026-03-05T10:00:00Z', invoiceDate: '2025-12-30' })
     ids.receipt2026 = await insertDocument({ ...c, docType: 'receipt', createdAt: '2026-03-01T10:00:00Z', invoiceDate: '2026-02-28' })
     ids.loan = await insertDocument({ ...c, docType: 'agreement.loan', createdAt: '2026-01-15T10:00:00Z', invoiceDate: '2024-01-01' })
     ids.untyped = await insertDocument({ ...c, docType: null, createdAt: '2026-04-01T10:00:00Z' })
@@ -100,11 +101,12 @@ describe('arkiv_document_type_counts and arkiv_document_page', () => {
     expect(await counts(2026)).toEqual({ receipt: 2, 'agreement.loan': 1, untyped: 1, something_new: 1 })
   })
 
-  it('pages a folder newest date first, and the other folder holds any type no folder names', async () => {
+  it('pages a folder newest added first, each row with its own date, and the other folder holds any type no folder names', async () => {
+    // The receipt dated 2025 was added after the one dated 2026: what came in last comes first, whatever date it carries.
     const receipts = await page('in', ['receipt'], null)
-    expect(receipts.map((r) => r.id)).toEqual([ids.held, ids.receipt2026, ids.receipt2025])
-    expect(receipts.map((r) => r.doc_day)).toEqual(['2026-06-01', '2026-02-28', '2025-12-30'])
-    expect((await page('in', ['receipt'], null, 1, 1)).map((r) => r.id)).toEqual([ids.receipt2026])
+    expect(receipts.map((r) => r.id)).toEqual([ids.held, ids.receipt2025, ids.receipt2026])
+    expect(receipts.map((r) => r.doc_day)).toEqual(['2026-06-01', '2025-12-30', '2026-02-28'])
+    expect((await page('in', ['receipt'], null, 1, 1)).map((r) => r.id)).toEqual([ids.receipt2025])
     expect((await page('not_in', ['receipt', 'agreement.loan'], null)).map((r) => r.id)).toEqual([ids.oddType])
     expect((await page('untyped', null, null)).map((r) => r.id)).toEqual([ids.untyped])
     expect((await page('in', ['receipt'], 2025)).map((r) => r.id)).toEqual([ids.receipt2025])
@@ -209,6 +211,7 @@ describe('arkiv_document_type_counts and arkiv_document_page', () => {
          WHERE r.doc_day IS DISTINCT FROM to_char(e.entry_date, 'YYYY-MM-DD')`,
         [big.companyId],
       )
+      // Newest added first: the last two inserted (g = 2001 and 2000) name the 2024 and the 2026 verifikat.
       const firstPage = await client.query<{ doc_day: string }>(`SELECT doc_day FROM public.arkiv_document_page($1, 'booked', NULL, NULL, 0, 2)`, [big.companyId])
       const lastPage = await client.query<{ doc_day: string }>(`SELECT doc_day FROM public.arkiv_document_page($1, 'booked', NULL, 2024, 666, 5)`, [big.companyId])
       return { counts: counts.rows, in2024: in2024.rows, wrong: wrong.rows[0].n, firstPage: firstPage.rows, lastPage: lastPage.rows }
@@ -216,7 +219,7 @@ describe('arkiv_document_type_counts and arkiv_document_page', () => {
     expect(result.counts).toEqual([{ booked: true, n: '2001' }])
     expect(result.in2024).toEqual([{ n: '667' }])
     expect(result.wrong).toBe('0')
-    expect(result.firstPage).toEqual([{ doc_day: '2026-02-10' }, { doc_day: '2026-02-10' }])
+    expect(result.firstPage).toEqual([{ doc_day: '2024-03-15' }, { doc_day: '2026-02-10' }])
     // 667 documents belong to 2024: the page from offset 666 holds the last one only.
     expect(result.lastPage).toEqual([{ doc_day: '2024-03-15' }])
   }, 60000)

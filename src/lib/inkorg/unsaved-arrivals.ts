@@ -93,7 +93,8 @@ interface AttachmentOutcome {
   reason?: string
 }
 
-interface ItemRow {
+/** An earlier item as its place is read (readEarlierItems, readPlaces). */
+export interface ItemRow {
   id: string
   document_id: string | null
   resend_email_id: string | null
@@ -299,7 +300,7 @@ async function readDroppedPerMail(
 }
 
 /** The items the copies joined, by id. */
-async function readEarlierItems(supabase: SupabaseClient, companyId: string, ids: string[]): Promise<Map<string, ItemRow>> {
+export async function readEarlierItems(supabase: SupabaseClient, companyId: string, ids: string[]): Promise<Map<string, ItemRow>> {
   if (ids.length === 0) return new Map()
   const { data, error } = await readInSlices<ItemRow>(ids, (slice) =>
     supabase
@@ -342,8 +343,12 @@ async function readAttachmentNames(
   return names
 }
 
-/** Where each earlier item stands, with its document's name. */
-async function readPlaces(
+/**
+ * Where each earlier item stands, with its document's name: the one reading
+ * of where an underlag is now, which the upload answer and the command
+ * palette name too (./underlag-place-read.ts).
+ */
+export async function readPlaces(
   supabase: SupabaseClient,
   companyId: string,
   items: ItemRow[],

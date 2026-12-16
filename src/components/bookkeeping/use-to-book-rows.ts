@@ -71,19 +71,24 @@ async function readBankRows(): Promise<ToBookBankRow[]> {
 }
 
 /**
- * The documents Inkommande asks a person about, in its Behöver dig queue. A
- * company without the inbox (no extension, no capability) has none: the
- * list then holds the bank rows only.
+ * The inbox's items as Inkommande reads them. A company without the inbox
+ * (no extension, no capability) has none: the list then holds the bank rows
+ * only.
  */
-async function readDocuments(): Promise<ToBookDocument[]> {
+async function readInboxItems(): Promise<InkorgItem[]> {
   const res = await fetch(INBOX_ITEMS_URL)
   if (res.status === 402 || res.status === 403 || res.status === 404) return []
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const json = (await res.json()) as { data?: { items?: InkorgItem[] } }
+  return json.data?.items ?? []
+}
+
+/** The documents Inkommande asks a person about, in its Behöver dig queue. */
+function toBookDocuments(items: readonly InkorgItem[]): ToBookDocument[] {
   // Only items with a file: one that arrived without one (a failed intake)
   // has nothing to book, and is removed or read again in Inkommande. The same
   // documents Hem's Att bokföra row counts (countInboxDocuments).
-  return queueFor(json.data?.items ?? [], { kind: 'need' })
+  return queueFor(items, { kind: 'need' })
     .filter((item) => !item.matched_transaction_id && item.document_id !== null)
     .map((item) => {
       const head = itemHeadline(item)
@@ -107,6 +112,8 @@ const LEDGER_EXPLAINED_KEY = `${TO_BOOK_CACHE_PREFIX}ledger-explained`
 const NO_SUGGESTIONS: ToBookSuggestionSources = {}
 const NO_ROWS_EXPLAINED: ReadonlySet<string> = new Set()
 const NO_READY_MATCHES: ReadyMatch[] = []
+const NO_ITEMS: readonly InkorgItem[] = []
+const NO_BANK_ROWS: readonly ToBookBankRow[] = []
 
 /** What the suggestions read answers: the match each row shows, and the counterparts behind the pointers. */
 interface ToBookSuggestionRead {
@@ -350,6 +357,10 @@ async function readSkattekonto(): Promise<ToBookSkattekonto> {
 
 export interface ToBookRowsRead {
   rows: ToBookRow[]
+  /** The open bank rows as read, behind the bank rows of `rows`. */
+  bankRows: readonly ToBookBankRow[]
+  /** The inbox's items as read, behind the document rows of `rows` (the documents still being read included). */
+  inboxItems: readonly InkorgItem[]
   /** The skattekonto events behind the skattekonto rows. */
   skattekonto: ToBookSkattekonto
   loading: boolean
@@ -360,6 +371,8 @@ export interface ToBookRowsRead {
   refreshBankRows: () => Promise<unknown>
   /** Read the skattekonto events again, after one was booked, linked or ignored. */
   refreshSkattekonto: () => Promise<unknown>
+  /** Read the inbox's items again, after one left the Inkorg. */
+  refreshDocuments: () => Promise<unknown>
   /**
    * The open bank rows whose proposed match is ready to confirm as it stands
    * (lib/transactions/ready-matches.ts), newest first. Empty until the
@@ -398,7 +411,7 @@ export function useToBookRows({
   const options = cachedOnly ? CACHED_ONLY : undefined
   const companyId = useCompany().company?.id ?? null
   const bank = useSWR(enabled ? BANK_ROWS_KEY : null, readBankRows, options)
-  const docs = useSWR(enabled ? DOCUMENTS_KEY : null, readDocuments, options)
+  const docs = useSWR(enabled ? DOCUMENTS_KEY : null, readInboxItems, options)
   const skv = useSWR(enabled && !walkOnly ? SKATTEKONTO_KEY : null, readSkattekonto, options)
   // The suggestions belong to the bank rows they were read for: read again when those change.
   const bankRows = bank.data
@@ -410,17 +423,19 @@ export function useToBookRows({
   )
   const explained = useSWR(enabled ? LEDGER_EXPLAINED_KEY : null, readLedgerExplained, options)
   const skattekonto = skv.data ?? NO_SKATTEKONTO
+  const inboxItems = docs.data ?? NO_ITEMS
+  const documents = useMemo(() => toBookDocuments(inboxItems), [inboxItems])
   const found = suggested.data?.found ?? NO_SUGGESTIONS
   const ledger = explained.data ?? NO_ROWS_EXPLAINED
   const rows = useMemo(
     () =>
       buildToBookRows(
         bankRows ?? [],
-        docs.data ?? [],
+        documents,
         skattekonto.rows.map((r) => ({ id: r.id, date: r.transaktionsdatum, text: r.transaktionstext, amount: r.belopp_skatteverket })),
         { ...found, ledger },
       ),
-    [bankRows, docs.data, skattekonto.rows, found, ledger],
+    [bankRows, documents, skattekonto.rows, found, ledger],
   )
   // The ready-made matches: selected on what the suggestions read answered,
   // then the single-row doors' own questions, read for the selected rows only.
@@ -463,6 +478,8 @@ export function useToBookRows({
     (bankRows.length === 0 || suggested.data !== undefined)
   return {
     rows,
+    bankRows: bankRows ?? NO_BANK_ROWS,
+    inboxItems,
     skattekonto,
     loading:
       enabled &&
@@ -471,6 +488,7 @@ export function useToBookRows({
     retry: () => Promise.all([bank.mutate(), docs.mutate(), skv.mutate(), suggested.mutate(), explained.mutate()]),
     refreshBankRows: () => Promise.all([bank.mutate(), explained.mutate()]),
     refreshSkattekonto: () => skv.mutate(),
+    refreshDocuments: () => docs.mutate(),
     readyMatches,
     readyPending,
     settled,

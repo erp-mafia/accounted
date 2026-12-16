@@ -10,6 +10,7 @@
  * rounds) is help, behind the "?".
  */
 
+import { POPULAR_BANKS } from '@/lib/cash-accounts/popular-banks'
 import { bankReached } from '@/lib/bank-feed/bank-coverage'
 import type { OpenPaymentsBank } from './open-payments-client'
 
@@ -120,8 +121,12 @@ export function bankGuideUrl(bank: Pick<OpenPaymentsBank, 'bic'>, urls: Readonly
   return urls[bank.bic.toUpperCase()] ?? null
 }
 
-/** The banks most people in Sweden have, listed first when nobody is searching. */
-const POPULAR = ['swedbank', 'seb', 'nordea', 'handelsbanken', 'danske', 'länsförsäkringar', 'lansforsakringar']
+/**
+ * Listed first when nobody is searching: the banks companies here connect
+ * most (POPULAR_BANKS, the same banks Hem offers as tiles, so a bank chosen
+ * there is in view here), then two more large Swedish banks.
+ */
+const POPULAR = [...POPULAR_BANKS.map((bank) => bank.name.toLowerCase()), 'länsförsäkringar', 'lansforsakringar', 'danske']
 
 function popularityRank(name: string): number {
   const lower = name.toLowerCase()

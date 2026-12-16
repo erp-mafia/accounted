@@ -1,0 +1,379 @@
+/**
+ * Att bokföra as one list of what needs the person (behind
+ * ATT_GORA_LIST_COMPANY_IDS, lib/env/att-gora-list-switch.ts): one row per
+ * affär, grouped by its next step, with what only waits folded at the foot
+ * as På väg. The groups, in the order the list runs them:
+ *   - Svara: a question only the person can answer. An open question of the
+ *     question list (Frågor), and a document the Inkorg asks who paid
+ *     (focusDecision's who_paid);
+ *   - Betala: a supplier invoice that waits to be paid (waitsToBePaid, the
+ *     Att betala tab's own read) and an unpaid invoice in the Inkorg
+ *     (invoice_paid); overdue by isOverduePayable and the Inkorg's own
+ *     reading of the due date (rowStatus);
+ *   - Koppla: two halves of one affär that found each other: a bank row with
+ *     the match the product already has for it (pickToBookSuggestion), or a
+ *     document found for it, and a document the Inkorg found a bank row for
+ *     (already_paid);
+ *   - Bokför: what has what it needs and is booked next: a bank row with its
+ *     underlag, one Saknar underlag does not ask a document for, a
+ *     skattekonto event, and the documents the Inkorg asks to book;
+ *   - Hitta: a bank purchase Saknar underlag lists, whose document is not on
+ *     its way;
+ *   - Godkänn: a proposal in Att godkänna.
+ * På väg: a document still being read, and a purchase whose document the
+ * Inkorg expects to arrive by itself (its expectations).
+ *
+ * Nothing here decides anything of its own. Each row is placed by the
+ * decision the app already makes for it: Att bokföra's for a bank row
+ * (lib/bookkeeping/to-book.ts: its suggestion and its underlag), the
+ * Inkorg's for a document (lib/inkorg/decision.ts focusDecision and
+ * rowStatus), Saknar underlag's list and expectations for a purchase, the
+ * Att betala read for a supplier invoice, the queue for a proposal and the
+ * question list for a question. This file only names the group each of
+ * those answers belongs to.
+ *
+ * One affär is one row. A bank row and the document found for it are one
+ * row already (buildToBookRows). A question that names an open bank row, and
+ * a proposal that would book one (claimedTransactionIds) or register an
+ * Inkorg document, take that row in: the affär is listed once, under Svara
+ * or Godkänn, where its next step is. A supplier invoice an open bank row
+ * pays (the row's match) is that bank row's Koppla row, not a row of its own
+ * under Betala.
+ *
+ * The exact matches (the ready-made matches, lib/transactions/ready-matches.ts:
+ * an invoice paid to the öre, a verifikat at the bar the single-row matcher
+ * picks by itself) are marked on their Koppla rows: the list ticks them for
+ * the one press that confirms them through the single-row doors. Nothing is
+ * confirmed without that press.
+ *
+ * Pure: no client, no I/O, no React.
+ */
+import type { ToBookBankRow, ToBookRow } from '@/lib/bookkeeping/to-book'
+import { isOverduePayable } from '@/lib/bookkeeping/supplier-invoice-rest-status'
+import { itemStage } from '@/lib/documents/inbox-item-state'
+import { focusDecision, rowStatus, type DecisionQuestion } from '@/lib/inkorg/decision'
+import { itemHeadline, stillInInbox, type InkorgItem } from '@/lib/inkorg/items'
+import { claimedTransactionIds } from '@/lib/pending-operations/claimed-rows'
+
+/** The groups, in the order the list runs them. */
+export const NEXT_STEP_GROUPS = ['svara', 'betala', 'koppla', 'bokfor', 'hitta', 'godkann'] as const
+export type NextStepGroup = (typeof NEXT_STEP_GROUPS)[number]
+
+/** Where a row goes: a group, or På väg at the foot, where nothing waits for the person. */
+export type NextStepPlace = NextStepGroup | 'pa_vag'
+
+/** What a row is, which decides where it opens and what clears it. */
+export type NextStepSubject =
+  /** A row of Att bokföra's list: a bank row, a document or a skattekonto event. */
+  | { kind: 'to_book'; row: ToBookRow }
+  /** A document the Inkorg is still reading. */
+  | { kind: 'reading'; inboxItemId: string }
+  | { kind: 'supplier_invoice'; supplierInvoiceId: string }
+  | { kind: 'question'; questionId: string }
+  | { kind: 'proposal'; operationId: string }
+
+/** How the amount is written: as Att bokföra writes a row of this kind (toBookAmountLabel). */
+export type NextStepFigure = Pick<ToBookRow, 'kind' | 'amount' | 'currency'>
+
+export interface NextStepRow {
+  key: string
+  place: NextStepPlace
+  subject: NextStepSubject
+  /** The row's own date; for something to pay, the day it falls due. */
+  date: string | null
+  name: string
+  figure: NextStepFigure
+  /** Past its due date with money left: shown red. */
+  overdue: boolean
+  /** A ready-made match: ticked for the Koppla press. */
+  exact: boolean
+  /** Att bokföra's rows a question or a proposal took in (one affär, one row). */
+  takenIn: ToBookRow[]
+}
+
+/** A supplier invoice the Att betala read answers (GET /api/supplier-invoices?status=to_pay). */
+export interface NextStepSupplierInvoice {
+  id: string
+  supplierName: string | null
+  /** The supplier's own invoice number. */
+  number: string | null
+  dueDate: string
+  /** What is left to pay, in the invoice's currency. */
+  remaining: number
+  currency: string
+  isCreditNote: boolean
+}
+
+/** An open question of the question list (GET /api/questions). */
+export interface NextStepQuestion {
+  id: string
+  text: string
+  askedAt: string
+  /** The bank rows its evidence names. */
+  transactionIds: readonly string[]
+}
+
+/** A proposal waiting in Att godkänna (GET /api/pending-operations), its title in the viewer's language. */
+export interface NextStepProposal {
+  id: string
+  title: string
+  createdAt: string
+  operationType: string
+  params: Record<string, unknown> | null
+}
+
+export interface NextStepSources {
+  /** Att bokföra's rows (buildToBookRows). */
+  toBook: readonly ToBookRow[]
+  /** The open bank rows behind them, as read: which supplier invoice a row's match names. */
+  bankRows: readonly ToBookBankRow[]
+  /** The Inkorg's items as read (scope=inbox): the documents' decisions, and the ones still being read. */
+  inboxItems: readonly InkorgItem[]
+  /** The bank rows Saknar underlag lists (their transaction ids); null when that list could not be read. */
+  missingUnderlag: ReadonlySet<string> | null
+  /** Of those, the ones whose document the Inkorg expects to arrive by itself. */
+  onTheWay: ReadonlySet<string>
+  /** The bank rows with a ready-made match (their transaction ids). */
+  exact: ReadonlySet<string>
+  supplierInvoices: readonly NextStepSupplierInvoice[]
+  questions: readonly NextStepQuestion[]
+  proposals: readonly NextStepProposal[]
+  /** The Stockholm calendar day (yyyy-MM-dd) a due date is judged against. */
+  today: string
+}
+
+export interface NextStepList {
+  /** The groups that have rows, in NEXT_STEP_GROUPS order. */
+  groups: Array<{ group: NextStepGroup; rows: NextStepRow[] }>
+  /** På väg, folded at the foot. */
+  onTheWay: NextStepRow[]
+}
+
+/**
+ * The group of each of the Inkorg's questions about a document (focusDecision).
+ * Null: nothing waits (booked, registered). A question the list never meets
+ * (a document with no file or being read is not one of Att bokföra's rows; a
+ * matched one has its bank row) still has its place, so a new question has to
+ * be given one here.
+ */
+const DOCUMENT_PLACE: Readonly<Record<DecisionQuestion, NextStepPlace | null>> = {
+  already_paid: 'koppla',
+  already_booked_with: 'koppla',
+  same_file_booked: 'koppla',
+  underlag_off_entry: 'koppla',
+  invoice_paid: 'betala',
+  who_paid: 'svara',
+  book_purchase: 'bokfor',
+  unreadable: 'bokfor',
+  not_read: 'bokfor',
+  credit_note: 'bokfor',
+  own_invoice: 'bokfor',
+  final_tax: 'bokfor',
+  skatteverket_letter: 'bokfor',
+  no_file: 'hitta',
+  reading: 'pa_vag',
+  booked: null,
+  supplier_invoice_done: null,
+}
+
+/** Where a document of Att bokföra's list goes: the Inkorg's question for it. */
+export function documentPlace(item: InkorgItem, today: string): NextStepPlace | null {
+  return DOCUMENT_PLACE[focusDecision(item, { bankMatch: item.bank_match ?? null, today }).question]
+}
+
+/**
+ * Where a row of Att bokföra's list goes. A bank row with the match the
+ * product has for it, or a document found for it, is Koppla; a salary run
+ * the bank paid and nobody booked is booked first, on its run (Bokför). One
+ * without underlag that Saknar underlag lists is Hitta, or På väg when its
+ * document is expected; every other bank row and every skattekonto event is
+ * Bokför. A document follows the Inkorg (documentPlace).
+ */
+export function toBookPlace(
+  row: ToBookRow,
+  context: Pick<NextStepSources, 'missingUnderlag' | 'onTheWay' | 'today'> & { item: InkorgItem | null },
+): NextStepPlace | null {
+  if (row.kind === 'skattekonto') return 'bokfor'
+  if (row.kind === 'document') return context.item ? documentPlace(context.item, context.today) : 'bokfor'
+  if (row.suggestion) return row.suggestion.kind === 'salary_to_book' ? 'bokfor' : 'koppla'
+  if (row.underlag === 'found') return 'koppla'
+  const id = row.transactionId as string
+  if (row.underlag === 'missing' && context.missingUnderlag?.has(id)) return context.onTheWay.has(id) ? 'pa_vag' : 'hitta'
+  return 'bokfor'
+}
+
+/** The inbox item a proposal would register, when it names one (create_supplier_invoice_from_inbox). */
+function proposalInboxItemId(proposal: NextStepProposal): string | null {
+  const id = proposal.params?.inbox_item_id
+  return typeof id === 'string' && id.length > 0 ? id : null
+}
+
+/** Newest first; rows without a date last, in the order they came. */
+function newestFirst(a: NextStepRow, b: NextStepRow): number {
+  if (a.date === b.date) return 0
+  if (!a.date) return 1
+  if (!b.date) return -1
+  return a.date < b.date ? 1 : -1
+}
+
+/** Soonest first: what falls due first is paid first. Rows without a date last. */
+function soonestFirst(a: NextStepRow, b: NextStepRow): number {
+  if (a.date === b.date) return 0
+  if (!a.date) return 1
+  if (!b.date) return -1
+  return a.date < b.date ? -1 : 1
+}
+
+function orderOf(group: NextStepPlace): (a: NextStepRow, b: NextStepRow) => number {
+  if (group === 'betala') return soonestFirst
+  // The exact matches lead, so the rows the press confirms are the first ones under it.
+  if (group === 'koppla') return (a, b) => Number(b.exact) - Number(a.exact) || newestFirst(a, b)
+  return newestFirst
+}
+
+const NO_FIGURE: NextStepFigure = { kind: 'document', amount: null, currency: null }
+
+/** The one row of what a question or a proposal took in, when it took in exactly one. */
+function takenInFigure(takenIn: readonly ToBookRow[]): { date: string | null; figure: NextStepFigure } | null {
+  if (takenIn.length !== 1) return null
+  const [row] = takenIn
+  return { date: row.date, figure: { kind: row.kind, amount: row.amount, currency: row.currency } }
+}
+
+export function buildNextStepList(sources: NextStepSources): NextStepList {
+  const items = new Map(sources.inboxItems.map((item) => [item.id, item]))
+  const byTransaction = new Map<string, ToBookRow>()
+  const byDocument = new Map<string, ToBookRow>()
+  for (const row of sources.toBook) {
+    if (row.kind === 'bank' && row.transactionId) byTransaction.set(row.transactionId, row)
+    if (row.kind === 'document' && row.inboxItemId) byDocument.set(row.inboxItemId, row)
+  }
+
+  const rows: NextStepRow[] = []
+  const takenKeys = new Set<string>()
+  const take = (found: Array<ToBookRow | undefined>): ToBookRow[] => {
+    const out: ToBookRow[] = []
+    for (const row of found) {
+      if (!row || takenKeys.has(row.key)) continue
+      takenKeys.add(row.key)
+      out.push(row)
+    }
+    return out
+  }
+
+  // A question first: the answer may change everything after it.
+  for (const question of sources.questions) {
+    const takenIn = take(question.transactionIds.map((id) => byTransaction.get(id)))
+    const one = takenInFigure(takenIn)
+    rows.push({
+      key: `q:${question.id}`,
+      place: 'svara',
+      subject: { kind: 'question', questionId: question.id },
+      date: one?.date ?? question.askedAt.slice(0, 10),
+      name: question.text,
+      figure: one?.figure ?? NO_FIGURE,
+      overdue: false,
+      exact: false,
+      takenIn,
+    })
+  }
+
+  for (const proposal of sources.proposals) {
+    const inboxItemId = proposalInboxItemId(proposal)
+    const takenIn = take([
+      ...claimedTransactionIds(proposal.operationType, proposal.params).map((id) => byTransaction.get(id)),
+      inboxItemId ? byDocument.get(inboxItemId) : undefined,
+    ])
+    const one = takenInFigure(takenIn)
+    rows.push({
+      key: `op:${proposal.id}`,
+      place: 'godkann',
+      subject: { kind: 'proposal', operationId: proposal.id },
+      date: one?.date ?? proposal.createdAt.slice(0, 10),
+      name: proposal.title,
+      figure: one?.figure ?? NO_FIGURE,
+      overdue: false,
+      exact: false,
+      takenIn,
+    })
+  }
+
+  for (const row of sources.toBook) {
+    if (takenKeys.has(row.key)) continue
+    const item = row.kind === 'document' && row.inboxItemId ? (items.get(row.inboxItemId) ?? null) : null
+    const place = toBookPlace(row, { ...sources, item })
+    if (place === null) continue
+    // An unpaid invoice in the Inkorg is listed by when it falls due, as the Inkorg's row says it.
+    const status = place === 'betala' && item ? rowStatus(item, item.bank_match, sources.today) : null
+    const due = status?.kind === 'to_pay' ? status : null
+    rows.push({
+      key: row.key,
+      place,
+      subject: { kind: 'to_book', row },
+      date: due ? due.dueDate : row.date,
+      name: row.name,
+      figure: { kind: row.kind, amount: row.amount, currency: row.currency },
+      overdue: due?.overdue ?? false,
+      exact: place === 'koppla' && row.kind === 'bank' && sources.exact.has(row.transactionId as string),
+      takenIn: [],
+    })
+  }
+
+  // A supplier invoice an open bank row pays is that row's Koppla row.
+  const paidByOpenRow = new Set<string>()
+  for (const bank of sources.bankRows) {
+    const shown = byTransaction.get(bank.id)?.suggestion?.kind === 'supplier_invoice'
+    if (shown && !bank.supplier_invoice_id && bank.potential_supplier_invoice_id) paidByOpenRow.add(bank.potential_supplier_invoice_id)
+  }
+  for (const invoice of sources.supplierInvoices) {
+    if (paidByOpenRow.has(invoice.id)) continue
+    rows.push({
+      key: `si:${invoice.id}`,
+      place: 'betala',
+      subject: { kind: 'supplier_invoice', supplierInvoiceId: invoice.id },
+      date: invoice.dueDate,
+      name: invoice.supplierName ?? invoice.number ?? '',
+      figure: { kind: 'document', amount: invoice.remaining, currency: invoice.currency },
+      overdue: isOverduePayable(
+        { due_date: invoice.dueDate, remaining_amount: invoice.remaining, is_credit_note: invoice.isCreditNote },
+        sources.today,
+      ),
+      exact: false,
+      takenIn: [],
+    })
+  }
+
+  // A document still being read waits for nobody; it comes back as a row of its own once read.
+  for (const item of sources.inboxItems) {
+    if (!stillInInbox(item) || itemStage(item) !== 'processing' || !item.document_id) continue
+    const head = itemHeadline(item)
+    rows.push({
+      key: `reading:${item.id}`,
+      place: 'pa_vag',
+      subject: { kind: 'reading', inboxItemId: item.id },
+      date: head.documentDate ?? item.created_at.slice(0, 10),
+      name: head.name ?? item.email_from?.trim() ?? '',
+      figure: { kind: 'document', amount: head.amount, currency: head.amount == null ? null : head.currency },
+      overdue: false,
+      exact: false,
+      takenIn: [],
+    })
+  }
+
+  const groups = NEXT_STEP_GROUPS.map((group) => ({
+    group,
+    rows: rows.filter((row) => row.place === group).sort(orderOf(group)),
+  })).filter((entry) => entry.rows.length > 0)
+  return { groups, onTheWay: rows.filter((row) => row.place === 'pa_vag').sort(orderOf('pa_vag')) }
+}
+
+/** The bank rows the Koppla press confirms: the exact matches among the rows listed. */
+export function exactTransactionIds(list: NextStepList): string[] {
+  const koppla = list.groups.find((entry) => entry.group === 'koppla')?.rows ?? []
+  return koppla.flatMap((row) => (row.exact && row.subject.kind === 'to_book' && row.subject.row.transactionId ? [row.subject.row.transactionId] : []))
+}
+
+/** How many rows wait for the person: every group, På väg left out. */
+export function nextStepCount(list: NextStepList): number {
+  return list.groups.reduce((sum, entry) => sum + entry.rows.length, 0)
+}

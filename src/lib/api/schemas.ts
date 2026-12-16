@@ -3976,6 +3976,19 @@ const OneClickAnswerFields = {
 export const InboxItemBookingPlanQuerySchema = z.object(OneClickAnswerFields)
 
 /**
+ * GET /api/inkorg/context: the affär an opened item is, by exactly one of
+ * its inbox item (a document) or its bank row (a purchase under Saknar
+ * underlag), as gnubok_get_affar_context takes it.
+ */
+export const AffarContextQuerySchema = z.object({
+  inbox_item_id: uuid.optional(),
+  transaction_id: uuid.optional(),
+}).refine((query) => !query.inbox_item_id !== !query.transaction_id, {
+  message: 'Give exactly one of inbox_item_id and transaction_id',
+  path: ['inbox_item_id'],
+})
+
+/**
  * POST /api/inkorg/items/:id/book: the plan's preview token, the answers it
  * was planned with, and the bank row the page showed. After a
  * VOUCHER_NEEDS_CONFIRMATION answer the person read, the same request again

@@ -55,7 +55,9 @@ describe('uploadToInbox', () => {
       status: 429,
       headers: { 'Retry-After': retryAfter, 'content-type': 'application/json' },
     })
-  const stored = () => new Response(JSON.stringify({ data: { inbox_item_id: 'item-new', skip_reason: null } }), { status: 200 })
+  const NEW_PLACE = { kind: 'inbox', voucher: null, href: '/inkorg?fokus=item-new' }
+  const stored = () =>
+    new Response(JSON.stringify({ data: { inbox_item_id: 'item-new', skip_reason: null, place: NEW_PLACE } }), { status: 200 })
 
   // 2026-11-14: a drop in the Inkorg sent every file after the thirtieth
   // straight into the per-minute limit, 118 refused in one minute.
@@ -65,7 +67,7 @@ describe('uploadToInbox', () => {
     const sleep = vi.fn().mockResolvedValue(undefined)
     const onWait = vi.fn()
 
-    expect(await uploadToInbox(pdf(), 'sv', { sleep, onWait })).toEqual({ ok: true, itemId: 'item-new' })
+    expect(await uploadToInbox(pdf(), 'sv', { sleep, onWait })).toEqual({ ok: true, itemId: 'item-new', place: NEW_PLACE })
     expect(fetchMock.mock.calls.filter(([url]) => url === '/api/extensions/ext/invoice-inbox/upload')).toHaveLength(2)
     expect(sleep).toHaveBeenCalledWith(60_000)
     expect(onWait.mock.calls).toEqual([[60], [null]])
@@ -100,9 +102,23 @@ describe('uploadToInbox', () => {
     expect(outcome).toEqual({ ok: false, reason: 'failed', message: 'Filtypen stöds inte.' })
   })
 
-  it('reports a new item with no duplicate', async () => {
+  it('reports a new item with no duplicate, and where it opens', async () => {
+    vi.stubGlobal('fetch', answer({ inbox_item_id: 'item-new', skip_reason: null, place: NEW_PLACE }))
+    expect(await uploadToInbox(pdf(), 'sv')).toEqual({ ok: true, itemId: 'item-new', place: NEW_PLACE })
+  })
+
+  it('reads an answer without a place as the inbox with no link', async () => {
     vi.stubGlobal('fetch', answer({ inbox_item_id: 'item-new', skip_reason: null }))
-    expect(await uploadToInbox(pdf(), 'sv')).toEqual({ ok: true, itemId: 'item-new' })
+    expect(await uploadToInbox(pdf(), 'sv')).toEqual({
+      ok: true,
+      itemId: 'item-new',
+      place: { kind: 'inbox', voucher: null, href: null },
+    })
+  })
+
+  it('never follows a place that leads out of the app', async () => {
+    vi.stubGlobal('fetch', answer({ inbox_item_id: 'item-new', place: { kind: 'inbox', voucher: null, href: '//evil.example/x' } }))
+    expect(await uploadToInbox(pdf(), 'sv')).toMatchObject({ place: { kind: 'inbox', href: null } })
   })
 
   it('reports a content duplicate with the earlier item state and date', async () => {
@@ -113,11 +129,13 @@ describe('uploadToInbox', () => {
         duplicate: true,
         skip_reason: 'duplicate_content',
         duplicate_of: { received_at: '2026-09-30T13:43:20Z', state: 'booked' },
+        place: { kind: 'voucher', voucher: 'A201', href: '/bookkeeping/je-1' },
       }),
     )
     expect(await uploadToInbox(pdf(), 'sv')).toEqual({
       ok: true,
       itemId: 'item-earlier',
+      place: { kind: 'voucher', voucher: 'A201', href: '/bookkeeping/je-1' },
       duplicateOf: { receivedAt: '2026-09-30T13:43:20Z', state: 'booked' },
     })
   })
@@ -127,6 +145,7 @@ describe('uploadToInbox', () => {
     expect(await uploadToInbox(pdf(), 'sv')).toEqual({
       ok: true,
       itemId: 'item-earlier',
+      place: { kind: 'inbox', voucher: null, href: null },
       duplicateOf: { receivedAt: null, state: 'inbox' },
     })
   })

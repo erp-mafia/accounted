@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { isInboxItemTaken, isInboxItemUnbooked, isOpenInboxItem, itemStage, whereInboxItemFree, whereInboxItemOpen, withDocumentHold } from '@/lib/documents/inbox-item-state'
-import { DEFAULT_VIEW, companionOf, doorOf, doorsInUse, inboxScope, itemHeadline, isCompanionReceipt, mailProviderOf, mailSenderOf, needCount, needsYou, orderByArrival, parseViewKey, queueFor, recentlyRoutedAway, ROUTED_AWAY_NOTICE_MS, stillInInbox, viewKey } from '../items'
+import { DEFAULT_VIEW, companionOf, doorOf, doorsInUse, focusViewFor, inboxScope, itemHeadline, isCompanionReceipt, mailProviderOf, mailSenderOf, needCount, needsYou, orderByArrival, parseViewKey, queueFor, recentlyRoutedAway, ROUTED_AWAY_NOTICE_MS, stillInInbox, viewKey } from '../items'
 import { INTAKE_SOURCE_IDS } from '@/lib/intake/sources'
 import { makeItem, reading } from './fixtures'
 
@@ -371,5 +371,22 @@ describe('inboxScope: the cut GET /items?scope=inbox answers reads the same as t
     }
     expect(scoped.mailProvider).toBe(mailProviderOf(whole))
     expect(scoped.mailProvider).toBe('microsoft')
+  })
+})
+
+describe('focusViewFor: the view an item a link asks for opens in', () => {
+  it('is Behöver dig while it waits for a decision', () => {
+    expect(focusViewFor(makeItem())).toEqual(DEFAULT_VIEW)
+  })
+
+  it('is the door it came through while it is still read, as a fresh upload is', () => {
+    expect(focusViewFor(makeItem({ status: 'processing' }))).toEqual({ kind: 'door', door: 'upload' })
+    expect(queueFor([makeItem({ status: 'processing' })], { kind: 'door', door: 'upload' }).map((item) => item.id)).toEqual(['item-1'])
+  })
+
+  it('is none once it left the inbox, or for an item the list does not hold', () => {
+    expect(focusViewFor(makeItem({ created_journal_entry_id: 'je-1' }))).toBeNull()
+    expect(focusViewFor(makeItem({ routed_to_arkiv_at: '2026-10-02T09:00:00.000Z' }))).toBeNull()
+    expect(focusViewFor(undefined)).toBeNull()
   })
 })

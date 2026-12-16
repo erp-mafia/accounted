@@ -15,6 +15,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { BrandLogos } from '@/components/ui/brand-logos'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { useToast } from '@/components/ui/use-toast'
@@ -33,7 +34,14 @@ import {
   isVoidOutdated,
   webshopOrderBookingStatus,
 } from '@/lib/webshop-orders/booking-status'
+import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import type { WebshopOrder, WebshopStoreSettings } from '@/types'
+
+/** What "Anslut webshop" connects, by its logos: the shop platforms whose extension is on. */
+const SHOP_LOGOS = [
+  { extension: 'shopify', src: '/logos/shopify-logo.svg', height: 24 },
+  { extension: 'woocommerce', src: '/logos/woocommerce-logo.svg', height: 24 },
+].filter((logo) => ENABLED_EXTENSION_IDS.has(logo.extension))
 
 const OrderBookingDialog = dynamic(() => import('@/components/orders/OrderBookingDialog'), {
   ssr: false,
@@ -441,6 +449,7 @@ export default function OrdersPage() {
       ) : visibleRows.length === 0 ? (
         <EmptyState
           icon={ShoppingCartIcon}
+          visual={SHOP_LOGOS.length > 0 ? <BrandLogos logos={SHOP_LOGOS} className="mb-4" /> : undefined}
           title={t('empty_title')}
           description={t('empty_description')}
           actionLabel={t('empty_action')}

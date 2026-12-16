@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMockRequest, createRowsMockSupabase, parseJsonResponse } from '@/tests/helpers'
 import type { ActiveCompanyFacts } from '@/lib/company/active-company'
 import type { RecordHit } from '@/lib/navigation/record-search-query'
@@ -80,6 +80,40 @@ function supplierInvoice(id: string, company: string, extra: Record<string, unkn
   }
 }
 
+/** A row of search_documents_by_reading. */
+function documentRow(id: string, extra: Record<string, unknown> = {}) {
+  return {
+    id,
+    file_name: 'IMG_7485.jpg',
+    created_at: '2026-11-02T10:00:00Z',
+    doc_type: 'receipt',
+    journal_entry_id: null,
+    supplier_name: 'Bauhaus Sverige AB',
+    invoice_number: '1234',
+    invoice_date: '2026-11-01',
+    total: 640,
+    currency: 'SEK',
+    ...extra,
+  }
+}
+
+/** An inbox item as the place read reads it. */
+function inboxItem(id: string, documentId: string, extra: Record<string, unknown> = {}) {
+  return {
+    id,
+    company_id: 'company-1',
+    document_id: documentId,
+    resend_email_id: null,
+    status: 'received',
+    matched_transaction_id: null,
+    created_supplier_invoice_id: null,
+    created_journal_entry_id: null,
+    routed_to_arkiv_at: null,
+    created_at: '2026-11-02T10:00:00Z',
+    ...extra,
+  }
+}
+
 let mock: ReturnType<typeof createRowsMockSupabase>
 
 function setup(rows: Rows) {
@@ -91,6 +125,10 @@ function setup(rows: Rows) {
     supplier_invoices: [],
     customers: [],
     suppliers: [],
+    'rpc:search_documents_by_reading': [],
+    invoice_inbox_items: [],
+    document_attachments: [],
+    transactions: [],
     ...rows,
   })
   mock.supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } }, error: null })
@@ -297,6 +335,8 @@ describe('GET /api/search/records', () => {
 
     expect(status).toBe(200)
     expect(body.data.map((hit) => hit.id).sort()).toEqual(['c1', 'i1', 'l1', 's1', 'v1'])
+    // The document search is asked for the active company alone.
+    expect(callsOn('rpc:search_documents_by_reading', 'rpc')).toEqual([[expect.objectContaining({ p_company_id: 'company-1' })]])
     // Every read of every table filtered on the active company.
     const reads = mock.tables()
     for (const table of new Set(reads)) {
@@ -330,5 +370,91 @@ describe('GET /api/search/records', () => {
 
     expect(body.data).toHaveLength(8)
     expect(new Set(body.data.map((hit) => hit.kind))).toEqual(new Set(['voucher', 'invoice', 'supplier_invoice', 'customer']))
+  })
+
+  describe('documents', () => {
+    const saved = { inkorg: process.env.INKORG_V2_COMPANY_IDS, arkiv: process.env.ARKIV_COMPANY_IDS }
+    beforeEach(() => {
+      process.env.INKORG_V2_COMPANY_IDS = 'company-1'
+      process.env.ARKIV_COMPANY_IDS = 'company-1'
+    })
+    afterEach(() => {
+      for (const [key, value] of [['INKORG_V2_COMPANY_IDS', saved.inkorg], ['ARKIV_COMPANY_IDS', saved.arkiv]] as const) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    })
+
+    it('finds a document by the seller read off it, and opens it on the verifikat it became', async () => {
+      setup({
+        'rpc:search_documents_by_reading': [documentRow('d1')],
+        invoice_inbox_items: [inboxItem('item-1', 'd1', { created_journal_entry_id: 'je-9' })],
+        document_attachments: [{ id: 'd1', company_id: 'company-1', file_name: 'IMG_7485.jpg', journal_entry_id: null }],
+        journal_entries: [{ id: 'je-9', company_id: 'company-1', voucher_series: 'A', voucher_number: 7, status: 'posted' }],
+      })
+      const { status, body } = await search({ q: 'Bauhaus', kinds: 'document' })
+
+      expect(status).toBe(200)
+      expect(body.data).toEqual([
+        {
+          kind: 'document',
+          id: 'd1',
+          title: 'Kvitto Bauhaus Sverige AB',
+          subtitle: formatCurrency(640, 'SEK'),
+          href: '/bookkeeping/je-9',
+          place: { kind: 'voucher', voucher: 'A7' },
+        },
+      ])
+      expect(callsOn('rpc:search_documents_by_reading', 'rpc')).toEqual([
+        [{ p_company_id: 'company-1', p_pattern: '%Bauhaus%', p_amount: null, p_limit: 10 }],
+      ])
+    })
+
+    it('opens a document still in the inbox in the Inkorg, and one Arkiv took in Dokument', async () => {
+      setup({
+        'rpc:search_documents_by_reading': [documentRow('d1'), documentRow('d2', { created_at: '2026-10-01T10:00:00Z', doc_type: 'bank_statement' })],
+        invoice_inbox_items: [inboxItem('item-1', 'd1'), inboxItem('item-2', 'd2', { routed_to_arkiv_at: '2026-10-02T10:00:00Z' })],
+      })
+      const { body } = await search({ q: 'Bauhaus', kinds: 'document' })
+
+      expect(body.data.map((hit) => [hit.id, hit.href, hit.place])).toEqual([
+        ['d1', '/inkorg?fokus=item-1', { kind: 'inbox', voucher: null }],
+        ['d2', '/arkiv/dokument/d2', { kind: 'document', voucher: null }],
+      ])
+    })
+
+    it('leaves out a document the company has no page for', async () => {
+      delete process.env.ARKIV_COMPANY_IDS
+      setup({ 'rpc:search_documents_by_reading': [documentRow('d1')] })
+      const { body } = await search({ q: 'Bauhaus', kinds: 'document' })
+      expect(body.data).toEqual([])
+    })
+
+    it('titles a document found by its file name with that name', async () => {
+      setup({
+        'rpc:search_documents_by_reading': [documentRow('d1')],
+        invoice_inbox_items: [inboxItem('item-1', 'd1')],
+      })
+      const { body } = await search({ q: 'img_7485', kinds: 'document' })
+      expect(body.data.map((hit) => hit.title)).toEqual(['IMG_7485.jpg'])
+    })
+
+    it('reads an amount at any length, and a word only from three characters', async () => {
+      setup({})
+      await search({ q: '12', kinds: 'document' })
+      expect(callsOn('rpc:search_documents_by_reading', 'rpc')).toEqual([[expect.objectContaining({ p_pattern: null, p_amount: 12 })]])
+
+      setup({})
+      await search({ q: 'ab', kinds: 'document' })
+      expect(callsOn('rpc:search_documents_by_reading', 'rpc')).toEqual([])
+    })
+
+    it('keeps the other kinds when the document search fails', async () => {
+      setup({ customers: [{ id: 'c1', company_id: 'company-1', name: 'Bauhaus', org_number: null, archived_at: null }] })
+      mock.setTable('rpc:search_documents_by_reading', { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+      const { status, body } = await search({ q: 'Bauhaus', kinds: 'customer,document' })
+      expect(status).toBe(200)
+      expect(body.data.map((hit) => hit.id)).toEqual(['c1'])
+    })
   })
 })

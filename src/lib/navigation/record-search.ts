@@ -11,6 +11,11 @@
  * list's own (applyVerifikatSearch), bounded to the fiscal year in the
  * sidebar as the list is: an amount is read only inside one year
  * (isBoundedVerifikatScope).
+ *
+ * Documents are read by search_documents_by_reading (a trigram index over the
+ * file name, seller and invoice number read off them, and an index on the
+ * read total), and each hit opens where the document is now: its verifikat,
+ * the Inkorg or Dokument (lib/inkorg/underlag-place.ts).
  */
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { dbError } from '@/lib/errors/db-error'
@@ -27,7 +32,10 @@ import { getDisplayTotal } from '@/lib/bookkeeping/invoice-rounding'
 import { supplierInvoiceDisplayFigures } from '@/lib/bookkeeping/supplier-invoice-display-figures'
 import { supplierInvoiceMatchesSearch } from '@/lib/supplier-invoices/list-search'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
+import { documentTitle, fileStem, underlagPayload } from '@/lib/arkiv/documents/title'
+import { placeLinksFor, readDocumentPlaces } from '@/lib/inkorg/underlag-place-read'
 import {
+  DOCUMENT_WORD_MIN_LENGTH,
   RECORD_HITS_PER_GROUP,
   capRecordHits,
   invoiceNumberMatches,
@@ -339,6 +347,73 @@ async function searchSuppliers(
   return rows.map((party) => partyHit('supplier', party))
 }
 
+// ── Dokument ─────────────────────────────────────────────────────────
+
+/** A row of search_documents_by_reading. */
+interface DocumentRow {
+  id: string
+  file_name: string
+  created_at: string
+  doc_type: string | null
+  journal_entry_id: string | null
+  supplier_name: string | null
+  invoice_number: string | null
+  invoice_date: string | null
+  total: number | string | null
+  currency: string | null
+}
+
+async function searchDocuments(
+  supabase: SupabaseDataClient,
+  companyId: string,
+  needle: RecordSearchNeedle,
+): Promise<RecordHit[]> {
+  const pattern = needle.text.length >= DOCUMENT_WORD_MIN_LENGTH ? needle.pattern : null
+  if (pattern === null && needle.amount === null) return []
+  const rows = await rowsOf<DocumentRow>(
+    supabase.rpc('search_documents_by_reading', {
+      p_company_id: companyId,
+      p_pattern: pattern,
+      p_amount: needle.amount,
+      p_limit: FETCH_LIMIT,
+    }),
+  )
+  // The word's hits and the amount's come apart: each document once, newest first.
+  const found = uniqueById(rows).sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0))
+  if (found.length === 0) return []
+  const places = await readDocumentPlaces(supabase, companyId, found, placeLinksFor(companyId))
+
+  const typed = needle.text.toLowerCase()
+  return found.flatMap((doc) => {
+    const place = places.get(doc.id)
+    // A document the company has no page for here (Dokument while that section is hidden) is not offered.
+    if (!place?.href) return []
+    const total = doc.total === null ? null : Number(doc.total)
+    const read = {
+      supplier: { name: doc.supplier_name },
+      invoice: { invoiceNumber: doc.invoice_number, invoiceDate: doc.invoice_date, currency: doc.currency },
+      totals: { total },
+    }
+    const typedTitle = documentTitle({ docType: doc.doc_type, fileName: doc.file_name, payload: underlagPayload(read, doc.doc_type) })
+    // A document not typed yet is titled by its file name: the seller read off it says more.
+    const title = typedTitle === fileStem(doc.file_name) ? joinParts([doc.supplier_name, doc.invoice_number]) || typedTitle : typedTitle
+    return [
+      {
+        kind: 'document' as const,
+        id: doc.id,
+        // Found by its file name: the name that was typed, not the title read off it.
+        title: !title.toLowerCase().includes(typed) && doc.file_name.toLowerCase().includes(typed) ? doc.file_name : title,
+        subtitle:
+          total !== null && Number.isFinite(total)
+            ? formatCurrency(total, doc.currency ?? 'SEK')
+            : formatDate(doc.invoice_date ?? doc.created_at.slice(0, 10)),
+        href: place.href,
+        place: { kind: place.kind, voucher: place.voucher },
+      },
+    ]
+  })
+}
+
 function partyHit(kind: 'customer' | 'supplier', party: PartyRow): RecordHit {
   const orgNumber = party.org_number ? formatOrgNumberDisplay(party.org_number) : null
   return {
@@ -388,6 +463,8 @@ export async function searchRecords(
         return searchCustomers(supabase, companyId, needle)
       case 'supplier':
         return searchSuppliers(supabase, companyId, needle)
+      case 'document':
+        return searchDocuments(supabase, companyId, needle)
     }
   }
 

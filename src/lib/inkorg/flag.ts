@@ -59,6 +59,16 @@ export function inboxHref(inkorgV2Enabled: boolean): string {
 }
 
 /**
+ * Where one inbox item opens: the new page with that item in its focus view
+ * inside the rollout; outside it the workspace, which opens nothing from its
+ * address, so the link lands on its list.
+ */
+export function inboxItemHref(itemId: string, inkorgV2Enabled: boolean): string {
+  if (!inkorgV2Enabled) return LEGACY_INBOX_HREF
+  return `${INKORG_HREF}?${new URLSearchParams({ [INKORG_FOCUS_QUERY]: itemId })}`
+}
+
+/**
  * The words the command palette finds the inbox by, under either name.
  * An utlägg starts here (the receipt, then "Vem betalade?"), and the
  * Utlägg menu row stays hidden until the first claim exists, so "utlägg"

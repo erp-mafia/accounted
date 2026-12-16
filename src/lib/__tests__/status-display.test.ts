@@ -42,7 +42,8 @@ describe.each(HELPERS)('$name status display', ({ namespace, statuses, display }
 })
 
 describe('the shared rules', () => {
-  it('gives "Förfallen" one colour on both invoice kinds', () => {
+  it('gives "Förfallen" one colour on both invoice kinds: red, the destructive badge', () => {
+    expect(OVERDUE_CHIP).toBe('destructive')
     expect(invoiceStatusDisplay('overdue')?.chip).toBe(OVERDUE_CHIP)
     expect(supplierInvoiceStatusDisplay('overdue')?.chip).toBe(OVERDUE_CHIP)
   })

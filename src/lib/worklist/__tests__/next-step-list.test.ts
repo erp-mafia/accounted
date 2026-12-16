@@ -1,0 +1,258 @@
+import { describe, expect, it } from 'vitest'
+import { buildToBookRows, type ToBookBankRow, type ToBookDocument, type ToBookSuggestionSources } from '@/lib/bookkeeping/to-book'
+import { makeItem, reading } from '@/lib/inkorg/__tests__/fixtures'
+import type { InkorgItem } from '@/lib/inkorg/items'
+import {
+  buildNextStepList,
+  documentPlace,
+  exactTransactionIds,
+  nextStepCount,
+  NEXT_STEP_GROUPS,
+  type NextStepList,
+  type NextStepSources,
+} from '../next-step-list'
+
+const TODAY = '2026-12-16'
+
+function bank(id: string, overrides: Partial<ToBookBankRow> = {}): ToBookBankRow {
+  return { id, date: '2026-12-10', description: `Rad ${id}`, amount: -100, currency: 'SEK', cash_account_id: 'ca-1', document_id: null, ...overrides }
+}
+
+/** A document row of Att bokföra's list, as use-to-book-rows reads it off its item. */
+function documentOf(item: InkorgItem): ToBookDocument {
+  return { id: item.id, name: item.id, date: '2026-12-01', amount: 250, currency: 'SEK', bankMatchTransactionId: null, kind: null }
+}
+
+function sources(overrides: Partial<NextStepSources> & {
+  bankRows?: ToBookBankRow[]
+  items?: InkorgItem[]
+  suggestions?: ToBookSuggestionSources
+} = {}): NextStepSources {
+  const bankRows = overrides.bankRows ?? []
+  const items = overrides.items ?? []
+  const documents = items.filter((item) => item.status !== 'processing').map(documentOf)
+  return {
+    toBook: overrides.toBook ?? buildToBookRows(bankRows, documents, [], overrides.suggestions ?? {}),
+    bankRows,
+    inboxItems: items,
+    missingUnderlag: overrides.missingUnderlag ?? new Set(),
+    onTheWay: overrides.onTheWay ?? new Set(),
+    exact: overrides.exact ?? new Set(),
+    supplierInvoices: overrides.supplierInvoices ?? [],
+    questions: overrides.questions ?? [],
+    proposals: overrides.proposals ?? [],
+    today: TODAY,
+  }
+}
+
+const groupOf = (list: NextStepList, key: string) =>
+  list.groups.find((g) => g.rows.some((r) => r.key === key))?.group ?? (list.onTheWay.some((r) => r.key === key) ? 'pa_vag' : null)
+
+describe('where a bank row goes', () => {
+  it('Koppla for a row with the match the product has for it, or a document found for it', () => {
+    const list = buildNextStepList(
+      sources({
+        bankRows: [bank('inv', { amount: 500, potential_invoice_id: 'i-1' }), bank('found')],
+        items: [makeItem({ id: 'receipt', extracted_data: reading({ documentKind: 'receipt' }) })],
+        toBook: buildToBookRows(
+          [bank('inv', { amount: 500 }), bank('found')],
+          [{ ...documentOf(makeItem({ id: 'receipt' })), bankMatchTransactionId: 'found', kind: 'receipt' }],
+          [],
+          { invoices: new Map([['inv', { number: '1042' }]]) },
+        ),
+      }),
+    )
+    expect(groupOf(list, 'tx:inv')).toBe('koppla')
+    expect(groupOf(list, 'tx:found')).toBe('koppla')
+    // The document found for the row is on it: one affär, one row.
+    expect(groupOf(list, 'doc:receipt')).toBeNull()
+  })
+
+  it('Bokför for a salary run the bank paid and nobody booked: the run is booked first', () => {
+    const list = buildNextStepList(
+      sources({ bankRows: [bank('pay')], suggestions: { salaryToBook: new Map([['pay', { href: '/salary/run-1', period: '2026-11' }]]) } }),
+    )
+    expect(groupOf(list, 'tx:pay')).toBe('bokfor')
+  })
+
+  it('Hitta for a purchase Saknar underlag lists, På väg when its document is expected, Bokför otherwise', () => {
+    const list = buildNextStepList(
+      sources({
+        bankRows: [bank('find'), bank('coming'), bank('fee'), bank('kept', { document_id: 'doc-9' })],
+        missingUnderlag: new Set(['find', 'coming']),
+        onTheWay: new Set(['coming']),
+      }),
+    )
+    expect(groupOf(list, 'tx:find')).toBe('hitta')
+    expect(groupOf(list, 'tx:coming')).toBe('pa_vag')
+    expect(groupOf(list, 'tx:fee')).toBe('bokfor')
+    expect(groupOf(list, 'tx:kept')).toBe('bokfor')
+  })
+
+  it('without the Saknar underlag read nothing is Hitta: the rows are booked as Att bokföra opens them', () => {
+    const list = buildNextStepList(sources({ bankRows: [bank('find')], missingUnderlag: null }))
+    expect(groupOf(list, 'tx:find')).toBe('bokfor')
+  })
+
+  it('Bokför for a skattekonto event', () => {
+    const list = buildNextStepList(
+      sources({ toBook: buildToBookRows([], [], [{ id: 'skv-1', date: '2026-12-12', text: 'Debiterad preliminärskatt', amount: -4000 }]) }),
+    )
+    expect(groupOf(list, 'skv:skv-1')).toBe('bokfor')
+  })
+})
+
+describe("where a document goes: the Inkorg's question for it", () => {
+  it('Svara when the Inkorg asks who paid, Betala for an unpaid invoice, Koppla when it found the bank row', () => {
+    expect(documentPlace(makeItem({ extracted_data: reading({ documentKind: 'receipt', totals: { total: 120 } }) }), TODAY)).toBe('svara')
+    expect(documentPlace(makeItem({ extracted_data: reading({ documentKind: 'supplier_invoice' }) }), TODAY)).toBe('betala')
+    const match = { transaction_id: 'tx-1', date: '2026-12-01', amount: -250, currency: 'SEK', counterparty: null, basis: 'rule_amount_date', evidence_level: 'mojlig' }
+    expect(documentPlace(makeItem({ extracted_data: reading({ documentKind: 'receipt' }), bank_match: match as InkorgItem['bank_match'] }), TODAY)).toBe('koppla')
+    expect(documentPlace(makeItem({ extracted_data: reading({ documentKind: 'credit_note' }) }), TODAY)).toBe('bokfor')
+    expect(documentPlace(makeItem({ status: 'error' }), TODAY)).toBe('bokfor')
+  })
+
+  it('lists an unpaid invoice by its due date, red once it has passed', () => {
+    const item = makeItem({ id: 'bill', extracted_data: reading({ documentKind: 'supplier_invoice', invoice: { dueDate: '2026-12-01' }, totals: { total: 900 } }) })
+    const list = buildNextStepList(sources({ items: [item] }))
+    const row = list.groups.find((g) => g.group === 'betala')?.rows[0]
+    expect(row).toMatchObject({ key: 'doc:bill', date: '2026-12-01', overdue: true })
+  })
+
+  it('folds a document still being read into På väg', () => {
+    const list = buildNextStepList(sources({ items: [makeItem({ id: 'new', status: 'processing' })] }))
+    expect(list.groups).toEqual([])
+    expect(list.onTheWay.map((r) => r.key)).toEqual(['reading:new'])
+  })
+})
+
+describe('Betala: supplier invoices that wait to be paid', () => {
+  const invoice = (id: string, dueDate: string, remaining = 1000) => ({
+    id,
+    supplierName: `Leverantör ${id}`,
+    number: null,
+    dueDate,
+    remaining,
+    currency: 'SEK',
+    isCreditNote: false,
+  })
+
+  it('lists them soonest due first, overdue red by isOverduePayable', () => {
+    const list = buildNextStepList(sources({ supplierInvoices: [invoice('later', '2026-12-30'), invoice('late', '2026-12-10'), invoice('today', TODAY)] }))
+    const rows = list.groups.find((g) => g.group === 'betala')?.rows ?? []
+    expect(rows.map((r) => [r.key, r.overdue])).toEqual([
+      ['si:late', true],
+      ['si:today', false],
+      ['si:later', false],
+    ])
+  })
+
+  it('leaves out an invoice an open bank row pays: it is that row, under Koppla', () => {
+    const list = buildNextStepList(
+      sources({
+        bankRows: [bank('paid', { potential_supplier_invoice_id: 'si-1' })],
+        suggestions: { supplierInvoices: new Map([['paid', { number: '77' }]]) },
+        supplierInvoices: [invoice('si-1', '2026-12-10'), invoice('si-2', '2026-12-10')],
+      }),
+    )
+    expect(groupOf(list, 'tx:paid')).toBe('koppla')
+    expect(groupOf(list, 'si:si-1')).toBeNull()
+    expect(groupOf(list, 'si:si-2')).toBe('betala')
+  })
+})
+
+describe('one affär, one row', () => {
+  it('a question that names an open bank row takes it in, under Svara', () => {
+    const list = buildNextStepList(
+      sources({
+        bankRows: [bank('asked', { date: '2026-12-03', amount: -499 }), bank('other')],
+        questions: [{ id: 'q-1', text: 'Vad köptes hos Clas Ohlson?', askedAt: '2026-12-15T08:00:00Z', transactionIds: ['asked', 'gone'] }],
+      }),
+    )
+    expect(groupOf(list, 'tx:asked')).toBeNull()
+    const row = list.groups.find((g) => g.group === 'svara')?.rows[0]
+    expect(row).toMatchObject({ key: 'q:q-1', date: '2026-12-03', figure: { kind: 'bank', amount: -499 } })
+    expect(row?.takenIn.map((r) => r.key)).toEqual(['tx:asked'])
+    expect(groupOf(list, 'tx:other')).toBe('bokfor')
+  })
+
+  it('a proposal that would book a bank row, or register an Inkorg document, takes it in, under Godkänn', () => {
+    const doc = makeItem({ id: 'doc-item', extracted_data: reading({ documentKind: 'supplier_invoice' }) })
+    const list = buildNextStepList(
+      sources({
+        bankRows: [bank('staged'), bank('bulk-a'), bank('bulk-b')],
+        items: [doc],
+        proposals: [
+          { id: 'op-1', title: 'Bokför Rad staged', createdAt: '2026-12-14T10:00:00Z', operationType: 'categorize_transaction', params: { transaction_id: 'staged' } },
+          { id: 'op-2', title: 'Bokför 2 transaktioner', createdAt: '2026-12-14T11:00:00Z', operationType: 'bulk_book_transactions', params: { tx_ids: ['bulk-a', 'bulk-b'] } },
+          { id: 'op-3', title: 'Registrera leverantörsfaktura', createdAt: '2026-12-13T09:00:00Z', operationType: 'create_supplier_invoice_from_inbox', params: { inbox_item_id: 'doc-item' } },
+          { id: 'op-4', title: 'Lås perioden', createdAt: '2026-12-12T09:00:00Z', operationType: 'lock_period', params: {} },
+        ],
+      }),
+    )
+    const godkann = list.groups.find((g) => g.group === 'godkann')?.rows ?? []
+    // Newest first by the affär's date: a bank row taken in lends the row its own.
+    expect(godkann.map((r) => [r.key, r.date])).toEqual([
+      ['op:op-2', '2026-12-14'],
+      ['op:op-4', '2026-12-12'],
+      ['op:op-1', '2026-12-10'],
+      ['op:op-3', '2026-12-01'],
+    ])
+    // One bank row taken in: the row shows its date and amount; several: the proposal's own.
+    expect(godkann.find((r) => r.key === 'op:op-1')?.figure).toMatchObject({ kind: 'bank', amount: -100 })
+    expect(godkann.find((r) => r.key === 'op:op-2')).toMatchObject({ date: '2026-12-14', figure: { amount: null } })
+    for (const key of ['tx:staged', 'tx:bulk-a', 'tx:bulk-b', 'doc:doc-item']) expect(groupOf(list, key)).toBeNull()
+  })
+
+  it('a row a question took in is not taken in again by a proposal', () => {
+    const list = buildNextStepList(
+      sources({
+        bankRows: [bank('both')],
+        questions: [{ id: 'q-1', text: 'Vad?', askedAt: '2026-12-15T08:00:00Z', transactionIds: ['both'] }],
+        proposals: [{ id: 'op-1', title: 'Bokför', createdAt: '2026-12-14T10:00:00Z', operationType: 'categorize_transaction', params: { transaction_id: 'both' } }],
+      }),
+    )
+    const svara = list.groups.find((g) => g.group === 'svara')?.rows[0]
+    const godkann = list.groups.find((g) => g.group === 'godkann')?.rows[0]
+    expect(svara?.takenIn).toHaveLength(1)
+    expect(godkann?.takenIn).toHaveLength(0)
+  })
+})
+
+describe('the exact matches', () => {
+  it('are ticked on their Koppla rows and lead the group; the press confirms exactly those', () => {
+    const list = buildNextStepList(
+      sources({
+        bankRows: [bank('fuzzy', { date: '2026-12-15', amount: 500 }), bank('exact', { date: '2026-12-01', amount: 500 })],
+        suggestions: { invoices: new Map([['fuzzy', { number: '1' }], ['exact', { number: '2' }]]) },
+        exact: new Set(['exact']),
+      }),
+    )
+    const koppla = list.groups.find((g) => g.group === 'koppla')?.rows ?? []
+    expect(koppla.map((r) => [r.key, r.exact])).toEqual([
+      ['tx:exact', true],
+      ['tx:fuzzy', false],
+    ])
+    expect(exactTransactionIds(list)).toEqual(['exact'])
+  })
+
+  it('never ticks a row that is not under Koppla', () => {
+    const list = buildNextStepList(sources({ bankRows: [bank('plain')], exact: new Set(['plain']) }))
+    expect(exactTransactionIds(list)).toEqual([])
+  })
+})
+
+describe('the groups', () => {
+  it('run in the order Svara, Betala, Koppla, Bokför, Hitta, Godkänn and leave out the empty ones', () => {
+    expect(NEXT_STEP_GROUPS).toEqual(['svara', 'betala', 'koppla', 'bokfor', 'hitta', 'godkann'])
+    const list = buildNextStepList(
+      sources({
+        bankRows: [bank('find'), bank('fee')],
+        missingUnderlag: new Set(['find']),
+        proposals: [{ id: 'op-1', title: 'Lås', createdAt: '2026-12-12T09:00:00Z', operationType: 'lock_period', params: null }],
+      }),
+    )
+    expect(list.groups.map((g) => g.group)).toEqual(['bokfor', 'hitta', 'godkann'])
+    expect(nextStepCount(list)).toBe(3)
+  })
+})
