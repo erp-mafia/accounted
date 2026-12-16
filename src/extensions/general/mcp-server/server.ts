@@ -15410,7 +15410,8 @@ export const tools: McpTool[] = [
                   : businessAccount(p),
               // A counterpart whose moms is no one rate says so, never
               // 'exempt': categorize_args is then null, and the agent books
-              // the underlag's moms itself.
+              // the underlag's moms itself, unless the proposal states the
+              // moms (a refund of a personbil hire at the template's share).
               vat_treatment: p.vat_unknown
                 ? 'unknown'
                 : p.booking.kind === 'account' ? p.booking.vat_treatment : (p.vat_treatment ?? null),

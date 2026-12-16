@@ -1,7 +1,7 @@
 'use client'
 
 import { useTranslations } from 'next-intl'
-import { reverseChargeBoxDispute, whyKeyFor, type BookingProposal } from '@/lib/bookkeeping/proposal'
+import { reverseChargeBoxDispute, statedVatOf, whyKeyFor, type BookingProposal } from '@/lib/bookkeeping/proposal'
 
 /**
  * The one-line why behind a proposal, in the viewer's language: the same
@@ -21,8 +21,11 @@ export function useProposalWhy(): (p: BookingProposal) => string {
     const why = whyKeyFor(p)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const base = t(why.key as any, why.values)
-    // Unknown moms first; a disputed or unconfirmed box still follows it.
-    const text = p.vat_unknown
+    // Unknown moms first; a disputed or unconfirmed box still follows it. A
+    // refund of a personbil hire states the share it takes back instead.
+    const text = statedVatOf(p) !== undefined
+      ? `${base} · ${t('rec_why_refund_vat_share')}`
+      : p.vat_unknown
       ? `${base} · ${t(p.source === 'memory' ? 'rec_why_memory_vat' : 'rec_why_vat_unknown')}`
       : base
     if (reverseChargeBoxDispute(p)) return `${text} · ${t('rec_why_box_disputed')}`

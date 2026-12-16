@@ -27,7 +27,7 @@ import { linkDocuments, formatFailedDocumentNames } from '@/lib/documents/link-d
 import { ChevronDownIcon } from '@/components/icons'
 import { resolveTemplateAccountsForEntity } from '@/lib/bookkeeping/proposal-lines'
 import type { ProposalLine } from '@/lib/bookkeeping/proposal-lines'
-import { accountProposal, withUnknownVat, booksSwedishInputVat, businessAccount, carriedCategory, categorizeBodyFor, inReverseChargeBox, PROPOSAL_REVERSE_CHARGE_KINDS, reverseChargeBoxDispute, reverseChargeBoxesOf, reverseChargeBoxNumber, reverseChargeKindOf, templateBehind, withAccount, withReverseChargeKind, type BookingProposal, type DisputedVat } from '@/lib/bookkeeping/proposal'
+import { accountProposal, keepingStatedVat, withUnknownVat, booksSwedishInputVat, businessAccount, carriedCategory, categorizeBodyFor, inReverseChargeBox, PROPOSAL_REVERSE_CHARGE_KINDS, reverseChargeBoxDispute, reverseChargeBoxesOf, reverseChargeBoxNumber, reverseChargeKindOf, templateBehind, withAccount, withReverseChargeKind, type BookingProposal, type DisputedVat } from '@/lib/bookkeeping/proposal'
 import { booksReverseChargePurchase } from '@/lib/bookkeeping/category-mapping'
 import { DEFAULT_REVERSE_CHARGE_KIND, type ReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
 import { vatCodeRuleForAccount } from '@/lib/bookkeeping/voucher-line-vat-code'
@@ -378,8 +378,10 @@ export default function QuickReviewDialog({
         amount: amountForLegs,
         has_underlag: opts.fromDocument || !!transaction?.document_id,
       })
-      // A pick whose moms is unknown stays the review of the underlag's moms.
-      return pick.vatUnknown ? withUnknownVat(taken) : taken
+      // A pick whose moms is unknown stays the review of the underlag's moms;
+      // on the account the proposal names, it keeps the moms the proposal
+      // states (a refund of a personbil hire takes back the share).
+      return pick.vatUnknown ? keepingStatedVat(p, withUnknownVat(taken)) : taken
     })
   }, [amountForLegs, transaction?.id, transaction?.document_id])
 

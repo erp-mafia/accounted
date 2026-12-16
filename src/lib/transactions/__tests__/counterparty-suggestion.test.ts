@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { buildCounterpartySuggestion } from '../category-suggestions'
-import { categorizeBodyFor, withAccount } from '@/lib/bookkeeping/proposal'
+import { accountProposal, categorizeArgsFor, categorizeBodyFor, keepingStatedVat, whyTextSv, withAccount, withUnknownVat } from '@/lib/bookkeeping/proposal'
 import { buildMappingResultFromCategory } from '@/lib/bookkeeping/category-mapping'
 import { booksWithoutReview } from '../direct-booking'
 import { isCounterpartyTemplateId } from '@/lib/bookkeeping/counterparty-templates'
@@ -219,6 +219,14 @@ describe('buildCounterpartySuggestion: a personbil hire learned at its deductibl
     // Learned at a lower rate from the half (12 % on 5615): mirrored at that rate it took back 133,93.
     expect(reversedVat(buildCounterpartySuggestion(lease({ vat_treatment: 'reduced_12' }), 0.9, refund), 1250))
       .toEqual([expect.objectContaining({ account_number: '2641', credit_amount: 125 })])
+    // An agent gets the half as vat_amount, and the why says so.
+    expect(categorizeArgsFor(s, 'aktiebolag', undefined, { amount: 1250, vatRegistered: true }))
+      .toEqual({ category: s.booking.kind === 'account' ? s.booking.category : '', account_override: '5615', vat_treatment: 'standard_25', vat_amount: 125, proposal_id: s.template_id })
+    expect(whyTextSv(s)).toContain('samma del av momsen som hyran drog av')
+    // The assistant's read of the credit note, naming the same account with unknown moms, keeps the half.
+    const read = (account: string) => withUnknownVat(accountProposal({ id: 'assistant:tx', source: 'assistant', account, label: 'x', category: 'expense_travel', vat_treatment: 'standard_25', amount: 1250 }))
+    expect(categorizeBodyFor(keepingStatedVat(s, read('5615')))).toMatchObject({ vat_amount: 125 })
+    expect(categorizeBodyFor(keepingStatedVat(s, read('5611')))).not.toHaveProperty('vat_amount')
     // The person's own pick of account or moms books what they pick: the whole, for a taxi or a car hired out.
     const changed = withAccount(s, '5615', 'standard_25', 1250)
     expect(categorizeBodyFor(changed)).not.toHaveProperty('vat_amount')

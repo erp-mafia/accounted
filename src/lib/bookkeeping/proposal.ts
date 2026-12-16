@@ -424,6 +424,29 @@ export function withUnknownVat(p: BookingProposal): BookingProposal {
   }
 }
 
+/**
+ * The moms an account proposal books in place of its rate's (booking.vat_amount:
+ * a refund of a personbil hire, refundAtShare in category-suggestions.ts).
+ */
+export function statedVatOf(p: BookingProposal): number | undefined {
+  // Read where only part of a proposal may be at hand (the why of a stored suggestion).
+  const booking = p.booking as BookingProposal['booking'] | undefined
+  return booking?.kind === 'account' ? booking.vat_amount : undefined
+}
+
+/**
+ * The assistant's pick of the same account with unknown moms, taken over a
+ * proposal that states its moms: the pick keeps that moms. Reading the
+ * attached credit note names the account again and says nothing of the
+ * share the hire deducted.
+ */
+export function keepingStatedVat(from: BookingProposal, to: BookingProposal): BookingProposal {
+  const stated = statedVatOf(from)
+  if (stated === undefined || !to.vat_unknown || to.booking.kind !== 'account' || from.booking.kind !== 'account') return to
+  if (to.booking.account !== from.booking.account) return to
+  return { ...to, booking: { ...to.booking, vat_amount: stated } }
+}
+
 /** The basis box travels only with the treatment it belongs to. */
 function kindFor(
   vat: VatTreatment,
@@ -705,7 +728,7 @@ export function categorizeBodyFor(
   clearing_ref?: { proposer: string; ref: string }
 } {
   const dims = extras.dimensions && Object.keys(extras.dimensions).length > 0 ? { dimensions: extras.dimensions } : {}
-  const statedVat = extras.vatAmount ?? (p.booking.kind === 'account' ? p.booking.vat_amount : undefined)
+  const statedVat = extras.vatAmount ?? statedVatOf(p)
   const vatAmount = statedVat != null ? { vat_amount: statedVat } : {}
   const inbox = extras.inboxItemId ? { inbox_item_id: extras.inboxItemId } : {}
   // Which suggestion the booking started from, for suggestion_log. A
@@ -878,6 +901,13 @@ export function categorizeArgsFor(
   skattekontoAccount?: SkattekontoLedgerAccount,
   row?: { amount: number; vatRegistered: VatRegistration },
 ): { category: TransactionCategory; account_override: string; vat_treatment: CategorizeToolVatTreatment; vat_amount?: number; proposal_id: string } | null {
+  // A refund proposed at a template's share states the moms it takes back:
+  // the agent books that, not the credit note's whole moms.
+  const stated = statedVatOf(p)
+  if (stated !== undefined && p.booking.kind === 'account') {
+    const { category, account, vat_treatment } = p.booking
+    return { category, account_override: account, vat_treatment, vat_amount: stated, proposal_id: p.template_id }
+  }
   const booking = agentBookingFor(p, entityType, skattekontoAccount)
   if (!booking) return null
   const share = templateBehind(p)?.input_vat_share
@@ -965,7 +995,9 @@ export const OWN_TRANSFER_HINT_SV =
 /** The why in Swedish, for surfaces without the UI's message catalog (the MCP tool). */
 export function whyTextSv(p: BookingProposal): string {
   // Unknown moms is said first; a box the read disputes is said after it.
-  const why = !p.vat_unknown
+  const why = statedVatOf(p) !== undefined
+    ? `${sourceWhySv(p)}: en återbetalning av hyra eller leasing av personbil tar tillbaka samma del av momsen som hyran drog av (vat_amount i categorize_args), inte hela momsen på kreditnotan`
+    : !p.vat_unknown
     ? sourceWhySv(p)
     : p.source === 'memory'
       ? `${sourceWhySv(p)}, men minnet säger inte vilken moms: bokför momsen som underlaget anger (vat_amount), eller ingen om underlaget saknar moms`
