@@ -2897,6 +2897,7 @@ Response `200`:
     project_attesters: { project: string, project_name: string | null, attesters: { user_id: string, name: string | null, email: string | null }[] }[],
     supplier_rules: { supplier_id: string, supplier_name: string | null, rule: "always" | "never" }[],
     substitutes: { substitute_id: string, user: { user_id: string, name: string | null, email: string | null }, substitute: { user_id: string, name: string | null, email: string | null }, starts_on: string, ends_on: string, active: boolean }[],
+    expense_claims: boolean,
     updated_at: string | null
   },
   meta: {
@@ -3016,7 +3017,8 @@ Request body:
   limits?: { user_id: string, max_amount_sek: number | null }[],
   pre_attesters?: string[],
   project_attesters?: { project: string, attesters: string[] }[],
-  supplier_rules?: { supplier_id: string, rule: "always" | "never" }[]
+  supplier_rules?: { supplier_id: string, rule: "always" | "never" }[],
+  expense_claims?: boolean
 }
 ```
 
@@ -3059,6 +3061,7 @@ Response `200`:
     project_attesters: { project: string, project_name: string | null, attesters: { user_id: string, name: string | null, email: string | null }[] }[],
     supplier_rules: { supplier_id: string, supplier_name: string | null, rule: "always" | "never" }[],
     substitutes: { substitute_id: string, user: { user_id: string, name: string | null, email: string | null }, substitute: { user_id: string, name: string | null, email: string | null }, starts_on: string, ends_on: string, active: boolean }[],
+    expense_claims: boolean,
     updated_at: string | null
   },
   meta: {

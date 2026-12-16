@@ -14,6 +14,8 @@ const mock = vi.hoisted(() => ({
   door: vi.fn(),
   sandbox: vi.fn(),
   attests: vi.fn(),
+  attestsClaims: vi.fn(),
+  blockedClaims: vi.fn(),
   debtor: vi.fn(),
   payslipLines: vi.fn(),
   bankPayments: vi.fn(),
@@ -22,7 +24,11 @@ vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mock.supaba
 vi.mock('@/lib/payments/orders/switched-on', () => ({ openPaymentsDoor: (...a: unknown[]) => mock.door(...a) }))
 vi.mock('@/lib/sandbox/guard', () => ({ isSandboxCompany: (...a: unknown[]) => mock.sandbox(...a) }))
 vi.mock('@/lib/composition/payment-attest-gate', () => ({
-  PAYMENT_ATTEST_GATE: { attestsSupplierInvoices: (...a: unknown[]) => mock.attests(...a) },
+  PAYMENT_ATTEST_GATE: {
+    attestsSupplierInvoices: (...a: unknown[]) => mock.attests(...a),
+    attestsExpenseClaims: (...a: unknown[]) => mock.attestsClaims(...a),
+    blockedExpenseClaimIds: (...a: unknown[]) => mock.blockedClaims(...a),
+  },
 }))
 vi.mock('@/lib/payments/orders/debtor', () => ({ loadDebtor: (...a: unknown[]) => mock.debtor(...a) }))
 vi.mock('@/lib/salary/expense-claim-payout-state', () => ({
@@ -66,6 +72,8 @@ beforeEach(() => {
   mock.door.mockResolvedValue({ ok: true })
   mock.sandbox.mockResolvedValue(false)
   mock.attests.mockResolvedValue(false)
+  mock.attestsClaims.mockResolvedValue(false)
+  mock.blockedClaims.mockResolvedValue(new Set())
   mock.debtor.mockResolvedValue({ ok: true, debtor: DEBTOR })
   mock.payslipLines.mockResolvedValue(new Map())
   mock.bankPayments.mockResolvedValue(new Map())
@@ -181,6 +189,22 @@ describe('prepareExpensePayoutOrder', () => {
     mock.attests.mockResolvedValue(true)
     expect(await prepareExpensePayoutOrder(ctx, BASE)).toEqual({ ok: false, code: 'EXPENSE_BANK_PAYMENT_ATTEST_POLICY' })
     expect(rpcCalls()).toEqual([])
+  })
+
+  it('pays attested utlägg where the attest policy attests utlägg too, and refuses one that waits for its attest', async () => {
+    mock.attests.mockResolvedValue(true)
+    mock.attestsClaims.mockResolvedValue(true)
+    expect(await prepareExpensePayoutOrder(ctx, BASE)).toEqual({ ok: true, data: { order: CREATED, warnings: [] } })
+    expect(mock.blockedClaims).toHaveBeenCalledWith(ctx.supabase, COMPANY, ['c-a', 'c-b'])
+
+    mock.blockedClaims.mockResolvedValue(new Set(['c-b']))
+    expect(await prepareExpensePayoutOrder(ctx, BASE)).toEqual({ ok: false, code: 'EXPENSE_CLAIM_AWAITS_ATTEST', details: { claim_id: 'c-b' } })
+    expect(rpcCalls()).toHaveLength(1)
+  })
+
+  it('asks nothing about each claim where utlägg are not attested', async () => {
+    await prepareExpensePayoutOrder(ctx, BASE)
+    expect(mock.blockedClaims).not.toHaveBeenCalled()
   })
 
   it('refuses when payments are off for the company, and in the sandbox', async () => {

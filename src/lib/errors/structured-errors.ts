@@ -2831,13 +2831,54 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   EXPENSE_BANK_PAYMENT_ATTEST_POLICY: {
     httpStatus: 403,
     message_sv:
-      'Företaget attesterar leverantörsfakturor innan de betalas, och en betalning av utlägg har inget som kan attesteras. Därför går den inte att göra här. Betala i internetbanken och bokför utbetalningen under Utlägg.',
+      'Företaget attesterar leverantörsfakturor innan de betalas, men inte utlägg. Därför går en betalning av utlägg inte att göra här. Slå på attest av utlägg under Inställningar > Attest, eller betala i internetbanken och bokför utbetalningen under Utlägg.',
     message_en:
-      'The company attests supplier invoices before they are paid, and a payment of expense claims has nothing to attest. So it cannot be made here. Pay it in the online bank and record the payout under Expenses.',
+      'The company attests supplier invoices before they are paid, but not expense claims. So a payment of expense claims cannot be made here. Turn on attest of expense claims under Settings > Attest, or pay in the online bank and record the payout under Expenses.',
     remediation: {
       description:
-        "Ny betalning's rule (MANUAL_PAYMENT_ATTEST_POLICY): a company with faktureringsmetoden and its attest policy on gets no bank payment without an invoice, since no attester sees it. A policy that cannot be read refuses too.",
+        "Ny betalning's rule (MANUAL_PAYMENT_ATTEST_POLICY): a company with faktureringsmetoden and its attest policy on gets no bank payment of claims nobody attests. With the policy's expense_claims switch on, attested claims are paid. A policy that cannot be read refuses too.",
     },
+  },
+  // Attest of utlägg (lib/supplier-invoices/expense-claim-attest.ts).
+  EXPENSE_CLAIM_AWAITS_ATTEST: {
+    httpStatus: 409,
+    message_sv: 'Ett av utläggen väntar på attest. Det kan betalas ut när det är attesterat.',
+    message_en: 'One of the expense claims waits for its attest. It can be paid out once it is attested.',
+    remediation: {
+      description: 'details.claim_id names the claim. An attester attests it on the Utlägg page; then prepare the payment again.',
+    },
+  },
+  EXPENSE_CLAIM_ATTEST_NOT_ALLOWED: {
+    httpStatus: 403,
+    message_sv:
+      'Du kan inte attestera det här utlägget. Företagets attestregler bestämmer vem som attesterar, och den som registrerade utlägget attesterar det aldrig själv, inte heller en anställd som loggar in med sin anställdinloggning sina egna utlägg.',
+    message_en:
+      "You may not attest this expense claim. The company's attest policy decides who attests, and the person who registered the claim never attests it, nor does an employee who signs in with their employee login attest their own claims.",
+  },
+  EXPENSE_CLAIM_ATTEST_ALREADY_GIVEN: {
+    httpStatus: 409,
+    message_sv: 'Du har redan attesterat utlägget. Det väntar på de andra attestanterna.',
+    message_en: 'You have already attested this expense claim. It waits for the other attesters.',
+  },
+  EXPENSE_CLAIM_ATTEST_LIMIT_EXCEEDED: {
+    httpStatus: 403,
+    message_sv: 'Din attestgräns räcker inte för utläggets belopp, och utlägget behöver nu attest av någon vars gräns gör det.',
+    message_en: 'Your attest limit does not cover the amount of the expense claim, and it now needs attest by someone whose limit does.',
+  },
+  EXPENSE_CLAIM_ATTEST_NOT_REQUIRED: {
+    httpStatus: 409,
+    message_sv: 'Utlägget behöver ingen attest.',
+    message_en: 'The expense claim needs no attest.',
+  },
+  EXPENSE_CLAIM_ALREADY_ATTESTED: {
+    httpStatus: 409,
+    message_sv: 'Utlägget är redan attesterat.',
+    message_en: 'The expense claim is already attested.',
+  },
+  EXPENSE_CLAIM_ATTEST_ALREADY_PAID: {
+    httpStatus: 409,
+    message_sv: 'Utlägget är redan utbetalt och attesteras inte längre.',
+    message_en: 'The expense claim is already paid out and takes no more attest.',
   },
   EXPENSE_BANK_PAYMENT_NOT_AN_EMPLOYEE: {
     httpStatus: 422,
@@ -10630,6 +10671,14 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     httpStatus: 404,
     message_sv: 'Den anställda har inga öppna utlägg att lägga till.',
     message_en: 'The employee has no open expense claims to add.',
+  },
+  SALARY_RUN_EXPENSE_CLAIMS_AWAIT_ATTEST: {
+    httpStatus: 409,
+    message_sv: 'Den anställdas öppna utlägg väntar på attest. De kan läggas på lönen när de är attesterade.',
+    message_en: "The employee's open expense claims wait for their attest. They can go on the payslip once attested.",
+    remediation: {
+      description: 'details.claim_count says how many. An attester attests them on the Utlägg page; then add them again.',
+    },
   },
   EXPENSE_CLAIM_ALREADY_ON_PAYSLIP: {
     httpStatus: 409,

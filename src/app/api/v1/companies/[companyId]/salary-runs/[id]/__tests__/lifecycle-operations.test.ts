@@ -911,6 +911,8 @@ describe('POST /salary-runs/:id/employees/:employeeId/expense-claims', () => {
           account_number: '2820',
         },
       ],
+      // No attest policy here: no claim waits for its attest.
+      awaiting_attest_count: 0,
     })
     const [insert] = writesTo(c, 'salary_line_items', 'insert')
     expect(insert.args[0]).toEqual([

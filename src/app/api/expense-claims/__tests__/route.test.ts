@@ -33,6 +33,11 @@ vi.mock('@/lib/expenses/expense-claims-service', () => ({
   listExpenseClaims: (...args: unknown[]) => listMock(...args),
 }))
 
+const withAttestMock = vi.fn()
+vi.mock('@/lib/supplier-invoices/expense-claim-attest', () => ({
+  withExpenseClaimAttest: (...args: unknown[]) => withAttestMock(...args),
+}))
+
 import { GET, POST } from '../route'
 
 function post(body: unknown) {
@@ -55,6 +60,9 @@ describe('/api/expense-claims', () => {
     requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase })
     requireWriteMock.mockResolvedValue({ ok: true })
     listMock.mockResolvedValue([])
+    withAttestMock.mockImplementation(async (_s: unknown, _c: unknown, _u: unknown, claims: object[]) =>
+      claims.map((claim) => ({ ...claim, attest: null })),
+    )
     registerMock.mockResolvedValue({ ok: true, claim: { id: 'claim-1' } })
   })
 
@@ -78,6 +86,27 @@ describe('/api/expense-claims', () => {
     expect(status).toBe(200)
     expect(body.data).toHaveLength(1)
     expect(listMock).toHaveBeenCalledWith(supabase, 'company-1', { status: 'registered' })
+  })
+
+  it('GET says where each claim\'s attest stands for the signed-in user', async () => {
+    const claims = [{ id: 'claim-1', status: 'registered' }]
+    listMock.mockResolvedValue(claims)
+    withAttestMock.mockResolvedValue([{ ...claims[0], attest: { status: 'waiting', can_approve: true } }])
+    const { status, body } = await parseJsonResponse<{ data: Array<{ id: string; attest: unknown }> }>(
+      await GET(createMockRequest('/api/expense-claims'), {} as never),
+    )
+    expect(status).toBe(200)
+    expect(withAttestMock).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', claims)
+    expect(body.data).toEqual([{ id: 'claim-1', status: 'registered', attest: { status: 'waiting', can_approve: true } }])
+  })
+
+  it('GET still lists the claims, without attest, when the attest cannot be read', async () => {
+    const claims = [{ id: 'claim-1', status: 'registered' }]
+    listMock.mockResolvedValue(claims)
+    withAttestMock.mockRejectedValue(new Error('read failed'))
+    const { status, body } = await parseJsonResponse<{ data: unknown[] }>(await GET(createMockRequest('/api/expense-claims'), {} as never))
+    expect(status).toBe(200)
+    expect(body.data).toEqual(claims)
   })
 
   it('POST returns 403 for a viewer', async () => {

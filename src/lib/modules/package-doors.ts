@@ -601,6 +601,8 @@ const EXPENSES: PackageDoors = {
   ],
   continue: [
     'DELETE /api/expense-claims/:id',
+    // The attest of a claim already registered, before its payout.
+    'POST /api/expense-claims/:id/attest',
     // The decision on an expense an employee already reported: approving registers its claim.
     'POST /api/expense-claims/employee-reports/:id/decision',
     'POST /api/expense-claims/payouts',

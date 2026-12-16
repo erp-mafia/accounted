@@ -16,10 +16,16 @@
  *
  * Everything that touches a draft payslip goes through the same gates as the
  * other line commands (lib/salary/payslip-lines.ts): draft only, the
- * employee must be on the run.
+ * employee must be on the run. A claim the company's attest policy holds
+ * back until it is attested (PAYMENT_ATTEST_GATE) stays off the payslip, and
+ * where the policy attests utlägg the lines go in as the service role after
+ * that check: the database refuses a session that links a claim itself
+ * (guard_salary_line_expense_claim_link).
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { PAYMENT_ATTEST_GATE } from '@/lib/composition/payment-attest-gate'
+import { createServiceClient } from '@/lib/supabase/server'
 import { roundOre, sumOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { hintedRefusalCode } from '@/lib/errors/get-structured-error'
@@ -77,6 +83,32 @@ export interface AddedExpenseClaimLines {
   lines: ExpenseClaimLineRow[]
   claim_count: number
   total_sek: number
+  /** Open claims left off because they wait for their attest. */
+  awaiting_attest_count: number
+}
+
+/**
+ * The open claims that may go on a payslip, and how many wait for their
+ * attest: a claim the attest policy requires attest for stays off until it
+ * has it (PAYMENT_ATTEST_GATE). Nothing open but claims that wait is its own
+ * refusal, so the person is told why nothing was added.
+ */
+async function claimsForPayslip(
+  supabase: SupabaseClient,
+  companyId: string,
+  employeeId: string,
+): Promise<{ ok: true; claims: OpenExpenseClaim[]; awaiting: number } | { ok: false; code: string; details?: Record<string, unknown> }> {
+  const open = await listOpenExpenseClaimsForEmployee(supabase, companyId, employeeId)
+  if (open.length === 0) return { ok: false, code: 'SALARY_RUN_NO_OPEN_EXPENSE_CLAIMS' }
+  const waiting = await PAYMENT_ATTEST_GATE.blockedExpenseClaimIds(supabase, companyId, open.map((claim) => claim.id))
+  const claims = open.filter((claim) => !waiting.has(claim.id))
+  if (claims.length === 0) return { ok: false, code: 'SALARY_RUN_EXPENSE_CLAIMS_AWAIT_ATTEST', details: { claim_count: open.length } }
+  return { ok: true, claims, awaiting: open.length - claims.length }
+}
+
+/** The claim lines' insert, held to the run being before approval, on the client that may link the claims. */
+function insertClaimLines(supabase: SupabaseClient, rows: Array<Record<string, unknown>>) {
+  return whileRunOpen(supabase.from('salary_line_items').insert(rows)).select(LINE_COLUMNS)
 }
 
 /**
@@ -99,10 +131,14 @@ export async function addOpenExpenseClaimsToPayslip(
   })
   if (!sre.ok) return sre
 
-  const claims = await listOpenExpenseClaimsForEmployee(supabase, args.companyId, args.employeeId)
-  if (claims.length === 0) {
-    return { ok: false, code: 'SALARY_RUN_NO_OPEN_EXPENSE_CLAIMS' }
-  }
+  const open = await claimsForPayslip(supabase, args.companyId, args.employeeId)
+  if (!open.ok) return open
+  const { claims } = open
+  // Where the policy attests utlägg, the link is the server's own write,
+  // after the gate above: the database refuses a session that links a claim
+  // (guard_salary_line_expense_claim_link). The run and the employee were
+  // read on the caller's session, so the rows are the caller's company's.
+  const writer = (await PAYMENT_ATTEST_GATE.expenseClaimLinksByServer(supabase, args.companyId)) ? createServiceClient() : supabase
 
   const rows = claims.map((claim, index) => ({
     salary_run_employee_id: sre.data.id,
@@ -127,7 +163,7 @@ export async function addOpenExpenseClaimsToPayslip(
   const inClaimOrder = [...rows].sort((a, b) =>
     a.source_expense_claim_id < b.source_expense_claim_id ? -1 : a.source_expense_claim_id > b.source_expense_claim_id ? 1 : 0,
   )
-  const { data: created, error } = await whileRunOpen(supabase.from('salary_line_items').insert(inClaimOrder)).select(LINE_COLUMNS)
+  const { data: created, error } = await insertClaimLines(writer, inClaimOrder)
   if (error) {
     if ((error as { code?: string }).code === '23505') {
       return { ok: false, code: 'EXPENSE_CLAIM_ALREADY_ON_PAYSLIP' }
@@ -149,6 +185,7 @@ export async function addOpenExpenseClaimsToPayslip(
       lines,
       claim_count: claims.length,
       total_sek: sumOre(claims.map((c) => c.amount_sek)),
+      awaiting_attest_count: open.awaiting,
     },
   }
 }
@@ -177,8 +214,9 @@ export async function attachOpenExpenseClaims(
     if (!gate.ok) return { ok: false, code: gate.code, details: gate.details }
     const sre = await resolveRunEmployee(supabase, companyId, args.salaryRunId, { employeeId: args.employeeId })
     if (!sre.ok) return { ok: false, code: sre.code, details: sre.details }
-    const claims = await listOpenExpenseClaimsForEmployee(supabase, companyId, args.employeeId)
-    if (claims.length === 0) return { ok: false, code: 'SALARY_RUN_NO_OPEN_EXPENSE_CLAIMS' }
+    const open = await claimsForPayslip(supabase, companyId, args.employeeId)
+    if (!open.ok) return { ok: false, code: open.code, details: open.details }
+    const { claims } = open
     return {
       ok: true,
       dryRun: true,
@@ -187,6 +225,7 @@ export async function attachOpenExpenseClaims(
         employee_id: args.employeeId,
         claim_count: claims.length,
         total_sek: sumOre(claims.map((c) => c.amount_sek)),
+        awaiting_attest_count: open.awaiting,
         claims: claims.map((c) => ({
           expense_claim_id: c.id,
           description: c.description,

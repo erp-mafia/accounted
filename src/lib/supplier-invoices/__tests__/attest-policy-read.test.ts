@@ -31,6 +31,7 @@ describe('loadAttestPolicy before the migration that adds the rules per supplier
   it('reads the policy with its förattest when supplier_rules is not there yet', async () => {
     const mock = createTableMockSupabase({
       company_attest_policies: [
+        { data: null, error: { code: '42703', message: 'column company_attest_policies.expense_claims does not exist' } },
         { data: null, error: { code: '42703', message: 'column company_attest_policies.supplier_rules does not exist' } },
         { data: { ...ROW, pre_attesters: [ANNA] } },
       ],
@@ -40,9 +41,31 @@ describe('loadAttestPolicy before the migration that adds the rules per supplier
     expect(policy).toMatchObject({ enabled: true, threshold_amount: 5000, pre_attesters: [ANNA] })
     expect(policy).not.toHaveProperty('supplier_rules')
     const columns = mock.findCalls('company_attest_policies', 'select').map((call) => String(call[0]))
-    expect(columns[0]).toContain('supplier_rules')
-    expect(columns[1]).toContain('pre_attesters')
-    expect(columns[1]).not.toContain('supplier_rules')
+    expect(columns[0]).toContain('expense_claims')
+    expect(columns[1]).toContain('supplier_rules')
+    expect(columns[1]).not.toContain('expense_claims')
+    expect(columns[2]).toContain('pre_attesters')
+    expect(columns[2]).not.toContain('supplier_rules')
+  })
+
+  it('reads the rules per supplier before the migration that adds the switch for utlägg, and the switch reads as off', async () => {
+    const mock = createTableMockSupabase({
+      company_attest_policies: [
+        { data: null, error: { code: '42703', message: 'column company_attest_policies.expense_claims does not exist' } },
+        { data: { ...ROW, supplier_rules: { [SUPPLIER]: 'never' } } },
+      ],
+    } as never)
+    const client = mock.supabase as never
+    const policy = await loadAttestPolicy(client, 'c1', '2026-12-13')
+    expect(policy).toMatchObject({ supplier_rules: { [SUPPLIER]: 'never' } })
+    expect(policy).not.toHaveProperty('expense_claims')
+  })
+
+  it('reads the switch for utlägg once it is there', async () => {
+    const mock = createTableMockSupabase({ company_attest_policies: { data: { ...ROW, expense_claims: true } } } as never)
+    const client = mock.supabase as never
+    expect(await loadAttestPolicy(client, 'c1', '2026-12-13')).toMatchObject({ expense_claims: true })
+    expect(mock.findCalls('company_attest_policies', 'select')).toHaveLength(1)
   })
 
   it('reads the rules per supplier once they are there', async () => {

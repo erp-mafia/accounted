@@ -112,6 +112,8 @@ export interface AttestPolicy {
   substitutes?: readonly AttestSubstitution[]
   /** Attest per supplier: supplier id to its rule. Empty or left out = every supplier follows the threshold. */
   supplier_rules?: Readonly<Record<string, SupplierAttestRule>>
+  /** The policy attests utlägg too (./expense-claim-attest.ts). Left out = it does not. */
+  expense_claims?: boolean
   updated_by: string | null
   updated_at: string | null
 }

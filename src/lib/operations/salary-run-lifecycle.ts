@@ -499,6 +499,10 @@ const ExpenseClaimsAttached = z.object({
   claim_count: z.number().int(),
   total_sek: z.number(),
   lines: z.array(ExpenseClaimLine),
+  awaiting_attest_count: z
+    .number()
+    .int()
+    .describe('Open claims left off because they wait for their attest (the attest policy attests utlägg); 0 when none.'),
 })
 
 export const salaryRunsAttachExpenseClaims = defineOperation({
@@ -520,6 +524,7 @@ export const salaryRunsAttachExpenseClaims = defineOperation({
       'The employee must be on the run: otherwise 404 SALARY_RUN_EMPLOYEE_NOT_FOUND.',
       'No open claims returns 404 SALARY_RUN_NO_OPEN_EXPENSE_CLAIMS; a claim that lands on another payslip concurrently returns 409 EXPENSE_CLAIM_ALREADY_ON_PAYSLIP.',
       'Adds all open claims of the employee at once; remove a line you do not want with DELETE /salary-runs/{id}/lines/{lineId}.',
+      'Where the company attests utlägg (Inställningar > Attest), a claim that waits for its attest is left off and counted in awaiting_attest_count; when every open claim waits, 409 SALARY_RUN_EXPENSE_CLAIMS_AWAIT_ATTEST.',
       'Run POST /salary-runs/{id}/calculate afterwards so the totals include the lines.',
       'The claims keep status registered until the run is booked. Until then GET /expense-claims names this run in their salary_run_id: they are paid with the salary and are no payout to make.',
     ],
@@ -539,6 +544,7 @@ export const salaryRunsAttachExpenseClaims = defineOperation({
               account_number: '2820',
             },
           ],
+          awaiting_attest_count: 0,
         },
         meta: META,
       },
@@ -551,6 +557,7 @@ export const salaryRunsAttachExpenseClaims = defineOperation({
     'SALARY_RUN_LINE_NOT_DRAFT',
     'SALARY_RUN_EMPLOYEE_NOT_FOUND',
     'SALARY_RUN_NO_OPEN_EXPENSE_CLAIMS',
+    'SALARY_RUN_EXPENSE_CLAIMS_AWAIT_ATTEST',
     'EXPENSE_CLAIM_ALREADY_ON_PAYSLIP',
   ],
   http: {
@@ -569,7 +576,7 @@ export const salaryRunsAttachExpenseClaims = defineOperation({
   run: async (ctx, { salary_run_id, employee_id }, { dryRun }) => {
     const outcome = await attachOpenExpenseClaims(ctx, { salaryRunId: salary_run_id, employeeId: employee_id }, { dryRun })
     if (!outcome.ok || outcome.dryRun) return outcome
-    const { claim_count, total_sek, lines } = outcome.data
+    const { claim_count, total_sek, lines, awaiting_attest_count } = outcome.data
     return {
       ok: true,
       created: true,
@@ -585,6 +592,7 @@ export const salaryRunsAttachExpenseClaims = defineOperation({
           amount: line.amount,
           account_number: line.account_number,
         })),
+        awaiting_attest_count,
       },
     }
   },

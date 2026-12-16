@@ -65,6 +65,8 @@ describe('supplier-invoices.attest-policy.get', () => {
         substitutes: [],
         // No rules per supplier: read as empty.
         supplier_rules: [],
+        // Utlägg are not attested unless the switch is on.
+        expense_claims: false,
         updated_at: '2026-10-14T09:00:00Z',
       },
     })
