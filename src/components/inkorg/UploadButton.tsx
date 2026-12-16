@@ -12,6 +12,7 @@ import { formatMegabytes, INBOX_MAX_UPLOAD_BYTES } from '@/lib/documents/upload-
 import { uploadAnswer, type UploadedFile } from '@/lib/inkorg/upload-answer'
 import { formatDateLong } from '@/lib/utils'
 import { uploadSavedMail, uploadToInbox, type UploadOutcome } from './attach-underlag'
+
 /**
  * Ladda upp, the page's primary action in the top bar: files chosen here
  * (or dropped on the page, which sends them over the same `upload`)
@@ -80,7 +81,8 @@ export function useInboxUpload(onUploaded: () => Promise<void>) {
     // Saved mails that held nothing the inbox takes, and their parts past a mail's caps.
     let nothingFiled = 0
     let notTaken = 0
-    // Set when the upload limit still refuses after waiting: this file and the rest are not uploaded.    let stopped: { count: number; message: string } | null = null
+    // Set when the upload limit still refuses after waiting: this file and the rest are not uploaded.
+    let stopped: { count: number; message: string } | null = null
     try {
       for (const [index, file] of files.entries()) {
         const outcome = isSavedMailFile(file)
@@ -153,7 +155,8 @@ export function useInboxUpload(onUploaded: () => Promise<void>) {
       toast({ description: overCap ?? tUpload('error_no_attachments') })
       if (!answer) await onUploaded()
     }
-    // The page shows one toast at a time: a stopped upload is the message that    // stays, counting every file that did not go in (any earlier failure too),
+    // The page shows one toast at a time: a stopped upload is the message that
+    // stays, counting every file that did not go in (any earlier failure too),
     // with the limit's reason, which says when to try again.
     const outcome = { sent: landed.length, failed: failures.length + (stopped?.count ?? 0) }
     if (stopped) {
