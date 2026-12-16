@@ -9,7 +9,7 @@ import {
   supplierInvoiceRegistrationDate,
   cashPartialBlockReason,
   cashProRataUnsupportedReason,
-  supplierCashRowsRefusal,
+  supplierRowsRefusal,
   creditNoteNeedsJournalEntry,
   creditBooksOriginalFirst,
   supplierCreditNoteNeedsJournalEntry,
@@ -245,22 +245,39 @@ describe('cashPartialBlockReason', () => {
   })
 })
 
-describe('supplierCashRowsRefusal', () => {
-  const refused = { code: 'SI_CASH_NO_ROWS', details: { reason: 'no_rows' } }
+describe('supplierRowsRefusal', () => {
+  describe('the kontantmetoden payment', () => {
+    const refused = { code: 'SI_CASH_NO_ROWS', details: { reason: 'no_rows' } }
+    const cash = { verifikat: 'cash_payment', useCashEntry: true, ownLines: false } as const
 
-  it('refuses a generated cash entry for an invoice with no rows, or rows never read', () => {
-    expect(supplierCashRowsRefusal({ useCashEntry: true, ownLines: false, items: [] })).toEqual(refused)
-    expect(supplierCashRowsRefusal({ useCashEntry: true, ownLines: false, items: null })).toEqual(refused)
-    expect(supplierCashRowsRefusal({ useCashEntry: true, ownLines: false, items: undefined })).toEqual(refused)
+    it('refuses a generated cash entry for an invoice with no rows, or rows never read', () => {
+      expect(supplierRowsRefusal({ ...cash, items: [] })).toEqual(refused)
+      expect(supplierRowsRefusal({ ...cash, items: null })).toEqual(refused)
+      expect(supplierRowsRefusal({ ...cash, items: undefined })).toEqual(refused)
+    })
+
+    it('lets an invoice with rows through', () => {
+      expect(supplierRowsRefusal({ ...cash, items: [{}] })).toBeNull()
+    })
+
+    it('never refuses the person\'s own rows or a 2440 clearing', () => {
+      expect(supplierRowsRefusal({ ...cash, ownLines: true, items: [] })).toBeNull()
+      expect(supplierRowsRefusal({ ...cash, useCashEntry: false, items: [] })).toBeNull()
+    })
   })
 
-  it('lets an invoice with rows through', () => {
-    expect(supplierCashRowsRefusal({ useCashEntry: true, ownLines: false, items: [{}] })).toBeNull()
-  })
+  describe('the faktureringsmetoden registration', () => {
+    const refused = { code: 'SI_BOOK_NO_ROWS', details: { reason: 'no_rows' } }
 
-  it('never refuses the person\'s own rows or a 2440 clearing', () => {
-    expect(supplierCashRowsRefusal({ useCashEntry: true, ownLines: true, items: [] })).toBeNull()
-    expect(supplierCashRowsRefusal({ useCashEntry: false, ownLines: false, items: [] })).toBeNull()
+    it('refuses an invoice with no rows, or rows never read', () => {
+      expect(supplierRowsRefusal({ verifikat: 'registration', items: [] })).toEqual(refused)
+      expect(supplierRowsRefusal({ verifikat: 'registration', items: null })).toEqual(refused)
+      expect(supplierRowsRefusal({ verifikat: 'registration', items: undefined })).toEqual(refused)
+    })
+
+    it('lets an invoice with rows through', () => {
+      expect(supplierRowsRefusal({ verifikat: 'registration', items: [{}] })).toBeNull()
+    })
   })
 })
 

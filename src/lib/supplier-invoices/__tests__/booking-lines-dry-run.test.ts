@@ -48,7 +48,8 @@ function bookStepInvoice(overrides: Record<string, unknown> = {}) {
       total: 12500,
       arrival_number: 7,
       supplier_invoice_number: '881',
-      items: [],
+      // One row: the registration is built from the rows (SI_BOOK_NO_ROWS without).
+      items: [{ id: 'item-1', description: 'Konsulttjänst', account_number: '6540', line_total: 10000, vat_rate: 0.25, vat_amount: 2500 }],
       supplier: { id: 'sup-1', name: 'Leverantören AB', supplier_type: 'company' },
       ...overrides,
     },

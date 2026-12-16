@@ -24,6 +24,9 @@
  *     it here) or a payment made before that rule (2026-10-16) that booked
  *     only the 2440 clearing, which needs a rättelse, not this step;
  *   - faktureringsmetoden: under kontantmetoden the invoice books at payment;
+ *   - the invoice has rows (SI_BOOK_NO_ROWS, supplierRowsRefusal): the
+ *     registration books the cost and the moms from them and 2440 by their
+ *     balance, so an invoice that holds only a header has nothing to book;
  *   - the invoice date is not in a locked or closed period, nor on or before
  *     the company lock date (PERIOD_LOCKED, checked before anything is
  *     generated);
@@ -41,7 +44,7 @@ import {
   ACCRUAL_RELEASE_FAILED_WARNING,
   createSchedulesForSupplierInvoice,
 } from '@/lib/bookkeeping/accruals/from-invoices'
-import { supplierInvoiceRegistrationDate } from '@/lib/bookkeeping/booking-mode'
+import { supplierInvoiceRegistrationDate, supplierRowsRefusal } from '@/lib/bookkeeping/booking-mode'
 import { fiscalPeriodForPreview, withOpenedFiscalYear } from '@/lib/bookkeeping/booking-period'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
@@ -172,6 +175,12 @@ export async function bookSupplierInvoice(
   }
 
   const items = (invoice.items ?? []) as SupplierInvoiceItem[]
+  // The registration is built from the rows: without any it is a 2440 line of
+  // 0, which the engine refused only at posting. Refused here, dry run
+  // included, so the kontering and every door that books the registration
+  // before a payment say why. No cost account or moms is guessed.
+  const noRows = supplierRowsRefusal({ verifikat: 'registration', items })
+  if (noRows) return { ok: false, ...noRows }
   const supplierType = invoice.supplier?.supplier_type || 'company'
 
   // The date the registration builder dates the verifikat on: the invoice

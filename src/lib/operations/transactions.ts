@@ -565,6 +565,7 @@ export const transactionsMatchBatch = defineOperation({
     'PERIOD_LOCKED',
     'SI_BOOK_NO_FISCAL_PERIOD',
     'SI_BOOK_INVALID_STATUS',
+    'SI_BOOK_NO_ROWS',
     'SI_BOOK_FAILED',
     'INVOICE_BOOK_NO_FISCAL_PERIOD',
     'INVOICE_BOOK_INVALID_STATUS',
