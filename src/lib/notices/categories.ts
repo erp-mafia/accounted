@@ -25,9 +25,8 @@ import {
 import { switchStateFor, type CompanySwitchState } from '@/lib/bank-feed/switch-campaign'
 import { switchDeepLink } from '@/lib/bank-feed/switch-link'
 import { kivraPendingLongEnough } from '@/lib/inkorg/kivra-activation-watch'
-import { expiringBankConnectionsFrom, skvStatusNeedsReconnect } from './predicates'
+import { expiringBankConnectionsFrom, storedSkvSessionNeedsReconnect } from './predicates'
 import { hasSkatteverketOmbudReadAccess } from '@/lib/skatteverket/ombud-access'
-import { isSkvSessionRefreshable } from '@/lib/skatteverket/session-lifetime'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { roleMayWrite } from '@/lib/auth/role-may-write'
 import { MIGRATION_PROVIDERS } from '@/lib/providers/catalog'
@@ -331,7 +330,7 @@ export function bankSwitchUncoveredNotice(state: CompanySwitchState): Notice | n
  * skv_disconnected: a stored Skatteverket connection that can no longer
  * authenticate. Mirrors the skatteverket extension's /status route exactly
  * (needs_reconsent flag, or expired with no usable refresh token) and runs
- * the shared skvStatusNeedsReconnect decision over the row. Connections are
+ * the shared storedSkvSessionNeedsReconnect decision over the row. Connections are
  * per (user, company), so the predicate needs the caller's user id.
  * Refresh-token ciphertext is read only for a null check and never returned.
  *
@@ -359,21 +358,16 @@ export async function detectSkvDisconnected(
 
     const status = (data.status as string | null) ?? 'active'
     const expiresAt = data.expires_at as string | null
-    const expired = expiresAt !== null && new Date(expiresAt).getTime() < now.getTime()
     // Same rule as the extension's /status route: a refresh token past its
     // 65-minute life does not count as refreshable (lib/skatteverket/session-lifetime).
-    const canRefresh = isSkvSessionRefreshable(
-      {
-        expiresAt,
-        hasRefreshToken: data.refresh_token !== null,
-        refreshCount: data.refresh_count as number | null,
-      },
-      now,
-    )
-    const needsReconsent = status === 'needs_reconsent'
-    if (!skvStatusNeedsReconnect({ connected: true, needsReconsent, expired, canRefresh })) {
-      return null
+    const row = {
+      status,
+      expires_at: expiresAt,
+      has_refresh_token: data.refresh_token !== null,
+      refresh_count: data.refresh_count as number | null,
     }
+    if (!storedSkvSessionNeedsReconnect(row, now)) return null
+    const needsReconsent = status === 'needs_reconsent'
     // Last, so the ombud lookup only runs for a session that would nag.
     if (await hasSkatteverketOmbudReadAccess(companyId)) return null
     // needs_reconsent rows discriminate on when the terminal error was

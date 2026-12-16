@@ -6,6 +6,8 @@
  * surface runs one shared decision.
  */
 
+import { isSkvSessionRefreshable } from '@/lib/skatteverket/session-lifetime'
+
 export interface ExpiringBankConnection {
   id: string
   bank_name: string
@@ -59,6 +61,36 @@ export function skvStatusNeedsReconnect(s: SkvStatusLike): boolean {
   return Boolean(
     s.connected && !s.disabled && !s.ombud && (s.needsReconsent || (s.expired && !s.canRefresh)),
   )
+}
+
+/** A stored skatteverket_tokens row, as far as whether it still serves is concerned. */
+export interface StoredSkvSessionRow {
+  status: string | null
+  expires_at: string | null
+  /** Whether a refresh token is stored: its ciphertext is read for a null check only. */
+  has_refresh_token: boolean
+  refresh_count: number | null
+}
+
+/**
+ * Whether a person's stored Skatteverket session needs a new BankID login
+ * now: flagged needs_reconsent, or its access token expired with no usable
+ * refresh left (isSkvSessionRefreshable). The one reading of a stored row for
+ * the skv_disconnected notice and the declaration-day reminder. Ombud is not
+ * part of it: each caller decides whether Accounted's grant stands in.
+ */
+export function storedSkvSessionNeedsReconnect(row: StoredSkvSessionRow, now: Date = new Date()): boolean {
+  const expired = row.expires_at !== null && new Date(row.expires_at).getTime() < now.getTime()
+  const canRefresh = isSkvSessionRefreshable(
+    { expiresAt: row.expires_at, hasRefreshToken: row.has_refresh_token, refreshCount: row.refresh_count },
+    now,
+  )
+  return skvStatusNeedsReconnect({
+    connected: true,
+    needsReconsent: (row.status ?? 'active') === 'needs_reconsent',
+    expired,
+    canRefresh,
+  })
 }
 
 /**

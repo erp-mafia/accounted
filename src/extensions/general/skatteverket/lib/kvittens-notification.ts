@@ -206,7 +206,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  * uuid-shaped SHA-256 digest so the same kvittens always resolves to the
  * same claim row.
  */
-function toReferenceUuid(referenceId: string): string {
+export function toReferenceUuid(referenceId: string): string {
   if (UUID_PATTERN.test(referenceId)) return referenceId
   const hex = createHash('sha256').update(referenceId).digest('hex')
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
