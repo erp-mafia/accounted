@@ -742,6 +742,8 @@ export async function createSupplierInvoiceCashEntry(
   bankTransaction?: Pick<Transaction, 'id' | 'cash_account_id' | 'date' | 'amount' | 'currency'>,
   bankFeeSek?: number,
   posting?: () => SupplierPaymentPostingContext,
+  // The momskoder the caller already read (and priced the lines with); read here when absent.
+  chartVatTreatments?: ChartVatTreatments,
 ): Promise<JournalEntry | null> {
   const fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, paymentDate)
   if (!fiscalPeriodId) {
@@ -754,7 +756,9 @@ export async function createSupplierInvoiceCashEntry(
     paymentAccount,
     settledBankSek,
     bankFeeSek,
-    chartVatTreatments: invoice.reverse_charge ? await fetchChartVatTreatments(supabase, companyId) : undefined,
+    chartVatTreatments: invoice.reverse_charge
+      ? (chartVatTreatments ?? await fetchChartVatTreatments(supabase, companyId))
+      : undefined,
   })
 
   const input: CreateJournalEntryInput = {

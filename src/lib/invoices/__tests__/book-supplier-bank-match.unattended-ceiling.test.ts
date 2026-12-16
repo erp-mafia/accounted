@@ -93,13 +93,18 @@ const ROW = {
   reconciliation_method: null,
 }
 
-function world() {
+/** 6540 with a reverse-charge momskod reports ruta 21 itself: no basis pair beside it. */
+const MOMSKOD_6540 = { data: [{ account_number: '6540', default_vat_treatment: 'reverse_charge_eu_services', default_vat_rate: 0.25 }] }
+/** No momskod set: 6540 takes the 4598 basis pair, so the verifikat is larger. */
+const NO_MOMSKOD = { data: [] }
+
+function world(chart: Array<{ data: unknown }> = [NO_MOMSKOD]) {
   return createTableMockSupabase({
     company_settings: { data: { accounting_method: 'cash', defer_invoice_booking: false } },
     transaction_voucher_links: { data: [] },
     journal_entries: { data: [] },
-    // The company's momskoder: none set, so 6540 takes the basis pair.
-    chart_of_accounts: { data: [] },
+    // The company's momskoder, one answer per read.
+    chart_of_accounts: chart,
     transactions: { data: [{ id: TX }] },
     supplier_invoices: { data: [{ id: SI }] },
     supplier_invoice_payments: { data: { id: 'pay-1' } },
@@ -108,8 +113,8 @@ function world() {
   })
 }
 
-function matchAsKey(unattendedCommitLimit: number) {
-  const { supabase } = world()
+function matchAsKey(unattendedCommitLimit: number, mock = world()) {
+  const { supabase } = mock
   return runWithActor({ type: 'api_key', label: 'key', userId: USER, unattendedCommitLimit }, () =>
     bookSupplierBankMatch(supabase as never, {
       transaction: ROW,
@@ -160,6 +165,25 @@ describe('bookSupplierBankMatch under an API key ceiling: a kontantmetoden rever
     expect(result).toMatchObject({ ok: false, code: 'UNATTENDED_COMMIT_LIMIT_EXCEEDED' })
     // Priced on the lines the booking posts, not on the bank amount.
     expect((result as { error?: { attempted?: number } }).error?.attempted).toBe(posted)
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('prices and posts the lines of one read of the momskoder, even when the kontoplan changes in between', async () => {
+    // A second read would see the momskod gone and book the basis pair on top.
+    const mock = world([MOMSKOD_6540, NO_MOMSKOD])
+    const result = await matchAsKey(1_000_000, mock)
+
+    expect(result).toMatchObject({ ok: true, journalEntryId: PAYMENT_JE })
+    expect(mock.findCalls('chart_of_accounts', 'select')).toHaveLength(1)
+    // Cost and fiktiv moms on 6540's own sats, no 4598 pair: what the one read says.
+    expect(postedLines().some((line) => line.account_number === '4598')).toBe(false)
+    expect(debitTotal(postedLines())).toBe(1250)
+
+    // A ceiling just below it refuses on the same figure, before anything posts.
+    vi.mocked(createJournalEntry).mockClear()
+    const refused = await matchAsKey(1249.99, world([MOMSKOD_6540, NO_MOMSKOD]))
+    expect(refused).toMatchObject({ ok: false, code: 'UNATTENDED_COMMIT_LIMIT_EXCEEDED' })
+    expect((refused as { error?: { attempted?: number } }).error?.attempted).toBe(1250)
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 })

@@ -103,6 +103,7 @@ import { supplierMovedFrom } from '@/lib/bookkeeping/supplier-invoice-moved'
 import { checkAccountingMethod } from '@/lib/company/accounting-method'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
+import type { ChartVatTreatments } from '@/lib/bookkeeping/vat-entries'
 import { filedPeriodVoucherWarning } from '@/lib/vat/voucher-filed-period-warning'
 
 /**
@@ -420,20 +421,30 @@ export async function bookSupplierBankMatch(
     }
   }
 
+  // The company's momskoder, read once where the generated payment books from
+  // them (a reverse-charge invoice under kontantmetoden, whose builder refuses
+  // to guess its fiktiv moms without them): the checks below price, and the
+  // booking posts, lines built from this one read, before the storno.
+  let chartVatTreatments: ChartVatTreatments | undefined
+  if (!customLines && plan.booking.kind === 'cash' && invoice.reverse_charge) {
+    try {
+      chartVatTreatments = await fetchChartVatTreatments(supabase, companyId)
+    } catch (err) {
+      log.error('supplier bank match: momskoder unreadable', err as Error)
+      return {
+        ok: false,
+        code: 'MATCH_SI_JE_FAILED',
+        details: { reason: err instanceof Error ? getUserErrorMessage(err) : 'unknown' },
+      }
+    }
+  }
+
   // An API key's unattended ceiling, on the payment verifikat, before the
   // registration or the storno below posts anything: the engine refuses it
   // at commit too, but by then those would stand without the payment (an FX
   // difference can put the payment above a bank amount within the ceiling).
-  // Priced on the lines the booking posts: a reverse-charge cash payment books
-  // its fiktiv moms from the company's momskoder, which the builder refuses
-  // to guess without.
   if (actorUnattendedCeiling() !== null) {
-    const paymentLines = customLines ?? buildSupplierBankMatchLines(
-      invoice,
-      plan.booking,
-      paymentAccount,
-      plan.booking.kind === 'cash' && invoice.reverse_charge ? await fetchChartVatTreatments(supabase, companyId) : undefined,
-    ).lines
+    const paymentLines = customLines ?? buildSupplierBankMatchLines(invoice, plan.booking, paymentAccount, chartVatTreatments).lines
     const overCeiling = unattendedCeilingRefusal(debitTotal(paymentLines))
     if (overCeiling) return { ok: false, code: overCeiling.code, error: overCeiling }
   }
@@ -444,10 +455,9 @@ export async function bookSupplierBankMatch(
   if (args.unattended) {
     const postings: Array<{ entry_date: string; lines: ReadonlyArray<Pick<CreateJournalEntryLineInput, 'account_number' | 'debit_amount' | 'credit_amount'>> }> = []
     try {
-      const chart = await fetchChartVatTreatments(supabase, companyId)
       postings.push({
         entry_date: transaction.date,
-        lines: customLines ?? buildSupplierBankMatchLines(invoice, plan.booking, paymentAccount, chart).lines,
+        lines: customLines ?? buildSupplierBankMatchLines(invoice, plan.booking, paymentAccount, chartVatTreatments).lines,
       })
       if (registrationPlan.required) {
         postings.push({ entry_date: registrationPlan.entry.entry_date, lines: registrationPlan.entry.lines })
@@ -534,6 +544,8 @@ export async function bookSupplierBankMatch(
         paymentAccount,
         transaction,
         posting,
+        // The momskoder the checks above priced the lines with.
+        ...(chartVatTreatments ? { chartVatTreatments } : {}),
       })
       if (journalEntry) journalEntryId = journalEntry.id
     }
