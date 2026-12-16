@@ -4,13 +4,25 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
-import { AttnLine } from '@/components/ui/attn-line'
 import { failureEndsPolling } from '@/lib/http/failed-request'
-import { migrationProgress, migrationIssueKind, migrationJobErrorMessageKey, migrationRefusalMessageValues, migrationRefusals, type ProviderMigrationStatus } from '@/lib/providers/migration-contract'
+import {
+  migrationProgress, migrationIssueKind, migrationJobErrorMessageKey, migrationNotedCounts, migrationRecordsNotImported,
+  migrationRefusalMessageValues, migrationRefusals, type MigrationResource, type ProviderMigrationStatus,
+} from '@/lib/providers/migration-contract'
 import { migrationStatusPollDelay } from '@/lib/providers/migration-status-poll'
 import ProviderMigrationIssues, { migrationProviderName } from './ProviderMigrationIssues'
+import { inPlaceSentence } from './migration-in-place'
 
 const ROOT = '/api/extensions/ext/arcim-migration/migration-jobs'
+
+/** What came in, from the finished job's own counts; null when nothing did. */
+function reviewTitle(t: (key: string, values?: Record<string, string | number>) => string, status: ProviderMigrationStatus): string | null {
+  const imported = (resource: MigrationResource) => status.counts.find(row => row.resource === resource)?.imported ?? 0
+  const leftOut = status.counts.some(row => row.skipped > 0 || migrationRecordsNotImported(row) > 0)
+    || migrationRefusals(status.job).length > 0
+  return inPlaceSentence(t, { customers: imported('customers'), suppliers: imported('suppliers'),
+    invoices: imported('salesInvoices') + imported('supplierInvoices') }, !leftOut)
+}
 
 export default function ProviderMigrationProgress({ jobId, onResult, onReconnect }: {
   onReconnect: (status: ProviderMigrationStatus) => void
@@ -104,6 +116,7 @@ export default function ProviderMigrationProgress({ jobId, onResult, onReconnect
   const needsAttention = status?.job.state === 'needs_attention'
   // Every record has an outcome: the import is done, only the review remains.
   const review = needsAttention && status?.review.acceptable ? status.review : null
+  const { missing, noted } = status ? migrationNotedCounts(status) : { missing: 0, noted: 0 }
   const provider = migrationProviderName(status?.job.provider)
   // A dead token and a refused permission are both fixed by a new connection.
   const reconnect = status?.job.error_code === 'PROVIDER_AUTH_EXPIRED' || migrationIssueKind(status?.job.error_code ?? null) === 'refused'
@@ -111,10 +124,11 @@ export default function ProviderMigrationProgress({ jobId, onResult, onReconnect
     <div className="space-y-6" aria-live="polite">
       <div className="space-y-2">
         {review
-          ? <h2 className="text-xl text-balance">{t('ext_arcim_review_title', { count: review.total })}</h2>
+          ? <h2 className="text-xl text-balance">{status && reviewTitle(t, status) || t('ext_arcim_review_title')}</h2>
           : <p className="text-sm">{t(needsAttention ? 'ext_arcim_job_attention' : 'ext_arcim_job_running')}</p>}
         <p className="text-sm text-muted-foreground">
-          {review ? t('ext_arcim_review_lede', { provider }) : t('ext_arcim_job_background')}
+          {review ? t(missing > 0 ? 'ext_arcim_review_lede' : 'ext_arcim_review_lede_all_in')
+            : t(needsAttention ? 'ext_arcim_job_attention_detail' : 'ext_arcim_job_background')}
         </p>
       </div>
       {status && <>
@@ -126,7 +140,9 @@ export default function ProviderMigrationProgress({ jobId, onResult, onReconnect
           {status.counts.map(row => <li key={row.resource} className="flex flex-wrap justify-between gap-2">
             <span>{t(`ext_arcim_job_resource_${row.resource}`)}</span>
             <span className="tabular-nums text-muted-foreground">{t('ext_arcim_job_counts', {
-              imported: row.imported, total: row.total, pending: row.pending, failed: row.needs_attention,
+              imported: row.imported, total: row.total, pending: row.pending,
+              // Only a finished job's counts tell a record that did not come in from one not reached yet.
+              missing: status.job.phase === 'completed' ? migrationRecordsNotImported(row) : 0,
             })}{row.skipped > 0 && `, ${t('ext_arcim_job_counts_skipped', { skipped: row.skipped })}`}</span>
           </li>)}
         </ul>
@@ -151,9 +167,9 @@ export default function ProviderMigrationProgress({ jobId, onResult, onReconnect
       </p>}
       {review && status && <div className="space-y-6">
         <ProviderMigrationIssues issues={status.issues} provider={status.job.provider}
-          total={review.total} truncated={review.truncated} />
-        {review.unchanged && <div className="space-y-1">
-          <AttnLine>{t('ext_arcim_review_unchanged', { provider })}</AttnLine>
+          missing={missing} noted={noted} truncated={review.truncated} />
+        {review.unchanged && missing > 0 && <div className="space-y-1">
+          <p className="text-sm">{t('ext_arcim_review_unchanged', { provider })}</p>
           <p className="text-[13px] text-muted-foreground">{t('ext_arcim_review_unchanged_next')}</p>
         </div>}
         {actionFailed && <p className="text-sm text-destructive">
@@ -170,12 +186,11 @@ export default function ProviderMigrationProgress({ jobId, onResult, onReconnect
         </div>
       </div>}
       {needsAttention && !review && <div className="space-y-3">
-        <p className="text-sm text-muted-foreground">{t('ext_arcim_job_attention_detail')}</p>
         {status?.job.error_code && <p className="text-sm">{t(migrationJobErrorMessageKey(status.job), {
           provider, what: t('ext_arcim_refused_what_part'),
         })}</p>}
         {status?.issues.length ? <ProviderMigrationIssues issues={status.issues} provider={status.job.provider}
-          total={status.review.total} truncated={status.review.truncated} /> : null}
+          missing={missing} noted={noted} truncated={status.review.truncated} /> : null}
         {actionFailed === 'retry' && <p className="text-sm text-destructive">{t('ext_arcim_review_retry_failed')}</p>}
         {reconnect && status && <Button variant="outline" onClick={() => onReconnect(status)}>{t('ext_arcim_job_reconnect')}</Button>}
         <Button onClick={() => void act('retry')} loading={busy === 'retry'} disabled={busy !== null}>{t('ext_arcim_job_retry')}</Button>

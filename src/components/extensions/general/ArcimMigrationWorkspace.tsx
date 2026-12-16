@@ -384,9 +384,10 @@ import AccountMappingStep from '@/components/import/AccountMappingStep'
 import ProviderMigrationProgress from './ProviderMigrationProgress'
 import ProviderMigrationIssues from './ProviderMigrationIssues'
 import EarlierMigrationsMenu from './EarlierMigrationsMenu'
+import { inPlaceParts, inPlaceSentence } from './migration-in-place'
 import {
-  MIGRATION_RESOURCES, emptyMigrationRegisters, migrationRecordsNotImported, migrationRefusalMessageValues, migrationRefusals,
-  USER_RIGHT_REFUSAL_MESSAGE_KEY, type EarlierMigrationReview, type MigrationResource, type ProviderMigrationIssue,
+  MIGRATION_RESOURCES, emptyMigrationRegisters, migrationNotedCounts, migrationRecordsNotImported, migrationRefusalMessageValues,
+  migrationRefusals, USER_RIGHT_REFUSAL_MESSAGE_KEY, type EarlierMigrationReview, type MigrationResource, type ProviderMigrationIssue,
   type ProviderMigrationStatus,
 } from '@/lib/providers/migration-contract'
 import ArcimMigrationTheater from '@/components/extensions/general/ArcimMigrationTheater'
@@ -3183,13 +3184,14 @@ const NEXT_STEPS: { title: string; sub: string }[] = [
   { title: 'Kontrollera kunder och leverantörer', sub: 'Verifiera kontaktuppgifter, organisationsnummer och bankinfo' },
 ]
 
-/** What an accepted provider import left for review, as its result lists it. */
+/** What a finished provider import noted, as its result lists it. */
 interface ProviderReviewResult {
   issues: ProviderMigrationIssue[]
-  total: number
+  /** Records that did not come in, and records that did and are worth a look (migrationNotedCounts). */
+  missing: number
+  noted: number
   truncated: boolean
   provider: string
-  acceptedAt: string | null
   /** When the import ran, for an earlier one opened again; null for the latest. */
   earlierFrom: string | null
 }
@@ -3215,8 +3217,8 @@ export function ResultStep({
   provider: string | null
   results: MigrationResults | null
   /**
-   * Records an accepted provider import left out or could not link: listed
-   * here with their reasons, so finishing the import never hides them.
+   * Records a provider import left out or noted: listed here with their
+   * reasons, so finishing the import never hides them.
    */
   review: ProviderReviewResult | null
   sieResults: ImportResult[]
@@ -3373,8 +3375,21 @@ export function ResultStep({
   const reviewCount = review?.issues.length ?? 0
   const nothingNew = sieResults.length === 0 && !entityImported && !apiFailed && reviewCount === 0
 
-  // ── The reveal: a serif verdict derived from the real results ──
   const fyCount = sieResults.length
+  const sieRemarks = (sieResults.length > 0 && !allSieSucceeded) || totalErrors > 0
+  const inPlace = {
+    years: fyCount,
+    customers: (results?.customers?.imported ?? 0) + (results?.customers?.updated ?? 0),
+    suppliers: results?.suppliers?.imported ?? 0,
+    invoices: (results?.salesInvoices?.imported ?? 0) + (results?.supplierInvoices?.imported ?? 0),
+  }
+  const leftOut = (review?.missing ?? 0) > 0 || !!results?.assets?.scopesMissing
+    || [...MIGRATION_RESOURCES, 'assets' as const].some((register) => (results?.[register]?.skipped ?? 0) > 0)
+  // Registers with no new verifikat beside them: what came in is the verdict.
+  const inPlaceVerdict = nothingNew || apiFailed || totalJournalEntries > 0 || sieRemarks
+    ? null : inPlaceSentence(t, inPlace, !leftOut)
+
+  // ── The reveal: a serif verdict derived from the real results ──
   const verdict = nothingNew
     ? 'Allt är redan uppdaterat.'
     : (anySieFailed || apiFailed)
@@ -3383,18 +3398,13 @@ export function ResultStep({
         ? fyCount === 1
           ? `${totalJournalEntries.toLocaleString('sv-SE')} verifikationer är på plats.`
           : `${totalJournalEntries.toLocaleString('sv-SE')} verifikationer över ${fyCount} räkenskapsår är på plats.`
-        : (sieResults.length > 0 && !allSieSucceeded) || totalErrors > 0 || reviewCount > 0
+        : inPlaceVerdict ?? (sieRemarks || (review?.missing ?? 0) > 0
           ? 'Migreringen är klar, med anmärkningar.'
-          : 'Migreringen är klar.'
+          : 'Migreringen är klar.')
 
-  const statParts: string[] = []
-  if (totalJournalEntries > 0) statParts.push(`${totalJournalEntries.toLocaleString('sv-SE')} verifikat`)
-  if (fyCount > 0) statParts.push(`${fyCount} räkenskapsår`)
-  const customerCount = (results?.customers?.imported ?? 0) + (results?.customers?.updated ?? 0)
-  if (customerCount > 0) statParts.push(`${customerCount.toLocaleString('sv-SE')} kunder`)
-  if ((results?.suppliers?.imported ?? 0) > 0) statParts.push(`${results!.suppliers!.imported.toLocaleString('sv-SE')} leverantörer`)
-  const invoiceCount = (results?.salesInvoices?.imported ?? 0) + (results?.supplierInvoices?.imported ?? 0)
-  if (invoiceCount > 0) statParts.push(`${invoiceCount.toLocaleString('sv-SE')} fakturor`)
+  // The verdict already names them when it is the registers' own sentence.
+  const statParts = inPlaceVerdict ? [] : inPlaceParts(t, inPlace)
+  if (totalJournalEntries > 0) statParts.unshift(`${totalJournalEntries.toLocaleString('sv-SE')} verifikat`)
 
   // The settled constellation only appears over a story that is true:
   // it needs the model and actually imported entries.
@@ -3685,18 +3695,10 @@ export function ResultStep({
         </section>
       )}
 
-      {/* ── Records the accepted provider import left for review ── */}
-      {review && reviewCount > 0 && (
-        <section className="space-y-3">
-          <SectionKicker>{t('ext_arcim_review_result_kicker')}</SectionKicker>
-          <p className="text-[13px] text-muted-foreground">
-            {review.acceptedAt
-              ? t('ext_arcim_review_result_lede_accepted', { date: formatDate(review.acceptedAt) })
-              : t('ext_arcim_review_result_lede')}
-          </p>
-          <ProviderMigrationIssues issues={review.issues} provider={review.provider}
-            total={review.total} truncated={review.truncated} />
-        </section>
+      {/* ── Records the provider import left out or noted ── */}
+      {review && (
+        <ProviderMigrationIssues issues={review.issues} provider={review.provider}
+          missing={review.missing} noted={review.noted} truncated={review.truncated} />
       )}
 
       <DocumentImportFollowUp
@@ -5109,13 +5111,12 @@ export default function ArcimMigrationWorkspace({
       const reopened = earlierReviews.some(job => job.id === status.job.id)
       setMigrationResults(previous => reopened ? results : mergeMigrationResults(previous ?? {}, results))
       setProviderReview(status.issues.length ? {
-        issues: status.issues, total: status.review.total, truncated: status.review.truncated,
-        provider: status.job.provider, acceptedAt: status.job.review_accepted_at ?? null,
+        ...migrationNotedCounts(status), issues: status.issues, truncated: status.review.truncated, provider: status.job.provider,
         earlierFrom: reopened ? status.job.created_at : null,
       } : null)
       if (!reopened && status.job.id !== latestJobId) {
         setLatestJobId(status.job.id)
-        void readLatestJob().catch(() => {})
+        void readLatestJob().catch(() => {}) // only the earlier imports' menu waits, until the page opens again
       }
       setProviderJobId(null)
       setMigrationProgress(100)

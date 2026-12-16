@@ -657,14 +657,14 @@ describe('detectVoucherFilesMissing', () => {
   })
   const detect = () => detectVoucherFilesMissing(supabase, COMPANY, USER)
 
-  it('says how many verifikat lack their files and leads to the connection', async () => {
+  it('says for how many verifikat the files can be fetched and leads to the connection', async () => {
     enqueue(run())
     enqueue({ data: { id: 'consent-1' } })
     enqueue({ data: { role: 'member' } })
     await expect(detect()).resolves.toEqual({
       id: 'voucher_files_missing:consent-1',
       category: 'voucher_files_missing',
-      severity: 'warning',
+      severity: 'info',
       messageKey: 'voucher_files_missing',
       messageParams: { count: 1240, provider: 'Fortnox' },
       actionKey: 'voucher_files_missing_action',
@@ -699,6 +699,7 @@ describe('detectVoucherFilesMissing', () => {
     enqueue({ data: { role: 'owner' } })
     await expect(detect()).resolves.toMatchObject({
       id: 'voucher_files_missing:consent-2',
+      severity: 'info',
       messageKey: 'voucher_files_stopped',
       messageParams: { provider: 'Bokio' },
       actionHref: '/import?mode=migration',

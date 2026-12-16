@@ -138,7 +138,8 @@ export const NOTICE_CATEGORIES = [
 
 export type NoticeCategory = (typeof NOTICE_CATEGORIES)[number]
 
-export type NoticeSeverity = 'error' | 'warning'
+/** info: nothing is broken or about to break; there is something to gain, in the person's own time. */
+export type NoticeSeverity = 'error' | 'warning' | 'info'
 
 /**
  * Fixed cross-category priority: surfaces that show a single notice show the

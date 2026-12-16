@@ -56,6 +56,7 @@ export default function NoticeLines({ notices, actionOverrides = {} }: NoticeLin
         return (
           <AttnLine
             key={notice.id}
+            tone={notice.severity === 'info' ? 'info' : 'warning'}
             action={
               override
                 ? { label: t(notice.actionKey), onClick: override }

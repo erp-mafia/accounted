@@ -204,6 +204,21 @@ export function migrationRecordsNotImported(
   return Math.max(0, count.total - count.imported - count.skipped)
 }
 
+/**
+ * A job's noted records, split: `missing` never came in, `noted` are in
+ * Accounted and only worth a look. A finished job's counts cover all of its
+ * records. One that stopped part-way cannot tell a missing record from one it
+ * has not reached yet, so there the listed records answer.
+ */
+export function migrationNotedCounts(
+  status: Pick<ProviderMigrationStatus, 'job' | 'counts' | 'issues' | 'review'>,
+): { missing: number; noted: number } {
+  const missing = status.job.phase === 'completed'
+    ? status.counts.reduce((n, row) => n + migrationRecordsNotImported(row), 0)
+    : status.issues.filter(issue => !issue.imported).length
+  return { missing, noted: Math.max(0, status.review.total - missing) }
+}
+
 export function migrationRetrySeconds(failures: number): number {
   return Math.min(900, 15 * 2 ** Math.min(Math.max(0, failures - 1), 6))
 }
@@ -265,8 +280,17 @@ export function migrationIssueHref(issue: Pick<ProviderMigrationIssue, 'resource
   return issue.target_id ? `${ISSUE_PAGES[issue.resource]}/${encodeURIComponent(issue.target_id)}` : null
 }
 
-/** Why one record needs attention, in the terms the review explains it in. */
+/**
+ * Why a record was noted, in the terms the list explains it in. The `noted_`
+ * ones are for a record that came in: nothing is missing, the import only
+ * left its verifikat or payment for a person to look at.
+ */
 export type MigrationIssueReason =
+  | 'noted_amount'
+  | 'noted_voucher'
+  | 'noted_payment'
+  | 'noted_retry'
+  | 'noted_check'
   | 'number_taken'
   | 'number_missing'
   | 'missing_value'
@@ -281,12 +305,6 @@ export type MigrationIssueReason =
   | 'lines_missing'
   | 'too_large'
   | 'temporary'
-  | 'registration_amount'
-  | 'registration_ambiguous'
-  | 'registration_review'
-  | 'voucher_unavailable'
-  | 'payment_review'
-  | 'source_check'
   | 'connection'
   | 'unknown'
 
@@ -296,8 +314,9 @@ export type MigrationIssueReason =
  * into migration_job_chunks.error_code: a named MIGRATION_ code, a named
  * provider code, or a bare SQLSTATE when Postgres refused the row.
  */
-export function migrationIssueReason(issue: Pick<ProviderMigrationIssue, 'error_code' | 'review'>): MigrationIssueReason {
+export function migrationIssueReason(issue: Pick<ProviderMigrationIssue, 'error_code' | 'review' | 'imported'>): MigrationIssueReason {
   const code = issue.error_code
+  if (issue.imported) return importedIssueReason(code, issue.review)
   if (isTransientIssueCode(code)) return 'temporary'
   switch (code) {
     case 'MIGRATION_INVOICE_NUMBER_TAKEN':
@@ -339,25 +358,33 @@ export function migrationIssueReason(issue: Pick<ProviderMigrationIssue, 'error_
       return 'lines_missing'
     case 'MIGRATION_INVOICE_TOO_LARGE':
       return 'too_large'
-    case 'MIGRATION_REGISTRATION_REVIEW':
-      if (issue.review?.outcome === 'amountMismatch') return 'registration_amount'
-      if (issue.review?.outcome === 'ambiguous') return 'registration_ambiguous'
-      return 'registration_review'
-    case 'MIGRATION_REGISTRATION_AMBIGUOUS':
-      return 'registration_ambiguous'
-    case 'MIGRATION_VOUCHER_UNAVAILABLE':
-      return 'voucher_unavailable'
-    case 'MIGRATION_PAYMENT_REVIEW':
-    case 'MIGRATION_PAYMENT_AMBIGUOUS':
-    case 'MIGRATION_PAYMENT_REJECTED':
-      return 'payment_review'
-    case 'MIGRATION_BOKIO_COMPLETION_REJECTED':
-      return 'source_check'
     case 'PROVIDER_AUTH_EXPIRED':
       return 'connection'
   }
-  if (code.startsWith('BOKIO_')) return 'source_check'
   return 'unknown'
+}
+
+/**
+ * An invoice that came in, whose verifikat or payment the import left alone.
+ * "Another amount" is said only when both amounts are known, since the list
+ * shows them. A bare SQLSTATE here comes from the link, not from the
+ * invoice, so it is never explained as a fault in the record.
+ */
+function importedIssueReason(code: string, review: MigrationIssueReview | null): MigrationIssueReason {
+  if (isTransientIssueCode(code)) return 'noted_retry'
+  switch (code) {
+    case 'MIGRATION_REGISTRATION_REVIEW':
+      return review?.outcome === 'amountMismatch' && typeof review.bookedSek === 'number' && typeof review.expectedSek === 'number'
+        ? 'noted_amount' : 'noted_voucher'
+    case 'MIGRATION_REGISTRATION_AMBIGUOUS':
+    case 'MIGRATION_VOUCHER_UNAVAILABLE':
+      return 'noted_voucher'
+    case 'MIGRATION_PAYMENT_REVIEW':
+    case 'MIGRATION_PAYMENT_AMBIGUOUS':
+    case 'MIGRATION_PAYMENT_REJECTED':
+      return 'noted_payment'
+  }
+  return 'noted_check'
 }
 
 /**
