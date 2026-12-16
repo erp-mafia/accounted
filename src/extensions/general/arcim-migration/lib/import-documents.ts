@@ -326,8 +326,10 @@ const LOCKED_WRITE_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000, 8_
 /**
  * Runs a write, and again after each of LOCKED_WRITE_RETRY_DELAYS_MS while
  * the database answers lock_not_available. A wait that does not fit the
- * slice's hard stop throws ExecutionBudgetExceeded, which the sweep treats
- * as any cut in flight (cutInFlight): the next slice tries the file again.
+ * slice's hard stop throws ExecutionBudgetExceeded: for a voucher file the
+ * sweep treats it as any cut in flight (cutInFlight), so the next slice
+ * tries the file again; an invoice copy's anchoring reads it as a refused
+ * link, as it read the lock before.
  */
 async function retryWhileLocked<T>(write: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt++) {
