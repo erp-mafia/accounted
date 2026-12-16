@@ -20,6 +20,9 @@ vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
 vi.mock('@/lib/processing-history/append', () => ({
   appendProcessingHistory: vi.fn().mockResolvedValue('event-1'),
 }))
+vi.mock('@/lib/skatteverket/skattekonto-draft-release', () => ({
+  releaseSkattekontoRowsTheDraftNoLongerBooks: vi.fn(),
+}))
 
 import { commitEntry } from '@/lib/bookkeeping/engine'
 import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
@@ -27,6 +30,7 @@ import { createLogger } from '@/lib/logger'
 import { planStagedOperation } from '@/lib/operations/stage'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
+import { releaseSkattekontoRowsTheDraftNoLongerBooks } from '@/lib/skatteverket/skattekonto-draft-release'
 import { journalEntriesPostDraft } from '../journal-entries'
 import type { OperationContext } from '../types'
 
@@ -121,6 +125,7 @@ beforeEach(() => {
     }),
   )
   vi.mocked(linkOpenBankRowsToVoucher).mockResolvedValue({ linked: 0, suggested: 0 })
+  vi.mocked(releaseSkattekontoRowsTheDraftNoLongerBooks).mockResolvedValue(null)
 })
 
 describe('journal-entries.post-draft: contract', () => {
@@ -292,6 +297,21 @@ describe('journal-entries.post-draft: approval', () => {
         fiscal_period_id: PERIOD_ID,
       },
     })
+  })
+
+  it('releases the skattekonto rows the draft no longer books before posting it, and says so', async () => {
+    const { ctx, supabase } = setup()
+    const { params } = await staged(ctx)
+    const released = { skattekonto_transaction_ids: ['eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'], message: 'Händelsen ligger åter under Att bokföra.' }
+    vi.mocked(releaseSkattekontoRowsTheDraftNoLongerBooks).mockResolvedValue(released)
+
+    const outcome = await approve(ctx, params)
+
+    expect(releaseSkattekontoRowsTheDraftNoLongerBooks).toHaveBeenCalledWith(supabase, COMPANY_ID, ENTRY_ID)
+    expect(vi.mocked(releaseSkattekontoRowsTheDraftNoLongerBooks).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(commitEntry).mock.invocationCallOrder[0],
+    )
+    expect(outcome).toMatchObject({ ok: true, data: { voucher_number: 12, skattekonto_rows_released: released } })
   })
 
   it('meets the open bank row the verifikat books, and says how many it linked', async () => {

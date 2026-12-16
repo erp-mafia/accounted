@@ -908,6 +908,40 @@ export async function cancelDraftEntry(
 }
 
 /**
+ * Clear a DRAFT's source_id when it names `sourceId`: the draft no longer
+ * books the record it was made for. Only a draft, and only while it still
+ * names that record (a compare-and-set on status and source_id), so a posted
+ * verifikat is never touched (BFL 5 kap) and a concurrent change wins.
+ * Returns whether the draft was detached. source_type stays: it says which
+ * flow made the draft. Nothing is posted or numbered.
+ *
+ * Why it exists: a skattekonto row's draft carries source_id = the row, and
+ * journal_entries_system_source_live_unique allows one live verifikat per
+ * row. A draft edited until it no longer books the row would, once posted,
+ * keep the row from ever being booked again
+ * (lib/skatteverket/skattekonto-draft-release.ts).
+ */
+export async function detachDraftFromSource(
+  supabase: SupabaseClient,
+  companyId: string,
+  entryId: string,
+  sourceId: string,
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('journal_entries')
+    .update({ source_id: null })
+    .eq('id', entryId)
+    .eq('company_id', companyId)
+    .eq('status', 'draft')
+    .eq('source_id', sourceId)
+    .select('id')
+  if (error) {
+    throw new BookkeepingDatabaseError('create_draft_entry', error.message, error.code)
+  }
+  return Array.isArray(data) && data.length > 0
+}
+
+/**
  * Commit a draft entry: assigns voucher number and transitions to 'posted'
  * Uses the atomic commit_journal_entry RPC so the voucher number increment
  * and status update happen in one transaction. If the balance trigger rejects

@@ -1,7 +1,9 @@
 'use client'
 
 import { useCallback, useState, type ReactNode } from 'react'
+import { useTranslations } from 'next-intl'
 import VoucherWarningsDialog from '@/components/bookkeeping/VoucherWarningsDialog'
+import { useToast } from '@/components/ui/use-toast'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 
 interface CommitDraftCallbacks<T> {
@@ -24,6 +26,8 @@ export function useCommitDraft<T = unknown>({ onPosted, onFailed }: CommitDraftC
   const [warnings, setWarnings] = useState<VoucherWarning[] | null>(null)
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [resending, setResending] = useState(false)
+  const { toast } = useToast()
+  const t = useTranslations('commitDraft')
 
   const send = useCallback(
     async (entryId: string, acknowledged?: string[]) => {
@@ -37,6 +41,15 @@ export function useCommitDraft<T = unknown>({ onPosted, onFailed }: CommitDraftC
       if (res.ok) {
         setPendingId(null)
         await onPosted(result.data as T)
+        // The draft no longer booked the skattekonto rows linked to it: they
+        // were unlinked before it was posted and wait under Att bokföra.
+        const released = result.data?.skattekonto_rows_released?.skattekonto_transaction_ids
+        if (Array.isArray(released) && released.length > 0) {
+          toast({
+            title: t('skattekonto_released_title'),
+            description: t('skattekonto_released_description', { count: released.length }),
+          })
+        }
         return
       }
       const details = result?.error?.details
@@ -49,7 +62,7 @@ export function useCommitDraft<T = unknown>({ onPosted, onFailed }: CommitDraftC
       setPendingId(null)
       onFailed(result)
     },
-    [onPosted, onFailed],
+    [onPosted, onFailed, toast, t],
   )
 
   const commit = useCallback((entryId: string) => send(entryId), [send])

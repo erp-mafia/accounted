@@ -635,6 +635,7 @@ Atomically advances the voucher series and flips the draft to posted. The vouche
 - If the key has an unattended commit limit, an entry above it returns 403 UNATTENDED_COMMIT_LIMIT_EXCEEDED and stays a draft for a human to commit. Do not split it into smaller entries: one affärshändelse is one verifikat (BFL 5 kap. 6 §).
 - A manual draft that needs a person's confirmation (VAT above 25 % of what it applies to, VAT on the wrong kind of account, one-sided reverse charge, a revenue account debited in a purchase, a duplicate of a posted verifikat or of booked bank money, or lines that change a momsdeklaration already filed) returns 409 VOUCHER_NEEDS_CONFIRMATION with error.details.warnings and stays a draft. Show the warnings to a person; commit again with acknowledged_warnings only if they confirm.
 - A draft with source_type bank_transaction whose bank_booking_context does not name its source_id returns 409 BANK_BOOKING_CONTEXT_REQUIRED and stays a draft: book the transaction itself instead, or create the draft again with a bank_booking_context entry for it.
+- A draft linked to skattekonto rows that it no longer books on the skattekonto account (its lines were edited) is posted as it stands, and the rows are unlinked first: the response then carries skattekonto_rows_released, and the rows are open to book again.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -667,7 +668,8 @@ Response `200`:
     voucher_series: string,
     voucher_number: number,
     status: "posted",
-    entry_date: string
+    entry_date: string,
+    skattekonto_rows_released?: { skattekonto_transaction_ids: string[], message: string }
   },
   meta: {
     request_id: string,
