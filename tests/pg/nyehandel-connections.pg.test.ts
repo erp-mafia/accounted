@@ -18,7 +18,7 @@ import { getPool, runAsServiceRole, withUserContext } from './setup'
  *   6. the Orders page and the store settings take the platform.
  */
 
-const uniqueStore = () => randomUUID()
+const uniqueStore = (): string => randomUUID()
 
 async function insertActive(companyId: string, userId: string, store = uniqueStore()): Promise<string> {
   const { rows } = await getPool().query<{ id: string }>(
