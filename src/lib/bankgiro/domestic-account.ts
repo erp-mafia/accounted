@@ -9,6 +9,8 @@
  * payment-file generators rely on.
  */
 
+import { luhnValidate } from './luhn'
+
 /** Strip spaces and hyphens so "8327-9" / "1234 5678" become plain digits. */
 export function normalizeBankNumber(input: string | null | undefined): string {
   return (input ?? '').replace(/[\s-]/g, '')
@@ -90,4 +92,35 @@ export function resolveDomesticBankAccount(
   const ownAccount = account.length === 11 ? account.slice(4) : account
   // A 5-digit clearing's last digit leads the account field; a 4-digit clearing adds nothing.
   return { ok: true, clearing4: clearing.slice(0, 4), accountDigits: clearing.slice(4) + ownAccount, clearing, account: ownAccount }
+}
+
+/**
+ * A pair written the way a payment file carries a Swedbank account, read
+ * back into the clearing and account the bank gives the customer:
+ * resolveDomesticBankAccount's Swedbank case in reverse. The payment form
+ * has the four-digit clearing (8xxx) and the clearing's fifth digit, its
+ * check digit, leading an 11-digit account field; Fortnox Lön's PAXml export
+ * writes Swedbank accounts so. The pair is read back only when both halves
+ * prove it, the five-digit clearing and the ten-digit account each passing
+ * their modulus-10 check; any other pair is returned normalized, as given.
+ */
+export function clearingAndAccountFromPaymentForm(
+  clearingInput: string | null | undefined,
+  accountInput: string | null | undefined,
+): DomesticAccountNumber {
+  const clearing = normalizeBankNumber(clearingInput)
+  const account = normalizeBankNumber(accountInput)
+  const fiveDigitClearing = clearing + account.slice(0, 1)
+  // Five characters that pass isValidClearing: a four-digit clearing 8xxx plus one more digit.
+  if (
+    clearing.length === 4 &&
+    /^\d{11}$/.test(account) &&
+    fiveDigitClearing.length === 5 &&
+    isValidClearing(fiveDigitClearing) &&
+    luhnValidate(fiveDigitClearing) &&
+    luhnValidate(account.slice(1))
+  ) {
+    return { clearing: fiveDigitClearing, account: account.slice(1) }
+  }
+  return { clearing, account }
 }
