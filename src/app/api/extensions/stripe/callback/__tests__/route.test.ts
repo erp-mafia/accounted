@@ -290,10 +290,10 @@ describe('GET /api/extensions/stripe/callback', () => {
       )
     })
 
-    it('stays an error when the re-read fails', async () => {
+    it('stays an error when the re-read fails, whatever row comes with the error', async () => {
       const { recheckChain } = secondCallback(null)
       ;(recheckChain.maybeSingle as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-        data: null,
+        data: { id: CONNECTION_ID, stripe_account_id: 'acct_123' },
         error: { message: 'timeout', code: '57014' },
       })
 
