@@ -387,9 +387,11 @@ describe('the wiring', () => {
 
   it('the Inkorg hands the plan\'s omvänd moms to all three editors', () => {
     const focus = source('inkorg/FocusDecision.tsx')
-    // "Bokför", the plan's verifikat, paid privately, paid from an account.
-    expect(focus.match(/<EditKonteringDialog\n/g)).toHaveLength(4)
+    // "Bokför", the plan's verifikat, paid privately, paid from an account; and the
+    // company's own invoice booked against kundfordringar, a sale with no purchase moms.
+    expect(focus.match(/<EditKonteringDialog\n/g)).toHaveLength(5)
     expect(focus.match(/<EditKonteringDialog\n(?:(?!\/>)[\s\S])*?purchaseVatCode=\{purchaseVatCode\}/g)).toHaveLength(4)
+    expect(focus).toMatch(/<EditKonteringDialog\n\s*open=\{open === 'sale'\}(?:(?!\/>)[\s\S])*?lines=\{ownSale\.lines\}\n\s*onBooked/)
     expect(focus).toMatch(/<BookDirectlyDialog\n(?:(?!\/>)[\s\S])*purchaseVatCode=\{purchaseVatCode\}/)
     expect(focus).toContain('const planLines = planEditorLines(plan)')
   })

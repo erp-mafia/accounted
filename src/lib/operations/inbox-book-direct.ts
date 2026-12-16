@@ -39,6 +39,7 @@ import { bookDirectDocumentCurrency, bookDirectFxRefusal } from '@/lib/bookkeepi
 import { refuseImportVatWithoutBase } from '@/lib/bookkeeping/import-vat-base'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
 import { foreignSellerVoucherWarnings } from '@/lib/vat/voucher-foreign-seller-warning'
+import { ownInvoiceTwinWarnings } from '@/lib/inkorg/own-sale-twin'
 import { reverseOrphanedJournalEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { isCashAccountBusy, retryWhileCashAccountBusy } from '@/lib/bookkeeping/cash-account-busy'
 import { bookkeepingErrorResponse } from '@/lib/bookkeeping/errors'
@@ -213,9 +214,12 @@ export async function bookInboxItemDirectly(
   const foreignSeller = reading
     ? await foreignSellerVoucherWarnings(ctx.supabase, ctx.companyId, body.lines, [reading], ctx.log)
     : []
+  // The company's own invoice, already in Försäljning: its sale is booked there (lib/inkorg/own-sale-twin.ts).
+  const ownInvoiceTwin = reading ? await ownInvoiceTwinWarnings(ctx.supabase, ctx.companyId, reading, ctx.log) : []
+  const extra = [...foreignSeller, ...ownInvoiceTwin]
   const voucherGuard = await runVoucherWarningsGuard(ctx.supabase, ctx.companyId, body, ctx.log, {
     acknowledged: body.acknowledged_warnings,
-    ...(foreignSeller.length > 0 ? { extra: foreignSeller } : {}),
+    ...(extra.length > 0 ? { extra } : {}),
   })
   if (!voucherGuard.ok) {
     return refused(errorResponseFromCode(voucherGuard.code, ctx.log, { requestId: ctx.requestId, details: voucherGuard.details }))

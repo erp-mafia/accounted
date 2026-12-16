@@ -41,6 +41,7 @@ export interface InboxKindSource {
     sellerIsOwnCompany?: boolean | null
     supplier?: { name?: string | null } | null
     totals?: { subtotal?: unknown; vatAmount?: unknown; total?: unknown } | null
+    invoice?: { creditedInvoiceNumber?: string | null } | null
   } | null
 }
 
@@ -81,6 +82,18 @@ export function isOwnIssuedInvoice(extracted: InboxKindSource['extracted_data'] 
   if (!data || data.sellerIsOwnCompany !== true || data.documentKind !== 'other') return false
   const name = data.supplier?.name
   return !(typeof name === 'string' && name.trim() !== '')
+}
+
+/**
+ * Whether the company's own document is a credit note: it names the invoice
+ * it credits, or its totals read as a credit's (readsAsCredit). A credit
+ * note printed with positive amounts is still a credit, never a sale.
+ */
+export function ownInvoiceIsCredit(extracted: InboxKindSource['extracted_data'] | Record<string, unknown>): boolean {
+  const data = (extracted ?? null) as InboxKindSource['extracted_data']
+  const credited = data?.invoice?.creditedInvoiceNumber
+  if (typeof credited === 'string' && credited.trim() !== '') return true
+  return readsAsCredit(data, { labelled: true })
 }
 
 /** A seller block with nothing in it: no name, no number, no giro or account to pay. */
