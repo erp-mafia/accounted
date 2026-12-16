@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest'
+import { drawnUpcomingCharges, unbookedMovements, type OpenBankRowForBalance } from '../unbooked-balance'
+
+let n = 0
+const bankRow = (over: Partial<OpenBankRowForBalance>): OpenBankRowForBalance => ({
+  id: `row-${++n}`,
+  cash_account_id: 'ca-1',
+  date: '2026-03-10',
+  amount: -100,
+  amount_sek: null,
+  currency: 'SEK',
+  merchant_name: null,
+  original_description: 'Kortköp',
+  description: 'Kortköp',
+  counterparty_account: null,
+  ...over,
+})
+const skvPayment = (amount: number, date = '2026-03-10') =>
+  bankRow({ amount: -amount, date, original_description: 'OCR 1234567890', description: 'OCR 1234567890', counterparty_account: '5050-1055' })
+const skvRow = (amount: number, date: string) => ({ id: `skv-${++n}`, transaktionsdatum: date, belopp_skatteverket: amount })
+
+const base = {
+  ledgerOf: new Map([['ca-1', '1930'], ['ca-2', '1940']]),
+  skattekontoAccount: '1630',
+  floors: new Map<string, string | null>(),
+}
+
+describe('unbookedMovements', () => {
+  it('sums the open bank rows per cash account', () => {
+    const out = unbookedMovements({
+      ...base,
+      bankRows: [bankRow({ amount: -100 }), bankRow({ amount: 250.5 }), bankRow({ cash_account_id: 'ca-2', amount: 40 })],
+      skattekontoRows: [],
+    })
+    expect(out.byCashAccount.get('ca-1')).toBe(150.5)
+    expect(out.byCashAccount.get('ca-2')).toBe(40)
+    expect(out.skattekonto).toBe(0)
+  })
+
+  it('moves an open payment to Skatteverket onto the skattekonto as well', () => {
+    const out = unbookedMovements({ ...base, bankRows: [skvPayment(12_000)], skattekontoRows: [] })
+    expect(out.byCashAccount.get('ca-1')).toBe(-12_000)
+    expect(out.skattekonto).toBe(12_000)
+  })
+
+  it('counts the money once when Skatteverket has credited the payment and both rows are open', () => {
+    const out = unbookedMovements({
+      ...base,
+      bankRows: [skvPayment(12_000, '2026-03-10')],
+      skattekontoRows: [skvRow(12_000, '2026-03-12'), skvRow(-3_000, '2026-03-12')],
+    })
+    expect(out.skattekonto).toBe(9_000)
+  })
+
+  it('pairs a deposit only with a payment of the same amount close in time', () => {
+    const out = unbookedMovements({
+      ...base,
+      bankRows: [skvPayment(12_000, '2026-03-10')],
+      // Another amount, and the same amount a month later: neither is this payment.
+      skattekontoRows: [skvRow(11_000, '2026-03-11'), skvRow(12_000, '2026-04-20')],
+    })
+    expect(out.skattekonto).toBe(12_000 + 11_000 + 12_000)
+  })
+
+  it('uses each deposit for one payment only', () => {
+    const out = unbookedMovements({
+      ...base,
+      bankRows: [skvPayment(5_000, '2026-03-10'), skvPayment(5_000, '2026-03-11')],
+      skattekontoRows: [skvRow(5_000, '2026-03-12')],
+    })
+    expect(out.skattekonto).toBe(10_000)
+  })
+
+  it('leaves money in from Skatteverket on the bank account alone', () => {
+    const out = unbookedMovements({
+      ...base,
+      bankRows: [bankRow({ amount: 800, description: 'SKATTEVERKET', original_description: 'SKATTEVERKET' })],
+      skattekontoRows: [],
+    })
+    expect(out.byCashAccount.get('ca-1')).toBe(800)
+    expect(out.skattekonto).toBe(0)
+  })
+
+  it('counts nothing dated before the account\'s ingående balans', () => {
+    const out = unbookedMovements({
+      ...base,
+      floors: new Map([['1930', '2026-01-01'], ['1630', '2026-01-01']]),
+      bankRows: [bankRow({ date: '2025-12-30', amount: -100 }), skvPayment(7_000, '2025-12-28'), bankRow({ date: '2026-01-02', amount: -20 })],
+      skattekontoRows: [skvRow(-500, '2025-12-12'), skvRow(-60, '2026-01-12')],
+    })
+    expect(out.byCashAccount.get('ca-1')).toBe(-20)
+    expect(out.skattekonto).toBe(-60)
+  })
+
+  it('ignores rows on accounts outside the ledger currency and without a skattekonto', () => {
+    const out = unbookedMovements({
+      ...base,
+      skattekontoAccount: null,
+      bankRows: [bankRow({ cash_account_id: 'ca-eur', amount: -10 }), skvPayment(1_000)],
+      skattekontoRows: [],
+    })
+    expect(out.byCashAccount.has('ca-eur')).toBe(false)
+    expect(out.byCashAccount.get('ca-1')).toBe(-1_000)
+    expect(out.skattekonto).toBe(0)
+  })
+})
+
+describe('drawnUpcomingCharges', () => {
+  it('keeps the upcoming charges due by today, dated by their due day', () => {
+    const rows = [
+      { id: 'a', transaktionsdatum: '2026-03-01', forfallodatum: '2026-03-12', belopp_skatteverket: -900 },
+      { id: 'b', transaktionsdatum: '2026-03-01', forfallodatum: '2026-03-10', belopp_skatteverket: -400 },
+      { id: 'c', transaktionsdatum: '2026-03-09', forfallodatum: null, belopp_skatteverket: -50 },
+    ]
+    expect(drawnUpcomingCharges(rows, '2026-03-10')).toEqual([
+      { id: 'b', transaktionsdatum: '2026-03-10', belopp_skatteverket: -400 },
+      { id: 'c', transaktionsdatum: '2026-03-09', belopp_skatteverket: -50 },
+    ])
+  })
+
+  it('makes a drawn charge and the payment that covers it net to zero on the skattekonto', () => {
+    const drawn = drawnUpcomingCharges([{ id: 'a', transaktionsdatum: '2026-03-01', forfallodatum: '2026-03-12', belopp_skatteverket: -12_000 }], '2026-03-13')
+    const out = unbookedMovements({ ...base, bankRows: [skvPayment(12_000, '2026-03-13')], skattekontoRows: drawn })
+    expect(out.skattekonto).toBe(0)
+  })
+})

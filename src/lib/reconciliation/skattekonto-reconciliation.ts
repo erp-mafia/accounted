@@ -10,7 +10,7 @@ import {
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 import { readSkatteverketConnection, type SkatteverketConnectionState } from '@/lib/skatteverket/connection-state'
 import { loadImportedStornoPairs } from '@/lib/skatteverket/skattekonto-cancelled-entries'
-import { isSkattekontoRowBeforeHistory, whereSkatteverketRow } from '@/lib/skatteverket/skattekonto-open-rows'
+import { isSkattekontoRowBeforeHistory, whereSkatteverketRow, whereSkattekontoRowOpen } from '@/lib/skatteverket/skattekonto-open-rows'
 import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
@@ -1467,4 +1467,46 @@ export async function getSkattekontoReconciliationStatus(
   openLedgerOfStatus.set(result, openLedger)
   plannedHoldsOfStatus.set(result, plannedHolds)
   return result
+}
+
+/** A skattekonto row as Konton's balance including unbooked rows reads it (lib/reconciliation/unbooked-balance.ts). */
+export interface SkattekontoBalanceRow {
+  id: string
+  transaktionsdatum: string
+  forfallodatum: string | null
+  belopp_skatteverket: number | string
+}
+
+/**
+ * The skattekonto rows not booked yet, through `today`: the open rows (skattekonto-open-rows.ts)
+ * and the upcoming charges no verifikat holds (the caller keeps the ones already due). Throws on
+ * a failed read.
+ */
+export async function readUnbookedSkattekontoRows(
+  supabase: SupabaseClient,
+  companyId: string,
+  today: string,
+): Promise<{ open: SkattekontoBalanceRow[]; upcoming: SkattekontoBalanceRow[] }> {
+  const open = await fetchAllRows<SkattekontoBalanceRow>(
+    ({ from, to }) =>
+      whereSkattekontoRowOpen(supabase.from('skattekonto_transactions').select('id, transaktionsdatum, forfallodatum, belopp_skatteverket').eq('company_id', companyId), null)
+        .lte('transaktionsdatum', today)
+        .order('id', { ascending: true })
+        .range(from, to),
+    { dedupeBy: (r) => r.id },
+  )
+  const upcoming = await fetchAllRows<SkattekontoBalanceRow>(
+    ({ from, to }) =>
+      supabase
+        .from('skattekonto_transactions')
+        .select('id, transaktionsdatum, forfallodatum, belopp_skatteverket')
+        .eq('company_id', companyId)
+        .eq('status', 'upcoming')
+        .is('journal_entry_id', null)
+        .eq('is_ignored', false)
+        .order('id', { ascending: true })
+        .range(from, to),
+    { dedupeBy: (r) => r.id },
+  )
+  return { open, upcoming }
 }

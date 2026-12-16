@@ -103,6 +103,7 @@ describe('dashboard reconciliation routes', () => {
       withStatus: false,
       includeManual: true,
       includeArchived: false,
+      includeUnbooked: false,
     })
     expect(rateLimitMock).toHaveBeenCalledWith(expect.objectContaining({ prefix: 'reconciliation:accounts', identifier: 'company-1:user-1' }))
   })

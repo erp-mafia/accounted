@@ -18,7 +18,8 @@ const RATE_LIMIT = { maxRequests: 60, windowMs: 60_000 }
  * The side list of the Avstämning page: every account with an outside truth
  * and its status. Same service function the v1 API and the MCP resource use.
  * ?date_from / ?date_to scope the bank bridge; ?with_status=false skips the
- * per-account status reads when only the list is needed.
+ * per-account status reads when only the list is needed; ?include_unbooked=true
+ * adds each account's balance including its not yet booked rows (Konton).
  */
 export const GET = withRouteContext(
   'reconciliation.accounts.list',
@@ -37,6 +38,7 @@ export const GET = withRouteContext(
       withStatus: searchParams.get('with_status') !== 'false',
       includeManual: searchParams.get('include_manual') !== 'false',
       includeArchived: searchParams.get('include_archived') === 'true',
+      includeUnbooked: searchParams.get('include_unbooked') === 'true',
     })
     return NextResponse.json({ data: { accounts } })
   },

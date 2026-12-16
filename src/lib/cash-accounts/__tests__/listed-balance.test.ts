@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { compareBooked } from '@/components/common/BookedBalanceMark'
-import { listedOrCachedBalance } from '../listed-balance'
+import { balanceLines, listedOrCachedBalance, skattekontoShownBalance } from '../listed-balance'
 
 describe('listedOrCachedBalance', () => {
   it('takes the listed balance over a stale cached one, so a newer inflow is not shown as a match', () => {
@@ -18,5 +18,52 @@ describe('listedOrCachedBalance', () => {
   it('uses the cached balance until the listed entry arrives', () => {
     expect(listedOrCachedBalance(undefined, 100)).toBe(100)
     expect(listedOrCachedBalance(undefined, undefined)).toBeNull()
+  })
+})
+
+describe('skattekontoShownBalance', () => {
+  it('shows a debt paid from the bank but not yet at Skatteverket as paid, naming Skatteverket\'s figure', () => {
+    // Skatteverket still says -500; the payment of 500 left the bank and is not booked yet.
+    expect(skattekontoShownBalance({ balance: -500, booked: 20, withUnbooked: 0 })).toEqual({ shown: 0, skatteverket: -500 })
+  })
+
+  it('names no second figure when both agree', () => {
+    expect(skattekontoShownBalance({ balance: 0, booked: 0, withUnbooked: 0 })).toEqual({ shown: 0, skatteverket: null })
+  })
+
+  it('falls back to Skatteverket\'s balance when the unbooked balance was not read', () => {
+    expect(skattekontoShownBalance({ balance: -500, booked: 20 })).toEqual({ shown: -500, skatteverket: null })
+    expect(skattekontoShownBalance({ balance: -500, booked: 20, withUnbooked: null })).toEqual({ shown: -500, skatteverket: null })
+    expect(skattekontoShownBalance(undefined)).toEqual({ shown: null, skatteverket: null })
+  })
+})
+
+describe('balanceLines', () => {
+  it('says the balance once when booked, own and synced agree', () => {
+    expect(balanceLines(1000, 1000, 1000.001)).toEqual([{ kind: 'same', amount: 1000 }])
+  })
+
+  it('lists all three when any differs', () => {
+    expect(balanceLines(20, -500, 0)).toEqual([
+      { kind: 'booked', amount: 20 },
+      { kind: 'own', amount: -500 },
+      { kind: 'synced', amount: 0 },
+    ])
+  })
+
+  it('leaves synced out when it equals the own balance: nothing is on its way', () => {
+    expect(balanceLines(9923.55, 43110.55, 43110.55)).toEqual([
+      { kind: 'booked', amount: 9923.55 },
+      { kind: 'own', amount: 43110.55 },
+    ])
+  })
+
+  it('keeps synced when there is no own balance to compare with', () => {
+    expect(balanceLines(20, null, 0)).toEqual([{ kind: 'booked', amount: 20 }, { kind: 'synced', amount: 0 }])
+  })
+
+  it('lists only the known ones, and never merges them, when one is missing', () => {
+    expect(balanceLines(1000, 1000, null)).toEqual([{ kind: 'booked', amount: 1000 }, { kind: 'own', amount: 1000 }])
+    expect(balanceLines(null, null, undefined)).toEqual([])
   })
 })

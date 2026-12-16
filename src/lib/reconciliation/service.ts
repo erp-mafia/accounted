@@ -20,6 +20,7 @@ import { getLatestSignoff, getLatestSignoffs } from './signoff-store'
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
 import { supersededTwins } from '@/lib/cash-accounts/twins'
 import { isHeldByBank } from '@/lib/cash-accounts/held-by-bank'
+import { readUnbookedMovements, type UnbookedBalanceTarget } from './unbooked-balance'
 import { getManualReconciliationStatus, listManualAccounts, loadBalanceSheetSnapshot, type BalanceSheetSnapshot } from './manual-reconciliation'
 
 const log = createLogger('reconciliation/service')
@@ -51,6 +52,11 @@ export interface ListAccountsOptions {
   includeManual?: boolean
   /** Also list archived (disabled) bank accounts, marked archived, without status. Default false. */
   includeArchived?: boolean
+  /**
+   * Add balance_with_unbooked (lib/reconciliation/unbooked-balance.ts) to the accounts that
+   * carry a booked balance: Konton's third figure. Off by default (more reads).
+   */
+  includeUnbooked?: boolean
   /** Window for the bank bridge ("i perioden"). Defaults to the calendar year of `today`. */
   windowFrom?: string
   windowTo?: string
@@ -528,7 +534,44 @@ export async function listReconciliationAccounts(
   // beside a SEK one would compare 100 EUR with 1 100 kr).
   const booked = (a: ReconciliationAccount): ReconciliationAccount =>
     books && isLedgerCurrency(a.currency) ? { ...a, booked_balance: books.rows.get(a.account_number)?.closing_balance ?? 0 } : a
-  return [...bankAccounts.map(booked), ...(skattekonto ? [booked(skattekonto)] : []), ...manualAccounts, ...archived.map(booked)]
+  const listed = [...bankAccounts.map(booked), ...(skattekonto ? [booked(skattekonto)] : []), ...archived.map(booked)]
+  const withUnbooked = options.includeUnbooked && books ? await addUnbooked(supabase, companyId, listed, today) : listed
+  // The manual accounts sit between the skattekonto and the archived accounts.
+  const live = bankAccounts.length + (skattekonto ? 1 : 0)
+  return [...withUnbooked.slice(0, live), ...manualAccounts, ...withUnbooked.slice(live)]
+}
+
+/**
+ * Each listed account's booked balance plus what is open on it (lib/reconciliation/unbooked-balance.ts),
+ * as balance_with_unbooked. A failed read leaves the field out: the page then shows two balances, never
+ * a third that misses rows.
+ */
+async function addUnbooked(
+  supabase: SupabaseClient,
+  companyId: string,
+  accounts: ReconciliationAccount[],
+  today: string,
+): Promise<ReconciliationAccount[]> {
+  const targets = accounts.flatMap((a): UnbookedBalanceTarget[] => {
+    if (a.booked_balance == null) return []
+    if (a.account_key === SKATTEKONTO_ACCOUNT_KEY) return [{ cashAccountId: null, ledgerAccount: a.account_number, currency: a.currency }]
+    const key = parseAccountKey(a.account_key)
+    return key?.kind === 'bank' ? [{ cashAccountId: key.cashAccountId, ledgerAccount: a.account_number, currency: a.currency }] : []
+  })
+  if (targets.length === 0) return accounts
+  try {
+    const moved = await readUnbookedMovements(supabase, companyId, targets, today)
+    return accounts.map((a) => {
+      if (a.booked_balance == null) return a
+      const key = parseAccountKey(a.account_key)
+      const delta =
+        a.account_key === SKATTEKONTO_ACCOUNT_KEY ? moved.skattekonto : key?.kind === 'bank' ? (moved.byCashAccount.get(key.cashAccountId) ?? 0) : null
+      return delta == null ? a : { ...a, balance_with_unbooked: roundOre(a.booked_balance + delta) }
+    })
+  } catch (err) {
+    log.warn('unbooked balances failed', { companyId, error: err instanceof Error ? err.message : String(err) })
+    return accounts
+  }
 }
 
 export interface GetAccountStatusOptions {

@@ -46,7 +46,7 @@ import { isOpenSkattekontoRow, skattekontoRowsInBooks } from '@/lib/skatteverket
 import { bookSkattekontoRows, splitSkattekontoBulk } from '@/lib/skatteverket/skattekonto-bulk-book'
 import { CategoryPopover } from '@/components/transactions/CategoryPopover'
 import { compareBooked } from '@/components/common/BookedBalanceMark'
-import { listedOrCachedBalance, type ListedBalance } from '@/lib/cash-accounts/listed-balance'
+import { balanceLines as sourceBalanceLines, listedOrCachedBalance, skattekontoShownBalance, type ListedBalance } from '@/lib/cash-accounts/listed-balance'
 import { onBankSyncUpdated } from '@/lib/transactions/bank-sync-signal'
 import { cashAccountKontoLabel, cashAccountLogoUrl } from '@/lib/cash-accounts/labels'
 import type { RowProposal } from '@/components/transactions/TransactionInboxCard'
@@ -305,16 +305,17 @@ function isSkvSelectable(row: SkattekontoTransactionWithSuggestion): boolean {
 
 /** account_key → its balance and booked balance from the Konton list (no status, no manual accounts). */
 /** The balances Konton lists, and the books beside them: revalidated after any ledger change here. */
-const LISTED_BALANCES_KEY = '/api/reconciliation/accounts?with_status=false&include_manual=false'
+const LISTED_BALANCES_KEY = '/api/reconciliation/accounts?with_status=false&include_manual=false&include_unbooked=true'
 const refreshListedBalances = () => void globalMutate(LISTED_BALANCES_KEY)
 
 async function fetchListedBalances(url: string): Promise<Map<string, ListedBalance>> {
   const res = await fetch(url)
   if (!res.ok) throw new Error(`${url} ${res.status}`)
-  const json = (await res.json()) as { data?: { accounts?: Array<{ account_key: string; balance?: number | null; booked_balance?: number | null }> } }
+  const json = (await res.json()) as { data?: { accounts?: Array<{ account_key: string; balance?: number | null; booked_balance?: number | null; balance_with_unbooked?: number | null }> } }
   return new Map((json.data?.accounts ?? []).map((a) => [a.account_key, {
     balance: a.balance == null ? null : Number(a.balance),
     booked: a.booked_balance == null ? null : Number(a.booked_balance),
+    withUnbooked: a.balance_with_unbooked == null ? null : Number(a.balance_with_unbooked),
   }]))
 }
 
@@ -1017,6 +1018,13 @@ export default function TransactionsPage() {
     return booked.reduce<number>((sum, b) => sum + (b ?? 0), 0)
   }, [sekBalances, listedBalances])
 
+  // The same accounts with everything synced but not booked yet: only when every one of them has it.
+  const totalSyncedBalance = useMemo(() => {
+    const synced = sekBalances.map((a) => listedBalances?.get(`bank:${a.id}`)?.withUnbooked ?? null)
+    if (sekBalances.length === 0 || synced.some((b) => b == null)) return null
+    return synced.reduce<number>((sum, b) => sum + (b ?? 0), 0)
+  }, [sekBalances, listedBalances])
+
   // The picker is shared by both view modes (convention 8), so 'bank:other'
   // must surface when EITHER dataset holds unassigned rows: history can hold
   // older null-account rows after every pending row got assigned.
@@ -1033,12 +1041,25 @@ export default function TransactionsPage() {
     // attn line only renders under this source, so dropping the option would
     // hide the reconnect path exactly when it applies.
     const showSkvSource = skvRows.length > 0 || skvNeedsReconnect
+    // Each account's three balances, one per line, or one "Saldo" line when they agree
+    // (definitions in the page's help).
+    const balanceLines = (
+      booked: number | null | undefined,
+      own: { key: 'source_line_bank' | 'source_line_skatteverket'; amount: number | null | undefined },
+      synced: number | null | undefined,
+      currency?: string,
+    ): string[] | undefined => {
+      const key = { booked: 'source_line_booked', own: own.key, synced: 'source_line_synced', same: 'source_line_same' } as const
+      const lines = sourceBalanceLines(booked, own.amount, synced).map((line) => t(key[line.kind], { amount: formatCurrency(line.amount, currency) }))
+      return lines.length > 0 ? lines : undefined
+    }
     const items: ContextPickerItem[] = [
       {
         id: 'all',
         label: t('source_all_label'),
         annotation: totalSourceBalance != null ? formatCurrency(totalSourceBalance) : undefined,
         booked: compareBooked(totalSourceBalance, totalBookedBalance, (n) => formatCurrency(n)),
+        lines: balanceLines(totalBookedBalance, { key: 'source_line_bank', amount: totalSourceBalance }, totalSyncedBalance),
       },
     ]
     for (const account of cashAccounts) {
@@ -1048,6 +1069,14 @@ export default function TransactionsPage() {
         // An archived account's last bank balance is history, not a balance: none shown.
         annotation: account.enabled && balanceOf(account) != null ? formatCurrency(balanceOf(account) ?? 0, account.currency) : undefined,
         booked: account.enabled ? compareBooked(balanceOf(account), listedBalances?.get(`bank:${account.id}`)?.booked, (n) => formatCurrency(n, account.currency)) : undefined,
+        lines: account.enabled
+          ? balanceLines(
+            listedBalances?.get(`bank:${account.id}`)?.booked,
+            { key: 'source_line_bank', amount: balanceOf(account) },
+            listedBalances?.get(`bank:${account.id}`)?.withUnbooked,
+            account.currency,
+          )
+          : undefined,
       })
     }
     if (cashAccounts.length === 0 && showSkvSource) {
@@ -1058,15 +1087,19 @@ export default function TransactionsPage() {
     }
     if (showSkvSource) {
       const skv = listedBalances?.get('skattekonto')
+      // Skatteverket's balance lags a payment already made from the bank: the chip shows the
+      // synced balance (unbooked transactions included), so a paid debt reads as paid.
+      const { shown } = skattekontoShownBalance(skv)
       items.push({
         id: 'skatteverket',
         label: t('source_skatteverket_label'),
-        annotation: skv?.balance != null ? formatCurrency(skv.balance) : undefined,
-        booked: compareBooked(skv?.balance, skv?.booked, (n) => formatCurrency(n)),
+        annotation: shown != null ? formatCurrency(shown) : undefined,
+        lines: balanceLines(skv?.booked, { key: 'source_line_skatteverket', amount: skv?.balance }, skv?.withUnbooked),
+        booked: compareBooked(shown, skv?.booked, (n) => formatCurrency(n)),
       })
     }
     return items
-  }, [cashAccounts, hasUnassignedBankRows, skvNeedsReconnect, skvRows.length, t, totalSourceBalance, totalBookedBalance, balanceOf, listedBalances])
+  }, [cashAccounts, hasUnassignedBankRows, skvNeedsReconnect, skvRows.length, t, totalSourceBalance, totalBookedBalance, totalSyncedBalance, balanceOf, listedBalances])
 
   // What the page actually filters by. A narrowed filter whose source is not
   // (yet) among the items, because cash accounts / skv rows / transactions
@@ -4867,7 +4900,10 @@ export default function TransactionsPage() {
         />
         {/* V7 toolbar order: view segments, then the source filter, then the
             search at the right end (one width on every list). */}
+        {/* On a phone the picker has a row of its own too: beside the tabs it fitted or not
+            depending on the picked account's name and balance, and the list jumped by a row. */}
         {sourceItems.length > 1 && (
+          <div className="max-sm:basis-full">
           <ContextPicker
             value={effectiveSourceFilter}
             onChange={(id) => handleSourceFilterChange(id as SourceFilter)}
@@ -4881,17 +4917,22 @@ export default function TransactionsPage() {
             })()}
             items={sourceItems}
           />
+          </div>
         )}
         {/* Quiet cue that a scope change is reconciling behind the rendered
             list (the list itself never swaps to a skeleton for it). */}
         {isScopeRefreshing && (
+          // Not on a phone: there the picker and the search fill their rows, so the spinner
+          // would get a row of its own and move the list while it shows.
           <SpinnerIcon
-            className="h-3.5 w-3.5 animate-spin text-muted-foreground"
+            className="h-3.5 w-3.5 animate-spin text-muted-foreground max-sm:hidden"
             aria-label={t('refreshing')}
           />
         )}
+        {/* On a phone the search has a row of its own: beside the source picker it wrapped or
+            not depending on the picked account's name, and the list jumped by a row. */}
         <ToolbarSearch
-          containerClassName={TOOLBAR_SEARCH_END_CLASS}
+          containerClassName={cn(TOOLBAR_SEARCH_END_CLASS, 'basis-full sm:basis-auto')}
           placeholder="Sök transaktioner…"
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
