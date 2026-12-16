@@ -68,9 +68,10 @@ const TSC_EXE = path.join(
  * Type-checker workers. The same number everywhere: a different count can, in
  * rare cases, change which of two equivalent errors is reported, and the
  * baseline counts errors per file. More workers finish sooner and hold more
- * memory.
+ * memory. One, since two reached 15.0 GB on CI's 16 GB runner (2026-12-16) and
+ * a change a little larger than usual took the runner down mid-check.
  */
-const CHECKERS = 2
+const CHECKERS = 1
 
 /**
  * The compiler is a Go program, and Go grows its heap to about twice the live
