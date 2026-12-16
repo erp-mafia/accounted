@@ -162,6 +162,17 @@ describe('expense claim attest: the decisions', () => {
     const { rows } = await getPool().query('SELECT 1 FROM public.expense_claim_attestations WHERE expense_claim_id = $1', [claim])
     expect(rows).toEqual([])
   })
+
+  it('go with a claim a member deletes, though no session may delete a decision', async () => {
+    const { userId, companyId } = await seedCompany()
+    const claim = await insertClaim(companyId, userId)
+    await insertDecision(companyId, claim, userId)
+    expect(
+      await failure(() => withUserContext(userId, (client) => client.query('DELETE FROM public.expense_claims WHERE id = $1', [claim]))),
+    ).toBeNull()
+    const { rows } = await getPool().query('SELECT 1 FROM public.expense_claim_attestations WHERE expense_claim_id = $1', [claim])
+    expect(rows).toEqual([])
+  })
 })
 
 describe('expense claim attest: the grants', () => {
@@ -178,6 +189,16 @@ describe('expense claim attest: the grants', () => {
     expect(await held('anon')).toEqual([])
     expect(await held('authenticated')).toEqual(['SELECT'])
     expect(await held('service_role')).toEqual(['INSERT', 'SELECT'])
+  })
+
+  it('let no API role call the two guards: they only run as triggers', async () => {
+    const { rows } = await getPool().query<{ fn: string; role: string; may: boolean }>(
+      `SELECT fn, role, has_function_privilege(role, fn, 'EXECUTE') AS may
+         FROM unnest(ARRAY['public.guard_expense_claim_attest_facts()', 'public.guard_salary_line_expense_claim_link()']) AS fn,
+              unnest(ARRAY['anon', 'authenticated', 'service_role']) AS role`,
+    )
+    expect(rows).toHaveLength(6)
+    expect(rows.filter((r) => r.may)).toEqual([])
   })
 })
 
@@ -253,6 +274,22 @@ describe('expense claim attest: the facts the attest reads from a claim', () => 
     expect(await change('amount_sek', 9999)).toBe('42501')
     expect(await change('amount_sek', 2500)).toBeNull()
     expect(await change('description', 'PG claim, renamed')).toBeNull()
+  })
+
+  it('never move to another company from a session, a company the person is also a member of included', async () => {
+    const { userId, companyId } = await seedCompany()
+    const other = await seedCompany()
+    await insertCompanyMember({ companyId: other.companyId, userId, role: 'member' })
+    const claim = await insertClaim(companyId, userId)
+    const message = await withUserContext(userId, (client) =>
+      client.query('UPDATE public.expense_claims SET company_id = $2 WHERE id = $1', [claim, other.companyId]),
+    ).then(
+      () => null,
+      (error: { message?: string }) => error.message ?? 'unknown',
+    )
+    expect(message).toContain('ändras inte efter registreringen')
+    const { rows } = await getPool().query('SELECT company_id FROM public.expense_claims WHERE id = $1', [claim])
+    expect(rows).toEqual([{ company_id: companyId }])
   })
 
   it('stay open to the service role', async () => {
@@ -345,8 +382,13 @@ describe('expense claim attest: a claim on a payslip line', () => {
     expect(await onLinked('description', 'Utlägg: Kabel, ändrad')).toBeNull()
     expect(await onLinked('source_expense_claim_id', second)).toBe('42501')
 
-    // With the switch off, nothing changes for a session.
-    await getPool().query('UPDATE public.company_attest_policies SET expense_claims = false WHERE company_id = $1', [w.companyId])
+    // With the policy off, the switch alone holds nothing back.
+    await getPool().query('UPDATE public.company_attest_policies SET enabled = false WHERE company_id = $1', [w.companyId])
     expect(await asSession(second)).toBeNull()
+
+    // With the switch off, nothing changes for a session.
+    const third = await w.claim()
+    await getPool().query('UPDATE public.company_attest_policies SET enabled = true, expense_claims = false WHERE company_id = $1', [w.companyId])
+    expect(await asSession(third)).toBeNull()
   })
 })
