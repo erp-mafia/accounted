@@ -16812,7 +16812,7 @@
     },
     "register_employees": {
       "upload_title": "Upload a file of employees",
-      "upload_description": "Upload an Excel or CSV file with the employee register from your previous payroll system. Each row needs a name, a personal identity number, an employment start date, a salary and the municipality of registration. Without a tax table in the file, it is looked up from the municipality.",
+      "upload_description": "Upload an Excel or CSV file with the employee register from your previous payroll system, or the PAXml file from Fortnox Lön. Each row needs a name, a personal identity number, an employment start date, a salary and the municipality of registration. Without a municipality in the file, you pick it on the row, and a missing tax table is looked up from the municipality.",
       "upload_hint": "Common columns are recognised automatically, e.g. \"Förnamn\", \"Efternamn\", \"Personnummer\", \"Anställningsnummer\", \"Anställningsdatum\", \"Månadslön\", \"Skattetabell\", \"Clearingnummer\", \"Kontonummer\". With \"Brytdatum\" and \"Ingående bruttolön\", \"Ingående skatt\" or \"Kvarvarande semesterdagar\", opening balances are saved too.",
       "result_success_title": "Employees imported",
       "result_fail_title": "The import failed",
@@ -16823,6 +16823,7 @@
       "field_personnummer": "Personal identity number",
       "field_employee_number": "Employee number",
       "field_employment_start": "Employment start",
+      "field_employment_end": "Employment end",
       "field_employment_degree": "Employment rate",
       "field_personnel_category": "Personnel category",
       "field_salary_type": "Pay form",
@@ -16853,6 +16854,7 @@
       "col_employee_number": "Emp. no.",
       "col_salary": "Pay",
       "col_tax": "Tax",
+      "col_kommun": "Municipality",
       "salary_monthly": "SEK {amount}/month",
       "salary_hourly": "SEK {amount}/hour",
       "tax_table_column": "Table {table}, col. {column}"
@@ -19559,7 +19561,8 @@
     "employees_no_rows": "No employees were found in the file. Check that the name and personal identity number columns are the right ones.",
     "employees_kommun_unmapped": "{count, plural, one {# row has} other {# rows have}} a municipality but no tax table, and the municipality could not be matched to the Swedish Tax Agency's tables. Set the tax table on the employee after the import.",
     "employees_opening_balances_detected": "Opening balances are given for {count, plural, one {# employee} other {# employees}} and are saved with the import.",
-    "employees_opening_balances_set": "Opening balances were saved for {count, plural, one {# employee} other {# employees}}."
+    "employees_opening_balances_set": "Opening balances were saved for {count, plural, one {# employee} other {# employees}}.",
+    "employees_paxml_ended": "{count, plural, one {# employee} other {# employees}} in the file have left and are not imported."
   },
   "import_review": {
     "columns_all_imported": "All {total} columns in the file are imported.",
