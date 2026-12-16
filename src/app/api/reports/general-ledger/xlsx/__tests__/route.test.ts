@@ -123,6 +123,32 @@ describe('GET /api/reports/general-ledger/xlsx', () => {
     expect(findCalls('dimensions', 'eq')).toContainEqual(['company_id', 'company-1'])
   })
 
+  it.each([undefined, 'false', 'true'])('passes include_inactive=%s on to the ledger, as the screen does', async includeInactive => {
+    enqueue({ data: { company_name: 'Test AB' } })
+    enqueue({ data: PERIOD })
+    const report = ledger()
+    report.accounts.push({
+      ...report.accounts[0],
+      account_number: '1910',
+      opening_balance: 0,
+      closing_balance: 0,
+      lines: [],
+      total_debit: 0,
+      total_credit: 0,
+    })
+    mockGenerate.mockResolvedValue(report)
+
+    const searchParams: Record<string, string> = { period_id: 'period-1' }
+    if (includeInactive !== undefined) searchParams.include_inactive = includeInactive
+    const response = await GET(createMockRequest('/api/reports/general-ledger/xlsx', { searchParams }), noParams)
+
+    expect(response.status).toBe(200)
+    expect(mockGenerate.mock.calls[0][5]?.includeInactive).toBe(includeInactive === 'true' ? true : undefined)
+    // The file holds every account the ledger returned, the inactive one included.
+    const rows = await sheetRows(response)
+    expect(new Set(rows.slice(1).map(row => row[0]))).toEqual(new Set(['3001', '1910']))
+  })
+
   it('leaves the file as it was for a ledger with no tagged line', async () => {
     enqueue({ data: { company_name: 'Test AB' } }) // company_settings
     enqueue({ data: PERIOD }) // fiscal_periods
