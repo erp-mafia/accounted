@@ -32,6 +32,7 @@ import {
   type PaymentsAvailability,
 } from '@/components/payments/payments-client'
 import { VerificationStateText } from '@/components/payments/VerificationStateText'
+import { useDecidesUsageCharge } from '@/components/settings/use-decides-usage-charge'
 import { BuyPaymentPacksDialog, RequestMorePaymentsDialog, usePaymentPacks } from '@/components/payments/BankPaymentsAllowance'
 import { useFormat } from '@/lib/hooks/use-format'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -167,12 +168,13 @@ export function BankPaymentsSettingsContent() {
   const usageMonth = usage ? new Date(`${usage.period}-15T12:00:00Z`).toLocaleDateString(locale, { month: 'long' }) : ''
   // The cap is hard: at it, no bank payment goes out this month until it is raised.
   // While extra payments are billed it is the safety ceiling, not what is included.
+  const { decidesBankPayments } = useDecidesUsageCharge(usage?.byra_name)
   const capReached = usage !== null && usage.payments_sent >= (usage.cap_payments ?? usage.included_payments)
   // More than what is included on offer and not open yet: the way on is to open it, at the price the dialog states.
   const offered = usage?.extra_offered === true && !usage.billed_above_included
   // An owner where packs are sold buys more; everyone else asks for more.
   const canBuy = !offered && packs?.can_buy === true
-  const moreLabel = offered ? t('open_more') : canBuy ? t('buy_more') : t('request_more')
+  const moreLabel = offered && decidesBankPayments ? t('open_more') : canBuy ? t('buy_more') : t('request_more')
   const askOrBuy = () => (canBuy ? setBuying(true) : setRequesting(true))
   const checkedAtText = checkedAt
     ? t('checked_at', { time: checkedAt.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) })
@@ -290,7 +292,7 @@ export function BankPaymentsSettingsContent() {
           {requesting && (
             <RequestMorePaymentsDialog
               included={usage?.included_payments ?? null}
-              offer={offered ? { unitPriceOre: usage?.unit_price_ore ?? 0 } : null}
+              offer={offered ? { unitPriceOre: usage?.unit_price_ore ?? 0, byraName: usage?.byra_name } : null}
               onOpenChange={setRequesting}
               onOpened={(next) => {
                 if (next) setUsage(next)

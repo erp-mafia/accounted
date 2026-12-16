@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { AttnLine } from '@/components/ui/attn-line'
+import { useDecidesUsageCharge } from '@/components/settings/use-decides-usage-charge'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useFormat } from '@/lib/hooks/use-format'
 import { formatCurrency } from '@/lib/utils'
@@ -33,8 +34,10 @@ export function usageMonthName(period: string, locale: string): string {
 /**
  * Fler betalningar. With `offer` (the company has a payer and the charge is
  * not open): the dialog states what each payment above what is included
- * costs, and the click opens the charge at once (the server checks the payer
- * again); `onOpened` hears the month's usage after it. Without: how many
+ * costs, and the click turns the charge on (the server checks the payer
+ * again); the dialog closes and `onOpened` hears the month's usage after it.
+ * Where a byrå pays, a client's own person sends the question to the byrå
+ * instead. Without: how many
  * payments a month the company needs and an optional message, mailed to
  * support for an operator to answer; the dialog then thanks the person.
  */
@@ -46,7 +49,7 @@ export function RequestMorePaymentsDialog({
 }: {
   included?: number | null
   /** The price of a payment above what is included, when the company may open the charge itself. */
-  offer?: { unitPriceOre: number } | null
+  offer?: { unitPriceOre: number; byraName?: string | null } | null
   onOpenChange: (open: boolean) => void
   onOpened?: (usage: BankPaymentsUsage | null) => void
 }) {
@@ -56,7 +59,9 @@ export function RequestMorePaymentsDialog({
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [done, setDone] = useState<'opened' | 'asked' | null>(null)
+  const [asked, setAsked] = useState<'deciders' | 'support' | null>(null)
+  const byraName = offer?.byraName ?? null
+  const { decidesBankPayments: decides } = useDecidesUsageCharge(byraName)
 
   const number = Number(wanted)
   const valid = offer !== null || (/^\d+$/.test(wanted.trim()) && number >= 1 && number <= 10000)
@@ -71,10 +76,10 @@ export function RequestMorePaymentsDialog({
         offer ? { monthlyPaymentsWanted: null, message: null } : { monthlyPaymentsWanted: number, message: message.trim() || null },
       )
       if (result.opened) {
-        setDone('opened')
+        onOpenChange(false)
         onOpened?.(result.usage ?? null)
       } else {
-        setDone('asked')
+        setAsked(result.asked ?? 'support')
       }
     } catch (err) {
       const body = err instanceof PaymentsClientError ? err.body : null
@@ -84,8 +89,12 @@ export function RequestMorePaymentsDialog({
     }
   }
 
-  const description = offer
-    ? t('open_description', { included: included ?? 0, price: price ?? '' })
+  const description = asked
+    ? asked === 'deciders' && byraName
+      ? t('asked_byra', { byra: byraName })
+      : t('thanks')
+    : offer
+    ? `${t('open_description', { included: included ?? 0, price: price ?? '' })} ${decides || !byraName ? t('off_anytime') : t('byra_decides', { byra: byraName })}`
     : typeof included === 'number'
       ? t('description', { included })
       : t('description_plain')
@@ -97,13 +106,10 @@ export function RequestMorePaymentsDialog({
           <DialogTitle>{offer ? t('open_title') : t('title')}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        {done ? (
-          <div className="space-y-4">
-            <p className="text-[13px] leading-relaxed">{done === 'opened' ? t('opened', { included: included ?? 0, price: price ?? '' }) : t('thanks')}</p>
-            <DialogFooter>
-              <Button onClick={() => onOpenChange(false)}>{t('close')}</Button>
-            </DialogFooter>
-          </div>
+        {asked ? (
+          <DialogFooter>
+            <Button onClick={() => onOpenChange(false)}>{t('close')}</Button>
+          </DialogFooter>
         ) : (
           <form
             className="space-y-4"
@@ -138,7 +144,7 @@ export function RequestMorePaymentsDialog({
                 {t('cancel')}
               </Button>
               <Button type="submit" loading={busy} disabled={busy || !valid}>
-                {offer ? t('open_confirm', { price: price ?? '' }) : t('send')}
+                {offer && decides ? t('open_confirm') : t('send')}
               </Button>
             </DialogFooter>
           </form>
@@ -367,6 +373,8 @@ export function BankPaymentsAllowanceLine({ usage, count, refusal = null, canReq
   // The subscription is started and waits for its first charge: more opens then, and there is nothing to do now.
   const startingSubscription = refusal ? refusal.subscription_starting : usage?.subscription_starting === true
   const unitPriceOre = refusal?.unit_price_ore ?? usage?.unit_price_ore ?? 0
+  const byraName = refusal?.byra_name ?? usage?.byra_name ?? null
+  const { decidesBankPayments: decides } = useDecidesUsageCharge(byraName)
   const { view: packs } = usePaymentPacks(canRequest && over && !acceptable && !needsSubscription && !startingSubscription)
   const buyable = packs !== null && packs !== 'failed' && packs.can_buy ? packs : null
   // No action until the offer is known, so the link does not change under the cursor.
@@ -374,7 +382,7 @@ export function BankPaymentsAllowanceLine({ usage, count, refusal = null, canReq
     !canRequest || startingSubscription
       ? undefined
       : acceptable
-        ? { label: t('open_more'), onClick: () => setRequesting(true) }
+        ? { label: t(decides ? 'open_more' : 'request_more'), onClick: () => setRequesting(true) }
         : needsSubscription
           ? { label: t('start_subscription'), href: '/settings/billing' }
           : packs === null
@@ -394,7 +402,7 @@ export function BankPaymentsAllowanceLine({ usage, count, refusal = null, canReq
     ) : requesting ? (
       <RequestMorePaymentsDialog
         included={refusal?.included ?? usage?.included_payments ?? null}
-        offer={acceptable ? { unitPriceOre } : null}
+        offer={acceptable ? { unitPriceOre, byraName } : null}
         onOpenChange={setRequesting}
         onOpened={onOpened}
       />

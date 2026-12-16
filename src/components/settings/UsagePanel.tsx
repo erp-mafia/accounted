@@ -1,17 +1,18 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { RequestMorePaymentsDialog } from '@/components/payments/BankPaymentsAllowance'
 import { SettingsGroup, SettingsRow, SettingsRowEnd, SettingsRowNote } from '@/components/settings/SettingsRows'
 import { UsageLimitDialog } from '@/components/settings/UsageLimitDialog'
+import { useDecidesUsageCharge } from '@/components/settings/use-decides-usage-charge'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useCompany } from '@/contexts/CompanyContext'
-import { useFormat } from '@/lib/hooks/use-format'
+import { Switch } from '@/components/ui/switch'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatCurrency } from '@/lib/utils'
 import type { CompanyUsage, CompanyUsageLine } from '@/lib/usage/summary'
 
@@ -23,10 +24,10 @@ import type { CompanyUsage, CompanyUsageLine } from '@/lib/usage/summary'
  * for a service that is billed: on offer (USAGE_BILLING_KINDS) and open for
  * the company.
  *
- * Below the table, each service on offer has its row: it stops at what is
- * included until an owner or an admin opens the charge there, at the price
- * the row and its dialog state; any other member asks from the same row.
- * The charge then holds month after month.
+ * Below the table, each service on offer has its row with a switch: off, it
+ * stops at what is included; on, what goes above costs the price the row
+ * states. Turning it on asks first (UsageLimitDialog), turning it off does
+ * not. Somebody who does not decide about it asks from the same row.
  */
 export function UsagePanel() {
   const t = useTranslations('settings_billing')
@@ -39,7 +40,6 @@ export function UsagePanel() {
     let active = true
     async function load() {
       setFailed(false)
-      setUsage(null)
       try {
         const res = await fetch('/api/billing/usage')
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -121,7 +121,8 @@ export function UsagePanel() {
               line={line}
               paying={usage.paying}
               starting={usage.subscription_starting === true}
-              onOpened={() => setReloadKey((k) => k + 1)}
+              byraName={usage.byra_name}
+              onChanged={() => setReloadKey((k) => k + 1)}
             />
           ))}
         </SettingsGroup>
@@ -131,65 +132,98 @@ export function UsagePanel() {
 }
 
 /**
- * One service on offer: stopping at what is included, or open at its price
- * since a date. Nobody paying for the company (a trial) stops it at what is
- * included, and the row says so instead: that a subscription is needed, or
- * that more opens once the subscription started during the trial has its
- * first charge. For an owner or an admin the button opens a small dialog
- * that states the price, and its one button opens the charge at once. Any
- * other member is told who opens it, and the button asks (the request is
- * mailed to support). Bank payments have their own dialog and their own
- * rule for who opens (lib/payments/allowance.ts).
+ * One service on offer: what is included, the price above it, and the switch
+ * for somebody who decides about it (useDecidesUsageCharge); anyone else
+ * asks them. Nobody paying for the company (a trial) stops it at what is
+ * included, and the row says what it takes instead. Bank payments have their
+ * own dialog (lib/payments/allowance.ts).
  */
-function UsageChargeRow({ line, paying, starting, onOpened }: { line: CompanyUsageLine; paying: boolean; starting: boolean; onOpened: () => void }) {
+function UsageChargeRow({
+  line,
+  paying,
+  starting,
+  byraName,
+  onChanged,
+}: {
+  line: CompanyUsageLine
+  paying: boolean
+  starting: boolean
+  byraName: string | null
+  onChanged: () => void
+}) {
   const t = useTranslations('settings_billing')
-  const { role } = useCompany()
+  const locale = useLocale() as ErrorLocale
   const { canWrite, lockedTitle } = useViewerLock()
-  const { formatDateLong } = useFormat()
+  const { decides, decidesBankPayments } = useDecidesUsageCharge(byraName)
   const [opening, setOpening] = useState(false)
+  const [closing, setClosing] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const id = useId()
   const price = formatCurrency((line.unit_price_ore ?? 0) / 100)
-  const offered = paying && !line.accepted && role !== null
-  // Accepting a price for the company is an owner's or an admin's (the server holds the same rule); bank payments keep their own.
-  const opens = line.kind === 'bank_payment' || role === 'owner' || role === 'admin'
+  const mayDecide = line.kind === 'bank_payment' ? decidesBankPayments : decides
   // A kind included once stops at its amount in all, not at what this month has left of it.
   const included = line.included_once ?? line.included ?? 0
+  const note = t('usage_charge_price', { included, price, monthly: line.included_once === null ? 'yes' : 'no' })
+
+  async function turnOff() {
+    setClosing(true)
+    setError(null)
+    try {
+      const res = await fetch(`/api/billing/usage/charges?kind=${line.kind}`, { method: 'DELETE' })
+      if (res.ok) onChanged()
+      else setError(getErrorMessage(await res.json().catch(() => null), { locale, fallback: t('usage_charge_off_failed') }))
+    } catch {
+      setError(t('usage_charge_off_failed'))
+    } finally {
+      setClosing(false)
+    }
+  }
 
   return (
-    <SettingsRow label={t(`usage_kind_${line.kind}`)}>
+    <SettingsRow label={t(`usage_kind_${line.kind}`)} htmlFor={paying && mayDecide ? id : undefined}>
       <SettingsRowNote className="tabular-nums">
-        {!paying
-          ? starting
-            ? t('usage_charge_subscription_starting', { included, price })
-            : t('usage_charge_needs_subscription', { included, price })
-          : line.accepted && line.accepted_at
-            ? t('usage_charge_on', { price, included, date: formatDateLong(line.accepted_at) })
-            : opens
-              ? t('usage_charge_off', { included, price })
-              : t('usage_charge_off_ask', { included, price })}
+        {note}
+        {!paying && ` ${t(starting ? 'usage_charge_subscription_starting' : 'usage_charge_needs_subscription')}`}
       </SettingsRowNote>
-      {offered && (
+      {paying && mayDecide && (
+        <Switch
+          id={id}
+          checked={line.accepted}
+          onCheckedChange={(next) => (next ? setOpening(true) : void turnOff())}
+          disabled={!canWrite || closing || (line.accepted && !line.closable)}
+          title={lockedTitle}
+        />
+      )}
+      {paying && !mayDecide && (
         <SettingsRowEnd>
-          <Button variant="outline" onClick={() => setOpening(true)} disabled={!canWrite} title={lockedTitle}>
-            {opens ? t('usage_charge_open', { included }) : t('usage_charge_ask', { included })}
-          </Button>
+          {line.accepted ? (
+            <span className="text-muted-foreground">{t('usage_charge_is_on')}</span>
+          ) : (
+            <Button variant="outline" onClick={() => setOpening(true)} disabled={!canWrite} title={lockedTitle}>
+              {t('usage_charge_ask')}
+            </Button>
+          )}
         </SettingsRowEnd>
       )}
+      {error && <AttnLine className="basis-full">{error}</AttnLine>}
       {opening &&
         (line.kind === 'bank_payment' ? (
-          <RequestMorePaymentsDialog included={line.included} offer={{ unitPriceOre: line.unit_price_ore ?? 0 }} onOpenChange={setOpening} onOpened={onOpened} />
+          <RequestMorePaymentsDialog
+            included={line.included}
+            offer={{ unitPriceOre: line.unit_price_ore ?? 0, byraName }}
+            onOpenChange={setOpening}
+            onOpened={onChanged}
+          />
         ) : (
           <UsageLimitDialog
             kind={line.kind}
             included={included}
             unitPriceOre={line.unit_price_ore ?? 0}
+            byraName={byraName}
             reached={false}
             open={opening}
             onOpenChange={setOpening}
-            // The panel reads the usage again and the row shows the charge open, with its date: that is the confirmation.
-            onOpened={() => {
-              setOpening(false)
-              onOpened()
-            }}
+            onOpened={onChanged}
           />
         ))}
     </SettingsRow>

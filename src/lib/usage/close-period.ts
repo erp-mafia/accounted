@@ -54,7 +54,7 @@ import type { Logger } from '@/lib/logger'
 import { swedishMonthName } from '@/lib/payments/allowance'
 import { allowanceOf, currentUsagePeriod, isUsagePeriod, usagePeriodBounds } from '@/lib/payments/usage'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { consentCovers, readOpenConsentsByCompany, type UsageConsent } from './consent'
+import { consentCovers, readConsentsDuring, type UsageConsent } from './consent'
 import { countUsageByCompany } from './counters'
 import { formatOre, includedThisMonth, unitPriceOreFor, USAGE_INVOICE_LABELS, USAGE_KINDS, USAGE_PRICES, usageLine, type UsageKind, type UsageLine } from './kinds'
 import { readAgreementCovered, readByraAgreements, subscriptionPays, subscriptionStarting, type ByraCover, type ByraSubscription } from './paying'
@@ -103,6 +103,7 @@ interface CompanyContext {
   bankPaymentsIncluded: number
   /** The company's Peppol is part of its plan, for its price (unitPriceOreFor). */
   peppolInPlan: boolean
+  /** The charges that were open at some time in the month. */
   consents: Map<UsageKind, UsageConsent>
   /** The byrå that covers the company, when one does, with its own subscription where it pays for the company there. */
   byra: ByraCover | null
@@ -140,7 +141,7 @@ async function readStatements(service: SupabaseClient, period: string): Promise<
 
 type SubscriptionRow = { company_id: string; status: string | null; stripe_customer_id: string | null; stripe_subscription_id: string | null; plan: string | null }
 
-async function loadCompanyContexts(service: SupabaseClient, companyIds: string[]): Promise<Map<string, CompanyContext>> {
+async function loadCompanyContexts(service: SupabaseClient, companyIds: string[], period: string): Promise<Map<string, CompanyContext>> {
   const [settings, subscriptions, allowances, consents, byras, agreements, peppolRows] = await Promise.all([
     readByCompanies<{ company_id: string; is_sandbox: boolean | null }>(service, 'company_settings', 'company_id, is_sandbox', companyIds),
     readByCompanies<SubscriptionRow>(
@@ -156,7 +157,7 @@ async function loadCompanyContexts(service: SupabaseClient, companyIds: string[]
       '*',
       companyIds,
     ),
-    readOpenConsentsByCompany(service, companyIds),
+    readConsentsDuring(service, companyIds, usagePeriodBounds(period)),
     readByraAgreements(service, companyIds),
     readAgreementCovered(service, companyIds),
     // `*` like readPeppolInPlan: a row read before included_in_plan exists is part of the plan.
@@ -192,19 +193,6 @@ async function loadCompanyContexts(service: SupabaseClient, companyIds: string[]
       ]
     }),
   )
-}
-
-/**
- * The charge as it stood for a month that has ended: the open row when it
- * was accepted before the month ended, else none. The close runs hours into
- * the next month and reads the rows open then, and a kind counted as a state
- * (a live bank account, the Peppol add-on) is counted as it stands at the
- * run: a charge opened in those hours would otherwise bill a month in which
- * the stop still held.
- */
-export function consentOpenIn(consent: UsageConsent | undefined, period: string): UsageConsent | undefined {
-  if (!consent) return undefined
-  return Date.parse(consent.accepted_at) < Date.parse(usagePeriodBounds(period).end) ? consent : undefined
 }
 
 /** Why a line is not billed, or null when it is. */
@@ -389,7 +377,9 @@ async function byraLinesWait(stripe: Stripe, subscription: ByraSubscription, mon
 /**
  * Close a month that has ended: write every company's statements and bill
  * what is above the included amount where the kind is billed, the charge was
- * open for the company before the month ended (consentOpenIn) and someone
+ * open for the company at some time in the month (readConsentsDuring: a
+ * charge opened in the hours before this run never bills the month before,
+ * and one turned off in the month still bills what was used) and someone
  * pays: its own active subscription (Stripe lines), its byrå's own
  * subscription where the byrå pays for the company there and the lines can
  * wait for its next invoice (Stripe lines on the byrå's subscription, named
@@ -417,7 +407,7 @@ export async function closeUsagePeriod(service: SupabaseClient, period: string, 
   const companyIds = [...new Set([...counts.values()].flatMap((byCompany) => [...byCompany.keys()]))].sort()
   if (companyIds.length === 0) return result
 
-  const [contexts, existingRows] = await Promise.all([loadCompanyContexts(service, companyIds), readStatements(service, period)])
+  const [contexts, existingRows] = await Promise.all([loadCompanyContexts(service, companyIds, period), readStatements(service, period)])
   const existing = new Map(existingRows.map((r) => [`${r.company_id}:${r.kind}`, r.status] as const))
   // How each byrå price renews, as Stripe answered this run (byraLinesWait).
   const byraPriceMonthly = new Map<string, boolean>()
@@ -467,8 +457,7 @@ export async function closeUsagePeriod(service: SupabaseClient, period: string, 
     const toBill: UsageLine[] = []
     const previews: Array<ReturnType<typeof statementRow>> = []
     for (const line of open) {
-      const consent = consentOpenIn(context.consents.get(line.kind), period)
-      const reason = previewReason(line, deps.billed, consentCovers(consent, line.kind, line.unit_price_ore), paying)
+      const reason = previewReason(line, deps.billed, consentCovers(context.consents.get(line.kind), line.kind, line.unit_price_ore), paying)
       if (reason) previews.push(statementRow(companyId, period, line, 'preview', { reason }))
       else toBill.push(line)
     }

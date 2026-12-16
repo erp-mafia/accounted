@@ -7,8 +7,8 @@
  * Fler betalningar; once the charge is open for the company
  * (lib/usage/consent.ts) the cap is the safety ceiling and the allowance is
  * what the month includes. A company with a payer opens the charge itself,
- * at the price the dialog states (requestMoreBankPayments); a company
- * without one asks, and an operator answers.
+ * at the price the dialog states (requestMoreBankPayments), or asks its byrå
+ * when the byrå pays; a company without one asks, and an operator answers.
  *
  * The cap is read where the counter is (usage.ts): the orders that reached
  * the provider this Stockholm month against the company's allowance
@@ -22,7 +22,11 @@ import type { Logger } from '@/lib/logger'
 import { getEmailService } from '@/lib/email/service'
 import { getSupportRecipientEmail } from '@/lib/support'
 import { getBranding } from '@/lib/branding/service'
+import { sendUsageChargeMail, sendUsageChargeReceipt } from '@/lib/usage/charge-mails'
+import { USAGE_CHARGE_TOO_OFTEN_SV, usageChargeTurnedOnTooOften } from '@/lib/usage/consent'
 import { formatOre, USAGE_PRICES } from '@/lib/usage/kinds'
+import { mayDecideUsageCharge, usageChargeContacts } from '@/lib/usage/openers'
+import { readCompanyPayer, type CompanyPayer } from '@/lib/usage/paying'
 import { currentUsagePeriod, getBankPaymentsUsage, readBankPaymentsMonth, type BankPaymentsUsage } from './usage'
 
 type Refusal = Extract<OperationOutcome<never>, { ok: false }>
@@ -47,6 +51,8 @@ export interface BankPaymentsAllowanceDetails {
   subscription_starting: boolean
   /** Öre exkl. moms per payment above `included`. */
   unit_price_ore: number
+  /** The byrå that pays for the company, when one does: its people open the charge (lib/usage/openers.ts). */
+  byra_name?: string
   /** What this month still takes, up to the cap. */
   remaining: number
   /** The payments of this signing. */
@@ -78,7 +84,7 @@ export function allowanceExceededMessage(details: BankPaymentsAllowanceDetails):
   if (details.extra_offered && !details.billed) {
     const head = `Ni har använt ${details.used} av ${details.included} betalningar som ingår i ${month}. Fler kostar ${formatOre(details.unit_price_ore)} st.`
     const where = 'under Inställningar, Kopplingar, Betalningar via banken.'
-    return details.remaining <= 0 ? `${head} Öppna fler ${where}` : `${head} Välj högst ${details.remaining} ${noun}, eller öppna fler ${where}`
+    return details.remaining <= 0 ? `${head} Slå på fler ${where}` : `${head} Välj högst ${details.remaining} ${noun}, eller slå på fler ${where}`
   }
   const head = details.billed
     ? `Ni har skickat ${details.used} betalningar i ${month}, och taket är ${details.cap} i månaden.`
@@ -120,6 +126,7 @@ export async function bankPaymentsAllowanceRefusal(
     subscription_required: month.subscription_required,
     subscription_starting: month.subscription_starting,
     unit_price_ore: USAGE_PRICES.bank_payment.unitPriceOre ?? 0,
+    ...(month.byra_name ? { byra_name: month.byra_name } : {}),
     remaining: Math.max(0, cap - used),
     requested,
   }
@@ -144,6 +151,8 @@ export interface AllowanceRequestCreated {
    * stated. False when the request waits for an operator.
    */
   opened: boolean
+  /** Who was mailed the request when nothing opened: the byrå that pays, or support. */
+  asked?: 'deciders' | 'support'
   /** The month's usage after the charge opened, for the screen that asked; absent when nothing opened. */
   usage?: BankPaymentsUsage
 }
@@ -174,7 +183,9 @@ export async function requestMoreBankPayments(
   now: Date = new Date(),
 ): Promise<OperationOutcome<AllowanceRequestCreated>> {
   const usage = await getBankPaymentsUsage(service, actor.companyId)
-  if (usage.extra_offered && !usage.billed_above_included) return openBankPaymentsCharge(service, actor, input, usage, now)
+  const payer = usage.extra_offered && !usage.billed_above_included ? await readCompanyPayer(service, actor.companyId) : null
+  const decides = payer !== null && (await mayDecideUsageCharge(service, actor, 'bank_payment', payer))
+  if (payer && decides) return openBankPaymentsCharge(service, actor, input, usage, payer, now)
 
   const since = new Date(now.getTime() - ALLOWANCE_REQUEST_WINDOW_MS).toISOString()
   const { data: open, error: openError } = await service
@@ -210,6 +221,23 @@ export async function requestMoreBankPayments(
   if (insertError) throw insertError
   const row = inserted as { id: string; created_at: string }
 
+  // The byrå pays: its people open the charge, not support.
+  const contacts = payer ? await usageChargeContacts(service, actor.companyId, payer) : []
+  if (contacts.length > 0) {
+    const asked = await sendUsageChargeMail(service, {
+      mail: 'ask',
+      kind: 'bank_payment',
+      included: usage.included_payments,
+      unitPriceOre: usage.unit_price_ore,
+      companyId: actor.companyId,
+      actor,
+      recipients: contacts,
+      message: input.message,
+      log: actor.log,
+    })
+    if (asked) return { ok: true, data: { request_id: row.id, created_at: row.created_at, opened: false, asked: 'deciders' }, created: true }
+  }
+
   // Asked, not opened: no payer (a subscription is needed first), or the charge is open and the safety ceiling is reached.
   const footer = 'Höj taket i company_bank_payment_allowances och sätt handled_at på förfrågan.'
   const result = await emailService.sendEmail(allowanceMail(actor, companyRow, usage, input, row.id, footer, 'Fler betalningar'))
@@ -220,7 +248,7 @@ export async function requestMoreBankPayments(
     return { ok: false, code: 'BANK_PAYMENTS_ALLOWANCE_REQUEST_NOT_SENT' }
   }
   actor.log.info('bank payment allowance request sent', { requestId: row.id, messageId: result.messageId })
-  return { ok: true, data: { request_id: row.id, created_at: row.created_at, opened: false }, created: true }
+  return { ok: true, data: { request_id: row.id, created_at: row.created_at, opened: false, asked: 'support' }, created: true }
 }
 
 /**
@@ -229,15 +257,18 @@ export async function requestMoreBankPayments(
  * who clicked. An open row at an older, lower price (one that no longer
  * covers today's) is closed first: one open row per company and kind. The
  * request is stored as handled, together with any earlier one still open,
- * and support gets a notice.
+ * the people who decide about the charge get a receipt, and support gets a
+ * notice.
  */
 async function openBankPaymentsCharge(
   service: SupabaseClient,
   actor: { companyId: string; userId: string; email: string | null; log: Logger },
   input: AllowanceRequestInput,
   usage: BankPaymentsUsage,
+  payer: CompanyPayer,
   now: Date,
 ): Promise<OperationOutcome<AllowanceRequestCreated>> {
+  if (await usageChargeTurnedOnTooOften(service, actor.companyId, 'bank_payment', now)) return { ok: false, code: 'RATE_LIMITED', messageSv: USAGE_CHARGE_TOO_OFTEN_SV }
   const at = now.toISOString()
   const { error: closeError } = await service
     .from('usage_consents')
@@ -277,6 +308,8 @@ async function openBankPaymentsCharge(
   if (insertError) throw insertError
   const row = inserted as { id: string; created_at: string }
   actor.log.info('bank payment charge opened', { requestId: row.id, unitPriceOre: usage.unit_price_ore, included: usage.included_payments })
+
+  await sendUsageChargeReceipt(service, actor, 'on', { kind: 'bank_payment', included: usage.included_payments, unitPriceOre: usage.unit_price_ore }, payer)
 
   // A notice, not a question: the charge is open whatever happens to the mail.
   try {

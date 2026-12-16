@@ -74,6 +74,8 @@ export interface BankPaymentsUsage {
   subscription_required: boolean
   /** Whether more will be offered once the company's subscription, started during the trial, has its first charge (subscriptionStarting). */
   subscription_starting: boolean
+  /** The byrå that pays for the company, when one does: its people open the charge (lib/usage/openers.ts). */
+  byra_name?: string
   /** Öre exkl. moms per payment above included_payments (lib/usage/kinds.ts). */
   unit_price_ore: number
   /** Payments the company may still send this month (0 when the cap is reached). */
@@ -101,6 +103,7 @@ export interface BankPaymentsMonth {
   billed_above_included: boolean
   subscription_required: boolean
   subscription_starting: boolean
+  byra_name?: string
 }
 
 const PERIOD = /^\d{4}-(0[1-9]|1[0-2])$/
@@ -229,6 +232,7 @@ export async function readBankPaymentsMonth(supabase: SupabaseClient, companyId:
     billed_above_included: accepted,
     subscription_required: billed && !offered && !starting,
     subscription_starting: starting,
+    ...(payer?.payer?.kind === 'byra' ? { byra_name: payer.payer.teamName } : {}),
   }
 }
 
@@ -260,6 +264,7 @@ export async function getBankPaymentsUsage(supabase: SupabaseClient, companyId: 
     billed_above_included: month.billed_above_included,
     subscription_required: month.subscription_required,
     subscription_starting: month.subscription_starting,
+    ...(month.byra_name ? { byra_name: month.byra_name } : {}),
     unit_price_ore: USAGE_PRICES.bank_payment.unitPriceOre ?? 0,
     remaining_payments: Math.max(0, month.cap_payments - paymentsSent),
     payments_waiting: waiting,

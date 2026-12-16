@@ -6,10 +6,11 @@
  * company's row is written at that price, today's, and the included amount,
  * accepted by that person (requests.ts; bank payments under Fler
  * betalningar, lib/payments/allowance.ts, with its own rule for who opens).
- * It holds, month after month, until an operator closes it (revoked_at).
+ * It holds, month after month, until the same people turn it off
+ * (requests.ts closeUsageCharge) or an operator closes it (revoked_at).
  * Nothing above the included amount is billed without it, and a month is
- * billed only when the row was accepted before the month ended
- * (close-period.ts).
+ * billed when the charge was open at any time in it (readConsentsDuring):
+ * what was used while it was on is owed after it is turned off.
  *
  * Any other member and a company without a payer ask instead, and an
  * operator opens the charge by hand, as for a request that came through a
@@ -21,11 +22,12 @@
  * An open row covers the price it was given at or lower: a price raised
  * since needs a new row. No agent opens a charge, and no API key does.
  *
- * Imports only the registry, so the payments cap (lib/payments/usage.ts) can
- * read it without a cycle.
+ * Imports the registry and nothing that reads the payments cap, so the cap
+ * (lib/payments/usage.ts) can read it without a cycle.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { isUsageKind, type UsageKind } from './kinds'
 
 export interface UsageConsent {
@@ -55,7 +57,7 @@ export async function readOpenConsents(db: SupabaseClient, companyId: string): P
   return new Map(rowsOf(data).map((row) => [row.kind, row]))
 }
 
-/** Open acceptances for many companies (the monthly statements), by company. */
+/** Open acceptances for many companies, by company. */
 export async function readOpenConsentsByCompany(db: SupabaseClient, companyIds: string[]): Promise<Map<string, Map<UsageKind, UsageConsent>>> {
   const out = new Map<string, Map<UsageKind, UsageConsent>>()
   for (let i = 0; i < companyIds.length; i += 100) {
@@ -69,6 +71,59 @@ export async function readOpenConsentsByCompany(db: SupabaseClient, companyIds: 
     }
   }
   return out
+}
+
+/**
+ * The acceptance that held in a period for many companies (the monthly
+ * statements), by company: accepted before the period ended, and still open
+ * or turned off after it began. Of several for a kind, the one accepted
+ * last. A charge turned off on the last day still bills what was used before
+ * that, and one opened after the period never bills it.
+ */
+export async function readConsentsDuring(
+  db: SupabaseClient,
+  companyIds: string[],
+  bounds: { start: string; end: string },
+): Promise<Map<string, Map<UsageKind, UsageConsent>>> {
+  const out = new Map<string, Map<UsageKind, UsageConsent>>()
+  for (let i = 0; i < companyIds.length; i += 100) {
+    const ids = companyIds.slice(i, i + 100)
+    // Paged: every time a charge is turned on leaves a row. Still open, and turned off after the period began.
+    const [open, closed] = await Promise.all([
+      fetchAllRows<ConsentRow>(({ from, to }) =>
+        db.from('usage_consents').select(CONSENT_COLUMNS).in('company_id', ids).lt('accepted_at', bounds.end).is('revoked_at', null).order('id', { ascending: true }).range(from, to),
+      ),
+      fetchAllRows<ConsentRow>(({ from, to }) =>
+        db.from('usage_consents').select(CONSENT_COLUMNS).in('company_id', ids).lt('accepted_at', bounds.end).gt('revoked_at', bounds.start).order('id', { ascending: true }).range(from, to),
+      ),
+    ])
+    for (const row of rowsOf([...open, ...closed])) {
+      const byKind = out.get(row.company_id) ?? new Map<UsageKind, UsageConsent>()
+      const held = byKind.get(row.kind)
+      if (!held || Date.parse(held.accepted_at) < Date.parse(row.accepted_at)) byKind.set(row.kind, row)
+      out.set(row.company_id, byKind)
+    }
+  }
+  return out
+}
+
+/** Times a company may turn the charge for one kind on in a day: each time leaves a row and mails people. */
+export const USAGE_CHARGE_ON_PER_DAY = 5
+
+/** What the person reads when the day's times are used. */
+export const USAGE_CHARGE_TOO_OFTEN_SV = 'Det här har slagits på många gånger i dag. Försök igen i morgon.'
+
+/** Whether the company has turned the charge for the kind on as often as a day allows. Throws on a failed read. */
+export async function usageChargeTurnedOnTooOften(db: SupabaseClient, companyId: string, kind: UsageKind, now: Date): Promise<boolean> {
+  const since = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString()
+  const { count, error } = await db
+    .from('usage_consents')
+    .select('id', { count: 'exact', head: true })
+    .eq('company_id', companyId)
+    .eq('kind', kind)
+    .gte('accepted_at', since)
+  if (error) throw new Error(`usage_consents count failed: ${error.message}`)
+  return (count ?? 0) >= USAGE_CHARGE_ON_PER_DAY
 }
 
 /**

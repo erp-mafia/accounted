@@ -18,19 +18,19 @@ const RequestSchema = z.object({
 
 /**
  * POST /api/billing/usage/requests { kind, unit_price_ore?, message? }: more
- * of a priced service than what is included. An owner or an admin of a
- * company with a payer opens the charge at once, at the unit price the
+ * of a priced service than what is included. An owner or an admin on the
+ * side that pays (lib/usage/openers.ts) opens the charge at once, at the unit price the
  * screen stated (opened: true); a charge open already answers the same with
  * nothing written (200). A stated price that is not the company's price
  * today opens nothing: 400 VALIDATION_ERROR with details.reason
  * price_changed and today's details.unit_price_ore, for the screen to state
  * and the person to accept. Any other member who may record, a company
  * without a payer and a press without a price ask instead: the request is
- * stored and support is mailed with the company, the requester and the
- * month's usage, and an operator opens the charge by hand (opened: false;
- * lib/usage/requests.ts). 201 with the request id; 409 USAGE_REQUEST_OPEN
+ * stored and the people who decide are mailed, or support (opened: false,
+ * asked says which; lib/usage/requests.ts). 201 with the request id; 409 USAGE_REQUEST_OPEN
  * while an unanswered request for the kind is younger than a day. A kind
- * with no price to open answers 400. Bank payments open through
+ * with no price to open answers 400, and a charge turned on many times in a
+ * day answers 429 RATE_LIMITED. Bank payments open through
  * POST /api/payments/allowance-requests instead. Cookie session only: no
  * agent opens a charge.
  */

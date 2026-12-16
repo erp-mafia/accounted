@@ -167,7 +167,7 @@ describe('gnubok_send_invoice: channel kivra or billo', () => {
   })
 
   it('passes the usage gate refusal through with its composed Swedish sentence', async () => {
-    const messageSv = 'Utskick till Kivra kostar 3,00 kr st. En ägare eller administratör öppnar det under Inställningar, Abonnemang, Användning.'
+    const messageSv = 'Utskick till Kivra kostar 3,00 kr st. En ägare eller administratör kan slå på det under Inställningar, Abonnemang, Användning.'
     checkInvoiceMailboxSend.mockResolvedValue({
       ok: false,
       code: 'USAGE_LIMIT_REACHED',

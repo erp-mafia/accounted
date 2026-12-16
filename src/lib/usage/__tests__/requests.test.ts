@@ -12,6 +12,13 @@ vi.mock('../counters', () => ({
   countCompanyUsage: (...args: unknown[]) => countMock(...args),
   countCompanyWaitingUsage: (...args: unknown[]) => waitingMock(...args),
 }))
+// The mails to the people who decide have their own test (charge-mails.test.ts): here, who gets which.
+const askMock = vi.hoisted(() => vi.fn())
+const receiptMock = vi.hoisted(() => vi.fn())
+vi.mock('../charge-mails', () => ({
+  sendUsageChargeMail: (...args: unknown[]) => askMock(...args),
+  sendUsageChargeReceipt: (...args: unknown[]) => receiptMock(...args),
+}))
 const planRuleMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/invoices/peppol-plan-rule', () => ({ applyPeppolPlanRule: (...args: unknown[]) => planRuleMock(...args) }))
 // The company's price is the real one unless a test sets another (a kind whose price is gone).
@@ -25,7 +32,9 @@ vi.mock('../peppol-addon', async (importOriginal) => {
   }
 })
 
-import { askForMoreUsage, mayOpenUsageCharge, requestMoreUsage } from '../requests'
+import { USAGE_CHARGE_ON_PER_DAY } from '../consent'
+import { mayOpenUsageCharge } from '../openers'
+import { askForMoreUsage, closeUsageCharge, requestMoreUsage } from '../requests'
 
 const COMPANY = 'c0000000-0000-4000-8000-000000000001'
 const USER = 'u0000000-0000-4000-8000-000000000001'
@@ -40,8 +49,8 @@ const NOT_PAYING = {
   company_subscriptions: { data: null },
   company_settings: { data: { is_sandbox: false } },
 }
-/** A charge that is not open yet: the open read, the close, the insert. */
-const NO_CHARGE = [{ data: [] }, { data: null }, { data: null }]
+/** A charge that is not open yet: the open read, the day's count, the close, the insert. */
+const NO_CHARGE = [{ data: [] }, { count: 0 }, { data: null }, { data: null }]
 /** The requests of an opening: earlier ones marked handled, then the press stored. */
 const opened = (id: string) => [{ data: null }, { data: { id, created_at: AT } }]
 
@@ -74,6 +83,8 @@ beforeEach(() => {
   countMock.mockResolvedValue(3)
   waitingMock.mockResolvedValue(0)
   planRuleMock.mockResolvedValue({ enabled: [], paused: [], failed: [] })
+  askMock.mockResolvedValue(true)
+  receiptMock.mockResolvedValue(undefined)
 })
 
 describe('mayOpenUsageCharge', () => {
@@ -107,12 +118,14 @@ describe('requestMoreUsage by an owner or an admin of a company with a payer', (
       { company_id: COMPANY, kind: 'signing', requested_by: USER, message: null, created_at: AT, handled_at: AT },
     ])
     expect(planRuleMock).not.toHaveBeenCalled()
+    // The people who decide are told what it costs.
+    expect(receiptMock).toHaveBeenCalledWith(db.supabase, expect.objectContaining({ userId: USER }), 'on', { kind: 'signing', included: 3, unitPriceOre: 1000 }, { kind: 'subscription' })
   })
 
   it('closes an open row at an older, lower price before it writes the new one, and never a row that covers today\'s price', async () => {
     const cheaper = { company_id: COMPANY, kind: 'kivra_send', unit_price_ore: 200, included: 0, accepted_by: 'op-1', accepted_at: '2026-10-01T08:00:00Z' }
     const db = createTableMockSupabase({
-      usage_consents: [{ data: [cheaper] }, { data: null }, { data: null }],
+      usage_consents: [{ data: [cheaper] }, { count: 1 }, { data: null }, { data: null }],
       usage_requests: opened('r-2'),
       companies: { data: { name: 'Bygg AB', org_number: '556677-8899' } },
       ...PAYING,
@@ -145,7 +158,7 @@ describe('requestMoreUsage by an owner or an admin of a company with a payer', (
   // Two presses at once: both read no open row, one insert wins, the other meets the one-open-row index.
   it('answers the press that loses a race as open, and writes nothing more for it', async () => {
     const db = createTableMockSupabase({
-      usage_consents: [{ data: [] }, { data: null }, { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "usage_consents_one_open"' } }],
+      usage_consents: [{ data: [] }, { count: 0 }, { data: null }, { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "usage_consents_one_open"' } }],
       usage_requests: opened('r-race'),
       ...PAYING,
     })
@@ -157,9 +170,25 @@ describe('requestMoreUsage by an owner or an admin of a company with a payer', (
     expect(mail.sendEmail).not.toHaveBeenCalled()
   })
 
+  it('turns a charge on only so many times a day: nothing is written and nobody is mailed after that', async () => {
+    const tables = (count: number) => ({ usage_consents: [{ data: [] }, { count }, { data: null }, { data: null }], usage_requests: opened('r-l'), companies: { data: { name: 'Bygg AB', org_number: null } }, ...PAYING })
+    const last = createTableMockSupabase(tables(USAGE_CHARGE_ON_PER_DAY - 1))
+    expect(await requestMoreUsage(sb(last), actor(), press('signing', 1000), NOW)).toMatchObject({ ok: true, data: { opened: true } })
+    // Counted over the last 24 hours, per company and kind, charges turned off since included.
+    expect(last.findCalls('usage_consents', 'gte')).toEqual([['accepted_at', '2026-11-13T10:00:00.000Z']])
+
+    receiptMock.mockClear()
+    mail.sendEmail.mockClear()
+    const over = createTableMockSupabase(tables(USAGE_CHARGE_ON_PER_DAY))
+    expect(await requestMoreUsage(sb(over), actor(), press('signing', 1000), NOW)).toMatchObject({ ok: false, code: 'RATE_LIMITED' })
+    expect(wroteTo(over, 'usage_consents')).toEqual([])
+    expect(receiptMock).not.toHaveBeenCalled()
+    expect(mail.sendEmail).not.toHaveBeenCalled()
+  })
+
   it('fails the request when the row cannot be written for another reason, and stores no press', async () => {
     const db = createTableMockSupabase({
-      usage_consents: [{ data: [] }, { data: null }, { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }],
+      usage_consents: [{ data: [] }, { count: 0 }, { data: null }, { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }],
       usage_requests: opened('r-7'),
       ...PAYING,
     })
@@ -230,6 +259,7 @@ describe('requestMoreUsage by an owner or an admin of a company with a payer', (
       usage_consents: NO_CHARGE,
       usage_requests: opened('r-3'),
       companies: { data: { name: 'Klient AB', org_number: '556600-0000', team_id: 'team-1' } },
+      team_members: { data: [{ user_id: USER }] },
       company_subscriptions: { data: null },
       company_settings: { data: { is_sandbox: false } },
       teams: { data: { name: 'Byrån AB', kind: 'byra' } },
@@ -260,6 +290,7 @@ describe('requestMoreUsage by an owner or an admin of a company with a payer', (
         usage_consents: NO_CHARGE,
         usage_requests: opened('r-5'),
         companies: { data: { name: 'Klient AB', org_number: '556600-0000', team_id: 'team-1' } },
+        team_members: { data: [{ user_id: USER }] },
         company_subscriptions: { data: null },
         company_settings: { data: { is_sandbox: false } },
         teams: { data: { name: 'Byrån AB', kind: 'byra' } },
@@ -385,7 +416,7 @@ describe('requestMoreUsage by an owner or an admin of a company with a payer', (
 
 describe('requestMoreUsage by anyone who does not accept a price for the company', () => {
   // The company pays, the price is right, and still nothing opens: accepting it is an owner's or an admin's.
-  it.each(['member', 'invoicer', 'viewer', null, undefined] as const)('asks for a press by role %s: no row is written, and support is mailed how to open it', async (role) => {
+  it.each(['member', 'invoicer', 'viewer', null, undefined] as const)('asks for a press by role %s: no row is written, and support is mailed how to open it when nobody who decides can be reached', async (role) => {
     const db = createTableMockSupabase({
       usage_requests: [{ data: [] }, { data: { id: 'r-m', created_at: AT } }],
       companies: { data: { name: 'Bygg AB', org_number: '556677-8899' } },
@@ -393,7 +424,7 @@ describe('requestMoreUsage by anyone who does not accept a price for the company
     })
     const result = await requestMoreUsage(sb(db), actor(role), { kind: 'kivra_send', message: 'Vi skickar lönebesked', unitPriceOre: 300 }, NOW)
 
-    expect(result).toEqual({ ok: true, created: true, data: { request_id: 'r-m', created_at: AT, opened: false } })
+    expect(result).toEqual({ ok: true, created: true, data: { request_id: 'r-m', created_at: AT, opened: false, asked: 'support' } })
     expect(db.tables()).not.toContain('usage_consents')
     expect(db.payloads('usage_requests', 'insert')).toEqual([{ company_id: COMPANY, kind: 'kivra_send', requested_by: USER, message: 'Vi skickar lönebesked' }])
     const sent = mail.sendEmail.mock.calls[0]![0] as { subject: string; text: string }
@@ -411,7 +442,7 @@ describe('requestMoreUsage by anyone who does not accept a price for the company
         ...PAYING,
       })
       const result = await requestMoreUsage(sb(db), actor('owner'), { kind: 'signing', message: null, unitPriceOre }, NOW)
-      expect(result).toEqual({ ok: true, created: true, data: { request_id: 'r-n', created_at: AT, opened: false } })
+      expect(result).toEqual({ ok: true, created: true, data: { request_id: 'r-n', created_at: AT, opened: false, asked: 'support' } })
       expect(db.tables()).not.toContain('usage_consents')
     }
   })
@@ -429,7 +460,7 @@ describe('requestMoreUsage for a company without a payer', () => {
       ...NOT_PAYING,
     })
     const result = await requestMoreUsage(sb(db), actor('owner'), { kind: 'signing', message: 'Vi signerar <många> avtal', unitPriceOre: 1000 }, NOW)
-    expect(result).toEqual({ ok: true, created: true, data: { request_id: 'r-1', created_at: AT, opened: false } })
+    expect(result).toEqual({ ok: true, created: true, data: { request_id: 'r-1', created_at: AT, opened: false, asked: 'support' } })
     expect(db.payloads('usage_requests', 'insert')).toEqual([{ company_id: COMPANY, kind: 'signing', requested_by: USER, message: 'Vi signerar <många> avtal' }])
     expect(db.tables()).not.toContain('usage_consents')
     // Only an open request for the same kind younger than a day stops a new one.
@@ -512,7 +543,7 @@ describe('askForMoreUsage', () => {
         ...PAYING,
       })
       const result = await askForMoreUsage(sb(db), actor('owner'), press('peppol_send', price), NOW)
-      expect(result).toEqual({ ok: true, created: true, data: { request_id: 'r-p', created_at: AT, opened: false } })
+      expect(result).toEqual({ ok: true, created: true, data: { request_id: 'r-p', created_at: AT, opened: false, asked: 'support' } })
       expect(db.tables()).not.toContain('usage_consents')
       const sent = mail.sendEmail.mock.calls[0]![0] as { text: string }
       expect(sent.text).toContain(`Pris därutöver: ${shown}`)
@@ -526,5 +557,132 @@ describe('askForMoreUsage', () => {
     const result = await askForMoreUsage(sb(db), actor(), { kind: 'peppol_addon', message: null }, NOW)
     expect(result).toEqual({ ok: false, code: 'USAGE_REQUEST_OPEN', details: { requested_at: '2026-11-14T08:00:00.000Z' } })
     expect(mail.sendEmail).not.toHaveBeenCalled()
+  })
+})
+
+describe('a question to the people who decide', () => {
+  const ADMINS = {
+    company_members: { data: [{ user_id: 'boss', role: 'owner' }, { user_id: 'client-owner', role: 'owner' }] },
+    profiles: {
+      data: [
+        { id: 'boss', email: 'boss@byran.se', deleted_at: null },
+        { id: 'client-owner', email: 'agare@klient.se', deleted_at: null },
+      ],
+    },
+  }
+  const ASKED = [{ data: [] }, { data: { id: 'r-q', created_at: AT } }]
+  const BYGG = { companies: { data: { name: 'Bygg AB', org_number: null } } }
+
+  it("goes to the company's owners and admins for a member, not to support", async () => {
+    const db = createTableMockSupabase({ usage_requests: ASKED, ...BYGG, ...ADMINS, ...PAYING })
+    const result = await requestMoreUsage(sb(db), actor('member'), press('signing', 1000), NOW)
+
+    expect(result).toEqual({ ok: true, created: true, data: { request_id: 'r-q', created_at: AT, opened: false, asked: 'deciders' } })
+    expect(askMock).toHaveBeenCalledWith(
+      db.supabase,
+      expect.objectContaining({
+        mail: 'ask',
+        kind: 'signing',
+        included: 3,
+        unitPriceOre: 1000,
+        recipients: [
+          { userId: 'boss', email: 'boss@byran.se' },
+          { userId: 'client-owner', email: 'agare@klient.se' },
+        ],
+      }),
+    )
+    expect(mail.sendEmail).not.toHaveBeenCalled()
+    expect(db.tables()).not.toContain('usage_consents')
+  })
+
+  it("goes to the byrå when the byrå pays, and the client's own owner opens nothing the byrå is billed for", async () => {
+    const db = createTableMockSupabase({
+      usage_requests: ASKED,
+      ...ADMINS,
+      company_subscriptions: { data: null },
+      company_settings: { data: { is_sandbox: false } },
+      companies: { data: { name: 'Klient AB', org_number: '556600-0000', team_id: 'team-1' } },
+      teams: { data: { name: 'Byrån AB', kind: 'byra' } },
+      capability_grants: { data: [{ expires_at: null }] },
+      // The person who pressed is not on the byrå's team; of the company's owners, one is.
+      team_members: [{ data: [] }, { data: [{ user_id: 'boss' }] }],
+    })
+    const result = await requestMoreUsage(sb(db), actor('owner'), press('signing', 1000), NOW)
+
+    expect(result).toMatchObject({ ok: true, data: { opened: false, asked: 'deciders' } })
+    expect(db.tables()).not.toContain('usage_consents')
+    expect((askMock.mock.calls[0]![1] as { recipients: unknown }).recipients).toEqual([{ userId: 'boss', email: 'boss@byran.se' }])
+    expect(receiptMock).not.toHaveBeenCalled()
+  })
+
+  it('falls back to support when the mail does not go out', async () => {
+    askMock.mockResolvedValue(false)
+    const db = createTableMockSupabase({ usage_requests: ASKED, ...BYGG, ...ADMINS, ...PAYING })
+    expect(await requestMoreUsage(sb(db), actor('member'), press('signing', 1000), NOW)).toMatchObject({ ok: true, data: { opened: false, asked: 'support' } })
+    expect(mail.sendEmail).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the Peppol add-on with support, as its own page says', async () => {
+    const db = createTableMockSupabase({ usage_requests: ASKED, ...BYGG, ...ADMINS, ...PAYING })
+    expect(await requestMoreUsage(sb(db), actor('member'), press('peppol_addon', 4900), NOW)).toMatchObject({ ok: true, data: { asked: 'support' } })
+    expect(askMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('closeUsageCharge', () => {
+  const CLOSED = { data: [{ included: 3, unit_price_ore: 1000 }] }
+
+  it('closes the open row for the person who decides, and tells them and the others', async () => {
+    const db = createTableMockSupabase({ usage_consents: CLOSED, ...PAYING })
+    expect(await closeUsageCharge(sb(db), actor('admin'), 'signing', NOW)).toEqual({ ok: true, data: { kind: 'signing', open: false } })
+
+    expect(db.payloads('usage_consents', 'update')).toEqual([{ revoked_at: AT, revoked_by: USER }])
+    expect(db.findCalls('usage_consents', 'eq')).toEqual([['company_id', COMPANY], ['kind', 'signing']])
+    expect(db.findCalls('usage_consents', 'is')).toEqual([['revoked_at', null]])
+    expect(receiptMock).toHaveBeenCalledWith(db.supabase, expect.anything(), 'off', { kind: 'signing', included: 3, unitPriceOre: 1000 }, { kind: 'subscription' })
+  })
+
+  it('answers the same for a charge that is off already, and tells nobody', async () => {
+    const db = createTableMockSupabase({ usage_consents: { data: [] }, ...PAYING })
+    expect(await closeUsageCharge(sb(db), actor(), 'signing', NOW)).toEqual({ ok: true, data: { kind: 'signing', open: false } })
+    expect(receiptMock).not.toHaveBeenCalled()
+  })
+
+  it('closes after the payer is gone too', async () => {
+    const db = createTableMockSupabase({ usage_consents: CLOSED, ...NOT_PAYING })
+    expect(await closeUsageCharge(sb(db), actor(), 'signing', NOW)).toMatchObject({ ok: true })
+  })
+
+  it("refuses a member, and a client's owner where the byrå pays, and closes nothing", async () => {
+    const member = createTableMockSupabase({ usage_consents: CLOSED, ...PAYING })
+    expect(await closeUsageCharge(sb(member), actor('member'), 'signing', NOW)).toMatchObject({
+      ok: false,
+      code: 'FORBIDDEN',
+      messageSv: 'En ägare eller administratör behöver stänga av det.',
+    })
+    expect(member.tables()).not.toContain('usage_consents')
+
+    const client = createTableMockSupabase({
+      usage_consents: CLOSED,
+      company_subscriptions: { data: null },
+      company_settings: { data: { is_sandbox: false } },
+      companies: { data: { team_id: 'team-1' } },
+      teams: { data: { name: 'Byrån AB', kind: 'byra' } },
+      capability_grants: { data: [{ expires_at: null }] },
+      team_members: { data: [] },
+    })
+    expect(await closeUsageCharge(sb(client), actor('owner'), 'signing', NOW)).toMatchObject({
+      ok: false,
+      code: 'FORBIDDEN',
+      messageSv: 'Byrån AB betalar och behöver stänga av det.',
+    })
+    expect(client.tables()).not.toContain('usage_consents')
+  })
+
+  // Turned off alone, the account or Peppol would go on running unbilled.
+  it.each(['bank_account', 'peppol_addon', 'billo_send', 'ai_document'] as const)('has nothing to turn off for %s', async (kind) => {
+    const db = createTableMockSupabase({ usage_consents: CLOSED, ...PAYING })
+    expect(await closeUsageCharge(sb(db), actor(), kind, NOW)).toEqual({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'kind', reason: 'not_closable' } })
+    expect(db.tables()).not.toContain('usage_consents')
   })
 })
