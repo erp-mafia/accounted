@@ -13,6 +13,7 @@ import {
 } from '@/lib/bookkeeping/proposal'
 import { refundAtShare, templatesForAccount } from './category-suggestions'
 import type { VatRegistration } from '@/lib/bookkeeping/vat-registration'
+import { resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import type { EntityType, Transaction } from '@/types'
 
 /**
@@ -242,7 +243,7 @@ export const MEMORY_CONFIDENCE = 0.9
  * at part of its moms takes back that share (refundAtShare).
  */
 export function memoryProposal(
-  tx: Pick<Transaction, 'amount'>,
+  tx: Pick<Transaction, 'amount'> & Partial<Pick<Transaction, 'amount_sek' | 'currency' | 'exchange_rate'>>,
   memory: MemoryAccount,
   entityType?: EntityType,
   vatRegistered?: VatRegistration,
@@ -265,5 +266,6 @@ export function memoryProposal(
             confidence: MEMORY_CONFIDENCE,
           }),
         )
-  return { ...(refundAtShare(base, tx.amount, entityType, vatRegistered) ?? base), description_sv: description, requires_review: true, memory_fact_ids: memory.fact_ids }
+  const amountSek = resolveSekAmountOrNull(tx.amount, tx.amount_sek, tx.currency, tx.exchange_rate)
+  return { ...(refundAtShare(base, tx.amount, entityType, vatRegistered, amountSek) ?? base), description_sv: description, requires_review: true, memory_fact_ids: memory.fact_ids }
 }

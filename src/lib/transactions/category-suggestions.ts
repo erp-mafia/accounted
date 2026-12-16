@@ -495,6 +495,8 @@ export function buildCounterpartySuggestion(
     directionMismatch?: boolean
     /** The row's signed amount: a template with unknown moms is proposed on its account in the row's direction. */
     amount?: number
+    /** The row's amount in SEK (resolveSekAmountOrNull): a refund's share is worked out on it. */
+    amountSek?: number | null
     entityType?: EntityType
     vatRegistered?: VatRegistration
     /** The ledger the row settles on: which leg of a learned transfer between two own accounts is the row's. */
@@ -511,7 +513,7 @@ export function buildCounterpartySuggestion(
   const shared = amount !== undefined ? sharedVatTemplate(template, opts.entityType, opts.vatRegistered) : undefined
   // A refund of such a hire: on its account, taking back the share it deducted.
   const refund = shared && amount !== undefined && amount > 0
-    ? refundAtShare(unknownVatProposal(template, confidence, amount, opts.entityType, opts.directionMismatch), amount, opts.entityType, opts.vatRegistered)
+    ? refundAtShare(unknownVatProposal(template, confidence, amount, opts.entityType, opts.directionMismatch), amount, opts.entityType, opts.vatRegistered, opts.amountSek)
     : undefined
   if (refund) return refund
   if (shared && amount !== undefined && amount < 0 && !opts.directionMismatch) {
@@ -612,25 +614,33 @@ function partVatTemplateForAccount(account: string, entityType: EntityType | und
  * personbil), taking back that share of the moms instead of all of it: a
  * credit reduces the deduction by the part of the moms deducted that falls on
  * it (ML 2023:200 7 kap. 48 §), and the hire deducted the share (13 kap.
- * 22 §). The share rides as the booking's vat_amount in the row's currency,
- * as an agent's arguments carry it (categorizeArgsFor). The person's own pick
- * of account or moms drops it and books what they pick: all of it for a car
+ * 22 §). The share is worked out on the row's SEK gross, as the template
+ * books a hire, and rides as the booking's vat_amount in the row's currency
+ * (by the gross's own ratio, which the booking scales back by), the way an
+ * agent's arguments carry it (categorizeArgsFor). The person's own pick of
+ * account or moms drops it and books what they pick: all of it for a car
  * hired out again or a taxi. Undefined when none applies: money out, another
  * account, a company that is not VAT-registered or whose registration could
  * not be read, or a share that rounds to no öre.
+ *
+ * `amountSek` is the row's amount in SEK (resolveSekAmountOrNull); without
+ * it the share is worked out on the row's own amount.
  */
 export function refundAtShare(
   p: BookingProposal,
   amount: number,
   entityType: EntityType | undefined,
   vatRegistered: VatRegistration,
+  amountSek?: number | null,
 ): BookingProposal | undefined {
   const booking = p.booking
   if (!(amount > 0) || booking.kind !== 'account' || vatRegistered === undefined || isNotVatRegistered(vatRegistered)) return undefined
   const template = partVatTemplateForAccount(booking.account, entityType)
   if (!template?.vat_treatment) return undefined
-  const vat = inputVatAtShare(grossVat(amount, getVatRate(template.vat_treatment)), template.input_vat_share)
-  return vat > 0 ? { ...p, booking: { ...booking, vat_amount: vat } } : undefined
+  const sek = amountSek ? Math.abs(amountSek) : amount
+  const vatSek = inputVatAtShare(grossVat(sek, getVatRate(template.vat_treatment)), template.input_vat_share)
+  if (!(vatSek > 0)) return undefined
+  return { ...p, booking: { ...booking, vat_amount: sek === amount ? vatSek : vatSek * (amount / sek) } }
 }
 
 /**
