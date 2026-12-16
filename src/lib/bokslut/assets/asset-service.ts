@@ -1249,6 +1249,12 @@ async function executeComponentPatch(
  * the pre-2026 accounts (1240/1249, 1250/1259, now free accounts) valid on
  * read and update: they keep their stored accounts, and refusing them here
  * would block every edit to an asset created before BAS 2026 (#2414).
+ *
+ * equipment reaches 1239 for the same reason: before BAS 2026, 123x was
+ * Installationer (1239 its ackumulerade avskrivningar, 7833 its avskrivningar),
+ * part of the post Inventarier, verktyg och installationer that 1220 still
+ * heads and the K2 balance sheet maps 1220-1279 to. A company that comes from
+ * a system on the older chart carries its installations there.
  */
 export const BAS_RANGES_BY_CATEGORY: Record<
   AssetCategory,
@@ -1260,7 +1266,7 @@ export const BAS_RANGES_BY_CATEGORY: Record<
   land_improvement:{ asset: ['1150', '1159'], accumulated: ['1150', '1159'], expense: ['7820', '7829'] },
   leasehold_improvement: { asset: ['1120', '1129'], accumulated: ['1120', '1129'], expense: ['7840', '7849'] },
   machinery:       { asset: ['1210', '1219'], accumulated: ['1210', '1219'], expense: ['7830', '7839'] },
-  equipment:       { asset: ['1220', '1229'], accumulated: ['1220', '1229'], expense: ['7830', '7839'] },
+  equipment:       { asset: ['1220', '1239'], accumulated: ['1220', '1239'], expense: ['7830', '7839'] },
   vehicle:         { asset: ['1210', '1269'], accumulated: ['1210', '1269'], expense: ['7830', '7839'] },
   computer:        { asset: ['1210', '1269'], accumulated: ['1210', '1269'], expense: ['7830', '7839'] },
   other_tangible:  { asset: ['1280', '1299'], accumulated: ['1280', '1299'], expense: ['7830', '7839'] },

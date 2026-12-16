@@ -147,10 +147,44 @@ describe('BAS_RANGES_BY_CATEGORY', () => {
     ['computer' as const, '1250', '1259'],
     ['vehicle' as const, '1216', '1219'],
     ['computer' as const, '1214', '1219'],
+    ['equipment' as const, '1230', '1239'],
   ])('keeps %s assets on %s/%s valid', (category, asset, accumulated) => {
     const ranges = BAS_RANGES_BY_CATEGORY[category]
     expect(inBasRange(asset, ranges.asset)).toBe(true)
     expect(inBasRange(accumulated, ranges.accumulated)).toBe(true)
+  })
+})
+
+// Installationer on the pre-2026 chart: 1230 with 1239 beside it, depreciated
+// on 7833. A company that moves here from a system on that chart registers
+// its installations as inventarier, the post they belong to.
+describe('equipment on the pre-2026 installation accounts', () => {
+  const base = {
+    name: 'Fiberinstallation',
+    category: 'equipment' as const,
+    acquisition_date: '2024-05-01',
+    acquisition_cost: 250_000,
+    useful_life_months: 120,
+  }
+
+  it('takes 1230, 1239 and 7833', () => {
+    expect(
+      CreateAssetSchema.safeParse({
+        ...base,
+        bas_asset_account: '1230',
+        bas_accumulated_account: '1239',
+        bas_expense_account: '7833',
+      }).success,
+    ).toBe(true)
+  })
+
+  it('keeps refusing what is not inventarier', () => {
+    expect(CreateAssetSchema.safeParse({ ...base, bas_asset_account: '1210' }).success).toBe(false)
+    expect(CreateAssetSchema.safeParse({ ...base, bas_asset_account: '1240' }).success).toBe(false)
+    expect(CreateAssetSchema.safeParse({ ...base, bas_accumulated_account: '1249' }).success).toBe(false)
+    expect(
+      CreateAssetSchema.safeParse({ ...base, category: 'machinery', bas_asset_account: '1230' }).success,
+    ).toBe(false)
   })
 })
 
