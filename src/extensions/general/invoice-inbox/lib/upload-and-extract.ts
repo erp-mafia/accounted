@@ -346,6 +346,14 @@ export type { DuplicateItemState }
 
 // ── Shared helper: upload + extract + create inbox item ──────
 
+/**
+ * The inbox source a pipeline caller files under (invoice_inbox_items.source);
+ * the document's upload_source follows from it: a person's upload is
+ * file_upload, every other source is spelled the same in both columns
+ * (email, whatsapp, and mail_hunt for a connected mailbox).
+ */
+export type InboxPipelineSource = 'upload' | 'email' | 'whatsapp' | 'mail_hunt'
+
 export interface ArchivedDocumentProcessingOptions {
   skipExtraction?: boolean
   channelMeta?: ChannelMeta
@@ -355,8 +363,9 @@ export interface ArchivedDocumentProcessingOptions {
    * adopted for duplicate content keeps its own.
    */
   channelContext?: InboxChannelContext
-  /** Overrides the system actor id on the DocumentIngested history event.
-   *  Omitted = today's behavior (resend-inbound for email, user otherwise). */
+  /** Overrides the system actor id on the DocumentIngested history event
+   *  (a mail door's own actor). Omitted = resend-inbound for email, the user
+   *  otherwise. */
   actorId?: string
   /**
    * Staged upload (web route only). When true AND extraction would actually
@@ -379,7 +388,7 @@ export async function uploadAndExtract(
   userId: string,
   companyId: string,
   file: { name: string; buffer: ArrayBuffer; type: string },
-  source: 'upload' | 'email' | 'whatsapp',
+  source: InboxPipelineSource,
   emailMeta?: EmailMeta,
   // Pre-match the new inbox item to a bank transaction. Set when the caller
   // already knows which transaction this receipt belongs to (e.g. the
@@ -393,7 +402,7 @@ export async function uploadAndExtract(
     buffer: file.buffer,
     type: file.type,
   }, {
-    upload_source: source === 'email' ? 'email' : source === 'whatsapp' ? 'whatsapp' : 'file_upload',
+    upload_source: source === 'upload' ? 'file_upload' : source,
     // Every inbox channel dedupes on content: the same receipt forwarded to
     // two inboxes, re-hunted by a sweep, or uploaded twice must not become a
     // second archived document.
@@ -436,7 +445,7 @@ async function processArchivedDocumentInner(
   companyId: string,
   doc: { id: string; mime_type: string | null; deduplicated?: boolean; upload_source?: string | null },
   file: { name: string; buffer: ArrayBuffer; type: string },
-  source: 'upload' | 'email' | 'whatsapp',
+  source: InboxPipelineSource,
   emailMeta?: EmailMeta,
   matchedTransactionId?: string | null,
   opts: ArchivedDocumentProcessingOptions = {},

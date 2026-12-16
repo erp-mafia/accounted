@@ -158,6 +158,20 @@ describe('proposeMailedSIEFile: what it stages', () => {
     expect(staged().complianceNote).not.toContain('inte jämförts')
   })
 
+  it('names the intake address on its own proposal, and another mail door on its, with the door kept by the mail ids', async () => {
+    await propose(books(), register())
+    expect(staged().complianceNote).toMatch(/^Filen kom i ett mejl till bolagets inkorgsadress/)
+    expect((staged().params as { mail: unknown }).mail).toEqual({ email_id: 'em_1', attachment_id: 'att_1' })
+
+    vi.mocked(insertStagedOperation).mockClear()
+    await proposeMailedSIEFile(books().db, 'company-1', 'person-1', {
+      filename: 'kassa.si', bytes: bytesOf(register()), emailId: 'upload:abc', attachmentId: '0',
+      from: 'kassa@register.example', subject: 'Dagsrapport', door: 'upload',
+    })
+    expect(staged().complianceNote).toMatch(/^Filen kom i ett sparat mejl som laddades upp/)
+    expect((staged().params as { mail: unknown }).mail).toEqual({ email_id: 'upload:abc', attachment_id: '0', door: 'upload' })
+  })
+
   it('stages a file for a year with no import as its first, held to the same bar', async () => {
     const mock = books({ holds: null })
     expect(await propose(mock, register())).toMatchObject({ outcome: 'proposed' })
