@@ -13788,9 +13788,9 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
   WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES: {
     httpStatus: 409,
     message_sv:
-      'Samma ordernummer är redan bokfört både från Kustom-rapporten och från butiken, alltså två gånger. Inget mer av ordern bokförs förrän den ena bokföringen är rättad med storno, eller markeringen ångrad.',
+      'Samma ordernummer är redan bokfört både från Kustom-rapporten och från butiken, alltså två gånger. Inget mer av ordern bokförs förrän den ena bokföringen är rättad med storno, eller fakturan makulerad.',
     message_en:
-      'The same order number is already booked both from the Kustom report and from the shop, so twice. Nothing more of the order is booked until one of the bookings is reversed with a storno, or the mark is undone.',
+      'The same order number is already booked both from the Kustom report and from the shop, so twice. Nothing more of the order is booked until one of the bookings is reversed with a storno, or the invoice cancelled.',
   },
   WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED: {
     httpStatus: 409,

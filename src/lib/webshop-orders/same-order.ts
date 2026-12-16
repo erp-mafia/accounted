@@ -22,10 +22,10 @@ import { readReleasedWebshopBookings } from './released-booking'
  *   source marked as booked outside the integration is then the person's
  *   way of clearing the copy, not a second booking;
  * - with nothing posted, from the source with a row marked as booked: the
- *   person booked the order by hand from that side;
- * - from neither once both have posted a row of it, or with nothing posted
- *   both have marked one: it is booked twice already, and a person corrects
- *   that first;
+ *   person booked the order by hand from that side (marks on both sides are
+ *   one booking by hand that cleared both copies, and decide nothing);
+ * - from neither once both have posted a row of it: it is booked twice
+ *   already, and a person corrects that first;
  * - with nothing booked or marked, from the shop's feed, as the Kustom upload
  *   already holds a sale the feed has (its rows carry the order's lines and
  *   customer); from Kustom only when every row the feed holds of it is hidden
@@ -33,7 +33,10 @@ import { readReleasedWebshopBookings } from './released-booking'
  *
  * The rule is read at every booking door (assertOrderBookable: the single
  * dialog, bulk, the day booking, v1 and MCP; Skapa faktura) and at the Kustom
- * upload, which holds a sale the rule gives to the shop.
+ * upload, which holds a sale the rule gives to the shop. Each door that posts
+ * reads it again once its own row is claimed or linked, before anything is
+ * committed: a row of the other source posted in between, or at the same
+ * moment, makes it let go, so two at once can both lose but never both win.
  */
 
 /** The shop feeds a Kustom Checkout sale can also arrive through. */
@@ -72,13 +75,16 @@ export function sameOrderRefusal(source: SameOrderSource, rows: readonly SameOrd
   const own = rows.filter((row) => row.source === source)
   const other = rows.filter((row) => row.source !== source)
   if (other.length === 0) return null
-  // A posted row outranks a mark; a mark decides only where nothing is posted.
-  for (const level of ['posted', 'marked'] as const) {
-    const otherBooked = other.some((row) => row[level])
-    const ownBooked = own.some((row) => row[level])
-    if (otherBooked) return ownBooked ? 'WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES' : 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE'
-    if (ownBooked) return null
-  }
+  // A posted row outranks a mark.
+  const otherPosted = other.some((row) => row.posted)
+  const ownPosted = own.some((row) => row.posted)
+  if (otherPosted) return ownPosted ? 'WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES' : 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE'
+  if (ownPosted) return null
+  // A mark decides only where nothing is posted, and only from one side: marks
+  // on both are one booking by hand that clears both copies, not two.
+  const otherMarked = other.some((row) => row.marked)
+  const ownMarked = own.some((row) => row.marked)
+  if (otherMarked !== ownMarked) return otherMarked ? 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE' : null
   if (source === 'shop' || other.every((row) => row.closed)) return null
   return 'WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED'
 }
@@ -158,11 +164,15 @@ export async function readSameOrderRefusals(
     const status = webshopOrderBookingStatus(row, {
       released: row.journal_entry_id !== null && released.has(row.journal_entry_id),
     })
+    // Posted is read from every link, never from the status chip alone,
+    // which shows a void or a hide before an invoice or the transactions
+    // feed: a hidden or voided row that is posted still books the order.
+    const posted = status === 'booked' || row.invoice_id !== null || row.legacy_transaction_id !== null
     const read: SameOrderRow = {
       source: sameOrderSourceOf(row.platform) as SameOrderSource,
-      posted: status === 'booked' || status === 'invoiced' || status === 'in_transactions',
-      marked: status === 'marked_booked',
-      closed: status === 'hidden' || status === 'voided',
+      posted,
+      marked: !posted && status === 'marked_booked',
+      closed: !posted && (status === 'hidden' || status === 'voided'),
     }
     byNumber.set(row.order_number, [...(byNumber.get(row.order_number) ?? []), read])
   }

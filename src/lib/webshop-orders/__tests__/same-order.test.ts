@@ -64,9 +64,12 @@ describe('sameOrderRefusal', () => {
     const posted = [kustom({ posted: true }), shop({ posted: true }), kustom(), shop()]
     expect(sameOrderRefusal('kustom', posted)).toBe('WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES')
     expect(sameOrderRefusal('shop', posted)).toBe('WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES')
+  })
+
+  it('reads marks on both sides as one booking by hand that cleared both copies: the shop books what comes next', () => {
     const marked = [kustom({ marked: true }), shop({ marked: true }), kustom(), shop()]
-    expect(sameOrderRefusal('kustom', marked)).toBe('WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES')
-    expect(sameOrderRefusal('shop', marked)).toBe('WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES')
+    expect(sameOrderRefusal('shop', marked)).toBeNull()
+    expect(sameOrderRefusal('kustom', marked)).toBe('WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED')
   })
 
   it("gives an order nobody has booked to the shop's feed, whichever row arrived first", () => {
@@ -159,6 +162,21 @@ describe('readSameOrderRefusals', () => {
     )
     expect(Object.fromEntries(await readSameOrderRefusals(supabase, COMPANY, 'shop', ['2001', '2002']))).toEqual({
       '2002': 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE',
+    })
+  })
+
+  it('counts a row as posted by its links, also when the Orders page shows it hidden or voided', async () => {
+    const { supabase } = db([
+      // Hidden, but the transactions feed the Orders page replaced has it.
+      stored('kustom', '6001'),
+      stored('woocommerce', '6001', { hidden_at: '2026-11-01T10:00:00Z', legacy_transaction_id: 'txn-1' }),
+      // Voided, but invoiced.
+      stored('kustom', '6002'),
+      stored('woocommerce', '6002', { manually_booked_at: '2026-11-01T10:00:00Z', manually_voided: true, invoice_id: 'inv-1' }),
+    ])
+    expect(Object.fromEntries(await readSameOrderRefusals(supabase, COMPANY, 'kustom', ['6001', '6002']))).toEqual({
+      '6001': 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE',
+      '6002': 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE',
     })
   })
 

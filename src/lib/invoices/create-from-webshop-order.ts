@@ -488,6 +488,29 @@ export async function createInvoiceFromWebshopOrder(
     }
   }
 
+  // The same order from Kustom and the shop's feed (same-order.ts), read
+  // again with the link in place: a row of the other source posted since the
+  // check, or at the same moment, and this draft goes (deleting the
+  // unnumbered draft releases the order through its foreign key).
+  let sameOrderAfter: SameOrderRefusal | null
+  let sameOrderReadError: unknown = null
+  try {
+    sameOrderAfter = await sameOrderRefusalOf(supabase, companyId, order)
+  } catch (err) {
+    sameOrderAfter = null
+    sameOrderReadError = err
+  }
+  if (sameOrderAfter || sameOrderReadError) {
+    await supabase.from('invoice_items').delete().eq('invoice_id', invoice.id)
+    await supabase.from('invoices').delete().eq('id', invoice.id).eq('company_id', companyId)
+    log.error('same order posted from the other source; rolled back draft invoice', sameOrderReadError ?? undefined, {
+      orderId,
+      invoiceId: invoice.id,
+    })
+    if (sameOrderReadError) return { ok: false, code: 'UNKNOWN_ERROR', error: sameOrderReadError }
+    return { ok: false, code: 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE', details: { order_number: order.order_number } }
+  }
+
   try {
     await eventBus.emit({
       type: 'invoice.created',

@@ -623,6 +623,28 @@ describe('POST /api/webshop-orders/[id]/book', () => {
       expect(mockCreateDraftEntry).not.toHaveBeenCalled()
     })
 
+    it("lets go of its claim when the Kustom row was posted between the guard and the claim, posting nothing", async () => {
+      enqueue({ data: shopRow() })
+      enqueue({ data: [] }) // the guard: no Kustom row of 1001 yet
+      enqueue({ data: null }) // store settings: no series of its own
+      enqueue({ data: [{ id: 'order-1' }] }) // claim
+      enqueue({ data: [kustomRow({ journal_entry_id: 'je-k' })] }) // read again: the Kustom row is posted now
+      enqueue({ data: [shopRow({ journal_entry_id: 'draft-1' })] }) // the shop's rows: this one, claimed
+      enqueue({
+        data: [
+          { id: 'je-k', status: 'posted', voucher_series: 'A', fiscal_period_id: PERIOD_UUID },
+          { id: 'draft-1', status: 'draft', voucher_series: 'A', fiscal_period_id: PERIOD_UUID },
+        ],
+      })
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await postBook())
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
+      expect(mockCommitEntry).not.toHaveBeenCalled()
+      // The claim let go (back to no verifikat), then the draft cancelled.
+      expect(findCalls('webshop_orders', 'update')).toContainEqual([{ journal_entry_id: null }])
+      expect(findCall('journal_entries', 'update')).toEqual([{ status: 'cancelled' }])
+    })
+
     it("books the shop's row when no Kustom row has its order number", async () => {
       enqueue({ data: shopRow() })
       enqueue({ data: [] }) // no Kustom row of 1001

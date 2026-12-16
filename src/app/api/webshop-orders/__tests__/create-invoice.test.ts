@@ -360,6 +360,21 @@ describe('POST /api/webshop-orders/[id]/create-invoice', () => {
     expect(mockBuildInvoiceWriteData).not.toHaveBeenCalled()
   })
 
+  it('deletes its draft when the Kustom row was posted while the invoice was made', async () => {
+    enqueue({ data: makeOrderRow() })
+    enqueue({ data: { id: 'cust-1', name: 'Testbolaget AB', email: 'kund@example.se', default_payment_terms: 30 } }) // email match
+    enqueue({ data: { id: 'inv-1', status: 'draft', invoice_number: null } })
+    enqueue({ data: null }) // items
+    enqueue({ data: [{ id: 'order-1' }] }) // link-back matched
+    mockSameOrderRefusal.mockResolvedValueOnce(null) // the check before the draft
+    mockSameOrderRefusal.mockResolvedValueOnce('WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES') // read again, linked
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await postCreate())
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
+    expect(mockSameOrderRefusal).toHaveBeenCalledTimes(2)
+    expect(findCall('invoices', 'delete')).toBeDefined()
+  })
+
   it('refuses rather than invoices when the same-order read fails', async () => {
     enqueue({ data: makeOrderRow() })
     mockSameOrderRefusal.mockRejectedValueOnce(new Error('read failed'))

@@ -500,15 +500,12 @@ export async function bookOrderThroughEngine(
     return { ok: false, kind: 'claimed_elsewhere' }
   }
 
-  let journalEntry: JournalEntry | null
-  try {
-    journalEntry = await postingPort.commitJournalEntry({ supabase, companyId, userId, entryId: draft.id })
-  } catch (err) {
-    // Unlink so the row does not point at a cancelled draft, then cancel.
-    // Order matters: the financial-freeze trigger keys on journal_entry_id
-    // being set, but journal_entry_id itself is not in its protected list,
-    // so the unlink passes. A released order gets its reversed verifikat
-    // back, never nothing.
+  // Unlink so the row does not point at a cancelled draft, then cancel.
+  // Order matters: the financial-freeze trigger keys on journal_entry_id
+  // being set, but journal_entry_id itself is not in its protected list,
+  // so the unlink passes. A released order gets its reversed verifikat
+  // back, never nothing.
+  const releaseClaim = async () => {
     await supabase
       .from('webshop_orders')
       .update({ journal_entry_id: claimFrom })
@@ -516,6 +513,32 @@ export async function bookOrderThroughEngine(
       .eq('company_id', companyId)
       .eq('journal_entry_id', draft.id)
     await cancelDraft()
+  }
+
+  // The same order from Kustom and the shop's feed (./same-order.ts), read
+  // again with this row claimed: a row of the other source posted since the
+  // guard, or claimed at the same moment, makes this booking let go.
+  let sameOrder: SameOrderRefusal | null
+  try {
+    sameOrder = await sameOrderRefusalOf(supabase, companyId, order)
+  } catch (err) {
+    await releaseClaim()
+    return { ok: false, kind: 'claim_error', error: err }
+  }
+  if (sameOrder) {
+    await releaseClaim()
+    return {
+      ok: false,
+      kind: 'not_bookable',
+      failure: { code: 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE', details: { order_number: order.order_number } },
+    }
+  }
+
+  let journalEntry: JournalEntry | null
+  try {
+    journalEntry = await postingPort.commitJournalEntry({ supabase, companyId, userId, entryId: draft.id })
+  } catch (err) {
+    await releaseClaim()
     return { ok: false, kind: 'engine_error', stage: 'commit', error: err }
   }
 
