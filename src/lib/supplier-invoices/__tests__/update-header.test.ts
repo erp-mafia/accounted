@@ -372,6 +372,30 @@ describe('updateSupplierInvoiceHeader: "dras automatiskt" where the app offers i
     expect(outcome).toMatchObject({ ok: false, code: 'SI_EDIT_CONFLICT' })
   })
 
+  it('a payment made after the check is refused the mark by the database, answered as the rule refuses it', async () => {
+    const refusal = {
+      code: '23514',
+      message: 'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY',
+      details: JSON.stringify({ reason: 'payment_file', batch_id: 'batch-2', supplier_invoice_id: INVOICE }),
+    }
+    const table: TableMockResolver = (chain) => (isWrite(chain) ? { data: null, error: refusal } : invoiceTable(UNMARKED)(chain))
+    const { ctx } = setup(table, COMPANY, payments())
+
+    const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { auto_debit: true })
+
+    expect(outcome).toMatchObject({
+      ok: false,
+      code: 'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY',
+      details: { reason: 'payment_file', batch_id: 'batch-2' },
+    })
+
+    // Any other failed write stays a failure.
+    const other: TableMockResolver = (chain) =>
+      isWrite(chain) ? { data: null, error: { code: '23514', message: 'violates check constraint' } } : invoiceTable(UNMARKED)(chain)
+    const failed = setup(other, COMPANY, payments())
+    expect(await updateSupplierInvoiceHeader(failed.ctx, INVOICE, { auto_debit: true })).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+  })
+
   it('finds the payment when the id comes in upper case', async () => {
     const ID = '3b4c5d6e-7f80-4a1b-9c2d-0e1f2a3b4c5d'
     const stored = { ...UNMARKED, id: ID }

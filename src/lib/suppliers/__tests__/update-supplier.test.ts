@@ -176,6 +176,7 @@ describe('updateSupplier', () => {
 
   it('carries a changed auto_debit to the supplier\'s unpaid invoices, and only then (crm#1463)', async () => {
     enqueue({ data: STORED })
+    enqueue({ data: [] }) // the open invoices a payment could carry: none
     enqueue({ data: { ...STORED, auto_debit: true } })
     enqueue({ data: null })
     const outcome = await updateSupplier(ctx, SUPPLIER_ID, { auto_debit: true })
@@ -193,6 +194,77 @@ describe('updateSupplier', () => {
     enqueue({ data: STORED })
     expect((await updateSupplier(ctx, SUPPLIER_ID, { auto_debit: false, city: 'Lund' })).ok).toBe(true)
     expect(findCall('supplier_invoices', 'update')).toBeUndefined()
+  })
+
+  describe('auto_debit turned on: never on an invoice a payment carries', () => {
+    const OPEN = [
+      { id: 'si-free', is_credit_note: false, total: 500, credited_invoice_id: null },
+      { id: 'si-file', is_credit_note: false, total: 700, credited_invoice_id: null },
+      { id: 'si-order', is_credit_note: false, total: 900, credited_invoice_id: null },
+    ]
+    const FILE_ITEM = { supplier_invoice_id: 'si-file', batch: { id: 'batch-1', status: 'created', created_at: '2026-12-01T09:00:00Z' } }
+    const ORDER = { id: 'po-1', supplier_invoice_id: 'si-order', status: 'approved', created_at: '2026-12-01T09:00:00Z', supplier_invoice_payment_id: null }
+
+    it('skips the invoices an open payment file or bank payment carries; the others take the mark', async () => {
+      enqueue({ data: STORED })
+      enqueue({ data: OPEN })
+      enqueue({ data: [FILE_ITEM] })
+      enqueue({ data: [ORDER] })
+      enqueue({ data: { ...STORED, auto_debit: true } })
+      enqueue({ data: null })
+
+      const outcome = await updateSupplier(ctx, SUPPLIER_ID, { auto_debit: true })
+
+      expect(outcome).toMatchObject({ ok: true, data: { auto_debit: true } })
+      expect(findCall('supplier_invoices', 'update')).toEqual([{ auto_debit: true }])
+      expect(findCall('supplier_invoices', 'not')).toEqual(['id', 'in', '(si-file,si-order)'])
+    })
+
+    it('a failed read of the payments writes nothing: it is never taken for "no payment"', async () => {
+      enqueue({ data: STORED })
+      enqueue({ data: OPEN })
+      enqueue({ data: [] })
+      enqueue({ data: null, error: { message: 'boom' } })
+
+      const outcome = await updateSupplier(ctx, SUPPLIER_ID, { auto_debit: true })
+
+      expect(outcome).toMatchObject({ ok: false, code: 'SUPPLIER_UPDATE_FAILED' })
+      expect(findCall('suppliers', 'update')).toBeUndefined()
+      expect(findCall('supplier_invoices', 'update')).toBeUndefined()
+    })
+
+    it('a payment made after the read is refused the mark by the database, and said so', async () => {
+      enqueue({ data: STORED })
+      enqueue({ data: [] })
+      enqueue({ data: { ...STORED, auto_debit: true } })
+      enqueue({
+        data: null,
+        error: {
+          code: '23514',
+          message: 'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY',
+          details: JSON.stringify({ reason: 'bank_payment', payment_order_id: 'po-2', supplier_invoice_id: 'si-free' }),
+        },
+      })
+
+      const outcome = await updateSupplier(ctx, SUPPLIER_ID, { auto_debit: true })
+
+      expect(outcome).toMatchObject({
+        ok: false,
+        code: 'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY',
+        details: { reason: 'bank_payment', payment_order_id: 'po-2', supplier_invoice_id: 'si-free' },
+      })
+    })
+
+    it('turning it off reads no payment and is carried to every open invoice', async () => {
+      enqueue({ data: { ...STORED, auto_debit: true } })
+      enqueue({ data: STORED })
+      enqueue({ data: null })
+
+      expect((await updateSupplier(ctx, SUPPLIER_ID, { auto_debit: false })).ok).toBe(true)
+      expect(findCall('supplier_invoices', 'update')).toEqual([{ auto_debit: false }])
+      expect(findCall('supplier_invoices', 'not')).toBeUndefined()
+      expect(findCall('payment_orders', 'select')).toBeUndefined()
+    })
   })
 
   describe('default dimensions (accounted#144)', () => {

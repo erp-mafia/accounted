@@ -15,6 +15,9 @@ import { UUID_RE } from '@/lib/invariants/uuid'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { dimensionsBagKey, normalizeLineDimensions } from '@/lib/bookkeeping/dimension-resolver'
 import { refuseUnknownSupplierDimensions, tolerateMissingDefaultDimensions } from '@/lib/suppliers/default-dimensions'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { autoDebitBlock, autoDebitRefusedByDatabase } from '@/lib/supplier-invoices/auto-debit'
+import { loadOpenPaymentInstructions } from '@/lib/supplier-invoices/lifecycle-stages'
 
 /** The supplier record every door reads back. */
 export const SUPPLIER_COLUMNS =
@@ -99,9 +102,36 @@ export const WRITABLE_FIELDS = [
  * The invoices of the supplier still to be paid: a changed auto_debit
  * applies to them as well as to new ones (the insert trigger
  * inherit_supplier_auto_debit), so the open invoice of a supplier that turns
- * out to debit itself leaves the to-pay lists at once (crm#1463).
+ * out to debit itself leaves the to-pay lists at once (crm#1463). Turned on,
+ * it skips the invoices a payment already carries (invoicesTheMarkSkips).
  */
 const UNSETTLED_INVOICE_STATUSES = ['registered', 'approved', 'partially_paid', 'overdue'] as const
+
+/**
+ * The open invoices of the supplier that the mark skips when it is turned on:
+ * the one rule of auto-debit.ts, invoice by invoice, so an invoice a payment
+ * file or a bank payment already carries keeps being paid by it and is never
+ * also debited. A failed read throws: it is never taken for "no payment".
+ */
+async function invoicesTheMarkSkips(ctx: OperationContext, supplierId: string): Promise<string[]> {
+  const { supabase, companyId } = ctx
+  const open = await fetchAllRows<{ id: string; is_credit_note: boolean | null; total: number | null; credited_invoice_id: string | null }>(
+    ({ from, to }) =>
+      supabase
+        .from('supplier_invoices')
+        .select('id, is_credit_note, total, credited_invoice_id')
+        .eq('company_id', companyId)
+        .eq('supplier_id', supplierId)
+        .eq('is_credit_note', false)
+        .eq('auto_debit', false)
+        .in('status', [...UNSETTLED_INVOICE_STATUSES])
+        .order('id')
+        .range(from, to),
+  )
+  if (open.length === 0) return []
+  const payments = await loadOpenPaymentInstructions(supabase, companyId, open.map((invoice) => invoice.id))
+  return open.filter((invoice) => autoDebitBlock(invoice, payments.get(invoice.id)) !== null).map((invoice) => invoice.id)
+}
 
 /**
  * The fields historical verifikationer reference through their join to the
@@ -255,6 +285,17 @@ export async function updateSupplier(
 
   // Only the bag it already has was sent: nothing to write.
   if (Object.keys(update).length === 0) return { ok: true, data: row as unknown as SupplierRecord }
+
+  // Read before anything is written: a failed read changes nothing.
+  let skippedByMark: string[] = []
+  if (changed.includes('auto_debit') && update.auto_debit === true) {
+    try {
+      skippedByMark = await invoicesTheMarkSkips(ctx, supplierId)
+    } catch (error) {
+      log.error('supplier auto_debit: open payments of the open invoices not read', error as Error)
+      return { ok: false, code: 'SUPPLIER_UPDATE_FAILED', error }
+    }
+  }
   const { data, error } = await tolerateMissingDefaultDimensions(SUPPLIER_COLUMNS, (columns) =>
     supabase
       .from('suppliers')
@@ -273,14 +314,20 @@ export async function updateSupplier(
   }
   if (!data) return NOT_FOUND
   if (changed.includes('auto_debit')) {
-    const { error: invoicesError } = await supabase
+    let carry = supabase
       .from('supplier_invoices')
       .update({ auto_debit: update.auto_debit })
       .eq('company_id', companyId)
       .eq('supplier_id', supplierId)
       .eq('is_credit_note', false)
       .in('status', [...UNSETTLED_INVOICE_STATUSES])
+    if (skippedByMark.length > 0) carry = carry.not('id', 'in', `(${skippedByMark.join(',')})`)
+    const { error: invoicesError } = await carry
     if (invoicesError) {
+      // A payment made after the read above: the database refuses the mark
+      // under that invoice's lock, and none of the open invoices takes it.
+      const carried = autoDebitRefusedByDatabase(invoicesError)
+      if (carried) return { ok: false, code: 'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY', details: carried }
       log.error('supplier auto_debit not carried to open invoices', invoicesError)
       return { ok: false, code: 'SUPPLIER_UPDATE_FAILED', error: invoicesError }
     }

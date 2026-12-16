@@ -30,7 +30,9 @@
  *   - "dras automatiskt" (auto_debit) is turned on only where the detail
  *     page offers its checkbox (auto-debit.ts): never on a credit note, and
  *     never while a payment file or a bank payment carries the invoice, which
- *     would pay it a second time beside the supplier's own debit.
+ *     would pay it a second time beside the supplier's own debit. A payment
+ *     made between that check and the write is refused by the database under
+ *     the invoice row's lock, and answered the same way.
  *
  * A dry run reads and checks; it writes nothing (it is also the MCP staging
  * preview).
@@ -46,7 +48,7 @@ import {
 } from '@/lib/supplier-invoices/lifecycle'
 import { loadOpenPaymentInstructions } from '@/lib/supplier-invoices/lifecycle-stages'
 import { selfBilledLockedFields } from '@/lib/supplier-invoices/self-billing/edit-guard'
-import { autoDebitBlock } from '@/lib/supplier-invoices/auto-debit'
+import { autoDebitBlock, autoDebitRefusedByDatabase } from '@/lib/supplier-invoices/auto-debit'
 import {
   afterSupplierInvoiceUnderlagAttached,
   checkSupplierInvoiceUnderlag,
@@ -377,8 +379,12 @@ export async function updateSupplierInvoiceHeader(
 
   const { data, error } = await query.select(columns).maybeSingle()
   if (error) {
-    log.error('supplier invoice header update failed', error as unknown as Error, { supplierInvoiceId })
     await releaseClaim()
+    // A payment that landed after the check above: the database refuses the
+    // mark under the invoice row's lock, and the answer is the rule's own.
+    const carried = autoDebitRefusedByDatabase(error)
+    if (carried) return { ok: false, code: 'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY', details: carried }
+    log.error('supplier invoice header update failed', error as unknown as Error, { supplierInvoiceId })
     return { ok: false, code: 'UNKNOWN_ERROR', error }
   }
   if (data) {
