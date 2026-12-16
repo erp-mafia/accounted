@@ -2136,10 +2136,16 @@ export const invoiceInboxExtension: Extension = {
       path: '/purchases',
       handler: async (_request: Request, ctx: ExtensionContext) => {
         try {
-          const [purchases, companyPortals] = await Promise.all([
+          const [purchases, companyPortals, cashAccounts] = await Promise.all([
             fetchPurchasesWithoutUnderlag(ctx.supabase, ctx.companyId),
             readCompanyPortals(ctx.supabase, ctx.companyId),
+            ctx.supabase.from('cash_accounts').select('id, name').eq('company_id', ctx.companyId),
           ])
+          if (cashAccounts.error) throw cashAccounts.error
+          // A row says which account the money left: "Anna 7 000 kr" alone
+          // reads as a purchase, while "Bankkonto 1930" beside it says it is a
+          // transfer out of the company's own bank account.
+          const accountNames = new Map((cashAccounts.data ?? []).map((a) => [a.id as string, a.name as string]))
           const logos = await vendorLogoUrls(
             purchases.map((p) => ({ key: p.id, name: p.merchant_name || p.description, texts: [p.description] })),
           )
@@ -2163,6 +2169,7 @@ export const invoiceInboxExtension: Extension = {
                   amount_sek: p.amount_sek,
                   portal,
                   logo_url: logos.get(p.id) ?? null,
+                  account: p.cash_account_id ? (accountNames.get(p.cash_account_id) ?? null) : null,
                 }
               }),
             },
