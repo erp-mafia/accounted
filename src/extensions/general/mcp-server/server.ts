@@ -537,6 +537,7 @@ import { FOREIGN_SELLER_VAT_NOTE, FOREIGN_SELLER_VAT_RATE_WARNING, swedishVatNum
 import { runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
 import { PERSONBIL_VAT_RULE, personbilVatAboveHalf } from '@/lib/bookkeeping/voucher-plausibility'
 import { voucherDatedAheadWarning } from '@/lib/bookkeeping/voucher-dated-ahead'
+import { PERSONBIL_HIRE_VAT_SHARE } from '@/lib/bookkeeping/personbil-hire-vat'
 import { foreignSellerVoucherWarnings } from '@/lib/vat/voucher-foreign-seller-warning'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import {
@@ -21594,7 +21595,7 @@ export const tools: McpTool[] = [
           ? {
               personbil_full_vat: {
                 lines: personbilFullVatLines,
-                note: `Line ${personbilFullVatLines.join(', ')} leases or hires a passenger car and deducts all its moms. ${PERSONBIL_VAT_RULE.en} To deduct half, stage again with line_overrides vat_deduction_share 0.5 on that line.`,
+                note: `Line ${personbilFullVatLines.join(', ')} leases or hires a passenger car and deducts all its moms. ${PERSONBIL_VAT_RULE.en} To deduct half, stage again with line_overrides vat_deduction_share ${PERSONBIL_HIRE_VAT_SHARE} on that line.`,
               },
             }
           : {}),

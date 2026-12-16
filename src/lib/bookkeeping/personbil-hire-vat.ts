@@ -8,7 +8,8 @@
  * is a cost of the hire.
  *
  * Read by the booking templates that book such a hire (Billeasing, Hyrbil:
- * BookingTemplate.input_vat_share) and by the warning on a verifikat that
- * deducts more (voucher-plausibility.ts personbilVatAboveHalf).
+ * BookingTemplate.input_vat_share), by the warning on a verifikat that
+ * deducts more (voucher-plausibility.ts personbilVatAboveHalf), and by a
+ * supplier invoice row's limited deduction, which opens at this share.
  */
 export const PERSONBIL_HIRE_VAT_SHARE = 0.5
