@@ -603,7 +603,8 @@ const ACTION_SV: Record<DecisionAction, string> = {
   attach_to_booking: 'lägg till dokumentet på bokföringen av köpets andra halva',
   open_booked_entry: 'öppna verifikatet där köpet är bokfört',
   register_self_billed: 'registrera som självfaktura',
-  mark_self_billed: 'markera som företagets egen självfaktura',
+  mark_own_invoice: 'markera som företagets egen faktura',
+  book_sale: 'bokför fakturan som försäljning',
   file_letter: 'arkivera brevet',
   open_skattekonto: 'öppna Skattekonto',
 }
