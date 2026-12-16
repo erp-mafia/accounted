@@ -10,6 +10,7 @@
  */
 
 import { MEAL_PATTERN } from '@/lib/tax/expense-warnings'
+import { REPRESENTATION_MERCHANT_CATEGORIES } from '@/lib/vat/representation-merchant'
 import type { InvoiceExtractionResult } from '@/types'
 import type { QuestionType } from './conversation'
 
@@ -40,12 +41,6 @@ const EXTENDED_MEAL_PATTERN = /\b(krog|bar|pub|catering|bistro|pizzeria)\b/i
 
 /** Caption words that mark a business meal regardless of the merchant. */
 const CAPTION_REPRESENTATION_PATTERN = /kund|möte|representation/i
-
-const REPRESENTATION_CATEGORIES: ReadonlySet<string> = new Set([
-  'restaurant',
-  'cafe',
-  'hotel',
-])
 
 export interface QuestionInput {
   extracted: InvoiceExtractionResult | null
@@ -103,7 +98,7 @@ function isRepresentation(input: QuestionInput): boolean {
 
   // Classification present and decisive.
   if (kind != null && kind !== 'receipt') return false
-  if (category != null) return REPRESENTATION_CATEGORIES.has(category)
+  if (category != null) return REPRESENTATION_MERCHANT_CATEGORIES.has(category)
   // Classification absent (pre-Phase-0 extraction): heuristic fallback.
   return mealHeuristic(input)
 }
