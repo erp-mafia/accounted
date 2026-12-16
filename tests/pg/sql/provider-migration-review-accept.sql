@@ -6,7 +6,7 @@ DO $$
 DECLARE
   u uuid:=gen_random_uuid(); outsider uuid:=gen_random_uuid(); company uuid:=gen_random_uuid(); consent uuid:=gen_random_uuid();
   worker uuid:=gen_random_uuid(); j public.migration_jobs; accepted public.migration_jobs;
-  good uuid; bad uuid; inv uuid; n bigint; rec jsonb; rcpt jsonb;
+  good uuid; bad uuid; inv uuid; refused uuid; n bigint; rec jsonb; rcpt jsonb;
 BEGIN
   INSERT INTO auth.users(id,email,instance_id) VALUES(u,u||'@test.invalid','00000000-0000-0000-0000-000000000000'),
     (outsider,outsider||'@test.invalid','00000000-0000-0000-0000-000000000000');
@@ -82,11 +82,14 @@ BEGIN
   j:=create_provider_migration_job(company,u,consent,ARRAY['salesInvoices'],NULL);
   ASSERT j.id<>accepted.id AND j.state='queued','an accepted job still blocks a new import';
 
-  -- A voucher-link review keeps what it found; a later success clears it.
+  -- A voucher-link review keeps what it found; a later success clears it. The
+  -- second invoice never comes in, so the job stops for a person each time
+  -- (migration 20261216162500: an imported record alone no longer stops it).
   j:=claim_provider_migration_job(worker,j.id);
   PERFORM save_provider_migration_page(j.id,worker,j.attempt,'salesInvoices',1,
-    '[{"source_id":"inv-1","payload":"cipher","payload_hash":"hash"}]',NULL);
+    '[{"source_id":"inv-1","payload":"cipher","payload_hash":"hash"},{"source_id":"inv-2","payload":"cipher","payload_hash":"hash"}]',NULL);
   SELECT id INTO inv FROM migration_job_chunks WHERE job_id=j.id AND source_id='inv-1';
+  SELECT id INTO refused FROM migration_job_chunks WHERE job_id=j.id AND source_id='inv-2';
   rec:=jsonb_build_object('id',inv,'party_source_id','good','party',jsonb_build_object('name','Good'),
     'row',jsonb_build_object('invoice_number','R-1','document_type','invoice','invoice_date','2026-01-05','due_date','2026-02-05',
       'currency','SEK','subtotal',100,'subtotal_sek',100,'vat_amount',25,'vat_amount_sek',25,'total',125,'total_sek',125,
@@ -94,7 +97,8 @@ BEGIN
     'items','[{"sort_order":1,"description":"Test","quantity":1,"unit_price":100,"line_total":100,"vat_rate":25,"vat_amount":25,"line_type":"product"}]'::jsonb,
     'link',jsonb_build_object('kind','customer','invoiceDate','2026-01-05','totalSek',125,'invoiceNumber','R-1',
       'sourceVoucher',jsonb_build_object('series','B','number',7)));
-  PERFORM commit_provider_migration_records(j.id,worker,j.attempt,jsonb_build_array(rec));
+  PERFORM commit_provider_migration_records(j.id,worker,j.attempt,jsonb_build_array(rec,
+    jsonb_build_object('id',refused,'error','MIGRATION_ROWS_MISMATCH')));
   PERFORM advance_provider_migration_job(j.id,worker,j.attempt);
   PERFORM commit_provider_migration_followup(j.id,worker,j.attempt,jsonb_build_array(jsonb_build_object('id',inv,
     'report',jsonb_build_object('outcome','amountMismatch'),'error','MIGRATION_REGISTRATION_REVIEW',
@@ -106,11 +110,14 @@ BEGIN
     'review detail was not kept';
   ASSERT rcpt#>>'{link,invoiceNumber}'='R-1','review overwrote the import receipt';
   FOR n IN 1..3 LOOP PERFORM advance_provider_migration_job(j.id,worker,j.attempt); END LOOP;
-  ASSERT (SELECT phase='completed' AND state='needs_attention' FROM migration_jobs WHERE id=j.id),'link review did not stop for review';
+  ASSERT (SELECT phase='completed' AND state='needs_attention' FROM migration_jobs WHERE id=j.id),
+    'a job with a record that did not come in did not stop for review';
   PERFORM retry_provider_migration_job(j.id,company,u);
   ASSERT (SELECT state='imported' AND receipt->>'previous_error_code'='MIGRATION_REGISTRATION_REVIEW'
     FROM migration_job_chunks WHERE id=inv),'link review not re-queued to its own phase';
   j:=claim_provider_migration_job(worker,j.id);
+  PERFORM commit_provider_migration_records(j.id,worker,j.attempt,jsonb_build_array(
+    jsonb_build_object('id',refused,'error','MIGRATION_ROWS_MISMATCH')));
   PERFORM advance_provider_migration_job(j.id,worker,j.attempt);
   -- A code raised by name is stored by name, not as P0001.
   PERFORM commit_provider_migration_followup(j.id,worker,j.attempt,jsonb_build_array(jsonb_build_object('id',inv,
@@ -122,6 +129,8 @@ BEGIN
   FOR n IN 1..3 LOOP PERFORM advance_provider_migration_job(j.id,worker,j.attempt); END LOOP;
   PERFORM retry_provider_migration_job(j.id,company,u);
   j:=claim_provider_migration_job(worker,j.id);
+  PERFORM commit_provider_migration_records(j.id,worker,j.attempt,jsonb_build_array(
+    jsonb_build_object('id',refused,'skip','zeroTotal')));
   PERFORM advance_provider_migration_job(j.id,worker,j.attempt);
   PERFORM commit_provider_migration_followup(j.id,worker,j.attempt,jsonb_build_array(jsonb_build_object('id',inv,
     'report',jsonb_build_object('outcome','noRef'))));

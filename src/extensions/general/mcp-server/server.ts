@@ -8413,7 +8413,7 @@ export const tools: McpTool[] = [
         instructions: (info.api
           ? `On claude.ai/Claude Desktop a connect card with an open-in-browser button renders with this result; elsewhere give the user the connect_url. The wizard connects to ${info.name} (login there), fetches the three latest fiscal years by default (older years can be ticked in the wizard; they take longer) and imports bookkeeping PLUS invoices, customers and suppliers. The user comes back here when the wizard reports done.`
           : `${info.name} has no API export: run the SIE-file import FIRST (gnubok_create_sie_upload drop card). This wizard link then complements with invoices and customers. On claude.ai/Desktop a connect card renders; elsewhere give the user the connect_url.`) + underlagStep +
-          ' job.status says where the import stands (not_started, queued, running, retry_wait, needs_attention: records for the user to review on the import page, completed).',
+          ' job.status says where the import stands (not_started, queued, running, retry_wait, needs_attention: the user goes on from the import page, because the import stopped or a record did not come in, completed). In a completed job, resources.needs_attention counts records that came in and are listed there for the user to look through when they like.',
         job,
         ...(underlag ? { underlag } : {}),
       }
