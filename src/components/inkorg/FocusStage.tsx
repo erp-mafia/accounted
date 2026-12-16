@@ -32,6 +32,8 @@ import { FocusDocumentPreview, useDocumentMeta } from './FocusDocumentPreview'
 import { Fold } from './motion'
 import { useBookingFoldMemory } from './use-booking-fold-memory'
 import { useDoorName } from './door-icon'
+import { useAffarContext } from './use-affar-context'
+import { WhatWeKnow } from './WhatWeKnow'
 
 const ITEM_URL = (id: string) => `/api/extensions/ext/invoice-inbox/items/${id}`
 
@@ -220,6 +222,8 @@ export function FocusStage({
     answered.seller ? { seller_country: answered.seller } : {},
   )
   const plan = bookingPlan?.plan ?? null
+  // What we know about the affär, read after the item's own detail: never in the item's way.
+  const affar = useAffarContext('inbox_item_id', item.id, !detailLoading, revision)
   const headline = itemHeadline(item)
   const account = plan?.costAccount ?? bookedOnAccount(suggestion?.lines)
 
@@ -386,6 +390,17 @@ export function FocusStage({
             canWrite={canWrite}
             openEditor={openEditor}
             noMatchReason={detail?.bank_match_no_match_reason ?? null}
+          />
+
+          <WhatWeKnow
+            context={affar}
+            shows={{
+              view: 'document',
+              question: decision.question,
+              // The bank row card and "Kopplad till köpet" show the bank row already.
+              bankRowShown: decision.evidence?.kind === 'bank_match' || decision.evidence?.kind === 'linked_purchase',
+            }}
+            mailProvider={item.channel_context?.mail_provider ?? null}
           />
 
           <div className="border-t-hairline">

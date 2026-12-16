@@ -21,6 +21,8 @@ import { shortDate } from '@/lib/inkorg/dates'
 import { BrandMark } from '@/components/parties/BrandMark'
 import { FetchWithAiButton } from './FetchWithAiButton'
 import { PortalLinkForm } from './PortalLinkForm'
+import { useAffarContext } from './use-affar-context'
+import { WhatWeKnow } from './WhatWeKnow'
 
 /**
  * One purchase without underlag in focus, laid out like a document in
@@ -69,6 +71,8 @@ export function MissingFocusStage({
   const { name, vendor, bankText } = purchaseDisplay(purchase)
   const date = shortDate(purchase.date, locale)
   const meta = [date, bankText].filter(Boolean).join(' · ')
+  // What we know about the purchase, by its bank row: shown when it adds to the header and the question.
+  const affar = useAffarContext('transaction_id', purchase.id, true)
 
   function chooseFile() {
     inputRef.current?.click()
@@ -218,6 +222,8 @@ export function MissingFocusStage({
                 </div>
               ))}
           </section>
+
+          <WhatWeKnow context={affar} shows={{ view: 'purchase', bankRowShown: true }} />
         </div>
       </div>
 
