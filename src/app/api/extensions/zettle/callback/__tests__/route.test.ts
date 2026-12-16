@@ -178,6 +178,25 @@ describe('GET /api/extensions/zettle/callback', () => {
     expect(mockFrom).toHaveBeenCalledTimes(3)
   })
 
+  it('keeps a missed activation an error even when the row is active: Zettle rows have no server-only activation', async () => {
+    // A company member may update zettle_connections, so an active row with
+    // the expected organization is no proof the server activated it. Only
+    // a partner whose activation column is server-owned reads the row again.
+    mockFrom
+      .mockReturnValueOnce(
+        mockChain({ data: { id: CONNECTION_ID, user_id: 'user-1', company_id: 'company-1' } }),
+      )
+      .mockReturnValueOnce(mockChain({ error: null }))
+      .mockReturnValueOnce(mockChain({ data: null, error: null }))
+
+    const response = await GET(makeRequest({ code: 'ac_456', state: OAUTH_STATE }))
+
+    expect(response.headers.get('location')).toBe(
+      'http://localhost:3000/import?mode=zettle&zettle_error=invalid_state',
+    )
+    expect(mockFrom).toHaveBeenCalledTimes(3)
+  })
+
   it('returns the browser to the brand origin the connect flow started on', async () => {
     const findChain = mockChain({
       data: {

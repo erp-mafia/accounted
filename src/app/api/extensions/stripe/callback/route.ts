@@ -61,6 +61,8 @@ export function GET(request: Request) {
       }
     },
     activatedColumns: 'id, company_id, user_id, stripe_account_id, livemode',
+    // Written and activated by the server only (stripe_connection_server_activation).
+    serverOwnedAccountColumn: 'stripe_account_id',
     // The Stripe account is already active (one account, one company:
     // stripe_connections_account_active_uniq): on another company, or on
     // this one, which may connect several accounts but each once. The way

@@ -207,6 +207,8 @@ describe('GET /api/extensions/stripe/callback', () => {
       )
       .mockReturnValueOnce(mockChain({ error: null }))
       .mockReturnValueOnce(mockChain({ data: null, error: null }))
+      // The re-read finds no active row: superseded rows end in 'error'.
+      .mockReturnValueOnce(mockChain({ data: null, error: null }))
 
     const emitted: unknown[] = []
     eventBus.on('stripe.connected', async (event) => {
@@ -219,7 +221,88 @@ describe('GET /api/extensions/stripe/callback', () => {
       'http://localhost:3000/import?mode=stripe&stripe_error=invalid_state',
     )
     expect(emitted).toHaveLength(0)
-    expect(mockFrom).toHaveBeenCalledTimes(3)
+    expect(mockFrom).toHaveBeenCalledTimes(4)
+    expect(callbackLog.error).toHaveBeenCalledWith(
+      'Pending connection invalidated before activation',
+      expect.objectContaining({ connectionId: CONNECTION_ID }),
+    )
+  })
+
+  describe('a second callback for the same state', () => {
+    // A double submit at Stripe sends two callbacks with their own codes and
+    // the same state. Both pass the lookup; the first activates the row and
+    // the second's compare-and-set misses seconds later.
+    function secondCallback(activeRow: Record<string, unknown> | null) {
+      const activateChain = mockChain({ data: null, error: null })
+      const recheckChain = mockChain({ data: activeRow, error: null })
+      mockFrom
+        .mockReturnValueOnce(
+          mockChain({ data: { id: CONNECTION_ID, user_id: 'user-1', company_id: 'company-1' } }),
+        )
+        .mockReturnValueOnce(mockChain({ error: null }))
+        .mockReturnValueOnce(activateChain)
+        .mockReturnValueOnce(recheckChain)
+      return { activateChain, recheckChain }
+    }
+
+    it('reports connected when the first activated this row with the same account', async () => {
+      const { recheckChain } = secondCallback({ id: CONNECTION_ID, stripe_account_id: 'acct_123' })
+      const emitted: unknown[] = []
+      eventBus.on('stripe.connected', async (event) => {
+        emitted.push(event)
+      })
+
+      const response = await GET(makeRequest({ code: 'ac_456', state: OAUTH_STATE }))
+
+      expect(response.headers.get('location')).toBe(
+        'http://localhost:3000/import?mode=stripe&stripe_connected=true',
+      )
+      // Only read: the row this state named, the same company and user,
+      // already active. Nothing is written and the event is not sent twice.
+      expect(recheckChain.update).not.toHaveBeenCalled()
+      expect(recheckChain.select).toHaveBeenCalledWith('id, stripe_account_id')
+      expect((recheckChain.eq as ReturnType<typeof vi.fn>).mock.calls).toEqual([
+        ['id', CONNECTION_ID],
+        ['company_id', 'company-1'],
+        ['user_id', 'user-1'],
+        ['status', 'active'],
+      ])
+      expect(emitted).toHaveLength(0)
+      expect(mockFrom).toHaveBeenCalledTimes(4)
+      expect(callbackLog.error).not.toHaveBeenCalled()
+      expect(callbackLog.info).toHaveBeenCalledWith(
+        'Connection already activated by an earlier callback for the same state',
+        { connectionId: CONNECTION_ID },
+      )
+    })
+
+    it('stays an error when the active row holds another Stripe account', async () => {
+      secondCallback({ id: CONNECTION_ID, stripe_account_id: 'acct_other' })
+
+      const response = await GET(makeRequest({ code: 'ac_456', state: OAUTH_STATE }))
+
+      expect(response.headers.get('location')).toBe(
+        'http://localhost:3000/import?mode=stripe&stripe_error=invalid_state',
+      )
+      expect(callbackLog.error).toHaveBeenCalledWith(
+        'Pending connection invalidated before activation',
+        expect.objectContaining({ connectionId: CONNECTION_ID }),
+      )
+    })
+
+    it('stays an error when the re-read fails, whatever row comes with the error', async () => {
+      const { recheckChain } = secondCallback(null)
+      ;(recheckChain.maybeSingle as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        data: { id: CONNECTION_ID, stripe_account_id: 'acct_123' },
+        error: { message: 'timeout', code: '57014' },
+      })
+
+      const response = await GET(makeRequest({ code: 'ac_456', state: OAUTH_STATE }))
+
+      expect(response.headers.get('location')).toBe(
+        'http://localhost:3000/import?mode=stripe&stripe_error=invalid_state',
+      )
+    })
   })
 
   it('refuses with 503 when the stripe extension is not enabled', async () => {
