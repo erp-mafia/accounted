@@ -13781,16 +13781,16 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
   WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE: {
     httpStatus: 409,
     message_sv:
-      'Samma ordernummer finns både från Kustom-rapporten och från butiken, och ordern är redan bokförd från den andra. Den här raden bokförs inte, så att intäkten och momsen inte bokförs två gånger. Dölj raden. Är det en retur som saknas där ordern bokfördes, bokför den med ett eget verifikat och markera raden som bokförd.',
+      'Samma ordernummer finns både från Kustom-rapporten och från butiken, och ordern är redan bokförd från den andra. Den här raden bokförs inte, så att intäkten och momsen inte bokförs två gånger. En retur som bara finns här bokför du med ett eget verifikat.',
     message_en:
-      'The same order number comes both from the Kustom report and from the shop, and the order is already booked from the other one. This row is not booked, so the revenue and the VAT are not booked twice. Hide the row. If it is a return missing where the order was booked, book it with a verifikat of your own and mark the row as booked.',
+      'The same order number comes both from the Kustom report and from the shop, and the order is already booked from the other one. This row is not booked, so the revenue and the VAT are not booked twice. A return that only this row has is booked with a verifikat of your own.',
   },
   WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES: {
     httpStatus: 409,
     message_sv:
-      'Samma ordernummer är redan bokfört både från Kustom-rapporten och från butiken, alltså två gånger. Inget mer av ordern bokförs förrän den ena bokföringen är rättad med storno, eller fakturan makulerad.',
+      'Samma ordernummer är redan bokfört både från Kustom-rapporten och från butiken, alltså två gånger. Inget mer av ordern bokförs förrän den ena bokföringen är borttagen: verifikatet rättat med storno, eller fakturan raderad som utkast eller makulerad.',
     message_en:
-      'The same order number is already booked both from the Kustom report and from the shop, so twice. Nothing more of the order is booked until one of the bookings is reversed with a storno, or the invoice cancelled.',
+      'The same order number is already booked both from the Kustom report and from the shop, so twice. Nothing more of the order is booked until one of the bookings is gone: the verifikat reversed with a storno, or the invoice deleted as a draft or cancelled.',
   },
   WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED: {
     httpStatus: 409,

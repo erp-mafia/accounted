@@ -522,8 +522,9 @@ export async function bookOrderThroughEngine(
   try {
     sameOrder = await sameOrderRefusalOf(supabase, companyId, order)
   } catch (err) {
+    log.error('webshop order same-order read failed after the claim', err as Error, { orderId })
     await releaseClaim()
-    return { ok: false, kind: 'claim_error', error: err }
+    return { ok: false, kind: 'not_bookable', failure: { code: 'WEBSHOP_ORDER_READ_FAILED' } }
   }
   if (sameOrder) {
     await releaseClaim()

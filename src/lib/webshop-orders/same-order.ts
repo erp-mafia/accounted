@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { dbError } from '@/lib/errors/db-error'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
@@ -16,14 +17,15 @@ import { readReleasedWebshopBookings } from './released-booking'
  *
  * Such an order books from one source only:
  * - from the source that has posted a row of it (through a verifikat that
- *   stands, a storno releases it; an invoice; or the transactions feed the
- *   Orders page replaced), so a sale booked from the Kustom report keeps its
- *   returns there and the shop's rows of it are refused. A row of the other
- *   source marked as booked outside the integration is then the person's
- *   way of clearing the copy, not a second booking;
- * - with nothing posted, from the source with a row marked as booked: the
- *   person booked the order by hand from that side (marks on both sides are
- *   one booking by hand that cleared both copies, and decide nothing);
+ *   stands, a storno releases it; an invoice; or a booked row of the
+ *   transactions feed the Orders page replaced), so a sale booked from the
+ *   Kustom report keeps its returns there and the shop's rows of it are
+ *   refused. A row of the other source marked as booked outside the
+ *   integration is then the person's way of clearing the copy, not a second
+ *   booking;
+ * - with nothing posted, from the source with the first row marked as
+ *   booked: the person booked the order by hand from that side, and a later
+ *   mark on the other side clears a copy or books a return by hand there;
  * - from neither once both have posted a row of it: it is booked twice
  *   already, and a person corrects that first;
  * - with nothing booked or marked, from the shop's feed, as the Kustom upload
@@ -56,10 +58,10 @@ export function sameOrderSourceOf(platform: string): SameOrderSource | null {
 /** What the rule reads of one row of the order. */
 export interface SameOrderRow {
   source: SameOrderSource
-  /** Posted: a verifikat that stands, an invoice, or a row of the transactions feed. */
+  /** Posted: a verifikat that stands, an invoice, or a booked row of the transactions feed. */
   posted: boolean
-  /** Marked as booked outside the integration (a voided row is closed, not marked). */
-  marked: boolean
+  /** When the row was marked as booked outside the integration (ISO time), or null. A voided row is closed, not marked. */
+  markedAt: string | null
   /** Hidden or voided: a person said the row is never booked. */
   closed: boolean
 }
@@ -69,6 +71,11 @@ export type SameOrderRefusal =
   | 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE'
   | 'WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES'
   | 'WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED'
+
+/** The earliest mark among the rows (ISO times compare as strings), or null. */
+function firstMark(rows: readonly SameOrderRow[]): string | null {
+  return rows.reduce<string | null>((first, row) => (row.markedAt !== null && (first === null || row.markedAt < first) ? row.markedAt : first), null)
+}
 
 /** Whether a row of `source` may book, given every row of its order number from both sources. Pure. */
 export function sameOrderRefusal(source: SameOrderSource, rows: readonly SameOrderRow[]): SameOrderRefusal | null {
@@ -80,11 +87,16 @@ export function sameOrderRefusal(source: SameOrderSource, rows: readonly SameOrd
   const ownPosted = own.some((row) => row.posted)
   if (otherPosted) return ownPosted ? 'WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES' : 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE'
   if (ownPosted) return null
-  // A mark decides only where nothing is posted, and only from one side: marks
-  // on both are one booking by hand that clears both copies, not two.
-  const otherMarked = other.some((row) => row.marked)
-  const ownMarked = own.some((row) => row.marked)
-  if (otherMarked !== ownMarked) return otherMarked ? 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE' : null
+  // Where nothing is posted, a mark decides: the side marked first booked the
+  // order by hand, and a later mark on the other side clears a copy or books
+  // a return there by hand, not the sale again. The same moment goes to the
+  // shop.
+  const otherMark = firstMark(other)
+  const ownMark = firstMark(own)
+  if (otherMark !== null || ownMark !== null) {
+    const otherFirst = ownMark === null || (otherMark !== null && (otherMark < ownMark || (otherMark === ownMark && source === 'kustom')))
+    return otherFirst ? 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE' : null
+  }
   if (source === 'shop' || other.every((row) => row.closed)) return null
   return 'WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED'
 }
@@ -134,6 +146,32 @@ async function readSourceRows(
 }
 
 /**
+ * The rows' transactions-feed rows (the inbox before the Orders page) that are
+ * booked: such a row booked the order there. An open or ignored one did not.
+ * Throws when the read fails.
+ */
+async function readBookedLegacyTransactions(
+  supabase: SupabaseClient,
+  companyId: string,
+  rows: readonly StoredRow[],
+): Promise<Set<string>> {
+  const ids = Array.from(new Set(rows.map((row) => row.legacy_transaction_id).filter((id): id is string => id !== null)))
+  const booked = new Set<string>()
+  for (const part of chunk(ids, ID_READ_CHUNK)) {
+    const { data, error } = await supabase
+      .from('transactions')
+      .select('id, journal_entry_id')
+      .eq('company_id', companyId)
+      .in('id', part)
+    if (error) throw dbError(error, 'webshop order: transactions feed row')
+    for (const txn of (data ?? []) as Array<{ id: string; journal_entry_id: string | null }>) {
+      if (txn.journal_entry_id) booked.add(txn.id)
+    }
+  }
+  return booked
+}
+
+/**
  * Why rows of `source` with these order numbers do not book, by order number
  * (sameOrderRefusal); a number they may book under is absent. The other
  * source is read first, so a company that sells through one source only pays
@@ -158,6 +196,7 @@ export async function readSameOrderRefusals(
     companyId,
     rows.map((row) => row.journal_entry_id),
   )
+  const legacyBooked = await readBookedLegacyTransactions(supabase, companyId, rows)
 
   const byNumber = new Map<string, SameOrderRow[]>()
   for (const row of rows) {
@@ -167,11 +206,14 @@ export async function readSameOrderRefusals(
     // Posted is read from every link, never from the status chip alone,
     // which shows a void or a hide before an invoice or the transactions
     // feed: a hidden or voided row that is posted still books the order.
-    const posted = status === 'booked' || row.invoice_id !== null || row.legacy_transaction_id !== null
+    const posted =
+      status === 'booked' ||
+      row.invoice_id !== null ||
+      (row.legacy_transaction_id !== null && legacyBooked.has(row.legacy_transaction_id))
     const read: SameOrderRow = {
       source: sameOrderSourceOf(row.platform) as SameOrderSource,
       posted,
-      marked: !posted && status === 'marked_booked',
+      markedAt: !posted && status === 'marked_booked' ? row.manually_booked_at : null,
       closed: !posted && (status === 'hidden' || status === 'voided'),
     }
     byNumber.set(row.order_number, [...(byNumber.get(row.order_number) ?? []), read])
