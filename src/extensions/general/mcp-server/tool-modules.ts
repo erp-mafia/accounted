@@ -88,6 +88,7 @@ export const HAND_WRITTEN_TOOL_MODULES: Readonly<Partial<Record<ModuleId, readon
     'gnubok_get_reconciliation_status',
     'gnubok_get_counterparty_templates',
     'gnubok_get_transaction',
+    'gnubok_get_affar_context',
   ],
   'bank-feed': ['gnubok_connect_bank', 'gnubok_sync_bank'],
   invoicing: [
