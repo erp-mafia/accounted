@@ -788,7 +788,7 @@ export async function buildCategorizeMapping(
       // helper refuses a treatment it cannot apply to. Beside a head count it
       // is the deduction claimed, held to the rule below instead.
       try {
-        mappingResult = applyVatAmountOverride(mappingResult, transaction, template.vat_treatment, input.vat_amount)
+        mappingResult = applyVatAmountOverride(mappingResult, transaction, template.vat_treatment, input.vat_amount, template.input_vat_share)
       } catch (err) {
         return refuse('TX_CATEGORIZE_INVALID_VAT_AMOUNT', {
           vat_amount: input.vat_amount,

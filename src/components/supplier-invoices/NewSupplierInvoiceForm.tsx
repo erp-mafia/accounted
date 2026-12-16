@@ -60,6 +60,7 @@ import {
 } from '@/lib/vat/supplier-invoice-line-checks'
 import { SLP_RATE, isSlpPensionAccount } from '@/lib/bookkeeping/slp-lines'
 import { netVat } from '@/lib/bookkeeping/gross-split'
+import { PERSONBIL_HIRE_VAT_SHARE } from '@/lib/bookkeeping/personbil-hire-vat'
 import { roundOre, parseAmountInput } from '@/lib/money'
 import {
   buildSupplierInvoicePayload,
@@ -1332,7 +1333,7 @@ export default function NewSupplierInvoiceForm({
     const item = watchedItems?.[index]
     if (!item) return
     // Opens at half the row's moms, the personbil rule; the person adjusts it.
-    const next = item.vat_deduction_share != null ? undefined : 0.5
+    const next = item.vat_deduction_share != null ? undefined : PERSONBIL_HIRE_VAT_SHARE
     setValue(`items.${index}.vat_deduction_share`, next, { shouldDirty: true })
   }
 

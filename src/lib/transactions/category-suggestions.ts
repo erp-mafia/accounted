@@ -1,6 +1,7 @@
 import { suggestCategory } from '@/lib/tax/expense-warnings'
 import { getExpenseAccountForCategory } from '@/lib/bookkeeping/category-mapping'
 import {
+  learnedMoms,
   reviewsUnknownVat,
   namesCounterparty,
   normalizeCounterpartyName,
@@ -15,7 +16,7 @@ import { isCashLedger, mappingRuleAccount, transferCounterAccount } from '@/lib/
 import { clearingLedger, invoicePairLedger } from '@/lib/bookkeeping/invoice-clearing'
 import type { InvoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
 import { ruleReviewFlags } from './direct-booking'
-import type { VatRegistration } from '@/lib/bookkeeping/vat-registration'
+import { isNotVatRegistered, type VatRegistration } from '@/lib/bookkeeping/vat-registration'
 import type {
   Transaction,
   TransactionCategory,
@@ -503,6 +504,22 @@ export function buildCounterpartySuggestion(
   if (opts.amount !== undefined && invoiceLedger) {
     return invoicePaymentProposal(template, invoiceLedger, confidence, opts.amount)
   }
+  const shared = opts.amount !== undefined && opts.amount < 0 && !opts.directionMismatch
+    ? sharedVatTemplate(template, opts.entityType, opts.vatRegistered)
+    : undefined
+  if (shared) {
+    // Still a counterpart whose moms the underlag states: reviewed every time
+    // (vat_unknown), never booked with one click, and the assistant and an
+    // agent read its moms as unknown. Only the booking it opens on is the
+    // template's share instead of the account's whole rate.
+    return {
+      ...counterpartyProposal(template, confidence, opts.vatRegistered),
+      booking: { kind: 'template', template_id: shared.id, category: shared.fallback_category },
+      vat_treatment: null,
+      requires_review: true,
+      vat_unknown: true,
+    }
+  }
   if (opts.amount !== undefined && reviewsUnknownVat(template, opts.vatRegistered)) {
     return unknownVatProposal(template, confidence, opts.amount, opts.entityType, opts.directionMismatch)
   }
@@ -520,6 +537,37 @@ export function buildCounterpartySuggestion(
     requires_review: true,
     direction_mismatch: true,
   }
+}
+
+/**
+ * The catalog template a learned counterpart books through when its one
+ * account is one a template books at part of its moms (input_vat_share: half
+ * on leasing or hiring a personbil) and what it learned is not that
+ * template's whole rate. A hire booked at its share teaches moms of no one
+ * rate (half of 25 % is 11 % of the net), or on a small sum a lower rate;
+ * replayed on its account at the rate, the review booked the whole moms. A
+ * counterpart learned at the template's full rate keeps it: a car hired out
+ * again or a taxi deducts all of it (ML 2023:200 13 kap. 21 §), as does one
+ * learned without moms.
+ */
+function sharedVatTemplate(
+  template: CategorizationTemplate,
+  entityType: EntityType | undefined,
+  vatRegistered: VatRegistration,
+): BookingTemplate | undefined {
+  if (isNotVatRegistered(vatRegistered)) return undefined
+  // One business line and its moms: a learned split (a tax or a second cost
+  // line beside the hire) is the counterpart's own, which the template would
+  // fold into the hire.
+  const pattern = template.line_pattern ?? []
+  if (pattern.filter((l) => l.type === 'business').length > 1 || pattern.some((l) => l.type === 'tax')) return undefined
+  const moms = learnedMoms(template)
+  if (moms === 'none' || moms === 'reverse_charge') return undefined
+  const account = slateAccount(counterpartyProposal(template, 1))
+  const shared = templatesForAccount(account, 'expense', entityType).find(
+    (t) => t.input_vat_share !== undefined && t.input_vat_share < 1,
+  )
+  return shared && moms !== shared.vat_treatment ? shared : undefined
 }
 
 /**

@@ -450,4 +450,17 @@ describe('bankRowVatLines', () => {
       leg('2611', 200, 0, 'Återföring utgående moms (enligt underlag)'),
     )
   })
+
+  it('books a purchase\'s ingående moms at its deductible share, and takes back the same share', () => {
+    expect(lines({ absSek: 1250.05, inputVatShare: 0.5 })).toEqual(leg('2641', 125.01, 0, 'Ingående moms 25%, 50 % avdragsgill'))
+    expect(lines({ absSek: 1250.05, inputVatShare: 0.5, reversal: true })).toEqual(
+      leg('2641', 0, 125.01, 'Återföring ingående moms 25%, 50 % avdragsgill'),
+    )
+    expect(lines({ vatAmount: 200, inputVatShare: 0.5 })).toEqual(leg('2641', 100, 0, 'Ingående moms (enligt underlag), 50 % avdragsgill'))
+  })
+
+  it('never splits a sale\'s utgående moms or a share of 1', () => {
+    expect(lines({ nature: 'income', inputVatShare: 0.5 })).toEqual(leg('2611', 0, 250, 'Utgående moms 25%'))
+    expect(lines({ inputVatShare: 1 })).toEqual(leg('2641', 250, 0, 'Ingående moms 25%'))
+  })
 })
