@@ -183,7 +183,7 @@ export default function ApprovalCard({
       }
       // Accounts this approval added: the other cards stop saying they add them.
       if (Array.isArray((preview as { will_activate_accounts?: unknown } | null | undefined)?.will_activate_accounts)) {
-        void invalidateReferenceData('accounts')
+        void invalidateReferenceData('ref:accounts')
       }
       if (!res.ok) {
         // Recoverable: the booking posts to BAS accounts not active in the

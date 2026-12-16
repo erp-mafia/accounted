@@ -228,7 +228,7 @@ function bulkActionKey(op: PendingOperation): string {
  * so a proposal still waiting no longer says it adds one that is there.
  */
 function refreshChartAfter(approved: readonly PendingOperation[]): void {
-  if (approved.some((op) => Array.isArray(op.preview_data?.will_activate_accounts))) void invalidateReferenceData('accounts')
+  if (approved.some((op) => Array.isArray(op.preview_data?.will_activate_accounts))) void invalidateReferenceData('ref:accounts')
 }
 
 /** The label of a bulkActionKey: a registration's key names its label (type_<key>). */
