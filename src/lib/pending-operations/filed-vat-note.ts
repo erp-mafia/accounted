@@ -102,6 +102,9 @@ interface PostedEntry {
   lines: PlausibilityLine[]
 }
 
+/** A verifikat an approval posts; `storno` when it is a storno (reverses_id set), which the declaration reads by a rule of its own. */
+type Posting = VoucherBlockWarningInput & { storno?: boolean }
+
 interface Plan {
   /** What the note calls the operation: "bokningen", "rättelsen", "fakturans verifikation", ... */
   what: string
@@ -110,7 +113,7 @@ interface Plan {
   /** The verifikat the operation corrects, read only when a date lies in a filed period. */
   entryId: string | null
   /** What the approval posts, given that verifikat (null when there is none or it could not be read): one verifikat or several. */
-  posting: (entry: PostedEntry | null) => VoucherBlockWarningInput | VoucherBlockWarningInput[] | null
+  posting: (entry: PostedEntry | null) => Posting | Posting[] | null
 }
 
 /**
@@ -225,7 +228,7 @@ const JUDGED_AT_ONCE = 8
  */
 async function judged(
   ctx: FiledVatNoteContext,
-  postings: readonly VoucherBlockWarningInput[],
+  postings: readonly Posting[],
   filed: ReadonlyMap<string, FiledVatPeriod>,
 ): Promise<VoucherWarning[]> {
   const inFiled = postings.filter(
@@ -462,17 +465,16 @@ async function creditNoteDate(ctx: FiledVatNoteContext, invoiceId: string): Prom
  * declaration reads by their accounts: every schedule but those
  * vat_invoice_deferral_schedules reads as the sale (with_moms), the
  * declaration's own test. Schedules are made when an invoice is booked under
- * faktureringsmetoden, and only there does its credit take them back.
+ * faktureringsmetoden, and only there does its credit take them back. Each
+ * posted month is read as the books carry it now (liveMonths).
  */
-async function postedMonthsReadByAccounts(ctx: FiledVatNoteContext, invoice: InvoiceToBook): Promise<VoucherBlockWarningInput[]> {
+async function postedMonthsReadByAccounts(ctx: FiledVatNoteContext, invoice: InvoiceToBook): Promise<Month[]> {
   if (!invoice.journal_entry_id || !(invoice.items ?? []).some(itemHasAccrual)) return []
   const { supabase, companyId } = ctx
   const [schedules, withMoms] = await Promise.all([
     supabase
       .from('accrual_schedules')
-      .select(
-        'id, installments:accrual_schedule_installments(status, entry:journal_entries!journal_entry_id(entry_date, lines:journal_entry_lines(account_number, debit_amount, credit_amount)))',
-      )
+      .select('id, installments:accrual_schedule_installments(status, journal_entry_id)')
       .eq('company_id', companyId)
       .eq('invoice_id', invoice.id)
       .neq('status', 'cancelled'),
@@ -485,44 +487,103 @@ async function postedMonthsReadByAccounts(ctx: FiledVatNoteContext, invoice: Inv
       .filter((schedule) => schedule.with_moms === true)
       .map((schedule) => schedule.schedule_id),
   )
-  type Installment = { status?: unknown; entry?: { entry_date?: unknown; lines?: unknown } | null }
-  const months: VoucherBlockWarningInput[] = []
+  type Installment = { status?: unknown; journal_entry_id?: unknown }
+  const entryIds: string[] = []
   for (const schedule of (schedules.data ?? []) as Array<{ id: string; installments?: Installment[] | null }>) {
     if (readAsSale.has(schedule.id)) continue
     for (const installment of schedule.installments ?? []) {
-      const lines = postedLinesOf(installment.entry?.lines)
-      const date = installment.entry?.entry_date
-      if (installment.status === 'posted' && typeof date === 'string' && lines) months.push({ entry_date: date, lines })
+      const entryId = idOf(installment.journal_entry_id)
+      if (installment.status === 'posted' && entryId) entryIds.push(entryId)
     }
   }
-  if (months.length === 0) return months
+  if (entryIds.length === 0) return []
   const method = requireAccountingMethod(
     await supabase.from('company_settings').select('accounting_method').eq('company_id', companyId).single(),
   )
-  return method === 'accrual' ? months : []
+  return method === 'accrual' ? liveMonths(ctx, entryIds) : []
+}
+
+type MonthEntryRow = { id: string; status?: unknown; entry_date?: unknown; lines?: unknown }
+
+/** A month of a periodisering, with the verifikat it stands on once posted (`entryId`). */
+type Month = VoucherBlockWarningInput & { entryId?: string }
+
+/**
+ * The posted months of a periodisering as the books carry them now, from
+ * the verifikat each installment names: a posted one as it stands, a
+ * stornoed one through its live correction (liveEntryOf), one stornoed
+ * without a correction (an earlier, partly failed undo or credit) not at
+ * all. That is what a storno of the month takes back
+ * (stornoInstallmentDissolution).
+ */
+async function liveMonths(ctx: FiledVatNoteContext, entryIds: readonly string[]): Promise<Month[]> {
+  const read = await readInSlices<MonthEntryRow>(entryIds, (slice) =>
+    ctx.supabase
+      .from('journal_entries')
+      .select('id, status, entry_date, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
+      .in('id', slice)
+      .eq('company_id', ctx.companyId),
+  )
+  if (read.error) throw new Error(read.error.message)
+  const posted = read.data.filter((row) => row.status === 'posted')
+  const reversed = read.data.filter((row) => row.status === 'reversed')
+  if (reversed.length > 0) {
+    const { liveEntryOf } = await import('@/lib/core/bookkeeping/correction-chain')
+    for (const row of reversed) {
+      const live = await liveEntryOf(ctx.supabase, ctx.companyId, row.id)
+      if (!('id' in live)) continue
+      const { data, error } = await ctx.supabase
+        .from('journal_entries')
+        .select('id, status, entry_date, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
+        .eq('id', live.id)
+        .eq('company_id', ctx.companyId)
+        .maybeSingle()
+      if (error) throw new Error(error.message)
+      if (data) posted.push(data as MonthEntryRow)
+    }
+  }
+  return posted.flatMap((row): Month[] => {
+    const lines = postedLinesOf(row.lines)
+    return typeof row.entry_date === 'string' && lines ? [{ entry_date: row.entry_date, lines, entryId: row.id }] : []
+  })
 }
 
 /**
- * What a kreditfaktura takes back of the months (cancelSchedulesForSource):
- * each month's storno, on the credit date inside the month's own fiscal
- * year, else on the month's own date (reversalDateWithin).
+ * What a storno of each month posts (cancelSchedules,
+ * stornoInstallmentDissolution): its lines the other way, on `reversalDate`
+ * when that day lies in the month's own fiscal year, else on the month's own
+ * date (reversalDateWithin), and only where a storno can post: a closed or
+ * locked year, or a day behind the lock date, refuses it (postsOn), and so
+ * does a storno already standing for a posted month's verifikat: one moved
+ * out of a locked year by a rättelse leaves the verifikat 'posted'
+ * (standingStornoOf, assertStornoTarget). That is asked only of a storno
+ * dated in a filed period (`filed`): one dated elsewhere moves no filed ruta,
+ * and a read for it must not cost the note. A kreditfaktura dates a storno
+ * by the credit note, an undone periodisering by the day of the approval.
  */
 async function monthStornos(
   ctx: FiledVatNoteContext,
-  months: readonly VoucherBlockWarningInput[],
-  creditDate: string,
-): Promise<VoucherBlockWarningInput[]> {
+  months: readonly Month[],
+  reversalDate: string,
+  filed: ReadonlyMap<string, FiledVatPeriod>,
+): Promise<Posting[]> {
   if (months.length === 0) return []
-  const [{ reversalDateWithin }, years] = await Promise.all([
+  const [calendar, { reversalDateWithin }, { standingStornoOf }] = await Promise.all([
+    readPostingCalendar(ctx),
     import('@/lib/bookkeeping/accruals/service'),
-    ctx.supabase.from('fiscal_periods').select('period_start, period_end').eq('company_id', ctx.companyId),
+    import('@/lib/core/bookkeeping/storno-target'),
   ])
-  if (years.error) throw new Error(years.error.message)
-  const bounds = (years.data ?? []) as Array<{ period_start: string; period_end: string }>
-  return months.map((month) => {
-    const own = bounds.find((year) => year.period_start <= month.entry_date && month.entry_date <= year.period_end)
-    return { entry_date: reversalDateWithin(own, creditDate) ?? month.entry_date, lines: mirrored(month.lines) }
+  const dated = months.flatMap((month) => {
+    const ownYear = calendar.years.find((year) => year.period_start <= month.entry_date && month.entry_date <= year.period_end)
+    const day = reversalDateWithin(ownYear, reversalDate) ?? month.entry_date
+    return postsOn(calendar, day) ? [{ month, day }] : []
   })
+  const standing = await mapWithConcurrency(dated, JUDGED_AT_ONCE, ({ month, day }) =>
+    month.entryId && filed.has(day) ? standingStornoOf(ctx.supabase, ctx.companyId, month.entryId) : Promise.resolve(null),
+  )
+  return dated.flatMap(({ month, day }, index): Posting[] =>
+    standing[index] ? [] : [{ entry_date: day, lines: mirrored(month.lines), storno: true }],
+  )
 }
 
 /**
@@ -532,7 +593,8 @@ async function monthStornos(
  * original's (createCreditNoteJournalEntry), so it moves the same rutor the
  * other way, on the credit note's date (creditNoteDate); and the months of a
  * periodiserad line are taken back (monthStornos), those booked first and
- * those posted before. A month and its storno on the same date move nothing.
+ * those posted before, as the books carry them now (liveMonths). A month and
+ * its storno on the same date move nothing.
  */
 async function customerCreditWarnings(ctx: FiledVatNoteContext, invoiceId: string, preview: Bag): Promise<VoucherWarning[]> {
   const booksFirst = preview.books_original_first === true
@@ -542,14 +604,17 @@ async function customerCreditWarnings(ctx: FiledVatNoteContext, invoiceId: strin
   const creditDate = await creditNoteDate(ctx, invoiceId)
   const entityType = await resolveCompanyEntityType(ctx.supabase, ctx.companyId)
   const months = booksFirst ? await periodisedMonths(invoice, entityType, todayIsoStockholm()) : await postedMonthsReadByAccounts(ctx, invoice)
-  const stornos = await monthStornos(ctx, months, creditDate)
   const firstPosted = booksFirst ? months : []
+  // A month's storno lies on the credit date or on the month's own date, so
+  // the record read for those answers for every storno too, before the lock
+  // date and the fiscal years are read.
   const filed = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, [
     creditDate,
     ...(booksFirst ? [invoice.invoice_date] : []),
-    ...[...firstPosted, ...stornos].map((posting) => posting.entry_date),
+    ...months.map((month) => month.entry_date),
   ])
   if (filed.size === 0) return []
+  const stornos = await monthStornos(ctx, months, creditDate, filed)
   // The original's verifikat only when what the approval posts from it lies
   // in a filed period: the credit note on its date, or the original booked first.
   const needsOriginal = filed.has(creditDate) || (booksFirst && filed.has(invoice.invoice_date))
@@ -782,7 +847,7 @@ async function ownDateStornoWarnings(ctx: FiledVatNoteContext, entryId: string):
   const original = await postedPosting(ctx, entryId)
   if (!original) return []
   const filed = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, [original.entry_date])
-  return filed.size > 0 ? judged(ctx, [{ entry_date: original.entry_date, lines: mirrored(original.lines) }], filed) : []
+  return filed.size > 0 ? judged(ctx, [{ entry_date: original.entry_date, lines: mirrored(original.lines), storno: true }], filed) : []
 }
 
 /** What decides where a month or a storno of a periodisering lands: the lock date and the fiscal years. */
@@ -837,7 +902,7 @@ function monthLanding(calendar: PostingCalendar, date: string, deferral: boolean
 /** The warning about many plain verifikat of one approval, against one read of the VAT setup, as a list. */
 async function plainWarnings(
   ctx: FiledVatNoteContext,
-  postings: ReadonlyArray<VoucherBlockWarningInput & { storno?: boolean }>,
+  postings: readonly Posting[],
   filed: ReadonlyMap<string, FiledVatPeriod>,
   options: { kontoplanAfter?: KontoplanAfter } = {},
 ): Promise<VoucherWarning[]> {
@@ -983,57 +1048,19 @@ async function readAsSale(
 
 /**
  * A manual periodisering undone (cancelManualSchedule, cancelSchedules):
- * every month it posted is stornoed, on the day of the approval when that
- * day lies in the month's own fiscal year, else on the month's own date
- * (reversalDateWithin), and only where a storno can post (a closed or
- * locked year refuses it). A month already stornoed by an earlier, partly
- * failed undo posts nothing again; a month corrected since is stornoed
- * through its live correction (stornoInstallmentDissolution, liveEntryOf).
- * The day of the approval lies in no filed period, so the cheap question is
- * asked of the months' own dates first.
+ * every month it posted, as the books carry it now (liveMonths), is
+ * stornoed on the day of the approval when that day lies in the month's own
+ * fiscal year, else on the month's own date, and only where a storno can
+ * post (monthStornos). The day of the approval lies in no filed period, so
+ * the cheap question is asked of the months' own dates first.
  */
 async function scheduleUndoWarnings(ctx: FiledVatNoteContext, entryIds: readonly string[]): Promise<VoucherWarning[]> {
-  const read = await readInSlices<{ id: string; status?: unknown; entry_date?: unknown; lines?: unknown }>(entryIds, (slice) =>
-    ctx.supabase
-      .from('journal_entries')
-      .select('id, status, entry_date, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
-      .in('id', slice)
-      .eq('company_id', ctx.companyId),
-  )
-  if (read.error) throw new Error(read.error.message)
-  const posted = read.data.filter((row) => row.status === 'posted')
-  const reversed = read.data.filter((row) => row.status === 'reversed')
-  if (reversed.length > 0) {
-    const { liveEntryOf } = await import('@/lib/core/bookkeeping/correction-chain')
-    for (const row of reversed) {
-      const live = await liveEntryOf(ctx.supabase, ctx.companyId, row.id)
-      if (!('id' in live)) continue
-      const { data, error } = await ctx.supabase
-        .from('journal_entries')
-        .select('id, status, entry_date, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
-        .eq('id', live.id)
-        .eq('company_id', ctx.companyId)
-        .maybeSingle()
-      if (error) throw new Error(error.message)
-      if (data) posted.push(data as (typeof posted)[number])
-    }
-  }
-  const months = posted.flatMap((row): VoucherBlockWarningInput[] => {
-    const lines = postedLinesOf(row.lines)
-    return typeof row.entry_date === 'string' && lines ? [{ entry_date: row.entry_date, lines }] : []
-  })
-  const filed = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, months.map((month) => month.entry_date))
-  if (filed.size === 0) return []
-  const [calendar, { reversalDateWithin }] = await Promise.all([readPostingCalendar(ctx), import('@/lib/bookkeeping/accruals/service')])
-  const today = todayIsoStockholm()
+  const months = await liveMonths(ctx, entryIds)
   // A storno lies on its month's own date or on the day of the approval,
   // which no filed period holds: the record read for the own dates answers both.
-  const stornos = months.flatMap((month) => {
-    const ownYear = calendar.years.find((year) => year.period_start <= month.entry_date && month.entry_date <= year.period_end)
-    const day = reversalDateWithin(ownYear, today) ?? month.entry_date
-    return postsOn(calendar, day) ? [{ entry_date: day, lines: mirrored(month.lines), storno: true }] : []
-  })
-  return plainWarnings(ctx, stornos, filed)
+  const filed = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, months.map((month) => month.entry_date))
+  if (filed.size === 0) return []
+  return plainWarnings(ctx, await monthStornos(ctx, months, todayIsoStockholm(), filed), filed)
 }
 
 /** Placeholder batch id for vouchers prepared to be judged: nothing is written. */
@@ -1300,7 +1327,8 @@ const PLANS: Readonly<Record<string, (op: StagedOperation) => Plan | BuiltPlan |
       ? { what: 'samlingsverifikationen', dates: [date], entryId: null, posting: () => ({ entry_date: date, lines }) }
       : null
   },
-  // The storno mirrors the original on preview.reversal.entry_date.
+  // The storno mirrors the original on preview.reversal.entry_date, read as
+  // the declaration reads a storno.
   reverse_entry: (op) => {
     const reversal = bag(op.preview_data?.reversal)
     const lines = postedLinesOf(reversal?.lines)
@@ -1310,7 +1338,7 @@ const PLANS: Readonly<Record<string, (op: StagedOperation) => Plan | BuiltPlan |
           what: 'makuleringen',
           dates: [date],
           entryId: idOf(op.params?.entry_id),
-          posting: (entry) => ({ entry_date: date, lines, opening_balance: isOpeningBalance(entry) }),
+          posting: (entry) => ({ entry_date: date, lines, opening_balance: isOpeningBalance(entry), storno: true }),
         }
       : null
   },
@@ -1572,7 +1600,7 @@ const PLANS: Readonly<Record<string, (op: StagedOperation) => Plan | BuiltPlan |
           what: 'ångrandet av krediteringen',
           dates: [date],
           entryId,
-          posting: (entry) => (entry && entry.lines.length > 0 ? { entry_date: date, lines: mirrored(entry.lines) } : null),
+          posting: (entry) => (entry && entry.lines.length > 0 ? { entry_date: date, lines: mirrored(entry.lines), storno: true } : null),
         }
       : null
   },

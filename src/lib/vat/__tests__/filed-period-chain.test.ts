@@ -274,6 +274,21 @@ describe('a staged proposal that would change a filed momsdeklaration', () => {
     ).toContain('och makuleringen ändrar underlaget för den')
   })
 
+  it('the makulering of a reverse-charge clearing carries no note: the declaration reads its storno as one too (#5058)', async () => {
+    const clearing = [
+      { account_number: '2614', debit_amount: 250, credit_amount: 0 },
+      { account_number: '2645', debit_amount: 0, credit_amount: 250 },
+    ]
+
+    expect(
+      await note({
+        operation_type: 'reverse_entry',
+        params: {},
+        preview_data: { reversal: { entry_date: '2026-09-30', lines: mirrored(clearing as ReturnType<typeof purchase>) } },
+      }),
+    ).toBeNull()
+  })
+
   it('a momsredovisning corrected inside itself carries no note: judged whole, it stays one', async () => {
     const kept = { account_number: '2650', debit_amount: 0, credit_amount: 1000 }
     const struck = [
