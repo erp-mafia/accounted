@@ -15,6 +15,7 @@
  * private to this module: call `commitPendingOperation()` to invoke them.
  */
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { addStagedAccounts } from '@/lib/bookkeeping/accounts-on-approval'
 import { releaseDoubtfulReserveAfterChange } from '@/lib/customer-loss/doubtful'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { commitArkivProposeFact } from '@/lib/arkiv/facts/propose'
@@ -87,6 +88,7 @@ import { PackageSwitchParamsSchema, switchCompanyPackage } from '@/lib/suggestio
 import { createGrantFromOperation, revokeGrantFromOperation } from '@/lib/grants/commit'
 import { CreateGrantParamsSchema, GRANT_OPERATION_TYPES, RevokeGrantParamsSchema } from '@/lib/grants/types'
 import { grantsEnabled } from '@/lib/grants/flag'
+import { withAddedAccounts, type ApprovalProgress } from './added-accounts-answer'
 import { runInOperationCommit } from './commit-scope'
 import { recordOperationDecision } from '@/lib/suggestion-log/operation'
 import type { ApprovalDoor } from '@/lib/suggestion-log/approval-door'
@@ -196,6 +198,7 @@ import {
   BookingReviewRequiredError,
   isBookkeepingError,
   ACCOUNTS_NOT_IN_CHART,
+  BOOKKEEPING_DATABASE_ERROR,
 } from '@/lib/bookkeeping/errors'
 import { extensionRegistry } from '@/lib/extensions/registry'
 import { applyPaymentLinkToInvoice } from '@/lib/extensions/payment-links'
@@ -7050,13 +7053,17 @@ export async function commitPendingOperation(
   pendingOp: PendingOperation,
   opts: CommitOptions = {}
 ): Promise<CommitResult> {
+  const progress: ApprovalProgress = { addedAccounts: [], bookingUnknown: false }
   // The operation id rides along for suggestion_log.pending_operation_id,
   // its agent_reason for the receipt's copy.
-  const run = () =>
-    runInOperationCommit(
-      pendingOp.id,
-      () => commitPendingOperationInner(supabase, userId, companyId, pendingOp, opts),
-      pendingOp.agent_reason ?? null,
+  const run = async () =>
+    withAddedAccounts(
+      await runInOperationCommit(
+        pendingOp.id,
+        () => commitPendingOperationInner(supabase, userId, companyId, pendingOp, opts, progress),
+        pendingOp.agent_reason ?? null,
+      ),
+      progress,
     )
   if (!opts.actor) return run()
   // The key's unattended ceiling is the operation's, priced on its preview
@@ -7080,7 +7087,9 @@ async function commitPendingOperationInner(
   userId: string,
   companyId: string,
   pendingOp: PendingOperation,
-  opts: CommitOptions = {}
+  opts: CommitOptions,
+  /** Filled in as the approval goes, for the answer (added-accounts-answer.ts). */
+  progress: ApprovalProgress,
 ): Promise<CommitResult> {
   // ── A scheduled or system turn never approves: approval is a person's act,
   //    in their own session or through a key they hold. First, before any
@@ -7346,6 +7355,10 @@ async function commitPendingOperationInner(
 
   let result: ExecutorResult
   try {
+    // The standard BAS accounts the approval card said are added to the chart
+    // (lib/bookkeeping/accounts-on-approval.ts): after the claim, before the
+    // booking. They stay if it is refused, and the answer says so.
+    progress.addedAccounts = await addStagedAccounts(supabase, companyId, userId, pendingOp.preview_data)
     switch (pendingOp.operation_type) {
       case 'categorize_transaction':
         result = await commitCategorizeTransaction(supabase, userId, companyId, pendingOp.params, pendingOp.id, opts.duplicateReview)
@@ -7733,6 +7746,8 @@ async function commitPendingOperationInner(
       }
     }
     const isBkErr = isBookkeepingError(err)
+    // Neither an untyped error nor a failed database call says it was not booked.
+    progress.bookingUnknown = !isBkErr || (err as { code?: unknown }).code === BOOKKEEPING_DATABASE_ERROR
     const message = err instanceof Error ? err.message : (isBkErr ? 'Bookkeeping error' : 'Executor failed')
     // Release the claim by transitioning to 'rejected' so the row never gets
     // stuck in 'committing'. The error text is persisted in result_data for

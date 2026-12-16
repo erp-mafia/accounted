@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { MappingResult } from '@/types'
+import { accountsOutsideChart } from '@/lib/bookkeeping/accounts-on-approval'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 
 /**
@@ -77,6 +78,29 @@ export async function findUnresolvableAccounts(
 
   const existsInactive = new Set<string>((data ?? []).map((r) => r.account_number as string))
   return missing.filter((num) => !getBASReference(num) || existsInactive.has(num))
+}
+
+/**
+ * The standard BAS accounts of a staged booking the chart lacks, which its
+ * approval adds (lib/bookkeeping/accounts-on-approval.ts): the other half of
+ * findUnresolvableAccounts. Read-only, one chart read. On Supabase error:
+ * bubbles up, as above.
+ */
+export async function findAccountsAddedOnApproval(
+  supabase: SupabaseClient,
+  companyId: string,
+  accountNumbers: readonly string[],
+): Promise<string[]> {
+  const numbers = [...new Set(accountNumbers)]
+  if (numbers.length === 0) return []
+  const { data, error } = await supabase
+    .from('chart_of_accounts')
+    .select('account_number, is_active')
+    .eq('company_id', companyId)
+    .in('account_number', numbers)
+  if (error) throw error
+  const rows = (data ?? []) as Array<{ account_number: string; is_active: boolean | null }>
+  return accountsOutsideChart(numbers, new Map(rows.map((r) => [r.account_number, r.is_active !== false]))).addable
 }
 
 /**

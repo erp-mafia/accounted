@@ -54,9 +54,9 @@ const line = (account_number: string, debit_amount: number, credit_amount: numbe
   currency: 'SEK',
 })
 
-function run(supabase: unknown, body: Partial<BulkBookInput>) {
+function run(supabase: unknown, body: Partial<BulkBookInput>, door: { forApproval?: true } = {}) {
   return bulkBookTransactions(
-    { supabase: supabase as never, companyId: 'company-1', userId: 'user-1', log: createLogger('test') },
+    { supabase: supabase as never, companyId: 'company-1', userId: 'user-1', log: createLogger('test'), ...door },
     { tx_ids: [TX_OUT], ...body } as BulkBookInput,
     { dryRun: true },
   )
@@ -500,6 +500,39 @@ describe('bulk booking dry run (what staging runs)', () => {
       ok: false,
       code: 'BULK_BOOK_INVALID_ACCOUNT',
       details: { invalid_accounts: ['2645', '6570'], inactive_accounts: ['6570'], not_in_chart: ['2645'] },
+    })
+  })
+
+  // A standard BAS account the chart lacks: a proposal names it and the
+  // approval adds it; a call that books directly is refused (above).
+  it('names a BAS account the chart lacks on a proposal, and refuses it on a direct call', async () => {
+    const answers = () => {
+      const queued = createQueuedMockSupabase()
+      queued.enqueue({ data: [transferOut], error: null })
+      queued.enqueue({ data: [], error: null }) // posted verifikat booked from the row: none
+      queued.enqueue({ data: [{ account_number: '1930', is_active: true }], error: null }) // chart_of_accounts
+      queued.enqueue({ data: [], error: null }) // account_dimension_rules
+      queued.enqueue({ data: { ledger_account: '1930', currency: 'SEK' }, error: null }) // the row's cash account
+      queued.enqueue({ data: [{ account_number: '1930', account_name: 'Företagskonto' }], error: null }) // names
+      return queued
+    }
+    const body = { entry_description: 'Avgift', manual_lines: [line('6990', 5000, 0), line('1930', 0, 5000)] }
+
+    const proposal = answers()
+    expect(await run(proposal.supabase, body, { forApproval: true })).toMatchObject({
+      ok: true,
+      dryRun: true,
+      preview: {
+        will_activate_accounts: ['6990'],
+        lines: [{ account_number: '6990', account_name: 'Övriga externa kostnader' }, { account_number: '1930', account_name: 'Företagskonto' }],
+      },
+    })
+    expect(proposal.findCalls('chart_of_accounts', 'insert')).toHaveLength(0)
+
+    expect(await run(answers().supabase, body)).toMatchObject({
+      ok: false,
+      code: 'BULK_BOOK_INVALID_ACCOUNT',
+      details: { invalid_accounts: ['6990'], not_in_chart: ['6990'] },
     })
   })
 

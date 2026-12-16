@@ -2,6 +2,7 @@
 
 import { Fragment, useState, useEffect, useCallback, useId, useRef, useSyncExternalStore, type ComponentProps, type ComponentType } from 'react'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
+import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { isInboxMailProposal, isInboxProposal } from '@/lib/pending-operations/inbox-proposal-actor'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import dynamic from 'next/dynamic'
@@ -220,6 +221,14 @@ const FIXABLE_REFUSAL_COPY: Record<string, { note: string; link: string; noteInT
 function bulkActionKey(op: PendingOperation): string {
   const ledger = registerBookedLedgerOf(op.operation_type, op.params)
   return ledger ? REGISTER_BOOKED_BULK_KEYS[ledger] : op.operation_type
+}
+
+/**
+ * Reads the chart again after approvals that may have added accounts to it,
+ * so a proposal still waiting no longer says it adds one that is there.
+ */
+function refreshChartAfter(approved: readonly PendingOperation[]): void {
+  if (approved.some((op) => Array.isArray(op.preview_data?.will_activate_accounts))) void invalidateReferenceData('accounts')
 }
 
 /** The label of a bulkActionKey: a registration's key names its label (type_<key>). */
@@ -1027,6 +1036,7 @@ export default function PendingOperationsPage() {
           : {}),
       })
       const json = await res.json().catch(() => ({}))
+      refreshChartAfter([op])
       const code = json?.error?.code
       // A batch a company switch in another tab stopped (bulk_send_invoices),
       // part-way or before anything went out: the tab guard checks which
@@ -1215,6 +1225,9 @@ export default function PendingOperationsPage() {
       },
       onProgress: (done, total) => setBulkProgress({ done, total }),
     })
+
+    const approved = new Set(ids)
+    refreshChartAfter(operations.filter((op) => approved.has(op.id)))
 
     const counts = countBulkResults(results)
     const parts = BULK_SUMMARY_KEYS.filter(([status]) => counts[status] > 0).map(([status, key]) =>

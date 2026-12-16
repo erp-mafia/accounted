@@ -14,6 +14,7 @@ vi.mock('@/lib/pending-operations/stage', () => ({
   insertStagedOperation: (...args: unknown[]) => mockInsert(...args),
 }))
 
+import { createTableMockSupabase } from '@/tests/helpers'
 import { stageBlockedCategorization } from '../stage-categorization'
 import type { CategorizeInput } from '@/lib/transactions/categorize-core'
 
@@ -57,5 +58,33 @@ describe('stageBlockedCategorization: the reverse-charge box', () => {
     const params = await stagedParams(base)
     expect(params.reverse_charge_kind).toBe('non_eu_services')
     expect(params.reverse_charge_box_param).toBeUndefined()
+  })
+})
+
+describe('stageBlockedCategorization: an account the chart lacks', () => {
+  it('names it on the proposal, for the approval to add', async () => {
+    mockCategorize.mockResolvedValue({
+      ok: true,
+      dryRun: true,
+      preview: {
+        ...preview,
+        lines: [
+          { account_number: '5420', debit_amount: 1000, credit_amount: 0 },
+          { account_number: '1930', debit_amount: 0, credit_amount: 1000 },
+        ],
+      },
+    })
+    const { supabase } = createTableMockSupabase({ chart_of_accounts: { data: [{ account_number: '1930', is_active: true }] } })
+    await stageBlockedCategorization(supabase as never, {
+      companyId: 'company-1',
+      userId: 'user-1',
+      transactionId: 'tx-1',
+      booking: { is_business: true, category: 'expense_software' },
+      actor: { type: 'api_key' },
+      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    })
+    const { previewData } = mockInsert.mock.calls[0]![1] as { previewData: { lines: Array<Record<string, unknown>> } }
+    expect(previewData).toMatchObject({ will_activate_accounts: ['5420'] })
+    expect(previewData.lines.map((l) => l.account_name)).toEqual(['Programvaror', undefined])
   })
 })

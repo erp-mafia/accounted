@@ -72,6 +72,39 @@ const row = (id: string, label: FactLabel, value: FactValue, strong?: boolean): 
 
 const str = (value: unknown): string => String(value ?? '')
 
+/**
+ * A waiting proposal's preview without the accounts the chart has by now: an
+ * approval before it, or a person, added them since it was staged, so its
+ * own approval adds nothing. `chart` is the account names the page already
+ * holds; a resolved proposal keeps what its approval said.
+ */
+export function withoutAccountsInChart(
+  op: { preview_data: PendingOperation['preview_data']; status?: string },
+  chart: Readonly<Record<string, string>>,
+): PendingOperation['preview_data'] {
+  const data = op.preview_data
+  const named = record(data).will_activate_accounts
+  if (!Array.isArray(named) || (op.status != null && op.status !== 'pending')) return data
+  return { ...data, will_activate_accounts: named.filter((number) => !Object.hasOwn(chart, String(number))) }
+}
+
+/**
+ * The standard BAS accounts the approval adds to the kontoplan
+ * (will_activate_accounts, lib/bookkeeping/accounts-on-approval.ts), in
+ * words, each with the name the staged lines give it. No row when the chart
+ * has every account.
+ */
+function addedAccountsFact(data: Data): FactRow[] {
+  const numbers = (Array.isArray(data.will_activate_accounts) ? data.will_activate_accounts : []).map(text).filter((n) => n !== null)
+  if (numbers.length === 0) return []
+  const lines = Array.isArray(data.lines) ? data.lines.map(record) : []
+  const accounts = numbers
+    .map((number) => [number, text(lines.find((line) => line.account_number === number)?.account_name)].filter(Boolean).join(' '))
+    .join(', ')
+  const values = { count: numbers.length, accounts }
+  return [row('added_accounts', { key: 'preview_added_accounts' }, { kind: 'message', key: 'preview_added_accounts_value', values })]
+}
+
 /** The momsdeklaration impact a staged create_voucher carries (crm#1447); null when there is nothing to say. */
 export function vatDeclarationSummary(value: unknown): string | null {
   const v = record(value)
@@ -128,7 +161,7 @@ export function voucherFacts(data: Data, showSeries = true): FactRow[] {
   if (showSeries) rows.push(row('voucher_series', 'Serie', { kind: 'code', text: str(data.voucher_series ?? 'A') }))
   const vat = vatDeclarationSummary(data.vat_declaration)
   if (vat) rows.push(row('vat_declaration', { key: 'preview_vat_declaration' }, { kind: 'text', text: vat }))
-  return rows
+  return [...rows, ...addedAccountsFact(data)]
 }
 
 function categorizeFacts(data: Data): FactRow[][] {
@@ -143,7 +176,7 @@ function categorizeFacts(data: Data): FactRow[][] {
   if (!isLedgerCurrency(currency) && amount !== null) {
     rows.push(row('amount', 'Banktransaktion', { kind: 'money', amount, currency }))
   }
-  return [rows]
+  return [[...rows, ...addedAccountsFact(data)]]
 }
 
 function bulkBookFacts(data: Data): FactRow[][] {
@@ -173,7 +206,7 @@ function bulkBookFacts(data: Data): FactRow[][] {
   if (data.entry_description) {
     rows.push(row('entry_description', 'Beskrivning', { kind: 'text', text: str(data.entry_description) }))
   }
-  return [rows]
+  return [[...rows, ...addedAccountsFact(data)]]
 }
 
 function invoiceFacts(data: Data): FactRow[][] {

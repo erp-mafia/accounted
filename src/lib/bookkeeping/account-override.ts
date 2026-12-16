@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { MappingResult } from '@/types'
+import { isStandardBASAccount } from './bas-reference'
 import { unusableAccountsError } from './unusable-accounts'
 
 /**
@@ -12,9 +13,10 @@ import { unusableAccountsError } from './unusable-accounts'
  * that the fixed category → account maps cannot reach.
  *
  * The account must exist AND be active in the company's chart_of_accounts.
- * Unlike voucher lines, an override is never BAS-backfilled: the category
- * mapping's own account is the safe default when the override is wrong, so an
- * unknown number is a caller error, not a seeding opportunity.
+ * An override never adds an account on its own: only a proposal a person
+ * approves may name a standard BAS account the chart lacks (`forApproval`,
+ * the staging's dry run), and the approval adds it before it books
+ * (./accounts-on-approval.ts).
  *
  * VAT lines survive an override only when the caller stated its VAT intent
  * explicitly (`vatExplicit`: a vat_treatment or vat_amount was passed).
@@ -51,7 +53,7 @@ export async function applyAccountOverride(
   transactionAmount: number,
   mappingResult: MappingResult,
   vatExplicit: boolean,
-  options: { allowUnlisted?: boolean } = {},
+  options: { allowUnlisted?: boolean; forApproval?: boolean } = {},
 ): Promise<MappingResult> {
   const { data: account, error } = await supabase
     .from('chart_of_accounts')
@@ -63,7 +65,8 @@ export async function applyAccountOverride(
   if (error) {
     throw new Error(`Database error: ${error.message}`)
   }
-  if (!account && !options.allowUnlisted) {
+  const addedOnApproval = options.forApproval === true && !account && isStandardBASAccount(accountOverride)
+  if (!account && !options.allowUnlisted && !addedOnApproval) {
     throw unusableAccountsError('TX_CATEGORIZE_INVALID_ACCOUNT', { missing: [accountOverride] })
   }
   if (account && !account.is_active && !options.allowUnlisted) {

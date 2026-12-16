@@ -145,6 +145,39 @@ describe('gnubok_bulk_book_transactions: staged from the operation', () => {
     })
   })
 
+  it('stages lines on a BAS account the chart lacks, named for the approval to add', async () => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: rows, error: null }) // transactions
+    enqueue({ data: [], error: null }) // the gate: no posted verifikat booked from the rows (#203)
+    enqueue({ data: [{ account_number: '1930', is_active: true }], error: null }) // chart_of_accounts: 3990 is not there
+    enqueue({ data: [], error: null }) // account_dimension_rules
+    enqueue({ data: [], error: null }) // the rows' ledger: no cash account, 1930
+    enqueue({ data: [{ account_number: '1930', account_name: 'Företagskonto' }], error: null }) // chart_of_accounts names
+    enqueue({ data: null, error: null }) // resolvePeriodStatusForDate: 2 layers
+    enqueue({ data: null, error: null })
+    enqueue({ data: [], error: null }) // open operations on these rows: none (crm#1264)
+    enqueue({ data: { id: 'op-bulk-added' }, error: null }) // pending_operations insert
+
+    const result = (await bulkBook.execute(
+      {
+        tx_ids: [TX_1, TX_2],
+        entry_description: 'Swish 2026-05-12',
+        manual_lines: [
+          { account_number: '1930', debit_amount: 250, credit_amount: 0, currency: 'SEK' },
+          { account_number: '3990', debit_amount: 0, credit_amount: 250, currency: 'SEK' },
+        ],
+      },
+      'company-1',
+      'user-1',
+      supabase as never,
+    )) as Staged
+
+    expect(result).toMatchObject({ staged: true, preview: { will_activate_accounts: ['3990'] } })
+    const inserted = findCall('pending_operations', 'insert')?.[0] as { preview_data: { lines: Array<Record<string, unknown>>; will_activate_accounts?: string[] } }
+    expect(inserted.preview_data.will_activate_accounts).toEqual(['3990'])
+    expect(inserted.preview_data.lines[1]).toMatchObject({ account_number: '3990', account_name: 'Övriga ersättningar, bidrag och intäkter' })
+  })
+
   it('links to an existing verifikat and reports the period of the later date', async () => {
     const { supabase, enqueue, findCall } = createQueuedMockSupabase()
     enqueue({ data: rows, error: null }) // transactions

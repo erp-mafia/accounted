@@ -5,6 +5,16 @@ import { computeSRUCode } from '@/lib/bookkeeping/bas-data/sru-mapping'
 
 const log = createLogger('account-backfill')
 
+/** What seedStandardBASAccounts did with the numbers it was given. */
+export interface SeededBASAccounts {
+  /** Were missing and are there now, added here or by a concurrent request. */
+  present: string[]
+  /** The ones of them this call added. */
+  added: string[]
+  /** Standard accounts that could not be inserted (a failed read, a refused write). */
+  failed: string[]
+}
+
 /**
  * Seed missing standard BAS accounts into a company's chart on demand.
  *
@@ -19,17 +29,18 @@ const log = createLogger('account-backfill')
  *    missing and surface as AccountsNotInChartError in the caller.
  *  - An account that exists but is INACTIVE is never touched: deactivation is
  *    a deliberate user choice, and silently reactivating would override it.
- *  - A concurrent insert (unique violation) counts as success.
- *
- * Returns the account numbers that are now present and active.
+ *  - An account a concurrent request adds first is left as that request made
+ *    it, and the others are added all the same: one shared account must not
+ *    cost the rest.
  */
-export async function backfillStandardBASAccounts(
+export async function seedStandardBASAccounts(
   supabase: SupabaseClient,
   companyId: string,
   userId: string,
-  accountNumbers: string[],
-): Promise<string[]> {
-  if (accountNumbers.length === 0) return []
+  accountNumbers: readonly string[],
+): Promise<SeededBASAccounts> {
+  const nothing: SeededBASAccounts = { present: [], added: [], failed: [] }
+  if (accountNumbers.length === 0) return nothing
 
   // Only standard BAS accounts qualify.
   const candidates = accountNumbers
@@ -37,7 +48,7 @@ export async function backfillStandardBASAccounts(
     .filter((c): c is { num: string; basRef: NonNullable<ReturnType<typeof getBASReference>> } =>
       Boolean(c.basRef),
     )
-  if (candidates.length === 0) return []
+  if (candidates.length === 0) return nothing
 
   // Never resurrect rows that already exist (active or inactive): the caller
   // saw them as missing because they are inactive, and that stays their state.
@@ -48,12 +59,13 @@ export async function backfillStandardBASAccounts(
     .in('account_number', candidates.map((c) => c.num))
   if (existingError) {
     log.error('failed to check existing accounts before backfill', existingError, { companyId })
-    return []
+    return { ...nothing, failed: candidates.map((c) => c.num) }
   }
   const existingNumbers = new Set((existing ?? []).map((r) => r.account_number))
   const toInsert = candidates.filter((c) => !existingNumbers.has(c.num))
-  if (toInsert.length === 0) return []
+  if (toInsert.length === 0) return nothing
 
+  const numbers = toInsert.map((c) => c.num)
   const rows = toInsert.map(({ num, basRef }) => ({
     user_id: userId,
     company_id: companyId,
@@ -72,24 +84,26 @@ export async function backfillStandardBASAccounts(
     sort_order: /^\d+$/.test(num) ? parseInt(num, 10) : null,
   }))
 
-  const { error: insertError } = await supabase.from('chart_of_accounts').insert(rows)
+  const { data: inserted, error: insertError } = await supabase
+    .from('chart_of_accounts')
+    .upsert(rows, { onConflict: 'company_id,account_number', ignoreDuplicates: true })
+    .select('account_number')
   if (insertError) {
-    // Unique violation = another request seeded it concurrently: that's fine,
-    // the account exists now. Anything else: log and let the caller's
-    // re-resolution decide what is still missing.
-    if (insertError.code !== '23505' && !insertError.message?.includes('duplicate')) {
-      log.error('failed to backfill standard BAS accounts', insertError, {
-        companyId,
-        accountNumbers: toInsert.map((c) => c.num),
-      })
-      return []
-    }
-  } else {
-    log.info('seeded standard BAS accounts on demand', {
-      companyId,
-      accountNumbers: toInsert.map((c) => c.num),
-    })
+    log.error('failed to backfill standard BAS accounts', insertError, { companyId, accountNumbers: numbers })
+    return { ...nothing, failed: numbers }
   }
+  // The rows a conflict skipped are not answered: somebody else's accounts.
+  const added = ((inserted ?? []) as Array<{ account_number: string }>).map((r) => r.account_number)
+  log.info('seeded standard BAS accounts on demand', { companyId, accountNumbers: added })
+  return { ...nothing, present: numbers, added }
+}
 
-  return toInsert.map((c) => c.num)
+/** seedStandardBASAccounts for the engine: the account numbers that are now present and active. */
+export async function backfillStandardBASAccounts(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  accountNumbers: string[],
+): Promise<string[]> {
+  return (await seedStandardBASAccounts(supabase, companyId, userId, accountNumbers)).present
 }

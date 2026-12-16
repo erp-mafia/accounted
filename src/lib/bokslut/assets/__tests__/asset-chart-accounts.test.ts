@@ -95,7 +95,7 @@ describe('ensureAssetAccountsInChart', () => {
     mock.enqueue({ data: [] }) // backfill: nothing exists yet
     mock.enqueue({ data: null }) // backfill insert
     await ensureAssetAccountsInChart(supabase, COMPANY, USER, ['1224', '1229', '7832'])
-    const insert = mock.findCalls('chart_of_accounts', 'insert')
+    const insert = mock.findCalls('chart_of_accounts', 'upsert')
     expect(insert).toHaveLength(1)
     expect((insert[0][0] as Array<{ account_number: string }>).map((row) => row.account_number)).toEqual(['1224'])
   })
@@ -105,7 +105,7 @@ describe('ensureAssetAccountsInChart', () => {
     await expect(
       ensureAssetAccountsInChart(supabase, COMPANY, USER, ['1290', '1299', '7839']),
     ).rejects.toBeInstanceOf(AccountsNotInChartError)
-    expect(mock.findCalls('chart_of_accounts', 'insert')).toHaveLength(0)
+    expect(mock.findCalls('chart_of_accounts', 'upsert')).toHaveLength(0)
   })
 
   it('refuses a missing number that is not a BAS account', async () => {
@@ -167,7 +167,7 @@ describe('createAsset against the company chart (crm#1452)', () => {
     await createAsset(supabase, COMPANY, USER, input)
     const [row] = mock.findCall('assets', 'insert') as [Record<string, unknown>]
     expect(row).toMatchObject(LEGACY)
-    expect(mock.findCalls('chart_of_accounts', 'insert')).toHaveLength(0)
+    expect(mock.findCalls('chart_of_accounts', 'upsert')).toHaveLength(0)
   })
 
   it('adds 1224 to the chart before registering the first computer', async () => {
@@ -178,7 +178,7 @@ describe('createAsset against the company chart (crm#1452)', () => {
     mock.enqueue({ data: null }) // backfill insert
     mock.enqueue({ data: { id: 'asset-1' } }) // asset insert
     await createAsset(supabase, COMPANY, USER, input)
-    const [seeded] = mock.findCall('chart_of_accounts', 'insert') as [Array<{ account_number: string }>]
+    const [seeded] = mock.findCall('chart_of_accounts', 'upsert') as [Array<{ account_number: string }>]
     expect(seeded.map((row) => row.account_number)).toEqual(['1224'])
     const [row] = mock.findCall('assets', 'insert') as [Record<string, unknown>]
     expect(row).toMatchObject({ bas_asset_account: '1224', bas_accumulated_account: '1229', bas_expense_account: '7832' })
@@ -251,7 +251,7 @@ describe('updateAsset against the company chart (crm#1452)', () => {
     mock.enqueue({ data: null }) // backfill insert
     mock.enqueue({ data: { ...equipment, bas_asset_account: '1221' } }) // update
     await updateAsset(supabase, COMPANY, 'asset-1', { bas_asset_account: '1221' })
-    const [seeded] = mock.findCall('chart_of_accounts', 'insert') as [Array<{ account_number: string }>]
+    const [seeded] = mock.findCall('chart_of_accounts', 'upsert') as [Array<{ account_number: string }>]
     expect(seeded.map((row) => row.account_number)).toEqual(['1221'])
     expect(mock.findCalls('assets', 'update')).toHaveLength(1)
   })

@@ -75,6 +75,14 @@ beforeEach(() => {
   run.mockResolvedValue({ ok: true, dryRun: true, preview: PREVIEW })
 })
 
+describe('stageOperation: the dry run a person approves', () => {
+  it('says so to the operation, which may preview what only the approval does', async () => {
+    const { ctx: c } = ctx()
+    await stageOperation(strikeLines, c, { journal_entry_id: 'e-1' }, ACTOR, { dryRun: true })
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ forApproval: true, companyId: 'company-1' }), { journal_entry_id: 'e-1' }, { dryRun: true })
+  })
+})
+
 describe('stageOperation: a proposal that changes a filed momsdeklaration', () => {
   it('answers the dry run with the note beside the operation\'s own advisory', async () => {
     note.text = NOTE

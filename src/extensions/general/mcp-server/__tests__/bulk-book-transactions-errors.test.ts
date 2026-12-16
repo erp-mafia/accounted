@@ -409,33 +409,59 @@ describe('gnubok_bulk_book_transactions: bank net and accounts at stage (crm#150
     expect((err as Error).message).toContain('own bank account 1930 by -5000 (debit in, credit out); they move it by -4000')
   })
 
-  it('names the accounts not active in the chart and the tool that activates them', async () => {
+  const EU_SERVICE = {
+    tx_ids: [TX_1],
+    entry_description: 'Tjänst från EU',
+    manual_lines: [
+      { account_number: '2645', debit_amount: 5000, credit_amount: 0, currency: 'SEK' },
+      { account_number: '1930', debit_amount: 0, credit_amount: 5000, currency: 'SEK' },
+    ],
+  }
+
+  it('names the deactivated accounts and the tool that activates them, and asks for the user', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: [OUT], error: null })
     enqueue({ data: [], error: null }) // the gate: no posted verifikat booked from the rows (#203)
-    enqueue({ data: [{ account_number: '1930', is_active: true }], error: null }) // 2645 not in the chart
+    enqueue({ data: [{ account_number: '1930', is_active: true }, { account_number: '2645', is_active: false }], error: null })
+
+    const err = await bulkBook
+      .execute(EU_SERVICE, 'company-1', 'user-1', supabase as never)
+      .catch((e: unknown) => e as Error & { code?: string })
+
+    expect((err as Error & { code?: string }).code).toBe('BULK_BOOK_INVALID_ACCOUNT')
+    // The single door's own words (lib/bookkeeping/unusable-accounts.ts).
+    const error = getStructuredError(err)
+    expect(error.message_en).toContain('Account 2645 is deactivated in the chart of accounts. Ask the user')
+    expect(error.remediation).toMatchObject({ tool: 'gnubok_activate_accounts', args: { account_numbers: ['2645'] } })
+  })
+
+  it('refuses a number outside the chart and BAS 2026, and leaves out the BAS account the approval would add', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [OUT], error: null })
+    enqueue({ data: [], error: null }) // the gate: no posted verifikat booked from the rows (#203)
+    enqueue({ data: [{ account_number: '1930', is_active: true }], error: null }) // neither 4020 nor 2645 in the chart
 
     const err = await bulkBook
       .execute(
         {
-          tx_ids: [TX_1],
-          entry_description: 'Tjänst från EU',
+          ...EU_SERVICE,
           manual_lines: [
-            { account_number: '2645', debit_amount: 5000, credit_amount: 0, currency: 'SEK' },
-            { account_number: '1930', debit_amount: 0, credit_amount: 5000, currency: 'SEK' },
+            { account_number: '2645', debit_amount: 1000, credit_amount: 0, currency: 'SEK' },
+            { account_number: '4020', debit_amount: 4000, credit_amount: 0, currency: 'SEK' },
+            EU_SERVICE.manual_lines[1],
           ],
         },
         'company-1',
         'user-1',
         supabase as never,
       )
-      .catch((e: unknown) => e as Error & { code?: string })
+      .catch((e: unknown) => e)
 
-    expect((err as Error & { code?: string }).code).toBe('BULK_BOOK_INVALID_ACCOUNT')
-    // The single door's own words (lib/bookkeeping/unusable-accounts.ts).
     const error = getStructuredError(err)
-    expect(error.message_en).toContain('Account 2645 is not in the chart of accounts yet, but is a standard BAS 2026 account. Keep it: activate it with gnubok_activate_accounts (account_numbers ["2645"])')
-    expect(error.remediation).toMatchObject({ tool: 'gnubok_activate_accounts', args: { account_numbers: ['2645'] } })
+    expect(error.code).toBe('BULK_BOOK_INVALID_ACCOUNT')
+    expect(error.message_en).toContain('Account 4020 is in neither the chart of accounts nor BAS 2026')
+    expect(error.message_en).not.toContain('2645')
+    expect(error.remediation).toMatchObject({ tool: 'gnubok_create_account', args: { account_number: '4020' } })
   })
 })
 

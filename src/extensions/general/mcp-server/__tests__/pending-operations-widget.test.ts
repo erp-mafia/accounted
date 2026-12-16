@@ -252,7 +252,7 @@ describe('Pending operations widget', () => {
         throw new Error(`no ${name} in the widget`)
       }
       const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      const body = ['reviewHtml', 'warnings', 'isPostingLines', 'postingLines', 'money'].map(source).join('\n')
+      const body = ['reviewHtml', 'addedAccounts', 'warnings', 'isPostingLines', 'postingLines', 'money'].map(source).join('\n')
       return new Function('esc', `${body}\nreturn { reviewHtml, postingLines }`)(esc) as {
         reviewHtml: (op: Record<string, unknown>) => string
         postingLines: (data: unknown) => unknown[]
@@ -296,6 +296,13 @@ describe('Pending operations widget', () => {
       const out = helpers().reviewHtml({ preview_data: bulkBook.preview_data })
       expect(out).not.toContain('Varför')
       expect(out).toContain('Kontering')
+    })
+
+    it('says which accounts the approval adds to the kontoplan, as the app review does', () => {
+      const added = (accounts: string[]) => helpers().reviewHtml({ preview_data: { ...bulkBook.preview_data, will_activate_accounts: accounts } })
+      expect(added(['5410'])).toContain('<div>Kontot 5410 Förbrukningsinventarier läggs till i kontoplanen</div>')
+      expect(added(['5410', '2641'])).toContain('<div>Kontona 5410 Förbrukningsinventarier, 2641 Ingående moms läggs till i kontoplanen</div>')
+      expect(helpers().reviewHtml(bulkBook)).not.toContain('i kontoplanen')
     })
 
     it('finds lines one level down, the way the app review does', () => {

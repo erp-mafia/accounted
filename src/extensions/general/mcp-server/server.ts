@@ -164,6 +164,8 @@ import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
 import type { SIEAppendPlan } from '@/lib/import/sie-append'
 import { ACCOUNTS_NOT_IN_CHART } from '@/lib/bookkeeping/errors'
 import { UnusableAccountsError } from '@/lib/bookkeeping/unusable-accounts'
+import { findAccountsAddedOnApproval } from '@/lib/bookkeeping/account-validation'
+import { accountsOutsideChart, withAccountsAddedOnApproval } from '@/lib/bookkeeping/accounts-on-approval'
 import { readRecentRefusals, RECENT_REFUSALS_HOW } from '@/lib/pending-operations/recent-refusals'
 import { dbError, errorCauseTag } from '@/lib/errors/db-error'
 import { errorResponseFromCode, getStructuredError } from '@/lib/errors/get-structured-error'
@@ -10564,7 +10566,7 @@ export const tools: McpTool[] = [
           description: 'Optional check: receipt moms per rate, as read.',
           items: { type: 'object', properties: { vat_rate: { type: 'number' }, vat_amount: { type: 'number' } } },
         },
-        account_override: { type: 'string', pattern: '^\\d{4}$', description: 'Books the business side (debit when money goes out, credit when money comes in) on this kontoplan account instead of the category default: the ONLY way to reach company-custom accounts (e.g. VMB). category still decides direction and VAT. Must be active in the chart (gnubok_list_accounts; a missing BAS account: gnubok_activate_accounts). VMB carries no deductible moms: vat_treatment "exempt". Without an explicit vat_treatment (or vat_amount) it books GROSS, no moms line. Class-2 overrides outside 2610-2649 drop auto-VAT. Not with category "private". State the affärshändelse in notes (BFL 5 kap).' },
+        account_override: { type: 'string', pattern: '^\\d{4}$', description: 'Books the business side (debit when money goes out, credit when money comes in) on this kontoplan account instead of the category default: the ONLY way to reach company-custom accounts (e.g. VMB). category still decides direction and VAT. Active in the chart (gnubok_list_accounts), or a BAS account it lacks: approval adds it. VMB carries no deductible moms: vat_treatment "exempt". Without an explicit vat_treatment (or vat_amount) it books GROSS, no moms line. Class-2 overrides outside 2610-2649 drop auto-VAT. Not with category "private". State the affärshändelse in notes (BFL 5 kap).' },
         notes: { type: 'string', description: 'Appended to the verifikat text, under 200 chars: deltagare (namn, företag) and syfte for representation, the project ref for project work.' },
         dimensions: {
           type: 'object',
@@ -10715,6 +10717,7 @@ export const tools: McpTool[] = [
         }),
         {
           dryRun: true,
+          forApproval: true,
           onBooked: 'refuse',
           invoiceMatchIntercept: false,
           reverseChargeBoxParam: 'vat_treatment',
@@ -10793,6 +10796,12 @@ export const tools: McpTool[] = [
         reverse_charge: reverseCharge,
         underlag: preview.underlag,
       }
+      // Standard BAS accounts the chart lacks: the approval adds them, and
+      // the card names them, as for gnubok_create_voucher.
+      const staged = withAccountsAddedOnApproval(
+        result.lines,
+        await findAccountsAddedOnApproval(supabase, companyId, result.lines.map((l) => l.account_number)),
+      )
 
       const txName = tx.merchant_name || tx.description || stagedTitle('transaction')`Transaktion`
       // A reverse charge booked on the caller's word that the underlag's VAT
@@ -10886,7 +10895,7 @@ export const tools: McpTool[] = [
           // line, gross bank line, SEK). The summary fields above pair the
           // GROSS amount with the cost account - read alone they misled
           // users and agents into seeing an unbalanced entry.
-          lines: result.lines ?? [],
+          ...staged,
           vat_lines: result.vat_lines || [],
           // How the moms line of a representation meal was held to the rule:
           // the head count, the rule, the deductible and non-deductible moms.
@@ -29503,7 +29512,7 @@ export const tools: McpTool[] = [
       // bare numbers. Also gate: refuse to stage when a line references an
       // account the ENGINE could not resolve either (same semantics as
       // findUnresolvableAccounts): a BAS 2026 number merely absent from the
-      // chart passes, because createDraftEntry seeds it at commit; only
+      // chart passes, because the approval adds it (accountsOutsideChart); only
       // numbers outside both the chart and the BAS catalog, plus rows a user
       // deliberately deactivated (the backfill never resurrects those), are
       // rejected here.
@@ -29520,12 +29529,8 @@ export const tools: McpTool[] = [
           active: Boolean(a.is_active),
         })
       }
-      const unknownAccounts = accountNumbers.filter((n) => !accountInfo.has(n))
-      const unseedableAccounts = unknownAccounts.filter((n) => !getBASReference(n))
-      const seedableAccounts = unknownAccounts.filter((n) => Boolean(getBASReference(n)))
-      const inactiveAccounts = accountNumbers.filter(
-        (n) => accountInfo.has(n) && !accountInfo.get(n)!.active,
-      )
+      const { addable: seedableAccounts, unknown: unseedableAccounts, inactive: inactiveAccounts } =
+        accountsOutsideChart(accountNumbers, new Map([...accountInfo].map(([n, info]) => [n, info.active])))
       if (unseedableAccounts.length > 0 || inactiveAccounts.length > 0) {
         const parts: string[] = []
         if (unseedableAccounts.length > 0) {
@@ -29707,8 +29712,8 @@ export const tools: McpTool[] = [
           total_credit: bookedTotals.totalCredit,
           line_count: bookedLines.length,
           lines: previewLines,
-          // BAS accounts not yet in the chart: the engine activates them at
-          // commit. Surfaced so the approver sees the side-effect up front.
+          // BAS accounts not yet in the chart: the approval adds them
+          // (addStagedAccounts), and the approval card says so.
           ...(seedableAccounts.length > 0 ? { will_activate_accounts: seedableAccounts } : {}),
           // Echoed for every non-exact dimension resolution (resolve-don't-
           // select) so the agent can verify what a name attached to.

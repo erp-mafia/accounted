@@ -80,6 +80,31 @@ describe('applyAccountOverride', () => {
     ).rejects.toMatchObject({ code: 'TX_CATEGORIZE_INVALID_ACCOUNT', message: expect.stringMatching(/finns inte i kontoplanen/) })
   })
 
+  // A proposal a person approves: the approval adds the account.
+  it('books a proposal on a BAS account the chart lacks, with the class read from the number', async () => {
+    const { supabase, mockResult } = createMockSupabase()
+    mockResult({ data: null })
+
+    const cost = await applyAccountOverride(supabase as never, 'company-1', '6990', -479, mapping(), true, { forApproval: true })
+    expect(cost.debit_account).toBe('6990')
+    expect(cost.vat_lines).toHaveLength(1)
+
+    const debt = await applyAccountOverride(supabase as never, 'company-1', '2890', -479, mapping(), true, { forApproval: true })
+    expect(debt.vat_lines).toEqual([])
+  })
+
+  it.each([
+    ['a number outside BAS 2026', '4020', null],
+    ['a deactivated account', '6990', chartRow({ account_number: '6990', is_active: false })],
+  ])('refuses %s in a proposal too', async (_case, account, row) => {
+    const { supabase, mockResult } = createMockSupabase()
+    mockResult({ data: row })
+
+    await expect(
+      applyAccountOverride(supabase as never, 'company-1', account, -479, mapping(), true, { forApproval: true }),
+    ).rejects.toMatchObject({ code: 'TX_CATEGORIZE_INVALID_ACCOUNT' })
+  })
+
   it('throws with an activation hint when the account exists but is inactive', async () => {
     const { supabase, mockResult } = createMockSupabase()
     mockResult({ data: chartRow({ is_active: false }) })
