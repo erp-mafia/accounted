@@ -128,7 +128,7 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="confirm" onKeyDown={(e) => submitOnEnter(e, () => handleSubmit(), hasChange && !isSubmitting)}>
+      <DialogContent size="confirm" onKeyDown={(e) => submitOnEnter(e, () => void handleSubmit(), hasChange && !isSubmitting)}>
         <DialogHeader>
           {/* Convention 7: the how-it-works copy lives behind the "?", not in
               the dialog flow. */}

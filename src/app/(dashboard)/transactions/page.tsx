@@ -5611,13 +5611,15 @@ export default function TransactionsPage() {
         cancelLabel={tCommon('cancel')}
         onCancel={() => setFiledVatConfirm(null)}
         onConfirm={async () => {
-          const retry = filedVatConfirm.retry
+          const asked = filedVatConfirm
           setFiledVatProcessing(true)
           try {
-            await retry()
+            await asked.retry()
           } finally {
             setFiledVatProcessing(false)
-            setFiledVatConfirm(null)
+            // The resend may have asked the next question (a date after
+            // today after the filed period): that one stays open.
+            setFiledVatConfirm((current) => (current === asked ? null : current))
           }
         }}
       />}
