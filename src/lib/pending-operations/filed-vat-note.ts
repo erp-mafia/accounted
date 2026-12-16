@@ -556,13 +556,16 @@ async function liveMonths(ctx: FiledVatNoteContext, entryIds: readonly string[])
  * locked year, or a day behind the lock date, refuses it (postsOn), and so
  * does a storno already standing for a posted month's verifikat: one moved
  * out of a locked year by a rättelse leaves the verifikat 'posted'
- * (standingStornoOf, assertStornoTarget). A kreditfaktura dates it by the
- * credit note, an undone periodisering by the day of the approval.
+ * (standingStornoOf, assertStornoTarget). That is asked only of a storno
+ * dated in a filed period (`filed`): one dated elsewhere moves no filed ruta,
+ * and a read for it must not cost the note. A kreditfaktura dates a storno
+ * by the credit note, an undone periodisering by the day of the approval.
  */
 async function monthStornos(
   ctx: FiledVatNoteContext,
   months: readonly Month[],
   reversalDate: string,
+  filed: ReadonlyMap<string, FiledVatPeriod>,
 ): Promise<Posting[]> {
   if (months.length === 0) return []
   const [calendar, { reversalDateWithin }, { standingStornoOf }] = await Promise.all([
@@ -575,8 +578,8 @@ async function monthStornos(
     const day = reversalDateWithin(ownYear, reversalDate) ?? month.entry_date
     return postsOn(calendar, day) ? [{ month, day }] : []
   })
-  const standing = await mapWithConcurrency(dated, JUDGED_AT_ONCE, ({ month }) =>
-    month.entryId ? standingStornoOf(ctx.supabase, ctx.companyId, month.entryId) : Promise.resolve(null),
+  const standing = await mapWithConcurrency(dated, JUDGED_AT_ONCE, ({ month, day }) =>
+    month.entryId && filed.has(day) ? standingStornoOf(ctx.supabase, ctx.companyId, month.entryId) : Promise.resolve(null),
   )
   return dated.flatMap(({ month, day }, index): Posting[] =>
     standing[index] ? [] : [{ entry_date: day, lines: mirrored(month.lines), storno: true }],
@@ -611,7 +614,7 @@ async function customerCreditWarnings(ctx: FiledVatNoteContext, invoiceId: strin
     ...months.map((month) => month.entry_date),
   ])
   if (filed.size === 0) return []
-  const stornos = await monthStornos(ctx, months, creditDate)
+  const stornos = await monthStornos(ctx, months, creditDate, filed)
   // The original's verifikat only when what the approval posts from it lies
   // in a filed period: the credit note on its date, or the original booked first.
   const needsOriginal = filed.has(creditDate) || (booksFirst && filed.has(invoice.invoice_date))
@@ -1057,7 +1060,7 @@ async function scheduleUndoWarnings(ctx: FiledVatNoteContext, entryIds: readonly
   // which no filed period holds: the record read for the own dates answers both.
   const filed = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, months.map((month) => month.entry_date))
   if (filed.size === 0) return []
-  return plainWarnings(ctx, await monthStornos(ctx, months, todayIsoStockholm()), filed)
+  return plainWarnings(ctx, await monthStornos(ctx, months, todayIsoStockholm(), filed), filed)
 }
 
 /** Placeholder batch id for vouchers prepared to be judged: nothing is written. */

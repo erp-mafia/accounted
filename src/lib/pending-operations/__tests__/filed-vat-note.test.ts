@@ -1044,6 +1044,22 @@ describe('stagedFiledVatNote: the rest of what approvals post (#4176)', () => {
       expect(leaf.filedPeriodVoucherWarning).not.toHaveBeenCalled()
     })
 
+    it('a storno dated in no filed period asks for no standing storno: a read it does not need cannot cost the note', async () => {
+      filed.dates = new Set(['2025-07-31'])
+      leaf.filedPeriodVoucherWarning.mockResolvedValue(q3Warning({ ruta42: -1000 }))
+      const { client, calls } = books(
+        [
+          { id: 'e-1', status: 'posted', entry_date: '2025-07-31', lines: monthLines(1000) },
+          // A 2026 month: its storno lies on the credit date, today, in no filed period.
+          { id: 'e-2', status: 'posted', entry_date: '2026-03-31', lines: monthLines(1000) },
+        ],
+        { years: [OPEN_2025, OPEN_2026] },
+      )
+
+      expect(await stagedNote(client, 'c-1', op, log)).toBe(ONE_Q3('kreditfakturan'))
+      expect(calls('journal_entries', 'eq').filter(([column]) => column === 'reverses_id')).toEqual([['reverses_id', 'e-1']])
+    })
+
     it('months dated in no filed period: the lock date and the fiscal years are not read', async () => {
       filed.dates = new Set()
       const { client, reads } = books(
