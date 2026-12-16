@@ -99,6 +99,7 @@ describe('invoices:draft opens only the draft doors', () => {
     const exits = [
       `POST ${V1}/invoices/:id/send`,
       `POST ${V1}/invoices/:id/send-peppol`,
+      `POST ${V1}/invoices/:id/send-digital-mailbox`,
       `POST ${V1}/invoices/:id/credit`,
       `POST ${V1}/invoices/:id/mark-paid`,
       `POST ${V1}/invoices/:id/mark-sent`,

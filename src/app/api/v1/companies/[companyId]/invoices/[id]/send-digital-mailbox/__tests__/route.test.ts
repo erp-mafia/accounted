@@ -151,6 +151,25 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send-digital-mailbox', 
     expect(mock.findCalls('invoices', 'eq')).toEqual(expect.arrayContaining([['id', INV_ID], ['company_id', COMPANY_ID]]))
   })
 
+  it('a failed read after the delivery answers 200 and claims no status it does not know', async () => {
+    const failedRead = () =>
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'member' }, error: null },
+        invoices: { data: null, error: { message: 'connection reset' } },
+      }).supabase
+    // A draft this call issued: the issue always leaves status sent.
+    mockServiceClient.mockReturnValue(failedRead())
+    const issued = await send({ provider: 'kivra' })
+    expect(issued.status).toBe(200)
+    expect((await issued.json()).data).toMatchObject({ invoice_number: null, invoice_status: 'sent', issued: true })
+    // An invoice issued before the call (it may be overdue or part paid): unknown.
+    mockServiceClient.mockReturnValue(failedRead())
+    sendMock.mockResolvedValue({ ...SENT, data: { ...SENT.data, issued: false, journal_entry_id: null } })
+    const earlier = await send({ provider: 'kivra' })
+    expect(earlier.status).toBe(200)
+    expect((await earlier.json()).data).toMatchObject({ invoice_number: null, invoice_status: null, issued: false })
+  })
+
   it('sends to Billo when asked', async () => {
     mockServiceClient.mockReturnValue(client().supabase)
     sendMock.mockResolvedValue({ ...SENT, data: { ...SENT.data, provider: 'billo', recipient_kind: 'company' } })

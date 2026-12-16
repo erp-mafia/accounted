@@ -31,6 +31,7 @@ import { POST as bulkBook } from '../bulk-book/route'
 import { PATCH as updateInvoice, DELETE as deleteInvoice } from '../[id]/route'
 import { POST as sendInvoice } from '../[id]/send/route'
 import { POST as sendPeppol } from '../[id]/send-peppol/route'
+import { POST as sendDigitalMailbox } from '../[id]/send-digital-mailbox/route'
 import { POST as creditInvoice } from '../[id]/credit/route'
 import { POST as markPaid } from '../[id]/mark-paid/route'
 import { POST as markSent } from '../[id]/mark-sent/route'
@@ -114,6 +115,7 @@ describe('a draft-only key on the doors out of draft', () => {
   const exits: Array<[string, () => Promise<Response>]> = [
     ['send', () => sendInvoice(req('POST', `${BASE}/${INVOICE_ID}/send`), invoiceParams())],
     ['send-peppol', () => sendPeppol(req('POST', `${BASE}/${INVOICE_ID}/send-peppol`), invoiceParams())],
+    ['send-digital-mailbox', () => sendDigitalMailbox(req('POST', `${BASE}/${INVOICE_ID}/send-digital-mailbox`, { provider: 'kivra' }), invoiceParams())],
     ['credit', () => creditInvoice(req('POST', `${BASE}/${INVOICE_ID}/credit`), invoiceParams())],
     ['mark-paid', () => markPaid(req('POST', `${BASE}/${INVOICE_ID}/mark-paid`), invoiceParams())],
     ['mark-sent', () => markSent(req('POST', `${BASE}/${INVOICE_ID}/mark-sent`), invoiceParams())],

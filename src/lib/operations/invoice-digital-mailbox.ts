@@ -39,11 +39,12 @@ export const invoicesSendDigitalMailbox = defineOperation({
       'Emailing the invoice (POST /invoices/{id}/send), a Peppol e-invoice (POST /invoices/{id}/send-peppol), recording one delivered another way (:mark-sent), credit notes, quotes, proformas, självfakturor or invoices in a currency other than SEK.',
     pitfalls: [
       'A company admin switches sending on for the provider in the app (Inställningar › Kopplingar); until it is active, or while the provider has not yet accepted the request, the send answers 409 DIGITAL_MAILBOX_SENDING_NOT_ACTIVE, with what to do in remediation.',
-      'The customer must be identifiable at the provider: a swedish_business customer by org_number (a sole trader, whose org_number is the owner\'s personnummer, reaches the owner\'s own mailbox), an individual by personal_number. Without one: 422 DIGITAL_MAILBOX_RECIPIENT_UNIDENTIFIED. A customer the provider has no mailbox for: 422 DIGITAL_MAILBOX_RECIPIENT_NOT_REACHABLE, and nothing is issued, so send by email instead. A failed lookup at the provider answers 502 DIGITAL_MAILBOX_PROVIDER_FAILED and is safe to retry.',
+      'The customer must be identifiable at the provider: a swedish_business customer by org_number (a sole trader, whose org_number is the owner\'s personnummer, reaches the owner\'s own mailbox), an individual by personal_number. Without one: 422 DIGITAL_MAILBOX_RECIPIENT_UNIDENTIFIED. A customer the provider has no mailbox for: 422 DIGITAL_MAILBOX_RECIPIENT_NOT_REACHABLE, and nothing is issued, so email a draft instead (POST /invoices/{id}/send, which takes drafts only). A failed lookup at the provider answers 502 DIGITAL_MAILBOX_PROVIDER_FAILED and is safe to retry.',
       'Only an invoice (document_type invoice, not a credit note or självfaktura) that is a draft or issued and unpaid can go: otherwise 409 DIGITAL_MAILBOX_INVOICE_NOT_SENDABLE. Kivra and Billo take kronor only: 422 DIGITAL_MAILBOX_CURRENCY_UNSUPPORTED for any other currency.',
-      'Each delivered send counts toward what the month includes (a refusal or a failed delivery does not); past it the send answers 409 USAGE_SUBSCRIPTION_REQUIRED or USAGE_SUBSCRIPTION_STARTING, whose remediation says what a person does in the app; an API key cannot open more.',
+      'Each delivered send counts toward what the month includes (a refusal or a failed delivery does not); past it the send answers 409 USAGE_SUBSCRIPTION_REQUIRED or USAGE_SUBSCRIPTION_STARTING without a subscription, or USAGE_LIMIT_REACHED for a paying company until the charge for more is open, whose remediation says what a person does in the app; an API key cannot open more.',
       'A draft is issued before delivery, fail closed: a refused issue (a missing seller or buyer address, a payment account, a locked period, an invoice date no fiscal year covers) returns that error with the invoice still a draft and nothing sent. The dry run does not run the issue checks.',
-      'A delivery that fails after the issue answers 502 DIGITAL_MAILBOX_SEND_FAILED (413 DIGITAL_MAILBOX_DOCUMENT_TOO_LARGE for a PDF the provider refuses as too large) with details.issued (true when this call issued the draft) and details.journal_entry_id. The invoice stays issued, status sent (a posted verifikat is never undone). After a 502, sending again, with the same Idempotency-Key or a new one (a 5xx is never cached), delivers the issued invoice and issues nothing twice; after a 413, send it by email (POST /invoices/{id}/send).',
+      'A delivery that fails after the issue answers 502 DIGITAL_MAILBOX_SEND_FAILED (413 DIGITAL_MAILBOX_DOCUMENT_TOO_LARGE for a PDF the provider refuses as too large) with details.issued (true when this call issued the draft) and details.journal_entry_id. The invoice stays issued (a posted verifikat is never undone). After a 502, sending again, with the same Idempotency-Key or a new one (a 5xx is never cached), delivers the issued invoice and issues nothing twice; a 502 can also follow a provider that timed out after taking the document, so a second send can reach the customer twice and count twice. After a 413 the invoice is issued and not delivered: POST /invoices/{id}/send takes drafts only, so email it from the invoice page in the app (Skicka igen) or deliver the PDF from GET /invoices/{id}/pdf yourself.',
+      'Two calls on the same draft at once: one issues and delivers, the other answers 409 INVOICE_MARK_SENT_RACE. Read the invoice (GET /invoices/{id}) before sending again: it is issued now, and a new send delivers it a second time.',
       'Files attached to the invoice travel by email only: Kivra and Billo get the invoice PDF alone.',
       'A new call (a new Idempotency-Key) on an invoice already delivered delivers it again, and counts as another send.',
     ],
@@ -71,8 +72,8 @@ export const invoicesSendDigitalMailbox = defineOperation({
   }),
   output: z.object({
     invoice_id: z.string().uuid(),
-    invoice_number: z.string().nullable(),
-    invoice_status: z.string(),
+    invoice_number: z.string().nullable().describe('The invoice number; null only when the invoice could not be read back after the delivery (GET /invoices/{id} has it).'),
+    invoice_status: z.string().nullable().describe('The status the send left; null only when an invoice issued before this call could not be read back after the delivery.'),
     provider: Provider,
     recipient_kind: RecipientKind,
     issued: z.boolean().describe('True when this call numbered, issued and booked a draft before delivering it.'),
@@ -87,6 +88,7 @@ export const invoicesSendDigitalMailbox = defineOperation({
     'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE',
     'USAGE_SUBSCRIPTION_REQUIRED',
     'USAGE_SUBSCRIPTION_STARTING',
+    'USAGE_LIMIT_REACHED',
     'DIGITAL_MAILBOX_INVOICE_NOT_SENDABLE',
     'DIGITAL_MAILBOX_CURRENCY_UNSUPPORTED',
     'DIGITAL_MAILBOX_RECIPIENT_UNIDENTIFIED',
@@ -96,7 +98,11 @@ export const invoicesSendDigitalMailbox = defineOperation({
     'INVOICE_SEND_SELLER_ADDRESS_MISSING',
     'INVOICE_SEND_BUYER_ADDRESS_MISSING',
     'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING',
+    'INVOICE_SEND_PAYMENT_ACCOUNT_INVALID',
+    'INVOICE_CREATE_NUMBER_ASSIGN_FAILED',
     'INVOICE_NUMBER_SERIES_BEHIND',
+    'INVOICE_MARK_SENT_RACE',
+    'INVOICE_MARK_SENT_BOOK_FAILED',
     'DIGITAL_MAILBOX_DOCUMENT_TOO_LARGE',
     'DIGITAL_MAILBOX_SEND_FAILED',
   ],
@@ -131,19 +137,22 @@ export const invoicesSendDigitalMailbox = defineOperation({
     }
 
     // The number and status the send left on the invoice: a draft has both only now.
-    const { data: invoice } = await ctx.supabase
+    // The delivery has happened, so a failed read is not an error: the answer
+    // says only what is known (an issue always leaves status sent).
+    const { data: invoice, error: readError } = await ctx.supabase
       .from('invoices')
       .select('invoice_number, status')
       .eq('id', invoice_id)
       .eq('company_id', ctx.companyId)
       .maybeSingle()
+    if (readError) ctx.log.warn('invoice read-back after digital mailbox send failed', { invoiceId: invoice_id, reason: readError.message })
     const row = invoice as { invoice_number: string | null; status: string } | null
     return {
       ok: true,
       data: {
         invoice_id,
         invoice_number: row?.invoice_number ?? null,
-        invoice_status: row?.status ?? 'sent',
+        invoice_status: row?.status ?? (outcome.data.issued ? 'sent' : null),
         provider: outcome.data.provider,
         recipient_kind: outcome.data.recipient_kind,
         issued: outcome.data.issued,
