@@ -36,6 +36,7 @@ import { billoLeftOutForKivra, mailboxEntries, type DigitalMailboxAnswer, type M
 import { isSelfHosted } from '@/lib/env/public-flags'
 import { unitPriceOreFor } from '@/lib/usage/kinds'
 import { formatCurrency, formatDateTime } from '@/lib/utils'
+import { useFormat } from '@/lib/hooks/use-format'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 import { DoorMark } from './door-icon'
 import { useKivraActivation, type KivraActivationEvent, type KivraAsk, type KivraMoment } from './use-kivra-activation'
@@ -712,8 +713,10 @@ function KivraMomentLine({ moment }: { moment: KivraMoment }) {
 /** The state of a mailbox that is read or waits, in one line. */
 function DigitalStatus({ provider, view }: { provider: DigitalMailboxProviderId; view: DigitalMailboxRowView }) {
   const t = useTranslations('inkorg')
+  // The day, as the Gmail rows say when a mailbox was last searched.
+  const { formatDateLong } = useFormat()
   if (view.receive === 'pending') return <>{t(provider === 'kivra' ? 'kivra_pending' : 'billo_pending')}</>
-  return <>{view.lastSyncedAt ? t('digital_synced', { time: formatDateTime(view.lastSyncedAt) }) : t('digital_never_synced')}</>
+  return <>{view.lastSyncedAt ? t('digital_synced', { time: formatDateLong(view.lastSyncedAt) }) : t('digital_never_synced')}</>
 }
 
 /** Whether the mailbox has lines to show under its state. */
