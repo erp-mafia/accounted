@@ -250,7 +250,10 @@ export function NextStepList({ inkorgV2Enabled, questionsEnabled }: { inkorgV2En
   }
 
   async function unignore(id: string) {
-    const res = await fetch(`/api/transactions/${id}/ignore`, { method: 'DELETE' }).catch(() => null)
+    const res = await fetch(`/api/transactions/${id}/ignore`, { method: 'DELETE' }).catch((error: unknown) => {
+      console.error('[att-gora-list] unignore failed', error)
+      return null
+    })
     if (!res?.ok) {
       toast({ title: t('unignore_failed'), variant: 'destructive' })
       return
