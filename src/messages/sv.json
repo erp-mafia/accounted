@@ -1,4 +1,8 @@
 {
+  "commitDraft": {
+    "skattekonto_released_title": "Kopplingen till skattekontot togs bort",
+    "skattekonto_released_description": "{count, plural, one {Verifikatet bokför inte längre skattekontohändelsen som var kopplad till det, så kopplingen togs bort. Bokför händelsen under Att bokföra.} other {Verifikatet bokför inte längre de # skattekontohändelser det var kopplat till, så kopplingarna togs bort. Bokför händelserna under Att bokföra.}}"
+  },
   "voucherWarnings": {
     "title": "Kontrollera verifikationen",
     "help": "Varningarna jämför verifikationen med hur en sådan brukar se ut, med det som redan är bokfört och med momsperioder som redan är deklarerade. Stämmer den mot underlaget bokför du ändå; annars stänger du och rättar den.",
