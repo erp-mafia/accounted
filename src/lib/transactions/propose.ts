@@ -19,7 +19,7 @@ import type { AssistantRead } from '@/lib/agent/categorize/read'
 import { ASSISTANT_READS } from '@/lib/composition/assistant-reads'
 import { CLEARING_PROPOSERS } from '@/lib/composition/clearing-proposals'
 import { createLogger } from '@/lib/logger'
-import { booksRevenue, booksSwedishInputVat, proposalFromTemplate, reverseChargeBoxesOf, slateAccount, type BookingProposal } from '@/lib/bookkeeping/proposal'
+import { booksRevenue, booksSwedishInputVat, proposalFromTemplate, readFitsBox, reverseChargeBoxesOf, slateAccount, type BookingProposal } from '@/lib/bookkeeping/proposal'
 import { getTemplateById } from '@/lib/bookkeeping/booking-templates'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
@@ -678,6 +678,9 @@ export function contestCounterpart(
  * the EU-service default when it learned none, and a catalog keyword names a
  * vendor, not the company that bills. A read that names no box (none asked,
  * or a reverse charge taken from a candidate's history) disputes nothing.
+ * Nor does a read that places the seller in another EU country dispute a
+ * remembered ruta 20: it cannot tell goods from services (readFitsBox), and
+ * the person has.
  *
  * A proposal that books the purchase with Swedish ingående moms (2641) where
  * the read names a box disputes the same way (crm#1498): a learned
@@ -696,6 +699,7 @@ export function disputeReverseChargeBox(
   if (!readKind) return list
   return list.map((p) => {
     if (p.source === 'assistant' || p.source === 'manual') return p
+    if (p.remembered_reverse_charge_kind && readFitsBox(readKind, p.remembered_reverse_charge_kind)) return p
     const boxes = reverseChargeBoxesOf(p)
     const disputed = boxes.length > 0 ? boxes.some((k) => k !== readKind) : booksSwedishInputVat(p)
     return disputed ? { ...p, read_reverse_charge_kind: readKind } : p

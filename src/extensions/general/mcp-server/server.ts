@@ -214,6 +214,7 @@ import { invoicePayableRefusal } from '@/lib/invoices/invoice-payable'
 import { resolveInvoicePaymentAccount, resolveInvoiceSettlementAccount } from '@/lib/invoices/invoice-payee'
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { paidAtIssueAccountRefusal } from '@/lib/invoices/paid-at-issue-accounts'
+import { learnedReverseChargeKind } from '@/lib/bookkeeping/learned-reverse-charge-box'
 import { supplierInvoiceReference } from '@/lib/bookkeeping/supplier-invoice-description'
 import { contradictsLearnedDirection, findCounterpartyTemplatesBatch, formatCounterpartyName, readSwitchedOffRulesByName, type SwitchedOffCounterpartyRule } from '@/lib/bookkeeping/counterparty-templates'
 import { counterpartyTemplateKey } from '@/lib/rules/service'
@@ -954,7 +955,7 @@ import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { getUserCompanies } from '@/lib/company/context'
 import { CURRENCIES, INVOICE_QR_MODES, SUPPLIER_INVOICE_REVERSE_CHARGE_KINDS } from '@/types'
 import { InvoiceDeliveryAddressSchema, type InvoiceDeliveryAddress } from '@/lib/invoices/delivery-address'
-import type { Transaction, TransactionCategory, EntityType, VatTreatment, MappingRule, Invoice, InvoiceQrMode, Currency, Customer, PendingOperation, YearEndBlockerCode, SalesOrder, SalesOrderItem, SalesOrderStatus } from '@/types'
+import type { Transaction, TransactionCategory, EntityType, VatTreatment, CategorizationTemplate, MappingRule, Invoice, InvoiceQrMode, Currency, Customer, PendingOperation, YearEndBlockerCode, SalesOrder, SalesOrderItem, SalesOrderStatus } from '@/types'
 import type { ArticleType, InvoiceExtractionResult, SupplierInvoiceReverseChargeKind } from '@/types'
 import { isMatchableInvoiceStatus, isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { creditNoteRefusal } from '@/lib/invoices/credit-invoice'
@@ -15109,24 +15110,33 @@ export const tools: McpTool[] = [
     async execute(args, companyId, userId, supabase) {
       const limit = Math.min(Math.max(1, Number(args.limit) || 100), 200)
 
-      let query = supabase
-        .from('categorization_templates')
-        .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, category, line_pattern, occurrence_count, confidence, last_seen_date, source, mode, always_review')
-        .eq('company_id', companyId)
-      if (args.include_paused !== true) query = query.eq('is_active', true)
-      // Ranked by occurrence and capped at 200, a rare rule (often a paused
-      // one) can sit past the limit: the name filter reaches it.
-      const needle = typeof args.query === 'string' ? counterpartyTemplateKey(args.query) : ''
-      if (needle) query = query.ilike('counterparty_name', `%${escapeLikePattern(needle)}%`)
-      const { data, error } = await query
-        .order('occurrence_count', { ascending: false })
-        .limit(limit)
+      const read = (withBox: boolean) => {
+        let query = supabase
+          .from('categorization_templates')
+          .select(
+            withBox
+              ? 'id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, reverse_charge_kind, category, line_pattern, occurrence_count, confidence, last_seen_date, source, mode, always_review'
+              : 'id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, category, line_pattern, occurrence_count, confidence, last_seen_date, source, mode, always_review',
+          )
+          .eq('company_id', companyId)
+        if (args.include_paused !== true) query = query.eq('is_active', true)
+        // Ranked by occurrence and capped at 200, a rare rule (often a paused
+        // one) can sit past the limit: the name filter reaches it.
+        const needle = typeof args.query === 'string' ? counterpartyTemplateKey(args.query) : ''
+        if (needle) query = query.ilike('counterparty_name', `%${escapeLikePattern(needle)}%`)
+        return query.order('occurrence_count', { ascending: false }).limit(limit)
+      }
+      // Before migration 20261216161000 there is no reverse_charge_kind to list.
+      let { data, error } = await read(true)
+      if (error && isMissingColumnError(error)) ({ data, error } = await read(false))
 
       if (error) throw dbError(error)
 
       return {
-        templates: (data ?? []).map((t) => ({
+        templates: ((data ?? []) as unknown as CategorizationTemplate[]).map((t) => ({
           ...t,
+          // The box a reverse-charge rule was last booked in; null when it holds none.
+          reverse_charge_kind: learnedReverseChargeKind(t),
           counterparty_name_display: formatCounterpartyName(t.counterparty_name),
         })),
         count: data?.length ?? 0,

@@ -38,3 +38,17 @@ export function rememberedReverseChargeKind(template: BoxFields): ReverseChargeK
   const kind = learnedReverseChargeKind(template)
   return kind === 'eu_services' ? null : kind
 }
+
+/**
+ * The box column of a learned template's write, for the payload to spread:
+ * the box the booking used, null to clear one the row holds, and `{}` when
+ * there is neither. A booking without a box then never names the column, and
+ * is learned also where it has not reached the database yet. The schema guard
+ * (tests/schema) reads the spread as this one column.
+ */
+export function reverseChargeKindColumn(
+  booked: ReverseChargeKind | null | undefined,
+  held?: ReverseChargeKind | null,
+): { reverse_charge_kind?: ReverseChargeKind | null } {
+  return booked || held ? { reverse_charge_kind: booked ?? null } : {}
+}

@@ -57,6 +57,25 @@ describe('counterparty template tools', () => {
     expect(result.templates[0]).toMatchObject({ id: TEMPLATE_ID, mode: 'propose', counterparty_name_display: 'Hallon AB 4471' })
   })
 
+  it('shows the reverse-charge box a rule was last booked in, and lists without it while the column is not there', async () => {
+    const boxed = { ...RULE, vat_treatment: 'reverse_charge', reverse_charge_kind: 'non_eu_services' }
+    const list = async (...answers: Array<{ data: unknown; error: unknown }>) => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      for (const answer of answers) enqueue(answer as never)
+      return (await tool('gnubok_get_counterparty_templates').execute({}, 'company-1', 'user-1', supabase as never)) as {
+        templates: Array<Record<string, unknown>>
+      }
+    }
+    // A box left behind by a booking since corrected to other moms is not shown.
+    const shown = await list({ data: [boxed, { ...boxed, vat_treatment: 'standard_25' }], error: null })
+    expect(shown.templates.map((t) => t.reverse_charge_kind)).toEqual(['non_eu_services', null])
+    const before = await list(
+      { data: null, error: { code: '42703', message: 'column categorization_templates.reverse_charge_kind does not exist' } },
+      { data: [RULE], error: null },
+    )
+    expect(before.templates[0]).toMatchObject({ id: TEMPLATE_ID, reverse_charge_kind: null })
+  })
+
   it('lists paused templates too with include_paused, still within the company', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: [{ ...RULE, is_active: false, mode: 'paused' }], error: null })

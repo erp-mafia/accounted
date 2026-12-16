@@ -298,6 +298,21 @@ describe('a learned pair that remembers another box than the default', () => {
     expect(categorizeArgsFor(lead, 'aktiebolag')).toMatchObject({ vat_treatment: 'reverse_charge' })
   })
 
+  it('holds ruta 20 against a read that only says another EU country, which covers goods and services alike', async () => {
+    const goods = remembered({ reverse_charge_kind: 'eu_goods' })
+    const { lead, list, reason } = await propose(goods, { reads: [readIn('eu_services')] }, withDocument)
+    expect(list.some((p) => p.source === 'assistant')).toBe(true)
+    expect(lead.read_reverse_charge_kind).toBeUndefined()
+    expect(lead.booking).toMatchObject({ reverse_charge_kind: 'eu_goods' })
+    expect(reason).toBe('evidence')
+    expect(categorizeArgsFor(lead, 'aktiebolag')).toMatchObject({ vat_treatment: 'reverse_charge_eu_goods' })
+
+    // A seller outside the EU is another box whatever was bought.
+    const outside = await propose(goods, { reads: [readIn('non_eu_services')] }, withDocument)
+    expect(outside.lead.read_reverse_charge_kind).toBe('non_eu_services')
+    expect(reverseChargeBoxDispute(outside.lead)).toEqual({ proposal: 'eu_goods', read: 'non_eu_services' })
+  })
+
   it('is not disputed by a read that names the same box', async () => {
     const { lead, list } = await propose(remembered(), { reads: [readIn('non_eu_services')] }, withDocument)
     expect(list.some((p) => p.source === 'assistant')).toBe(true)

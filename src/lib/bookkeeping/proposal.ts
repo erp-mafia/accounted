@@ -479,6 +479,17 @@ export function reverseChargeBoxesOf(p: BookingProposal): ReverseChargeKind[] {
 }
 
 /**
+ * Whether a purchase booked in `booked` fits a read that names `read`. The
+ * read answers where the seller is, not what was bought: its answer for
+ * another EU country covers goods and services alike and is stored as
+ * services (omvand_eu in lib/agent/categorize/select-account.ts), so it says
+ * nothing against ruta 20.
+ */
+export function readFitsBox(read: ReverseChargeKind, booked: ReverseChargeKind): boolean {
+  return read === booked || (read === 'eu_services' && booked === 'eu_goods')
+}
+
+/**
  * What a proposal books on a purchase, as a reverse-charge dispute names it:
  * one of the reverse-charge boxes, or 'swedish_vat' for ingående moms at a
  * Swedish rate (2641, ruta 48).

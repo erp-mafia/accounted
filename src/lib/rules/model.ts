@@ -174,6 +174,17 @@ export function ruleOneClick(
   return { kind: 'hits', remaining: Math.max(1, COUNTERPART_SEEN_FOR_DIRECT - row.occurrence_count) }
 }
 
+/**
+ * Whether every hit of the rule is reviewed whatever its switch and its count
+ * say: its moms is unknown, it repeats a reverse-charge box, or it was
+ * learned from invoices. The rules page then promises no one click.
+ */
+export function asksOnEveryHit(
+  row: Pick<RuleRow, 'debit_account' | 'credit_account' | 'vat_treatment' | 'reverse_charge_kind'>,
+): boolean {
+  return row.vat_treatment === 'unknown' || rememberedReverseChargeKind(row) !== null || invoicePairLedger(row) !== null
+}
+
 /** Modes a user may set from the UI today. 'auto' waits for the autopilot tier. */
 export const USER_SETTABLE_MODES: readonly RuleMode[] = ['propose', 'paused'] as const
 

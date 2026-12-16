@@ -6,6 +6,7 @@ import {
   categorizeArgsFor,
   categorizeBodyFor,
   proposalFromTemplate,
+  readFitsBox,
   slateAccount,
   whyKeyFor,
   whyTextSv,
@@ -283,6 +284,17 @@ describe('the basis box of a reverse charge in the review', () => {
       expect.objectContaining({ account_number: basis, debit_amount: 1000, credit_amount: 0 }),
       expect.objectContaining({ account_number: '4598', debit_amount: 0, credit_amount: 1000 }),
     ])
+  })
+})
+
+describe('readFitsBox: where the seller is against the box booked', () => {
+  it('a seller in another EU country fits goods and services, one outside the EU only ruta 22', () => {
+    expect(readFitsBox('eu_services', 'eu_goods')).toBe(true)
+    expect(readFitsBox('eu_services', 'eu_services')).toBe(true)
+    expect(readFitsBox('eu_services', 'non_eu_services')).toBe(false)
+    expect(readFitsBox('non_eu_services', 'non_eu_services')).toBe(true)
+    expect(readFitsBox('non_eu_services', 'eu_goods')).toBe(false)
+    expect(readFitsBox('non_eu_services', 'eu_services')).toBe(false)
   })
 })
 

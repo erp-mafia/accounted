@@ -13879,6 +13879,7 @@
       "next_auto": "books on its own after {count} more clean hits, once autopilot is on",
       "next_ready": "ready to book on its own once autopilot is on",
       "next_vat_unknown": "reviewed on every hit until the VAT is known: book the VAT the receipt or invoice states",
+      "next_box": "reviewed on every hit: the reverse-charge box depends on which company invoices",
       "sect_linked": "Linked",
       "linked_transactions": "Transactions",
       "open_transactions": "Open Transactions",
@@ -13897,6 +13898,7 @@
       "one_click_vat_unknown": "No, the VAT is unknown",
       "toast_always_review_on": "The rule is always reviewed",
       "toast_always_review_off": "The rule can book with one click",
+      "toast_still_reviewed": "Saved, but the rule is still reviewed on every hit",
       "blocks": {
         "title": "Blocks",
         "lead": "Blocks apply to bank rows, supplier invoices, expense claims and documents in the inbox. A booking a block matches is never booked with one click, in a bulk booking, by a rule for automatic booking or by an agent. A person books it from its review.",

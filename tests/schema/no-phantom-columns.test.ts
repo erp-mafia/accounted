@@ -381,7 +381,11 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // buildInvoiceWriteData's invoiceFields and its row insert spreads the
 // builder's items, exactly as POST /api/invoices does, so each copy writes
 // the columns the shared builder writes for a new invoice.
-const UNRESOLVED_CEILING = 473
+// 474 (2026-12-16): +1 for the agent's list of counterparty templates
+// (extensions/general/mcp-server/server.ts gnubok_get_counterparty_templates):
+// it selects reverse_charge_kind, and reads the list without it on a database
+// migration 20261216161000 has not reached. Both arms are literal strings.
+const UNRESOLVED_CEILING = 474
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change

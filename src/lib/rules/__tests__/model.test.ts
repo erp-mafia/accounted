@@ -5,6 +5,7 @@ import {
   hitsUntilAuto,
   ruleCategoryAccount,
   ruleDirection,
+  asksOnEveryHit,
   ruleOneClick,
   ruleOrigin,
   ruleStep,
@@ -119,6 +120,15 @@ describe('ruleOneClick: the Ett klick column (accounted#130)', () => {
     expect(ruleOneClick({ ...boxed, reverse_charge_kind: 'eu_services' }, ON)).toEqual({ kind: 'yes' })
     // A box left behind by a booking since corrected to other moms.
     expect(ruleOneClick({ ...boxed, vat_treatment: 'standard_25' }, ON)).toEqual({ kind: 'yes' })
+  })
+
+  it('tells the rules that are reviewed whatever their switch says from the ones that can book with one click', () => {
+    const plain = { debit_account: '5420', credit_account: '1930', vat_treatment: 'reverse_charge' as const }
+    expect(asksOnEveryHit(plain)).toBe(false)
+    expect(asksOnEveryHit({ ...plain, reverse_charge_kind: 'eu_services' })).toBe(false)
+    expect(asksOnEveryHit({ ...plain, reverse_charge_kind: 'non_eu_services' })).toBe(true)
+    expect(asksOnEveryHit({ ...plain, vat_treatment: 'unknown' })).toBe(true)
+    expect(asksOnEveryHit({ ...plain, credit_account: '2440' })).toBe(true)
   })
 
   it('a pair learned from the invoices themselves is always reviewed on their payment', () => {

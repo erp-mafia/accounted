@@ -42,7 +42,7 @@ import { stripBankNoise as stripBankMethodPhrases } from './booking-templates'
 import { bankSideOf, isMoneyLedger, learnableBankPair, settleBankLeg, type BankSide } from './bank-leg'
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { invoicePairLedger } from './invoice-clearing'
-import { learnedReverseChargeKind, rememberedReverseChargeKind } from './learned-reverse-charge-box'
+import { learnedReverseChargeKind, rememberedReverseChargeKind, reverseChargeKindColumn } from './learned-reverse-charge-box'
 import { isSkatteverketPayment } from './skatteverket-payment'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -1761,8 +1761,17 @@ export async function insertOrUpdateTemplate(
   }
 
   if (existing) {
+    // A pair that remembers another box than the default is always reviewed. A
+    // pattern of the same purchase (one cost line and its basis pair in that
+    // box) books the same verifikat, so the pair stays and only counts it. A
+    // pattern that splits the cost books something else, so it is a
+    // correction: taking over the pair's count, it would book from one click.
+    const remembersBox = rememberedReverseChargeKind(existing) !== null
+    const isPattern = !!params.linePattern && params.linePattern.length > 0
+    const keepsPair = remembersBox && isOneCostReverseCharge(params.linePattern)
     const isCorrection = !samePairButBankLedger(existing, params.debitAccount, params.creditAccount, moneyLedgers) ||
-      learnsOtherMoms(existing, params)
+      learnsOtherMoms(existing, params) ||
+      (remembersBox && isPattern && !keepsPair)
 
     // Merge aliases (deduplicated)
     const mergedAliases = [...(existing.counterparty_aliases || [])]
@@ -1802,12 +1811,15 @@ export async function insertOrUpdateTemplate(
           vat_treatment: params.vatTreatment,
           vat_account: params.vatAccount,
           // The box travels with the moms: the booking's, or none.
-          reverse_charge_kind: params.reverseChargeKind ?? null,
+          ...reverseChargeKindColumn(params.reverseChargeKind, existing.reverse_charge_kind),
           category: params.category || existing.category,
           occurrence_count: params.occurrenceCount,
           confidence: params.confidence,
           last_seen_date: params.lastSeenDate,
-          source: newSource,
+          // An imported history that replaces a pair a person booked in its
+          // box is unconfirmed, as it is for a new counterpart: kept as the
+          // person's, its count would book from one click at once.
+          source: remembersBox ? params.source : newSource,
           counterparty_aliases: mergedAliases,
           // Rules ladder: a changed proposal is a correction the Regler page
           // shows next to the hit count (migration 20260907121500).
@@ -1830,11 +1842,6 @@ export async function insertOrUpdateTemplate(
       // Re-approval: accumulate count, recalculate confidence from total
       const newCount = existing.occurrence_count + params.occurrenceCount
       const newConfidence = calculateConfidence(newCount)
-      // A pair that remembers another box than the default, and a pattern of
-      // the same purchase (one cost line and its basis pair in that box), book
-      // the same verifikat. The pair stays: its box is always reviewed, while
-      // a pattern that took over its count would book from one click.
-      const keepsPair = rememberedReverseChargeKind(existing) !== null && isOneCostReverseCharge(params.linePattern)
 
       const { error } = await supabase
         .from('categorization_templates')
@@ -1875,7 +1882,7 @@ export async function insertOrUpdateTemplate(
         credit_account: params.creditAccount,
         vat_treatment: params.vatTreatment,
         vat_account: params.vatAccount,
-        reverse_charge_kind: params.reverseChargeKind ?? null,
+        ...reverseChargeKindColumn(params.reverseChargeKind),
         category: params.category,
         line_pattern: params.linePattern ?? null,
         default_dimensions: params.defaultDimensions ?? {},
@@ -2086,11 +2093,12 @@ export async function paysLearnedInvoices(
 }
 
 /**
- * Whether a learned pattern already books a purchase outside the default box
- * the way it was just booked: the booking was made on it, or its one cost
- * line is the purchase's account and its basis pair the purchase's box. Such
- * a booking never counted on the pattern, and still does not: counted, a
- * pattern in ruta 20 or 22 would grow into a habit that books from one click.
+ * Whether a purchase outside the default box is one a learned pattern already
+ * books: it was booked on the pattern, or in the pattern's box on one of its
+ * cost accounts (software beside its bank fee). Such a booking never counted
+ * on the pattern, and still does not: counted, a pattern in ruta 20 or 22
+ * would grow into a habit that books from one click, its other cost lines
+ * included.
  */
 function patternBooksPurchase(
   existing: CategorizationTemplate,
@@ -2101,7 +2109,7 @@ function patternBooksPurchase(
   if (!existing.line_pattern || existing.line_pattern.length === 0) return false
   if (existing.id === bookedOnTemplateId) return true
   const { rcPair, entries } = patternReplayPlan(existing.line_pattern)
-  return rcPair?.kind === kind && entries.length === 1 && entries[0].account === costAccount
+  return rcPair?.kind === kind && entries.some((e) => e.type === 'business' && e.account === costAccount)
 }
 
 /**

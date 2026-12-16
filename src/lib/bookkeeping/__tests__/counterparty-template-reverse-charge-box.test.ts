@@ -14,6 +14,8 @@ import { DEFAULT_REVERSE_CHARGE_KIND, type ReverseChargeKind } from '../vat-entr
 import { reconcileRcBasisWithCostLines } from '../rc-basis-reconcile'
 import { buildTransactionEntryLines } from '../transaction-entries'
 import { roundOre } from '@/lib/money'
+import { buildCounterpartySuggestion } from '@/lib/transactions/category-suggestions'
+import { DIRECT_BOOKING_ON, reviewReason } from '@/lib/transactions/direct-booking'
 import type { CategorizationTemplate, LinePatternEntry } from '@/types'
 
 /**
@@ -204,8 +206,8 @@ describe('a learned pattern beside the box', () => {
   it('that already books the purchase in its box learns nothing from it, as before', async () => {
     const held = pair({ vat_treatment: null, vat_account: null, line_pattern: pattern('4531') })
     expect((await learn('non_eu_services', held)).updated).toEqual([])
-    const split = pair({ vat_treatment: null, line_pattern: [{ account: '6540', type: 'business', side: 'debit', ratio: 0.5 }, ...pattern('4531')] })
-    expect((await learn('non_eu_services', split, { options: { bookedOnTemplateId: split.id } })).updated).toEqual([])
+    const twoCosts = pair({ vat_treatment: null, line_pattern: [{ account: '6540', type: 'business', side: 'debit', ratio: 0.5 }, ...pattern('4531')] })
+    expect((await learn('non_eu_services', twoCosts, { options: { bookedOnTemplateId: twoCosts.id } })).updated).toEqual([])
   })
 
   it('in another box is corrected to a pair in the booked one', async () => {
@@ -242,9 +244,74 @@ describe('a learned pattern beside the box', () => {
     for (const key of ['line_pattern', 'vat_treatment', 'reverse_charge_kind']) expect(payload).not.toHaveProperty(key)
   })
 
+  /** Software with its bank fee, in ruta 22: one purchase on two cost lines. */
+  const split = (basis = '4531'): LinePatternEntry[] => [
+    { account: '5420', type: 'business', side: 'debit', ratio: 0.9 },
+    { account: '6570', type: 'business', side: 'debit', ratio: 0.1 },
+    { account: basis, type: 'business', side: 'debit', ratio: 1 },
+    { account: '4598', type: 'business', side: 'credit', ratio: 1 },
+  ]
+
+  it('with several cost lines, imported: three bookings in a row in its box neither count on it nor confirm it', async () => {
+    let held = pair({ vat_treatment: null, vat_account: null, line_pattern: split(), source: 'sie_import', occurrence_count: 1 })
+    for (const cost of ['5420', '5420', '6570']) {
+      const { inserted, updated } = await learn('non_eu_services', held, { cost })
+      expect([...inserted, ...updated]).toEqual([])
+      held = { ...held, ...updated[0] } as CategorizationTemplate
+    }
+    expect(held).toMatchObject({ occurrence_count: 1, source: 'sie_import' })
+    expect(reviewReason(buildCounterpartySuggestion(held, 0.9, { amount: -250 }), DIRECT_BOOKING_ON)).toBe('rule_import_unconfirmed')
+  })
+
+  it('with several cost lines, taught by a linked verifikat: a correction of the pair, which then does not book from one click', async () => {
+    const held = pair({ reverse_charge_kind: 'non_eu_services', occurrence_count: 9 })
+    const payload = await link(held, linked({ linePattern: split() }))
+    expect(payload).toMatchObject({ line_pattern: split(), reverse_charge_kind: null, occurrence_count: 1, corrections: 1 })
+    const after = { ...held, ...payload } as CategorizationTemplate
+    expect(reviewReason(buildCounterpartySuggestion(after, 0.9, { amount: -250 }), DIRECT_BOOKING_ON)).toBe('evidence')
+  })
+
+  it('taught by an imported history over the pair waits for a review, whatever its count', async () => {
+    const held = pair({ reverse_charge_kind: 'non_eu_services', occurrence_count: 9 })
+    for (const over of [
+      { linePattern: split() },
+      { linePattern: pattern('4535') },
+      { linePattern: null, vatTreatment: 'standard_25', vatAccount: '2641' },
+    ]) {
+      const payload = await link(held, linked({ ...over, source: 'sie_import', occurrenceCount: 12 }))
+      const after = { ...held, ...payload } as CategorizationTemplate
+      expect(after).toMatchObject({ occurrence_count: 12, source: 'sie_import' })
+      expect(reviewReason(buildCounterpartySuggestion(after, 0.9, { amount: -250 }), DIRECT_BOOKING_ON)).toBe('rule_import_unconfirmed')
+    }
+  })
+
   it('taught by a linked verifikat in another box is a correction, never one more approval', async () => {
     const payload = await link(pair({ reverse_charge_kind: 'non_eu_services' }), linked({ linePattern: pattern('4535') }))
     expect(payload).toMatchObject({ line_pattern: pattern('4535'), reverse_charge_kind: null, occurrence_count: 1, corrections: 1 })
+  })
+})
+
+describe('a booking without a box never names the column', () => {
+  async function learnSwedish(existing: CategorizationTemplate | null) {
+    const tx = row()
+    const booked = buildMappingResultFromCategory('expense_software', tx, true, 'aktiebolag', 'standard_25')
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: existing }) // by name
+    if (!existing) enqueue({ data: null }) // by alias
+    enqueue({ data: null }) // the write
+    await upsertCounterpartyTemplate(supabase as never, 'company-1', tx, booked, 'user_approved')
+    return [...findCalls('categorization_templates', 'insert'), ...findCalls('categorization_templates', 'update')].map(
+      (args) => args[0] as Record<string, unknown>,
+    )
+  }
+
+  it('an ordinary Swedish purchase: not on a new counterpart, a correction or one more booking', async () => {
+    const swedish = { vat_treatment: 'standard_25' as const, vat_account: '2641' }
+    for (const existing of [null, pair({ ...swedish, debit_account: '6110' }), pair({ ...swedish, vat_treatment: 'reduced_12' }), pair(swedish)]) {
+      const writes = await learnSwedish(existing)
+      expect(writes).toHaveLength(1)
+      expect(writes[0]).not.toHaveProperty('reverse_charge_kind')
+    }
   })
 })
 
