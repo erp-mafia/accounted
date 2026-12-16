@@ -424,8 +424,16 @@ export async function bookSupplierBankMatch(
   // registration or the storno below posts anything: the engine refuses it
   // at commit too, but by then those would stand without the payment (an FX
   // difference can put the payment above a bank amount within the ceiling).
+  // Priced on the lines the booking posts: a reverse-charge cash payment books
+  // its fiktiv moms from the company's momskoder, which the builder refuses
+  // to guess without.
   if (actorUnattendedCeiling() !== null) {
-    const paymentLines = customLines ?? buildSupplierBankMatchLines(invoice, plan.booking, paymentAccount).lines
+    const paymentLines = customLines ?? buildSupplierBankMatchLines(
+      invoice,
+      plan.booking,
+      paymentAccount,
+      plan.booking.kind === 'cash' && invoice.reverse_charge ? await fetchChartVatTreatments(supabase, companyId) : undefined,
+    ).lines
     const overCeiling = unattendedCeilingRefusal(debitTotal(paymentLines))
     if (overCeiling) return { ok: false, code: overCeiling.code, error: overCeiling }
   }
