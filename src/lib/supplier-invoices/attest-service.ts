@@ -917,12 +917,12 @@ function projectNoPreAttesterText(codes: string[], values: ReadonlyArray<{ code:
   const named = codes.map(label).join(', ')
   return codes.length === 1
     ? {
-        messageSv: `Projekt ${named} har ingen förattestant kvar: den som var vald har lämnat företaget. Välj en ny förattestant för projektet, eller ta bort det, och spara igen.`,
-        messageEn: `Project ${named} has no pre-approver left: the one chosen has left the company. Choose a new pre-approver for the project, or remove it, and save again.`,
+        messageSv: `Projekt ${named} har ingen förattestant kvar: den som var vald har lämnat företaget eller får inte längre attestera. Välj en ny förattestant för projektet, eller ta bort det, och spara igen.`,
+        messageEn: `Project ${named} has no pre-approver left: the one chosen has left the company or may no longer attest. Choose a new pre-approver for the project, or remove it, and save again.`,
       }
     : {
-        messageSv: `Projekten ${named} har ingen förattestant kvar: de som var valda har lämnat företaget. Välj en ny förattestant för varje projekt, eller ta bort det, och spara igen.`,
-        messageEn: `Projects ${named} have no pre-approver left: the ones chosen have left the company. Choose a new pre-approver for each project, or remove it, and save again.`,
+        messageSv: `Projekten ${named} har ingen förattestant kvar: de som var valda har lämnat företaget eller får inte längre attestera. Välj en ny förattestant för varje projekt, eller ta bort det, och spara igen.`,
+        messageEn: `Projects ${named} have no pre-approver left: the ones chosen have left the company or may no longer attest. Choose a new pre-approver for each project, or remove it, and save again.`,
       }
 }
 
@@ -941,9 +941,10 @@ function sameProjectAttesters(a: Readonly<Record<string, readonly string[]>>, b:
  * is on needs at least one attester, and two from a two-step amount. A limit
  * is for an attester. A project named for förattest must be one of the
  * company's projects (dimension 6), a supplier with a rule one of its
- * suppliers. Someone the saved policy names who has left the company is
- * dropped, unless that leaves a project with no förattestant or switches the
- * levels off: both are refused, for the owner to choose.
+ * suppliers. Someone the saved policy names who has left the company (or
+ * whose role no longer attests) is dropped; while the policy stays on, a drop
+ * that leaves a project with no förattestant or switches the levels off is
+ * refused, for the owner to choose.
  *
  * The förattest goes to the database only when it changes: a save from
  * before its migration (20261108180000) reached the database (none named,
@@ -975,7 +976,8 @@ export async function saveAttestPolicy(
   ])
   const named = [...givenAttesters, ...(givenPreAttesters ?? []), ...Object.values(givenProjectAttesters ?? {}).flat()]
   const notMembers = [...new Set(named.filter((id) => !members.has(id)))]
-  // Someone who has left the company stays named in the saved policy, and the
+  // Someone who has left the company (or whose role no longer attests) stays
+  // named in the saved policy, and the
   // settings page lists only members, so nobody can untick them there. Whoever
   // the saved policy already names is dropped (their attest has not counted
   // since they left), so the policy read back can still be saved. Only
@@ -992,15 +994,21 @@ export async function saveAttestPolicy(
     return { ok: false, code: 'ATTEST_POLICY_NO_ATTESTERS' }
   }
   const preAttesters = givenPreAttesters?.filter(stays) ?? null
-  // A project nobody is left to förattest needs someone chosen in their place.
+  // A project nobody is left to förattest needs someone chosen in their
+  // place, while the policy is on. A save that switches it off drops the
+  // project's förattest: the page shows no row for it when it is switched on.
   const orphaned = Object.entries(givenProjectAttesters ?? {})
     .filter(([, ids]) => !ids.some(stays))
     .map(([code]) => code)
-  if (orphaned.length > 0) {
+  if (input.enabled && orphaned.length > 0) {
     return { ok: false, code: 'ATTEST_PROJECT_NO_PRE_ATTESTER', details: { projects: orphaned }, ...projectNoPreAttesterText(orphaned, projectValues) }
   }
   const projectAttesters = givenProjectAttesters
-    ? Object.fromEntries(Object.entries(givenProjectAttesters).map(([code, ids]) => [code, ids.filter(stays)]))
+    ? Object.fromEntries(
+        Object.entries(givenProjectAttesters)
+          .map(([code, ids]) => [code, ids.filter(stays)] as const)
+          .filter(([, ids]) => ids.length > 0),
+      )
     : null
   const known = new Set(projectValues.map((v) => v.code))
   const unknown = codes.filter((code) => !known.has(code))
@@ -1038,7 +1046,9 @@ export async function saveAttestPolicy(
   // the key's ceiling. When the levels the save keeps rest only on the limit
   // of someone dropped above, the drop would switch them off without anyone
   // choosing it: refused, so the owner sets a limit or a two-step amount.
-  if (notMembers.length > 0 && current) {
+  // Nothing is capped while the policy is off, so a save that switches it
+  // off is not refused (the page shows the limits left when it is switched on).
+  if (input.enabled && notMembers.length > 0 && current) {
     const savedLimits = await loadAttestLimits(ctx.supabase, ctx.companyId)
     const levelsWith = (people: string[]) => attestLevelsOn({ two_step_from_sek: twoStep, attesters: people }, givenLimits ?? savedLimits)
     if (attestLevelsOn(current, savedLimits) && levelsWith(givenAttesters) && !levelsWith(attesters)) {

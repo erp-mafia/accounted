@@ -4795,9 +4795,9 @@ const SUPPLIER_INVOICE: Record<string, StructuredErrorEntry> = {
   ATTEST_POLICY_LIMIT_ONLY_FOR_LEAVER: {
     httpStatus: 400,
     message_sv:
-      'Den enda attestgränsen i attestreglerna hörde till någon som har lämnat företaget. Sätt en attestgräns för en av attestanterna, eller ett belopp vid Två attestanter från, och spara igen.',
+      'Den enda attestgränsen i attestreglerna hörde till någon som har lämnat företaget eller inte längre får attestera. Sätt en attestgräns för en av attestanterna, eller ett belopp vid Två attestanter från, och spara igen.',
     message_en:
-      'The only attest limit in the attest policy belonged to someone who has left the company. Set an attest limit for one of the attesters, or an amount at Two attesters from, and save again.',
+      'The only attest limit in the attest policy belonged to someone who has left the company or may no longer attest. Set an attest limit for one of the attesters, or an amount at Two attesters from, and save again.',
   },
   // Ordered steps and substitutes (#192).
   ATTEST_PROJECT_NOT_FOUND: {
@@ -4807,8 +4807,10 @@ const SUPPLIER_INVOICE: Record<string, StructuredErrorEntry> = {
   },
   ATTEST_PROJECT_NO_PRE_ATTESTER: {
     httpStatus: 400,
-    message_sv: 'Ett projekt har ingen förattestant kvar: den som var vald har lämnat företaget. Välj en ny förattestant för projektet, eller ta bort det, och spara igen.',
-    message_en: 'A project has no pre-approver left: the one chosen has left the company. Choose a new pre-approver for the project, or remove it, and save again.',
+    message_sv:
+      'Ett projekt har ingen förattestant kvar: den som var vald har lämnat företaget eller får inte längre attestera. Välj en ny förattestant för projektet, eller ta bort det, och spara igen.',
+    message_en:
+      'A project has no pre-approver left: the one chosen has left the company or may no longer attest. Choose a new pre-approver for the project, or remove it, and save again.',
     thrown_message_sv: true,
   },
   // Attest per supplier.

@@ -363,6 +363,26 @@ describe('supplier-invoices.attest-policy.update', () => {
       expect(mock.findCall('rpc:save_company_attest_policy', 'rpc')?.[0]).toMatchObject({ p_attesters: [ANNA, BO], p_two_step_from_sek: null })
     })
 
+    it('lets a save that switches the policy off through: nothing is in force while it is off', async () => {
+      // His was the only limit and the project's only förattestant: both refused while the policy stays on (above, below).
+      const { mock, ctx: c } = setup(saved, limitRows([[ANNA, null], [DAN, '200000.00']]))
+      const off = {
+        ...asRead,
+        enabled: false,
+        limits: [{ user_id: ANNA, max_amount_sek: null }, { user_id: DAN, max_amount_sek: 200000 }],
+        project_attesters: [{ project: 'P100', attesters: [DAN] }],
+      }
+      expect(await supplierInvoicesAttestPolicyUpdate.run(c, off, { dryRun: false })).toMatchObject({ ok: true })
+      expect(mock.findCall('rpc:save_company_attest_policy', 'rpc')?.[0]).toMatchObject({
+        p_enabled: false,
+        p_attesters: [ANNA, BO],
+        p_limits: [{ user_id: ANNA, max_amount_sek: null }],
+        p_pre_attesters: [],
+        // The project is dropped, not kept with nobody to förattest it.
+        p_project_attesters: {},
+      })
+    })
+
     it('still refuses someone who is no member and whom the saved policy never named', async () => {
       const { mock, ctx: c } = setup()
       expect(await supplierInvoicesAttestPolicyUpdate.run(c, { ...asRead, attesters: [ANNA, BO, DAN, EVE] }, { dryRun: false })).toMatchObject({

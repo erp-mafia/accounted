@@ -92,8 +92,8 @@ describe('/api/supplier-invoices/attest-policy', () => {
       ok: false,
       code: 'ATTEST_PROJECT_NO_PRE_ATTESTER',
       details: { projects: ['P100'] },
-      messageSv: 'Projekt P100 Kv. Eken har ingen förattestant kvar: den som var vald har lämnat företaget. Välj en ny förattestant för projektet, eller ta bort det, och spara igen.',
-      messageEn: 'Project P100 Kv. Eken has no pre-approver left: the one chosen has left the company. Choose a new pre-approver for the project, or remove it, and save again.',
+      messageSv: 'Projekt P100 Kv. Eken har ingen förattestant kvar: den som var vald har lämnat företaget eller får inte längre attestera. Välj en ny förattestant för projektet, eller ta bort det, och spara igen.',
+      messageEn: 'Project P100 Kv. Eken has no pre-approver left: the one chosen has left the company or may no longer attest. Choose a new pre-approver for the project, or remove it, and save again.',
     })
     const project = await parseJsonResponse<{ error: { code: string; details: unknown } }>(
       await PUT(createMockRequest('/api/supplier-invoices/attest-policy', { method: 'PUT', body: BODY }), NO_PARAMS),
