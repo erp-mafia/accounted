@@ -28,8 +28,8 @@ export const POST = withRouteContext(
   async (request, ctx) => {
     const { supabase, companyId, log, requestId } = ctx
 
-    const formData = await request.formData()
-    const file = formData.get('file') as File | null
+    const formData = await request.formData().catch(() => null) // unreadable multipart has no file: the 400 below
+    const file = formData?.get('file') as File | null
 
     if (!file) {
       return errorResponseFromCode('SKATTEKONTO_FILE_NO_FILE', log, { requestId })
