@@ -7,8 +7,8 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 /**
  * GET /api/arkiv/documents/folders?year=
- * The Dokument tree's folders with their counts and type mix over the whole
- * archive (arkiv_document_type_counts). The tree loaded the newest 500
+ * Arkiv's folders with their counts and type mix over the whole
+ * archive (arkiv_document_type_counts). The page loaded the newest 500
  * documents and counted those, so a larger archive showed wrong counts and
  * left older documents out. Each folder then loads its own rows, page by page.
  */

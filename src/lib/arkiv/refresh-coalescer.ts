@@ -1,7 +1,7 @@
 /**
  * One archive reload per batch of uploads (J17, 2026-11-08). Every upload
- * that lands in Arkiv asks the folder tree to reload, and a reload is the
- * folder summary plus the first page of every open folder: ten files dropped
+ * that lands in Arkiv asks the folders to reload, and a reload is the
+ * folder summary plus the first page of the open folder: ten files dropped
  * at once used to fire about fifty GET /api/arkiv/documents requests within
  * two seconds. The requests are coalesced instead: the reload runs `wait` ms
  * after the last landing, and never later than `maxWait` ms after the first

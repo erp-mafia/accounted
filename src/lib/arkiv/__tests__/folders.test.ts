@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { FOLDER_ORDER, folderFor, folderQuery, foldersFromCounts, openByDefault } from '../folders'
+import { FOLDER_ORDER, folderFor, folderHref, folderQuery, foldersFromCounts, isFolderKey } from '../folders'
 import { DOC_TYPES } from '@/lib/documents/classify/taxonomy'
 
 describe('folderFor', () => {
@@ -28,12 +28,13 @@ describe('folderFor', () => {
   })
 })
 
-describe('openByDefault', () => {
-  it('opens every folder only while small: a large untyped one is history still being read', () => {
-    expect(openByDefault('untyped', 200)).toBe(false)
-    expect(openByDefault('untyped', 3)).toBe(true)
-    expect(openByDefault('agreements', 7)).toBe(true)
-    expect(openByDefault('receipts', 174)).toBe(false)
+describe('folderHref', () => {
+  it('gives every folder an address that names it again', () => {
+    for (const key of FOLDER_ORDER) {
+      const named = new URL(folderHref(key), 'https://example.test').searchParams.get('folder')
+      expect(named).toBe(key)
+      expect(isFolderKey(named as string)).toBe(true)
+    }
   })
 })
 

@@ -28,7 +28,7 @@ interface PageHeaderProps {
    * The page this one sits under, as a quiet link before the title
    * ("Rapporter › Balansräkning"), for pages reached from a list or index.
    */
-  parent?: { label: string; href: string; onClick?: () => void }
+  parent?: { label: string; href: string; onClick?: (event: React.MouseEvent<HTMLAnchorElement>) => void }
   /**
    * Page help content, rendered as a small "?" popover right after the H1
    * (UI-migration convention 7). Pass a <HelpPopover>...</HelpPopover>.
@@ -43,7 +43,7 @@ interface PageHeaderProps {
  * it right before its own h1.
  */
 /** `onClick` is for a list and its record that share one route: the page clears its selection as the link is followed. */
-export function PageHeaderParent({ label, href, onClick }: { label: string; href: string; onClick?: () => void }) {
+export function PageHeaderParent({ label, href, onClick }: { label: string; href: string; onClick?: (event: React.MouseEvent<HTMLAnchorElement>) => void }) {
   // On a phone the way back is a chevron (the label is its name), so the
   // title and the page's action share one row; from md up it is the label.
   return (

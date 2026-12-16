@@ -16,13 +16,12 @@ import { knowledgeItemId } from '@/lib/agent-context/wiki-views'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { cn } from '@/lib/utils'
 import { createItemHref, readCatalog, readOptions } from './data'
-import { Folder } from './Folder'
+import { Folder, FOLDER_TILE_CLASS } from './Folder'
 import { itemHue } from './hues'
 import { ItemSymbol } from './ItemSymbol'
 import { KnowledgeItemView } from './KnowledgeItemView'
 import { useKnowledgeDesc, useKnowledgeName } from './knowledge-labels'
 import { ownItemRows, type OwnItemRow } from './own-item-rows'
-import styles from './skills.module.css'
 
 /** Where the company's own items and the page that adds one answer: the catalogue's own addresses. */
 const OWN_ITEMS_BASE = '/skills'
@@ -209,10 +208,7 @@ function OwnItemTile({ row, note }: { row: OwnItemRow; note: string }) {
   return (
     <Link
       href={row.href}
-      className={cn(
-        styles.folderTile,
-        'flex h-full w-full flex-col items-center gap-2.5 rounded-lg px-2 pb-3 pt-4 text-center outline-none transition-colors duration-150 hover:bg-secondary/60 focus-visible:ring-2 focus-visible:ring-ring/70',
-      )}
+      className={FOLDER_TILE_CLASS}
     >
       <ItemSymbol kind={row.kind} hue={itemHue(row.kind, row.title)} size={56} />
       <span className="flex min-w-0 max-w-full flex-col gap-0.5">
@@ -238,11 +234,7 @@ function FolderTile({ name, desc, hue, faded, onOpen }: { name: string; desc: st
       type="button"
       title={desc}
       onClick={onOpen}
-      className={cn(
-        styles.folderTile,
-        'flex h-full w-full flex-col items-center gap-2.5 rounded-lg px-2 pb-3 pt-4 text-center outline-none transition-colors duration-150 hover:bg-secondary/60 focus-visible:ring-2 focus-visible:ring-ring/70',
-        faded && 'opacity-60',
-      )}
+      className={cn(FOLDER_TILE_CLASS, faded && 'opacity-60')}
     >
       <Folder hue={hue} size={56} />
       <span className="break-words text-[13px] font-medium leading-4 text-strong">{name}</span>
