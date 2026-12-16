@@ -86,9 +86,7 @@ describe('renderUiGrounding: the page line', () => {
     expect(svMenuPath('/settings/skatteverket')).toBe(
       `${nav.settings} → ${settingsNav.group_tools} → ${settingsNav.connections} → ${settingsNav.skatteverket}`,
     )
-    expect(svMenuPath('/settings/mail')).toBe(
-      `${nav.settings} → ${settingsNav.group_tools} → ${settingsNav.connections} → ${settingsNav.mail}`,
-    )
+    expect(svMenuPath('/settings/ways-in')).toBe(`${nav.settings} → ${settingsNav.group_tools} → ${settingsNav.ways_in}`)
   })
 
   it('matches / only exactly', () => {

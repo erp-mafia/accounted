@@ -848,7 +848,17 @@
     "sign_in_again": "Sign in again"
   },
   "mail": {
-    "group_mailboxes": "Connected mailboxes",
+    "owner_you": "Gmail · yours",
+    "owner_named": "Gmail · {name}",
+    "owner_unknown": "Gmail",
+    "stopped_since": "Stopped answering {date}",
+    "stopped": "Stopped answering",
+    "stopped_scope": "No read access",
+    "connecting": "Connecting…",
+    "connect_other_account": "Choose another account",
+    "callback_already_connected": "{address} is already connected, so no new mailbox was added.",
+    "callback_already_connected_unnamed": "The mailbox is already connected, so no new mailbox was added.",
+    "group_mailboxes": "Mailboxes",
     "group_mailboxes_help": "Each mailbox is connected by its own owner, who signs in with Google. We can never connect a colleague's mailbox for them.",
     "none_label": "No mailbox connected",
     "connect": "Connect Gmail",
@@ -864,9 +874,6 @@
     "disconnect_not_allowed": "Only the person who connected this mailbox, or an owner or admin, can disconnect it.",
     "last_searched": "Last searched {date}",
     "never_searched": "Not searched yet",
-    "needs_reconnect": "Needs reconnecting before it can be read.",
-    "needs_reconnect_scope": "Read access is missing. Reconnect and tick the Gmail box at Google.",
-    "needs_reconnect_ended": "Access has ended at Google. Reconnect to continue.",
     "not_configured": "Gmail is not configured in this installation.",
     "connect_closed": "Gmail cannot be connected for this company yet.",
     "request_access": "Email us and we will open Gmail for you.",
@@ -886,7 +893,6 @@
     "callback_no_address": "The mailbox address could not be read, so it was not connected. Try again.",
     "callback_invalid": "The answer from Google was incomplete, so no mailbox was connected. Try again.",
     "callback_failed": "The connection failed, so no mailbox was connected. Try again.",
-    "hunt_group": "Look for receipts",
     "hunt_help": "We search the connected mailboxes for receipts and invoices for purchases without a document. What is found lands in Documents, and linking it to the purchase waits for your approval in To approve. Nothing is posted.",
     "hunt_row": "Search the email",
     "hunt_action": "Look now",
@@ -914,7 +920,15 @@
     "access_revoke_label": "When you disconnect",
     "access_revoke": "Access is revoked at Google straight away. Receipts already fetched stay where they are."
   },
+  "ways_in": {
+    "group_mail_in": "Mail in",
+    "mail_in_line": "Forward here from another mailbox, with a rule or through a group.",
+    "group_other": "Other ways in",
+    "not_connected": "Not connected",
+    "upload_state": "Files you upload land in Incoming."
+  },
   "settings_intro": {
+    "ways_in": "Every way receipts, invoices and letters reach the company. Everything that comes in lands in Incoming.",
     "pos": "Connect the point-of-sale system of the restaurant or shop. Each business day is fetched the morning after and waits under POS reports until you book it.",
     "spend": "Connect the company card or spend platform, for example Pleo. Each purchase and out-of-pocket expense arrives with its receipt and coding and waits under Card spend until you book it.",
     "payment_feeds": "Connect a payment provider with details you create in the provider's own portal. The transactions on the account at the provider are fetched as bank rows, and the payouts to the bank are fetched with what they are made of. Nothing is booked until you approve it.",
@@ -937,10 +951,11 @@
     "skatteverket": "VAT, employer declarations and the tax account go straight to and from Skatteverket when {appName} is the company's agent.",
     "peppol": "Receive supplier invoices as e-invoices. They land in Underlag.",
     "bank_payments": "The company verification with the payment provider and the accounts payments can leave from.",
-    "attest": "Who attests supplier invoices, in which order and from which amount, and who stands in for someone who is away. An invoice that needs attest is not paid until it is attested.",
-    "mail": "Receipts for purchases without a document are looked up in your email. {appName} can only read, never send, change or delete anything."
+    "attest": "Who attests supplier invoices, in which order and from which amount, and who stands in for someone who is away. An invoice that needs attest is not paid until it is attested."
   },
   "settings_nav": {
+    "ways_in": "Ways in",
+    "keywords_ways_in": "Gmail, Mailbox, Connect another mailbox, Receipts in email, Search now, Inbox address, Mail in, Forward, Kivra, Billo, WhatsApp, Peppol, E-invoice, Upload",
     "pos": "Point of sale",
     "spend": "Card spend",
     "payment_feeds": "Payment providers",
@@ -958,7 +973,6 @@
     "api": "API and MCP",
     "billing": "Subscription",
     "whatsapp": "WhatsApp",
-    "mail": "Gmail",
     "group_account": "You",
     "group_company": "Company",
     "group_accounting": "Bookkeeping",
@@ -13809,6 +13823,9 @@
     "older_load_retry": "Try again"
   },
   "notices": {
+    "mail_connection_broken_one": "The connection to {address} has stopped working.",
+    "mail_connection_broken_many": "The connection to {count} mailboxes has stopped working.",
+    "mail_connection_broken_action": "Reconnect",
     "no_fiscal_year": "The company has no fiscal year yet, so nothing can be booked. Import the bookkeeping again or create the fiscal year yourself.",
     "no_fiscal_year_action": "Create fiscal year",
     "bank_broken_one": "The {bank} bank connection has stopped working and no longer fetches transactions.",
@@ -23192,6 +23209,7 @@
     "portal": "Supplier portal"
   },
   "inkorg": {
+    "missing_gmail_line": "The receipts may be in your email.",
     "title": "Incoming",
     "rail_label": "Inbox views and mailboxes",
     "view_need": "Needs you",
@@ -23366,7 +23384,6 @@
     "field_payment_account_bankgiro": "Bankgiro",
     "field_payment_account_plusgiro": "Plusgiro",
     "field_payment_account_iban": "IBAN",
-    "add_mailbox_intro": "Each mailbox is a way in. Everything that comes in lands in the Inbox.",
     "coming_soon": "Coming soon",
     "open": "Open",
     "connect": "Connect",

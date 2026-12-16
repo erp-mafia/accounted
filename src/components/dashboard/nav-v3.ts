@@ -176,6 +176,8 @@ export const NAV_V3_AREAS: NavV3Area[] = [
         ],
       },
     ],
+    // Where underlag comes in from: the mailboxes, the intake address and the other doors.
+    settings: [{ href: '/settings/ways-in', labelKey: 'ways_in' }],
   },
   {
     id: 'money',
@@ -276,10 +278,8 @@ export const NAV_V3_AREAS: NavV3Area[] = [
         ],
       },
     ],
-    settings: [
-      { href: '/settings/mail', labelKey: 'mail' },
-      { href: '/settings/whatsapp', labelKey: 'whatsapp' },
-    ],
+    // Vägar in holds every door, Gmail and WhatsApp included.
+    settings: [{ href: '/settings/ways-in', labelKey: 'ways_in' }],
   },
   {
     id: 'ledger',

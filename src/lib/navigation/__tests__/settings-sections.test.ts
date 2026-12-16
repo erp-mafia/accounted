@@ -29,6 +29,7 @@ describe('visibleSettingsSections', () => {
       'sending',
       'collections',
       'connections',
+      'ways-in',
       'data-sharing',
     ])
     expect(ids({ ...scope, hasMcpExtension: true })).toContain('api')
@@ -52,6 +53,7 @@ describe('visibleSettingsSections', () => {
     expect(ids({ ...member, hasCompany: false })).not.toContain('api')
     // Every other tools section stays company-scoped.
     expect(ids(member)).not.toContain('connections')
+    expect(ids(member)).not.toContain('ways-in')
     expect(ids(member)).not.toContain('data-sharing')
   })
 

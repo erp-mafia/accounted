@@ -135,6 +135,7 @@ exports[`every dashboard route belongs to an area > places each route as the cov
   "/settings/tax": "settings",
   "/settings/team": "settings",
   "/settings/templates": "settings",
+  "/settings/ways-in": "settings",
   "/settings/whatsapp": "settings",
   "/signering/x-signerId": "company > /bolaget/avtal",
   "/skattekonto": "tax > /skattekonto",

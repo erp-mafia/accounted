@@ -1,7 +1,7 @@
 /**
  * A refused Kivra connect is answered under the row, with BankID there when
- * that is what is missing, in "Lägg till brevlåda" and on Kopplingar. The
- * onboarding step draws the same row without it. Components are not rendered
+ * that is what is missing, on Vägar in (where "Lägg till brevlåda" leads) and
+ * on Kopplingar. The onboarding step draws the same row without it. Components are not rendered
  * in this suite (vitest runs in `node`), so the wiring is pinned on the
  * component source.
  */
@@ -13,8 +13,8 @@ const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '../..', 
 const dialog = read('inkorg/AddMailboxDialog.tsx')
 
 describe('a refused Kivra connect', () => {
-  it('stays under the row in the dialog and on Kopplingar', () => {
-    expect(dialog).toContain('<MailboxList refusalInRow />')
+  it('stays under the row on Vägar in and on Kopplingar', () => {
+    expect(read('settings/sections/WaysInSettingsContent.tsx')).toMatch(/<KivraRow [^\n]*\brefusalInRow \/>/)
     expect(read('settings/sections/ConnectionsSettingsContent.tsx')).toMatch(/<KivraRow [^\n]*\brefusalInRow \/>/)
   })
 

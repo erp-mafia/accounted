@@ -28,6 +28,7 @@ import { ReceiptHuntStatus } from './ReceiptHuntStatus'
 import { RequestGmailAccessButton } from './RequestGmailAccessButton'
 import {
   disconnectMailbox,
+  mailboxOwnerInitials,
   reconnectReason,
   requestMailConnect,
   summarizeMailboxes,
@@ -38,25 +39,33 @@ import { useMailConnections } from './use-mail-connections'
 import { useReceiptHunt } from './use-receipt-hunt'
 
 /**
- * Kopplingar > Gmail: connect, reconnect and disconnect the company's
- * mailboxes, run the receipt hunt, and say plainly what the access allows.
+ * Vägar in, Brevlådor: connect, reconnect and disconnect the company's
+ * mailboxes, run the receipt search, and say plainly what the access allows.
+ *
+ * One row per mailbox: its owner's initials, the address, whose it is
+ * ("Gmail · din" or the owner's name), when it was last searched, or, for
+ * one that stopped, since when, with Koppla igen. Then "Leta i mejlen", the
+ * search that runs only when pressed, and "Koppla en brevlåda till".
  *
  * Everything the page claims is what the backend does: the grant is
  * gmail.readonly and nothing else, only mails that may be the receipt for a
- * specific purchase without an underlag are read, a receipt that is found is
- * filed in Underlag with its sender, subject and date, and disconnecting
- * revokes the grant at Google as well as deleting it here. A new claim on
- * this page needs the code behind it first.
+ * specific purchase without an underlag are read, and only when a search is
+ * asked for; a receipt that is found is filed in Underlag with its sender,
+ * subject and date, and disconnecting revokes the grant at Google as well as
+ * deleting it here. A new claim on this page needs the code behind it first.
  */
 export function MailConnectionsPanel({
   notice,
+  callbackConnectionId = null,
 }: {
-  /** How the OAuth callback came back when it did not connect anything. */
+  /** How the OAuth callback came back when it did not connect anything new. */
   notice: Exclude<MailCallbackCode, 'connected'> | null
+  /** With `already_connected`: the mailbox Google answered with. */
+  callbackConnectionId?: string | null
 }) {
   const t = useTranslations('mail')
   const { toast } = useToast()
-  // Connecting a mailbox and the receipt hunt are writes; disconnecting one's own mailbox is not locked.
+  // Connecting a mailbox and the receipt search are writes; disconnecting one's own mailbox is not locked.
   const { canWrite, lockedTitle } = useViewerLock()
   const { formatDateLong } = useFormat()
   const hasAi = useCapability(CAPABILITY.ai)
@@ -87,7 +96,7 @@ export function MailConnectionsPanel({
     const start = await requestMailConnect()
     if (start.ok) {
       // Same tab: Google's consent screen sends the browser back here, to
-      // /settings/mail?mail=<code>. The button stays busy until it leaves.
+      // Vägar in with ?mail=<code>. The button stays busy until it leaves.
       window.location.assign(start.url)
       return
     }
@@ -130,11 +139,10 @@ export function MailConnectionsPanel({
   function statusText(connection: MailConnection): string {
     switch (reconnectReason(connection)) {
       case 'scope_missing':
-        return t('needs_reconnect_scope')
+        return t('stopped_scope')
       case 'access_ended':
-        return t('needs_reconnect_ended')
       case 'other':
-        return t('needs_reconnect')
+        return connection.lastErrorAt ? t('stopped_since', { date: formatDateLong(connection.lastErrorAt) }) : t('stopped')
       default:
         return connection.lastSearchedAt
           ? t('last_searched', { date: formatDateLong(connection.lastSearchedAt) })
@@ -157,8 +165,14 @@ export function MailConnectionsPanel({
     </Button>
   )
 
+  // Google answered with a mailbox this company already reads: named from
+  // the list, once it is read, and the way to pick another account beside it.
+  const already = notice === 'already_connected' ? (connections.find((c) => c.id === callbackConnectionId) ?? null) : null
   const noticeText = notice
     ? {
+        already_connected: already
+          ? t('callback_already_connected', { address: already.emailAddress })
+          : t('callback_already_connected_unnamed'),
         denied: t('callback_denied'),
         invalid: t('callback_invalid'),
         expired: t('callback_expired'),
@@ -169,26 +183,37 @@ export function MailConnectionsPanel({
         scope_missing: t('callback_scope_missing'),
       }[notice]
     : null
+  const noticeAction =
+    notice === 'already_connected'
+      ? t('connect_other_account')
+      : notice === 'denied'
+        ? t('connect')
+        : t('reconnect')
 
   return (
     <>
-      {noticeText ? (
+      {noticeText && (notice !== 'already_connected' || view) ? (
         // One sentence, until the next attempt replaces it: the callback
         // parameter is already gone from the URL.
-        <div role="alert" className="px-1 pt-6">
+        <div role={notice === 'already_connected' ? 'status' : 'alert'} className="px-1 pt-6">
           <AttnLine
-            action={
-              summary.canConnect
-                ? { label: notice === 'denied' ? t('connect') : t('reconnect'), onClick: () => void connect() }
-                : undefined
-            }
+            tone={notice === 'already_connected' ? 'info' : 'warning'}
+            action={summary.canConnect ? { label: noticeAction, onClick: () => void connect() } : undefined}
           >
-            {noticeText}
+            <span data-ph-mask="">{noticeText}</span>
           </AttnLine>
         </div>
       ) : null}
 
-      <SettingsGroup label={t('group_mailboxes')} help={t('group_mailboxes_help')}>
+      <SettingsGroup
+        label={t('group_mailboxes')}
+        help={
+          <>
+            <p>{t('group_mailboxes_help')}</p>
+            <MailAccessFacts className="mt-3" />
+          </>
+        }
+      >
         {!mailExtension ? (
           <SettingsRow label={t('none_label')} borderless>
             <SettingsRowNote>{t('not_configured')}</SettingsRowNote>
@@ -219,20 +244,11 @@ export function MailConnectionsPanel({
           <>
             {connections.map((connection, index) => {
               const reason = reconnectReason(connection)
+              // The group's last row draws no hairline: the search and the connect rows follow when shown.
+              const last = index === connections.length - 1 && summary.active.length === 0 && !summary.canConnect
               return (
-                <SettingsRow
-                  key={connection.id}
-                  borderless={!summary.canConnect && index === connections.length - 1}
-                  label={
-                    <span className="flex min-w-0 items-center gap-2">
-                      <GoogleMark className="h-3.5 w-3.5 shrink-0" />
-                      <span data-ph-mask="" className="truncate">
-                        {connection.emailAddress}
-                      </span>
-                    </span>
-                  }
-                >
-                  <SettingsRowNote className={cn('min-w-0', reason && 'text-attn')}>
+                <SettingsRow key={connection.id} borderless={last} label={<MailboxLabel connection={connection} />}>
+                  <SettingsRowNote fill className={cn(reason && 'text-attn')}>
                     {statusText(connection)}
                   </SettingsRowNote>
                   <SettingsRowEnd>
@@ -251,6 +267,29 @@ export function MailConnectionsPanel({
                 </SettingsRow>
               )
             })}
+            {/* Leta i mejlen: today's search, run only when pressed, over every mailbox that answers. */}
+            {summary.active.length > 0 ? (
+              <SettingsRow label={t('hunt_row')} help={t('hunt_help')} borderless={!summary.canConnect}>
+                <ReceiptHuntStatus hunt={hunt} blocked={!hasAi} className="min-w-0 flex-1 basis-0 text-xs text-muted-foreground" />
+                <SettingsRowEnd>
+                  {hunt.hunting && !hunt.stopping ? (
+                    <Button type="button" variant="ghost" onClick={hunt.stop}>
+                      {t('hunt_stop')}
+                    </Button>
+                  ) : null}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    loading={hunt.hunting}
+                    disabled={!canWrite || !hasAi}
+                    title={lockedTitle}
+                    onClick={() => void hunt.hunt()}
+                  >
+                    {hunt.hunting ? t('hunt_running') : t('hunt_action')}
+                  </Button>
+                </SettingsRowEnd>
+              </SettingsRow>
+            ) : null}
             {summary.canConnect ? (
               <SettingsRow label={t('connect_another')} borderless>
                 <SettingsRowEnd>{connectButton(t('connect'))}</SettingsRowEnd>
@@ -260,44 +299,47 @@ export function MailConnectionsPanel({
         )}
       </SettingsGroup>
 
-      {summary.active.length > 0 ? (
-        <SettingsGroup label={t('hunt_group')} help={t('hunt_help')}>
-          <SettingsRow label={t('hunt_row')} borderless>
-            <ReceiptHuntStatus
-              hunt={hunt}
-              blocked={!hasAi}
-              className="min-w-0 text-xs text-muted-foreground"
-            />
-            <SettingsRowEnd>
-              {hunt.hunting && !hunt.stopping ? (
-                <Button type="button" variant="ghost" onClick={hunt.stop}>
-                  {t('hunt_stop')}
-                </Button>
-              ) : null}
-              <Button
-                type="button"
-                variant="outline"
-                loading={hunt.hunting}
-                disabled={!canWrite || !hasAi}
-                title={lockedTitle}
-                onClick={() => void hunt.hunt()}
-              >
-                {hunt.hunting ? t('hunt_running') : t('hunt_action')}
-              </Button>
-            </SettingsRowEnd>
-          </SettingsRow>
-        </SettingsGroup>
-      ) : null}
-
       <DestructiveConfirmDialog {...dialogProps} />
     </>
   )
 }
 
 /**
+ * A mailbox's label: its owner's initials on the round avatar the person's
+ * own menu wears, the address, and under it whose it is.
+ */
+function MailboxLabel({ connection }: { connection: MailConnection }) {
+  const t = useTranslations('mail')
+  const owner = connection.ownedByYou
+    ? t('owner_you')
+    : connection.ownerName
+      ? t('owner_named', { name: connection.ownerName })
+      : t('owner_unknown')
+  return (
+    <span className="flex min-w-0 items-center gap-3">
+      <span
+        aria-hidden="true"
+        data-ph-mask=""
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-control text-[11px] font-semibold text-foreground/80 shadow-raised"
+      >
+        {mailboxOwnerInitials(connection)}
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span data-ph-mask="" className="truncate">
+          {connection.emailAddress}
+        </span>
+        <span data-ph-mask="" className="truncate text-xs text-muted-foreground">
+          {owner}
+        </span>
+      </span>
+    </span>
+  )
+}
+
+/**
  * What the grant allows, stated before and after connecting: the consent
  * screen itself only says "read your email". Prose with no control, so it
- * lives behind the section's "?" (MailSettingsContent), not as rows.
+ * lives behind the Brevlådor group's "?" on Vägar in, not as rows.
  */
 export function MailAccessFacts({ className }: { className?: string }) {
   const t = useTranslations('mail')
