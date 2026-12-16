@@ -1,8 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Transaction } from '@/types'
-import { findPairableCashAccountByIban } from '@/lib/cash-accounts/service'
+import { findPairableCashAccountByIban, type TransferAccount } from '@/lib/cash-accounts/service'
+import { normalizeIban } from '@/lib/cash-accounts/ledger-slots'
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { createLogger } from '@/lib/logger'
-import { addDaysIso as addDays } from '@/lib/dates/iso'
+import { addDaysIso as addDays, daysBetweenIso } from '@/lib/dates/iso'
+import { equalOre } from '@/lib/money'
 
 const log = createLogger('own-account-detector')
 
@@ -41,7 +44,9 @@ export interface OwnAccountTransfer {
  *     IBAN, and pairing with one proposed a junk ledger as the counter)
  *
  * No amount-only heuristic fallback: silent false positives at FX boundaries
- * would mis-book legitimate external transfers as own-account moves.
+ * would mis-book legitimate external transfers as own-account moves. Two open
+ * rows that carry the same kronor amount are paired by ownTransferPartner
+ * below, for a proposal a person reviews and never for this one's booking.
  */
 export async function detectOwnAccountTransfer(
   supabase: SupabaseClient,
@@ -140,4 +145,90 @@ export async function detectOwnAccountTransfer(
     counterCurrency: counterAccount.currency,
     pairTransactionId: pair?.id ?? null,
   }
+}
+
+/**
+ * How many days apart the two rows of one transfer may be dated: the two
+ * banks book a transfer made in the evening or over a day's end on each its
+ * own side of it.
+ */
+export const OWN_TRANSFER_DAYS_APART = 1
+
+/** An open bank row as the pair rule reads it. */
+export interface OwnTransferLeg {
+  id: string
+  date: string
+  amount: number
+  currency?: string | null
+  cash_account_id?: string | null
+  counterparty_iban?: string | null
+}
+
+/** One bank account: the same row or ledger, or two rows of one IBAN and currency (a reconnect's twin). */
+function sameOwnAccount(
+  a: string | null | undefined,
+  b: string | null | undefined,
+  accounts: ReadonlyMap<string, TransferAccount>,
+): boolean {
+  if (!a || !b) return false
+  if (a === b) return true
+  const one = accounts.get(a)
+  const other = accounts.get(b)
+  if (!one || !other) return false
+  return one.ledger === other.ledger || (one.physicalKey !== null && one.physicalKey === other.physicalKey)
+}
+
+/**
+ * Whether the bank names someone else than `account` as the row's other
+ * side. Few rows carry the IBAN; one that does is never another transfer.
+ */
+function namesAnotherAccount(leg: OwnTransferLeg, account: TransferAccount): boolean {
+  const named = normalizeIban(leg.counterparty_iban)
+  return named !== null && named !== account.iban
+}
+
+/**
+ * The other row of the transfer between two of the company's own accounts
+ * that `row` is one side of, or null. The one rule for "these two bank rows
+ * are one transfer": the exact opposite kronor amount, dated at most
+ * OWN_TRANSFER_DAYS_APART days apart, on another of the company's accounts a
+ * transfer may be proposed between (CounterLegTopology.transferAccounts), and
+ * unique both ways: no other open row could be either one's other side.
+ *
+ * Two rows on each their side of New Year are no pair: one verifikat carries
+ * one date, so one of the accounts would differ from its bank on 31 December.
+ *
+ * `openRows` is every open row of the company that could rival the pair:
+ * both signs of the amount, two such reaches around the row's date, on
+ * every account. A row on a card, on a clearing account, or on no known
+ * account is never half of a pair but rivals one: the money may have gone
+ * there instead.
+ *
+ * Two equal amounts can still meet by chance, so what rests on this is a
+ * proposal a person reviews, never a booking.
+ */
+export function ownTransferPartner<R extends OwnTransferLeg>(
+  row: OwnTransferLeg,
+  openRows: readonly R[],
+  accounts: ReadonlyMap<string, TransferAccount>,
+): R | null {
+  const otherSides = (leg: OwnTransferLeg): R[] =>
+    openRows.filter(
+      (other) =>
+        other.id !== leg.id &&
+        isKronorCurrency(other.currency) &&
+        equalOre(Number(other.amount), -Number(leg.amount)) &&
+        Math.abs(daysBetweenIso(leg.date, other.date)) <= OWN_TRANSFER_DAYS_APART &&
+        !sameOwnAccount(leg.cash_account_id, other.cash_account_id, accounts),
+    )
+
+  if (!isKronorCurrency(row.currency) || equalOre(Number(row.amount), 0)) return null
+  const own = accounts.get(row.cash_account_id ?? '')
+  const [partner, ...rivals] = own ? otherSides(row) : []
+  if (!own || !partner || rivals.length > 0) return null
+  const counter = accounts.get(partner.cash_account_id ?? '')
+  if (!counter || namesAnotherAccount(row, counter) || namesAnotherAccount(partner, own)) return null
+  if (row.date.slice(0, 4) !== partner.date.slice(0, 4)) return null
+  const back = otherSides(partner)
+  return back.length === 1 && back[0].id === row.id ? partner : null
 }

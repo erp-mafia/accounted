@@ -1085,11 +1085,12 @@ export default function QuickReviewDialog({
               // and neither is a clearing: the till's or the shop's record
               // says the money is already booked. On any review of such a
               // row (salesBooked) a read that books it as revenue is neither
-              // offered nor taken. Nor is a learned pair opened in its own box,
+              // offered nor taken. Nor is a transfer between own accounts,
+              // which the other account's row states. Nor is a learned pair opened in its own box,
               // which was a learned booking before it opened, nor a learned
               // counterpart whose moms is unknown: its review states the
               // underlag's moms, which a pick on its own would replace.
-              autoApply={!isTemplateBooking && !isPersonChoice(proposal) && !docRead && !boxDispute && !inOwnBox && proposal.source !== 'clearing' && !proposal.vat_unknown}
+              autoApply={!isTemplateBooking && !isPersonChoice(proposal) && !docRead && !boxDispute && !inOwnBox && proposal.source !== 'clearing' && proposal.source !== 'transfer' && !proposal.vat_unknown}
               hideRevenuePick={salesBooked}
               onProposal={setAiProposal}
               onTake={takeAssistantPick}

@@ -186,10 +186,26 @@ type RowLike = Pick<
 >
 
 /**
+ * A match already on the row that says what it is: a linked or suggested
+ * invoice or supplier invoice, a ROT/RUT payout, or a verifikat the
+ * reconciliation sweep found. No clearing and no transfer between own
+ * accounts (./own-transfer.ts) is proposed beside one.
+ */
+export function carriesStrongerMatch(tx: Partial<RowLike>): boolean {
+  return !!(
+    tx.invoice_id ||
+    tx.supplier_invoice_id ||
+    tx.potential_invoice_id ||
+    tx.potential_supplier_invoice_id ||
+    tx.potential_rot_rut_payout_request_id ||
+    tx.potential_journal_entry_id
+  )
+}
+
+/**
  * Whether a row may be offered as a clearing, from the row alone: money in,
  * not booked, not ignored, not marked private, and no stronger match already
- * on it (a linked or suggested invoice or supplier invoice, a ROT/RUT
- * payout, a verifikat the reconciliation sweep found). A transfer between
+ * on it (carriesStrongerMatch). A transfer between
  * the company's own accounts needs the cash accounts and is checked by the
  * runner (ownTransfer).
  */
@@ -198,14 +214,7 @@ export function clearingCandidate(tx: Partial<RowLike> & { amount: number }): bo
   if (tx.journal_entry_id) return false
   if (tx.is_ignored) return false
   if (tx.is_business === false) return false
-  return !(
-    tx.invoice_id ||
-    tx.supplier_invoice_id ||
-    tx.potential_invoice_id ||
-    tx.potential_supplier_invoice_id ||
-    tx.potential_rot_rut_payout_request_id ||
-    tx.potential_journal_entry_id
-  )
+  return !carriesStrongerMatch(tx)
 }
 
 function bankRow(tx: Partial<RowLike> & { id: string; date: string; amount: number }): ClearingBankRow {

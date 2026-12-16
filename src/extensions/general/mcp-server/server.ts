@@ -15325,6 +15325,8 @@ export const tools: McpTool[] = [
               ...(p.contested ? { contested: true } : {}),
               ...(p.direction_mismatch ? { direction_mismatch: true } : {}),
               ...(p.transfer_account ? { hint: OWN_TRANSFER_HINT_SV } : {}),
+              // The open row on the other account: the one the hint says to link, never to book.
+              ...(p.transfer_pair ? { other_row: p.transfer_pair } : {}),
               // A saved fact's account names the facts, as the briefing lists them.
               ...(p.memory_fact_ids ? { memory_fact_ids: p.memory_fact_ids } : {}),
               ...(box

@@ -82,7 +82,7 @@ registerEndpoint({
     'Max 100 items per call. Sequential processing.',
     'Idempotency-Key covers the WHOLE batch: replays return the cached full response.',
     'all_or_nothing: true returns 501 NOT_IMPLEMENTED. Today only partial-success batches exist.',
-    'Per item, the same double-booking guards as `:categorize`: TRANSACTION_BOOK_POSSIBLE_DUPLICATE (the ledger already books that bank line; override per item with `force: true` plus the echoed `expected_duplicate_journal_entry_id` / `expected_duplicate_transaction_id`) and TX_CATEGORIZE_SUGGEST_SI_MATCH / TX_CATEGORIZE_SUGGEST_CI_MATCH (an open invoice covers a plain 244x / 151x categorization; override with `confirm_no_match: true`). An item never dedupes against a verifikat booked earlier in the same batch.',
+    'Per item, the same double-booking guards as `:categorize`: TRANSACTION_BOOK_POSSIBLE_DUPLICATE (the ledger already books that bank line; override per item with `force: true` plus the echoed `expected_duplicate_journal_entry_id` / `expected_duplicate_transaction_id`) and TX_CATEGORIZE_SUGGEST_SI_MATCH / TX_CATEGORIZE_SUGGEST_CI_MATCH (an open invoice covers a plain 244x / 151x categorization; override with `confirm_no_match: true`). An item never dedupes against a verifikat booked earlier in the same batch, except the one that already books it as the other side of a transfer between own accounts.',
     'Per item as on `:categorize`: reverse_charge without reverse_charge_kind takes the box from the seller country on that row\'s underlag, else the item fails with TX_CATEGORIZE_REVERSE_CHARGE_BOX_UNKNOWN.',
     'Per item as on `:categorize`: a row dated in a momsperiod whose declaration is already filed is still booked, and the item carries warnings VAT_PERIOD_ALREADY_FILED (details.filed_periods) when its booking moves a ruta of that period: the filed declaration may need a correction.',
   ],
@@ -199,7 +199,9 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     // next item's duplicate guard so distinct bank movements the caller
     // listed that share (date, amount, account) never dedupe against each
     // other's fresh verifikat; a duplicate that existed before the batch is
-    // in neither list and is still refused.
+    // in neither list and is still refused. So is the other row of a transfer
+    // between own accounts this batch has booked (flagSecondLegs): it is the
+    // same movement, not another one.
     const bookedTransactionIds: string[] = []
     const bookedJournalEntryIds: string[] = []
     const loadChart = chartVatTreatmentsLoader(ctx.supabase, ctx.companyId!)
@@ -228,6 +230,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
           exclude: {
             excludeTransactionIds: [...bookedTransactionIds],
             excludeJournalEntryIds: [...bookedJournalEntryIds],
+            flagSecondLegs: true,
           },
           loadChart,
         }

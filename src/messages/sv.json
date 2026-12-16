@@ -6799,6 +6799,8 @@
     "rec_why_counterparty_invoiced_refund": "Motpartens fakturor bokförs på {account}, men pengarna går åt andra hållet: troligen en återbetalning. Saknas kreditfakturan i bokföringen, registrera den först",
     "rec_why_precedent": "{count, plural, =1 {Som förra gången: bokförd så en gång tidigare} other {Som förra gången: bokförd så # gånger tidigare}}",
     "rec_why_memory": "Enligt bolagets sparade minne",
+    "rec_why_transfer_to": "Samma belopp kom in på {account} {date}",
+    "rec_why_transfer_from": "Samma belopp gick ut från {account} {date}",
     "rec_why_manual": "Vald av dig",
     "rec_why_box_disputed": "kontrollera momsen, assistenten läser den annorlunda",
     "rec_why_box_unconfirmed": "kontrollera rutan för omvänd moms på fakturan: säljare i ett annat EU-land eller utanför EU",

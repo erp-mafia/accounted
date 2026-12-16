@@ -6799,6 +6799,8 @@
     "rec_why_counterparty_invoiced_refund": "The counterparty's invoices are booked on {account}, but the money moves the other way: likely a refund. If the credit note is not in the books, register it first",
     "rec_why_precedent": "{count, plural, =1 {As last time: booked this way once before} other {As last time: booked this way # times before}}",
     "rec_why_memory": "From the company's saved memory",
+    "rec_why_transfer_to": "The same amount came in on {account} on {date}",
+    "rec_why_transfer_from": "The same amount left {account} on {date}",
     "rec_why_manual": "Chosen by you",
     "rec_why_box_disputed": "check the VAT, the assistant reads it differently",
     "rec_why_box_unconfirmed": "check the reverse-charge box on the invoice: a seller in another EU country or outside the EU",

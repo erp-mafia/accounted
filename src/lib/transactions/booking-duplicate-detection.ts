@@ -450,6 +450,14 @@ export interface BookingDuplicateExclusions {
   excludeTransactionIds?: string[]
   /** Journal-entry ids minted earlier in the same bulk run. */
   excludeJournalEntryIds?: string[]
+  /**
+   * An excluded verifikat that is the second leg on the row's own account
+   * (readSecondLegs) is still its duplicate: the run booked a transfer from
+   * the row on the other account, and this row is the same money. Set by the
+   * batch that books any row on any account (v1 batch-categorize); without it
+   * every excluded verifikat is passed over.
+   */
+  flagSecondLegs?: boolean
 }
 
 /**
@@ -914,8 +922,6 @@ export async function detectLedgerDuplicateVoucher(
   if (lines.length === 0) return null
 
   const sameMovement = lines
-    // Same-batch vouchers are this run's own fresh bookings, never duplicates.
-    .filter((l) => !excludeJournalEntryIds.has(l.journal_entry.id))
     // Reversals/corrections are valid second vouchers, not duplicate bookings.
     .filter((l) => l.journal_entry.source_type !== 'storno' && l.journal_entry.source_type !== 'correction')
 
@@ -935,7 +941,7 @@ export async function detectLedgerDuplicateVoucher(
   // unit-free, so an empty `sameMovement` really does mean there is no ledger
   // twin, and returning null there is a verified pass, not a silent one.
   const unverifiedWindowMs = UNVERIFIED_VOUCHER_DATE_WINDOW_DAYS * 24 * 3600 * 1000
-  const candidates =
+  const sameAmount =
     targetSek === null
       ? sameMovement.filter((l) => {
           const legMs = new Date(l.journal_entry.entry_date).getTime()
@@ -945,6 +951,20 @@ export async function detectLedgerDuplicateVoucher(
           const legSek = roundOre(Number(inbound ? l.debit_amount : l.credit_amount))
           return Math.abs(legSek - targetSek) < 0.01
         })
+  // Same-batch vouchers are this run's own fresh bookings, never duplicates,
+  // but for a second leg where the run asks for it (flagSecondLegs). Read only
+  // when the run itself booked this amount on this account.
+  const ownBookings = [...new Set(sameAmount.map((l) => l.journal_entry.id).filter((id) => excludeJournalEntryIds.has(id)))]
+  const ownSecondLegs: ReadonlySet<string> =
+    opts?.flagSecondLegs && settlementAccount && ownBookings.length > 0
+      ? await readSecondLegs(supabase, companyId, settlementAccount, ownBookings).catch((err) => {
+          log.warn('second legs unreadable: the run\'s own bookings are passed over', err)
+          return new Set<string>()
+        })
+      : new Set<string>()
+  const candidates = sameAmount.filter(
+    (l) => !excludeJournalEntryIds.has(l.journal_entry.id) || ownSecondLegs.has(l.journal_entry.id),
+  )
 
   if (candidates.length === 0) return null
 

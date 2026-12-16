@@ -1300,10 +1300,12 @@ describe('POST batch-categorize double-booking guards (parity with :categorize a
 
     expect(res.status).toBe(200)
     expect(detectDupMock).toHaveBeenCalledTimes(2)
-    expect(detectDupMock.mock.calls[0][3]).toEqual({ excludeTransactionIds: [], excludeJournalEntryIds: [] })
+    expect(detectDupMock.mock.calls[0][3]).toEqual({ excludeTransactionIds: [], excludeJournalEntryIds: [], flagSecondLegs: true })
     expect(detectDupMock.mock.calls[1][3]).toEqual({
       excludeTransactionIds: [TX_A],
       excludeJournalEntryIds: ['je-a'],
+      // A transfer the batch booked from its other row is still found.
+      flagSecondLegs: true,
     })
   })
 
