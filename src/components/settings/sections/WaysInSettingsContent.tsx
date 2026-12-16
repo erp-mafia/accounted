@@ -150,10 +150,13 @@ function PeppolRow() {
     fetch('/api/settings/peppol')
       .then((res) => (res.ok ? res.json() : null))
       .then((body: { data?: { access?: { send_enabled: boolean } | null; registration?: { status?: string } | null } } | null) => {
-        // A failed read says nothing about the state: the row keeps only its link.
         if (!cancelled && body?.data) setState(peppolConnectionState(body.data.access, body.data.registration?.status))
       })
-      .catch(() => {})
+      .catch(() => {
+        // Safe to ignore: a failed read says nothing about the state, so the
+        // row shows none and keeps its link to the Peppol page, which reads
+        // it again and says what went wrong.
+      })
     return () => {
       cancelled = true
     }
