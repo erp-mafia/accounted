@@ -13,29 +13,13 @@ import type {
   BankIdSignPoll,
   BankIdSignStartInput,
   BankIdSignStarted,
-  BankIdSigningFailure,
   BankIdSigningResult,
   BankIdSigningServices,
   CollectedBankIdSignature,
 } from '@/lib/signing/bankid-provider'
 import { cancelBankIdSession, collectBankIdResult, pollBankIdSession, startBankIdSign } from './bankid-client'
 import type { BankIdSignatureData, BankIdUser } from './bankid-types'
-import { TICAPIError } from './tic-types'
-
-function failure(error: unknown): BankIdSigningFailure {
-  if (error instanceof TICAPIError) {
-    if (error.code === 'NOT_CONFIGURED') return { ok: false, code: 'NOT_CONFIGURED' }
-    if (error.code === 'RATE_LIMIT_EXCEEDED') return { ok: false, code: 'RATE_LIMITED', httpStatus: 429 }
-    if (error.code === 'TIMEOUT') return { ok: false, code: 'TIMEOUT' }
-    return { ok: false, code: 'PROVIDER_ERROR', ...(error.statusCode ? { httpStatus: error.statusCode } : {}) }
-  }
-  return { ok: false, code: 'PROVIDER_ERROR' }
-}
-
-/** A 404 or 410 from TIC: the session no longer exists there. */
-function isGoneError(error: unknown): boolean {
-  return error instanceof TICAPIError && (error.statusCode === 404 || error.statusCode === 410)
-}
+import { isGoneError, openPollAnswer, ticFailure } from './bankid-session-answers'
 
 function collected(
   user: BankIdUser | undefined,
@@ -75,7 +59,7 @@ export async function startBankIdSignature(input: BankIdSignStartInput): Promise
       },
     }
   } catch (error) {
-    return failure(error)
+    return ticFailure(error)
   }
 }
 
@@ -83,36 +67,18 @@ export async function pollBankIdSignature(sessionId: string): Promise<BankIdSign
   try {
     const poll = await pollBankIdSession(sessionId)
     // A 410 answers TIC's error body verbatim, without a status.
-    switch (poll.status) {
-      case 'pending':
-        return {
-          ok: true,
-          data: {
-            status: 'pending',
-            hintCode: poll.hintCode ?? null,
-            qrStartToken: poll.qrStartToken ?? null,
-            qrStartSecret: poll.qrStartSecret ?? null,
-          },
-        }
-      case 'failed':
-        return { ok: true, data: { status: 'failed', hintCode: poll.hintCode ?? null } }
-      case 'cancelled':
-        return { ok: true, data: { status: 'cancelled' } }
-      case 'complete': {
-        const fromPoll = collected(poll.user, poll.signature, poll.completedAt)
-        if (fromPoll) return { ok: true, data: { status: 'complete', signature: fromPoll } }
-        const collect = await collectBankIdResult(sessionId)
-        const fromCollect = collect.status === 'complete'
-          ? collected(collect.user ?? poll.user, collect.signature, collect.completedAt ?? poll.completedAt)
-          : null
-        return { ok: true, data: fromCollect ? { status: 'complete', signature: fromCollect } : { status: 'gone' } }
-      }
-      default:
-        return { ok: true, data: { status: 'gone' } }
-    }
+    const open = openPollAnswer(poll)
+    if (open) return { ok: true, data: open }
+    const fromPoll = collected(poll.user, poll.signature, poll.completedAt)
+    if (fromPoll) return { ok: true, data: { status: 'complete', signature: fromPoll } }
+    const collect = await collectBankIdResult(sessionId)
+    const fromCollect = collect.status === 'complete'
+      ? collected(collect.user ?? poll.user, collect.signature, collect.completedAt ?? poll.completedAt)
+      : null
+    return { ok: true, data: fromCollect ? { status: 'complete', signature: fromCollect } : { status: 'gone' } }
   } catch (error) {
     if (isGoneError(error)) return { ok: true, data: { status: 'gone' } }
-    return failure(error)
+    return ticFailure(error)
   }
 }
 
@@ -123,7 +89,7 @@ export async function cancelBankIdSignature(sessionId: string): Promise<BankIdSi
   } catch (error) {
     // Cancelling a session TIC already dropped is done.
     if (isGoneError(error)) return { ok: true, data: null }
-    return failure(error)
+    return ticFailure(error)
   }
 }
 

@@ -139,3 +139,64 @@ export async function bankIdSignatoryOrgNumbers(
   const lists = await countedRoleLists(service, userIds)
   return orgNumbers.filter((orgNumber) => lists.some((roles) => holdsSignatoryPosition(roles, orgNumber)))
 }
+
+/**
+ * The roles among `roles` (as TIC sent them) that concern `orgNumber`, so a
+ * client connect link keeps only those of the person who identified on it,
+ * never the rest of their register entries. Anything that is not an array
+ * concerns nothing.
+ */
+export function rolesConcerning(roles: unknown, orgNumber: string): unknown[] {
+  const key = orgNumberKey(orgNumber)
+  if (!key || !Array.isArray(roles)) return []
+  return (roles as StoredRole[]).filter(
+    (role) => !!role && typeof role.companyRegistrationNumber === 'string' && registrationNumberKey(role.companyRegistrationNumber) === key,
+  )
+}
+
+/** How long an identification on a client connect link proves a firmatecknare for the company (the Kivra activation can land days later). */
+export const CLIENT_LINK_PROOF_DAYS = 30
+
+/**
+ * Whether someone proved with their own BankID, on a client connect link of
+ * `companyId` (public.client_connect_identities), that they sign for
+ * `orgNumber`, for the Kivra inbox: the register roles TIC read for that
+ * BankID at the identification, kept for the company's org number, hold a
+ * signing position (holdsSignatoryPosition), within CLIENT_LINK_PROOF_DAYS,
+ * on a link that asked for Kivra, that no newer link ended, and that the
+ * company's current byrå team sent. The person has no account, so this is the
+ * proof bankIdSignatoryProof gives for a member; it reaches no further than
+ * what the person was asked on the link. Takes the service-role client. A
+ * failed read throws: not knowing is not a proof.
+ */
+export async function clientLinkSignatoryProof(
+  service: SupabaseClient,
+  companyId: string,
+  orgNumber: string,
+  now: number = Date.now(),
+): Promise<boolean> {
+  const since = new Date(now - CLIENT_LINK_PROOF_DAYS * 24 * 60 * 60 * 1000).toISOString()
+  const [company, identities] = await Promise.all([
+    service.from('companies').select('team_id').eq('id', companyId).maybeSingle(),
+    service
+      .from('client_connect_identities')
+      .select('team_id, company_roles, client_connect_links!inner(steps, revoked_at)')
+      .eq('company_id', companyId)
+      .eq('roles_read', true)
+      .eq('signatory', true)
+      .gte('identified_at', since)
+      .order('identified_at', { ascending: false })
+      .limit(50),
+  ])
+  if (company.error) throw new Error(`company read failed: ${company.error.message}`)
+  if (identities.error) throw new Error(`client link identity read failed: ${identities.error.message}`)
+  const teamId = (company.data as { team_id?: string | null } | null)?.team_id ?? null
+  if (!teamId) return false
+  type Link = { steps?: unknown; revoked_at?: unknown }
+  type Row = { team_id: string; company_roles: unknown; client_connect_links: Link | Link[] | null }
+  return ((identities.data ?? []) as Row[]).some((row) => {
+    const link = Array.isArray(row.client_connect_links) ? row.client_connect_links[0] : row.client_connect_links
+    const askedKivra = Array.isArray(link?.steps) && link.steps.includes('kivra')
+    return row.team_id === teamId && askedKivra && link?.revoked_at == null && holdsSignatoryPosition(row.company_roles, orgNumber)
+  })
+}

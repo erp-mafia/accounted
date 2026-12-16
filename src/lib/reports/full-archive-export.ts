@@ -1675,6 +1675,9 @@ export const ARCHIVE_EXCLUDED_TABLES: Record<string, string> = {
   service_accounts:
     'non-human principals and their sponsors (API access control), not räkenskapsinformation; their creation and revocation are in audit_log and every write names the account by label',
   bank_connect_invites: 'signatory link tokens (secrets, hashed) for a bank consent; expire in 7 days, not räkenskapsinformation',
+  client_connect_links: "a byrå's client connect links (token hashes, the steps asked for, the reminders); expire in 30 days, not räkenskapsinformation",
+  client_connect_identities:
+    "who identified with BankID on a byrå's client connect link and their PEP answer, which feeds the byrå's kundkännedom and is never shown to the client company (Lag 2017:630 4 kap. 9 §), as byra_client_kyc",
   supplier_invoice_attest_links: 'attest mail link tokens (secrets, hashed) for one attester and one invoice; expire in 7 days, not räkenskapsinformation (every decision made through them is exported in supplier_invoice_attestations)',
   supplier_invoice_attest_batches: 'batched attest mail link tokens (secrets, hashed) for one attester and the invoices one mail listed; expire in 7 days, not räkenskapsinformation (every decision made through them is exported in supplier_invoice_attestations)',
   supplier_invoice_attest_mail_state: 'which attest mails (request, reminders, notices) have gone out for an invoice, so each goes once; mail bookkeeping, not räkenskapsinformation (the decisions are exported in supplier_invoice_attestations)',

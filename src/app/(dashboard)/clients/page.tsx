@@ -14,6 +14,7 @@ import { byraPriceView, companyOwnPriceView, type ClientsAccessView } from '@/li
 import { readClientSort } from '@/lib/clients/aggregate'
 import { fetchClientOverview } from '@/lib/clients/fetch-client-overview'
 import { hasFormerKycClients, loadLatestKycByCompany } from '@/lib/clients/kyc'
+import { loadClientConnectCells } from '@/lib/clients/connect-link/overview'
 import { listTakeInCandidates, takeInNotice } from '@/lib/clients/take-in'
 import { getStripe } from '@/lib/stripe/client'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -91,6 +92,18 @@ export default async function ClientsPage({
     return null
   })
 
+  // The Kopplat column: per client, the bank, Skatteverket and Kivra, and
+  // the latest client connect link. Best-effort like the columns above: a
+  // failed read, or the table not there yet, leaves the column out.
+  const connectRead = loadClientConnectCells(
+    supabase,
+    createServiceClient(),
+    overview.clients.map((c) => c.companyId),
+  ).catch((error: unknown) => {
+    log.warn('client connections read failed: the column is left out', { error: error instanceof Error ? error.message : String(error) })
+    return null
+  })
+
   // Whether the team has a record of a former client (left the team or
   // deleted), for the link to Tidigare klienter: one row at most, on the
   // person's session, which reaches such records for owners and admins only.
@@ -159,6 +172,7 @@ export default async function ClientsPage({
   const paidReturn = (await searchParams).access === 'paid'
   const takeIn = await takeInRead
   const kyc = await kycRead
+  const connect = await connectRead
   const hasFormer = await formerRead
   const accessShown = showAccess ? access : null
 
@@ -231,6 +245,7 @@ export default async function ClientsPage({
         canCreate={canCreate}
         access={showAccess ? access : null}
         kyc={kyc}
+        connect={connect}
         initialSort={readClientSort((preferences?.ui_state as UserUiState | null | undefined)?.client_sort)}
       />
     </div>

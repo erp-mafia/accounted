@@ -82,6 +82,9 @@ export const SESSION_SEGMENT_PACKAGES: Readonly<Record<string, SwitchablePackage
   'webshop-orders': 'pos-and-webshop',
   bank: 'bank',
   koppla: 'bank',
+  // A byrå's client connect link: its steps reach the bank feed, Skatteverket
+  // and Kivra, each behind that connection's own door (lib/clients/connect-link).
+  anslut: null,
   arkiv: 'receipts-and-documents',
   'receipt-hunt': 'receipts-and-documents',
   inkorg: 'receipts-and-documents',
