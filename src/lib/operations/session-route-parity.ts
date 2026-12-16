@@ -1208,6 +1208,11 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   // for an API key or an agent, and the nightly cron never searches mail.
   'POST /api/extensions/ext/mail/oauth/start': uiOnly(OAUTH_CONNECT),
   'DELETE /api/extensions/ext/mail/connections': gap('P3'),
+  // The consent to scheduled reading is the person's who connected the
+  // mailbox: given in the app by that person, never by an API key or an agent.
+  'PUT /api/extensions/ext/mail/connections/reader': uiOnly(
+    'a mailbox owner\'s own consent to scheduled reading: only the person who connected the mailbox gives or takes it back',
+  ),
   'POST /api/receipt-hunt/run': uiOnly(
     'mailbox search a signed-in person starts: the Gmail scope was approved for that trigger, not for API keys or agents',
   ),

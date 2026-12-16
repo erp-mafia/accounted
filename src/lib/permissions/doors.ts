@@ -922,6 +922,9 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     // Disconnecting only reduces access: the person who connected the
     // mailbox may always do it, a colleague's needs an owner or admin.
     'DELETE /api/extensions/ext/mail/connections': READER_HOUSE,
+    // The consent to scheduled reading: the person who connected the mailbox
+    // may always take it back; giving it needs a writing role (the handler checks).
+    'PUT /api/extensions/ext/mail/connections/reader': READER_HOUSE,
     '/api/extensions/ext/nyehandel': BOOK_HOUSE,
     '/api/extensions/ext/shopify': BOOK_HOUSE,
     '/api/extensions/ext/stripe': BOOK_HOUSE,

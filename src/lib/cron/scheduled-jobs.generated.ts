@@ -56,6 +56,7 @@ export const SCHEDULED_JOBS: readonly ScheduledJob[] = [
   { path: '/api/extensions/whatsapp-inbox/sweep/cron', schedule: '* * * * *', maxDurationSeconds: 300 },
   { path: '/api/extensions/whatsapp-inbox/retention/cron', schedule: '15 4 * * *', maxDurationSeconds: 300 },
   { path: '/api/extensions/invoice-inbox/sweep/cron', schedule: '*/2 * * * *', maxDurationSeconds: 300 },
+  { path: '/api/extensions/mail/reader/cron', schedule: '*/15 * * * *', maxDurationSeconds: 300 },
   { path: '/api/extensions/invoice-inbox/underlag-reconcile/cron', schedule: '45 5 * * *', maxDurationSeconds: 300 },
   { path: '/api/extensions/arcim-migration/worker/cron', schedule: '* * * * *', maxDurationSeconds: 300 },
   { path: '/api/extensions/arcim-migration/document-import/cron', schedule: '* * * * *', maxDurationSeconds: 800 },

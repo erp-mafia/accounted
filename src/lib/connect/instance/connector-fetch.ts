@@ -46,11 +46,16 @@ export interface ConnectorHeaderOptions {
   companyId?: string | null
   /** The opaque connection handle a provider capability returned at onboarding (X-Connector-Connection). */
   connectionHandle?: string | null
+  /**
+   * A token the installation holds for the upstream, sent for this call only
+   * (X-Connector-Upstream-Authorization): the whole header value, `Bearer <token>`.
+   */
+  upstreamAuthorization?: string | null
   /** Add JSON Content-Type and Accept. */
   json?: boolean
 }
 
-/** Authorization, contract version and, when given, the company and connection headers. */
+/** Authorization, contract version and, when given, the company, connection and upstream token headers. */
 export function connectorHeaders(options: ConnectorHeaderOptions): Record<string, string> {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${options.key}`,
@@ -62,6 +67,7 @@ export function connectorHeaders(options: ConnectorHeaderOptions): Record<string
   }
   if (options.companyId) headers[CONNECTOR_HEADERS.company] = options.companyId
   if (options.connectionHandle) headers[CONNECTOR_HEADERS.connection] = options.connectionHandle
+  if (options.upstreamAuthorization) headers[CONNECTOR_HEADERS.upstreamAuthorization] = options.upstreamAuthorization
   return headers
 }
 
@@ -116,6 +122,8 @@ export interface ConnectorCallOptions<D extends ConnectorOperationDef> {
   body: unknown
   companyId?: string | null
   connectionHandle?: string | null
+  /** The upstream token header value for an operation that carries one (the mail family's `messages`); never logged. */
+  upstreamAuthorization?: string | null
   timeoutMs: number
   fetch?: typeof fetch
 }
@@ -203,6 +211,7 @@ export async function callConnectorOperation<D extends ConnectorOperationDef>(
         key: options.upstream.key,
         companyId: def.company ? options.companyId : null,
         connectionHandle: options.connectionHandle,
+        upstreamAuthorization: options.upstreamAuthorization,
         json: true,
       }),
       body: payload,

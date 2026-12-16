@@ -24,6 +24,15 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { arrivalSourceRef, type ArrivalActor, type ArrivalOriginalBytes, type ArrivalSource } from '@/lib/intake/arrivals'
 import type { InboxDeliveryKind } from '@/lib/intake/partner-delivery'
 
+/**
+ * Who the connected mailbox's scheduled reader is on what it records (the
+ * arrival's fetched_by; extensions/general/mail/lib/mail-reader.ts): the
+ * mark that tells its arrivals from the receipt hunt's in the same mailbox,
+ * and the Inkorg's line about the mails it could not file
+ * (lib/inkorg/unsaved-arrivals.ts).
+ */
+export const MAILBOX_READER_ACTOR = { type: 'cron', label: 'mailbox-reader' } as const satisfies ArrivalActor
+
 /** The invoice-inbox registry service that files a received mail. */
 export const FILE_RECEIVED_MAIL_SERVICE = 'fileReceivedMail' as const
 
@@ -270,7 +279,23 @@ export function receivedMailKeyProblem(door: ReceivedMailDoorId, ref: string): s
   return null
 }
 
+/**
+ * The invoice-inbox registry service that reads a whole message as received
+ * (.eml bytes) into a ReceivedMail: the one reading of a saved mail, shared by
+ * a person's upload and a connected mailbox's reader. Its dedupeKey is the
+ * bytes' SHA-256 and its mail names provider 'eml'; a door with an id of its
+ * own for the message files under that id instead.
+ */
+export const RECEIVED_MAIL_FROM_EML_SERVICE = 'receivedMailFromEml' as const
+
+export type ReceivedMailFromEml = (
+  bytes: ArrayBuffer,
+  fileName: string,
+  now?: Date,
+) => Promise<{ mail: ReceivedMail; dedupeKey: string }>
+
 /** The invoice-inbox extension's registry services, as a mail door reads them. */
 export interface ReceivedMailServices {
   [FILE_RECEIVED_MAIL_SERVICE]: FileReceivedMail
+  [RECEIVED_MAIL_FROM_EML_SERVICE]: ReceivedMailFromEml
 }

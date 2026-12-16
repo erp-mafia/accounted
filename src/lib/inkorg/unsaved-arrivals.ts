@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { duplicateItemState, SPENT_ENTRY_STATUSES, type DuplicateItemState } from '@/lib/documents/inbox-item-state'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { MAILBOX_READER_ACTOR } from '@/lib/intake/received-mail'
 import { INBOUND_MAIL_HISTORY_DEFAULT_DAYS, readInboundMailHistory, type InboundMailHistoryRow } from './inbound-mail-history'
 
 /**
@@ -12,7 +13,12 @@ import { INBOUND_MAIL_HISTORY_DEFAULT_DAYS, readInboundMailHistory, type Inbound
  * mail's attachment cap, and the mails refused whole (the inbox's upload
  * limit, or a mail sent to too many inboxes at once). Every other outcome
  * leaves a row a person sees: a filed item, or an error row for a rejected or
- * failed attachment and for an empty mail.
+ * failed attachment and for an empty mail. Beside them, the mails of a
+ * connected mailbox the scheduled reader gave up on (it could not fetch them
+ * after its tries, or they can never be filed): it records each once as an
+ * arrival with source_meta.not_filed and the attachments' names
+ * (extensions/general/mail/lib/mail-reader.ts), and the mail itself stays in
+ * the mailbox.
  *
  * Read from the received-mail history (./inbound-mail-history.ts) and the
  * AttachmentsTruncated events the inbound webhook appends. Both carry ids and
@@ -44,6 +50,8 @@ export type UnsavedArrivalReason =
   | 'rate_limited'
   /** The mail went to more inboxes at once than are read: this one was not. */
   | 'fan_out_capped'
+  /** A connected mailbox's mail the scheduled reader could not fetch or file. */
+  | 'not_filed'
 
 /** Where the earlier copy of a file is. */
 export interface EarlierCopy {
@@ -151,6 +159,73 @@ export async function readUnsavedArrivals(
   companyId: string,
   { seenUntil = null, days = UNSAVED_ARRIVALS_DAYS }: { seenUntil?: string | null; days?: number } = {},
 ): Promise<UnsavedArrivals> {
+  const [mailed, givenUp] = await Promise.all([
+    readMailedLines(supabase, companyId, days, seenUntil),
+    readGivenUpMail(supabase, companyId, days, seenUntil),
+  ])
+  const arrivals = [...mailed, ...givenUp].sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at))
+  return {
+    days,
+    arrivals,
+    count: arrivals.reduce((sum, line) => sum + line.count, 0),
+    newest_at: arrivals[0]?.occurred_at ?? null,
+  }
+}
+
+/**
+ * The mails of a connected mailbox the scheduled reader gave up on, from the
+ * last `days` days and after `seenUntil`: one line each, counting and naming
+ * its attachments (one when it names none). Only the reader's own records:
+ * the receipt hunt's arrivals in the same mailbox say nothing of the kind.
+ */
+async function readGivenUpMail(
+  supabase: SupabaseClient,
+  companyId: string,
+  days: number,
+  seenUntil: string | null,
+): Promise<UnsavedArrival[]> {
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
+  const { data, error } = await supabase
+    .from('arrivals')
+    .select('id, source_ref, created_at, fetched_by, source_meta')
+    .eq('company_id', companyId)
+    .eq('source', 'mailbox')
+    .eq('fetched_by->>label', MAILBOX_READER_ACTOR.label)
+    .not('source_meta->>not_filed', 'is', null)
+    .gte('created_at', since)
+  if (error) fail('given-up mail read', error)
+  const lines: UnsavedArrival[] = []
+  for (const row of (data ?? []) as Array<{
+    id: string
+    source_ref: string
+    created_at: string
+    fetched_by: { label?: unknown } | null
+    source_meta: { not_filed?: unknown; attachment_names?: unknown } | null
+  }>) {
+    if (row.fetched_by?.label !== MAILBOX_READER_ACTOR.label || typeof row.source_meta?.not_filed !== 'string') continue
+    if (!isLater(row.created_at, seenUntil)) continue
+    const listed = row.source_meta.attachment_names
+    const names = Array.isArray(listed) ? listed.filter((n): n is string => typeof n === 'string' && n.trim() !== '') : []
+    lines.push({
+      key: `arrival:${row.id}`,
+      email_id: row.source_ref,
+      occurred_at: row.created_at,
+      reason: 'not_filed',
+      count: Math.max(1, names.length),
+      file_names: names,
+      earlier: null,
+    })
+  }
+  return lines
+}
+
+/** The lines the intake address's history gives: newest first. */
+async function readMailedLines(
+  supabase: SupabaseClient,
+  companyId: string,
+  days: number,
+  seenUntil: string | null,
+): Promise<UnsavedArrival[]> {
   const history = await readInboundMailHistory(supabase, companyId, days)
 
   // A mail's first history event is its delivery; a later one with the same
@@ -162,7 +237,7 @@ export async function readUnsavedArrivals(
   const mails = [...firstOf.values()]
     .filter((mail) => isLater(mail.occurred_at, seenUntil))
     .sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at))
-  if (mails.length === 0) return { days, arrivals: [], count: 0, newest_at: null }
+  if (mails.length === 0) return []
 
   const emailIds = mails.map((mail) => mail.email_id)
 
@@ -232,7 +307,7 @@ export async function readUnsavedArrivals(
       })
     }
   }
-  if (pending.length === 0) return { days, arrivals: [], count: 0, newest_at: null }
+  if (pending.length === 0) return []
 
   // Names and places, read only for the lines that need them.
   const namedMails = [...new Set(pending.filter((p) => p.reason === 'already_had' || p.reason === 'over_cap').map((p) => p.email_id))]
@@ -242,7 +317,7 @@ export async function readUnsavedArrivals(
     readPlaces(supabase, companyId, earlierItems),
   ])
 
-  const arrivals: UnsavedArrival[] = pending.map(({ attachmentId, earlierItem, readIds, ...line }) => {
+  return pending.map(({ attachmentId, earlierItem, readIds, ...line }): UnsavedArrival => {
     const mailNames = attachmentNames.get(line.email_id) ?? []
     if (line.reason === 'over_cap') {
       // The arrival lists every attachment the mail carried; the ones no outcome names were never read.
@@ -255,13 +330,6 @@ export async function readUnsavedArrivals(
     const name = asMailed ?? place?.file_name ?? null
     return { ...line, file_names: name ? [name] : [], earlier: place?.earlier ?? null }
   })
-
-  return {
-    days,
-    arrivals,
-    count: arrivals.reduce((sum, line) => sum + line.count, 0),
-    newest_at: arrivals[0]?.occurred_at ?? null,
-  }
 }
 
 /**

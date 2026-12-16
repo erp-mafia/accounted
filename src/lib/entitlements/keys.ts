@@ -89,6 +89,15 @@ export const CAPABILITY = {
    * signed copy and evidence package.
    */
   signing: 'signing',
+  /**
+   * Received mail from a connected mailbox, read through Accounted Connect's
+   * `mail` family (extensions/general/mail/lib/mail-reader.ts). Not part of
+   * the paid plan: on hosted the per-company switch `mail_reader`
+   * (lib/company-features) decides whose mailboxes are read; on a self-host
+   * it is one of the CONNECTOR_CAPABILITIES, held while the connector key
+   * carries the `mail` scope.
+   */
+  mail: 'mail',
 } as const
 
 export type CapabilityKey = (typeof CAPABILITY)[keyof typeof CAPABILITY]
@@ -162,9 +171,10 @@ export const BYRA_ACCOUNT_CAPABILITIES: readonly CapabilityKey[] = [
  * Capabilities that a SELF-HOSTED instance cannot provide on its own because
  * they run on services Accounted operates (the PSD2/AISP bank connection,
  * the Skatteverket API client, the TIC lookup contract, the migration
- * gateway, the collections providers). On hosted these follow the normal
- * paywall (bank_sync, skatteverket and collections are in PAID_CAPABILITIES;
- * org_lookup and migration are free).
+ * gateway, the collections providers, the mail family). On hosted these
+ * follow the normal paywall (bank_sync, skatteverket and collections are in
+ * PAID_CAPABILITIES; org_lookup and migration are free; mail is switched on
+ * per company instead).
  * On a self-host every other capability is always on, and exactly these fall
  * through to the grant lookup: the hourly connector sync writes
  * `source = 'connector'` grants for them from the instance's connector key
@@ -184,6 +194,9 @@ export const CONNECTOR_CAPABILITIES: readonly CapabilityKey[] = [
   // The provider runs behind Accounted Connect only (no own-credentials form):
   // a self-host needs the `collections` scope on its connector key.
   CAPABILITY.collections,
+  // Received mail from a connected mailbox (the `mail` family): Connect reads
+  // the provider with a token the installation sends per call.
+  CAPABILITY.mail,
 ] as const
 
 export function isConnectorCapability(key: CapabilityKey): boolean {

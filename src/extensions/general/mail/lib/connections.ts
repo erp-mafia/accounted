@@ -150,7 +150,7 @@ export async function listActiveConnections(
       usable.push(row)
       continue
     }
-    await markNeedsReconsent(supabase, row.id, SCOPE_MISSING, row.updated_at)
+    await markNeedsReconsent(supabase, row, SCOPE_MISSING, { updatedAt: row.updated_at })
     log.info('parked a mailbox whose grant cannot read Gmail', { connectionId: row.id, companyId })
   }
   return usable
@@ -250,18 +250,29 @@ export async function saveConnection(
   return { id: (data as { id: string }).id, alreadyActive }
 }
 
-async function markNeedsReconsent(
+/**
+ * Park a mailbox until a person connects it again: the state the Vägar in
+ * page and the Hem notice (mail_connection_broken) read as stopped.
+ */
+export async function markNeedsReconsent(
   supabase: SupabaseClient,
-  connectionId: string,
+  connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
   code: string,
-  /** Only park the row if it has not changed since it was read. */
-  readAt?: string,
+  /**
+   * Only park the row as it was read: unchanged since `updatedAt`, or still
+   * holding the grant `encryptedRefreshToken` was read from. A person who
+   * connected the mailbox again meanwhile is never parked by a stale read.
+   */
+  guard: { updatedAt?: string; encryptedRefreshToken?: string } = {},
 ): Promise<void> {
-  const update = supabase
+  let update = supabase
     .from('mail_connections')
     .update({ status: 'needs_reconsent', last_error_code: code, last_error_at: new Date().toISOString() })
-    .eq('id', connectionId)
-  await (readAt ? update.eq('updated_at', readAt) : update)
+    .eq('id', connection.id)
+    .eq('company_id', connection.company_id)
+  if (guard.updatedAt) update = update.eq('updated_at', guard.updatedAt)
+  if (guard.encryptedRefreshToken) update = update.eq('encrypted_refresh_token', guard.encryptedRefreshToken)
+  await update
 }
 
 /**
@@ -269,17 +280,23 @@ async function markNeedsReconsent(
  *
  * Returns null rather than throwing when the grant is dead: one revoked
  * mailbox must shrink the hunt, never abort it.
+ *
+ * `refresh` skips the stored token and asks Google for a new one: for a
+ * caller the provider refused the stored token for while it still looked
+ * valid (Connect's CONNECTOR_MAIL_RECONNECT_REQUIRED), which refreshes once
+ * before it asks a person to connect the mailbox again.
  */
 export async function getAccessToken(
   supabase: SupabaseClient,
   connection: MailConnectionRow,
   origin: string,
+  options: { refresh?: boolean } = {},
 ): Promise<string | null> {
   const expiresAt = connection.access_token_expires_at
     ? new Date(connection.access_token_expires_at)
     : null
   // 60s of slack so a token cannot expire mid-request.
-  if (connection.encrypted_access_token && expiresAt && expiresAt.getTime() - 60_000 > Date.now()) {
+  if (!options.refresh && connection.encrypted_access_token && expiresAt && expiresAt.getTime() - 60_000 > Date.now()) {
     try {
       return decryptToken(connection.encrypted_access_token)
     } catch {
@@ -303,7 +320,11 @@ export async function getAccessToken(
     return refreshed.accessToken
   } catch (error) {
     if (error instanceof MailTokenRefreshError && error.permanent) {
-      await markNeedsReconsent(supabase, connection.id, 'invalid_grant')
+      // Google itself refused the grant. Only the grant this refresh used is
+      // parked: a mailbox connected again meanwhile holds a new one.
+      await markNeedsReconsent(supabase, connection, 'invalid_grant', {
+        encryptedRefreshToken: connection.encrypted_refresh_token,
+      })
     }
     if (error instanceof MailTokenKeyError) {
       // A configuration error, not a dead grant: the row is left as it is so

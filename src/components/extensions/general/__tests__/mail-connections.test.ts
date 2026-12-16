@@ -3,12 +3,15 @@ import {
   disconnectMailbox,
   isGoogleConsentUrl,
   MAIL_SETTINGS_HREF,
+  mailReaderLine,
   mailboxOwnerInitials,
   offersGmailConnect,
   parseMailCallback,
   parseMailConnections,
+  readsAutomatically,
   reconnectReason,
   requestMailConnect,
+  setMailReader,
   summarizeMailboxes,
   type MailConnection,
   type MailConnectionsView,
@@ -26,12 +29,13 @@ function mailbox(overrides: Partial<MailConnection> = {}): MailConnection {
     lastErrorAt: null,
     ownedByYou: false,
     ownerName: null,
+    reader: null,
     ...overrides,
   }
 }
 
 function view(overrides: Partial<MailConnectionsView> = {}): MailConnectionsView {
-  return { connections: [], configured: true, connectEnabled: true, ...overrides }
+  return { connections: [], configured: true, connectEnabled: true, readerAvailable: false, ...overrides }
 }
 
 beforeEach(() => {
@@ -75,6 +79,64 @@ describe('parseMailConnections', () => {
     expect(parseMailConnections(null)).toBeNull()
     expect(parseMailConnections({ data: { connections: 'none' } })).toBeNull()
     expect(parseMailConnections({ error: 'Missing context' })).toBeNull()
+  })
+})
+
+describe('the scheduled reader', () => {
+  it('reads nothing of a reader the company does not have, whatever a row carries', () => {
+    const parsed = parseMailConnections({
+      data: { connections: [{ ...mailbox(), reader: { consentedAt: '2026-12-16T10:00:00Z' } }], configured: true, connectEnabled: true },
+    })
+    expect(parsed?.readerAvailable).toBe(false)
+    expect(parsed?.connections[0]!.reader).toBeNull()
+  })
+
+  it('reads each mailbox\'s consent and state while the company has the reader', () => {
+    const parsed = parseMailConnections({
+      data: {
+        readerAvailable: true,
+        configured: true,
+        connectEnabled: true,
+        connections: [
+          { ...mailbox(), reader: { consentedAt: '2026-12-16T10:00:00Z', lastReadAt: '2026-12-16T11:45:00Z', lastErrorCode: null, nextReadAt: null } },
+          { ...mailbox({ id: 'c2' }) },
+        ],
+      },
+    })
+    expect(parsed?.connections.map((c) => c.reader)).toEqual([
+      { consented: true, lastReadAt: '2026-12-16T11:45:00Z', lastErrorCode: null, nextReadAt: null },
+      { consented: false, lastReadAt: null, lastErrorCode: null, nextReadAt: null },
+    ])
+    expect(readsAutomatically(parsed)).toBe(true)
+  })
+
+  it('says when it last read, or why it stands still, in one calm word', () => {
+    const on = { consented: true, lastReadAt: null, lastErrorCode: null, nextReadAt: null }
+    expect(mailReaderLine(null)).toEqual({ kind: 'off' })
+    expect(mailReaderLine({ ...on, consented: false, lastReadAt: '2026-12-16T11:45:00Z' })).toEqual({ kind: 'off' })
+    expect(mailReaderLine(on)).toEqual({ kind: 'not_yet' })
+    expect(mailReaderLine({ ...on, lastReadAt: '2026-12-16T11:45:00Z' })).toEqual({ kind: 'read', at: '2026-12-16T11:45:00Z' })
+    expect(mailReaderLine({ ...on, lastErrorCode: 'CONNECTOR_MAIL_RECONNECT_REQUIRED' })).toEqual({ kind: 'reconnect' })
+    expect(mailReaderLine({ ...on, lastErrorCode: 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND' })).toEqual({ kind: 'no_mailbox' })
+    expect(mailReaderLine({ ...on, lastErrorCode: 'CONNECTOR_MAIL_PROVIDER_ERROR', lastReadAt: '2026-12-16T11:45:00Z' })).toEqual({ kind: 'retrying' })
+  })
+
+  it('says the access is automatic only when a mailbox of the company has the consent on', () => {
+    const off = { consented: false, lastReadAt: null, lastErrorCode: null, nextReadAt: null }
+    expect(readsAutomatically(null)).toBe(false)
+    expect(readsAutomatically(view({ readerAvailable: true, connections: [mailbox({ reader: off })] }))).toBe(false)
+    expect(readsAutomatically(view({ readerAvailable: true, connections: [mailbox({ reader: { ...off, consented: true } })] }))).toBe(true)
+  })
+
+  it('puts the consent to the reader route, and never throws', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: { consented: true } }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(setMailReader('c1', true)).resolves.toEqual({ ok: true })
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/extensions/ext/mail/connections/reader')
+    expect(init).toMatchObject({ method: 'PUT', body: JSON.stringify({ id: 'c1', on: true }) })
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
+    await expect(setMailReader('c1', false)).resolves.toEqual({ ok: false })
   })
 })
 

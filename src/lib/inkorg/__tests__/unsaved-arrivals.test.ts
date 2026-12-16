@@ -39,6 +39,9 @@ function item(overrides: Record<string, unknown> = {}) {
   }
 }
 
+/** The read of the mails a connected mailbox's reader gave up on: made on every read. */
+const GIVEN_UP_READ = 'id, source_ref, created_at, fetched_by, source_meta'
+
 const arrival = (emailId: string, attachments: Array<{ id: string; filename: string }>) => ({
   source_ref: emailId,
   source_meta: { message_id: '<m@x>', attachments: attachments.map((a) => ({ ...a, content_type: 'application/pdf', size: 1000 })) },
@@ -217,9 +220,10 @@ describe('readUnsavedArrivals', () => {
 
     const result = await readUnsavedArrivals(client(supabase), COMPANY)
     expect(result).toEqual({ days: 30, arrivals: [], count: 0, newest_at: null })
-    // Only the copy of email-2 had an item to look at; nothing was named.
+    // Only the copy of email-2 had an item to look at; nothing was named
+    // (the one arrivals read is the connected mailboxes' given-up mails).
     expect(findCalls('invoice_inbox_items', 'in')).toEqual([['id', ['item-twice']]])
-    expect(findCalls('arrivals', 'select')).toEqual([])
+    expect(findCalls('arrivals', 'select')).toEqual([[GIVEN_UP_READ]])
   })
 
   it('counts the attachments past the cap and names them from the mail, once however often it was delivered', async () => {
@@ -286,7 +290,7 @@ describe('readUnsavedArrivals', () => {
     ])
     expect(count).toBe(4)
     // Refused mails have no arrival record to name anything from.
-    expect(findCalls('arrivals', 'select')).toEqual([])
+    expect(findCalls('arrivals', 'select')).toEqual([[GIVEN_UP_READ]])
   })
 
   it('shows only what arrived after the seen mark, read to the millisecond the mark was stored with', async () => {
@@ -339,6 +343,64 @@ describe('readUnsavedArrivals', () => {
 
     const { arrivals } = await readUnsavedArrivals(client(supabase), COMPANY)
     expect(arrivals).toEqual([expect.objectContaining({ reason: 'already_had', file_names: ['faktura.pdf'], earlier: null })])
+  })
+
+  it('names the mails of a connected mailbox the reader gave up on, with their files, beside the mailed ones', async () => {
+    const recent = new Date(Date.now() - 60_000).toISOString()
+    const { supabase, findCalls } = createTableMockSupabase({
+      processing_history: history([
+        mailEvent('ev-1', 'email-1', '2026-12-05T10:00:00+00:00', { outcome: 'rate_limited', attachment_count: 1 }),
+      ]),
+      arrivals: {
+        data: [
+          {
+            id: 'arr-1',
+            source_ref: '18c0ffee00000001',
+            created_at: recent,
+            fetched_by: { type: 'cron', label: 'mailbox-reader' },
+            source_meta: { not_filed: 'MAIL_READER_DOWNLOAD_FAILED', attempts: 3, attachment_names: ['Faktura 77.pdf', 'Bilaga.pdf'] },
+          },
+          {
+            id: 'arr-2',
+            source_ref: '18c0ffee00000002',
+            created_at: recent,
+            fetched_by: { type: 'cron', label: 'mailbox-reader' },
+            source_meta: { not_filed: 'MAIL_READER_MESSAGE_UNREADABLE', attachment_names: [] },
+          },
+          // The receipt hunt's arrival in the same mailbox says nothing of the kind.
+          { id: 'arr-3', source_ref: '18c0ffee00000003', created_at: recent, fetched_by: { type: 'system', label: 'receipt-hunt' }, source_meta: {} },
+        ],
+      },
+    })
+
+    const result = await readUnsavedArrivals(client(supabase), COMPANY)
+    expect(result.arrivals.map((a) => [a.reason, a.count, a.file_names])).toEqual([
+      ['not_filed', 2, ['Faktura 77.pdf', 'Bilaga.pdf']],
+      ['not_filed', 1, []],
+      ['rate_limited', 1, []],
+    ])
+    expect(result.count).toBe(4)
+    expect(result.newest_at).toBe(recent)
+    expect(findCalls('arrivals', 'eq')).toEqual(expect.arrayContaining([['company_id', COMPANY], ['source', 'mailbox'], ['fetched_by->>label', 'mailbox-reader']]))
+  })
+
+  it('shows a given-up mail only once it is newer than the seen mark', async () => {
+    const { supabase } = createTableMockSupabase({
+      processing_history: history([]),
+      arrivals: {
+        data: [
+          {
+            id: 'arr-1',
+            source_ref: '18c0ffee00000001',
+            created_at: '2026-12-05T10:00:00.000Z',
+            fetched_by: { type: 'cron', label: 'mailbox-reader' },
+            source_meta: { not_filed: 'MAIL_READER_DOWNLOAD_FAILED', attachment_names: ['Kvitto.pdf'] },
+          },
+        ],
+      },
+    })
+    const seen = await readUnsavedArrivals(client(supabase), COMPANY, { seenUntil: '2026-12-05T10:00:00.000Z' })
+    expect(seen.arrivals).toEqual([])
   })
 
   it('reads nothing more when no mail arrived', async () => {

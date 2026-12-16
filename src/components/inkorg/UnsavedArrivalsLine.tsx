@@ -17,7 +17,9 @@ const QUIET_CONTROL_CLASS = 'text-muted-foreground underline underline-offset-2 
  * The line at the top of both inbox pages (the Inkorg and the Underlag
  * workspace) about mailed files that were not saved: a file the company
  * already had, named with where the earlier copy is, the attachments past a
- * mail's cap, and mails refused whole (lib/inkorg/unsaved-arrivals.ts). One
+ * mail's cap, mails refused whole, and a connected mailbox's mails the
+ * scheduled reader could not fetch, with their files' names
+ * (lib/inkorg/unsaved-arrivals.ts). One
  * sentence with the count; "Visa vilka" lists them, "Dölj" stores the newest
  * one's time for this person and company, so the line comes back only for
  * what arrives later.
@@ -78,6 +80,7 @@ export function UnsavedArrivalsLine({
     if (arrival.reason === 'over_cap') return t('over_cap', { count })
     if (arrival.reason === 'rate_limited') return t('rate_limited', { count })
     if (arrival.reason === 'fan_out_capped') return t('fan_out_capped')
+    if (arrival.reason === 'not_filed') return t('not_filed')
     const name = arrival.file_names[0] ?? t('unnamed')
     const earlier = arrival.earlier
     if (!earlier) return t('had', { name })
@@ -117,7 +120,7 @@ export function UnsavedArrivalsLine({
         <ul className="mt-2 space-y-1.5 pl-6 text-xs leading-5 text-muted-foreground">
           {data.arrivals.map((arrival) => {
             const inboxItem = arrival.earlier?.state === 'inbox' ? arrival.earlier.inbox_item_id : null
-            const names = arrival.reason === 'over_cap' ? arrival.file_names : []
+            const names = arrival.reason === 'over_cap' || arrival.reason === 'not_filed' ? arrival.file_names : []
             return (
               <li key={arrival.key} className="flex flex-wrap gap-x-2">
                 <span className="shrink-0 tabular-nums">{formatDateTime(arrival.occurred_at)}</span>

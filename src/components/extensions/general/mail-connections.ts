@@ -59,6 +59,22 @@ export interface MailConnection {
   ownedByYou: boolean
   /** Who connected it, when known. */
   ownerName: string | null
+  /** The scheduled reader's state of this mailbox; null while the company has no reader (its switch is off). */
+  reader: MailReaderState | null
+}
+
+/**
+ * What the scheduled mail reader (extensions/general/mail/lib/mail-reader.ts)
+ * keeps for one mailbox, as the panel reads it.
+ */
+export interface MailReaderState {
+  /** The person who connected the mailbox agreed to new receipts and invoices being read automatically. */
+  consented: boolean
+  lastReadAt: string | null
+  /** What last stopped a read; null after a read that ended well. */
+  lastErrorCode: string | null
+  /** No read before this; null when free to read. */
+  nextReadAt: string | null
 }
 
 export interface MailConnectionsView {
@@ -71,6 +87,8 @@ export interface MailConnectionsView {
    * Listing and disconnecting existing mailboxes never depend on it.
    */
   connectEnabled: boolean
+  /** The company has the scheduled reader (its mail_reader switch is on): each mailbox carries `reader`. */
+  readerAvailable: boolean
 }
 
 function isMailConnection(value: unknown): value is MailConnection {
@@ -84,6 +102,18 @@ function isMailConnection(value: unknown): value is MailConnection {
   )
 }
 
+function readerStateOf(value: unknown): MailReaderState | null {
+  if (!value || typeof value !== 'object') return null
+  const raw = value as Record<string, unknown>
+  const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v : null)
+  return {
+    consented: text(raw.consentedAt) !== null,
+    lastReadAt: text(raw.lastReadAt),
+    lastErrorCode: text(raw.lastErrorCode),
+    nextReadAt: text(raw.nextReadAt),
+  }
+}
+
 /**
  * Read the connections route's body. Null when it is not the shape the
  * contract promises: a surface then says it could not read the mailboxes
@@ -92,7 +122,8 @@ function isMailConnection(value: unknown): value is MailConnection {
 export function parseMailConnections(body: unknown): MailConnectionsView | null {
   const data = (body as { data?: unknown } | null)?.data
   if (!data || typeof data !== 'object') return null
-  const raw = data as { connections?: unknown; configured?: unknown; connectEnabled?: unknown }
+  const raw = data as { connections?: unknown; configured?: unknown; connectEnabled?: unknown; readerAvailable?: unknown }
+  const readerAvailable = raw.readerAvailable === true
   if (!Array.isArray(raw.connections)) return null
   return {
     connections: raw.connections.filter(isMailConnection).map((row) => ({
@@ -106,11 +137,60 @@ export function parseMailConnections(body: unknown): MailConnectionsView | null 
       lastErrorAt: typeof row.lastErrorAt === 'string' ? row.lastErrorAt : null,
       ownedByYou: row.ownedByYou === true,
       ownerName: typeof row.ownerName === 'string' && row.ownerName.trim() ? row.ownerName.trim() : null,
+      reader: readerAvailable ? (readerStateOf((row as unknown as { reader?: unknown }).reader) ?? NO_READING) : null,
     })),
     // Fail closed: an answer that does not say it may connect offers no
     // connect button.
     configured: raw.configured === true,
     connectEnabled: raw.connectEnabled === true,
+    readerAvailable,
+  }
+}
+
+/** A mailbox the reader has no state for: not consented, never read. */
+const NO_READING: MailReaderState = { consented: false, lastReadAt: null, lastErrorCode: null, nextReadAt: null }
+
+/**
+ * What the reader line of a mailbox says, from its state: nothing while the
+ * consent is off; when on, when it last read, or, while it stands still, why
+ * in one calm word. The codes are the reader's own and Connect's mail family
+ * codes (reader_last_error_code); a reconnect is asked for the way the
+ * mailbox row asks for one.
+ */
+export type MailReaderLine =
+  | { kind: 'off' }
+  | { kind: 'read'; at: string }
+  | { kind: 'not_yet' }
+  | { kind: 'reconnect' }
+  | { kind: 'no_mailbox' }
+  | { kind: 'retrying' }
+
+export function mailReaderLine(reader: MailReaderState | null): MailReaderLine {
+  if (!reader?.consented) return { kind: 'off' }
+  if (reader.lastErrorCode === 'CONNECTOR_MAIL_RECONNECT_REQUIRED') return { kind: 'reconnect' }
+  if (reader.lastErrorCode === 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND') return { kind: 'no_mailbox' }
+  if (reader.lastErrorCode) return { kind: 'retrying' }
+  return reader.lastReadAt ? { kind: 'read', at: reader.lastReadAt } : { kind: 'not_yet' }
+}
+
+/** Whether any mailbox of the company is read on a schedule: the access text then says so. */
+export function readsAutomatically(view: MailConnectionsView | null): boolean {
+  return !!view?.readerAvailable && view.connections.some((c) => c.reader?.consented === true)
+}
+
+/** Give or take back the consent to read one's own mailbox on a schedule. Never throws. */
+export async function setMailReader(id: string, on: boolean): Promise<{ ok: boolean }> {
+  try {
+    const response = await fetch(`${MAIL_ROUTE_BASE}/connections/reader`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, on }),
+    })
+    if (response.ok) return { ok: true }
+    notifySessionExpired(response)
+    return { ok: false }
+  } catch {
+    return { ok: false }
   }
 }
 

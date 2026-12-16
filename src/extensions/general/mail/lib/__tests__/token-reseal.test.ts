@@ -130,3 +130,34 @@ describe('getAccessToken: re-sealing legacy refresh tokens', () => {
     expect(updates).toEqual([])
   })
 })
+
+describe('getAccessToken: a refusal and a forced refresh', () => {
+  it('parks a grant Google refuses, only while the row still holds that grant', async () => {
+    const { MailTokenRefreshError } = await import('../google-oauth')
+    mockRefresh.mockRejectedValue(new MailTokenRefreshError('invalid_grant', true))
+    const sealed = encryptToken('refresh-v2')
+    const { client, updates } = mockSupabase()
+
+    await expect(getAccessToken(client, connection(sealed), 'https://app.example')).resolves.toBeNull()
+    const park = updates.find((u) => u.values.status === 'needs_reconsent')
+    expect(park?.values).toMatchObject({ status: 'needs_reconsent', last_error_code: 'invalid_grant' })
+    expect(park?.filters).toEqual([
+      ['id', 'conn-1'],
+      ['company_id', 'co-1'],
+      ['encrypted_refresh_token', sealed],
+    ])
+  })
+
+  it('asks Google for a new token when told to, even while the stored one looks valid', async () => {
+    const { client } = mockSupabase()
+    const stored: MailConnectionRow = {
+      ...connection(encryptToken('refresh-v2')),
+      encrypted_access_token: encryptToken('access-stored'),
+      access_token_expires_at: '2030-01-01T00:00:00Z',
+    }
+    await expect(getAccessToken(client, stored, 'https://app.example')).resolves.toBe('access-stored')
+    expect(mockRefresh).not.toHaveBeenCalled()
+    await expect(getAccessToken(client, stored, 'https://app.example', { refresh: true })).resolves.toBe('access-new')
+    expect(mockRefresh).toHaveBeenCalledTimes(1)
+  })
+})
