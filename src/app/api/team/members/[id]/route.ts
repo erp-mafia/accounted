@@ -9,6 +9,7 @@ import {
   filterTeamClientCompanyIds,
   MANAGERS_HAVE_ALL_COMPANIES_MESSAGE,
 } from '@/lib/company/member-company-access'
+import { revokeInvitationsOfRemovedMember } from '@/lib/company/revoke-invitations'
 import { toError } from '@/lib/errors/to-error'
 import type { Logger } from '@/lib/logger'
 
@@ -102,7 +103,8 @@ async function countTeamOwners(
  * them every company again with null. Owners and admins always have every
  * company, so only a member row can be limited. The write is one call to
  * set_team_member_companies (migration 20261028110000), which moves only
- * team-sourced company_members rows.
+ * team-sourced company_members rows. Pending invitations to the companies the
+ * member loses are revoked first: their links would let them back in.
  */
 async function updateCompanyAccess(
   serviceClient: ReturnType<typeof createServiceClient>,
@@ -117,6 +119,16 @@ async function updateCompanyAccess(
     const onTeam = await filterTeamClientCompanyIds(serviceClient, target.team_id, companyIds)
     if (onTeam.length !== companyIds.length) {
       return NextResponse.json({ error: COMPANIES_OUTSIDE_TEAM_MESSAGE }, { status: 400 })
+    }
+
+    const { error: revokeError } = await revokeInvitationsOfRemovedMember(
+      serviceClient,
+      { userId: target.user_id, from: { teamId: target.team_id, keepCompanyIds: companyIds } },
+      log,
+    )
+    if (revokeError) {
+      log.error('invitation revoke before limiting company access failed', revokeError)
+      return NextResponse.json({ error: 'Kunde inte ändra tillgången.' }, { status: 500 })
     }
   }
 
@@ -241,7 +253,11 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
  * Same gates as PATCH. Protections: an owner is only removed by an owner, and
  * the last owner can never be removed (409).
  *
- * The route only deletes the team_members row. Cleaning the member out of
+ * Pending invitations to the member's address, to the team and to the client
+ * companies they reach through it, are revoked first: their links would let
+ * them back in (lib/company/revoke-invitations.ts).
+ *
+ * Of the memberships the route only deletes the team_members row. Cleaning the member out of
  * every client company is the job of the BEFORE DELETE trigger
  * team_member_sync_delete / remove_team_member_from_companies (migration
  * 20260331010000): it deletes the company_members rows with source='team' for
@@ -273,6 +289,16 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
           { status: 409 },
         )
       }
+    }
+
+    const { error: revokeError } = await revokeInvitationsOfRemovedMember(
+      serviceClient,
+      { userId: target.user_id, from: { teamId: target.team_id } },
+      ctx.log,
+    )
+    if (revokeError) {
+      ctx.log.error('invitation revoke before team member removal failed', revokeError)
+      return NextResponse.json({ error: 'Kunde inte ta bort medlemmen.' }, { status: 500 })
     }
 
     const { error } = await serviceClient

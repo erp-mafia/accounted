@@ -244,6 +244,9 @@ export const POST = withRouteContext(
           invited_by: user.id,
           status: 'pending',
           expires_at: expiresAt.toISOString(),
+          // A link the inviter sends starts the invited person's 30 days over (lib/auth/invite-ttl.ts).
+          invitee_asked_for_link_at: null,
+          inviter_link_expired_at: null,
           role,
         })
         .eq('id', existingInvite.id)

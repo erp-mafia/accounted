@@ -1,8 +1,7 @@
 import { createServiceClient } from '@/lib/supabase/server'
 import { NextResponse, type NextRequest } from 'next/server'
 import { requireAuth } from '@/lib/auth/require-auth'
-import { generateInviteToken, getInviteExpiry } from '@/lib/auth/invite-tokens'
-import { sendTeamInviteMail } from '@/lib/email/send-team-invite'
+import { reissueInvitation } from '@/lib/company/reissue-invitation'
 import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
 
@@ -74,8 +73,9 @@ async function loadInviteForManagement(
  * recovery path).
  *
  * Same gates as DELETE. Only pending invitations can be re-sent (an expired
- * pending one is revived: the token and expiry are re-issued in place, which
- * also invalidates any previously mailed link). The response mirrors POST
+ * pending one is revived: the token and expiry are re-issued in place by
+ * lib/company/reissue-invitation.ts, shared with the invited person's own
+ * request for a new link, which also invalidates any previously mailed link). The response mirrors POST
  * /api/team/invite so the client gets a fresh shareable inviteUrl regardless
  * of whether the mail went out.
  */
@@ -97,29 +97,17 @@ export async function POST(
     return NextResponse.json({ error: 'Inbjudan har redan använts.' }, { status: 409 })
   }
 
-  const { token, hash } = generateInviteToken()
-  const expiresAt = getInviteExpiry()
-
-  const { error: updateError } = await serviceClient
-    .from('team_invitations')
-    .update({
-      token_hash: hash,
-      invited_by: user.id,
-      expires_at: expiresAt.toISOString(),
-    })
-    .eq('id', invite.id)
-
-  if (updateError) {
-    log.error('team invitation resend failed', toError(updateError))
+  const reissued = await reissueInvitation(
+    serviceClient,
+    { kind: 'team', id: invite.id, teamId: invite.team_id, email: invite.email },
+    { who: 'inviter', userId: user.id, email: user.email || '' },
+    log,
+  )
+  if (reissued.status === 'error') {
+    log.error('team invitation resend failed', reissued.error)
     return NextResponse.json({ error: 'Kunde inte skicka om inbjudan.' }, { status: 500 })
   }
-
-  const { inviteUrl, emailSent } = await sendTeamInviteMail({
-    teamId: invite.team_id,
-    email: invite.email,
-    inviterEmail: user.email || '',
-    token,
-  })
+  const { inviteUrl, emailSent, expiresAt } = reissued
 
   return NextResponse.json({
     data: {

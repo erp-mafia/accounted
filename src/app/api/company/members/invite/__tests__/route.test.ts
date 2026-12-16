@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextResponse } from 'next/server'
 import { createQueuedMockSupabase, createMockRequest, parseJsonResponse } from '@/tests/helpers'
 
-const { supabase: serviceSupabase, enqueue, reset } = createQueuedMockSupabase()
+const { supabase: serviceSupabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 
 // The queued mock's auth object only carries getUser; the provisioning path
 // (AUTH_SIGNUPS_DISABLED=true) also calls auth.admin.inviteUserByEmail.
@@ -236,6 +236,12 @@ describe('POST /api/company/members/invite', () => {
     expect(body.data.email_sent).toBe(true)
     expect(body.data.inviteUrl).toBe('https://app.accounted.test/invite/tok-plain')
     expect(sendEmailMock).toHaveBeenCalledWith(expect.objectContaining({ to: 'client@example.com' }))
+    // Nothing the invited person asked for earlier outlives a link the inviter sends.
+    expect(findCalls('company_invitations', 'update')[0]![0]).toMatchObject({
+      status: 'pending',
+      invitee_asked_for_link_at: null,
+      inviter_link_expired_at: null,
+    })
   })
 
   it('creates the invitation and reports email_sent', async () => {

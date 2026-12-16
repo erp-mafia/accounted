@@ -216,6 +216,8 @@ describe('POST /api/team/invite/[id]', () => {
       token_hash: 'hash-fresh-token',
       invited_by: 'user-1',
       expires_at: '2099-01-08T00:00:00.000Z',
+      invitee_asked_for_link_at: null,
+      inviter_link_expired_at: null,
     })
 
     expect(sendTeamInviteMailMock).toHaveBeenCalledWith({

@@ -163,6 +163,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/team/invite/:id': uiOnly(PRIVILEGE),
   'DELETE /api/team/invite/:id': uiOnly(PRIVILEGE),
   'POST /api/team/accept': uiOnly('invite acceptance by the invited person'),
+  'POST /api/team/accept/new-link': uiOnly('the invited person asks for a new link to an expired invitation, with the old link as the only credential'),
   'PATCH /api/team/members/:id': uiOnly(PRIVILEGE),
   'DELETE /api/team/members/:id': uiOnly(PRIVILEGE),
   'POST /api/clients/signup-access': uiOnly('byrå signup allowlist (access control)'),

@@ -72,6 +72,8 @@ interface InviteInfo {
   companyName?: string
   email: string
   expired: boolean
+  /** The link ran out recently enough that the invited person may ask for a new one (lib/auth/invite-ttl.ts). */
+  canAskForNewLink?: boolean
   alreadyHasAccount: boolean
   /**
    * The profile the client's byrå prepared for the company (Profiles and
@@ -103,6 +105,8 @@ export default function InvitePage() {
 
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // The invitation could not be read right now: says nothing about whether it is valid.
+  const [loadFailed, setLoadFailed] = useState(false)
   const [invite, setInvite] = useState<InviteInfo | null>(null)
   // The invitation is spent, withdrawn or expired (410 with a reason).
   const [gone, setGone] = useState<InviteGoneReason | null>(null)
@@ -113,6 +117,8 @@ export default function InvitePage() {
   // the login redirect for users who are already authenticated.
   const [currentUserEmail, setCurrentUserEmail] = useState<string | null>(null)
   const [isJoining, setIsJoining] = useState(false)
+  // The request for a new link to an expired invitation.
+  const [newLink, setNewLink] = useState<'idle' | 'asking' | 'asked' | 'failed'>('idle')
 
   useEffect(() => {
     async function loadInvite() {
@@ -125,6 +131,10 @@ export default function InvitePage() {
           fetchSessionUser(),
         ])
 
+        if (inviteRes.status >= 500) {
+          setLoadFailed(true)
+          return
+        }
         const data = await inviteRes.json()
         if (!inviteRes.ok) {
           const reason = inviteGoneReason(data)
@@ -144,7 +154,7 @@ export default function InvitePage() {
         setInvite(data.data)
         setCurrentUserEmail(sessionUser?.email ?? null)
       } catch {
-        setError(t('load_failed'))
+        setLoadFailed(true)
       } finally {
         setIsLoading(false)
       }
@@ -222,6 +232,22 @@ export default function InvitePage() {
     }
   }
 
+  // The answer never says whether a mail was sent, so neither does the page.
+  // 'failed' is a request that did not reach the server.
+  const handleAskForNewLink = async () => {
+    setNewLink('asking')
+    try {
+      const res = await fetch('/api/team/accept/new-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token }),
+      })
+      setNewLink(res.ok ? 'asked' : 'failed')
+    } catch {
+      setNewLink('failed')
+    }
+  }
+
   const handleSignOutAndRetry = async () => {
     await signOut()
     // Keep the invite cookie alive so the next login/register picks it up.
@@ -234,6 +260,7 @@ export default function InvitePage() {
   // invitation past its date (expired: true on a 200) reads the same as one
   // already marked expired.
   const goneCopy = gone ? GONE_COPY[gone] : invite?.expired ? GONE_COPY.expired : null
+  const canAskForNewLink = !gone && !!invite?.expired && !!invite.canAskForNewLink
 
   // "Din byrå har förberett: <profil>", the same muted line in every card
   // that names the company.
@@ -272,15 +299,24 @@ export default function InvitePage() {
         title={
           joinedName !== null
             ? t('header_already_member')
-            : error
-              ? t('header_invalid')
-              : goneCopy
-                ? t(goneCopy.title)
-                : t('header_invited')
+            : loadFailed
+              ? t('load_failed')
+              : error
+                ? t('header_invalid')
+                : goneCopy
+                  ? t(goneCopy.title)
+                  : t('header_invited')
         }
       />
       <StandaloneStack>
-        {error ? (
+        {loadFailed ? (
+          <>
+            <p className="text-sm text-foreground">{t('load_failed_description')}</p>
+            <Button size="lg" className="w-full" onClick={() => window.location.reload()}>
+              {t('load_failed_retry')}
+            </Button>
+          </>
+        ) : error ? (
           <>
             <p className="text-sm text-foreground">
               {error} {t('contact_inviter')}
@@ -297,6 +333,31 @@ export default function InvitePage() {
             <Button size="lg" className="w-full" onClick={() => reloadTo('/')}>
               {t('already_member_open', { appName: branding.appName })}
             </Button>
+          </>
+        ) : canAskForNewLink ? (
+          // Expired a short while ago: the invited person gets a new link in
+          // the mail the invitation was sent to, without the inviter.
+          <>
+            <div role="status" className="space-y-1 text-sm text-foreground">
+              {newLink === 'asked' ? (
+                <>
+                  <p>{t('expired_new_link_sent')}</p>
+                  <p className="text-muted-foreground">{t('expired_new_link_no_mail')}</p>
+                </>
+              ) : (
+                <p>{t('expired_new_link_description')}</p>
+              )}
+            </div>
+            {newLink === 'failed' && (
+              <p role="alert" className="text-[13px] leading-5 text-destructive">
+                {t('expired_new_link_failed')}
+              </p>
+            )}
+            {newLink !== 'asked' && (
+              <Button size="lg" className="w-full" onClick={handleAskForNewLink} loading={newLink === 'asking'}>
+                {t('expired_new_link_button')}
+              </Button>
+            )}
           </>
         ) : goneCopy ? (
           <>
