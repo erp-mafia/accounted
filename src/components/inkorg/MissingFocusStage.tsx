@@ -1,5 +1,6 @@
 'use client'
 
+import dynamic from 'next/dynamic'
 import { useRef, useState, type DragEvent } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { ArrowTopRightOnSquareIcon, ArrowUpTrayIcon, CheckIcon } from '@/components/icons'
@@ -22,7 +23,9 @@ import { BrandMark } from '@/components/parties/BrandMark'
 import { FetchWithAiButton } from './FetchWithAiButton'
 import { PortalLinkForm } from './PortalLinkForm'
 import { useAffarContext } from './use-affar-context'
-import { WhatWeKnow } from './WhatWeKnow'
+
+// Loaded on demand: the section reads its facts after the item, so it never has to be in the first view's bundle.
+const WhatWeKnow = dynamic(() => import('./WhatWeKnow').then((mod) => mod.WhatWeKnow), { ssr: false })
 
 /**
  * One purchase without underlag in focus, laid out like a document in

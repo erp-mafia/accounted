@@ -1,5 +1,6 @@
 'use client'
 
+import dynamic from 'next/dynamic'
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { CheckIcon, DocumentMagnifyingGlassIcon, PaperClipIcon } from '@/components/icons'
@@ -33,7 +34,9 @@ import { Fold } from './motion'
 import { useBookingFoldMemory } from './use-booking-fold-memory'
 import { useDoorName } from './door-icon'
 import { useAffarContext } from './use-affar-context'
-import { WhatWeKnow } from './WhatWeKnow'
+
+// Loaded on demand: the section reads its facts after the item, so it never has to be in the first view's bundle.
+const WhatWeKnow = dynamic(() => import('./WhatWeKnow').then((mod) => mod.WhatWeKnow), { ssr: false })
 
 const ITEM_URL = (id: string) => `/api/extensions/ext/invoice-inbox/items/${id}`
 
