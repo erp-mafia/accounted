@@ -329,6 +329,15 @@ describe('planSupplierSettlement: what every door refuses', () => {
     expect(mocks.cashEntry).not.toHaveBeenCalled()
   })
 
+  it('kontantmetoden: a partial of an invoice without rows is told about the rows first, as the bank match tells it', async () => {
+    const { outcome } = await plan(
+      invoice({ registration_journal_entry_id: null, paid_amount: 0, total: 1000, items: [] }),
+      { amount: 400, paymentDate: '2026-05-12' },
+      'cash',
+    )
+    expect(outcome).toMatchObject({ ok: false, code: 'SI_CASH_NO_ROWS' })
+  })
+
   it('kontantmetoden: edited rows pay a never-booked invoice without rows', async () => {
     const db = client()
     db.enqueue({ data: { accounting_method: 'cash', last_supplier_payment_account: '1931' } })

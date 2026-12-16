@@ -2239,7 +2239,7 @@ const MATCH_SI: Record<string, StructuredErrorEntry> = {
       "The supplier invoice has no rows, so its payment cannot be booked: under the cash method the cost and the VAT are booked from the invoice's rows when it is paid. Nothing was booked. Book the payment on the right cost account, for example by booking the bank transaction, then link the invoice to that verifikat under Mark as paid › Existing voucher.",
     remediation: {
       description:
-        "The invoice holds only a header, typically one imported from another system, and the kontantmetoden payment verifikat is built from its rows: no cost account or moms is guessed. Do not retry. Book the payment as a verifikat of its own with the cost accounts and moms from the invoice's document (for a bank row: categorize it), then link the invoice to that verifikat with POST /supplier-invoices/{id}/link-to-voucher or gnubok_link_supplier_invoice_to_voucher. On the match and mark-paid endpoints, lines you send yourself book what they say and are not refused for this.",
+        "The invoice holds only a header, typically one imported from another system, and the kontantmetoden payment verifikat is built from its rows: no cost account or moms is guessed. Do not retry. Book the payment as a verifikat of its own with the cost accounts and moms from the invoice's document (for a bank row: categorize it), then link the invoice to that verifikat with gnubok_link_supplier_invoice_to_voucher, or in the app under Markera betald › Befintlig verifikation (the v1 API has no link endpoint). On the match and mark-paid endpoints, lines you send yourself book what they say and are not refused for this.",
     },
   },
   MATCH_SI_AMOUNT_EXCEEDS_REMAINING: {

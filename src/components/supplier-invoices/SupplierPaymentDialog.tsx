@@ -387,7 +387,7 @@ export function SupplierPaymentDialog({
                         <p className="text-sm text-muted-foreground">
                           {markPaidPreviewError?.message ?? tMatch('booking_unavailable')}
                         </p>
-                        {markPaidPreviewError?.code === 'SI_PAID_SEK_UNRESOLVED' && (
+                        {(markPaidPreviewError?.code === 'SI_PAID_SEK_UNRESOLVED' || markPaidPreviewError?.code === 'SI_CASH_NO_ROWS') && (
                           <Button variant="outline" onClick={() => setPayTab('existing')}>
                             {t('preview_use_existing_voucher')}
                           </Button>

@@ -248,6 +248,12 @@ export async function planSupplierSettlement(
   const invoiceAlreadyBooked = !!invoice.registration_journal_entry_id
   const useCashEntry = !invoiceAlreadyBooked && accountingMethod === 'cash'
 
+  // The generated cash entry books the purchase from the invoice's rows: an
+  // invoice without any gives a verifikat with no amounts. Edited rows book
+  // what they say and are not refused for it.
+  const noRows = supplierCashRowsRefusal({ useCashEntry, ownLines: !!input.lines, items: invoice.items })
+  if (noRows) return { ok: false, ...noRows }
+
   // The cash entry books the FULL invoice and takes no amount, so a partial or
   // a part-paid completion of a never-booked kontantmetoden invoice is refused
   // instead of over-booking the cost. Edited rows are not exempt: the dialog
@@ -265,12 +271,6 @@ export async function planSupplierSettlement(
       details: { reason: cashBlock, payment_amount: paymentAmount, paid_amount: invoice.paid_amount, remaining_amount: owed },
     }
   }
-
-  // The generated cash entry books the purchase from the invoice's rows: an
-  // invoice without any gives a verifikat with no amounts. Edited rows book
-  // what they say and are not refused for it.
-  const noRows = supplierCashRowsRefusal({ useCashEntry, ownLines: !!input.lines, items: invoice.items })
-  if (noRows) return { ok: false, ...noRows }
 
   // Faktureringsmetoden with defer_invoice_booking: an invoice registered
   // without its verifikat is booked first by the Bokför step, then paid. A
