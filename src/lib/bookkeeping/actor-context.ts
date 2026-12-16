@@ -37,6 +37,13 @@ export interface CommitActor {
    */
   userId?: string
   /**
+   * A scheduled run only: the person who set up what it carries out, whom the
+   * issue of its customer invoice may open the next räkenskapsår for
+   * (lib/bookkeeping/next-fiscal-year.ts). Not who acts: the run is still
+   * recorded as the job. Set by the recurring invoice run and no other job.
+   */
+  opensFiscalYearFor?: string
+  /**
    * SEK ceiling on what this credential may commit WITHOUT human approval,
    * or null/undefined for no limit. Read from api_keys by
    * validate_and_increment_api_key, which is the one place the database itself

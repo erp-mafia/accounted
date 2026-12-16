@@ -840,12 +840,11 @@ export default function SendInvoiceDialog({
   const shownLines = activeLines.filter(
     (line) => (parseFloat(line.debit_amount) || 0) !== 0 || (parseFloat(line.credit_amount) || 0) !== 0,
   )
-  // The invoice of a year not recorded yet opens it when it books
-  // (fiscalYearOpenedBy); the invoicing role's opens none and is refused.
-  const opensYear =
-    periodName || isInvoicerRole(role)
-      ? null
-      : fiscalYearOpenedBy(invoice.invoice_date, fiscalPeriods, todayIsoStockholm(), fiscalYearLockedToCalendar(entityType))
+  // The invoice of a year not recorded yet opens it when it books, for every
+  // role that issues invoices (fiscalYearOpenedBy, next-fiscal-year.ts).
+  const opensYear = periodName
+    ? null
+    : fiscalYearOpenedBy(invoice.invoice_date, fiscalPeriods, todayIsoStockholm(), fiscalYearLockedToCalendar(entityType))
   const journalLabel = periodName || opensYear
     ? t('journal_label_dated', { date: formatDate(invoice.invoice_date) })
     : t('journal_label')

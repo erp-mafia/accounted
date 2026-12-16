@@ -767,7 +767,7 @@ describe('the first run of the year after the latest recorded one', () => {
     const result = await bookPaidSalaryRun(supabase as never, { ...ARGS, confirmPaymentDateAhead: true })
 
     expect(result.ok).toBe(true)
-    expect(openNextFiscalYear).toHaveBeenCalledWith(expect.anything(), 'company-1', '2027-01-25')
+    expect(openNextFiscalYear).toHaveBeenCalledWith(expect.anything(), 'company-1', '2027-01-25', 'books')
     expect(createSalaryRunEntries).toHaveBeenCalledTimes(1)
   })
 

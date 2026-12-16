@@ -36,7 +36,7 @@ import { booksInvoicesOnIssue } from '@/lib/bookkeeping/booking-mode'
 import { toEntryPreview, type EntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { ACCRUAL_RELEASE_FAILED_WARNING } from '@/lib/bookkeeping/accruals/from-invoices'
-import { fiscalPeriodForPreview, withOpenedFiscalYear } from '@/lib/bookkeeping/booking-period'
+import { fiscalPeriodForInvoicePreview, withOpenedFiscalYear } from '@/lib/bookkeeping/booking-period'
 import { buildInvoiceJournalEntryInput } from '@/lib/bookkeeping/invoice-entries'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -105,12 +105,12 @@ async function previewInvoiceEntry(
       invoice as Invoice,
       entityType,
       invoice.customer?.name,
-      { findPeriod: fiscalPeriodForPreview },
+      { findPeriod: fiscalPeriodForInvoicePreview },
     )
     if (!input) {
       return { ok: false, code: 'INVOICE_BOOK_NO_FISCAL_PERIOD', details: { invoiceDate: invoice.invoice_date } }
     }
-    return { ok: true, entry: await withOpenedFiscalYear(ctx.supabase, ctx.companyId, toEntryPreview(input)) }
+    return { ok: true, entry: await withOpenedFiscalYear(ctx.supabase, ctx.companyId, toEntryPreview(input), 'customer_invoice') }
   } catch (err) {
     return generatorFailure(err, 'INVOICE_BOOK_FAILED', ctx, invoice.id)
   }
