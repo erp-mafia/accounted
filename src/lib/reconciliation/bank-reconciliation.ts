@@ -6,7 +6,8 @@ import { eventBus } from '@/lib/events/bus'
 import { logMatchEvent } from '@/lib/invoices/match-log'
 import { descriptionMentionsReference, normalizeOcrReference } from '@/lib/invariants/reference-number'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { dbError } from '@/lib/errors/db-error'
+import { isLockNotAvailable, LOCKED_WRITE_RETRY_DELAYS_MS, retryWhileLocked } from '@/lib/supabase/retry-while-locked'
+import { dbError, errorCauseTag } from '@/lib/errors/db-error'
 import {
   hasLiveJournalEntryLink,
   isBankMovementEntry,
@@ -820,8 +821,18 @@ export async function runReconciliation(
   let applied = 0
   let errors = 0
   const appliedLinks: BankLinkToLearn[] = []
+  // A link to an imported verifikat meets guard_sie_held_attachment, which
+  // refuses it for the moment an SIE import of the company holds the year
+  // (55P03). Counted failed, the row stayed open next to the verifikat that
+  // books it: the post-sync sweep never comes back to it. So the write is
+  // tried again once the import lets go (retryWhileLocked), but a run tries
+  // again after at most one round of waits in all, whichever rows they fall
+  // on: about half a minute per run, never half a minute per row. After that
+  // a refused link is counted at once.
+  let lockRetriesLeft = LOCKED_WRITE_RETRY_DELAYS_MS.length
 
   for (const match of toApply) {
+    const journalEntryId = match.glLine.journal_entry_id
     try {
       // .is('journal_entry_id', null) is an optimistic-lock guard: if a
       // concurrent user (or another surface) linked this transaction between
@@ -838,20 +849,51 @@ export async function runReconciliation(
           ? { reference: String(match.transaction.reference).slice(0, 200) }
           : {}),
       }
-      const { data: updatedRows, error } = await supabase
-        .from('transactions')
-        .update({
-          journal_entry_id: match.glLine.journal_entry_id,
-          reconciliation_method: match.method,
-          is_business: true,
-          ...linkBasisColumns(applyOnly ? 'user_confirmed' : linkBasisForReconciliationMethod(match.method), evidence),
+      const link = async () => {
+        const answer = await supabase
+          .from('transactions')
+          .update({
+            journal_entry_id: journalEntryId,
+            reconciliation_method: match.method,
+            is_business: true,
+            ...linkBasisColumns(applyOnly ? 'user_confirmed' : linkBasisForReconciliationMethod(match.method), evidence),
+          })
+          .eq('id', match.transaction.id)
+          .eq('company_id', companyId)
+          .is('journal_entry_id', null)
+          .select('id')
+        if (isLockNotAvailable(answer.error)) throw dbError(answer.error, null)
+        return answer
+      }
+      // After a wait the link is written only while the run has a try left
+      // and the bank link core still takes the pair: the row still open, the
+      // verifikat still posted with room on its bank leg. The import may have
+      // reversed it, and another row may have taken it meanwhile.
+      const stillWanted = async () => {
+        if (lockRetriesLeft === 0) return false
+        lockRetriesLeft--
+        const pair = await prepareBankLink(supabase, companyId, {
+          transactionId: match.transaction.id,
+          journalEntryId,
+          accountNumber,
+          txColumns: '*',
         })
-        .eq('id', match.transaction.id)
-        .eq('company_id', companyId)
-        .is('journal_entry_id', null)
-        .select('id')
+        return pair.ok
+      }
+      const { data: updatedRows, error } = lockRetriesLeft > 0 ? await retryWhileLocked(link, stillWanted, () => lockRetriesLeft > 0) : await link()
 
       if (error || !updatedRows || updatedRows.length === 0) {
+        // Zero rows is a race (the row was linked meanwhile); an error is a
+        // refusal nobody else sees, so it is logged.
+        if (error) {
+          log.warn('auto-reconciliation link refused', {
+            companyId,
+            transactionId: match.transaction.id,
+            journalEntryId,
+            code: error.code ?? null,
+            message: error.message,
+          })
+        }
         errors++
       } else {
         applied++
@@ -883,7 +925,14 @@ export async function runReconciliation(
           // Event emission is non-critical
         }
       }
-    } catch {
+    } catch (error) {
+      log.warn('auto-reconciliation link failed', {
+        companyId,
+        transactionId: match.transaction.id,
+        journalEntryId,
+        code: errorCauseTag(error),
+        message: error instanceof Error ? error.message : String(error),
+      })
       errors++
     }
   }
@@ -1573,7 +1622,22 @@ export async function manualLink(
   })
   if (!written.ok) {
     if (written.race) return refused('LINK_RACE', 'Transaktionen är redan kopplad till en verifikation.')
-    return bankAnchorRefusal(written.error) ?? refused('WRITE_FAILED', 'Kunde inte koppla transaktionen. Försök igen.')
+    const anchorRefusal = bankAnchorRefusal(written.error)
+    if (anchorRefusal) return anchorRefusal
+    // Every other refusal of the write is logged with its code: the auto-link
+    // after an invoice link answers nobody, so it was seen nowhere. A year an
+    // SIE import holds for a moment (55P03) is among them, not waited out
+    // here: a migration links up to 2000 invoices in one loop. The import
+    // sweeps the year's open bank rows itself once it completes
+    // (lib/import/sie-post-import-sweep.ts).
+    log.warn('bank link write refused', {
+      companyId,
+      transactionId,
+      journalEntryId,
+      code: written.error?.code ?? null,
+      message: written.error?.message ?? null,
+    })
+    return refused('WRITE_FAILED', 'Kunde inte koppla transaktionen. Försök igen.')
   }
 
   // On a link someone chose, the row's underlag goes onto the verifikat it

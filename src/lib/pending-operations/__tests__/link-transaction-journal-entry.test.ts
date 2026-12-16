@@ -382,6 +382,30 @@ describe('commitPendingOperation: link_transaction_journal_entry', () => {
     expect(result.error).toContain(pgMessage)
   })
 
+  it('stays pending, TRANSIENT_ERROR, while an SIE import holds the verifikat\'s year (55P03): the same approval goes through shortly', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({
+      data: makeTransaction({ id: TX_UUID, journal_entry_id: null, amount: 1000, date: '2026-05-15' }),
+      error: null,
+    })
+    enqueue({
+      data: { id: JE_UUID, status: 'posted', voucher_series: 'A', voucher_number: 12, entry_date: '2026-05-15' },
+      error: null,
+    })
+    enqueueBankLinkLeg(enqueue)
+    enqueue({ data: null, error: { code: '55P03', message: 'could not obtain lock on row in relation "fiscal_periods"' } }) // tx UPDATE held back
+    enqueue({ data: null, error: null }) // the claim is released
+
+    const op = makePendingOp({ params: { transaction_id: TX_UUID, journal_entry_id: JE_UUID } })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result.status).toBe('failed')
+    expect(result.http_status).toBe(503)
+    expect(result.code).toBe('TRANSIENT_ERROR')
+    expect(result.operation_status).toBe('pending')
+  })
+
   it('returns 409 LINK_TX_INVOICE_RACE when optimistic lock loses', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim

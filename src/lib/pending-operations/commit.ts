@@ -81,6 +81,7 @@ import { correctionLanding } from '@/lib/vat/moved-correction-vat'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 import { createServiceClient } from '@/lib/supabase/server'
+import { isLockNotAvailable } from '@/lib/supabase/retry-while-locked'
 import { revokeServiceAccount } from '@/lib/service-accounts/service'
 import { PackageSwitchParamsSchema, switchCompanyPackage } from '@/lib/suggestions/package-switch'
 import { createGrantFromOperation, revokeGrantFromOperation } from '@/lib/grants/commit'
@@ -4108,6 +4109,9 @@ function documentPeriodLockedSv(): string {
  */
 function documentLinkFailureMessage(err: unknown): string {
   if (isPeriodLockRefusal(err)) return documentPeriodLockedSv()
+  // A verifikat whose year an SIE import of the company holds for a moment
+  // (55P03): the registry's retryable answer, not "Något gick fel".
+  if (isLockNotAvailable(err)) return getErrorEntry('TRANSIENT_ERROR')?.message_sv ?? 'Tillfälligt fel: försök igen om en stund.'
   // The precheck names the holder; this is the race it cannot see (a link
   // set between the precheck and the write) or a line-level link that would
   // change. Both are the immutability trigger refusing, never a server fault.
@@ -4172,6 +4176,11 @@ async function commitLinkDocumentToVoucher(
       },
     }
   } catch (err) {
+    // Nothing was written, and the same approval goes through once the
+    // import lets go: the operation stays pending.
+    if (isLockNotAvailable(err)) {
+      return { error: documentLinkFailureMessage(err), errorCode: 'TRANSIENT_ERROR', status: 503, returnToPending: true }
+    }
     const status = isPeriodLockRefusal(err) || isDocumentLinkConflict(err) ? 409 : 500
     return { error: documentLinkFailureMessage(err), status }
   }
@@ -4194,6 +4203,8 @@ async function commitLinkDocumentsToVouchers(
 
   const linked: Array<{ document_id: string; journal_entry_id: string; copy_of_document_id?: string }> = []
   const skipped: Array<{ document_id: string; journal_entry_id: string; reason: string }> = []
+  // Rows a year an SIE import held for a moment refused (55P03).
+  let heldBack = 0
 
   // Sequential, not Promise.all: each row re-validates against the current DB
   // state (a prior row in the SAME batch can change a doc's journal_entry_id,
@@ -4241,6 +4252,7 @@ async function commitLinkDocumentsToVouchers(
       // sentence: skipped reasons land in result_data and are rendered in the
       // Granskning panel, so none of them may reach the user as raw English
       // database prose.
+      if (isLockNotAvailable(err)) heldBack++
       skipped.push({ document_id: documentId, journal_entry_id: journalEntryId, reason: documentLinkFailureMessage(err) })
     }
   }
@@ -4252,6 +4264,11 @@ async function commitLinkDocumentsToVouchers(
   // these conditions (locked period, WORM guard, missing document). A batch
   // must not be the weaker path.
   if (linked.length === 0) {
+    // Every row was held back for a moment: nothing was written, and the
+    // same approval goes through once the import lets go, as for one row.
+    if (heldBack === skipped.length) {
+      return { error: skipped[0].reason, errorCode: 'TRANSIENT_ERROR', status: 503, returnToPending: true }
+    }
     return {
       error: `Inga bilagor kunde länkas (${skipped.length} hoppades över). Första orsak: ${skipped[0]?.reason ?? 'okänd'}`,
       status: 409,

@@ -54,6 +54,7 @@ import {
 import { createLogger } from '@/lib/logger'
 import { learnFromBankLink } from '@/lib/transactions/link-learning'
 import { conflictCode } from '@/lib/errors/structured-errors'
+import { isLockNotAvailable } from '@/lib/supabase/retry-while-locked'
 import type { Invoice, Transaction } from '@/types'
 import { getActor } from '@/lib/bookkeeping/actor-context'
 import { isPersonReview, matchBookingOfRows } from '@/lib/booking-review/check'
@@ -98,6 +99,8 @@ export type LinkTransactionJournalEntryErrorCode =
   | 'MATCH_INVOICE_RECORD_PAYMENT_FAILED'
   | 'BANK_BOOKING_CURRENCY_MISMATCH'
   | 'LINK_TX_DB_ERROR'
+  /** The write met a row lock held for a moment (55P03) before anything was written: the same link goes through shortly. */
+  | 'TRANSIENT_ERROR'
 
 export interface LinkTransactionJournalEntryParams {
   transactionId: string
@@ -476,7 +479,13 @@ export async function linkTransactionToJournalEntry(
     const { error } = written
     return {
       ok: false,
-      code: error.code === 'PT409' ? conflictCode(error.message) : 'LINK_TX_DB_ERROR',
+      // A verifikat whose year an SIE import of the company holds for a
+      // moment (55P03, lib/supabase/retry-while-locked.ts): retryable, not
+      // a database fault, when nothing was written yet. A sale this call
+      // booked keeps the database fault, as before.
+      code: error.code === 'PT409'
+        ? conflictCode(error.message)
+        : isLockNotAvailable(error) && saleJournalEntryId === null ? 'TRANSIENT_ERROR' : 'LINK_TX_DB_ERROR',
       details: { reason: error.message },
     }
   }

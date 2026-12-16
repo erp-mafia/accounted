@@ -4,7 +4,7 @@
  * Covers: matching algorithm (4 passes), direction compatibility,
  * greedy assignment, dry run, manual link/unlink, status calculation.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 // The #1290 diagnostic is a log line, so the logger is the assertion surface.
 // Hoisted spy (the module is imported at the top of bank-reconciliation.ts).
@@ -1279,6 +1279,143 @@ describe('runReconciliation', () => {
     expect(learnManySpy).not.toHaveBeenCalled()
   })
 
+  describe('an SIE import of the company holds the verifikat\'s year for a moment (55P03)', () => {
+    // What guard_sie_held_attachment's FOR SHARE NOWAIT answers while the
+    // import's transaction holds the fiscal year row.
+    const HELD = { code: '55P03', message: 'could not obtain lock on row in relation "fiscal_periods"' }
+    const calls = (supabase: { from: ReturnType<typeof vi.fn> }, table: string) =>
+      supabase.from.mock.calls.filter(([name]) => name === table).length
+
+    /** The bank link core's reads after a wait (prepareBankLink), answering that the pair still links. */
+    function enqueueStillLinks(enqueue: (...results: { data?: unknown; error?: unknown }[]) => void) {
+      enqueue({ data: makeTransaction({ id: 'tx-1', amount: -500, journal_entry_id: null }) }) // the row, still open
+      enqueue({ data: { id: 'je-1', status: 'posted', voucher_series: 'A', voucher_number: 1 } }) // still posted
+      enqueue({ data: [{ debit_amount: 0, credit_amount: 500, account_number: '1930' }] }) // its bank leg
+      enqueue({ data: [] }, { data: [] }) // nobody else holds it: no bank_line slice, no pointer
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('links the row once the import lets go, instead of counting it failed for good', async () => {
+      const { supabase, enqueue } = createQueueMockSupabase()
+      const tx = makeTransaction({ id: 'tx-1', amount: -500, date: '2024-06-15', currency: 'SEK' })
+      enqueue(...candidateReads([makeGLLine({ journal_entry_id: 'je-1', credit_amount: 500, entry_date: '2024-06-15' })]))
+      enqueue({ data: [tx] })
+      enqueue({ error: HELD }) // the link, refused while the year is held
+      enqueueStillLinks(enqueue) // after the wait: the pair still links
+      enqueue({ data: [{ id: 'tx-1' }] }) // the same link, written
+
+      const running = runReconciliation(supabase as never, 'company-1', 'user-1', { dryRun: false })
+      await vi.runAllTimersAsync()
+      const result = await running
+
+      expect(result).toMatchObject({ applied: 1, errors: 0 })
+      expect(learnManySpy).toHaveBeenCalledWith(supabase, 'company-1', [{ transactionId: 'tx-1', journalEntryId: 'je-1' }], 'automatic')
+    })
+
+    it.each([
+      [
+        'the import reversed the verifikat',
+        (enqueue: (...results: { data?: unknown; error?: unknown }[]) => void) => {
+          enqueue({ data: makeTransaction({ id: 'tx-1', amount: -500, journal_entry_id: null }) })
+          enqueue({ data: { id: 'je-1', status: 'reversed', voucher_series: 'A', voucher_number: 1 } })
+        },
+      ],
+      [
+        'the row was booked through a bank_line link meanwhile',
+        (enqueue: (...results: { data?: unknown; error?: unknown }[]) => void) => {
+          enqueue({
+            data: {
+              ...makeTransaction({ id: 'tx-1', amount: -500, journal_entry_id: null }),
+              transaction_voucher_links: [{ journal_entry_id: 'je-9', role: 'bank_line' }],
+            },
+          })
+        },
+      ],
+      [
+        'another row took the verifikat\'s bank leg meanwhile',
+        (enqueue: (...results: { data?: unknown; error?: unknown }[]) => void) => {
+          enqueue({ data: makeTransaction({ id: 'tx-1', amount: -500, journal_entry_id: null }) })
+          enqueue({ data: { id: 'je-1', status: 'posted', voucher_series: 'A', voucher_number: 1 } })
+          enqueue({ data: [{ debit_amount: 0, credit_amount: 500, account_number: '1930' }] })
+          enqueue({ data: [] }, { data: [{ id: 'tx-other', journal_entry_id: 'je-1', amount: -500, currency: 'SEK', cash_account_id: null }] })
+        },
+      ],
+    ])('writes nothing after the wait when %s, and logs the refusal', async (_case, enqueueAfterWait) => {
+      const { supabase, enqueue } = createQueueMockSupabase()
+      const tx = makeTransaction({ id: 'tx-1', amount: -500, date: '2024-06-15', currency: 'SEK' })
+      enqueue(...candidateReads([makeGLLine({ journal_entry_id: 'je-1', credit_amount: 500, entry_date: '2024-06-15' })]))
+      enqueue({ data: [tx] })
+      enqueue({ error: HELD })
+      enqueueAfterWait(enqueue)
+
+      const running = runReconciliation(supabase as never, 'company-1', 'user-1', { dryRun: false })
+      await vi.runAllTimersAsync()
+      const result = await running
+
+      expect(result).toMatchObject({ applied: 0, errors: 1 })
+      expect(logWarn).toHaveBeenCalledWith(
+        'auto-reconciliation link failed',
+        expect.objectContaining({ transactionId: 'tx-1', journalEntryId: 'je-1', code: '55P03' }),
+      )
+    })
+
+    it('tries again after one round of waits at most per run: a later row is then counted at once', async () => {
+      const { supabase, enqueue } = createQueueMockSupabase()
+      const rows = [
+        makeTransaction({ id: 'tx-1', amount: -500, date: '2024-06-15', currency: 'SEK' }),
+        makeTransaction({ id: 'tx-2', amount: -700, date: '2024-06-15', currency: 'SEK' }),
+      ]
+      enqueue(
+        ...candidateReads([
+          makeGLLine({ journal_entry_id: 'je-1', credit_amount: 500, entry_date: '2024-06-15' }),
+          makeGLLine({ journal_entry_id: 'je-2', credit_amount: 700, entry_date: '2024-06-15' }),
+        ]),
+      )
+      enqueue({ data: rows })
+      // The first row: refused, then after each wait of 1, 2, 4, 8 and 16 s
+      // the pair still links and is refused again: the run's tries are spent.
+      enqueue({ error: HELD })
+      for (let wait = 0; wait < 5; wait++) {
+        enqueueStillLinks(enqueue)
+        enqueue({ error: HELD })
+      }
+      // The second row: one try, no wait.
+      enqueue({ error: HELD })
+
+      const running = runReconciliation(supabase as never, 'company-1', 'user-1', { dryRun: false })
+      await vi.runAllTimersAsync()
+      const result = await running
+
+      expect(result).toMatchObject({ applied: 0, errors: 2 })
+      expect(logWarn.mock.calls.filter(([message]) => message === 'auto-reconciliation link failed')).toHaveLength(2)
+      // Six link writes on the first row, one on the second; after each of
+      // the five waits the row and its verifikat's holders are read again.
+      expect(calls(supabase, 'transactions')).toBe(6 + 1 + 5 * 2)
+    })
+
+    it('logs a refusal of any other kind with its code, without a wait', async () => {
+      const { supabase, enqueue } = createQueueMockSupabase()
+      const tx = makeTransaction({ id: 'tx-1', amount: -500, date: '2024-06-15', currency: 'SEK' })
+      enqueue(...candidateReads([makeGLLine({ journal_entry_id: 'je-1', credit_amount: 500, entry_date: '2024-06-15' })]))
+      enqueue({ data: [tx] })
+      enqueue({ error: { code: '55000', message: 'SIE_IMPORT_HOLD: vänta med underlag och bankmatchning tills importen är slutförd' } })
+
+      const result = await runReconciliation(supabase as never, 'company-1', 'user-1', { dryRun: false })
+
+      expect(result).toMatchObject({ applied: 0, errors: 1 })
+      expect(calls(supabase, 'transactions')).toBe(1)
+      expect(logWarn).toHaveBeenCalledWith(
+        'auto-reconciliation link refused',
+        expect.objectContaining({ transactionId: 'tx-1', journalEntryId: 'je-1', code: '55000' }),
+      )
+    })
+  })
 })
 
 // ============================================================
@@ -1700,6 +1837,37 @@ describe('manualLink', () => {
 
     expect(result.code).toBe('LINK_RACE')
     expect(propagateUnderlag).not.toHaveBeenCalled()
+  })
+
+  it('logs a write an SIE import held back for a moment (55P03) with its code: the auto-link after an invoice link answers nobody', async () => {
+    const { supabase, enqueue } = createQueueMockSupabase()
+    enqueue({ data: makeTransaction({ id: 'tx-1', journal_entry_id: null }) })
+    enqueue({ data: { id: 'je-1', user_id: 'company-1', status: 'posted' } })
+    enqueue({ data: [{ debit_amount: 0, credit_amount: 1000, account_number: '1930' }] })
+    enqueue({ data: [] }, { data: [] }) // bank_line slices, pointers: nobody else holds the verifikat (#3507)
+    enqueue({ error: { code: '55P03', message: 'could not obtain lock on row in relation "fiscal_periods"' } })
+
+    const result = await manualLink(supabase as never, 'company-1', 'tx-1', 'je-1', 'user-1', '1930', MANUAL)
+
+    expect(result).toMatchObject({ success: false, code: 'WRITE_FAILED' })
+    expect(logWarn).toHaveBeenCalledWith(
+      'bank link write refused',
+      expect.objectContaining({ companyId: 'company-1', transactionId: 'tx-1', journalEntryId: 'je-1', code: '55P03' }),
+    )
+  })
+
+  it('keeps any other refused write a plain WRITE_FAILED, logged', async () => {
+    const { supabase, enqueue } = createQueueMockSupabase()
+    enqueue({ data: makeTransaction({ id: 'tx-1', journal_entry_id: null }) })
+    enqueue({ data: { id: 'je-1', user_id: 'company-1', status: 'posted' } })
+    enqueue({ data: [{ debit_amount: 0, credit_amount: 1000, account_number: '1930' }] })
+    enqueue({ data: [] }, { data: [] })
+    enqueue({ error: { code: '55000', message: 'SIE_IMPORT_HOLD: vänta med underlag och bankmatchning tills importen är slutförd' } })
+
+    const result = await manualLink(supabase as never, 'company-1', 'tx-1', 'je-1', 'user-1', '1930', MANUAL)
+
+    expect(result).toMatchObject({ success: false, code: 'WRITE_FAILED' })
+    expect(logWarn).toHaveBeenCalledWith('bank link write refused', expect.objectContaining({ code: '55000' }))
   })
 
   it('refuses a row anchored through a bank_line junction row (bulk-book, 1:N split) even with a NULL pointer', async () => {

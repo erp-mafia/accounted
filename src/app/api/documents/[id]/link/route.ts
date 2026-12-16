@@ -4,6 +4,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponse, errorResponseFromCode, isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
 import { LinkDocumentSchema } from '@/lib/api/schemas'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { isLockNotAvailable } from '@/lib/supabase/retry-while-locked'
 
 /**
  * POST /api/documents/[id]/link: link a document to a journal entry.
@@ -105,6 +106,10 @@ export const POST = withRouteContext(
       // enforce_period_lock_documents trigger blocks that when the target entry
       // sits in a closed/locked period (a lock taken after the check above).
       if (isPeriodLockRefusal(err)) return errorResponse(err, opLog, { requestId })
+      // A verifikat whose year an SIE import of the company holds for a
+      // moment (55P03): TRANSIENT_ERROR, retryable, so the person is told to
+      // try again shortly instead of that the link failed.
+      if (isLockNotAvailable(err)) return errorResponse(err, opLog, { requestId })
       opLog.error('document link failed', err as Error, {
         journalEntryId: body.journal_entry_id,
       })
