@@ -18,7 +18,15 @@ const COMPANY_ID = '11111111-1111-4111-8111-111111111111'
 const TX = '22222222-2222-4222-8222-222222222222'
 const ITEM = '33333333-3333-4333-8333-333333333333'
 
-vi.mock('@/lib/operations/affar-context-load', () => ({ loadAffarContext: vi.fn() }))
+vi.mock('@/lib/operations/affar-context-load', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/operations/affar-context-load')>()),
+  loadAffarContext: vi.fn(),
+}))
+vi.mock('@/lib/modules/capabilities', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/modules/capabilities')>()),
+  loadCompanyCapabilities: vi.fn(),
+  capabilitySurface: vi.fn(),
+}))
 
 vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth/api-keys')>()
@@ -47,6 +55,7 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
 
 import { validateApiKey, TOOL_SCOPE_MAP, type ApiKeyScope } from '@/lib/auth/api-keys'
 import { loadAffarContext } from '@/lib/operations/affar-context-load'
+import { capabilitySurface, loadCompanyCapabilities } from '@/lib/modules/capabilities'
 import { completeAffarContext, type AffarContext } from '@/lib/operations/affar-context'
 import { handleMcpRequest, tools } from '../server'
 import { moduleForTool } from '../tool-modules'
@@ -69,20 +78,29 @@ function context(): AffarContext {
         amount: -1250,
         currency: 'SEK',
         amount_sek: -1250,
+        exchange_rate: null,
         bank_text: 'KORTKÖP CLAS OHLSON',
+        description: 'Clas Ohlson',
         merchant_name: 'Clas Ohlson',
         reference: null,
         counterparty_account: null,
         cash_account_id: null,
+        is_ignored: false,
+        is_business: null,
       },
       documents: [],
     },
     company: { status: 'unavailable' },
-    how_you_book: { status: 'ok', as_last_time: null, earlier: [], saved_account: null, facts: [] },
+    how_you_book: { status: 'ok', as_last_time: null, earlier: [] },
+    saved_facts: { status: 'ok', saved_account: null, facts: [] },
     why: { status: 'ok', questions: [] },
+    left_out: [],
     state: {
       status: 'ok',
       booked: false,
+      set_aside: null,
+      undecided: [],
+      left_out: [],
       verifikat: [],
       linked_documents: 0,
       own_transfer: null,
@@ -120,10 +138,14 @@ async function callTool(name: string, args: Record<string, unknown>) {
   return { isError: body.result?.isError === true, text: body.result?.content?.[0]?.text ?? '' }
 }
 
+const ALL_BUT_REFUSALS = { facts: true, questions: true, supplierInvoices: true, customerInvoices: true, refusals: false }
+
 beforeEach(() => {
   vi.clearAllMocks()
   eventBus.clear()
   vi.mocked(loadAffarContext).mockResolvedValue(context())
+  vi.mocked(loadCompanyCapabilities).mockResolvedValue(null)
+  vi.mocked(capabilitySurface).mockReturnValue({ hidden: [], notForLegalForm: [] })
 })
 
 describe('gnubok_get_affar_context', () => {
@@ -144,7 +166,7 @@ describe('gnubok_get_affar_context', () => {
     vi.mocked(loadAffarContext).mockResolvedValue(null)
     await expect(execute({ transaction_id: TX })).rejects.toMatchObject({ code: 'NOT_FOUND' })
     await expect(execute({ inbox_item_id: ITEM })).rejects.toMatchObject({ code: 'INBOX_ITEM_NOT_FOUND' })
-    expect(loadAffarContext).toHaveBeenCalledWith(supabase, COMPANY_ID, { inboxItemId: ITEM }, { includeRefusals: false })
+    expect(loadAffarContext).toHaveBeenCalledWith(supabase, COMPANY_ID, { inboxItemId: ITEM }, { readable: ALL_BUT_REFUSALS })
 
     vi.mocked(loadAffarContext).mockClear()
     await expect(execute({ transaction_id: 'abc' })).rejects.toMatchObject({ code: 'NOT_FOUND' })
@@ -153,17 +175,34 @@ describe('gnubok_get_affar_context', () => {
 
   it("answers the bundle with its text for the customer's AI", async () => {
     const result = await execute({ transaction_id: TX })
-    expect(loadAffarContext).toHaveBeenCalledWith(supabase, COMPANY_ID, { transactionId: TX }, { includeRefusals: false })
+    expect(loadAffarContext).toHaveBeenCalledWith(supabase, COMPANY_ID, { transactionId: TX }, { readable: ALL_BUT_REFUSALS })
     expect(result).toMatchObject({ transaction_id: TX, missing: ['document'], next_step: { kind: 'bank_row', door: 'screen' } })
     expect(result.text).toContain('Saknas: underlag.')
     expect(result.text).toContain('Företaget:\n- Kunde inte läsas just nu.')
   })
 
-  it('reads refusals only for a key that may list proposals', async () => {
+  it("reads each part only under the scope its own tool takes, and refusals only for a key that may list proposals", async () => {
     await execute({ transaction_id: TX, __keyScopes: ['transactions:read'] })
-    expect(loadAffarContext).toHaveBeenLastCalledWith(supabase, COMPANY_ID, { transactionId: TX }, { includeRefusals: false })
-    await execute({ transaction_id: TX, __keyScopes: ['transactions:read', 'pending_operations:read'] })
-    expect(loadAffarContext).toHaveBeenLastCalledWith(supabase, COMPANY_ID, { transactionId: TX }, { includeRefusals: true })
+    expect(loadAffarContext).toHaveBeenLastCalledWith(supabase, COMPANY_ID, { transactionId: TX }, {
+      readable: { facts: false, questions: false, supplierInvoices: false, customerInvoices: false, refusals: false },
+    })
+    await execute({ transaction_id: TX, __keyScopes: ['transactions:read', 'agent:read', 'suppliers:read', 'invoices:read', 'pending_operations:read'] })
+    expect(loadAffarContext).toHaveBeenLastCalledWith(supabase, COMPANY_ID, { transactionId: TX }, {
+      readable: { facts: true, questions: true, supplierInvoices: true, customerInvoices: true, refusals: true },
+    })
+  })
+
+  it('refuses an inbox item of a company whose package leaves the inbox out, as tools/list leaves out the inbox tools', async () => {
+    vi.mocked(loadCompanyCapabilities).mockResolvedValue({} as never)
+    vi.mocked(capabilitySurface).mockReturnValue({ hidden: ['inbox', 'spend'], notForLegalForm: [] })
+    await expect(execute({ inbox_item_id: ITEM })).rejects.toMatchObject({
+      code: 'PACKAGE_OFF',
+      remediation: { tool: 'gnubok_enable_package', args: { package_id: 'receipts-and-documents' } },
+    })
+    expect(loadAffarContext).not.toHaveBeenCalled()
+    // A bank row is no inbox item: it is read whatever the inbox.
+    await execute({ transaction_id: TX })
+    expect(loadAffarContext).toHaveBeenCalled()
   })
 })
 
@@ -177,15 +216,15 @@ describe('gnubok_get_affar_context through the dispatcher', () => {
     expect(loadAffarContext).not.toHaveBeenCalled()
   })
 
-  it("hands the key's scopes in, so refusals follow pending_operations:read", async () => {
+  it("hands the key's scopes in, so each part follows its own scope", async () => {
     useKey(['transactions:read'])
     let result = await callTool('gnubok_get_affar_context', { transaction_id: TX })
     expect(result.isError).toBe(false)
-    expect(vi.mocked(loadAffarContext).mock.calls.at(-1)?.[3]).toEqual({ includeRefusals: false })
+    expect(vi.mocked(loadAffarContext).mock.calls.at(-1)?.[3]).toMatchObject({ readable: { facts: false, refusals: false } })
 
-    useKey(['transactions:read', 'pending_operations:read'])
+    useKey(['transactions:read', 'agent:read', 'pending_operations:read'])
     result = await callTool('gnubok_get_affar_context', { transaction_id: TX })
     expect(result.isError).toBe(false)
-    expect(vi.mocked(loadAffarContext).mock.calls.at(-1)?.[3]).toEqual({ includeRefusals: true })
+    expect(vi.mocked(loadAffarContext).mock.calls.at(-1)?.[3]).toMatchObject({ readable: { facts: true, questions: true, refusals: true } })
   })
 })
