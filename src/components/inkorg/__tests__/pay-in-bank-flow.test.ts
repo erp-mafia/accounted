@@ -4,7 +4,7 @@ import { runPayInBank, type PayInBankDeps, type PayInBankStep } from '../pay-in-
 const ID = 'si-1'
 const invoice = { supplier_invoice_number: 'F-1', payment_reference: null, payee_bankgiro: '5050-1055', status: 'registered', total: 645, remaining_amount: 645, currency: 'SEK', due_date: '2099-01-20', supplier: { name: 'Exempel AB' } }
 
-function deps(stage: { batch: unknown; payment_order: unknown } | undefined, over: { closed?: () => boolean; setTick?: (id: string) => Promise<boolean> } = {}) {
+function deps(stage: { batch: unknown; payment_order: unknown; provider_handoff?: unknown } | undefined, over: { closed?: () => boolean; setTick?: (id: string) => Promise<boolean> } = {}) {
   const reads: Record<string, unknown> = {
     [`/api/supplier-invoices/${ID}`]: invoice,
     [`/api/supplier-invoices/${ID}/payee`]: { hold: null },
@@ -42,7 +42,7 @@ describe('runPayInBank', () => {
   it('writes nothing once the dialog has closed while it read', async () => {
     let closed = false
     const d = deps(nothing, { closed: () => closed })
-    d.readJson.mockImplementation(async <T,>(url: string) => {
+    vi.mocked(d.readJson).mockImplementation(async <T,>(url: string) => {
       closed = true
       return (url.includes('lifecycle') ? { stages: { [ID]: nothing } } : url.endsWith('/payee') ? { hold: null } : invoice) as T
     })
