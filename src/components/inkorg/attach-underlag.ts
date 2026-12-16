@@ -34,6 +34,14 @@ export type UploadOutcome =
   | { ok: false; reason: 'failed'; message: string; limited?: boolean }
 
 /**
+ * A saved mail (.eml) sent through Ladda upp: filed as the mail it is
+ * (its attachments, its body when that is the receipt), so it is counted,
+ * never matched to a purchase. `nothingToFile`: the mail held nothing the
+ * inbox takes, which the Inkorg says as it does for a mailed one.
+ */
+export type SavedMailOutcome = { ok: true; nothingToFile: boolean } | Extract<UploadOutcome, { reason: 'failed' }>
+
+/**
  * Leave a trace when an upload fails, as the Underlag workspace does: a
  * failed phone upload is otherwise invisible in the function logs. Sizes and
  * types only, never the file name.
@@ -115,16 +123,7 @@ export async function uploadToInbox(
       body.append('file', file)
       return fetch(`${INBOX_URL}/upload`, { method: 'POST', body })
     }, pacing)
-    if (!res.ok) {
-      notifySessionExpired(res)
-      reportUploadFailure({ status: res.status, size: file.size, type: file.type || 'unknown', reason: 'route refused' })
-      return {
-        ok: false,
-        reason: 'failed',
-        message: await getResponseErrorMessage(res, undefined, locale),
-        ...(res.status === 429 ? { limited: true } : {}),
-      }
-    }
+    if (!res.ok) return await refusedUpload(res, file, locale)
     const json = (await res.json()) as { data?: UploadAnswerData }
     const itemId = json.data?.inbox_item_id
     if (!json.data || !itemId) return { ok: false, reason: 'failed', message: getErrorMessage(null, { locale }) }
@@ -132,6 +131,45 @@ export async function uploadToInbox(
     return { ok: true, itemId, place: placeOf(json.data, itemId, duplicate.duplicateOf), ...duplicate }
   } catch {
     // fetch rejected before a response existed: the network, not the route.
+    reportUploadFailure({ status: 0, size: file.size, type: file.type || 'unknown', reason: 'network' })
+    return { ok: false, reason: 'failed', message: getErrorMessage(null, { locale }) }
+  }
+}
+
+/** A refusal from the upload route, reported and worded for the person. */
+async function refusedUpload(res: Response, file: File, locale: ErrorLocale): Promise<Extract<UploadOutcome, { reason: 'failed' }>> {
+  notifySessionExpired(res)
+  reportUploadFailure({ status: res.status, size: file.size, type: file.type || 'unknown', reason: 'route refused' })
+  return {
+    ok: false,
+    reason: 'failed',
+    message: await getResponseErrorMessage(res, undefined, locale),
+    ...(res.status === 429 ? { limited: true } : {}),
+  }
+}
+
+/**
+ * Send a saved mail (.eml) to the inbox upload, which files it as the mail it
+ * is. Always a multipart POST: the signed upload archives one file as one
+ * document. A mail over the platform's body limit gets the platform's 413,
+ * which reads as a file too large to send; the route's own limit is the
+ * intake address's for a whole mail.
+ */
+export async function uploadSavedMail(
+  file: File,
+  locale: ErrorLocale,
+  pacing: PacedUploadOptions = {},
+): Promise<SavedMailOutcome> {
+  try {
+    const res = await sendPacedUpload(() => {
+      const body = new FormData()
+      body.append('file', file)
+      return fetch(`${INBOX_URL}/upload`, { method: 'POST', body })
+    }, pacing)
+    if (!res.ok) return await refusedUpload(res, file, locale)
+    const json = (await res.json()) as { data?: { nothing_to_file?: boolean } }
+    return { ok: true, nothingToFile: json.data?.nothing_to_file === true }
+  } catch {
     reportUploadFailure({ status: 0, size: file.size, type: file.type || 'unknown', reason: 'network' })
     return { ok: false, reason: 'failed', message: getErrorMessage(null, { locale }) }
   }

@@ -44,6 +44,9 @@ import {
 } from './lib/upload-and-extract'
 import { fileInboxDelivery } from './lib/inbox-delivery'
 import { fileReceivedMail } from './lib/file-received-mail'
+import { answerSavedMailUpload } from './lib/saved-mail'
+import { uploadRateLimitedResponse } from './lib/upload-rate-limited'
+import { isSavedMailFile } from '@/lib/documents/upload-types'
 import { RESEND_INBOUND_DOOR, receivedMailFromResend } from './lib/resend-received-mail'
 import { recordDocumentArrival } from '@/lib/intake/arrivals'
 import { withUploadPlace } from '@/lib/inkorg/underlag-place-read'
@@ -303,30 +306,17 @@ export const invoiceInboxExtension: Extension = {
         // floods and compromised sessions; never hit by real users in normal
         // monthly receipt-clearing.
         const limit = await checkInboxUploadRateLimit(ctx.supabase, ctx.companyId)
-        if (!limit.ok) {
-          return NextResponse.json(
-            {
-              error: {
-                code: 'RATE_LIMITED',
-                message:
-                  limit.scope === 'minute'
-                    ? 'För många uppladdningar på kort tid. Försök igen om en stund.'
-                    : 'Dagsgränsen för uppladdningar är nådd. Försök igen imorgon.',
-                message_en:
-                  limit.scope === 'minute'
-                    ? 'Too many uploads in a short time. Try again in a moment.'
-                    : 'The daily upload limit has been reached. Try again tomorrow.',
-              },
-              retry_after: limit.retryAfterSec,
-            },
-            { status: 429, headers: { 'Retry-After': String(limit.retryAfterSec ?? 60) } },
-          )
-        }
+        if (!limit.ok) return uploadRateLimitedResponse(limit)
 
         const formData = await request.formData().catch(() => null) // unreadable multipart has no file: the 400 below
         const file = formData?.get('file') as File | null
 
         if (!file) return errorResponseFromCode('INBOX_UPLOAD_NO_FILE', ctx.log)
+        // A saved mail (.eml) is filed as the mail it is, through the mail
+        // doors' function, as the person's own upload (lib/saved-mail.ts).
+        // That function counts it against the quota as a mail, on top of
+        // the upload counted above: one mail can hold 20 documents.
+        if (isSavedMailFile(file)) return answerSavedMailUpload(ctx, file)
         if (file.size > MAX_FILE_SIZE) {
           return errorResponseFromCode('INBOX_UPLOAD_TOO_LARGE', ctx.log, {
             messageSv: `Filen är för stor. Maxstorlek är ${MAX_FILE_SIZE / 1024 / 1024} MB.`,
@@ -391,25 +381,7 @@ export const invoiceInboxExtension: Extension = {
       path: '/upload/create',
       handler: async (request: Request, ctx: ExtensionContext) => {
         const limit = await checkInboxUploadRateLimit(ctx.supabase, ctx.companyId)
-        if (!limit.ok) {
-          return NextResponse.json(
-            {
-              error: {
-                code: 'RATE_LIMITED',
-                message:
-                  limit.scope === 'minute'
-                    ? 'För många uppladdningar på kort tid. Försök igen om en stund.'
-                    : 'Dagsgränsen för uppladdningar är nådd. Försök igen imorgon.',
-                message_en:
-                  limit.scope === 'minute'
-                    ? 'Too many uploads in a short time. Try again in a moment.'
-                    : 'The daily upload limit has been reached. Try again tomorrow.',
-              },
-              retry_after: limit.retryAfterSec,
-            },
-            { status: 429, headers: { 'Retry-After': String(limit.retryAfterSec ?? 60) } },
-          )
-        }
+        if (!limit.ok) return uploadRateLimitedResponse(limit)
 
         const parsed = await validateBody(request, CreateSignedUploadSchema)
         if (!parsed.success) return parsed.response

@@ -23,7 +23,14 @@ describe('splitPageDrop', () => {
     expect(splitPageDrop([pdf, docx, jpg, folder, heic])).toEqual({ upload: [pdf, jpg, heic], refused: [docx, folder] })
   })
 
-  it('takes an empty drop as nothing to send', () => {
+  it('sends a saved mail, by its type or by its name when the browser gave no type', () => {
+    const eml = { name: 'kvitto.eml', type: 'message/rfc822' }
+    const untyped = { name: 'Faktura.EML', type: '' }
+    const txt = { name: 'kvitto.txt', type: 'text/plain' }
+    expect(splitPageDrop([eml, untyped, txt])).toEqual({ upload: [eml, untyped], refused: [txt] })
+  })
+
+    it('takes an empty drop as nothing to send', () => {
     expect(splitPageDrop([])).toEqual({ upload: [], refused: [] })
   })
 })
