@@ -1991,6 +1991,17 @@ describe('auditRowToEvent: behandlingsregler', () => {
     expect(rule).toMatchObject({ code: 'categorization_template.updated', object: 'Spotify AB' })
     expect(rule.details).toEqual(['Debetkonto: 6540 → 6212'])
 
+    // Another reverse-charge box is another booking by the rule.
+    const box = auditRowToEvent(
+      auditRow({
+        table_name: 'categorization_templates',
+        action: 'UPDATE',
+        old_state: { counterparty_name: 'Spotify AB', vat_treatment: 'reverse_charge', reverse_charge_kind: 'eu_services' },
+        new_state: { counterparty_name: 'Spotify AB', vat_treatment: 'reverse_charge', reverse_charge_kind: 'non_eu_services' },
+      }),
+    )!
+    expect(box.details).toEqual(['Ruta för omvänd skattskyldighet: ruta 21 → ruta 22'])
+
     // A pause carries why, beside the pause itself.
     const paused = auditRowToEvent(
       auditRow({

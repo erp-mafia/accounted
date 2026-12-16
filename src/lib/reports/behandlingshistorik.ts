@@ -512,6 +512,7 @@ const SETTINGS_VALUE_LABELS: Record<string, Record<string, string>> = {
   accounting_method: { accrual: 'Faktureringsmetoden', invoice: 'Faktureringsmetoden', cash: 'Kontantmetoden' },
   moms_period: { monthly: 'Månad', quarterly: 'Kvartal', yearly: 'Helår', none: 'Ingen' },
   entity_type: { aktiebolag: 'Aktiebolag', enskild_firma: 'Enskild firma', ideell_forening: 'Ideell förening' },
+  reverse_charge_kind: { eu_goods: 'ruta 20', eu_services: 'ruta 21', non_eu_services: 'ruta 22' },
 }
 
 const PERIOD_FIELDS: Record<string, string> = {
@@ -609,6 +610,8 @@ const CATEGORIZATION_TEMPLATE_FIELDS: Record<string, string> = {
   credit_account: 'Kreditkonto',
   vat_treatment: 'Momshantering',
   vat_account: 'Momskonto',
+  // The box the rule books its reverse charge in (migration 20261216161000).
+  reverse_charge_kind: 'Ruta för omvänd skattskyldighet',
   category: 'Kategori',
   line_pattern: 'Radmönster',
   default_dimensions: 'Dimensioner',

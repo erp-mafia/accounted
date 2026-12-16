@@ -42,7 +42,9 @@ function fromLegacyRow(row: Record<string, unknown>): RuleRow {
 
 /**
  * Before migration 20261030131517 the table has no always_review (the code
- * is live a few minutes before it runs): no rule asks on its own yet.
+ * is live a few minutes before it runs): no rule asks on its own yet. A
+ * database the migration with reverse_charge_kind has not reached is read
+ * the same way.
  */
 function withoutAlwaysReview(row: Record<string, unknown>): RuleRow {
   return { ...row, always_review: false } as unknown as RuleRow
@@ -58,7 +60,7 @@ export async function listRules(supabase: SupabaseClient, companyId: string): Pr
     return await fetchAllRows<RuleRow>(({ from, to }) =>
       supabase
         .from('categorization_templates')
-        .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at')
+        .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, reverse_charge_kind, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at')
         .eq('company_id', companyId)
         .order('occurrence_count', { ascending: false })
         .order('updated_at', { ascending: false })
@@ -99,7 +101,7 @@ export async function listRules(supabase: SupabaseClient, companyId: string): Pr
 export async function getRule(supabase: SupabaseClient, companyId: string, id: string): Promise<RuleRow | null> {
   const { data, error } = await supabase
     .from('categorization_templates')
-    .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at')
+    .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, reverse_charge_kind, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at')
     .eq('company_id', companyId)
     .eq('id', id)
     .maybeSingle()
@@ -202,7 +204,7 @@ export async function updateRule(
       .update(values)
       .eq('company_id', companyId)
       .eq('id', id)
-      .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at')
+      .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, reverse_charge_kind, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at')
       .maybeSingle()
   // A key left undefined is not sent (the body is JSON), so only what changed is written.
   const values = { mode: change.mode, always_review: change.always_review }

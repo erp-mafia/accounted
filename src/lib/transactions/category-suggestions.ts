@@ -10,7 +10,8 @@ import {
   toCounterpartyTemplateId,
 } from '@/lib/bookkeeping/counterparty-templates'
 import { BOOKING_TEMPLATES, bookingTemplateTouchesSkattekonto, findMatchingTemplates, getTemplateById, templateAppliesToForm, type BookingTemplate } from '@/lib/bookkeeping/booking-templates'
-import { accountProposal, categoryForAccount, proposalFromTemplate, slateAccount, withUnknownVat, type BookingProposal } from '@/lib/bookkeeping/proposal'
+import { accountProposal, categoryForAccount, inReverseChargeBox, proposalFromTemplate, slateAccount, withUnknownVat, type BookingProposal } from '@/lib/bookkeeping/proposal'
+import { rememberedReverseChargeKind } from '@/lib/bookkeeping/learned-reverse-charge-box'
 import { isSkatteverketPayment } from '@/lib/bookkeeping/skatteverket-payment'
 import { isCashLedger, mappingRuleAccount, transferCounterAccount } from '@/lib/bookkeeping/bank-leg'
 import { clearingLedger, invoicePairLedger } from '@/lib/bookkeeping/invoice-clearing'
@@ -528,7 +529,7 @@ export function buildCounterpartySuggestion(
     ...counterpartyProposal(template, confidence, opts.vatRegistered),
     ...(transfer ? { transfer_account: transfer } : {}),
   }
-  if (!opts.directionMismatch) return proposal
+  if (!opts.directionMismatch) return inRememberedBox(proposal, opts.amount, opts.entityType)
   return {
     ...proposal,
     debit_account: proposal.credit_account,
@@ -536,6 +537,31 @@ export function buildCounterpartySuggestion(
     description_sv: refundDescription(template),
     requires_review: true,
     direction_mismatch: true,
+  }
+}
+
+/**
+ * A learned pair that remembers another reverse-charge box than the default
+ * (remembered_reverse_charge_kind), as the account booking in that box: what
+ * the review opens on, shows the box of and lets the person change, and what
+ * the booking then posts. The template's own booking has no box to pick. A
+ * refund stays the template's booking, which mirrors the whole set.
+ */
+function inRememberedBox(
+  proposal: SuggestedTemplate,
+  amount: number | undefined,
+  entityType: EntityType | undefined,
+): SuggestedTemplate {
+  const kind = proposal.remembered_reverse_charge_kind
+  if (!kind || amount === undefined || amount >= 0) return proposal
+  const booked = inReverseChargeBox(proposal, kind, amount, entityType)
+  if (booked?.booking.kind !== 'account') return proposal
+  // Only a cost category books the reverse-charge set.
+  const category = categoryForAccount(booked.booking.account, entityType)
+  return {
+    ...booked,
+    booking: { ...booked.booking, category: category.startsWith('expense_') ? category : 'expense_other' },
+    requires_review: true,
   }
 }
 
@@ -675,6 +701,7 @@ function counterpartyProposal(
   // own, so the underlag's moms is stated in a review, never assumed to be
   // none. A company known not to be VAT-registered books no moms at all.
   const vatUnknown = reviewsUnknownVat(template, vatRegistered)
+  const rememberedKind = rememberedReverseChargeKind(template)
   return {
     template_id: toCounterpartyTemplateId(template.id),
     source: 'counterparty',
@@ -693,6 +720,7 @@ function counterpartyProposal(
     risk_level: 'NONE',
     requires_review: vatUnknown,
     ...(vatUnknown ? { vat_unknown: true } : {}),
+    ...(rememberedKind ? { remembered_reverse_charge_kind: rememberedKind } : {}),
     line_pattern: template.line_pattern ?? null,
     // Single-line templates book net expense + input VAT from this treatment
     // (buildMappingResultFromCounterpartyTemplate); the review dialog needs it

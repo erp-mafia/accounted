@@ -112,6 +112,15 @@ describe('ruleOneClick: the Ett klick column (accounted#130)', () => {
     expect(ruleOneClick({ ...rule, vat_treatment: 'standard_25' }, ON)).toEqual({ kind: 'yes' })
   })
 
+  it('a rule that repeats another reverse-charge box than the default is always reviewed', () => {
+    const boxed = { ...rule, vat_treatment: 'reverse_charge' as const, reverse_charge_kind: 'non_eu_services' as const }
+    expect(ruleOneClick({ ...boxed, occurrence_count: 40 }, ON)).toEqual({ kind: 'always_review' })
+    expect(ruleOneClick({ ...boxed, mode: 'paused' }, ON)).toEqual({ kind: 'paused' })
+    expect(ruleOneClick({ ...boxed, reverse_charge_kind: 'eu_services' }, ON)).toEqual({ kind: 'yes' })
+    // A box left behind by a booking since corrected to other moms.
+    expect(ruleOneClick({ ...boxed, vat_treatment: 'standard_25' }, ON)).toEqual({ kind: 'yes' })
+  })
+
   it('a pair learned from the invoices themselves is always reviewed on their payment', () => {
     const invoiced = { ...rule, credit_account: '2440' }
     expect(ruleOneClick(invoiced, ON)).toEqual({ kind: 'always_review' })

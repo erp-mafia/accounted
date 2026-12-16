@@ -2988,6 +2988,11 @@ export interface CategorizationTemplate {
   vat_treatment: TemplateVatTreatment | null
   vat_account: string | null
   category: TransactionCategory | null
+  // The box a single reverse-charge pair was last booked in (migration
+  // 20261216161000): eu_goods ruta 20, eu_services ruta 21, non_eu_services
+  // ruta 22. Null books the EU-service default, as every pair learned before
+  // the column. Read through lib/bookkeeping/learned-reverse-charge-box.ts.
+  reverse_charge_kind?: ReverseChargeKind | null
   line_pattern: LinePatternEntry[] | null
   // Bag {sie_dim_no: code} learned from the latest tagged booking; applied to
   // the business line on the legacy single-line template path (line_pattern
@@ -3202,6 +3207,7 @@ export interface ResultatrapportRow {
 }
 
 import type { Class8GroupKey } from '@/lib/reports/class-8-groups'
+import type { ReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
 
 /**
  * One block of class 8 in the resultatrapport, as the resultaträkning's
