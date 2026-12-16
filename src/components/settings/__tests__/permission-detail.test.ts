@@ -28,9 +28,20 @@ function render(props: ComponentProps<typeof PermissionDetail>, locale: 'sv' | '
   )
 }
 
+/** The text of some markup: tags removed until none is left, so a tag split around another cannot survive. */
+function stripTags(html: string): string {
+  let text = html
+  let previous: string
+  do {
+    previous = text
+    text = text.replace(/<[^>]+>/g, '')
+  } while (text !== previous)
+  return text
+}
+
 /** The text of every <li>, tags stripped. */
 function items(html: string): string[] {
-  return [...html.matchAll(/<li>(.*?)<\/li>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''))
+  return [...html.matchAll(/<li>(.*?)<\/li>/g)].map((m) => stripTags(m[1]))
 }
 
 /** The items before the missing list's heading, and those after it. */
@@ -67,7 +78,7 @@ function rowSummary(scopes: string[], locale: 'sv' | 'en' = 'sv'): string {
     ),
   )
   const cell = html.match(/<span class="col-start-4 [^"]*">([\s\S]*?)<\/span><\/span>/)
-  return (cell?.[1] ?? '').replace(/<[^>]+>/g, '')
+  return stripTags(cell?.[1] ?? '')
 }
 
 describe('grantedScopeGroups', () => {
