@@ -946,6 +946,7 @@ import {
   templateTouchesSkattekonto,
   type SkattekontoLedgerAccount,
 } from '@/lib/skatteverket/skattekonto-account'
+import { KRONOFOGDEN_ROW_REFUSAL, isKronofogdenOnlyRow } from '@/lib/skatteverket/skattekonto-open-rows'
 import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
 import { stagedVoucherSeries, toEntryPreview, type EntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { agiReportingPeriod, formatAgiPeriodCompact, formatAgiPeriodDashed } from '@/lib/salary/agi/reporting-period'
@@ -3715,7 +3716,7 @@ async function stageSkattekontoRowIgnore(input: {
   const { args, companyId, userId, supabase, actor, rowId, restore } = input
   const { data: row, error } = await supabase
     .from('skattekonto_transactions')
-    .select('id, transaktionsdatum, transaktionstext, belopp_skatteverket, journal_entry_id, is_ignored')
+    .select('id, transaktionsdatum, transaktionstext, belopp_skatteverket, journal_entry_id, is_ignored, status')
     .eq('id', rowId)
     .eq('company_id', companyId)
     .maybeSingle<{
@@ -3725,6 +3726,7 @@ async function stageSkattekontoRowIgnore(input: {
       belopp_skatteverket: number | string
       journal_entry_id: string | null
       is_ignored: boolean | null
+      status: string
     }>()
   if (error) throw dbError(error)
   if (!row) {
@@ -3733,8 +3735,17 @@ async function stageSkattekontoRowIgnore(input: {
       'No bank transaction and no skattekonto row with this id in the company. Copy transaction_id from gnubok_list_uncategorized_transactions, or item_id from gnubok_list_reconciliation_items.',
     )
   }
-  // The rule setSkattekontoRowIgnored applies at commit: an ignored row never
-  // carries a link (DB CHECK), so a linked row is unlinked first.
+  // The rules setSkattekontoRowIgnored applies at commit. A Kronofogden-only
+  // row is on no work list, so there is nothing to ignore.
+  if (isKronofogdenOnlyRow(row)) {
+    // Both sentences name the cause: the code has no registry entry to word it in Swedish.
+    throw new OperationError('TRANSACTION_NOT_FOUND', {
+      messageSv: KRONOFOGDEN_ROW_REFUSAL,
+      messageEn: 'The skattekonto row is an event at Kronofogden, not at Skatteverket: it is on no work list and is not ignored, linked or booked.',
+    })
+  }
+  // An ignored row never carries a link (DB CHECK), so a linked row is
+  // unlinked first.
   if (!restore && row.journal_entry_id) {
     throw codedRefusal(
       'TX_IGNORE_ALREADY_BOOKED',

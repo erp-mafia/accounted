@@ -87,7 +87,7 @@ import { isSkvSessionRefreshable } from '@/lib/skatteverket/session-lifetime'
 import { ombudAppointment } from '@/lib/skatteverket/ombud-appointment'
 import { ombudVerifyRetryAfterSeconds } from '@/lib/skatteverket/ombud-verify-retry'
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
-import { readSkattekontoOpeningDate } from '@/lib/skatteverket/skattekonto-open-rows'
+import { readSkattekontoOpeningDate, whereSkatteverketRow } from '@/lib/skatteverket/skattekonto-open-rows'
 import { isSkattekontoNotInBooksRefusal, readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { getErrorEntry, type StructuredErrorEntry } from '@/lib/errors/structured-errors'
 import { createUtseOmbudDeepLink, OMBUD_COMPANY_GUIDE_URL, OMBUD_ROLE_KEYS, OmbudApiError } from './lib/ombud-client'
@@ -2894,8 +2894,9 @@ export const skatteverketExtension: Extension = {
           includeIgnoredParam === '1' || includeIgnoredParam === 'true'
 
         // Read at once, none needs another:
-        //   * the rows, paged with id as the unique tiebreaker: past 1,000
-        //     rows the oldest fell out of every bucket;
+        //   * the rows on Skatteverket's side (a Kronofogden-only row is no
+        //     event here, whereSkatteverketRow), paged with id as the unique
+        //     tiebreaker: past 1,000 rows the oldest fell out of every bucket;
         //   * whether the books run the skattekonto at all
         //     (lib/company/skattekonto-in-books.ts). Outside them the rows
         //     are shown as they stand at Skatteverket: no row is work, so no
@@ -2909,10 +2910,12 @@ export const skatteverketExtension: Extension = {
         try {
           ;[rows, inBooks, skattekontoAccount] = await Promise.all([
             fetchAllRows<StoredSkattekontoTransaction>(({ from: rangeFrom, to: rangeTo }) => {
-              let query = ctx.supabase
-                .from('skattekonto_transactions')
-                .select('*')
-                .eq('company_id', ctx.companyId)
+              let query = whereSkatteverketRow(
+                ctx.supabase
+                  .from('skattekonto_transactions')
+                  .select('*')
+                  .eq('company_id', ctx.companyId),
+              )
                 .order('transaktionsdatum', { ascending: false })
                 .order('id', { ascending: true })
 
