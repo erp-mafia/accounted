@@ -12,6 +12,5 @@ export default {
   sanctioned: ['lib/company-features/rollout.ts', 'lib/company-features/registry.ts'],
   allowed: {
     'lib/env/loss-carryforward-switch.ts': 'the loss register alone also reads `1` and `true` in BOLAGET_COMPANY_IDS as every company, before it asks the one definition',
-    'lib/env/gjort-list-switch.ts': 'Gjort reads ATT_GORA_LIST_COMPANY_IDS through parseCompanyAllowlist alone until att_gora_list is a key in COMPANY_FEATURES (its CHECK change comes with the one list of Att göra); then it asks companyFeatureOn',
   },
 }

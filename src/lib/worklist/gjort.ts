@@ -11,7 +11,7 @@ import { readableName } from '@/lib/inkorg/names'
 import { entryIdsNamedIn } from '@/lib/suggestion-log/operation'
 
 /**
- * Gjort (Att göra's row, /?vy=gjort behind lib/env/gjort-list-switch.ts):
+ * Gjort (Att göra's row, /?vy=gjort behind lib/env/att-gora-list-switch.ts, the one list's switch):
  * everything that was handled, newest first, with what it became and who did
  * it, so "what happened to what I sent?" has one answer. Read only, from the
  * records that already say so; nothing is written for it.

@@ -10,9 +10,9 @@ vi.mock('@/lib/company/context', () => ({
   requireCompanyId: vi.fn().mockResolvedValue('company-1'),
 }))
 
-const isGjortListEnabled = vi.fn()
-vi.mock('@/lib/env/gjort-list-switch', () => ({
-  isGjortListEnabled: (...args: unknown[]) => isGjortListEnabled(...args),
+const isAttGoraListEnabled = vi.fn()
+vi.mock('@/lib/env/att-gora-list-switch', () => ({
+  isAttGoraListEnabled: (...args: unknown[]) => isAttGoraListEnabled(...args),
 }))
 const readGjortPage = vi.fn()
 vi.mock('@/lib/worklist/gjort', () => ({
@@ -26,7 +26,7 @@ const get = (query = '') => GET(createMockRequest(`/api/worklist/gjort${query}`)
 beforeEach(() => {
   vi.clearAllMocks()
   requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase, error: null })
-  isGjortListEnabled.mockReturnValue(true)
+  isAttGoraListEnabled.mockReturnValue(true)
   readGjortPage.mockResolvedValue({ rows: [], next_cursor: null })
 })
 
@@ -45,12 +45,12 @@ describe('GET /api/worklist/gjort', () => {
   })
 
   it('answers an empty page outside the switch, without reading', async () => {
-    isGjortListEnabled.mockReturnValue(false)
+    isAttGoraListEnabled.mockReturnValue(false)
     const res = await get()
     expect(res.status).toBe(200)
     const { body } = await parseJsonResponse<{ data: { rows: unknown[]; next_cursor: string | null } }>(res)
     expect(body.data).toEqual({ rows: [], next_cursor: null })
-    expect(isGjortListEnabled).toHaveBeenCalledWith('company-1')
+    expect(isAttGoraListEnabled).toHaveBeenCalledWith('company-1')
     expect(readGjortPage).not.toHaveBeenCalled()
   })
 

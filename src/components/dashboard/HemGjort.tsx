@@ -14,7 +14,7 @@ import type { GjortRow } from '@/lib/worklist/gjort'
 import { DoneDays, DoneHeadline, DoneNotReady, ProposalDecision, dayOf, timeOf, useDoneLoad } from './DoneDays'
 
 /**
- * Gjort with its switch on (lib/env/gjort-list-switch.ts): everything that
+ * Gjort with its switch on (lib/env/att-gora-list-switch.ts, the one list's switch): everything that
  * was handled, newest first and a day at a time, with what it became and who
  * did it, in Gjort's own rows: "Clas Ohlson · Kvitto · du laddade upp 14:02"
  * then "Bokförd A218" on the right. A row opens what it became (the

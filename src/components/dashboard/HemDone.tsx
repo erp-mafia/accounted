@@ -16,7 +16,7 @@ import type { PendingOperation } from '@/types'
  * row is a line of the log, not a link, because Rutin has no address for one
  * settled proposal. The product keeps no company-wide activity feed, so
  * nothing else is listed here: the full trail is the behandlingshistorik
- * report. Where Gjort's switch is on (lib/env/gjort-list-switch.ts), HemGjort
+ * report. Where Gjort's switch is on (lib/env/att-gora-list-switch.ts, the one list's switch), HemGjort
  * lists everything handled in its place, these proposals among it.
  */
 

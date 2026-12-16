@@ -22,7 +22,7 @@ import {
 import { HemChecklistSection, HemLeftAfterKnownSection, HemNoticesSection, HemPanesSection } from './hem-sections'
 import { HemFirstThingSection } from './hem-first-thing-section'
 import { isHemFirstThingEnabled } from '@/lib/onboarding/first-thing-rollout'
-import { isGjortListEnabled } from '@/lib/env/gjort-list-switch'
+import { isAttGoraListEnabled } from '@/lib/env/att-gora-list-switch'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { getTranslations } from 'next-intl/server'
@@ -163,7 +163,7 @@ export default async function DashboardPage({
       panes={
         vy === 'gjort' ? (
           // Everything handled where Gjort's switch is on, else the decided proposals.
-          isGjortListEnabled(companyId) ? <HemGjortLazy /> : <HemDone />
+          isAttGoraListEnabled(companyId) ? <HemGjortLazy /> : <HemDone />
         ) : (
           <Suspense fallback={<PanesSkeleton view={vy} />}>
             {vy === 'hem' ? noticesSection : null}

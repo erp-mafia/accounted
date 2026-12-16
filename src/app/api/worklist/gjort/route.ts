@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateQuery } from '@/lib/api/validate'
-import { isGjortListEnabled } from '@/lib/env/gjort-list-switch'
+import { isAttGoraListEnabled } from '@/lib/env/att-gora-list-switch'
 import { readGjortPage } from '@/lib/worklist/gjort'
 
 /**
@@ -13,7 +13,7 @@ import { readGjortPage } from '@/lib/worklist/gjort'
  * decode starts the list over.
  *
  * Response: { data: { rows, next_cursor } }. Outside the switch
- * (lib/env/gjort-list-switch.ts) the page is empty: Gjort then lists the
+ * (lib/env/att-gora-list-switch.ts, the one list's switch) the page is empty: Gjort then lists the
  * decided proposals from GET /api/pending-operations, as before.
  */
 const GjortQuerySchema = z.object({
@@ -23,7 +23,7 @@ const GjortQuerySchema = z.object({
 export const GET = withRouteContext('worklist.gjort', async (request, { supabase, companyId, user }) => {
   const query = validateQuery(request, GjortQuerySchema)
   if (!query.success) return query.response
-  if (!isGjortListEnabled(companyId)) return NextResponse.json({ data: { rows: [], next_cursor: null } })
+  if (!isAttGoraListEnabled(companyId)) return NextResponse.json({ data: { rows: [], next_cursor: null } })
   const data = await readGjortPage(supabase, companyId, user.id, { cursor: query.data.cursor ?? null })
   return NextResponse.json({ data })
 })
