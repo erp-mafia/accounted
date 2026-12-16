@@ -12,6 +12,9 @@ import { useToast } from '@/components/ui/use-toast'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
+import { PaymentStateChips } from '@/components/supplier-invoices/PaymentStateLabel'
+import { useSupplierInvoicePaymentFacts } from '@/components/supplier-invoices/use-payment-facts'
+import { supplierInvoicePaymentState } from '@/lib/supplier-invoices/payment-state'
 import NewSupplierInvoiceDialog from '@/components/supplier-invoices/NewSupplierInvoiceDialog'
 import TransactionMatchPicker from '@/components/inbox/TransactionMatchPicker'
 import RegisterExpenseDialog, { type ExpensePayer } from '@/components/extensions/general/RegisterExpenseDialog'
@@ -194,6 +197,9 @@ export function FocusDecision({
   const locale = useLocale()
   const router = useRouter()
   const paidLooking = decision.question === 'already_paid'
+  // Registered as a supplier invoice: whether that invoice is paid, as its own page says it.
+  const registeredInvoiceId = decision.question === 'supplier_invoice_done' ? item.created_supplier_invoice_id : null
+  const registeredFacts = useSupplierInvoicePaymentFacts(registeredInvoiceId ? [{ id: registeredInvoiceId }] : [])[registeredInvoiceId ?? '']
   const { dialogProps, confirm } = useDestructiveConfirm()
   // invoice: register it; settle: register it and settle it against the bank row; pay: register it to pay in the bank;
   // pay_doc: pay from the document, nothing registered; owner: book it as paid with the owner's own money;
@@ -765,6 +771,13 @@ export function FocusDecision({
         <h3 id={`q-${item.id}`} className="text-2xl leading-8 tracking-[-0.02em]">
           {question}
         </h3>
+        {registeredFacts && (
+          <PaymentStateChips
+            invoice={registeredFacts}
+            state={supplierInvoicePaymentState(registeredFacts, { proof: registeredFacts.proof })}
+            size="sm"
+          />
+        )}
         {evidence?.kind === 'bank_match' ? (
           <BankMatchEvidence evidence={evidence} item={item} />
         ) : evidence?.kind === 'tax_account' ? (

@@ -28,6 +28,7 @@ vi.mock('@/lib/init', () => ({
 const readAttestHoldMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/supplier-invoices/attest-hold', () => ({
   readAttestHold: (...args: unknown[]) => readAttestHoldMock(...args),
+  readAttestHoldOrUnread: (...args: unknown[]) => readAttestHoldMock(...args),
 }))
 
 // Who attested each open row or whom it waits for (lib/supplier-invoices/list-attest-read.ts, tested there).
@@ -360,6 +361,21 @@ describe('GET /api/supplier-invoices', () => {
     expect(body.data.map((row) => row.id)).toEqual(['si-unattested'])
     // Lenient: an unreadable policy must not fail the whole list (no strict option).
     expect(readAttestHoldMock).toHaveBeenCalledWith(expect.anything(), 'company-1')
+  })
+
+  it('says null, not "not held", on an unsettled invoice when the attest policy could not be read', async () => {
+    readAttestHoldMock.mockResolvedValue(() => null)
+    setTable('supplier_invoices', {
+      data: [
+        makeSupplierInvoice({ id: 'si-open', status: 'registered', approved_at: null }),
+        makeSupplierInvoice({ id: 'si-paid', status: 'paid', remaining_amount: 0 }),
+      ],
+    })
+
+    const response = await GET(createMockRequest('/api/supplier-invoices', { searchParams: { status: 'all' } }))
+    const { body } = await parseJsonResponse<{ data: Array<{ id: string; waits_for_attest: boolean | null }> }>(response)
+
+    expect(Object.fromEntries(body.data.map((row) => [row.id, row.waits_for_attest]))).toEqual({ 'si-open': null, 'si-paid': false })
   })
 
   it('says on each unsettled invoice whether the attest policy holds it', async () => {

@@ -242,19 +242,6 @@ export function openPaymentMarker(
   return null
 }
 
-/**
- * The chip label per marker, in the `supplier_invoices` namespace: a bank
- * payment reads as the ladder's own step, one nobody has signed as waiting
- * for its signature, a tick as the tick's own label.
- */
-export const OPEN_PAYMENT_MARKER_LABEL_KEYS: Record<OpenPaymentMarker, string> = {
-  bank_payment: 'stage_in_file',
-  bank_payment_unsigned: 'bank_payment_unsigned_chip',
-  payment_provider: 'payment_provider_chip',
-  bank_entered: 'bank_entered_label',
-  payment_file: 'in_batch_chip',
-}
-
 export interface InvoiceLifecycle extends OpenPaymentInstruction {
   stage: SupplierInvoiceStage
   approved_at: string | null

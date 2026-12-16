@@ -106,7 +106,10 @@ import { fetchPaymentsAvailability, type CompanyVerification } from '@/component
 import { PaymentsVerificationLine } from '@/components/payments/PaymentsVerificationLine'
 import { SupplierInboxAddress } from '@/components/supplier-invoices/SupplierInboxAddress'
 import { useAttestPolicyOn } from '@/components/supplier-invoices/use-attest-policy-on'
-import { supplierInvoiceStatusDisplay } from '@/lib/supplier-invoices/status-display'
+import { PaymentStateChips } from '@/components/supplier-invoices/PaymentStateLabel'
+import { useSupplierInvoicePaymentFacts } from '@/components/supplier-invoices/use-payment-facts'
+import { supplierInvoicePaymentState, supplierInvoicePaymentStateNeedsProof } from '@/lib/supplier-invoices/payment-state'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import {
   attestWaitCount,
   listAttestLine,
@@ -116,11 +119,7 @@ import {
 import { shortDate } from '@/lib/inkorg/dates'
 import { ReskontraTieSentence, useReskontraTie } from '@/components/reports/ReskontraTie'
 import { UnderlagHoverPreview } from '@/components/documents/UnderlagHoverPreview'
-import {
-  takesNoNewPayment,
-  openPaymentMarker,
-  OPEN_PAYMENT_MARKER_LABEL_KEYS,
-} from '@/lib/supplier-invoices/stages'
+import { openPaymentMarker, takesNoNewPayment } from '@/lib/supplier-invoices/stages'
 
 const NewSupplierInvoiceDialog = dynamic(
   () => import('@/components/supplier-invoices/NewSupplierInvoiceDialog'),
@@ -210,16 +209,6 @@ const TAB_LABEL_KEYS: Record<ListTab, string> = {
   to_pay: 'tab_to_pay',
   in_payment: 'tab_in_payment',
   paid: 'tab_paid',
-}
-
-
-/** Debited by the supplier itself on the due date and not settled yet (crm#1463). */
-function awaitsAutoDebit(inv: ListInvoice): boolean {
-  return (
-    !!inv.auto_debit &&
-    !inv.is_credit_note &&
-    ['registered', 'approved', 'partially_paid', 'overdue'].includes(inv.status)
-  )
 }
 
 // Same shape as the invoices list header (app/(dashboard)/invoices/page.tsx).
@@ -615,6 +604,15 @@ export default function SupplierInvoicesPage() {
   }, [groupMode, sortedInvoices])
   // The rows on screen: the ordered list cut at visibleCount.
   const visibleInvoices = orderedInvoices.slice(0, visibleCount)
+  // What the rows on screen cannot say themselves: which account paid, whether
+  // the accounts were searched (lib/supplier-invoices/payment-facts.ts). The
+  // list shows each row's state at once and adds the proof when it lands.
+  const today = todayIsoStockholm()
+  const paymentFacts = useSupplierInvoicePaymentFacts(
+    visibleInvoices
+      .filter((inv) => supplierInvoicePaymentStateNeedsProof(inv, today))
+      .map((inv) => ({ id: inv.id, version: inv.updated_at })),
+  )
   // Status sections only earn headers when there is more than one of them;
   // supplier/month grouping is an explicit ask, so headers always show.
   const showGroupHeaders = groupMode !== 'none' && (groupMode !== 'status' || groupMeta.size > 1)
@@ -837,8 +835,8 @@ export default function SupplierInvoicesPage() {
       case 'supplier_never':
         return t('attest_supplier_never')
       case 'attested': {
-        const date = shortDate(attest.at, locale)
-        return attest.by ? t('attest_attested_by', { name: attest.by, date }) : t('attest_attested_at', { date })
+        const date = shortDate(attest.at, locale).replace('.', '')
+        return attest.by ? t('state_attested_by', { name: attest.by, date }) : t('state_attested_at', { date })
       }
     }
   }
@@ -1228,16 +1226,9 @@ export default function SupplierInvoicesPage() {
             </thead>
             <tbody className="stagger-enter">
               {visibleInvoices.map((inv, rowIndex) => {
-                // One chip per row, the same as the detail header and the
-                // supplier page (lib/supplier-invoices/status-display.ts).
-                const statusDisplay = supplierInvoiceStatusDisplay(inv.status, { attests })
-                const chipVariant = statusDisplay?.chip ?? undefined
-                const chipLabel =
-                  inv.status === 'paid' && inv.paid_at
-                    ? t('status_paid_date', { date: formatDate(inv.paid_at) })
-                    : statusDisplay
-                      ? t(statusDisplay.labelKey)
-                      : inv.status
+                // Paid or not, in the words every surface uses
+                // (lib/supplier-invoices/payment-state.ts).
+                const paymentState = supplierInvoicePaymentState(inv, { today, proof: paymentFacts[inv.id]?.proof })
                 // Aged-but-unapproved invoices sit on 'overdue' (the cron flips
                 // them there), so attest keys off approved_at, not the status.
                 // Without an attest step (attests above) nothing waits for it.
@@ -1285,11 +1276,14 @@ export default function SupplierInvoicesPage() {
                     )}
                   </IntentLink>
                 )
-                // Who attested or whom it waits for, after the status: the
+                // Who attested or whom it waits for, after the state: the
                 // list has no column to spare (lib/supplier-invoices/list-attest.ts).
-                // Only where the page itself shows an attest step, so the
-                // status label and the attest never disagree while it loads.
-                const attestLine = attests ? listAttestLine(inv.attest, inv.status) : null
+                // Only while the invoice waits to be attested or paid: past
+                // that the line says what pays it, or what did.
+                const attestLine =
+                  attests && (paymentState?.code === 'to_attest' || paymentState?.code === 'to_pay')
+                    ? listAttestLine(inv.attest, inv.status)
+                    : null
                 return (
                   <Fragment key={inv.id}>
                     {showHeader && (
@@ -1417,53 +1411,33 @@ export default function SupplierInvoicesPage() {
                     <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-right tabular-nums rr-mask lg:table-cell')}>
                       {formatRowAmount(inv.remaining_amount, inv.currency)}
                     </td>
+                    {/* One chip for the state, a marker chip beside it only
+                        where it adds a fact (lib/supplier-invoices/payment-state-display.ts).
+                        A standing "I banken" tick is the bock in the trailing cell: no second chip. */}
                     <td className={cn(TD_CLASS, 'hidden whitespace-nowrap date-figures sm:table-cell')}>
-                      <span className="inline-flex items-center gap-1">
-                        {chipVariant ? (
-                          <Badge variant={chipVariant} className="font-normal">
-                            {chipLabel}
-                          </Badge>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">{chipLabel}</span>
-                        )}
-                        {attestLine && (
-                          <span
-                            className="ml-1 inline-flex min-w-0 max-w-36 items-center gap-1.5 text-xs text-muted-foreground"
-                            title={
-                              attestLine.attest.kind === 'waiting' && attestLine.attest.on.length > 1
-                                ? attestLine.attest.on.join(', ')
-                                : undefined
-                            }
-                          >
-                            {attestLine.waits && <AttestMark />}
-                            <span data-ph-mask="" className="min-w-0 truncate">
-                              {attestText(attestLine.attest)}
+                      <PaymentStateChips
+                        invoice={inv}
+                        state={paymentState}
+                        attests={attests}
+                        hideMarkers={showBankEntered ? ['bank_entered'] : undefined}
+                        note={
+                          attestLine && (
+                            <span
+                              className="ml-1 inline-flex min-w-0 max-w-48 items-center gap-1.5 text-xs text-muted-foreground"
+                              title={
+                                attestLine.attest.kind === 'waiting' && attestLine.attest.on.length > 1
+                                  ? attestLine.attest.on.join(', ')
+                                  : undefined
+                              }
+                            >
+                              {attestLine.waits && <AttestMark />}
+                              <span data-ph-mask="" className="min-w-0 truncate">
+                                {attestText(attestLine.attest)}
+                              </span>
                             </span>
-                          </span>
-                        )}
-                        {/* A standing "I banken" tick is its own mark on the
-                            row (the bock in the trailing cell): no second chip. */}
-                        {/* One that waits for a signature leads to where it is signed. */}
-                        {openPayment === 'bank_payment_unsigned' ? (
-                          <IntentLink href="/payments" onClick={(e) => e.stopPropagation()} title={t('bank_payment_unsigned_link_title')}>
-                            <Badge variant="outline" className="font-normal hover:bg-secondary/60">
-                              {t(OPEN_PAYMENT_MARKER_LABEL_KEYS[openPayment])}
-                            </Badge>
-                          </IntentLink>
-                        ) : (
-                          openPayment &&
-                          !(openPayment === 'bank_entered' && showBankEntered) && (
-                            <Badge variant="outline" className="font-normal">
-                              {t(OPEN_PAYMENT_MARKER_LABEL_KEYS[openPayment])}
-                            </Badge>
                           )
-                        )}
-                        {awaitsAutoDebit(inv) && (
-                          <Badge variant="outline" className="font-normal">
-                            {t('auto_debit_badge', { date: formatDate(inv.due_date) })}
-                          </Badge>
-                        )}
-                      </span>
+                        }
+                      />
                     </td>
                     {/* Attest as a hover action on registered rows (concept):
                         approval gates payment, so it lives right on the row. */}

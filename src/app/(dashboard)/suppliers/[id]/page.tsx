@@ -3,7 +3,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DetailSection, DefRow, DefEmpty } from '@/components/ui/detail-section'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -20,22 +19,21 @@ import { formatAmount, formatDate } from '@/lib/utils'
 import SupplierForm from '@/components/suppliers/SupplierForm'
 import Link from 'next/link'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
-import type { Supplier, SupplierType, CreateSupplierInput, SupplierInvoice } from '@/types'
+import type { Supplier, SupplierType, CreateSupplierInput } from '@/types'
 import { DetailPageSkeleton } from '@/components/common/DetailPageSkeleton'
 import { PartyFactsSection } from '@/components/parties/PartyFactsSection'
 import { usePartyDossier } from '@/components/parties/use-party-dossier'
 import { CounterpartyRoleLink } from '@/components/parties/CounterpartyRoleLink'
 import { fromRegistry, addressRowsFromRegistry, listSv } from '@/lib/parties/registry-summary'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
-import { supplierInvoiceStatusDisplay } from '@/lib/supplier-invoices/status-display'
+import { PaymentStateChips } from '@/components/supplier-invoices/PaymentStateLabel'
 import { companyAttestsSupplierInvoices } from '@/lib/supplier-invoices/lifecycle'
 import { useAttestPolicyOn } from '@/components/supplier-invoices/use-attest-policy-on'
+import { useSupplierInvoicePaymentFacts } from '@/components/supplier-invoices/use-payment-facts'
+import { supplierInvoicePaymentState, supplierInvoicePaymentStateNeedsProof } from '@/lib/supplier-invoices/payment-state'
+import type { SupplierInvoiceListRow } from '@/lib/supplier-invoices/supplier-invoice-list-last-read'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { useCompanySettings } from '@/components/settings/useSettings'
-import {
-  openPaymentMarker,
-  OPEN_PAYMENT_MARKER_LABEL_KEYS,
-  type OpenPaymentInstruction,
-} from '@/lib/supplier-invoices/stages'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 
 // Supplier invoices carry their own currency; "kr" is only correct for SEK.
@@ -65,7 +63,7 @@ export default function SupplierDetailPage() {
   const tParties = useTranslations('parties')
   const tInvoices = useTranslations('supplier_invoices')
   // Without an attest step (kontantmetoden, or no attest policy on)
-  // 'registered' reads "Att betala".
+  // nothing waits for an attest.
   const { settings: companySettings } = useCompanySettings()
   const attestPolicyOn = useAttestPolicyOn()
   const attests = companyAttestsSupplierInvoices(companySettings?.accounting_method, attestPolicyOn)
@@ -90,7 +88,14 @@ export default function SupplierDetailPage() {
     <p className="pt-2 text-xs text-muted-foreground">{tParties('facts_contact_from_registry', { fields: listSv(registryFields, tParties('facts_list_and')) })}</p>
   ) : null
   // Each row carries the payment instruction that already covers it (GET /api/supplier-invoices).
-  const [invoices, setInvoices] = useState<Array<SupplierInvoice & { open_payment?: OpenPaymentInstruction | null }>>([])
+  const [invoices, setInvoices] = useState<SupplierInvoiceListRow[]>([])
+  // What the rows cannot say themselves about their payment, as on the list.
+  const today = todayIsoStockholm()
+  const paymentFacts = useSupplierInvoicePaymentFacts(
+    invoices
+      .filter((inv) => supplierInvoicePaymentStateNeedsProof(inv, today))
+      .map((inv) => ({ id: inv.id, version: inv.updated_at })),
+  )
   // Whether the invoice list is read: a failed read must never show "Inga
   // fakturor registrerade", which is only true after a real answer.
   const [invoicesState, setInvoicesState] = useState<'loading' | 'loaded' | 'failed'>('loading')
@@ -154,7 +159,7 @@ export default function SupplierDetailPage() {
         return
       }
       const { data } = await res.json()
-      setInvoices((data ?? []) as Array<SupplierInvoice & { open_payment?: OpenPaymentInstruction | null }>)
+      setInvoices((data ?? []) as SupplierInvoiceListRow[])
       setInvoicesState('loaded')
     } catch {
       setInvoicesState('failed')
@@ -426,15 +431,12 @@ export default function SupplierDetailPage() {
             /* One line per invoice, the customer-detail shape: the side
                column is too narrow for a seven-column table, and arrival
                number and invoice date live on the invoice itself.
-               Chips mark exceptions: paid and approved render as muted text. */
+               Chips mark exceptions: paid and to pay render as muted text. */
             <div className="divide-y divide-border">
               {invoices.map((inv) => {
-                // The same status as the supplier-invoice list and detail
-                // (lib/supplier-invoices/status-display.ts).
-                const statusDisplay = supplierInvoiceStatusDisplay(inv.status, { attests })
-                const exceptionVariant = statusDisplay?.chip ?? undefined
-                const label = statusDisplay ? tInvoices(statusDisplay.labelKey) : inv.status
-                const openPayment = openPaymentMarker(inv)
+                // Paid or not, in the words of the supplier invoice list and
+                // the invoice itself (lib/supplier-invoices/payment-state.ts).
+                const paymentState = supplierInvoicePaymentState(inv, { today, proof: paymentFacts[inv.id]?.proof })
                 return (
                   <Link
                     key={inv.id}
@@ -461,20 +463,8 @@ export default function SupplierDetailPage() {
                           })}
                         </span>
                       )}
-                    {exceptionVariant ? (
-                      <Badge variant={exceptionVariant} className="shrink-0 font-normal">
-                        {label}
-                      </Badge>
-                    ) : (
-                      <span className="min-w-14 shrink-0 text-right text-xs text-muted-foreground">
-                        {label}
-                      </span>
-                    )}
-                    {openPayment && (
-                      <Badge variant="outline" className="shrink-0 font-normal">
-                        {tInvoices(OPEN_PAYMENT_MARKER_LABEL_KEYS[openPayment])}
-                      </Badge>
-                    )}
+                    {/* The same state as the supplier invoice list and the invoice itself. */}
+                    <PaymentStateChips invoice={inv} state={paymentState} attests={attests} className="shrink-0" />
                   </Link>
                 )
               })}

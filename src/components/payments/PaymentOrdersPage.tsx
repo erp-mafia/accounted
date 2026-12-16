@@ -571,6 +571,9 @@ export function PaymentOrdersPage() {
                       const shownStatus = listedStatus(order)
                       const variant = PAYMENT_ORDER_STATUS_BADGE[shownStatus]
                       const held = needsResolution(order)
+                      // The day the bank is asked to pay is not the day the invoice falls due.
+                      const dueDate = order.supplier_invoice?.due_date
+                      const invoiceDue = dueDate ? t('invoice_due', { date: formatDate(dueDate) }) : null
                       const silentSince = bankSilentSince(order)
                       const checked = selected.has(order.id)
                       const canPick = isToSign && canWrite && available && selectable(order)
@@ -704,6 +707,7 @@ export function PaymentOrdersPage() {
                             </span>
                             <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground sm:hidden [&>*]:ml-0">
                               <span className="date-figures">{formatDate(order.requested_execution_date)}</span>
+                              {invoiceDue && <span>{invoiceDue}</span>}
                               {payeeWarning}
                               {statusContent}
                               {canWrite && <span className={cn('flex flex-wrap items-center gap-x-4 gap-y-1', HOVER_REVEAL_CLASS)}>{actions}</span>}
@@ -713,7 +717,10 @@ export function PaymentOrdersPage() {
                             {payeeLabel(order)}
                             {payeeWarning}
                           </td>
-                          <td className={cn(TD_CLASS, 'hidden whitespace-nowrap date-figures sm:table-cell')}>{formatDate(order.requested_execution_date)}</td>
+                          <td className={cn(TD_CLASS, 'hidden whitespace-nowrap date-figures sm:table-cell')}>
+                            {formatDate(order.requested_execution_date)}
+                            {invoiceDue && <span className="ml-2 text-xs text-muted-foreground">{invoiceDue}</span>}
+                          </td>
                           {showStatus && <td className={cn(TD_CLASS, 'hidden whitespace-nowrap sm:table-cell')}>{statusContent}</td>}
                           {/* The paying account sits before the amount on the
                               same line, so the amounts still align right. A

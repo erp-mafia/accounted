@@ -1,10 +1,23 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createRowsMockSupabase } from '@/tests/helpers'
 import { tools } from '../server'
 import { readAttestHold } from '@/lib/supplier-invoices/attest-hold'
 
 // What the attest policy holds back from payment: nothing unless a test says so.
-vi.mock('@/lib/supplier-invoices/attest-hold', () => ({ readAttestHold: vi.fn(async () => () => false) }))
+// readAttestHoldOrUnread is the real one's shape: the strict read, null for every invoice when it fails.
+vi.mock('@/lib/supplier-invoices/attest-hold', () => {
+  const readAttestHold = vi.fn(async (..._args: unknown[]): Promise<(invoice: unknown) => boolean> => () => false)
+  return {
+    readAttestHold,
+    readAttestHoldOrUnread: async (...args: unknown[]) => {
+      try {
+        return await readAttestHold(...args)
+      } catch {
+        return () => null
+      }
+    },
+  }
+})
 
 beforeEach(() => {
   vi.mocked(readAttestHold).mockClear()
@@ -280,7 +293,7 @@ describe('gnubok_list_supplier_invoices: filters', () => {
     expect(readAttestHold).toHaveBeenCalledWith(supabase, COMPANY, { strict: true })
   })
 
-  it('reads the rate for to_pay alone, never the registrant, and returns neither', async () => {
+  it('reads the rate for the attest policy, never the registrant, and returns neither', async () => {
     const toPayMock = createQueuedMockSupabase()
     toPayMock.enqueue({ data: [invoiceRow({ status: 'registered', approved_at: null, user_id: 'registrant-1', exchange_rate: null })] })
     const toPay = (await tool().execute({ status: 'to_pay' }, COMPANY, USER, toPayMock.supabase as never)) as ListResult
@@ -297,16 +310,25 @@ describe('gnubok_list_supplier_invoices: filters', () => {
     await tool().execute({ status: 'approved' }, COMPANY, USER, approvedMock.supabase as never)
     const [columns, options] = approvedMock.findCall('supplier_invoices', 'select') as [string, unknown]
     expect(columns).not.toMatch(/\buser_id\b/)
-    expect(columns).not.toMatch(/\bexchange_rate\b/)
     expect(options).toEqual({ count: 'exact' })
   })
 
-  it('reads the attest policy only for to_pay', async () => {
+  it('reads the attest policy once for a list with something owed, and never for a settled one', async () => {
+    const settled = createQueuedMockSupabase()
+    settled.enqueue({ data: [invoiceRow({ status: 'paid', remaining_amount: 0 })], count: 1 })
+    await tool().execute({ status: 'paid' }, COMPANY, USER, settled.supabase as never)
+    expect(readAttestHold).not.toHaveBeenCalled()
+
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: [invoiceRow({ status: 'registered' })], count: 1 })
     await tool().execute({ status: 'registered' }, COMPANY, USER, supabase as never)
-    expect(readAttestHold).not.toHaveBeenCalled()
-    expect(findCalls('company_settings', 'select')).toHaveLength(0)
+    expect(readAttestHold).toHaveBeenCalledTimes(1)
+
+    vi.mocked(readAttestHold).mockClear()
+    const toPay = createQueuedMockSupabase()
+    toPay.enqueue({ data: [invoiceRow({ status: 'registered' })] })
+    await tool().execute({ status: 'to_pay' }, COMPANY, USER, toPay.supabase as never)
+    expect(readAttestHold).toHaveBeenCalledTimes(1)
     expect(findCalls('supplier_invoices', 'eq')).toContainEqual(['status', 'registered'])
   })
 
@@ -485,5 +507,87 @@ describe('gnubok_list_supplier_invoices: open_payment, read as the app reads it'
     enqueue({ data: null, error: { message: 'DB error', code: '57014' } })
 
     await expect(tool().execute({}, COMPANY, USER, supabase as never)).rejects.toThrow(/DB error/)
+  })
+})
+
+describe('gnubok_list_supplier_invoices: payment_state, in the words the app shows', () => {
+  it('says whether each invoice is paid, on what day, and what waits for the attest', async () => {
+    vi.mocked(readAttestHold).mockImplementation(async () => (invoice) => (invoice as { id?: string }).id === 'si-attest')
+    const { supabase } = createRowsMockSupabase({
+      supplier_invoices: [
+        { ...invoiceRow({ id: 'si-attest', status: 'registered', due_date: '2099-01-20' }), company_id: COMPANY },
+        { ...invoiceRow({ id: 'si-to-pay', status: 'approved', due_date: '2099-01-21' }), company_id: COMPANY },
+        { ...invoiceRow({ id: 'si-bank', status: 'approved', due_date: '2099-01-22' }), company_id: COMPANY },
+        { ...invoiceRow({ id: 'si-paid', status: 'paid', due_date: '2099-01-23', remaining_amount: 0, paid_at: '2098-12-14T12:00:00Z' }), company_id: COMPANY },
+      ],
+      payment_orders: [
+        { id: 'order-1', company_id: COMPANY, supplier_invoice_id: 'si-bank', status: 'accepted', created_at: '2098-12-12T08:00:00Z', requested_execution_date: '2099-01-22', supplier_invoice_payment_id: null },
+      ],
+      supplier_invoice_payments: [
+        { id: 'p1', company_id: COMPANY, supplier_invoice_id: 'si-paid', payment_date: '2098-12-14', transaction_id: 'row-1', journal_entry_id: null },
+      ],
+      transactions: [{ id: 'row-1', company_id: COMPANY, cash_account_id: 'account-1' }],
+      cash_accounts: [{ id: 'account-1', company_id: COMPANY, name: 'Företagskontot', ledger_account: '1930', enabled: true }],
+    })
+
+    const result = (await tool().execute({}, COMPANY, USER, supabase as never)) as ListResult
+
+    expect(Object.fromEntries(result.invoices.map((invoice) => [invoice.id, invoice.payment_state]))).toEqual({
+      'si-attest': { state: 'to_attest', date: null, text: 'Att attestera' },
+      'si-to-pay': { state: 'to_pay', date: null, text: 'Att betala' },
+      'si-bank': { state: 'scheduled', date: '2099-01-22', text: 'Betalas 22 jan 2099' },
+      'si-paid': { state: 'paid', date: '2098-12-14', text: 'Betald 14 dec 2098' },
+    })
+    // Read for the state alone.
+    expect(result.invoices[3]).not.toHaveProperty('paid_at')
+    expect(result.invoices[3]).not.toHaveProperty('payment_journal_entry_id')
+  })
+
+  it('says the chip words: a part-paid invoice past its due date is Förfallen with its date, the tick beside it', async () => {
+    const { supabase } = createRowsMockSupabase({
+      supplier_invoices: [
+        { ...invoiceRow({ id: 'si-part', status: 'partially_paid', due_date: '2020-03-10', remaining_amount: 1200 }), company_id: COMPANY },
+        { ...invoiceRow({ id: 'si-ticked', status: 'overdue', due_date: '2020-03-03', bank_entered_at: '2020-03-01T08:00:00Z' }), company_id: COMPANY },
+      ],
+    })
+
+    const result = (await tool().execute({}, COMPANY, USER, supabase as never)) as ListResult
+
+    expect(Object.fromEntries(result.invoices.map((invoice) => [invoice.id, invoice.payment_state]))).toEqual({
+      'si-part': { state: 'partially_paid', date: null, text: 'Förfallen 10 mars 2020' },
+      'si-ticked': { state: 'overdue', date: '2020-03-03', text: 'Förfallen 3 mars 2020 · I banken' },
+    })
+  })
+
+  it('says an invoice a payment provider holds is there, never Att betala, past its due date too', async () => {
+    const { supabase } = createRowsMockSupabase({
+      supplier_invoices: [
+        { ...invoiceRow({ id: 'si-provider', status: 'overdue', due_date: '2020-03-10', bank_entered_at: '2020-03-01T08:00:00Z' }), company_id: COMPANY },
+      ],
+      supplier_invoice_provider_handoffs: [
+        { id: 'h-1', company_id: COMPANY, supplier_invoice_id: 'si-provider', connection_id: 'c-1', provider_name: 'Exempelbetal', status: 'sent', refusal: null, created_at: '2020-03-02T08:00:00Z' },
+      ],
+    })
+
+    const result = (await tool().execute({}, COMPANY, USER, supabase as never)) as ListResult
+
+    expect(result.invoices[0].payment_state).toEqual({ state: 'at_payment_provider', date: null, text: 'Hos betaltjänst' })
+  })
+
+  it('tells no state where the attest policy could not be read: the stored status, never Att betala', async () => {
+    vi.mocked(readAttestHold).mockRejectedValue(new Error('statement timeout'))
+    const { supabase } = createRowsMockSupabase({
+      supplier_invoices: [
+        { ...invoiceRow({ id: 'si-open', status: 'registered', approved_at: null, due_date: '2099-01-20' }), company_id: COMPANY },
+        { ...invoiceRow({ id: 'si-paid', status: 'paid', remaining_amount: 0, paid_at: '2098-12-14T12:00:00Z' }), company_id: COMPANY },
+      ],
+    })
+
+    const result = (await tool().execute({}, COMPANY, USER, supabase as never)) as ListResult
+
+    expect(Object.fromEntries(result.invoices.map((invoice) => [invoice.id, invoice.payment_state]))).toEqual({
+      'si-open': { state: null, date: null, text: 'Registrerad' },
+      'si-paid': { state: 'paid', date: '2098-12-14', text: 'Betald 14 dec 2098' },
+    })
   })
 })

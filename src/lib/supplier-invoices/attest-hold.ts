@@ -41,3 +41,23 @@ export async function readAttestHold(
     return () => false
   }
 }
+
+/** An attest hold that answers null for every invoice when the policy could not be read (readAttestHoldOrUnread). */
+export type AttestHoldOrUnread = (invoice: AttestInvoiceFacts & { approved_at: string | null }) => boolean | null
+
+/**
+ * The hold for a surface that shows a payment state: a policy that cannot be
+ * read answers null ("unread"), never "not held", so no invoice the policy
+ * might hold reads as free to pay (payment-state.ts). Logged, never thrown.
+ */
+export async function readAttestHoldOrUnread(supabase: SupabaseClient, companyId: string): Promise<AttestHoldOrUnread> {
+  try {
+    return await readAttestHold(supabase, companyId, { strict: true })
+  } catch (err) {
+    log.warn('attest policy read for a payment state failed', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return () => null
+  }
+}

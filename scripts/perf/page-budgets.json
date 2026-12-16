@@ -24,8 +24,8 @@
       "measuredKb": 570
     },
     "/inkorg": {
-      "jsBrotliKb": 760,
-      "measuredKb": 736
+      "jsBrotliKb": 765,
+      "measuredKb": 741
     },
     "/import": {
       "jsBrotliKb": 515,
@@ -44,8 +44,8 @@
       "measuredKb": 639
     },
     "/supplier-invoices": {
-      "jsBrotliKb": 495,
-      "measuredKb": 480
+      "jsBrotliKb": 515,
+      "measuredKb": 497
     },
     "/login": {
       "jsBrotliKb": 365,

@@ -1,5 +1,7 @@
 import { supplierInvoiceDisplayFigures } from '@/lib/bookkeeping/supplier-invoice-display-figures'
-import type { SupplierInvoice, SupplierInvoiceStatus } from '@/types'
+import { todayIsoStockholm } from '@/lib/dates/iso'
+import type { SupplierInvoice } from '@/types'
+import { supplierInvoicePaymentState, supplierInvoicePaymentStateRank, type SupplierInvoicePaymentStateFacts } from './payment-state'
 
 // Mirrors lib/invoices/invoice-list-sort.ts: pure comparators over the values
 // the list actually displays, Swedish collation for text, nulls always last,
@@ -30,17 +32,11 @@ const swedishCollator = new Intl.Collator('sv', {
   sensitivity: 'base',
 })
 
-// Lifecycle order: waiting-for-attest first, then the payment queue, with
-// exception and terminal states at the end.
-const statusRank: Record<SupplierInvoiceStatus, number> = {
-  registered: 0,
-  approved: 1,
-  partially_paid: 2,
-  overdue: 3,
-  disputed: 4,
-  paid: 5,
-  credited: 6,
-  reversed: 7,
+// The Status column shows the payment state (payment-state.ts), so the sort
+// ranks that, not the stored status: a status this build does not know last.
+function displayedStateRank(invoice: SupplierInvoicePaymentStateFacts, today: string): number {
+  const state = supplierInvoicePaymentState(invoice, { today })
+  return state ? supplierInvoicePaymentStateRank(state.code) : Number.MAX_SAFE_INTEGER
 }
 
 function displayedSupplier(invoice: SupplierInvoice): string | null {
@@ -107,17 +103,23 @@ function comparePrimary(
     // as Belopp shows its total: the sort ranks that figure.
     case 'vat':
       return sign * (left.vat_amount - right.vat_amount)
+    // Ranked once per row by sortSupplierInvoiceList.
     case 'status':
-      return sign * (statusRank[left.status] - statusRank[right.status])
+      return 0
   }
 }
 
 export function sortSupplierInvoiceList<T extends SupplierInvoice>(
   invoices: T[],
   sort: SupplierInvoiceListSort,
+  today: string = todayIsoStockholm(),
 ): T[] {
+  const stateRank = sort.column === 'status' ? new Map(invoices.map((inv) => [inv.id, displayedStateRank(inv, today)])) : null
+  const sign = sort.direction === 'asc' ? 1 : -1
   return [...invoices].sort((left, right) => {
-    const primary = comparePrimary(left, right, sort)
+    const primary = stateRank
+      ? sign * (stateRank.get(left.id)! - stateRank.get(right.id)!)
+      : comparePrimary(left, right, sort)
     if (primary !== 0) return primary
 
     const dateTieBreak = right.invoice_date.localeCompare(left.invoice_date)
