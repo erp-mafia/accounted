@@ -5,7 +5,8 @@
  * the purchase with its fiktiv moms, which the builder reads off the
  * company's momskoder (fetchChartVatTreatments): the ceiling must price those
  * same lines, not build them without the momskoder, where the builder refuses
- * to guess and throws.
+ * to guess and throws. And with the storno of the row's own categorization
+ * asked, every account those lines book must resolve before the storno.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
@@ -19,6 +20,7 @@ vi.mock('@/lib/bookkeeping/engine', async (importOriginal) => ({
   findFiscalPeriod: vi.fn(),
   createJournalEntry: vi.fn(),
   cancelOrphanedEntry: vi.fn(),
+  reverseEntry: vi.fn(),
 }))
 vi.mock('@/lib/bookkeeping/settlement-account', () => ({
   resolveSettlementAccount: vi.fn(async () => '1930'),
@@ -39,7 +41,8 @@ vi.mock('@/lib/invoices/paid-events', () => ({
   emitSupplierInvoicePaidIfSettled: vi.fn(async () => undefined),
 }))
 
-const { createJournalEntry, findFiscalPeriod, cancelOrphanedEntry } = await import('@/lib/bookkeeping/engine')
+const { createJournalEntry, findFiscalPeriod, cancelOrphanedEntry, reverseEntry } = await import('@/lib/bookkeeping/engine')
+const { findUnresolvableAccounts } = await import('@/lib/bookkeeping/account-validation')
 const { bookSupplierBankMatch } = await import('../book-supplier-bank-match')
 
 const COMPANY = '00000000-0000-4000-8000-00000000c001'
@@ -47,6 +50,9 @@ const USER = '00000000-0000-4000-8000-00000000a001'
 const TX = '00000000-0000-4000-8000-0000000a0001'
 const SI = '00000000-0000-4000-8000-000000000001'
 const PAYMENT_JE = 'je-payment'
+const OWN_JE = '00000000-0000-4000-8000-00000000e0c1'
+/** The row's own categorization, booked by a categorize door. */
+const OWN_ENTRY = { id: OWN_JE, status: 'posted', source_type: 'bank_transaction', source_id: TX, voucher_series: 'A', voucher_number: 12 }
 const log = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {}, child: () => log } as never
 
 /** A never-booked EU service purchase: omvänd skattskyldighet, booked at payment under kontantmetoden. */
@@ -98,11 +104,11 @@ const MOMSKOD_6540 = { data: [{ account_number: '6540', default_vat_treatment: '
 /** No momskod set: 6540 takes the 4598 basis pair, so the verifikat is larger. */
 const NO_MOMSKOD = { data: [] }
 
-function world(chart: Array<{ data: unknown }> = [NO_MOMSKOD]) {
+function world(chart: Array<{ data: unknown }> = [NO_MOMSKOD], entries: unknown[] = []) {
   return createTableMockSupabase({
     company_settings: { data: { accounting_method: 'cash', defer_invoice_booking: false } },
     transaction_voucher_links: { data: [] },
-    journal_entries: { data: [] },
+    journal_entries: { data: entries },
     // The company's momskoder, one answer per read.
     chart_of_accounts: chart,
     transactions: { data: [{ id: TX }] },
@@ -113,11 +119,16 @@ function world(chart: Array<{ data: unknown }> = [NO_MOMSKOD]) {
   })
 }
 
-function matchAsKey(unattendedCommitLimit: number, mock = world()) {
+function matchAsKey(
+  unattendedCommitLimit: number,
+  mock = world(),
+  opts: { ownCategorization?: boolean } = {},
+) {
   const { supabase } = mock
   return runWithActor({ type: 'api_key', label: 'key', userId: USER, unattendedCommitLimit }, () =>
     bookSupplierBankMatch(supabase as never, {
-      transaction: ROW,
+      transaction: opts.ownCategorization ? { ...ROW, journal_entry_id: OWN_JE, is_business: true } : ROW,
+      ...(opts.ownCategorization ? { stornoExisting: true } : {}),
       invoice: INVOICE,
       userId: USER,
       companyId: COMPANY,
@@ -143,6 +154,8 @@ beforeEach(() => {
   vi.mocked(findFiscalPeriod).mockResolvedValue('fp-1')
   vi.mocked(createJournalEntry).mockResolvedValue({ id: PAYMENT_JE } as never)
   vi.mocked(cancelOrphanedEntry).mockResolvedValue({ error: null })
+  vi.mocked(reverseEntry).mockResolvedValue({ id: 'je-storno' } as never)
+  vi.mocked(findUnresolvableAccounts).mockResolvedValue([])
 })
 
 describe('bookSupplierBankMatch under an API key ceiling: a kontantmetoden reverse-charge invoice', () => {
@@ -185,5 +198,33 @@ describe('bookSupplierBankMatch under an API key ceiling: a kontantmetoden rever
     expect(refused).toMatchObject({ ok: false, code: 'UNATTENDED_COMMIT_LIMIT_EXCEEDED' })
     expect((refused as { error?: { attempted?: number } }).error?.attempted).toBe(1250)
     expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('with the storno of the row asked, reverses nothing when an account the generated payment books cannot be resolved', async () => {
+    // A deactivated ingående moms account: the engine would refuse the payment after the storno.
+    vi.mocked(findUnresolvableAccounts).mockImplementation(async (_supabase, _company, accounts) =>
+      accounts.includes('2645') ? ['2645'] : [],
+    )
+    const mock = world([MOMSKOD_6540], [OWN_ENTRY])
+    const result = await matchAsKey(1_000_000, mock, { ownCategorization: true })
+
+    expect(result).toMatchObject({ ok: false, code: 'ACCOUNTS_NOT_IN_CHART' })
+    // Every account of the generated verifikat was asked, not only the settlement account.
+    expect(findUnresolvableAccounts).toHaveBeenCalledWith(
+      mock.supabase,
+      COMPANY,
+      expect.arrayContaining(['1930', '6540', '2645']),
+    )
+    expect(reverseEntry).not.toHaveBeenCalled()
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('with the storno of the row asked and every account resolvable, reverses it and books the payment', async () => {
+    const mock = world([MOMSKOD_6540], [OWN_ENTRY])
+    const result = await matchAsKey(1_000_000, mock, { ownCategorization: true })
+
+    expect(result).toMatchObject({ ok: true, journalEntryId: PAYMENT_JE })
+    expect(reverseEntry).toHaveBeenCalledTimes(1)
+    expect(debitTotal(postedLines())).toBe(1250)
   })
 })

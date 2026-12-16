@@ -327,16 +327,6 @@ export async function bookSupplierBankMatch(
     log,
   )
 
-  // A storno cannot be taken back, so every refusal the payment can still
-  // meet runs before it: the account the generated rows credit must be in the
-  // chart (custom lines name their own accounts, checked with their balance).
-  if (replaced && !customLines) {
-    const missingAccounts = await findUnresolvableAccounts(supabase, companyId, [paymentAccount])
-    if (missingAccounts.length > 0) {
-      return { ok: false, code: 'ACCOUNTS_NOT_IN_CHART', error: new AccountsNotInChartError(missingAccounts) }
-    }
-  }
-
   // Faktureringsmetoden with defer_invoice_booking: an invoice registered
   // without its verifikat is booked first by the Bokför step, then paid. Its
   // dry run runs every check first, so a refusal books nothing, and it says
@@ -436,6 +426,19 @@ export async function bookSupplierBankMatch(
         code: 'MATCH_SI_JE_FAILED',
         details: { reason: err instanceof Error ? getUserErrorMessage(err) : 'unknown' },
       }
+    }
+  }
+
+  // A storno cannot be taken back, so every refusal the payment can still
+  // meet runs before it: every account the generated payment books (the
+  // settlement account, and under kontantmetoden the cost, moms and basis
+  // accounts) must resolve. Custom lines name their own accounts, checked
+  // with their balance above.
+  if (replaced && !customLines) {
+    const generated = buildSupplierBankMatchLines(invoice, plan.booking, paymentAccount, chartVatTreatments).lines
+    const missingAccounts = await findUnresolvableAccounts(supabase, companyId, generated.map((l) => l.account_number))
+    if (missingAccounts.length > 0) {
+      return { ok: false, code: 'ACCOUNTS_NOT_IN_CHART', error: new AccountsNotInChartError(missingAccounts) }
     }
   }
 
