@@ -33,6 +33,15 @@ export function isBalanceSheetAccount(account: string): boolean {
 }
 
 /**
+ * Whether an account lies in BAS kontogrupp 20, Eget kapital. A chart built
+ * on BAS keeps all equity there, sub-accounts the BAS reference does not list
+ * included, so the group decides where getBASReference has no row.
+ */
+export function isBASEquityGroupAccount(accountNumber: string): boolean {
+  return accountNumber.startsWith('20')
+}
+
+/**
  * The balance sheet groups a purchase is rarely booked on: receivables, cash
  * and bank (15, 16, 18, 19) and equity and liabilities (20-28). A supplier
  * invoice line lands on a cost (classes 4-8), an anläggningstillgång or lager

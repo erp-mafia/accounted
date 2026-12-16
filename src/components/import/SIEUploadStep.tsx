@@ -26,9 +26,11 @@ const LOADING_PHASES = [
 
 interface SIEUploadStepProps {
   onFileSelect: (file: File) => void
+  /** Several files picked at once: a company's fiscal years, imported oldest first (sie-batch.ts). */
+  onFilesSelect?: (files: File[]) => void
   isLoading: boolean
   error: string | null
-  errorType?: 'duplicate' | 'duplicate_period' | 'validation' | 'parse' | 'network'
+  errorType?: 'duplicate' | 'duplicate_period' | 'validation' | 'parse' | 'network' | 'batch'
   validationErrors?: string[]
   validationWarnings?: string[]
   duplicateImportId?: string | null
@@ -36,8 +38,9 @@ interface SIEUploadStepProps {
   isReplacing?: boolean
 }
 
-export default function SIEUploadStep({ onFileSelect, isLoading, error, errorType, validationErrors, validationWarnings, duplicateImportId, onReplace, isReplacing }: SIEUploadStepProps) {
-  const [selectedFile, setSelectedFile] = useState<File | null>(null)
+export default function SIEUploadStep({ onFileSelect, onFilesSelect, isLoading, error, errorType, validationErrors, validationWarnings, duplicateImportId, onReplace, isReplacing }: SIEUploadStepProps) {
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([])
+  const selectedFile = selectedFiles.length === 1 ? selectedFiles[0] : null
   const [loadingPhase, setLoadingPhase] = useState(0)
   const [fileTypeError, setFileTypeError] = useState<string | null>(null)
   const t = useTranslations('import.sie_upload')
@@ -64,24 +67,27 @@ export default function SIEUploadStep({ onFileSelect, isLoading, error, errorTyp
   // like .sie/.se/.si grey out perfectly valid files in the picker. All
   // filtering happens after selection, with a visible error instead of a dead
   // drop.
-  const trySelectFile = useCallback((file: File) => {
-    if (hasSIEFileExtension(file.name)) {
+  const trySelectFiles = useCallback((files: File[]) => {
+    const refused = files.find((file) => !hasSIEFileExtension(file.name))
+    if (!refused) {
       setFileTypeError(null)
-      setSelectedFile(file)
-      onFileSelect(file)
+      setSelectedFiles(files)
+      if (files.length > 1 && onFilesSelect) onFilesSelect(files)
+      else onFileSelect(files[0])
       return
     }
-    if (file.name.toLowerCase().endsWith('.zip')) {
-      setFileTypeError(t('zip_file', { name: file.name, extensions }))
+    if (refused.name.toLowerCase().endsWith('.zip')) {
+      setFileTypeError(t('zip_file', { name: refused.name, extensions }))
     } else {
-      setFileTypeError(t('unsupported_file', { name: file.name, extensions }))
+      setFileTypeError(t('unsupported_file', { name: refused.name, extensions }))
     }
-  }, [onFileSelect, t, extensions])
+  }, [onFileSelect, onFilesSelect, t, extensions])
+  const trySelectFile = useCallback((file: File) => trySelectFiles([file]), [trySelectFiles])
 
   const phase = LOADING_PHASES[loadingPhase]
 
   // Full-card takeover while analyzing the file
-  if (isLoading && selectedFile) {
+  if (isLoading && selectedFiles.length > 0) {
     return (
       <div className="space-y-6">
         <Card>
@@ -91,7 +97,9 @@ export default function SIEUploadStep({ onFileSelect, isLoading, error, errorTyp
               <div className="space-y-1">
                 <p className="font-medium text-lg">{t(phase.message)}</p>
                 <p className="text-sm text-muted-foreground">
-                  {selectedFile.name} ({(selectedFile.size / 1024).toFixed(1)} KB)
+                  {selectedFile
+                    ? `${selectedFile.name} (${(selectedFile.size / 1024).toFixed(1)} KB)`
+                    : t('reading_files', { count: selectedFiles.length })}
                 </p>
               </div>
               <Progress value={phase.progress} className="w-64 mx-auto" />
@@ -138,20 +146,23 @@ export default function SIEUploadStep({ onFileSelect, isLoading, error, errorTyp
           {/* No accept attribute: see trySelectFile. */}
           <FileDropzone
             onFile={trySelectFile}
+            onFiles={onFilesSelect ? trySelectFiles : undefined}
             disabled={isLoading}
             invalid={!!(error || fileTypeError)}
             label={t('choose_file')}
             className="relative p-8 text-center"
           >
 
-            {selectedFile ? (
+            {selectedFiles.length > 0 ? (
               <div className="space-y-4">
                 <CheckCircleIcon className="mx-auto h-12 w-12 text-success" />
                 <div>
-                  <p className="font-medium">{selectedFile.name}</p>
-                  <p className="text-sm text-muted-foreground">
-                    {(selectedFile.size / 1024).toFixed(1)} KB
-                  </p>
+                  <p className="font-medium">{selectedFile ? selectedFile.name : t('files_chosen', { count: selectedFiles.length })}</p>
+                  {selectedFile && (
+                    <p className="text-sm text-muted-foreground">
+                      {(selectedFile.size / 1024).toFixed(1)} KB
+                    </p>
+                  )}
                 </div>
               </div>
             ) : (
@@ -166,6 +177,10 @@ export default function SIEUploadStep({ onFileSelect, isLoading, error, errorTyp
               </div>
             )}
           </FileDropzone>
+
+          {onFilesSelect && (
+            <p className="mt-3 text-sm text-muted-foreground">{t('several_years_hint')}</p>
+          )}
 
           {/* Rejected file type (client-side, before upload) */}
           {fileTypeError && (
@@ -233,6 +248,9 @@ export default function SIEUploadStep({ onFileSelect, isLoading, error, errorTyp
                     )}
                     {errorType === 'network' && (
                       <p>{t('network_help')}</p>
+                    )}
+                    {errorType === 'batch' && (
+                      <p>{t('batch_help')}</p>
                     )}
                   </div>
                 </div>

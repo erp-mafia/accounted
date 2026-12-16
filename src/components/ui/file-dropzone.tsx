@@ -7,6 +7,11 @@ interface FileDropzoneProps {
   /** The dropped or picked file. The caller decides whether it is one it takes. */
   onFile: (file: File) => void
   /**
+   * Every dropped or picked file, for a step that takes several at once: the
+   * picker then allows more than one, and onFile is not called.
+   */
+  onFiles?: (files: File[]) => void
+  /**
    * The picker's accept attribute. Leave it out where Safari would grey out
    * valid files: it maps extensions to system types, and .sie/.se/.si have none.
    */
@@ -27,11 +32,17 @@ interface FileDropzoneProps {
  * keyboard could not reach, three opened it through a page-global element id,
  * and every one dropped the drag tint whenever the pointer crossed a child.
  */
-export function FileDropzone({ onFile, accept, disabled = false, label, invalid = false, className, children }: FileDropzoneProps) {
+export function FileDropzone({ onFile, onFiles, accept, disabled = false, label, invalid = false, className, children }: FileDropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
   const open = () => {
     if (!disabled) inputRef.current?.click()
+  }
+  const take = (list: FileList | null | undefined) => {
+    const files = Array.from(list ?? [])
+    if (files.length === 0) return
+    if (onFiles) onFiles(files)
+    else onFile(files[0])
   }
 
   return (
@@ -72,14 +83,14 @@ export function FileDropzone({ onFile, accept, disabled = false, label, invalid 
       onDrop={(e) => {
         e.preventDefault()
         setDragging(false)
-        const file = e.dataTransfer.files[0]
-        if (file && !disabled) onFile(file)
+        if (!disabled) take(e.dataTransfer.files)
       }}
     >
       <input
         ref={inputRef}
         type="file"
         accept={accept}
+        multiple={Boolean(onFiles)}
         className="hidden"
         tabIndex={-1}
         disabled={disabled}
@@ -87,10 +98,10 @@ export function FileDropzone({ onFile, accept, disabled = false, label, invalid 
         // zone's own onClick and ask for the picker a second time.
         onClick={(e) => e.stopPropagation()}
         onChange={(e) => {
-          const file = e.target.files?.[0]
+          const files = e.target.files
+          take(files)
           // Cleared so picking the same file again (after a refusal) fires.
           e.target.value = ''
-          if (file) onFile(file)
         }}
       />
       {children}
