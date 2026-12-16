@@ -47,7 +47,7 @@ describe('declaration reminder mail', () => {
     expect(declarationReminderText(agiOnly)).not.toContain(VAT_LINK)
     expect(declarationReminderHtml(agiOnly)).toContain('>Öppna lönekörningarna</a>')
     expect(declarationReminderHtml(agiOnly)).not.toContain('vat-declaration')
-    expect(declarationReminderText(agiOnly)).toContain('Har du redan lämnat in kan du bortse från det här mejlet.')
+    expect(declarationReminderText(agiOnly)).toContain('Har du redan lämnat in den kan du bortse från det här mejlet.')
   })
 
   it('makes the moms page the button and the payroll a link above it when both are due', () => {
