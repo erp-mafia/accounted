@@ -26,6 +26,7 @@
  */
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { netVat } from '@/lib/bookkeeping/gross-split'
+import { PERSONBIL_HIRE_VAT_SHARE } from '@/lib/bookkeeping/personbil-hire-vat'
 import { roundOre } from '@/lib/money'
 import { formatAmount } from '@/lib/utils'
 import { isAccountNumber } from '@/lib/invariants/account-number'
@@ -360,7 +361,7 @@ export function personbilVatAboveHalf(
   if (hasReverseChargeOrImport) return null
   const inputVat = sum(lines, (a) => isInputVat(a) && !isReverseChargeInputVat(a), 'net_debit')
   const otherCostBase = sum(lines, (a) => isCostBase(a) && !isPersonbilAccount(a), 'net_debit')
-  const ceiling = roundOre(netVat(personbilBase, MAX_VAT_RATE) / 2 + Math.max(netVat(otherCostBase, MAX_VAT_RATE), 0))
+  const ceiling = roundOre(netVat(personbilBase, MAX_VAT_RATE) * PERSONBIL_HIRE_VAT_SHARE + Math.max(netVat(otherCostBase, MAX_VAT_RATE), 0))
   if (inputVat <= ceiling + RATIO_TOLERANCE_KR) return null
   const accounts = accountsWhere(lines, (l) => isPersonbilAccount(l.account_number) && Number(l.debit_amount) > 0)
   return {

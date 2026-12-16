@@ -2,7 +2,7 @@ import type { MappingResult, Transaction, VatTreatment } from '@/types'
 import { maxVatInGross, vatWithinGrossCeiling } from './gross-split'
 import { roundOre } from '@/lib/money'
 import { resolveSekAmount } from './currency-utils'
-import { getVatRate } from './vat-entries'
+import { getVatRate, inputVatAtShare, inputVatShareText } from './vat-entries'
 
 /**
  * Replace the rate-based VAT line of a template booking with the underlag's
@@ -15,12 +15,18 @@ import { getVatRate } from './vat-entries'
  * vatAmountOverride: only on a rate-based treatment, positive, at most the
  * 25 % share of the gross. vatAmount is in the transaction's currency and
  * the line is SEK, scaled by the same ratio the gross resolved at.
+ *
+ * inputVatShare is the template's share of a purchase's moms that is
+ * ingående moms (BookingTemplate.input_vat_share: half on a personbil's
+ * leasing or hire): the underlag's moms is the whole, and the line books
+ * that share of it, the rest staying in the cost.
  */
 export function applyVatAmountOverride(
   result: MappingResult,
   transaction: Transaction,
   treatment: VatTreatment | null | undefined,
   vatAmount: number,
+  inputVatShare?: number,
 ): MappingResult {
   if (!treatment || treatment === 'reverse_charge' || getVatRate(treatment) <= 0) {
     throw new Error(
@@ -44,6 +50,7 @@ export function applyVatAmountOverride(
   )
   const sekVat = roundOre(vatAmount * (absSek / absAmount))
   const isExpense = transaction.amount < 0
+  const share = isExpense ? inputVatShare : undefined
   const idx = result.vat_lines.findIndex((l) =>
     isExpense
       ? l.account_number.startsWith('264') && l.debit_amount > 0
@@ -55,9 +62,9 @@ export function applyVatAmountOverride(
   const vat_lines = result.vat_lines.slice()
   vat_lines[idx] = {
     ...vat_lines[idx],
-    debit_amount: isExpense ? sekVat : 0,
+    debit_amount: isExpense ? inputVatAtShare(sekVat, share) : 0,
     credit_amount: isExpense ? 0 : sekVat,
-    description: isExpense ? 'Ingående moms (enligt underlag)' : 'Utgående moms (enligt underlag)',
+    description: isExpense ? `Ingående moms (enligt underlag)${inputVatShareText(share)}` : 'Utgående moms (enligt underlag)',
   }
   return { ...result, vat_lines }
 }

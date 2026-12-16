@@ -43,6 +43,14 @@ describe('applyVatAmountOverride', () => {
     expect(() => applyVatAmountOverride(expenseResult(), tx, 'standard_25', 246.2)).toThrow(/exceeds/)
   })
 
+  it('books the given share of the document\'s moms on a purchase, in whole öre', () => {
+    const tx = makeTransaction({ amount: -1230.97, currency: 'SEK', amount_sek: null, exchange_rate: null })
+    expect(applyVatAmountOverride(expenseResult(), tx, 'standard_25', 200.01, 0.5).vat_lines).toEqual([
+      { account_number: '2641', debit_amount: 100.01, credit_amount: 0, description: 'Ingående moms (enligt underlag), 50 % avdragsgill' },
+    ])
+    expect(applyVatAmountOverride(expenseResult(), tx, 'standard_25', 200, 1).vat_lines[0].debit_amount).toBe(200)
+  })
+
   it('refuses when the booking has no VAT line to replace', () => {
     const tx = makeTransaction({ amount: -100, currency: 'SEK', amount_sek: null, exchange_rate: null })
     expect(() => applyVatAmountOverride({ ...expenseResult(), vat_lines: [] }, tx, 'standard_25', 10)).toThrow(/none/)

@@ -540,13 +540,17 @@ export default function QuickReviewDialog({
     !!previewTx?.currency && previewTx.currency !== 'SEK' && (previewTx.amount_sek == null || previewTx.exchange_rate == null)
   const currentTreatment = proposal.booking.kind === 'account' ? proposal.booking.vat_treatment : (catalogTemplate?.vat_treatment ?? proposal.vat_treatment ?? null)
   const rateBased = currentTreatment === 'standard_25' || currentTreatment === 'reduced_12' || currentTreatment === 'reduced_6'
+  // A template that deducts part of a purchase's moms (Billeasing, Hyrbil:
+  // half) books that part on 264x: the proposal's moms, compared with the
+  // document's whole moms, is the line read back to the whole.
+  const proposedVatShare = (previewTx?.amount ?? 0) < 0 ? (catalogTemplate?.input_vat_share || 1) : 1
   const proposedVatSek = basePreview.lines
     .filter((l) =>
       (previewTx?.amount ?? 0) < 0
         ? l.side === 'debet' && l.account.startsWith('264') && l.account !== FOREIGN_REVERSE_CHARGE_INPUT_VAT
         : l.side === 'kredit' && /^26[123]/.test(l.account),
     )
-    .reduce((sum, l) => sum + l.amount, 0)
+    .reduce((sum, l) => sum + l.amount, 0) / proposedVatShare
   const docVat = docFacts?.vat_amount ?? null
   const docVatUsable =
     !!previewTx &&

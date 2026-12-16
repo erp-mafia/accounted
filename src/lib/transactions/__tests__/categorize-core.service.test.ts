@@ -129,6 +129,29 @@ describe('categorizeTransaction: dry run', () => {
     expect(payloads('fiscal_periods', 'upsert')).toEqual([])
   })
 
+  // Leasing or hiring a personbil: half the moms is ingående moms, the rest a
+  // cost (ML 2023:200 13 kap. 22 §), also when the underlag's moms replaces
+  // the rate's.
+  it.each([
+    ['the rate\'s moms', {}, 125, 1125],
+    ['the underlag\'s moms', { vat_amount: 240 }, 120, 1130],
+  ])('books half of %s on a Billeasing row and the rest on 5615', async (_case, extra, inputVat, cost) => {
+    const { supabase } = ledger()
+
+    const outcome = await categorizeTransaction(supabase as never, 'user-1', COMPANY_ID, TX_ID, {
+      is_business: true,
+      template_id: 'vehicle_leasing',
+      ...extra,
+    }, { ...live, dryRun: true })
+
+    expect(outcome.ok && outcome.dryRun).toBe(true)
+    if (!outcome.ok || !outcome.dryRun) return
+    const lines = outcome.preview.lines
+    expect(lines).toContainEqual(expect.objectContaining({ account_number: '2641', debit_amount: inputVat }))
+    expect(lines).toContainEqual(expect.objectContaining({ account_number: '5615', debit_amount: cost }))
+    expect(lines).toContainEqual(expect.objectContaining({ account_number: '1930', credit_amount: 1250 }))
+  })
+
   // crm#1962: the preview shows the document the row holds; it says whether
   // that document's total is the row's sum.
   it.each([

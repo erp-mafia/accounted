@@ -18,6 +18,7 @@ import {
 } from '@/lib/skatteverket/skattekonto-account'
 import { vatTreatmentForRegistration, type VatRegistration } from './vat-registration'
 import { FOOD_SIX_PERCENT_FROM, FOOD_SIX_PERCENT_UNTIL, foodVatRate } from './food-vat-rate'
+import { PERSONBIL_HIRE_VAT_SHARE } from './personbil-hire-vat'
 
 // ============================================================
 // Types
@@ -63,6 +64,13 @@ export interface BookingTemplate {
   vat_treatment: VatTreatment | null
   vat_rate: number
   deductibility: 'full' | 'non_deductible' | 'conditional'
+  /**
+   * The share of a purchase's moms booked as ingående moms; the rest stays
+   * on the cost account. Unset, all of it. Half on leasing or hiring a
+   * personbil (PERSONBIL_HIRE_VAT_SHARE). The underlag's moms (vat_amount)
+   * is split the same way (applyVatAmountOverride).
+   */
+  input_vat_share?: number
   deductibility_note_sv?: string
   special_rules_sv?: string
   mcc_codes: number[]
@@ -264,8 +272,9 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     vat_treatment: 'standard_25',
     vat_rate: 0.25,
     deductibility: 'conditional',
+    input_vat_share: PERSONBIL_HIRE_VAT_SHARE,
     deductibility_note_sv: 'Max 50% momsavdrag för personbil',
-    special_rules_sv: 'Personbil: halvt momsavdrag. Lastbil/lätt lastbil: fullt avdrag.',
+    special_rules_sv: 'Personbil: halva momsen dras av, resten blir kostnad. Lastbil med flak eller separat förarhytt, taxi och uthyrning ger fullt avdrag: välj då konto (5625 för lastbil) och moms själv.',
     mcc_codes: [7513],
     keywords: ['leasing', 'billeasing', 'car lease', 'leasingavgift'],
     risk_level: 'LOW',
@@ -274,7 +283,7 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     auto_match_confidence: 0.85,
     default_private: false,
     fallback_category: 'expense_travel',
-    description_sv: 'Leasingavgift för tjänstefordon',
+    description_sv: 'Leasingavgift för personbil i verksamheten',
     common: false,
   },
   {
@@ -2099,8 +2108,9 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     vat_treatment: 'standard_25',
     vat_rate: 0.25,
     deductibility: 'conditional',
+    input_vat_share: PERSONBIL_HIRE_VAT_SHARE,
     deductibility_note_sv: 'Max 50 % momsavdrag vid hyra av personbil',
-    special_rules_sv: 'Personbil: halvt momsavdrag, som vid leasing. Lastbil och lätt lastbil: fullt avdrag.',
+    special_rules_sv: 'Personbil: halva momsen dras av, resten blir kostnad, som vid leasing. Lastbil med flak eller separat förarhytt, taxi och uthyrning ger fullt avdrag: välj då konto och moms själv.',
     mcc_codes: [7512, 3355, 3357, 3366, 3381, 3387, 3389, 3393, 3405],
     keywords: ['hyrbil', 'hyra bil', 'biluthyrning', 'rental car', 'car rental', 'europcar', 'hertz', 'sixt', 'enterprise rent', 'kinto', 'recordgo', 'mabi'],
     risk_level: 'LOW',
@@ -2770,6 +2780,8 @@ export function buildMappingResultFromTemplate(
         nature: isExpense ? 'expense' : 'income',
         reversal: false,
         reverseChargeKind: reverseChargeKindForSupplierType(template.reverse_charge_supplier_type ?? 'eu_business'),
+        // Half on a personbil's leasing or hire: the rest stays in the cost.
+        inputVatShare: template.input_vat_share,
       })
     : []
 

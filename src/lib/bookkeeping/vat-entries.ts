@@ -627,9 +627,12 @@ export function vatAccountNature(account: string | null | undefined): BankRowNat
  * `reversal` is money running against it. `treatment` is the one the booking
  * resolved (vatTreatmentForRegistration has already run). `vatAmount` is the
  * underlag's moms in SEK, in place of the rate's. `reverseChargeKind` picks
- * the basis box of a reverse-charge purchase.
+ * the basis box of a reverse-charge purchase. `inputVatShare` is the share of
+ * a purchase's rate-based moms that is ingående moms (a template's
+ * input_vat_share); the rest stays in the cost, which takes the gross less
+ * the moms line.
  */
-export function bankRowVatLines({ treatment, absSek, nature, reversal, vatAmount, reverseChargeKind }: {
+export function bankRowVatLines({ treatment, absSek, nature, reversal, vatAmount, reverseChargeKind, inputVatShare }: {
   treatment: string | null | undefined
   /** The row's gross in SEK: journal lines are always SEK. */
   absSek: number
@@ -637,6 +640,7 @@ export function bankRowVatLines({ treatment, absSek, nature, reversal, vatAmount
   reversal: boolean
   vatAmount?: number
   reverseChargeKind?: ReverseChargeKind | null
+  inputVatShare?: number
 }): VatJournalLine[] {
   if (treatment === 'reverse_charge') {
     if (nature === 'income') return []
@@ -653,10 +657,11 @@ export function bankRowVatLines({ treatment, absSek, nature, reversal, vatAmount
   if (!isRateBearing(treatment)) return []
 
   const rate = getVatRate(treatment)
-  const amount = vatAmount ?? grossVat(absSek, rate)
+  const purchase = nature === 'expense'
+  const share = purchase ? inputVatShare : undefined
+  const amount = inputVatAtShare(vatAmount ?? grossVat(absSek, rate), share)
   if (!(amount > 0)) return []
 
-  const purchase = nature === 'expense'
   const onDebit = purchase !== reversal
   const label = purchase
     ? (reversal ? 'Återföring ingående moms' : 'Ingående moms')
@@ -665,8 +670,22 @@ export function bankRowVatLines({ treatment, absSek, nature, reversal, vatAmount
     account_number: purchase ? resolveAccountRole(PINNED_JURISDICTION, 'input_vat') : getOutputVatAccount(treatment),
     debit_amount: onDebit ? amount : 0,
     credit_amount: onDebit ? 0 : amount,
-    description: vatAmount === undefined ? `${label} ${rate * 100}%` : `${label} (enligt underlag)`,
+    description: (vatAmount === undefined ? `${label} ${rate * 100}%` : `${label} (enligt underlag)`) + inputVatShareText(share),
   }]
+}
+
+/**
+ * A purchase's moms at the share of it that is ingående moms (a template's
+ * input_vat_share: half on a personbil's leasing or hire), in whole öre. The
+ * moms itself when no share below 1 is given.
+ */
+export function inputVatAtShare(vat: number, share: number | undefined): number {
+  return share === undefined || share >= 1 ? vat : roundOre(vat * share)
+}
+
+/** What a moms line booked at part of its moms says after its own text. */
+export function inputVatShareText(share: number | undefined): string {
+  return share === undefined || share >= 1 ? '' : `, ${share * 100} % avdragsgill`
 }
 
 /**
