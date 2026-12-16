@@ -4877,7 +4877,7 @@ const SUPPLIER_INVOICE: Record<string, StructuredErrorEntry> = {
       'The invoice is already in a payment file or a bank payment. Marked auto_debit, it would be paid twice. Cancel that payment first, or let it pay the invoice.',
     remediation: {
       description:
-        'details.reason says what carries the invoice: bank_payment (details.payment_order_id) or payment_file (details.batch_id); race when a payment made in the same instant was refused without being named. Cancel that payment, then set auto_debit; or leave the mark off and let the payment settle the invoice. On a supplier (auto_debit on the supplier), its invoices that a payment carries are skipped; this answer comes only when payments are made in the same instant twice, and then the supplier is saved with the mark but none of its open invoices took it: set auto_debit on them one by one.',
+        'details.reason says what carries the invoice: bank_payment (details.payment_order_id) or payment_file (details.batch_id); race when a payment made in the same instant was refused without being named. Cancel that payment, then set auto_debit; or leave the mark off and let the payment settle the invoice. On a supplier (auto_debit on the supplier), its invoices that a payment carries are skipped; this answer comes only when payments are made in the same instant twice, and then the supplier is saved with the mark but some of its open invoices may not have taken it: set auto_debit on those one by one.',
     },
   },
   SI_APPROVE_UPDATE_FAILED: {
