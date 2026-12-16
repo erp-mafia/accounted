@@ -56,11 +56,13 @@ import { fiscalPeriodForVatYear } from '@/lib/reports/period-dates'
 import { fiscalYearEndMonthIn, fiscalYearEndMonthOn, fiscalYearForDeadlines } from '@/lib/tax/deadline-config'
 import {
   indexVatFilings,
+  vatFilingDeadlineType,
   vatFilingKey,
   vatFilingTaxPeriod,
   type VatFilingRecord,
 } from '@/lib/vat/filing-record'
 import type { VatFilingRecordWithChange } from '@/lib/vat/filed-period-changes'
+import { bookedDeclarationFor, type BookedDeclaration } from '@/lib/tax/skattekonto-declared-periods'
 import { cn, formatAmount, formatDate } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
@@ -599,6 +601,7 @@ function VatStepper({
   bookedVoucher,
   partlySettled,
   filed,
+  booked,
 }: {
   active: number
   onSelect: (step: number) => void
@@ -619,6 +622,8 @@ function VatStepper({
   partlySettled: boolean
   /** The period has a filing record (Skatteverket kvittens or marked by hand). */
   filed: boolean
+  /** No record, but Skatteverket has booked the period's moms on the skattekonto. */
+  booked: boolean
 }) {
   const steps = [
     {
@@ -664,7 +669,7 @@ function VatStepper({
     {
       n: 4,
       label: 'Lämna in',
-      sub: filed ? 'inlämnad' : 'till Skatteverket',
+      sub: filed ? 'inlämnad' : booked ? 'bokförd av Skatteverket' : 'till Skatteverket',
       done: filed,
       warn: false,
     },
@@ -848,11 +853,14 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
   // filed, through the Skatteverket connection or marked by hand. Tagged with
   // the company they were fetched for, because the initial period seed below
   // must read them: a filed period is skipped in favour of the next one.
-  // `changed` holds the filed periods whose books moved after the filing.
+  // `changed` holds the filed periods whose books moved after the filing,
+  // `booked` the momsdeklarationer Skatteverket has booked on the company's
+  // skattekonto, marked as filed here or not.
   const [filings, setFilings] = useState<{
     key: string
     byPeriod: Map<string, VatFilingRecord>
     changed: VatFilingRecordWithChange[]
+    booked: BookedDeclaration[]
   } | null>(null)
   const [filingsRefreshKey, setFilingsRefreshKey] = useState(0)
   // Per-verifikat RC-basis scan, fetched here (not only inside VatChecksCard)
@@ -903,10 +911,11 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
           key: companyKey,
           byPeriod: indexVatFilings(rows),
           changed: rows.filter((row) => row.changed_after_filing),
+          booked: res.ok && Array.isArray(json?.booked) ? json.booked : [],
         })
       })
       .catch(() => {
-        if (!cancelled) setFilings({ key: companyKey, byPeriod: new Map(), changed: [] })
+        if (!cancelled) setFilings({ key: companyKey, byPeriod: new Map(), changed: [], booked: [] })
       })
     return () => {
       cancelled = true
@@ -1048,6 +1057,17 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
   const filingRecord =
     filedByPeriod && periodType
       ? (filedByPeriod.get(vatFilingKey(periodType, year, period)) ?? null)
+      : null
+  // What Skatteverket has booked for it: the label is the deadline's own.
+  const bookedDeclaration =
+    filingsReady && periodType
+      ? bookedDeclarationFor(
+          {
+            tax_deadline_type: vatFilingDeadlineType(periodType),
+            tax_period: vatFilingTaxPeriod(periodType, year, period, fiscalYearEndMonth),
+          },
+          filings.booked,
+        )
       : null
 
   // Earlier periods of the books not on record as filed: a company that
@@ -1584,6 +1604,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
             bookedVoucher={settlement.booked ? formatVoucher(settlement.booked) : null}
             partlySettled={settlement.proposal?.partly_settled === true}
             filed={filingRecord !== null}
+            booked={bookedDeclaration !== null}
           />
 
           {activeStep === 1 && (
@@ -1936,6 +1957,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                         fiscalYearEndMonth={fiscalYearEndMonth}
                         periodLabel={filingPeriodLabel}
                         record={filingRecord}
+                        bookedOn={bookedDeclaration?.booked_on ?? null}
                         canWrite={canWrite}
                         onChanged={() => setFilingsRefreshKey((k) => k + 1)}
                       />

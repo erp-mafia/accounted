@@ -247,6 +247,21 @@ describe('completeDeadline: a moms deadline, the filing record once ticked off',
     expect(findCall('deadlines', 'update')).toEqual([{ is_completed: true, completed_at: '2026-11-13T10:00:00.000Z' }])
   })
 
+  it('is recorded as filed on the day Skatteverket booked it, and never on a day inside its period', async () => {
+    const q3 = moms({ title: 'Momsdeklaration Q3 2026', due_date: '2026-11-12', tax_period: '2026-Q3' })
+    const booked = setup()
+    booked.enqueueMany([{ data: q3 }, { data: settings }, { data: [] }, { data: { ...q3, is_completed: true } }])
+    const outcome = await completeDeadline(booked.ctx, { deadlineId: DEADLINE_ID, isCompleted: true, doneOn: '2026-11-12' }, { dryRun: false })
+    expect(outcome.ok).toBe(true)
+    expect(booked.findCall('deadlines', 'update')).toEqual([{ is_completed: true, completed_at: '2026-11-12T12:00:00.000Z' }])
+
+    const inside = setup()
+    inside.enqueueMany([{ data: q3 }, { data: settings }, { data: [] }])
+    const refused = await completeDeadline(inside.ctx, { deadlineId: DEADLINE_ID, isCompleted: true, doneOn: '2026-09-30' }, { dryRun: false })
+    expect(refused).toMatchObject({ ok: false, code: 'VAT_FILING_DATE_BEFORE_PERIOD_END' })
+    expect(inside.findCall('deadlines', 'update')).toBeUndefined()
+  })
+
   it("places a helårsmoms period on the company's own räkenskapsår", async () => {
     // Räkenskapsår July-June: 2025/2026 ended 2026-06-30, 2026/2027 runs to 2027-06-30.
     const broken = { ...settings, fiscal_year_start_month: 7, moms_period: 'yearly' }

@@ -601,7 +601,7 @@ export default function AttGoraSection({
       things: spec.things,
       // The documents have a one-at-a-time view of their own: the primary opens it at the first one.
       ...stepWords(key, spec.count, key === 'inbox-documents' && spec.href === INKORG_HREF ? `${INKORG_HREF}?${INKORG_FOCUS_QUERY}=${INKORG_FOCUS_FIRST}` : undefined),
-      stepBody: spec.items ? <StepItems kind={spec.items} total={spec.count} href={spec.href} /> : undefined,
+      stepBody: spec.items ? <StepItems kind={spec.items} total={spec.count} href={spec.href} onActed={() => void refetchCounts()} /> : undefined,
       stepEarliestLabel: spec.earliest ? tHem(spec.earliest === 'due' ? 'fact_due' : 'fact_oldest') : undefined,
       extra: spec.category === 'verifikat_missing_document' ? aiActionFor(spec.category, spec.count) : undefined,
       ...more,

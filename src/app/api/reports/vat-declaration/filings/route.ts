@@ -5,6 +5,7 @@ import { MarkVatFilingSchema, VatFilingPeriodSchema } from '@/lib/api/schemas'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { markVatPeriodFiled, unmarkVatPeriodFiled } from '@/lib/vat/filing-record-store'
 import { listVatFilingsWithChanges } from '@/lib/vat/filed-period-changes'
+import { readBookedDeclarations, type BookedDeclaration } from '@/lib/tax/skattekonto-declared-periods'
 
 /**
  * /api/reports/vat-declaration/filings (issues #2746, #2786)
@@ -18,9 +19,12 @@ import { listVatFilingsWithChanges } from '@/lib/vat/filed-period-changes'
  * next period once the last one is filed and to mark filed periods in the
  * picker. Each record carries changed_after_filing: what verifikat posted or
  * corrected since moved in the filed period (lib/vat/filed-period-changes),
- * or null.
+ * or null. Beside the records the list says which momsdeklarationer
+ * Skatteverket has booked on the company's synced skattekonto
+ * (lib/tax/skattekonto-declared-periods): a fact the page shows for a period
+ * nobody has marked, never a filing record.
  *
- *   GET    -> { data: VatFilingRecordWithChange[] }
+ *   GET    -> { data: VatFilingRecordWithChange[], booked: BookedDeclaration[] }
  *   POST   { period_type, year, period, filed_on, reference? } -> { data: VatFilingRecord }
  *   DELETE ?period_type&year&period -> { data: { deadline_id } }
  *
@@ -28,9 +32,17 @@ import { listVatFilingsWithChanges } from '@/lib/vat/filed-period-changes'
  * /api/v1/companies/{companyId}/reports/vat-declaration/filings.
  */
 export const GET = withRouteContext('report.vat_filings.list', async (_request, ctx) => {
-  const { supabase, companyId } = ctx
-  const data = await listVatFilingsWithChanges(supabase, companyId!)
-  return NextResponse.json({ data })
+  const { supabase, companyId, log } = ctx
+  const [data, booked] = await Promise.all([
+    listVatFilingsWithChanges(supabase, companyId!),
+    // An addition to the list, which the page opens its period from: a failed
+    // read answers without it.
+    readBookedDeclarations(supabase, companyId!).catch((err): BookedDeclaration[] => {
+      log.error('booked declarations could not be read off the skattekonto', err as Error)
+      return []
+    }),
+  ])
+  return NextResponse.json({ data, booked: booked.filter((declaration) => declaration.kind === 'vat') })
 })
 
 export const POST = withRouteContext(
