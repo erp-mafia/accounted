@@ -13,6 +13,11 @@ import { refreshSkattekontoProposals } from './skattekonto-proposals'
 import { getSkattekontoReconciliationStatus } from '@/lib/reconciliation/skattekonto-reconciliation'
 import { ensureSkattekontoAccountDerived } from '@/lib/skatteverket/skattekonto-account'
 import {
+  KRONOFOGDEN_ROW_STATUS,
+  isKronofogdenOnlyRow,
+  isKronofogdenOnlyTransaction,
+} from '@/lib/skatteverket/skattekonto-open-rows'
+import {
   SKATTEKONTO_RECONCILIATION_LATEST_KEY,
   type SkattekontoReconciliationLatest,
 } from '@/lib/reconciliation/skattekonto-latest'
@@ -127,6 +132,8 @@ export interface SkattekontoSyncResult {
   upcoming: number
   /** Rows dropped because SKV omitted a field the table requires */
   skipped: number
+  /** Kronofogden-only rows stored (isKronofogdenOnlyTransaction) */
+  kronofogden: number
   /** Saldo at end of sync (mirrors snapshot) */
   saldoSkatteverket: number
   saldoKronofogden: number
@@ -143,6 +150,11 @@ export interface SkattekontoSyncResult {
  * Skipping is deliberate: coalescing to 0 kr would make the row renderable,
  * matchable and bookable with an invented amount. A skipped row returns on a
  * later sync if SKV completes it.
+ *
+ * One kind of row without beloppSkatteverket is complete: a Kronofogden-only
+ * row (an event on Kronofogden's side, isKronofogdenOnlyTransaction in
+ * lib/skatteverket/skattekonto-open-rows.ts). It is stored apart, with its
+ * own status, by storeKronofogdenRows below.
  */
 type IncomingTransaction =
   | SkatteverketBookedTransaction
@@ -257,6 +269,84 @@ function upcomingToRow(companyId: string, tx: SkatteverketUpcomingTransaction): 
     status: 'upcoming',
     source: 'api',
   }
+}
+
+/**
+ * Store the Kronofogden-only rows of a response and return the
+ * transaktionsidentitet of each row the table holds as one. A row whose key
+ * the table already holds on Skatteverket's side is left alone: a booked row
+ * may carry a link, and an answer without its Skatteverket amount must not
+ * turn it into a 0 kr row. A row already stored as one is not written again:
+ * a carried-out event does not change (Skatteverket books a correction as a
+ * row of its own), so a sync writes only the rows it has not seen. Each new
+ * row is written as a literal row: 0 kr at Skatteverket (the column is NOT
+ * NULL and Skatteverket's side did not move), the amount at Kronofogden as
+ * given, keyed on its transaktionsidentitet, which the definition requires.
+ * Runs after the Skatteverket rows are stored and never fails the sync: a row
+ * not stored stays in the skipped-row trace, as before (a database that does
+ * not yet take the status answers 23514).
+ */
+async function storeKronofogdenRows(
+  supabase: SupabaseClient,
+  companyId: string,
+  txs: SkatteverketBookedTransaction[],
+): Promise<Set<number>> {
+  const byKey = new Map<string, SkatteverketBookedTransaction>()
+  for (const tx of txs) {
+    const key = computeDedupKey(tx)
+    if (!byKey.has(key)) byKey.set(key, tx)
+  }
+  const stored = new Set<number>()
+  if (byKey.size === 0) return stored
+  try {
+    const held = new Map<string, string>()
+    for (const keys of chunk([...byKey.keys()], ID_READ_CHUNK)) {
+      const { data, error } = await supabase
+        .from('skattekonto_transactions')
+        .select('dedup_key, status')
+        .eq('company_id', companyId)
+        .in('dedup_key', keys)
+      if (error) throw new Error(error.message)
+      for (const row of (data ?? []) as Array<{ dedup_key: string; status: string }>) held.set(row.dedup_key, row.status)
+    }
+    for (const [key, tx] of byKey) {
+      const status = held.get(key)
+      if (status !== undefined && !isKronofogdenOnlyRow({ status })) continue
+      if (status === undefined) {
+        const { data: inserted, error } = await supabase.from('skattekonto_transactions').upsert(
+          {
+            company_id: companyId,
+            transaktionsidentitet: tx.transaktionsidentitet,
+            dedup_key: key,
+            transaktionsdatum: tx.transaktionsdatum,
+            forfallodatum: null,
+            ranteberakningsdatum: tx.ranteberakningsdatum ?? null,
+            transaktionstext: tx.transaktionstext,
+            belopp_skatteverket: 0,
+            belopp_kronofogden: tx.beloppKronofogden,
+            status: KRONOFOGDEN_ROW_STATUS,
+            source: 'api',
+          },
+          // ON CONFLICT DO NOTHING: a row another sync stored meanwhile, on
+          // either side, is never overwritten by this one.
+          { onConflict: 'company_id,dedup_key', ignoreDuplicates: true },
+        ).select('id')
+        if (error) throw new Error(error.message)
+        // A conflict answers no row: whatever holds the key now, this sync
+        // did not store it, so the row stays in the trace and the next sync
+        // reads what is there.
+        if (!inserted || inserted.length === 0) continue
+      }
+      stored.add(tx.transaktionsidentitet)
+    }
+  } catch (err) {
+    log.warn('kronofogden rows not stored; kept in the skipped-row trace', {
+      companyId,
+      rows: byKey.size - stored.size,
+      message: err instanceof Error ? err.message : String(err),
+    })
+  }
+  return stored
 }
 
 /**
@@ -413,32 +503,33 @@ export async function syncSkattekonto(
 
   const tidigare = transaktioner.tidigareTransaktioner.filter(isUsableTransaction)
   const kommande = transaktioner.kommandeTransaktioner.filter(isUsableTransaction)
+  // Kronofogden-only rows lack beloppSkatteverket but are complete: they are
+  // stored apart (storeKronofogdenRows) instead of skipped.
+  const kronofogdenOnly = transaktioner.tidigareTransaktioner.filter(isKronofogdenOnlyTransaction)
   const currentSkipped = [
     ...transaktioner.tidigareTransaktioner
-      .filter(tx => !isUsableTransaction(tx))
+      .filter(tx => !isUsableTransaction(tx) && !isKronofogdenOnlyTransaction(tx))
       .map(row => ({ status: 'booked' as const, missing: missingRequiredFields(row), row })),
     ...transaktioner.kommandeTransaktioner
       .filter(tx => !isUsableTransaction(tx))
       .map(row => ({ status: 'upcoming' as const, missing: missingRequiredFields(row), row })),
   ]
-  // The count reflects THIS sync's payload in full, independent of the
-  // trace cap below.
-  const skipped = currentSkipped.length
 
   // Merge with the previously retained trace instead of overwriting it: a
   // skipped row that ages out of SKV's ~555-day window would otherwise
   // vanish from every later payload and take its only record with it
   // (BFNAR 2013:2 kap 8 behandlingshistorik). An entry leaves the trace only
-  // when its transaktionsidentitet shows up among the valid rows: the data
+  // when its transaktionsidentitet shows up among the stored rows: the data
   // then lives in skattekonto_transactions itself, which is the better
-  // record.
+  // record. A Kronofogden-only row resolves once storeKronofogdenRows has
+  // stored it, and enters the trace when it could not be stored.
   const previousTrace = await ctx.settings.get<SkattekontoSkippedRowsRecord>(SKIPPED_ROWS_KEY)
   const now = new Date().toISOString()
   const byKey = new Map<string, SkattekontoSkippedRowEntry>()
   for (const entry of previousTrace?.rows ?? []) {
     byKey.set(skippedRowKey(entry.status, entry.row), entry)
   }
-  for (const cur of currentSkipped) {
+  const seen = (cur: Pick<SkattekontoSkippedRowEntry, 'status' | 'missing' | 'row'>) => {
     const key = skippedRowKey(cur.status, cur.row)
     const prior = byKey.get(key)
     byKey.set(key, {
@@ -447,20 +538,23 @@ export async function syncSkattekonto(
       lastSeenAt: now,
     })
   }
+  for (const cur of currentSkipped) seen(cur)
   const resolvedIds = new Set(
-    [...tidigare, ...kommande]
+    [...tidigare, ...kommande, ...kronofogdenOnly]
       .map(tx => tx.transaktionsidentitet)
       .filter((id): id is number => id != null),
   )
-  const allEntries = [...byKey.values()]
   const traceOf = (entries: SkattekontoSkippedRowEntry[]): SkattekontoSkippedRowsRecord => ({
     updatedAt: now,
     truncated: entries.length > MAX_SKIPPED_ROWS_RETAINED || undefined,
     rows: entries.slice(0, MAX_SKIPPED_ROWS_RETAINED),
   })
-  const mergedEntries = allEntries.filter(
-    e => e.row.transaktionsidentitet == null || !resolvedIds.has(e.row.transaktionsidentitet),
-  )
+  const unresolvedEntries = () =>
+    [...byKey.values()].filter(
+      e => e.row.transaktionsidentitet == null || !resolvedIds.has(e.row.transaktionsidentitet),
+    )
+  const allEntries = [...byKey.values()]
+  const mergedEntries = unresolvedEntries()
   const skippedRecord = traceOf(mergedEntries)
   // Written in two steps when an entry resolves: now with every entry, the
   // resolved ones too, and once the upsert has stored their rows without
@@ -468,10 +562,10 @@ export async function syncSkattekonto(
   // resolved row's only record.
   const resolvesEntries = mergedEntries.length !== allEntries.length
   await ctx.settings.set(SKIPPED_ROWS_KEY, resolvesEntries ? traceOf(allEntries) : skippedRecord)
-  if (skipped > 0) {
+  if (currentSkipped.length > 0) {
     log.warn('skipped transaktioner rows missing required fields', {
       companyId: ctx.companyId,
-      skipped,
+      skipped: currentSkipped.length,
       traceTruncated: skippedRecord.truncated === true,
       rows: skippedRecord.rows.map(r => ({
         status: r.status,
@@ -518,7 +612,7 @@ export async function syncSkattekonto(
   // every upcoming row would be announced again and could overwrite a row
   // stored as booked.
   const dedupKeys = allRows.map(r => r.dedup_key)
-  const existingMap = new Map<string, { status: 'booked' | 'upcoming' }>()
+  const existingMap = new Map<string, { status: StoredSkattekontoTransaction['status'] }>()
   for (const keys of chunk(dedupKeys, ID_READ_CHUNK)) {
     const { data: existingRows, error: existingError } = await ctx.supabase
       .from('skattekonto_transactions')
@@ -531,7 +625,7 @@ export async function syncSkattekonto(
     }
     for (const row of existingRows ?? []) {
       existingMap.set(row.dedup_key as string, {
-        status: row.status as 'booked' | 'upcoming',
+        status: row.status as StoredSkattekontoTransaction['status'],
       })
     }
   }
@@ -638,10 +732,15 @@ export async function syncSkattekonto(
   // rows always carry transaktionsidentitet, but a file-imported booked row
   // hash-keys on the same material an id-less kommande row would, so an
   // upcoming row colliding with an existing booked row is dropped rather
-  // than upserted.
-  const safeRows = allRows.filter(
-    r => r.status !== 'upcoming' || existingMap.get(r.dedup_key)?.status !== 'booked',
-  )
+  // than upserted. A Kronofogden-only row is carried out too. The table holds
+  // the same rule at the moment of the write (trigger
+  // keep_carried_out_skattekonto_transactions), so a row an overlapping sync
+  // stores after the read above is kept as well.
+  const safeRows = allRows.filter(r => {
+    if (r.status !== 'upcoming') return true
+    const held = existingMap.get(r.dedup_key)
+    return !held || held.status === 'upcoming'
+  })
 
   if (safeRows.length > 0) {
     const { error } = await ctx.supabase
@@ -656,8 +755,22 @@ export async function syncSkattekonto(
       throw new Error(`Kunde inte spara skattekonto-transaktioner: ${error.message}`)
     }
   }
+  // The Kronofogden-only rows, apart from Skatteverket's (see
+  // storeKronofogdenRows). One that could not be stored is traced and counted
+  // as skipped, as before.
+  const storedKronofogden = await storeKronofogdenRows(ctx.supabase, ctx.companyId, kronofogdenOnly)
+  const unstoredKronofogden = kronofogdenOnly.filter(tx => !storedKronofogden.has(tx.transaktionsidentitet))
+  for (const row of unstoredKronofogden) {
+    resolvedIds.delete(row.transaktionsidentitet)
+    seen({ status: 'booked', missing: missingRequiredFields(row), row })
+  }
   // The rows of the resolved entries are stored: they leave the trace.
-  if (resolvesEntries) await ctx.settings.set(SKIPPED_ROWS_KEY, skippedRecord)
+  if (resolvesEntries || unstoredKronofogden.length > 0) {
+    await ctx.settings.set(SKIPPED_ROWS_KEY, traceOf(unresolvedEntries()))
+  }
+  // The count reflects THIS sync's payload in full, independent of the
+  // trace cap.
+  const skipped = currentSkipped.length + unstoredKronofogden.length
 
   // SKV's kommande list is its whole current forecast, so a stored upcoming
   // row this response no longer carries was withdrawn at Skatteverket (a debit
@@ -813,6 +926,7 @@ export async function syncSkattekonto(
     booked: bookedRows.length,
     upcoming: upcomingRows.length,
     skipped,
+    kronofogden: storedKronofogden.size,
     saldoSkatteverket: saldo.saldoSkatteverket,
     saldoKronofogden: saldo.saldoKronofogden,
     syncedAt: new Date().toISOString(),

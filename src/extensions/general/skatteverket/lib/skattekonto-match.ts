@@ -6,6 +6,7 @@ import { chunk } from '@/lib/utils'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
+import { KRONOFOGDEN_ROW_REFUSAL, isKronofogdenOnlyRow } from '@/lib/skatteverket/skattekonto-open-rows'
 import { SKATTEKONTO_MONTH_NUMBERS } from '@/lib/tax/skattekonto-declared-periods'
 import { findCancelledEntryIds, loadLiveSkattekontoEntries } from '@/lib/skatteverket/skattekonto-cancelled-entries'
 import { fetchLiveLedgerSettlements } from '@/lib/reconciliation/ledger-settlement-store'
@@ -906,6 +907,9 @@ export async function findMatchCandidates(
       'ALREADY_BOOKED',
     )
   }
+  if (isKronofogdenOnlyRow(tx)) {
+    throw new SkattekontoMatchError(KRONOFOGDEN_ROW_REFUSAL, 'INVALID_CANDIDATE')
+  }
 
   const byRow = await findLedgerTwinCandidates(supabase, companyId, [tx], account)
   return { tx, candidates: (byRow.get(tx.id) ?? []).slice(0, 25) }
@@ -1519,6 +1523,9 @@ export async function matchSkattekontoToEntry(
       'Transaktionen är redan kopplad till ett verifikat.',
       'ALREADY_BOOKED',
     )
+  }
+  if (isKronofogdenOnlyRow(tx)) {
+    throw new SkattekontoMatchError(KRONOFOGDEN_ROW_REFUSAL, 'INVALID_CANDIDATE')
   }
 
   // Same gate as bokforSkattekontoTransaction: an ignored row was explicitly

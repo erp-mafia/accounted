@@ -10,7 +10,7 @@ import {
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 import { readSkatteverketConnection, type SkatteverketConnectionState } from '@/lib/skatteverket/connection-state'
 import { loadImportedStornoPairs } from '@/lib/skatteverket/skattekonto-cancelled-entries'
-import { isSkattekontoRowBeforeHistory } from '@/lib/skatteverket/skattekonto-open-rows'
+import { isSkattekontoRowBeforeHistory, whereSkatteverketRow } from '@/lib/skatteverket/skattekonto-open-rows'
 import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
@@ -312,15 +312,18 @@ async function readSnapshot(
   return { saldo: roundOre(saldo), fetchedAt }
 }
 
+/** The company's rows on Skatteverket's side: a Kronofogden-only row moves no saldo here (whereSkatteverketRow). */
 async function fetchRows(supabase: SupabaseClient, companyId: string): Promise<SkattekontoRow[]> {
   return fetchAllRows<SkattekontoRow>(
     ({ from, to }) =>
-      supabase
-        .from('skattekonto_transactions')
-        .select(
-          'id, transaktionsdatum, forfallodatum, transaktionstext, belopp_skatteverket, status, journal_entry_id, suggested_journal_entry_id, is_ignored',
-        )
-        .eq('company_id', companyId)
+      whereSkatteverketRow(
+        supabase
+          .from('skattekonto_transactions')
+          .select(
+            'id, transaktionsdatum, forfallodatum, transaktionstext, belopp_skatteverket, status, journal_entry_id, suggested_journal_entry_id, is_ignored',
+          )
+          .eq('company_id', companyId),
+      )
         .order('transaktionsdatum', { ascending: true })
         .order('id', { ascending: true })
         .range(from, to),

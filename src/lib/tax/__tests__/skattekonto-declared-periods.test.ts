@@ -82,6 +82,13 @@ describe('bookedDeclarations', () => {
     ])
   })
 
+  it("reads Skatteverket's rows only: an event at Kronofogden is no declaration", () => {
+    expect(
+      bookedDeclarations([row('Moms okt 2026', '2026-11-12'), row('Moms okt 2026', '2026-11-20', 0, 'kronofogden')]),
+    ).toEqual([{ kind: 'vat', from: '2026-10', to: '2026-10', booked_on: '2026-11-12', amount: 1000 }])
+    expect(bookedDeclarations([row('Moms okt 2026', '2026-11-20', 0, 'kronofogden')])).toEqual([])
+  })
+
   it('a row still to be booked is not booked', () => {
     expect(bookedDeclarations([row('Moms okt 2026', '2026-11-26', -500, 'upcoming')])).toEqual([])
   })

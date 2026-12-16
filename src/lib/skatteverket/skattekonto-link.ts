@@ -3,6 +3,7 @@ import { dbError } from '@/lib/errors/db-error'
 import { roundOre } from '@/lib/money'
 import { formatCurrency } from '@/lib/utils'
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from './skattekonto-account'
+import { KRONOFOGDEN_ROW_REFUSAL, isKronofogdenOnlyRow } from './skattekonto-open-rows'
 
 /**
  * Link semantics for a skattekonto row (core).
@@ -638,13 +639,17 @@ export async function setSkattekontoRowIgnored(
 ): Promise<{ skattekonto_transaction_id: string; is_ignored: boolean }> {
   const { data: row, error } = await supabase
     .from('skattekonto_transactions')
-    .select('id, journal_entry_id, is_ignored')
+    .select('id, journal_entry_id, is_ignored, status')
     .eq('id', transactionId)
     .eq('company_id', companyId)
-    .maybeSingle<{ id: string; journal_entry_id: string | null; is_ignored: boolean | null }>()
+    .maybeSingle<{ id: string; journal_entry_id: string | null; is_ignored: boolean | null; status: string }>()
   if (error || !row) {
     throw new SkattekontoLinkError('Skattekonto-transaktionen hittades inte.', 'TRANSACTION_NOT_FOUND')
   }
+  // Nothing to ignore: a Kronofogden-only row is on no work list
+  // (skattekonto-open-rows.ts). Every ignore door answers it as a row it does
+  // not hold (404), with the reason.
+  if (isKronofogdenOnlyRow(row)) throw new SkattekontoLinkError(KRONOFOGDEN_ROW_REFUSAL, 'TRANSACTION_NOT_FOUND')
   if (ignored && row.journal_entry_id) {
     throw new SkattekontoLinkError('En kopplad händelse kan inte ignoreras. Koppla bort den först.', 'ALREADY_BOOKED')
   }

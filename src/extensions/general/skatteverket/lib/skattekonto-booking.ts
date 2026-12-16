@@ -11,6 +11,7 @@ import {
   type SkattekontoLedgerAccount,
 } from '@/lib/skatteverket/skattekonto-account'
 import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
+import { KRONOFOGDEN_ROW_REFUSAL, isKronofogdenOnlyRow } from '@/lib/skatteverket/skattekonto-open-rows'
 import { resolvePrimaryBankAccount } from '@/lib/bookkeeping/settlement-account'
 import { createLogger } from '@/lib/logger'
 import { isLockDateRefusal, isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
@@ -1600,6 +1601,12 @@ export async function bokforSkattekontoTransaction(
       'Transaktionen är ignorerad. Återställ den innan du bokför.',
       'ROW_IGNORED',
     )
+  }
+
+  // A Kronofogden-only row is no Skatteverket event: nothing moves on the
+  // skattekonto account, whatever path asks (skattekonto-open-rows.ts).
+  if (isKronofogdenOnlyRow(tx)) {
+    throw new SkattekontoBookingError(KRONOFOGDEN_ROW_REFUSAL, 'NOT_SETTLED')
   }
 
   if (options?.requireSettled && tx.status !== 'booked') {

@@ -30,6 +30,76 @@ import { findOpeningBalanceFloor } from '@/lib/bookkeeping/ledger-balance'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from './skattekonto-account'
 
+/**
+ * A Kronofogden-only row: an event on Kronofogden's side of the skattekonto
+ * that leaves Skatteverket's side untouched, such as "Inbetalt till KFM" or
+ * kostnadsränta charged at Kronofogden. Skatteverket's answer carries an
+ * amount at Kronofogden (beloppKronofogden) and none at Skatteverket
+ * (beloppSkatteverket). The sync stores such a row with this status,
+ * belopp_skatteverket 0 and belopp_kronofogden as given, so the mirror holds
+ * every event Skatteverket reported (its saldoKronofogden is the sum of the
+ * rows' belopp_kronofogden).
+ *
+ * It is no Skatteverket event: nothing to book on the skattekonto account,
+ * match, ignore or reconcile against it. Every reader of Skatteverket's side
+ * reads status 'booked' or 'upcoming' (whereSkatteverketRow when it reads
+ * every status), so the row stays out of the work lists, counts, bookings,
+ * proposals and the reconciliation; a database CHECK keeps it unlinked,
+ * unproposed and unignored (migration 20261216174513). How such an event is
+ * booked waits on an account decision.
+ */
+export const KRONOFOGDEN_ROW_STATUS = 'kronofogden'
+
+/** The statuses of a row on Skatteverket's side: carried out ('booked') or to come ('upcoming'). */
+const SKATTEVERKET_ROW_STATUSES = ['booked', 'upcoming'] as const
+
+/** The fields of a transaktioner row from Skatteverket the reading uses. */
+interface SkattekontoIncomingAmounts {
+  transaktionsidentitet?: number | null
+  transaktionsdatum?: unknown
+  transaktionstext?: unknown
+  beloppSkatteverket?: unknown
+  beloppKronofogden?: unknown
+}
+
+const isAmount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+
+/**
+ * Whether a carried-out row of Skatteverket's answer (tidigareTransaktioner)
+ * is Kronofogden-only (see KRONOFOGDEN_ROW_STATUS): no amount at
+ * Skatteverket, an amount other than 0 at Kronofogden, and the identity,
+ * date and text a stored row needs. A row missing both amounts is not one.
+ */
+export function isKronofogdenOnlyTransaction(tx: SkattekontoIncomingAmounts): boolean {
+  return (
+    tx.transaktionsidentitet != null &&
+    typeof tx.transaktionsdatum === 'string' &&
+    tx.transaktionsdatum.length > 0 &&
+    typeof tx.transaktionstext === 'string' &&
+    tx.transaktionstext.length > 0 &&
+    !isAmount(tx.beloppSkatteverket) &&
+    isAmount(tx.beloppKronofogden) &&
+    tx.beloppKronofogden !== 0
+  )
+}
+
+/** Whether a stored row is Kronofogden-only (see KRONOFOGDEN_ROW_STATUS). */
+export function isKronofogdenOnlyRow(row: { status: string }): boolean {
+  return row.status === KRONOFOGDEN_ROW_STATUS
+}
+
+/** Swedish, shown as is: the refusal when a Kronofogden-only row is asked to be booked, linked or ignored. */
+export const KRONOFOGDEN_ROW_REFUSAL =
+  'Händelsen hör till Kronofogden, inte till Skatteverket, och hanteras inte här.'
+
+/**
+ * A read of skattekonto_transactions narrowed to Skatteverket's side: for a
+ * reader that takes every status, so a Kronofogden-only row never reaches it.
+ */
+export function whereSkatteverketRow<Query>(query: Query): Query {
+  return (query as unknown as { in(column: string, values: readonly string[]): Query }).in('status', SKATTEVERKET_ROW_STATUSES)
+}
+
 /** The fields of a skattekonto_transactions row the reading uses. */
 export interface SkattekontoWorkRow {
   status: string

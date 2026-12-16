@@ -124,6 +124,17 @@ describe('findMatchCandidates', () => {
     })
   })
 
+  it('refuses a Kronofogden-only row: it is no Skatteverket event, so there is no candidate to look for', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: txRow({ status: 'kronofogden', belopp_skatteverket: 0, belopp_kronofogden: 800 }) })
+
+    await expect(findMatchCandidates(supabase as never, COMPANY, TX_ID)).rejects.toMatchObject({
+      code: 'INVALID_CANDIDATE',
+      message: 'Händelsen hör till Kronofogden, inte till Skatteverket, och hanteras inte här.',
+    })
+    expect(supabase.from).toHaveBeenCalledTimes(1)
+  })
+
   it('throws ALREADY_BOOKED when the SKV row is already linked', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: txRow({ journal_entry_id: 'je-existing' }) })
@@ -243,6 +254,17 @@ describe('matchSkattekontoToEntry', () => {
     await expect(
       matchSkattekontoToEntry(supabase as never, COMPANY, TX_ID, 'je-1'),
     ).rejects.toMatchObject({ code: 'ALREADY_BOOKED' })
+  })
+
+  it('refuses to link a Kronofogden-only row before touching the candidate entry', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: txRow({ status: 'kronofogden', belopp_skatteverket: 0, belopp_kronofogden: 800 }) })
+
+    await expect(
+      matchSkattekontoToEntry(supabase as never, COMPANY, TX_ID, 'je-1'),
+    ).rejects.toMatchObject({ code: 'INVALID_CANDIDATE' })
+    expect(supabase.from).toHaveBeenCalledTimes(1)
+    expect(supabase.from).toHaveBeenCalledWith('skattekonto_transactions')
   })
 
   it('throws ROW_IGNORED for an ignored row before touching the candidate entry', async () => {

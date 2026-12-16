@@ -102,7 +102,7 @@ function row(
   transaktionsdatum: string,
   belopp: number,
   overrides: Partial<{
-    status: 'booked' | 'upcoming'
+    status: 'booked' | 'upcoming' | 'kronofogden'
     journal_entry_id: string | null
     suggested_journal_entry_id: string | null
     is_ignored: boolean
@@ -427,6 +427,31 @@ describe('getSkattekontoReconciliationStatus', () => {
     expect(s?.counts.matched).toBe(1)
     expect(s?.unexplained_difference).toBe(0)
     expect(s?.is_reconciled).toBe(false)
+  })
+
+  it('leaves Kronofogden-only rows out: the read asks for Skatteverket\'s rows, and rows fed in anyway change nothing', async () => {
+    const run = async (extra: ReturnType<typeof row>[]) => {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      const E1 = head('E1', '2026-08-01')
+      enqueueBase(enqueue, {
+        saldo: 1000,
+        rows: [row('r1', '2026-08-01', 1000, { journal_entry_id: 'E1' }), ...extra],
+        heads: [E1],
+      })
+      ledger([ledgerLine(E1, 1000)], { cutoff: 1000, before: 0 })
+      const status = await getSkattekontoReconciliationStatus(supabase as never, COMPANY, { today: TODAY })
+      return { status, statusFilter: findCalls('skattekonto_transactions', 'in') }
+    }
+    const without = await run([])
+    // Paid at Kronofogden after the linked event, and kostnadsränta there before it.
+    const withKronofogden = await run([
+      row('r-kfm-paid', '2026-08-05', 0, { status: 'kronofogden', transaktionstext: 'Inbetalt till KFM' }),
+      row('r-kfm-ranta', '2026-07-31', 0, { status: 'kronofogden', transaktionstext: 'Kostnadsränta' }),
+    ])
+
+    expect(without.statusFilter).toEqual([['status', ['booked', 'upcoming']]])
+    expect(without.status?.is_reconciled).toBe(true)
+    expect(withKronofogden.status).toEqual(without.status)
   })
 
   it('marks a stale snapshot and never claims reconciled on one', async () => {

@@ -92,14 +92,16 @@ const VALID_BOOKED_B = {
   beloppKronofogden: 0,
 }
 
-// The observed failure shape: a booked row where SKV omitted the amount.
+// The observed failure shape: a booked row where SKV omitted the amount, at
+// Skatteverket and at Kronofogden alike. (A row with an amount at Kronofogden
+// only is complete and stored: skattekonto-sync-kronofogden-rows.test.ts.)
 const BOOKED_NO_BELOPP = {
   transaktionsidentitet: 9003,
   transaktionsdatum: '2026-07-15',
   ranteberakningsdatum: null,
-  transaktionstext: 'Överföring till Kronofogden',
+  transaktionstext: 'Debiterad preliminärskatt',
   beloppSkatteverket: undefined as unknown as number,
-  beloppKronofogden: -500,
+  beloppKronofogden: null,
 }
 
 const VALID_UPCOMING = {
@@ -182,7 +184,7 @@ describe('syncSkattekonto: rows missing NOT NULL fields', () => {
       },
     )
     const logged = JSON.stringify(warnMock.mock.calls)
-    expect(logged).not.toContain('Överföring till Kronofogden')
+    expect(logged).not.toContain('Debiterad preliminärskatt')
     expect(logged).not.toContain('Preliminär debitering')
 
     const writes = skippedRowsWrites()

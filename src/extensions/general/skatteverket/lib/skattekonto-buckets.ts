@@ -1,5 +1,6 @@
 import type { StoredSkattekontoTransaction } from '../types'
 import { isPastDue } from '@/lib/dates/iso'
+import { isKronofogdenOnlyRow } from '@/lib/skatteverket/skattekonto-open-rows'
 
 export interface SkattekontoBuckets<T extends StoredSkattekontoTransaction> {
   booked: T[]
@@ -22,6 +23,10 @@ export interface SkattekontoBuckets<T extends StoredSkattekontoTransaction> {
  * Ignored rows (is_ignored) leave the work buckets entirely and land in
  * `ignored`, regardless of status: an ignored row is triaged-and-excluded.
  *
+ * A Kronofogden-only row is in no bucket: it is no Skatteverket event
+ * (lib/skatteverket/skattekonto-open-rows.ts). The route never reads one;
+ * this keeps it out of "Förfallna" should a caller pass one.
+ *
  * `today` is an ISO date string ('YYYY-MM-DD'). Lexicographic compare on
  * ISO dates is chronological.
  */
@@ -35,6 +40,7 @@ export function splitTransactions<T extends StoredSkattekontoTransaction>(
   const ignored: T[] = []
 
   for (const row of rows) {
+    if (isKronofogdenOnlyRow(row)) continue
     if (row.is_ignored) {
       ignored.push(row)
       continue

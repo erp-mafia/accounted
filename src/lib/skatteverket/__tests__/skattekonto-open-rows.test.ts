@@ -2,9 +2,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
+  isKronofogdenOnlyRow,
+  isKronofogdenOnlyTransaction,
   isOpenSkattekontoRow,
   isSkattekontoRowBeforeHistory,
   readSkattekontoOpeningDate,
+  whereSkatteverketRow,
   whereSkattekontoRowOpen,
   type SkattekontoWorkRow,
 } from '../skattekonto-open-rows'
@@ -72,6 +75,51 @@ describe('whereSkattekontoRowOpen', () => {
     enqueue({ count: 2 })
     await whereSkattekontoRowOpen(supabase.from('skattekonto_transactions').select('id'), null)
     expect(findCalls('skattekonto_transactions', 'gte')).toEqual([])
+  })
+})
+
+describe('Kronofogden-only rows', () => {
+  const paidAtKfm = {
+    transaktionsidentitet: 9101,
+    transaktionsdatum: '2026-07-20',
+    transaktionstext: 'Inbetalt till KFM',
+    beloppKronofogden: 800,
+  }
+
+  it('reads a carried-out row with an amount at Kronofogden and none at Skatteverket as one', () => {
+    expect(isKronofogdenOnlyTransaction(paidAtKfm)).toBe(true)
+    expect(isKronofogdenOnlyTransaction({ ...paidAtKfm, beloppSkatteverket: null })).toBe(true)
+    expect(isKronofogdenOnlyTransaction({ ...paidAtKfm, transaktionstext: 'Kostnadsränta', beloppKronofogden: -35 })).toBe(true)
+  })
+
+  it('does not read a row with an amount at Skatteverket, or none at Kronofogden, as one', () => {
+    // Handed over to Kronofogden: both sides move, a Skatteverket event.
+    expect(isKronofogdenOnlyTransaction({ ...paidAtKfm, beloppSkatteverket: 800, beloppKronofogden: -800 })).toBe(false)
+    expect(isKronofogdenOnlyTransaction({ ...paidAtKfm, beloppKronofogden: null })).toBe(false)
+    expect(isKronofogdenOnlyTransaction({ ...paidAtKfm, beloppKronofogden: 0 })).toBe(false)
+    expect(isKronofogdenOnlyTransaction({ ...paidAtKfm, beloppKronofogden: Number.NaN })).toBe(false)
+  })
+
+  it('needs the identity, date and text a stored row needs', () => {
+    expect(isKronofogdenOnlyTransaction({ ...paidAtKfm, transaktionsidentitet: null })).toBe(false)
+    expect(isKronofogdenOnlyTransaction({ ...paidAtKfm, transaktionsdatum: undefined })).toBe(false)
+    expect(isKronofogdenOnlyTransaction({ ...paidAtKfm, transaktionstext: '' })).toBe(false)
+  })
+
+  it('is never open work, before the IB or after it', () => {
+    const kfm = row({ status: 'kronofogden' })
+    expect(isKronofogdenOnlyRow(kfm)).toBe(true)
+    expect(isKronofogdenOnlyRow(row())).toBe(false)
+    expect(isOpenSkattekontoRow(kfm, null)).toBe(false)
+    expect(isOpenSkattekontoRow(kfm, IB_DATE)).toBe(false)
+    expect(isSkattekontoRowBeforeHistory({ ...kfm, transaktionsdatum: '2026-08-01' }, IB_DATE)).toBe(false)
+  })
+
+  it('whereSkatteverketRow reads Skatteverket\'s statuses only', async () => {
+    const { supabase, findCalls, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [] })
+    await whereSkatteverketRow(supabase.from('skattekonto_transactions').select('id'))
+    expect(findCalls('skattekonto_transactions', 'in')).toEqual([['status', ['booked', 'upcoming']]])
   })
 })
 

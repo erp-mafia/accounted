@@ -11,6 +11,7 @@ import { tools, isDefaultCatalogTool } from '../server'
 import { RECOMMENDED_WORKFLOW_LOADOUTS } from '../recommended-tools'
 import { TOOL_SCOPE_MAP } from '@/lib/auth/api-keys'
 import { OPERATION_RISK_TIERS } from '@/lib/pending-operations/risk-tiers'
+import { getStructuredError } from '@/lib/errors/get-structured-error'
 
 const tool = tools.find((t) => t.name === 'gnubok_ignore_transaction')!
 
@@ -271,6 +272,21 @@ describe('gnubok_ignore_transaction: a skattekonto item_id (crm#1178)', () => {
       code: 'TX_IGNORE_ALREADY_BOOKED',
       remediation: { tool: 'gnubok_reconcile_unmatch', args: { account_key: 'skattekonto', external_id: SKV_ID } },
     })
+    expect(findCalls('pending_operations', 'insert')).toEqual([])
+  })
+
+  it('refuses a Kronofogden-only row, naming the cause in both languages', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: null })
+    enqueue({ data: { ...SKV_ROW, status: 'kronofogden', belopp_skatteverket: 0 } })
+
+    const refusal = await tool
+      .execute({ transaction_id: SKV_ID }, 'company-1', 'user-1', supabase as never)
+      .then(() => null, (err: unknown) => err)
+    expect(refusal).toMatchObject({ code: 'TRANSACTION_NOT_FOUND' })
+    const structured = getStructuredError(refusal)
+    expect(structured.message_sv).toBe('Händelsen hör till Kronofogden, inte till Skatteverket, och hanteras inte här.')
+    expect(structured.message_en).toMatch(/event at Kronofogden, not at Skatteverket/)
     expect(findCalls('pending_operations', 'insert')).toEqual([])
   })
 

@@ -686,6 +686,41 @@ describe('bokforSkattekontoTransactionsBatch', () => {
     expect(vi.mocked(commitEntry)).not.toHaveBeenCalled()
   })
 
+  it('refuses a Kronofogden-only row before any draft exists, in the batch and the single-row draft path', async () => {
+    // Paid at Kronofogden: 0 kr at Skatteverket, nothing to book on 1630.
+    const kfm = makeSkvRow({ transaktionstext: 'Inbetalt till KFM', status: 'kronofogden', belopp_skatteverket: 0, belopp_kronofogden: 800 })
+
+    const batch = makeSupabase()
+    batch.enqueue({ data: SEED_RULES })
+    batch.enqueue({ data: { entity_type: 'aktiebolag' } })
+    batch.enqueue({ data: kfm })
+    const result = await bokforSkattekontoTransactionsBatch(
+      batch.supabase as unknown as SupabaseClient,
+      'company-1',
+      'user-1',
+      [kfm.id],
+    )
+    expect(result.results[0]).toMatchObject({ id: kfm.id, ok: false, error_code: 'NOT_SETTLED' })
+    expect(result.results[0].error_message).toContain('Kronofogden')
+
+    // The single-row path drafts kommande rows; it must not draft this one.
+    const single = makeSupabase()
+    single.enqueue({ data: kfm })
+    const err = await bokforSkattekontoTransaction(
+      single.supabase as unknown as SupabaseClient,
+      'company-1',
+      'user-1',
+      kfm.id,
+    ).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(SkattekontoBookingError)
+    expect((err as SkattekontoBookingError).message).toBe(
+      'Händelsen hör till Kronofogden, inte till Skatteverket, och hanteras inte här.',
+    )
+    expect(fromCount(single.supabase, 'skattekonto_transactions')).toBe(1)
+    expect(vi.mocked(createDraftEntry)).not.toHaveBeenCalled()
+    expect(vi.mocked(commitEntry)).not.toHaveBeenCalled()
+  })
+
   it('reports ALREADY_BOOKED and never commits when the backlink claim affects 0 rows', async () => {
     const { supabase, enqueue } = makeSupabase()
     const row = makeSkvRow({ transaktionstext: 'Intäktsränta' })
