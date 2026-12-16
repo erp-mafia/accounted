@@ -197,12 +197,23 @@ describe('transport', () => {
 
 describe('verifyCredentials', () => {
   it('proves the three belong together with one token and one read of one order', async () => {
-    fetchMock.mockResolvedValueOnce(token()).mockResolvedValueOnce(list([makeOrder()]))
+    fetchMock.mockResolvedValueOnce(token()).mockResolvedValueOnce(list([makeOrder()])).mockResolvedValueOnce(list([]))
     await expect(verifyCredentials(CREDS)).resolves.toBeUndefined()
     const { url, headers } = requestAt(1)
     expect(url.pathname).toBe('/api/v3/orders')
     expect(url.searchParams.get('per_page')).toBe('1')
     expect(headers['X-Identifier']).toBe(IDENTIFIER)
+    expect(requestAt(2).url.pathname).toBe('/api/v3/payment_methods')
+  })
+
+  it('fails when the integration may read orders but not the payment methods', async () => {
+    fetchMock
+      .mockResolvedValueOnce(token())
+      .mockResolvedValueOnce(list([makeOrder()]))
+      .mockResolvedValueOnce(answer(403, { message: 'Kunden Test Testsson saknar rättighet.' }))
+    const error = await failureOf(verifyCredentials(CREDS))
+    expect(error.failure).toBe('forbidden')
+    expect(error.detail).not.toContain('Testsson')
   })
 
   it("fails when the token is another store's", async () => {

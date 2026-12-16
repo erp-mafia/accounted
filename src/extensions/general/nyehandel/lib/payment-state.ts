@@ -32,7 +32,8 @@ export interface OrderPayment {
  * Nyehandel documents neither the transactions' statuses nor a paid date. What
  * a real store answered for a paid order is a transaction with type 'payment'
  * and status 'COMPLETED', so that, with a positive amount, is a payment, and
- * the day it was created is the day the order was paid. Every other status is
+ * the day it was created is the day the order was paid, once the payments
+ * (and gift cards) cover the order's total. Every other status is
  * "not paid". So is an approved order without a transaction: approving it
  * (approved_at, status approved or deliverable) takes no money.
  *
@@ -47,7 +48,7 @@ export interface OrderPayment {
  * would let a sale be booked that never happened, so every doubt is "not".
  */
 export function orderPayment(
-  order: Pick<NyehandelOrder, 'status' | 'payment_transactions' | 'returns'>,
+  order: Pick<NyehandelOrder, 'status' | 'payment_transactions' | 'returns' | 'total_incl_vat' | 'giftcard_payments_incl_vat'>,
 ): OrderPayment {
   const noMoneyTaken =
     NOT_PAID_STATUSES.has(order.status) || (order.status === 'canceled' && recordedRefunds(order).length === 0)
@@ -55,10 +56,15 @@ export function orderPayment(
     ({ type, status, amount }) =>
       type?.toLowerCase() === 'payment' && status?.toLowerCase() === COMPLETED && amount?.amount > 0,
   )
+  // Paid in full only: a payment of part of the order (a deposit) leaves it
+  // unpaid. Gift cards are part of what the customer paid.
+  const covered = payments.reduce((sum, entry) => sum + entry.amount.amount, 0) + (order.giftcard_payments_incl_vat?.amount ?? 0)
+  const total = order.total_incl_vat?.amount
+  const paidInFull = typeof total === 'number' && covered + 0.01 >= total
   const times = payments.map((entry) => entry.created_at).filter((at): at is string => typeof at === 'string')
   return {
     noMoneyTaken,
-    paid: !noMoneyTaken && payments.length > 0,
+    paid: !noMoneyTaken && payments.length > 0 && paidInFull,
     paidAt: times.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null,
   }
 }
@@ -79,7 +85,7 @@ function isSince(at: string | null, sinceMs: number): boolean {
  * the bank and stays out, like the orders from before it.
  */
 export function hasLateEvent(
-  order: Pick<NyehandelOrder, 'status' | 'payment_transactions' | 'returns' | 'updated_at'>,
+  order: Pick<NyehandelOrder, 'status' | 'payment_transactions' | 'returns' | 'updated_at' | 'total_incl_vat' | 'giftcard_payments_incl_vat'>,
   sinceMs: number,
 ): boolean {
   if (recordedRefunds(order).some((refund) => isSince(refund.refunded_at ?? refund.created_at, sinceMs))) return true

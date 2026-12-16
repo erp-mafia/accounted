@@ -23,6 +23,14 @@ export function amountOf(money: NyehandelMoney | null | undefined): number | nul
   return typeof money?.amount === 'number' && Number.isFinite(money.amount) ? money.amount : null
 }
 
+/** An amount of the order's currency; null when it is not a number or is stated in another currency. */
+function amountIn(money: NyehandelMoney | null | undefined, currency: string): number | null {
+  // Nothing is nothing in any currency.
+  if (amountOf(money) === 0) return 0
+  const iso = typeof money?.currency_iso === 'string' ? money.currency_iso.trim().toUpperCase() : null
+  return iso && iso !== currency ? null : amountOf(money)
+}
+
 function rateOf(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
 }
@@ -45,22 +53,24 @@ const LINE_FALLBACK_NAMES: Record<string, string> = { discount: 'Rabatt', pet: '
  * not the same to the öre. Null when an amount or a rate cannot be read.
  */
 function orderParts(order: NyehandelOrder): OrderPart[] | null {
+  const currency = (order.currency_iso ?? '').trim().toUpperCase()
   const parts: OrderPart[] = []
   for (const item of order.items ?? []) {
-    const net = amountOf(item.total)
+    const net = amountIn(item.total, currency)
     const rate = rateOf(item.vat_rate)
     if (net === null || rate === null) return null
     const name = item.name || LINE_FALLBACK_NAMES[item.type] || item.sku || 'Artikel'
     parts.push({ name, quantity: typeof item.quantity === 'number' ? item.quantity : 1, rate, net, tax: (net * rate) / 100 })
   }
   for (const shipping of order.shipping_by_vat_rate ?? []) {
-    const net = amountOf(shipping.price)
-    const tax = amountOf(shipping.vat)
+    const net = amountIn(shipping.price, currency)
+    const tax = amountIn(shipping.vat, currency)
     const rate = rateOf(shipping.vat_rate)
     if (net === null || tax === null || rate === null) return null
     if (net !== 0 || tax !== 0) parts.push({ name: 'Frakt', quantity: 1, rate, net, tax })
   }
-  const fee = amountOf(order.payment_price) ?? 0
+  const fee = order.payment_price ? amountIn(order.payment_price, currency) : 0
+  if (fee === null) return null
   if (fee !== 0) {
     const rate = rateOf(order.payment_vat_rate)
     if (rate === null) return null
@@ -122,6 +132,8 @@ export function splitOrderVat(order: NyehandelOrder, stated: { total: number; va
     .filter((bucket) => bucket.net !== 0 || bucket.tax !== 0)
     .sort((a, b) => b.rate - a.rate)
   if (breakdown.length === 0) return null
+  // VAT stated on a part at 0 % is figures we do not understand.
+  if (breakdown.some((bucket) => bucket.rate === 0 && bucket.tax !== 0)) return null
   const total = roundOre(stated.total)
   const vat = roundOre(stated.vat)
   const taxLeft = roundOre(vat - sumOre(breakdown.map((bucket) => bucket.tax)))
@@ -131,7 +143,24 @@ export function splitOrderVat(order: NyehandelOrder, stated: { total: number; va
   if (taxLeft !== 0 && carrier.rate === 0) return null
   carrier.tax = roundOre(carrier.tax + taxLeft)
   carrier.net = roundOre(carrier.net + netLeft)
-  return { breakdown, lineItems: parts.map(lineItemOf) }
+  return { breakdown, lineItems: linesAddingUp(parts.map(lineItemOf), total, vat) }
+}
+
+/**
+ * The lines with what rounding each one leaves over put on the largest, so an
+ * invoice made from the order bills its total to the öre.
+ */
+function linesAddingUp(lines: WebshopOrderLineItem[], total: number, vat: number): WebshopOrderLineItem[] {
+  if (lines.length === 0) return lines
+  const taxLeft = roundOre(vat - sumOre(lines.map((line) => line.total_tax)))
+  const netLeft = roundOre(total - vat - sumOre(lines.map((line) => line.total)))
+  if (taxLeft === 0 && netLeft === 0) return lines
+  const largest = lines.reduce((best, line) =>
+    Math.abs(line.total + line.total_tax) > Math.abs(best.total + best.total_tax) ? line : best,
+  )
+  return lines.map((line) =>
+    line === largest ? { ...line, total: roundOre(line.total + netLeft), total_tax: roundOre(line.total_tax + taxLeft) } : line,
+  )
 }
 
 /** The refunded shipping fee over the rates it was charged at, by their share of it; null when none is known. */
@@ -139,8 +168,11 @@ function shippingShares(order: NyehandelOrder, refunded: number): Array<[number,
   const charged: Array<[number, number]> = []
   for (const entry of order.shipping_by_vat_rate ?? []) {
     const rate = rateOf(entry.vat_rate)
-    const gross = (amountOf(entry.price) ?? 0) + (amountOf(entry.vat) ?? 0)
-    if (rate !== null && gross > 0) charged.push([rate, gross])
+    const price = amountOf(entry.price)
+    const tax = amountOf(entry.vat)
+    // One unreadable part makes the split of the whole refund unknown.
+    if (rate === null || price === null || tax === null) return null
+    if (price + tax > 0) charged.push([rate, price + tax])
   }
   const whole = charged.reduce((sum, [, gross]) => sum + gross, 0)
   return charged.length === 0 ? null : charged.map(([rate, gross]) => [rate, (refunded * gross) / whole])

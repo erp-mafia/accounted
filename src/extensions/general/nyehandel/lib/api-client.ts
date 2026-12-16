@@ -170,8 +170,10 @@ async function readList(session: NyehandelSession, path: string, params: Record<
   )
   const body = await jsonBody(response)
   if (!response.ok) {
-    const message = isRecord(body) && typeof body.message === 'string' ? body.message.slice(0, 200) : 'no message'
-    throw new NyehandelApiError(readFailure(response.status), response.status, `${path}: ${message}`)
+    // Only the names of the fields a 422 names: the provider's wording could
+    // quote a customer's data, and it goes to the log.
+    const fields = isRecord(body) && isRecord(body.errors) ? Object.keys(body.errors).slice(0, 5).join(', ') : ''
+    throw new NyehandelApiError(readFailure(response.status), response.status, `${path}: HTTP ${response.status}${fields ? ` (${fields})` : ''}`)
   }
   const unreadable = (what: string) => new NyehandelApiError('unreadable', response.status, `${path}: ${what}`)
   if (!isRecord(body) || !Array.isArray(body.data)) throw unreadable('no data array')
@@ -253,10 +255,12 @@ export async function listPaymentMethods(session: NyehandelSession): Promise<Map
 
 /**
  * Prove that identifier, client id and secret belong together and may read
- * orders: the token proves the credentials and both scopes, one read of one
- * order proves the identifier. Throws a NyehandelApiError that says which.
+ * what a run reads: the token proves the credentials and both scopes, one
+ * read of one order the identifier, and one read of the payment methods the
+ * second right. Throws a NyehandelApiError that says which.
  */
 export async function verifyCredentials(creds: NyehandelCredentials, options: SessionOptions = {}): Promise<void> {
   const session = await openSession(creds, options)
   await readList(session, '/orders', { per_page: '1' })
+  await readList(session, '/payment_methods', { per_page: '1' })
 }

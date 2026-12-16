@@ -26,8 +26,9 @@ export function makePayment(overrides: Partial<NyehandelPaymentTransaction> = {}
   }
 }
 
-/** A paid order of one line at 25 %: 100 + 25 = 125 kr. */
+/** A paid order of one line at 25 %: 100 + 25 = 125 kr. Its payment covers the total it is given. */
 export function makeOrder(overrides: Partial<NyehandelOrder> = {}): NyehandelOrder {
+  const total = overrides.total_incl_vat ?? sek(125)
   return {
     id: 1001,
     number: '#000123',
@@ -54,7 +55,7 @@ export function makeOrder(overrides: Partial<NyehandelOrder> = {}): NyehandelOrd
     payment_vat_rate: null,
     giftcard_payments_incl_vat: sek(0),
     payment_reference: 'ref-1',
-    payment_transactions: [makePayment()],
+    payment_transactions: [makePayment({ amount: total })],
     items: [makeItem()],
     vat: sek(25),
     total_incl_vat: sek(125),

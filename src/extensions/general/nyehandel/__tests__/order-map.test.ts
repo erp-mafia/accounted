@@ -192,6 +192,19 @@ describe('VAT per rate', () => {
     expect(orderRow(order).vat_breakdown).toEqual(row.vat_breakdown)
   })
 
+  it('puts what rounding the lines leaves over on the largest line, so an invoice from the order bills its total', () => {
+    const row = orderRow(
+      makeOrder({
+        items: [25, 12, 6].map((rate, i) => makeItem({ id: 20 + i, vat_rate: rate, total: sek(33.333) })),
+        vat: sek(14.3332),
+        total_incl_vat: sek(114.3322),
+      }),
+    )
+    const sum = (key: 'total' | 'total_tax') => Math.round(row.line_items.reduce((acc, line) => acc + line[key] * 100, 0))
+    expect(sum('total') + sum('total_tax')).toBe(Math.round(row.total * 100))
+    expect(sum('total_tax')).toBe(Math.round(row.total_tax * 100))
+  })
+
   it('keeps a momsfri order in one 0 % bucket', () => {
     const row = orderRow(
       makeOrder({ items: [makeItem({ vat_rate: 0, total: sek(80) })], vat: sek(0), total_incl_vat: sek(80) }),
@@ -212,6 +225,8 @@ describe('VAT per rate', () => {
     ['the total is two öre off', { total_incl_vat: sek(125.02) }],
     ['the VAT belongs to another rate', { total_incl_vat: sek(125), vat: sek(13.39) }],
     ['there are no lines', { items: [] }],
+    ['a line is stated in another currency', { items: [makeItem({ total: { amount: 100, currency_iso: 'EUR' } })] }],
+    ['VAT is stated on a part at 0 %', { items: [makeItem({ vat_rate: 25, total: sek(100) })], shipping_by_vat_rate: [{ vat_rate: 0, price: sek(10), vat: sek(2.5) }], vat: sek(27.5), total_incl_vat: sek(137.5) }],
     ['a rate is not a number', { items: [makeItem({ vat_rate: null as unknown as number })] }],
   ])('stores the order without a split when %s', (_what, overrides) => {
     const { rows, problems } = map(makeOrder(overrides))
@@ -257,6 +272,7 @@ describe('paid or not', () => {
     ['a payment without a status', { payment_transactions: [makePayment({ status: null })] }],
     ['only a refund', { payment_transactions: [makePayment({ type: 'refund' })] }],
     ['only a gift card', { payment_transactions: [makePayment({ type: 'giftcard' })] }],
+    ['a payment of part of the order', { payment_transactions: [makePayment({ amount: sek(50) })] }],
     ['an open order', { status: 'open' }],
     ['an order awaiting payment', { status: 'awaiting-payment' }],
   ])('is unpaid with %s, and still imported', (_what, overrides) => {
