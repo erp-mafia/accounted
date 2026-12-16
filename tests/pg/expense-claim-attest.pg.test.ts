@@ -167,11 +167,15 @@ describe('expense claim attest: the decisions', () => {
     const { userId, companyId } = await seedCompany()
     const claim = await insertClaim(companyId, userId)
     await insertDecision(companyId, claim, userId)
-    expect(
-      await failure(() => withUserContext(userId, (client) => client.query('DELETE FROM public.expense_claims WHERE id = $1', [claim]))),
-    ).toBeNull()
-    const { rows } = await getPool().query('SELECT 1 FROM public.expense_claim_attestations WHERE expense_claim_id = $1', [claim])
-    expect(rows).toEqual([])
+    // withUserContext rolls back at its end, so the trail is read inside it.
+    const seen = await withUserContext(userId, async (client) => {
+      const trail = 'SELECT 1 FROM public.expense_claim_attestations WHERE expense_claim_id = $1'
+      const before = (await client.query(trail, [claim])).rowCount
+      const deleted = (await client.query('DELETE FROM public.expense_claims WHERE id = $1', [claim])).rowCount
+      const after = (await client.query(trail, [claim])).rowCount
+      return { before, deleted, after }
+    })
+    expect(seen).toEqual({ before: 1, deleted: 1, after: 0 })
   })
 })
 
