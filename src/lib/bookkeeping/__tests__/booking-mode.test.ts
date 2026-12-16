@@ -9,6 +9,7 @@ import {
   supplierInvoiceRegistrationDate,
   cashPartialBlockReason,
   cashProRataUnsupportedReason,
+  supplierCashRowsRefusal,
   creditNoteNeedsJournalEntry,
   creditBooksOriginalFirst,
   supplierCreditNoteNeedsJournalEntry,
@@ -241,6 +242,25 @@ describe('cashPartialBlockReason', () => {
     expect(cashPartialBlockReason({ ...base, priorPaidAmount: 0.004 })).toBeNull()
     expect(cashPartialBlockReason({ ...base, priorPaidAmount: null })).toBeNull()
     expect(cashPartialBlockReason({ ...base, priorPaidAmount: undefined })).toBeNull()
+  })
+})
+
+describe('supplierCashRowsRefusal', () => {
+  const refused = { code: 'SI_CASH_NO_ROWS', details: { reason: 'no_rows' } }
+
+  it('refuses a generated cash entry for an invoice with no rows, or rows never read', () => {
+    expect(supplierCashRowsRefusal({ useCashEntry: true, ownLines: false, items: [] })).toEqual(refused)
+    expect(supplierCashRowsRefusal({ useCashEntry: true, ownLines: false, items: null })).toEqual(refused)
+    expect(supplierCashRowsRefusal({ useCashEntry: true, ownLines: false, items: undefined })).toEqual(refused)
+  })
+
+  it('lets an invoice with rows through', () => {
+    expect(supplierCashRowsRefusal({ useCashEntry: true, ownLines: false, items: [{}] })).toBeNull()
+  })
+
+  it('never refuses the person\'s own rows or a 2440 clearing', () => {
+    expect(supplierCashRowsRefusal({ useCashEntry: true, ownLines: true, items: [] })).toBeNull()
+    expect(supplierCashRowsRefusal({ useCashEntry: false, ownLines: false, items: [] })).toBeNull()
   })
 })
 

@@ -235,6 +235,33 @@ export function cashPartialBlockReason(opts: {
 }
 
 /**
+ * Kontantmetoden guard for the GENERATED payment verifikat of a never-booked
+ * supplier invoice that has no rows. That verifikat books the purchase from
+ * the invoice's rows (buildSupplierInvoiceCashLines: a cost line per account,
+ * the ingående moms per rate, the payment account credited with their sum),
+ * so an invoice that holds only a header gives one with no amounts, which the
+ * engine refused only at posting, after the doors had read and planned
+ * everything. No cost account or moms is guessed, as the kontantmetod cut-off
+ * carries no such invoice either (rowlessSupplierInvoices).
+ *
+ * Refused with SI_CASH_NO_ROWS before anything is written. Rows the person
+ * writes for the payment (`ownLines`) book what they say and read none of the
+ * invoice's rows, so they are not refused; an invoice booked at registration
+ * is a 2440 clearing and never reaches this (`useCashEntry` false). One
+ * definition for the bank match plan (planSupplierBankMatch) and the
+ * mark-paid plan (planSupplierSettlement).
+ */
+export function supplierCashRowsRefusal(opts: {
+  useCashEntry: boolean
+  ownLines: boolean
+  items: ReadonlyArray<unknown> | null | undefined
+}): { code: 'SI_CASH_NO_ROWS'; details: { reason: 'no_rows' } } | null {
+  if (!opts.useCashEntry || opts.ownLines) return null
+  if ((opts.items ?? []).length > 0) return null
+  return { code: 'SI_CASH_NO_ROWS', details: { reason: 'no_rows' } }
+}
+
+/**
  * Why the pro-rata kontantmetoden builder cannot split a payment of this
  * never-booked customer invoice, or null when it can.
  *

@@ -1300,7 +1300,8 @@ describe('POST :id/match-supplier-invoice', () => {
               currency: 'SEK',
               exchange_rate: null,
               supplier: { name: 'Acme', supplier_type: 'swedish_business' },
-              items: [],
+              // Its row: under kontantmetoden the payment books it.
+              items: [{ id: 'item-1', account_number: '5410', line_total: amounts.remaining, vat_rate: 0, vat_amount: 0 }],
             },
             error: null,
           },

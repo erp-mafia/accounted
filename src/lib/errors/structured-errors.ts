@@ -2229,6 +2229,19 @@ const MATCH_SI: Record<string, StructuredErrorEntry> = {
     message_en:
       'The cash method cannot auto-book partial payments of an unbooked supplier invoice: the generated entry always books the full invoice. Pay the full amount in one payment or book the payment manually as a journal entry.',
   },
+  // A kontantmetod supplier invoice with no rows (supplierCashRowsRefusal):
+  // its generated payment verifikat would have no amounts.
+  SI_CASH_NO_ROWS: {
+    httpStatus: 409,
+    message_sv:
+      'Leverantörsfakturan saknar rader, så betalningen kan inte bokföras: med kontantmetoden bokförs kostnaden och momsen från fakturans rader när den betalas. Ingenting har bokförts. Bokför betalningen på rätt kostnadskonto, till exempel genom att bokföra banktransaktionen, och koppla sedan fakturan till den verifikationen under Markera betald › Befintlig verifikation.',
+    message_en:
+      "The supplier invoice has no rows, so its payment cannot be booked: under the cash method the cost and the VAT are booked from the invoice's rows when it is paid. Nothing was booked. Book the payment on the right cost account, for example by booking the bank transaction, then link the invoice to that verifikat under Mark as paid › Existing voucher.",
+    remediation: {
+      description:
+        "The invoice holds only a header, typically one imported from another system, and the kontantmetoden payment verifikat is built from its rows: no cost account or moms is guessed. Do not retry. Book the payment as a verifikat of its own with the cost accounts and moms from the invoice's document (for a bank row: categorize it), then link the invoice to that verifikat with POST /supplier-invoices/{id}/link-to-voucher or gnubok_link_supplier_invoice_to_voucher. On the match and mark-paid endpoints, lines you send yourself book what they say and are not refused for this.",
+    },
+  },
   MATCH_SI_AMOUNT_EXCEEDS_REMAINING: {
     httpStatus: 400,
     message_sv:

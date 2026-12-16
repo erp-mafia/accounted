@@ -175,9 +175,10 @@ describe('planSupplierBankMatch', () => {
     registration_journal_entry_id: 'je-registration',
     ...over,
   })
-  // The same invoice never booked: kontantmetoden books it at payment.
+  // The same invoice never booked: kontantmetoden books it at payment, from
+  // its rows.
   const unbooked = (over: Record<string, unknown> = {}) =>
-    booked({ registration_journal_entry_id: null, ...over })
+    booked({ registration_journal_entry_id: null, items: [{ account_number: '5410', line_total: 1000 }], ...over })
   const tx = (amount: number, currency = 'SEK', amount_sek: number | null = null) => ({
     amount,
     currency,
@@ -187,7 +188,8 @@ describe('planSupplierBankMatch', () => {
     invoice: ReturnType<typeof booked>,
     transaction: ReturnType<typeof tx>,
     accountingMethod = 'accrual',
-  ) => planSupplierBankMatch({ invoice, transaction, accountingMethod })
+    ownLines = false,
+  ) => planSupplierBankMatch({ invoice, transaction, accountingMethod, ownLines })
 
   describe('faktureringsmetoden, pure SEK', () => {
     it('an exact payment clears the debt with no fee and no öre line', () => {
@@ -452,5 +454,34 @@ describe('planSupplierBankMatch', () => {
       expect(r.ok).toBe(true)
       if (r.ok) expect(r.plan.booking.kind).toBe('clearing')
     })
+
+    // The cash verifikat books the purchase from the invoice's rows: with
+    // none it had no amounts and the engine refused it only at posting
+    // ("debits (0) != credits (0)"). Refused here, before anything is written.
+    it.each([
+      ['no rows', []],
+      ['rows not read', undefined],
+    ])('refuses a never-booked invoice with %s before anything is booked', (_label, items) => {
+      expect(plan(unbooked({ items, total: 1250, remaining_amount: 1250 }), tx(-1250), 'cash')).toEqual({
+        ok: false,
+        code: 'SI_CASH_NO_ROWS',
+        details: { reason: 'no_rows' },
+      })
+    })
+
+    it('lets the person\'s own rows pay a never-booked invoice without rows', () => {
+      const r = plan(unbooked({ items: [], total: 1250, remaining_amount: 1250 }), tx(-1250), 'cash', true)
+      expect(r).toMatchObject({ ok: true, plan: { newStatus: 'paid', booking: { kind: 'cash' } } })
+    })
+
+    it('clears 2440 for a row-less invoice booked at receipt', () => {
+      const r = plan(booked({ items: [] }), tx(-1000), 'cash')
+      expect(r).toMatchObject({ ok: true, plan: { booking: { kind: 'clearing' } } })
+    })
+  })
+
+  it('never asks for rows under faktureringsmetoden', () => {
+    const r = plan(booked({ items: [] }), tx(-1000))
+    expect(r).toMatchObject({ ok: true, plan: { booking: { kind: 'clearing' } } })
   })
 })

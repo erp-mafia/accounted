@@ -276,7 +276,8 @@ describe('POST /api/supplier-invoices/[id]/mark-paid: duplicate-guard band units
             paid_amount: 0,
             registration_journal_entry_id: null,
             supplier: makeSupplier({ name: 'Leverantör AB' }),
-            items: [],
+            // Kontantmetoden books the invoice's rows at payment.
+            items: [{ id: 'item-1', account_number: '5410', line_total: 1000, vat_rate: 0, vat_amount: 0 }],
           }),
         },
         { data: [{ id: 'si-1' }] },

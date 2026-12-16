@@ -131,7 +131,8 @@ const REGISTERED_INVOICE = {
   paid_amount: 0,
   registration_journal_entry_id: null,
   supplier: { name: 'Leverantoren AB', supplier_type: 'swedish_business' },
-  items: [],
+  // Its row: under kontantmetoden the payment books it.
+  items: [{ id: 'item-1', account_number: '5410', line_total: 1000, vat_rate: 0, vat_amount: 0 }],
 }
 
 beforeEach(async () => {
@@ -568,6 +569,22 @@ describe('POST /api/v1/companies/:companyId/transactions/:id/match-supplier-invo
 
     expect(response.status).toBe(400)
     expect(body.error.code).toBe('SI_FX_RATE_MISSING')
+    expect(mockedReverseEntry).not.toHaveBeenCalled()
+    expect(mockCreateCashEntry).not.toHaveBeenCalled()
+    expect(writes).toEqual([])
+  })
+
+  // The cash builder books the invoice's rows: with none the verifikat had no
+  // amounts and the engine refused it at posting, after the storno.
+  it('refuses a kontantmetoden invoice without rows before reversing the prior categorization', async () => {
+    const { response, body, writes } = await match({
+      transaction: { amount: -1000, journal_entry_id: 'je-categorised' },
+      invoice: { registration_journal_entry_id: null, items: [] },
+      accountingMethod: 'cash',
+    })
+
+    expect(response.status).toBe(409)
+    expect(body.error.code).toBe('SI_CASH_NO_ROWS')
     expect(mockedReverseEntry).not.toHaveBeenCalled()
     expect(mockCreateCashEntry).not.toHaveBeenCalled()
     expect(writes).toEqual([])

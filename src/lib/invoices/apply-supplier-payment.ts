@@ -21,7 +21,7 @@
  */
 import { roundOre, ORE_TOLERANCE, ORE_ROUNDING_SETTLEMENT_MAX } from '@/lib/money'
 import { RESIDUAL_MAX_AMOUNT } from '@/lib/reconciliation/residual'
-import { cashPartialBlockReason } from '@/lib/bookkeeping/booking-mode'
+import { cashPartialBlockReason, supplierCashRowsRefusal } from '@/lib/bookkeeping/booking-mode'
 import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { fxSettlementOutcome } from '@/lib/bookkeeping/fx-settlement'
 import { clearedSek } from '@/lib/bookkeeping/ledger-carried-sek'
@@ -120,6 +120,8 @@ export interface SupplierBankMatchInvoice extends SupplierPaymentTotals {
   exchange_rate?: number | null
   /** Set when 2440 was posted at receipt (faktureringsmetoden). */
   registration_journal_entry_id?: string | null
+  /** The invoice's rows: the kontantmetoden payment books the purchase from them. */
+  items?: ReadonlyArray<unknown> | null
 }
 
 /** The transactions fields planSupplierBankMatch reads. */
@@ -175,6 +177,7 @@ export type SupplierBankMatchRefusalCode =
   | 'SI_FX_RATE_MISSING'
   | 'MATCH_SI_CASH_FX_UNSUPPORTED'
   | 'SI_CASH_PARTIAL_UNSUPPORTED'
+  | 'SI_CASH_NO_ROWS'
 
 export type PlanSupplierBankMatchResult =
   | { ok: true; plan: SupplierBankMatchPlan }
@@ -220,6 +223,12 @@ export function planSupplierBankMatch(args: {
    * bank's charge, booked on 6570, and the rest pays the invoice.
    */
   quotedFeeSek?: number | null
+  /**
+   * The person's own verifikat rows book the payment (the match's edited
+   * lines), so no generator reads the invoice's rows: a kontantmetoden
+   * invoice without rows is not refused for that (supplierCashRowsRefusal).
+   */
+  ownLines?: boolean
 }): PlanSupplierBankMatchResult {
   const { invoice, transaction } = args
   const accountingMethod = args.accountingMethod || 'accrual'
@@ -342,6 +351,12 @@ export function planSupplierBankMatch(args: {
   // kontantmetoden invoice (no registration verifikat) books expense + VAT.
   const invoiceAlreadyBooked = !!invoice.registration_journal_entry_id
   const useCashEntry = !invoiceAlreadyBooked && accountingMethod === 'cash'
+
+  // The kontantmetoden verifikat books the purchase from the invoice's rows:
+  // without any it would have no amounts, and the engine refused it only at
+  // posting. No cost account or moms is guessed.
+  const noRows = supplierCashRowsRefusal({ useCashEntry, ownLines: args.ownLines === true, items: invoice.items })
+  if (noRows) return { ok: false, ...noRows }
 
   // Kontantmetoden books the whole invoice at the payment-date rate, so a
   // PARTIAL payment across rates cannot pin the entry.

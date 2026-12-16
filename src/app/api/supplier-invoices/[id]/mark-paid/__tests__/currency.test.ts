@@ -311,7 +311,8 @@ describe('POST /api/supplier-invoices/[id]/mark-paid: foreign currency (#2955)',
   })
 
   it('kontantmetoden: amount_sek pins the cash entry to the SEK that left the account', async () => {
-    enqueue({ data: usdInvoice({ registration_journal_entry_id: null }) })
+    // Kontantmetoden books the invoice's rows at payment.
+    enqueue({ data: usdInvoice({ registration_journal_entry_id: null, items: [{ id: 'item-1', account_number: '5410', line_total: 37.5, vat_rate: 0, vat_amount: 0 }] }) })
     enqueue({ data: { accounting_method: 'cash' } })
     enqueue({ data: { id: 'pay-1' } })
     enqueue({ data: [{ id: 'si-1' }] })
