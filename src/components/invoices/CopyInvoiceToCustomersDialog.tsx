@@ -66,6 +66,13 @@ export function CopyInvoiceToCustomersDialog({
     [customers, sourceCustomerId],
   )
   const shown = useMemo(() => candidates.filter((customer) => matches(customer, query.trim())), [candidates, query])
+  // What the click sends, in the order the list shows it (so the drafts number
+  // in that order when sent): a pick the refreshed list no longer holds is
+  // neither counted nor sent.
+  const pickedIds = useMemo(
+    () => candidates.filter((customer) => picked.has(customer.id)).map((customer) => customer.id),
+    [candidates, picked],
+  )
   const allShownPicked = shown.length > 0 && shown.every((customer) => picked.has(customer.id))
 
   function toggle(id: string, next: boolean) {
@@ -105,8 +112,7 @@ export function CopyInvoiceToCustomersDialog({
   }
 
   async function create() {
-    // In the order the list shows them, so the drafts number in that order when sent.
-    const ids = candidates.filter((customer) => picked.has(customer.id)).map((customer) => customer.id)
+    const ids = pickedIds
     const created: CopiedInvoiceDraft[] = []
     const failed: FailedInvoiceCopy[] = []
     let stopped: string | null = null
@@ -144,6 +150,9 @@ export function CopyInvoiceToCustomersDialog({
         {t('view_drafts')}
       </ToastAction>
     )
+    // A draft whose VAT the builder explained (as the editor shows it) is named, to be read before it is sent.
+    const warned = created.filter((draft) => (draft.warnings?.length ?? 0) > 0)
+    const warnedNote = warned.length > 0 ? [t('warned_description', { count: warned.length, names: nameList(warned) })] : []
     if (stopped !== null) {
       // A slice may have been made before its answer was lost: the list says
       // what exists, so it is checked before the same customers are picked again.
@@ -151,6 +160,7 @@ export function CopyInvoiceToCustomersDialog({
         ...(created.length > 0 ? [t('stopped_after', { count: created.length })] : []),
         stopped,
         ...(failed.length > 0 ? [failureSentence(failed)] : []),
+        ...warnedNote,
         t('stopped_check'),
       ]
       toast({ title: t('stopped_title'), description: notes.join(' '), variant: 'destructive', action: viewDrafts })
@@ -162,12 +172,7 @@ export function CopyInvoiceToCustomersDialog({
     }
     setPicked(new Set())
     setQuery('')
-    // A draft whose VAT the builder explained (as the editor shows it) is named, to be read before it is sent.
-    const warned = created.filter((draft) => (draft.warnings?.length ?? 0) > 0)
-    const notes = [
-      ...(failed.length > 0 ? [failureSentence(failed)] : []),
-      ...(warned.length > 0 ? [t('warned_description', { count: warned.length, names: nameList(warned) })] : []),
-    ]
+    const notes = [...(failed.length > 0 ? [failureSentence(failed)] : []), ...warnedNote]
     toast({
       title: t('created_title', { count: created.length }),
       description: notes.length > 0 ? notes.join(' ') : t('created_description'),
@@ -178,8 +183,8 @@ export function CopyInvoiceToCustomersDialog({
 
   const confirmLabel = progress
     ? t('creating', { done: progress.done, total: progress.total })
-    : picked.size > 0
-      ? t('confirm', { count: picked.size })
+    : pickedIds.length > 0
+      ? t('confirm', { count: pickedIds.length })
       : t('confirm_none')
 
   return (
@@ -189,7 +194,7 @@ export function CopyInvoiceToCustomersDialog({
       title={t('title')}
       description={t('description')}
       confirmLabel={confirmLabel}
-      confirmDisabled={picked.size === 0}
+      confirmDisabled={pickedIds.length === 0}
       onConfirm={create}
     >
       <div className="space-y-2">
@@ -217,7 +222,7 @@ export function CopyInvoiceToCustomersDialog({
               />
               <label htmlFor="copy-to-customers-all" className="flex flex-1 items-baseline justify-between gap-3">
                 <span>{t('pick_all_shown', { count: shown.length })}</span>
-                <span className="shrink-0 tabular-nums text-muted-foreground">{t('picked_count', { count: picked.size })}</span>
+                <span className="shrink-0 tabular-nums text-muted-foreground">{t('picked_count', { count: pickedIds.length })}</span>
               </label>
             </div>
             <ul className="max-h-72 space-y-1 overflow-y-auto text-[13px]">

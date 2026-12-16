@@ -15,7 +15,8 @@ export const COPY_TO_CUSTOMERS_MAX = 50
 type CopySourceFacts = Pick<
   Invoice,
   'status' | 'document_type' | 'credited_invoice_id' | 'is_self_billed' | 'journal_entry_id' | 'quote_status' | 'is_late_interest_invoice' | 'total'
->
+> &
+  Partial<Pick<Invoice, 'vat_treatment_override' | 'delivery_country'>>
 
 /**
  * Which drafts offer it: an editable invoice draft that is not a credit
@@ -23,6 +24,11 @@ type CopySourceFacts = Pick<
  * customer's late payments), and has no ROT/RUT or grön teknik row (those
  * carry one buyer's personnummer and property). With the rows absent, only
  * the draft itself is judged; the copy checks its rows again.
+ *
+ * Nor a draft that states its own VAT treatment or delivery country
+ * (hasStatedVat): those say where one delivery's goods went or what one
+ * buyer does (export, an intra-EU supply, omvänd byggmoms), which no other
+ * customer's card can confirm.
  */
 export function canCopyInvoiceToCustomers(
   invoice: CopySourceFacts & { items?: ReadonlyArray<{ deduction_type?: string | null }> | null },
@@ -32,8 +38,14 @@ export function canCopyInvoiceToCustomers(
     isEditableInvoiceDraft(invoice) &&
     !isCreditNoteDocument(invoice) &&
     invoice.is_late_interest_invoice !== true &&
+    !hasStatedVat(invoice) &&
     !(invoice.items ?? []).some((item) => !!item.deduction_type)
   )
+}
+
+/** Whether the draft states its own VAT treatment or delivery country (#2906) instead of following its customer. */
+export function hasStatedVat(invoice: Partial<Pick<Invoice, 'vat_treatment_override' | 'delivery_country'>>): boolean {
+  return !!invoice.vat_treatment_override || !!invoice.delivery_country
 }
 
 export interface CopiedInvoiceDraft {

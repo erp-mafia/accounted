@@ -2142,8 +2142,10 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const showPayeePanel = canWrite && (payeeGap || payeeFixFor !== null)
   const isCopyable = canCopyInvoice(invoice)
   // Skapa för fler kunder: the same draft to many customers (a membership
-  // fee). Outside the invoicer's route allowlist, so not offered to it.
-  const canCopyToCustomers = canWrite && !isInvoicer && canCopyInvoiceToCustomers(invoice)
+  // fee). Outside the invoicer's route allowlist, so not offered to it, and
+  // not on a draft whose customer was deleted: its card is what the rows'
+  // VAT rates are compared against.
+  const canCopyToCustomers = canWrite && !isInvoicer && !!invoice.customer_id && canCopyInvoiceToCustomers(invoice)
   // ROT/RUT (fakturamodellen): the customer owes total minus the deduction and
   // the rest is claimed from Skatteverket. Same helper as the PDF and the
   // invoice email so all three surfaces state the same "Att betala".

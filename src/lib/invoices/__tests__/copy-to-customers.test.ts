@@ -110,6 +110,14 @@ describe('canCopyInvoiceToCustomers', () => {
   it('does not offer a draft with a ROT row', () => {
     expect(canCopyInvoiceToCustomers(source({}, [item({ deduction_type: 'rot' })]))).toBe(false)
   })
+
+  it.each([
+    ['an export to a country outside the EU', { vat_treatment_override: 'export', delivery_country: 'NO' }],
+    ['a delivery country alone', { delivery_country: 'DE' }],
+    ['omvänd byggmoms', { vat_treatment_override: 'reverse_charge_domestic' }],
+  ] as const)('does not offer a draft that states %s', (_label, overrides) => {
+    expect(canCopyInvoiceToCustomers(source(overrides as Partial<Invoice>))).toBe(false)
+  })
 })
 
 describe('sameVatDefaults', () => {
@@ -234,14 +242,6 @@ describe('copyInputForCustomer', () => {
     expect(input).toMatchObject({ your_reference: 'Member A contact', invoice_marking: 'A-42' })
   })
 
-  it('carries the source’s own VAT treatment, to be checked against each customer', () => {
-    const input = copyInputForCustomer(
-      source({ vat_treatment_override: 'reverse_charge_domestic' }),
-      FIRST_MEMBER,
-      customer(MEMBER_A),
-    )
-    expect(input).toMatchObject({ vat_treatment: 'reverse_charge_domestic', delivery_country: null })
-  })
 })
 
 describe('copyInvoiceToCustomers', () => {
@@ -273,6 +273,17 @@ describe('copyInvoiceToCustomers', () => {
     const result = await copyInvoiceToCustomers(supabase as never, { ...params, customerIds: [MEMBER_A] })
     expect(result).toMatchObject({ ok: false, code: 'INVOICE_COPY_TO_CUSTOMERS_NOT_A_DRAFT' })
     expect(mockBuild).not.toHaveBeenCalled()
+    expect(findCalls('invoices', 'insert')).toHaveLength(0)
+  })
+
+  it('refuses a draft that states its own VAT treatment, before any customer is read', async () => {
+    // An export draft's 0 % rows to a customer whose goods stay in Sweden
+    // would carry no VAT: the delivery is the source's, not the copy's.
+    enqueue({ data: source({ vat_treatment_override: 'export', delivery_country: 'NO' }) })
+    const result = await copyInvoiceToCustomers(supabase as never, { ...params, customerIds: [MEMBER_A] })
+    expect(result).toEqual({ ok: false, code: 'INVOICE_COPY_TO_CUSTOMERS_STATED_VAT' })
+    expect(mockBuild).not.toHaveBeenCalled()
+    expect(findCalls('customers', 'select')).toHaveLength(0)
     expect(findCalls('invoices', 'insert')).toHaveLength(0)
   })
 

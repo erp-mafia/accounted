@@ -4090,6 +4090,13 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_en:
       'A draft with ROT, RUT or green technology rows is for one buyer and cannot be created for more customers. Create those invoices one at a time.',
   },
+  INVOICE_COPY_TO_CUSTOMERS_STATED_VAT: {
+    httpStatus: 409,
+    message_sv:
+      'Ett utkast med vald momsbehandling eller leveransland gäller en leverans och kan inte skapas för fler kunder. Skapa de fakturorna en i taget.',
+    message_en:
+      'A draft with a chosen VAT treatment or delivery country is for one delivery and cannot be created for more customers. Create those invoices one at a time.',
+  },
   // Files emailed with an invoice after its PDF (crm#1269,
   // lib/invoices/invoice-attachments.ts). They change only on a draft that
   // has never been emailed; afterwards they are part of what the customer

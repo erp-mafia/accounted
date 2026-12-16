@@ -10,6 +10,7 @@ import { resolveInvoicePayeeChoice } from '@/lib/invoices/invoice-payee'
 import { lineVatDefaults, type LineSupplyFacts } from '@/lib/invoices/vat-rules'
 import {
   canCopyInvoiceToCustomers,
+  hasStatedVat,
   type CopiedInvoiceDraft,
   type FailedInvoiceCopy,
 } from '@/lib/invoices/copy-to-customers-rules'
@@ -42,6 +43,10 @@ import type { Customer, Invoice, InvoiceItem } from '@/types'
  * customer would reach a Swedish one without output VAT. The editor moves
  * such rows when the customer is switched (planCustomerSwitchVatSnap); here
  * that customer's invoice is made on its own instead of guessing a rate.
+ * A draft that states its own VAT treatment or delivery country is refused
+ * whole (hasStatedVat): an export, an intra-EU supply or omvänd byggmoms is
+ * a fact of that one delivery or buyer, and copying it would state it for
+ * every customer.
  */
 
 export type CopyInvoiceToCustomersResult =
@@ -88,10 +93,6 @@ export function copyInputForCustomer(
   sourceCustomer: CardFields,
   customer: Pick<Customer, 'id'> & CardFields,
 ): InvoiceWriteInput {
-  const vatOverride =
-    source.vat_treatment_override || source.delivery_country
-      ? { vat_treatment: source.vat_treatment_override ?? null, delivery_country: source.delivery_country ?? null }
-      : {}
   return {
     customer_id: customer.id,
     invoice_date: source.invoice_date,
@@ -107,7 +108,6 @@ export function copyInputForCustomer(
     ...(source.default_dimensions && Object.keys(source.default_dimensions).length > 0
       ? { default_dimensions: source.default_dimensions }
       : {}),
-    ...vatOverride,
     items: [...source.items]
       .sort((a, b) => a.sort_order - b.sort_order)
       .map((item) => ({
@@ -201,6 +201,9 @@ export async function copyInvoiceToCustomers(
 
   if (source.items.some((item) => item.deduction_type)) {
     return { ok: false, code: 'INVOICE_COPY_TO_CUSTOMERS_HAS_DEDUCTION' }
+  }
+  if (hasStatedVat(source)) {
+    return { ok: false, code: 'INVOICE_COPY_TO_CUSTOMERS_STATED_VAT' }
   }
   if (!canCopyInvoiceToCustomers(source)) {
     return { ok: false, code: 'INVOICE_COPY_TO_CUSTOMERS_NOT_A_DRAFT', details: { status: source.status } }
