@@ -2033,6 +2033,27 @@ describe('salary entries: FoU-avdrag (lag 2023:747)', () => {
     assertBalanced(avgifter)
   })
 
+  it('balances when a small avdrag over many bags leaves a negative rounding rest', async () => {
+    const employee = makeEmployee({
+      employee_id: 'dev',
+      gross_salary: 9,
+      avgifter_basis: 9,
+      avgifter_amount: 2.83,
+      line_items: Array.from({ length: 18 }, (_, i) => ({
+        item_type: 'monthly_salary',
+        amount: 0.5,
+        account_number: null,
+        is_net_deduction: false,
+        is_gross_deduction: false,
+        dimensions: { '1': `KS${i}` },
+      })),
+    })
+    await createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', fou([employee], ['dev']))
+    const avgifter = entryByDescription('Arbetsgivaravgifter')
+    expect(linesOn(avgifter, '2731')).toEqual([expect.objectContaining({ credit_amount: 1 })])
+    assertBalanced(avgifter)
+  })
+
   it('books both avdrag with regionalt stöd capped at the ålderspensionsavgift', async () => {
     const employee = makeEmployee({ employee_id: 'ceo', gross_salary: 40000, avgifter_basis: 40000, avgifter_amount: 12568 })
     await createSalaryRunEntries(

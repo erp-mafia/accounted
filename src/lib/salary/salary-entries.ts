@@ -1261,11 +1261,11 @@ function buildAvgifterLines(run: SalaryRunData, desc: string): CreateJournalEntr
           ]
         : []),
     ...fouParts
-      .filter((part) => part.amount > 0)
+      .filter((part) => part.amount !== 0)
       .map((part): CreateJournalEntryLineInput => ({
         account_number: SALARY_ACCOUNTS.AVGIFTER_EXPENSE,
-        debit_amount: 0,
-        credit_amount: part.amount,
+        // A rounding rest can be negative: booked on the debit side, not dropped.
+        ...creditNatural(part.amount),
         line_description: `${desc}: Avdrag FoU`,
         dimensions: part.dimensions,
       })),
