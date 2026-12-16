@@ -126,7 +126,9 @@ describe('POST /upload with a saved mail (.eml)', () => {
     const { status, body, mock } = await upload(content)
 
     expect(status).toBe(200)
-    expect(body.data).toEqual({ inbox_item_id: ITEM, inbox_item_ids: [ITEM], pending_operation_ids: [], nothing_to_file: false })
+    expect(body.data).toEqual({ inbox_item_id: ITEM, inbox_item_ids: [ITEM], pending_operation_ids: [], nothing_to_file: false, truncated: 0 })
+    // One mail, one charge against the company's quota.
+    expect(checkInboxUploadRateLimit).toHaveBeenCalledTimes(1)
     expect(uploadAndExtract).toHaveBeenCalledTimes(1)
     const [, userId, companyId, file, source, meta, matched, options] = vi.mocked(uploadAndExtract).mock.calls[0]
     expect([userId, companyId, file.name, file.type, source, matched]).toEqual([PERSON, COMPANY, 'faktura.pdf', 'application/pdf', 'upload', null])
@@ -166,7 +168,7 @@ describe('POST /upload with a saved mail (.eml)', () => {
     const { status, body, mock } = await upload(eml({ text: '' }))
 
     expect(status).toBe(200)
-    expect(body.data).toEqual({ inbox_item_id: null, inbox_item_ids: [], pending_operation_ids: [], nothing_to_file: true })
+    expect(body.data).toEqual({ inbox_item_id: null, inbox_item_ids: [], pending_operation_ids: [], nothing_to_file: true, truncated: 0 })
     expect(uploadAndExtract).not.toHaveBeenCalled()
     const [row] = mock.payloads('invoice_inbox_items', 'insert') as Array<Record<string, unknown>>
     expect(row).toMatchObject({
@@ -230,7 +232,6 @@ describe('POST /upload with a saved mail (.eml)', () => {
 
   it('answers the day quota with when it takes mail again', async () => {
     vi.mocked(checkInboxUploadRateLimit)
-      .mockResolvedValueOnce({ ok: true })
       .mockResolvedValueOnce({ ok: false, scope: 'day', retryAfterSec: 3600 })
     const mock = db()
     const response = await route.handler(uploadRequest(new File([eml({ text: RECEIPT_TEXT })], 'kvitto.eml', { type: 'message/rfc822' })), ctxFor(mock.supabase))
@@ -240,11 +241,35 @@ describe('POST /upload with a saved mail (.eml)', () => {
     expect(await response.json()).toMatchObject({ error: { code: 'RATE_LIMITED' }, retry_after: 3600 })
   })
 
+  it('says how many parts a mail with too many went unread', async () => {
+    const pdfs = Array.from({ length: 25 }, (_, i) => [
+      '--B',
+      `Content-Type: application/pdf; name="f${i}.pdf"`,
+      'Content-Transfer-Encoding: base64',
+      `Content-Disposition: attachment; filename="f${i}.pdf"`,
+      '',
+      Buffer.from(`%PDF-1.4 faktura ${i}`).toString('base64'),
+    ]).flat()
+    const content = [
+      'From: billing@supplier.example',
+      'Subject: Fakturor',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/mixed; boundary="B"',
+      '',
+      ...pdfs,
+      '--B--',
+      '',
+    ].join('\r\n')
+    const { status, body } = await upload(content)
+
+    expect(status).toBe(200)
+    expect(uploadAndExtract).toHaveBeenCalledTimes(20)
+    expect(body.data).toMatchObject({ nothing_to_file: false, truncated: 5 })
+  })
+
   it('hands the mail back over the minute quota as a 429 the browser waits out', async () => {
-    // The route's own check passes; the mail's own count is over.
-    vi.mocked(checkInboxUploadRateLimit)
-      .mockResolvedValueOnce({ ok: true })
-      .mockResolvedValueOnce({ ok: false, scope: 'minute', retryAfterSec: 12 })
+    // The mail's own count, the only one, is over.
+    vi.mocked(checkInboxUploadRateLimit).mockResolvedValueOnce({ ok: false, scope: 'minute', retryAfterSec: 12 })
     const { status, body } = await upload(eml({ text: RECEIPT_TEXT }))
 
     expect(status).toBe(429)

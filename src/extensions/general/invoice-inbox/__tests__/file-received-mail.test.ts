@@ -505,18 +505,82 @@ describe('fileReceivedMail: a forwarded mail of many parts, per door', () => {
 
   it("counts the forwarded mail's parts against the mail's 20 documents for a mailbox, and records the rest", async () => {
     const { client } = db()
-    await fileReceivedMail(client, input({ mail: mail({ attachments: [forwarded(30)] }) }))
+    const result = await fileReceivedMail(client, input({ mail: mail({ attachments: [forwarded(30)] }) }))
 
-    // The .eml is one of the mail's 20 documents: 19 of its 30 parts are filed.
+    // The .eml's wrapper is no document of its own: 20 of its 30 parts are filed.
     const keys = vi.mocked(uploadAndExtract).mock.calls.map((call) => call[5]?.resendAttachmentId)
-    expect(keys).toEqual(Array.from({ length: 19 }, (_, i) => `fwd-1#${i}`))
+    expect(keys).toEqual(Array.from({ length: 20 }, (_, i) => `fwd-1#${i}`))
     expect(historyEvents('AttachmentsTruncated')).toEqual([
       expect.objectContaining({
         correlationId: KEY,
         actor: { type: 'system', id: 'mailbox-reader' },
-        payload: { total: 30, processed: 19, dropped: 11, forwarded: true },
+        payload: { total: 30, processed: 20, dropped: 10, forwarded: true },
       }),
     ])
+    // The door is told how many parts went unread.
+    expect(result).toMatchObject({ filings: [{ truncated: 10 }] })
+  })
+
+  it('files a forwarded PDF next to 19 direct ones: only parts that become documents count', async () => {
+    const direct = Array.from({ length: 19 }, (_, i) => part({ id: `pdf-${i}`, filename: `f${i}.pdf` }))
+    const { client } = db()
+    const result = await fileReceivedMail(client, input({ mail: mail({ attachments: [...direct, forwarded(1)] }) }))
+
+    const keys = vi.mocked(uploadAndExtract).mock.calls.map((call) => call[5]?.resendAttachmentId)
+    expect(keys).toEqual([...direct.map((d) => d.id), 'fwd-1#0'])
+    expect(historyEvents('AttachmentsTruncated')).toEqual([])
+    expect(result.handedBack === false && result.filings[0]).not.toHaveProperty('truncated')
+  })
+
+  it('classifies a forward whole before the caps: a dropped PDF beside its logo does not turn it into a body-only mail', async () => {
+    const logoForward = [
+      'From: Butiken <no-reply@butik.example>',
+      'Subject: Kvitto',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/mixed; boundary="OUTER"',
+      '',
+      '--OUTER',
+      'Content-Type: multipart/related; boundary="REL"',
+      '',
+      '--REL',
+      'Content-Type: text/html; charset=utf-8',
+      '',
+      `<p>${RECEIPT_TEXT.replace(/\n/g, '<br>')}</p><img src="cid:logo@butik">`,
+      '--REL',
+      'Content-Type: image/png; name="logo.png"',
+      'Content-Transfer-Encoding: base64',
+      'Content-ID: <logo@butik>',
+      'Content-Disposition: inline; filename="logo.png"',
+      '',
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString('base64'),
+      '--REL--',
+      '--OUTER',
+      'Content-Type: application/pdf; name="kvitto.pdf"',
+      'Content-Transfer-Encoding: base64',
+      'Content-Disposition: attachment; filename="kvitto.pdf"',
+      '',
+      Buffer.from('%PDF-1.4 kvitto').toString('base64'),
+      '--OUTER--',
+      '',
+    ].join('\r\n')
+    const fwdB = part({
+      id: 'fwd-b',
+      filename: 'kvitto.eml',
+      contentType: 'message/rfc822',
+      download: vi.fn(async () => ({ filename: 'kvitto.eml', contentType: 'message/rfc822', buffer: new TextEncoder().encode(logoForward).buffer as ArrayBuffer })),
+    })
+    // 18 direct PDFs and the first forward's 2 parts spend the mail's 20 documents before the second forward.
+    const direct = Array.from({ length: 18 }, (_, i) => part({ id: `pdf-${i}`, filename: `f${i}.pdf` }))
+    const fwdA = { ...forwarded(2), id: 'fwd-a' }
+    const { client } = db()
+    const result = await fileReceivedMail(client, input({ mail: mail({ attachments: [...direct, fwdA, fwdB] }) }))
+
+    const keys = vi.mocked(uploadAndExtract).mock.calls.map((call) => call[5]?.resendAttachmentId)
+    // Neither the body of the second forward nor its PDF is filed: the PDF is past the cap and recorded.
+    expect(keys).toEqual([...direct.map((d) => d.id), 'fwd-a#0', 'fwd-a#1'])
+    expect(keys).not.toContain('fwd-b')
+    expect(historyEvents('AttachmentsTruncated')[0]).toMatchObject({ payload: { total: 4, processed: 3, dropped: 1, forwarded: true } })
+    expect(result).toMatchObject({ filings: [{ truncated: 1 }] })
   })
 
   it('leaves the intake address unwrapping a forwarded mail whole, as before', async () => {

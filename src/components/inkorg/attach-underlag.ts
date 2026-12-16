@@ -39,7 +39,10 @@ export type UploadOutcome =
  * never matched to a purchase. `nothingToFile`: the mail held nothing the
  * inbox takes, which the Inkorg says as it does for a mailed one.
  */
-export type SavedMailOutcome = { ok: true; nothingToFile: boolean } | Extract<UploadOutcome, { reason: 'failed' }>
+export type SavedMailOutcome =
+  /** `truncated`: parts the mail's caps left unread (too many in one mail). */
+  | { ok: true; nothingToFile: boolean; truncated: number }
+  | Extract<UploadOutcome, { reason: 'failed' }>
 
 /**
  * Leave a trace when an upload fails, as the Underlag workspace does: a
@@ -167,8 +170,13 @@ export async function uploadSavedMail(
       return fetch(`${INBOX_URL}/upload`, { method: 'POST', body })
     }, pacing)
     if (!res.ok) return await refusedUpload(res, file, locale)
-    const json = (await res.json()) as { data?: { nothing_to_file?: boolean } }
-    return { ok: true, nothingToFile: json.data?.nothing_to_file === true }
+    const json = (await res.json()) as { data?: { nothing_to_file?: boolean; truncated?: number } }
+    const truncated = json.data?.truncated
+    return {
+      ok: true,
+      nothingToFile: json.data?.nothing_to_file === true,
+      truncated: typeof truncated === 'number' && truncated > 0 ? truncated : 0,
+    }
   } catch {
     reportUploadFailure({ status: 0, size: file.size, type: file.type || 'unknown', reason: 'network' })
     return { ok: false, reason: 'failed', message: getErrorMessage(null, { locale }) }

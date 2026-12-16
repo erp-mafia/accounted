@@ -213,6 +213,11 @@ export interface ReceivedMailFiling {
   reason?: string
   /** With rate_limited: when the company's quota takes mail again, as the quota said. */
   retryAfterSec?: number
+  /**
+   * Parts the mail's caps left unread (its own and a forwarded mail's), when
+   * any did; told to every door but the intake address.
+   */
+  truncated?: number
   /** The body underlag (or the one a redelivery found) when the body was filed. */
   inbox_item_id?: string
   results?: ReceivedMailPartResult[]

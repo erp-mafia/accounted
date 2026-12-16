@@ -129,12 +129,15 @@ export function savedMailAnswer(filing: ReceivedMailFiling) {
     // Nothing in the mail the inbox takes: the Inkorg says so the way it
     // does for a mailed one, with the same words.
     nothing_to_file: items.length === 0 && proposals.length === 0,
+    // Parts the mail's caps left unread (too many in one mail).
+    truncated: filing.truncated ?? 0,
   }
 }
 
 /**
  * POST /upload with a saved mail. The size limit is the intake address's for
- * a whole mail; each part then meets the inbox's own (fileReceivedMail).
+ * a whole mail; each part then meets the inbox's own (fileReceivedMail). The
+ * quota is charged once, by fileReceivedMail, as for any mail.
  */
 export async function answerSavedMailUpload(ctx: ExtensionContext, file: File): Promise<NextResponse> {
   const megabytes = MAX_RAW_EMAIL_BYTES / 1024 / 1024
