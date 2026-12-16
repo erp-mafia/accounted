@@ -47,6 +47,7 @@ import { addDaysIso, stockholmWallTimeToUtc, todayIsoStockholm } from '@/lib/dat
 import { recordArrival } from '@/lib/intake/arrivals'
 import {
   FILE_RECEIVED_MAIL_SERVICE,
+  MAILBOX_READER_ACTOR,
   RECEIVED_MAIL_FROM_EML_SERVICE,
   receivedMailKeyProblem,
   type ReceivedMailDoor,
@@ -81,8 +82,8 @@ import { canonicalOrigin } from './search-service'
 /** The mailbox door, on every row a read mail becomes (lib/intake/received-mail.ts). */
 export const MAILBOX_READER_DOOR: ReceivedMailDoor = {
   arrivalSource: 'mailbox',
-  fetchedBy: { type: 'cron', label: 'mailbox-reader' },
-  historyActor: { type: 'system', id: 'mailbox-reader' },
+  fetchedBy: MAILBOX_READER_ACTOR,
+  historyActor: { type: 'system', id: MAILBOX_READER_ACTOR.label },
 }
 
 /** Messages one `messages` call asks for: a page Connect copies quickly. */
@@ -478,9 +479,13 @@ async function readMailbox(read: MailboxRead): Promise<string | null> {
   // The running state, written with every record.
   let failures = { ...mailbox.failures }
   let newestFiledAt = mailbox.newestFiledAt
+  // The mails of the held answer this reader already filed or gave up: a
+  // mail the hunt met first keeps the hunt's arrival, so this is how a
+  // re-read of the same answer knows not to file it again.
+  let pageFiled = [...mailbox.pageFiled]
   const fail = (code: string, nextReadAt: number | null = null, onlyForGrant?: string) =>
-    recordReadFailure(service, connection, { code, now: now(), nextReadAt, failures, newestFiledAt, onlyForGrant })
-  const wait = (nextReadAt: number | null) => recordReadWait(service, connection, { nextReadAt, failures, newestFiledAt })
+    recordReadFailure(service, connection, { code, now: now(), nextReadAt, failures, newestFiledAt, pageFiled, onlyForGrant })
+  const wait = (nextReadAt: number | null) => recordReadWait(service, connection, { nextReadAt, failures, newestFiledAt, pageFiled })
 
   let token = await read.accessToken(service, connection, {})
   if (!token) {
@@ -561,10 +566,14 @@ async function readMailbox(read: MailboxRead): Promise<string | null> {
     })
     const chosen = fresh.filter((message) => isBusinessDocumentMail(message.envelope, connection.email_address))
     summary.chosen += chosen.length
-    // What the door already handled is left out: no download, no second event.
+    // What the reader already handled is left out: no download, no second event.
     const handled = await handledMessageIds(service, companyId, chosen.map((message) => message.id))
-    const toFile = chosen.filter((message) => !handled.has(message.id))
+    const filedBefore = new Set(pageFiled)
+    const toFile = chosen.filter((message) => !handled.has(message.id) && !filedBefore.has(message.id))
     summary.alreadyHandled += chosen.length - toFile.length
+    // Kept for this answer only: what it still holds of the earlier record, and what is filed now.
+    const pageIds = new Set(page.messages.map((message) => message.id))
+    const filedNow = pageFiled.filter((id) => pageIds.has(id))
 
     // The share of the Inkorg quota this page may use, leaving the reserve.
     let quotaRoom = Infinity
@@ -604,6 +613,7 @@ async function readMailbox(read: MailboxRead): Promise<string | null> {
       const filing = await fileMessage(read, message)
       if (filing.kind === 'filed') {
         summary.filed += 1
+        filedNow.push(message.id)
         newestFiledAt = later(newestFiledAt, message.receivedAt)
         continue
       }
@@ -623,6 +633,7 @@ async function readMailbox(read: MailboxRead): Promise<string | null> {
       if (attempts >= MAX_ATTEMPTS && (await recordNotFiled(read, message, filing.code, attempts))) {
         // Recorded once (an arrival the Inkorg shows) and passed.
         summary.givenUp += 1
+        filedNow.push(message.id)
         continue
       }
       nextFailures[message.id] = attempts
@@ -630,6 +641,7 @@ async function readMailbox(read: MailboxRead): Promise<string | null> {
       error ??= { code: filing.code, nextReadAt: null }
     }
     failures = nextFailures
+    pageFiled = filedNow
 
     // Every message of the answer, chosen or not: Connect deletes its copies.
     await acknowledge(read, page.messages.map((message) => message.id))
@@ -646,6 +658,7 @@ async function readMailbox(read: MailboxRead): Promise<string | null> {
     }
     await saveReadPosition(service, connection, { cursor: page.nextCursor, now: now(), newestFiledAt })
     failures = {}
+    pageFiled = []
     cursor = page.nextCursor
     since = null
     if (!page.more) break

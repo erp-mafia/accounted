@@ -9,7 +9,11 @@
  * there is no RLS on this path, so every statement names the company.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { listActiveConnections, type MailConnectionRow } from './connections'
+import { MAILBOX_READER_ACTOR } from '@/lib/intake/received-mail'
+import { createLogger } from '@/lib/logger'
+import { findConnectionOwner, listActiveConnections, type MailConnectionRow } from './connections'
+
+const log = createLogger('mail-reader-state')
 
 /** A mailbox the reader may read: a usable Gmail grant whose owner consented, and where the reader is in it. */
 export interface ReadableMailbox {
@@ -24,6 +28,8 @@ export interface ReadableMailbox {
   failures: Record<string, number>
   /** When the provider received the newest mail the reader filed from this mailbox. */
   newestFiledAt: string | null
+  /** The mails of the held answer the reader already filed: not filed again when it is read again. */
+  pageFiled: string[]
 }
 
 /** The stored failures, as counts by message id; anything else reads as none. */
@@ -51,7 +57,7 @@ export async function listReadableMailboxes(service: SupabaseClient, companyId: 
   const { data, error } = await service
     .from('mail_connections')
     .select(
-      'id, reader_consented_at, reader_cursor, reader_last_read_at, reader_last_attempt_at, reader_next_read_at, reader_failures, reader_newest_filed_at',
+      'id, reader_consented_at, reader_cursor, reader_last_read_at, reader_last_attempt_at, reader_next_read_at, reader_failures, reader_newest_filed_at, reader_page_filed',
     )
     .eq('company_id', companyId)
     .in(
@@ -70,6 +76,7 @@ export async function listReadableMailboxes(service: SupabaseClient, companyId: 
       reader_next_read_at: string | null
       reader_failures: unknown
       reader_newest_filed_at: string | null
+      reader_page_filed: string[] | null
     }>).map((row) => [row.id, row]),
   )
   return connections.flatMap((connection) => {
@@ -84,6 +91,7 @@ export async function listReadableMailboxes(service: SupabaseClient, companyId: 
         nextReadAt: state.reader_next_read_at,
         failures: failuresOf(state.reader_failures),
         newestFiledAt: state.reader_newest_filed_at,
+        pageFiled: Array.isArray(state.reader_page_filed) ? state.reader_page_filed : [],
       },
     ]
   })
@@ -154,6 +162,7 @@ export async function saveReadPosition(
       reader_next_read_at: null,
       reader_failures: {},
       reader_newest_filed_at: position.newestFiledAt,
+      reader_page_filed: [],
     })
     .eq('id', connection.id)
     .eq('company_id', connection.company_id)
@@ -188,6 +197,7 @@ export async function recordReadFailure(
     nextReadAt: number | null
     failures: Record<string, number>
     newestFiledAt: string | null
+    pageFiled: string[]
     onlyForGrant?: string
   },
 ): Promise<void> {
@@ -199,6 +209,7 @@ export async function recordReadFailure(
       reader_next_read_at: failure.nextReadAt ? new Date(failure.nextReadAt).toISOString() : null,
       reader_failures: failure.failures,
       reader_newest_filed_at: failure.newestFiledAt,
+      reader_page_filed: failure.pageFiled,
     })
     .eq('id', connection.id)
     .eq('company_id', connection.company_id)
@@ -215,7 +226,7 @@ export async function recordReadFailure(
 export async function recordReadWait(
   service: SupabaseClient,
   connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
-  wait: { nextReadAt: number | null; failures: Record<string, number>; newestFiledAt: string | null },
+  wait: { nextReadAt: number | null; failures: Record<string, number>; newestFiledAt: string | null; pageFiled: string[] },
 ): Promise<void> {
   const { error } = await service
     .from('mail_connections')
@@ -223,6 +234,7 @@ export async function recordReadWait(
       reader_next_read_at: wait.nextReadAt ? new Date(wait.nextReadAt).toISOString() : null,
       reader_failures: wait.failures,
       reader_newest_filed_at: wait.newestFiledAt,
+      reader_page_filed: wait.pageFiled,
     })
     .eq('id', connection.id)
     .eq('company_id', connection.company_id)
@@ -230,22 +242,126 @@ export async function recordReadWait(
 }
 
 /**
- * The messages among `ids` the mailbox door already handled for the company:
- * an arrival (source 'mailbox', source_ref the provider's message id) is
- * recorded for every mail fileReceivedMail filed or recorded, for one the
- * reader gave up on, and for one the receipt hunt took from the same mailbox
- * (one arrival per message, lib/intake/received-mail.ts). One query a page.
+ * The messages among `ids` the reader already handled for the company: the
+ * arrival (source 'mailbox', source_ref the provider's message id) the
+ * reader recorded, by filing the whole mail through fileReceivedMail or by
+ * giving it up. The receipt hunt records an arrival in the same place for a
+ * mail it took one attachment of (and never the body), so a hunt's arrival
+ * does not count: the reader files the whole mail, and the attachment the
+ * hunt already holds joins it by content (uploadAndExtract's duplicate
+ * check). The arrival keeps the first door's fetched_by, so a mail the hunt
+ * met first is told by the reader's own record of the held answer instead
+ * (ReadableMailbox.pageFiled). One query a page.
  */
 export async function handledMessageIds(service: SupabaseClient, companyId: string, ids: string[]): Promise<Set<string>> {
   if (ids.length === 0) return new Set()
   const { data, error } = await service
     .from('arrivals')
-    .select('source_ref')
+    .select('source_ref, fetched_by')
     .eq('company_id', companyId)
     .eq('source', 'mailbox')
     .in('source_ref', ids)
   if (error) throw new Error(`mail reader arrivals read failed: ${error.message}`)
-  return new Set(((data ?? []) as Array<{ source_ref: string }>).map((row) => row.source_ref))
+  const handled = new Set<string>()
+  for (const row of (data ?? []) as Array<{ source_ref: string; fetched_by: { label?: unknown } | null }>) {
+    if (row.fetched_by?.label === MAILBOX_READER_ACTOR.label) handled.add(row.source_ref)
+  }
+  return handled
+}
+
+/** What the mailbox panel shows of the reader for one mailbox. */
+export interface MailReaderStatus {
+  consentedAt: string | null
+  lastReadAt: string | null
+  lastErrorCode: string | null
+  nextReadAt: string | null
+}
+
+/**
+ * The reader's state of the company's mailboxes, by connection id, for the
+ * mailbox panel. Read only while the company's mail_reader switch is on: the
+ * columns come with migration 20261216204400, and a page whose switch is off
+ * reads exactly what it read before.
+ */
+export async function readerStatusOf(
+  service: SupabaseClient,
+  companyId: string,
+  ids: string[],
+): Promise<Map<string, MailReaderStatus>> {
+  if (ids.length === 0) return new Map()
+  const { data, error } = await service
+    .from('mail_connections')
+    .select('id, reader_consented_at, reader_last_read_at, reader_last_error_code, reader_next_read_at')
+    .eq('company_id', companyId)
+    .in('id', ids)
+  if (error) throw new Error(`mail reader status read failed: ${error.message}`)
+  return new Map(
+    ((data ?? []) as Array<{
+      id: string
+      reader_consented_at: string | null
+      reader_last_read_at: string | null
+      reader_last_error_code: string | null
+      reader_next_read_at: string | null
+    }>).map((row) => [
+      row.id,
+      {
+        consentedAt: row.reader_consented_at,
+        lastReadAt: row.reader_last_read_at,
+        lastErrorCode: row.reader_last_error_code,
+        nextReadAt: row.reader_next_read_at,
+      },
+    ]),
+  )
+}
+
+export type ReaderConsentResult = 'ok' | 'not_found' | 'not_owner'
+
+/**
+ * The consent to scheduled reading of one mailbox, given or taken back. Only
+ * the person who connected the mailbox decides it (connected_by), within the
+ * company it belongs to. Taking it back stops the next run from reading the
+ * mailbox; giving it starts the reading from where it left off. Recorded in
+ * the audit log, safe columns only, like connecting and disconnecting.
+ */
+export async function setReaderConsent(
+  service: SupabaseClient,
+  params: { companyId: string; connectionId: string; userId: string; on: boolean; now: number },
+): Promise<ReaderConsentResult> {
+  const owner = await findConnectionOwner(service, params.companyId, params.connectionId)
+  if (!owner) return 'not_found'
+  if (owner.connectedBy !== params.userId) return 'not_owner'
+  const at = params.on ? new Date(params.now).toISOString() : null
+  const { data, error } = await service
+    .from('mail_connections')
+    .update({ reader_consented_at: at })
+    .eq('id', params.connectionId)
+    .eq('company_id', params.companyId)
+    .eq('connected_by', params.userId)
+    .select('email_address')
+  if (error) throw new Error(`mail reader consent write failed: ${error.message}`)
+  const row = ((data ?? []) as Array<{ email_address: string }>)[0]
+  if (!row) return 'not_found'
+  const { error: auditError } = await service.from('audit_log').insert({
+    user_id: params.userId,
+    company_id: params.companyId,
+    action: 'UPDATE',
+    table_name: 'mail_connections',
+    record_id: params.connectionId,
+    description: params.on
+      ? `Automatisk läsning påslagen: ${row.email_address}`
+      : `Automatisk läsning avslagen: ${row.email_address}`,
+    old_state: null,
+    new_state: { reader_consented_at: at },
+  })
+  if (auditError) {
+    // The choice stands either way: a missing note is said loudly rather
+    // than undoing what the person just decided.
+    log.error('mail reader consent changed but the audit entry failed to write', {
+      companyId: params.companyId,
+      error: auditError.message,
+    })
+  }
+  return 'ok'
 }
 
 /** The user a mail door files as: the company's owner (lib/intake/received-mail.ts, ReceivedMailTarget). */

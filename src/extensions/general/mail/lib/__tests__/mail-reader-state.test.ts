@@ -7,14 +7,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
-vi.mock('../connections', () => ({ listActiveConnections: vi.fn() }))
+vi.mock('../connections', () => ({ listActiveConnections: vi.fn(), findConnectionOwner: vi.fn() }))
 
-import { listActiveConnections, type MailConnectionRow } from '../connections'
+import { findConnectionOwner, listActiveConnections, type MailConnectionRow } from '../connections'
 import {
   claimMailbox,
   handledMessageIds,
   listReadableMailboxes,
+  readerStatusOf,
   recordReadFailure,
+  setReaderConsent,
 } from '../mail-reader-state'
 
 const COMPANY = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
@@ -32,7 +34,7 @@ function client(answer: (call: Call) => { data: unknown; error: unknown }) {
       const call: Call = { table, ops: [] }
       calls.push(call)
       const chain: Record<string, unknown> = {}
-      for (const op of ['select', 'update', 'eq', 'in', 'not', 'lte']) {
+      for (const op of ['select', 'update', 'insert', 'eq', 'in', 'not', 'lte']) {
         chain[op] = (...args: unknown[]) => {
           call.ops.push([op, ...args])
           return chain
@@ -115,17 +117,24 @@ describe('claimMailbox', () => {
 })
 
 describe('handledMessageIds', () => {
-  it('finds the mailbox door\'s arrivals of the company among the ids, in one query', async () => {
-    const { supabase, calls } = client(() => ({ data: [{ source_ref: 'g2' }], error: null }))
-    await expect(handledMessageIds(supabase, COMPANY, ['g1', 'g2'])).resolves.toEqual(new Set(['g2']))
+  it('counts only the reader\'s own arrivals of the company among the ids, in one query', async () => {
+    const { supabase, calls } = client(() => ({
+      data: [
+        { source_ref: 'g2', fetched_by: { type: 'cron', label: 'mailbox-reader' } },
+        // The receipt hunt took one attachment of g3 and never its body: the reader still files the mail.
+        { source_ref: 'g3', fetched_by: { type: 'system', label: 'receipt-hunt' } },
+      ],
+      error: null,
+    }))
+    await expect(handledMessageIds(supabase, COMPANY, ['g1', 'g2', 'g3'])).resolves.toEqual(new Set(['g2']))
     expect(calls).toHaveLength(1)
     expect(calls[0]).toEqual({
       table: 'arrivals',
       ops: [
-        ['select', 'source_ref'],
+        ['select', 'source_ref, fetched_by'],
         ['eq', 'company_id', COMPANY],
         ['eq', 'source', 'mailbox'],
-        ['in', 'source_ref', ['g1', 'g2']],
+        ['in', 'source_ref', ['g1', 'g2', 'g3']],
       ],
     })
   })
@@ -163,5 +172,50 @@ describe('recordReadFailure', () => {
       ['eq', 'company_id', COMPANY],
       ['eq', 'encrypted_refresh_token', 'enc-m1'],
     ])
+  })
+})
+
+describe('readerStatusOf', () => {
+  it('reads the reader\'s state of the company\'s mailboxes by id', async () => {
+    const { supabase, calls } = client(() => ({
+      data: [{ id: 'm1', reader_consented_at: '2026-12-01T10:00:00Z', reader_last_read_at: '2026-12-16T11:45:00Z', reader_last_error_code: null, reader_next_read_at: null }],
+      error: null,
+    }))
+    const status = await readerStatusOf(supabase, COMPANY, ['m1'])
+    expect(status.get('m1')).toEqual({ consentedAt: '2026-12-01T10:00:00Z', lastReadAt: '2026-12-16T11:45:00Z', lastErrorCode: null, nextReadAt: null })
+    expect(calls[0].ops).toEqual(expect.arrayContaining([['eq', 'company_id', COMPANY], ['in', 'id', ['m1']]]))
+  })
+})
+
+describe('setReaderConsent', () => {
+  const NOW = Date.parse('2026-12-16T12:00:00Z')
+
+  it('lets the person who connected the mailbox give the consent, in the company, and notes it in the audit log', async () => {
+    vi.mocked(findConnectionOwner).mockResolvedValue({ connectedBy: 'user-1' })
+    const { supabase, calls } = client((call) => ({ data: call.table === 'mail_connections' ? [{ email_address: 'a@b.example' }] : null, error: null }))
+    await expect(setReaderConsent(supabase, { companyId: COMPANY, connectionId: 'm1', userId: 'user-1', on: true, now: NOW })).resolves.toBe('ok')
+    expect(calls[0].ops).toEqual([
+      ['update', { reader_consented_at: '2026-12-16T12:00:00.000Z' }],
+      ['eq', 'id', 'm1'],
+      ['eq', 'company_id', COMPANY],
+      ['eq', 'connected_by', 'user-1'],
+      ['select', 'email_address'],
+    ])
+    expect(calls[1].table).toBe('audit_log')
+  })
+
+  it('takes the consent back by clearing it', async () => {
+    vi.mocked(findConnectionOwner).mockResolvedValue({ connectedBy: 'user-1' })
+    const { supabase, calls } = client((call) => ({ data: call.table === 'mail_connections' ? [{ email_address: 'a@b.example' }] : null, error: null }))
+    await setReaderConsent(supabase, { companyId: COMPANY, connectionId: 'm1', userId: 'user-1', on: false, now: NOW })
+    expect(calls[0].ops[0]).toEqual(['update', { reader_consented_at: null }])
+  })
+
+  it('refuses anyone but the person who connected it, and a mailbox the company does not have, writing nothing', async () => {
+    vi.mocked(findConnectionOwner).mockResolvedValueOnce({ connectedBy: 'user-2' }).mockResolvedValueOnce(null)
+    const { supabase, calls } = client(() => ({ data: [], error: null }))
+    await expect(setReaderConsent(supabase, { companyId: COMPANY, connectionId: 'm1', userId: 'user-1', on: true, now: NOW })).resolves.toBe('not_owner')
+    await expect(setReaderConsent(supabase, { companyId: COMPANY, connectionId: 'm9', userId: 'user-1', on: true, now: NOW })).resolves.toBe('not_found')
+    expect(calls).toEqual([])
   })
 })

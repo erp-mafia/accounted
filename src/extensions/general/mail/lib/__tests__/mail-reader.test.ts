@@ -89,6 +89,7 @@ function mailbox(id: string = MAILBOX_A, over: Partial<ReadableMailbox> = {}): R
     nextReadAt: null,
     failures: {},
     newestFiledAt: null,
+    pageFiled: [],
     ...over,
   }
 }
@@ -332,6 +333,39 @@ describe('a read', () => {
   })
 })
 
+describe('a mail the receipt hunt met first', () => {
+  it('is filed by the reader: the hunt\'s arrival does not count as handled (handledMessageIds reads the reader\'s own)', async () => {
+    // The hunt took one attachment and recorded the arrival; handledMessageIds
+    // leaves a hunt arrival out, so the mail is not in the handled set.
+    vi.mocked(handledMessageIds).mockResolvedValue(new Set())
+    const { go } = setup([mailbox()], [page([message('m1', 'Faktura 1')], 'c-2')])
+    const summary = await go()
+    expect(fileMail.mock.calls.map((c) => c[1].dedupeKey)).toEqual(['m1'])
+    expect(summary.filed).toBe(1)
+  })
+
+  it('is not filed twice when the held answer is read again', async () => {
+    // First run: m1 filed, m2 fails, so the answer is held with m1 recorded as filed.
+    fileMail.mockResolvedValueOnce({ handedBack: false, filings: [{ companyId: COMPANY, processed: 1, attachments: [] }] })
+    fileMail.mockRejectedValueOnce(new Error('db down'))
+    const first = setup([mailbox()], [page([message('m1', 'Faktura 1'), message('m2', 'Faktura 2')])])
+    await first.go()
+    expect(failuresRecorded()[0][1]).toMatchObject({ failures: { m2: 1 }, pageFiled: ['m1'] })
+
+    // Second run reads the same answer: only m2 is tried, and the cursor moves.
+    vi.mocked(recordReadFailure).mockClear()
+    fileMail.mockClear()
+    const second = setup(
+      [mailbox(MAILBOX_A, { failures: { m2: 1 }, pageFiled: ['m1'] })],
+      [page([message('m1', 'Faktura 1'), message('m2', 'Faktura 2')], 'c-2')],
+    )
+    const summary = await second.go()
+    expect(fileMail.mock.calls.map((c) => c[1].dedupeKey)).toEqual(['m2'])
+    expect(summary.alreadyHandled).toBe(1)
+    expect(saveReadPosition).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ cursor: 'c-2' }))
+  })
+})
+
 describe('download', () => {
   it('refuses a copy whose sha256 is not the one Connect named: nothing filed, cursor held, the attempt counted, still acknowledged', async () => {
     const m1 = message('m1', 'Faktura 1')
@@ -342,7 +376,7 @@ describe('download', () => {
     expect(saveReadPosition).not.toHaveBeenCalled()
     expect(connect.acknowledged).toEqual([['m1']])
     expect(failuresRecorded()).toEqual([
-      [MAILBOX_A, { code: READER_CODES.downloadIntegrity, now: NOW, nextReadAt: null, failures: { m1: 1 }, newestFiledAt: null, onlyForGrant: undefined }],
+      [MAILBOX_A, { code: READER_CODES.downloadIntegrity, now: NOW, nextReadAt: null, failures: { m1: 1 }, newestFiledAt: null, pageFiled: [], onlyForGrant: undefined }],
     ])
     expect(summary).toMatchObject({ filed: 0, notFiled: 1 })
   })
@@ -374,7 +408,7 @@ describe('download', () => {
     expect(fileMail).not.toHaveBeenCalled()
     expect(saveReadPosition).not.toHaveBeenCalled()
     expect(failuresRecorded()).toEqual([
-      [MAILBOX_A, { code: READER_CODES.downloadOrigin, now: NOW, nextReadAt: null, failures: { m1: 1 }, newestFiledAt: null, onlyForGrant: undefined }],
+      [MAILBOX_A, { code: READER_CODES.downloadOrigin, now: NOW, nextReadAt: null, failures: { m1: 1 }, newestFiledAt: null, pageFiled: [], onlyForGrant: undefined }],
     ])
     expect(summary.stopped).toBe(READER_CODES.downloadOrigin)
     expect(connect.messages).toHaveLength(1)
@@ -463,7 +497,7 @@ describe('the Inkorg quota', () => {
     expect(fileMail).not.toHaveBeenCalled()
     expect(recordReadFailure).not.toHaveBeenCalled()
     // Midnight in Stockholm, 17 December.
-    expect(waitsRecorded()).toEqual([[MAILBOX_A, { nextReadAt: Date.parse('2026-12-16T23:00:00Z'), failures: {}, newestFiledAt: null }]])
+    expect(waitsRecorded()).toEqual([[MAILBOX_A, { nextReadAt: Date.parse('2026-12-16T23:00:00Z'), failures: {}, newestFiledAt: null, pageFiled: [] }]])
     // The company's other mailbox waits with it.
     expect(summary).toMatchObject({ waiting: 1, notFiled: 1 })
   })
@@ -541,6 +575,7 @@ describe('Connect refusals', () => {
           nextReadAt: NOW + READER_PAUSE_MS,
           failures: {},
           newestFiledAt: null,
+          pageFiled: [],
           // Only over the grant this run used: a mailbox connected again meanwhile is left alone.
           onlyForGrant: 'enc-refresh-aaaa',
         },
@@ -592,7 +627,7 @@ describe('Connect refusals', () => {
     await go()
     expect(failuresRecorded()[0]).toEqual([
       MAILBOX_A,
-      { code: 'CONNECTOR_MAIL_PROVIDER_RATE_LIMITED', now: NOW, nextReadAt: NOW + 600_000, failures: {}, newestFiledAt: null, onlyForGrant: undefined },
+      { code: 'CONNECTOR_MAIL_PROVIDER_RATE_LIMITED', now: NOW, nextReadAt: NOW + 600_000, failures: {}, newestFiledAt: null, pageFiled: [], onlyForGrant: undefined },
     ])
     expect(connect.messages.map((m) => m.body.mailbox)).toEqual([MAILBOX_A, MAILBOX_B])
     expect(connect.acknowledged).toEqual([['m1']])

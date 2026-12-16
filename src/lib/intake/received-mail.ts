@@ -24,6 +24,15 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { arrivalSourceRef, type ArrivalActor, type ArrivalOriginalBytes, type ArrivalSource } from '@/lib/intake/arrivals'
 import type { InboxDeliveryKind } from '@/lib/intake/partner-delivery'
 
+/**
+ * Who the connected mailbox's scheduled reader is on what it records (the
+ * arrival's fetched_by; extensions/general/mail/lib/mail-reader.ts): the
+ * mark that tells its arrivals from the receipt hunt's in the same mailbox,
+ * and the Inkorg's line about the mails it could not file
+ * (lib/inkorg/unsaved-arrivals.ts).
+ */
+export const MAILBOX_READER_ACTOR = { type: 'cron', label: 'mailbox-reader' } as const satisfies ArrivalActor
+
 /** The invoice-inbox registry service that files a received mail. */
 export const FILE_RECEIVED_MAIL_SERVICE = 'fileReceivedMail' as const
 

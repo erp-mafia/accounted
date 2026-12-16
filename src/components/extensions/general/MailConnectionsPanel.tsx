@@ -1,8 +1,9 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useId, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -23,14 +24,17 @@ import { useCapability } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { useFormat } from '@/lib/hooks/use-format'
-import { cn } from '@/lib/utils'
+import { cn, formatDateTime } from '@/lib/utils'
 import { ReceiptHuntStatus } from './ReceiptHuntStatus'
 import { RequestGmailAccessButton } from './RequestGmailAccessButton'
 import {
   disconnectMailbox,
+  mailReaderLine,
   mailboxOwnerInitials,
+  readsAutomatically,
   reconnectReason,
   requestMailConnect,
+  setMailReader,
   summarizeMailboxes,
   type MailCallbackCode,
   type MailConnection,
@@ -47,12 +51,22 @@ import { useReceiptHunt } from './use-receipt-hunt'
  * one that stopped, since when, with Koppla igen. Then "Leta i mejlen", the
  * search that runs only when pressed, and "Koppla en brevlåda till".
  *
+ * While the company has the scheduled reader (its mail_reader switch), the
+ * person who connected a mailbox gets one quiet line under it: "Läs nya
+ * kvitton och fakturor automatiskt" with a switch, their consent
+ * (reader_consented_at), and when it is on, when it last read or why it
+ * stands still. Nobody else sees or sets it. With the switch off the page is
+ * as it was.
+ *
  * Everything the page claims is what the backend does: the grant is
- * gmail.readonly and nothing else, only mails that may be the receipt for a
- * specific purchase without an underlag are read, and only when a search is
- * asked for; a receipt that is found is filed in Underlag with its sender,
- * subject and date, and disconnecting revokes the grant at Google as well as
- * deleting it here. A new claim on this page needs the code behind it first.
+ * gmail.readonly and nothing else; a search reads only mails that may be the
+ * receipt for a specific purchase without an underlag, and only when it is
+ * asked for; a mailbox whose owner turned on automatic reading is looked at
+ * every 15 minutes, by sender, subject and attachment names, and only mails
+ * that look like receipts or invoices are opened (lib/mail-reader.ts); what
+ * is found is filed with its sender, subject and date; disconnecting revokes
+ * the grant at Google as well as deleting it here. A new claim on this page
+ * needs the code behind it first.
  */
 export function MailConnectionsPanel({
   notice,
@@ -70,6 +84,9 @@ export function MailConnectionsPanel({
   const { formatDateLong } = useFormat()
   const hasAi = useCapability(CAPABILITY.ai)
   const { dialogProps, confirm } = useDestructiveConfirm()
+  const readerSwitchId = useId()
+  // The mailbox whose reading consent is being changed, while it is.
+  const [readerBusy, setReaderBusy] = useState<string | null>(null)
   // A build without the mail extension has no route to ask.
   const mailExtension = ENABLED_EXTENSION_IDS.has('mail')
   const mail = useMailConnections(mailExtension)
@@ -134,6 +151,36 @@ export function MailConnectionsPanel({
         await mail.reload()
       },
     )
+  }
+
+  async function toggleReader(connection: MailConnection, on: boolean) {
+    setReaderBusy(connection.id)
+    const result = await setMailReader(connection.id, on)
+    if (!result.ok) toast({ title: t('reader_toggle_failed'), variant: 'destructive' })
+    await mail.reload()
+    setReaderBusy(null)
+  }
+
+  /** Whether a mailbox gets the reader line: the company has the reader, and the person looking connected this working mailbox. */
+  const showsReader = (connection: MailConnection) =>
+    !!view?.readerAvailable && connection.ownedByYou && connection.status === 'active'
+
+  function readerText(connection: MailConnection): { text: string; attn: boolean; reconnect: boolean } | null {
+    const line = mailReaderLine(connection.reader)
+    switch (line.kind) {
+      case 'off':
+        return null
+      case 'read':
+        return { text: t('reader_read', { date: formatDateTime(line.at) }), attn: false, reconnect: false }
+      case 'not_yet':
+        return { text: t('reader_not_yet'), attn: false, reconnect: false }
+      case 'reconnect':
+        return { text: t('reader_reconnect'), attn: true, reconnect: true }
+      case 'no_mailbox':
+        return { text: t('reader_no_mailbox'), attn: true, reconnect: false }
+      case 'retrying':
+        return { text: t('reader_retrying'), attn: false, reconnect: false }
+    }
   }
 
   function statusText(connection: MailConnection): string {
@@ -210,7 +257,7 @@ export function MailConnectionsPanel({
         help={
           <>
             <p>{t('group_mailboxes_help')}</p>
-            <MailAccessFacts className="mt-3" />
+            <MailAccessFacts className="mt-3" automatic={readsAutomatically(view)} />
           </>
         }
       >
@@ -246,25 +293,60 @@ export function MailConnectionsPanel({
               const reason = reconnectReason(connection)
               // The group's last row draws no hairline: the search and the connect rows follow when shown.
               const last = index === connections.length - 1 && summary.active.length === 0 && !summary.canConnect
+              const reader = showsReader(connection)
+              const readerState = reader ? readerText(connection) : null
+              const consented = connection.reader?.consented === true
+              const switchId = `${readerSwitchId}-${connection.id}`
               return (
-                <SettingsRow key={connection.id} borderless={last} label={<MailboxLabel connection={connection} />}>
-                  <SettingsRowNote fill className={cn(reason && 'text-attn')}>
-                    {statusText(connection)}
-                  </SettingsRowNote>
-                  <SettingsRowEnd>
-                    {reason && summary.canConnect
-                      ? connectButton(t('reconnect'), t('reconnect_aria', { address: connection.emailAddress }))
-                      : null}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={() => void disconnect(connection)}
-                      aria-label={t('disconnect_aria', { address: connection.emailAddress })}
+                <Fragment key={connection.id}>
+                  <SettingsRow borderless={last || reader} label={<MailboxLabel connection={connection} />}>
+                    <SettingsRowNote fill className={cn(reason && 'text-attn')}>
+                      {statusText(connection)}
+                    </SettingsRowNote>
+                    <SettingsRowEnd>
+                      {reason && summary.canConnect
+                        ? connectButton(t('reconnect'), t('reconnect_aria', { address: connection.emailAddress }))
+                        : null}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => void disconnect(connection)}
+                        aria-label={t('disconnect_aria', { address: connection.emailAddress })}
+                      >
+                        {t('disconnect')}
+                      </Button>
+                    </SettingsRowEnd>
+                  </SettingsRow>
+                  {reader ? (
+                    // One quiet line under the owner's own mailbox: the consent to scheduled reading, and its state.
+                    <SettingsRow
+                      borderless={last}
+                      htmlFor={switchId}
+                      className="pt-0 @min-[640px]:min-h-0"
+                      label={<span className="pl-10 text-muted-foreground">{t('reader_label')}</span>}
                     >
-                      {t('disconnect')}
-                    </Button>
-                  </SettingsRowEnd>
-                </SettingsRow>
+                      {readerState ? (
+                        <SettingsRowNote fill className={cn(readerState.attn && 'text-attn')}>
+                          {readerState.text}
+                        </SettingsRowNote>
+                      ) : null}
+                      <SettingsRowEnd>
+                        {readerState?.reconnect && summary.canConnect
+                          ? connectButton(t('reconnect'), t('reconnect_aria', { address: connection.emailAddress }))
+                          : null}
+                        <Switch
+                          id={switchId}
+                          checked={consented}
+                          onCheckedChange={(on) => void toggleReader(connection, on)}
+                          // Turning it off is always the owner's; turning it on is a write.
+                          disabled={readerBusy === connection.id || (!consented && !canWrite)}
+                          title={!consented ? lockedTitle : undefined}
+                          aria-label={t('reader_switch_aria', { address: connection.emailAddress })}
+                        />
+                      </SettingsRowEnd>
+                    </SettingsRow>
+                  ) : null}
+                </Fragment>
               )
             })}
             {/* Leta i mejlen: today's search, run only when pressed, over every mailbox that answers. */}
@@ -341,12 +423,13 @@ function MailboxLabel({ connection }: { connection: MailConnection }) {
  * screen itself only says "read your email". Prose with no control, so it
  * lives behind the Brevlådor group's "?" on Vägar in, not as rows.
  */
-export function MailAccessFacts({ className }: { className?: string }) {
+export function MailAccessFacts({ className, automatic = false }: { className?: string; automatic?: boolean }) {
   const t = useTranslations('mail')
+  // With a mailbox read on a schedule, what is read and kept says so.
   const facts = [
     ['access_read_label', 'access_read'],
-    ['access_scope_label', 'access_scope'],
-    ['access_kept_label', 'access_kept'],
+    ['access_scope_label', automatic ? 'access_scope_auto' : 'access_scope'],
+    ['access_kept_label', automatic ? 'access_kept_auto' : 'access_kept'],
     ['access_revoke_label', 'access_revoke'],
   ] as const
   return (

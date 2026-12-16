@@ -53,6 +53,10 @@ vi.mock('../lib/connections', () => ({
   listConnections: vi.fn(),
   saveConnection: vi.fn(),
 }))
+vi.mock('../lib/mail-reader-state', () => ({
+  readerStatusOf: vi.fn(),
+  setReaderConsent: vi.fn(),
+}))
 vi.mock('../lib/google-oauth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/google-oauth')>()),
   exchangeCodeForTokens: vi.fn(),
@@ -68,10 +72,11 @@ vi.mock('@/lib/branding/resolve', async (importOriginal) => ({
   })),
 }))
 
-import { GET, POST, DELETE } from '@/app/api/extensions/ext/[...path]/route'
+import { GET, POST, PUT, DELETE } from '@/app/api/extensions/ext/[...path]/route'
 import { extensionRegistry } from '@/lib/extensions/registry'
 import { mailExtension } from '../index'
 import { disconnect, findConnectionOwner, listConnections, saveConnection } from '../lib/connections'
+import { readerStatusOf, setReaderConsent } from '../lib/mail-reader-state'
 import { exchangeCodeForTokens, GMAIL_READONLY_SCOPE } from '../lib/google-oauth'
 import { getMailboxAddress } from '../lib/gmail-client'
 import { createOAuthState, verifyOAuthState } from '../lib/crypto'
@@ -263,6 +268,96 @@ describe('GET /api/extensions/ext/mail/connections', () => {
     expect((await res.json()).data.connections).toHaveLength(1)
     // The asker is passed on, so their own mailboxes are marked as theirs.
     expect(listConnections).toHaveBeenCalledWith(serviceClient, COMPANY, USER)
+  })
+
+  it('answers exactly as before the reader while the company\'s mail_reader switch is off', async () => {
+    ;(listConnections as Mock).mockResolvedValue([{ id: CONNECTION, status: 'active' }])
+    const res = await GET(request('/connections'), params('connections'))
+    const { data } = await res.json()
+    expect(data).not.toHaveProperty('readerAvailable')
+    expect(data.connections[0]).not.toHaveProperty('reader')
+    expect(readerStatusOf).not.toHaveBeenCalled()
+  })
+
+  it('adds each mailbox\'s reader state while the switch is on', async () => {
+    vi.stubEnv('MAIL_READER_COMPANY_IDS', COMPANY)
+    ;(listConnections as Mock).mockResolvedValue([{ id: CONNECTION, status: 'active' }])
+    const state = { consentedAt: '2026-12-16T10:00:00Z', lastReadAt: null, lastErrorCode: null, nextReadAt: null }
+    ;(readerStatusOf as Mock).mockResolvedValue(new Map([[CONNECTION, state]]))
+    const res = await GET(request('/connections'), params('connections'))
+    const { data } = await res.json()
+    expect(data.readerAvailable).toBe(true)
+    expect(data.connections[0].reader).toEqual(state)
+    expect(readerStatusOf).toHaveBeenCalledWith(serviceClient, COMPANY, [CONNECTION])
+  })
+})
+
+describe('PUT /api/extensions/ext/mail/connections/reader', () => {
+  const put = (body: unknown) =>
+    PUT(
+      request('/connections/reader', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      params('connections', 'reader'),
+    )
+
+  beforeEach(() => {
+    vi.stubEnv('MAIL_READER_COMPANY_IDS', COMPANY)
+    ;(setReaderConsent as Mock).mockResolvedValue('ok')
+  })
+
+  it('answers 401 without a session and changes nothing', async () => {
+    session(null)
+    const res = await put({ id: CONNECTION, on: true })
+    expect(res.status).toBe(401)
+    expect(setReaderConsent).not.toHaveBeenCalled()
+  })
+
+  it('answers 400 for a body that is not an id and a yes or no', async () => {
+    for (const body of [{ id: 'not-a-uuid', on: true }, { id: CONNECTION }, { id: CONNECTION, on: 'yes' }]) {
+      const res = await put(body)
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'invalid_body' })
+    }
+    expect(setReaderConsent).not.toHaveBeenCalled()
+  })
+
+  it('answers 403 while the company\'s mail_reader switch is off', async () => {
+    vi.stubEnv('MAIL_READER_COMPANY_IDS', '')
+    const res = await put({ id: CONNECTION, on: true })
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ error: 'reader_disabled' })
+    expect(setReaderConsent).not.toHaveBeenCalled()
+  })
+
+  it('answers 403 to anyone but the person who connected the mailbox', async () => {
+    ;(setReaderConsent as Mock).mockResolvedValue('not_owner')
+    const res = await put({ id: CONNECTION, on: true })
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ error: 'not_owner' })
+  })
+
+  it('answers 403 to a viewer turning the reading on, and lets them turn it off', async () => {
+    session(USER, 'viewer')
+    const on = await put({ id: CONNECTION, on: true })
+    expect(on.status).toBe(403)
+    expect(setReaderConsent).not.toHaveBeenCalled()
+    const off = await put({ id: CONNECTION, on: false })
+    expect(off.status).toBe(200)
+  })
+
+  it('answers 404 for a mailbox this company does not have', async () => {
+    ;(setReaderConsent as Mock).mockResolvedValue('not_found')
+    const res = await put({ id: CONNECTION, on: true })
+    expect(res.status).toBe(404)
+  })
+
+  it('records the consent of the signed-in user, in the resolved company', async () => {
+    const res = await put({ id: CONNECTION, on: true })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ data: { consented: true } })
+    expect(setReaderConsent).toHaveBeenCalledWith(
+      serviceClient,
+      expect.objectContaining({ companyId: COMPANY, connectionId: CONNECTION, userId: USER, on: true }),
+    )
   })
 })
 

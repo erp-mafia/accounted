@@ -45,7 +45,7 @@ describe('mail_connections reader state', () => {
     const { id } = await seedMailbox()
     const { rows } = await getPool().query(
       `SELECT reader_consented_at, reader_cursor, reader_last_read_at, reader_last_attempt_at, reader_last_error_code,
-              reader_last_error_at, reader_next_read_at, reader_failures, reader_newest_filed_at,
+              reader_last_error_at, reader_next_read_at, reader_failures, reader_newest_filed_at, reader_page_filed,
               reader_lease_until = 'epoch'::timestamptz AS free
          FROM public.mail_connections WHERE id = $1`,
       [id],
@@ -61,6 +61,7 @@ describe('mail_connections reader state', () => {
       reader_next_read_at: null,
       reader_failures: {},
       reader_newest_filed_at: null,
+      reader_page_filed: [],
       free: true,
     })
   })
@@ -126,13 +127,26 @@ describe('mail_connections reader state', () => {
     expect((await failureOf(() => set('[1, 2]'))).code).toBe('23514')
   })
 
+  it('keeps the held answer\'s filed ids to one answer\'s worth', async () => {
+    const { id } = await seedMailbox()
+    const set = (count: number) =>
+      runAsServiceRole((client) =>
+        client.query(`UPDATE public.mail_connections SET reader_page_filed = $2::text[] WHERE id = $1`, [
+          id,
+          Array.from({ length: count }, (_, i) => `m${i}`),
+        ]),
+      )
+    await set(100)
+    expect((await failureOf(() => set(101))).code).toBe('23514')
+  })
+
   it('adds its constraints only once: the guarded block runs again without an error', async () => {
     const { rows } = await getPool().query<{ n: number }>(
       `SELECT count(*)::int AS n FROM pg_constraint
         WHERE conrelid = 'public.mail_connections'::regclass
-          AND conname IN ('mail_connections_reader_cursor_length', 'mail_connections_reader_failures_object')`,
+          AND conname IN ('mail_connections_reader_cursor_length', 'mail_connections_reader_failures_object', 'mail_connections_reader_page_filed_bounded')`,
     )
-    expect(rows[0]!.n).toBe(2)
+    expect(rows[0]!.n).toBe(3)
   })
 
   it('shows a member of the company none of the reader state', async () => {

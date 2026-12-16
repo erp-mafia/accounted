@@ -515,6 +515,8 @@ const RECEIPTS_AND_DOCUMENTS: PackageDoors = {
   start: [
     'POST /api/digital-mailboxes/:provider/receive',
     'POST /api/extensions/ext/mail/oauth/start',
+    // The consent to reading a connected mailbox on a schedule: a way in, as connecting one is.
+    'PUT /api/extensions/ext/mail/connections/reader',
     // A supplier portal is a new way in for underlag, as a connected mailbox is.
     'POST /api/inkorg/portals',
     'POST /api/spend/connections',

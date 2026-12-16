@@ -25,6 +25,8 @@ import {
 } from './lib/connections'
 import { resolveCallbackOrigin } from '@/lib/auth/callback-origin'
 import { isMailConnectEnabled } from './lib/connect-gate'
+import { readerStatusOf, setReaderConsent } from './lib/mail-reader-state'
+import { companyFeatureOn } from '@/lib/company-features/rollout'
 import { requireFlowInitiator } from '@/lib/auth/oauth-flow-binding'
 import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { createClient } from '@/lib/supabase/server'
@@ -68,6 +70,9 @@ async function mayStillConnect(userId: string, companyId: string): Promise<boole
 }
 
 const ConnectionId = z.string().uuid()
+
+/** PUT /connections/reader: the consent to scheduled reading of one mailbox, on or off. */
+const ReaderConsentBody = z.object({ id: z.string().uuid(), on: z.boolean() })
 
 export const mailExtension: Extension = {
   id: 'mail',
@@ -218,16 +223,56 @@ export const mailExtension: Extension = {
       method: 'GET',
       path: '/connections',
       handler: async (_request, ctx) => {
-        const connections = await listConnections(createServiceClientNoCookies(), ctx.companyId, ctx.userId)
+        const service = createServiceClientNoCookies()
+        const connections = await listConnections(service, ctx.companyId, ctx.userId)
+        const data = {
+          connections,
+          configured: isGoogleMailConfigured(),
+          // Whether this company may start a NEW consent right now. Listing
+          // and disconnecting existing mailboxes never depend on it.
+          connectEnabled: isMailConnectEnabled(ctx.companyId),
+        }
+        // The scheduled reader (lib/mail-reader.ts) exists for this company
+        // only while its mail_reader switch is on; off, the answer is exactly
+        // what it was before the reader, and its columns are not read.
+        if (!companyFeatureOn('mail_reader', ctx.companyId)) return NextResponse.json({ data })
+        const status = await readerStatusOf(service, ctx.companyId, connections.map((c) => c.id))
         return NextResponse.json({
           data: {
-            connections,
-            configured: isGoogleMailConfigured(),
-            // Whether this company may start a NEW consent right now. Listing
-            // and disconnecting existing mailboxes never depend on it.
-            connectEnabled: isMailConnectEnabled(ctx.companyId),
+            ...data,
+            readerAvailable: true,
+            connections: connections.map((c) => ({ ...c, reader: status.get(c.id) ?? null })),
           },
         })
+      },
+    },
+
+    // The consent to scheduled reading of one mailbox: given or taken back
+    // by the person who connected it, and nobody else. Only while the
+    // company's mail_reader switch is on. Taking it back is open to that
+    // person whatever their role now; giving it needs a writing role.
+    {
+      method: 'PUT',
+      path: '/connections/reader',
+      viewerMay: true,
+      handler: async (request, ctx) => {
+        const parsed = ReaderConsentBody.safeParse(await request.json().catch(() => null))
+        if (!parsed.success) return jsonError('invalid_body', 400)
+        if (!companyFeatureOn('mail_reader', ctx.companyId)) return jsonError('reader_disabled', 403)
+        if (parsed.data.on) {
+          const refused = await refuseViewer(ctx)
+          if (refused) return refused
+        }
+        const result = await setReaderConsent(createServiceClientNoCookies(), {
+          companyId: ctx.companyId,
+          connectionId: parsed.data.id,
+          userId: ctx.userId,
+          on: parsed.data.on,
+          now: Date.now(),
+        })
+        if (result === 'not_found') return jsonError('not_found', 404)
+        if (result === 'not_owner') return jsonError('not_owner', 403)
+        return NextResponse.json({ data: { consented: parsed.data.on } })
       },
     },
 
