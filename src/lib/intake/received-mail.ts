@@ -266,6 +266,20 @@ export function receivedMailKey(door: ReceivedMailDoorId, ref: string): string {
 /** A door prefix, as receivedMailKey writes one. */
 const DOOR_PREFIX = /^[a-z_]+:/
 
+/** The doors that key a mail under a prefix (receivedMailKey). */
+const PREFIXED_DOORS: ReadonlySet<string> = new Set<ReceivedMailDoorId>(['mailbox', 'upload'])
+
+/**
+ * The door and the arrival's own id of the mail a key names: receivedMailKey
+ * read back. A key with no known door prefix is the intake address's.
+ */
+export function receivedMailKeyParts(key: string): { door: ReceivedMailDoorId; ref: string } {
+  const colon = key.indexOf(':')
+  const door = colon > 0 ? key.slice(0, colon) : ''
+  if (PREFIXED_DOORS.has(door)) return { door: door as ReceivedMailDoorId, ref: key.slice(colon + 1) }
+  return { door: 'intake_email', ref: key }
+}
+
 /**
  * Why a door may not file under this id of a mail, or null when it may. The
  * id is the arrival's source_ref as it is, so it must already be what the
