@@ -25,8 +25,7 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { loadCounterLegTopology, type CounterLegTopology } from '@/lib/cash-accounts/service'
 import { currentRegelverk, listFiscalYears, pickCurrentFiscalYear } from '@/lib/company/accounting-framework'
 import { isEntityType, legalFormProfile, resolveCompanyEntityType } from '@/lib/company/entity-type'
-import { CLEARING_PROPOSERS } from '@/lib/composition/clearing-proposals'
-import { SAVED_FACTS } from '@/lib/composition/saved-facts'
+import { loadGivenFactTexts } from '@/lib/agent-context/remembered-facts'
 import { periodLockVerdict, resolvePeriodLockForDate } from '@/lib/core/bookkeeping/period-status'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { readInboxBankMatch, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
@@ -47,7 +46,6 @@ import { readRecentRefusals } from '@/lib/pending-operations/recent-refusals'
 import { listQuestions } from '@/lib/questions/list'
 import type { CompanyQuestion } from '@/lib/questions/types'
 import { bookedAs, loadBookingPrecedents, precedentProposal, type PrecedentBooking } from '@/lib/transactions/booking-precedent'
-import { proposeClearings } from '@/lib/transactions/clearing-proposals'
 import { factsSpeakingOf, memoryAccountsFor, type MemoryFact } from '@/lib/transactions/memory-account'
 import { loadOwnTransferProposals } from '@/lib/transactions/own-transfer'
 import { readTransactionWithVouchers, type TransactionWithVouchers } from '@/lib/transactions/read-with-vouchers'
@@ -576,8 +574,8 @@ export async function loadAffarContext(
     if (error) throw new Error(`company settings read failed: ${error.message}`)
     return (data ?? null) as { entity_type: string | null; accounting_method: string | null; vat_registered: boolean | null; moms_period: string | null } | null
   })()
-  // Read once; each section that needs it waits on it and fails with it.
-  void settingsRead.catch(() => undefined)
+  // Read once; each section that needs it waits on it, and logs or fails with its error there.
+  void settingsRead.catch(() => undefined) // the sections below handle the error, this only marks it handled
 
   // ---------------------------------------------------------- the Inkorg item
   const primaryEnrichment = primary
@@ -659,7 +657,7 @@ export async function loadAffarContext(
     const asked: Transaction | null = bank ? asTransaction(bank) : documentPurchaseRow(primary?.row.id ?? null, primaryDocument)
     const [bookings, facts] = await Promise.all([
       asked ? loadBookingPrecedents(supabase, companyId, [asked], today).then((map) => map.get(asked.id) ?? []) : Promise.resolve([] as PrecedentBooking[]),
-      SAVED_FACTS.load(supabase, companyId),
+      loadGivenFactTexts(supabase, companyId),
     ])
     const savedAccount = bank ? ((await memoryAccountsFor(supabase, companyId, [asTransaction(bank)], facts)).get(bank.transaction_id) ?? null) : null
     const lastTime = asked ? precedentProposal(asked, bookings, entityType) : null
@@ -724,7 +722,13 @@ export async function loadAffarContext(
       bank && !bank.booked
         ? loadOwnTransferProposals(supabase, companyId, [asTransaction(bank)], {
             readTopology,
-            clearingsOf: (rows) => proposeClearings(supabase, companyId, rows, CLEARING_PROPOSERS, log),
+            // No payout (clearing) proposals: their proposers are a composition
+            // seam (lib/composition/clearing-proposals.ts) only the recorded
+            // files may import (lib/modules/__tests__/boundary.test.ts). A
+            // partner row a payout proposal leads may then read as the other
+            // side of a transfer here; the pair is a hint, and the booking
+            // proposes it only after its own check.
+            clearingsOf: async () => new Map<string, BookingProposal>(),
           })
         : Promise.resolve(new Map<string, BookingProposal>()),
       date ? resolvePeriodLockForDate(supabase, companyId, date) : Promise.resolve(null),

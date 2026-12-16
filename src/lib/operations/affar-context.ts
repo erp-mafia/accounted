@@ -24,6 +24,7 @@
  *
  * Read only, no model, no write: the bundle is the same whoever reads it.
  */
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { getCapitalizationThreshold } from '@/lib/bookkeeping/mapping-engine'
 import type { ToBookDoor, ToBookSuggestion, ToBookUnderlag } from '@/lib/bookkeeping/to-book'
 import type { PeriodLockLayer, PeriodStatusValue } from '@/lib/core/bookkeeping/period-status'
@@ -423,18 +424,16 @@ export function affarRules(ctx: AffarContextCore): AffarRules {
   return { hints }
 }
 
-const isKronor = (currency: string | null | undefined) => (currency ?? 'SEK').toUpperCase() === 'SEK'
-
 /** What a purchase cost in kronor: the bank row's payment, else the largest purchase document's total. Null for a sale or no amount. */
 function purchaseKronor(evidence: AffarEvidence | null): number | null {
   const bank = evidence?.bank_row
   if (bank && bank.amount !== null) {
     if (bank.amount >= 0) return null
-    if (isKronor(bank.currency)) return Math.abs(bank.amount)
+    if (isKronorCurrency(bank.currency)) return Math.abs(bank.amount)
     return bank.amount_sek !== null ? Math.abs(bank.amount_sek) : null
   }
   const totals = (evidence?.documents ?? [])
-    .filter((doc) => (doc.kind === 'receipt' || doc.kind === 'supplier_invoice') && isKronor(doc.currency) && doc.total !== null)
+    .filter((doc) => (doc.kind === 'receipt' || doc.kind === 'supplier_invoice') && isKronorCurrency(doc.currency) && doc.total !== null)
     .map((doc) => Math.abs(doc.total as number))
   return totals.length > 0 ? Math.max(...totals) : null
 }
@@ -601,7 +600,7 @@ function bankRowLine(bank: AffarBankRow, audience: AffarAudience): string {
   if (bank.date) parts.push(bank.date)
   const amount = money(bank.amount, bank.currency)
   if (amount) parts.push(amount)
-  if (bank.amount_sek !== null && !isKronor(bank.currency)) parts.push(`(${money(bank.amount_sek, 'SEK')})`)
+  if (bank.amount_sek !== null && !isKronorCurrency(bank.currency)) parts.push(`(${money(bank.amount_sek, 'SEK')})`)
   if (bank.bank_text) parts.push(`bankens text ${quoted(bank.bank_text, audience)}`)
   if (bank.merchant_name && bank.merchant_name !== bank.bank_text) parts.push(`handlare ${quoted(bank.merchant_name, audience)}`)
   if (audience === 'customer_ai') {
