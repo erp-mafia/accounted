@@ -28,6 +28,7 @@ MIT so that anyone may implement either side.
 | Collections | `/api/connect/collections` | per operation | onboarding, cases and their actions, reported payments and credit notes, the change feed, settlements (`COLLECTIONS_OPERATIONS`) |
 | Delivery | `/api/connect/delivery` | yes | sending an issued invoice by post, digital mailbox or e-invoice (`DELIVERY_OPERATIONS`) |
 | Payment feeds | `/api/connect/payment-feeds` | yes | a payment provider's balance transactions and its payouts to the bank, read with credentials the company creates at the provider: providers, connect, status, transactions, payouts, disconnect (`PAYMENT_FEEDS_OPERATIONS`) |
+| Mail | `/api/connect/mail` | yes | received mail from a mailbox the company connected, read with an access token the installation sends per call: each message's envelope, and the whole message (.eml) behind a short-lived link fetched only for mail the installation decided to read; messages, acknowledge (`MAIL_OPERATIONS`) |
 
 Each operation table gives the method, the path under the family's base path,
 whether `X-Connector-Company` is required, and the request and response
@@ -42,6 +43,9 @@ schemas. Every refusal is the `connectorErrorSchema` envelope with a code from
   returned at onboarding. Only the installation keeps it in clear; the service
   keeps a hash and refuses a handle bound to another key or company
   (`CONNECTOR_CONNECTION_NOT_OWNED`).
+- `X-Connector-Upstream-Authorization`: a token the installation holds for the
+  upstream (`Bearer <token>`: a Skatteverket token, a mailbox's access token),
+  for that call only.
 - `X-Connect-Contract-Version`: `CONTRACT_VERSION`, on every call of every
   family. The service accepts the current and the previous version, treats a
   missing header as the previous one, and answers

@@ -104,6 +104,11 @@ import { z } from 'zod'
  * installation reads as "not told". A service holds at most one waiting
  * export of an expense per connection, so an installation reads `unknown`
  * and `stale` by `externalId`.
+ *
+ * The mail family (received mail from a mailbox a company connected, read
+ * with an access token the installation sends per call) came without a new
+ * version too (2026-12-16): a new family only, nothing existing changed
+ * shape.
  */
 
 export const CONTRACT_VERSION = '2026-11-30'
@@ -137,6 +142,10 @@ export const DEFAULT_CONNECT_BASE_URL = 'https://connect.accounted.se'
  * returned at onboarding (collections and delivery). Only the installation
  * keeps it in clear; the service keeps a hash and refuses a handle that is
  * not bound to the calling key and company (CONNECTOR_CONNECTION_NOT_OWNED).
+ *
+ * `upstreamAuthorization` carries a token the installation holds for the
+ * upstream (`Bearer <token>`: a Skatteverket token, a mailbox's access
+ * token), for that call only.
  */
 export const CONNECTOR_HEADERS = {
   company: 'X-Connector-Company',
@@ -3714,3 +3723,199 @@ export const PAYMENT_FEEDS_ERROR_CODES = [
   'CONNECTOR_PAYMENT_FEEDS_PROVIDER_ERROR',
 ] as const
 export type PaymentFeedsErrorCode = (typeof PAYMENT_FEEDS_ERROR_CODES)[number]
+
+// ---------------------------------------------------------------------------
+// Mail (installation -> service, /api/connect/mail/*)
+// ---------------------------------------------------------------------------
+
+/**
+ * Received mail from a mailbox a company connected, delivered for the
+ * installation to file: the receipts and invoices in it become underlag in
+ * its inbox. Gmail is the one provider in this version. Conventions:
+ *
+ * - The installation holds the company's grant at the provider (the OAuth
+ *   refresh token) and never hands it over. Every `messages` call carries a
+ *   short-lived access token for the mailbox in
+ *   MAIL_UPSTREAM_AUTHORIZATION_HEADER (`Bearer <token>`); the service uses
+ *   it for that call only and never stores it. A `messages` call without it
+ *   is refused (BAD_REQUEST). `acknowledge` reads nothing at the provider
+ *   and carries no token.
+ * - `mailbox` is the installation's own opaque reference for the connected
+ *   mailbox (its connection row), the same on every call. The service never
+ *   resolves it: it scopes the service's copies and cursors. The service
+ *   binds it to the calling key and company the first time it sees it and
+ *   refuses it under another (CONNECTOR_CONNECTION_NOT_OWNED). A mailbox
+ *   connected again to another account is a new reference.
+ * - The installation pulls, on its own schedule. The first call has no
+ *   `cursor` and names `since`, the first day to read. Every answer carries
+ *   `nextCursor`, which the installation stores and sends on its next call:
+ *   at once when `more`, on its next run otherwise. A cursor sent again
+ *   answers from the same place with fresh links, so an answer that was
+ *   lost is read again. No order is promised within or across answers, and
+ *   a message may be listed twice: the installation dedupes by `id`, the
+ *   provider's own id of the message, the same on every read.
+ * - When the provider's history no longer reaches back to a cursor, or the
+ *   cursor was issued for another mailbox, the service refuses it
+ *   (CONNECTOR_MAIL_CURSOR_INVALID). The installation then starts again
+ *   without a cursor, `since` the day of the newest message it holds.
+ * - Each message comes with its envelope (sender, recipients, subject, the
+ *   attachments' names), enough to decide whether it is business mail
+ *   without opening it, and the whole message as received (.eml) behind
+ *   `downloadUrl`, a short-lived https link to the service's copy.
+ *   `downloadUrl` must only be fetched for a message the installation
+ *   decided to read; the rest it never opens. `size` and `sha256` describe
+ *   the .eml bytes, which the installation checks after the download. The
+ *   envelope is a summary for that decision: the service cuts long values
+ *   and long lists, and the .eml is the record.
+ * - The installation acknowledges every message of an answer once it is
+ *   done with it, read or not, and the service deletes its copies. A copy
+ *   is kept at most MAIL_COPY_RETENTION_HOURS, acknowledged or not; a
+ *   message whose copy is gone is read again with the same cursor.
+ * - Reads only: nothing in this family writes to the mailbox. A message
+ *   stays as it was there (an unread one stays unread), and `acknowledge`
+ *   deletes the service's copies only.
+ */
+export const MAIL_BASE_PATH = '/api/connect/mail'
+
+/** The connector key scope that opens this family. */
+export const MAIL_SCOPE = 'mail'
+
+/** Carries the mailbox's access token on `messages`; the same header the other pass-through calls use. */
+export const MAIL_UPSTREAM_AUTHORIZATION_HEADER = CONNECTOR_HEADERS.upstreamAuthorization
+
+/** The most messages one `messages` call answers with, and its default `limit`. */
+export const MAIL_MESSAGES_PAGE_MAX = 100
+
+/** The most message ids one `acknowledge` call takes. */
+export const MAIL_ACK_MAX = 100
+
+/** The longest the service keeps its copy of a message. */
+export const MAIL_COPY_RETENTION_HOURS = 24
+
+/** The most addresses the envelope lists in `to` and in `cc`, and the most names in `attachmentNames`: the first ones. */
+export const MAIL_ENVELOPE_LIST_MAX = 100
+
+/** The providers a mailbox can be at. */
+export const MAIL_PROVIDERS = ['gmail'] as const
+export const mailProviderSchema = z.enum(MAIL_PROVIDERS)
+export type MailProvider = z.infer<typeof mailProviderSchema>
+
+/** The installation's own reference for the mailbox: opaque and secret-free. */
+const mailMailboxRefSchema = z.string().min(16).max(256)
+/** The provider's own id of a message: printable ASCII, no spaces. */
+const mailMessageIdSchema = z.string().regex(/^[\x21-\x7E]{1,256}$/, 'printable ASCII, no spaces')
+/** An opaque position in the mailbox, as the service issued it. */
+const mailCursorSchema = z.string().regex(/^[A-Za-z0-9._~-]{1,512}$/, 'an opaque cursor the service issued')
+const mailSha256Schema = z.string().regex(/^[0-9a-f]{64}$/, 'lower-case hex sha256')
+/** One address as the header gives it, decoded: `Exempel AB <faktura@exempel.se>` or the bare address. */
+const mailAddressSchema = z.string().min(1).max(1_000)
+
+export const mailMessagesRequestSchema = z
+  .object({
+    mailbox: mailMailboxRefSchema,
+    provider: mailProviderSchema,
+    /** The `nextCursor` of the previous answer; null or absent on the first call. */
+    cursor: mailCursorSchema.nullable().optional(),
+    /** The first day to read, on the first call only; refused beside a cursor. */
+    since: isoDateSchema.nullable().optional(),
+    /** At most this many messages; the service may answer with fewer while `more`. */
+    limit: z.number().int().min(1).max(MAIL_MESSAGES_PAGE_MAX).optional(),
+  })
+  .superRefine((req, ctx) => {
+    if (req.cursor && req.since) {
+      ctx.addIssue({ code: 'custom', message: 'since is for the first call only: send a cursor or since, not both', path: ['since'] })
+    }
+    if (!req.cursor && !req.since) {
+      ctx.addIssue({ code: 'custom', message: 'the first call names since, the first day to read', path: ['since'] })
+    }
+  })
+export type MailMessagesRequest = z.infer<typeof mailMessagesRequestSchema>
+
+/** What the installation decides on before it opens a message. */
+export const mailEnvelopeSchema = z.object({
+  /** The From header, decoded; null when the message has none. */
+  from: mailAddressSchema.nullable(),
+  to: z.array(mailAddressSchema).max(MAIL_ENVELOPE_LIST_MAX),
+  cc: z.array(mailAddressSchema).max(MAIL_ENVELOPE_LIST_MAX),
+  /** The Subject header, decoded; null when the message has none. */
+  subject: z.string().max(1_000).nullable(),
+  /** True when a part is sent as an attachment or carries a file name, a forwarded message included. */
+  hasAttachments: z.boolean(),
+  /** The file names of the message's parts, in order; [] when none carries one. */
+  attachmentNames: z.array(z.string().min(1).max(255)).max(MAIL_ENVELOPE_LIST_MAX),
+})
+export type MailEnvelope = z.infer<typeof mailEnvelopeSchema>
+
+export const mailMessageSchema = z.object({
+  /** The provider's own id of the message, the same on every read: the installation's dedupe key. */
+  id: mailMessageIdSchema,
+  /** When the provider received the message. */
+  receivedAt: isoTimestampSchema,
+  /** Of the .eml, in bytes. */
+  size: z.number().int().min(1),
+  /** Lower-case hex sha256 of the .eml bytes. */
+  sha256: mailSha256Schema,
+  /** A short-lived link to the service's copy of the whole message (.eml). Fetch it only for a message the installation decided to read. */
+  downloadUrl: httpsUrlSchema,
+  downloadExpiresAt: isoTimestampSchema,
+  envelope: mailEnvelopeSchema,
+})
+export type MailMessage = z.infer<typeof mailMessageSchema>
+
+export const mailMessagesResponseSchema = z.object({
+  messages: z.array(mailMessageSchema).max(MAIL_MESSAGES_PAGE_MAX),
+  /** Always set, an empty answer included: send it as `cursor` on the next call. */
+  nextCursor: mailCursorSchema,
+  /** True when more messages wait after this answer: call again at once with `nextCursor`. */
+  more: z.boolean(),
+})
+export type MailMessagesResponse = z.infer<typeof mailMessagesResponseSchema>
+
+export const mailAcknowledgeRequestSchema = z.object({
+  mailbox: mailMailboxRefSchema,
+  /** The `id`s of messages the installation is done with, read or not. */
+  ids: z.array(mailMessageIdSchema).min(1).max(MAIL_ACK_MAX),
+})
+export type MailAcknowledgeRequest = z.infer<typeof mailAcknowledgeRequestSchema>
+
+export const mailAcknowledgeResponseSchema = z.object({
+  /** Copies this call deleted. An id the service holds no copy of (never listed, already acknowledged, past retention) is skipped, never refused. */
+  deleted: z.number().int().min(0),
+})
+export type MailAcknowledgeResponse = z.infer<typeof mailAcknowledgeResponseSchema>
+
+/**
+ * The operation table, paths under MAIL_BASE_PATH. No operation carries a
+ * connection handle (`mailbox` is in the body); `upstreamAuthorization` marks
+ * the operations that carry MAIL_UPSTREAM_AUTHORIZATION_HEADER.
+ */
+export const MAIL_OPERATIONS = {
+  messages: { method: 'POST', path: '/messages', company: true, connection: false, upstreamAuthorization: true, request: mailMessagesRequestSchema, response: mailMessagesResponseSchema },
+  acknowledge: { method: 'POST', path: '/acknowledge', company: true, connection: false, upstreamAuthorization: false, request: mailAcknowledgeRequestSchema, response: mailAcknowledgeResponseSchema },
+} as const
+export type MailOperation = keyof typeof MAIL_OPERATIONS
+
+/**
+ * Error codes of this family, in addition to the shared ones.
+ * CONNECTOR_MAIL_RECONNECT_REQUIRED: the provider refused the access token
+ * (expired, revoked, or without the right to read mail). The installation
+ * sends a fresh token on every call, so it refreshes once and tries again;
+ * when it cannot refresh, a person connects the mailbox again.
+ * CONNECTOR_MAIL_MAILBOX_NOT_FOUND: the account behind the token has no
+ * mailbox the service can read (mail is not enabled for it, or the account
+ * is gone); retrying does not help. CONNECTOR_MAIL_CURSOR_INVALID: the
+ * cursor can no longer be read, and the installation starts again with
+ * `since`. CONNECTOR_MAIL_PROVIDER_RATE_LIMITED is the PROVIDER's 429 (its
+ * quota for the mailbox or for the service), answered with its Retry-After
+ * in seconds and `retryable`. CONNECTOR_MAIL_PROVIDER_ERROR: the provider
+ * failed or could not be reached; trying again later may help.
+ */
+export const MAIL_ERROR_CODES = [
+  'CONNECTOR_CONNECTION_NOT_OWNED',
+  'CONNECTOR_MAIL_RECONNECT_REQUIRED',
+  'CONNECTOR_MAIL_MAILBOX_NOT_FOUND',
+  'CONNECTOR_MAIL_CURSOR_INVALID',
+  'CONNECTOR_MAIL_PROVIDER_RATE_LIMITED',
+  'CONNECTOR_MAIL_PROVIDER_ERROR',
+] as const
+export type MailErrorCode = (typeof MAIL_ERROR_CODES)[number]
