@@ -165,8 +165,9 @@ export async function fiscalYearToOpen(
   supabase: SupabaseClient,
   companyId: string,
   date: string,
+  door: FiscalYearDoor = 'books',
 ): Promise<FiscalYearRange | null> {
-  const year = await missingYearAt(supabase, companyId, date)
+  const year = await missingYearAt(supabase, companyId, date, door)
   return year === 'recorded' ? null : year
 }
 

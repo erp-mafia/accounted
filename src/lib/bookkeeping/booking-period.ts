@@ -30,10 +30,17 @@ async function periodOpenedAt(door: FiscalYearDoor, supabase: SupabaseClient, co
 }
 
 /** fiscalPeriodForBooking without the write: the empty string for a year the booking would open, which has no id yet. */
-export const fiscalPeriodForPreview: FiscalPeriodLookup = async (supabase, companyId, date) => {
+export const fiscalPeriodForPreview: FiscalPeriodLookup = (supabase, companyId, date) =>
+  periodPreviewedAt('books', supabase, companyId, date)
+
+/** fiscalPeriodForPreview for the verifikat fiscalPeriodForInvoiceIssue books. */
+export const fiscalPeriodForInvoicePreview: FiscalPeriodLookup = (supabase, companyId, date) =>
+  periodPreviewedAt('customer_invoice', supabase, companyId, date)
+
+async function periodPreviewedAt(door: FiscalYearDoor, supabase: SupabaseClient, companyId: string, date: string): Promise<string | null> {
   const found = await findFiscalPeriod(supabase, companyId, date)
   if (found) return found
-  const year = await missingYearAt(supabase, companyId, date)
+  const year = await missingYearAt(supabase, companyId, date, door)
   return year === 'recorded' ? findFiscalPeriod(supabase, companyId, date) : year ? '' : null
 }
 
@@ -61,8 +68,9 @@ export async function withOpenedFiscalYear(
   supabase: SupabaseClient,
   companyId: string,
   entry: EntryPreview,
+  door: FiscalYearDoor = 'books',
 ): Promise<EntryPreview> {
   if (entry.fiscal_period_id) return entry
-  const year = await fiscalYearToOpen(supabase, companyId, entry.entry_date)
+  const year = await fiscalYearToOpen(supabase, companyId, entry.entry_date, door)
   return year ? { ...entry, opens_fiscal_year: year } : entry
 }

@@ -25,6 +25,7 @@ import {
   checkBookingPeriod,
   fiscalPeriodForBooking,
   fiscalPeriodForInvoiceIssue,
+  fiscalPeriodForInvoicePreview,
   fiscalPeriodForPreview,
   withOpenedFiscalYear,
 } from '../booking-period'
@@ -230,6 +231,10 @@ describe('fiscalPeriodForInvoiceIssue', () => {
     // A credit's check of its date answers as the issue does.
     const verdict = await runWithActor(actor, () => checkBookingPeriod(books({ role }).supabase, COMPANY, '2027-01-04', 'customer_invoice'))
     expect(verdict).toEqual({ locked: false, opens_fiscal_year: OPENED })
+    // So does the preview of the verifikat, which creates nothing.
+    const preview = books({ role })
+    expect(await runWithActor(actor, () => fiscalPeriodForInvoicePreview(preview.supabase, COMPANY, '2027-01-04'))).toBe('')
+    expect(preview.created()).toEqual([])
   })
 
   it.each([

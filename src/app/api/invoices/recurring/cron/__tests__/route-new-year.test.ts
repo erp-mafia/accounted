@@ -90,7 +90,14 @@ vi.mock('@/lib/invoices/ensure-invoice-number', async (importActual) => ({
   ensureInvoiceNumber: async (_db: unknown, _company: unknown, invoice: { invoice_number: string | null }) => (invoice.invoice_number = 'F-1'),
 }))
 vi.mock('@/lib/invoices/invoice-deliveries', () => ({
-  reserveInvoiceDelivery: async () => 'delivery-1',
+  // reserve_invoice_delivery admits the person it is recorded for by their role (authorize_invoice_delivery_service_actor).
+  reserveInvoiceDelivery: async ({ companyId, userId }: { companyId: string; userId: string }) => {
+    const member = db.tables.company_members.find((m) => m.company_id === companyId && m.user_id === userId)
+    if (!['owner', 'admin', 'member', 'invoicer'].includes(String(member?.role))) {
+      throw new Error('Failed to reserve invoice delivery: invoice delivery actor is not a writable company member')
+    }
+    return 'delivery-1'
+  },
   sendTrackedInvoiceEmail: async (input: unknown) => {
     mail(input)
     return { success: true, deliveryId: 'delivery-1', documentId: 'doc-1' }
@@ -100,7 +107,7 @@ vi.mock('@/lib/invoices/invoice-deliveries', () => ({
 import { GET } from '../route'
 
 /** A company with 2026 as its only räkenskapsår and one schedule due on 1 January, set up by user-1. */
-function company(options: { role?: string | null; method?: 'accrual' | 'cash' } = {}) {
+function company(options: { role?: string | null; method?: 'accrual' | 'cash'; firstYearStart?: string } = {}) {
   db.tables = {
     recurring_invoice_schedules: [
       {
@@ -114,7 +121,7 @@ function company(options: { role?: string | null; method?: 'accrual' | 'cash' } 
       },
     ],
     fiscal_periods: [
-      { id: 'fy-2026', company_id: 'c-1', period_start: '2026-01-01', period_end: '2026-12-31', is_closed: false, locked_at: null },
+      { id: 'fy-2026', company_id: 'c-1', period_start: options.firstYearStart ?? '2026-01-01', period_end: '2026-12-31', is_closed: false, locked_at: null },
     ],
     company_members: options.role === null ? [] : [{ company_id: 'c-1', user_id: 'user-1', role: options.role ?? 'owner' }],
     companies: [{ id: 'c-1', entity_type: 'aktiebolag' }],
@@ -181,8 +188,22 @@ describe('the recurring invoice run on the first day of a year not recorded yet'
   it.each([
     ['has left the company', null],
     ['only reads the books', 'viewer'],
-  ])('keeps the invoice as a draft and says what to do when the person %s', async (_case, role) => {
+  ])('keeps the invoice as an unnumbered draft to send by hand when the person %s', async (_case, role) => {
     company({ role })
+    await runAt('2027-01-01T07:30:00Z')
+    expect(opened()).toEqual([])
+    expect(post).not.toHaveBeenCalled()
+    expect(mail).not.toHaveBeenCalled()
+    expect(db.tables.invoices).toMatchObject([{ status: 'draft', invoice_date: '2027-01-01', invoice_number: null }])
+    // The delivery is refused before the issue step, so before the year.
+    expect(schedule()).toMatchObject({
+      next_run_date: '2027-02-01',
+      last_run_warning: 'Auto-utskick misslyckades: fakturan finns som utkast och kan skickas manuellt.',
+    })
+  })
+
+  it('keeps the invoice as a draft and says how to create the year after a first year that can still be extended', async () => {
+    company({ firstYearStart: '2026-03-01' })
     await runAt('2027-01-01T07:30:00Z')
     expect(opened()).toEqual([])
     expect(post).not.toHaveBeenCalled()
