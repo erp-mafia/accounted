@@ -11,6 +11,7 @@
  */
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { roundOre } from '@/lib/money'
+import { payoutCreditAccounts } from './rot-rut-payout-accounts'
 import { isSkattekontoRowBeforeHistory } from './skattekonto-open-rows'
 import type {
   SkattekontoBatchResult,
@@ -88,6 +89,7 @@ export function splitSkattekontoBulk(
 
 export interface SkattekontoBulkGroup {
   label: string
+  /** The counter account, or several ("1513, 3001, 2611") for a rot/rut set-off. */
   account: string
   count: number
   sum: number
@@ -95,9 +97,11 @@ export interface SkattekontoBulkGroup {
 
 /**
  * The confirm's summary: rows grouped by their deterministic suggestion
- * ("3 × Intäktsränta skattekonto → 8314") with per-group sums. Count-based on
- * purpose: voucher numbers are assigned atomically at commit, so predicting
- * them here would lie under concurrency.
+ * ("3 × Intäktsränta skattekonto → 8314") with per-group sums. A rot/rut
+ * set-off booked as its begäran's payout names every account it credits, as
+ * the single-row dialog does. Count-based on purpose: voucher numbers are
+ * assigned atomically at commit, so predicting them here would lie under
+ * concurrency.
  */
 export function summariseSkattekontoBulk(rows: readonly SkattekontoTransactionWithSuggestion[]): {
   groups: SkattekontoBulkGroup[]
@@ -108,8 +112,11 @@ export function summariseSkattekontoBulk(rows: readonly SkattekontoTransactionWi
     const suggestion = row.booking_suggestion
     if (!suggestion) continue
     const label = suggestion.label ?? suggestion.account_name ?? row.transaktionstext
-    const key = `${suggestion.account}|${label}`
-    const group = byKey.get(key) ?? { label, account: suggestion.account, count: 0, sum: 0 }
+    const account = suggestion.rot_rut_payout
+      ? payoutCreditAccounts(suggestion.rot_rut_payout.leg).join(', ')
+      : suggestion.account
+    const key = `${account}|${label}`
+    const group = byKey.get(key) ?? { label, account, count: 0, sum: 0 }
     group.count += 1
     group.sum = roundOre(group.sum + Number(row.belopp_skatteverket))
     byKey.set(key, group)

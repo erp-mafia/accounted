@@ -747,6 +747,8 @@ export default function SkattekontoPage() {
       refused,
     )
   }, [tx, activeSelectedIds, bulkRefusals])
+  // "2 saknar bokföringsförslag, 1 är en möjlig dublett"
+  const bulkHeldReasons = bulkSplit.held.map(({ reason, count }) => t(`bulk_held_${reason}`, { count })).join(', ')
   const toggleSelect = selection.toggle
 
   const saldoNow = saldo?.data ? saldo.data.saldoSkatteverket : null
@@ -1048,16 +1050,17 @@ export default function SkattekontoPage() {
         selectAllLabel={t('bulk_select_all', { count: selectableIds.length })}
         clearLabel={t('bulk_clear')}
       >
-        {bulkSplit.bookable.length > 0 && (
+        {bulkSplit.bookable.length > 0 ? (
           <Button onClick={() => setBulkBookOpen(true)}>
             {t('bulk_book_cta', { count: bulkSplit.bookable.length })}
           </Button>
+        ) : (
+          // No ticked row can be booked: the count says why, in Bokför's place.
+          <span className="min-w-0 whitespace-normal text-muted-foreground">
+            {t('bulk_book_none', { reasons: bulkHeldReasons })}
+          </span>
         )}
-        {/* One primary in the bar: Ignorera leads only when nothing can be booked. */}
-        <Button
-          variant={bulkSplit.bookable.length > 0 ? 'outline' : 'default'}
-          onClick={() => void ignoreSelected([...activeSelectedIds])}
-        >
+        <Button variant="outline" onClick={() => void ignoreSelected([...activeSelectedIds])}>
           {t('bulk_ignore_cta', { count: activeSelectedIds.size })}
         </Button>
         {canMatchSelection && (
@@ -1116,7 +1119,7 @@ export default function SkattekontoPage() {
               ? t('bulk_book_held', {
                   held: activeSelectedIds.size - bulkSplit.bookable.length,
                   total: activeSelectedIds.size,
-                  reasons: bulkSplit.held.map(({ reason, count }) => t(`bulk_held_${reason}`, { count })).join(', '),
+                  reasons: bulkHeldReasons,
                 })
               : undefined
           }
@@ -1310,7 +1313,7 @@ function SkattekontoTable({
     const refusal = refusals.get(row.id)
     // A row booked or linked since has its answer; a kept draft is still not posted.
     if (!refusal || (row.journal_entry_id && refusal.error_code !== 'COMMIT_FAILED')) return null
-    const text = refusalReason(refusal.error_code) ?? refusal.error_message ?? t('chip_refused')
+    const text = refusalReason(refusal.error_code) ?? t('chip_refused')
     return { text: text.charAt(0).toUpperCase() + text.slice(1), detail: refusal.error_message }
   }
   // Unbooked rows dated before the ingående balans on the skattekonto
@@ -1494,8 +1497,8 @@ function SkattekontoRow({
           {/* Chips mark exceptions: only a *genomförd* row that is still
               unbooked deviates; upcoming rows are unbooked by nature. */}
           {refusal ? (
-            /* Wraps: some answers are a full sentence. data-ph-mask: the
-               server's own sentence can carry user data. */
+            /* The server's own sentence sits in the title; it can carry
+               user data, hence data-ph-mask. The chip wraps on a phone. */
             <Badge
               variant="warning"
               className="h-auto min-h-5.5 whitespace-normal font-normal"

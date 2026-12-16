@@ -17949,6 +17949,7 @@
     "bulk_match_cta": "Match to voucher",
     "bulk_book_cta": "Book {count}",
     "bulk_book_held": "{held} of {total} selected are not booked now: {reasons}.",
+    "bulk_book_none": "Not booked now: {reasons}",
     "bulk_held_booked": "{count} already booked",
     "bulk_held_upcoming": "{count} not completed yet",
     "bulk_held_opening_balance": "{count} in the opening balance",

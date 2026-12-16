@@ -51,7 +51,9 @@ export default function SkattekontoBulkBookDialog({
             key={`${group.account}|${group.label}`}
             className="flex items-baseline justify-between gap-4"
           >
-            <span className="min-w-0 truncate">
+            {/* Wraps, never cut: the line ends with the account, and this
+                confirm is the only place the list shows it. */}
+            <span className="min-w-0 break-words">
               {t('skv_bulk_group', {
                 count: group.count,
                 label: group.label,

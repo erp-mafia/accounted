@@ -17949,6 +17949,7 @@
     "bulk_match_cta": "Matcha mot verifikat",
     "bulk_book_cta": "Bokför {count}",
     "bulk_book_held": "{held} av {total} markerade bokförs inte nu: {reasons}.",
+    "bulk_book_none": "Bokförs inte nu: {reasons}",
     "bulk_held_booked": "{count, plural, one {1 är redan bokförd} other {# är redan bokförda}}",
     "bulk_held_upcoming": "{count, plural, one {1 är inte genomförd än} other {# är inte genomförda än}}",
     "bulk_held_opening_balance": "{count} ingår i ingående balans",

@@ -95,6 +95,49 @@ describe('the confirm summary', () => {
   })
 })
 
+describe('a rot/rut set-off booked as its begäran payout', () => {
+  const setOff = (recognised: number, lines: string[]) =>
+    row({
+      belopp_skatteverket: 3750,
+      booking_suggestion: {
+        account: '1513',
+        label: 'Rot/rut-utbetalning',
+        rot_rut_payout: {
+          request_id: 'req-1',
+          request_name: 'ROT 2026-09',
+          leg: {
+            requestId: 'req-1',
+            requestName: 'ROT 2026-09',
+            deductionType: 'rot',
+            amount: 3750,
+            recognition: {
+              amount: recognised,
+              lines: lines.map((account_number) => ({ account_number, debit_amount: 0, credit_amount: 1 })),
+            },
+          },
+        },
+      },
+    })
+
+  it('names the accounts the verifikat credits, not the rule account', () => {
+    const { groups } = summariseSkattekontoBulk([setOff(3750, ['3001', '2611', '3001'])])
+    expect(groups).toEqual([{ label: 'Rot/rut-utbetalning', account: '3001, 2611', count: 1, sum: 3750 }])
+  })
+
+  it('keeps 1513 for the part already on it, and apart from a plain set-off', () => {
+    const plain = row({ belopp_skatteverket: 100, booking_suggestion: { account: '1513', label: 'Rot/rut-utbetalning' } })
+    const { groups, total } = summariseSkattekontoBulk([setOff(1000, ['3001', '2611']), plain])
+    expect(groups.map((g) => g.account)).toEqual(['1513, 3001, 2611', '1513'])
+    expect(total).toBe(3850)
+  })
+
+  it('is read through the one helper by the single-row dialog too', () => {
+    const src = fs.readFileSync(path.resolve(__dirname, '../../../components/skattekonto/SkattekontoBookDialog.tsx'), 'utf8')
+    expect(src).toContain("from '@/lib/skatteverket/rot-rut-payout-accounts'")
+    expect(src).not.toContain('function payoutCreditAccounts')
+  })
+})
+
 describe('bookSkattekontoRows', () => {
   const fetchMock = vi.fn()
   beforeEach(() => {
@@ -181,6 +224,10 @@ describe('the lists that book many skattekonto rows', () => {
   it('the skattekonto page has nothing to tick when the skattekonto is kept outside the books', () => {
     const src = read('app/(dashboard)/skattekonto/page.tsx')
     expect(src).toMatch(/const selectableIds = useMemo\(\s*\(\) =>\s*tx\?\.in_books === false\s*\? \[\]/)
+  })
+
+  it('never cuts off the account in the confirm', () => {
+    expect(read('components/skattekonto/SkattekontoBulkBookDialog.tsx')).not.toContain('truncate')
   })
 
   it('has a sentence for every reason a row is left out, in both languages', () => {
