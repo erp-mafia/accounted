@@ -63,6 +63,12 @@ import SkattekontoInboxCard from '@/components/transactions/SkattekontoInboxCard
 import SkattekontoBulkBookDialog from '@/components/skattekonto/SkattekontoBulkBookDialog'
 import { useSkattekontoLedgerProposalCount } from '@/components/skattekonto/use-ledger-proposal-count'
 import { useSkattekontoBulkOutcome } from '@/components/skattekonto/use-skattekonto-bulk-outcome'
+import {
+  SkattekontoPaymentAttnLine,
+  SkattekontoPaymentDialogs,
+  useSkattekontoPaymentDialogs,
+  useSkattekontoPaymentDue,
+} from '@/components/skattekonto/SkattekontoPayment'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import { voucherWarningsOfRefusal } from '@/lib/bookkeeping/voucher-warnings-refusal'
@@ -1018,6 +1024,11 @@ export default function TransactionsPage() {
     }
     return items
   }, [cashAccounts, hasUnassignedBankRows, skvNeedsReconnect, skvRows.length, t, totalSourceBalance])
+
+  // Filtered to Skatteverket, the list asks for the same payment as the
+  // Skattekonto page (components/skattekonto/SkattekontoPayment.tsx).
+  const skvPayment = useSkattekontoPaymentDue(sourceFilter === 'skatteverket')
+  const skvPaymentDialogs = useSkattekontoPaymentDialogs({ enabled: sourceFilter === 'skatteverket' })
 
   // What the page actually filters by. A narrowed filter whose source is not
   // (yet) among the items, because cash accounts / skv rows / transactions
@@ -4757,6 +4768,10 @@ export default function TransactionsPage() {
         <AttnLine action={{ label: t('skv_reconnect_cta'), href: '/settings/skatteverket' }}>
           {t('skv_reconnect_body')}
         </AttnLine>
+      ) : sourceFilter === 'skatteverket' && skvPayment.due ? (
+        // The Skattekonto page's line, on the same rows: money to pay in
+        // costs kostnadsränta, so it outranks the backlog lines below.
+        <SkattekontoPaymentAttnLine due={skvPayment.due} onShow={() => skvPaymentDialogs.setDetailsOpen(true)} />
       ) : ledgerSuggestionNotice ? (
         // The mapping is the cause of the backlog the lines below describe:
         // until the bank account books on the ledger account the imported
@@ -5505,6 +5520,15 @@ export default function TransactionsPage() {
           currentCashAccountId={moveAccountTarget.cash_account_id}
           currency={moveAccountTarget.currency}
           onMove={handleMoveCashAccount}
+        />
+      )}
+
+      {sourceFilter === 'skatteverket' && (
+        <SkattekontoPaymentDialogs
+          dialogs={skvPaymentDialogs}
+          due={skvPayment.due}
+          ocr={skvPayment.ocr}
+          onDone={skvPayment.reload}
         />
       )}
 
