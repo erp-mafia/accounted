@@ -48,6 +48,10 @@ const COPY: Record<Exclude<RegisterEntity, 'employees'>, { title: string; descri
   },
 }
 
+const TABLE_EXTENSIONS: readonly string[] = ['xlsx', 'xls', 'csv', 'ods']
+/** Anställda also reads a PAXml personnel file, Fortnox Lön's only export of it. */
+const EMPLOYEE_EXTENSIONS: readonly string[] = [...TABLE_EXTENSIONS, 'pax', 'xml']
+
 export default function RegisterUploadStep({
   entity,
   onFileSelect,
@@ -62,11 +66,13 @@ export default function RegisterUploadStep({
       ? { title: tEmployees('upload_title'), description: tEmployees('upload_description'), hint: tEmployees('upload_hint') }
       : COPY[entity]
 
+  const extensions = entity === 'employees' ? EMPLOYEE_EXTENSIONS : TABLE_EXTENSIONS
+
   const handleFile = useCallback((file: File) => {
     const ext = file.name.split('.').pop()?.toLowerCase()
-    if (!ext || !['xlsx', 'xls', 'csv', 'ods'].includes(ext)) return
+    if (!ext || !extensions.includes(ext)) return
     onFileSelect(file)
-  }, [onFileSelect])
+  }, [onFileSelect, extensions])
 
   return (
     <Card>
@@ -77,7 +83,7 @@ export default function RegisterUploadStep({
       <CardContent className="space-y-4">
         <FileDropzone
           onFile={handleFile}
-          accept=".xlsx,.xls,.csv,.ods"
+          accept={extensions.map((ext) => `.${ext}`).join(',')}
           disabled={isLoading}
           label={copy.title}
           className="flex flex-col items-center justify-center p-10"
