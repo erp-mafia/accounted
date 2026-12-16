@@ -79,6 +79,9 @@ describe('gnubok_year_end_readiness: registration', () => {
     // period_locked for the other lock: the message names the lock date and
     // the way out, and the blocker carries the remediation with its tool.
     'company_lock_date',
+    // period_locked for the year after: the message names that year and the
+    // way out, and the blocker carries the remediation.
+    'next_period_locked',
   ])
 
   it('maps the company lock date codes to the company_lock_date kind', () => {
@@ -125,6 +128,40 @@ describe('gnubok_year_end_readiness: registration', () => {
 
     expect(result.blockers).toHaveLength(1)
     expect(result.blockers[0]).toMatchObject({ kind: 'prior_result_left', message, remediation: { tool: 'gnubok_correct_entry' } })
+  })
+
+  it('hands a closed or locked next year to the agent with the ways to open it', async () => {
+    const message = 'Nästa räkenskapsår (2027-01-01 till 2027-12-31) är låst, så bokslutet kan inte bokföra dess ingående balans.'
+    vi.mocked(validateYearEndReadiness).mockResolvedValue({
+      ready: false,
+      blockers: [{ code: 'NEXT_PERIOD_LOCKED', message }],
+      errors: [message],
+      warnings: [],
+      draftCount: 0,
+      voucherGaps: [],
+      unexplainedGaps: [],
+      sequenceMismatches: [],
+      trialBalanceBalanced: true,
+    })
+    const tool = tools.find((t) => t.name === 'gnubok_year_end_readiness')!
+    const supabase = makeMockSupabase({
+      id: 'period-1', name: '2026',
+      period_start: '2026-01-01', period_end: '2026-12-31',
+      is_closed: false, locked_at: null, closing_entry_id: null, continuity_verified: true,
+    })
+
+    const result = (await tool.execute({ fiscal_period_id: 'period-1' }, 'company-1', 'user-1', supabase)) as {
+      blockers: Array<{ kind: string; message: string; remediation?: { description: string; tool?: string } }>
+    }
+
+    expect(result.blockers).toHaveLength(1)
+    expect(result.blockers[0]).toMatchObject({ kind: 'next_period_locked', message })
+    // Every tool the remediation names exists: the agent can act on each state.
+    const named = result.blockers[0].remediation!.description.match(/gnubok_[a-z_]+/g)!
+    expect(named).toEqual(expect.arrayContaining(['gnubok_unlock_period', 'gnubok_reopen_fiscal_period_external', 'gnubok_close_fiscal_period_external']))
+    for (const name of [...named, result.blockers[0].remediation!.tool]) {
+      expect(tools.some((t) => t.name === name), `${name} is not a tool`).toBe(true)
+    }
   })
 
   it('names every actionable blocker kind the tool can emit', () => {

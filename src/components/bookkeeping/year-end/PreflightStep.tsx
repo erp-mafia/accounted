@@ -214,6 +214,10 @@ function BlockerRow({
     // the two things the message says to change.
     href = '/settings/bookkeeping'
     actionLabel = t('open_bookkeeping_settings')
+  } else if (blocker.code === 'NEXT_PERIOD_LOCKED') {
+    // The list of years, where a locked year is unlocked and a closed one reopened.
+    href = '/settings/fiscal-years'
+    actionLabel = t('open_fiscal_years')
   }
 
   if (action) {

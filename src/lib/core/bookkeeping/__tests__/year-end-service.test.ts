@@ -1310,6 +1310,93 @@ describe('validateYearEndReadiness', () => {
     })
   })
 
+  // The close books the next year's ingående balans after it has locked and
+  // closed this year, and the period-lock trigger refuses it in a closed or
+  // locked year: this year stood closed with nothing carried over.
+  describe('a next year that takes no verifikat', () => {
+    const LOCKED = { locked_at: '2026-02-01T00:00:00Z' }
+    const CLOSED = { locked_at: '2026-02-01T00:00:00Z', is_closed: true }
+
+    function books(next: Parameters<typeof makeFiscalPeriod>[0], period: Parameters<typeof makeFiscalPeriod>[0] = {}) {
+      vi.mocked(findNextPeriod).mockResolvedValue(
+        makeFiscalPeriod({ id: 'fp-2', period_start: '2025-01-01', period_end: '2025-12-31', ...next }) as never,
+      )
+      vi.mocked(generateTrialBalance).mockImplementation(async (_supabase, _company, periodId) => ({
+        rows: periodId === 'fp-2' ? [] : [
+          { account_number: '1930', account_name: '1930', account_class: 1, period_debit: 1000, period_credit: 0, closing_debit: 1000, closing_credit: 0 },
+          { account_number: '3001', account_name: '3001', account_class: 3, period_debit: 0, period_credit: 1000, closing_debit: 0, closing_credit: 1000 },
+        ],
+        isBalanced: true,
+        totalDebit: 1000,
+        totalCredit: 1000,
+      }) as never)
+      results = noGapResults(makeFiscalPeriod({ id: 'fp-1', is_closed: false, closing_entry_id: null, ...period }))
+      return makeClient() as never
+    }
+    const readiness = (...args: Parameters<typeof books>) => validateYearEndReadiness(books(...args), 'company-1', 'user-1', 'fp-1')
+    const codes = (result: { blockers: Array<{ code: string }> }) => result.blockers.map((b) => b.code)
+    const willBook = (result: { warnings: string[] }) => result.warnings.some((w) => w.includes('ingående balanser bokförs i den'))
+
+    afterEach(() => {
+      vi.mocked(findNextPeriod).mockResolvedValue(null as never)
+      vi.mocked(generateTrialBalance).mockReset()
+    })
+
+    it('blocks on a locked next year, naming it and the way out', async () => {
+      const result = await readiness(LOCKED)
+
+      expect(result.ready).toBe(false)
+      expect(codes(result)).toEqual(['NEXT_PERIOD_LOCKED'])
+      expect(result.errors[0]).toMatch(/\(2025-01-01 till 2025-12-31\) är låst.*Lås upp det året.*Klarmarkera/)
+      // It no longer says that the opening balances will be booked there.
+      expect(willBook(result)).toBe(false)
+    })
+
+    it.each([
+      ['with a bokslut here', { closing_entry_id: 'ce-2' }],
+      ['in an earlier program', { closed_externally: true }],
+    ])('blocks on a next year closed %s', async (_how, how) => {
+      const result = await readiness({ ...CLOSED, ...how })
+
+      expect(codes(result)).toEqual(['NEXT_PERIOD_LOCKED'])
+      expect(result.errors[0]).toMatch(/är stängt.*Öppna det året igen.*Klarmarkera/)
+    })
+
+    it.each([['locked', LOCKED], ['closed', CLOSED]])('stops the close before anything is posted (%s)', async (_state, next) => {
+      const supabase = books(next)
+
+      await expect(executeYearEndClosing(supabase, 'company-1', 'user-1', 'fp-1')).rejects.toThrow(
+        /Bokslutet kan inte verkställas: Nästa räkenskapsår \(2025-01-01 till 2025-12-31\)/,
+      )
+
+      expect(createJournalEntry).not.toHaveBeenCalled()
+      expect(executeCurrencyRevaluation).not.toHaveBeenCalled()
+      expect(lockPeriod).not.toHaveBeenCalled()
+      expect(closePeriod).not.toHaveBeenCalled()
+    })
+
+    it('leaves an open next year ready, as before', async () => {
+      const result = await readiness({})
+
+      expect(result.ready).toBe(true)
+      expect(willBook(result)).toBe(true)
+    })
+
+    it('names the posted opening balances, not the lock, when the year has both', async () => {
+      const supabase = books(CLOSED)
+      vi.mocked(findExistingOpeningBalance).mockResolvedValueOnce({ journal_entry_id: 'ib-1', voucher_label: 'A1', linked: true })
+
+      expect(codes(await validateYearEndReadiness(supabase, 'company-1', 'user-1', 'fp-1'))).toEqual(['NEXT_PERIOD_HAS_IB'])
+    })
+
+    it('does not add it to a year that is closed already', async () => {
+      const result = await readiness(LOCKED, { is_closed: true, closing_entry_id: 'ce-1' })
+
+      expect(codes(result)).toContain('PERIOD_ALREADY_CLOSED')
+      expect(codes(result)).not.toContain('NEXT_PERIOD_LOCKED')
+    })
+  })
+
   it('blocks when next period already has opening balances posted', async () => {
     const period = makeFiscalPeriod({ id: 'fp-1', is_closed: false, closing_entry_id: null })
     results = noGapResults(period)
@@ -1946,6 +2033,16 @@ describe('validateYearEndReadiness: the company lock date over the year\'s last 
   it('blocks a later lock date too, and names that date', async () => {
     const result = await readiness('2025-03-31', 90)
     expect(lockBlocker(result)!.message).toContain('låst till och med 2025-03-31')
+  })
+
+  // The ingående balans is dated the next year's first day. A lock date over
+  // it is always over this year's last day as well, so this one block covers both.
+  it('covers a lock date over the next year\'s first day with the same block', async () => {
+    vi.mocked(findNextPeriod).mockResolvedValue(
+      makeFiscalPeriod({ id: 'fp-2', period_start: '2025-01-01', period_end: '2025-12-31' }) as never,
+    )
+    const result = await readiness('2025-01-01', null)
+    expect(result.blockers.map((b) => b.code)).toEqual(['COMPANY_LOCK_DATE'])
   })
 
   it('is the same block with automatic locking off: the lock date is what refuses the closing', async () => {

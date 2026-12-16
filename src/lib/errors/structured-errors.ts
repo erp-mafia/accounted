@@ -5448,6 +5448,22 @@ const YEAR_END: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_correct_entry',
     },
   },
+  // The app and readiness name the year and whether it is closed or locked
+  // (nextYearLockSentences in lib/core/bookkeeping/next-year-lock.ts); this is
+  // the sentence without them.
+  YEAR_END_NEXT_YEAR_LOCKED: {
+    httpStatus: 409,
+    message_sv:
+      'Nästa räkenskapsår är stängt eller låst, så bokslutet kan inte bokföra dess ingående balans. Öppna det året under Inställningar → Räkenskapsår och gör sedan bokslutet. Är bokslutet för det här året redan gjort i ett tidigare program: välj Klarmarkera för det här året i stället.',
+    message_en:
+      'The next fiscal year is closed or locked, so the year-end closing cannot book its opening balances. Open that year under Settings → Fiscal years, then run the closing. If the closing for this year was already made in an earlier program, mark this year as closed in a previous system (Klarmarkera) instead.',
+    retryable: false,
+    remediation: {
+      description:
+        'Ask the user whether this year was already closed in an earlier program. If so, stage gnubok_close_fiscal_period_external for this year. If not, find the next year with gnubok_list_fiscal_periods and open it: stage gnubok_unlock_period when its status is locked, or gnubok_reopen_fiscal_period_external when it was closed in an earlier program. A next year closed with a bokslut in Accounted is reopened by the company owner in the app. After approval, run gnubok_year_end_readiness again.',
+      tool: 'gnubok_list_fiscal_periods',
+    },
+  },
   YEAR_END_NO_ACTIVITY: {
     httpStatus: 409,
     message_sv:

@@ -18504,6 +18504,7 @@
   },
   "year_end_preflight": {
     "open_bookkeeping_settings": "Öppna bokföringsinställningar",
+    "open_fiscal_years": "Öppna Räkenskapsår",
     "cutoff_stage": "Förbered avgränsningen",
     "cutoff_staging": "Förbereder…",
     "cutoff_staged": "Förslaget väntar under Att godkänna. Inget är bokfört förrän du godkänner det.",
