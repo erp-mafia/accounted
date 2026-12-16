@@ -373,6 +373,11 @@ describe('categorizeArgsFor', () => {
     expect(categorizeArgsFor(leasing, 'aktiebolag')).not.toHaveProperty('vat_amount')
     expect(categorizeArgsFor(proposalFromTemplate(mobile, 'catalog'), 'aktiebolag', undefined, { amount: -1250, vatRegistered: true })).not.toHaveProperty('vat_amount')
   })
+  it('books a personbil hire whose half rounds to no öre without moms, never at the whole rate', () => {
+    const args = categorizeArgsFor(proposalFromTemplate(getTemplateById('vehicle_rental')!, 'catalog'), 'aktiebolag', undefined, { amount: -0.02, vatRegistered: true })
+    expect(args).toMatchObject({ account_override: '5820', vat_treatment: 'exempt' })
+    expect(args).not.toHaveProperty('vat_amount')
+  })
 })
 
 describe('categorizeBodyFor: the body the preview shows and the booking posts', () => {

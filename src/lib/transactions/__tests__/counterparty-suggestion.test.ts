@@ -186,5 +186,14 @@ describe('buildCounterpartySuggestion: a personbil hire learned at its deductibl
     expect(buildCounterpartySuggestion(lease(), 0.9, { ...row, amount: 1250, directionMismatch: true }).booking.kind).not.toBe('template')
     expect(buildCounterpartySuggestion(lease(), 0.9, { ...row, vatRegistered: false }).booking.kind).toBe('counterparty')
     expect(buildCounterpartySuggestion(lease({ debit_account: '5010' }), 0.9, row)).toMatchObject({ vat_unknown: true, booking: { kind: 'account' } })
+    // A learned split beside the hire (a tax line) is the counterpart's own.
+    const split = lease({
+      line_pattern: [
+        { account: '5615', type: 'business', side: 'debit', ratio: 0.9 },
+        { account: '5616', type: 'tax', side: 'debit', ratio: 0.1 },
+        { account: '2641', type: 'vat', side: 'debit' },
+      ],
+    })
+    expect(buildCounterpartySuggestion(split, 0.9, row).booking.kind).not.toBe('template')
   })
 })

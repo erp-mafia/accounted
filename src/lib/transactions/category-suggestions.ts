@@ -556,7 +556,11 @@ function sharedVatTemplate(
   vatRegistered: VatRegistration,
 ): BookingTemplate | undefined {
   if (isNotVatRegistered(vatRegistered)) return undefined
-  if ((template.line_pattern ?? []).filter((l) => l.type === 'business').length > 1) return undefined
+  // One business line and its moms: a learned split (a tax or a second cost
+  // line beside the hire) is the counterpart's own, which the template would
+  // fold into the hire.
+  const pattern = template.line_pattern ?? []
+  if (pattern.filter((l) => l.type === 'business').length > 1 || pattern.some((l) => l.type === 'tax')) return undefined
   const moms = learnedMoms(template)
   if (moms === 'none' || moms === 'reverse_charge') return undefined
   const account = slateAccount(counterpartyProposal(template, 1))

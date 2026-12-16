@@ -846,13 +846,14 @@ export function categorizeArgsFor(
   if (!booking) return null
   const share = templateBehind(p)?.input_vat_share
   const rate = getVatRate(booking.vat_treatment)
-  const sharedVat =
-    row && share !== undefined && share < 1 && row.amount < 0 && rate > 0 && !isNotVatRegistered(row.vatRegistered)
-      ? inputVatAtShare(grossVat(Math.abs(row.amount), rate), share)
-      : 0
+  const shares =
+    !!row && share !== undefined && share < 1 && row.amount < 0 && rate > 0 && !isNotVatRegistered(row.vatRegistered)
+  const sharedVat = shares ? inputVatAtShare(grossVat(Math.abs(row.amount), rate), share) : 0
   return {
     ...booking,
-    vat_treatment: toolVatTreatment(p, booking.vat_treatment),
+    // A share that rounds to no öre deducts nothing: booked without moms,
+    // never at the whole rate the tool would fall back to.
+    vat_treatment: shares && sharedVat <= 0 ? 'exempt' : toolVatTreatment(p, booking.vat_treatment),
     ...(sharedVat > 0 ? { vat_amount: sharedVat } : {}),
     proposal_id: p.template_id,
   }
