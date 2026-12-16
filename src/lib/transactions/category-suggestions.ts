@@ -10,7 +10,7 @@ import {
   toCounterpartyTemplateId,
 } from '@/lib/bookkeeping/counterparty-templates'
 import { BOOKING_TEMPLATES, bookingTemplateTouchesSkattekonto, findMatchingTemplates, getTemplateById, templateAppliesToForm, type BookingTemplate } from '@/lib/bookkeeping/booking-templates'
-import { accountProposal, categoryForAccount, inReverseChargeBox, proposalFromTemplate, slateAccount, withUnknownVat, type BookingProposal } from '@/lib/bookkeeping/proposal'
+import { accountProposal, categoryForAccount, inReverseChargeBox, proposalFromTemplate, slateAccount, statedAtShare, withUnknownVat, type BookingProposal } from '@/lib/bookkeeping/proposal'
 import { rememberedReverseChargeKind } from '@/lib/bookkeeping/learned-reverse-charge-box'
 import { isSkatteverketPayment } from '@/lib/bookkeeping/skatteverket-payment'
 import { isCashLedger, mappingRuleAccount, transferCounterAccount } from '@/lib/bookkeeping/bank-leg'
@@ -18,8 +18,6 @@ import { clearingLedger, invoicePairLedger } from '@/lib/bookkeeping/invoice-cle
 import type { InvoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
 import { ruleReviewFlags } from './direct-booking'
 import { isNotVatRegistered, type VatRegistration } from '@/lib/bookkeeping/vat-registration'
-import { getVatRate, inputVatAtShare } from '@/lib/bookkeeping/vat-entries'
-import { grossVat } from '@/lib/bookkeeping/gross-split'
 import type {
   Transaction,
   TransactionCategory,
@@ -614,17 +612,15 @@ function partVatTemplateForAccount(account: string, entityType: EntityType | und
  * personbil), taking back that share of the moms instead of all of it: a
  * credit reduces the deduction by the part of the moms deducted that falls on
  * it (ML 2023:200 7 kap. 48 §), and the hire deducted the share (13 kap.
- * 22 §). The share is worked out on the row's SEK gross, as the template
- * books a hire, and rides as the booking's vat_amount in the row's currency
- * (by the gross's own ratio, which the booking scales back by), the way an
- * agent's arguments carry it (categorizeArgsFor). The person's own pick of
- * account or moms drops it and books what they pick: all of it for a car
- * hired out again or a taxi. Undefined when none applies: money out, another
- * account, a company that is not VAT-registered or whose registration could
- * not be read, or a share that rounds to no öre.
+ * 22 §). The share rides on the booking (vat_share) and is stated for the
+ * row as vat_amount (statedAtShare), the way an agent's arguments carry it
+ * (categorizeArgsFor). The person's own pick of account or moms drops it and
+ * books what they pick: all of it for a car hired out again or a taxi.
+ * Undefined when none applies: money out, another account, a company that is
+ * not VAT-registered or whose registration could not be read.
  *
- * `amountSek` is the row's amount in SEK (resolveSekAmountOrNull); without
- * it the share is worked out on the row's own amount.
+ * `amountSek` is the row's amount in SEK (resolveSekAmountOrNull; null for a
+ * foreign row not yet converted). Left out, the row is taken as SEK.
  */
 export function refundAtShare(
   p: BookingProposal,
@@ -636,11 +632,9 @@ export function refundAtShare(
   const booking = p.booking
   if (!(amount > 0) || booking.kind !== 'account' || vatRegistered === undefined || isNotVatRegistered(vatRegistered)) return undefined
   const template = partVatTemplateForAccount(booking.account, entityType)
-  if (!template?.vat_treatment) return undefined
-  const sek = amountSek ? Math.abs(amountSek) : amount
-  const vatSek = inputVatAtShare(grossVat(sek, getVatRate(template.vat_treatment)), template.input_vat_share)
-  if (!(vatSek > 0)) return undefined
-  return { ...p, booking: { ...booking, vat_amount: sek === amount ? vatSek : vatSek * (amount / sek) } }
+  if (template?.input_vat_share === undefined || !template.vat_treatment) return undefined
+  const shared = { ...booking, vat_treatment: template.vat_treatment, vat_share: template.input_vat_share }
+  return statedAtShare({ ...p, booking: shared }, amount, amountSek === undefined ? amount : amountSek)
 }
 
 /**

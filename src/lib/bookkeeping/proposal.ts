@@ -148,12 +148,14 @@ export type ProposalBooking =
       category: TransactionCategory
       reverse_charge_kind?: ReverseChargeKind
       /**
-       * The moms the booking books in place of the rate's, in the row's
-       * currency (the categorize body's vat_amount): a refund of a personbil
-       * hire takes back the share the hire deducted (refundAtShare in
-       * category-suggestions.ts). The person's own pick of account or moms
-       * (personsBooking) drops it.
+       * The share of the rate's moms the booking takes back: a refund of a
+       * personbil hire takes back the share the hire deducted (refundAtShare
+       * in category-suggestions.ts). `vat_amount` states it for the row
+       * (statedAtShare); the person's own pick of account or moms
+       * (personsBooking) drops both.
        */
+      vat_share?: number
+      /** The moms the booking books in place of the rate's, in the row's currency (the categorize body's vat_amount). */
       vat_amount?: number
       /**
        * A clearing proposal whose record states the whole verifikat (a
@@ -429,22 +431,51 @@ export function withUnknownVat(p: BookingProposal): BookingProposal {
  * a refund of a personbil hire, refundAtShare in category-suggestions.ts).
  */
 export function statedVatOf(p: BookingProposal): number | undefined {
+  return accountBookingOf(p)?.vat_amount
+}
+
+/** Whether an account proposal takes back a share of its moms (booking.vat_share): a refund of a personbil hire. */
+export function takesBackShare(p: BookingProposal): boolean {
+  return accountBookingOf(p)?.vat_share !== undefined
+}
+
+function accountBookingOf(p: BookingProposal): Extract<ProposalBooking, { kind: 'account' }> | undefined {
   // Read where only part of a proposal may be at hand (the why of a stored suggestion).
-  const booking = p.booking as BookingProposal['booking'] | undefined
-  return booking?.kind === 'account' ? booking.vat_amount : undefined
+  const booking = p.booking as ProposalBooking | undefined
+  return booking?.kind === 'account' ? booking : undefined
+}
+
+/**
+ * An account booking that takes back a share of its moms (booking.vat_share),
+ * stated for the row as vat_amount: the share of the rate's moms in the row's
+ * SEK gross, as a catalog template books a hire, in the row's currency by the
+ * gross's own ratio, which the booking scales back by. `amountSek` is the
+ * row's SEK amount (resolveSekAmountOrNull); without it nothing is stated
+ * until it is read: the booking refuses such a row until then, and a share
+ * rounded in another currency would miss the template's figure by some öre.
+ */
+export function statedAtShare(p: BookingProposal, amount: number, amountSek: number | null): BookingProposal {
+  const booking = p.booking
+  if (booking.kind !== 'account' || booking.vat_share === undefined) return p
+  const { vat_amount: _stale, ...unstated } = booking
+  const sek = amountSek == null ? 0 : Math.abs(amountSek)
+  const vatSek = sek > 0 ? inputVatAtShare(grossVat(sek, getVatRate(booking.vat_treatment)), booking.vat_share) : 0
+  if (!(vatSek > 0) || !(Math.abs(amount) > 0)) return { ...p, booking: unstated }
+  const abs = Math.abs(amount)
+  return { ...p, booking: { ...unstated, vat_amount: sek === abs ? vatSek : vatSek * (abs / sek) } }
 }
 
 /**
  * The assistant's pick of the same account with unknown moms, taken over a
- * proposal that states its moms: the pick keeps that moms. Reading the
- * attached credit note names the account again and says nothing of the
- * share the hire deducted.
+ * proposal that takes back a share of its moms: the pick keeps that share.
+ * Reading the attached credit note names the account again and says nothing
+ * of the share the hire deducted.
  */
 export function keepingStatedVat(from: BookingProposal, to: BookingProposal): BookingProposal {
-  const stated = statedVatOf(from)
-  if (stated === undefined || !to.vat_unknown || to.booking.kind !== 'account' || from.booking.kind !== 'account') return to
-  if (to.booking.account !== from.booking.account) return to
-  return { ...to, booking: { ...to.booking, vat_amount: stated } }
+  if (from.booking.kind !== 'account' || from.booking.vat_share === undefined) return to
+  if (!to.vat_unknown || to.booking.kind !== 'account' || to.booking.account !== from.booking.account) return to
+  const { vat_share, vat_amount } = from.booking
+  return { ...to, booking: { ...to.booking, vat_share, ...(vat_amount !== undefined ? { vat_amount } : {}) } }
 }
 
 /** The basis box travels only with the treatment it belongs to. */
@@ -995,7 +1026,7 @@ export const OWN_TRANSFER_HINT_SV =
 /** The why in Swedish, for surfaces without the UI's message catalog (the MCP tool). */
 export function whyTextSv(p: BookingProposal): string {
   // Unknown moms is said first; a box the read disputes is said after it.
-  const why = statedVatOf(p) !== undefined
+  const why = takesBackShare(p)
     ? `${sourceWhySv(p)}: en återbetalning av hyra eller leasing av personbil tar tillbaka samma del av momsen som hyran drog av (vat_amount i categorize_args), inte hela momsen på kreditnotan`
     : !p.vat_unknown
     ? sourceWhySv(p)

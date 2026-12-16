@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { buildCounterpartySuggestion } from '../category-suggestions'
-import { accountProposal, categorizeArgsFor, categorizeBodyFor, keepingStatedVat, whyTextSv, withAccount, withUnknownVat } from '@/lib/bookkeeping/proposal'
+import { accountProposal, categorizeArgsFor, categorizeBodyFor, keepingStatedVat, statedAtShare, whyTextSv, withAccount, withUnknownVat } from '@/lib/bookkeeping/proposal'
 import { buildMappingResultFromCategory } from '@/lib/bookkeeping/category-mapping'
 import { booksWithoutReview } from '../direct-booking'
 import { isCounterpartyTemplateId } from '@/lib/bookkeeping/counterparty-templates'
@@ -240,6 +240,13 @@ describe('buildCounterpartySuggestion: a personbil hire learned at its deductibl
     const lines = buildMappingResultFromCategory(body.category!, tx, true, 'aktiebolag', body.vat_treatment, body.vat_amount, true).vat_lines
     // The template's half of 14 000,56 kr: 25 % moms in the gross is 2 800,11, half of it 1 400,06.
     expect(lines).toEqual([expect.objectContaining({ account_number: '2641', credit_amount: 1400.06 })])
+
+    // Proposed before the rate is read: the share waits for it, then is stated on the SEK gross.
+    const unread = buildCounterpartySuggestion(lease(), 0.9, { ...refund, amount: 1250.05, amountSek: null })
+    expect(unread.booking).toMatchObject({ kind: 'account', vat_share: 0.5 })
+    expect(categorizeBodyFor(unread)).not.toHaveProperty('vat_amount')
+    expect(whyTextSv(unread)).toContain('samma del av momsen som hyran drog av')
+    expect(categorizeBodyFor(statedAtShare(unread, 1250.05, 14000.56)).vat_amount).toBeCloseTo(body.vat_amount!, 9)
   })
 
   it('takes back no share where none was deducted: another account, or a registration that could not be read', () => {

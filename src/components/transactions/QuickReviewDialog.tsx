@@ -27,13 +27,13 @@ import { linkDocuments, formatFailedDocumentNames } from '@/lib/documents/link-d
 import { ChevronDownIcon } from '@/components/icons'
 import { resolveTemplateAccountsForEntity } from '@/lib/bookkeeping/proposal-lines'
 import type { ProposalLine } from '@/lib/bookkeeping/proposal-lines'
-import { accountProposal, keepingStatedVat, withUnknownVat, booksSwedishInputVat, businessAccount, carriedCategory, categorizeBodyFor, inReverseChargeBox, PROPOSAL_REVERSE_CHARGE_KINDS, reverseChargeBoxDispute, reverseChargeBoxesOf, reverseChargeBoxNumber, reverseChargeKindOf, templateBehind, withAccount, withReverseChargeKind, type BookingProposal, type DisputedVat } from '@/lib/bookkeeping/proposal'
+import { accountProposal, keepingStatedVat, statedAtShare, withUnknownVat, booksSwedishInputVat, businessAccount, carriedCategory, categorizeBodyFor, inReverseChargeBox, PROPOSAL_REVERSE_CHARGE_KINDS, reverseChargeBoxDispute, reverseChargeBoxesOf, reverseChargeBoxNumber, reverseChargeKindOf, templateBehind, withAccount, withReverseChargeKind, type BookingProposal, type DisputedVat } from '@/lib/bookkeeping/proposal'
 import { booksReverseChargePurchase } from '@/lib/bookkeeping/category-mapping'
 import { DEFAULT_REVERSE_CHARGE_KIND, type ReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
 import { vatCodeRuleForAccount } from '@/lib/bookkeeping/voucher-line-vat-code'
 import { useProposalPreview } from '@/lib/hooks/use-proposal-preview'
 import { useProposalWhy } from './proposal-why'
-import { resolveSekAmount } from '@/lib/bookkeeping/currency-utils'
+import { resolveSekAmount, resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { vatWithinGrossCeiling } from '@/lib/bookkeeping/gross-split'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
@@ -503,6 +503,11 @@ export default function QuickReviewDialog({
             potential_supplier_invoice: transaction.potential_supplier_invoice,
             potential_rot_rut_payout: transaction.potential_rot_rut_payout,
           } })
+          // A refund that takes back a share of its moms states it on the SEK
+          // gross the rate gives (statedAtShare), as the template books a hire.
+          const sek = resolveSekAmountOrNull(json.data.amount, json.data.amount_sek, json.data.currency, json.data.exchange_rate)
+          setProposal((p) => statedAtShare(p, json.data.amount, sek))
+          setPrevious((p) => (p ? statedAtShare(p, json.data.amount, sek) : p))
         }
       } catch {
         if (!cancelled) setRateError(t('exchange_rate_fetch_failed'))
