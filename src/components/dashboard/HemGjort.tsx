@@ -11,6 +11,7 @@ import { useProposalTitle } from '@/components/pending-operations/proposal-title
 import { useAttribution } from '@/lib/attribution/use-attribution'
 import { shortDate } from '@/lib/inkorg/dates'
 import type { GjortRow } from '@/lib/worklist/gjort'
+import { useDoorName } from '@/components/inkorg/door-icon'
 import { DoneDays, DoneHeadline, DoneNotReady, ProposalDecision, dayOf, timeOf, useDoneLoad } from './DoneDays'
 
 /**
@@ -89,7 +90,8 @@ function GjortLine({ row }: { row: GjortRow }) {
   const t = useTranslations('hem')
   const tKind = useTranslations('inbox_workspace')
   const tFolder = useTranslations('arkiv')
-  const tDoor = useTranslations('intake_sources')
+  // The door's name as Vägar in and Inkommande's rows give it (Gmail, Inkorgsadress, Peppol).
+  const doorName = useDoorName()
   const locale = useLocale()
   const proposalTitle = useProposalTitle()
   const { format } = useAttribution()
@@ -104,15 +106,11 @@ function GjortLine({ row }: { row: GjortRow }) {
         return null
       case 'upload':
         return row.sent_by_viewer ? t('gjort_door_upload_you', { time: arrived }) : t('gjort_door_upload', { time: arrived })
-      case 'intake_email':
-        return t('gjort_door_intake_email', { time: arrived })
-      case 'mailbox':
-        return t('gjort_door_mailbox', { time: arrived })
       case 'bank_feed':
       case 'bank_file':
         return t('gjort_door_bank')
       default:
-        return t('gjort_door_other', { door: tDoor(row.door), time: arrived })
+        return t('gjort_door_other', { door: doorName(row.door), time: arrived })
     }
   }
 
@@ -149,7 +147,8 @@ function GjortLine({ row }: { row: GjortRow }) {
       {row.proposal && <ProposalNumber op={row.proposal} className="text-xs" />}
       <span className="min-w-0 flex-1 truncate text-[13px]" data-ph-mask="">
         <span className="text-strong">{name}</span>
-        {meta && <span className="text-muted-foreground">{` · ${meta}`}</span>}
+        {/* On a phone the name and what it became get the row: the kind and the door wait for a wider screen. */}
+        {meta && <span className="hidden text-muted-foreground sm:inline">{` · ${meta}`}</span>}
       </span>
       {row.outcome.kind === 'decided' ? (
         <ProposalDecision status={row.outcome.status} />
