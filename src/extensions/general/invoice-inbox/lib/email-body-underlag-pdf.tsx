@@ -54,19 +54,36 @@ const count = (text: string, ch: string): number => text.split(ch).length - 1
 /**
  * The end of a sentence is not part of the address it follows: a trailing
  * full stop, comma, colon or quote, and a closing bracket the address did
- * not open.
+ * not open. The brackets are counted once: trimming never removes an opening
+ * one, and recounting at each trimmed bracket made a long run of them take
+ * seconds.
  */
 function trimSentenceEnd(address: string): string {
+  const opened = { ')': count(address, '('), ']': count(address, '[') }
+  const closed = { ')': count(address, ')'), ']': count(address, ']') }
   let end = address.length
   for (;;) {
     const last = address[end - 1]
-    const kept = address.slice(0, end)
     if ('.,;:!?\'"'.includes(last)) end--
-    else if (last === ')' && count(kept, ')') > count(kept, '(')) end--
-    else if (last === ']' && count(kept, ']') > count(kept, '[')) end--
-    else return kept
+    else if ((last === ')' || last === ']') && closed[last] > opened[last]) {
+      closed[last]--
+      end--
+    } else return address.slice(0, end)
   }
 }
+
+const utf8 = new TextEncoder()
+
+/**
+ * A PDF link holds its address in 7-bit ASCII (ISO 32000-1, 12.6.4.7), and
+ * react-pdf writes one with any other character as UTF-16, which a viewer
+ * cannot open. Every other character is percent-encoded as UTF-8, as a
+ * browser does with the address it is given.
+ */
+const asciiHref = (address: string): string =>
+  address.replace(/[^\x21-\x7e]+/g, (run) =>
+    Array.from(utf8.encode(run), (byte) => `%${byte.toString(16).toUpperCase().padStart(2, '0')}`).join(''),
+  )
 
 /**
  * A body line as its text and its web addresses, in order; joined, the
@@ -80,14 +97,36 @@ export function linkSegments(line: string): Array<{ text: string; href?: string 
   const segments: Array<{ text: string; href?: string }> = []
   let last = 0
   for (const match of line.matchAll(WEB_ADDRESS)) {
-    const href = trimSentenceEnd(match[0])
-    if (!AFTER_SCHEME.test(href)) continue
+    const address = trimSentenceEnd(match[0])
+    if (!AFTER_SCHEME.test(address)) continue
     if (match.index > last) segments.push({ text: line.slice(last, match.index) })
-    segments.push({ text: href, href })
-    last = match.index + href.length
+    segments.push({ text: address, href: asciiHref(address) })
+    last = match.index + address.length
   }
   if (last < line.length) segments.push({ text: line.slice(last) })
   return segments
+}
+
+/**
+ * The line as fitToTextColumn prints it, cut into the segments of
+ * linkSegments. The line is fitted whole, so text glued to an address wraps
+ * with it inside the column and prints as it did before addresses became
+ * links; fitted segment by segment, react-pdf broke the run between them and
+ * printed a hyphen the mail never had. A break that fitting adds stays with
+ * the segment before it.
+ */
+export function fittedLinkSegments(line: string): Array<{ text: string; href?: string }> {
+  const fitted = fitToTextColumn(line)
+  let at = 0
+  return linkSegments(line).map((segment) => {
+    let text = ''
+    for (let i = 0; i < segment.text.length; i++) {
+      while (fitted[at] === '\n') text += fitted[at++]
+      text += fitted[at++]
+    }
+    while (fitted[at] === '\n') text += fitted[at++]
+    return { ...segment, text }
+  })
 }
 
 // Built on first render, not at import: many route tests mock
@@ -194,13 +233,13 @@ export function EmailBodyUnderlagPDF({ model, generatedAt }: { model: EmailBodyU
               <View key={i} style={styles.blank} />
             ) : (
               <Text key={i} style={styles.line} hyphenationCallback={keepWordsWhole}>
-                {linkSegments(line).map((segment, j) =>
+                {fittedLinkSegments(line).map((segment, j) =>
                   segment.href ? (
                     <Link key={j} src={segment.href}>
-                      {fitToTextColumn(segment.text)}
+                      {segment.text}
                     </Link>
                   ) : (
-                    fitToTextColumn(segment.text)
+                    segment.text
                   ),
                 )}
               </Text>
