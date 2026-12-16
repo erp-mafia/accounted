@@ -450,15 +450,17 @@ function accountBookingOf(p: BookingProposal): Extract<ProposalBooking, { kind: 
  * stated for the row as vat_amount: the share of the rate's moms in the row's
  * SEK gross, as a catalog template books a hire, in the row's currency by the
  * gross's own ratio, which the booking scales back by. `amountSek` is the
- * row's SEK amount (resolveSekAmountOrNull); without it nothing is stated
- * until it is read: the booking refuses such a row until then, and a share
- * rounded in another currency would miss the template's figure by some öre.
+ * row's SEK amount (resolveSekAmountOrNull); without it the proposal is left
+ * as it is: a share not yet stated waits for the rate (the booking refuses
+ * such a row until then, and a share rounded in another currency would miss
+ * the template's figure by some öre), and one stated on a newer read of the
+ * row stays.
  */
 export function statedAtShare(p: BookingProposal, amount: number, amountSek: number | null): BookingProposal {
   const booking = p.booking
-  if (booking.kind !== 'account' || booking.vat_share === undefined) return p
+  if (booking.kind !== 'account' || booking.vat_share === undefined || amountSek == null) return p
   const { vat_amount: _stale, ...unstated } = booking
-  const sek = amountSek == null ? 0 : Math.abs(amountSek)
+  const sek = Math.abs(amountSek)
   const vatSek = sek > 0 ? inputVatAtShare(grossVat(sek, getVatRate(booking.vat_treatment)), booking.vat_share) : 0
   if (!(vatSek > 0) || !(Math.abs(amount) > 0)) return { ...p, booking: unstated }
   const abs = Math.abs(amount)

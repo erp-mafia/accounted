@@ -249,6 +249,8 @@ describe('buildCounterpartySuggestion: a personbil hire learned at its deductibl
     expect(categorizeBodyFor(unread)).not.toHaveProperty('vat_amount')
     expect(whyTextSv(unread)).toContain('samma del av momsen som hyran drog av')
     expect(categorizeBodyFor(statedAtShare(unread, 1250.05, 14000.56)).vat_amount).toBeCloseTo(body.vat_amount!, 9)
+    // A share already stated stays when the caller's copy of the row has no SEK value yet.
+    expect(categorizeBodyFor(statedAtShare(s, 1250.05, null)).vat_amount).toBe(body.vat_amount)
 
     // An öre share of a gross in a currency of small units would exceed what the row can hold: left unstated.
     expect(inputVatAtShare(grossVat(0.04, 0.25), 0.5)).toBe(0.01)
