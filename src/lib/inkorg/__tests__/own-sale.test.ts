@@ -18,6 +18,7 @@ function ownInvoice(
 ): InvoiceExtractionResult {
   return {
     ...reading({ documentKind: 'other', totals, invoice: { invoiceNumber: '553', invoiceDate: '2026-12-01', ...invoice } }),
+    ownCreditNote: false,
     lineItems,
     vatBreakdown,
   }
@@ -130,6 +131,35 @@ describe('ownSaleBooking', () => {
   it('proposes nothing for a row below zero: a ROT or RUT deduction books on 1513, not as a sale', () => {
     const rot = ownInvoice([line('Arbete', 10000), line('ROT-avdrag', -3750, 0)], { subtotal: 10000, vatAmount: 2500, total: 8750 })
     expect(ownSaleBooking(rot, AB).lines).toEqual([])
+    // A company that is not momsregistrerad: a deduction line that would sum to the total with the rest.
+    const folded = ownInvoice([line('Arbete', 1000, 0), line('Avdrag', -200, 0)], { subtotal: 800, vatAmount: 0, total: 800 })
+    expect(ownSaleBooking(folded, { vatRegistered: false, entityType: 'aktiebolag' }).lines).toEqual([])
+  })
+
+  it('proposes nothing for a line below zero inside a sats: a förskott already invoiced books on 2420, and a rabatt cannot be told from it', () => {
+    const forskott = ownInvoice([line('Arbete', 10000), line('Avgår förskottsfaktura', -4000)], { subtotal: 6000, vatAmount: 1500, total: 7500 })
+    expect(ownSaleBooking(forskott, AB).lines).toEqual([])
+  })
+
+  it('holds the read lines of a company that is not momsregistrerad to the document\'s net and total', () => {
+    const notRegistered = { vatRegistered: false, entityType: 'enskild_firma' as const }
+    // A deduction not read as a line: the lines are more than the total.
+    expect(ownSaleBooking(ownInvoice([line('Arbete', 1000, 0)], { total: 800 }), notRegistered).lines).toEqual([])
+    expect(ownSaleBooking(ownInvoice([line('Arbete', 1000, 0), line('RUT-avdrag', 200, 0)], { total: 800 }), notRegistered).lines).toEqual([])
+    // Lines that do not sum to the net the document states.
+    expect(ownSaleBooking(ownInvoice([line('A', 600, 0), line('B', 400, 0)], { subtotal: 800, total: 800 }), notRegistered).lines).toEqual([])
+    // Lines that sum to the stated net, the total rounded to whole kronor: the öre on 3740.
+    const rounded = ownInvoice([line('Tjänst', 999.6, 0)], { subtotal: 999.6, vatAmount: 0, total: 1000 })
+    expect(ownSaleBooking(rounded, notRegistered).lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount])).toEqual([
+      ['1510', 1000, 0],
+      ['3100', 0, 999.6],
+      ['3740', 0, 0.4],
+    ])
+  })
+
+  it('proposes nothing for a reading made the company\'s own before it was written down whether it is a credit note', () => {
+    const { ownCreditNote: _unknown, ...before } = ownInvoice([line('Tjänst', 1000)], { subtotal: 1000, vatAmount: 250, total: 1250 })
+    expect(ownSaleBooking(before, AB).lines).toEqual([])
   })
 
   it('leaves the revenue account of a 0 % row for the person: export, EU, omvänd and momsfri each have their own ruta', () => {

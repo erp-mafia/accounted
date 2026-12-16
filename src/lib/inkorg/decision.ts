@@ -94,7 +94,7 @@
  * Pure: codes out, the component turns them into words.
  */
 import type { ExtractedPaymentMethod } from '@/types'
-import { isOwnIssuedInvoice, ownInvoiceIsCredit, resolveInboxKind, type InboxDocumentKind } from '@/lib/documents/inbox-kind'
+import { isOwnIssuedInvoice, ownInvoiceIsSale, resolveInboxKind, type InboxDocumentKind } from '@/lib/documents/inbox-kind'
 import type { BankMatch } from '@/lib/documents/inbox-bank-match'
 import { cardEvidence } from '@/lib/documents/bank-match/card-token'
 import { isPastDue, todayIsoStockholm } from '@/lib/dates/iso'
@@ -507,12 +507,13 @@ export function focusDecision(
   // answers stay three.
   if (isOwnIssuedInvoice(item.extracted_data)) {
     const selfBilled = startable.customerInvoices && !startable.cashMethod
-    // A credit note of the company's own is no sale to book. The sale is
-    // booked on its invoice date, which the verifikat form does not ask
-    // for: without one read, typing it in the reading brings the answer.
+    // A credit note of the company's own is no sale to book, nor is one not
+    // known to be none (ownInvoiceIsSale). The sale is booked on its invoice
+    // date, which the verifikat form does not ask for: without one read,
+    // typing it in the reading brings the answer.
     const bookSale =
       !startable.cashMethod &&
-      !ownInvoiceIsCredit(item.extracted_data) &&
+      ownInvoiceIsSale(item.extracted_data) &&
       normalizeDate(item.extracted_data?.invoice?.invoiceDate) != null
     if (!bookSale) {
       return {

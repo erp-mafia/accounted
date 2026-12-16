@@ -676,7 +676,11 @@ describe('focusDecision: who paid a document not read as an invoice', () => {
 })
 
 describe("the company's own invoice (crm#1830)", () => {
-  const own = () => ({ ...reading({ documentKind: 'other', invoice: { invoiceDate: '2026-10-01', dueDate: '2026-10-30' }, totals: { total: 1250 } }), sellerIsOwnCompany: true })
+  const own = () => ({
+    ...reading({ documentKind: 'other', invoice: { invoiceDate: '2026-10-01', dueDate: '2026-10-30' }, totals: { total: 1250 } }),
+    sellerIsOwnCompany: true,
+    ownCreditNote: false,
+  })
   const bankMatch = { transaction_id: 'tx-1', date: '2026-10-02', amount: -1250, currency: 'SEK', counterparty: 'X', basis: 'rule_amount_date', evidence_level: 'trolig' } as never
 
   it('is never asked about as a purchase: it is linked to its payment, booked against kundfordringar, registered as a självfaktura or dropped, also when mailed to the supplier address', () => {
@@ -736,6 +740,14 @@ describe("the company's own invoice (crm#1830)", () => {
     expect(d.question).toBe('own_invoice')
     expect(d.evidence).toEqual({ kind: 'own_invoice', bookSale: false })
     expect([...d.actions, ...d.quietActions]).not.toContain('book_sale')
+  })
+
+  it('never books one made the company\'s own before it was written down whether it is a credit note', () => {
+    const { ownCreditNote: _unknown, ...before } = own()
+    const d = focusDecision(makeItem({ extracted_data: before }), { today: '2026-11-20' })
+    expect(d.question).toBe('own_invoice')
+    expect(d.evidence).toEqual({ kind: 'own_invoice', bookSale: false })
+    expect(d.actions).toEqual(['match_purchase', 'register_self_billed', 'not_underlag'])
   })
 
   it('books the sale only with an invoice date read: never on today in its place', () => {

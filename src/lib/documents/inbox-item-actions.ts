@@ -692,6 +692,10 @@ export function mergeInboxItemFields(
   }
   if (body.documentKind !== undefined) {
     merged.documentKind = body.documentKind
+    // A kind typed on a document that has been the company's own says whether it is a credit note (ownSalesReading).
+    if (typeof merged.ownCreditNote === 'boolean' && body.documentKind && body.documentKind !== 'other') {
+      merged.ownCreditNote = body.documentKind === 'credit_note'
+    }
   }
   // Last, so the mark wins over a kind or a seller named beside it.
   if (body.sellerIsOwnCompany === true) return withPersonFields(ownSalesReading(merged), correctionPaths(body))

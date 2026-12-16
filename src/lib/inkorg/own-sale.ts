@@ -24,22 +24,26 @@
  * the document's total, or that total before a rounding to whole kronor
  * (booked on 3740, as the registration does). Anything else, a moms the
  * reading did not find, a sats the stated moms does not fit, a total that
- * does not tie, a row below zero (a deduction such as ROT or RUT, which
- * books on 1513), gives no lines: the form opens with blank rows, and the
- * person books from the document beside it.
+ * does not tie, a row or a read line below zero (a ROT or RUT deduction on
+ * 1513, a förskott on 2420 or a rabatt, which the reading cannot tell apart),
+ * gives no lines: the form opens with blank rows, and the person books from
+ * the document beside it.
  *
  * A 0 % row of a momsregistrerad company names no revenue account: the
  * reading does not say whether the sale was exported, sold to a buyer in
  * another EU country, under omvänd betalningsskyldighet or momsfri, and
  * each lands in its own ruta, so the person picks it. A company that is not
- * momsregistrerad charges no moms: its one row is the gross, booked as the
- * invoice path books its own sales. A document of such a company that
+ * momsregistrerad charges no moms: its one row is the sum of its read lines
+ * (rowOfReadLines) or the net it states,
+ * booked as the invoice path books its own sales. A document of such a company that
  * states moms anyway gets no lines: felaktigt debiterad mervärdesskatt
  * (ML 2023:200 2 kap. 12 §) is owed to the state all the same (16 kap.
  * 23 §), never revenue. A foreign-currency document gets the accounts without amounts:
  * its kronor are typed, as Bokför direkt refuses the face amount
- * (book-direct-prefill). A credit note (ownInvoiceIsCredit) gets no lines,
- * nor does a moms specification that does not fit the rows (statedVatByRate).
+ * (book-direct-prefill). A document not known to be a sale (ownInvoiceIsSale:
+ * a credit note, or one made the company's own before that was written down)
+ * gets no lines, nor does a moms specification that does not fit the rows
+ * (statedVatByRate).
  *
  * Nothing is registered in the kundreskontra: the invoice was not issued
  * here. Its payment is booked against 1510 when it reaches the bank.
@@ -53,7 +57,7 @@ import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { rateOfStatedVat } from '@/lib/bookkeeping/gross-split'
 import { headerOreRounding } from '@/lib/bookkeeping/invoice-rounding'
 import { isNotVatRegistered, type VatRegistration } from '@/lib/bookkeeping/vat-registration'
-import { ownInvoiceIsCredit } from '@/lib/documents/inbox-kind'
+import { ownInvoiceIsSale } from '@/lib/documents/inbox-kind'
 import { normalizeDate } from '@/lib/documents/extract/fields'
 import { equalOre, roundOre, sumOre } from '@/lib/money'
 import { rowsFromReading, type ReadingRow, type ReadingRows } from '@/lib/supplier-invoices/reading-rows'
@@ -119,6 +123,19 @@ function rowFromTotals(reading: InvoiceExtractionResult, read: ReadingRows, vatR
 }
 
 /**
+ * The one row the read lines of a company that is not momsregistrerad give:
+ * their sum at 0 %, so the checks below hold it to the document's net and
+ * total. rowsFromReading gives such a company one row at the document's
+ * total (a purchase's moms is its cost), which would tie whatever the lines
+ * say. None for a line whose amount was not read.
+ */
+function rowOfReadLines(reading: InvoiceExtractionResult, read: ReadingRows): ReadingRow[] {
+  const amounts = (reading.lineItems ?? []).map((line) => finite(line.lineTotal))
+  if (amounts.some((amount) => amount == null)) return []
+  return [{ description: read.rows[0]?.description ?? '', amount: sumOre(amounts as number[]), vat_rate: 0 }]
+}
+
+/**
  * The moms the document states per charging sats of the rows: its moms
  * total where the rows charge one sats, its moms specification where they
  * charge several (one entry per sats, each one of the rows' satser, summing
@@ -180,7 +197,11 @@ export function ownSaleBooking(
   const description = buildInvoiceDescription('Kundfaktura', invoiceNumber || null)
   const none: OwnSale = { invoiceNumber, invoiceDate, description, lines: [] }
   // The legal form decides the revenue accounts: never guessed.
-  if (!reading || !company.entityType || ownInvoiceIsCredit(reading)) return none
+  if (!reading || !company.entityType || !ownInvoiceIsSale(reading)) return none
+  // A read line below zero: a ROT or RUT deduction (1513), a förskott already
+  // invoiced (2420) or a rabatt, which the reading cannot tell apart, and
+  // which rowsFromReading can fold into a row that still ties.
+  if ((reading.lineItems ?? []).some((line) => (finite(line.lineTotal) ?? 0) < 0)) return none
 
   const vatRegistered = !isNotVatRegistered(company.vatRegistered)
   if (!vatRegistered && statesVat(reading)) return none
@@ -200,7 +221,12 @@ export function ownSaleBooking(
   const invoiceVat = vatRegistered ? read.invoiceVat : 0
   if (invoiceVat == null) return none
 
-  const rows = read.rows.length > 0 ? read.rows.filter((row) => row.amount !== 0) : rowFromTotals(reading, read, vatRegistered)
+  const rows =
+    read.rows.length === 0
+      ? rowFromTotals(reading, read, vatRegistered)
+      : vatRegistered
+        ? read.rows.filter((row) => row.amount !== 0)
+        : rowOfReadLines(reading, read)
   if (rows.length === 0 || rows.some((row) => row.amount < 0)) return none
   if (!vatRegistered && rows.some((row) => row.vat_rate !== 0)) return none
 
