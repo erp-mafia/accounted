@@ -163,7 +163,7 @@ describe('whatWeKnow', () => {
     ])
   })
 
-  it('names every missing piece, and shows for one the item does not ask about (the purpose of a restaurant bill)', () => {
+  it('shows for a missing piece the page does not ask about (the purpose of a restaurant bill)', () => {
     const ctx = bundle({ evidence: { status: 'ok', bank_row: null, documents: [doc({ merchant_category: 'restaurant' })] } })
     expect(ctx.missing).toEqual(['purpose'])
     expect(whatWeKnow(ctx, DOCUMENT)).toEqual({ rows: [], missing: ['purpose'] })
@@ -181,12 +181,31 @@ describe('whatWeKnow', () => {
     expect(whatWeKnow(missingUnderlag, PURCHASE)).toBeNull()
   })
 
-  it('lists the gap the item asks about too once the section shows, so the line is the list an AI gets', () => {
+  it('never repeats in its line a gap the page asks about, also when the section shows', () => {
     const known = whatWeKnow(
       purchase({ how_you_book: { status: 'ok', as_last_time: { account: '5410', vat_treatment: null, seen_count: 6 }, earlier: [] } }),
       PURCHASE,
     )
-    expect(known).toEqual({ rows: [{ kind: 'as_last_time', account: '5410', seen_count: 6 }], missing: ['document'] })
+    expect(known).toEqual({ rows: [{ kind: 'as_last_time', account: '5410', seen_count: 6 }], missing: [] })
+
+    // The bundle an AI reads keeps every piece; the person's line drops what the page asks.
+    const all = { ...bundle(), missing: ['document', 'bank_row', 'payment', 'approval', 'purpose'] as const }
+    const line = (shows: ItemShows) => whatWeKnow({ ...all, missing: [...all.missing] }, shows)?.missing
+    expect(line(DOCUMENT)).toEqual(['document', 'bank_row', 'payment', 'purpose'])
+    expect(line({ ...DOCUMENT, question: 'already_paid' })).toEqual(['document', 'bank_row', 'payment', 'purpose'])
+    expect(line({ ...DOCUMENT, question: 'no_file' })).toEqual(['bank_row', 'payment', 'purpose'])
+    expect(line({ ...DOCUMENT, question: 'underlag_off_entry' })).toEqual(['bank_row', 'payment', 'purpose'])
+    expect(line({ ...DOCUMENT, question: 'who_paid' })).toEqual(['document', 'payment', 'purpose'])
+    expect(line({ ...DOCUMENT, question: 'invoice_paid' })).toEqual(['document', 'bank_row', 'purpose'])
+    expect(line(PURCHASE)).toEqual(['bank_row', 'payment', 'purpose'])
+  })
+
+  it('never names the approval: the item\'s own answers are that question', () => {
+    const waiting = bundle({ state: { status: 'ok', ...state({ inkorg: { inbox_item_id: ITEM, stage: 'needs_action', question: 'already_paid', actions: ['accept_bank_match'], quiet_actions: [] } }) } })
+    expect(waiting.missing).toEqual(['approval'])
+    expect(whatWeKnow(waiting, { ...DOCUMENT, question: 'already_paid' })).toBeNull()
+    const withPrecedent = { ...waiting, how_you_book: { status: 'ok' as const, as_last_time: { account: '5410', vat_treatment: null, seen_count: 6 }, earlier: [] } }
+    expect(whatWeKnow(withPrecedent, { ...DOCUMENT, question: 'already_paid' })?.missing).toEqual([])
   })
 
   it('says where the affär stands only where the item does not: an open invoice it pays, a proposal, a transfer, a locked period', () => {
@@ -207,7 +226,8 @@ describe('whatWeKnow', () => {
       { kind: 'own_transfer', way: 'to', account: '1940', account_name: 'Sparkonto', date: '2026-11-03' },
       { kind: 'period', status: 'locked', lock_date: '2026-10-31' },
     ])
-    expect(known?.missing).toEqual(['approval'])
+    // The bundle names the approval the proposals wait for; the page's answers ask it.
+    expect(known?.missing).toEqual([])
   })
 
   it('says nothing of an invoice the document itself became, a paid one, a booked affär\'s period or a row set aside', () => {

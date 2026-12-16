@@ -15,14 +15,17 @@
  *   - where it stands, only what the item does not say: an open invoice the
  *     bank row pays or looks to pay, another match the app proposes for it, a
  *     transfer between own accounts, a period locked for its date.
- * Then the missing pieces (missingPieces, the bundle's own), all of them, so
- * the line is the same list an AI is given.
+ * Then the missing pieces (missingPieces, the bundle's own) that the page
+ * does not already ask about, so a gap shows once: never the approval (the
+ * item's own answers are that question), never the document where the view
+ * or the question is about it (Saknar underlag, "Ingen fil kom fram",
+ * "Underlaget saknas på verifikatet"), never the bank row under "Vem
+ * betalade?" or the payment under "Hur betalas fakturan?". The bundle an AI
+ * reads keeps every piece.
  *
- * Nothing (null) when the bundle adds nothing: no row, and every missing
- * piece is one the item already asks about (who paid, how the invoice is
- * paid, whether it looks paid already, the underlag of a purchase under
- * Saknar underlag). The next step stays the Inkorg's own decision: nothing
- * here is an action.
+ * Nothing (null) when the bundle adds nothing: no row and no missing piece
+ * left. The next step stays the Inkorg's own decision: nothing here is an
+ * action.
  */
 import type { ToBookSuggestion } from '@/lib/bookkeeping/to-book'
 import type { InboxDocumentKind } from '@/lib/documents/inbox-kind'
@@ -54,6 +57,7 @@ export type KnownRow =
 
 export interface WhatWeKnow {
   rows: KnownRow[]
+  /** The missing pieces the page does not already ask about. */
   missing: AffarMissing[]
 }
 
@@ -71,17 +75,21 @@ function ok<T>(section: AffarSection<T> | undefined): (T & { status: 'ok' }) | n
   return section && section.status === 'ok' ? (section as T & { status: 'ok' }) : null
 }
 
-/** A missing piece the item's own question already asks about. */
-function itemAsks(piece: AffarMissing, shows: ItemShows): boolean {
+/** The questions about a document that is missing: no file came, or it is not on the verifikat. */
+const DOCUMENT_QUESTIONS: ReadonlySet<DecisionQuestion> = new Set(['no_file', 'underlag_off_entry'])
+
+/** A missing piece the page already asks about, so the line leaves it out. */
+function pageAsks(piece: AffarMissing, shows: ItemShows): boolean {
   switch (piece) {
+    case 'approval':
+      // Whatever waits for a yes, the item's own answers ask it.
+      return true
     case 'document':
-      return shows.view === 'purchase'
+      return shows.view === 'purchase' || (!!shows.question && DOCUMENT_QUESTIONS.has(shows.question))
     case 'bank_row':
       return shows.question === 'who_paid'
     case 'payment':
       return shows.question === 'invoice_paid'
-    case 'approval':
-      return shows.question === 'already_paid'
     case 'purpose':
       return false
   }
@@ -136,7 +144,7 @@ export function whatWeKnow(ctx: AffarContext, shows: ItemShows): WhatWeKnow | nu
     }
   }
 
-  const missing = ctx.missing
-  if (rows.length === 0 && missing.every((piece) => itemAsks(piece, shows))) return null
+  const missing = ctx.missing.filter((piece) => !pageAsks(piece, shows))
+  if (rows.length === 0 && missing.length === 0) return null
   return { rows, missing }
 }
