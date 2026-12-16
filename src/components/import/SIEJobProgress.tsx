@@ -16,8 +16,14 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import Link from 'next/link'
 import { SpinnerIcon } from '@/components/icons'
 
-export default function SIEJobProgress({importId,onCompleted,onUndone}:{
+export default function SIEJobProgress({importId,onCompleted,onUndone,onFailed,onLost,onNewImport}:{
   importId:string;onCompleted?:(result:ImportResult)=>void;onUndone?:()=>void
+  /** The job ended in failed: a run of several files stops there. */
+  onFailed?:()=>void
+  /** The job's state can no longer be read (polling stopped): a run of several files stops there too. */
+  onLost?:()=>void
+  /** "Ny import" after a failure, where the link alone would not reset the wizard (a job kept out of the URL). */
+  onNewImport?:()=>void
 }) {
   const t = useTranslations('import.sie_job')
   const [job,setJob] = useState<SIEJob|null>(null)
@@ -29,8 +35,8 @@ export default function SIEJobProgress({importId,onCompleted,onUndone}:{
   useEffect(() => {announceSIEHoldsChanged()},[importId])
   // Read at the moment they are called: a parent that passes new callbacks on
   // every render must not start a poll that stopped over again.
-  const callbacks = useRef({onCompleted,onUndone})
-  useEffect(() => {callbacks.current = {onCompleted,onUndone}},[onCompleted,onUndone])
+  const callbacks = useRef({onCompleted,onUndone,onFailed,onLost})
+  useEffect(() => {callbacks.current = {onCompleted,onUndone,onFailed,onLost}},[onCompleted,onUndone,onFailed,onLost])
   useEffect(() => {
     const controller = new AbortController()
     let timer:ReturnType<typeof setTimeout>
@@ -43,11 +49,11 @@ export default function SIEJobProgress({importId,onCompleted,onUndone}:{
           return
         }
         if (next.job_state === 'undone') {callbacks.current.onUndone?.();return}
-        if (next.job_state === 'failed') return
+        if (next.job_state === 'failed') {callbacks.current.onFailed?.();return}
       } catch (failure) {
         if (controller.signal.aborted) return
         // A refused session or an import the server does not know answers the same again: stop asking.
-        if (failureEndsPolling(failure)) {setError(t('connectionStopped'));return}
+        if (failureEndsPolling(failure)) {setError(t('connectionStopped'));callbacks.current.onLost?.();return}
         setError(t('connection'))
       }
       if (!controller.signal.aborted) timer = setTimeout(poll,2000)
@@ -105,10 +111,13 @@ export default function SIEJobProgress({importId,onCompleted,onUndone}:{
       {canResume && <Button variant="outline" disabled={busy} onClick={() => void act('resume')}>{t('resume')}</Button>}
       {job?.job_kind !== 'duplicate_repair' && <Button variant="ghost" disabled={busy || job?.job_state === 'undoing'} onClick={() => setConfirmUndo(true)}>{t('undo')}</Button>}
     </div>}
-    {job?.job_state === 'failed' && <Button variant="outline" asChild>
-      <Link href="/import?mode=sie">{t('newImport')}</Link>
-    </Button>}
-    <DestructiveConfirmDialog open={confirmUndo} onOpenChange={setConfirmUndo} title={t('undo')}
+    {job?.job_state === 'failed' && (onNewImport
+      ? <Button variant="outline" onClick={onNewImport}>{t('newImport')}</Button>
+      : <Button variant="outline" asChild>
+        <Link href="/import?mode=sie">{t('newImport')}</Link>
+      </Button>)}
+    {/* Closed once the job has ended: an undo confirmed after it completed would reverse a year the next one may already build on. */}
+    <DestructiveConfirmDialog open={confirmUndo && !terminal} onOpenChange={setConfirmUndo} title={t('undo')}
       description={t('undoConfirm')} confirmLabel={t('undo')} onConfirm={() => act('undo')}>
       <MigrationRestartOffer />
     </DestructiveConfirmDialog>

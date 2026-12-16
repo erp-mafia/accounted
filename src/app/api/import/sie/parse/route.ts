@@ -21,7 +21,8 @@ import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { readFormOr400 } from '@/lib/api/read-form'
-import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { SIEJobMappingsSchema } from '@/lib/api/schemas'
 import { hasSIEFileExtension } from '@/lib/import/sie-file-extensions'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { readSIERequestFile } from '@/lib/import/sie-intake'
@@ -30,6 +31,7 @@ import { sieJobValidationResponse } from '@/lib/import/sie-job-validation-respon
 import { checkSourceOrgNumber } from '@/lib/company/org-number'
 import { diagnoseOpeningBalanceContinuity } from '@/lib/import/sie-continuity'
 import { isVoucherOnlySIE } from '@/lib/import/sie-voucher-only'
+import type { AccountMapping } from '@/lib/import/types'
 
 /**
  * POST /api/import/sie/parse
@@ -66,6 +68,20 @@ export const POST = withRouteContext(
 
     if (file.size === 0) {
       return errorResponseFromCode('SIE_PARSE_EMPTY', log, { requestId })
+    }
+
+    // A later file of a several-file import is read again with the mappings
+    // its review submits (sie-batch.ts), so the opening balance is measured
+    // as the import will book it. Only the continuity uses them: the preview
+    // and the mappings answered stay the file's own suggestion.
+    let reviewedMappings: AccountMapping[] | null = null
+    const suppliedMappings = formData.get('mappings')
+    if (suppliedMappings) {
+      let supplied: unknown = null
+      try { supplied = JSON.parse(String(suppliedMappings)) } catch { /* answered below as invalid */ }
+      const checked = SIEJobMappingsSchema.safeParse(supplied)
+      if (!checked.success) return errorResponse(checked.error, log, { requestId })
+      reviewedMappings = checked.data
     }
 
     const opLog = log.child({ filename: file.name, sizeBytes: file.size })
@@ -181,7 +197,8 @@ export const POST = withRouteContext(
       // (crm#1099): a continuation import carries the prior year forward and
       // never books the file's IB, so the user sees the difference here. A
       // replacement of the year's earlier import does not count that import.
-      const continuity = await diagnoseOpeningBalanceContinuity(supabase, companyId!, parsed, mappings, {
+      // Through the review's mappings when the request brings them.
+      const continuity = await diagnoseOpeningBalanceContinuity(supabase, companyId!, parsed, reviewedMappings ?? mappings, {
         replacesImportId: periodDuplicate?.id ?? null,
       })
       if (continuity) preview.openingBalanceContinuity = continuity

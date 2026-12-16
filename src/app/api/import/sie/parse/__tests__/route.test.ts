@@ -469,6 +469,50 @@ describe('POST /api/import/sie/parse', () => {
       })
     })
 
+    it('measures the opening balance through the mappings a batch\'s review submits', async () => {
+      // The review mapped the file's 2990 onto 2999, where the books carry the
+      // year before: through those mappings 1930 alone differs.
+      enqueue({ data: [] }) // company chart
+      enqueue({ data: { id: 'p-2019' } }) // containing period
+      enqueue({ data: null }) // the year has no IB verifikat of its own
+      enqueue({ data: [{ id: 'entry-2018' }] }) // activity up to the year's end
+      enqueue({
+        data: [
+          { account_number: '1930', debit: 1000, credit: 0 },
+          { account_number: '2999', debit: 0, credit: 1036 },
+        ],
+      })
+      enqueue({ data: [] })
+      const reviewed = [
+        { sourceAccount: '1930', sourceName: 'Företagskonto', targetAccount: '1930', targetName: 'Företagskonto', confidence: 1, matchType: 'exact', isOverride: false },
+        { sourceAccount: '2990', sourceName: 'Övriga upplupna kostnader', targetAccount: '2999', targetName: 'Övriga upplupna kostnader', confidence: 1, matchType: 'manual', isOverride: true },
+        { sourceAccount: '3001', sourceName: 'Försäljning', targetAccount: '3001', targetName: 'Försäljning', confidence: 1, matchType: 'exact', isOverride: false },
+      ]
+      const request = fileRequest(SECOND_YEAR)
+      const form = await request.formData()
+      form.append('mappings', JSON.stringify(reviewed))
+
+      const response = await POST(new Request(request.url, { method: 'POST', body: form }), emptyParams)
+      const body = (await response.json()) as ParseResponse & { mappings: { sourceAccount: string; targetAccount: string }[] }
+
+      expect(response.status).toBe(200)
+      expect(body.preview.openingBalanceContinuity?.differences).toEqual([
+        { account: '1930', file: 1036, books: 1000, difference: -36 },
+      ])
+      // The preview's own mappings stay the file's suggestion.
+      expect(body.mappings.find((m) => m.sourceAccount === '2990')?.targetAccount).toBe('2990')
+    })
+
+    it('answers mappings that are not a mapping list with 400', async () => {
+      const request = fileRequest(SECOND_YEAR)
+      const form = await request.formData()
+      form.append('mappings', 'not json')
+
+      const response = await POST(new Request(request.url, { method: 'POST', body: form }), emptyParams)
+
+      expect(response.status).toBe(400)
+    })
+
     it('says the file\'s IB is booked as it stands when the company has no earlier activity', async () => {
       enqueue({ data: [] })
       enqueue({ data: { id: 'p-2019' } })

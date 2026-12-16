@@ -38,6 +38,9 @@ interface ImportResultStepProps {
    *  bridge. Absent (failure, oversized file, parse miss) = plain header. */
   preview?: ImportPreview | null
   theaterModel?: TheaterModel | null
+  /** False for an earlier year of several imported in one go: the next
+   *  steps and the actions stand once, under the last year's outcome. */
+  actions?: boolean
 }
 
 export default function ImportResultStep({
@@ -46,6 +49,7 @@ export default function ImportResultStep({
   onUndo,
   preview = null,
   theaterModel = null,
+  actions = true,
 }: ImportResultStepProps) {
   const t = useTranslations('import')
   const tStep = useTranslations('import.sie_result')
@@ -460,7 +464,7 @@ export default function ImportResultStep({
           to take: fetch the bank history so it can be matched against the
           verifikat that were just imported, instead of landing as anonymous
           "Att bokföra" rows. Why and how far back sit behind the "?". */}
-      {result.success && !showReveal && (
+      {actions && result.success && !showReveal && (
         <div className="space-y-3 border-t-hairline pt-4">
           <p className="flex items-center gap-2 text-[13px] font-medium">
             {t('next_steps_title')}
@@ -490,7 +494,7 @@ export default function ImportResultStep({
       )}
 
       {/* Actions */}
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:flex-wrap sm:justify-between">
+      {actions && <div className="flex flex-col-reverse gap-3 sm:flex-row sm:flex-wrap sm:justify-between">
         <div className="flex flex-col gap-2 sm:flex-row">
           <Button variant="outline" onClick={onNewImport}>
             <ArrowUturnLeftIcon className="h-4 w-4" />
@@ -521,7 +525,7 @@ export default function ImportResultStep({
             </>
           )}
         </div>
-      </div>
+      </div>}
 
       <DestructiveConfirmDialog {...dialogProps} />
     </div>
