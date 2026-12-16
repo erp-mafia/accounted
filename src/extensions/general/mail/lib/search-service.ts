@@ -16,7 +16,8 @@ import type {
   MailSearchService,
   PreparedGrantRevocation,
 } from '@/lib/mail-search/service'
-import { buildGmailQuery, looksLikeReceipt } from './gmail-query'
+import { buildGmailQuery } from './gmail-query'
+import { looksLikeReceipt } from './envelope-triage'
 import {
   clearMessageCache,
   describeAttachment,
@@ -44,7 +45,7 @@ const log = createLogger('mail-search')
  * the deployment's canonical URL rather than a request that may not exist
  * (the hunt runs from a cron, with no browser origin to borrow).
  */
-function canonicalOrigin(): string {
+export function canonicalOrigin(): string {
   return process.env.NEXT_PUBLIC_APP_URL?.trim() || 'http://localhost:3000'
 }
 

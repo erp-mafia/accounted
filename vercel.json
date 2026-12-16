@@ -177,6 +177,10 @@
       "schedule": "*/2 * * * *"
     },
     {
+      "path": "/api/extensions/mail/reader/cron",
+      "schedule": "*/15 * * * *"
+    },
+    {
       "path": "/api/extensions/invoice-inbox/underlag-reconcile/cron",
       "schedule": "45 5 * * *"
     },

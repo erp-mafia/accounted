@@ -94,6 +94,26 @@ describe('callConnectorOperation', () => {
     const [, init] = fetchMock.mock.calls[0]
     expect(init.body).toBeUndefined()
     expect(init.headers).not.toHaveProperty('X-Connector-Company')
+    expect(init.headers).not.toHaveProperty('X-Connector-Upstream-Authorization')
+  })
+
+  it('carries an upstream token in its own header, beside the connector key, only when given', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, { id: 'x' }))
+    await callConnectorOperation({
+      upstream: UPSTREAM,
+      operation: 'mail.messages',
+      def: DEF,
+      body: { name: 'x' },
+      companyId: 'co-1',
+      upstreamAuthorization: 'Bearer ya29.access',
+      timeoutMs: 1000,
+      fetch: fetchMock,
+    })
+    const [, init] = fetchMock.mock.calls[0]
+    expect(init.headers).toMatchObject({
+      Authorization: 'Bearer gnubok_ck_secret',
+      'X-Connector-Upstream-Authorization': 'Bearer ya29.access',
+    })
   })
 
   it('refuses a non-https service before sending anything (loopback http allowed)', async () => {

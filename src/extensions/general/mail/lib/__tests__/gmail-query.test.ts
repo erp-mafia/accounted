@@ -9,7 +9,6 @@ import {
   DAYS_BEFORE,
   amountTerms,
   buildGmailQuery,
-  looksLikeReceipt,
   merchantTerms,
 } from '../gmail-query'
 
@@ -69,18 +68,6 @@ describe('buildGmailQuery', () => {
 
   it('does not require an attachment, because many receipts are the body', () => {
     expect(buildGmailQuery(base)).not.toContain('has:attachment')
-  })
-})
-
-describe('looksLikeReceipt', () => {
-  it('keeps plausible receipts', () => {
-    expect(looksLikeReceipt('Ditt kvitto från Circle K', 'no-reply@circlek.se')).toBe(true)
-    expect(looksLikeReceipt('Your receipt from Anthropic', 'billing@anthropic.com')).toBe(true)
-  })
-
-  it('drops the obvious non-receipts before anything expensive reads them', () => {
-    expect(looksLikeReceipt('Nyhetsbrev maj', 'news@example.com')).toBe(false)
-    expect(looksLikeReceipt('Calendar invite: standup', 'cal@example.com')).toBe(false)
   })
 })
 

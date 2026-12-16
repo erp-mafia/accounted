@@ -150,7 +150,7 @@ export async function listActiveConnections(
       usable.push(row)
       continue
     }
-    await markNeedsReconsent(supabase, row.id, SCOPE_MISSING, row.updated_at)
+    await markNeedsReconsent(supabase, row, SCOPE_MISSING, row.updated_at)
     log.info('parked a mailbox whose grant cannot read Gmail', { connectionId: row.id, companyId })
   }
   return usable
@@ -250,9 +250,13 @@ export async function saveConnection(
   return { id: (data as { id: string }).id, alreadyActive }
 }
 
-async function markNeedsReconsent(
+/**
+ * Park a mailbox until a person connects it again: the state the Vägar in
+ * page and the Hem notice (mail_connection_broken) read as stopped.
+ */
+export async function markNeedsReconsent(
   supabase: SupabaseClient,
-  connectionId: string,
+  connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
   code: string,
   /** Only park the row if it has not changed since it was read. */
   readAt?: string,
@@ -260,7 +264,8 @@ async function markNeedsReconsent(
   const update = supabase
     .from('mail_connections')
     .update({ status: 'needs_reconsent', last_error_code: code, last_error_at: new Date().toISOString() })
-    .eq('id', connectionId)
+    .eq('id', connection.id)
+    .eq('company_id', connection.company_id)
   await (readAt ? update.eq('updated_at', readAt) : update)
 }
 
@@ -269,17 +274,23 @@ async function markNeedsReconsent(
  *
  * Returns null rather than throwing when the grant is dead: one revoked
  * mailbox must shrink the hunt, never abort it.
+ *
+ * `refresh` skips the stored token and asks Google for a new one: for a
+ * caller the provider refused the stored token for while it still looked
+ * valid (Connect's CONNECTOR_MAIL_RECONNECT_REQUIRED), which refreshes once
+ * before it asks a person to connect the mailbox again.
  */
 export async function getAccessToken(
   supabase: SupabaseClient,
   connection: MailConnectionRow,
   origin: string,
+  options: { refresh?: boolean } = {},
 ): Promise<string | null> {
   const expiresAt = connection.access_token_expires_at
     ? new Date(connection.access_token_expires_at)
     : null
   // 60s of slack so a token cannot expire mid-request.
-  if (connection.encrypted_access_token && expiresAt && expiresAt.getTime() - 60_000 > Date.now()) {
+  if (!options.refresh && connection.encrypted_access_token && expiresAt && expiresAt.getTime() - 60_000 > Date.now()) {
     try {
       return decryptToken(connection.encrypted_access_token)
     } catch {
@@ -303,7 +314,7 @@ export async function getAccessToken(
     return refreshed.accessToken
   } catch (error) {
     if (error instanceof MailTokenRefreshError && error.permanent) {
-      await markNeedsReconsent(supabase, connection.id, 'invalid_grant')
+      await markNeedsReconsent(supabase, connection, 'invalid_grant')
     }
     if (error instanceof MailTokenKeyError) {
       // A configuration error, not a dead grant: the row is left as it is so

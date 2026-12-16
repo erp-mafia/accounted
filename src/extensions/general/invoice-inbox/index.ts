@@ -44,13 +44,17 @@ import {
 } from './lib/upload-and-extract'
 import { fileInboxDelivery } from './lib/inbox-delivery'
 import { fileReceivedMail } from './lib/file-received-mail'
-import { answerSavedMailUpload } from './lib/saved-mail'
+import { answerSavedMailUpload, receivedMailFromEml } from './lib/saved-mail'
 import { uploadRateLimitedResponse } from './lib/upload-rate-limited'
 import { isSavedMailFile } from '@/lib/documents/upload-types'
 import { RESEND_INBOUND_DOOR, receivedMailFromResend } from './lib/resend-received-mail'
 import { recordDocumentArrival } from '@/lib/intake/arrivals'
 import { withUploadPlace } from '@/lib/inkorg/underlag-place-read'
-import { FILE_RECEIVED_MAIL_SERVICE, type ReceivedMailRouting } from '@/lib/intake/received-mail'
+import {
+  FILE_RECEIVED_MAIL_SERVICE,
+  RECEIVED_MAIL_FROM_EML_SERVICE,
+  type ReceivedMailRouting,
+} from '@/lib/intake/received-mail'
 import {
   verifyInboundWebhook,
   fetchReceivingEmail,
@@ -272,6 +276,9 @@ export const invoiceInboxExtension: Extension = {
     // Every mail door: one received mail becomes documents
     // (lib/intake/received-mail.ts).
     [FILE_RECEIVED_MAIL_SERVICE]: fileReceivedMail,
+    // A whole message (.eml) read into the mail a door hands on: a saved
+    // mail's upload, and a connected mailbox's reader (extensions/general/mail).
+    [RECEIVED_MAIL_FROM_EML_SERVICE]: receivedMailFromEml,
   },
 
   eventHandlers: [

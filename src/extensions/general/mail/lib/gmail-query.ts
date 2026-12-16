@@ -143,18 +143,3 @@ export function buildGmailQuery(query: MailSearchQuery): string {
 
   return parts.join(' ')
 }
-
-/**
- * Cheap pre-filter on a hit before spending a model call on it.
- *
- * Gmail's OR query is broad by design, so most hits are not receipts. Anything
- * that looks like a newsletter or a calendar notice is dropped here rather than
- * being read.
- */
-const OBVIOUS_NON_RECEIPT = /\b(nyhetsbrev|newsletter|unsubscribe|prenumerera|kalender|calendar invite|inbjudan)\b/i
-
-export function looksLikeReceipt(subject: string | null, from: string | null): boolean {
-  const haystack = `${subject ?? ''} ${from ?? ''}`
-  if (OBVIOUS_NON_RECEIPT.test(haystack)) return false
-  return true
-}

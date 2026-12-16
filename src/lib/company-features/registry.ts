@@ -101,6 +101,13 @@ export const COMPANY_FEATURES = {
     env: 'GOOGLE_MAIL_CONNECT_COMPANY_IDS',
     gates: 'Starting a Gmail consent on the hosted app',
   },
+  mail_reader: {
+    env: 'MAIL_READER_COMPANY_IDS',
+    // Named companies only: reading a mailbox on a schedule is switched on
+    // one company at a time, never for everyone at once.
+    allTokens: [],
+    gates: 'Reading the company\'s connected Gmail mailboxes on a schedule (the mail reader cron, through Connect\'s mail family), their business mail filed into the Inkorg',
+  },
   receipt_hunt: {
     env: 'RECEIPT_HUNT_COMPANY_IDS',
     // The cron walks the listed companies; there is no "every company" run.
