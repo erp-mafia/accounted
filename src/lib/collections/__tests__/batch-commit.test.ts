@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createTableMockSupabase } from '@/tests/helpers'
 import type { CollectionsCaseActionRequest } from '@accounted/connect-contract'
 import { eventBus } from '@/lib/events'
 import { batchApprovalRefusal, batchItemCaseId, commitCollectionsDailyBatch, uuidV5 } from '../batch-commit'
@@ -244,50 +243,24 @@ describe('batchApprovalRefusal', () => {
   it('wants an owner or administrator', async () => {
     const world = await ladderWorld()
     expect(
-      await batchApprovalRefusal(supabase, COMPANY_ID, 'user-1', { env: LADDER_ENV, isAdmin: async () => false, loadFacts: async () => STAGED_FACTS(world) }),
+      await batchApprovalRefusal(supabase, COMPANY_ID, { env: LADDER_ENV, isAdmin: async () => false, loadFacts: async () => STAGED_FACTS(world) }),
     ).toMatchObject({ code: 'COLLECTION_BATCH_ADMIN_ONLY', status: 403 })
-  })
-
-  it('reads the approver\'s role by their id on the approval\'s service-role client', async () => {
-    // The approval commits pinned to the company on the service role, where
-    // user_is_company_admin (auth.uid()) names nobody: the role is read from
-    // the approver's membership instead.
-    const world = await ladderWorld()
-    const membership = (role: string | null) =>
-      createTableMockSupabase({
-        company_members: (chain) => {
-          const asked = Object.fromEntries(chain.filter(({ method }) => method === 'eq').map(({ args }) => args))
-          return asked.company_id === COMPANY_ID && asked.user_id === 'user-1' && role ? { data: { role } } : { data: null }
-        },
-      })
-    for (const role of ['owner', 'admin']) {
-      const db = membership(role)
-      expect(
-        await batchApprovalRefusal(db.supabase as unknown as SupabaseClient, COMPANY_ID, 'user-1', { env: LADDER_ENV, loadFacts: async () => STAGED_FACTS(world) }),
-      ).toBeNull()
-      expect(db.supabase.rpc).not.toHaveBeenCalled()
-    }
-    for (const role of ['member', null]) {
-      expect(
-        await batchApprovalRefusal(membership(role).supabase as unknown as SupabaseClient, COMPANY_ID, 'user-1', { env: LADDER_ENV, loadFacts: async () => STAGED_FACTS(world) }),
-      ).toMatchObject({ code: 'COLLECTION_BATCH_ADMIN_ONLY', status: 403 })
-    }
   })
 
   it('wants the daily batch start gates to still say yes', async () => {
     const world = await ladderWorld()
     const admin = async () => true
-    expect(await batchApprovalRefusal(supabase, COMPANY_ID, 'user-1', { env: LADDER_ENV, isAdmin: admin, loadFacts: async () => STAGED_FACTS(world) })).toBeNull()
-    expect(await batchApprovalRefusal(supabase, COMPANY_ID, 'user-1', { env: ENV_ON, isAdmin: admin, loadFacts: async () => STAGED_FACTS(world) })).toMatchObject({
+    expect(await batchApprovalRefusal(supabase, COMPANY_ID, { env: LADDER_ENV, isAdmin: admin, loadFacts: async () => STAGED_FACTS(world) })).toBeNull()
+    expect(await batchApprovalRefusal(supabase, COMPANY_ID, { env: ENV_ON, isAdmin: admin, loadFacts: async () => STAGED_FACTS(world) })).toMatchObject({
       code: 'COLLECTIONS_DISABLED',
       status: 503,
     })
-    expect(await batchApprovalRefusal(supabase, COMPANY_ID, 'user-1', { env: LADDER_ENV, isAdmin: admin, loadFacts: async () => world.facts() })).toMatchObject({
+    expect(await batchApprovalRefusal(supabase, COMPANY_ID, { env: LADDER_ENV, isAdmin: admin, loadFacts: async () => world.facts() })).toMatchObject({
       code: 'COLLECTIONS_NOT_ACTIVE',
       status: 409,
     })
     expect(
-      await batchApprovalRefusal(supabase, COMPANY_ID, 'user-1', {
+      await batchApprovalRefusal(supabase, COMPANY_ID, {
         env: LADDER_ENV,
         isAdmin: admin,
         loadFacts: async () => ({ ...STAGED_FACTS(world), capability: false }),

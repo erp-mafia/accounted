@@ -448,14 +448,13 @@ export interface CommitOptions {
    */
   duplicateReview?: { expectedJournalEntryId?: string }
   /**
-   * For a door that commits on the person's own session client, whose
-   * active company decides where it may write, so that a switch in another
-   * tab moves it mid-run. A batch executor (bulk_send_invoices) then stops at
-   * an item that failed because the session no longer writes in this company
-   * (failedForCompanyContext), instead of failing every item left with the
-   * wrong reason. No door sets it today: the app's approval doors commit
-   * pinned to their company (approval-client.ts), and a key, an agent or a
-   * grant has no active company to switch.
+   * The approval runs on the person's own session client (the app's single
+   * and bulk approval doors), so the session's active company decides where
+   * it may write, and a switch in another tab moves it mid-run. A batch
+   * executor (bulk_send_invoices) stops at an item that failed because the
+   * session no longer writes in this company (failedForCompanyContext),
+   * instead of failing every item left with the wrong reason. Unset for a
+   * key, an agent or a grant, which have no active company to switch.
    */
   stopAtCompanySwitch?: boolean
 }
@@ -3496,9 +3495,9 @@ async function commitSendInvoice(
  * rule matches is refused here, never stamped as reviewed (accounted#130),
  * as the Inkorg's bulk booking does.
  *
- * On a person's own session (stopAtCompanySwitch, for a door that commits
- * on it), whose writes the active company admits, a switch in another tab
- * moves the batch mid-way. A draft that fails because
+ * In the app the batch runs on the person's own session (stopAtCompanySwitch,
+ * set by the app's approval doors), whose writes the active company admits,
+ * and a switch in another tab moves it mid-batch. A draft that fails because
  * the session no longer writes in this company (failedForCompanyContext)
  * stops the batch, as the bulk Bokför does: that draft and the ones after it
  * are answered not sent with ACTIVE_COMPANY_CHANGED instead of the wrong
@@ -7136,8 +7135,8 @@ async function commitPendingOperationInner(
     // The reminder batch: an owner or administrator, while reminders are on.
     const refused =
       pendingOp.operation_type === COLLECTIONS_BATCH_TYPE
-        ? await batchApprovalRefusal(supabase, companyId, userId)
-        : await reminderBatchApprovalRefusal(supabase, companyId, userId)
+        ? await batchApprovalRefusal(supabase, companyId)
+        : await reminderBatchApprovalRefusal(supabase, companyId)
     if (refused) {
       return {
         status: 'failed',

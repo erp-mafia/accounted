@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { isCompanyAdminById } from '@/lib/auth/require-write'
+import { isCompanyAdmin } from '@/lib/auth/require-write'
 import { loadBatchRemovals } from '@/lib/collections/batch-removals'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { getEmailService } from '@/lib/email/service'
@@ -47,22 +47,19 @@ export interface ReminderBatchApprovalRefusal {
  * Asked before the batch is claimed, so a refused batch stays pending: the
  * approver must be the company's owner or an administrator, and reminders
  * must still be on (the company's switch and the product's). Runs with the
- * approval's client, the service role pinned to the company
- * (lib/pending-operations/approval-client.ts): the approver's role is read by
- * their id.
+ * approver's own client.
  */
 export async function reminderBatchApprovalRefusal(
   supabase: SupabaseClient,
   companyId: string,
-  userId: string,
-  deps: { isAdmin?: (supabase: SupabaseClient, companyId: string, userId: string) => Promise<boolean>; sendingEnabled?: boolean } = {},
+  deps: { isAdmin?: (supabase: SupabaseClient, companyId: string) => Promise<boolean>; sendingEnabled?: boolean } = {},
 ): Promise<ReminderBatchApprovalRefusal | null> {
   const refusal = (code: string, status: number): ReminderBatchApprovalRefusal => ({
     code,
     status,
     messageSv: getErrorEntry(code)?.message_sv ?? code,
   })
-  if (!(await (deps.isAdmin ?? isCompanyAdminById)(supabase, companyId, userId))) return refusal('COLLECTION_BATCH_ADMIN_ONLY', 403)
+  if (!(await (deps.isAdmin ?? isCompanyAdmin)(supabase, companyId))) return refusal('COLLECTION_BATCH_ADMIN_ONLY', 403)
 
   const { data, error } = await supabase.from('company_settings').select('send_invoice_reminders').eq('company_id', companyId).maybeSingle()
   if (error) throw new Error(`company_settings lookup failed: ${error.message}`)

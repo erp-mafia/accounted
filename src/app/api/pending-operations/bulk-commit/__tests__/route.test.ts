@@ -36,17 +36,6 @@ const mockRecordAppApproval = vi.fn()
 vi.mock('@/lib/pending-operations/record-app-approval', () => ({
   recordAppApproval: (...args: unknown[]) => mockRecordAppApproval(...args),
 }))
-// The service-role client every approval of the run commits through, pinned
-// to the company the door checked: its own object here, never the session's.
-const pinnedClient = vi.hoisted(() => ({ pinned: true }))
-vi.mock('@/lib/pending-operations/approval-client', () => ({
-  pinnedApprovalClient: () => pinnedClient,
-}))
-// Asked again before each proposal starts; may approve unless a test says not.
-const mockStanding = vi.fn()
-vi.mock('@/lib/pending-operations/approval-standing', () => ({
-  approvalStanding: (...args: unknown[]) => mockStanding(...args),
-}))
 
 // The staged attests' answers: one batch per request, flushed once after the loop.
 const attestBatch = vi.hoisted(() => ({ add: vi.fn(), size: 0, flush: vi.fn() }))
@@ -89,7 +78,6 @@ describe('POST /api/pending-operations/bulk-commit', () => {
     reset()
     requireAuthMock.mockResolvedValue({ user: mockUser, supabase: mockSupabase, error: null })
     requireWriteMock.mockResolvedValue({ ok: true })
-    mockStanding.mockResolvedValue('may_approve')
   })
 
   it('returns 401 when not authenticated', async () => {
@@ -513,8 +501,7 @@ describe('POST /api/pending-operations/bulk-commit', () => {
     })
     expect(mockCommit).toHaveBeenCalledTimes(2)
     expect(mockCommit).toHaveBeenCalledWith(
-      // Pinned to the door's company, not the session (approval-client.ts).
-      pinnedClient,
+      mockSupabase,
       'user-1',
       'company-1',
       expect.objectContaining({ id: VALID_ID_1 }),
@@ -522,15 +509,17 @@ describe('POST /api/pending-operations/bulk-commit', () => {
       // during bulk approval are tagged distinctly from single-approval ones
       // (BFNAR 2013:2 behandlingshistorik). The actor option attributes the
       // commits to the approving user (migration 20260619120000). The staged
-      // attests' answers go to one batch, mailed once after the loop.
+      // attests' answers go to one batch, mailed once after the loop. The
+      // session's own client runs each, so a batch inside one stops at a
+      // company switch (stopAtCompanySwitch).
       {
         userEmail: 'test@test.se',
         commitMethod: 'bulk_accept',
         actor: { type: 'user', label: 'test@test.se' },
         attestDecisions: attestBatch,
+        stopAtCompanySwitch: true,
       }
     )
-    expect(mockCommit.mock.calls.every(([client]) => client === pinnedClient)).toBe(true)
     // Each approved item leaves the same approval record as the MCP and API
     // doors, so the approval channel is never unknown.
     expect(mockRecordAppApproval).toHaveBeenCalledTimes(2)
@@ -745,12 +734,14 @@ describe('POST /api/pending-operations/bulk-commit', () => {
     })
   })
 
-  // The active company is one per user, shared by every tab, and a switch in
-  // another tab once moved the steps of an approval still to come to the
-  // other company. Every approval of the run is pinned to the door's
-  // company: the run goes on, and each proposal keeps its own outcome.
+  // The active company is one per user, shared by every tab. The update
+  // policy on pending_operations admits a row only in the session's active
+  // company, so after a switch in another tab every claim left matches no row
+  // and commitPendingOperation answers it as claimed by another caller.
   describe('the active company switched in another tab mid-run', () => {
+    const claimRefused = { status: 'failed', error: 'Operation already claimed or resolved by another caller', http_status: 409 }
     const switchedTo = (companyId: string) => vi.mocked(getActiveCompanyId).mockResolvedValue(companyId)
+    const reason = getErrorEntry('ACTIVE_COMPANY_CHANGED')!.message_sv
 
     beforeEach(() => {
       switchedTo('company-1')
@@ -767,100 +758,75 @@ describe('POST /api/pending-operations/bulk-commit', () => {
       return parseJsonResponse<{ data: { results: Array<Record<string, unknown>>; summary: Record<string, number> } }>(response)
     }
 
-    it('approves every proposal in the door\'s company after the switch', async () => {
+    it('stops at the refused claim: that proposal and the rest are not started, with the reason', async () => {
       enqueue({ data: [VALID_ID_1, VALID_ID_2, VALID_ID_3].map((id) => makeOp({ id })) })
-      mockCommit
-        .mockImplementationOnce(async () => {
-          switchedTo('company-2')
-          return { status: 'committed', data: {} }
-        })
-        .mockResolvedValue({ status: 'committed', data: {} })
+      enqueue({ data: { status: 'pending' } }) // the stopped proposal, as stored
+      mockCommit.mockResolvedValueOnce({ status: 'committed', data: {} }).mockImplementationOnce(async () => {
+        switchedTo('company-2')
+        return claimRefused
+      })
 
       const { status, body } = await approveThree()
 
       expect(status).toBe(200)
-      expect(mockCommit).toHaveBeenCalledTimes(3)
-      for (const [client, , companyId] of mockCommit.mock.calls) {
-        expect(client).toBe(pinnedClient)
-        expect(companyId).toBe('company-1')
-      }
-      expect(body.data.results.map((r) => r.status)).toEqual(['committed', 'committed', 'committed'])
-      expect(body.data).not.toHaveProperty('stopped')
+      expect(mockCommit).toHaveBeenCalledTimes(2)
+      expect(body.data.results).toEqual([
+        { id: VALID_ID_1, status: 'committed' },
+        { id: VALID_ID_2, status: 'not_started', error: reason },
+        { id: VALID_ID_3, status: 'not_started', error: reason },
+      ])
+      expect(body.data.summary).toMatchObject({ committed: 1, failed: 0, not_started: 2 })
+      // The page asks the tab guard from this, even when it sends no further request.
+      expect(body.data).toMatchObject({ stopped: 'ACTIVE_COMPANY_CHANGED' })
     })
 
-    it('answers a proposal that fails after the switch with its own reason, and goes on', async () => {
+    it('keeps the own outcome of a proposal whose refusal was stored before the switch', async () => {
       enqueue({ data: [VALID_ID_1, VALID_ID_2, VALID_ID_3].map((id) => makeOp({ id })) })
-      mockCommit
-        .mockResolvedValueOnce({ status: 'committed', data: {} })
-        .mockImplementationOnce(async () => {
-          switchedTo('company-2')
-          return { status: 'failed', error: 'Transaktionen är redan bokförd.', http_status: 409, operation_status: 'rejected' }
-        })
-        .mockResolvedValueOnce({ status: 'committed', data: {} })
+      enqueue({ data: { status: 'rejected' } }) // its own refusal was written before the switch
+      mockCommit.mockResolvedValueOnce({ status: 'committed', data: {} }).mockImplementationOnce(async () => {
+        switchedTo('company-2')
+        return { status: 'failed', error: 'Transaktionen är redan bokförd.', http_status: 409, operation_status: 'rejected' }
+      })
 
       const { body } = await approveThree()
 
-      expect(mockCommit).toHaveBeenCalledTimes(3)
       expect(body.data.results).toEqual([
         { id: VALID_ID_1, status: 'committed' },
         { id: VALID_ID_2, status: 'failed', error: 'Transaktionen är redan bokförd.' },
-        { id: VALID_ID_3, status: 'committed' },
+        { id: VALID_ID_3, status: 'not_started', error: reason },
       ])
-      expect(body.data).not.toHaveProperty('stopped')
-    })
-  })
-
-  describe('the approver\'s standing, asked again before each proposal', () => {
-    const forbidden = getErrorEntry('FORBIDDEN')!.message_sv
-
-    beforeEach(() => {
-      vi.mocked(getActiveCompanyId).mockResolvedValue('company-1')
     })
 
-    async function approveThree() {
-      const response = await POST(
-        createMockRequest('/api/pending-operations/bulk-commit', {
-          method: 'POST',
-          body: { ids: [VALID_ID_1, VALID_ID_2, VALID_ID_3] },
-        }),
-        emptyParams,
-      )
-      return parseJsonResponse<{ data: { results: Array<Record<string, unknown>>; summary: Record<string, number> } }>(response)
-    }
-
-    it('asks on the pinned client, in the door\'s company, for the person', async () => {
-      enqueue({ data: [makeOp({ id: VALID_ID_1 })] })
-      mockCommit.mockResolvedValue({ status: 'committed', data: {} })
-      await POST(createMockRequest('/api/pending-operations/bulk-commit', { method: 'POST', body: { ids: [VALID_ID_1] } }), emptyParams)
-      expect(mockStanding).toHaveBeenCalledWith(pinnedClient, 'company-1', 'user-1')
-    })
-
-    it('starts nothing more once the person may no longer approve, as when their membership is removed mid-run', async () => {
+    it('answers the proposal the switch met mid-commit as still running: its outcome is settled by the recovery sweep', async () => {
       enqueue({ data: [VALID_ID_1, VALID_ID_2, VALID_ID_3].map((id) => makeOp({ id })) })
-      mockCommit.mockResolvedValue({ status: 'committed', data: {} })
-      mockStanding.mockResolvedValueOnce('may_approve').mockResolvedValueOnce('not_member')
-
-      const { status, body } = await approveThree()
-
-      expect(status).toBe(200)
-      expect(mockCommit).toHaveBeenCalledTimes(1)
-      expect(body.data.results).toEqual([
-        { id: VALID_ID_1, status: 'committed' },
-        { id: VALID_ID_2, status: 'not_started', error: forbidden },
-        { id: VALID_ID_3, status: 'not_started', error: forbidden },
-      ])
-      // Asked once for the one it stopped at, never for the ones after.
-      expect(mockStanding).toHaveBeenCalledTimes(2)
-    })
-
-    it('starts nothing when the standing cannot be read', async () => {
-      enqueue({ data: [VALID_ID_1, VALID_ID_2, VALID_ID_3].map((id) => makeOp({ id })) })
-      mockStanding.mockRejectedValueOnce(new Error('read failed'))
+      enqueue({ data: { status: 'committing' } }) // its release was refused too
+      mockCommit.mockResolvedValueOnce({ status: 'committed', data: {} }).mockImplementationOnce(async () => {
+        switchedTo('company-2')
+        return { status: 'failed', error: 'new row violates row-level security policy for table "journal_entries"', http_status: 500, operation_status: 'rejected' }
+      })
 
       const { body } = await approveThree()
 
-      expect(mockCommit).not.toHaveBeenCalled()
-      expect(body.data.results.map((r) => r.status)).toEqual(['not_started', 'not_started', 'not_started'])
+      expect(mockCommit).toHaveBeenCalledTimes(2)
+      expect(body.data.results).toEqual([
+        { id: VALID_ID_1, status: 'committed' },
+        { id: VALID_ID_2, status: 'running' },
+        { id: VALID_ID_3, status: 'not_started', error: reason },
+      ])
+    })
+
+    it('keeps a claim another caller really took a failure of that proposal and goes on', async () => {
+      enqueue({ data: [VALID_ID_1, VALID_ID_2, VALID_ID_3].map((id) => makeOp({ id })) })
+      mockCommit
+        .mockResolvedValueOnce({ status: 'committed', data: {} })
+        .mockResolvedValueOnce(claimRefused)
+        .mockResolvedValueOnce({ status: 'committed', data: {} })
+
+      const { body } = await approveThree()
+
+      expect(mockCommit).toHaveBeenCalledTimes(3)
+      expect(body.data.results.map((r) => r.status)).toEqual(['committed', 'failed', 'committed'])
+      expect(body.data).not.toHaveProperty('stopped')
     })
   })
 })
