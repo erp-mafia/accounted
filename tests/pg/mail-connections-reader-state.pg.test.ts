@@ -44,17 +44,23 @@ describe('mail_connections reader state', () => {
   it('starts every mailbox free, with no position, no failure and no wait', async () => {
     const { id } = await seedMailbox()
     const { rows } = await getPool().query(
-      `SELECT reader_cursor, reader_last_read_at, reader_last_error_code, reader_last_error_at, reader_next_read_at,
+      `SELECT reader_consented_at, reader_cursor, reader_last_read_at, reader_last_attempt_at, reader_last_error_code,
+              reader_last_error_at, reader_next_read_at, reader_failures, reader_newest_filed_at,
               reader_lease_until = 'epoch'::timestamptz AS free
          FROM public.mail_connections WHERE id = $1`,
       [id],
     )
+    // No consent until the person who connected the mailbox gives one: never read on a schedule.
     expect(rows[0]).toEqual({
+      reader_consented_at: null,
       reader_cursor: null,
       reader_last_read_at: null,
+      reader_last_attempt_at: null,
       reader_last_error_code: null,
       reader_last_error_at: null,
       reader_next_read_at: null,
+      reader_failures: {},
+      reader_newest_filed_at: null,
       free: true,
     })
   })
@@ -112,11 +118,28 @@ describe('mail_connections reader state', () => {
     expect((await failureOf(() => set('c'.repeat(513)))).code).toBe('23514')
   })
 
+  it('keeps the failures an object of counts', async () => {
+    const { id } = await seedMailbox()
+    const set = (failures: string) =>
+      runAsServiceRole((client) => client.query(`UPDATE public.mail_connections SET reader_failures = $2::jsonb WHERE id = $1`, [id, failures]))
+    await set('{"18c0ffee00000001": 2}')
+    expect((await failureOf(() => set('[1, 2]'))).code).toBe('23514')
+  })
+
+  it('adds its constraints only once: the guarded block runs again without an error', async () => {
+    const { rows } = await getPool().query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pg_constraint
+        WHERE conrelid = 'public.mail_connections'::regclass
+          AND conname IN ('mail_connections_reader_cursor_length', 'mail_connections_reader_failures_object')`,
+    )
+    expect(rows[0]!.n).toBe(2)
+  })
+
   it('shows a member of the company none of the reader state', async () => {
     const { userId, companyId } = await seedMailbox()
     const visible = await withUserContext(userId, async (client) => {
       const { rows } = await client.query(
-        `SELECT reader_cursor, reader_lease_until FROM public.mail_connections WHERE company_id = $1`,
+        `SELECT reader_consented_at, reader_cursor, reader_lease_until FROM public.mail_connections WHERE company_id = $1`,
         [companyId],
       )
       return rows

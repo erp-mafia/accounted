@@ -1,7 +1,8 @@
 /**
  * The mail reader against a fake Connect (the real typed client, so every
  * request and answer is held to the contract), a fake download, and the
- * Inkorg's services as mocks. Google and Connect are never called.
+ * Inkorg's services, its quota and the arrivals as mocks. Google and Connect
+ * are never called.
  */
 import { createHash } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +16,8 @@ vi.mock('../mail-reader-state', () => ({
   saveReadPosition: vi.fn(),
   forgetReadPosition: vi.fn(),
   recordReadFailure: vi.fn(),
+  recordReadWait: vi.fn(),
+  handledMessageIds: vi.fn(),
   companyOwnerId: vi.fn(),
 }))
 vi.mock('../connections', () => ({
@@ -22,23 +25,34 @@ vi.mock('../connections', () => ({
   markNeedsReconsent: vi.fn(),
 }))
 vi.mock('../search-service', () => ({ canonicalOrigin: () => 'https://app.example' }))
+vi.mock('@/lib/rate-limits/inbox', () => ({ inboxQuotaLeft: vi.fn() }))
+vi.mock('@/lib/intake/arrivals', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/intake/arrivals')>()),
+  recordArrival: vi.fn(),
+}))
 
 import {
   claimMailbox,
   companyOwnerId,
   forgetReadPosition,
+  handledMessageIds,
   listReadableMailboxes,
   recordReadFailure,
+  recordReadWait,
   releaseMailbox,
   saveReadPosition,
   type ReadableMailbox,
 } from '../mail-reader-state'
 import { markNeedsReconsent } from '../connections'
+import { inboxQuotaLeft } from '@/lib/rate-limits/inbox'
+import { recordArrival } from '@/lib/intake/arrivals'
 import {
   MAILBOX_READER_DOOR,
+  MAX_ATTEMPTS,
   MAX_LISTED_PER_MAILBOX,
   PAGE_LIMIT,
   READER_CODES,
+  READER_PAUSE_MS,
   readSince,
   runMailReader,
   type MailReaderRun,
@@ -60,7 +74,7 @@ function mailbox(id: string = MAILBOX_A, over: Partial<ReadableMailbox> = {}): R
       company_id: COMPANY,
       provider: 'gmail',
       email_address: ADDRESS,
-      encrypted_refresh_token: 'enc-refresh',
+      encrypted_refresh_token: `enc-refresh-${id.slice(0, 4)}`,
       encrypted_access_token: null,
       access_token_expires_at: null,
       scope_label: null,
@@ -68,12 +82,15 @@ function mailbox(id: string = MAILBOX_A, over: Partial<ReadableMailbox> = {}): R
     },
     cursor: null,
     lastReadAt: null,
+    lastAttemptAt: null,
     nextReadAt: null,
+    failures: {},
+    newestFiledAt: null,
     ...over,
   }
 }
 
-/** A message whose copy holds `content`, with the size and sha256 Connect would name. */
+/** A message whose copy holds `content`, with the size and sha256 Connect would name, linked on Connect's origin. */
 function message(id: string, subject: string | null, content = `eml of ${id}`, over: Record<string, unknown> = {}) {
   const bytes = new TextEncoder().encode(content)
   return {
@@ -81,7 +98,7 @@ function message(id: string, subject: string | null, content = `eml of ${id}`, o
     receivedAt: '2026-12-15T08:30:00Z',
     size: bytes.byteLength,
     sha256: createHash('sha256').update(bytes).digest('hex'),
-    downloadUrl: `https://store.example.se/copies/${id}?sig=s`,
+    downloadUrl: `https://connect.example.se/copies/${id}?sig=s`,
     downloadExpiresAt: '2026-12-16T12:15:00Z',
     envelope: {
       from: 'Leverantören AB <faktura@leverantoren.example>',
@@ -167,6 +184,10 @@ function setup(boxes: ReadableMailbox[], steps: Step[], opts: { download?: Retur
   return { connect, download, go }
 }
 
+/** What each record wrote: [mailbox id, the record]. */
+const failuresRecorded = () => vi.mocked(recordReadFailure).mock.calls.map((c) => [c[1].id, c[2]] as const)
+const waitsRecorded = () => vi.mocked(recordReadWait).mock.calls.map((c) => [c[1].id, c[2]] as const)
+
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(companyOwnerId).mockResolvedValue(OWNER)
@@ -175,6 +196,10 @@ beforeEach(() => {
   vi.mocked(saveReadPosition).mockResolvedValue()
   vi.mocked(forgetReadPosition).mockResolvedValue()
   vi.mocked(recordReadFailure).mockResolvedValue()
+  vi.mocked(recordReadWait).mockResolvedValue()
+  vi.mocked(handledMessageIds).mockResolvedValue(new Set())
+  vi.mocked(inboxQuotaLeft).mockResolvedValue({ minute: 30, day: 500 })
+  vi.mocked(recordArrival).mockResolvedValue({ arrival: {} as never, created: true })
   vi.mocked(markNeedsReconsent).mockResolvedValue()
   accessToken.mockResolvedValue('ya29.first')
   readEml.mockImplementation(async (bytes: ArrayBuffer) => ({
@@ -217,6 +242,15 @@ describe('the switch', () => {
     expect(listReadableMailboxes).not.toHaveBeenCalled()
     expect(connect.fetch).not.toHaveBeenCalled()
   })
+
+  it('reads no mailbox the company switch names without its owner\'s consent (listReadableMailboxes leaves it out)', async () => {
+    const { connect, go } = setup([], [page([message('m1', 'Faktura 1')])])
+    const summary = await go()
+    expect(listReadableMailboxes).toHaveBeenCalledWith(expect.anything(), COMPANY)
+    expect(summary.mailboxes).toBe(0)
+    expect(accessToken).not.toHaveBeenCalled()
+    expect(connect.fetch).not.toHaveBeenCalled()
+  })
 })
 
 describe('a read', () => {
@@ -233,6 +267,8 @@ describe('a read', () => {
     expect(connect.messages[0].headers['X-Connector-Upstream-Authorization']).toBe('Bearer ya29.first')
     expect(connect.messages[0].headers['X-Connector-Company']).toBe(COMPANY)
 
+    // Only the chosen mail is looked up, downloaded and filed.
+    expect(handledMessageIds).toHaveBeenCalledWith(expect.anything(), COMPANY, ['m1'])
     expect(download).toHaveBeenCalledTimes(1)
     expect(download.mock.calls[0][0]).toBe(invoice.downloadUrl)
     expect(readEml).toHaveBeenCalledWith(expect.any(ArrayBuffer), 'm1.eml')
@@ -249,12 +285,16 @@ describe('a read', () => {
     expect(input.mayHandBack()).toBe(true)
 
     expect(connect.acknowledged).toEqual([['m1', 'm2', 'm3']])
-    expect(saveReadPosition).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: MAILBOX_A }), 'c-2', NOW)
+    expect(saveReadPosition).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: MAILBOX_A }), {
+      cursor: 'c-2',
+      now: NOW,
+      newestFiledAt: invoice.receivedAt,
+    })
     expect(recordReadFailure).not.toHaveBeenCalled()
-    expect(summary).toMatchObject({ mailboxes: 1, listed: 3, chosen: 1, filed: 1, acknowledged: 3, familyOff: null })
+    expect(summary).toMatchObject({ mailboxes: 1, listed: 3, chosen: 1, filed: 1, acknowledged: 3, stopped: null })
   })
 
-  it('reads on from the stored cursor, and stores each next cursor only after its answer is filed', async () => {
+  it('reads on from the stored cursor, and stores each next cursor only after its answer is handled', async () => {
     const { connect, go } = setup(
       [mailbox(MAILBOX_A, { cursor: 'c-1', lastReadAt: '2026-12-16T11:45:00Z' })],
       [page([message('m1', 'Kvitto')], 'c-2', true), page([message('m2', 'Invoice 7')], 'c-3', false)],
@@ -262,7 +302,7 @@ describe('a read', () => {
     await go()
     expect(connect.messages.map((m) => m.body.cursor)).toEqual(['c-1', 'c-2'])
     expect(connect.messages[0].body).not.toHaveProperty('since')
-    expect(vi.mocked(saveReadPosition).mock.calls.map((c) => c[2])).toEqual(['c-2', 'c-3'])
+    expect(vi.mocked(saveReadPosition).mock.calls.map((c) => c[2].cursor)).toEqual(['c-2', 'c-3'])
     expect(fileMail).toHaveBeenCalledTimes(2)
   })
 
@@ -273,10 +313,23 @@ describe('a read', () => {
     expect(fileMail).toHaveBeenCalledTimes(1)
     expect(summary.chosen).toBe(1)
   })
+
+  it('leaves out a mail the mailbox door already handled: no download, no second filing, and the cursor moves', async () => {
+    vi.mocked(handledMessageIds).mockResolvedValue(new Set(['m1']))
+    const { download, connect, go } = setup([mailbox()], [page([message('m1', 'Faktura 1'), message('m2', 'Faktura 2')], 'c-2')])
+    const summary = await go()
+    expect(handledMessageIds).toHaveBeenCalledTimes(1)
+    expect(download).toHaveBeenCalledTimes(1)
+    expect(download.mock.calls[0][0]).toContain('/copies/m2')
+    expect(fileMail.mock.calls.map((c) => c[1].dedupeKey)).toEqual(['m2'])
+    expect(connect.acknowledged).toEqual([['m1', 'm2']])
+    expect(summary).toMatchObject({ alreadyHandled: 1, filed: 1 })
+    expect(saveReadPosition).toHaveBeenCalled()
+  })
 })
 
-describe('download integrity', () => {
-  it('refuses a copy whose sha256 is not the one Connect named: nothing filed, cursor held, still acknowledged', async () => {
+describe('download', () => {
+  it('refuses a copy whose sha256 is not the one Connect named: nothing filed, cursor held, the attempt counted, still acknowledged', async () => {
     const m1 = message('m1', 'Faktura 1')
     const { connect, go } = setup([mailbox()], [page([m1])], { download: fakeDownload({ m1: 'eml of mX' }) })
     const summary = await go()
@@ -284,11 +337,9 @@ describe('download integrity', () => {
     expect(fileMail).not.toHaveBeenCalled()
     expect(saveReadPosition).not.toHaveBeenCalled()
     expect(connect.acknowledged).toEqual([['m1']])
-    expect(recordReadFailure).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: MAILBOX_A }), {
-      code: READER_CODES.downloadIntegrity,
-      now: NOW,
-      nextReadAt: null,
-    })
+    expect(failuresRecorded()).toEqual([
+      [MAILBOX_A, { code: READER_CODES.downloadIntegrity, now: NOW, nextReadAt: null, failures: { m1: 1 }, newestFiledAt: null, onlyForGrant: undefined }],
+    ])
     expect(summary).toMatchObject({ filed: 0, notFiled: 1 })
   })
 
@@ -297,7 +348,7 @@ describe('download integrity', () => {
     const { go } = setup([mailbox()], [page([m1])], { download: fakeDownload({ m1: 'eml of m1 and then some more bytes' }) })
     await go()
     expect(fileMail).not.toHaveBeenCalled()
-    expect(recordReadFailure).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ code: READER_CODES.downloadIntegrity }))
+    expect(failuresRecorded()[0][1].code).toBe(READER_CODES.downloadIntegrity)
   })
 
   it('does not fetch a link past its time; the next read brings a fresh one', async () => {
@@ -307,31 +358,115 @@ describe('download integrity', () => {
     expect(download).not.toHaveBeenCalled()
     expect(saveReadPosition).not.toHaveBeenCalled()
   })
+
+  it('never fetches a link off Connect\'s origin: the run stops there, the cursor holds and no attempt is counted', async () => {
+    const m1 = message('m1', 'Faktura 1', undefined, { downloadUrl: 'https://elsewhere.example.net/copies/m1?sig=s' })
+    const { download, connect, go } = setup(
+      [mailbox(MAILBOX_A, { failures: { m1: 1 } }), mailbox(MAILBOX_B)],
+      [page([m1]), page([message('m2', 'Faktura 2')])],
+    )
+    const summary = await go()
+    expect(download).not.toHaveBeenCalled()
+    expect(fileMail).not.toHaveBeenCalled()
+    expect(saveReadPosition).not.toHaveBeenCalled()
+    expect(failuresRecorded()).toEqual([
+      [MAILBOX_A, { code: READER_CODES.downloadOrigin, now: NOW, nextReadAt: null, failures: { m1: 1 }, newestFiledAt: null, onlyForGrant: undefined }],
+    ])
+    expect(summary.stopped).toBe(READER_CODES.downloadOrigin)
+    expect(connect.messages).toHaveLength(1)
+  })
 })
 
-describe('filing', () => {
-  it('holds the cursor when one filing fails, and still files the rest of the answer', async () => {
+describe('a mail that keeps failing', () => {
+  it(`is given up after ${MAX_ATTEMPTS} runs: recorded once as not filed, and the cursor moves past it`, async () => {
+    const m1 = message('m1', 'Faktura 1')
+    const { go } = setup([mailbox(MAILBOX_A, { failures: { m1: MAX_ATTEMPTS - 1 } })], [page([m1], 'c-2')], {
+      download: fakeDownload({ m1: 'eml of mX' }),
+    })
+    const summary = await go()
+    expect(recordArrival).toHaveBeenCalledTimes(1)
+    const [, record] = vi.mocked(recordArrival).mock.calls[0]
+    expect(record).toMatchObject({
+      companyId: COMPANY,
+      source: 'mailbox',
+      sourceRef: 'm1',
+      receivedAt: m1.receivedAt,
+      subject: 'Faktura 1',
+      fetchedBy: MAILBOX_READER_DOOR.fetchedBy,
+      sourceMeta: { not_filed: READER_CODES.downloadIntegrity, attempts: MAX_ATTEMPTS, connection_id: MAILBOX_A },
+    })
+    expect(summary.givenUp).toBe(1)
+    expect(saveReadPosition).toHaveBeenCalledWith(expect.anything(), expect.anything(), { cursor: 'c-2', now: NOW, newestFiledAt: null })
+  })
+
+  it('is tried again while it has attempts left, its count carried', async () => {
     fileMail.mockRejectedValueOnce(new Error('db down'))
-    const { connect, go } = setup([mailbox()], [page([message('m1', 'Faktura 1'), message('m2', 'Faktura 2')])])
+    const { connect, go } = setup([mailbox(MAILBOX_A, { failures: { m1: 1 } })], [page([message('m1', 'Faktura 1'), message('m2', 'Faktura 2')])])
     const summary = await go()
     expect(fileMail).toHaveBeenCalledTimes(2)
+    expect(recordArrival).not.toHaveBeenCalled()
     expect(saveReadPosition).not.toHaveBeenCalled()
     expect(connect.acknowledged).toEqual([['m1', 'm2']])
-    expect(recordReadFailure).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ code: READER_CODES.filingFailed }))
+    expect(failuresRecorded()[0][1]).toMatchObject({ code: READER_CODES.filingFailed, failures: { m1: 2 } })
     expect(summary).toMatchObject({ filed: 1, notFiled: 1 })
   })
 
-  it('waits out the Inkorg quota: the mail is handed back, the cursor held and the next read set after the wait', async () => {
+  it('holds the cursor when the not-filed record cannot be written, rather than passing the mail silently', async () => {
+    vi.mocked(recordArrival).mockResolvedValueOnce(null)
+    const m1 = message('m1', 'Faktura 1')
+    const { go } = setup([mailbox(MAILBOX_A, { failures: { m1: MAX_ATTEMPTS - 1 } })], [page([m1])], {
+      download: fakeDownload({ m1: 'eml of mX' }),
+    })
+    await go()
+    expect(saveReadPosition).not.toHaveBeenCalled()
+    expect(failuresRecorded()[0][1].failures).toEqual({ m1: MAX_ATTEMPTS })
+  })
+
+  it('gives up at once on a mail that can never read', async () => {
+    readEml.mockRejectedValueOnce(new Error('not a mail'))
+    const { go } = setup([mailbox()], [page([message('m1', 'Faktura 1')], 'c-2')])
+    const summary = await go()
+    expect(fileMail).not.toHaveBeenCalled()
+    expect(vi.mocked(recordArrival).mock.calls[0][1].sourceMeta).toMatchObject({ not_filed: READER_CODES.unreadable })
+    expect(summary.givenUp).toBe(1)
+    expect(saveReadPosition).toHaveBeenCalledWith(expect.anything(), expect.anything(), { cursor: 'c-2', now: NOW, newestFiledAt: null })
+  })
+})
+
+describe('the Inkorg quota', () => {
+  it('leaves the day reserve to the other doors: the company waits for tomorrow, as a wait and not an error', async () => {
+    vi.mocked(inboxQuotaLeft).mockResolvedValue({ minute: 30, day: 140 })
+    const { download, go } = setup(
+      [mailbox(MAILBOX_A), mailbox(MAILBOX_B)],
+      [page([message('m1', 'Faktura 1')]), page([message('m2', 'Faktura 2')])],
+    )
+    const summary = await go()
+    expect(download).not.toHaveBeenCalled()
+    expect(fileMail).not.toHaveBeenCalled()
+    expect(recordReadFailure).not.toHaveBeenCalled()
+    // Midnight in Stockholm, 17 December.
+    expect(waitsRecorded()).toEqual([[MAILBOX_A, { nextReadAt: Date.parse('2026-12-16T23:00:00Z'), failures: {}, newestFiledAt: null }]])
+    // The company's other mailbox waits with it.
+    expect(summary).toMatchObject({ waiting: 1, notFiled: 1 })
+  })
+
+  it('leaves the minute reserve to the other doors and files only what fits above it', async () => {
+    vi.mocked(inboxQuotaLeft).mockResolvedValue({ minute: 12, day: 500 })
+    const { go } = setup([mailbox()], [page([message('m1', 'Faktura 1'), message('m2', 'Faktura 2'), message('m3', 'Faktura 3')])])
+    const summary = await go()
+    expect(fileMail.mock.calls.map((c) => c[1].dedupeKey)).toEqual(['m1', 'm2'])
+    expect(saveReadPosition).not.toHaveBeenCalled()
+    expect(waitsRecorded()[0][1]).toMatchObject({ nextReadAt: null })
+    expect(summary).toMatchObject({ filed: 2, notFiled: 1 })
+  })
+
+  it('waits out the Inkorg\'s own minute quota: the mail is handed back and the next read set after the wait', async () => {
     fileMail.mockResolvedValueOnce({ handedBack: true, retryAfterSec: 60 })
     const { go } = setup([mailbox()], [page([message('m1', 'Faktura 1'), message('m2', 'Faktura 2')])])
     await go()
     expect(fileMail).toHaveBeenCalledTimes(1)
     expect(saveReadPosition).not.toHaveBeenCalled()
-    expect(recordReadFailure).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
-      code: READER_CODES.inkorgQuota,
-      now: NOW,
-      nextReadAt: NOW + 60_000,
-    })
+    expect(waitsRecorded()[0][1]).toMatchObject({ nextReadAt: NOW + 60_000 })
   })
 
   it('does not let the day quota drop a mail: it waits for the quota like the minute one', async () => {
@@ -339,23 +474,28 @@ describe('filing', () => {
     const { go } = setup([mailbox()], [page([message('m1', 'Faktura 1')])])
     await go()
     expect(saveReadPosition).not.toHaveBeenCalled()
-    expect(recordReadFailure).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ nextReadAt: NOW + 3_600_000 }))
+    expect(waitsRecorded()[0][1]).toMatchObject({ nextReadAt: NOW + 3_600_000 })
   })
 
-  it('moves past a message the Inkorg can never key or read', async () => {
-    readEml.mockRejectedValueOnce(new Error('not a mail'))
-    const { go } = setup([mailbox()], [page([message('m1', 'Faktura 1')], 'c-2')])
-    const summary = await go()
+  it('waits when the quota cannot be read', async () => {
+    vi.mocked(inboxQuotaLeft).mockResolvedValue(null)
+    const { go } = setup([mailbox()], [page([message('m1', 'Faktura 1')])])
+    await go()
     expect(fileMail).not.toHaveBeenCalled()
-    expect(summary.unfileable).toBe(1)
-    expect(saveReadPosition).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'c-2', NOW)
+    expect(waitsRecorded()).toHaveLength(1)
+  })
+
+  it('reads no quota for an answer with nothing to file', async () => {
+    const { go } = setup([mailbox()], [page([message('m1', 'Lunch?')])])
+    await go()
+    expect(inboxQuotaLeft).not.toHaveBeenCalled()
   })
 
   it('stores the cursor even when the acknowledgement fails: the copies expire by themselves', async () => {
     const { go } = setup([mailbox()], [page([message('m1', 'Faktura 1')], 'c-2')], { ackStatus: 502 })
     const summary = await go()
     expect(summary.acknowledged).toBe(0)
-    expect(saveReadPosition).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'c-2', NOW)
+    expect(saveReadPosition).toHaveBeenCalled()
   })
 })
 
@@ -366,31 +506,64 @@ describe('Connect refusals', () => {
     await go()
     expect(accessToken).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ id: MAILBOX_A }), { refresh: true })
     expect(connect.messages[1].headers['X-Connector-Upstream-Authorization']).toBe('Bearer ya29.fresh')
-    expect(markNeedsReconsent).not.toHaveBeenCalled()
     expect(fileMail).toHaveBeenCalledTimes(1)
   })
 
-  it('RECONNECT_REQUIRED again with a fresh token: the mailbox is parked for a person to connect again', async () => {
+  it('RECONNECT_REQUIRED again with a fresh token: the reader pauses the mailbox in its own state, never the shared status', async () => {
     accessToken.mockResolvedValueOnce('ya29.first').mockResolvedValueOnce('ya29.fresh')
-    const { go } = setup(
-      [mailbox()],
-      [refusal(401, 'CONNECTOR_MAIL_RECONNECT_REQUIRED'), refusal(401, 'CONNECTOR_MAIL_RECONNECT_REQUIRED')],
-    )
+    const { go } = setup([mailbox()], [refusal(401, 'CONNECTOR_MAIL_RECONNECT_REQUIRED'), refusal(401, 'CONNECTOR_MAIL_RECONNECT_REQUIRED')])
     const summary = await go()
-    expect(markNeedsReconsent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: MAILBOX_A, company_id: COMPANY }), 'invalid_grant')
-    expect(recordReadFailure).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ code: 'CONNECTOR_MAIL_RECONNECT_REQUIRED' }))
-    expect(summary.parked).toBe(1)
+    expect(markNeedsReconsent).not.toHaveBeenCalled()
+    expect(failuresRecorded()).toEqual([
+      [
+        MAILBOX_A,
+        {
+          code: 'CONNECTOR_MAIL_RECONNECT_REQUIRED',
+          now: NOW,
+          nextReadAt: NOW + READER_PAUSE_MS,
+          failures: {},
+          newestFiledAt: null,
+          // Only over the grant this run used: a mailbox connected again meanwhile is left alone.
+          onlyForGrant: 'enc-refresh-aaaa',
+        },
+      ],
+    ])
+    expect(summary.paused).toBe(1)
   })
 
-  it('CURSOR_INVALID: forgets the cursor and starts again a margin before the last good read', async () => {
+  it('RECONNECT_REQUIRED and a refresh Google refuses: nothing more is asked of Connect', async () => {
+    accessToken.mockResolvedValueOnce('ya29.first').mockResolvedValueOnce(null)
+    const { connect, go } = setup([mailbox()], [refusal(401, 'CONNECTOR_MAIL_RECONNECT_REQUIRED')])
+    await go()
+    expect(connect.messages).toHaveLength(1)
+    expect(failuresRecorded()[0][1].code).toBe(READER_CODES.tokenUnavailable)
+  })
+
+  it('MAILBOX_NOT_FOUND: paused in the reader\'s own state', async () => {
+    const { go } = setup([mailbox()], [refusal(404, 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND')])
+    await go()
+    expect(markNeedsReconsent).not.toHaveBeenCalled()
+    expect(failuresRecorded()[0][1]).toMatchObject({ code: 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND', nextReadAt: NOW + READER_PAUSE_MS })
+  })
+
+  it('CURSOR_INVALID: forgets the cursor and starts again a margin before the newest mail filed', async () => {
     const { connect, go } = setup(
-      [mailbox(MAILBOX_A, { cursor: 'c-old', lastReadAt: '2026-12-10T08:00:00Z' })],
+      [mailbox(MAILBOX_A, { cursor: 'c-old', lastReadAt: '2026-12-10T08:00:00Z', newestFiledAt: '2026-12-05T10:00:00Z' })],
       [refusal(409, 'CONNECTOR_MAIL_CURSOR_INVALID'), page([message('m1', 'Faktura 1')], 'c-new')],
     )
     await go()
     expect(forgetReadPosition).toHaveBeenCalledTimes(1)
-    expect(connect.messages[1].body).toEqual({ mailbox: MAILBOX_A, provider: 'gmail', since: '2026-12-08', limit: PAGE_LIMIT })
-    expect(saveReadPosition).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'c-new', NOW)
+    expect(connect.messages[1].body).toEqual({ mailbox: MAILBOX_A, provider: 'gmail', since: '2026-12-03', limit: PAGE_LIMIT })
+    expect(vi.mocked(saveReadPosition).mock.calls[0][2].cursor).toBe('c-new')
+  })
+
+  it('CURSOR_INVALID with nothing filed yet: starts again a margin before the last good read', async () => {
+    const { connect, go } = setup(
+      [mailbox(MAILBOX_A, { cursor: 'c-old', lastReadAt: '2026-12-10T08:00:00Z' })],
+      [refusal(409, 'CONNECTOR_MAIL_CURSOR_INVALID'), page([])],
+    )
+    await go()
+    expect(connect.messages[1].body.since).toBe('2026-12-08')
   })
 
   it('PROVIDER_RATE_LIMITED: waits out the Retry-After and moves on to the next mailbox', async () => {
@@ -399,11 +572,10 @@ describe('Connect refusals', () => {
       [refusal(429, 'CONNECTOR_MAIL_PROVIDER_RATE_LIMITED', { 'Retry-After': '600' }), page([message('m1', 'Faktura 1')])],
     )
     await go()
-    expect(recordReadFailure).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: MAILBOX_A }), {
-      code: 'CONNECTOR_MAIL_PROVIDER_RATE_LIMITED',
-      now: NOW,
-      nextReadAt: NOW + 600_000,
-    })
+    expect(failuresRecorded()[0]).toEqual([
+      MAILBOX_A,
+      { code: 'CONNECTOR_MAIL_PROVIDER_RATE_LIMITED', now: NOW, nextReadAt: NOW + 600_000, failures: {}, newestFiledAt: null, onlyForGrant: undefined },
+    ])
     expect(connect.messages.map((m) => m.body.mailbox)).toEqual([MAILBOX_A, MAILBOX_B])
     expect(connect.acknowledged).toEqual([['m1']])
   })
@@ -414,36 +586,30 @@ describe('Connect refusals', () => {
       [refusal(503, 'CONNECTOR_UPSTREAM_DISABLED'), page([message('m1', 'Faktura 1')])],
     )
     const summary = await go()
-    expect(summary.familyOff).toBe('CONNECTOR_UPSTREAM_DISABLED')
+    expect(summary.stopped).toBe('CONNECTOR_UPSTREAM_DISABLED')
     expect(connect.messages).toHaveLength(1)
     expect(connect.acknowledged).toEqual([])
     expect(claimMailbox).toHaveBeenCalledTimes(1)
     expect(releaseMailbox).toHaveBeenCalledTimes(1)
     expect(recordReadFailure).not.toHaveBeenCalled()
-    expect(markNeedsReconsent).not.toHaveBeenCalled()
-    expect(vi.mocked(log.info).mock.calls.filter((c) => String(c[0]).includes('mail family'))).toHaveLength(1)
-  })
-
-  it('MAILBOX_NOT_FOUND: parks the mailbox, retrying cannot help', async () => {
-    const { go } = setup([mailbox()], [refusal(404, 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND')])
-    await go()
-    expect(markNeedsReconsent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: MAILBOX_A }), 'mailbox_not_found')
+    expect(recordReadWait).not.toHaveBeenCalled()
+    expect(vi.mocked(log.info).mock.calls.filter((c) => String(c[0]).includes('stopped for this run'))).toHaveLength(1)
   })
 
   it('PROVIDER_ERROR: records the failure and leaves the cursor for the next run', async () => {
     const { go } = setup([mailbox(MAILBOX_A, { cursor: 'c-1' })], [refusal(502, 'CONNECTOR_MAIL_PROVIDER_ERROR')])
     await go()
-    expect(recordReadFailure).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ code: 'CONNECTOR_MAIL_PROVIDER_ERROR' }))
+    expect(failuresRecorded()[0][1].code).toBe('CONNECTOR_MAIL_PROVIDER_ERROR')
     expect(saveReadPosition).not.toHaveBeenCalled()
     expect(forgetReadPosition).not.toHaveBeenCalled()
   })
 
-  it('without a token (a dead grant, or Google down) reads nothing from Connect', async () => {
+  it('without a token (a grant Google refused, or Google down) reads nothing from Connect', async () => {
     accessToken.mockResolvedValue(null)
     const { connect, go } = setup([mailbox()], [page([message('m1', 'Faktura 1')])])
     await go()
     expect(connect.fetch).not.toHaveBeenCalled()
-    expect(recordReadFailure).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ code: READER_CODES.tokenUnavailable }))
+    expect(failuresRecorded()[0][1].code).toBe(READER_CODES.tokenUnavailable)
   })
 })
 
@@ -465,6 +631,15 @@ describe('the lease', () => {
     expect(summary.errors).toBe(1)
     expect(releaseMailbox).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: MAILBOX_A }), LEASE)
     expect(connect.messages.map((m) => m.body.mailbox)).toEqual([MAILBOX_A, MAILBOX_B])
+  })
+
+  it('a claim that fails on the database costs the other mailboxes nothing', async () => {
+    vi.mocked(claimMailbox).mockRejectedValueOnce(new Error('db down'))
+    const { connect, go } = setup([mailbox(MAILBOX_A), mailbox(MAILBOX_B)], [page([])])
+    const summary = await go()
+    expect(summary.errors).toBe(1)
+    expect(releaseMailbox).toHaveBeenCalledTimes(1)
+    expect(connect.messages.map((m) => m.body.mailbox)).toEqual([MAILBOX_B])
   })
 })
 
@@ -498,7 +673,7 @@ describe('bounds', () => {
     expect(connect.fetch).not.toHaveBeenCalled()
   })
 
-  it('leaves a mailbox inside its Retry-After for later', async () => {
+  it('leaves a mailbox inside its wait for later', async () => {
     const { connect, go } = setup([mailbox(MAILBOX_A, { nextReadAt: '2026-12-16T12:10:00Z' })], [page([message('m1', 'Faktura 1')])])
     const summary = await go()
     expect(summary.waiting).toBe(1)
@@ -506,9 +681,12 @@ describe('bounds', () => {
     expect(connect.fetch).not.toHaveBeenCalled()
   })
 
-  it('reads the mailbox read longest ago first', async () => {
+  it('reads the mailbox tried longest ago first, so a stuck one never goes first every run', async () => {
     const { connect, go } = setup(
-      [mailbox(MAILBOX_A, { cursor: 'c-a', lastReadAt: '2026-12-16T11:45:00Z' }), mailbox(MAILBOX_B, { cursor: 'c-b', lastReadAt: '2026-12-16T09:00:00Z' })],
+      [
+        mailbox(MAILBOX_A, { cursor: 'c-a', lastReadAt: '2026-12-01T09:00:00Z', lastAttemptAt: '2026-12-16T11:45:00Z' }),
+        mailbox(MAILBOX_B, { cursor: 'c-b', lastReadAt: '2026-12-16T09:00:00Z', lastAttemptAt: '2026-12-16T11:30:00Z' }),
+      ],
       [page([]), page([])],
     )
     await go()
@@ -525,7 +703,7 @@ describe('bounds', () => {
 })
 
 describe('readSince', () => {
-  it('starts a first read FIRST_READ_LOOKBACK_DAYS back, and a restart two days before the last good read (Stockholm days)', () => {
+  it('starts a first read FIRST_READ_LOOKBACK_DAYS back, and a restart two days before its anchor (Stockholm days)', () => {
     expect(readSince(null, NOW)).toBe('2026-11-16')
     expect(readSince('2026-12-09T23:30:00Z', NOW)).toBe('2026-12-08')
   })

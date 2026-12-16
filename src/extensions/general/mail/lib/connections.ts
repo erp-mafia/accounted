@@ -150,7 +150,7 @@ export async function listActiveConnections(
       usable.push(row)
       continue
     }
-    await markNeedsReconsent(supabase, row, SCOPE_MISSING, row.updated_at)
+    await markNeedsReconsent(supabase, row, SCOPE_MISSING, { updatedAt: row.updated_at })
     log.info('parked a mailbox whose grant cannot read Gmail', { connectionId: row.id, companyId })
   }
   return usable
@@ -258,15 +258,21 @@ export async function markNeedsReconsent(
   supabase: SupabaseClient,
   connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
   code: string,
-  /** Only park the row if it has not changed since it was read. */
-  readAt?: string,
+  /**
+   * Only park the row as it was read: unchanged since `updatedAt`, or still
+   * holding the grant `encryptedRefreshToken` was read from. A person who
+   * connected the mailbox again meanwhile is never parked by a stale read.
+   */
+  guard: { updatedAt?: string; encryptedRefreshToken?: string } = {},
 ): Promise<void> {
-  const update = supabase
+  let update = supabase
     .from('mail_connections')
     .update({ status: 'needs_reconsent', last_error_code: code, last_error_at: new Date().toISOString() })
     .eq('id', connection.id)
     .eq('company_id', connection.company_id)
-  await (readAt ? update.eq('updated_at', readAt) : update)
+  if (guard.updatedAt) update = update.eq('updated_at', guard.updatedAt)
+  if (guard.encryptedRefreshToken) update = update.eq('encrypted_refresh_token', guard.encryptedRefreshToken)
+  await update
 }
 
 /**
@@ -314,7 +320,11 @@ export async function getAccessToken(
     return refreshed.accessToken
   } catch (error) {
     if (error instanceof MailTokenRefreshError && error.permanent) {
-      await markNeedsReconsent(supabase, connection, 'invalid_grant')
+      // Google itself refused the grant. Only the grant this refresh used is
+      // parked: a mailbox connected again meanwhile holds a new one.
+      await markNeedsReconsent(supabase, connection, 'invalid_grant', {
+        encryptedRefreshToken: connection.encrypted_refresh_token,
+      })
     }
     if (error instanceof MailTokenKeyError) {
       // A configuration error, not a dead grant: the row is left as it is so

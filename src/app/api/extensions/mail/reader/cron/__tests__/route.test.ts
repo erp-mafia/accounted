@@ -57,13 +57,14 @@ beforeEach(() => {
     waiting: 0,
     listed: 3,
     chosen: 1,
+    alreadyHandled: 0,
     filed: 1,
     notFiled: 0,
-    unfileable: 0,
+    givenUp: 0,
     acknowledged: 3,
-    parked: 0,
+    paused: 0,
     errors: 0,
-    familyOff: null,
+    stopped: null,
   })
 })
 
@@ -117,7 +118,7 @@ describe('GET /api/extensions/mail/reader/cron', () => {
     setCompanyFeatureRows([{ company_id: OTHER, feature_key: 'mail_reader' }])
     const response = await GET(makeRequest())
     expect(response.status).toBe(200)
-    expect((await response.json()).data).toMatchObject({ filed: 1, familyOff: null })
+    expect((await response.json()).data).toMatchObject({ filed: 1, stopped: null })
     const [run] = vi.mocked(runMailReader).mock.calls[0]
     expect(run.companyIds).toEqual([COMPANY, OTHER])
     expect(run.services).toEqual({ fileReceivedMail, receivedMailFromEml })
