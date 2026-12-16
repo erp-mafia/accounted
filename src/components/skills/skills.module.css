@@ -262,6 +262,8 @@ a.chip:focus-visible { outline: 2px solid hsl(var(--foreground)); outline-offset
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
   transition: transform 300ms var(--ease-out);
 }
+/* In the dark the card is the page's own colour, and the folder looked hollow: its papers stay paper. */
+:global(.dark) .folderPaper { background-color: hsl(0 0% 86%); }
 .fp1 { transform: translateY(2%) rotate(-3deg); }
 .fp2 { transform: translateY(-4%); }
 .fp3 { transform: translateY(2%) rotate(4deg); }
@@ -271,12 +273,23 @@ a.chip:focus-visible { outline: 2px solid hsl(var(--foreground)); outline-offset
   box-shadow: inset 0 1px 0 hsl(0 0% 100% / 0.25);
   transform-origin: 50% 100%;
   transition: transform 300ms var(--ease-out);
+  /* its mark, when it has one, lies on the flap and tilts with it */
+  display: grid; place-items: center; color: hsl(0 0% 100% / 0.92);
 }
 /* A folder opens with its card in the catalogue, and with its tile among the knowledge folders (hover or keyboard focus). */
 .acard:hover .folderFront, .folderTile:hover .folderFront, .folderTile:focus-visible .folderFront, .folder[data-open] .folderFront { transform: skewX(14deg) scaleY(0.66); }
 .acard:hover .fp1, .folderTile:hover .fp1, .folderTile:focus-visible .fp1, .folder[data-open] .fp1 { transform: translate(-14%, -20%) rotate(-11deg); }
 .acard:hover .fp2, .folderTile:hover .fp2, .folderTile:focus-visible .fp2, .folder[data-open] .fp2 { transform: translateY(-30%); }
 .acard:hover .fp3, .folderTile:hover .fp3, .folderTile:focus-visible .fp3, .folder[data-open] .fp3 { transform: translate(14%, -18%) rotate(10deg); }
+/* An open folder that appears plays its opening once, from closed (each paper's and the flap's resting place). */
+@keyframes flap-open { from { transform: none; } }
+@keyframes fp1-open { from { transform: translateY(2%) rotate(-3deg); } }
+@keyframes fp2-open { from { transform: translateY(-4%); } }
+@keyframes fp3-open { from { transform: translateY(2%) rotate(4deg); } }
+.folder[data-opening] .folderFront { animation: flap-open 300ms var(--ease-emphasized) backwards; }
+.folder[data-opening] .fp1 { animation: fp1-open 300ms var(--ease-emphasized) backwards; }
+.folder[data-opening] .fp2 { animation: fp2-open 300ms var(--ease-emphasized) backwards; }
+.folder[data-opening] .fp3 { animation: fp3-open 300ms var(--ease-emphasized) backwards; }
 @keyframes paper-drift { 50% { translate: 0 -5%; } }
 .folder[data-drift] .folderPaper { animation: paper-drift 4s ease-in-out infinite; }
 .folder[data-drift] .fp2 { animation-delay: -1.3s; }

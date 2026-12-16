@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { documentTitle, underlagPayload } from '@/lib/arkiv/documents/title'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { isArkivBrainEnabled } from '@/lib/arkiv/flag'
+import { folderFor, type FolderKey } from '@/lib/arkiv/folders'
 import type { FactRow } from '@/lib/arkiv/facts/store'
 import { predicateDef } from '@/lib/arkiv/facts/predicates'
 import type { Payload } from '@/lib/documents/extract/fields'
@@ -30,6 +31,8 @@ export interface DocumentRecordView {
   created_at: string
   page_count: number | null
   doc_type: string | null
+  /** The Arkiv folder it lies in. */
+  folder: FolderKey
   admission_state: string
   /** How far the reading got (phase 9f): history the lanes left for a question says so. */
   read: { state: 'read' | 'partial' | 'unread' | 'skipped'; lane: ReadLane }
@@ -170,6 +173,7 @@ export const GET = withRouteContext('arkiv.document', async (_request, ctx, { pa
     created_at: d.created_at,
     page_count: d.page_count,
     doc_type: docType,
+    folder: folderFor(docType, isBookedRow(d)),
     admission_state: d.admission_state,
     read: {
       state: !d.pages_read_at ? (storedPages ? 'read' : 'unread') : d.read_error?.startsWith('partial:') ? 'partial' : d.read_error ? (needsReadOnDemand(d) ? 'unread' : 'skipped') : 'read',
