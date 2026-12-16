@@ -89,6 +89,7 @@ export function createFakeDb(seed: Record<string, Row[]> = {}): FakeDb {
       },
       in: (col: string, values: unknown[]) => filter((row) => values.includes(row[col])),
       lt: (col: string, value: unknown) => filter((row) => compare(row[col], value) < 0),
+      gte: (col: string, value: unknown) => filter((row) => compare(row[col], value) >= 0),
       lte: (col: string, value: unknown) => filter((row) => compare(row[col], value) <= 0),
       or: (expression: string) => {
         const after = /^updated_at\.gt\.([^,]+),and\(updated_at\.eq\.\1,id\.gt\.([^)]+)\)$/.exec(expression)

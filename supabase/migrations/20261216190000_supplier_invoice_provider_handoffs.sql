@@ -153,6 +153,15 @@ DECLARE
   v_connection text;
   v_reason     text;
 BEGIN
+  -- The invoice first, the lock the payment functions take: whoever waited
+  -- reads what the other committed. An invoice change takes the invoice and
+  -- then the connection too (end_handoff_when_invoice_changes), so the two
+  -- never wait on each other in opposite order.
+  SELECT * INTO v_invoice
+    FROM public.supplier_invoices si
+   WHERE si.id = NEW.supplier_invoice_id AND si.company_id = NEW.company_id
+     FOR UPDATE;
+
   -- Shared with every hand-over through the connection, and waited on by a
   -- disconnect: whichever lands second sees the other.
   SELECT c.status INTO v_connection
@@ -165,13 +174,8 @@ BEGIN
             DETAIL = jsonb_build_object('reason', 'connection_not_active', 'supplier_invoice_id', NEW.supplier_invoice_id)::text;
   END IF;
 
-  -- The lock the payment functions take: whoever waited reads what the other committed.
-  SELECT * INTO v_invoice
-    FROM public.supplier_invoices si
-   WHERE si.id = NEW.supplier_invoice_id AND si.company_id = NEW.company_id
-     FOR UPDATE;
-
-  IF NOT FOUND THEN
+  -- Read from the row, not FOUND: the connection's read came after it.
+  IF v_invoice.id IS NULL THEN
     v_reason := 'not_found';
   ELSIF v_invoice.is_credit_note
      OR v_invoice.status NOT IN ('registered', 'approved', 'partially_paid', 'overdue')
@@ -179,6 +183,10 @@ BEGIN
     v_reason := 'not_payable';
   ELSIF v_invoice.auto_debit THEN
     v_reason := 'auto_debit';
+  ELSIF NEW.currency IS DISTINCT FROM v_invoice.currency OR NEW.amount <> round(v_invoice.remaining_amount, 2) THEN
+    -- Read before the lock and changed since (a part payment, a part credit):
+    -- the provider would be sent what is no longer owed.
+    v_reason := 'amount_changed';
   ELSIF EXISTS (
     SELECT 1 FROM public.payment_orders po
      WHERE po.company_id = NEW.company_id

@@ -3815,7 +3815,11 @@ export const paymentFeedEndInvoicesResponseSchema = z.object({
 })
 export type PaymentFeedEndInvoicesResponse = z.infer<typeof paymentFeedEndInvoicesResponseSchema>
 
-/** Transactions the installation has booked, by their `id`. Naming one again changes nothing. */
+/**
+ * Transactions the installation has booked, by their `id`. Naming one again
+ * changes nothing. The ids are named without their account, so a provider that
+ * accepts `booked_marks` keeps them unique across its accounts.
+ */
 export const paymentFeedBookedRequestSchema = z.object({
   ids: z.array(z.string().trim().min(1).max(200)).min(1).max(PAYMENT_FEEDS_BOOKED_MAX),
 })

@@ -47,11 +47,11 @@ const PUSH_MAX = 100
 type SupplierCard = SupplierPayeeSource & ForeignPayeeSource & { id: string; name: string; org_number: string | null }
 
 type InvoiceRow = BatchInvoiceFacts &
-  StatedPayeeSource & { supplier_id: string; invoice_date: string; supplier: SupplierCard | null }
+  StatedPayeeSource & { supplier_id: string; invoice_date: string; bank_entered_at: string | null; supplier: SupplierCard | null }
 
 /** One literal, so the schema guard checks each name. */
 const INVOICE_SELECT =
-  'id, supplier_id, status, approved_at, invoice_date, due_date, remaining_amount, currency, is_credit_note, auto_debit, payment_reference, supplier_invoice_number, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, supplier:suppliers(id, name, org_number, bankgiro, plusgiro, bank_account, clearing_number, account_number, iban, bic, bank_name, address_line1, address_line2, postal_code, city, country)'
+  'id, supplier_id, status, approved_at, invoice_date, due_date, remaining_amount, currency, is_credit_note, auto_debit, bank_entered_at, payment_reference, supplier_invoice_number, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, supplier:suppliers(id, name, org_number, bankgiro, plusgiro, bank_account, clearing_number, account_number, iban, bic, bank_name, address_line1, address_line2, postal_code, city, country)'
 
 export interface HandoffLine {
   id: string
@@ -89,7 +89,9 @@ export interface HandoffInput {
   supplier_invoice_ids: string[]
 }
 
-const oneLine = (value: string | null | undefined, max: number): string | null => (value ?? '').replace(/\s+/g, ' ').trim().slice(0, max).trim() || null
+/** One line, at most `max` characters counted as code points: a cut never splits a character in two. */
+const oneLine = (value: string | null | undefined, max: number): string | null =>
+  [...(value ?? '').replace(/\s+/g, ' ').trim()].slice(0, max).join('').trim() || null
 
 function invoiceOf(
   row: InvoiceRow,
@@ -299,6 +301,8 @@ export async function handOverSupplierInvoices(
     const state = stateById.get(handoffId)
     if (state?.status === 'refused') result.refused.push({ id: invoiceId, reason: state.refusal ?? 'invoice_refused' })
     else if (state?.status === 'sent') result.handed_over.push(invoiceId)
+    // Settled here while it was being sent: it is no longer to be paid there.
+    else if (state?.status === 'ended') result.refused.push({ id: invoiceId, reason: 'not_payable' })
     else result.waiting.push(invoiceId)
   }
   return { ok: true, data: result }
@@ -430,7 +434,10 @@ export async function pushHandoffs(
     const now = new Date().toISOString()
     for (const row of part) {
       const result = answer.results.find((entry) => entry.ref === row.id)
-      if (!result) continue
+      if (!result) {
+        log.warn('a payment provider answered nothing about a supplier invoice sent to it; asked again on the next run', { handoffId: row.id })
+        continue
+      }
       const refusal = result.refusal ?? 'invoice_refused'
       if (row.status === 'ending') {
         // Confirmed now, and ended below; never taken by the provider, it is over.
@@ -447,7 +454,10 @@ export async function pushHandoffs(
     }
   }
 
-  for (const part of chunk(owed.filter((row) => row.status === 'ending' && !over.has(row.id)), PAYMENT_FEEDS_INVOICE_ENDS_MAX)) {
+  // Ended only once the provider has confirmed the send: a send it never
+  // answered could still land after an end, and leave it to be paid there.
+  const toEnd = owed.filter((row) => row.status === 'ending' && !over.has(row.id) && row.sent_at !== null)
+  for (const part of chunk(toEnd, PAYMENT_FEEDS_INVOICE_ENDS_MAX)) {
     const answer = await endPaymentFeedInvoices(
       connection.company_id,
       handle,
@@ -457,7 +467,10 @@ export async function pushHandoffs(
     const now = new Date().toISOString()
     for (const row of part) {
       const result = answer.results.find((entry) => entry.ref === row.id)
-      if (!result) continue
+      if (!result) {
+        log.warn('a payment provider answered nothing about a supplier invoice to end; asked again on the next run', { handoffId: row.id })
+        continue
+      }
       if (result.done || row.end_reason !== 'withdrawn') {
         // Paid or credited here: over, also when the provider will not close it. A person then sees it there.
         if (!result.done) log.error('a payment provider did not close a supplier invoice that is settled here', { handoffId: row.id, refusal: result.refusal })

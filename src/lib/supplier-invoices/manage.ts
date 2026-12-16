@@ -62,7 +62,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { createServiceClient } from '@/lib/supabase/server'
 import { findSignedBankPayment, signedBankPaymentDetails } from '@/lib/payments/orders/signed-payment'
-import { wasHandedToProvider } from '@/lib/payments/provider-handoffs'
+import { loadOpenProviderHandoffs, wasHandedToProvider } from '@/lib/payments/provider-handoffs'
 import {
   canMarkSupplierInvoiceBankEntered,
   payableSupplierInvoiceStatuses,
@@ -672,6 +672,14 @@ export async function setSupplierInvoiceBankEntered(
     if (signedBankPayment) {
       return { ok: false, code: 'SI_BANK_PAYMENT_UNDER_WAY', details: signedBankPaymentDetails(signedBankPayment) }
     }
+    // Nor beside a payment provider that holds it to be paid there.
+    let atProvider
+    try {
+      atProvider = (await loadOpenProviderHandoffs(supabase, companyId, [supplierInvoiceId])).get(supplierInvoiceId)
+    } catch (handoffError) {
+      return failed(handoffError)
+    }
+    if (atProvider) return { ok: false, code: 'SI_BANK_ENTERED_AT_PAYMENT_PROVIDER', details: { provider_name: atProvider.provider_name } }
   }
 
   // Marking an already-marked invoice keeps the first timestamp (that is

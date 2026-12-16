@@ -341,6 +341,15 @@ describe('disconnecting', () => {
     expect(h.db.tables.supplier_invoice_provider_handoffs[0]).toMatchObject({ status: 'ended', end_reason: 'disconnected' })
   })
 
+  it('a repeated disconnect makes a clean-up the first one could not make', async () => {
+    h.db.tables.payment_feed_connections.push(connectionRow({ status: 'disconnected', ended_at: '2026-12-15T10:00:00.000Z', connection_handle: null }))
+    h.db.tables.supplier_invoice_provider_handoffs = [
+      { id: 'left', company_id: connectionRow().company_id, connection_id: 'conn-1', status: 'sent', end_reason: null, ended_at: null },
+    ]
+    expect(await disconnectPaymentFeedConnection(ctx(), { connection_id: 'conn-1' })).toMatchObject({ ok: true, warnings: [{ code: 'PAYMENT_FEED_INVOICES_LEFT_AT_PROVIDER' }] })
+    expect(h.db.tables.supplier_invoice_provider_handoffs[0]).toMatchObject({ status: 'ended', end_reason: 'disconnected' })
+  })
+
   it('ends, with a warning, an invoice handed over while Connect was being told', async () => {
     h.db.tables.payment_feed_connections.push(connectionRow())
     h.db.tables.supplier_invoice_provider_handoffs = []

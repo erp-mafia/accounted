@@ -8947,6 +8947,11 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
   },
   // crm#1243: a payment made another way beside a bank payment the bank will
   // still execute (lib/payments/orders/signed-payment.ts).
+  SI_BANK_ENTERED_AT_PAYMENT_PROVIDER: {
+    httpStatus: 409,
+    message_sv: 'Fakturan ligger hos en betaltjänst för betalning. Ta tillbaka den från betaltjänsten innan du markerar den som inlagd i banken.',
+    message_en: 'The invoice is with a payment provider to be paid. Take it back from the provider before you mark it as entered at the bank.',
+  },
   SI_BANK_PAYMENT_UNDER_WAY: {
     httpStatus: 409,
     message_sv:

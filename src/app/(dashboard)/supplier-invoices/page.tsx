@@ -409,6 +409,8 @@ export default function SupplierInvoicesPage() {
   // Connected payment providers that take supplier invoices; none on most companies, which then see nothing of it.
   const [paymentProviders, setPaymentProviders] = useState<Array<{ connection_id: string; name: string }>>([])
   const [handoffProvider, setHandoffProvider] = useState<{ connection_id: string; name: string } | null>(null)
+  // The invoices as they were picked when the dialog opened: a refresh behind it never changes what is sent.
+  const [handoffIds, setHandoffIds] = useState<string[]>([])
   // Payments abroad open for the company (availability cross_border): an invoice in another currency gets a checkbox.
   const [abroadPaymentsAvailable, setAbroadPaymentsAvailable] = useState(false)
   // The company's verification, when it stands between the company and a
@@ -1013,7 +1015,14 @@ export default function SupplierInvoicesPage() {
           {t('bulk_create_file')}
         </Button>
         {paymentProviders.map((provider) => (
-          <Button key={provider.connection_id} variant="outline" onClick={() => setHandoffProvider(provider)}>
+          <Button
+            key={provider.connection_id}
+            variant="outline"
+            onClick={() => {
+              setHandoffIds(Array.from(selectedIds))
+              setHandoffProvider(provider)
+            }}
+          >
             {tHandoff('send_to', { provider: provider.name })}
           </Button>
         ))}
@@ -1560,7 +1569,7 @@ export default function SupplierInvoicesPage() {
             if (!open) setHandoffProvider(null)
           }}
           provider={handoffProvider}
-          invoiceIds={Array.from(selectedIds)}
+          invoiceIds={handoffIds}
           invoiceLabelById={invoiceLabelById}
           onSent={handleBatchCreated}
         />

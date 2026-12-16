@@ -1015,7 +1015,14 @@ export async function syncPaymentFeedConnection(
     }
     if (accepts.includes('booked_marks') && run.failure === null) {
       try {
-        await markBookedRows(admin, connection, handle, { cursors, connect: options.connect, mayCall: () => mayRead() && (calls += 1) > 0, save: saveProgress })
+        await markBookedRows(admin, connection, handle, {
+          cursors,
+          cashAccountIds: settings.accounts.flatMap((account) => (account.cash_account_id ? [account.cash_account_id] : [])),
+          connect: options.connect,
+          mayCall: () => mayRead() && (calls += 1) > 0,
+          save: saveProgress,
+          log,
+        })
       } catch (err) {
         noteOrThrow(err)
       }

@@ -66,14 +66,18 @@ async function seed(invoice: { status?: string; remaining?: number; autoDebit?: 
   return { userId, companyId, supplierId, invoiceId, cashAccountId, connectionId: rows[0]!.id }
 }
 
-function handOver(runner: PoolClient, s: Seed, overrides: { companyId?: string; connectionId?: string } = {}): Promise<string> {
+function handOver(
+  runner: PoolClient,
+  s: Seed,
+  overrides: { companyId?: string; connectionId?: string; amount?: number; currency?: string } = {},
+): Promise<string> {
   const id = randomUUID()
   return runner
     .query(
       `INSERT INTO public.supplier_invoice_provider_handoffs
          (id, company_id, connection_id, supplier_invoice_id, provider_name, amount, currency, request, created_by)
-       VALUES ($1, $2, $3, $4, 'Examplepay', 737.5, 'SEK', $6::jsonb, $5)`,
-      [id, overrides.companyId ?? s.companyId, overrides.connectionId ?? s.connectionId, s.invoiceId, s.userId, JSON.stringify({ ref: id })],
+       VALUES ($1, $2, $3, $4, 'Examplepay', $7, $8, $6::jsonb, $5)`,
+      [id, overrides.companyId ?? s.companyId, overrides.connectionId ?? s.connectionId, s.invoiceId, s.userId, JSON.stringify({ ref: id }), overrides.amount ?? 737.5, overrides.currency ?? 'SEK'],
     )
     .then(() => id)
 }
@@ -196,6 +200,13 @@ describe('what can be handed over', () => {
       expect(await refusalOf(handOver(pool(), s))).toEqual({ code: '23514', message: 'SI_HANDOFF_REFUSED', reason })
     })
   }
+
+  it('not for an amount or a currency that is no longer what is owed', async () => {
+    const s = await seed()
+    expect(await refusalOf(handOver(pool(), s, { amount: 800 }))).toMatchObject({ reason: 'amount_changed' })
+    expect(await refusalOf(handOver(pool(), s, { amount: 700 }))).toMatchObject({ reason: 'amount_changed' })
+    expect(await refusalOf(handOver(pool(), s, { currency: 'EUR' }))).toMatchObject({ reason: 'amount_changed' })
+  })
 
   it('not through a connection that is not active', async () => {
     for (const status of ['reconnect_required', 'disconnected']) {

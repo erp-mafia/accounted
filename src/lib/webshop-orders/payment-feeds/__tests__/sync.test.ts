@@ -1520,6 +1520,7 @@ describe('a provider that takes supplier invoices', () => {
     journal_entry_id: null,
     supplier_invoice_id: null,
     potential_supplier_invoice_id: null,
+    cash_account_id: CASH_SEK,
     updated_at: '2026-12-14T09:00:00+00:00',
     ...overrides,
   })
@@ -1581,6 +1582,8 @@ describe('a provider that takes supplier invoices', () => {
       stored_tx({ id: '44444444-4444-4444-8444-444444444445', external_id: 'pf_examplepay_M100_acc-sek_tx-2', provider_transaction_id: 'tx-2', journal_entry_id: 'je-2', updated_at: '2026-12-14T09:30:00+00:00' }),
       stored_tx({ id: '44444444-4444-4444-8444-444444444446', external_id: 'pf_otherpay_M100_acc-sek_tx-9', provider_transaction_id: 'tx-9', journal_entry_id: 'je-3' }),
       stored_tx({ id: '44444444-4444-4444-8444-444444444447', external_id: 'pf_examplepay_M100_acc-sek_tx-4', provider_transaction_id: 'tx-4' }),
+      // Another merchant's key that starts like this one's: only the cash account tells them apart.
+      stored_tx({ id: '44444444-4444-4444-8444-444444444448', external_id: 'pf_examplepay_M100_x_acc_tx-1', provider_transaction_id: 'tx-1x', journal_entry_id: 'je-4', cash_account_id: CASH_EUR }),
     ]
     const first = connect((call) => (call.path === '/booked' ? json({ waiting: ['tx-2'] }) : transactionsAnswer([])))
     await run(first.deps)
@@ -1594,5 +1597,13 @@ describe('a provider that takes supplier invoices', () => {
     await run(second.deps)
     expect(second.calls.filter((call) => call.path === '/booked').map((call) => call.body)).toEqual([{ ids: ['tx-2'] }])
     expect((stored().cursors as { booked: { waiting: string[] } }).booked.waiting).toEqual([])
+  })
+
+  it('does not name a waiting row again once its booking was undone', async () => {
+    Object.assign(stored(), { accepts: ['booked_marks'], cursors: { booked: { at: '2026-12-14T09:30:00+00:00', id: '44444444-4444-4444-8444-444444444445', waiting: ['tx-2'] } } })
+    db.tables.transactions = [stored_tx({ id: '44444444-4444-4444-8444-444444444445', provider_transaction_id: 'tx-2', journal_entry_id: null, updated_at: '2026-12-14T09:30:00+00:00' })]
+    const { calls, deps } = connect(() => transactionsAnswer([]))
+    await run(deps)
+    expect(calls.filter((call) => call.path === '/booked')).toEqual([])
   })
 })

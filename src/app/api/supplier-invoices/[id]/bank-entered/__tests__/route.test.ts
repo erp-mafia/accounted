@@ -11,6 +11,16 @@ import {
 const { supabase: mockSupabase, enqueue, reset, findCall, findCalls } = createQueuedMockSupabase()
 
 const requireAuthMock = vi.fn()
+// Read in lib/payments/provider-handoffs.ts; no invoice here is with a payment provider unless a test says so.
+const handoffs = vi.hoisted(() => ({
+  loadOpenProviderHandoffs: vi.fn(async () => new Map<string, unknown>()),
+  wasHandedToProvider: vi.fn(async () => false),
+}))
+vi.mock('@/lib/payments/provider-handoffs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/payments/provider-handoffs')>()),
+  ...handoffs,
+}))
+
 vi.mock('@/lib/auth/require-auth', () => ({
   requireAuth: (...args: unknown[]) => requireAuthMock(...args),
 }))
@@ -132,6 +142,15 @@ describe('POST /api/supplier-invoices/[id]/bank-entered', () => {
     expect(body.error.code).toBe('SI_BANK_PAYMENT_UNDER_WAY')
     expect(body.error.details).toMatchObject({ payment_order_id: 'order-1', requested_execution_date: '2026-10-30' })
     expect(mockFindSignedBankPayment).toHaveBeenCalledWith(mockSupabase, 'company-1', 'si-1')
+    expect(findCall('supplier_invoices', 'update')).toBeUndefined()
+  })
+
+  it('refuses the mark on an invoice a payment provider holds to be paid there', async () => {
+    enqueue({ data: makeSupplierInvoice({ id: 'si-1', status: 'approved' }) })
+    handoffs.loadOpenProviderHandoffs.mockResolvedValueOnce(new Map([['si-1', { provider_name: 'Examplepay' }]]))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await post({ entered: true }))
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SI_BANK_ENTERED_AT_PAYMENT_PROVIDER')
     expect(findCall('supplier_invoices', 'update')).toBeUndefined()
   })
 

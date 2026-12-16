@@ -38,6 +38,8 @@ const REASONS = [
   'in_payment_file',
   'at_payment_provider',
   'connection_not_active',
+  'bank_entered',
+  'amount_changed',
   'store_failed',
   'supplier_refused',
   'payee_refused',
@@ -127,6 +129,8 @@ export default function ProviderHandoffDialog({ open, onOpenChange, provider, in
       const body = await res.json()
       if (!res.ok) {
         toast({ title: t('send_failed_title'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
+        // Some may have been stored before the refusal: the list says which.
+        onSent()
         return
       }
       const result = body.data as SendResult

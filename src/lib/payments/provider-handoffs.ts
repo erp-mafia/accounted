@@ -20,13 +20,6 @@ export const OPEN_PROVIDER_HANDOFF_STATUSES = ['sending', 'sent', 'ending'] as c
 /** What PAYMENT_FEED_ACCEPTS of the Connect contract calls a provider that takes supplier invoices. */
 export const ACCEPTS_SUPPLIER_INVOICES = 'supplier_invoices'
 
-/**
- * The table is not in this database yet (42P01, or PostgREST's PGRST205):
- * code that runs before migration 20261216190000. Nothing can have been handed
- * over then, so it reads as none, and paying goes on as before.
- */
-const MISSING_TABLE_CODES: ReadonlySet<string> = new Set(['42P01', 'PGRST205'])
-
 export interface OpenProviderHandoff {
   id: string
   supplier_invoice_id: string
@@ -57,7 +50,6 @@ export async function loadOpenProviderHandoffs(
       .in('company_id', companies)
       .in('supplier_invoice_id', ids)
       .in('status', [...OPEN_PROVIDER_HANDOFF_STATUSES])
-    if (error && MISSING_TABLE_CODES.has(error.code)) return new Map()
     if (error) throw error
     for (const row of (data ?? []) as OpenProviderHandoff[]) out.set(row.supplier_invoice_id, row)
   }
@@ -76,7 +68,6 @@ export async function wasHandedToProvider(supabase: SupabaseClient, companyId: s
     .eq('company_id', companyId)
     .eq('supplier_invoice_id', invoiceId)
     .limit(1)
-  if (error && MISSING_TABLE_CODES.has(error.code)) return false
   if (error) throw error
   return (data ?? []).length > 0
 }

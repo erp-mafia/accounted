@@ -262,7 +262,7 @@ export type ProviderInvoiceEvaluation =
       reference: { type: 'ocr' | 'message'; value: string }
       warnings: Array<Extract<BatchItemWarning, 'unattested' | 'ocr_invalid'>>
     }
-  | { eligible: false; reason: BatchExclusionReason; missing?: ForeignPayeeGap[] }
+  | { eligible: false; reason: BatchExclusionReason | 'bank_entered'; missing?: ForeignPayeeGap[] }
 
 /**
  * A supplier invoice handed over to a payment provider, to be paid there
@@ -273,7 +273,7 @@ export type ProviderInvoiceEvaluation =
  * payments abroad.
  */
 export function evaluateInvoiceForProvider(
-  invoice: BatchInvoiceFacts,
+  invoice: BatchInvoiceFacts & { bank_entered_at?: string | null },
   supplier: SupplierPayeeSource & ForeignPayeeSource,
   options: Pick<BatchEvaluationOptions, 'attestBlocked' | 'companyAttests'>,
 ): ProviderInvoiceEvaluation {
@@ -281,6 +281,8 @@ export function evaluateInvoiceForProvider(
   if (closed) return { eligible: false, reason: closed }
   const held = heldInvoiceReason(invoice, { today: '', attestBlocked: options.attestBlocked })
   if (held) return { eligible: false, reason: held }
+  // "Inlagd i banken": a person said it is already typed into the bank. Unticked first, it can go.
+  if (invoice.bank_entered_at) return { eligible: false, reason: 'bank_entered' }
   const unattested = options.companyAttests !== false && !invoice.approved_at ? (['unattested'] as const) : []
   const amount = roundOre(invoice.remaining_amount)
 

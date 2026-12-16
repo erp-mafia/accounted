@@ -23,15 +23,11 @@ describe('loadOpenProviderHandoffs', () => {
     expect(mock.supabase.from).not.toHaveBeenCalled()
   })
 
-  it('never reads a failed read as none, but a table that is not there yet is none', async () => {
+  it('never reads a failed read as none, a missing table included', async () => {
     const mock = createQueuedMockSupabase()
-    mock.enqueue({ data: null, error: { code: '57014', message: 'timeout' } })
-    await expect(loadOpenProviderHandoffs(mock.supabase as never, 'company-1', ['si-1'])).rejects.toMatchObject({ code: '57014' })
-    for (const code of ['42P01', 'PGRST205']) {
-      mock.enqueue({ data: null, error: { code, message: 'missing' } })
-      expect((await loadOpenProviderHandoffs(mock.supabase as never, 'company-1', ['si-1'])).size).toBe(0)
-      mock.enqueue({ data: null, error: { code, message: 'missing' } })
-      expect(await wasHandedToProvider(mock.supabase as never, 'company-1', 'si-1')).toBe(false)
+    for (const code of ['57014', '42P01', 'PGRST205']) {
+      mock.enqueue({ data: null, error: { code, message: 'refused' } })
+      await expect(loadOpenProviderHandoffs(mock.supabase as never, 'company-1', ['si-1'])).rejects.toMatchObject({ code })
     }
   })
 })

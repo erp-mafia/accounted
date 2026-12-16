@@ -305,4 +305,12 @@ describe('/api/webshop-orders/payment-feeds routes', () => {
     expect(answer.status).toBe(status)
     expect(answer.body.error?.message).toMatch(/^Fakturan /)
   })
+
+  it('limits how often invoices are handed over and taken back, before any service runs', async () => {
+    vi.mocked(checkRateLimit).mockResolvedValue({ ok: false, response: NextResponse.json({ error: { code: 'RATE_LIMITED' } }, { status: 429 }) })
+    expect((await handOver(req(`${BASE}/supplier-invoices`, 'POST', HANDOFF_BODY), NO_PARAMS)).status).toBe(429)
+    expect((await takeBack(req(`${BASE}/supplier-invoices/take-back`, 'POST', { supplier_invoice_id: ID }), NO_PARAMS)).status).toBe(429)
+    expect(svc.handOverSupplierInvoices).not.toHaveBeenCalled()
+    expect(svc.takeBackSupplierInvoice).not.toHaveBeenCalled()
+  })
 })

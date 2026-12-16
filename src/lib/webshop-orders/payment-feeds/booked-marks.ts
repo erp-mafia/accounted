@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { PAYMENT_FEEDS_BOOKED_MAX } from '@accounted/connect-contract'
+import type { Logger } from '@/lib/logger'
 import { markPaymentFeedBooked, type PaymentFeedsConnectDeps } from './connect-client'
 import { PAYMENT_FEED_IMPORT_SOURCE, paymentFeedTransactionExternalId } from './mapping'
 
@@ -8,9 +9,11 @@ import { PAYMENT_FEED_IMPORT_SOURCE, paymentFeedTransactionExternalId } from './
  * so the list it shows the company of what is left to book agrees with the
  * ledger. A mark says a verifikat exists, nothing about it.
  *
- * The rows are walked in the order they were last changed. A row booked after
- * the walk passed it has changed again and is met later; naming one twice
- * changes nothing at the provider. A row whose booking is undone later keeps
+ * The rows are walked in the order they were last changed, from a little
+ * before where the last walk ended, since a row booked in a transaction that
+ * commits late carries an earlier time. A row booked after the walk passed it
+ * has changed again and is met later; naming one twice changes nothing at the
+ * provider. A row whose booking is undone later keeps
  * its mark there.
  */
 
@@ -42,6 +45,11 @@ export function resolveBookedCursor(stored: unknown): BookedCursor | null {
   }
 }
 
+/** Rows booked in a transaction that commits late carry an earlier updated_at: every run reads this far back again. Naming a row twice changes nothing. */
+const LATE_COMMIT_OVERLAP_MS = 10 * 60 * 1000
+
+const ROW_COLUMNS = 'id, external_id, provider_transaction_id, updated_at'
+
 interface BookedRow {
   id: string
   external_id: string | null
@@ -55,42 +63,68 @@ export async function markBookedRows(
   handle: string,
   options: {
     cursors: { booked: BookedCursor | null }
+    /** The cash accounts the connection's balances land on: its rows are on these and no others. */
+    cashAccountIds: readonly string[]
     connect?: PaymentFeedsConnectDeps
     /** False once the run has no budget left for another call. */
     mayCall: () => boolean
     save: () => Promise<void>
+    log?: Logger
   },
 ): Promise<void> {
   const { cursors } = options
-  // Only this connection's own rows: the key's head names the provider and the merchant.
+  if (options.cashAccountIds.length === 0) return
+  // Only this connection's own rows: on its cash accounts, under its provider and merchant.
   const head = paymentFeedTransactionExternalId(connection.provider, connection.merchant_ref, '', '').slice(0, -1)
-  let first = true
-  for (;;) {
-    const from = cursors.booked
-    let query = admin
+  const booked = () =>
+    admin
       .from('transactions')
-      .select('id, external_id, provider_transaction_id, updated_at')
+      .select(ROW_COLUMNS)
       .eq('company_id', connection.company_id)
       .eq('import_source', PAYMENT_FEED_IMPORT_SOURCE)
+      .in('cash_account_id', [...options.cashAccountIds])
       .not('journal_entry_id', 'is', null)
-    if (from) query = query.or(`updated_at.gt.${from.at},and(updated_at.eq.${from.at},id.gt.${from.id})`)
+  const ownIds = (rows: BookedRow[]) => rows.flatMap((row) => (row.external_id?.startsWith(head) && row.provider_transaction_id ? [row.provider_transaction_id] : []))
+
+  // What waited is asked again once a run, and only while it is still booked here.
+  let retry: string[] = []
+  const waited = cursors.booked?.waiting ?? []
+  if (waited.length > 0) {
+    const { data, error } = await booked().in('provider_transaction_id', waited)
+    if (error) throw new Error(`booked payment feed rows read failed: ${error.message}`)
+    retry = ownIds((data ?? []) as BookedRow[])
+  }
+
+  const start = cursors.booked ? new Date(Date.parse(cursors.booked.at) - LATE_COMMIT_OVERLAP_MS).toISOString() : null
+  let after: { at: string; id: string } | null = null
+  let first = true
+  for (;;) {
+    let query = booked()
+    if (after) query = query.or(`updated_at.gt.${after.at},and(updated_at.eq.${after.at},id.gt.${after.id})`)
+    else if (start) query = query.gte('updated_at', start)
     const { data, error } = await query.order('updated_at', { ascending: true }).order('id', { ascending: true }).limit(ROWS_PER_CALL)
     if (error) throw new Error(`booked payment feed rows read failed: ${error.message}`)
     const rows = (data ?? []) as BookedRow[]
-    const own = rows.flatMap((row) => (row.external_id?.startsWith(head) && row.provider_transaction_id ? [row.provider_transaction_id] : []))
-    // What waited is asked again once a run, not once a page.
-    const ids = [...new Set([...(first ? (from?.waiting ?? []) : []), ...own])]
-    const stillWaiting = first ? [] : (from?.waiting ?? [])
+    const ids = [...new Set([...(first ? retry : []), ...ownIds(rows)])]
+    const stillWaiting = first ? [] : (cursors.booked?.waiting ?? [])
     first = false
     let waiting = stillWaiting
     if (ids.length > 0) {
       if (!options.mayCall()) return
       const answer = await markPaymentFeedBooked(connection.company_id, handle, ids, options.connect)
-      waiting = [...new Set([...stillWaiting, ...answer.waiting])].slice(0, ROWS_PER_CALL)
+      const all = [...new Set([...stillWaiting, ...answer.waiting])]
+      if (all.length > ROWS_PER_CALL) {
+        options.log?.warn('payment feed booked marks waiting past the limit are not asked again', { dropped: all.length - ROWS_PER_CALL })
+      }
+      waiting = all.slice(0, ROWS_PER_CALL)
     }
     const last = rows[rows.length - 1]
-    if (last) cursors.booked = { at: last.updated_at, id: last.id, waiting }
-    else if (from) cursors.booked = { ...from, waiting }
+    if (last) {
+      after = { at: last.updated_at, id: last.id }
+      // Never moved back: the overlap reads rows the cursor has already passed.
+      const ahead = !cursors.booked || last.updated_at > cursors.booked.at || (last.updated_at === cursors.booked.at && last.id > cursors.booked.id)
+      cursors.booked = ahead ? { at: last.updated_at, id: last.id, waiting } : { ...cursors.booked!, waiting }
+    } else if (cursors.booked) cursors.booked = { ...cursors.booked, waiting }
     if (ids.length > 0 || last) await options.save()
     if (rows.length < ROWS_PER_CALL) return
   }

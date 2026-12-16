@@ -318,7 +318,8 @@ export async function disconnectPaymentFeedConnection(
   if (!connection) return { ok: false, code: 'PAYMENT_FEED_CONNECTION_NOT_FOUND', details: { connection_id: input.connection_id } }
 
   const warnings: OperationWarning[] = []
-  const openHandoffs = await openHandoffCount(ctx, connection.id)
+  // Counted only where it decides: an ended row ends what is left below either way.
+  const openHandoffs = connection.status === 'active' ? await openHandoffCount(ctx, connection.id) : 0
   // Invoices the provider still holds to be paid: taken back first, while the
   // provider can be told. Once it refuses the credentials nobody can tell it,
   // and ending the connection must not wait for that.
@@ -346,6 +347,29 @@ export async function disconnectPaymentFeedConnection(
   }
   const answer = () => ({ ok: true as const, data: { connection_id: connection.id, status: 'disconnected' as const }, ...(warnings.length ? { warnings } : {}) })
   const client = admin()
+  // Whatever the provider still holds, the ones counted above or one handed
+  // over while Connect was being told (the database refuses a new one once the
+  // row is ended): ended here, said once, so no invoice waits on a connection
+  // that can no longer reach the provider. Asked on a repeated disconnect too,
+  // so a clean-up that failed the first time is made then.
+  const endLeftHandoffs = async () => {
+    const { data: leftRows, error: handoffError } = await client
+      .from('supplier_invoice_provider_handoffs')
+      .update({ status: 'ended', end_reason: 'disconnected', ended_at: new Date().toISOString() })
+      .eq('connection_id', connection.id)
+      .eq('company_id', ctx.companyId)
+      .in('status', [...OPEN_PROVIDER_HANDOFF_STATUSES])
+      .select('id')
+    if (handoffError) ctx.log.error('hand-overs of an ended payment feed connection could not be ended', handoffError, { connectionId: connection.id })
+    const left = (leftRows ?? []).length
+    if (left > 0) {
+      warnings.push({
+        code: 'PAYMENT_FEED_INVOICES_LEFT_AT_PROVIDER',
+        message_sv: `Betaltjänsten har kvar ${left === 1 ? 'en leverantörsfaktura' : `${left} leverantörsfakturor`} att betala. Ta bort dem där innan du betalar dem på annat sätt.`,
+        message_en: `The payment provider still holds ${left === 1 ? 'one supplier invoice' : `${left} supplier invoices`} to pay. Remove them there before paying them another way.`,
+      })
+    }
+  }
   if (connection.status === 'disconnected') {
     // Ended before: only the end at Connect was still owed.
     if (handle && ended) {
@@ -358,6 +382,7 @@ export async function disconnectPaymentFeedConnection(
         .eq('connection_handle', handle)
       if (clearError) ctx.log.error('payment feed handle clear after a repeated disconnect failed', clearError, { connectionId: connection.id })
     }
+    await endLeftHandoffs()
     return answer()
   }
   const { error } = await client
@@ -377,26 +402,7 @@ export async function disconnectPaymentFeedConnection(
     ctx.log.error('payment feed disconnect failed', error, { connectionId: connection.id })
     return { ok: false, code: 'PAYMENT_FEED_DISCONNECT_FAILED' }
   }
-  // Whatever the provider still holds, the one counted above or one handed over
-  // while Connect was being told (the database refuses a new one once the row
-  // is ended): ended here, said once, so no invoice waits on a connection that
-  // can no longer reach the provider.
-  const { data: leftRows, error: handoffError } = await client
-    .from('supplier_invoice_provider_handoffs')
-    .update({ status: 'ended', end_reason: 'disconnected', ended_at: new Date().toISOString() })
-    .eq('connection_id', connection.id)
-    .eq('company_id', ctx.companyId)
-    .in('status', [...OPEN_PROVIDER_HANDOFF_STATUSES])
-    .select('id')
-  if (handoffError) ctx.log.error('hand-overs of an ended payment feed connection could not be ended', handoffError, { connectionId: connection.id })
-  const left = (leftRows ?? []).length
-  if (left > 0) {
-    warnings.push({
-      code: 'PAYMENT_FEED_INVOICES_LEFT_AT_PROVIDER',
-      message_sv: `Betaltjänsten har kvar ${left === 1 ? 'en leverantörsfaktura' : `${left} leverantörsfakturor`} att betala. Ta bort dem där innan du betalar dem på annat sätt.`,
-      message_en: `The payment provider still holds ${left === 1 ? 'one supplier invoice' : `${left} supplier invoices`} to pay. Remove them there before paying them another way.`,
-    })
-  }
+  await endLeftHandoffs()
   return answer()
 }
 

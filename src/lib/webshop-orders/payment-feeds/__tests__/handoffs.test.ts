@@ -147,6 +147,7 @@ describe('previewSupplierInvoiceHandoff', () => {
       invoice('abroad', { currency: 'EUR' }),
       invoice('nowhere', { supplier: { ...SUPPLIER, bankgiro: null } }),
       invoice('unnamed', { supplier_invoice_number: null }),
+      invoice('typed', { bank_entered_at: '2026-12-10T08:00:00Z' }),
     ])
     h.blocks.mockResolvedValue({
       ...noBlocks(),
@@ -156,7 +157,7 @@ describe('previewSupplierInvoiceHandoff', () => {
       attestBlocked: new Set(['attest']),
       payeeHolds: new Map([['held', { hold: 'payee_unconfirmed' }]]),
     } as unknown as InvoicePaymentBlocks)
-    const ids = ['bank', 'file', 'provider', 'attest', 'held', 'paid', 'credit', 'debited', 'abroad', 'nowhere', 'unnamed', 'unknown']
+    const ids = ['bank', 'file', 'provider', 'attest', 'held', 'paid', 'credit', 'debited', 'abroad', 'nowhere', 'unnamed', 'typed', 'unknown']
     const outcome = await previewSupplierInvoiceHandoff(ctx(), input(...ids))
     expect(outcome.ok && !outcome.dryRun && Object.fromEntries(outcome.data.excluded.map((e) => [e.id, e.reason]))).toEqual({
       bank: 'in_bank_payment',
@@ -170,6 +171,7 @@ describe('previewSupplierInvoiceHandoff', () => {
       abroad: 'payee_abroad_incomplete',
       nowhere: 'payee_missing',
       unnamed: 'reference_missing',
+      typed: 'bank_entered',
       unknown: 'not_found',
     })
   })
@@ -196,6 +198,15 @@ describe('handOverSupplierInvoices', () => {
       { supplier_invoice_id: 'si-1', status: 'sent', amount: 1250.5, created_by: 'user-1' },
       { supplier_invoice_id: 'si-2', status: 'sent', currency: 'EUR' },
     ])
+  })
+
+  it('cuts a long address between characters, never inside one', async () => {
+    db.tables.supplier_invoices = [invoice('si-1', { supplier: { ...SUPPLIER, city: 'x'.repeat(99) + '😀😀' } })]
+    const { calls, deps } = connect()
+    await handOverSupplierInvoices(ctx(), input('si-1'), deps)
+    const city = (calls[0].body.invoices[0] as unknown as { supplier: { city: string } }).supplier.city
+    expect([...city]).toHaveLength(100)
+    expect(city.endsWith('😀')).toBe(true)
   })
 
   it('never sends a sole trader’s number, which is the person’s own', async () => {
@@ -278,6 +289,14 @@ describe('takeBackSupplierInvoice', () => {
     })
     await takeBackSupplierInvoice(ctx(), take, deps)
     expect(rows()[0]).toMatchObject({ status: 'ending', end_reason: 'settled' })
+  })
+
+  it('does not end one the provider has not confirmed receiving, and asks again next time', async () => {
+    await handOverSupplierInvoices(ctx(), input('si-1'), offline)
+    // The provider answers nothing about the send: it is neither sent nor ended.
+    const silent = { config: CONNECT_CONFIG, fetch: (async (url: string) => new Response(JSON.stringify({ results: [] }), { status: 200, headers: { 'x-url': url } })) as unknown as typeof fetch }
+    expect(await takeBackSupplierInvoice(ctx(), take, silent)).toMatchObject({ ok: true, data: { taken_back: false } })
+    expect(rows()[0]).toMatchObject({ status: 'ending', sent_at: null })
   })
 
   it('answers when no provider holds the invoice', async () => {
