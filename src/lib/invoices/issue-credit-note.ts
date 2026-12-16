@@ -227,7 +227,7 @@ async function bookOriginalBeforeCredit(input: {
 }): Promise<{ ok: true; journalEntryId: string | null } | { ok: false; failure: CreditNoteIssueFailure }> {
   const { supabase, companyId, userId, creditNote, originalInvoiceId, log } = input
   try {
-    const creditLock = await checkBookingPeriod(supabase, companyId, creditNote.invoice_date)
+    const creditLock = await checkBookingPeriod(supabase, companyId, creditNote.invoice_date, 'customer_invoice')
     if (creditLock.locked || creditLock.reason === 'no_fiscal_period') {
       // Answered as the credit's own verifikat would be refused there; a
       // lookup that failed keeps the server's failure.

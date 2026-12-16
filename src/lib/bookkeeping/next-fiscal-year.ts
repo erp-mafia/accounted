@@ -4,10 +4,10 @@
  * ensureFiscalPeriod is the bank door's: it fills every missing year up to a
  * bank row's date. openNextFiscalYear is every other booking door's, and
  * narrower: it opens only the one year fiscalYearOpenedBy allows, and only
- * for a person who keeps the books.
+ * for a person who may at that door (FiscalYearDoor).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { isBookkeepingWriterRole } from '@/lib/auth/invoicer-role'
+import { isBookkeepingWriterRole, isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { getActor } from '@/lib/bookkeeping/actor-context'
 import {
   fiscalYearOpenedBy,
@@ -95,22 +95,41 @@ export async function ensureFiscalPeriod(
 }
 
 /**
+ * The door a year is opened at. At every one, a person who keeps the books
+ * opens it. At the issue of a customer invoice or its credit note
+ * ('customer_invoice') two more do: the invoicing role, and the recurring
+ * invoice run for the person who set the schedule up
+ * (CommitActor.opensFiscalYearFor). Both write through a service client,
+ * which the database's own role check on fiscal_periods lets through, so the
+ * person's role is checked here.
+ */
+export type FiscalYearDoor = 'books' | 'customer_invoice'
+
+/** The person a year is opened for at `door`: who acts, or whom a scheduled run names. Null opens none. */
+function yearOpener(door: FiscalYearDoor): string | null {
+  const actor = getActor()
+  if (!actor || actor.type === 'system') return null
+  if (actor.type === 'cron') return (door === 'customer_invoice' && actor.opensFiscalYearFor) || null
+  return actor.userId ?? null
+}
+
+/**
  * What a booking dated `date`, which found no open year, has before it: the
- * räkenskapsår it opens for the person now acting; 'recorded' when the latest
- * year holds the date by now (a booking made at the same moment opened it), so
- * the caller looks again; or null. Null is a date outside the year that
- * follows the latest one (fiscalYearOpenedBy), or nobody who keeps the books
- * acting: a scheduled or system run opens no year, and neither does a viewer
- * or the invoicing role, whose invoices are booked through a service client
- * the database's own role check does not see. Reads only.
+ * räkenskapsår it opens; 'recorded' when the latest year holds the date by now
+ * (a booking made at the same moment opened it), so the caller looks again; or
+ * null. Null is a date outside the year that follows the latest one
+ * (fiscalYearOpenedBy), or nobody who may open it at this door
+ * (FiscalYearDoor): a viewer, someone who has left the company, a system run,
+ * and every scheduled run but the one named there. Reads only.
  */
 export async function missingYearAt(
   supabase: SupabaseClient,
   companyId: string,
   date: string,
+  door: FiscalYearDoor = 'books',
 ): Promise<FiscalYearRange | 'recorded' | null> {
-  const actor = getActor()
-  if (!actor?.userId || actor.type === 'cron' || actor.type === 'system') return null
+  const userId = yearOpener(door)
+  if (!userId) return null
 
   // Two rows tell a company's only year from its latest one.
   const { data, error } = await supabase
@@ -135,9 +154,10 @@ export async function missingYearAt(
     .from('company_members')
     .select('role')
     .eq('company_id', companyId)
-    .eq('user_id', actor.userId)
+    .eq('user_id', userId)
     .maybeSingle()
-  return isBookkeepingWriterRole(member?.role) ? year : null
+  const mayOpen = isBookkeepingWriterRole(member?.role) || (door === 'customer_invoice' && isInvoicerRole(member?.role))
+  return mayOpen ? year : null
 }
 
 /** The räkenskapsår a booking on `date` opens, or null. Reads only: a preview names it. */
@@ -155,9 +175,14 @@ export async function fiscalYearToOpen(
  * date up again: the year was opened here, or a booking made at the same
  * moment opened it, before this one looked or while it wrote.
  */
-export async function openNextFiscalYear(supabase: SupabaseClient, companyId: string, date: string): Promise<boolean> {
-  const userId = getActor()?.userId
-  const year = userId ? await missingYearAt(supabase, companyId, date) : null
+export async function openNextFiscalYear(
+  supabase: SupabaseClient,
+  companyId: string,
+  date: string,
+  door: FiscalYearDoor = 'books',
+): Promise<boolean> {
+  const userId = yearOpener(door)
+  const year = userId ? await missingYearAt(supabase, companyId, date, door) : null
   if (!userId || !year) return false
   if (year !== 'recorded') await ensureFiscalPeriod(supabase, userId, companyId, date)
   return true

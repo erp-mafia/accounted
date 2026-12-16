@@ -993,7 +993,7 @@ async function creditPeriodRefusal(
   companyId: string,
   date: string,
 ): Promise<CreditRefusal | null> {
-  const verdict = await checkBookingPeriod(supabase, companyId, date)
+  const verdict = await checkBookingPeriod(supabase, companyId, date, 'customer_invoice')
   if (verdict.reason === 'no_fiscal_period') {
     const { errorCode, details, messageSv, messageEn } = noFiscalYearRefusal(date, CREDIT_NOTE_DATE)
     return { code: errorCode, details, messageSv, messageEn }

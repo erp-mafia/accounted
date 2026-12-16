@@ -1,6 +1,6 @@
 import { bankBookingContext } from '@/lib/bookkeeping/bank-booking-context'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
-import { fiscalPeriodForBooking, type FiscalPeriodLookup } from './booking-period'
+import { fiscalPeriodForBooking, fiscalPeriodForInvoiceIssue, type FiscalPeriodLookup } from './booking-period'
 import { findFiscalPeriod } from './engine'
 import { coerceDimensionsBag } from './dimension-resolver'
 import { clearedSek, creditNoteIssueOre, fetchOreRoundingAccountOff, statedSettlement } from './ledger-carried-sek'
@@ -102,7 +102,7 @@ export async function createInvoiceJournalEntry(
 ): Promise<JournalEntry | null> {
   const input = await buildInvoiceJournalEntryInput(supabase, companyId, invoice, entityType, customerName, {
     ...options,
-    findPeriod: fiscalPeriodForBooking,
+    findPeriod: fiscalPeriodForInvoiceIssue,
   })
   if (!input) return null
   const userEditedLines = !!options?.customLines && options.customLines.length > 0
@@ -464,7 +464,7 @@ export async function createCreditNoteJournalEntry(
   /** See buildCreditNoteLines' options.deductionBookedSek. */
   options: { deductionBookedSek?: number | null } = {},
 ): Promise<JournalEntry | null> {
-  const fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, creditNote.invoice_date)
+  const fiscalPeriodId = await fiscalPeriodForInvoiceIssue(supabase, companyId, creditNote.invoice_date)
   if (!fiscalPeriodId) {
     log.warn('No open fiscal period found for credit note date:', creditNote.invoice_date)
     return null

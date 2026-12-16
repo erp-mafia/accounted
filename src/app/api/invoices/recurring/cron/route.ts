@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
-import { withCronContext } from '@/lib/api/with-cron-context'
+import { cronCommitActor, withCronContext } from '@/lib/api/with-cron-context'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { createServiceClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import {
@@ -87,7 +88,9 @@ function heldReportDue(
   return now.getUTCHours() === hour
 }
 
-export const GET = withCronContext('cron.recurring_invoices', async (_request, ctx) => {
+const OPERATION = 'cron.recurring_invoices'
+
+export const GET = withCronContext(OPERATION, async (_request, ctx) => {
   const supabase = createServiceClient()
 
   const now = new Date()
@@ -328,14 +331,19 @@ export const GET = withCronContext('cron.recurring_invoices', async (_request, c
     //    after retries today: a deterministic error (bad VAT rate, missing
     //    items) fails every retry and the stale roll then says no invoice was
     //    created. A later successful run overwrites the warning.
-    const outcome = await runRecurringSchedule(supabase, schedule, {
-      now,
-      suppressAutoSend,
-      service: supabase,
-      nextRunDate: computeNextRunDate(stockholmToday, schedule.day_of_month, schedule.interval_months),
-      givenBackWarning: (reason) => retryWarning(todayStockholm, reason),
-      log: itemCtx.log,
-    })
+    //    The first invoice of a year not recorded yet opens it for the person
+    //    who set up the schedule, while they may issue the company's invoices
+    //    (next-fiscal-year.ts); the verifikat is the job's, as before.
+    const outcome = await runWithActor({ ...cronCommitActor(OPERATION), opensFiscalYearFor: schedule.user_id }, () =>
+      runRecurringSchedule(supabase, schedule, {
+        now,
+        suppressAutoSend,
+        service: supabase,
+        nextRunDate: computeNextRunDate(stockholmToday, schedule.day_of_month, schedule.interval_months),
+        givenBackWarning: (reason) => retryWarning(todayStockholm, reason),
+        log: itemCtx.log,
+      }),
+    )
     if (!outcome.claimed) {
       itemCtx.log.info('schedule claimed by a concurrent run; skipping')
       results.push({
