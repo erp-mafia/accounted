@@ -10,7 +10,7 @@ import { SortableRow } from '@/components/ui/sortable-row'
 import { Switch } from '@/components/ui/switch'
 import { ToastAction } from '@/components/ui/toast'
 import { useToast } from '@/components/ui/use-toast'
-import { useCompany, useSendOrderSetupEnabled } from '@/contexts/CompanyContext'
+import { useCompany } from '@/contexts/CompanyContext'
 import { DIGITAL_MAILBOX_PROVIDER_NAMES } from '@/lib/digital-mailboxes/sending-status'
 import {
   hasOrderToChoose,
@@ -193,17 +193,15 @@ function SendOrderList({ available, saved, canEdit }: SendOrderListProps) {
 
 /**
  * Skickas som, first on Försäljning → Utskick: the order the ways invoices go out
- * are picked in. Shown where the company can use two or more ways, to a
- * company that has a saved order and to the users in the rollout
- * (INVOICE_SEND_ORDER_USER_IDS); only an owner or admin can change it.
+ * are picked in. Shown where the company can use two or more ways; only an
+ * owner or admin can change it.
  */
 export function SendOrderSection({ settings }: { settings: CompanySettings }) {
   const t = useTranslations('invoice_send_order')
   const { role } = useCompany()
-  const inRollout = useSendOrderSetupEnabled()
   const saved = parseSendOrder(settings.invoice_send_order)
-  const ways = useSendOrderWays(inRollout || saved !== null)
-  if (!ways || !hasOrderToChoose(ways) || (!saved && !inRollout)) return null
+  const ways = useSendOrderWays()
+  if (!ways || !hasOrderToChoose(ways)) return null
   return (
     <SettingsGroup label={t('ways_label')} help={t('ways_help')}>
       <SendOrderList available={ways} saved={saved} canEdit={role === 'owner' || role === 'admin'} />
