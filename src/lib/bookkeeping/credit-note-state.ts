@@ -33,10 +33,12 @@ export function isCreditNoteDocument(invoice: CreditNoteFacts): boolean {
  * A kreditfaktura the provider migration imported as settled. Accounted
  * issues its own credit notes as 'sent' (issue-credit-note.ts) and reserves
  * 'credited' for the invoice a credit note reverses. The migration gives
- * every imported credit note 'credited' instead, as a terminal state with
- * nothing paid and nothing remaining: the provider had already netted it into
- * the balance of the invoice it credits, whose paid_amount carries it, so
- * reading it like an original counts each credit a second time.
+ * an imported credit note 'credited' instead, as a terminal state with
+ * nothing paid and nothing remaining, unless the provider states credit still
+ * open on it (resolveCreditNoteSettlement, which rests that one at 'sent'):
+ * the provider had already netted it into the balance of the invoice it
+ * credits, whose paid_amount carries it, or paid it back, so reading it like
+ * an original counts each credit a second time.
  */
 export function isSettledCreditNote(invoice: CreditNoteFacts & { status?: unknown }): boolean {
   return invoice.status === 'credited' && isCreditNoteDocument(invoice)

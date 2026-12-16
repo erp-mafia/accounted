@@ -328,6 +328,15 @@ export interface SalesInvoiceDto {
    */
   totalUnresolved?: boolean;
   paymentStatus: PaymentStatusDto;
+  /**
+   * On a credit note: the credit it still owes the customer, as a magnitude
+   * in `currencyCode`, set only by a mapper whose provider states that
+   * (Visma's RemainingAmount). Absent: the importer reads the credit note as
+   * set off or paid back in full (resolveCreditNoteSettlement).
+   * `paymentStatus` describes an ordinary invoice and is not read for a
+   * credit note.
+   */
+  creditOpenAmount?: number;
   householdDeduction?: HouseholdDeductionDto;
   paymentTerms?: string;
   note?: string;

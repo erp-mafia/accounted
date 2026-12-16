@@ -25,7 +25,7 @@ import { accountClass, isAccountNumber } from '@/lib/invariants/account-number'
 import { sumLineVat, lineVatFromPercent } from '@/lib/providers/amounts'
 import { CURRENCIES, type Currency, type CustomerType, type ExchangeRate, type SupplierType, type VatTreatment } from '@/types'
 import { CREDIT_NOTE_TYPE_CODE } from '@/lib/providers/dto'
-import { NOTHING_SETTLED, resolveInvoiceSettlement } from '@/lib/providers/settlement'
+import { NOTHING_SETTLED, resolveCreditNoteSettlement, resolveInvoiceSettlement } from '@/lib/providers/settlement'
 import type {
   AmountType,
   CreditedInvoiceRefDto,
@@ -1004,7 +1004,7 @@ export function mapSalesInvoice(
   }
 
   // A kreditfaktura is never an open or a paid receivable, so it gets a
-  // terminal status regardless of the provider's lifecycle status:
+  // credit note's status regardless of the provider's lifecycle status:
   // invoiceTypeCode is the only signal that the document IS a credit note, and
   // a provider is not guaranteed to also send status='credited' (Fortnox
   // reports a settled balance, which used to read as 'paid'). Same reasoning
@@ -1020,12 +1020,19 @@ export function mapSalesInvoice(
   // Nothing is ever collected on a kreditfaktura: it reduces what the customer
   // owes rather than settling anything. This also keeps the row clear of
   // invoices_credit_note_not_paid, which forbids paid/partially_paid the moment
-  // the row points at the invoice it credits. An open invoice the customer has
+  // the row points at the invoice it credits. An issued one whose credit the
+  // source states is still open, in whole or in part, rests at 'sent' with
+  // what is settled in paid_amount, as one issued here does until it is paid
+  // back (resolveCreditNoteSettlement). An open invoice the customer has
   // paid part of is partially_paid, the status a native invoice takes on a part
   // payment. A null paid_at on a paid invoice is a state the detail page
   // already renders honestly (classifyPaymentHistoryGap).
-  const settlement = isCreditNote ? NOTHING_SETTLED : resolveInvoiceSettlement(dto.paymentStatus, dto.status, total)
-  const status = settlement.status ?? lifecycleStatus
+  const creditNote = isCreditNote && lifecycleStatus === 'credited'
+    ? resolveCreditNoteSettlement(total, dto.creditOpenAmount)
+    : null
+  const settlement = creditNote?.settlement
+    ?? (isCreditNote ? NOTHING_SETTLED : resolveInvoiceSettlement(dto.paymentStatus, dto.status, total))
+  const status = creditNote?.status ?? settlement.status ?? lifecycleStatus
 
   // SEK value of a foreign invoice, at the rate valid on its own issue date.
   const fx = resolveFx(dto.currencyCode, dto.issueDate, fxRates)

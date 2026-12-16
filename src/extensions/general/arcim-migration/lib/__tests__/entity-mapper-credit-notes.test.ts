@@ -5,7 +5,8 @@ import { mapFortnoxToSalesInvoice, mapFortnoxToSupplierInvoice } from '@/lib/pro
 import { mapBrioxToSalesInvoice, mapBrioxToSupplierInvoice } from '@/lib/providers/briox/mapper'
 import { mapBokioToSupplierInvoice } from '@/lib/providers/bokio/mapper'
 import { mapBLToSupplierInvoice } from '@/lib/providers/bjornlunden/mapper'
-import { mapVismaToSupplierInvoice } from '@/lib/providers/visma/mapper'
+import { mapVismaToSalesInvoice, mapVismaToSupplierInvoice } from '@/lib/providers/visma/mapper'
+import { isSettledCreditNote } from '@/lib/bookkeeping/credit-note-state'
 import { buildSupplierCreditNoteRow, supplierPayableEffectSek } from '@/lib/supplier-invoices/credit-note'
 import { roundOre } from '@/lib/money'
 
@@ -436,6 +437,56 @@ describe('mapSalesInvoice: a provider credit note end to end (#2789)', () => {
  * ordinary payable with a negative total. The migrated row must equal the
  * native one, so nothing downstream needs a special case.
  */
+describe('mapSalesInvoice: a credit note with credit still open at the source', () => {
+  // CustomerInvoiceApi as eAccounting states a credit invoice: amounts below
+  // zero, RemainingAmount the part not yet set off or paid back.
+  const vismaCredit = (over: Record<string, unknown>) => ({
+    Id: 'v-cn', InvoiceNumber: '750', InvoiceDate: '2026-03-07', DueDate: '2026-04-06', CurrencyCode: 'SEK',
+    IsCreditInvoice: true, TotalAmount: -8174, TotalVatAmount: -1634.8, InvoiceCustomerName: 'Kund AB', Rows: [],
+    ...over,
+  })
+  const importRow = (raw: Record<string, unknown>) =>
+    mapSalesInvoice(mapVismaToSalesInvoice(raw), 'user-1', 'company-1', 'customer-1').invoice
+
+  it('keeps the open credit: sent, with what is settled as paid_amount, so the reskontra reads the rest', () => {
+    const invoice = importRow(vismaCredit({ RemainingAmount: -4390, PaymentStatus: 1 }))
+    expect(invoice.status).toBe('sent')
+    expect(invoice.total).toBe(-8174)
+    expect(invoice.paid_amount).toBe(-3784)
+    expect(invoice.remaining_amount).toBe(0)
+    expect(invoice.paid_at).toBeNull()
+    // What the kundreskontra and the kontantmetod cut-off read: not a settled
+    // credit note, and total - paid_amount is the credit still owed.
+    expect(isSettledCreditNote(invoice)).toBe(false)
+    expect(roundOre(Number(invoice.total) - Number(invoice.paid_amount))).toBe(-4390)
+  })
+
+  it('keeps a credit nobody has touched whole: sent with nothing settled', () => {
+    const invoice = importRow(vismaCredit({ RemainingAmount: -8174, PaymentStatus: 1 }))
+    expect(invoice.status).toBe('sent')
+    expect(invoice.paid_amount).toBe(0)
+  })
+
+  it('still lands a credit note set off or paid back in full as settled', () => {
+    for (const over of [{ RemainingAmount: 0 }, { RemainingAmount: 0, PaymentStatus: 0 }, {}]) {
+      const invoice = importRow(vismaCredit(over))
+      expect(invoice.status, JSON.stringify(over)).toBe('credited')
+      expect(invoice.paid_amount).toBe(0)
+      expect(invoice.remaining_amount).toBe(0)
+      expect(isSettledCreditNote(invoice)).toBe(true)
+    }
+  })
+
+  it('never revives a voided or unissued credit note, whatever it states open', () => {
+    const dto = { ...makeDto({ invoiceTypeCode: '381', status: 'cancelled' }), creditOpenAmount: 500 }
+    expect(mapSalesInvoice(dto, 'user-1', 'company-1', 'customer-1').invoice.status).toBe('cancelled')
+    const draft = { ...makeDto({ invoiceTypeCode: '381', status: 'draft' }), creditOpenAmount: 500 }
+    const { invoice } = mapSalesInvoice(draft, 'user-1', 'company-1', 'customer-1')
+    expect(invoice.status).toBe('draft')
+    expect(invoice.paid_amount).toBe(0)
+  })
+})
+
 describe('mapSupplierInvoice: kreditfaktura', () => {
   function supplierDto(over: {
     invoiceTypeCode?: string

@@ -127,6 +127,19 @@ function openBalance(
 }
 
 /**
+ * The credit a credit invoice still owes the customer, as a magnitude
+ * (SalesInvoiceDto.creditOpenAmount). eAccounting states a credit invoice's
+ * amounts below zero, its RemainingAmount too: what is not yet set off or
+ * paid back. PaymentStatus Paid settles it, as it does an invoice. A
+ * remaining that is absent, zero or on the other side of zero states
+ * nothing open.
+ */
+function creditInvoiceOpen(ps: number | undefined, remaining: number | null): number | undefined {
+  if (ps === CUSTOMER_PS_PAID || remaining == null || !(remaining < 0)) return undefined;
+  return -remaining;
+}
+
+/**
  * `remaining` and `total` are the figures the invoice's balance is read from
  * (salesInvoiceAmounts), so the status and the balance never disagree on a
  * foreign invoice whose two families do.
@@ -298,6 +311,7 @@ export function mapVismaToSalesInvoice(raw: Record<string, unknown>): SalesInvoi
     lastPaymentDate: raw['PaymentDate'] as string | undefined,
     source: ps != null ? 'enum' : 'balance',
   };
+  const creditOpenAmount = isCredit ? creditInvoiceOpen(ps, remaining) : undefined;
 
   return {
     id: String(raw['Id'] ?? ''),
@@ -317,6 +331,7 @@ export function mapVismaToSalesInvoice(raw: Record<string, unknown>): SalesInvoi
     legalMonetaryTotal,
     ...(totalUnresolved ? { totalUnresolved } : {}),
     paymentStatus,
+    ...(creditOpenAmount !== undefined ? { creditOpenAmount } : {}),
     householdDeduction: isCredit ? undefined : vismaHouseholdDeduction(raw),
     // eAccounting names the booking voucher on the invoice itself
     // (`VoucherNumber`, "A329"). Kept only when it parses cleanly.

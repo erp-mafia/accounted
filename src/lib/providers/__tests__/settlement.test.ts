@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { NOTHING_SETTLED, resolveInvoiceSettlement } from '../settlement'
+import { NOTHING_SETTLED, resolveCreditNoteSettlement, resolveInvoiceSettlement } from '../settlement'
 import type { PaymentStatusDto } from '../dto'
 
 const statement = (paid: boolean, balance: number, lastPaymentDate?: string, source: PaymentStatusDto['source'] = 'balance'): PaymentStatusDto => ({
@@ -111,5 +111,40 @@ describe('resolveInvoiceSettlement', () => {
     expect(resolveInvoiceSettlement(statement(false, 300), 'credited', 1000)).toMatchObject({
       status: null, paidAmount: 700, remainingAmount: 300,
     })
+  })
+})
+
+describe('resolveCreditNoteSettlement', () => {
+  it('rests a credit note with part of its credit open at sent, with what is settled as paid_amount', () => {
+    // 8 174 kr credited, 3 784 kr already set off, 4 390 kr still owed to the customer.
+    expect(resolveCreditNoteSettlement(-8174, 4390)).toEqual({
+      status: 'sent',
+      settlement: { status: null, paidAmount: -3784, remainingAmount: 0, paidAt: null },
+    })
+  })
+
+  it('rests a credit note with its whole credit open at sent with nothing settled', () => {
+    expect(resolveCreditNoteSettlement(-4366, 4366)).toEqual({
+      status: 'sent',
+      settlement: { status: null, paidAmount: 0, remainingAmount: 0, paidAt: null },
+    })
+  })
+
+  it('keeps a credit note with nothing open, or nothing stated, credited with nothing paid', () => {
+    for (const open of [undefined, 0, 0.001, -10]) {
+      expect(resolveCreditNoteSettlement(-4366, open), `open=${open}`).toEqual({ status: 'credited', settlement: NOTHING_SETTLED })
+    }
+  })
+
+  it('reads an open amount above the credit, or a total that is no credit, as nothing usable', () => {
+    expect(resolveCreditNoteSettlement(-1000, 1000.5)).toEqual({ status: 'credited', settlement: NOTHING_SETTLED })
+    expect(resolveCreditNoteSettlement(1000, 500)).toEqual({ status: 'credited', settlement: NOTHING_SETTLED })
+    expect(resolveCreditNoteSettlement(0, 500)).toEqual({ status: 'credited', settlement: NOTHING_SETTLED })
+  })
+
+  it('rounds to öre, so total - paid_amount is the open credit exactly', () => {
+    const { settlement } = resolveCreditNoteSettlement(-1000.1, 333.37)
+    expect(settlement.paidAmount).toBe(-666.73)
+    expect(-1000.1 - settlement.paidAmount).toBeCloseTo(-333.37, 10)
   })
 })

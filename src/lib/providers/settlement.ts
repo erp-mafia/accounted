@@ -23,6 +23,42 @@ export interface InvoiceSettlement {
 /** Nothing collected, nothing owed: a kreditfaktura, a voided document. */
 export const NOTHING_SETTLED: InvoiceSettlement = { status: null, paidAmount: 0, remainingAmount: 0, paidAt: null };
 
+/** An issued kreditfaktura as the import writes it: its resting status and its money columns. */
+export interface CreditNoteSettlement {
+  status: 'credited' | 'sent';
+  settlement: InvoiceSettlement;
+}
+
+/**
+ * Where an issued kreditfaktura from a provider rests, from the credit the
+ * provider says it still owes the customer (SalesInvoiceDto.creditOpenAmount).
+ *
+ * Nothing open, or nothing stated: 'credited' with nothing paid and nothing
+ * remaining, the migration's settled credit note (isSettledCreditNote), which
+ * the provider has already set off or paid back in full.
+ *
+ * An open credit rests where a credit note issued here rests until it is paid
+ * back: 'sent', with paid_amount holding what is already settled, signed like
+ * the total (refund-credit-note.ts), and remaining_amount 0 as on every credit
+ * note. The kundreskontra and the kontantmetod cut-off then read total -
+ * paid_amount as the credit still owed. A stated open amount outside the
+ * credit (zero, below zero, above the total) says nothing usable and is read
+ * as settled, as before.
+ *
+ * `total` is the stored total (negative); `openCredit` a magnitude in the
+ * same currency.
+ */
+export function resolveCreditNoteSettlement(total: number, openCredit: number | undefined): CreditNoteSettlement {
+  const open = roundOre(openCredit ?? 0);
+  if (!(total < 0) || !(open > 0) || open > roundOre(-total)) {
+    return { status: 'credited', settlement: NOTHING_SETTLED };
+  }
+  return {
+    status: 'sent',
+    settlement: { status: null, paidAmount: roundOre(total + open), remainingAmount: 0, paidAt: null },
+  };
+}
+
 /**
  * The balance to trust. A provider hands over two independent signals, the
  * paid flag and the remaining balance, and they can disagree. When the flag
