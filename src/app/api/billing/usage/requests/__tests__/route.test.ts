@@ -53,7 +53,7 @@ describe('POST /api/billing/usage/requests', () => {
     ['a stated price below nothing', { kind: 'signing', unit_price_ore: -1 }],
     ['bank payments, which open through their own request', { kind: 'bank_payment' }],
     ['a kind with no charge to open', { kind: 'billo_send' }],
-    ['a kind that is only counted', { kind: 'ai_document' }],
+    ['documents read by AI, always included', { kind: 'ai_document' }],
   ])('is 400 for %s', async (_name, body) => {
     expect((await post(body)).status).toBe(400)
     expect(requestMock).not.toHaveBeenCalled()

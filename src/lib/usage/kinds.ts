@@ -50,8 +50,8 @@ export interface UsagePrice {
  * documents included in all, not 3 a month.
  * Billo is included. An annual report's
  * signing is not counted (counters.ts), so it is always included. Documents
- * our AI read are counted against the published 25 a month but not billed:
- * no price here.
+ * our AI read are always included, without a limit (Emil, 2026-12-16):
+ * counted and shown, never stopped or billed.
  *
  * The bank payments figure is BANK_PAYMENTS_INCLUDED_PER_MONTH: written out
  * here because lib/payments/usage.ts reads this file, and a test pins the two
@@ -71,7 +71,7 @@ export const USAGE_PRICES: Readonly<Record<UsageKind, UsagePrice>> = Object.free
   billo_send: { includedPerMonth: null, unitPriceOre: 0 },
   signing: { includedPerMonth: null, includedOnce: 3, unitPriceOre: 1000 },
   bank_account: { includedPerMonth: 2, unitPriceOre: 2000 },
-  ai_document: { includedPerMonth: 25, unitPriceOre: null },
+  ai_document: { includedPerMonth: null, unitPriceOre: 0 },
   peppol_addon: { includedPerMonth: 0, unitPriceOre: 4900 },
 })
 

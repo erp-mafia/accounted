@@ -5,6 +5,10 @@ const hasCapabilityMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/entitlements/has-capability', () => ({
   hasCapability: (...args: unknown[]) => hasCapabilityMock(...args),
 }))
+const companyPaysMock = vi.hoisted(() => vi.fn())
+vi.mock('../paying', () => ({
+  readCompanyPays: (...args: unknown[]) => companyPaysMock(...args),
+}))
 
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import {
@@ -47,6 +51,7 @@ function fakeService(state: { sent: number | null; claim?: number | null; readEr
 beforeEach(() => {
   vi.clearAllMocks()
   hasCapabilityMock.mockResolvedValue(false)
+  companyPaysMock.mockResolvedValue(false)
 })
 
 describe('the free plan emails', () => {
@@ -80,6 +85,19 @@ describe('readFreeEmailAllowance', () => {
     expect(service.from).not.toHaveBeenCalled()
   })
 
+  it('reads no limit and counts nothing for a company that pays, even when its email_send grant is missing', async () => {
+    companyPaysMock.mockResolvedValue(true)
+    const service = fakeService({ sent: 40 })
+    expect(await readFreeEmailAllowance(service.client, COMPANY, { period: '2026-12' })).toEqual({ period: '2026-12', included: null, used: 0, left: null })
+    expect(companyPaysMock).toHaveBeenCalledWith(service.client, COMPANY)
+    expect(service.from).not.toHaveBeenCalled()
+  })
+
+  it('throws when whether the company pays cannot be read', async () => {
+    companyPaysMock.mockRejectedValue(new Error('company_subscriptions read failed: boom'))
+    await expect(readFreeEmailAllowance(fakeService({ sent: 0 }).client, COMPANY)).rejects.toThrow('boom')
+  })
+
   it('reads what is left of the month for a company without it, never below zero', async () => {
     expect(await readFreeEmailAllowance(fakeService({ sent: 20 }).client, COMPANY, { period: '2026-12' })).toEqual({
       period: '2026-12',
@@ -94,6 +112,11 @@ describe('readFreeEmailAllowance', () => {
 describe('freeEmailLimitRefusal', () => {
   it('never stops a company with email_send', async () => {
     hasCapabilityMock.mockResolvedValue(true)
+    expect(await freeEmailLimitRefusal(COMPANY, { requested: 500, service: fakeService({ sent: 25 }).client })).toBeNull()
+  })
+
+  it('never stops a company that pays', async () => {
+    companyPaysMock.mockResolvedValue(true)
     expect(await freeEmailLimitRefusal(COMPANY, { requested: 500, service: fakeService({ sent: 25 }).client })).toBeNull()
   })
 
@@ -134,6 +157,16 @@ describe('freeEmailLimitRefusal', () => {
 describe('claimFreeEmails', () => {
   it('claims nothing for a company with email_send, and calls no function', async () => {
     hasCapabilityMock.mockResolvedValue(true)
+    const service = fakeService({ sent: 25 })
+    expect(await claimFreeEmails(COMPANY, 3, { period: '2026-12', service: service.client })).toEqual({
+      ok: true,
+      claim: { companyId: COMPANY, period: '2026-12', count: 0 },
+    })
+    expect(service.rpc).not.toHaveBeenCalled()
+  })
+
+  it('claims nothing for a company that pays, and calls no function', async () => {
+    companyPaysMock.mockResolvedValue(true)
     const service = fakeService({ sent: 25 })
     expect(await claimFreeEmails(COMPANY, 3, { period: '2026-12', service: service.client })).toEqual({
       ok: true,

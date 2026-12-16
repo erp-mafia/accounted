@@ -371,7 +371,7 @@ describe('requestMoreUsage by an owner or an admin of a company with a payer', (
     ['a price of nothing', 'signing', 0],
     ['bank payments, which open through their own door', 'bank_payment', undefined],
     ['a kind that is always included', 'billo_send', undefined],
-    ['a kind that is only counted', 'ai_document', undefined],
+    ['documents read by AI, always included', 'ai_document', undefined],
   ] as const)('refuses %s and writes no row', async (_name, kind, price) => {
     priceOverride.value = price
     const db = createTableMockSupabase({ usage_consents: NO_CHARGE, usage_requests: opened('r-6'), ...PAYING })

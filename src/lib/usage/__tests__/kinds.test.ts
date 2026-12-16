@@ -54,6 +54,11 @@ describe('usageLine', () => {
   it('never bills an included kind', () => {
     expect(usageLine('billo_send', 40)).toMatchObject({ billable: 0, unit_price_ore: 0, amount_ore: 0 })
   })
+
+  it('has no limit on documents read by AI: always included, never billed', () => {
+    expect(USAGE_PRICES.ai_document).toEqual({ includedPerMonth: null, unitPriceOre: 0 })
+    expect(usageLine('ai_document', 400)).toMatchObject({ included: null, billable: 0, unit_price_ore: 0, amount_ore: 0 })
+  })
 })
 
 describe('unitPriceOreFor', () => {
