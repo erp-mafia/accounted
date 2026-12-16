@@ -133,6 +133,20 @@ export interface SalaryJournalRunFields {
 const BOOKED_RUN_STATUSES = new Set(['booked', 'corrected'])
 
 /**
+ * The personnel category a salary_run_employees row stands for. A booked run
+ * shows the category its verifikat was posted with (the booking's stamp,
+ * book-run.ts); an unbooked one follows the employee, as its booking will.
+ * Until the booking stamps it, the row's own column holds only its default.
+ */
+export function runRowPersonnelCategory(
+  runStatus: string,
+  stamped: string | null | undefined,
+  onEmployee: string | null | undefined,
+): PersonnelCategory {
+  return ((BOOKED_RUN_STATUSES.has(runStatus) ? stamped : onEmployee) ?? 'tjansteman') as PersonnelCategory
+}
+
+/**
  * One salary_run_employees row (joined with `employee:employees(first_name,
  * last_name, personnummer_last4, employment_type, personnel_category,
  * f_skatt_status)`) as a lönejournal row. The per-run bokföringsunderlag reads the same mapping, so
@@ -153,11 +167,7 @@ export function toSalaryJournalRow(sre: any, run: SalaryJournalRunFields): Salar
   } | null
   const effective = effectiveRow(sre)
   const employmentType = emp?.employment_type || 'employee'
-  // A booked run shows the category its verifikat was posted with (the
-  // booking's stamp, book-run.ts); an unbooked one follows the employee, as
-  // its booking will.
-  const category: PersonnelCategory =
-    (BOOKED_RUN_STATUSES.has(run.status) ? sre.personnel_category : emp?.personnel_category) ?? 'tjansteman'
+  const category = runRowPersonnelCategory(run.status, sre.personnel_category, emp?.personnel_category)
   return {
     employeeId: sre.employee_id,
     employeeName: emp ? `${emp.first_name} ${emp.last_name}` : 'Okänd',
