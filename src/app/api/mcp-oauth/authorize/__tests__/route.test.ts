@@ -1262,6 +1262,7 @@ describe('role cap on consent', () => {
   })
 
   it('POST answers 400, not 500, and mints no code when the consent form cannot be read', async () => {
+    mocks.createClient.mockResolvedValue(buildSupabase({ id: 'user-1' }))
     const response = await POST(
       new Request(buildAuthorizeUrl(params), {
         method: 'POST',
