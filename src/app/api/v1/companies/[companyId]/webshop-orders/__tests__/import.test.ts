@@ -441,7 +441,7 @@ describe('PUT /api/v1/companies/:companyId/webshop-orders', () => {
     ])
     expect(client.rows.map((r) => r.external_id)).toEqual(['shopify_exempel.myshopify.com_order_1', 'api_exempelbutiken_order_1043'])
     // Asked of the order rows of the platforms with their own integration, in this company.
-    expect(client.calls).toContainEqual({ table: 'webshop_orders', method: 'in', args: ['platform', ['woocommerce', 'shopify']] })
+    expect(client.calls).toContainEqual({ table: 'webshop_orders', method: 'in', args: ['platform', ['woocommerce', 'shopify', 'nyehandel']] })
     expect(client.calls).toContainEqual({ table: 'webshop_orders', method: 'in', args: ['order_number', ['A-1042', '#A-1042', 'A-1043', '#A-1043']] })
   })
 

@@ -40,6 +40,8 @@ export const CAPABILITY = {
   woocommerce_sync: 'woocommerce_sync',
   /** Shopify store sync: orders/refunds imported as a transaction feed. */
   shopify_sync: 'shopify_sync',
+  /** Nyehandel store sync: orders/refunds imported as a webshop_orders feed. */
+  nyehandel_sync: 'nyehandel_sync',
   /** Zettle purchase sync: paid purchases/refunds imported as a webshop_orders feed. */
   zettle_sync: 'zettle_sync',
   /**
@@ -111,6 +113,7 @@ export const PAID_CAPABILITIES: readonly CapabilityKey[] = [
   CAPABILITY.stripe_payments,
   CAPABILITY.woocommerce_sync,
   CAPABILITY.shopify_sync,
+  CAPABILITY.nyehandel_sync,
   CAPABILITY.zettle_sync,
   // Trial-seeded and Stripe-synced like the rest. The owner-only dormancy
   // rule in lib/entitlements/multi-user.ts is OFF by default since
@@ -135,7 +138,7 @@ export const PAID_PLAN_ONLY_CAPABILITIES: readonly CapabilityKey[] = [] as const
 /**
  * What the company-creation trial seeds: PAID_CAPABILITIES minus the paid-plan
  * only keys. The VALUES list in seed_trial_capability_grants() (latest body in
- * supabase/migrations/20261028130000_signing_capability.sql) must match this
+ * supabase/migrations/20261216193300_nyehandel_sync_capability.sql) must match this
  * list; tests/pg/trial-suppression-byra.pg.test.ts pins it.
  */
 export const TRIAL_CAPABILITIES: readonly CapabilityKey[] = PAID_CAPABILITIES.filter(
@@ -143,8 +146,8 @@ export const TRIAL_CAPABILITIES: readonly CapabilityKey[] = PAID_CAPABILITIES.fi
 )
 
 /**
- * What a byrå account is set up with (create_byra_account, migration
- * 20261207181500): every paid capability plus the own sending domain, as
+ * What a byrå account is set up with (create_byra_account, latest body in
+ * migration 20261216193300): every paid capability plus the own sending domain, as
  * open-ended manual grants on the byrå team, which cover every client
  * company in it. multi_user is in the list but written by the team insert
  * itself (trg_seed_byra_team_multi_user). The ARRAY in create_byra_account()

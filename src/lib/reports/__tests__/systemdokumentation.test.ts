@@ -58,7 +58,7 @@ function facts(overrides: Partial<SystemdokumentationFacts> = {}): Systemdokumen
       { name: 'Byråns assistent', key_prefix: 'gnubok_sk_ab12', user_id: 'u-owner', scopes: ['bookkeeping:write', 'reports:read'], created_at: '2026-03-01T00:00:00Z', last_used_at: null, unattended_commit_limit: '5000.00' },
     ],
     dimensions: [{ name: 'Kostnadsställe' }, { name: 'Projekt' }],
-    connections: { bank: true, skatteverket: true, peppol: false, stripe: true, shopify: false, woocommerce: false, zettle: false, whatsapp: false, email_inbox: false, cloud_backup: false },
+    connections: { bank: true, skatteverket: true, peppol: false, stripe: true, shopify: false, woocommerce: false, nyehandel: false, zettle: false, whatsapp: false, email_inbox: false, cloud_backup: false },
     labels: new Map([
       ['u-owner', 'anna@example.se'],
       ['u-member', 'Bo Bokförare'],
@@ -400,7 +400,7 @@ describe('loadSystemdokumentationFacts', () => {
     })
     expect(f).not.toBeNull()
     expect(f!.company.accounting_framework).toBe('k3')
-    expect(f!.connections).toEqual({ bank: true, skatteverket: false, peppol: false, stripe: true, shopify: false, woocommerce: false, zettle: false, whatsapp: false, email_inbox: false, cloud_backup: true })
+    expect(f!.connections).toEqual({ bank: true, skatteverket: false, peppol: false, stripe: true, shopify: false, woocommerce: false, nyehandel: false, zettle: false, whatsapp: false, email_inbox: false, cloud_backup: true })
     expect(f!.collections).toBeNull()
     expect(f!.accounts).toHaveLength(1)
     expect(f!.sequences).toEqual([{ voucher_series: 'A', last_number: 3 }])

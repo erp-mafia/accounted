@@ -1,6 +1,6 @@
 /**
  * The manual routes every cursor-based connector feed (Shopify, WooCommerce,
- * Zettle, Stripe) serves under /api/extensions/ext/<id>/: status, "Synka nu",
+ * Nyehandel, Zettle, Stripe) serves under /api/extensions/ext/<id>/: status, "Synka nu",
  * the backfill, the nightly-sync toggle and disconnect.
  *
  * Each connector carried its own copy of these five handlers, and the copies
@@ -59,7 +59,7 @@ export interface FeedConnectionRow {
 
 export interface FeedConnectorSpec<C extends FeedConnectionRow, S extends FeedSyncSummary> {
   /** The extension id: rate-limit prefixes and the `<id>.disconnected` event. */
-  extensionId: 'shopify' | 'woocommerce' | 'zettle' | 'stripe'
+  extensionId: 'shopify' | 'woocommerce' | 'nyehandel' | 'zettle' | 'stripe'
   /** The connections table, one row per connect attempt. */
   table: string
   /** The paid capability every feed route checks. */
@@ -90,7 +90,7 @@ export interface FeedConnectorSpec<C extends FeedConnectionRow, S extends FeedSy
   statusColumns: string
   /**
    * The column naming the store a connection reaches, for a connector that
-   * may hold several (Shopify, WooCommerce; Stripe's account). Absent: one
+   * may hold several (Shopify, WooCommerce, Nyehandel; Stripe's account). Absent: one
    * connection per company.
    */
   storeColumn?: string

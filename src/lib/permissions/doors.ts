@@ -919,6 +919,7 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     // Disconnecting only reduces access: the person who connected the
     // mailbox may always do it, a colleague's needs an owner or admin.
     'DELETE /api/extensions/ext/mail/connections': READER_HOUSE,
+    '/api/extensions/ext/nyehandel': BOOK_HOUSE,
     '/api/extensions/ext/shopify': BOOK_HOUSE,
     '/api/extensions/ext/stripe': BOOK_HOUSE,
     // Where the Stripe balance books: requireAdmin, as the ledger change of any account is owner/admin.

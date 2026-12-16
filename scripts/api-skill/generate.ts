@@ -186,7 +186,7 @@ const GROUPS: Array<{ file: string; title: string; members: string[]; blurb: str
       'Payments bank feed (reachable banks, connections, the switch from Enable Banking, the signatory link), ' +
       'bank reconciliation runs, file imports (SIE, bank statements), the point-of-sale ' +
       'business days a connected POS system delivers, booked as daily takings vouchers, the ' +
-      'webshop orders the Shopify, WooCommerce and Zettle syncs deliver, booked one by one with your own lines, and the ' +
+      'webshop orders the Shopify, WooCommerce, Nyehandel and Zettle syncs deliver, booked one by one with your own lines, and the ' +
       'card expenses a connected spend platform delivers with their receipts, booked one verifikat each.',
   },
   {

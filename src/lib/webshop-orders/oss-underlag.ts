@@ -39,8 +39,8 @@ import { readReleasedWebshopBookings } from './released-booking'
  *   - The webshop order it books. The "Vi redovisar OSS" country rule books
  *     every EU country on one shared pair (3106/2670), so the ledger cannot
  *     say which country a krona belongs to; the order row can (the
- *     destination country and VAT split a Shopify or WooCommerce row
- *     carries).
+ *     destination country and VAT split a Shopify, WooCommerce or Nyehandel
+ *     row carries).
  *   - Its accounts, for a verifikat that books no order (an invoice, a sale
  *     booked by hand, an imported voucher), when the company keeps one sales
  *     account per country and rate and the account names both
@@ -320,7 +320,7 @@ export interface OssClassifyInput {
    */
   linkedEntryDates: ReadonlyMap<string, string>
   /**
-   * Shopify, WooCommerce and api rows to another EU country paid (or
+   * Shopify, WooCommerce, Nyehandel and api rows to another EU country paid (or
    * ordered) in the quarter, booked or not, for the warnings about orders
    * missing from the underlag: rows that carry the country the sale is taxed
    * in (carriesTaxedCountry).
@@ -1364,7 +1364,7 @@ async function loadParentBookingDates(
 
 /**
  * Rows to another EU country paid in the quarter (ordered, when unpaid), for
- * the warnings: the Shopify, WooCommerce and api rows that carry the country
+ * the warnings: the Shopify, WooCommerce, Nyehandel and api rows that carry the country
  * the sale is taxed in (carriesTaxedCountry). A WooCommerce row synced before
  * the sync read the shipping address holds the billing country and is left
  * out.

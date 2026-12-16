@@ -185,7 +185,7 @@ describe('companyHasShopFeedOrders', () => {
     expect(await ask()).toBe(true)
     expect(findCall('webshop_orders', 'eq')).toEqual(['company_id', 'company-1'])
     const shopFeeds = findCall('webshop_orders', 'in')
-    expect(shopFeeds).toEqual(['platform', ['woocommerce', 'shopify', 'api']])
+    expect(shopFeeds).toEqual(['platform', ['woocommerce', 'shopify', 'nyehandel', 'api']])
 
     // The import's own lookup names the same feeds.
     reset()

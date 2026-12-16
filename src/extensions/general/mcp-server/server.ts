@@ -8273,7 +8273,7 @@ export const tools: McpTool[] = [
     },
   },
 
-  // Stripe, Shopify, WooCommerce and Zettle feeds: status and backfill (crm#1385).
+  // Stripe, Shopify, WooCommerce, Nyehandel and Zettle feeds: status and backfill (crm#1385).
   ...createFeedTools({ readOnly: ANNOTATIONS_READ_ONLY, writeOpenWorld: ANNOTATIONS_WRITE_OPEN_WORLD }),
 
   {
@@ -12421,7 +12421,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_list_sales_orders',
     keywords: ['kundorder', 'order', 'ordrar', 'orderbekräftelse', 'leverans', 'delfaktura'],
     title: 'List Sales Orders',
-    description: 'List kundorder (sales orders made in Accounted), newest first, with delivery and invoicing progress. Lines: gnubok_get_sales_order. Webshop orders (Shopify, WooCommerce, Zettle): gnubok_list_webshop_orders.',
+    description: 'List kundorder (sales orders made in Accounted), newest first, with delivery and invoicing progress. Lines: gnubok_get_sales_order. Shopify, WooCommerce, Nyehandel and Zettle orders: gnubok_list_webshop_orders.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,

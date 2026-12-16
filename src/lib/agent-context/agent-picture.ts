@@ -65,6 +65,7 @@ export type PictureSourceKey =
   | 'pos'
   | 'shopify'
   | 'woocommerce'
+  | 'nyehandel'
   | 'zettle'
 
 export type PictureSourceGroupId = 'bank' | 'authorities' | 'documents' | 'sales'
@@ -307,7 +308,7 @@ const MAX_AGENTS = 6
 /** Not connected sources offered beside the connected ones. */
 const MAX_NOT_CONNECTED = 2
 /** The sources that are offered when not connected, the first ones first. */
-const OFFERED_WHEN_OFF: readonly PictureSourceKey[] = ['stripe', 'pos', 'whatsapp', 'shopify', 'woocommerce', 'zettle']
+const OFFERED_WHEN_OFF: readonly PictureSourceKey[] = ['stripe', 'pos', 'whatsapp', 'shopify', 'woocommerce', 'nyehandel', 'zettle']
 
 const HREF: Record<PictureSourceKey, string> = {
   bank: '/settings/banking',
@@ -323,6 +324,7 @@ const HREF: Record<PictureSourceKey, string> = {
   pos: '/settings/pos',
   shopify: '/import?mode=shopify',
   woocommerce: '/import?mode=woocommerce',
+  nyehandel: '/import?mode=nyehandel',
   zettle: '/import?mode=zettle',
 }
 
@@ -555,6 +557,10 @@ async function woocommerceSource(supabase: SupabaseClient, companyId: string): P
   return activeOrOff('woocommerce', 'woocommerce connections', await supabase.from('woocommerce_connections').select('id').eq('company_id', companyId).eq('status', 'active').limit(1))
 }
 
+async function nyehandelSource(supabase: SupabaseClient, companyId: string): Promise<PictureSource> {
+  return activeOrOff('nyehandel', 'nyehandel connections', await supabase.from('nyehandel_connections').select('id').eq('company_id', companyId).eq('status', 'active').limit(1))
+}
+
 async function zettleSource(supabase: SupabaseClient, companyId: string): Promise<PictureSource> {
   return activeOrOff('zettle', 'zettle connections', await supabase.from('zettle_connections').select('id').eq('company_id', companyId).eq('status', 'active').limit(1))
 }
@@ -584,11 +590,13 @@ async function loadSources(
   const has = (id: string) => ENABLED_EXTENSION_IDS.has(id)
   const part = <T>(name: string, read: () => Promise<T>) => within(name, companyId, PART_DEADLINE_MS, read)
   const none = Promise.resolve(null)
+  // Offered only where the installation can connect one, as on Kopplingar.
+  const nyehandelOn = has('nyehandel') && !!process.env.NYEHANDEL_CREDENTIALS_ENCRYPTION_KEY
   const posConnector = ports.posConnector?.() ?? false
   // A read that failed or ran out of time is null: its source is then unknown, never not connected and never left out.
   const orUnknown = (key: PictureSourceKey, answer: PictureSource | null): PictureSource => answer ?? source(key, 'unknown')
 
-  const [bank, skatteverket, bolagsverket, inbox, whatsapp, mailboxes, gmail, stripe, pos, shopify, woocommerce, zettle] = await Promise.all([
+  const [bank, skatteverket, bolagsverket, inbox, whatsapp, mailboxes, gmail, stripe, pos, shopify, woocommerce, nyehandel, zettle] = await Promise.all([
     part('bank', () => bankSources(supabase, companyId)),
     has('skatteverket') ? part('skatteverket', () => skatteverketSource(ports)) : none,
     part('bolagsverket', async () => ({ item: await bolagsverketSource(supabase, companyId) })),
@@ -602,6 +610,7 @@ async function loadSources(
     part('pos', async () => ({ item: await posSource(supabase, companyId, posConnector) })),
     has('shopify') ? part('shopify', () => shopifySource(supabase, companyId)) : none,
     has('woocommerce') ? part('woocommerce', () => woocommerceSource(supabase, companyId)) : none,
+    nyehandelOn ? part('nyehandel', () => nyehandelSource(supabase, companyId)) : none,
     has('zettle') ? part('zettle', () => zettleSource(supabase, companyId)) : none,
   ])
 
@@ -635,6 +644,7 @@ async function loadSources(
         pos ? pos.item : posConnector ? source('pos', 'unknown') : null,
         has('shopify') ? orUnknown('shopify', shopify) : null,
         has('woocommerce') ? orUnknown('woocommerce', woocommerce) : null,
+        nyehandelOn ? orUnknown('nyehandel', nyehandel) : null,
         has('zettle') ? orUnknown('zettle', zettle) : null,
       ]),
     },

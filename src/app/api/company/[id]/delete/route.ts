@@ -235,6 +235,21 @@ export async function POST(
         .select('id'),
     },
     {
+      table: 'nyehandel_connections',
+      result: await service
+        .from('nyehandel_connections')
+        .update({
+          status: 'revoked',
+          disconnected_at: archivedAt,
+          client_id_encrypted: null,
+          client_secret_encrypted: null,
+          sync_resume: null,
+        })
+        .eq('company_id', companyId)
+        .neq('status', 'revoked')
+        .select('id'),
+    },
+    {
       table: 'zettle_connections',
       result: await service
         .from('zettle_connections')

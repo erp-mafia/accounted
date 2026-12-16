@@ -26,7 +26,7 @@ import type { WebshopCountryAccountRule, WebshopPlatform, WebshopVatBreakdownLin
  *
  * One resolver for every door: buildOrderBookingLines() reads it, so the
  * single dialog prefill, the bulk sweep and the MCP/v1 suggestion all book an
- * order the same way. Shopify and WooCommerce stores take rules, and so do
+ * order the same way. Shopify, WooCommerce and Nyehandel stores take rules, and so do
  * the stores whose orders arrive over the API (platform 'api'), whose sender
  * states the taxed country on every order. A WooCommerce row synced before
  * the sync read the shipping address holds the BILLING country, which does
@@ -254,7 +254,7 @@ export function sameCountryRules(
 export interface RoutableOrder {
   platform?: string | null
   customer_country?: string | null
-  /** webshop_orders.customer_country_taxed: a WooCommerce or api row's country is the taxed one. */
+  /** webshop_orders.customer_country_taxed: a WooCommerce, Nyehandel or api row's country is the taxed one. */
   customer_country_taxed?: boolean | null
   /** webshop_orders.ships_nothing: no line of the order needs shipping. */
   ships_nothing?: boolean | null
@@ -276,7 +276,8 @@ export interface RoutableOrder {
  *
  * Which orders ship nothing is the platform's to say (`withoutShipping`):
  * Shopify flags each line that needs shipping; a WooCommerce order without a
- * shipping line was placed without any delivery.
+ * shipping line was placed without any delivery; a Nyehandel order of digital
+ * lines only ships nothing.
  */
 export function taxedCountryOf(order: {
   /** ISO code of the shipping address; null when the order has none. */
@@ -291,7 +292,10 @@ export function taxedCountryOf(order: {
 }
 
 /** The platforms whose stores take country rules: their rows carry the taxed country. */
-export const COUNTRY_RULE_PLATFORMS: readonly WebshopPlatform[] = ['shopify', 'woocommerce', 'api']
+export const COUNTRY_RULE_PLATFORMS: readonly WebshopPlatform[] = ['shopify', 'woocommerce', 'nyehandel', 'api']
+
+/** The platforms whose rows say by customer_country_taxed whether their country is the taxed one. */
+const TAXED_FLAG_PLATFORMS: readonly string[] = ['woocommerce', 'nyehandel', 'api']
 
 /** Whether a store on this platform takes country rules (country_account_rules). */
 export function takesCountryRules(platform: string | null | undefined): boolean {
@@ -307,11 +311,12 @@ export function takesCountryRules(platform: string | null | undefined): boolean 
  * goods went, until the next sync of the order (Hämta äldre ordrar) stores
  * the taxed one. An api row's sender states the taxed country itself
  * (taxed_country, lib/webshop-orders/api-import.ts), so every api row is
- * stored with it.
+ * stored with it, and so is every Nyehandel row: its sync has read the
+ * shipping address from the start.
  */
 export function carriesTaxedCountry(order: RoutableOrder): boolean {
   if (order.platform === 'shopify') return true
-  return (order.platform === 'woocommerce' || order.platform === 'api') && order.customer_country_taxed === true
+  return TAXED_FLAG_PLATFORMS.includes(order.platform ?? '') && order.customer_country_taxed === true
 }
 
 /**

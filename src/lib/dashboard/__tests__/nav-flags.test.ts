@@ -113,6 +113,7 @@ describe('getDashboardNavFlags', () => {
       'employee_expense_reports',
       'expense_claims',
       'mileage_trips',
+      'nyehandel_connections',
       'pos_connections',
       'shopify_connections',
       'spend_connections',

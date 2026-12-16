@@ -1,0 +1,19 @@
+{
+  "id": "nyehandel",
+  "sector": "general",
+  "exportName": "nyehandelExtension",
+  "entryPoint": "@/extensions/general/nyehandel",
+  "workspace": null,
+  "requiredEnvVars": ["NYEHANDEL_CREDENTIALS_ENCRYPTION_KEY"],
+  "optionalEnvVars": [],
+  "npmDependencies": [],
+  "definition": {
+    "name": "Nyehandel",
+    "category": "import",
+    "icon": "ShoppingCart",
+    "dataPattern": "manual",
+    "hasOwnData": true,
+    "description": "Hämta ordrar och återbetalningar från din Nyehandel-butik till Ordersidan",
+    "longDescription": "Anslut din Nyehandel-butik så hämtas ordrar och återbetalningar automatiskt varje natt till Ordersidan, med belopp, betalsätt och moms per sats. Inget bokförs automatiskt: du bokför varje order själv från Ordersidan."
+  }
+}

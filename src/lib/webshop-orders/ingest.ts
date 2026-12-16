@@ -18,7 +18,7 @@ const log = createLogger('webshop-orders/ingest')
 
 /**
  * Upsert service for webshop order rows: the single write path the platform
- * syncs (woocommerce/shopify extensions) use, mirroring how the transactions
+ * syncs (woocommerce/shopify/nyehandel extensions) use, mirroring how the transactions
  * feed goes through ingestTransactions().
  *
  * Unlike the append-only transactions feed, order rows are living mirrors:

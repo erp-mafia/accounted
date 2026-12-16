@@ -81,7 +81,7 @@ const AR_ACCOUNTS = ['1510', '1513']
 /** The paid capability set the dashboard layout asks for (src/lib/entitlements/has-capability.ts). */
 const LAYOUT_CAPABILITY_KEYS = [
   'ai', 'bank_sync', 'skatteverket', 'email_send', 'stripe_payments', 'woocommerce_sync', 'shopify_sync',
-  'zettle_sync', 'multi_user', 'collections',
+  'nyehandel_sync', 'zettle_sync', 'multi_user', 'collections',
 ]
 
 function addDays(isoDate: string, days: number): string {

@@ -171,6 +171,9 @@
   "mcp.workflow_started": [
     "event-log"
   ],
+  "nyehandel.connected": [
+    "suggestion-detectors"
+  ],
   "pending_operation.approved": [
     "event-log",
     "webhooks"

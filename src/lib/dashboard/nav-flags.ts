@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { OPEN_EXPENSE_REPORT_STATUSES } from '@/lib/documents/expense-report-hold'
 
 export interface DashboardNavFlags {
-  /** An active WooCommerce/Shopify connection or already-imported webshop orders. */
+  /** An active WooCommerce/Shopify/Nyehandel/Zettle connection or already-imported webshop orders. */
   hasWebshop: boolean
   /** Existing mileage trips (created via UI, API or MCP). */
   hasMileageTrips: boolean
@@ -117,9 +117,10 @@ export async function getDashboardNavFlagsViaProbes(
   supabase: SupabaseClient,
   companyId: string,
 ): Promise<Omit<DashboardNavFlags, 'hasExpenseClaims' | 'hasPosSales' | 'hasSpend'>> {
-  const [woo, shopify, zettle, orders, trips] = await Promise.all([
+  const [woo, shopify, nyehandel, zettle, orders, trips] = await Promise.all([
     supabase.from('woocommerce_connections').select('id').eq('company_id', companyId).eq('status', 'active').limit(1),
     supabase.from('shopify_connections').select('id').eq('company_id', companyId).eq('status', 'active').limit(1),
+    supabase.from('nyehandel_connections').select('id').eq('company_id', companyId).eq('status', 'active').limit(1),
     supabase.from('zettle_connections').select('id').eq('company_id', companyId).eq('status', 'active').limit(1),
     supabase.from('webshop_orders').select('id').eq('company_id', companyId).limit(1),
     supabase.from('mileage_trips').select('id').eq('company_id', companyId).limit(1),
@@ -128,6 +129,7 @@ export async function getDashboardNavFlagsViaProbes(
     hasWebshop:
       (woo.data?.length ?? 0) > 0 ||
       (shopify.data?.length ?? 0) > 0 ||
+      (nyehandel.data?.length ?? 0) > 0 ||
       (zettle.data?.length ?? 0) > 0 ||
       (orders.data?.length ?? 0) > 0,
     hasMileageTrips: (trips.data?.length ?? 0) > 0,

@@ -326,6 +326,18 @@ describe('loadAgentPicture: sources', () => {
     expect(count.ops.find((op) => op.method === 'gte')!.args).toEqual(['created_at', '2025-12-31T23:00:00.000Z'])
   })
 
+  it('shows Nyehandel only where the installation can connect a store', async () => {
+    enabled.add('nyehandel')
+    const load = async () => {
+      const { client } = fakeSupabase({ ...tables(), nyehandel_connections: { data: [{ id: 'n-1' }] } })
+      return sourceOf(await loadAgentPicture(client, COMPANY, USER, ports(), NOW), 'nyehandel')
+    }
+    vi.stubEnv('NYEHANDEL_CREDENTIALS_ENCRYPTION_KEY', '')
+    expect(await load()).toBeUndefined()
+    vi.stubEnv('NYEHANDEL_CREDENTIALS_ENCRYPTION_KEY', 'test-key')
+    expect(await load()).toMatchObject({ state: 'connected', href: '/import?mode=nyehandel' })
+  })
+
   it('leaves the inbox out where the installation receives no mail', async () => {
     vi.stubEnv('RESEND_INBOUND_DOMAIN', '')
     const picture = await loadAgentPicture(fakeSupabase(tables()).client, COMPANY, USER, ports(), NOW)

@@ -191,7 +191,7 @@ describe('POST /api/webshop-orders/kustom-settlement', () => {
     // The shop feeds were asked about these order numbers, in this company.
     expect(findCalls('webshop_orders', 'eq')).toContainEqual(['company_id', 'company-1'])
     expect(findCalls('webshop_orders', 'in')).toEqual([
-      ['platform', ['woocommerce', 'shopify', 'api']],
+      ['platform', ['woocommerce', 'shopify', 'nyehandel', 'api']],
       ['order_number', ['REFA', 'REFC']],
     ])
 
@@ -310,7 +310,7 @@ describe('POST /api/webshop-orders/kustom-settlement', () => {
     expect(status).toBe(200)
 
     expect(findCalls('webshop_orders', 'in')).toEqual([
-      ['platform', ['woocommerce', 'shopify', 'api']],
+      ['platform', ['woocommerce', 'shopify', 'nyehandel', 'api']],
       ['order_number', ['REFA', 'REFC', 'REFD', 'REFE']],
       // The Kustom rows of the orders the shop feed has: one booked keeps the order with Kustom.
       ['platform', ['kustom']],

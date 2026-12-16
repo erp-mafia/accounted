@@ -77,6 +77,10 @@
       "schedule": "15 3 * * *"
     },
     {
+      "path": "/api/extensions/nyehandel/orders/cron",
+      "schedule": "50 3 * * *"
+    },
+    {
       "path": "/api/extensions/zettle/orders/cron",
       "schedule": "30 3 * * *"
     },

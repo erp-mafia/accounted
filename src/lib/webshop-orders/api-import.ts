@@ -58,7 +58,7 @@ export const WEBSHOP_IMPORT_MAX_ROWS = 500
  * connects its platform would otherwise have every sale twice, and booking
  * both doubles the revenue and the VAT.
  */
-export const STORE_INTEGRATION_PLATFORMS: readonly WebshopPlatform[] = ['woocommerce', 'shopify']
+export const STORE_INTEGRATION_PLATFORMS: readonly WebshopPlatform[] = ['woocommerce', 'shopify', 'nyehandel']
 
 /**
  * A store's key: lower-case letters, digits, dot and hyphen, at most 63
@@ -1053,7 +1053,7 @@ function rowWarnings(
  * details.rows: kind, index, source_id, code, field) before anything is
  * written. Then, per row:
  *
- * - an order that is not stored yet and that a WooCommerce or Shopify row of
+ * - an order that is not stored yet and that a WooCommerce, Shopify or Nyehandel row of
  *   the company already holds (sameSaleKey: order number, currency and
  *   total) is not written (held_elsewhere), and neither are its refunds. A
  *   refund sent later, when its order is in neither the request nor the

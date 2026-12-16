@@ -1,6 +1,6 @@
 /**
  * The nightly sync shared by the webshop order crons (Shopify, WooCommerce,
- * Zettle) and the Stripe balance feed. Each route says which extension,
+ * Nyehandel, Zettle) and the Stripe balance feed. Each route says which extension,
  * table, cursor, capability and sync function it runs; what a run is lives
  * here once:
  *
@@ -64,8 +64,8 @@ export interface OrderSyncSummary {
 }
 
 /**
- * What the runner reads of a connection row. All four connection tables
- * (shopify, woocommerce, zettle, stripe) carry error_message, the text the
+ * What the runner reads of a connection row. All five connection tables
+ * (shopify, woocommerce, nyehandel, zettle, stripe) carry error_message, the text the
  * settings panel (FeedConnectorPanel) shows under the connection.
  */
 export interface CronConnection {

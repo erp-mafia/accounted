@@ -14,6 +14,7 @@ import {
   EllipsisHorizontalIcon,
   EnvelopeIcon,
   ExclamationTriangleIcon,
+  ShoppingCartIcon,
   Square2StackIcon,
 } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -32,6 +33,7 @@ import { usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
 import { BANK_FILE_IMPORT_PATH, SWITCH_DEEP_LINK_PARAM } from '@/lib/bank-feed/switch-link'
 import { bankCoveredByOpenPayments } from '@/lib/bank-feed/bank-coverage'
 import { useFormat } from '@/lib/hooks/use-format'
+import { useFeedConnector } from '@/lib/hooks/use-feed-connector'
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
 import { PaymentProviderMark } from '@/components/payment-feeds/PaymentProviderMark'
 import { ImgLogo, LogoTile } from '@/components/settings/ConnectionLogo'
@@ -265,6 +267,9 @@ export function ConnectionsSettingsContent() {
   const hasShopify = ENABLED_EXTENSION_IDS.has('shopify')
   const hasWooCommerce = ENABLED_EXTENSION_IDS.has('woocommerce')
   const hasZettle = ENABLED_EXTENSION_IDS.has('zettle')
+  // Enabled on every hosted build but dormant without its key: the row shows
+  // once the status says this installation can connect a store.
+  const nyehandel = useFeedConnector('nyehandel', !isSandbox)
 
   useEffect(() => {
     if (!companyId) return
@@ -842,7 +847,7 @@ export function ConnectionsSettingsContent() {
         {offersKivra && <KivraRow {...digitalMailboxes.rowProps('kivra')} Row={DigitalMailboxConnectionRow} connectVariant="outline" refusalInRow />}
       </SettingsGroup>
 
-      {!isSandbox || hasStripe || hasShopify || hasWooCommerce || hasZettle || showCollections ? (
+      {!isSandbox || hasStripe || hasShopify || hasWooCommerce || nyehandel.configured || hasZettle || showCollections ? (
         <SettingsGroup label={t('group_payments_shop')}>
           {/* Kassasystem: core, not an extension (provider code runs in the Connect service). */}
           {!isSandbox &&
@@ -941,6 +946,14 @@ export function ConnectionsSettingsContent() {
               help: t('shop_help'),
               href: '/import?mode=woocommerce',
               connected: null,
+            })}
+          {nyehandel.configured &&
+            row({
+              logo: <ShoppingCartIcon className="h-4 w-4 text-muted-foreground" aria-hidden="true" />,
+              name: t('nyehandel'),
+              help: t('shop_help'),
+              href: '/import?mode=nyehandel',
+              connected: nyehandel.connected,
             })}
           {hasZettle &&
             row({

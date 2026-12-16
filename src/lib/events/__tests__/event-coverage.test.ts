@@ -51,6 +51,7 @@ const UNCONSUMED: readonly CoreEventType[] = [
   'stripe.disconnected',
   'shopify.disconnected',
   'woocommerce.disconnected',
+  'nyehandel.disconnected',
   'zettle.disconnected',
 ]
 

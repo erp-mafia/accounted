@@ -4,7 +4,7 @@
  *
  * Wakes on pos.connected (lib/pos-sales/service.ts connectPosVenue) and on
  * the webshop connections' events (shopify.connected, woocommerce.connected,
- * zettle.connected). One key for all of them: the package is one switch.
+ * nyehandel.connected, zettle.connected). One key for all of them: the package is one switch.
  * The package is off only where a profile or the company left it off, which
  * today means a byrå-profiled company: existing Standard companies see
  * nothing new.
@@ -27,6 +27,7 @@ const CHANNEL_BY_EVENT: Partial<Record<CoreEventType, Channel>> = {
   'zettle.connected': 'pos',
   'shopify.connected': 'webshop',
   'woocommerce.connected': 'webshop',
+  'nyehandel.connected': 'webshop',
 }
 
 const FIRST_SENTENCE: Record<Channel, string> = {

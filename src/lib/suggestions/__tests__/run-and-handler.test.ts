@@ -106,7 +106,7 @@ describe('the event consumer', () => {
   it('subscribes to exactly the event types the event detectors name', () => {
     expect([...detectorsByEventType().keys()].sort()).toEqual(
       [
-        'employee.created', 'pos.connected', 'shopify.connected', 'supplier_invoice.registered', 'transaction.categorized',
+        'employee.created', 'nyehandel.connected', 'pos.connected', 'shopify.connected', 'supplier_invoice.registered', 'transaction.categorized',
         'woocommerce.connected', 'zettle.connected',
       ].sort(),
     )

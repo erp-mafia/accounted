@@ -286,7 +286,7 @@ describe('generateOssUnderlag', () => {
     expect(result.corrections).toHaveLength(1)
   })
 
-  it('looks for the quarter\'s unbooked EU orders among Shopify, WooCommerce and api rows to other EU countries', async () => {
+  it('looks for the quarter\'s unbooked EU orders among Shopify, WooCommerce, Nyehandel and api rows to other EU countries', async () => {
     const { supabase, findCalls } = mockSupabase({ data: ENTRIES })
 
     await generateOssUnderlag(supabase as never, 'company-1', 2026, 3)
@@ -295,7 +295,7 @@ describe('generateOssUnderlag', () => {
     expect(countries).toContain('DE')
     expect(countries).not.toContain('SE')
     const platforms = findCalls('webshop_orders', 'in').find((args) => args[0] === 'platform')?.[1] as string[]
-    expect([...platforms].sort()).toEqual(['api', 'shopify', 'woocommerce'])
+    expect([...platforms].sort()).toEqual(['api', 'nyehandel', 'shopify', 'woocommerce'])
     // Paid in the quarter, or (unpaid) ordered in it.
     expect(findCalls('webshop_orders', 'gte')).toEqual([['paid_date', '2026-07-01'], ['order_date', '2026-07-01']])
     expect(findCalls('webshop_orders', 'lte')).toEqual([['paid_date', '2026-09-30'], ['order_date', '2026-09-30']])

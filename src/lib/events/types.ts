@@ -262,6 +262,9 @@ export type CoreEvent =
   // Shopify store lifecycle: same audit doctrine as stripe.*/woocommerce.*.
   | { type: 'shopify.connected'; payload: { connectionId: string; shopDomain: string; userId: string; companyId: string } }
   | { type: 'shopify.disconnected'; payload: { connectionId: string; shopDomain: string | null; reason: 'user' | 'revoked_upstream'; userId: string; companyId: string } }
+  // Nyehandel store lifecycle: same audit doctrine as shopify.*.
+  | { type: 'nyehandel.connected'; payload: { connectionId: string; storeIdentifier: string; userId: string; companyId: string } }
+  | { type: 'nyehandel.disconnected'; payload: { connectionId: string; storeIdentifier: string | null; reason: 'user' | 'revoked_upstream'; userId: string; companyId: string } }
   // Zettle organization lifecycle: same audit doctrine as shopify.*.
   | { type: 'zettle.connected'; payload: { connectionId: string; organizationUuid: string; userId: string; companyId: string } }
   | { type: 'zettle.disconnected'; payload: { connectionId: string; organizationUuid: string | null; reason: 'user' | 'revoked_upstream'; userId: string; companyId: string } }

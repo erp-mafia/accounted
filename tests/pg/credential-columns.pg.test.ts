@@ -26,6 +26,7 @@ const WITHHELD: Record<string, readonly string[]> = {
   skatteverket_tokens: ['access_token', 'refresh_token'],
   shopify_connections: ['client_id_encrypted', 'client_secret_encrypted'],
   woocommerce_connections: ['consumer_key_encrypted', 'consumer_secret_encrypted'],
+  nyehandel_connections: ['client_id_encrypted', 'client_secret_encrypted'],
   zettle_connections: ['refresh_token_encrypted'],
   bolagsverket_subscriptions: ['auth_secret'],
 }
@@ -185,6 +186,10 @@ describe('credential columns: a company member through the API role', () => {
       consumer_key_encrypted: `enc-ck-${tag}`,
       consumer_secret_encrypted: `enc-cs-${tag}`,
     },
+    nyehandel_connections: {
+      client_id_encrypted: `enc-nyehandel-id-${tag}`,
+      client_secret_encrypted: `enc-nyehandel-secret-${tag}`,
+    },
     zettle_connections: { refresh_token_encrypted: `enc-zettle-refresh-${tag}` },
     bolagsverket_subscriptions: { auth_secret: `bv-delivery-secret-${tag}` },
   }
@@ -245,6 +250,18 @@ describe('credential columns: a company member through the API role', () => {
         `https://w-${companyId.slice(0, 8)}.example.test`,
         SEEDED.woocommerce_connections.consumer_key_encrypted,
         SEEDED.woocommerce_connections.consumer_secret_encrypted,
+      ],
+    )
+    await pool.query(
+      `INSERT INTO public.nyehandel_connections
+         (company_id, user_id, store_identifier, client_id_encrypted, client_secret_encrypted, status)
+       VALUES ($1, $2, $3, $4, $5, 'active')`,
+      [
+        companyId,
+        ownerId,
+        `n-${companyId.slice(0, 8)}`,
+        SEEDED.nyehandel_connections.client_id_encrypted,
+        SEEDED.nyehandel_connections.client_secret_encrypted,
       ],
     )
     await pool.query(

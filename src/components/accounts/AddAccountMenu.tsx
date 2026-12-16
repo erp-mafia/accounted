@@ -3,11 +3,12 @@
 import { Fragment, useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
-import { BuildingLibraryIcon, CreditCardIcon, PlusIcon, WalletIcon } from '@/components/icons'
+import { BuildingLibraryIcon, CreditCardIcon, PlusIcon, ShoppingCartIcon, WalletIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
+import { useFeedConnector } from '@/lib/hooks/use-feed-connector'
 import AddCardAccountDialog from './AddCardAccountDialog'
 import AddCurrencyAccountDialog from './AddCurrencyAccountDialog'
 
@@ -29,6 +30,7 @@ const SOURCES: ReadonlyArray<{ key: string; href: string; logo: string | null; e
   { key: 'stripe', href: '/import?mode=stripe', logo: '/logos/banks/stripe.png', extension: 'stripe' },
   { key: 'shopify', href: '/import?mode=shopify', logo: '/logos/shopify.svg', extension: 'shopify' },
   { key: 'woocommerce', href: '/import?mode=woocommerce', logo: '/logos/woocommerce.svg', extension: 'woocommerce' },
+  { key: 'nyehandel', href: '/import?mode=nyehandel', logo: null, extension: 'nyehandel' },
   { key: 'zettle', href: '/import?mode=zettle', logo: '/logos/zettle.svg', extension: 'zettle' },
 ]
 
@@ -62,6 +64,9 @@ export default function AddAccountMenu() {
   const [currencyOpen, setCurrencyOpen] = useState(false)
   // Every choice in the dialog connects or creates an account.
   const { canWrite, lockedTitle } = useViewerLock()
+  // Listed where the installation can connect a store, as in Kopplingar; asked when the dialog opens.
+  const nyehandel = useFeedConnector('nyehandel', open)
+  const sources = LISTED_SOURCES.filter((s) => s.key !== 'nyehandel' || nyehandel.configured)
   return (
     <>
       <Button onClick={() => setOpen(true)} disabled={!canWrite} title={lockedTitle}>
@@ -74,7 +79,7 @@ export default function AddAccountMenu() {
             <DialogTitle>{t('add_account')}</DialogTitle>
           </DialogHeader>
           <ul className="border-t-hairline pb-2">
-            {LISTED_SOURCES.map((s) => (
+            {sources.map((s) => (
               <Fragment key={s.key}>
                 <li>
                   <Link href={s.href} onClick={() => setOpen(false)} className={ROW_CLASS}>
@@ -82,7 +87,9 @@ export default function AddAccountMenu() {
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={s.logo} alt="" className="h-8 w-8 shrink-0 rounded-sm object-contain" />
                     ) : (
-                      <IconTile><BuildingLibraryIcon className="h-4 w-4" /></IconTile>
+                      <IconTile>
+                        {s.key === 'bank' ? <BuildingLibraryIcon className="h-4 w-4" /> : <ShoppingCartIcon className="h-4 w-4" />}
+                      </IconTile>
                     )}
                     <RowText title={t(`add_${s.key}`)} description={t(`add_${s.key}_desc`)} />
                   </Link>

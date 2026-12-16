@@ -101,6 +101,7 @@ stripe as (
 shop_conn as (
   select 'woocommerce' platform, company_id, id, status, transaction_sync_enabled tse, last_order_synced_at last_ran, connected_at from woocommerce_connections
   union all select 'shopify', company_id, id, status, transaction_sync_enabled, last_order_synced_at, connected_at from shopify_connections
+  union all select 'nyehandel', company_id, id, status, transaction_sync_enabled, last_order_synced_at, connected_at from nyehandel_connections
   union all select 'zettle', company_id, id, status, transaction_sync_enabled, last_order_synced_at, connected_at from zettle_connections
 ),
 shop_rows as (

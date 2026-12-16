@@ -46,7 +46,7 @@ function facts(): SystemdokumentationFacts {
     ],
     apiKeys: [{ name: 'Claude → bokföring', key_prefix: 'gnubok_sk_9f3a', user_id: 'u1', scopes: ['bookkeeping:write'], created_at: '2026-02-01T00:00:00Z', last_used_at: '2026-09-01T00:00:00Z', unattended_commit_limit: 2500 }],
     dimensions: [],
-    connections: { bank: true, skatteverket: true, peppol: true, stripe: false, shopify: true, woocommerce: false, zettle: false, whatsapp: true, email_inbox: true, cloud_backup: true },
+    connections: { bank: true, skatteverket: true, peppol: true, stripe: false, shopify: true, woocommerce: false, nyehandel: false, zettle: false, whatsapp: true, email_inbox: true, cloud_backup: true },
     labels: new Map([
       ['u1', 'anna@example.se'],
       ['u2', 'Revisorn'],
@@ -71,7 +71,7 @@ describe('SystemdokumentationPDF', () => {
   it(
     'renders an empty company (no settings, members or keys) without throwing',
     async () => {
-      const report = buildSystemdokumentation({ ...facts(), settings: null, accounts: [], sequences: [], cashAccounts: [], members: [], apiKeys: [], labels: new Map(), connections: { bank: false, skatteverket: false, peppol: false, stripe: false, shopify: false, woocommerce: false, zettle: false, whatsapp: false, email_inbox: false, cloud_backup: false } })
+      const report = buildSystemdokumentation({ ...facts(), settings: null, accounts: [], sequences: [], cashAccounts: [], members: [], apiKeys: [], labels: new Map(), connections: { bank: false, skatteverket: false, peppol: false, stripe: false, shopify: false, woocommerce: false, nyehandel: false, zettle: false, whatsapp: false, email_inbox: false, cloud_backup: false } })
       const buffer = await renderToBuffer(SystemdokumentationPDF({ report }))
       expect(buffer.subarray(0, 5).toString()).toBe('%PDF-')
     },
