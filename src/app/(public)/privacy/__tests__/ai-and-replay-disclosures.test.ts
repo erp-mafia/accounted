@@ -203,6 +203,14 @@ describe('anonymised statistics disclosure', () => {
     expect(backtest).toContain('is_sandbox')
   })
 
+  it('the model comparison reads only the books of the company that runs the service, and writes nothing', () => {
+    const script = code(readRepo('scripts/backtest-categorize-models.ts'))
+    expect(script).toContain('ownCompanyId(supabase, process.env.BACKTEST_OWN_COMPANY_ID)')
+    expect(script).toContain('backtest.readOnlyFetch(fetch)')
+    expect(script).not.toContain('getAiService')
+    expect(code(readRepo('scripts/lib/categorize-model-backtest.ts'))).toContain('orgNumberKey(LEGAL_PROVIDER.orgNumber)')
+  })
+
   it('the counterparty directory threshold and kinds are the ones the pages state', () => {
     // Both pages say: at least two companies, and only merchants, authorities,
     // banks and payment rails, never private persons.

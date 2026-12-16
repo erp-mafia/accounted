@@ -9,7 +9,7 @@ import type { AccountCandidate, SelectAccountInput } from '../select-account'
 const generateStructured = vi.fn()
 vi.mock('@/lib/ai', () => ({ getAiService: () => ({ generateStructured }) }))
 
-import { selectAccount } from '../select-account'
+import { accountsOnOffer, selectAccount } from '../select-account'
 
 function pick(
   choice: string,
@@ -51,7 +51,25 @@ beforeEach(() => {
   generateStructured.mockResolvedValue(pick('cand:0'))
 })
 
+describe('accountsOnOffer', () => {
+  it('holds the candidates, the categories\' accounts and the travel options\' own', () => {
+    const accounts = accountsOnOffer([{ ...CAND, account: '4010' }], 'aktiebolag')
+    expect(accounts.has('4010')).toBe(true)
+    expect(accounts.has(getDefaultAccountForCategory('expense_software', 'aktiebolag'))).toBe(true)
+    expect(accounts.has(getTemplateById('travel_hotel')!.debit_account)).toBe(true)
+    expect(accountsOnOffer([], 'aktiebolag').has('4010')).toBe(false)
+  })
+})
+
 describe('selectAccount', () => {
+  it('asks the service the caller brings instead of the deployment\'s own', async () => {
+    const own = vi.fn().mockResolvedValue(pick('cat:expense_software'))
+    const res = await selectAccount(input({ service: { generateStructured: own }, samples: 2 }))
+    expect(own).toHaveBeenCalledTimes(2)
+    expect(generateStructured).not.toHaveBeenCalled()
+    expect(res.category).toBe('expense_software')
+  })
+
   it('resolves a chosen candidate to its account + VAT, flagged fromCandidate', async () => {
     const res = await selectAccount(input())
     expect(res.account).toBe('5410')
