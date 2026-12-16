@@ -1,14 +1,15 @@
 /**
- * The arrival of one inbound mail (Resend), per company it reached.
+ * The arrival of one received mail, per company it reached.
  *
- * The webhook files attachments and the body as underlag; this records the
- * mail itself: who sent it to whom, the subject and text, trimmed headers,
- * and the whole message as it came (.eml, through Resend's raw download), so
- * the Inkorg can show the original and an agent can read all of it. A
- * forwarded message/rfc822 attachment is inside that .eml too.
+ * fileReceivedMail files attachments and the body as underlag; this records
+ * the mail itself: who sent it to whom, the subject and text, trimmed
+ * headers, and the whole message as it came (.eml, from the door: Resend's
+ * raw download for the intake address), so the Inkorg can show the original
+ * and an agent can read all of it. A forwarded message/rfc822 attachment is
+ * inside that .eml too.
  *
- * Best effort throughout: a failure here never changes what the webhook
- * answers or files (lib/intake/arrivals.ts never throws).
+ * Best effort throughout: a failure here never changes what the door is
+ * told or what is filed (lib/intake/arrivals.ts never throws).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
@@ -19,6 +20,7 @@ import {
   type ArrivalOutputInput,
   type ArrivalOutputRole,
 } from '@/lib/intake/arrivals'
+import type { ReceivedMail, ReceivedMailDoor } from '@/lib/intake/received-mail'
 import type { ResendReceivedEmail } from './resend-inbound'
 
 const log = createLogger('invoice-inbox/inbound-arrival')
@@ -72,7 +74,7 @@ export async function downloadRawEmail(
   return { bytes, filename: `${email.id}.eml`, mime: 'message/rfc822' }
 }
 
-/** What the webhook did for one company: the parts of its outcome this needs. */
+/** What the mail became for one company: the parts of its filing this needs. */
 export interface InboundMailTargetOutcome {
   companyId: string
   inboxId: string | null
@@ -90,52 +92,55 @@ const BODY_REASONS = new Set(['email_body', 'email_body_duplicate'])
  * inbox items it produced and their documents. A rate-limited drop is not an
  * arrival (nothing entered); fan-out-capped companies never reach here.
  */
-export async function recordInboundMailArrivals(
+export async function recordReceivedMailArrivals(
   supabase: SupabaseClient,
   params: {
-    email: ResendReceivedEmail
-    event: { email_id: string; from: string; to: string[]; subject: string | null; message_id: string | null; created_at: string }
+    mail: ReceivedMail
+    /** The arrival's source_ref: the mail's dedupe key. */
+    dedupeKey: string
+    door: ReceivedMailDoor
     targets: InboundMailTargetOutcome[]
   },
 ): Promise<void> {
-  const { email, event } = params
-  // One download for the mail, however many companies it reached, and none
-  // when every arrival is already recorded (a Resend redelivery).
-  let raw: Promise<ArrivalOriginalBytes | null> | undefined
-  const fetchRaw = () => (raw ??= downloadRawEmail(email))
+  const { mail, dedupeKey, door } = params
+  // The header fields as the provider's record of the message holds them.
+  const recordedAs = mail.record ?? mail
 
   for (const target of params.targets) {
     if (target.reason === 'rate_limited') continue
     try {
       const recorded = await recordArrival(supabase, {
         companyId: target.companyId,
-        source: 'intake_email',
-        sourceRef: event.email_id,
-        receivedAt: event.created_at || email.created_at,
+        source: door.arrivalSource,
+        sourceRef: dedupeKey,
+        receivedAt: recordedAs.receivedAt,
         sender: {
-          from: email.from ?? event.from,
-          to: email.to ?? event.to,
-          cc: email.cc ?? [],
-          reply_to: email.reply_to ?? [],
+          from: recordedAs.from,
+          to: recordedAs.to,
+          cc: mail.cc,
+          reply_to: mail.replyTo,
         },
-        subject: email.subject ?? event.subject,
-        messageText: email.text ?? null,
-        fetchedBy: { type: 'webhook', label: 'resend-inbound' },
+        subject: recordedAs.subject,
+        messageText: mail.text ?? null,
+        fetchedBy: door.fetchedBy,
         sourceMeta: {
-          message_id: email.message_id ?? event.message_id,
+          message_id: recordedAs.messageId,
           inbox_id: target.inboxId,
           tags: target.tags,
-          headers: trimEmailHeaders(email.headers),
-          has_html: typeof email.html === 'string' && email.html.length > 0,
-          attachments: (email.attachments ?? []).map((a) => ({
+          headers: trimEmailHeaders(mail.headers),
+          has_html: typeof mail.html === 'string' && mail.html.length > 0,
+          attachments: mail.attachments.map((a) => ({
             id: a.id,
             filename: a.filename,
-            content_type: a.content_type,
+            content_type: a.contentType,
             size: a.size,
           })),
-          ...(email.raw?.download_url ? {} : { original_missing: 'no_raw_from_provider' }),
+          ...(mail.original ? {} : { original_missing: 'no_raw_from_provider' }),
         },
-        original: fetchRaw,
+        // One download for the mail, however many companies it reached (the
+        // door shares it), and none when every arrival is already recorded
+        // (a redelivery): recordArrival calls it only for a new arrival.
+        ...(mail.original ? { original: mail.original } : {}),
       })
       if (!recorded) continue
 
@@ -169,7 +174,7 @@ export async function recordInboundMailArrivals(
       }
       await linkArrivalOutputs(supabase, recorded.arrival, outputs)
     } catch (err) {
-      log.error('inbound mail arrival failed', err, { companyId: target.companyId, entityId: event.email_id })
+      log.error('inbound mail arrival failed', err, { companyId: target.companyId, entityId: dedupeKey })
     }
   }
 }

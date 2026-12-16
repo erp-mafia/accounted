@@ -1,0 +1,201 @@
+/**
+ * One received mail, as a mail door hands it to the Inkorg.
+ *
+ * What a mail becomes is decided once, whichever door it came through: its
+ * attachments and, when the body is the receipt, its body as underlag; a
+ * forwarded mail's parts; an SIE file as a proposal; the error rows that keep
+ * a refused part visible; one history event per company; and the arrival
+ * (Inkorg, Inkommande) with the whole message. The intake address (the
+ * invoice-inbox extension's Resend webhook) files every mail through it, and
+ * a connected mailbox is to hand its mails to the same function rather than
+ * keep a copy of these rules.
+ *
+ * The function lives with the Inkorg's pipeline in the invoice-inbox
+ * extension and is registered as that extension's `fileReceivedMail`
+ * service. A door outside the extension reaches it through the registry
+ * (extensionRegistry.get(INVOICE_INBOX_EXTENSION_ID)), never by importing
+ * it, the way the v1 partner door reaches fileInboxDelivery
+ * (lib/intake/partner-delivery.ts); without the extension there is no Inkorg
+ * to file into. This module holds the shapes both sides agree on.
+ *
+ * Core lib: no extension imports.
+ */
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { ArrivalActor, ArrivalOriginalBytes, ArrivalSource } from '@/lib/intake/arrivals'
+import type { InboxDeliveryKind } from '@/lib/intake/partner-delivery'
+
+/** The invoice-inbox registry service that files a received mail. */
+export const FILE_RECEIVED_MAIL_SERVICE = 'fileReceivedMail' as const
+
+/** A part's bytes, as its door fetched them. */
+export interface ReceivedMailPartDownload {
+  filename: string
+  contentType: string
+  buffer: ArrayBuffer
+}
+
+/** One part of the mail, as the provider lists it. */
+export interface ReceivedMailAttachment {
+  /**
+   * The provider's id of the part, the same on every delivery of the mail:
+   * the part's dedupe key. A part found inside a forwarded mail is keyed
+   * `<id>#<position>`.
+   */
+  id: string
+  filename: string | null
+  contentType: string | null
+  contentDisposition: string | null
+  contentId: string | null
+  /** Bytes as the provider reports them; null when unknown (never taken for decoration then). */
+  size: number | null
+  /** The part's bytes. Called only for a part that may become a document. */
+  download: () => Promise<ReceivedMailPartDownload>
+}
+
+/** The header fields a mail is filed and recorded under. */
+export interface ReceivedMailHeaders {
+  from: string
+  to: string[]
+  subject: string | null
+  /** The RFC 5322 Message-ID, when the mail has one. */
+  messageId: string | null
+  /** ISO time the provider received the mail. */
+  receivedAt: string
+}
+
+export interface ReceivedMail extends ReceivedMailHeaders {
+  /** The provider that read it ('resend' for the intake address). Metadata only. */
+  provider: string
+  /** The provider's id of the message (Resend's email_id), for logs. */
+  providerRef: string
+  cc: string[]
+  replyTo: string[]
+  /** Every header as received; the arrival keeps a trimmed copy. */
+  headers: Record<string, string> | null
+  text: string | null
+  /** The HTML body with its inline images as data: URIs, the form the body underlag embeds. */
+  html: string | null
+  /**
+   * The HTML body with its `cid:` references as received, read only when a
+   * small image with a content id might be one the body shows. Omit when
+   * `html` keeps the `cid:` references itself.
+   */
+  cidHtml?: () => Promise<string | null>
+  /** Every part, in the provider's order. */
+  attachments: ReceivedMailAttachment[]
+  /**
+   * The whole message as received (.eml), for the arrival. Called at most
+   * once per company whose arrival is new, so it should share one download
+   * across companies. Null when the provider offers no copy.
+   */
+  original: (() => Promise<ArrivalOriginalBytes | null>) | null
+  /**
+   * The header fields as the provider's full record of the message holds
+   * them, when the door read the fields above from another view of the same
+   * mail: Resend's webhook event carries the ones the documents are filed
+   * under, the fetched message is the record the arrival keeps. Omitted, the
+   * arrival records the fields above.
+   */
+  record?: ReceivedMailHeaders
+}
+
+/** How the door reached one company, for the mail's history event and its arrival. */
+export interface ReceivedMailRouting {
+  companyId: string
+  /** The intake address that received it; null for a door without one. */
+  inboxId: string | null
+  /** The documented address tags (+lev, +ver) the mail reached the company under. */
+  tags: string[]
+  /** Tags outside the documented set: counted, never stored (they are sender-typed text). */
+  unknownTagCount: number
+  /** The kind the sender declared; null when none, or when the tags contradict each other. */
+  kindHint: InboxDeliveryKind | null
+  tagConflict: boolean
+}
+
+/** A company the mail is filed for. */
+export interface ReceivedMailTarget extends ReceivedMailRouting {
+  /** The user the inbox items are filed as: the company's owner. */
+  userId: string
+}
+
+/** Who the door is, on the arrival and the mail's history events. */
+export interface ReceivedMailDoor {
+  arrivalSource: ArrivalSource
+  fetchedBy: ArrivalActor
+  /** The system actor id on the history events. */
+  historyActorId: string
+}
+
+export interface FileReceivedMailInput {
+  mail: ReceivedMail
+  /**
+   * The mail's idempotency key: a second delivery under the same key files
+   * nothing twice. Stored as the inbox items' resend_email_id (each part's
+   * key as resend_attachment_id), as the history events' correlation id and
+   * as the arrival's source_ref. The intake address passes Resend's email_id.
+   */
+  dedupeKey: string
+  door: ReceivedMailDoor
+  /** The companies to file for, in order. */
+  targets: ReceivedMailTarget[]
+  /** Companies the mail named past the door's fan-out cap: recorded as not processed, nothing filed. */
+  notProcessed?: ReceivedMailRouting[]
+  /**
+   * Whether the door can have the mail delivered again later, asked only
+   * when a company is over its per-minute inbox quota. Yes: the whole mail is
+   * handed back and nothing is filed or recorded for any company. No (or
+   * omitted): that company's copy is dropped and recorded. The day quota
+   * always drops.
+   */
+  mayHandBack?: () => boolean
+}
+
+/** What became of one part, for the mail's history event (codes only). */
+export interface ReceivedMailPartOutcome {
+  id: string
+  outcome: 'filed' | 'proposed' | 'duplicate' | 'rejected' | 'failed' | 'ignored'
+  inbox_item_id?: string
+  pending_operation_id?: string
+  reason?: string
+  mime?: string
+  /** The error row this filing replaced: a redelivery's, or an overlapping delivery's (BFL 5 kap 5 §: the replacement leaves a trace). */
+  replaced_item_id?: string
+}
+
+/** One part's result, as the door may answer it. */
+export interface ReceivedMailPartResult {
+  attachment_id: string
+  inbox_item_id?: string
+  /** The proposal an SIE file became, in Att godkänna; it has no inbox item. */
+  pending_operation_id?: string
+  error?: string
+  duplicate?: boolean
+}
+
+/** What the mail became for one company. */
+export interface ReceivedMailFiling {
+  companyId: string
+  processed: number
+  /** Set when the mail did not take the attachment path: email_body, email_body_duplicate, no_attachments, rate_limited. */
+  reason?: string
+  /** The body underlag (or the one a redelivery found) when the body was filed. */
+  inbox_item_id?: string
+  results?: ReceivedMailPartResult[]
+  attachments: ReceivedMailPartOutcome[]
+}
+
+export type FileReceivedMailResult =
+  | { handedBack: false; filings: ReceivedMailFiling[] }
+  /** A company was over its per-minute quota and the door may deliver the mail again: nothing was filed. */
+  | { handedBack: true; retryAfterSec: number }
+
+export type FileReceivedMail = (
+  supabase: SupabaseClient,
+  input: FileReceivedMailInput,
+) => Promise<FileReceivedMailResult>
+
+/** The invoice-inbox extension's registry services, as a mail door reads them. */
+export interface ReceivedMailServices {
+  [FILE_RECEIVED_MAIL_SERVICE]: FileReceivedMail
+}

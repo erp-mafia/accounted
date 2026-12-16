@@ -20,10 +20,11 @@ vi.mock('@/lib/processing-history/append', () => ({ appendProcessingHistory: vi.
 
 import { invoiceInboxExtension } from '@/extensions/general/invoice-inbox'
 import {
-  recordInboundMailArrivals,
+  recordReceivedMailArrivals,
   trimEmailHeaders,
   type InboundMailTargetOutcome,
 } from '@/extensions/general/invoice-inbox/lib/inbound-arrival'
+import { RESEND_INBOUND_DOOR, receivedMailFromResend } from '@/extensions/general/invoice-inbox/lib/resend-received-mail'
 import {
   fetchInboundAttachment,
   fetchReceivingEmail,
@@ -91,6 +92,19 @@ function target(overrides: Partial<InboundMailTargetOutcome> = {}): InboundMailT
   }
 }
 
+/** The arrivals of a mail Resend delivered, the way the webhook records them. */
+function recordInboundMailArrivals(
+  supabase: SupabaseClient,
+  params: { email: ResendReceivedEmail; event: typeof EVENT; targets: InboundMailTargetOutcome[] },
+) {
+  return recordReceivedMailArrivals(supabase, {
+    mail: receivedMailFromResend(params.event, params.email),
+    dedupeKey: params.event.email_id,
+    door: RESEND_INBOUND_DOOR,
+    targets: params.targets,
+  })
+}
+
 /** Arrival lookups answer "not recorded yet" unless told otherwise; upserts echo the row. */
 function arrivalsTable(existing: Record<string, unknown> | null = null): TableMockResolver {
   return (calls) => {
@@ -143,7 +157,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('recordInboundMailArrivals', () => {
+describe('recordReceivedMailArrivals', () => {
   it('records the mail with its sender, text and trimmed headers, keeps the whole .eml, and links what it produced', async () => {
     const { client, payloads, upload } = db()
     await recordInboundMailArrivals(client, { email: receivedEmail(), event: EVENT, targets: [target()] })
