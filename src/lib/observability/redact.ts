@@ -68,7 +68,7 @@ const API_KEY_PATTERN = /gnubok_(?:sk|inv|rt|ck)_[A-Za-z0-9_-]+/g
 const SE_IBAN_PATTERN = /\bSE(?:\s?\d){22}\b/g
 // Pragmatic email shape: enough to catch real addresses in log lines without
 // matching package specs like "pkg@1.2.3" (the domain must end in a TLD).
-const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g
+export const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g
 
 export function redactString(value: string): string {
   // Strip UUIDs first to avoid false-positive personnummer matches

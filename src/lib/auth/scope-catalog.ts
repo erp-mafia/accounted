@@ -309,6 +309,8 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_list_cash_accounts:                  'transactions:read',
   gnubok_list_transactions_without_documents: 'transactions:read',
   gnubok_get_transaction:                     'transactions:read',
+  // One affär's context bundle: the bank row, its documents and where it stands.
+  gnubok_get_affar_context:                   'transactions:read',
   gnubok_create_transactions:                 'transactions:write',
   gnubok_categorize_transaction:              'transactions:write',
   gnubok_ignore_transaction:                  'transactions:write',

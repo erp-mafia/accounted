@@ -876,6 +876,7 @@ import { DOCUMENT_DETAIL_PARTS, parseDocumentDetailParts, readDocumentDetail } f
 import { NOT_STRUCTURED_MIME_FILTER } from '@/lib/documents/read/types'
 import { readTransactionWithVouchers } from '@/lib/transactions/read-with-vouchers'
 import { createArkivTools } from './arkiv-tools'
+import { createAffarTools } from './affar-tools'
 import { createFormationTools } from './formation-tools'
 import { createPurchaseCategoryTools } from './purchase-category-tools'
 import { createFeedTools } from './feed-tools'
@@ -6035,6 +6036,8 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   'gnubok_propose_accruals',
   // Shows the operations an answer led to only to a key with pending_operations:read.
   'gnubok_list_questions',
+  // Recent refusals that name the counterparty only to a key with pending_operations:read.
+  'gnubok_get_affar_context',
   // A verifikat's lines and correction history only for a key with
   // reports:read (RECORD_KIND_DETAIL_SCOPES).
   'gnubok_get_record',
@@ -10373,6 +10376,9 @@ export const tools: McpTool[] = [
       return transaction
     },
   },
+
+  // One affär's context bundle (search-only read, affar-tools.ts).
+  ...createAffarTools({ readOnly: ANNOTATIONS_READ_ONLY }),
 
   {
     name: 'gnubok_list_verifikat_without_documents',

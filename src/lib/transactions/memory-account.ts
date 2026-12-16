@@ -115,6 +115,24 @@ function rowNameWords(rowName: string): string[] {
   return counterpartyNameWords(rowName).filter((w) => w.length >= 3)
 }
 
+/** Whether a word is in a fact's text, by the catalog's keyword rule (see the top). */
+function factMentions(content: string): (word: string) => boolean {
+  return keywordMatcher(normalizeMerchantName(content))
+}
+
+/**
+ * The facts that speak of a counterparty, whatever they name: every word that
+ * names it is in the fact, by the rule above. None for a text that names no
+ * one. For a reader that shows the facts beside an affär
+ * (lib/operations/affar-context-load.ts) rather than reads an account off them.
+ */
+export function factsSpeakingOf<F extends MemoryFact>(name: string, facts: readonly F[]): F[] {
+  if (!namesCounterparty(name)) return []
+  const words = rowNameWords(name)
+  if (words.length === 0) return []
+  return facts.filter((fact) => words.every(factMentions(fact.content)))
+}
+
 /** The text a row is known by, as its counterparty is matched (counterparty-templates.ts). */
 function rowNameOf(tx: Pick<Transaction, 'merchant_name' | 'original_description' | 'description'>): string | null {
   return tx.merchant_name || tx.original_description || tx.description || null
@@ -135,7 +153,7 @@ export function factsNamingRows(
   facts: readonly MemoryFact[],
 ): Map<string, Array<{ id: string; numbers: readonly string[] }>> {
   const read: ReadFact[] = facts
-    .map((f) => ({ id: f.id, numbers: accountNumbersIn(f.content), mentions: keywordMatcher(normalizeMerchantName(f.content)) }))
+    .map((f) => ({ id: f.id, numbers: accountNumbersIn(f.content), mentions: factMentions(f.content) }))
     .filter((f) => f.numbers.length > 0)
   const out = new Map<string, Array<{ id: string; numbers: readonly string[] }>>()
   if (read.length === 0) return out
