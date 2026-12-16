@@ -324,6 +324,27 @@ describe('settleAgiTaxPayments: production two-row format', () => {
     })
   })
 
+  it.each([
+    ['jan', 1], ['febr', 2], ['aug', 8], ['sept', 9], ['okt', 10], ['nov', 11], ['dec', 12],
+  ])('settles a month the skattekonto shortens: %s', async (month, number) => {
+    const { supabase, updates } = createSettlementMock({
+      declarations: [declaration({ period_month: number })],
+    })
+
+    const settled = await settleAgiTaxPayments(
+      supabase as never,
+      COMPANY,
+      [
+        taxDrawRow({ transaktionstext: `Avdragen skatt ${month} 2026` }),
+        avgiftDrawRow({ transaktionstext: `Arbetsgivaravgift ${month} 2026` }),
+      ],
+      2538,
+    )
+
+    expect(settled).toBe(1)
+    expect(updates[0].payload).toEqual({ tax_paid_at: '2026-06-12T00:00:00Z' })
+  })
+
   it('settles on the later date when the pair books on different days', async () => {
     const { supabase, updates } = createSettlementMock({
       declarations: [declaration()],

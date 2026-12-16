@@ -11,6 +11,6 @@ export default {
   sanctioned: ['lib/tax/skattekonto-declared-periods.ts'],
   allowed: {
     'extensions/general/skatteverket/lib/agi-tax-settlement.ts':
-      'Pairs a month\'s two AGI draws with the declared amounts to the öre before it marks the tax paid; it reads months written in full only.',
+      'Pairs a month\'s two AGI draws with the declared amounts to the öre before it marks the tax paid; its months are SKATTEKONTO_MONTH_NUMBERS.',
   },
 }

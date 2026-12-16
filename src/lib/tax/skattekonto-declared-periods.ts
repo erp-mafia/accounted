@@ -60,7 +60,12 @@ export interface BookedDeclaration extends DeclaredPeriod {
   amount: number | null
 }
 
-const MONTH_NUMBERS: Readonly<Record<string, number>> = {
+/**
+ * The month words on the skattekonto, lower case, short and whole. The one
+ * list: the rows' settlement and matching read their months by it too
+ * (extensions/general/skatteverket/lib/skattekonto-match.ts).
+ */
+export const SKATTEKONTO_MONTH_NUMBERS: Readonly<Record<string, number>> = {
   jan: 1, januari: 1,
   feb: 2, febr: 2, februari: 2,
   mars: 3,
@@ -83,7 +88,7 @@ const AGI_TEXT = new RegExp(`^(?:arbetsgivaravgift|avdragen skatt) ${MONTH}$`, '
 
 /** "sept", "2026" as 2026-09; null for a word that is no month. */
 function monthKey(name: string, year: string): string | null {
-  const month = MONTH_NUMBERS[name.toLowerCase()]
+  const month = SKATTEKONTO_MONTH_NUMBERS[name.toLowerCase()]
   return month ? `${year}-${String(month).padStart(2, '0')}` : null
 }
 

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
-import { parseNumericAgiPeriod, SWEDISH_MONTH_NUMBERS } from './skattekonto-match'
+import { SKATTEKONTO_MONTH_NUMBERS } from '@/lib/tax/skattekonto-declared-periods'
+import { parseNumericAgiPeriod } from './skattekonto-match'
 
 const log = createLogger('agi-tax-settlement')
 
@@ -46,7 +47,7 @@ function periodKey(year: number, month: number): string {
   return `${year}-${String(month).padStart(2, '0')}`
 }
 
-const MONTH_NAME_ALTERNATION = Object.keys(SWEDISH_MONTH_NUMBERS).join('|')
+const MONTH_NAME_ALTERNATION = Object.keys(SKATTEKONTO_MONTH_NUMBERS).join('|')
 
 // Anchored to the whole text on purpose: production decision rows like
 // "Beslut 260703 arbetsgivaravgift mars 2026" carry the same keyword + period
@@ -80,7 +81,7 @@ function classifyDraw(
   ] as const) {
     const m = re.exec(text)
     if (m) {
-      const month = SWEDISH_MONTH_NUMBERS[m[1].toLowerCase()]
+      const month = SKATTEKONTO_MONTH_NUMBERS[m[1].toLowerCase()]
       const year = Number(m[2])
       if (month && year >= 2000 && year <= 2100) return { kind, year, month }
       return null
