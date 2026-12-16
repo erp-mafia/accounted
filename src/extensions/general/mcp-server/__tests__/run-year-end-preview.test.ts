@@ -15,10 +15,18 @@ vi.mock('@/lib/core/bookkeeping/year-end-service', () => ({
   previewYearEndClosing: vi.fn(),
 }))
 
+// Default: no next year yet, without a read (the queue below hands rows out in
+// call order). The closed-or-locked tests give one.
+vi.mock('@/lib/core/bookkeeping/period-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/core/bookkeeping/period-service')>()),
+  findNextPeriod: vi.fn(),
+}))
+
 import { tools } from '../server'
 import { getStructuredError } from '@/lib/errors/get-structured-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { previewYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
+import { findNextPeriod } from '@/lib/core/bookkeeping/period-service'
 
 const runYearEnd = tools.find((t) => t.name === 'gnubok_run_year_end')!
 
@@ -69,6 +77,7 @@ function previewWith(resultAppropriation: ResultAppropriationPreview | null) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(findNextPeriod).mockResolvedValue(null)
   previewWith(null)
 })
 
@@ -136,6 +145,74 @@ describe('gnubok_run_year_end: the company lock date over the year\'s last day',
 
     expect(((await staging) as Staged).staged).toBe(true)
     expect(staged()).toHaveLength(1)
+  })
+})
+
+// The close books the next year's opening balances after it has locked and
+// closed this year; a closed or locked next year refused them at approval.
+describe('gnubok_run_year_end: a next year that cannot take its opening balances', () => {
+  const NEXT = { id: 'fp-2', name: 'Räkenskapsår 2027', period_start: '2027-01-01', period_end: '2027-12-31', is_closed: false, locked_at: null }
+
+  async function stageWithNext(next: Record<string, unknown>, opts: { hasIb?: boolean; entityType?: string } = {}) {
+    vi.mocked(findNextPeriod).mockResolvedValue({ ...NEXT, ...next } as never)
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: PERIOD }) // fiscal_periods
+    enqueue({ data: { bookkeeping_locked_through: null } }) // company_settings
+    enqueue({ data: PERIOD }) // fiscal_periods (the period covering the date)
+    if (next.is_closed || next.locked_at || next.import_hold) {
+      // findExistingOpeningBalance: the pointer, then a posted IB without one.
+      enqueue({ data: { opening_balances_set: opts.hasIb ?? false, opening_balance_entry_id: opts.hasIb ? 'ib-1' : null, opening_balance_entry: null } })
+      if (!opts.hasIb) enqueue({ data: null })
+    }
+    enqueue({ data: { entity_type: opts.entityType ?? 'aktiebolag' } }) // companies
+    enqueue({ data: { id: 'op-1' } }) // pending_operations insert
+    const outcome = await runYearEnd
+      .execute({ fiscal_period_id: 'fp-1' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' })
+      .then((value) => ({ staged: value as Staged, refusal: null }), (err: unknown) => ({ staged: null, refusal: err }))
+    return { ...outcome, inserts: findCalls('pending_operations', 'insert') }
+  }
+
+  it.each([
+    ['locked', { locked_at: '2028-02-01T00:00:00Z' }, /är låst.*Lås upp det året/, /is locked.*Unlock that year/],
+    ['closed', { locked_at: '2028-02-01T00:00:00Z', is_closed: true }, /är stängt.*Öppna det året igen/, /is closed.*Reopen that year/],
+  ])('refuses to stage when it is %s, naming the year and the way out', async (_state, next, sv, en) => {
+    const { refusal, inserts } = await stageWithNext(next)
+
+    const structured = getStructuredError(refusal)
+    expect(structured.code).toBe('YEAR_END_NEXT_YEAR_LOCKED')
+    expect(structured.message_sv).toMatch(sv)
+    expect(structured.message_sv).toContain('2027-01-01 till 2027-12-31')
+    expect(structured.message_en).toMatch(en)
+    expect(structured.remediation?.description).toMatch(/gnubok_close_fiscal_period_external/)
+    expect(structured.retryable).toBe(false)
+    expect(inserts).toHaveLength(0)
+  })
+
+  it('refuses to stage while an SIE import holds it, with the import\'s own code and tool', async () => {
+    const { refusal, inserts } = await stageWithNext({ import_hold: 'imp-1' })
+
+    const structured = getStructuredError(refusal)
+    expect(structured.code).toBe('PERIOD_HAS_UNFINISHED_SIE_IMPORT')
+    expect(structured.message_sv).toMatch(/SIE-import för nästa räkenskapsår \(2027-01-01 till 2027-12-31\) är inte klar/)
+    expect(structured.message_en).toMatch(/is not finished.*resume or undo it/)
+    expect(structured.remediation?.tool).toBe('gnubok_sie_import_status')
+    expect(inserts).toHaveLength(0)
+  })
+
+  it('refuses an enskild firma too: its close books opening balances as well', async () => {
+    const { refusal } = await stageWithNext({ locked_at: '2028-02-01T00:00:00Z' }, { entityType: 'enskild_firma' })
+    expect(getStructuredError(refusal).code).toBe('YEAR_END_NEXT_YEAR_LOCKED')
+  })
+
+  it('stages when the next year is open', async () => {
+    const { staged, inserts } = await stageWithNext({})
+    expect(staged?.staged).toBe(true)
+    expect(inserts).toHaveLength(1)
+  })
+
+  it('leaves a locked year that already has its opening balances to readiness: opening it would not help', async () => {
+    const { refusal } = await stageWithNext({ locked_at: '2028-02-01T00:00:00Z' }, { hasIb: true })
+    expect(refusal).toBeNull()
   })
 })
 

@@ -737,7 +737,7 @@ import { fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
 import { validateBalance } from '@/lib/bookkeeping/engine'
 import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
 import { EXTEND_FIRST_FISCAL_YEAR_EN } from '@/lib/errors/missing-fiscal-year'
-import { countUnbookedInPeriod, resolvePeriodLockForDate, type PeriodLockForDate, type PeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
+import { countUnbookedInPeriod, findNextPeriod, resolvePeriodLockForDate, type PeriodLockForDate, type PeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { periodLockVerdict } from '@/lib/core/bookkeeping/period-status'
 import { stagedPeriodLockNote } from '@/lib/pending-operations/period-lock'
 import { referenceReuseNotice } from '@/lib/supplier-invoices/reference-reuse-notice'
@@ -746,6 +746,7 @@ import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { assertNoUnfinishedSieImport } from '@/lib/core/bookkeeping/sie-import-hold'
 import { validateYearEndReadiness, previewYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
 import { resultMismatchSentences } from '@/lib/core/bookkeeping/prior-result-guard'
+import { nextYearRefusal } from '@/lib/core/bookkeeping/next-year-lock'
 import { prepareKontantmetodCutoffStaging } from '@/lib/pending-operations/kontantmetod-cutoff-staging'
 import { allocateDocumentVat, statedVatFromExtraction, type DocumentRateVat } from '@/lib/vat/document-vat'
 import { previewIngestDedup } from '@/lib/transactions/dedup-preview'
@@ -5159,6 +5160,12 @@ export const YEAR_END_BLOCKER_KIND: Record<YearEndBlockerCode, string> = {
   TRIAL_BALANCE_UNBALANCED: 'trial_balance_unbalanced',
   CONTINUITY_MISMATCH: 'opening_balance_continuity',
   NEXT_PERIOD_HAS_IB: 'next_period_ib_posted',
+  // period_locked for the year after: the close books its opening balances
+  // there. The message names the year and the way out, and the blocker carries
+  // the remediation.
+  NEXT_PERIOD_LOCKED: 'next_period_locked',
+  // sie_import_unfinished for the year after: the same two ways out.
+  NEXT_PERIOD_IMPORT_UNFINISHED: 'sie_import_unfinished',
   NEXT_PERIOD_NOT_CALENDAR_YEAR: 'next_period_not_calendar_year',
   NEXT_PERIOD_OVERLAPS: 'next_period_overlaps',
   KONTANTMETOD_CUTOFF_REQUIRED: 'kontantmetod_cutoff_required',
@@ -27004,6 +27011,12 @@ export const tools: McpTool[] = [
         ...(code === 'NEXT_PERIOD_RESULT_MOVED'
           ? { remediation: getErrorEntry('YEAR_END_NEXT_YEAR_RESULT_MOVED')?.remediation }
           : {}),
+        ...(code === 'NEXT_PERIOD_LOCKED'
+          ? { remediation: getErrorEntry('YEAR_END_NEXT_YEAR_LOCKED')?.remediation }
+          : {}),
+        ...(code === 'NEXT_PERIOD_IMPORT_UNFINISHED'
+          ? { remediation: getErrorEntry('PERIOD_HAS_UNFINISHED_SIE_IMPORT')?.remediation }
+          : {}),
       }))
 
       let preview = null
@@ -27244,6 +27257,20 @@ export const tools: McpTool[] = [
           `The company lock date (${lock.status.lock_date}) covers the last day of the period (${period.period_end}), where gnubok_run_year_end posts the closing entry. ` +
             'Move the lock date back with gnubok_update_bookkeeping_lock first (and set auto_lock_period_days to null while the closing is done, if it is set: the automatic lock can move the date forward again the next night), then call gnubok_run_year_end again.',
         )
+      }
+
+      // The same for the year after: the close books its opening balances
+      // there, after this year is locked and closed. A closed or locked year,
+      // or one an SIE import still holds, refuses them: readiness reports it,
+      // and it is refused here too, so the close is never staged. A
+      // next year that already has its opening balances is left to readiness:
+      // opening it would not make the close run (next_period_ib_posted).
+      const nextPeriod = await findNextPeriod(supabase, companyId, fiscalPeriodId)
+      if (nextPeriod) {
+        const refusal = nextYearRefusal(nextPeriod)
+        if (refusal && !(await findExistingOpeningBalance(supabase, companyId, nextPeriod.id))) {
+          throw new OperationError(refusal.errorCode, { messageSv: refusal.sv, messageEn: refusal.en })
+        }
       }
 
       // The closing account is the form's (AB 2099, förening 2069, EF 2010):

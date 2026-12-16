@@ -18572,6 +18572,7 @@
   },
   "year_end_preflight": {
     "open_bookkeeping_settings": "Open bookkeeping settings",
+    "open_fiscal_years": "Open Fiscal years",
     "cutoff_stage": "Prepare the cut-off",
     "cutoff_staging": "Preparing…",
     "cutoff_staged": "The proposal is waiting under To approve. Nothing is booked until you approve it.",
