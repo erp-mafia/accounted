@@ -47,6 +47,9 @@
  *    once (ProviderConnectionRefusedError) instead of failing every file left.
  *    Nor is a write the database refuses the session in this company
  *    (refusedByCompanyContext): the slice ends before that file instead.
+ *    A link an SIE import in the company holds back for a moment (55P03 on
+ *    the verifikat's fiscal year row) is tried again after short waits
+ *    (retryWhileLocked) before it counts as failed.
  *
  * Driven from its own /import-documents route rather than the migration's
  * critical path: provider document APIs are rate-limited and a full sweep can
@@ -184,6 +187,7 @@ import {
   checkExecutionBudget,
   currentExecutionBudget,
   ExecutionBudgetExceeded,
+  waitInExecutionBudget,
   withExecutionDeadline,
 } from '@/lib/http/execution-budget'
 import { supportsUnderlagImport } from '@/lib/providers/underlag-import'
@@ -303,6 +307,39 @@ export interface ImportDocumentsOptions {
 }
 
 export const DEFAULT_IMPORT_DOCUMENTS_TIME_BUDGET_MS = 30_000
+
+/** lock_not_available: a NOWAIT row lock that another transaction holds. */
+const LOCK_NOT_AVAILABLE = '55P03'
+
+/**
+ * Waits before each new try of a write refused with lock_not_available. A
+ * file on an imported verifikat passes guard_sie_held_attachment, which takes
+ * that verifikat's fiscal year row FOR SHARE NOWAIT; an SIE import in the
+ * same company holds the row for its own transaction, a few seconds, and the
+ * same write goes through once it ends. Counted failed, the file stayed off
+ * its verifikat until a person fetched the missing files again: the server
+ * never takes a finished run up on its own. About half a minute in all, then
+ * failed as before, so a lock that does not free cannot hold the run.
+ */
+const LOCKED_WRITE_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 16_000]
+
+/**
+ * Runs a write, and again after each of LOCKED_WRITE_RETRY_DELAYS_MS while
+ * the database answers lock_not_available. A wait that does not fit the
+ * slice's hard stop throws ExecutionBudgetExceeded, which the sweep treats
+ * as any cut in flight (cutInFlight): the next slice tries the file again.
+ */
+async function retryWhileLocked<T>(write: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await write()
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code
+      if (code !== LOCK_NOT_AVAILABLE || attempt >= LOCKED_WRITE_RETRY_DELAYS_MS.length) throw error
+      await waitInExecutionBudget(LOCKED_WRITE_RETRY_DELAYS_MS[attempt])
+    }
+  }
+}
 
 /**
  * The longest a call reads Fortnox's supplier-invoice list as its index of
@@ -1562,17 +1599,24 @@ export async function importProviderDocuments(
    */
   const anchorCopyOnVerifikat = async (documentId: string, journalEntryId: string): Promise<boolean> => {
     try {
-      const { data, error } = await supabase
-        .from('document_attachments')
-        .update({
-          journal_entry_id: journalEntryId,
-          // The old system's own copy of the invoice this verifikat booked.
-          ...linkBasisColumns('import_carried_over', { source_system: 'provider_migration' }),
-        })
-        .eq('id', documentId)
-        .eq('company_id', companyId)
-        .is('journal_entry_id', null)
-        .select('id')
+      // The same moment's lock as a voucher file's (retryWhileLocked). Left
+      // on the invoice only, the copy would stay off its verifikat: a later
+      // run skips an invoice that holds its copy.
+      const { data, error } = await retryWhileLocked(async () => {
+        const answer = await supabase
+          .from('document_attachments')
+          .update({
+            journal_entry_id: journalEntryId,
+            // The old system's own copy of the invoice this verifikat booked.
+            ...linkBasisColumns('import_carried_over', { source_system: 'provider_migration' }),
+          })
+          .eq('id', documentId)
+          .eq('company_id', companyId)
+          .is('journal_entry_id', null)
+          .select('id')
+        if (answer.error?.code === LOCK_NOT_AVAILABLE) throw dbError(answer.error, null)
+        return answer
+      })
       if (error || !data || data.length === 0) {
         log.warn('invoice copy left on the invoice only: verifikat link refused', {
           documentId,
@@ -1984,24 +2028,28 @@ export async function importProviderDocuments(
           ? declaredType
           : undefined)
 
-      const document = await uploadDocument(
-        supabase,
-        userId,
-        companyId,
-        {
-          name: fileNameFor(attachment, target, effectiveType ?? declaredType),
-          buffer: bytes,
-          type: effectiveType,
-        },
-        {
-          upload_source: 'api',
-          journal_entry_id: journalEntryId,
-          // The old system attached this file to the verifikat migrated here.
-          linkBasis: linkBasisColumns('import_carried_over', { source_system: 'provider_migration' }),
-          idempotency_key: journalEntryId,
-          // Already booked: the verifikat is the booking. No model pass.
-          extractionOwner: 'none',
-        },
+      // An SIE import in this company may hold the verifikat's year for a
+      // moment (retryWhileLocked): the same write goes through after it.
+      const document = await retryWhileLocked(() =>
+        uploadDocument(
+          supabase,
+          userId,
+          companyId,
+          {
+            name: fileNameFor(attachment, target, effectiveType ?? declaredType),
+            buffer: bytes,
+            type: effectiveType,
+          },
+          {
+            upload_source: 'api',
+            journal_entry_id: journalEntryId,
+            // The old system attached this file to the verifikat migrated here.
+            linkBasis: linkBasisColumns('import_carried_over', { source_system: 'provider_migration' }),
+            idempotency_key: journalEntryId,
+            // Already booked: the verifikat is the booking. No model pass.
+            extractionOwner: 'none',
+          },
+        ),
       )
 
       seenAttachments.set(attachmentKey(sha256, journalEntryId), document.id)
