@@ -44,8 +44,8 @@
       "measuredKb": 639
     },
     "/supplier-invoices": {
-      "jsBrotliKb": 495,
-      "measuredKb": 480
+      "jsBrotliKb": 500,
+      "measuredKb": 496
     },
     "/login": {
       "jsBrotliKb": 365,
