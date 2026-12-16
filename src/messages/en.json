@@ -919,8 +919,8 @@
     "access_kept": "Receipts that are found are saved in Documents, with sender, subject and date. Nothing else from the mailbox is kept.",
     "access_revoke_label": "When you disconnect",
     "access_revoke": "Access is revoked at Google straight away. Receipts already fetched stay where they are.",
-    "access_scope_auto": "When you search: only messages that may be the receipt for a specific purchase without a document. For a mailbox with automatic reading, we also look at the sender, subject and attachment names of new messages every 15 minutes, and only those that look like receipts or invoices are opened and read by AI. The inbox is never copied.",
-    "access_kept_auto": "Receipts and invoices that are found are saved in the Inbox and Documents, with sender, subject and date. Nothing else from the mailbox is kept.",
+    "access_scope_auto": "When you search: only messages that may be the receipt for a purchase without a document. With automatic reading we also look at the sender, subject and attachment names of new messages every 15 minutes; only those that look like receipts or invoices are opened and read by AI. The mailbox is never copied.",
+    "access_kept_auto": "Receipts and invoices that are found land in Incoming, with sender, subject and date. Nothing else from the mailbox is kept.",
     "reader_label": "Read new receipts and invoices automatically",
     "reader_switch_aria": "Read new receipts and invoices automatically from {address}",
     "reader_read": "Last read {date}",
@@ -27077,7 +27077,7 @@
     "over_cap": "{count, plural, =1 {1 attachment was not saved: the mail had too many attachments. Send it in a new mail.} other {# attachments were not saved: the mail had too many attachments. Send them in a new mail.}}",
     "rate_limited": "{count, plural, =1 {A mail with 1 document was not received: the inbox got too many documents in a short time. Send it again.} other {A mail with # documents was not received: the inbox got too many documents in a short time. Send it again.}}",
     "fan_out_capped": "A mail was not read here: it went to too many inboxes at once. Send it to this address on its own.",
-    "not_filed": "A mail in a connected mailbox could not be fetched. Forward it to the inbox."
+    "not_filed": "A message in a connected mailbox could not be fetched. Forward it to the inbox address."
   },
   "group_map": {
     "title": "Group",

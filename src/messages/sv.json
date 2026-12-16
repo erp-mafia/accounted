@@ -919,8 +919,8 @@
     "access_kept": "Kvitton som hittas sparas i Underlag, med avsändare, ämne och datum. Inget annat ur brevlådan sparas.",
     "access_revoke_label": "När du kopplar från",
     "access_revoke": "Åtkomsten återkallas hos Google direkt. Kvitton som redan hämtats ligger kvar.",
-    "access_scope_auto": "När du letar: bara mejl som kan vara kvittot till ett visst köp som saknar underlag. För en brevlåda med automatisk läsning tittar vi dessutom var 15:e minut på avsändare, ämne och bilagornas namn i nya mejl, och bara de som ser ut som kvitton eller fakturor öppnas och läses av AI. Inkorgen kopieras aldrig.",
-    "access_kept_auto": "Kvitton och fakturor som hittas sparas i Inkorgen och Underlag, med avsändare, ämne och datum. Inget annat ur brevlådan sparas.",
+    "access_scope_auto": "När du letar: bara mejl som kan vara kvittot till ett köp som saknar underlag. Med automatisk läsning tittar vi var 15:e minut på avsändare, ämne och bilagornas namn i nya mejl; bara de som ser ut som kvitton eller fakturor öppnas och läses av AI. Brevlådan kopieras aldrig.",
+    "access_kept_auto": "Kvitton och fakturor som hittas hamnar i Inkommande, med avsändare, ämne och datum. Inget annat ur brevlådan sparas.",
     "reader_label": "Läs nya kvitton och fakturor automatiskt",
     "reader_switch_aria": "Läs nya kvitton och fakturor automatiskt från {address}",
     "reader_read": "Läste senast {date}",
@@ -27077,7 +27077,7 @@
     "over_cap": "{count, plural, =1 {1 bilaga sparades inte: mejlet hade för många bilagor. Skicka den i ett nytt mejl.} other {# bilagor sparades inte: mejlet hade för många bilagor. Skicka dem i ett nytt mejl.}}",
     "rate_limited": "{count, plural, =1 {Ett mejl med 1 underlag togs inte emot: inkorgen fick för många underlag på kort tid. Skicka det igen.} other {Ett mejl med # underlag togs inte emot: inkorgen fick för många underlag på kort tid. Skicka det igen.}}",
     "fan_out_capped": "Ett mejl lästes inte här: det gick till för många inkorgar på en gång. Skicka det till den här adressen för sig.",
-    "not_filed": "Ett mejl i en kopplad brevlåda kunde inte hämtas. Vidarebefordra det till inkorgen."
+    "not_filed": "Ett mejl i en kopplad brevlåda kunde inte hämtas. Vidarebefordra det till inkorgsadressen."
   },
   "group_map": {
     "title": "Koncern",
