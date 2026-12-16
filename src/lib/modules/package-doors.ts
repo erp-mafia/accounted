@@ -431,6 +431,7 @@ const SUPPLIER_INVOICES_AND_PAYMENTS: PackageDoors = {
     'POST /api/payments/orders/approve',
     // Pays expense claims already registered, as the payout button does.
     'POST /api/payments/orders/expense-payout',
+    'POST /api/payments/orders/archive',
     'POST /api/payments/orders/manual',
     'POST /api/payments/orders/skattekonto',
     'POST /api/payments/orders/unapprove',
