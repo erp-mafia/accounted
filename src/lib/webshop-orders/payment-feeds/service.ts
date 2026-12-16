@@ -5,6 +5,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { Logger } from '@/lib/logger'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
+import { loadBookableAccounts } from '@/lib/spend/sync'
 import { cashAccountChosenTwice, cashAccountsOfOtherBalances, feedCashAccountRefusal, type FeedCashAccount } from './cash-account-choice'
 import {
   PAYMENT_FEEDS_CONNECT_PROTOCOL_ERROR,
@@ -16,6 +17,7 @@ import {
   listPaymentFeedProviders,
   type PaymentFeedsConnectDeps,
 } from './connect-client'
+import { isPayoutsAccount } from './payouts-account'
 import {
   applyPaymentFeedSettingsPatch,
   paymentFeedSettingsPatchSchema,
@@ -455,7 +457,9 @@ export async function retryOwedPaymentFeedDisconnects(log: Logger, options: { de
  * (cash-account-choice.ts): not an account a bank connection feeds, not a
  * company card, not another provider's balance, and not an account another
  * balance, of this connection or of another one, already lands on. Only the
- * balances the request gives an account are judged. The next run reads by
+ * balances the request gives an account are judged. The account payouts clear
+ * must be one they can clear (payouts-account.ts) and one the engine can book
+ * on. The next run reads by
  * the new choices.
  */
 export async function updatePaymentFeedSettings(
@@ -486,6 +490,14 @@ export async function updatePaymentFeedSettings(
   const today = todayIsoStockholm()
   const firstDays = [next.payouts_from, ...next.accounts.map((account) => account.sync_from)]
   if (firstDays.some((day) => day !== null && day > today)) return { ok: false, code: 'PAYMENT_FEED_FIRST_DAY_INVALID' }
+
+  // Judged when the request names it, like the balances' accounts below.
+  const payoutsAccount = patch.data.payouts_account
+  if (payoutsAccount) {
+    if (!isPayoutsAccount(payoutsAccount)) return { ok: false, code: 'PAYMENT_FEED_PAYOUTS_ACCOUNT_KIND', details: { account: payoutsAccount } }
+    const isBookable = await loadBookableAccounts(ctx.supabase, ctx.companyId)
+    if (!isBookable(payoutsAccount)) return { ok: false, code: 'PAYMENT_FEED_PAYOUTS_ACCOUNT_UNKNOWN', details: { account: payoutsAccount } }
+  }
 
   // Only the balances this request gives an account are judged. A choice
   // stored earlier that has since stopped qualifying is the run's to report

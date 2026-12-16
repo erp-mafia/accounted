@@ -17,6 +17,7 @@ import {
   SettingsSectionHeader,
   SettingsSelect,
 } from '@/components/settings/SettingsRows'
+import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import { ConnectPaymentFeedDialog } from '@/components/payment-feeds/ConnectPaymentFeedDialog'
 import { PaymentProviderMark } from '@/components/payment-feeds/PaymentProviderMark'
 import { LogoTile } from '@/components/settings/ConnectionLogo'
@@ -29,10 +30,13 @@ import type {
   PaymentFeedSettingsJson,
 } from '@/components/payment-feeds/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { DEFAULT_PAYMENT_ACCOUNT } from '@/lib/webshop-orders/booking-lines'
 import { cashAccountsOfOtherBalances, feedCashAccountRefusal } from '@/lib/webshop-orders/payment-feeds/cash-account-choice'
+import { isPayoutsAccount } from '@/lib/webshop-orders/payment-feeds/payouts-account'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
-import { useCashAccounts } from '@/lib/reference-data/hooks'
+import { useBasCatalog } from '@/lib/hooks/use-bas-catalog'
+import { useAccounts, useCashAccounts } from '@/lib/reference-data/hooks'
 import { formatDate } from '@/lib/utils'
 
 const API = '/api/webshop-orders/payment-feeds'
@@ -255,7 +259,15 @@ function ConnectionSettings({
   const { toast } = useToast()
   // Every account, the switched-off ones too: a choice made earlier is named even when it can no longer be made.
   const { cashAccounts } = useCashAccounts()
+  const { accounts } = useAccounts()
+  const { catalog } = useBasCatalog({ includeDeactivated: true })
+  // Only accounts payouts can clear: the save refuses the rest.
+  const payoutsAccounts = useMemo(() => accounts.filter((a) => isPayoutsAccount(a.account_number)), [accounts])
+  const payoutsCatalog = useMemo(() => catalog.filter((a) => isPayoutsAccount(a.account_number)), [catalog])
+  // Kustom's settlement report brings the orders too: their store's settings say where they book, and the payouts follow.
+  const mapsOrdersPerStore = connection.provider === 'kustom'
   const [draft, setDraft] = useState<PaymentFeedSettingsJson>(connection.resolved_settings)
+  const payoutsAccount = draft.payouts_account ?? DEFAULT_PAYMENT_ACCOUNT
   const [saving, setSaving] = useState(false)
   const [fetching, setFetching] = useState(false)
   const today = todayIsoStockholm()
@@ -317,6 +329,7 @@ function ConnectionSettings({
     const settings = {
       ...(accounts.length > 0 ? { accounts } : {}),
       ...(draft.payouts_from !== saved.payouts_from ? { payouts_from: draft.payouts_from } : {}),
+      ...(draft.payouts_account !== saved.payouts_account ? { payouts_account: draft.payouts_account } : {}),
     }
     setSaving(true)
     try {
@@ -453,6 +466,25 @@ function ConnectionSettings({
               onChange={(e) => setDraft((current) => ({ ...current, payouts_from: e.target.value === '' ? null : e.target.value }))}
             />
           </SettingsRow>
+          {mapsOrdersPerStore ? null : (
+            <SettingsRow
+              label={t('payouts_account_label')}
+              htmlFor={`payment-feed-payouts-account-${connection.id}`}
+              help={t('payouts_account_help', { provider: connection.provider_name })}
+              align="baseline"
+            >
+              <AccountCombobox
+                flat
+                id={`payment-feed-payouts-account-${connection.id}`}
+                value={payoutsAccount}
+                selectedName={[...payoutsAccounts, ...payoutsCatalog].find((a) => a.account_number === payoutsAccount)?.account_name}
+                accounts={payoutsAccounts}
+                catalog={payoutsCatalog}
+                disabled={!canWrite || saving}
+                onChange={(v) => setDraft((current) => ({ ...current, payouts_account: v === DEFAULT_PAYMENT_ACCOUNT ? null : v }))}
+              />
+            </SettingsRow>
+          )}
         </SettingsGroup>
       ) : null}
 

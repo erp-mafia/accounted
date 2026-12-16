@@ -2,7 +2,7 @@
  * A small in-memory stand-in for the PostgREST query builder, enough for the
  * payment feed service and sync: select (column lists ignored), insert,
  * update, eq / neq / is / not-is / in / lt / lte filters, maybeSingle /
- * single, and order / limit as no-ops.
+ * single, and order / limit / range as no-ops.
  */
 type Row = Record<string, unknown>
 type Filter = (row: Row) => boolean
@@ -91,6 +91,7 @@ export function createFakeDb(seed: Record<string, Row[]> = {}): FakeDb {
       lte: (col: string, value: unknown) => filter((row) => compare(row[col], value) <= 0),
       order: () => chain,
       limit: () => chain,
+      range: () => chain,
       maybeSingle: () => {
         single = true
         return chain

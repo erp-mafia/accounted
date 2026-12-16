@@ -21975,6 +21975,8 @@
     "group_payouts_help": "Varje utbetalning till banken hämtas med försäljning, returer och avgifter, och föreslås sedan på bankraden när pengarna kommer in.",
     "payouts_from_label": "Första dag att hämta",
     "first_day_help": "Lämna tomt för att hämta från dagen då kopplingen gjordes.",
+    "payouts_account_label": "Konto för försäljningen",
+    "payouts_account_help": "Kontot där försäljningen via {provider} ligger som fordran tills pengarna kommer till banken. Utbetalningarna föreslås mot det.",
     "save": "Spara",
     "discard": "Ångra ändringar",
     "save_failed": "Kunde inte spara",

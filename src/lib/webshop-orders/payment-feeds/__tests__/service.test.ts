@@ -193,6 +193,7 @@ describe('connecting', () => {
                 { ref: 'acc-eur', cash_account_id: null, sync_from: null },
               ],
               payouts_from: null,
+              payouts_account: null,
             },
           },
         ],
@@ -381,6 +382,7 @@ describe('settings', () => {
         { ref: 'acc-eur', cash_account_id: null, sync_from: null },
       ],
       payouts_from: '2026-11-15',
+      payouts_account: null,
     }
     expect(outcome).toEqual({ ok: true, data: { connection_id: 'conn-1', settings: expected } })
     expect(h.db.tables.payment_feed_connections[0].settings).toEqual(expected)
@@ -407,6 +409,30 @@ describe('settings', () => {
       ok: true,
       data: { settings: { accounts: [{ ref: 'acc-sek', cash_account_id: null, sync_from: '2026-11-01' }, { ref: 'acc-eur' }] } },
     })
+  })
+
+  it('stores the account payouts clear: one of the chart, or a standard one the chart does not hold yet, and lets it go again', async () => {
+    h.db.tables.chart_of_accounts = [{ company_id: COMPANY, account_number: '1678', is_active: true }]
+    expect(await save({ payouts_account: '1678' })).toMatchObject({ ok: true, data: { settings: { payouts_account: '1678', payouts_from: null } } })
+    expect(await save({ payouts_account: '1680' })).toMatchObject({ ok: true, data: { settings: { payouts_account: '1680' } } })
+    // A change of something else keeps it.
+    expect(await save({ payouts_from: '2026-11-15' })).toMatchObject({ ok: true, data: { settings: { payouts_account: '1680' } } })
+    expect(await save({ payouts_account: null })).toMatchObject({ ok: true, data: { settings: { payouts_account: null } } })
+  })
+
+  it('refuses an account payouts cannot clear, a deactivated one and one that does not exist', async () => {
+    h.db.tables.chart_of_accounts = [
+      { company_id: COMPANY, account_number: '1680', is_active: false },
+      { company_id: 'company-2', account_number: '1678', is_active: true },
+    ]
+    for (const account of ['1930', '3001', '6570']) {
+      expect(await save({ payouts_account: account })).toMatchObject({ ok: false, code: 'PAYMENT_FEED_PAYOUTS_ACCOUNT_KIND' })
+    }
+    for (const account of ['1680', '1678']) {
+      expect(await save({ payouts_account: account })).toMatchObject({ ok: false, code: 'PAYMENT_FEED_PAYOUTS_ACCOUNT_UNKNOWN' })
+    }
+    expect(await save({ payouts_account: '16' })).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
+    expect(h.db.tables.payment_feed_connections[0].settings).toEqual({})
   })
 
   it("refuses another company's cash account, and one that does not exist", async () => {

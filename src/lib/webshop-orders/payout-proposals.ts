@@ -19,6 +19,7 @@ import type {
 } from '@/lib/transactions/clearing-proposals'
 import type { WebshopPayout, WebshopStoreSettings } from '@/types'
 import { resolvePaymentAccount } from './booking-lines'
+import { loadPayoutsAccounts } from './payment-feeds/payouts-account'
 import { payoutDescription, payoutProviderLabel, planPayoutVoucher, type PayoutVoucherPlan } from './payouts'
 
 /**
@@ -50,8 +51,8 @@ const DAYS_AFTER = 5
 /**
  * The payment method each provider's orders carry, which the store maps to
  * its clearing account. A payment feed's provider without a store of its own
- * has no store settings to map it in, so its payouts clear the default
- * payment account (resolvePaymentAccount).
+ * has no store settings to map it in: its payouts clear the account chosen on
+ * the connection, or the default payment account (resolvePaymentAccount).
  */
 const PAYMENT_METHOD: Record<WebshopPayout['platform'], string> = {
   kustom: 'kustom',
@@ -158,8 +159,20 @@ function textNamesPayout(row: Pick<ClearingBankRow, 'text' | 'merchant_name'>, p
   return text.includes(payout.platform) || (!!payout.reference && text.includes(payout.reference.toLowerCase()))
 }
 
-/** The store settings of each store the payouts belong to, keyed platform:store_scope. */
-async function loadSettings(
+interface ClearingSettings {
+  /** Each store's settings, keyed platform:store_scope. */
+  stores: Map<string, WebshopStoreSettings>
+  /** The account a person chose on the payout's payment feed connection. */
+  chosenFor: (payout: PayoutRow) => string | null
+}
+
+/** Where the payouts' sales wait: what their stores and their payment feed connections say. */
+async function loadSettings(supabase: SupabaseClient, companyId: string, payouts: readonly PayoutRow[]): Promise<ClearingSettings> {
+  const [stores, chosenFor] = await Promise.all([loadStores(supabase, companyId, payouts), loadPayoutsAccounts(supabase, companyId, payouts)])
+  return { stores, chosenFor }
+}
+
+async function loadStores(
   supabase: SupabaseClient,
   companyId: string,
   payouts: readonly PayoutRow[],
@@ -175,13 +188,17 @@ async function loadSettings(
 }
 
 /** The clearing account the payout's orders were booked against; null when it is a cash ledger (the row's own side). */
-function clearingAccountOf(payout: PayoutRow, settings: Map<string, WebshopStoreSettings>): string | null {
-  const store = settings.get(`${payout.platform}:${payout.store_scope}`) ?? null
-  const { account, invoiceMode } = resolvePaymentAccount({ payment_method: PAYMENT_METHOD[payout.platform] }, store)
+function clearingAccountOf(payout: PayoutRow, settings: ClearingSettings): string | null {
+  const store = settings.stores.get(`${payout.platform}:${payout.store_scope}`) ?? null
+  const { account, invoiceMode, mapped } = resolvePaymentAccount({ payment_method: PAYMENT_METHOD[payout.platform] }, store)
   // Orders the store invoices book on the customer's receivable, never on a
   // clearing account: the payout has nothing there to clear.
   if (invoiceMode) return null
-  return isCashLedger(account) ? null : account
+  // A store that maps the method books its orders there, so its payouts clear
+  // that account; without a mapping the connection's choice says where the
+  // sales wait.
+  const clearing = mapped ? account : (settings.chosenFor(payout) ?? account)
+  return isCashLedger(clearing) ? null : clearing
 }
 
 async function vatRegisteredOf(supabase: SupabaseClient, companyId: string): Promise<boolean> {
