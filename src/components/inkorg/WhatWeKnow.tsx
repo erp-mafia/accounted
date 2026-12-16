@@ -54,9 +54,10 @@ export function WhatWeKnow({ context, shows, mailProvider = null }: { context: A
         return {
           label: t('know_facts'),
           value: row.texts.map((fact, i) => (
-            <q key={i} className="block">
-              {fact}
-            </q>
+            <span key={i}>
+              {i > 0 && ' · '}
+              <q>{fact}</q>
+            </span>
           )),
         }
       case 'invoice': {
@@ -92,18 +93,19 @@ export function WhatWeKnow({ context, shows, mailProvider = null }: { context: A
         {known.rows.map((row, i) => {
           const { label, value: shown } = value(row)
           return (
-            <div key={i} className="flex flex-wrap gap-x-2">
-              <dt className="text-muted-foreground">{label}:</dt>
-              <dd data-ph-mask="" className="min-w-0 [overflow-wrap:anywhere]">
+            // One sentence per line, as "Bokförs på" reads above it: the value runs on after its label.
+            <div key={i}>
+              <dt className="inline text-muted-foreground">{label}:</dt>{' '}
+              <dd data-ph-mask="" className="inline [overflow-wrap:anywhere]">
                 {shown}
               </dd>
             </div>
           )
         })}
         {known.missing.length > 0 && (
-          <div className="flex flex-wrap gap-x-2">
-            <dt className="text-muted-foreground">{t('know_missing')}:</dt>
-            <dd>{known.missing.map((piece) => t(`know_missing_${piece}`)).join(' · ')}</dd>
+          <div>
+            <dt className="inline text-muted-foreground">{t('know_missing')}:</dt>{' '}
+            <dd className="inline">{known.missing.map((piece) => t(`know_missing_${piece}`)).join(' · ')}</dd>
           </div>
         )}
       </dl>
