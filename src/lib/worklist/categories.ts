@@ -44,7 +44,7 @@ import { COLLECTIONS_BATCH_TYPE, collectionWorkCounts, type BatchItem, type Batc
 import { DAILY_BATCH_TYPES_FILTER } from '@/lib/pending-operations/daily-batches'
 import { readPendingReminderBatch } from '@/lib/reminders/pending-batch'
 import { resolveSkattekontoOcr, SKATTEKONTO_BANKGIRO } from '@/lib/skatteverket/skattekonto-ocr'
-import { readSkattekontoOpeningDate, whereSkattekontoRowOpen } from '@/lib/skatteverket/skattekonto-open-rows'
+import { readSkattekontoOpeningDate, whereSkatteverketRow, whereSkattekontoRowOpen } from '@/lib/skatteverket/skattekonto-open-rows'
 import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { parseEntityType } from '@/lib/company/entity-type'
 import { readCompanyOrgNumber } from '@/lib/company/org-number'
@@ -1547,10 +1547,13 @@ export async function countReconciliationDue(
   const twins = await supersededTwins(supabase, companyId, cash)
   const keys = cash.filter((a) => !twins.has(a.id)).map((a) => `bank:${a.id}`)
 
-  const { count: skvCount, error: skvError } = await supabase
-    .from('skattekonto_transactions')
-    .select('id', { count: 'exact', head: true })
-    .eq('company_id', companyId)
+  // Skatteverket's side only: a Kronofogden-only row is nothing to reconcile.
+  const { count: skvCount, error: skvError } = await whereSkatteverketRow(
+    supabase
+      .from('skattekonto_transactions')
+      .select('id', { count: 'exact', head: true })
+      .eq('company_id', companyId),
+  )
   if (skvError) return logAndZero('reconciliation_due', companyId, skvError)
   // A skattekonto kept outside the books has no reconciliation to sign
   // (lib/company/skattekonto-in-books.ts).

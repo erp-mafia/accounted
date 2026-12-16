@@ -114,4 +114,16 @@ describe('splitTransactions', () => {
     expect(out.overdue).toEqual([])
     expect(out.upcoming).toEqual([])
   })
+
+  it('puts a Kronofogden-only row in no bucket, not even Förfallna', () => {
+    const rows = [
+      makeRow({ id: 'kfm', status: 'kronofogden', transaktionsdatum: '2026-05-01', belopp_skatteverket: 0, belopp_kronofogden: 800 }),
+      makeRow({ id: 'skv', status: 'booked' }),
+    ]
+    const out = splitTransactions(rows, today)
+    expect(out.booked.map(r => r.id)).toEqual(['skv'])
+    expect(out.overdue).toEqual([])
+    expect(out.upcoming).toEqual([])
+    expect(out.ignored).toEqual([])
+  })
 })

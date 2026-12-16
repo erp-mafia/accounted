@@ -9,6 +9,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { whereSkatteverketRow } from '@/lib/skatteverket/skattekonto-open-rows'
 import {
   assignFileDedupKeys,
   partitionFileRows,
@@ -17,8 +18,9 @@ import {
 } from '@/lib/skatteverket/skattekonto-dedup'
 
 /**
- * Existing rows in the statement's date span, for partitioning. Paged: a
- * statement can cover years and PostgREST caps unpaged reads at 1000 rows.
+ * Existing rows in the statement's date span, for partitioning: Skatteverket's
+ * side only, as the statement is (whereSkatteverketRow). Paged: a statement
+ * can cover years and PostgREST caps unpaged reads at 1000 rows.
  */
 export async function fetchExistingSkattekontoRows(
   supabase: SupabaseClient,
@@ -27,10 +29,12 @@ export async function fetchExistingSkattekontoRows(
   dateTo: string,
 ): Promise<ExistingSkattekontoRow[]> {
   return fetchAllRows<ExistingSkattekontoRow>(({ from, to }) =>
-    supabase
-      .from('skattekonto_transactions')
-      .select('id, dedup_key, status, transaktionsdatum, transaktionstext, belopp_skatteverket')
-      .eq('company_id', companyId)
+    whereSkatteverketRow(
+      supabase
+        .from('skattekonto_transactions')
+        .select('id, dedup_key, status, transaktionsdatum, transaktionstext, belopp_skatteverket')
+        .eq('company_id', companyId),
+    )
       .gte('transaktionsdatum', dateFrom)
       .lte('transaktionsdatum', dateTo)
       .order('id', { ascending: true })

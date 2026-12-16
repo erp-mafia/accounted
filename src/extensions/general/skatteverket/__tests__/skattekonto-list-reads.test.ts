@@ -96,7 +96,9 @@ describe('GET /skattekonto/transaktioner: its reads', () => {
       ...SECOND,
       skattekonto_transactions: (calls) =>
         // The rows already linked to a verifikat: none.
-        calls.some((c) => c.method === 'in') ? { data: [] } : { data: [ROW, { ...ROW, id: 'row-2', belopp_skatteverket: 99 }] },
+        calls.some((c) => c.method === 'in' && c.args[0] === 'journal_entry_id')
+          ? { data: [] }
+          : { data: [ROW, { ...ROW, id: 'row-2', belopp_skatteverket: 99 }] },
       'rpc:company_skattekonto_account': { data: '2012' },
       'rpc:get_entries_with_account_lines': { data: [onEquity] },
       skattekonto_rules: { data: [rule] },
@@ -111,6 +113,13 @@ describe('GET /skattekonto/transaktioner: its reads', () => {
     expect(findCalls('rpc:company_skattekonto_account', 'rpc')).toHaveLength(1)
     expect(findCall('rpc:get_entries_with_account_lines', 'rpc')?.[0]).toMatchObject({ p_accounts: ['2012'] })
     expect(findCall('rpc:account_ib_floor', 'rpc')?.[0]).toMatchObject({ p_account_number: '2012' })
+  })
+
+  it('reads Skatteverket\'s rows only: a Kronofogden-only row is in no list', async () => {
+    const { body, findCalls } = await list({ ...FIRST, ...SECOND })
+
+    expect(findCalls('skattekonto_transactions', 'in')).toContainEqual(['status', ['booked', 'upcoming']])
+    expect(body.data.booked.map((r: { id: string }) => r.id)).toEqual(['row-1'])
   })
 
   it.each(['skattekonto_transactions', 'rpc:company_skattekonto_account'])('answers 500 when %s cannot be read', async (read) => {

@@ -37,7 +37,7 @@ export interface SkattekontoDeclarationRow {
   transaktionstext: string
   /** Skatteverket's sign: negative is a debit. */
   belopp_skatteverket: number | string
-  /** 'booked', or 'upcoming' for one still to be booked. */
+  /** 'booked', or 'upcoming' for one still to be booked; any other status is no Skatteverket row. */
   status: string
 }
 
@@ -111,11 +111,14 @@ export function parseDeclaredPeriod(transaktionstext: string): DeclaredPeriod | 
  * booked before its period was over says nothing about the period's
  * declaration (it is filed after the period ends), a beslut does not either,
  * and one still to be booked is not booked: a period with nothing else is
- * left out.
+ * left out. Only Skatteverket's rows count, booked or still to come: a row of
+ * any other status (an event at Kronofogden, lib/skatteverket/
+ * skattekonto-open-rows.ts) is no declaration.
  */
 export function bookedDeclarations(rows: readonly SkattekontoDeclarationRow[]): BookedDeclaration[] {
   const periods = new Map<string, DeclaredPeriod & { booked_on: string | null; booked: number; upcoming: boolean }>()
   for (const row of rows) {
+    if (row.status !== 'booked' && row.status !== 'upcoming') continue
     const text = normalized(row.transaktionstext)
     const decision = VAT_DECISION_PREFIX.test(text)
     const period = parseDeclaredPeriod(text.replace(VAT_DECISION_PREFIX, ''))
@@ -123,7 +126,7 @@ export function bookedDeclarations(rows: readonly SkattekontoDeclarationRow[]): 
     const key = `${period.kind}:${period.from}:${period.to}`
     const found = periods.get(key) ?? { ...period, booked_on: null, booked: 0, upcoming: false }
     periods.set(key, found)
-    if (row.status !== 'booked') {
+    if (row.status === 'upcoming') {
       found.upcoming = true
       continue
     }

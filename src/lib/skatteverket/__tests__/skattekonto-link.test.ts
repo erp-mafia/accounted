@@ -209,6 +209,17 @@ describe('unlinkSkattekontoRow / setSkattekontoRowIgnored', () => {
     expect(findCalls('skattekonto_transactions', 'update')).toHaveLength(0)
   })
 
+  it('refuses to ignore or restore a Kronofogden-only row: it is on no work list', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: ROW, journal_entry_id: null, is_ignored: false, status: 'kronofogden' } })
+    // A code every ignore door answers with a 4xx (404), never a 500.
+    await expect(setSkattekontoRowIgnored(supabase as never, COMPANY, ROW, true)).rejects.toMatchObject({
+      code: 'TRANSACTION_NOT_FOUND',
+      message: 'Händelsen hör till Kronofogden, inte till Skatteverket, och hanteras inte här.',
+    })
+    expect(findCalls('skattekonto_transactions', 'update')).toHaveLength(0)
+  })
+
   it('refuses with ALREADY_BOOKED when a booking lands between the read and the write', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: { id: ROW, journal_entry_id: null, is_ignored: false } })

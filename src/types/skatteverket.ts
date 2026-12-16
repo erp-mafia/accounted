@@ -23,7 +23,12 @@ export interface StoredSkattekontoTransaction {
   transaktionstext: string
   belopp_skatteverket: number
   belopp_kronofogden: number | null
-  status: 'booked' | 'upcoming'
+  /**
+   * 'booked' carried out at Skatteverket, 'upcoming' still to come there,
+   * 'kronofogden' an event on Kronofogden's side only, never a Skatteverket
+   * event (lib/skatteverket/skattekonto-open-rows.ts: KRONOFOGDEN_ROW_STATUS).
+   */
+  status: 'booked' | 'upcoming' | 'kronofogden'
   journal_entry_id: string | null
   /** User's explicit "hide from the work list, never going to book it".
    *  Mirrors transactions.is_ignored; an ignored row never has a

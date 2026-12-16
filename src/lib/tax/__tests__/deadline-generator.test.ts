@@ -2273,6 +2273,15 @@ describe('kvarskatt and F-skatt from the synced skattekonto (DEADLINES-02)', () 
     expect(supabase.from).not.toHaveBeenCalledWith('skattekonto_transactions')
   })
 
+  it("reads Skatteverket's side only: kommande rows and rows booked from today, never a Kronofogden-only row", async () => {
+    const { supabase } = makeRecordingSupabase({ skattekontoRows: F_SKATT })
+    await generateTaxDeadlinesForUser(supabase, 'company-1', SYNCED, YEARS)
+    const from = supabase.from as unknown as ReturnType<typeof vi.fn>
+    const read = from.mock.results[from.mock.calls.findIndex(([table]) => table === 'skattekonto_transactions')]
+      .value as { or: ReturnType<typeof vi.fn> }
+    expect(read.or).toHaveBeenCalledWith(expect.stringMatching(/^status\.eq\.upcoming,and\(status\.eq\.booked,transaktionsdatum\.gte\.\d{4}-\d{2}-\d{2}\)$/))
+  })
+
   it('carries resolved charges through toDeadlineSettings', () => {
     const charges = { kvarskatt: [{ dueDate: '2027-03-12', amount: 55130 }], fSkatt: [] }
     expect(toDeadlineSettings({ ...SYNCED, skattekonto_charges: charges }).skattekonto_charges).toEqual(charges)

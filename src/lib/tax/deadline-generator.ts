@@ -346,8 +346,10 @@ async function hydrateTaxAssessmentNotices(
  * Every company's (or one company's) skattekonto rows the deadlines read
  * (CompanySettingsForDeadlines.skattekonto_charges): Skatteverket's kommande
  * transaktioner, and the rows booked from `todayIso` on, so a charge booked on
- * its own förfallodag keeps that day's row. Grouped by company and read into
- * the decided charges; a company without rows gets empty lists.
+ * its own förfallodag keeps that day's row. Both are rows on Skatteverket's
+ * side: a Kronofogden-only row (lib/skatteverket/skattekonto-open-rows.ts) is
+ * no charge. Grouped by company and read into the decided charges; a company
+ * without rows gets empty lists.
  */
 async function fetchSkattekontoCharges(
   supabase: SupabaseClient,
@@ -358,7 +360,7 @@ async function fetchSkattekontoCharges(
     let query = supabase
       .from('skattekonto_transactions')
       .select('company_id, status, transaktionsdatum, forfallodatum, ranteberakningsdatum, transaktionstext, belopp_skatteverket')
-      .or(`status.eq.upcoming,transaktionsdatum.gte.${todayIso}`)
+      .or(`status.eq.upcoming,and(status.eq.booked,transaktionsdatum.gte.${todayIso})`)
     if (companyId) query = query.eq('company_id', companyId)
     return query.order('id', { ascending: true }).range(from, to)
   })
