@@ -91,6 +91,7 @@ import {
 import { autoDebitBlock } from '@/lib/supplier-invoices/auto-debit'
 import { DetailPager } from '@/components/common/DetailPager'
 import { SupplierPaymentDialog } from '@/components/supplier-invoices/SupplierPaymentDialog'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { supplierInvoiceBankAppQr } from '@/lib/payments/bank-app-qr'
 import { PaymentReferenceDialog } from '@/components/supplier-invoices/PaymentReferenceDialog'
 import { SupplierInvoiceNoteDialog } from '@/components/supplier-invoices/SupplierInvoiceNoteDialog'
@@ -814,6 +815,27 @@ export default function SupplierInvoiceDetailPage() {
     if (canWrite && isCreditableSupplierInvoiceStatus(invoice.status)) void handleCredit()
   }, [creditOnArrival, invoice, params.id, canWrite, router, handleCredit])
 
+  // ?action=link, from the state's "Betald enligt A123?": the payment dialog
+  // opens on Befintlig verifikation with the posted verifikat that already
+  // books the payment picked (the link books nothing new), once the invoice's
+  // payment facts name it, and the parameter is dropped.
+  const linkOnArrival = searchParams.get('action') === 'link'
+  const bookedPayment = invoice ? paymentFacts[invoice.id]?.proof.booked_payment ?? null : null
+  const [linkTo, setLinkTo] = useState<{ journalEntryId: string; label: string } | null>(null)
+  const linkOnArrivalHandled = useRef(false)
+  useEffect(() => {
+    if (!linkOnArrival) {
+      linkOnArrivalHandled.current = false
+      return
+    }
+    if (linkOnArrivalHandled.current || !invoice || invoice.id !== params.id || !bookedPayment) return
+    linkOnArrivalHandled.current = true
+    router.replace(`/supplier-invoices/${invoice.id}`, { scroll: false })
+    if (!canWrite) return
+    setLinkTo({ journalEntryId: bookedPayment.journal_entry_id, label: formatVoucher(bookedPayment) })
+    setIsPayDialogOpen(true)
+  }, [linkOnArrival, invoice, params.id, bookedPayment, canWrite, router])
+
   if (isLoading) {
     return <DetailPageSkeleton layout="document" />
   }
@@ -1065,7 +1087,10 @@ export default function SupplierInvoiceDetailPage() {
   ].map((option) => ({ ...option, disabled: isProcessing || !canWrite, disabledTitle: payDisabledTitle }))
   // "Kvitta mot fakturor": a supplier's credit against its open invoices.
   const canSetOff = standaloneCredit && isMatchableSupplierInvoiceStatus(invoice.status)
-  const payVariant = canApprove || canSetOff || takesNoNewPayment(openPayment) ? 'outline' : 'default'
+  // A bank row that looks like its payment (the state's "Ser betald ut?"): the
+  // next step is to confirm that row, from the state's chip, not to pay again.
+  const looksPaid = paymentState?.code === 'looks_paid' || paymentState?.code === 'looks_booked'
+  const payVariant = canApprove || canSetOff || takesNoNewPayment(openPayment) || looksPaid ? 'outline' : 'default'
   const singlePayOption = payOptions.length === 1 ? payOptions[0] : null
   // No underlag and no verifikat to hold one (kontantmetoden before payment,
   // a deferred booking, an invoice moved in without its file): "Bifoga
@@ -1841,9 +1866,13 @@ export default function SupplierInvoiceDetailPage() {
       <SupplierPaymentDialog
         invoice={invoice}
         open={isPayDialogOpen}
-        onOpenChange={setIsPayDialogOpen}
+        onOpenChange={(open) => {
+          setIsPayDialogOpen(open)
+          if (!open) setLinkTo(null)
+        }}
         defaultPaymentAccount={companySettings?.last_supplier_payment_account}
         bankAppQr={bankAppQr}
+        linkTo={linkTo}
         onPaid={async () => {
           await fetchInvoice()
         }}

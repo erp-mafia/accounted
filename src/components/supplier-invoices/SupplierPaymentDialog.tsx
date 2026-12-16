@@ -71,6 +71,11 @@ interface SupplierPaymentDialogProps {
    * code is offered.
    */
   bankAppQr?: BankAppQr | null
+  /**
+   * A posted verifikat that already books the payment (the invoice's "Betald
+   * enligt A123?"): the dialog opens on Befintlig verifikation with it picked.
+   */
+  linkTo?: { journalEntryId: string; label: string } | null
 }
 
 /**
@@ -88,12 +93,17 @@ export function SupplierPaymentDialog({
   defaultPaymentAccount,
   onPaid,
   bankAppQr: pageBankAppQr = null,
+  linkTo = null,
 }: SupplierPaymentDialogProps) {
   const router = useRouter()
   const { toast } = useToast()
   const t = useTranslations('supplier_invoice_detail')
   const tMatch = useTranslations('tx_invoice_match')
-  const [payTab, setPayTab] = useState<'new' | 'existing'>('new')
+  const [payTab, setPayTab] = useState<'new' | 'existing'>(linkTo ? 'existing' : 'new')
+  // Opened again for a verifikat to link: on Befintlig verifikation.
+  useEffect(() => {
+    if (open && linkTo) setPayTab('existing')
+  }, [open, linkTo])
   const [payAmount, setPayAmount] = useState(() => formatAmountInput(invoice.remaining_amount))
   // Foreign-currency invoice: the SEK that left the account. Empty means the
   // SEK the preview shows (paid_sek), i.e. no kursdifferens.
@@ -417,6 +427,7 @@ export function SupplierPaymentDialog({
                 mode="supplier_invoice"
                 invoiceId={invoice.id}
                 invoiceCurrency={invoice.currency}
+                preselect={linkTo}
                 onLinked={() => {
                   onOpenChange(false)
                   setPayTab('new')

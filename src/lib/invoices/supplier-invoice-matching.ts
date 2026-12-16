@@ -249,6 +249,46 @@ export function supplierInvoiceMatchReading(
 }
 
 /**
+ * How far a bank row's claim to be a supplier invoice's payment can be
+ * trusted, in the levels match on arrival names (lib/documents/inbox-bank-match.ts
+ * BANK_MATCH_EVIDENCE_LEVELS), never a score. Strongest first.
+ */
+export const SUPPLIER_PAYMENT_LEVELS = ['exakt', 'stark', 'trolig'] as const
+export type SupplierPaymentLevel = (typeof SUPPLIER_PAYMENT_LEVELS)[number]
+
+/**
+ * The level of a bank row as a supplier invoice's payment, read off the
+ * matcher's own pass for the pair (supplierInvoiceMatchReading):
+ *   exakt   the OCR names the invoice and the row pays what is left of it,
+ *           to the öre in the invoice's currency;
+ *   stark   what is left, to the öre, paid to the giro the invoice or its
+ *           supplier names (amount_bankgiro);
+ *   trolig  what is left, to the öre, inside the credit period
+ *           (amount_date), or within five kronor with the supplier's name on
+ *           the row (fuzzy_name).
+ * Null when no pass holds, and for an OCR payment of another amount: a part
+ * payment, or one with a fee, does not pay the invoice as it stands. The
+ * level only says how sure; a person still confirms every pair. Expects the
+ * invoice's `supplier` relation (name, giros).
+ */
+export function supplierInvoiceMatchLevel(transaction: Transaction, invoice: SupplierInvoice): SupplierPaymentLevel | null {
+  switch (supplierInvoiceMatchReading(transaction, invoice)) {
+    case 'payment_reference': {
+      const remaining = invoice.remaining_amount ?? invoice.total
+      const sameCurrency = normalizeCurrency(transaction.currency) === normalizeCurrency(invoice.currency)
+      return sameCurrency && Math.abs(Math.abs(transaction.amount) - Math.abs(remaining)) < 0.005 ? 'exakt' : null
+    }
+    case 'amount_bankgiro':
+      return 'stark'
+    case 'amount_date':
+    case 'fuzzy_name':
+      return 'trolig'
+    default:
+      return null
+  }
+}
+
+/**
  * The supplier invoice an expense transaction pays: the strongest match over
  * every open invoice, or null when none matches or the strongest two tie
  * (nothing in the row tells them apart, so which one it paid is the person's

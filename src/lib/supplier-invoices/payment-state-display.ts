@@ -7,7 +7,12 @@
  * two different things about one payment.
  *
  * The state is payment-state.ts's; the words are the supplier_invoices
- * messages. Past its due date the chip is red; paid is muted text.
+ * messages. Past its due date the chip is red. A bank row that looks like
+ * the payment, before or after the due date, is an outlined chip in the ochre
+ * of what waits for a person, leading to the bank row's match, where the pair
+ * is confirmed; a posted verifikat that already books the payment is the same
+ * chip ("Betald enligt A123?"), leading to the invoice's link to it.
+ * Paid is muted text.
  *
  * Pure, with no server imports: the pages call it through useTranslations.
  */
@@ -16,6 +21,7 @@ import type { SupplierInvoicePaymentState, SupplierInvoicePaymentStateFacts } fr
 import { stateDay, type SupplierInvoicesTranslator } from './payment-state-text'
 import { supplierInvoiceStatusDisplay } from './status-display'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 
 /** What a marker chip says: the person pays in the bank, the supplier debits it, it is in a payment file. */
 export type PaymentMarkerKind = 'bank_entered' | 'auto_debit' | 'payment_file' | 'unsigned' | 'in_payment'
@@ -26,6 +32,12 @@ export interface SupplierInvoicePaymentDisplay {
   chip: StatusChip | null
   /** The label leads to Betalningar, where the payment waits to be approved or signed. */
   toPayments: boolean
+  /** The label leads to this bank row's match, where the proposed payment is confirmed. */
+  toBankRow: string | null
+  /** The label leads to the invoice's link to this posted verifikat, which books nothing new. */
+  toVerifikat: string | null
+  /** The chip's text is the ochre of what waits for a person (an outlined chip). */
+  attn: boolean
   markers: Array<{ kind: PaymentMarkerKind; label: string; toPayments?: boolean }>
   /** Past its due date with money owed. */
   overdue: boolean
@@ -51,6 +63,9 @@ export function supplierInvoicePaymentDisplay(
     label,
     chip,
     toPayments: false,
+    toBankRow: null,
+    toVerifikat: null,
+    attn: false,
     markers: [],
     overdue: state?.days_late != null,
     ...more,
@@ -83,6 +98,20 @@ export function supplierInvoicePaymentDisplay(
       return state.days_late !== null ? overdueChip() : shown(t('state_partially_paid'), 'warning')
     case 'overdue':
       return overdueChip()
+    case 'looks_booked':
+      return shown(
+        t('chip_looks_booked', { voucher: state.verifikat ? formatVoucher(state.verifikat) : '' }),
+        'outline',
+        { attn: true, toVerifikat: state.verifikat?.journal_entry_id ?? null, markers: channelMarker() },
+      )
+    case 'looks_paid':
+      return shown(
+        state.date && state.bank_row
+          ? t('chip_looks_paid', { date: day(state.date), level: state.bank_row.level })
+          : t('state_looks_paid'),
+        'outline',
+        { attn: true, toBankRow: state.bank_row?.transaction_id ?? null, markers: channelMarker() },
+      )
     case 'awaiting_approval':
     case 'awaiting_signature':
       return shown(t(state.code === 'awaiting_approval' ? 'state_awaiting_approval' : 'state_awaiting_signature'), 'outline', {

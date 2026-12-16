@@ -25,11 +25,18 @@
  * supplier's own debit, then the attest, then what is owed. Past the due date
  * an unpaid invoice is overdue whatever was promised, and says what was
  * (`channel`). A generated payment file may never have reached the bank, so
- * it never holds the overdue word back either.
+ * it never holds the overdue word back either. Before all of those but the
+ * attest: an unpaid invoice that a posted verifikat books the payment of
+ * (`booked_payment`), or an open bank row is proposed to pay (`looks_paid`),
+ * looks paid, before or after its due date, and waits for a person to link or
+ * confirm it (the proof, read by payment-facts.ts). Never while a bank order,
+ * a payment provider or a payment file covers it, nor while the attest hold
+ * could not be read.
  *
  * Pure: the pages import it.
  */
 import { daysPastDue, todayIsoStockholm } from '@/lib/dates/iso'
+import type { SupplierPaymentLevel } from '@/lib/invoices/supplier-invoice-matching'
 import { ISO_DATE_RE } from '@/lib/invariants'
 import { openPaymentMarker, type OpenPaymentInstruction } from './stages'
 import { paymentOrderWaitsFor } from '@/lib/payments/orders/status'
@@ -43,6 +50,8 @@ export const SUPPLIER_INVOICE_PAYMENT_STATES = [
   'to_pay',
   'partially_paid',
   'overdue',
+  'looks_paid',
+  'looks_booked',
   'awaiting_approval',
   'awaiting_signature',
   'scheduled',
@@ -68,6 +77,13 @@ export const SUPPLIER_INVOICE_PAYMENT_STATES = [
  * - paid, paid_privately: settled; privately while the utlägg is still owed.
  * - partially_paid: `remaining` is left (`days_late` once past due).
  * - overdue: past its due date with money left; `channel` is what was to pay it.
+ * - looks_paid: unpaid, and an open bank row of `date` is proposed as its
+ *   payment (`bank_row`, with how sure); a person confirms the pair.
+ *   `days_late` once past due.
+ * - looks_booked: unpaid, and one posted verifikat (`verifikat`) already books
+ *   its payment: a bank row of what is left, on or after the invoice date,
+ *   debiting leverantörsskulder, linked to no invoice. The ledger is right;
+ *   a person links the invoice to it, which books nothing new.
  * - disputed, credited, reversed: the stored status says it.
  * - nothing_to_pay: not settled and nothing owed (a credit to set off).
  */
@@ -98,6 +114,19 @@ export interface SupplierInvoicePaymentProof {
    * (payment-facts.ts). Past it the claim is not made (proofClaimHolds).
    */
   searched_until?: string | null
+  /**
+   * The one open bank row proposed as its payment (by the bank feed's matcher
+   * or the retroactive match), with how sure the matcher's own pass is
+   * (supplierInvoiceMatchLevel). Read for an invoice that may look paid
+   * (supplierInvoiceMayLookPaid); absent where it was not read.
+   */
+  looks_paid?: { transaction_id: string; date: string; level: SupplierPaymentLevel } | null
+  /**
+   * The one posted verifikat that already books its payment and is linked to
+   * no invoice (payment-facts.ts readBookedPayments): its bank row's day.
+   * Read with looks_paid; absent where it was not read.
+   */
+  booked_payment?: { journal_entry_id: string; voucher_series: string | null; voucher_number: number | null; date: string } | null
 }
 
 /** Whether "ingen betalning hittad" may still be said: the search found nothing and the feeds it read are still fresh. */
@@ -107,6 +136,8 @@ export function proofClaimHolds(proof: SupplierInvoicePaymentProof | null | unde
 
 /** What the state is read off: the invoice, what covers it, and whether the attest holds it. */
 export interface SupplierInvoicePaymentStateFacts {
+  /** The invoice's id, where the surface has it: an action that opens the invoice needs it. */
+  id?: string | null
   status: string
   is_credit_note?: boolean | null
   due_date?: string | null
@@ -147,6 +178,10 @@ export interface SupplierInvoicePaymentState {
   payer: string | null
   /** The accounts were searched and hold no payment of it (only ever on overdue). */
   no_payment_found: boolean
+  /** The open bank row that looks like its payment, and how sure (only ever on looks_paid). */
+  bank_row: { transaction_id: string; level: SupplierPaymentLevel } | null
+  /** The posted verifikat that already books its payment (only ever on looks_booked). */
+  verifikat: { journal_entry_id: string; voucher_series: string | null; voucher_number: number | null } | null
 }
 
 const EMPTY: Omit<SupplierInvoicePaymentState, 'code' | 'due_date'> = {
@@ -158,6 +193,8 @@ const EMPTY: Omit<SupplierInvoicePaymentState, 'code' | 'due_date'> = {
   account: null,
   payer: null,
   no_payment_found: false,
+  bank_row: null,
+  verifikat: null,
 }
 
 /** The Stockholm day of a moment or a date; null for something that is neither. */
@@ -226,9 +263,49 @@ export function supplierInvoicePaymentState(
 
   if (invoice.status === 'disputed') return state('disputed', { remaining })
 
+  const owed = waitsToBePaid({ ...invoice, auto_debit: false }, { atTheBank: false, waitsForAttest: false })
+  // What was to pay it, when no bank payment order does: the supplier's debit,
+  // the person in the bank, a payment file.
+  const channel: SupplierInvoicePaymentChannel | null = invoice.auto_debit
+    ? 'auto_debit'
+    : invoice.bank_entered_at
+      ? 'by_hand'
+      : marker === 'payment_file'
+        ? 'payment_file'
+        : null
+
+  // A posted verifikat already books its payment, or an open bank row is
+  // proposed as it: it looks paid, before or after the due date, so it never
+  // reads as one to pay (and pay twice) nor as overdue. The verifikat first:
+  // linking it is all that is left. Only for an invoice nothing else is to pay
+  // (no payment file; a bank order and a payment provider answered above) and
+  // whose attest hold was read and does not hold it: an unread one falls back
+  // to the stored status below, with no guess beside it.
+  const mayLookPaid = owed && (invoice.waits_for_attest === false || invoice.waits_for_attest === undefined)
+  const coveredByFile = !!invoice.open_payment?.batch
+  const booked = proof?.booked_payment
+  if (booked && mayLookPaid && !coveredByFile) {
+    return state('looks_booked', {
+      date: booked.date,
+      days_late: late,
+      remaining,
+      channel,
+      verifikat: { journal_entry_id: booked.journal_entry_id, voucher_series: booked.voucher_series, voucher_number: booked.voucher_number },
+    })
+  }
+  const proposed = proof?.looks_paid
+  if (proposed && mayLookPaid && !coveredByFile) {
+    return state('looks_paid', {
+      date: proposed.date,
+      days_late: late,
+      remaining,
+      channel,
+      bank_row: { transaction_id: proposed.transaction_id, level: proposed.level },
+    })
+  }
+
   // A person's word, or the supplier's: good until the due date has passed.
   if (marker === 'bank_entered') return state('scheduled', { date: dueDate, remaining, channel: 'by_hand' })
-  const owed = waitsToBePaid({ ...invoice, auto_debit: false }, { atTheBank: false, waitsForAttest: false })
   if (invoice.auto_debit && owed && late === null) {
     return state('scheduled', { date: dueDate, remaining, channel: 'auto_debit' })
   }
@@ -238,13 +315,6 @@ export function supplierInvoicePaymentState(
   if (invoice.waits_for_attest === null && owed) return null
 
   if (late !== null) {
-    const channel: SupplierInvoicePaymentChannel | null = invoice.auto_debit
-      ? 'auto_debit'
-      : invoice.bank_entered_at
-        ? 'by_hand'
-        : marker === 'payment_file'
-          ? 'payment_file'
-          : null
     if (remaining !== null) return state('partially_paid', { days_late: late, remaining, channel })
     return state('overdue', {
       date: dueDate,
@@ -272,6 +342,8 @@ export type SupplierInvoicePaymentTone = 'plain' | 'waits' | 'overdue' | 'settle
 const TONES: Record<SupplierInvoicePaymentStateCode, SupplierInvoicePaymentTone> = {
   to_attest: 'waits',
   overdue: 'overdue',
+  looks_paid: 'waits',
+  looks_booked: 'waits',
   to_pay: 'plain',
   awaiting_approval: 'waits',
   awaiting_signature: 'waits',
@@ -296,14 +368,38 @@ export function supplierInvoicePaymentStateRank(code: SupplierInvoicePaymentStat
   return SUPPLIER_INVOICE_PAYMENT_STATES.indexOf(code)
 }
 
-/** Whether the proof (payment-facts.ts) can add anything to the invoice's state: it is paid, past due, in a file or being confirmed. */
+/**
+ * Whether an open bank row proposed as its payment, or a posted verifikat
+ * that books it, would make the invoice look paid: the states they take the
+ * place of (money owed, nothing the system follows itself or a payment file
+ * paying it, the attest not waiting).
+ */
+export function supplierInvoiceMayLookPaid(state: SupplierInvoicePaymentState): boolean {
+  // A payment file may still reach the bank: nothing guesses beside it.
+  if (state.channel === 'payment_file') return false
+  switch (state.code) {
+    case 'to_pay':
+    case 'partially_paid':
+    case 'overdue':
+      return true
+    case 'scheduled':
+      return state.channel === 'by_hand' || state.channel === 'auto_debit'
+    default:
+      return false
+  }
+}
+
+/**
+ * Whether the proof (payment-facts.ts) can add anything to the invoice's
+ * state: it is paid, it may look paid (a proposed bank row), past due (the
+ * accounts searched), in a file or being confirmed.
+ */
 export function supplierInvoicePaymentStateNeedsProof(
   invoice: SupplierInvoicePaymentStateFacts,
   today: string = todayIsoStockholm(),
 ): boolean {
   const state = supplierInvoicePaymentState(invoice, { today })
   if (!state) return false
-  if (state.code === 'paid') return true
-  if (state.code === 'overdue') return state.channel === null
+  if (state.code === 'paid' || supplierInvoiceMayLookPaid(state)) return true
   return state.code === 'awaiting_signature' && (state.channel === 'payment_file' || !paymentOrderWaitsFor(invoice.open_payment!.payment_order!))
 }

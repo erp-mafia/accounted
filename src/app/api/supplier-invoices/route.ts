@@ -14,6 +14,7 @@ import { readAttestHoldOrUnread } from '@/lib/supplier-invoices/attest-hold'
 import { isToPayInList, type ListTabInvoice } from '@/lib/supplier-invoices/list-tabs'
 import type { ListAttest, ListAttestRow } from '@/lib/supplier-invoices/list-attest'
 import { loadListAttest } from '@/lib/supplier-invoices/list-attest-read'
+import { scheduleOverdueSupplierPaymentCheck } from '@/lib/operations/supplier-invoice-payment-check'
 
 export const GET = withRouteContext(
   'supplier_invoice.list',
@@ -102,6 +103,11 @@ export const GET = withRouteContext(
       log.error('supplier_invoice list failed', error)
       return errorResponse(error, log, { requestId })
     }
+
+    // A few overdue invoices are looked for in the bank after this answer
+    // (lib/operations/supplier-invoice-payment-check.ts), bounded per company:
+    // a payment the bank feed never proposed is proposed as the list is read.
+    scheduleOverdueSupplierPaymentCheck(ctx)
 
     return NextResponse.json({ data })
   },

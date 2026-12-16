@@ -590,4 +590,74 @@ describe('gnubok_list_supplier_invoices: payment_state, in the words the app sho
       'si-paid': { state: 'paid', date: '2098-12-14', text: 'Betald 14 dec 2098' },
     })
   })
+
+  it('says an unpaid invoice looks paid when an open bank row is proposed as its payment, with the row and how sure', async () => {
+    // 999-0003 is a valid bankgiro (the giro reading checks it).
+    const supplier = { id: SUPPLIER_UUID, name: 'Office Depot AB', bankgiro: '999-0003', plusgiro: null }
+    const { supabase } = createRowsMockSupabase({
+      supplier_invoices: [
+        { ...invoiceRow({ id: 'si-late', status: 'overdue', invoice_date: '2020-01-01', due_date: '2020-01-31', supplier }), company_id: COMPANY },
+        { ...invoiceRow({ id: 'si-soon', status: 'approved', invoice_date: '2098-12-01', due_date: '2099-01-31', supplier }), company_id: COMPANY },
+      ],
+      open_bank_rows: [
+        { id: 'row-1', company_id: COMPANY, date: '2020-02-20', amount: -1250, currency: 'SEK', counterparty_account: '999-0003', potential_supplier_invoice_id: 'si-late' },
+        { id: 'row-2', company_id: COMPANY, date: '2098-12-20', amount: -1250, currency: 'SEK', counterparty_account: '999-0003', potential_supplier_invoice_id: 'si-soon' },
+      ],
+    })
+
+    const result = (await tool().execute({}, COMPANY, USER, supabase as never)) as ListResult
+
+    expect(Object.fromEntries(result.invoices.map((invoice) => [invoice.id, invoice.payment_state]))).toEqual({
+      'si-late': { state: 'looks_paid', date: '2020-02-20', text: 'Ser betald ut? 20 feb 2020 · Stark', bank_row: { transaction_id: 'row-1', evidence_level: 'stark' } },
+      // Before its due date too: a payment already gone is never one to pay.
+      'si-soon': { state: 'looks_paid', date: '2098-12-20', text: 'Ser betald ut? 20 dec 2098 · Stark', bank_row: { transaction_id: 'row-2', evidence_level: 'stark' } },
+    })
+  })
+
+  it('says an unpaid invoice looks booked when one posted verifikat already books its payment against leverantörsskulder', async () => {
+    const { supabase } = createRowsMockSupabase({
+      supplier_invoices: [{ ...invoiceRow({ id: 'si-booked', status: 'overdue', invoice_date: '2020-01-01', due_date: '2020-01-31', is_credit_note: false }), company_id: COMPANY }],
+      transactions: [{ id: 'row-9', company_id: COMPANY, date: '2020-02-10', amount: -1250, journal_entry_id: 'je-9' }],
+      journal_entries: [{ id: 'je-9', company_id: COMPANY, status: 'posted', voucher_series: 'A', voucher_number: 123 }],
+      journal_entry_lines: [
+        { id: 'l1', journal_entry_id: 'je-9', account_number: '2440', debit_amount: 1250, credit_amount: 0 },
+        { id: 'l2', journal_entry_id: 'je-9', account_number: '1930', debit_amount: 0, credit_amount: 1250 },
+      ],
+      supplier_invoice_payments: [],
+    })
+
+    const result = (await tool().execute({}, COMPANY, USER, supabase as never)) as ListResult
+
+    expect(result.invoices[0].payment_state).toEqual({
+      state: 'looks_booked',
+      date: '2020-02-10',
+      text: 'Betald enligt A123?',
+      verifikat: { journal_entry_id: 'je-9', voucher: 'A123' },
+    })
+  })
+
+  it('says no looks-paid guess for an invoice a payment provider holds, or whose attest could not be read', async () => {
+    const supplier = { id: SUPPLIER_UUID, name: 'Office Depot AB', bankgiro: '999-0003', plusgiro: null }
+    const rows = {
+      supplier_invoices: [
+        { ...invoiceRow({ id: 'si-provider', status: 'overdue', invoice_date: '2020-01-01', due_date: '2020-01-31', supplier }), company_id: COMPANY },
+      ],
+      open_bank_rows: [
+        { id: 'row-1', company_id: COMPANY, date: '2020-02-20', amount: -1250, currency: 'SEK', counterparty_account: '999-0003', potential_supplier_invoice_id: 'si-provider' },
+      ],
+    }
+    const held = createRowsMockSupabase({
+      ...rows,
+      supplier_invoice_provider_handoffs: [
+        { id: 'h-1', company_id: COMPANY, supplier_invoice_id: 'si-provider', connection_id: 'c-1', provider_name: 'Exempelbetal', status: 'sent', refusal: null, created_at: '2020-01-20T08:00:00Z' },
+      ],
+    })
+    const atProvider = (await tool().execute({}, COMPANY, USER, held.supabase as never)) as ListResult
+    expect(atProvider.invoices[0].payment_state).toEqual({ state: 'at_payment_provider', date: null, text: 'Hos betaltjänst' })
+
+    vi.mocked(readAttestHold).mockRejectedValue(new Error('statement timeout'))
+    const unread = createRowsMockSupabase(rows)
+    const result = (await tool().execute({}, COMPANY, USER, unread.supabase as never)) as ListResult
+    expect(result.invoices[0].payment_state).toMatchObject({ state: null })
+  })
 })

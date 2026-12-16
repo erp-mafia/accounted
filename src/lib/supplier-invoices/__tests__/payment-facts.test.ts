@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createRowsMockSupabase } from '@/tests/helpers'
+import { supplierInvoiceMatchLevel } from '@/lib/invoices/supplier-invoice-matching'
 import {
   accountsFollowedSince,
   loadSupplierInvoicePaymentFacts,
@@ -231,6 +232,103 @@ describe('ingen betalning hittad: said only where the accounts were searched', (
       accountsFollowedSince([{ id: 'a', ...followed }, { id: 'card', enabled: true, kind: 'card', bank_connection_id: null }], connections, first, TODAY)?.since,
     ).toBe('2026-01-01')
     expect(accountsFollowedSince([{ id: 'a', ...followed, enabled: false }], connections, first, TODAY)).toBeNull()
+  })
+})
+
+describe('a bank row that looks like the payment of an unpaid invoice', () => {
+  const rules = { evidenceLevel: supplierInvoiceMatchLevel }
+  // 999-0003 is a valid bankgiro (the giro reading checks it).
+  const supplier = { name: 'Exempelrör AB', bankgiro: '999-0003', plusgiro: null }
+  const late = (id: string, over: Row = {}) =>
+    invoice(id, { status: 'overdue', invoice_date: '2026-11-01', due_date: '2026-11-30', payment_reference: '4711', payee_bankgiro: null, payee_plusgiro: null, supplier, ...over })
+  const proposed = (id: string, invoiceId: string, over: Row = {}) =>
+    bankRow(id, { date: '2026-12-08', amount: -645, currency: 'SEK', reference: '4711', potential_supplier_invoice_id: invoiceId, ...over })
+  const looksPaid = async (tables: Record<string, Row[]>, withRules = true) => {
+    const { supabase } = createRowsMockSupabase(tables)
+    const facts = await loadSupplierInvoicePaymentFacts(supabase as never, COMPANY, ['a'], TODAY, withRules ? rules : null)
+    return facts.get('a')!.proof.looks_paid
+  }
+
+  it('names the one open row proposed as its payment, its day and how sure the matcher is', async () => {
+    expect(await looksPaid({ supplier_invoices: [late('a')], open_bank_rows: [proposed('r', 'a')] })).toEqual({
+      transaction_id: 'r',
+      date: '2026-12-08',
+      level: 'exakt',
+    })
+    // The giro and what is left, a month late: stark.
+    expect(
+      await looksPaid({ supplier_invoices: [late('a', { payment_reference: null })], open_bank_rows: [proposed('r', 'a', { reference: null, counterparty_account: '999-0003' })] }),
+    ).toMatchObject({ level: 'stark' })
+  })
+
+  it.each<[string, Record<string, Row[]>]>([
+    ['no row proposed', { supplier_invoices: [late('a')], open_bank_rows: [] }],
+    ['two rows proposed: which one is the person\'s call', { supplier_invoices: [late('a')], open_bank_rows: [proposed('r1', 'a'), proposed('r2', 'a')] }],
+    ['a part payment by the OCR', { supplier_invoices: [late('a')], open_bank_rows: [proposed('r', 'a', { amount: -300 })] }],
+    ['a row proposed for another invoice', { supplier_invoices: [late('a')], open_bank_rows: [proposed('r', 'b')] }],
+    ['a paid invoice', { supplier_invoices: [late('a', { status: 'paid', remaining_amount: 0 })], open_bank_rows: [proposed('r', 'a')] }],
+  ])('says nothing with %s', async (_name, tables) => {
+    expect((await looksPaid(tables)) ?? null).toBeNull()
+  })
+
+  it('names it before the due date too: a payment already gone must not read as one to pay', async () => {
+    expect(
+      await looksPaid({ supplier_invoices: [late('a', { status: 'approved', due_date: '2026-12-30' })], open_bank_rows: [proposed('r', 'a')] }),
+    ).toMatchObject({ transaction_id: 'r', level: 'exakt' })
+  })
+
+  it('says nothing without the matcher\'s rules', async () => {
+    expect(await looksPaid({ supplier_invoices: [late('a')], open_bank_rows: [proposed('r', 'a')] }, false)).toBeNull()
+  })
+})
+
+describe('a posted verifikat that already books the payment of an unpaid invoice', () => {
+  const late = (id: string, over: Row = {}) => invoice(id, { status: 'overdue', invoice_date: '2026-11-01', due_date: '2026-11-30', ...over })
+  // The bank row the verifikat books, and the verifikat: Dr leverantörsskulder, Cr the bank.
+  const tables = (over: Record<string, Row[]> = {}): Record<string, Row[]> => ({
+    supplier_invoices: [late('a')],
+    transactions: [bankRow('r', { date: '2026-12-02', amount: -645, journal_entry_id: 'je-9' })],
+    journal_entries: [{ id: 'je-9', company_id: COMPANY, status: 'posted', voucher_series: 'A', voucher_number: 123 }],
+    journal_entry_lines: [
+      { id: 'l1', journal_entry_id: 'je-9', account_number: '2440', debit_amount: 645, credit_amount: 0 },
+      { id: 'l2', journal_entry_id: 'je-9', account_number: '1930', debit_amount: 0, credit_amount: 645 },
+    ],
+    supplier_invoice_payments: [],
+    ...over,
+  })
+  const bookedOf = async (t: Record<string, Row[]>) => {
+    const { supabase } = createRowsMockSupabase(t)
+    return (await loadSupplierInvoicePaymentFacts(supabase as never, COMPANY, ['a'], TODAY)).get('a')!.proof.booked_payment ?? null
+  }
+
+  it('names the one verifikat that books a bank row of what is left against leverantörsskulder', async () => {
+    expect(await bookedOf(tables())).toEqual({ journal_entry_id: 'je-9', voucher_series: 'A', voucher_number: 123, date: '2026-12-02' })
+  })
+
+  it.each<[string, Record<string, Row[]>]>([
+    ['the bank row booked to a cost again (maybe twice)', {
+      journal_entry_lines: [
+        { id: 'l1', journal_entry_id: 'je-9', account_number: '6110', debit_amount: 645, credit_amount: 0 },
+        { id: 'l2', journal_entry_id: 'je-9', account_number: '1930', debit_amount: 0, credit_amount: 645 },
+      ],
+    }],
+    ['a verifikat linked to another invoice already', { supplier_invoice_payments: [{ id: 'p', company_id: COMPANY, journal_entry_id: 'je-9', supplier_invoice_id: 'b' }] }],
+    ['a bank row from before the invoice', { transactions: [bankRow('r', { date: '2026-10-20', amount: -645, journal_entry_id: 'je-9' })] }],
+    ['a reversed verifikat', { journal_entries: [{ id: 'je-9', company_id: COMPANY, status: 'reversed', voucher_series: 'A', voucher_number: 123 }] }],
+    ['another open invoice of the same amount it could pay', { supplier_invoices: [late('a'), late('b')] }],
+    ['two verifikat that each could be it', {
+      transactions: [bankRow('r', { date: '2026-12-02', amount: -645, journal_entry_id: 'je-9' }), bankRow('r2', { date: '2026-12-05', amount: -645, journal_entry_id: 'je-10' })],
+      journal_entries: [
+        { id: 'je-9', company_id: COMPANY, status: 'posted', voucher_series: 'A', voucher_number: 123 },
+        { id: 'je-10', company_id: COMPANY, status: 'posted', voucher_series: 'A', voucher_number: 124 },
+      ],
+      journal_entry_lines: [
+        { id: 'l1', journal_entry_id: 'je-9', account_number: '2440', debit_amount: 645, credit_amount: 0 },
+        { id: 'l3', journal_entry_id: 'je-10', account_number: '2440', debit_amount: 645, credit_amount: 0 },
+      ],
+    }],
+  ])('says nothing with %s', async (_name, over) => {
+    expect(await bookedOf(tables(over))).toBeNull()
   })
 })
 

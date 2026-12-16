@@ -10,6 +10,7 @@
  */
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { formatRowAmount } from '@/lib/utils'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import {
   supplierInvoicePaymentTone,
   type SupplierInvoicePaymentState,
@@ -129,6 +130,18 @@ export function supplierInvoicePaymentStateText(
       else if (state.channel === 'auto_debit') add(t('state_auto_debit_missed'))
       else if (state.channel === 'payment_file') add(t('state_in_payment_file'))
       else if (state.no_payment_found) add(t('state_no_payment_found'))
+      break
+    case 'looks_booked':
+      // The verifikat that booked it, its bank row's day, then the due date.
+      headline = t('state_looks_booked', { voucher: state.verifikat ? formatVoucher(state.verifikat) : '' })
+      if (state.date) add(t('state_looks_booked_row', { date: day(state.date) }))
+      addDue()
+      break
+    case 'looks_paid':
+      // The bank row's day and how sure, then that it is past due.
+      headline = t('state_looks_paid')
+      if (state.date && state.bank_row) add(t('state_looks_paid_row', { date: day(state.date), level: state.bank_row.level }))
+      addDue()
       break
     case 'nothing_to_pay':
       headline = t('state_nothing_to_pay')

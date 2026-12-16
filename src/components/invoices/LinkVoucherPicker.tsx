@@ -1,7 +1,7 @@
 'use client'
 
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -72,6 +72,12 @@ interface LinkVoucherPickerProps {
    * customer-invoice mode's wording: the data path is decided server-side.
    */
   accountingMethod?: 'accrual' | 'cash'
+  /**
+   * A verifikat to open with picked (a supplier invoice's "Betald enligt
+   * A123?"): its number is searched, at any date, and it is selected once it
+   * is listed. The person still presses Koppla.
+   */
+  preselect?: { journalEntryId: string; label: string } | null
 }
 
 function voucherLabel(c: VoucherCandidate): string {
@@ -94,6 +100,7 @@ export default function LinkVoucherPicker({
   onCancel,
   mode = 'customer_invoice',
   accountingMethod = 'accrual',
+  preselect = null,
 }: LinkVoucherPickerProps) {
   const { toast } = useToast()
   const t = useTranslations('invoice_link_voucher')
@@ -150,7 +157,7 @@ export default function LinkVoucherPicker({
   const [submitting, setSubmitting] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [amountText, setAmountText] = useState('')
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useState(preselect?.label ?? '')
   // A voucher named by its number that the suggestions do not hold: the
   // suggestions only search around the due date, and a konstaterad kundförlust
   // or a late payment is often booked long after it (crm#1434). The server
@@ -236,6 +243,19 @@ export default function LinkVoucherPicker({
     const extra = looked.filter((c) => !matches.some((m) => m.journal_entry_id === c.journal_entry_id))
     return [...matches, ...extra]
   }, [candidates, search, wanted, lookup, lookupKey])
+
+  // The verifikat the picker was opened with is picked once it is listed,
+  // as a click picks it (its amount filled in).
+  const preselected = useRef(false)
+  useEffect(() => {
+    if (!preselect || preselected.current) return
+    const listed = filtered.find((c) => c.journal_entry_id === preselect.journalEntryId)
+    if (listed) {
+      preselected.current = true
+      setSelectedId(listed.journal_entry_id)
+      setAmountText(formatAmountInput(defaultLinkAmount(listed)))
+    }
+  }, [filtered, preselect])
 
   const selected = useMemo(
     () => (selectedId ? filtered.find((c) => c.journal_entry_id === selectedId) ?? null : null),
