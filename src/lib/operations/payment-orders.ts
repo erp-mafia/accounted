@@ -1778,7 +1778,7 @@ export const paymentsUsage = defineOperation({
       'sent it to the provider, not the month it was drafted. included_payments is what the month includes (10 unless raised ' +
       'for the company) and cap_payments the hard stop: the same number, or a higher safety ceiling once billed_above_included ' +
       'is true and payments above what is included cost unit_price_ore each, billed in arrears. extra_offered says that charge ' +
-      'is on offer: a person opens it under Settings → Connections → Bank payments (Fler betalningar), at the price stated there; an agent cannot. subscription_required says ' +
+      'is on offer: a person opens it under Settings → Connections → Bank payments (Fler betalningar), at the price stated there; an agent cannot. byra_name is there when a byrå pays for the company, and then only the byrå\'s own people open it. subscription_required says ' +
       'it would be, but the company has no subscription of its own (a trial or a free period) and stops at what is included until a ' +
       'person starts one under Settings → Company → Subscription. subscription_starting says the company has one, started during the trial, and ' +
       'stops at what is included until its first charge at the end of the trial; nothing is to be started. remaining_payments is what the ' +
@@ -1832,6 +1832,7 @@ export const paymentsUsage = defineOperation({
     billed_above_included: z.boolean(),
     subscription_required: z.boolean(),
     subscription_starting: z.boolean(),
+    byra_name: z.string().optional(),
     unit_price_ore: z.number().int(),
     remaining_payments: z.number().int(),
     payments_waiting: z.number().int(),

@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { CheckIcon, ChevronDownIcon } from '@/components/icons'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -247,11 +248,13 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
   const [loadError, setLoadError] = useState<{ detail: string | null } | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [plan, setPlan] = useState<BillingPlan>('yearly')
-  const [tab, setTab] = useState<BillingTab>('plan')
+  // ?tab=usage opens Användning: the mails about a charge link there.
+  const openUsage = useSearchParams().get('tab') === 'usage'
+  const [tab, setTab] = useState<BillingTab>(openUsage ? 'usage' : 'plan')
   // The receipts panel mounts on first open and then stays mounted, so
   // switching back and forth does not refetch.
   const [receiptsOpened, setReceiptsOpened] = useState(false)
-  const [usageOpened, setUsageOpened] = useState(false)
+  const [usageOpened, setUsageOpened] = useState(openUsage)
   // A paying company sees its plan as one row; the two sales cards open
   // behind "Jämför planer".
   const [comparing, setComparing] = useState(false)

@@ -57,7 +57,7 @@ describe('saveBankAccountSelection and the bank accounts the plan includes', () 
 
   it('refuses before the save, with the sentence the picker shows', async () => {
     process.env.USAGE_BILLING_KINDS = 'bank_account'
-    const messageSv = 'De 2 kopplade bankkonton som ingår är använda. Fler kostar 20,00 kr st i månaden. En ägare eller administratör öppnar fler under Inställningar, Abonnemang, Användning.'
+    const messageSv = 'De 2 kopplade bankkonton som ingår är använda. Fler kostar 20,00 kr st i månaden. En ägare eller administratör kan slå på fler under Inställningar, Abonnemang, Användning.'
     gateMock.mockResolvedValue({ ok: false, code: 'USAGE_LIMIT_REACHED', details: { kind: 'bank_account', used: 2, included: 2, requested: 1 }, messageSv })
     const { rpc, supabase } = client()
 

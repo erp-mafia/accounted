@@ -31,6 +31,14 @@ function fakeService(tables: Record<string, Row[]>) {
         filters.push((row) => (row[column] ?? null) === value)
         return builder
       },
+      lt: (column: string, value: string) => {
+        filters.push((row) => Date.parse(String(row[column])) < Date.parse(value))
+        return builder
+      },
+      gt: (column: string, value: string) => {
+        filters.push((row) => row[column] != null && Date.parse(String(row[column])) > Date.parse(value))
+        return builder
+      },
       neq: (column: string, value: unknown) => {
         filters.push((row) => row[column] !== value)
         return builder
@@ -342,6 +350,33 @@ describe('closeUsagePeriod', () => {
 
       expect(result.billed).toEqual([{ companyId: 'c1', amountOre: 4800, invoiceId: null }])
       expect(upserts.filter((r) => r.status === 'billed').map((r) => r.kind)).toEqual(['bank_payment', 'bank_account'])
+    })
+  })
+
+  describe('a charge turned off', () => {
+    const turnedOff = (revoked_at: string, accepted_at = '2026-09-12T08:00:00Z') => ({ ...consent('bank_payment', 200), accepted_at, revoked_at })
+    const run = async (rows: Row[]) => {
+      counts({ bank_payment: { c1: 14 } })
+      const { service, upserts } = fakeService({ company_subscriptions: [monthly], usage_consents: rows })
+      await closeUsagePeriod(service, PERIOD, { stripe: fakeStripe().stripe, billed: BILLED, log })
+      return upserts.at(-1)
+    }
+
+    it('still bills what was used while it was on, also when it was turned off on the last day or before the run', async () => {
+      for (const at of ['2026-09-20T10:00:00Z', '2026-09-30T21:59:59Z', '2026-10-01T04:00:00Z']) {
+        expect(await run([turnedOff(at)])).toMatchObject({ status: 'billed', billable: 4, amount_ore: 800 })
+      }
+    })
+
+    it('bills nothing for a month after the one it was turned off in', async () => {
+      expect(await run([turnedOff('2026-08-31T20:00:00Z', '2026-08-01T08:00:00Z')])).toMatchObject({ status: 'preview', reason: 'no_consent' })
+    })
+
+    it('reads the latest of several in the month, whatever order they come in', async () => {
+      const older = { ...turnedOff('2026-09-10T08:00:00Z', '2026-09-02T08:00:00Z'), unit_price_ore: 100 }
+      for (const rows of [[older, consent('bank_payment', 200)], [consent('bank_payment', 200), older]]) {
+        expect(await run(rows)).toMatchObject({ status: 'billed', amount_ore: 800 })
+      }
     })
   })
 

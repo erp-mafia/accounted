@@ -59,7 +59,7 @@ describe('usageGateRefusal', () => {
       code: 'USAGE_LIMIT_REACHED',
       details: { kind: 'peppol_send', period: '2026-11', used: 10, included: 10, requested: 1, unit_price_ore: 200 },
       messageSv:
-        'Månadens 10 e-fakturor via Peppol som ingår är använda. Fler kostar 2,00 kr st. En ägare eller administratör öppnar fler under Inställningar, Abonnemang, Användning.',
+        'Månadens 10 e-fakturor via Peppol som ingår är använda. Fler kostar 2,00 kr st. En ägare eller administratör kan slå på fler under Inställningar, Abonnemang, Användning.',
     })
   })
 
@@ -154,7 +154,7 @@ describe('usageGateRefusal for signed documents, included once', () => {
       ok: false,
       code: 'USAGE_LIMIT_REACHED',
       details: { kind: 'signing', period: '2026-12', used: 3, included: 3, requested: 1, unit_price_ore: 1000 },
-      messageSv: 'De 3 signeringar som ingår är använda. Fler kostar 10,00 kr st. En ägare eller administratör öppnar fler under Inställningar, Abonnemang, Användning.',
+      messageSv: 'De 3 signeringar som ingår är använda. Fler kostar 10,00 kr st. En ägare eller administratör kan slå på fler under Inställningar, Abonnemang, Användning.',
     })
     expect(countMock).toHaveBeenCalledWith(expect.anything(), COMPANY, 'signing', '2026-12', { before: true })
   })
@@ -174,7 +174,7 @@ describe('usageGateRefusal for signed documents, included once', () => {
       code: 'USAGE_LIMIT_REACHED',
       details: { kind: 'signing', period: '2026-11', used: 0, waiting: 3, included: 3, requested: 1, unit_price_ore: 1000 },
       messageSv:
-        'De 3 signeringar som ingår är använda eller upptagna av 3 dokument som väntar på underskrift. Fler kostar 10,00 kr st. En ägare eller administratör öppnar fler under Inställningar, Abonnemang, Användning. Ett dokument som avböjs, avbryts eller går ut lämnar tillbaka sin plats.',
+        'De 3 signeringar som ingår är använda eller upptagna av 3 dokument som väntar på underskrift. Fler kostar 10,00 kr st. En ägare eller administratör kan slå på fler under Inställningar, Abonnemang, Användning. Ett dokument som avböjs, avbryts eller går ut lämnar tillbaka sin plats.',
     })
     expect(waitingMock).toHaveBeenCalledWith(expect.anything(), COMPANY, 'signing')
   })
@@ -221,7 +221,7 @@ describe('usageGateRefusal for Kivra', () => {
       ok: false,
       code: 'USAGE_LIMIT_REACHED',
       details: { kind: 'kivra_send', period: '2026-12', used: 0, included: 0, requested: 1, unit_price_ore: 300 },
-      messageSv: 'Utskick till Kivra kostar 3,00 kr st. En ägare eller administratör öppnar det under Inställningar, Abonnemang, Användning.',
+      messageSv: 'Utskick till Kivra kostar 3,00 kr st. En ägare eller administratör kan slå på det under Inställningar, Abonnemang, Användning.',
     })
   })
 
@@ -244,7 +244,7 @@ describe('usageGateRefusal for Kivra', () => {
       ok: false,
       code: 'USAGE_LIMIT_REACHED',
       details: { kind: 'kivra_send', period: '2026-11', used: 0, included: 0, requested: 1, unit_price_ore: 300 },
-      messageSv: 'Utskick till Kivra kostar 3,00 kr st. En ägare eller administratör öppnar det under Inställningar, Abonnemang, Användning.',
+      messageSv: 'Utskick till Kivra kostar 3,00 kr st. En ägare eller administratör kan slå på det under Inställningar, Abonnemang, Användning.',
     })
     const open = [{ company_id: COMPANY, kind: 'kivra_send', unit_price_ore: 300, included: 0, accepted_by: 'u1', accepted_at: '2026-11-28T08:00:00Z' }]
     expect(await usageGateRefusal(db(open, cancelled, comp), COMPANY, 'kivra_send', { env })).toBeNull()
@@ -278,7 +278,7 @@ describe('usageGateRefusal with an unanswered request', () => {
       ok: false,
       code: 'USAGE_LIMIT_REACHED',
       details: { kind: 'kivra_send', period: '2026-12', used: 0, included: 0, requested: 1, unit_price_ore: 300 },
-      messageSv: 'Utskick till Kivra kostar 3,00 kr st. En ägare eller administratör öppnar det under Inställningar, Abonnemang, Användning.',
+      messageSv: 'Utskick till Kivra kostar 3,00 kr st. En ägare eller administratör kan slå på det under Inställningar, Abonnemang, Användning.',
     })
     expect(mock.tables()).not.toContain('usage_requests')
   })
@@ -302,7 +302,7 @@ describe('usageLimitReachedMessage', () => {
     expect(
       usageLimitReachedMessage({ kind: 'signing', period: '2026-12', used: 2, waiting: 1, included: 3, requested: 1, unit_price_ore: 1000 }),
     ).toBe(
-      'De 3 signeringar som ingår är använda eller upptagna av 1 dokument som väntar på underskrift. Fler kostar 10,00 kr st. En ägare eller administratör öppnar fler under Inställningar, Abonnemang, Användning. Ett dokument som avböjs, avbryts eller går ut lämnar tillbaka sin plats.',
+      'De 3 signeringar som ingår är använda eller upptagna av 1 dokument som väntar på underskrift. Fler kostar 10,00 kr st. En ägare eller administratör kan slå på fler under Inställningar, Abonnemang, Användning. Ett dokument som avböjs, avbryts eller går ut lämnar tillbaka sin plats.',
     )
   })
 
@@ -311,19 +311,25 @@ describe('usageLimitReachedMessage', () => {
     for (const included of [0, 3]) {
       const message = usageLimitReachedMessage({ kind: 'kivra_send', period: '2026-12', used: included, included, requested: 1, unit_price_ore: 300 })
       expect(message).not.toMatch(/öppnar vi|Begär|Öppna /)
-      expect(message).toContain('En ägare eller administratör öppnar')
+      expect(message).toContain('En ägare eller administratör kan slå på')
     }
+  })
+
+  it('names the byrå instead when the byrå pays', () => {
+    expect(
+      usageLimitReachedMessage({ kind: 'signing', period: '2026-12', used: 3, included: 3, requested: 1, unit_price_ore: 1000, byra_name: 'Byrån AB' }),
+    ).toBe('De 3 signeringar som ingår är använda. Fler kostar 10,00 kr st. Byrån AB betalar och kan slå på fler under Inställningar, Abonnemang, Användning.')
   })
 
   it('names the units of each kind', () => {
     expect(
       usageLimitReachedMessage({ kind: 'bank_payment', period: '2026-11', used: 10, included: 10, requested: 2, unit_price_ore: 200 }),
-    ).toMatch(/^Månadens 10 bankbetalningar som ingår är använda\. Fler kostar 2,00 kr st\. En ägare eller administratör öppnar fler/)
+    ).toMatch(/^Månadens 10 bankbetalningar som ingår är använda\. Fler kostar 2,00 kr st\. En ägare eller administratör kan slå på fler/)
   })
 
   it('says a bank account costs per month, not per month used', () => {
     expect(usageLimitReachedMessage({ kind: 'bank_account', period: '2026-11', used: 2, included: 2, requested: 1, unit_price_ore: 2000 })).toBe(
-      'De 2 kopplade bankkonton som ingår är använda. Fler kostar 20,00 kr st i månaden. En ägare eller administratör öppnar fler under Inställningar, Abonnemang, Användning.',
+      'De 2 kopplade bankkonton som ingår är använda. Fler kostar 20,00 kr st i månaden. En ägare eller administratör kan slå på fler under Inställningar, Abonnemang, Användning.',
     )
   })
 })

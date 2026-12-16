@@ -4,6 +4,8 @@ import { createTableMockSupabase } from '@/tests/helpers'
 
 const mail = vi.hoisted(() => ({ isConfigured: vi.fn(), sendEmail: vi.fn() }))
 vi.mock('@/lib/email/service', () => ({ getEmailService: vi.fn().mockResolvedValue(mail) }))
+const chargeMails = vi.hoisted(() => ({ sendUsageChargeMail: vi.fn(), sendUsageChargeReceipt: vi.fn() }))
+vi.mock('@/lib/usage/charge-mails', () => chargeMails)
 
 import { allowanceExceededMessage, bankPaymentsAllowanceRefusal, requestMoreBankPayments, swedishMonthName } from '../allowance'
 import { createPayrollFakeDb } from '@/lib/salary/__tests__/payroll-fake-db'
@@ -96,7 +98,7 @@ describe('bankPaymentsAllowanceRefusal while extra payments are billed', () => {
       code: 'BANK_PAYMENTS_ALLOWANCE_EXCEEDED',
       details: { period: '2026-10', used: 10, included: 10, cap: 10, extra_offered: true, billed: false, subscription_required: false, subscription_starting: false, unit_price_ore: 200, remaining: 0, requested: 1 },
       messageSv:
-        'Ni har använt 10 av 10 betalningar som ingår i oktober. Fler kostar 2,00 kr st. Öppna fler under Inställningar, Kopplingar, Betalningar via banken.',
+        'Ni har använt 10 av 10 betalningar som ingår i oktober. Fler kostar 2,00 kr st. Slå på fler under Inställningar, Kopplingar, Betalningar via banken.',
     })
   })
 
@@ -156,7 +158,7 @@ describe('bankPaymentsAllowanceRefusal while extra payments are billed', () => {
     const refusal = await bankPaymentsAllowanceRefusal(closed.supabase as unknown as SupabaseClient, COMPANY, ['n1'], '2026-10')
     expect(refusal?.details).toMatchObject({ extra_offered: true, billed: false, subscription_required: false, subscription_starting: false })
     expect(refusal?.messageSv).toBe(
-      'Ni har använt 10 av 10 betalningar som ingår i oktober. Fler kostar 2,00 kr st. Öppna fler under Inställningar, Kopplingar, Betalningar via banken.',
+      'Ni har använt 10 av 10 betalningar som ingår i oktober. Fler kostar 2,00 kr st. Slå på fler under Inställningar, Kopplingar, Betalningar via banken.',
     )
   })
 
@@ -190,7 +192,7 @@ describe('requestMoreBankPayments', () => {
       { monthlyPaymentsWanted: 40, message: 'Vi betalar <många> leverantörer' },
       new Date('2026-10-14T10:00:00.000Z'),
     )
-    expect(result).toEqual({ ok: true, created: true, data: { request_id: 'r-1', created_at: '2026-10-14T10:00:00.000Z', opened: false } })
+    expect(result).toEqual({ ok: true, created: true, data: { request_id: 'r-1', created_at: '2026-10-14T10:00:00.000Z', opened: false, asked: 'support' } })
     expect(db.payloads('bank_payment_allowance_requests', 'insert')).toEqual([
       { company_id: COMPANY, requested_by: USER, monthly_payments_wanted: 40, message: 'Vi betalar <många> leverantörer' },
     ])
@@ -273,8 +275,8 @@ describe('requestMoreBankPayments for a company with a payer', () => {
     return createTableMockSupabase({
       // The month's sent orders, and the count of those waiting for a signature.
       payment_orders: (calls) => (calls.some((c) => c.method === 'eq' && c.args[0] === 'status') ? { count: 0 } : { data: sent(10) }),
-      // Read before (nothing open), closed and written, read again after (open).
-      usage_consents: [{ data: [] }, { data: null }, { data: null }, { data: [opened] }],
+      // Read before (nothing open), the day's count, closed and written, read again after (open).
+      usage_consents: [{ data: [] }, { count: 0 }, { data: null }, { data: null }, { data: [opened] }],
       bank_payment_allowance_requests: [{ data: null }, { data: { id: 'r-9', created_at: NOW.toISOString() } }],
       ...paying,
       ...overrides,
@@ -301,6 +303,7 @@ describe('requestMoreBankPayments for a company with a payer', () => {
     ])
     const notice = mail.sendEmail.mock.calls[0]![0] as { subject: string; text: string }
     expect(notice.subject).toContain('Fler betalningar öppnade')
+    expect(chargeMails.sendUsageChargeReceipt).toHaveBeenCalledWith(mock.supabase, expect.objectContaining({ userId: USER }), 'on', { kind: 'bank_payment', included: 10, unitPriceOre: 200 }, { kind: 'subscription' })
     expect(notice.text).toContain('Avgiften öppnades direkt: 2,00 kr st över 10 i månaden. Inget att göra.')
   })
 
@@ -316,6 +319,19 @@ describe('requestMoreBankPayments for a company with a payer', () => {
     // The open-request check that refuses an asking company is not on this path.
     expect(mock.findCalls('bank_payment_allowance_requests', 'gte')).toEqual([])
     expect(mock.findCalls('bank_payment_allowance_requests', 'is')).toContainEqual(['handled_at', null])
+  })
+
+  it('turns the charge on only so many times a day', async () => {
+    const mock = db({ usage_consents: [{ data: [] }, { count: 5 }] })
+    const result = await requestMoreBankPayments(
+      mock.supabase as unknown as SupabaseClient,
+      { companyId: COMPANY, userId: USER, email: null, log: log() },
+      { monthlyPaymentsWanted: null, message: null },
+      NOW,
+    )
+    expect(result).toMatchObject({ ok: false, code: 'RATE_LIMITED' })
+    expect(mock.payloads('usage_consents', 'insert')).toEqual([])
+    expect(mock.payloads('usage_consents', 'update')).toEqual([])
   })
 
   it('keeps the charge open when the notice to support cannot be sent', async () => {
@@ -345,6 +361,34 @@ describe('requestMoreBankPayments for a company with a payer', () => {
     expect(mail.sendEmail).not.toHaveBeenCalled()
   })
 
+  it('asks the byrå instead of opening when the byrå pays and the person is not one of its own', async () => {
+    chargeMails.sendUsageChargeMail.mockReset().mockResolvedValue(true)
+    const mock = db({
+      company_subscriptions: { data: null },
+      companies: { data: { name: 'Klient AB', org_number: null, team_id: 'team-1' } },
+      teams: { data: { name: 'Byrån AB', kind: 'byra' } },
+      capability_grants: { data: [{ expires_at: null }] },
+      company_members: { data: [{ user_id: 'boss', role: 'admin' }] },
+      profiles: { data: [{ id: 'boss', email: 'boss@byran.se', deleted_at: null }] },
+      team_members: [{ data: [] }, { data: [{ user_id: 'boss' }] }],
+      usage_consents: { data: [] },
+      bank_payment_allowance_requests: [{ data: [] }, { data: { id: 'r-b', created_at: NOW.toISOString() } }],
+    })
+    const result = await requestMoreBankPayments(
+      mock.supabase as unknown as SupabaseClient,
+      { companyId: COMPANY, userId: USER, email: null, log: log() },
+      { monthlyPaymentsWanted: null, message: null },
+      NOW,
+    )
+    expect(result).toEqual({ ok: true, created: true, data: { request_id: 'r-b', created_at: NOW.toISOString(), opened: false, asked: 'deciders' } })
+    expect(mock.payloads('usage_consents', 'insert')).toEqual([])
+    expect(chargeMails.sendUsageChargeMail).toHaveBeenCalledWith(
+      mock.supabase,
+      expect.objectContaining({ mail: 'ask', kind: 'bank_payment', recipients: [{ userId: 'boss', email: 'boss@byran.se' }] }),
+    )
+    expect(mail.sendEmail).not.toHaveBeenCalled()
+  })
+
   it('asks instead of opening for a company without a payer: nothing is opened and support is mailed', async () => {
     const mock = createTableMockSupabase({
       payment_orders: { data: sent(10) },
@@ -359,7 +403,7 @@ describe('requestMoreBankPayments for a company with a payer', () => {
       { monthlyPaymentsWanted: 30, message: null },
       NOW,
     )
-    expect(result).toEqual({ ok: true, created: true, data: { request_id: 'r-3', created_at: NOW.toISOString(), opened: false } })
+    expect(result).toEqual({ ok: true, created: true, data: { request_id: 'r-3', created_at: NOW.toISOString(), opened: false, asked: 'support' } })
     expect(mock.payloads('usage_consents', 'insert')).toEqual([])
     expect((mail.sendEmail.mock.calls[0]![0] as { text: string }).text).toContain('Höj taket i company_bank_payment_allowances')
   })

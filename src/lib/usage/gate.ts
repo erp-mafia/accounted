@@ -5,10 +5,11 @@
  * first in all, documents still out for signature holding their places), the
  * action is refused: with USAGE_SUBSCRIPTION_REQUIRED for
  * a company nobody pays for (paying.ts), USAGE_SUBSCRIPTION_STARTING for one
- * whose subscription waits for its first charge, else with USAGE_LIMIT_REACHED until
- * an owner or an admin of the company opens the charge at the stated price
- * (requests.ts writes the usage_consents row, consent.ts); after that it
- * goes ahead and costs the unit price. Only a company with a payer gets
+ * whose subscription waits for its first charge, else with
+ * USAGE_LIMIT_REACHED until an owner or an admin on the side that pays
+ * (openers.ts) opens the charge at the stated price (requests.ts writes the
+ * usage_consents row, consent.ts); after that it goes ahead and costs the
+ * unit price. Only a company with a payer gets
  * USAGE_LIMIT_REACHED, and such a company opens the charge itself, so the
  * refusal says who opens it and where, and never that a request waits. The
  * gate does not know who is asking (a member, an agent, an API key), so the
@@ -44,6 +45,8 @@ export interface UsageLimitDetails {
   unit_price_ore: number
   /** Documents out for signature holding places (counters.ts countCompanyWaitingUsage); present only when there are any. */
   waiting?: number
+  /** The byrå that pays for the company, when one does: its people open the charge (openers.ts). */
+  byra_name?: string
 }
 
 /**
@@ -73,8 +76,7 @@ function priceSentence(details: UsageLimitDetails): string {
 
 /**
  * With documents out for signature, the way back without paying, said at the
- * end of each refusal as the dialog says it (usage_limit.waiting): empty
- * without any.
+ * end of each refusal: empty without any.
  */
 function waitingSentence(details: UsageLimitDetails): string {
   return details.waiting ? ' Ett dokument som avböjs, avbryts eller går ut lämnar tillbaka sin plats.' : ''
@@ -82,13 +84,14 @@ function waitingSentence(details: UsageLimitDetails): string {
 
 /**
  * The Swedish refusal at the limit, with the numbers (thrown_message_sv on
- * the code). The company has a payer, so an owner or an admin there opens
- * the charge at the price just stated: the refusal says who and where, and
- * tells nobody else that they can.
+ * the code). The company has a payer, so an owner or an admin there, or the
+ * byrå that pays for it, opens the charge at the price just stated: the
+ * refusal says who and where, and tells nobody else that they can.
  */
 export function usageLimitReachedMessage(details: UsageLimitDetails): string {
-  const opens = details.included > 0 ? 'öppnar fler' : 'öppnar det'
-  return `${priceSentence(details)}. En ägare eller administratör ${opens} under Inställningar, Abonnemang, Användning.${waitingSentence(details)}`
+  const what = details.included > 0 ? 'fler' : 'det'
+  const who = details.byra_name ? `${details.byra_name} betalar och` : 'En ägare eller administratör'
+  return `${priceSentence(details)}. ${who} kan slå på ${what} under Inställningar, Abonnemang, Användning.${waitingSentence(details)}`
 }
 
 /** The refusal for a company nobody pays for. */
@@ -143,6 +146,7 @@ export async function usageGateRefusal(
     return { ok: false, code: 'USAGE_SUBSCRIPTION_REQUIRED', details: { ...details }, messageSv: usageSubscriptionRequiredMessage(details) }
   }
   if (consentCovers((await readOpenConsents(service, companyId)).get(kind), kind, unitPrice)) return null
+  if (payer.payer.kind === 'byra') details.byra_name = payer.payer.teamName
   return { ok: false, code: 'USAGE_LIMIT_REACHED', details: { ...details }, messageSv: usageLimitReachedMessage(details) }
 }
 
