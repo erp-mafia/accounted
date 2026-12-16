@@ -1,3 +1,5 @@
+import { BokioApiError } from '@/lib/providers/bokio/client'
+import { providerSupportsSie, fetchProviderSieFiles } from '../lib/sie-fetcher'
 import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest'
 import { createMockSupabase, createMockRequest, parseJsonResponse } from '@/tests/helpers'
 import type { ExtensionContext } from '@/lib/extensions/types'
@@ -41,12 +43,14 @@ vi.mock('../lib/provider-client', () => ({
 
 // Visma serves no SIE over the API, but keep the fetcher stubbed so no test
 // here can reach a provider over the network.
-vi.mock('../lib/sie-fetcher', () => ({
+vi.mock('../lib/sie-fetcher', async (importOriginal) => ({
   providerSupportsSie: vi.fn().mockReturnValue(false),
   fetchProviderSieFiles: vi.fn(),
   getAllowedFiscalYears: vi.fn().mockReturnValue([]),
   FiscalYearSelectionError: class FiscalYearSelectionError extends Error {},
-  MAX_SELECTED_FISCAL_YEARS: 6,
+  MAX_SELECTED_FISCAL_YEARS: 32,
+  // The real classification: the preview's sieError is what the wizard reads.
+  classifySieFetchFailure: (await importOriginal<typeof import('../lib/sie-fetcher')>()).classifySieFetchFailure,
 }))
 
 vi.mock('@/lib/supabase/server', () => ({
@@ -122,5 +126,142 @@ describe('GET /preview: company-info failures', () => {
 
     expect(status).toBe(200)
     expect(body.companyInfo).toBeNull()
+  })
+})
+
+describe('GET /preview: Bokio SIE permissions', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ;(getConsent as Mock).mockResolvedValue({ id: 'consent-1', status: 1, provider: 'bokio' })
+    ;(resolveConsent as Mock).mockResolvedValue({ consent: { provider: 'bokio' }, accessToken: 'tok', providerCompanyId: 'company-1' })
+    ;(fetchCompanyInfoDirect as Mock).mockResolvedValue(null)
+    ;(providerSupportsSie as Mock).mockReturnValue(true)
+  })
+
+  it('keeps the preview when every export is forbidden, with the refusal in sieError', async () => {
+    // A token without the SIE scopes still syncs customers, suppliers,
+    // invoices and underlag ("Synka igen"): the refusal is named in the
+    // answer (SieFetchErrorNotice shows the Bokio scope message) instead of
+    // refusing the whole preview.
+    // The company card answered on this token, so the 403 is the missing scope.
+    ;(fetchCompanyInfoDirect as Mock).mockResolvedValue({ name: 'Bolaget AB', orgNumber: '556677-8899' })
+    ;(fetchProviderSieFiles as Mock).mockRejectedValue(new BokioApiError('Forbidden', 403))
+    const response = await previewHandler(previewRequest(), buildCtx())
+    const { status, body } = await parseJsonResponse<{ sieAvailable: boolean; sieError: { code: string; reason?: string } | null }>(response)
+    expect(status).toBe(200)
+    expect(body.sieAvailable).toBe(false)
+    expect(body.sieError).toMatchObject({ code: 'PROVIDER_RESOURCE_FORBIDDEN' })
+  })
+
+  it('keeps transient export failures soft', async () => {
+    ;(fetchProviderSieFiles as Mock).mockRejectedValue(new BokioApiError('Unavailable', 503))
+    expect((await previewHandler(previewRequest(), buildCtx())).status).toBe(200)
+  })
+
+  it('still offers the year picker when the default years pass the byte limit', async () => {
+    const sourceYears = [2019, 2020, 2021].map((year) => ({ year, fromDate: `${year}-01-01`, toDate: `${year}-12-31`, inDefaultSelection: false }))
+    ;(fetchProviderSieFiles as Mock).mockResolvedValue({ files: [], sourceYears, failedYears: [], omittedYears: [], byteLimited: true })
+    const response = await previewHandler(previewRequest(), buildCtx())
+    const { status, body } = await parseJsonResponse<{ sieAvailable: boolean; sieTooLarge: boolean; sourceYears: unknown[] }>(response)
+    expect(status).toBe(200)
+    expect(body).toMatchObject({ sieAvailable: true, sieTooLarge: true })
+    expect(body.sourceYears).toHaveLength(3)
+    expect((fetchProviderSieFiles as Mock).mock.calls[0][3]).toEqual({ stopAtByteLimit: true, skipYears: [] })
+  })
+})
+
+describe('GET /preview: a slow default batch', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ;(getConsent as Mock).mockResolvedValue({ id: 'consent-1', status: 1, provider: 'bokio' })
+    ;(resolveConsent as Mock).mockResolvedValue({ consent: { provider: 'bokio' }, accessToken: 'tok', providerCompanyId: 'company-1' })
+    ;(fetchCompanyInfoDirect as Mock).mockResolvedValue(null)
+    ;(providerSupportsSie as Mock).mockReturnValue(true)
+  })
+
+  it('answers 200 with the year picker and sieTooLarge when the exports ran out of time', async () => {
+    ;(fetchProviderSieFiles as Mock).mockResolvedValue({
+      files: [], availableYears: [2025, 2026], failedYears: [], omittedYears: [], timeLimited: true,
+      sourceYears: [{ year: 2025, fromDate: null, toDate: null, inDefaultSelection: false }, { year: 2026, fromDate: null, toDate: null, inDefaultSelection: false }],
+    })
+    const { status, body } = await parseJsonResponse<{ sieTooLarge: boolean; sourceYears: unknown[] }>(await previewHandler(previewRequest(), buildCtx()))
+    expect(status).toBe(200)
+    expect(body.sieTooLarge).toBe(true)
+    expect(body.sourceYears).toHaveLength(2)
+  })
+})
+
+describe('GET /sie-data: Bokio SIE permissions', () => {
+  const handler = (arcimMigrationExtension.apiRoutes ?? []).find(
+    (route) => route.method === 'GET' && route.path === '/sie-data',
+  )!.handler as RouteHandler
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ;(resolveConsent as Mock).mockResolvedValue({ consent: { provider: 'bokio' }, accessToken: 'tok', providerCompanyId: 'company-1' })
+    ;(providerSupportsSie as Mock).mockReturnValue(true)
+  })
+
+  it('returns the same permission error as preview, not an expired-auth error', async () => {
+    ;(fetchProviderSieFiles as Mock).mockRejectedValue(new BokioApiError('Forbidden', 403))
+    const request = createMockRequest('http://localhost/api/extensions/ext/arcim-migration/sie-data', {
+      searchParams: { consentId: 'consent-1' },
+    })
+    const response = await handler(request, buildCtx())
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; message_en: string } }>(response)
+    expect(status).toBe(403)
+    expect(body.error.code).toBe('PROVIDER_RESOURCE_FORBIDDEN')
+    expect(body.error.message).toContain('sie:read')
+    expect(body.error.message).toContain('fiscal-years:read')
+    expect(body.error.message_en).toContain('sie:read')
+    expect(body.error.message_en).toContain('fiscal-years:read')
+  })
+
+  it('names the default years it fetched, or that the source has none', async () => {
+    const request = () => createMockRequest('http://localhost/api/extensions/ext/arcim-migration/sie-data', { searchParams: { consentId: 'consent-1' } })
+    ;(fetchProviderSieFiles as Mock).mockResolvedValue({ files: [], availableYears: [2020], sourceYears: [], omittedYears: [], failedYears: [] })
+    let { body } = await parseJsonResponse<{ error: { code: string; message: string; message_en: string } }>(await handler(request(), buildCtx()))
+    expect(body.error.code).toBe('PROVIDER_SIE_NO_YEARS')
+    expect(body.error.message_en).toBe('No fiscal years available for 2020.')
+    ;(fetchProviderSieFiles as Mock).mockResolvedValue({ files: [], availableYears: [], sourceYears: [], omittedYears: [], failedYears: [] })
+    ;({ body } = await parseJsonResponse<{ error: { code: string; message: string; message_en: string } }>(await handler(request(), buildCtx())))
+    expect(body.error.message_en).toBe('The provider has no fiscal years.')
+  })
+
+  it('answers expired authentication when every selected export refused the token', async () => {
+    ;(fetchProviderSieFiles as Mock).mockResolvedValue({
+      files: [], availableYears: [2025, 2026], sourceYears: [], omittedYears: [],
+      failedYears: [2025, 2026].map((year) => ({ year, error: 'Unauthorized', code: 'PROVIDER_AUTH_EXPIRED' })),
+    })
+    const request = createMockRequest('http://localhost/api/extensions/ext/arcim-migration/sie-data', {
+      searchParams: { consentId: 'consent-1' },
+    })
+    const { body } = await parseJsonResponse<{ error: { code: string } }>(await handler(request, buildCtx()))
+    expect(body.error.code).toBe('PROVIDER_AUTH_EXPIRED')
+  })
+
+  it('keeps no-years when the exports failed for another reason', async () => {
+    ;(fetchProviderSieFiles as Mock).mockResolvedValue({
+      files: [], availableYears: [2025, 2026], sourceYears: [], omittedYears: [],
+      failedYears: [
+        { year: 2025, error: 'Unauthorized', code: 'PROVIDER_AUTH_EXPIRED' },
+        { year: 2026, error: 'Unavailable', code: 'PROVIDER_SIE_FETCH_FAILED' },
+      ],
+    })
+    const request = createMockRequest('http://localhost/api/extensions/ext/arcim-migration/sie-data', {
+      searchParams: { consentId: 'consent-1' },
+    })
+    const { body } = await parseJsonResponse<{ error: { code: string } }>(await handler(request, buildCtx()))
+    expect(body.error.code).toBe('PROVIDER_SIE_NO_YEARS')
+  })
+
+  it('still treats an invalid token as expired authentication', async () => {
+    ;(fetchProviderSieFiles as Mock).mockRejectedValue(new BokioApiError('Unauthorized', 401))
+    const request = createMockRequest('http://localhost/api/extensions/ext/arcim-migration/sie-data', {
+      searchParams: { consentId: 'consent-1' },
+    })
+    const response = await handler(request, buildCtx())
+    const { body } = await parseJsonResponse<{ error: { code: string } }>(response)
+    expect(body.error.code).toBe('PROVIDER_AUTH_EXPIRED')
   })
 })
