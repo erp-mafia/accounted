@@ -10,6 +10,8 @@ import { parseReportDateRange, type DateRange } from '@/lib/reports/date-range'
  * window's debit and credit, the closing balance and the line count, with
  * every line when the ledger is small (lines_included). A larger ledger
  * reads each account's lines from ../lines, a page at a time.
+ * include_inactive=true also lists the fiscal year's accounts that have no
+ * balance and no lines in the window.
  */
 export const GET = withRouteContext(
   'report.general_ledger.accounts',
@@ -52,6 +54,7 @@ export const GET = withRouteContext(
         dimensions: dimFilter.dimensions,
         fromDate: range.fromDate,
         toDate: range.toDate,
+        ...(searchParams.get('include_inactive') === 'true' ? { includeInactive: true } : {}),
       })
       return NextResponse.json({ data })
     } catch (err) {
