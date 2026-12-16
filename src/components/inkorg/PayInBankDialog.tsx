@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { CheckIcon, Square2StackIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -9,6 +9,8 @@ import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { copyToClipboard } from '@/lib/browser/copy-to-clipboard'
 import { payInBankDetails, plainAmount, type PayInBankDetails, type PayInBankInvoice } from '@/lib/inkorg/pay-in-bank'
+import { isPastDue, todayIsoStockholm } from '@/lib/dates/iso'
+import { shortDate } from '@/lib/inkorg/dates'
 import { formatDate } from '@/lib/utils'
 
 /** The invoice just registered from an inbox item; its id when the registration answered one. */
@@ -20,7 +22,7 @@ export interface PayInBankTarget {
 type Load =
   | { status: 'loading' }
   | { status: 'failed'; supplierInvoiceId: string | null }
-  | { status: 'ready'; supplierInvoiceId: string; details: PayInBankDetails }
+  | { status: 'ready'; supplierInvoiceId: string; details: PayInBankDetails; marked: boolean }
 
 async function readJson<T>(url: string): Promise<T> {
   const res = await fetch(url)
@@ -29,16 +31,39 @@ async function readJson<T>(url: string): Promise<T> {
 }
 
 /**
+ * The answer itself, kept on the invoice: the same "Jag betalar i banken" tick
+ * as on the invoice's own page (POST /api/supplier-invoices/:id/bank-entered),
+ * so it leaves Att betala until its due date and reads "Betalas 20 dec, du
+ * betalar i banken". False when the server takes no tick (the invoice waits
+ * for its attest, or is paid meanwhile) or could not be reached: the invoice
+ * then stays among what is to be paid, and the panel says nothing of it.
+ */
+async function markPaidInBank(supplierInvoiceId: string): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/supplier-invoices/${supplierInvoiceId}/bank-entered`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entered: true }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+/**
  * "Jag betalar i banken", after the registration: what to type in the bank's
  * app, read off the invoice as it was registered, each with a copy button.
  * A changed or new account on the invoice is never handed over to copy while
- * it waits for a person; the line sends them to the invoice instead.
+ * it waits for a person; the line sends them to the invoice instead, and the
+ * invoice is not marked as being paid.
  *
  * Lives on the page, not in the focus stage: the registered item leaves the
  * queue (and its stage) while this is still open.
  */
 export function PayInBankDialog({ target, onClose }: { target: PayInBankTarget | null; onClose: () => void }) {
   const t = useTranslations('inkorg')
+  const locale = useLocale()
   // Keyed by the target, so a new one reads as loading without a reset in the effect.
   const [answer, setAnswer] = useState<{ target: PayInBankTarget; load: Load } | null>(null)
   const load: Load = answer && answer.target === target ? answer.load : { status: 'loading' }
@@ -61,7 +86,9 @@ export function PayInBankDialog({ target, onClose }: { target: PayInBankTarget |
           readJson<PayInBankInvoice>(`/api/supplier-invoices/${invoiceId}`),
           readJson<{ hold: string | null }>(`/api/supplier-invoices/${invoiceId}/payee`),
         ])
-        setLoad({ status: 'ready', supplierInvoiceId: invoiceId, details: payInBankDetails(invoice, payee) })
+        const details = payInBankDetails(invoice, payee)
+        const marked = !details.held && !details.settled && (await markPaidInBank(invoiceId))
+        setLoad({ status: 'ready', supplierInvoiceId: invoiceId, details, marked })
       } catch {
         setLoad({ status: 'failed', supplierInvoiceId: invoiceId })
       }
@@ -128,7 +155,14 @@ export function PayInBankDialog({ target, onClose }: { target: PayInBankTarget |
           </dl>
         )}
 
-        {details && !details.settled && <p className="text-xs text-muted-foreground">{t('pay_after')}</p>}
+        {details && !details.settled && (
+          <p className="text-xs text-muted-foreground">
+            {/* The tick covers the invoice until its due date; past it the invoice is among what is to be paid. */}
+            {load.status === 'ready' && load.marked && details.dueDate && !isPastDue(details.dueDate, todayIsoStockholm())
+              ? t('pay_after_marked', { date: shortDate(details.dueDate, locale).replace('.', '') })
+              : t('pay_after')}
+          </p>
+        )}
 
         <DialogFooter>
           <Button onClick={onClose}>{t('done')}</Button>

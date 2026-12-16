@@ -16,10 +16,13 @@ import {
 export function StageSteps({
   stages,
   current,
+  currentLabel,
   dateOf,
 }: {
   stages: readonly SupplierInvoiceLadderStage[]
   current: SupplierInvoiceStage
+  /** What the current stage is called when the page knows it better than its name ("Betalas 20 dec"); it carries its own day. */
+  currentLabel?: string
   /** The date a done or current stage happened, or null when there is none. */
   dateOf: (stage: SupplierInvoiceLadderStage) => string | null
 }) {
@@ -30,7 +33,8 @@ export function StageSteps({
       {stages.map((s) => {
         const i = stageIndex(s)
         const state: 'done' | 'now' | 'todo' = idx < 0 ? 'todo' : i < idx ? 'done' : i === idx ? 'now' : 'todo'
-        const date = state === 'todo' ? null : dateOf(s)
+        const label = state === 'now' ? currentLabel : undefined
+        const date = state === 'todo' || label ? null : dateOf(s)
         return (
           <div
             key={s}
@@ -45,7 +49,7 @@ export function StageSteps({
                 state === 'done' ? 'text-success' : state === 'now' ? 'text-foreground' : 'text-muted-foreground',
               )}
             >
-              {t(`stage_${s}`)}
+              {label ?? t(`stage_${s}`)}
             </span>
             {date && <span className="min-w-0 truncate text-xs tabular-nums text-foreground/80">{date}</span>}
           </div>

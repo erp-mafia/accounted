@@ -31,7 +31,9 @@ import { PICKER_LIMIT, loadOpenInvoicesForMatch } from '@/lib/invoices/open-invo
 import { invoiceStatusDisplay } from '@/lib/invoices/status-display'
 import { invoiceNumberOf } from '@/lib/invoices/display'
 import { effectiveInvoiceStatus } from '@/lib/invoices/overdue'
-import { supplierInvoiceStatusDisplay } from '@/lib/supplier-invoices/status-display'
+import { PaymentStateLabel } from '@/components/supplier-invoices/PaymentStateLabel'
+import { useSupplierInvoicePaymentFacts } from '@/components/supplier-invoices/use-payment-facts'
+import { supplierInvoicePaymentState } from '@/lib/supplier-invoices/payment-state'
 import { statusChipTextClass } from '@/lib/status-display'
 import { planPickedAllocations } from '@/lib/transactions/split-match'
 import type { BatchAllocationPrefill } from '@/lib/transactions/parts-read'
@@ -93,7 +95,6 @@ export default function InvoicePicker(props: InvoicePickerProps) {
   const t = useTranslations('tx_invoice_picker')
   const tCommon = useTranslations('common')
   const tInvoices = useTranslations('invoices')
-  const tSupplierInvoices = useTranslations('supplier_invoices')
   const { company } = useCompany()
   const supabase = useMemo(() => createClient(), [])
   // Rows for the applied search term (the newest open invoices without one).
@@ -207,6 +208,12 @@ export default function InvoicePicker(props: InvoicePickerProps) {
         },
       ),
     [invoices, pickedInvoices, transaction.amount, transaction.currency, transaction.amount_sek],
+  )
+
+  // What covers each supplier invoice and whether the attest holds it: the
+  // picker reads the invoice rows alone, so the rest comes by id.
+  const paymentFacts = useSupplierInvoicePaymentFacts(
+    isSupplier ? invoices.map((row) => ({ id: row.id, version: row.updated_at })) : [],
   )
 
   const invoicePlan = useMemo(
@@ -421,13 +428,16 @@ export default function InvoicePicker(props: InvoicePickerProps) {
           // mark exceptions). It is what explains why a row is or is
           // not ranked as close.
           const foreignCurrency = proximity.basis !== 'same_currency'
-          // The invoice's own status (lib/invoices/status-display.ts or
-          // lib/supplier-invoices/status-display.ts), shown only when it
-          // deviates; the tone follows its chip.
-          // A customer invoice past its due date reads overdue (lib/invoices/overdue.ts).
-          const statusDisplay = isSupplier
-            ? supplierInvoiceStatusDisplay(invoice.status)
-            : invoiceStatusDisplay(effectiveInvoiceStatus(invoice as OpenInvoice))
+          // A supplier invoice's payment state, as its list shows it
+          // (lib/supplier-invoices/payment-state.ts); a customer invoice's
+          // status, past its due date read as overdue (lib/invoices/overdue.ts).
+          // Either only when it deviates: an invoice simply to be paid is
+          // what the picker lists.
+          const facts = paymentFacts[invoice.id]
+          const paymentState = isSupplier
+            ? supplierInvoicePaymentState({ ...(invoice as OpenSupplierInvoice), ...facts }, { proof: facts?.proof })
+            : null
+          const statusDisplay = isSupplier ? null : invoiceStatusDisplay(effectiveInvoiceStatus(invoice as OpenInvoice))
 
           // Only invoices in the row's own currency are ticked into one
           // payment: a foreign invoice's share is the SEK the bank took, which
@@ -446,9 +456,12 @@ export default function InvoicePicker(props: InvoicePickerProps) {
                   <span className="font-medium text-sm">
                     {rowNumber(invoice) ?? t('no_number')}
                   </span>
+                  {paymentState && paymentState.code !== 'to_pay' && (
+                    <PaymentStateLabel state={paymentState} status={invoice.status} layout="headline" className="text-xs" />
+                  )}
                   {statusDisplay?.chip && (
                     <span className={cn('text-xs', statusChipTextClass(statusDisplay.chip))}>
-                      {isSupplier ? tSupplierInvoices(statusDisplay.labelKey) : tInvoices(statusDisplay.labelKey)}
+                      {tInvoices(statusDisplay.labelKey)}
                     </span>
                   )}
                   {foreignCurrency && (

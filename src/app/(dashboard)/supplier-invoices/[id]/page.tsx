@@ -42,8 +42,10 @@ import { AccountNumber } from '@/components/ui/account-number'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import dynamic from 'next/dynamic'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
-import { supplierInvoiceStatusDisplay } from '@/lib/supplier-invoices/status-display'
-import type { StatusChip } from '@/lib/status-display'
+import { PaymentStateDetails, PaymentStateLabel } from '@/components/supplier-invoices/PaymentStateLabel'
+import { useSupplierInvoicePaymentFacts } from '@/components/supplier-invoices/use-payment-facts'
+import { supplierInvoicePaymentState } from '@/lib/supplier-invoices/payment-state'
+import { supplierInvoicePaymentStateText } from '@/lib/supplier-invoices/payment-state-text'
 const PaymentFileDialog = dynamic(() => import('@/components/supplier-invoices/PaymentFileDialog'), { ssr: false })
 const CreditSetoffDialog = dynamic(() => import('@/components/supplier-invoices/CreditSetoffDialog').then((m) => m.CreditSetoffDialog), { ssr: false })
 const ProviderHandoffDialog = dynamic(() => import('@/components/supplier-invoices/ProviderHandoffDialog'), { ssr: false })
@@ -72,11 +74,11 @@ import { resolveInitialMode } from '@/lib/ui-state/client'
 import {
   takesNoNewPayment,
   openPaymentMarker,
+  SETTLED_SUPPLIER_INVOICE_STATUSES,
   stagesFor,
   type InvoiceLifecycle,
   type SupplierInvoiceLadderStage,
 } from '@/lib/supplier-invoices/stages'
-import { paymentOrderWaitsFor } from '@/lib/payments/orders/status'
 import { formatCurrency } from '@/lib/utils'
 import { supplierInvoiceDisplayFigures } from '@/lib/bookkeeping/supplier-invoice-display-figures'
 import {
@@ -252,7 +254,7 @@ export default function SupplierInvoiceDetailPage() {
   // The invoice's place on the flow (UI v2 PR 6), derived server-side.
   const routeParams = useParams()
   const invoiceIdParam = typeof routeParams.id === 'string' ? routeParams.id : ''
-  const { data: lifecycle, mutate: mutateLifecycle } = useSWR<InvoiceLifecycle | null>(
+  const { data: lifecycle, mutate: mutateLifecycle, isLoading: lifecycleLoading } = useSWR<InvoiceLifecycle | null>(
     invoiceIdParam ? `/api/supplier-invoices/lifecycle?ids=${invoiceIdParam}` : null,
     async (url: string) => {
       const res = await fetch(url)
@@ -315,6 +317,14 @@ export default function SupplierInvoiceDetailPage() {
   // the invoice already on screen stays, with one line above it.
   const [loadError, setLoadError] = useState<{ kind: 'not_found' } | { kind: 'failed'; description: string } | null>(
     null,
+  )
+  // What the invoice row cannot say about its payment: the account that paid
+  // it, or that the accounts were searched (lib/supplier-invoices/payment-facts.ts).
+  // Read again when the invoice, or what covers it, has changed.
+  const paymentFacts = useSupplierInvoicePaymentFacts(
+    invoice
+      ? [{ id: invoice.id, version: [invoice.updated_at, lifecycle?.batch?.id, lifecycle?.payment_order?.status].filter(Boolean).join(' ') }]
+      : [],
   )
   // The rows' periodisering schedules, for "Ändra periodisering".
   const accrualSchedules = useInvoiceAccrualSchedules(
@@ -888,25 +898,25 @@ export default function SupplierInvoiceDetailPage() {
         ? t('title_self_billed', { number: docNumber })
         : t('title_invoice', { number: docNumber })
 
-  // One status element, the same as the list row and the supplier page
-  // (lib/supplier-invoices/status-display.ts): approved and paid render as
-  // muted text, everything that deviates gets a chip.
   const attests = companyAttestsSupplierInvoices(companySettings?.accounting_method, attestPolicyOn)
-  const statusDisplay = supplierInvoiceStatusDisplay(invoice.status, { attests })
-  const status: { label: string; exception: boolean; variant?: StatusChip } =
-    invoice.status === 'paid' && invoice.paid_at
-      ? { label: tList('status_paid_date', { date: formatDate(invoice.paid_at) }), exception: false }
-      : !statusDisplay
-        ? { label: invoice.status, exception: true, variant: 'secondary' }
-        : {
-            label: tList(statusDisplay.labelKey),
-            exception: statusDisplay.chip !== null,
-            variant: statusDisplay.chip ?? undefined,
-          }
 
-  // The list row's marker, from the same derivation: a payment instruction
-  // already covers the invoice. It links to where that payment is followed.
+  // What already covers the invoice, from the list's own derivation: while a
+  // bank payment is open, paying is never the next step (crm#1243).
   const openPayment = openPaymentMarker({ ...invoice, open_payment: lifecycle ?? null })
+  // Paid or not, in the words every surface uses
+  // (lib/supplier-invoices/payment-state.ts). Undefined until what covers an
+  // open invoice is read: "Att betala" must not flash over a payment on its way.
+  const waitsForAttest = (invoice as SupplierInvoice & { waits_for_attest?: boolean | null }).waits_for_attest
+  const paymentState =
+    lifecycleLoading && !SETTLED_SUPPLIER_INVOICE_STATUSES.has(invoice.status)
+      ? undefined
+      : supplierInvoicePaymentState(
+          { ...invoice, open_payment: lifecycle ?? null, waits_for_attest: waitsForAttest },
+          { proof: paymentFacts[invoice.id]?.proof },
+        )
+  const stateText = paymentState
+    ? supplierInvoicePaymentStateText(tList, paymentState, { locale, currency: invoice.currency })
+    : null
 
   // Attest keys off approved_at, not the status: the overdue cron flips
   // unbooked invoices to 'overdue' just by aging, and gating on 'registered'
@@ -938,7 +948,8 @@ export default function SupplierInvoiceDetailPage() {
         return opened ? formatDate(opened) : null
       }
       case 'paid': {
-        const paid = invoice.paid_at ?? lifecycle?.paid?.date
+        // The day the state in the header names.
+        const paid = paymentState?.date ?? lifecycle?.paid?.date
         return paid ? formatDate(paid) : null
       }
       case 'reconciled':
@@ -971,7 +982,6 @@ export default function SupplierInvoiceDetailPage() {
   // needs no bank connection. Only once the lifecycle, the bank-details hold
   // and the attest hold are read (a failed read offers no code) and nothing
   // else pays the invoice (no payment file, no bank payment).
-  const waitsForAttest = (invoice as SupplierInvoice & { waits_for_attest?: boolean | null }).waits_for_attest
   const bankAppQr =
     lifecycle != null && !lifecycle.batch && !lifecycle.payment_order && !lifecycle.provider_handoff && payeeView && !payeeViewError &&
     typeof waitsForAttest === 'boolean'
@@ -1082,10 +1092,8 @@ export default function SupplierInvoiceDetailPage() {
 
   const statusChips = (
     <>
-      {status.exception ? (
-        <Badge variant={status.variant}>{status.label}</Badge>
-      ) : (
-        <span className="text-sm text-muted-foreground">{status.label}</span>
+      {paymentState !== undefined && (
+        <PaymentStateLabel state={paymentState} status={invoice.status} currency={invoice.currency} layout="headline" className="text-sm" />
       )}
       {items.some(itemHasAccrual) && (
         <Badge variant="outline" className="gap-1">
@@ -1117,6 +1125,7 @@ export default function SupplierInvoiceDetailPage() {
           </HelpPopover>
         }
         status={statusChips}
+        facts={stateText && stateText.details.length > 0 ? <PaymentStateDetails details={stateText.details} /> : undefined}
         actions={<>
           <DetailPager
             contextKey={listContextKey('supplier-invoices', company?.id)}
@@ -1273,6 +1282,8 @@ export default function SupplierInvoiceDetailPage() {
         <StageSteps
           stages={stagesFor(companySettings?.accounting_method, attestPolicyOn)}
           current={lifecycle.stage}
+          // The step says what the payment waits for, as the header does.
+          currentLabel={lifecycle.stage === 'in_file' ? stateText?.headline : undefined}
           dateOf={stageDate}
         />
       )}
@@ -1524,10 +1535,14 @@ export default function SupplierInvoiceDetailPage() {
             {lifecycle?.payment_order && (
               <DefRow label={t('bank_payment_label')}>
                 <Link href="/payments" className="hover:underline underline-offset-4">
-                  {t(paymentOrderWaitsFor(lifecycle.payment_order) ? 'bank_payment_created_unsigned' : 'bank_payment_created', {
+                  {t('bank_payment_created', {
                     date: formatDate(lifecycle.payment_order.created_at),
                     payDate: formatDate(lifecycle.payment_order.requested_execution_date),
                   })}
+                  {/* One that still waits for a person says for what, in the header's words. */}
+                  {stateText && (paymentState?.code === 'awaiting_approval' || paymentState?.code === 'awaiting_signature')
+                    ? `, ${stateText.headline.toLocaleLowerCase(locale)}`
+                    : null}
                 </Link>
               </DefRow>
             )}
