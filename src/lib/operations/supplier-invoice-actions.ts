@@ -216,18 +216,26 @@ const HEADER = UpdateSupplierInvoiceSchema.shape
 
 /** What the header change reads and answers: the header, and the columns its rules need. */
 const HEADER_COLUMNS =
-  'id, arrival_number, supplier_invoice_number, invoice_date, due_date, delivery_date, payment_reference, notes, status, currency, total, remaining_amount, registration_journal_entry_id, document_id, is_credit_note, is_self_billed, approved_at'
+  'id, arrival_number, supplier_invoice_number, invoice_date, due_date, delivery_date, payment_reference, notes, status, currency, total, remaining_amount, registration_journal_entry_id, document_id, auto_debit, is_credit_note, credited_invoice_id, is_self_billed, approved_at'
 
 const SupplierInvoiceHeaderState = SupplierInvoiceState.extend({
   delivery_date: z.string().nullable(),
   payment_reference: z.string().nullable(),
   notes: z.string().nullable(),
   document_id: z.string().uuid().nullable(),
+  auto_debit: z.boolean(),
 })
 
 /** The stored row under the qualified id, without the columns only the rules read. */
 function toHeaderState(row: Record<string, unknown>): Record<string, unknown> {
-  const { id, is_credit_note: _creditNote, is_self_billed: _selfBilled, approved_at: _approvedAt, ...header } = row
+  const {
+    id,
+    is_credit_note: _creditNote,
+    credited_invoice_id: _credited,
+    is_self_billed: _selfBilled,
+    approved_at: _approvedAt,
+    ...header
+  } = row
   return { supplier_invoice_id: id, ...header }
 }
 
@@ -240,11 +248,12 @@ export const supplierInvoicesUpdate = defineOperation({
   risk: 'medium',
   reversible: true,
   docs: {
-    summary: 'Change the header of an unpaid supplier invoice: number, dates, payment reference, notes, or attach its missing underlag.',
+    summary:
+      'Change the header of an unpaid supplier invoice: number, dates, payment reference, notes, the dras automatiskt mark, or attach its missing underlag.',
     description:
-      'Changes the header of a supplier invoice that is still unsettled (registered, approved or overdue): due_date, delivery_date, payment_reference, notes, and, while no registration verifikat exists, invoice_date and supplier_invoice_number. document_id attaches the underlag of an invoice that has none (registered or moved in without its file): the document_id of an open inbox item; the inbox item leaves the inbox, and the document goes on the invoice\'s verifikat at once when one is posted in an open period, else when the payment or the booking posts it. Never an amount, an account or a line, and never a journal entry: once the registration verifikat is posted, invoice_date and supplier_invoice_number are on it and are refused here. The overdue label follows the new due date at once. Dry-runnable: the preview answers the resulting header with `changes` (each changed field, from and to).',
+      'Changes the header of a supplier invoice that is still unsettled (registered, approved or overdue): due_date, delivery_date, payment_reference, notes, auto_debit, and, while no registration verifikat exists, invoice_date and supplier_invoice_number. auto_debit true marks the invoice as taken by the supplier itself (autogiro, an account or card debit; "Dras automatiskt" in the app): it leaves Att betala, payment files and bank payments, and is settled when the debit is matched to its bank or card row; false takes the mark off. It books nothing and records no payment. document_id attaches the underlag of an invoice that has none (registered or moved in without its file): the document_id of an open inbox item; the inbox item leaves the inbox, and the document goes on the invoice\'s verifikat at once when one is posted in an open period, else when the payment or the booking posts it. Never an amount, an account or a line, and never a journal entry: once the registration verifikat is posted, invoice_date and supplier_invoice_number are on it and are refused here. The overdue label follows the new due date at once. Dry-runnable: the preview answers the resulting header with `changes` (each changed field, from and to).',
     useWhen:
-      'The due date, the OCR or payment reference, the delivery date or the notes of an unpaid supplier invoice are wrong or missing, e.g. a reading that found no due date and fell back on invoice date + 30 days; or the invoice has no underlag (document_id null) and its PDF sits in the inbox, e.g. under kontantmetoden, where no verifikat exists before the payment.',
+      'The due date, the OCR or payment reference, the delivery date or the notes of an unpaid supplier invoice are wrong or missing, e.g. a reading that found no due date and fell back on invoice date + 30 days; or the supplier takes the payment itself (autogiro, an account or card debit) and the invoice should not wait under Att betala (auto_debit: true); or the invoice has no underlag (document_id null) and its PDF sits in the inbox, e.g. under kontantmetoden, where no verifikat exists before the payment.',
     doNotUseFor:
       'Amounts, VAT or lines (credit the invoice and register a new one), the account of a line (gnubok_update_supplier_invoice_item_account), paid, credited or reversed invoices, or the date and number of a booked invoice (correct the verifikat: gnubok_correct_entry).',
     pitfalls: [
@@ -255,6 +264,7 @@ export const supplierInvoicesUpdate = defineOperation({
       'A payment, attest or booking that lands between staging and approval answers 409 SI_EDIT_CONFLICT (or SI_EDIT_VERIFIKAT_LOCKED): read the invoice again and stage anew.',
       'A new due_date does not move an open bank payment of the invoice (Betala via banken): the order keeps its requested_execution_date. When that day is not the new due date, the dry run\'s preview.warnings and the answer\'s warnings carry SI_PAYMENT_DAY_NOT_MOVED with payment_order_id and requested_execution_date; to pay on the new date, cancel the order (POST /payment-orders/{id}/cancel) and make a new payment. SI_BANK_PAYMENT_CHECK_FAILED when the orders could not be read. The due date changes either way.',
       'document_id only while the invoice has none: another one answers 409 SI_UNDERLAG_ALREADY_ATTACHED (further pages go on the verifikat). Only the document of an open inbox item: one on a verifikat, another supplier invoice or a bank row, a superseded version, or one no open inbox item carries answers 409 SI_UNDERLAG_NOT_AVAILABLE with details.reason (inbox_item_taken when another door took the item meanwhile); an unknown id 404 SI_UNDERLAG_NOT_FOUND. A self-billing invoice keeps its own document: 409 SI_SELF_BILL_IMMUTABLE.',
+      'auto_debit: true is refused on a credit note (409 SI_AUTO_DEBIT_CREDIT_NOTE) and while a payment file or a bank payment carries the invoice (409 SI_AUTO_DEBIT_PAYMENT_UNDER_WAY, details.reason payment_file or bank_payment): it would then be paid twice. Neither refusal applies to false or to the stored value.',
     ],
     example: {
       request: { due_date: '2026-10-15' },
@@ -274,6 +284,7 @@ export const supplierInvoicesUpdate = defineOperation({
           remaining_amount: 6250,
           registration_journal_entry_id: '6d7e…',
           document_id: '9a1f…',
+          auto_debit: false,
         },
         meta: META,
       },
@@ -292,6 +303,9 @@ export const supplierInvoicesUpdate = defineOperation({
     document_id: HEADER.document_id.describe(
       "Attach the invoice's underlag while it has none: the document_id of an open inbox item.",
     ),
+    auto_debit: HEADER.auto_debit.describe(
+      'true: the supplier takes the payment itself (autogiro, card or account debit), so the invoice leaves Att betala and payments until the debit is matched. false takes the mark off.',
+    ),
   }),
   output: SupplierInvoiceHeaderState,
   errorCodes: [
@@ -304,13 +318,18 @@ export const supplierInvoicesUpdate = defineOperation({
     'SI_UNDERLAG_ALREADY_ATTACHED',
     'SI_UNDERLAG_NOT_FOUND',
     'SI_UNDERLAG_NOT_AVAILABLE',
+    'SI_AUTO_DEBIT_CREDIT_NOTE',
+    'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY',
   ],
   mcp: {
     name: 'gnubok_update_supplier_invoice',
     title: 'Update Supplier Invoice',
     description:
-      'Stage a change to the header of an unpaid supplier invoice: due_date, payment_reference, notes, delivery_date, or document_id to attach its missing underlag. invoice_date and supplier_invoice_number only before the registration verifikat. Books nothing.',
+      'Stage a change to the header of an unpaid supplier invoice: due_date, payment_reference, notes, delivery_date, auto_debit (autogiro, card), or document_id for its missing underlag. invoice_date and supplier_invoice_number only before the registration verifikat. Books nothing.',
     keywords: [
+      'dras automatiskt',
+      'autogiro leverantörsfaktura',
+      'kortdragning',
       'bifoga underlag leverantörsfaktura',
       'koppla pdf leverantörsfaktura',
       'ändra förfallodatum',

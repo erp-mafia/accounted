@@ -40,7 +40,7 @@ import { updateSupplierInvoiceHeader } from '@/lib/supplier-invoices/update-head
 const V1PatchSupplierInvoiceSchema = UpdateSupplierInvoiceSchema.strict()
 
 const SI_DETAIL_COLUMNS =
-  'id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, received_date, delivery_date, status, currency, exchange_rate, exchange_rate_date, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, vat_treatment, reverse_charge, reverse_charge_kind, payment_reference, paid_at, paid_amount, remaining_amount, is_credit_note, credited_invoice_id, is_self_billed, self_billing_number, self_billing_agreement_ref, registration_journal_entry_id, payment_journal_entry_id, transaction_id, document_id, notes, default_dimensions, reversed_at, approved_at, bank_entered_at, created_at, updated_at'
+  'id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, received_date, delivery_date, status, currency, exchange_rate, exchange_rate_date, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, vat_treatment, reverse_charge, reverse_charge_kind, payment_reference, paid_at, paid_amount, remaining_amount, is_credit_note, credited_invoice_id, is_self_billed, self_billing_number, self_billing_agreement_ref, registration_journal_entry_id, payment_journal_entry_id, transaction_id, document_id, notes, default_dimensions, reversed_at, approved_at, bank_entered_at, auto_debit, created_at, updated_at'
 
 const SI_ITEM_COLUMNS =
   'id, sort_order, description, quantity, unit, unit_price, line_total, account_number, vat_code, vat_rate, vat_amount, reverse_charge_rate, reverse_charge_deduction_share, apply_slp, dimensions'
@@ -102,6 +102,10 @@ const SupplierInvoiceDetail = z.object({
   // "Inlagd i banken": paid by hand at the bank, money not landed yet.
   // Cleared when a payment lands; books nothing.
   bank_entered_at: z.string().nullable(),
+  // "Dras automatiskt": the supplier takes the payment itself (autogiro, a
+  // card or account debit), so the invoice is left out of to-pay lists and
+  // payments until the debit is matched. Books nothing.
+  auto_debit: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
 })
@@ -124,6 +128,7 @@ registerEndpoint({
     'A self-billing invoice (is_self_billed=true) is one the company issued in the supplier\'s name: supplier_invoice_number is the company\'s own series number and the document is GET .../self-billing-pdf.',
     'registration_journal_entry_id and payment_journal_entry_id let you trace the SI to its bokföring rows; they are null when no JE has been posted (e.g. on a kontantmetoden SI before payment).',
     'status does not say whether an invoice is attested (an attested invoice past its due date is overdue): read approved_at, which kontantmetoden companies leave null (no attest step there). bank_entered_at is set while a payment entered at the bank by hand has not landed; it clears itself when a payment is recorded on the invoice.',
+    'auto_debit true: the supplier takes the payment itself (autogiro, a card or account debit). The invoice is left out of to-pay lists and payments and is settled when the debit is matched to its bank or card row. Set it with PATCH.',
   ],
   example: {
     response: {
@@ -214,13 +219,14 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/supplier-invoices/:id',
   summary: 'Update a registered supplier invoice.',
   description:
-    'Patches a supplier invoice with the supplied fields. Only allowed on `registered` status: once approved, paid, or credited, the record is effectively immutable from the API\'s perspective. Idempotent (mandatory Idempotency-Key). Dry-runnable.',
+    'Patches a supplier invoice with the supplied fields. Only allowed on `registered` status: once approved, paid, or credited, the record is effectively immutable from the API\'s perspective. The one exception is a patch of auto_debit alone ("Dras automatiskt"), taken on any unpaid invoice (registered, approved or overdue), as in the app. Idempotent (mandatory Idempotency-Key). Dry-runnable.',
   useWhen:
-    'You need to adjust due_date, or attach a payment reference / notes to a registered SI before approval, or attach the underlag of an SI that has none (document_id, e.g. an inbox item\'s document). Use dry-run to confirm the merged state first.',
+    'You need to adjust due_date, or attach a payment reference / notes to a registered SI before approval, or attach the underlag of an SI that has none (document_id, e.g. an inbox item\'s document), or mark an unpaid SI as taken by the supplier itself by autogiro or an account or card debit (auto_debit: true), so it leaves to-pay lists and payments until the debit is matched. Use dry-run to confirm the merged state first.',
   doNotUseFor:
-    'Editing line items (immutable: credit the SI and register a new one). Changing status (use action verbs). Approved/paid/credited SIs (returns 400 SI_NOT_DRAFT). invoice_date / supplier_invoice_number on an SI that already has a registration verifikat (returns 400 SI_EDIT_VERIFIKAT_LOCKED).',
+    'Editing line items (immutable: credit the SI and register a new one). Changing status (use action verbs). Approved/paid/credited SIs (returns 400 SI_NOT_DRAFT), except auto_debit alone on one that is registered, approved or overdue. invoice_date / supplier_invoice_number on an SI that already has a registration verifikat (returns 400 SI_EDIT_VERIFIKAT_LOCKED).',
   pitfalls: [
-    'Returns 400 SI_NOT_DRAFT when current status !== "registered".',
+    'Returns 400 SI_NOT_DRAFT when current status !== "registered", unless the patch is auto_debit alone. auto_debit alone on any status but registered, approved or overdue (partially paid, paid, credited, reversed) returns 400 SI_EDIT_INVALID_STATUS.',
+    'auto_debit: true is refused on a credit note (409 SI_AUTO_DEBIT_CREDIT_NOTE) and while a payment file or a bank payment carries the SI (409 SI_AUTO_DEBIT_PAYMENT_UNDER_WAY, details.reason payment_file or bank_payment): it would then be paid twice. Neither refusal applies to false or to the stored value. Changing auto_debit needs suppliers:write (403 INSUFFICIENT_SCOPE for a register-only key). auto_debit books nothing and records no payment.',
     'invoice_date and supplier_invoice_number are on the posted registration verifikat (entry_date and description). Once registration_journal_entry_id is set, patching them returns 400 SI_EDIT_VERIFIKAT_LOCKED: correct the entry via a rättelse (gnubok_correct_entry) or credit the SI and re-register. Resending the unchanged value is accepted.',
     'Patching a field never re-posts the registration JE.',
     'document_id attaches the underlag of an SI whose document_id is null (registered or moved in without its file): the document_id of an open inbox item. The inbox item leaves the inbox, and the document goes on the SI\'s verifikat once one is posted (at once in an open period). An SI that has a document answers 409 SI_UNDERLAG_ALREADY_ATTACHED (it is never replaced); a document on a verifikat, another SI or a bank row, a superseded version or one no open inbox item carries answers 409 SI_UNDERLAG_NOT_AVAILABLE with details.reason; an unknown id 404 SI_UNDERLAG_NOT_FOUND.',
@@ -265,17 +271,33 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
     if (!parsed.success) return v1ValidationError(ctx, parsed.error)
     const body = parsed.data
 
-    // The header fields this endpoint writes; anything else the schema lets
-    // through (auto_debit) is not part of its contract.
-    const { supplier_invoice_number, invoice_date, due_date, delivery_date, payment_reference, notes, document_id } = body
-    const updateData = { supplier_invoice_number, invoice_date, due_date, delivery_date, payment_reference, notes, document_id }
+    // The header fields this endpoint writes.
+    const { supplier_invoice_number, invoice_date, due_date, delivery_date, payment_reference, notes, document_id, auto_debit } =
+      body
+    const updateData = {
+      supplier_invoice_number,
+      invoice_date,
+      due_date,
+      delivery_date,
+      payment_reference,
+      notes,
+      document_id,
+      auto_debit,
+    }
+    // "Dras automatiskt" alone is taken on any unpaid invoice, as the app's
+    // checkbox is: it moves nothing an attest or a verifikat rests on.
+    const autoDebitOnly =
+      auto_debit !== undefined &&
+      Object.entries(updateData).every(([key, value]) => key === 'auto_debit' || value === undefined)
 
     // The rules (unsettled only, self-billing identity, the fields a posted
-    // registration verifikat carries, the compare-and-swap write) live in
+    // registration verifikat carries, where "dras automatiskt" may be turned
+    // on, the compare-and-swap write) live in
     // lib/supplier-invoices/update-header.ts, shared with the dashboard and
     // the MCP tool. This door is narrower on two points, asked of the stored
-    // row before those rules: it takes only a registered invoice, and it
-    // leaves the status label to the daily check.
+    // row before those rules: it takes only a registered invoice (unless the
+    // patch is auto_debit alone), and it leaves the status label to the daily
+    // check.
     const outcome = await updateSupplierInvoiceHeader(
       { supabase: ctx.supabase, companyId: ctx.companyId!, userId: ctx.userId, log: ctx.log },
       invoiceId,
@@ -285,7 +307,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
         columns: SI_DETAIL_COLUMNS,
         keepStatus: true,
         doorGate: (existing) => {
-          if (existing.status !== 'registered') {
+          if (existing.status !== 'registered' && !autoDebitOnly) {
             return { ok: false, code: 'SI_NOT_DRAFT', details: { current_status: existing.status } }
           }
           // A register-only key (suppliers:register, crm#1548) edits what it
@@ -306,6 +328,24 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
                 granted_scopes: ctx.scopes,
                 message:
                   'This supplier invoice has a verifikat, is approved or bank-entered, or is a self-billing invoice: editing it needs suppliers:write.',
+              },
+            }
+          }
+          // The mark decides whether the invoice is paid by us at all, so
+          // changing it is suppliers:write's, as on the supplier card: a
+          // register-only key never pays. Sending the stored value is no change.
+          if (
+            !scopeSatisfied(ctx.scopes, 'suppliers:write') &&
+            auto_debit !== undefined &&
+            auto_debit !== (existing.auto_debit ?? false)
+          ) {
+            return {
+              ok: false,
+              code: 'INSUFFICIENT_SCOPE',
+              details: {
+                required_scope: 'suppliers:write',
+                granted_scopes: ctx.scopes,
+                message: 'Changing auto_debit decides whether the invoice is paid: it needs suppliers:write.',
               },
             }
           }

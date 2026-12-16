@@ -84,6 +84,7 @@ import {
   companyAttestsSupplierInvoices,
   isUnsettledSupplierInvoiceStatus,
 } from '@/lib/supplier-invoices/lifecycle'
+import { autoDebitBlock } from '@/lib/supplier-invoices/auto-debit'
 import { DetailPager } from '@/components/common/DetailPager'
 import { SupplierPaymentDialog } from '@/components/supplier-invoices/SupplierPaymentDialog'
 import { supplierInvoiceBankAppQr } from '@/lib/payments/bank-app-qr'
@@ -942,14 +943,12 @@ export default function SupplierInvoiceDetailPage() {
     canMarkSupplierInvoiceBankEntered(invoice, companySettings?.accounting_method, attestPolicyOn) &&
     (canWrite || !!invoice.bank_entered_at)
   // "Dras automatiskt" (crm#1463): changeable while the invoice is unsettled
-  // and no payment file or bank payment covers it; shown when set.
+  // and the shared rule (auto-debit.ts: no credit note, no payment file or
+  // bank payment covering it) allows it; shown when set.
   const canSetAutoDebit =
     canWrite &&
-    !invoice.is_credit_note &&
-    !standaloneCredit &&
     isUnsettledSupplierInvoiceStatus(invoice.status) &&
-    !lifecycle?.batch &&
-    !lifecycle?.payment_order
+    autoDebitBlock(invoice, lifecycle) === null
   // Kreditera on the statuses the shared rule names (creditable-statuses.ts);
   // a company without an attest step has its registered invoice creditable
   // as it stands, as it is payable (payableSupplierInvoiceStatuses).

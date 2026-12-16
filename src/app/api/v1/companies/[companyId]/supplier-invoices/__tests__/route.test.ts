@@ -2273,11 +2273,119 @@ describe('PATCH /api/v1/companies/:companyId/supplier-invoices/:id', () => {
     expect(body.error.code).toBe('SI_NOT_DRAFT')
     expect(body.error.details.reason).toBe('race')
 
-    const empty = patchSI({ data: SAMPLE_SI, error: null }, { auto_debit: true })
+    const empty = patchSI({ data: SAMPLE_SI, error: null }, {})
     const emptyRes = await empty.response
     expect(emptyRes.status).toBe(400)
     expect((await emptyRes.json()).error.code).toBe('VALIDATION_ERROR')
     expect(empty.mock.payloads('supplier_invoices', 'update')).toEqual([])
+  })
+
+  describe('auto_debit ("Dras automatiskt")', () => {
+    const APPROVED = { ...SAMPLE_SI, status: 'approved', approved_at: '2026-05-11T08:00:00Z', auto_debit: false }
+    const NO_PAYMENT = {
+      supplier_payment_batch_items: { data: [], error: null },
+      payment_orders: { data: [], error: null },
+    }
+
+    it('writes the mark, and answers it in the record', async () => {
+      const { mock, response } = patchSI({ data: { ...SAMPLE_SI, auto_debit: false }, error: null }, { auto_debit: true }, '', NO_PAYMENT)
+      const res = await response
+      expect(res.status).toBe(200)
+      expect(mock.payloads('supplier_invoices', 'update')).toEqual([{ auto_debit: true }])
+      expect(selectedColumns(mock, 'supplier_invoices')).toContain('auto_debit')
+    })
+
+    it('alone, is taken on an approved invoice, as the app takes it; beside another field it is not', async () => {
+      const alone = patchSI({ data: APPROVED, error: null }, { auto_debit: true }, '', NO_PAYMENT)
+      expect((await alone.response).status).toBe(200)
+      expect(alone.mock.payloads('supplier_invoices', 'update')).toEqual([{ auto_debit: true }])
+
+      const beside = patchSI({ data: APPROVED, error: null }, { auto_debit: true, notes: 'autogiro' }, '', NO_PAYMENT)
+      const res = await beside.response
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.code).toBe('SI_NOT_DRAFT')
+      expect(beside.mock.payloads('supplier_invoices', 'update')).toEqual([])
+    })
+
+    it('alone on a paid invoice is refused by the shared status rule', async () => {
+      const { mock, response } = patchSI({ data: { ...APPROVED, status: 'paid', remaining_amount: 0 }, error: null }, { auto_debit: true })
+      const res = await response
+      expect(res.status).toBe(400)
+      expect((await res.json()).error.code).toBe('SI_EDIT_INVALID_STATUS')
+      expect(mock.payloads('supplier_invoices', 'update')).toEqual([])
+    })
+
+    it('a register-only key cannot change it, even on an unbooked registered invoice (403 INSUFFICIENT_SCOPE): it decides payment', async () => {
+      mockValidate.mockResolvedValue({
+        userId: USER_ID,
+        companyId: COMPANY_ID,
+        apiKeyId: 'ak_1',
+        apiKeyName: 'CI key',
+        scopes: ['suppliers:read', 'suppliers:register'],
+        mode: 'live',
+      })
+      for (const [stored, sent] of [
+        [{ ...SAMPLE_SI, auto_debit: false }, true],
+        [{ ...SAMPLE_SI, auto_debit: true }, false],
+        [{ ...SAMPLE_SI, status: 'overdue', auto_debit: false }, true],
+        [APPROVED, true],
+      ] as const) {
+        const { mock, response } = patchSI({ data: stored, error: null }, { auto_debit: sent }, '', NO_PAYMENT)
+        const res = await response
+        expect(res.status).toBe(403)
+        expect((await res.json()).error.code).toBe('INSUFFICIENT_SCOPE')
+        expect(mock.payloads('supplier_invoices', 'update')).toEqual([])
+      }
+
+      // Sending the stored value back beside a field it may edit is no change.
+      const same = patchSI({ data: { ...SAMPLE_SI, auto_debit: false }, error: null }, { auto_debit: false, notes: 'x' })
+      expect((await same.response).status).toBe(200)
+    })
+
+    it('is refused while a bank payment carries the invoice (409 SI_AUTO_DEBIT_PAYMENT_UNDER_WAY), dry run included', async () => {
+      const ORDER_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+      const others = {
+        supplier_payment_batch_items: { data: [], error: null },
+        payment_orders: {
+          data: [
+            {
+              id: ORDER_ID,
+              supplier_invoice_id: SI_ID,
+              status: 'accepted',
+              created_at: '2026-06-01T09:00:00Z',
+              requested_execution_date: '2026-06-09',
+              supplier_invoice_payment_id: null,
+              provider_status: 'ACSP',
+              provider_error_code: null,
+            },
+          ],
+          error: null,
+        },
+      }
+      for (const query of ['?dry_run=true', '']) {
+        const { mock, response } = patchSI({ data: APPROVED, error: null }, { auto_debit: true }, query, others)
+        const res = await response
+        expect(res.status).toBe(409)
+        const body = await res.json()
+        expect(body.error.code).toBe('SI_AUTO_DEBIT_PAYMENT_UNDER_WAY')
+        expect(body.error.details).toMatchObject({ reason: 'bank_payment', payment_order_id: ORDER_ID })
+        expect(mock.payloads('supplier_invoices', 'update')).toEqual([])
+      }
+    })
+
+    it('is refused on a credit note (409 SI_AUTO_DEBIT_CREDIT_NOTE), and taking it off is never refused', async () => {
+      const credit = { ...SAMPLE_SI, total: -1250, remaining_amount: -1250, is_credit_note: true, credited_invoice_id: SI_ID, auto_debit: false }
+      const on = patchSI({ data: credit, error: null }, { auto_debit: true }, '', NO_PAYMENT)
+      const res = await on.response
+      expect(res.status).toBe(409)
+      expect((await res.json()).error.code).toBe('SI_AUTO_DEBIT_CREDIT_NOTE')
+      expect(on.mock.payloads('supplier_invoices', 'update')).toEqual([])
+
+      const off = patchSI({ data: { ...APPROVED, auto_debit: true }, error: null }, { auto_debit: false })
+      expect((await off.response).status).toBe(200)
+      expect(off.mock.payloads('supplier_invoices', 'update')).toEqual([{ auto_debit: false }])
+      expect(off.mock.tables()).not.toContain('payment_orders')
+    })
   })
 
   it('takes document_id, and never replaces the underlag an SI has (409 SI_UNDERLAG_ALREADY_ATTACHED)', async () => {
