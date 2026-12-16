@@ -23814,6 +23814,8 @@
     "pay_after_marked": "The invoice shows as To be paid {date} until the payment shows up in the bank. We then propose linking it to the invoice, and you confirm the proposal under To do.",
     "pay_intro_registered": "The invoice is registered.",
     "pay_covered_bank_order": "The invoice already has a bank payment, waiting in Betalningar. Do not pay it by hand.",
+    "pay_covered_payment_provider": "The invoice is already in {provider}, where it is paid. Do not pay it by hand.",
+    "pay_payment_provider": "a payment provider",
     "pay_covered_payment_file": "The invoice is already in a payment file. Do not pay it by hand.",
     "pay_open_payments": "Open Betalningar",
     "pay_open_payment_files": "Open payment files",

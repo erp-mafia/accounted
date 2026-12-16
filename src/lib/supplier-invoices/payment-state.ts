@@ -46,6 +46,7 @@ export const SUPPLIER_INVOICE_PAYMENT_STATES = [
   'awaiting_approval',
   'awaiting_signature',
   'scheduled',
+  'at_payment_provider',
   'paid_per_bank',
   'disputed',
   'nothing_to_pay',
@@ -61,6 +62,8 @@ export const SUPPLIER_INVOICE_PAYMENT_STATES = [
  * - awaiting_approval, awaiting_signature: a bank payment order waits for a
  *   person here, or at the bank, or a payment file has to be signed there.
  * - scheduled: it is paid on `date`, by `channel`.
+ * - at_payment_provider: a connected payment provider holds it, to be paid
+ *   there (channel payment_provider); no other payment is made of it.
  * - paid_per_bank: the bank executed it, its bank row is not matched yet.
  * - paid, paid_privately: settled; privately while the utlägg is still owed.
  * - partially_paid: `remaining` is left (`days_late` once past due).
@@ -71,7 +74,7 @@ export const SUPPLIER_INVOICE_PAYMENT_STATES = [
 export type SupplierInvoicePaymentStateCode = (typeof SUPPLIER_INVOICE_PAYMENT_STATES)[number]
 
 /** What pays it, or was to: a bank payment order, a payment file, the supplier's own debit, the person by hand in the bank. */
-export type SupplierInvoicePaymentChannel = 'bank_order' | 'payment_file' | 'auto_debit' | 'by_hand'
+export type SupplierInvoicePaymentChannel = 'bank_order' | 'payment_file' | 'payment_provider' | 'auto_debit' | 'by_hand'
 
 /**
  * What the invoice row alone cannot say, read by loadSupplierInvoicePaymentFacts
@@ -217,6 +220,10 @@ export function supplierInvoicePaymentState(
     })
   }
 
+  // A payment provider holds it to be paid there (takesNoNewPayment): it is
+  // on its way, whatever the due date or a tick say, as a bank order is.
+  if (marker === 'payment_provider') return state('at_payment_provider', { remaining, channel: 'payment_provider' })
+
   if (invoice.status === 'disputed') return state('disputed', { remaining })
 
   // A person's word, or the supplier's: good until the due date has passed.
@@ -270,6 +277,7 @@ const TONES: Record<SupplierInvoicePaymentStateCode, SupplierInvoicePaymentTone>
   awaiting_signature: 'waits',
   partially_paid: 'plain',
   scheduled: 'plain',
+  at_payment_provider: 'plain',
   paid_per_bank: 'plain',
   disputed: 'waits',
   nothing_to_pay: 'closed',

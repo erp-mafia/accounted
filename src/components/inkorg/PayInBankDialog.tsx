@@ -104,15 +104,24 @@ export function PayInBankDialog({ target, onClose }: { target: PayInBankTarget |
           </AttnLine>
         )}
 
-        {covered && (
+        {/* Where the payment already is, and the way to it: Betalningar, the invoice (where a provider's hold is followed and taken back), the payment files. */}
+        {load.status === 'ready' && covered && (
           <AttnLine
             action={
               covered === 'bank_order'
                 ? { label: t('pay_open_payments'), href: '/payments' }
-                : { label: t('pay_open_payment_files'), href: '/supplier-invoices/payment-files' }
+                : covered === 'payment_provider'
+                  ? invoiceHref
+                    ? { label: t('pay_open_invoice'), href: invoiceHref }
+                    : undefined
+                  : { label: t('pay_open_payment_files'), href: '/supplier-invoices/payment-files' }
             }
           >
-            {covered === 'bank_order' ? t('pay_covered_bank_order') : t('pay_covered_payment_file')}
+            {covered === 'bank_order'
+              ? t('pay_covered_bank_order')
+              : covered === 'payment_provider'
+                ? t('pay_covered_payment_provider', { provider: load.providerName ?? t('pay_payment_provider') })
+                : t('pay_covered_payment_file')}
           </AttnLine>
         )}
 

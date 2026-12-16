@@ -53,6 +53,8 @@ describe('supplierInvoicePaymentDisplay: one chip, a marker only where it adds a
     ['in a payment file', invoice({ open_payment: { batch: { id: 'b', created_at: '2026-12-12T08:00:00Z' }, payment_order: null } }), 'Väntar på signering | outline | I betalfil'],
     ['paid, muted', invoice({ status: 'paid', remaining_amount: 0, paid_at: '2026-12-14T12:00:00Z' }), 'Betald 14 dec'],
     ['credited', invoice({ status: 'credited', remaining_amount: 0 }), 'Krediterad | secondary'],
+    ['held by a payment provider, a tick beside it', invoice({ bank_entered_at: '2026-12-10T08:00:00Z', open_payment: { batch: null, payment_order: null, provider_handoff: { id: 'h-1', provider_name: 'Exempelbetal', status: 'sent' as const, refusal: null, created_at: '2026-12-12T08:00:00Z' } } }), 'Hos betaltjänst | outline'],
+    ['held by a payment provider past its due date', invoice({ status: 'overdue', due_date: '2026-12-03', open_payment: { batch: null, payment_order: null, provider_handoff: { id: 'h-1', provider_name: 'Exempelbetal', status: 'sent' as const, refusal: null, created_at: '2026-12-12T08:00:00Z' } } }), 'Hos betaltjänst | outline'],
   ])('%s', (_name, facts, expected) => {
     expect(shows(facts)).toBe(expected)
   })

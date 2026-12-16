@@ -106,6 +106,9 @@ export function supplierInvoicePaymentStateText(
       if (state.channel === 'auto_debit') add(t('state_auto_debit'))
       if (state.channel === 'by_hand') add(t('state_by_hand'))
       break
+    case 'at_payment_provider':
+      headline = t('payment_provider_chip')
+      break
     case 'paid_per_bank':
       headline = dated('state_paid_per_bank')
       add(t('state_bank_row_coming'))

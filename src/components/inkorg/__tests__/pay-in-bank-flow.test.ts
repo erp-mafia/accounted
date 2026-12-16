@@ -54,11 +54,17 @@ describe('runPayInBank', () => {
     ['an open bank payment order', { batch: null, payment_order: { id: 'o-1', status: 'approved' } }, 'bank_order'],
     ['a signed one', { batch: null, payment_order: { id: 'o-1', status: 'accepted' } }, 'bank_order'],
     ['a payment file', { batch: { id: 'b-1' }, payment_order: null }, 'payment_file'],
+    ['a payment provider', { batch: null, payment_order: null, provider_handoff: { provider_name: 'Exempelbetal' } }, 'payment_provider'],
   ])('sets no tick and says where the payment is when %s carries the invoice', async (_name, stage, covered) => {
     const d = deps(stage)
     const steps = await run(d)
     expect(steps).toEqual([expect.objectContaining({ status: 'ready', covered, tick: 'skipped' })])
     expect(d.setTick).not.toHaveBeenCalled()
+  })
+
+  it('names the payment provider that holds the invoice, as its hand-over gives it', async () => {
+    const steps = await run(deps({ batch: null, payment_order: null, provider_handoff: { provider_name: 'Exempelbetal' } }))
+    expect(steps[0]).toMatchObject({ covered: 'payment_provider', providerName: 'Exempelbetal', tick: 'skipped' })
   })
 
   it('fails without a tick when what pays the invoice could not be read', async () => {

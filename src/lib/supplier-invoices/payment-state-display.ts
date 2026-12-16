@@ -92,6 +92,8 @@ export function supplierInvoicePaymentDisplay(
     case 'scheduled':
       if (state.channel === 'auto_debit' && state.date) return shown(t('chip_auto_debit', { date: day(state.date) }), 'outline')
       return shown(dated('state_scheduled', state.date), 'outline', { markers: state.channel === 'by_hand' ? channelMarker() : [] })
+    case 'at_payment_provider':
+      return shown(t('payment_provider_chip'), 'outline')
     case 'paid_per_bank':
       return shown(dated('state_paid_per_bank', state.date), 'outline')
     case 'paid':

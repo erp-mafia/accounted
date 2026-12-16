@@ -23814,6 +23814,8 @@
     "pay_after_marked": "Fakturan visas som Betalas {date} tills betalningen syns i banken. Då föreslår vi att den kopplas till fakturan, och du bekräftar förslaget under Att göra.",
     "pay_intro_registered": "Fakturan är registrerad.",
     "pay_covered_bank_order": "Fakturan har redan en betalning via banken, och den väntar i Betalningar. Betala den inte för hand.",
+    "pay_covered_payment_provider": "Fakturan ligger redan i {provider}, där den betalas. Betala den inte för hand.",
+    "pay_payment_provider": "en betaltjänst",
     "pay_covered_payment_file": "Fakturan ligger redan i en betalfil. Betala den inte för hand.",
     "pay_open_payments": "Öppna Betalningar",
     "pay_open_payment_files": "Öppna betalfiler",

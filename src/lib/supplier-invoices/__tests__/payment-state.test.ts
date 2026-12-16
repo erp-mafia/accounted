@@ -146,6 +146,20 @@ describe('supplierInvoicePaymentState: what each invoice says', () => {
   })
 })
 
+describe('supplierInvoicePaymentState: an invoice a payment provider holds', () => {
+  const handoff = { batch: null, payment_order: null, provider_handoff: { id: 'h-1', provider_name: 'Exempelbetal', status: 'sent' as const, refusal: null, created_at: '2026-12-12T08:00:00Z' } }
+  it('reads as on its way there, past its due date and beside a tick too, never Att betala', () => {
+    expect(says(invoice({ open_payment: handoff }))).toBe('Hos betaltjänst')
+    expect(stateOf(invoice({ open_payment: handoff, status: 'overdue', due_date: '2026-12-03' })).code).toBe('at_payment_provider')
+    expect(stateOf(invoice({ open_payment: handoff, bank_entered_at: '2026-12-10T08:00:00Z' }))).toMatchObject({ code: 'at_payment_provider', channel: 'payment_provider' })
+    expect(isToPayInList(invoice({ open_payment: handoff }) as ListTabInvoice)).toBe(false)
+  })
+
+  it('gives way to a bank payment order, as openPaymentMarker does', () => {
+    expect(stateOf(invoice({ open_payment: { ...order('accepted'), provider_handoff: handoff.provider_handoff } })).code).toBe('scheduled')
+  })
+})
+
 describe('supplierInvoicePaymentState: an unread input never reads as less to do', () => {
   it('tells no state when the attest policy could not be read for an invoice it could hold', () => {
     expect(stateOf(invoice({ waits_for_attest: null }))).toBeNull()

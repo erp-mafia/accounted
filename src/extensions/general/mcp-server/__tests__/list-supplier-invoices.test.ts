@@ -559,6 +559,21 @@ describe('gnubok_list_supplier_invoices: payment_state, in the words the app sho
     })
   })
 
+  it('says an invoice a payment provider holds is there, never Att betala, past its due date too', async () => {
+    const { supabase } = createRowsMockSupabase({
+      supplier_invoices: [
+        { ...invoiceRow({ id: 'si-provider', status: 'overdue', due_date: '2020-03-10', bank_entered_at: '2020-03-01T08:00:00Z' }), company_id: COMPANY },
+      ],
+      supplier_invoice_provider_handoffs: [
+        { id: 'h-1', company_id: COMPANY, supplier_invoice_id: 'si-provider', connection_id: 'c-1', provider_name: 'Exempelbetal', status: 'sent', refusal: null, created_at: '2020-03-02T08:00:00Z' },
+      ],
+    })
+
+    const result = (await tool().execute({}, COMPANY, USER, supabase as never)) as ListResult
+
+    expect(result.invoices[0].payment_state).toEqual({ state: 'at_payment_provider', date: null, text: 'Hos betaltjänst' })
+  })
+
   it('tells no state where the attest policy could not be read: the stored status, never Att betala', async () => {
     vi.mocked(readAttestHold).mockRejectedValue(new Error('statement timeout'))
     const { supabase } = createRowsMockSupabase({
