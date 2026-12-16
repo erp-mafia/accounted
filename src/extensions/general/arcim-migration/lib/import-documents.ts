@@ -176,6 +176,7 @@ import {
   isLiveCopy,
   resolveLiveDatedRef,
   type UnresolvedRefReason,
+  type VoucherRow,
 } from '@/lib/documents/voucher-ref-resolver'
 import {
   fetchInvoicesWithImportedCopy,
@@ -330,8 +331,12 @@ const LOCKED_WRITE_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000, 8_
  * sweep treats it as any cut in flight (cutInFlight), so the next slice
  * tries the file again; an invoice copy's anchoring reads it as a refused
  * link, as it read the lock before.
+ *
+ * After each wait the write is tried again only while `stillWanted` says
+ * so: the import that held the year may have changed what the write was
+ * meant for. Otherwise the lock's error stands, as it did before any wait.
  */
-async function retryWhileLocked<T>(write: () => Promise<T>): Promise<T> {
+async function retryWhileLocked<T>(write: () => Promise<T>, stillWanted: () => Promise<boolean>): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await write()
@@ -339,6 +344,7 @@ async function retryWhileLocked<T>(write: () => Promise<T>): Promise<T> {
       const code = (error as { code?: unknown } | null)?.code
       if (code !== LOCK_NOT_AVAILABLE || attempt >= LOCKED_WRITE_RETRY_DELAYS_MS.length) throw error
       await waitInExecutionBudget(LOCKED_WRITE_RETRY_DELAYS_MS[attempt])
+      if (!(await stillWanted())) throw error
     }
   }
 }
@@ -1595,6 +1601,23 @@ export async function importProviderDocuments(
   }
 
   /**
+   * Whether a verifikat is still the live copy, read again after a wait for
+   * its held year (retryWhileLocked): the SIE import that held it may have
+   * been a re-sync that reversed it, and a file can never be moved off the
+   * reversed copy to the live one. An answer that cannot be read is a no, so
+   * the file counts as failed, as it did before any wait.
+   */
+  const stillLiveCopy = (journalEntryId: string) => async (): Promise<boolean> => {
+    const { data, error } = await supabase
+      .from('journal_entries')
+      .select('status')
+      .eq('id', journalEntryId)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    return !error && data != null && isLiveCopy(data as VoucherRow)
+  }
+
+  /**
    * Link a held copy to its verifikat (NULL to the entry, which the
    * document immutability trigger allows). False when the database refused:
    * the copy then stays on the invoice only.
@@ -1618,7 +1641,7 @@ export async function importProviderDocuments(
           .select('id')
         if (answer.error?.code === LOCK_NOT_AVAILABLE) throw dbError(answer.error, null)
         return answer
-      })
+      }, stillLiveCopy(journalEntryId))
       if (error || !data || data.length === 0) {
         log.warn('invoice copy left on the invoice only: verifikat link refused', {
           documentId,
@@ -2052,6 +2075,7 @@ export async function importProviderDocuments(
             extractionOwner: 'none',
           },
         ),
+        stillLiveCopy(journalEntryId),
       )
 
       seenAttachments.set(attachmentKey(sha256, journalEntryId), document.id)

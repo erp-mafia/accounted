@@ -122,13 +122,23 @@ const USER = 'user-1'
 /**
  * Supabase mock whose chained `.range()` (an offset page) or `.limit()` (a
  * keyset page) resolves to the rows for that table. Fewer rows than a page,
- * so a read ends at its first page.
+ * so a read ends at its first page. `.maybeSingle()` answers the row with
+ * the id asked for, read when it is asked.
  */
 function rangeMockSupabase(byTable: Record<string, unknown[]>): SupabaseClient {
   const builder = (table: string) => {
+    let id: unknown
     const node = {
       select: () => node,
-      eq: () => node,
+      eq: (column: string, value: unknown) => {
+        if (column === 'id') id = value
+        return node
+      },
+      maybeSingle: () =>
+        Promise.resolve({
+          data: (byTable[table] ?? []).find((row) => (row as { id?: unknown }).id === id) ?? null,
+          error: null,
+        }),
       gt: () => node,
       not: () => node,
       in: () => node,
@@ -2245,6 +2255,31 @@ describe('importProviderDocuments', () => {
         expect(result.failedSamples).toEqual([expect.objectContaining({ uploadId: 'file-b', kind: 'voucher', journalEntryId: 'je-1' })])
         // One write and five more after waits: never an endless wait on one file.
         expect(mockUpload.mock.calls.filter((call) => (call[3] as { name: string }).name === 'b.pdf')).toHaveLength(6)
+      })
+
+      it('writes nothing after the wait when the import that held the year reversed the verifikat', async () => {
+        // A re-sync's lock: when it lets go, je-1 is the reversed copy, and
+        // a file on it could never be moved to the live one.
+        const entry = { id: 'je-1', fiscal_period_id: 'fp-2021', entry_date: '2021-03-01', source_voucher_series: 'A', source_voucher_number: 12, status: 'posted' }
+        const supabase = wireFortnox({ connections: THREE_CONNECTIONS, vouchers: [entry] })
+        mockDownloadFortnoxArchiveFile.mockImplementation(async (_client, _token, id) => ({
+          bytes: bytesOf('PDF-' + id),
+          contentType: 'application/pdf',
+        }))
+        mockUpload.mockImplementation((async (_supabase: unknown, _user: unknown, _company: unknown, file: { name: string }) => {
+          if (file.name === 'b.pdf') {
+            entry.status = 'reversed'
+            throw refusedByHeldPeriodRow()
+          }
+          return { id: 'doc-' + file.name }
+        }) as never)
+
+        const running = sweep(supabase)
+        await vi.runAllTimersAsync()
+        const result = await running
+
+        expect(result.failedSamples).toEqual([expect.objectContaining({ uploadId: 'file-b', journalEntryId: 'je-1' })])
+        expect(mockUpload.mock.calls.filter((call) => (call[3] as { name: string }).name === 'b.pdf')).toHaveLength(1)
       })
 
       it('leaves the file next in line when the wait does not fit the hard stop, and the next slice attaches it', async () => {
