@@ -16,6 +16,7 @@ import { consumerInvoiceTerms } from '@/lib/invoices/consumer-credit'
 import { loadInvoiceTerms } from '@/lib/invoices/due-date'
 import { resolveDefaultPaymentTerms } from '@/lib/customers/default-payment-terms'
 import { defaultEntryDate } from '@/lib/webshop-orders/booking-lines'
+import { sameOrderRefusalOf, type SameOrderRefusal } from '@/lib/webshop-orders/same-order'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { Currency, Customer, CustomerType, Invoice, WebshopOrder } from '@/types'
 
@@ -156,6 +157,15 @@ export async function createInvoiceFromWebshopOrder(
       }
     }
   }
+  // The same order from Kustom's settlement report and from the shop's own
+  // feed books from one of them only, an invoice included (same-order.ts).
+  let sameOrder: SameOrderRefusal | null
+  try {
+    sameOrder = await sameOrderRefusalOf(supabase, companyId, order)
+  } catch (err) {
+    return { ok: false, code: 'UNKNOWN_ERROR', error: err }
+  }
+  if (sameOrder) return { ok: false, code: sameOrder, details: { order_number: order.order_number } }
 
   // Resolve the customer: explicit id, else match by email within the
   // company, else create from the billing snapshot (the one the user

@@ -1,7 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
-import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { upsertWebshopOrders } from './ingest'
 import {
   kustomImport,
@@ -13,6 +12,7 @@ import {
   type KustomSettlementRefusal,
 } from './kustom-settlement'
 import { storeWebshopPayouts, withdrawWebshopPayouts } from './payout-store'
+import { KUSTOM_SHOP_FEEDS, readSameOrderRefusals } from './same-order'
 import type { WebshopOrderUpsert } from './types'
 
 /**
@@ -24,17 +24,12 @@ import type { WebshopOrderUpsert } from './types'
  * nothing. The same report read twice changes nothing: rows are keyed by
  * Kustom's capture and refund ids and a payout by its reference.
  *
- * A sale the shop's own feed (WooCommerce, Shopify, the API) already has, by
- * order number, is held rather than imported bookable: booking both would
- * double the revenue and the VAT.
+ * A sale the shop's own feed (WooCommerce, Shopify, the API) books instead,
+ * by order number (./same-order.ts), is held rather than imported bookable,
+ * and its return left out: booking both would double the revenue and the
+ * VAT. A sale whose order a Kustom row already booked is not: its return
+ * books from the report like the sale did.
  */
-
-/**
- * The shop feeds a Kustom Checkout sale can also arrive through: the
- * WooCommerce and Shopify syncs, and the orders a shop's own system sends
- * over the API (platform api).
- */
-const SHOP_FEEDS = ['woocommerce', 'shopify', 'api']
 
 /**
  * Whether the company holds an order from one of the shop feeds: its sales
@@ -42,7 +37,7 @@ const SHOP_FEEDS = ['woocommerce', 'shopify', 'api']
  * when the Orders page could not be asked.
  */
 export async function companyHasShopFeedOrders(supabase: SupabaseClient, companyId: string, log: Logger): Promise<boolean | null> {
-  const { data, error } = await supabase.from('webshop_orders').select('id').eq('company_id', companyId).in('platform', SHOP_FEEDS).limit(1)
+  const { data, error } = await supabase.from('webshop_orders').select('id').eq('company_id', companyId).in('platform', [...KUSTOM_SHOP_FEEDS]).limit(1)
   if (error) {
     log.error('shop-feed order lookup failed', { error: error.message })
     return null
@@ -100,20 +95,12 @@ export async function importKustomSettlementReport(
   }
 
   const numbers = Array.from(new Set(outcome.files.flatMap(kustomOrderNumbers)))
-  const knownElsewhere = new Set<string>()
-  // A short IN list per lookup, far below PostgREST's 1,000-row cap.
-  for (let i = 0; i < numbers.length; i += ID_READ_CHUNK) {
-    const { data, error } = await supabase
-      .from('webshop_orders')
-      .select('order_number')
-      .eq('company_id', companyId)
-      .in('platform', SHOP_FEEDS)
-      .in('order_number', numbers.slice(i, i + ID_READ_CHUNK))
-    if (error) {
-      log.error('kustom settlement shop-feed lookup failed', { error: error.message })
-      return { ok: false, code: KUSTOM_SETTLEMENT_IMPORT_FAILED }
-    }
-    for (const row of (data ?? []) as Array<{ order_number: string }>) knownElsewhere.add(row.order_number)
+  let knownElsewhere: ReadonlySet<string>
+  try {
+    knownElsewhere = new Set((await readSameOrderRefusals(supabase, companyId, 'kustom', numbers)).keys())
+  } catch (err) {
+    log.error('kustom settlement shop-feed lookup failed', { error: err instanceof Error ? err.message : String(err) })
+    return { ok: false, code: KUSTOM_SETTLEMENT_IMPORT_FAILED }
   }
 
   const payouts: KustomPayout[] = []

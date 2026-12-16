@@ -11,6 +11,7 @@ import { ensureWebshopPrefillAccounts } from '@/lib/webshop-orders/ensure-accoun
 import { checkOrderBankRow, linkOrderBankRow, type OrderBankRowLink } from '@/lib/webshop-orders/order-bank-row'
 import { readReleasedWebshopBookings } from '@/lib/webshop-orders/released-booking'
 import { resolvePaymentAccount } from '@/lib/webshop-orders/booking-lines'
+import { sameOrderRefusalOf, type SameOrderRefusal } from '@/lib/webshop-orders/same-order'
 import type {
   CreateJournalEntryLineInput,
   Currency,
@@ -26,7 +27,8 @@ import type {
  * routes:
  *
  *   1. assertOrderBookable(): state guards (already booked/invoiced, unpaid,
- *      refund-of-invoiced-parent, legacy transactions-feed overlap).
+ *      refund-of-invoiced-parent, legacy transactions-feed overlap, the same
+ *      order from Kustom and from the shop's feed).
  *   2. resolveOrderFx(): booking-time retry for a missing SEK conversion on
  *      non-SEK rows.
  *   3. bookOrderThroughEngine(): chart repair for our own prefill accounts,
@@ -54,6 +56,7 @@ export interface OrderBookableFailure {
     | 'WEBSHOP_ORDER_NOT_PAID'
     | 'WEBSHOP_ORDER_LEGACY_TRANSACTION_BOOKED'
     | 'WEBSHOP_ORDER_LEGACY_TRANSACTION_OPEN'
+    | SameOrderRefusal
     | 'WEBSHOP_ORDER_REBOOK_OTHER_SERIES_OR_YEAR'
     | 'WEBSHOP_ORDER_READ_FAILED'
   details?: Record<string, unknown>
@@ -165,6 +168,16 @@ export async function assertOrderBookable(
       }
     }
   }
+
+  // The same order from Kustom's settlement report and from the shop's own
+  // feed books from one of them only (./same-order.ts).
+  let sameOrder: SameOrderRefusal | null
+  try {
+    sameOrder = await sameOrderRefusalOf(supabase, companyId, order)
+  } catch {
+    return { code: 'WEBSHOP_ORDER_READ_FAILED' }
+  }
+  if (sameOrder) return { code: sameOrder, details: { order_number: order.order_number } }
 
   return null
 }

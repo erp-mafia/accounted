@@ -13776,6 +13776,22 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
     message_en:
       'The order is already booked via a transaction under Transactions (imported by the previous order feed).',
   },
+  // One order from Kustom's settlement report and from the shop's own feed
+  // (lib/webshop-orders/same-order.ts): it books from one of them only.
+  WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE: {
+    httpStatus: 409,
+    message_sv:
+      'Samma ordernummer finns både från Kustom-rapporten och från butiken, och ordern är redan bokförd från den andra. Den här raden bokförs inte, så att intäkten och momsen inte bokförs två gånger.',
+    message_en:
+      'The same order number comes both from the Kustom report and from the shop, and the order is already booked from the other one. This row is not booked, so the revenue and the VAT are not booked twice.',
+  },
+  WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED: {
+    httpStatus: 409,
+    message_sv:
+      'Samma ordernummer finns också från butiken, och ordern bokförs från butikens rad. Bokför den i stället, så att intäkten och momsen inte bokförs två gånger. Ska ordern bokföras från Kustom, dölj butikens rader för ordern först.',
+    message_en:
+      "The same order number also comes from the shop, and the order is booked from the shop's row. Book that one instead, so the revenue and the VAT are not booked twice. To book the order from Kustom, hide the shop's rows of the order first.",
+  },
   WEBSHOP_ORDER_FX_UNRESOLVED: {
     httpStatus: 422,
     message_sv:

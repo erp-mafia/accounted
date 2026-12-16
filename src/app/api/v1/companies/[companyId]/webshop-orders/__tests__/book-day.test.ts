@@ -9,6 +9,16 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase, isIdempotencyClaim, makeJournalEntry, type TableMockResult } from '@/tests/helpers'
 
+// The same order from Kustom and from the shop's feed (#3810): the rule and
+// its reads are tested in lib/webshop-orders/__tests__/same-order.test.ts;
+// here the door asks it, and it answers that the row may book unless a test
+// says otherwise.
+const mockSameOrderRefusal = vi.fn(async (..._args: unknown[]): Promise<string | null> => null)
+vi.mock('@/lib/webshop-orders/same-order', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/webshop-orders/same-order')>()),
+  sameOrderRefusalOf: (...args: unknown[]) => mockSameOrderRefusal(...args),
+}))
+
 beforeAll(() => {
   if (process.env.NODE_ENV !== 'test') throw new Error('NODE_ENV=test required')
   process.env.NEXT_PUBLIC_SUPABASE_URL ||= 'http://localhost:54321'

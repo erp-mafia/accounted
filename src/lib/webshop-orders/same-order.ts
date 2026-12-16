@@ -1,0 +1,172 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
+import { chunk } from '@/lib/utils'
+import type { WebshopOrder } from '@/types'
+import { webshopOrderBookingStatus } from './booking-status'
+import { readReleasedWebshopBookings } from './released-booking'
+
+/**
+ * One order from two sources. A shop selling through Kustom Checkout gets
+ * each sale on the Orders page twice: from its own feed (WooCommerce,
+ * Shopify, or its own system over the API) and from Kustom's settlement
+ * report, each row under its own external id. Booking both doubles the
+ * revenue and the VAT. A Kustom row and a shop feed's row are the same order
+ * when they carry the same order number in the same company.
+ *
+ * Such an order books from one source only:
+ * - from the source that has already booked a row of it (booked through the
+ *   integration and not released by a storno, marked as booked, or
+ *   invoiced), so a sale booked from the Kustom report keeps its returns
+ *   there and the shop's rows of it are refused;
+ * - from neither once both have booked a row of it: it is booked twice
+ *   already, and a person sorts it out;
+ * - with nothing booked yet, from the shop's feed, as the Kustom upload
+ *   already holds a sale the feed has (its rows carry the order's lines and
+ *   customer); from Kustom only when every row the feed holds of it is hidden
+ *   or voided, where a person said that row is never booked.
+ *
+ * The rule is read at every booking door (assertOrderBookable: the single
+ * dialog, bulk, the day booking, v1 and MCP; Skapa faktura) and at the Kustom
+ * upload, which holds a sale the rule gives to the shop.
+ */
+
+/** The shop feeds a Kustom Checkout sale can also arrive through. */
+export const KUSTOM_SHOP_FEEDS: readonly string[] = ['woocommerce', 'shopify', 'api']
+
+export type SameOrderSource = 'kustom' | 'shop'
+
+const PLATFORMS_OF: Record<SameOrderSource, readonly string[]> = { kustom: ['kustom'], shop: KUSTOM_SHOP_FEEDS }
+const OTHER_SOURCE: Record<SameOrderSource, SameOrderSource> = { kustom: 'shop', shop: 'kustom' }
+
+/** The source a row of `platform` belongs to, or null for a platform no other source repeats (Zettle). */
+export function sameOrderSourceOf(platform: string): SameOrderSource | null {
+  if (platform === 'kustom') return 'kustom'
+  return KUSTOM_SHOP_FEEDS.includes(platform) ? 'shop' : null
+}
+
+/** What the rule reads of one row of the order. */
+export interface SameOrderRow {
+  source: SameOrderSource
+  /** Booked through the integration (a verifikat that stands), marked as booked, or invoiced. */
+  booked: boolean
+  /** Hidden or voided: a person said the row is never booked. */
+  closed: boolean
+}
+
+/** Why a row of the source does not book: the structured-error code the doors answer with. */
+export type SameOrderRefusal = 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE' | 'WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED'
+
+/** Whether a row of `source` may book, given every row of its order number from both sources. Pure. */
+export function sameOrderRefusal(source: SameOrderSource, rows: readonly SameOrderRow[]): SameOrderRefusal | null {
+  const other = rows.filter((row) => row.source !== source)
+  if (other.length === 0) return null
+  if (other.some((row) => row.booked)) return 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE'
+  if (rows.some((row) => row.source === source && row.booked)) return null
+  if (source === 'shop' || other.every((row) => row.closed)) return null
+  return 'WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED'
+}
+
+type StoredRow = Pick<
+  WebshopOrder,
+  | 'id'
+  | 'platform'
+  | 'order_number'
+  | 'row_type'
+  | 'status'
+  | 'is_paid'
+  | 'journal_entry_id'
+  | 'manually_booked_at'
+  | 'manually_voided'
+  | 'invoice_id'
+  | 'hidden_at'
+  | 'legacy_transaction_id'
+>
+
+const STORED_COLUMNS =
+  'id, platform, order_number, row_type, status, is_paid, journal_entry_id, manually_booked_at, manually_voided, invoice_id, hidden_at, legacy_transaction_id'
+
+/** The company's rows of `source` with one of the order numbers. Throws when a read fails. */
+async function readSourceRows(
+  supabase: SupabaseClient,
+  companyId: string,
+  source: SameOrderSource,
+  orderNumbers: readonly string[],
+): Promise<StoredRow[]> {
+  const rows: StoredRow[] = []
+  for (const numbers of chunk([...orderNumbers], ID_READ_CHUNK)) {
+    const page = await fetchAllRows<StoredRow>(({ from, to }) =>
+      supabase
+        .from('webshop_orders')
+        .select(STORED_COLUMNS)
+        .eq('company_id', companyId)
+        .in('platform', [...PLATFORMS_OF[source]])
+        .in('order_number', numbers)
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: StoredRow[] | null; error: { message: string } | null }>,
+    )
+    // Each row by its own platform, whatever the read was asked for.
+    rows.push(...page.filter((row) => sameOrderSourceOf(row.platform) === source && numbers.includes(row.order_number)))
+  }
+  return rows
+}
+
+/**
+ * Why rows of `source` with these order numbers do not book, by order number
+ * (sameOrderRefusal); a number they may book under is absent. The other
+ * source is read first, so a company that sells through one source only pays
+ * one read. Throws when a read fails: a guess books the order twice or never.
+ */
+export async function readSameOrderRefusals(
+  supabase: SupabaseClient,
+  companyId: string,
+  source: SameOrderSource,
+  orderNumbers: readonly string[],
+): Promise<Map<string, SameOrderRefusal>> {
+  const refusals = new Map<string, SameOrderRefusal>()
+  const numbers = Array.from(new Set(orderNumbers.filter((number) => number !== '')))
+  if (numbers.length === 0) return refusals
+
+  const other = await readSourceRows(supabase, companyId, OTHER_SOURCE[source], numbers)
+  if (other.length === 0) return refusals
+  const shared = Array.from(new Set(other.map((row) => row.order_number)))
+  const rows = [...other, ...(await readSourceRows(supabase, companyId, source, shared))]
+  const released = await readReleasedWebshopBookings(
+    supabase,
+    companyId,
+    rows.map((row) => row.journal_entry_id),
+  )
+
+  const byNumber = new Map<string, SameOrderRow[]>()
+  for (const row of rows) {
+    const status = webshopOrderBookingStatus(row, {
+      released: row.journal_entry_id !== null && released.has(row.journal_entry_id),
+    })
+    const read: SameOrderRow = {
+      source: sameOrderSourceOf(row.platform) as SameOrderSource,
+      booked: status === 'booked' || status === 'marked_booked' || status === 'invoiced',
+      closed: status === 'hidden' || status === 'voided',
+    }
+    byNumber.set(row.order_number, [...(byNumber.get(row.order_number) ?? []), read])
+  }
+  for (const number of shared) {
+    const refusal = sameOrderRefusal(source, byNumber.get(number) ?? [])
+    if (refusal) refusals.set(number, refusal)
+  }
+  return refusals
+}
+
+/**
+ * Why this one row does not book, or null when it may (readSameOrderRefusals
+ * for its order number). Throws when a read fails.
+ */
+export async function sameOrderRefusalOf(
+  supabase: SupabaseClient,
+  companyId: string,
+  order: Pick<WebshopOrder, 'platform' | 'order_number'>,
+): Promise<SameOrderRefusal | null> {
+  const source = sameOrderSourceOf(order.platform)
+  if (!source || !order.order_number) return null
+  const refusals = await readSameOrderRefusals(supabase, companyId, source, [order.order_number])
+  return refusals.get(order.order_number) ?? null
+}

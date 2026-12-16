@@ -581,4 +581,56 @@ describe('POST /api/webshop-orders/[id]/book', () => {
       expect(findCall('journal_entries', 'update')).toEqual([{ status: 'cancelled' }])
     })
   })
+
+  // #3810: a Kustom Checkout sale comes both from the shop's feed and from
+  // Kustom's settlement report, each row under its own external id.
+  describe('one order from Kustom and from the shop feed', () => {
+    const shopRow = (overrides: Record<string, unknown> = {}) =>
+      makeOrderRow({ platform: 'woocommerce', order_number: '1001', ...overrides })
+    const kustomRow = (overrides: Record<string, unknown> = {}) =>
+      makeOrderRow({
+        id: 'order-k',
+        platform: 'kustom',
+        external_id: 'kustom_M100_capture_cap-1',
+        order_number: '1001',
+        manually_voided: false,
+        hidden_at: null,
+        ...overrides,
+      })
+
+    it("refuses the shop's row once the Kustom row of the same order is booked, naming the order", async () => {
+      enqueue({ data: shopRow() })
+      enqueue({ data: [kustomRow({ journal_entry_id: 'je-k' })] }) // the Kustom rows of 1001
+      enqueue({ data: [shopRow()] }) // the shop's rows of 1001
+      enqueue({ data: [{ id: 'je-k', status: 'posted', voucher_series: 'A', fiscal_period_id: PERIOD_UUID }] })
+      const { status, body } = await parseJsonResponse<{ error: { code: string; details?: Record<string, unknown> } }>(
+        await postBook(),
+      )
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
+      expect(body.error.details).toMatchObject({ order_number: '1001' })
+      expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+      expect(findCalls('webshop_orders', 'in')).toContainEqual(['platform', ['kustom']])
+    })
+
+    it("refuses the Kustom row while the shop's row of the same order is open: the shop's row books it", async () => {
+      enqueue({ data: kustomRow() })
+      enqueue({ data: [shopRow({ id: 'order-1' })] }) // the shop's rows of 1001, none booked
+      enqueue({ data: [kustomRow()] }) // the Kustom rows of 1001
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await postBook(validBody, 'order-k'))
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED')
+      expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+    })
+
+    it("books the shop's row when no Kustom row has its order number", async () => {
+      enqueue({ data: shopRow() })
+      enqueue({ data: [] }) // no Kustom row of 1001
+      enqueue({ data: null }) // store settings: no series of its own
+      enqueue({ data: [{ id: 'order-1' }] }) // claim
+      const { status } = await parseJsonResponse(await postBook())
+      expect(status).toBe(200)
+      expect(mockCommitEntry).toHaveBeenCalled()
+    })
+  })
 })
