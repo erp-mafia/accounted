@@ -20,7 +20,9 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { randomUUID } from 'node:crypto'
 import { uploadDocument } from '@/lib/core/documents/document-service'
+import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { roundOre } from '@/lib/money'
 import { matchSupplierId } from '@/lib/suppliers/match-supplier'
 import { linkArrivalOutputs, recordArrival, type ArrivalOutputInput } from '@/lib/intake/arrivals'
@@ -206,6 +208,69 @@ export async function recordPeppolArrival(
   await linkArrivalOutputs(service, recorded.arrival, outputs)
 }
 
+/**
+ * The item a file the company already had is on, joined by this delivery:
+ * the item's id, or null when no item holds the file (it came in outside the
+ * Inkorg, and the delivery files its own). Joining leaves the item as it is,
+ * except that it carries the received XML from then on (when it carries none):
+ * the XML is the invoice as it arrived, and an item's XML is kept once the
+ * item is booked (lib/documents/deletion.ts). The repeat is recorded the way
+ * every door records one (DocumentDuplicateSkipped), and the arrival names the
+ * item. A failed read or link throws: the delivery is tried again, and filing
+ * beside an item the read missed is the double this prevents.
+ */
+async function joinEarlierItem(
+  service: SupabaseClient,
+  args: { delivery: PeppolInboundDelivery; documentId: string; xmlDocumentId: string | null; pdfDocumentId: string | null },
+): Promise<string | null> {
+  const { companyId } = args.delivery
+  const { data, error } = await service
+    .from('invoice_inbox_items')
+    .select('id, channel_context')
+    .eq('company_id', companyId)
+    .eq('document_id', args.documentId)
+    .order('created_at', { ascending: true })
+    .limit(1)
+  if (error) throw new Error(`Duplicate-item lookup failed: ${error.message}`)
+  const earlier = (data as Array<{ id: string; channel_context: InboxChannelContext | null }> | null)?.[0]
+  if (!earlier) return null
+
+  if (args.xmlDocumentId && !earlier.channel_context?.peppol_xml_document_id) {
+    const { error: linkError } = await service
+      .from('invoice_inbox_items')
+      .update({ channel_context: { ...(earlier.channel_context ?? {}), peppol_xml_document_id: args.xmlDocumentId } })
+      .eq('id', earlier.id)
+      .eq('company_id', companyId)
+    if (linkError) throw new Error(`Linking the received XML to the earlier item failed: ${linkError.message}`)
+  }
+
+  try {
+    await appendProcessingHistory({
+      companyId,
+      correlationId: randomUUID(),
+      aggregateType: 'Document',
+      aggregateId: args.documentId,
+      eventType: 'DocumentDuplicateSkipped',
+      payload: {
+        channel: 'peppol',
+        document_id: args.documentId,
+        inbox_item_id: earlier.id,
+        reason: 'duplicate_content',
+      },
+      actor: { type: 'system', id: 'peppol-inbound' },
+      occurredAt: new Date(),
+    })
+  } catch {
+    // The history is the record of the repeat, not the join: the item stands either way.
+  }
+  try {
+    await recordPeppolArrival(service, { delivery: args.delivery, xmlDocumentId: args.xmlDocumentId, pdfDocumentId: args.pdfDocumentId, inboxItemId: earlier.id })
+  } catch {
+    // recordArrival logs its own failures; the delivery stands either way.
+  }
+  return earlier.id
+}
+
 /** Who the inbox row belongs to: the member who registered, else the company's first owner. */
 export async function resolvePeppolInboxOwner(args: {
   service: SupabaseClient
@@ -274,6 +339,8 @@ export async function deliverPeppolDocumentToInbox(
 
   // 1. The exact received XML, always archived.
   let xmlDocumentId: string | null = row.xml_document_id
+  // Set when the company already had these exact bytes (content dedupe).
+  let xmlDeduplicated = false
   if (!xmlDocumentId && xml) {
     const archived = await uploadDocument(
       service,
@@ -283,10 +350,12 @@ export async function deliverPeppolDocumentToInbox(
       { upload_source: 'e_invoice', dedupeByContent: true, extractionOwner: 'none' },
     )
     xmlDocumentId = archived.id
+    xmlDeduplicated = archived.deduplicated === true
   }
 
   // 2. An embedded PDF rendering, when the sender attached one.
   let pdfDocumentId: string | null = null
+  let pdfDeduplicated = false
   const pdf = document.attachments.find((a) => a.base64 && (a.mimeType ?? '').toLowerCase() === 'application/pdf')
   if (pdf?.base64) {
     try {
@@ -300,12 +369,23 @@ export async function deliverPeppolDocumentToInbox(
           { upload_source: 'e_invoice', dedupeByContent: true, extractionOwner: 'none' },
         )
         pdfDocumentId = rendered.id
+        pdfDeduplicated = rendered.deduplicated === true
       }
     } catch {
       // A broken attachment must not keep the invoice out of the inbox; the
       // XML archive and the structured data stand on their own.
       pdfDocumentId = null
     }
+  }
+
+  // 3. The file the item would show is one the company already had: the
+  // supplier mailed the same PDF before the e-invoice came. The delivery
+  // joins the item that file is on, as a mail joins a Peppol item, instead
+  // of filing a second one beside it.
+  const shownDocumentId = pdfDocumentId ?? xmlDocumentId
+  if (shownDocumentId && (pdfDocumentId ? pdfDeduplicated : xmlDeduplicated)) {
+    const joined = await joinEarlierItem(service, { delivery, documentId: shownDocumentId, xmlDocumentId, pdfDocumentId })
+    if (joined) return { inboxItemId: joined, xmlDocumentId }
   }
 
   const extracted = peppolDocumentToExtraction(document)

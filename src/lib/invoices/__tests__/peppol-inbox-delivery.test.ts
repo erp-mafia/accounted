@@ -15,6 +15,10 @@ vi.mock('@/lib/core/documents/document-service', () => ({
 vi.mock('@/lib/suppliers/match-supplier', () => ({
   matchSupplierId: (...args: unknown[]) => matchSupplierIdMock(...args),
 }))
+const appendHistoryMock = vi.fn()
+vi.mock('@/lib/processing-history/append', () => ({
+  appendProcessingHistory: (...args: unknown[]) => appendHistoryMock(...args),
+}))
 
 import {
   deliverPeppolDocumentToInbox,
@@ -189,6 +193,75 @@ describe('deliverPeppolDocumentToInbox', () => {
     expect(uploadDocumentMock.mock.calls[1][3]).toMatchObject({ name: 'faktura.pdf', type: 'application/pdf' })
     const inserted = calls.find((c) => c.method === 'insert')?.args[0] as Record<string, unknown>
     expect(inserted).toMatchObject({ document_id: 'doc-pdf', user_id: 'user-owner' })
+  })
+
+  describe('when the supplier mailed the same PDF before the e-invoice came', () => {
+    const withPdf = {
+      ...document,
+      attachments: [{ id: 'a1', description: null, filename: 'faktura.pdf', mimeType: 'application/pdf', base64: Buffer.from('%PDF-1.4').toString('base64'), externalUri: null }],
+    }
+    beforeEach(() => {
+      // The rendering is the file the mail already filed: content dedupe returns that document.
+      uploadDocumentMock.mockImplementation(async (_s: unknown, _u: unknown, _c: unknown, file: { name: string }) =>
+        file.name.endsWith('.pdf') ? { id: 'doc-mailed', deduplicated: true } : { id: 'doc-xml' },
+      )
+    })
+
+    it('joins the item the mail filed instead of filing a second one, and that item carries the received XML from then on', async () => {
+      enqueue({ data: null, error: null })                                          // no Peppol item for the provider document
+      enqueue({ data: { user_id: 'user-reg' }, error: null })                       // registration owner
+      enqueue({ data: [{ id: 'item-mail', channel_context: null }], error: null })  // the item the mailed PDF is on
+      enqueue({ data: null, error: null })                                          // the XML linked onto it
+
+      const result = await deliverPeppolDocumentToInbox(service, { row: row(), companyId: 'company-1', document: withPdf, xml: XML })
+
+      expect(result).toEqual({ inboxItemId: 'item-mail', xmlDocumentId: 'doc-xml' })
+      expect(calls.find((c) => c.method === 'insert' && c.table === 'invoice_inbox_items')).toBeUndefined()
+      expect(calls.filter((c) => c.table === 'invoice_inbox_items' && c.method === 'eq')).toContainEqual({ table: 'invoice_inbox_items', method: 'eq', args: ['document_id', 'doc-mailed'] })
+      const update = calls.find((c) => c.table === 'invoice_inbox_items' && c.method === 'update')?.args[0]
+      expect(update).toEqual({ channel_context: { peppol_xml_document_id: 'doc-xml' } })
+      expect(appendHistoryMock).toHaveBeenCalledWith(expect.objectContaining({
+        eventType: 'DocumentDuplicateSkipped',
+        aggregateId: 'doc-mailed',
+        payload: { channel: 'peppol', document_id: 'doc-mailed', inbox_item_id: 'item-mail', reason: 'duplicate_content' },
+        actor: { type: 'system', id: 'peppol-inbound' },
+      }))
+      // No structured reading is written over the mailed item's.
+      expect(matchSupplierIdMock).not.toHaveBeenCalled()
+    })
+
+    it('leaves an XML the earlier item already carries as it is', async () => {
+      enqueue({ data: null, error: null })
+      enqueue({ data: { user_id: 'user-reg' }, error: null })
+      enqueue({ data: [{ id: 'item-peppol', channel_context: { channel: 'peppol', peppol_xml_document_id: 'doc-xml-first' } }], error: null })
+
+      const result = await deliverPeppolDocumentToInbox(service, { row: row(), companyId: 'company-1', document: withPdf, xml: XML })
+
+      expect(result).toEqual({ inboxItemId: 'item-peppol', xmlDocumentId: 'doc-xml' })
+      expect(calls.find((c) => c.method === 'update')).toBeUndefined()
+    })
+
+    it('files its own item when no item holds the file (it came in outside the Inkorg)', async () => {
+      enqueue({ data: null, error: null })
+      enqueue({ data: { user_id: 'user-reg' }, error: null })
+      enqueue({ data: [], error: null })                                            // nothing holds the mailed file
+      enqueue({ data: { id: 'inbox-3' }, error: null })
+
+      const result = await deliverPeppolDocumentToInbox(service, { row: row(), companyId: 'company-1', document: withPdf, xml: XML })
+
+      expect(result).toEqual({ inboxItemId: 'inbox-3', xmlDocumentId: 'doc-xml' })
+      expect(calls.find((c) => c.method === 'insert')?.args[0]).toMatchObject({ document_id: 'doc-mailed', source: 'peppol' })
+      expect(appendHistoryMock).not.toHaveBeenCalled()
+    })
+
+    it('throws on a failed lookup rather than file beside an item it could not see', async () => {
+      enqueue({ data: null, error: null })
+      enqueue({ data: { user_id: 'user-reg' }, error: null })
+      enqueue({ data: null, error: { message: 'timeout' } })
+
+      await expect(deliverPeppolDocumentToInbox(service, { row: row(), companyId: 'company-1', document: withPdf, xml: XML })).rejects.toThrow(/Duplicate-item lookup failed/)
+      expect(calls.find((c) => c.method === 'insert')).toBeUndefined()
+    })
   })
 
   it('never files an inbox item without the archived XML: holds the row with the reason instead', async () => {

@@ -357,13 +357,18 @@ async function readDroppedPerMail(
   )
   if (error) fail('truncation read', error)
   const wanted = new Set(emailIds)
-  const dropped = new Map<string, number>()
+  // A mail can drop its own parts and a forwarded mail's parts: two records,
+  // each counted once (a redelivery records the same drop again).
+  const perKind = new Map<string, { mailId: string; count: number }>()
   for (const row of data) {
     if (!wanted.has(row.correlation_id)) continue
-    const count = (row.payload as { dropped?: unknown } | null)?.dropped
-    // A redelivery records the same drop again: one count per mail.
-    if (typeof count === 'number' && count > 0 && !dropped.has(row.correlation_id)) dropped.set(row.correlation_id, count)
+    const payload = row.payload as { dropped?: unknown; forwarded?: unknown } | null
+    const count = payload?.dropped
+    const key = `${payload?.forwarded === true ? 'forwarded' : 'own'}:${row.correlation_id}`
+    if (typeof count === 'number' && count > 0 && !perKind.has(key)) perKind.set(key, { mailId: row.correlation_id, count })
   }
+  const dropped = new Map<string, number>()
+  for (const { mailId, count } of perKind.values()) dropped.set(mailId, (dropped.get(mailId) ?? 0) + count)
   return dropped
 }
 

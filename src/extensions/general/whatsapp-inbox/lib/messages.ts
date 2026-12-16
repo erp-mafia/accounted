@@ -13,7 +13,19 @@
  * is a one-line change once a stored locale exists.
  */
 
+import type { UnderlagPlace } from '@/lib/inkorg/underlag-place'
+
 export type BotLocale = 'sv' | 'en'
+
+/**
+ * A file the company already had: when the earlier copy came in (a date
+ * already worded for the chat, null when unknown) and where it is now, the
+ * place every door reads (lib/inkorg/underlag-place.ts).
+ */
+export interface DuplicateCopyArgs {
+  date: string | null
+  place: UnderlagPlace
+}
 
 export interface LinkedTemplateArgs {
   companyName?: string | null
@@ -146,7 +158,21 @@ const SV = {
   m4AckUnread: () =>
     '*Mottaget.* Det ligger i Inkommande men lästes inte av automatiskt, så fyll i belopp och datum i appen när du bokför det.',
 
-  m4Duplicate: () => 'Det kvittot finns redan i Inkommande.',
+  // One short line: when the earlier copy came in and where it is now, the
+  // upload's answer in the chat's words. The page names are the app's own.
+  m4Duplicate: ({ date, place }: DuplicateCopyArgs) => {
+    const where =
+      place.kind === 'voucher' && place.voucher
+        ? `är bokförd på ${place.voucher}`
+        : place.kind === 'supplier_invoice'
+          ? 'är registrerad som leverantörsfaktura'
+          : place.kind === 'voucher' || place.kind === 'booked'
+            ? 'är bokförd'
+            : place.kind === 'document'
+              ? 'ligger i Dokument'
+              : 'ligger i Inkommande'
+    return date ? `Den finns redan: den kom in ${date} och ${where}.` : `Den finns redan och ${where}.`
+  },
 
   m5BurstAck: ({ lines }: { lines: string[] }) =>
     `Fick *${lines.length}* kvitton:\n` +
@@ -386,7 +412,19 @@ const EN: typeof SV = {
   m4AckUnread: () =>
     '*Received.* It is in Inkommande but was not read automatically, so fill in the amount and date in the app when you book it.',
 
-  m4Duplicate: () => 'That receipt is already in Inkommande.',
+  m4Duplicate: ({ date, place }: DuplicateCopyArgs) => {
+    const where =
+      place.kind === 'voucher' && place.voucher
+        ? `is booked on ${place.voucher}`
+        : place.kind === 'supplier_invoice'
+          ? 'is registered as a supplier invoice'
+          : place.kind === 'voucher' || place.kind === 'booked'
+            ? 'is booked'
+            : place.kind === 'document'
+              ? 'is in Documents'
+              : 'is in Incoming'
+    return date ? `Already here: it came in on ${date} and ${where}.` : `Already here, and it ${where}.`
+  },
 
   m5BurstAck: ({ lines }: { lines: string[] }) =>
     `Got *${lines.length}* receipts:\n` +

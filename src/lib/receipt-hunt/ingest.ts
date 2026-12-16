@@ -118,7 +118,8 @@ async function recordHuntArrival(
   supabase: SupabaseClient,
   companyId: string,
   candidate: MailCandidate,
-  output: { position: number; documentId: string; inboxItemId: string },
+  outputs: Array<{ position: number; documentId: string | null; inboxItemId: string }>,
+  notSaved: readonly NotSavedAttachment[] = [],
 ): Promise<void> {
   try {
     const recorded = await recordArrival(supabase, {
@@ -135,13 +136,22 @@ async function recordHuntArrival(
         connection_id: candidate.connectionId,
         attachment_ids: candidate.attachmentIds,
         original_missing: 'hunt_keeps_no_mail_body',
+        // The files the hunt fetched and did not keep, and why: the mail
+        // arrived with them all the same.
+        ...(notSaved.length > 0
+          ? { not_saved: notSaved.map((file) => ({ attachment_id: file.attachmentId, reason: file.reason, size_bytes: file.sizeBytes })) }
+          : {}),
       },
     })
     if (!recorded) return
-    await linkArrivalOutputs(supabase, recorded.arrival, [
-      { kind: 'document', id: output.documentId, role: 'attachment', position: output.position },
-      { kind: 'inbox_item', id: output.inboxItemId, role: 'attachment', position: output.position },
-    ])
+    await linkArrivalOutputs(
+      supabase,
+      recorded.arrival,
+      outputs.flatMap((output) => [
+        ...(output.documentId ? [{ kind: 'document' as const, id: output.documentId, role: 'attachment' as const, position: output.position }] : []),
+        { kind: 'inbox_item' as const, id: output.inboxItemId, role: 'attachment' as const, position: output.position },
+      ]),
+    )
   } catch (error) {
     log.warn('could not record the hunted mail as an arrival', {
       messageId: candidate.messageId,
@@ -150,12 +160,85 @@ async function recordHuntArrival(
   }
 }
 
+/** A file the hunt fetched and could not keep: over the size limit, or bytes no underlag can be. */
+interface NotSavedAttachment {
+  attachmentId: string
+  position: number
+  fileName: string
+  mimeType: string
+  reason: 'too_large' | 'unreadable'
+  sizeBytes: number
+}
+
+/**
+ * What the Inkorg row of a file the hunt did not keep says: the mail doors'
+ * own sentence for a file over the limit, and for one whose bytes are no
+ * underlag, that it could not be read. Stored on the row and shown as written.
+ */
+export const HUNT_NOT_SAVED_TEXT: Readonly<Record<NotSavedAttachment['reason'], string>> = {
+  too_large: 'Bilagan är för stor',
+  unreadable: 'Bilagan kunde inte läsas, så den sparades inte',
+}
+
+/**
+ * The trace the other mail doors leave for a file they did not keep: an
+ * Inkorg row that says so (status 'error', no document), under the file's
+ * key, so the hunt does not fetch it again on every run, and the mail's
+ * arrival with the files it did not keep. Best effort: a failed write is
+ * logged, and the next run tries the file again.
+ */
+async function leaveNotSavedTrace(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  candidate: MailCandidate,
+  notSaved: readonly NotSavedAttachment[],
+): Promise<void> {
+  const rows: Array<{ position: number; documentId: null; inboxItemId: string }> = []
+  for (const file of notSaved) {
+    const { data, error } = await supabase
+      .from('invoice_inbox_items')
+      .insert({
+        company_id: companyId,
+        user_id: userId,
+        source: 'mail_hunt',
+        status: 'error',
+        email_from: candidate.from,
+        email_subject: candidate.subject,
+        email_received_at: candidate.receivedAt,
+        error_message: HUNT_NOT_SAVED_TEXT[file.reason],
+        // Both come from the sender's mail: cut to a plain name and type before they land in jsonb.
+        raw_email_payload: {
+          attachment_name: file.fileName.replace(/[^\w.-]/g, '_').slice(0, 200) || 'bilaga',
+          mime: /^[\w./+-]{1,120}$/.test(file.mimeType) ? file.mimeType : 'application/octet-stream',
+        },
+        // The file's key, never a receipt identity: the purchase is not held by a file that was not kept.
+        channel_context: buildChannelContext(candidate, file.attachmentId),
+      })
+      .select('id')
+      .single()
+    if (error) {
+      // 23505: another run left the row first.
+      if (error.code !== '23505') {
+        log.warn('could not leave a row for a hunted file that was not saved', { messageId: candidate.messageId, error: error.message })
+      }
+      continue
+    }
+    rows.push({ position: file.position, documentId: null, inboxItemId: (data as { id: string }).id })
+  }
+  if (rows.length > 0) await recordHuntArrival(supabase, companyId, candidate, rows, notSaved)
+}
+
 /**
  * Fetch the first usable attachment on a candidate and file it as an inbox item.
  *
  * Returns null when there is nothing to store (body-only receipt, oversized
  * attachment, or a duplicate we have already ingested). Never throws for one
  * bad message: a single unreadable attachment must not abort a night's hunt.
+ * A file it fetched and could not keep (over the size limit, bytes that are
+ * no underlag) leaves the trace the mail doors leave, when nothing of the
+ * mail landed (leaveNotSavedTrace); a failure on our side leaves nothing, so
+ * the next run tries again.
  */
 export async function ingestMailCandidate(
   supabase: SupabaseClient,
@@ -175,6 +258,9 @@ export async function ingestMailCandidate(
   if (candidate.attachmentIds.length === 0) return null
 
   const service = await getMailSearchService()
+  const notSaved: NotSavedAttachment[] = []
+  // Set when a file of the mail joined the item its earlier copy is on.
+  let joined = false
 
   for (const [index, attachmentId] of candidate.attachmentIds.entries()) {
     // Per attachment, not per message: the check has to name the file it is
@@ -201,14 +287,25 @@ export async function ingestMailCandidate(
       continue
     }
     if (!fetched) continue
-    if (fetched.bytes.byteLength > MAX_ATTACHMENT_BYTES) continue
+    // The name the search already reported beats the one the provider
+    // re-derives on fetch: a second lookup can come back empty and fall back
+    // to a generic "underlag.pdf", throwing away "2332687551.pdf".
+    const knownName = candidate.attachmentNames?.[index]
+    const fileName = knownName && knownName.length > 0 ? knownName : fetched.filename
+    const notSavedFile = (reason: NotSavedAttachment['reason']): NotSavedAttachment => ({
+      attachmentId,
+      position: index,
+      fileName,
+      mimeType: fetched.mimeType,
+      reason,
+      sizeBytes: fetched.bytes.byteLength,
+    })
+    if (fetched.bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+      notSaved.push(notSavedFile('too_large'))
+      continue
+    }
 
     try {
-      // The name the search already reported beats the one the provider
-      // re-derives on fetch: a second lookup can come back empty and fall back
-      // to a generic "underlag.pdf", throwing away "2332687551.pdf".
-      const knownName = candidate.attachmentNames?.[index]
-      const fileName = knownName && knownName.length > 0 ? knownName : fetched.filename
 
       const document = await uploadDocument(
         supabase,
@@ -278,11 +375,14 @@ export async function ingestMailCandidate(
             documentId: document.id,
           })
           // Not filed twice, but it did arrive again: "Kom även via".
-          await recordHuntArrival(supabase, companyId, candidate, {
-            position: index,
-            documentId: document.id,
-            inboxItemId: (dupItem as { id: string }).id,
-          })
+          await recordHuntArrival(
+            supabase,
+            companyId,
+            candidate,
+            [{ position: index, documentId: document.id, inboxItemId: (dupItem as { id: string }).id }],
+            notSaved,
+          )
+          joined = true
           continue
         }
       }
@@ -366,11 +466,7 @@ export async function ingestMailCandidate(
         })
       }
 
-      await recordHuntArrival(supabase, companyId, candidate, {
-        position: index,
-        documentId: document.id,
-        inboxItemId,
-      })
+      await recordHuntArrival(supabase, companyId, candidate, [{ position: index, documentId: document.id, inboxItemId }], notSaved)
 
       return {
         documentId: document.id,
@@ -383,11 +479,18 @@ export async function ingestMailCandidate(
         messageId: candidate.messageId,
         error: error instanceof Error ? error.message : String(error),
       })
-      // Magic-byte rejection and the like: try the next attachment rather than
-      // failing the whole candidate.
+      // Bytes that are not the file they claim to be (the archive's
+      // magic-byte check) will not be stored on any run: the file is noted.
+      // Anything else failed on our side, and the next run tries again.
+      if ((error as { code?: unknown } | null)?.code === 'DOC_UPLOAD_INVALID_CONTENT') notSaved.push(notSavedFile('unreadable'))
+      // Try the next attachment rather than failing the whole candidate.
       continue
     }
   }
 
+  // Nothing of the mail landed: the files it did not keep say so where the
+  // other doors' do. When a file joined its earlier copy, the receipt is in
+  // already, and the arrival carries the note.
+  if (notSaved.length > 0 && !joined) await leaveNotSavedTrace(supabase, companyId, userId, candidate, notSaved)
   return null
 }

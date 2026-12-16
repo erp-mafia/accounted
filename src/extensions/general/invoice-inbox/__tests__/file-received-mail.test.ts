@@ -583,12 +583,20 @@ describe('fileReceivedMail: a forwarded mail of many parts, per door', () => {
     expect(result).toMatchObject({ filings: [{ truncated: 1 }] })
   })
 
-  it('leaves the intake address unwrapping a forwarded mail whole, as before', async () => {
+  it("counts a forwarded mail's parts against the caps at the intake address too, and records the rest for its Inkorg line", async () => {
     const { client } = db()
-    await fileReceivedMail(client, input({ door: RESEND_DOOR, dedupeKey: 'em_1', mail: mail({ attachments: [forwarded(30)] }) }))
+    const result = await fileReceivedMail(client, input({ door: RESEND_DOOR, dedupeKey: 'em_1', mail: mail({ attachments: [forwarded(30)] }) }))
 
-    expect(uploadAndExtract).toHaveBeenCalledTimes(30)
-    expect(historyEvents('AttachmentsTruncated')).toEqual([])
+    expect(uploadAndExtract).toHaveBeenCalledTimes(20)
+    expect(historyEvents('AttachmentsTruncated')).toEqual([
+      expect.objectContaining({
+        correlationId: 'em_1',
+        actor: { type: 'system', id: 'resend-inbound' },
+        payload: { total: 30, processed: 20, dropped: 10, forwarded: true },
+      }),
+    ])
+    // The intake address's answer is as it was: the count is in the history, not the answer.
+    expect(result.handedBack === false && result.filings[0]).not.toHaveProperty('truncated')
   })
 })
 
@@ -621,5 +629,77 @@ describe('fileReceivedMail: what a door asks of the pipeline and the quota', () 
 
     const intake = await fileReceivedMail(db().client, input({ door: RESEND_DOOR, dedupeKey: 'em_1' }))
     expect(intake.handedBack === false && intake.filings[0]).not.toHaveProperty('retryAfterSec')
+  })
+})
+
+describe('fileReceivedMail: one mail whose body is the receipt, through two doors', () => {
+  const EARLIER_DOC = '20000000-0000-4000-8000-000000000009'
+  const SAVED_MAIL_DOOR: ReceivedMailDoor = {
+    arrivalSource: 'upload',
+    fetchedBy: { type: 'user', user_id: 'person-1' },
+    historyActor: { type: 'user', id: 'person-1' },
+  }
+  const bodyMail = (messageId: string | null = '<m1@supplier.example>') =>
+    mail({ subject: 'Ditt kvitto', text: RECEIPT_TEXT, attachments: [], messageId })
+
+  /**
+   * The body another door filed: answered only to a read by the mail's
+   * Message-ID (in any of its stored forms), never to this door's own key.
+   */
+  function dbWithOtherDoorsBody(storedMessageId = '<m1@supplier.example>') {
+    const items: TableMockResolver = (calls) => {
+      const byMessageId = calls.find((c) => c.method === 'in' && c.args[0] === 'raw_email_payload->>messageId')
+      if (byMessageId) {
+        return { data: (byMessageId.args[1] as string[]).includes(storedMessageId) ? [{ id: EXISTING_ITEM, document_id: EARLIER_DOC }] : [] }
+      }
+      if (calls.some((c) => c.method === 'is')) return { data: [] }
+      return { data: null }
+    }
+    const mock = createTableMockSupabase({ invoice_inbox_items: items, arrivals: { data: null }, arrival_outputs: { data: null } })
+    return { ...mock, client: mock.supabase as unknown as SupabaseClient }
+  }
+
+  it('joins the body the intake address filed when the mailbox reader brings the same mail, and says so as a repeat', async () => {
+    const { client, findCalls } = dbWithOtherDoorsBody()
+    const result = await fileReceivedMail(client, input({ mail: bodyMail() }))
+
+    expect(uploadAndExtract).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ filings: [{ processed: 0, reason: 'email_body_duplicate', inbox_item_id: EXISTING_ITEM }] })
+    // Read per company, never this door's own key, never an error row or a row without a file.
+    expect(findCalls('invoice_inbox_items', 'neq')).toEqual(expect.arrayContaining([['resend_email_id', KEY], ['status', 'error']]))
+    expect(findCalls('invoice_inbox_items', 'in')).toContainEqual(['raw_email_payload->>messageId', ['m1@supplier.example', '<m1@supplier.example>']])
+    expect(historyEvents('DocumentDuplicateSkipped')).toEqual([
+      expect.objectContaining({
+        companyId: COMPANY,
+        aggregateId: EARLIER_DOC,
+        actor: { type: 'system', id: 'mailbox-reader' },
+        payload: { channel: 'mailbox', document_id: EARLIER_DOC, inbox_item_id: EXISTING_ITEM, reason: 'duplicate_content' },
+      }),
+    ])
+  })
+
+  it('joins it when the same mail is sent to the address after its saved copy was uploaded, whichever form the header came in', async () => {
+    const { client } = dbWithOtherDoorsBody('m1@supplier.example')
+    const result = await fileReceivedMail(client, input({ door: RESEND_DOOR, dedupeKey: 'em_1', mail: bodyMail(' <m1@supplier.example> ') }))
+
+    expect(uploadAndExtract).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ filings: [{ reason: 'email_body_duplicate', inbox_item_id: EXISTING_ITEM }] })
+    expect(historyEvents('DocumentDuplicateSkipped')[0]).toMatchObject({ payload: { channel: 'email' }, actor: { type: 'system', id: 'resend-inbound' } })
+
+    const upload = await fileReceivedMail(dbWithOtherDoorsBody().client, input({ door: SAVED_MAIL_DOOR, dedupeKey: 'abc', mail: bodyMail(), quotaAlreadyCharged: true }))
+    expect(upload).toMatchObject({ filings: [{ reason: 'email_body_duplicate' }] })
+    expect(uploadAndExtract).not.toHaveBeenCalled()
+    expect(historyEvents('DocumentDuplicateSkipped')[1]).toMatchObject({ payload: { channel: 'upload' }, actor: { type: 'user', id: 'person-1' } })
+  })
+
+  it("files the body when no door has this mail's Message-ID yet, and keys by the door alone for a mail without one", async () => {
+    const { client } = dbWithOtherDoorsBody('<other@supplier.example>')
+    expect(await fileReceivedMail(client, input({ mail: bodyMail() }))).toMatchObject({ filings: [{ processed: 1, reason: 'email_body' }] })
+    expect(uploadAndExtract).toHaveBeenCalledTimes(1)
+
+    const without = dbWithOtherDoorsBody()
+    expect(await fileReceivedMail(without.client, input({ mail: bodyMail(null) }))).toMatchObject({ filings: [{ reason: 'email_body' }] })
+    expect(without.findCalls('invoice_inbox_items', 'in')).toEqual([])
+    expect(historyEvents('DocumentDuplicateSkipped')).toEqual([])
   })
 })

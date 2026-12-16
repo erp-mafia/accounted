@@ -20,6 +20,7 @@ import { proposeSupplierInvoiceForInboxItem } from '@/lib/operations/inbox-suppl
 import { adoptQueuedInboxItem } from '@/lib/documents/queued-inbox-item'
 import { duplicateItemState, isInboxItemTaken, whereInboxItemFree, type DuplicateItemState } from '@/lib/documents/inbox-item-state'
 import { stampNewInboxItemIfDocumentLinked } from '@/lib/transactions/inbox-underlag'
+import { isIntakeSourceId } from '@/lib/intake/sources'
 import type { InboxChannelContext, InvoiceExtractionResult } from '@/types'
 import path from 'node:path'
 
@@ -341,6 +342,17 @@ async function insertDeliveryItem(
   return { inbox: inserted.data as InsertedInboxItem, filed: null, replacedItemId }
 }
 
+/**
+ * The door a file that came in again names on its DocumentDuplicateSkipped:
+ * the door the caller stamped on its rows (a digital mailbox, a partner, a
+ * mail door), else the inbox source. A delivery filed under source 'upload'
+ * for a door of its own (Kivra) read as a person's upload in Gjort.
+ */
+function repeatChannel(source: InboxPipelineSource, opts: ArchivedDocumentProcessingOptions): string {
+  const stamped = opts.channelContext?.intake_source
+  return isIntakeSourceId(stamped) ? stamped : source
+}
+
 // Where the item a duplicate upload was folded into stands: one reading,
 // shared with the Inkorg's line about mailed files that were not saved.
 export { duplicateItemState }
@@ -567,7 +579,7 @@ async function processArchivedDocumentInner(
           aggregateId: doc.id,
           eventType: 'DocumentDuplicateSkipped',
           payload: {
-            channel: source,
+            channel: repeatChannel(source, opts),
             document_id: doc.id,
             inbox_item_id: adopted.id,
             reason: 'duplicate_content',

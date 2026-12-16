@@ -73,6 +73,33 @@ describe('processArchivedDocument for content the company already had', () => {
     expect(columns).toContain('routed_to_arkiv_at')
   })
 
+  it("records a digital mailbox's repeat under the mailbox's door and its own system actor, not as the person's upload", async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [earlierItem()] })
+    enqueue({ data: { doc_type: 'receipt', admission_state: 'admitted' } })
+
+    // As fileInboxDelivery calls it for Kivra (lib/digital-mailboxes/receive.ts).
+    await processArchivedDocument(supabase as never, 'owner-1', 'company-1', DOC, FILE, 'upload', undefined, null, {
+      channelContext: { intake_source: 'kivra', external_ref: 'c1' },
+      actorId: 'kivra-mailbox',
+      deferExtraction: true,
+    })
+
+    const [event] = vi.mocked(appendProcessingHistory).mock.calls.map(([e]) => e).filter((e) => e.eventType === 'DocumentDuplicateSkipped')
+    expect(event).toMatchObject({ payload: { channel: 'kivra', inbox_item_id: 'item-earlier', reason: 'duplicate_content' }, actor: { type: 'system', id: 'kivra-mailbox' } })
+  })
+
+  it("keeps a person's own upload's repeat as theirs, under the upload door", async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [earlierItem()] })
+    enqueue({ data: { doc_type: 'receipt', admission_state: 'admitted' } })
+
+    await processArchivedDocument(supabase as never, 'user-1', 'company-1', DOC, FILE, 'upload')
+
+    const [event] = vi.mocked(appendProcessingHistory).mock.calls.map(([e]) => e).filter((e) => e.eventType === 'DocumentDuplicateSkipped')
+    expect(event).toMatchObject({ payload: { channel: 'upload' }, actor: { type: 'user', id: 'user-1' } })
+  })
+
   it('names an open earlier item as still in the inbox', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: [earlierItem()] })
