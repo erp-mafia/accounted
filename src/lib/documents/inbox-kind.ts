@@ -39,8 +39,10 @@ export interface InboxKindSource {
   extracted_data?: {
     documentKind?: string | null
     sellerIsOwnCompany?: boolean | null
+    ownCreditNote?: boolean
     supplier?: { name?: string | null } | null
     totals?: { subtotal?: unknown; vatAmount?: unknown; total?: unknown } | null
+    invoice?: { creditedInvoiceNumber?: string | null } | null
   } | null
 }
 
@@ -83,6 +85,34 @@ export function isOwnIssuedInvoice(extracted: InboxKindSource['extracted_data'] 
   return !(typeof name === 'string' && name.trim() !== '')
 }
 
+/**
+ * Whether the company's own document is a credit note: it was read as one
+ * before it became the company's own (ownSalesReading keeps that as
+ * ownCreditNote), it names the invoice it credits, or its totals read as a
+ * credit's (readsAsCredit). A credit note printed with positive amounts is
+ * still a credit, never a sale.
+ */
+export function ownInvoiceIsCredit(extracted: InboxKindSource['extracted_data'] | Record<string, unknown>): boolean {
+  const data = (extracted ?? null) as InboxKindSource['extracted_data']
+  if (data?.ownCreditNote === true) return true
+  const credited = data?.invoice?.creditedInvoiceNumber
+  if (typeof credited === 'string' && credited.trim() !== '') return true
+  return readsAsCredit(data, { labelled: true })
+}
+
+/**
+ * Whether the company's own document is a sale to book: it was read or typed
+ * as something other than a credit note when it became the company's own
+ * (ownSalesReading writes ownCreditNote false), and nothing on it reads as a
+ * credit (ownInvoiceIsCredit). A reading made the company's own before that
+ * was written down says neither, and is no sale here until it is read again
+ * or marked again from its kind.
+ */
+export function ownInvoiceIsSale(extracted: InboxKindSource['extracted_data'] | Record<string, unknown>): boolean {
+  const data = (extracted ?? null) as InboxKindSource['extracted_data']
+  return data?.ownCreditNote === false && !ownInvoiceIsCredit(data)
+}
+
 /** A seller block with nothing in it: no name, no number, no giro or account to pay. */
 const NO_SELLER = {
   name: null,
@@ -102,11 +132,42 @@ const NO_SELLER = {
  * nothing offers a supplier to create or a payee to pay. Written by the
  * reader when it finds the company as the seller (stripOwnCompanyAsSupplier)
  * and by a person who says so (mergeInboxItemFields, sellerIsOwnCompany).
+ * Whether it was read as a credit note is kept as ownCreditNote, true or
+ * false, since documentKind 'other' no longer says it (ownInvoiceIsCredit,
+ * ownInvoiceIsSale).
  */
 export function ownSalesReading<T extends object>(
   data: T,
-): T & { documentKind: 'other'; sellerIsOwnCompany: true; supplier: { [K in keyof typeof NO_SELLER]: null } } {
-  return { ...data, documentKind: 'other', sellerIsOwnCompany: true, supplier: { ...NO_SELLER } }
+): T & {
+  documentKind: 'other'
+  sellerIsOwnCompany: true
+  ownCreditNote?: boolean
+  supplier: { [K in keyof typeof NO_SELLER]: null }
+} {
+  const { ownCreditNote: was, ...rest } = data as T & { ownCreditNote?: unknown }
+  const kind = (data as { documentKind?: unknown }).documentKind
+  const own = (data as { sellerIsOwnCompany?: unknown }).sellerIsOwnCompany === true
+  // A kind read or typed says what it is now. With no kind or 'other', what
+  // was known is kept; a reading made the company's own before this was
+  // written down knows nothing, and one made the company's own now (a person
+  // marks it under a supplier invoice) was read as no credit note.
+  const credit =
+    kind === 'credit_note'
+      ? true
+      : typeof kind === 'string' && kind !== 'other'
+        ? false
+        : typeof was === 'boolean'
+          ? was
+          : own
+            ? null
+            : false
+  return {
+    ...(rest as T),
+    ...(credit == null ? {} : { ownCreditNote: credit }),
+    documentKind: 'other',
+    sellerIsOwnCompany: true,
+    supplier: { ...NO_SELLER },
+  }
 }
 
 /** The label key of an item's kind: the company's own invoice says so, everything else is its kind. */

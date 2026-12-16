@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   inboxKindLabelKey,
   isOwnIssuedInvoice,
+  ownInvoiceIsCredit,
+  ownInvoiceIsSale,
+  ownSalesReading,
   resolveInboxKind,
 } from '@/lib/documents/inbox-kind'
 
@@ -102,6 +105,43 @@ describe("the company's own invoice (crm#1830)", () => {
     expect(resolveInboxKind({ kind_hint: 'receipt', extracted_data: own })).toBe('other')
     // Not even with a credit's amounts: it credits nothing the company owes.
     expect(resolveInboxKind({ kind_hint: 'supplier_invoice', extracted_data: { ...own, totals: { subtotal: -100, vatAmount: -25, total: -125 } } })).toBe('other')
+  })
+
+  it('stays a credit note once it is the company\'s own, until it is read or typed as something else', () => {
+    const credit = ownSalesReading({ documentKind: 'credit_note', supplier: { name: 'Kunden AB' } })
+    expect(isOwnIssuedInvoice(credit)).toBe(true)
+    expect(credit.ownCreditNote).toBe(true)
+    expect(ownInvoiceIsCredit(credit)).toBe(true)
+    // Marked again as the company's own: still the credit note.
+    expect(ownInvoiceIsCredit(ownSalesReading(credit))).toBe(true)
+    // Typed as a supplier invoice, then marked as the company's own: an invoice.
+    const retyped = ownSalesReading({ ...credit, documentKind: 'supplier_invoice' })
+    expect(retyped.ownCreditNote).toBe(false)
+    expect(ownInvoiceIsCredit(retyped)).toBe(false)
+    expect(ownInvoiceIsCredit(ownSalesReading({ documentKind: 'supplier_invoice', supplier: { name: 'Kunden AB' } }))).toBe(false)
+  })
+
+  it('is a sale only when it is known to be no credit note, also after it is marked again', () => {
+    const invoice = ownSalesReading({ documentKind: 'supplier_invoice', supplier: { name: 'Kunden AB' } })
+    expect(invoice.ownCreditNote).toBe(false)
+    expect(ownInvoiceIsSale(invoice)).toBe(true)
+    expect(ownInvoiceIsSale(ownSalesReading(invoice))).toBe(true)
+    expect(ownInvoiceIsSale(ownSalesReading({ documentKind: 'credit_note', supplier: { name: 'Kunden AB' } }))).toBe(false)
+    // Known to be no credit note, but its amounts or a credited number say credit.
+    expect(ownInvoiceIsSale({ ...invoice, invoice: { creditedInvoiceNumber: '550' } })).toBe(false)
+    expect(ownInvoiceIsSale({ ...invoice, totals: { subtotal: -100, vatAmount: -25, total: -125 } })).toBe(false)
+    // Made the company's own before the marker was written: not known, so no sale, and marking it again from 'other' knows no more.
+    const before = { documentKind: 'other', sellerIsOwnCompany: true, supplier: { name: null } }
+    expect(ownInvoiceIsSale(before)).toBe(false)
+    expect('ownCreditNote' in ownSalesReading(before)).toBe(false)
+    expect(ownInvoiceIsSale(ownSalesReading(before))).toBe(false)
+    // Made the company's own now from a reading with no kind, or 'other', shown under a supplier invoice: read as no credit note.
+    for (const documentKind of [undefined, null, 'other']) {
+      expect(ownInvoiceIsSale(ownSalesReading({ documentKind, supplier: { name: 'Kunden AB' } })), String(documentKind)).toBe(true)
+    }
+    // A known credit note marked again, after a person named a seller on it: still a credit note.
+    const credit = ownSalesReading({ documentKind: 'credit_note', supplier: { name: 'Kunden AB' } })
+    expect(ownInvoiceIsSale(ownSalesReading({ ...credit, supplier: { name: 'Kunden AB' } }))).toBe(false)
   })
 
   it('is labelled as the own invoice; everything else by its kind', () => {

@@ -32,17 +32,20 @@
  *   - open_entry, open_supplier_invoice, open_matched_entry: links;
  *   - the company's own sales invoice (isOwnIssuedInvoice) is no purchase:
  *     match_purchase picks the payment it is the underlag of, not_underlag
- *     drops it, and register_self_billed opens the self-billing form
+ *     drops it, book_sale books it as the sale under faktureringsmetoden
+ *     (EditKonteringDialog with ./own-sale.ts ownSaleBooking: 1510 against
+ *     revenue and output moms on the invoice date, through book-direct), and
+ *     register_self_billed opens the self-billing form
  *     (/invoices/new?type=self_billed) filled in from the reading, for a
  *     självfaktura the customer issued in the company's name (PH 325);
  *     nothing else is offered;
- *   - mark_self_billed: a självfaktura read the other way round, its customer
- *     taken for the seller, reads as a supplier invoice (the reader cannot
- *     always tell who issued it). The person says the seller is the company
- *     itself (PATCH /items/:id/fields, sellerIsOwnCompany), and it is the
- *     company's own invoice above from then on. A quiet link under an
- *     unpaid supplier invoice, where the company can register or match the
- *     sale: Kundfakturor on, or kontantmetoden;
+ *   - mark_own_invoice: the company's own invoice read as a supplier invoice
+ *     (the reader cannot always tell who issued it: a självfaktura's customer,
+ *     or the payee another invoicing system prints, taken for the seller).
+ *     The person says the seller is the company itself (PATCH
+ *     /items/:id/fields, sellerIsOwnCompany), and it is the company's own
+ *     invoice above from then on. A quiet link under an unpaid supplier
+ *     invoice;
  *   - attach_to_booking: the half of a purchase whose other half is booked
  *     already (./pairs.ts pairWithBookedHalves) is added to that booking's
  *     verifikat as one more underlag (POST /api/inkorg/items/:id/companion),
@@ -91,7 +94,7 @@
  * Pure: codes out, the component turns them into words.
  */
 import type { ExtractedPaymentMethod } from '@/types'
-import { isOwnIssuedInvoice, resolveInboxKind, type InboxDocumentKind } from '@/lib/documents/inbox-kind'
+import { isOwnIssuedInvoice, ownInvoiceIsSale, resolveInboxKind, type InboxDocumentKind } from '@/lib/documents/inbox-kind'
 import type { BankMatch } from '@/lib/documents/inbox-bank-match'
 import { cardEvidence } from '@/lib/documents/bank-match/card-token'
 import { isPastDue, todayIsoStockholm } from '@/lib/dates/iso'
@@ -128,7 +131,8 @@ export type DecisionAction =
   | 'attach_to_booking'
   | 'open_booked_entry'
   | 'register_self_billed'
-  | 'mark_self_billed'
+  | 'mark_own_invoice'
+  | 'book_sale'
   | 'file_letter'
   | 'open_skattekonto'
 
@@ -173,7 +177,8 @@ export type DecisionEvidence =
   | { kind: 'linked_purchase' }
   | { kind: 'underlag_status'; status: Exclude<UnderlagStatus, 'anchored'> }
   | { kind: 'credit_note' }
-  | { kind: 'own_invoice' }
+  /** bookSale: faktureringsmetoden, where the evidence says the sale can be booked against kundfordringar. */
+  | { kind: 'own_invoice'; bookSale: boolean }
   | { kind: 'booked' }
   | {
       /** The other half of the purchase is booked: on this verifikat, its period open or locked. */
@@ -493,13 +498,37 @@ export function focusDecision(
   // under faktureringsmetoden, where registering it posts that verifikat;
   // under kontantmetoden the sale is booked with its payment, and the
   // document goes with the payment as before.
+  //
+  // Under faktureringsmetoden the sale is booked when it is invoiced, not
+  // when it is paid (BFL 5 kap. 2 §): book_sale books the invoice sent from
+  // another system against kundfordringar with the document as underlag,
+  // with no Kundfakturor needed, as the person would by hand. With the
+  // självfaktura answer there too, removing it is the quiet link, so the
+  // answers stay three.
   if (isOwnIssuedInvoice(item.extracted_data)) {
     const selfBilled = startable.customerInvoices && !startable.cashMethod
+    // A credit note of the company's own is no sale to book, nor is one not
+    // known to be none (ownInvoiceIsSale). The sale is booked on its invoice
+    // date, which the verifikat form does not ask for: without one read,
+    // typing it in the reading brings the answer.
+    const bookSale =
+      !startable.cashMethod &&
+      ownInvoiceIsSale(item.extracted_data) &&
+      normalizeDate(item.extracted_data?.invoice?.invoiceDate) != null
+    if (!bookSale) {
+      return {
+        question: 'own_invoice',
+        evidence: { kind: 'own_invoice', bookSale: false },
+        actions: selfBilled ? ['match_purchase', 'register_self_billed', 'not_underlag'] : ['match_purchase', 'not_underlag'],
+        quietActions: [],
+        editorEscape: true,
+      }
+    }
     return {
       question: 'own_invoice',
-      evidence: { kind: 'own_invoice' },
-      actions: selfBilled ? ['match_purchase', 'register_self_billed', 'not_underlag'] : ['match_purchase', 'not_underlag'],
-      quietActions: [],
+      evidence: { kind: 'own_invoice', bookSale: true },
+      actions: ['match_purchase', 'book_sale', selfBilled ? 'register_self_billed' : 'not_underlag'],
+      quietActions: selfBilled ? ['not_underlag'] : [],
       editorEscape: true,
     }
   }
@@ -526,13 +555,12 @@ export function focusDecision(
   const kind = itemHeadline(item).kind
   const match = context.bankMatch
   const paid = paidByReceipt(item)
-  // An unpaid supplier invoice may be a självfaktura read with its customer as
-  // the seller: saying so makes it the company's own invoice, registered as
-  // the sale (Kundfakturor) or matched to its inbetalning (kontantmetoden).
+  // An unpaid supplier invoice may be the company's own, read with its
+  // customer or a payee as the seller: saying so makes it the company's own
+  // invoice, booked as the sale (faktureringsmetoden) or matched to its
+  // inbetalning (kontantmetoden).
   const invoiceQuiet: DecisionAction[] =
-    kind === 'supplier_invoice' && !paid && (startable.customerInvoices || startable.cashMethod)
-      ? ['not_underlag', 'mark_self_billed']
-      : ['not_underlag']
+    kind === 'supplier_invoice' && !paid ? ['not_underlag', 'mark_own_invoice'] : ['not_underlag']
   if (match && kind !== 'credit_note') {
     // The bank was checked when it arrived: it looks paid already, by this row.
     // Yes: an invoice is registered and settled against it (the supplier

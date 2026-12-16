@@ -5593,6 +5593,12 @@ export interface InvoiceExtractionResult {
   // (lib/documents/inbox-kind.ts), which stops counting it once a person
   // names a seller or types the document.
   sellerIsOwnCompany?: boolean
+  // On such a reading: whether it was read as a credit note before it became
+  // the company's own (ownSalesReading), which documentKind 'other' no longer
+  // says. Read through ownInvoiceIsCredit and ownInvoiceIsSale. Absent on
+  // everything else, and on a reading made the company's own before it was
+  // written down (then not known either way).
+  ownCreditNote?: boolean
   confidence: number
   suggestedTemplateId?: string
   // Set by the caller (not the model) when a long PDF was sliced before
