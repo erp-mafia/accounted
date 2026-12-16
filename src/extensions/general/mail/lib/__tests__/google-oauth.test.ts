@@ -40,11 +40,17 @@ describe('buildAuthorizationUrl', () => {
     const url = new URL(buildAuthorizationUrl(env, 'state-token'))
     expect(url.origin + url.pathname).toBe('https://accounts.google.com/o/oauth2/v2/auth')
     expect(url.searchParams.get('access_type')).toBe('offline')
-    expect(url.searchParams.get('prompt')).toBe('consent')
+    expect(url.searchParams.get('prompt')).toBe('select_account consent')
     expect(url.searchParams.get('response_type')).toBe('code')
     expect(url.searchParams.get('state')).toBe('state-token')
     expect(url.searchParams.get('redirect_uri')).toBe(env.redirectUri)
     expect(url.searchParams.has('include_granted_scopes')).toBe(false)
+  })
+
+  it('opens Google\'s account chooser first, so another mailbox can be picked with one account signed in', () => {
+    const prompt = new URL(buildAuthorizationUrl(env, 'state-token')).searchParams.get('prompt') ?? ''
+    // Both values: the chooser, and still the consent that returns a refresh token.
+    expect(prompt.split(' ').sort()).toEqual(['consent', 'select_account'])
   })
 })
 

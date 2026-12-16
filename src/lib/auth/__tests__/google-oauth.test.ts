@@ -38,6 +38,13 @@ describe('buildGoogleConsentUrl', () => {
     })
   })
 
+  it('shows the account chooser before consent only when asked', () => {
+    const chooser = new URL(buildGoogleConsentUrl(client, { scope: 's', state: 'st', selectAccount: true }))
+    expect(chooser.searchParams.get('prompt')).toBe('select_account consent')
+    const plain = new URL(buildGoogleConsentUrl(client, { scope: 's', state: 'st', selectAccount: false }))
+    expect(plain.searchParams.get('prompt')).toBe('consent')
+  })
+
   it('adds scope inheritance and PKCE only when asked', () => {
     const url = new URL(
       buildGoogleConsentUrl(client, { scope: 's', state: 'st', includeGrantedScopes: true, codeChallenge: 'ch' }),

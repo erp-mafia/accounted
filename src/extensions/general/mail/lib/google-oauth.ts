@@ -86,6 +86,10 @@ export function buildAuthorizationUrl(env: GoogleOAuthEnv, state: string, codeCh
     // PKCE (RFC 7636): the code is only redeemable with the verifier sealed in
     // the state. Changes nothing about the scope Google reviews.
     codeChallenge,
+    // Google's account chooser first: "Koppla en brevlåda till" with one
+    // signed-in Google account otherwise grants that same mailbox again.
+    // Changes nothing about the scope or the consent screen Google reviewed.
+    selectAccount: true,
     // No include_granted_scopes: it lets Google add scopes this app was granted
     // elsewhere to the token it returns here, so a mailbox grant could quietly
     // carry more authority than the consent screen showed.

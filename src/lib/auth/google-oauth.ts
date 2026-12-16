@@ -36,6 +36,14 @@ export interface GoogleConsentRequest {
    * its consent screen showed.
    */
   includeGrantedScopes?: boolean
+  /**
+   * Shows Google's account chooser before the consent screen, also when only
+   * one Google account is signed in. Mail sets it: connecting a second
+   * mailbox must let the person pick another account, where consent alone
+   * goes straight on with the signed-in one and grants the same mailbox
+   * again. Cloud backup leaves it off.
+   */
+  selectAccount?: boolean
 }
 
 /**
@@ -49,7 +57,7 @@ export function buildGoogleConsentUrl(client: GoogleOAuthClient, request: Google
     response_type: 'code',
     scope: request.scope,
     access_type: 'offline',
-    prompt: 'consent',
+    prompt: request.selectAccount ? 'select_account consent' : 'consent',
     state: request.state,
   })
   if (request.includeGrantedScopes) params.set('include_granted_scopes', 'true')

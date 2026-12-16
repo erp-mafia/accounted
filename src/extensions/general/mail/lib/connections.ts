@@ -51,19 +51,50 @@ export interface MailConnectionSummary {
   status: 'active' | 'needs_reconsent' | 'revoked'
   lastSearchedAt: string | null
   lastErrorCode: string | null
+  /** When the mailbox last refused to answer (the error that parked it). */
+  lastErrorAt: string | null
+  /** The person asking connected this mailbox. */
+  ownedByYou: boolean
+  /** The name of the person who connected it; null when unknown or their account is erased. */
+  ownerName: string | null
+}
+
+/**
+ * The names of the people who connected mailboxes, by user id. A failed read
+ * names nobody: the rows are listed either way.
+ */
+async function ownerNames(supabase: SupabaseClient, ids: string[]): Promise<Map<string, string>> {
+  const names = new Map<string, string>()
+  if (ids.length === 0) return names
+  const { data, error } = await supabase.from('profiles').select('id, full_name').in('id', ids)
+  if (error) {
+    log.warn('could not read the names of mailbox owners', { error: error.message })
+    return names
+  }
+  for (const row of (data ?? []) as Array<{ id: string; full_name: string | null }>) {
+    const name = row.full_name?.trim()
+    if (name) names.set(row.id, name)
+  }
+  return names
 }
 
 export async function listConnections(
   supabase: SupabaseClient,
   companyId: string,
+  /** The person asking: their own mailboxes are marked as theirs. */
+  viewerId: string | null = null,
 ): Promise<MailConnectionSummary[]> {
   const { data } = await supabase
     .from('mail_connections')
-    .select('id, provider, email_address, scope_label, status, scopes, last_searched_at, last_error_code')
+    .select('id, provider, email_address, scope_label, status, scopes, last_searched_at, last_error_code, last_error_at, connected_by')
     .eq('company_id', companyId)
     .order('created_at', { ascending: true })
 
-  return ((data ?? []) as Array<Record<string, unknown>>).map((row) => {
+  const rows = (data ?? []) as Array<Record<string, unknown>>
+  const owners = [...new Set(rows.map((row) => row.connected_by).filter((id): id is string => typeof id === 'string'))]
+  const names = await ownerNames(supabase, owners)
+
+  return rows.map((row) => {
     // A grant without the Gmail scope is shown as what it is, needing a
     // reconnect, even before a search has parked it. Derived here and never
     // written: a GET changes nothing, and the next search makes the row say
@@ -79,6 +110,9 @@ export async function listConnections(
       status: scopeMissing ? 'needs_reconsent' : (row.status as MailConnectionSummary['status']),
       lastSearchedAt: (row.last_searched_at as string | null) ?? null,
       lastErrorCode: scopeMissing ? SCOPE_MISSING : ((row.last_error_code as string | null) ?? null),
+      lastErrorAt: scopeMissing ? null : ((row.last_error_at as string | null) ?? null),
+      ownedByYou: viewerId !== null && row.connected_by === viewerId,
+      ownerName: typeof row.connected_by === 'string' ? (names.get(row.connected_by) ?? null) : null,
     }
   })
 }
@@ -123,6 +157,17 @@ export async function listActiveConnections(
 }
 
 /**
+ * What a save found: `alreadyActive` when the mailbox was already connected
+ * and working before this grant, so the grant connected nothing new. A person
+ * who meant to add another mailbox and got the same one back from Google is
+ * told so instead of being thanked for a new one.
+ */
+export interface SavedConnection {
+  id: string
+  alreadyActive: boolean
+}
+
+/**
  * Upsert on (company, provider, address) so reconnecting the same mailbox
  * refreshes the grant instead of creating a twin that gets searched twice.
  *
@@ -143,10 +188,25 @@ export async function saveConnection(
     expiresAt: Date
     scopes: string[]
   },
-): Promise<void> {
+): Promise<SavedConnection> {
   // Lowercased here rather than by an expression index, so the upsert's
   // ON CONFLICT target matches the index exactly (Postgres 42P10 otherwise).
   const emailAddress = params.emailAddress.trim().toLowerCase()
+  // Read before the upsert overwrites it. A row that needed a new consent is
+  // a reconnect, not a mailbox that was already there; so is one whose grant
+  // lacked the Gmail scope (listConnections shows it as needing a reconnect).
+  // A failed read is taken as nothing there: the grant is saved either way.
+  const { data: before } = await supabase
+    .from('mail_connections')
+    .select('status, scopes')
+    .eq('company_id', params.companyId)
+    .eq('provider', params.provider)
+    .eq('email_address', emailAddress)
+    .maybeSingle()
+  const previous = before as { status: string; scopes: string[] | null } | null
+  const alreadyActive =
+    previous?.status === 'active' && !grantLacksMailScope({ provider: params.provider, scopes: previous.scopes })
+
   const { data, error } = await supabase
     .from('mail_connections')
     .upsert(
@@ -187,6 +247,7 @@ export async function saveConnection(
       error: auditError.message,
     })
   }
+  return { id: (data as { id: string }).id, alreadyActive }
 }
 
 async function markNeedsReconsent(
