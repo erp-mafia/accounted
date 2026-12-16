@@ -46,7 +46,10 @@ export function remembersPaymentAccount<T extends ChoosableAccount>(
  * skattekonto dialog prefers it: a skattekonto inbetalning is booked against
  * it (the __PRIMARY_SEK__ rule) and the Skatteverket payment file pays from
  * it, so a tax payment opened on the account a supplier payment last used
- * left from one account while the books credited another.
+ * left from one account while the books credited another. The supplier
+ * invoice dialog prefers it too, as the supplier payment file does: opened on
+ * the account used last, it kept offering a savings account the bank refuses
+ * to pay from after one payment had been prepared from it.
  */
 export function primaryPaymentAccount<T extends ChoosableAccount & { is_primary?: boolean }>(accounts: readonly T[]): T | null {
   return accounts.find((a) => a.is_primary === true) ?? null
