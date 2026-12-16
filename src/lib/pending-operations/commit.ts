@@ -7136,8 +7136,8 @@ async function commitPendingOperationInner(
     // The reminder batch: an owner or administrator, while reminders are on.
     const refused =
       pendingOp.operation_type === COLLECTIONS_BATCH_TYPE
-        ? await batchApprovalRefusal(supabase, companyId)
-        : await reminderBatchApprovalRefusal(supabase, companyId)
+        ? await batchApprovalRefusal(supabase, companyId, userId)
+        : await reminderBatchApprovalRefusal(supabase, companyId, userId)
     if (refused) {
       return {
         status: 'failed',
