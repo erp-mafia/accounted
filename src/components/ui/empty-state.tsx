@@ -13,6 +13,12 @@ type StateTone = 'empty' | 'done' | 'error'
 interface EmptyStateProps {
   icon?: AppIcon
   /**
+   * Drawn in place of the icon: a block that asks to connect something shows
+   * that thing's logos here (components/ui/brand-logos.tsx). A node, so pages
+   * without logos do not load the logo row.
+   */
+  visual?: React.ReactNode
+  /**
    * Usually static i18n strings. The empty state is data-ph-unmask chrome in
    * session replays, so a title or description carrying user data (e.g. an
    * interpolated search term) must wrap that part in a data-ph-mask element.
@@ -48,11 +54,12 @@ const TONE_ICON_CLASS: Record<StateTone, string> = {
  * first row when there is nothing to list, everything is done, or the page
  * could not load. The shell, title bar and toolbar stay where they are. One
  * sentence as the title, at most one more sentence, at most one primary and
- * one quiet link; a 20px line icon or none. Centered in the space the rows
- * would fill (product call 2026-11-02).
+ * one quiet link; a 20px line icon, the logos of what it asks to connect, or
+ * none. Centered in the space the rows would fill (product call 2026-11-02).
  */
 export function EmptyState({
   icon: Icon,
+  visual,
   title,
   description,
   actionLabel,
@@ -75,7 +82,7 @@ export function EmptyState({
       role={tone === 'error' ? 'alert' : undefined}
       className={cn('mx-auto flex max-w-[560px] flex-col items-center gap-1 pb-2 pt-10 text-center animate-rise', className)}
     >
-      {Icon && <Icon aria-hidden="true" className={cn('mb-2 h-5 w-5', TONE_ICON_CLASS[tone])} />}
+      {visual ?? (Icon && <Icon aria-hidden="true" className={cn('mb-2 h-5 w-5', TONE_ICON_CLASS[tone])} />)}
       <h2 className="text-[15px] font-medium leading-[22px] text-strong">{title}</h2>
       {description && <div className="text-[13px] text-muted-foreground text-balance">{description}</div>}
 

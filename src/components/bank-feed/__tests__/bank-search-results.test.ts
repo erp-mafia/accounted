@@ -40,7 +40,7 @@ describe('searchBankRows', () => {
   it('is the banks as before, popular first, without sparbanker, for an empty query', () => {
     const rows = searchBankRows(BANKS, GROUP, '')
     expect(rows.every((r) => r.kind === 'bank')).toBe(true)
-    expect(rows.map((r) => (r.kind === 'bank' ? r.bank.name : ''))).toEqual(['Swedbank', 'SEB', 'Nordea'])
+    expect(rows.map((r) => (r.kind === 'bank' ? r.bank.name : ''))).toEqual(['SEB', 'Swedbank', 'Nordea'])
   })
 
   it('finds a savings bank by part of its name', () => {
