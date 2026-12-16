@@ -271,7 +271,8 @@ async function readItem(supabase: SupabaseClient, companyId: string, itemId: str
 /**
  * The items of a bank row: matched to it, then the open ones whose stored
  * proposal names it and still stands (readInboxBankMatch checks the row is
- * free and the item reads as it did). Throws on a failed read.
+ * free and the item reads as it did), the newest first, so old proposals
+ * that no longer stand never crowd out one that does. Throws on a failed read.
  */
 async function readItemsOfBankRow(supabase: SupabaseClient, companyId: string, transactionId: string): Promise<LinkedItem[]> {
   const [matched, proposing] = await Promise.all([
@@ -289,7 +290,7 @@ async function readItemsOfBankRow(supabase: SupabaseClient, companyId: string, t
         .eq('company_id', companyId)
         .eq('bank_match_transaction_id', transactionId),
     )
-      .order('created_at', { ascending: true })
+      .order('created_at', { ascending: false })
       .limit(ITEMS_PER_LINK),
   ])
   if (matched.error) throw new Error(`matched inbox items read failed: ${matched.error.message}`)

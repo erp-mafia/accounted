@@ -473,6 +473,30 @@ describe('renderAffarContext', () => {
     expect(renderAffarContext(ctx, 'customer_ai')).toContain('SE45 5000 0000 0583 9825 7466')
   })
 
+  it('keeps an unknown payment label and an identifier in a saved account name out of our own model text', () => {
+    const ctx = completeAffarContext(
+      core({
+        evidence: { status: 'ok', bank_row: null, documents: [doc({ payment_method: 'VISA **** 4821', card_last4: null } as unknown as Partial<AffarDocument>)] },
+        saved_facts: {
+          status: 'ok',
+          ...NO_FACTS,
+          saved_account: { account: '1940', account_name: 'Sparkonto SE4550000000058398257466', fact_ids: ['f1'] },
+        },
+      }),
+    )
+    const ours = renderAffarContext(ctx, 'our_model')
+    expect(ours).not.toContain('4821')
+    expect(ours).not.toContain('SE4550000000058398257466')
+    expect(renderAffarContext(ctx, 'customer_ai')).toContain('betalt med VISA **** 4821')
+  })
+
+  it('never takes a currency the reading did not find for kronor', () => {
+    const total = getCapitalizationThreshold(2026) * 2
+    const ctx = completeAffarContext(core({ evidence: { status: 'ok', bank_row: null, documents: [doc({ total, currency: null })] } }))
+    expect(renderAffarContext(ctx, 'customer_ai')).toContain(`totalt ${total} (valutan är inte utläst)`)
+    expect(affarRules(ctx).hints.some((h) => h.signal === 'half_prisbasbelopp')).toBe(false)
+  })
+
   it('marks what people wrote as data, says which section could not be read and which the key may not read', () => {
     const ctx = completeAffarContext({
       ...sensitive(),
