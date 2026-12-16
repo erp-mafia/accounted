@@ -33,7 +33,7 @@ export const POLICY_COLUMNS = 'company_id, enabled, threshold_amount, mode, atte
 const POLICY_STEP_COLUMNS = `${POLICY_COLUMNS}, pre_attesters, project_attesters, company_attest_substitutes(user_id, substitute_user_id)`
 /** The same with the attest per supplier (migration 20261213174500); POLICY_STEP_COLUMNS until that migration has run. */
 const POLICY_SUPPLIER_COLUMNS = `${POLICY_STEP_COLUMNS}, supplier_rules`
-/** The same with the switch for utlägg (migration 20261215213000); POLICY_SUPPLIER_COLUMNS until that migration has run. */
+/** The same with the switch for utlägg (migration 20261216080700); POLICY_SUPPLIER_COLUMNS until that migration has run. */
 const POLICY_CLAIM_COLUMNS = `${POLICY_SUPPLIER_COLUMNS}, expense_claims`
 /** POLICY_COLUMNS with the attest per supplier, for a read of many companies' policies at once (withPolicySupplierColumns). */
 const POLICY_COLUMNS_WITH_SUPPLIER_RULES = `${POLICY_COLUMNS}, supplier_rules`

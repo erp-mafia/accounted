@@ -2,7 +2,7 @@
  * Attest of utlägg (expense claims) before their payout: the supplier
  * invoices' attest policy (./attest-policy.ts) applied to a claim, where the
  * company has switched it on (company_attest_policies.expense_claims,
- * migration 20261215213000).
+ * migration 20261216080700).
  *
  * The step (expenseClaimAttestStep): a company attests its utlägg where it
  * attests its supplier invoices (companyAttestsSupplierInvoices:
@@ -132,6 +132,18 @@ export function expenseClaimFacts(claim: Pick<ExpenseClaimAttestFacts, 'user_id'
 }
 
 /**
+ * The decisions that count on a claim: an approval by a user who has held
+ * the claimant's own login never counts, also one given in an attester's
+ * place before that login was theirs. A Neka stays: it only holds.
+ */
+export function expenseClaimCountedTrail<T extends Pick<AttestationRecord, 'user_id' | 'decision'>>(
+  attestations: readonly T[],
+  claimantUserIds: ReadonlySet<string>,
+): T[] {
+  return attestations.filter((row) => row.decision !== 'approved' || !claimantUserIds.has(row.user_id))
+}
+
+/**
  * Where the attest of a claim stands. The accounting method is in `step`
  * already, so the rules are asked with none.
  */
@@ -144,7 +156,14 @@ export function expenseClaimAttestProgress(
   activeMembers?: ReadonlySet<string>,
   limits?: AttestLimits,
 ): AttestProgress {
-  return attestProgress(expenseClaimPolicy(policy, step, claimantUserIds), null, expenseClaimFacts(claim), attestations, activeMembers, limits)
+  return attestProgress(
+    expenseClaimPolicy(policy, step, claimantUserIds),
+    null,
+    expenseClaimFacts(claim),
+    expenseClaimCountedTrail(attestations, claimantUserIds),
+    activeMembers,
+    limits,
+  )
 }
 
 /** What the rules read beside the claims, for a company that attests utlägg. */
@@ -172,11 +191,13 @@ async function loadClaimAttestContext(supabase: SupabaseClient, companyId: strin
   return { policy, limits, members }
 }
 
-/** The members whose attest can count (isAttestRole), read as the service role like the invoices' attest does. */
+/** The members whose attest can count (isAttestRole), read as the service role like the invoices' attest does, paged. */
 async function loadAttestingMembers(companyId: string): Promise<Set<string>> {
-  const { data, error } = await createServiceClient().from('company_members').select('user_id, role').eq('company_id', companyId)
-  if (error) throw error
-  return new Set(((data ?? []) as Array<{ user_id: string; role: string }>).filter((m) => isAttestRole(m.role)).map((m) => m.user_id))
+  const service = createServiceClient()
+  const rows = await fetchAllRows<{ user_id: string; role: string }>(({ from, to }) =>
+    service.from('company_members').select('user_id, role').eq('company_id', companyId).order('user_id', { ascending: true }).range(from, to),
+  )
+  return new Set(rows.filter((m) => isAttestRole(m.role)).map((m) => m.user_id))
 }
 
 /**
@@ -272,7 +293,7 @@ async function claimAttestStates(
   ])
   return claims.map((claim) => {
     const claimantUsers = (claim.employee_id ? claimants.get(claim.employee_id) : undefined) ?? NO_CLAIMANTS
-    const trail = trails.get(claim.id) ?? []
+    const trail = expenseClaimCountedTrail(trails.get(claim.id) ?? [], claimantUsers)
     const progress = expenseClaimAttestProgress(context.policy, true, claim, claimantUsers, trail, context.members, context.limits)
     return { claim, claimants: claimantUsers, trail, progress }
   })
@@ -290,7 +311,7 @@ export async function loadCompanyAttestsExpenseClaims(supabase: SupabaseClient, 
  * True where the company's attest policy is on with its switch for utlägg,
  * whatever the accounting method: a claim then reaches a payslip line only
  * through the server's own write, as the service role
- * (guard_salary_line_expense_claim_link, migration 20261215213000, reads the
+ * (guard_salary_line_expense_claim_link, migration 20261216080700, reads the
  * same two columns). Throws on a failed read.
  */
 export async function loadExpenseClaimSwitchOn(supabase: SupabaseClient, companyId: string): Promise<boolean> {
@@ -430,6 +451,17 @@ export async function decideExpenseClaimAttest(
     })
   if (insertError) return { ok: false, code: 'INTERNAL_ERROR', error: insertError }
 
-  const [after] = await claimAttestStates(supabase, companyId, context, [claim])
-  return { ok: true, data: { claim_id: claim.id, decision: input.decision, attest: viewOf(context, after, userId) } }
+  // The decision is saved: a failed read of where it leaves the claim answers
+  // without the view (the page reloads the list), never as a failed save.
+  let attest: ExpenseClaimAttestView | null = null
+  try {
+    const [after] = await claimAttestStates(supabase, companyId, context, [claim])
+    attest = viewOf(context, after, userId)
+  } catch (err) {
+    ctx.log.warn('expense claim attest saved; its state after the decision was not read', {
+      claim_id: claim.id,
+      message: err instanceof Error ? err.message : String(err),
+    })
+  }
+  return { ok: true, data: { claim_id: claim.id, decision: input.decision, attest } }
 }

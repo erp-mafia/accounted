@@ -490,6 +490,43 @@ describe('saveAttestPolicy', () => {
     ])
   })
 
+  it('saves the switch for utlägg after the policy, only when given, never on a dry run', async () => {
+    for (const expense_claims of [true, false]) {
+      const { session, writer, ctx, writerClient } = setup({})
+      session.setTable('company_attest_policies', { data: policyRow({}) })
+      expect(await saveAttestPolicy(ctx(ANNA), { ...base, attesters: [ANNA], expense_claims }, { writer: writerClient, dryRun: true })).toMatchObject({
+        ok: true,
+        dryRun: true,
+        preview: { expense_claims },
+      })
+      expect(writer.payloads('company_attest_policies', 'update')).toEqual([])
+      expect(await saveAttestPolicy(ctx(ANNA), { ...base, attesters: [ANNA], expense_claims }, { writer: writerClient })).toMatchObject({ ok: true })
+      expect(writer.payloads('company_attest_policies', 'update')).toEqual([{ expense_claims }])
+      expect(writer.findCall('company_attest_policies', 'eq')).toEqual(['company_id', 'company-1'])
+    }
+    const { session, writer, ctx, writerClient } = setup({})
+    session.setTable('company_attest_policies', { data: policyRow({}) })
+    expect(await saveAttestPolicy(ctx(ANNA), { ...base, attesters: [ANNA] }, { writer: writerClient })).toMatchObject({ ok: true })
+    expect(writer.payloads('company_attest_policies', 'update')).toEqual([])
+  })
+
+  it('before the migration: a save that leaves utlägg off goes through, one that turns them on is refused', async () => {
+    for (const code of ['PGRST204', '42703']) {
+      const off = setup({})
+      off.session.setTable('company_attest_policies', { data: policyRow({}) })
+      off.writer.setTable('company_attest_policies', { data: null, error: { code, message: 'no column expense_claims' } })
+      expect(await saveAttestPolicy(off.ctx(ANNA), { ...base, attesters: [ANNA], expense_claims: false }, { writer: off.writerClient })).toMatchObject({ ok: true })
+
+      const on = setup({})
+      on.session.setTable('company_attest_policies', { data: policyRow({}) })
+      on.writer.setTable('company_attest_policies', { data: null, error: { code, message: 'no column expense_claims' } })
+      expect(await saveAttestPolicy(on.ctx(ANNA), { ...base, attesters: [ANNA], expense_claims: true }, { writer: on.writerClient })).toMatchObject({
+        ok: false,
+        code: 'INTERNAL_ERROR',
+      })
+    }
+  })
+
   it('leaves two steps and the limits as they are when the caller leaves them out', async () => {
     const { session, writer, ctx, writerClient } = setup({ policy: policyRow({ two_step_from_sek: '80000.00' }) })
     session.setTable('company_attest_policies', { data: policyRow({ two_step_from_sek: '80000.00' }) })

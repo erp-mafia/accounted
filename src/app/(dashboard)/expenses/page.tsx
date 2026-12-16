@@ -1446,9 +1446,11 @@ export default function ExpenseClaimsPage() {
                       awaits its payout: waiting and rejected are exceptions,
                       attested reads as muted text. A claim already on a
                       payslip or in a bank payment is past the gate. */}
+                  {/* ph-no-capture: the title carries the Neka's comment, and
+                      a recording keeps attributes as they are. */}
                   {c.attest && c.awaits_payout && (
                     <span
-                      className={`ml-2 whitespace-nowrap text-xs ${c.attest.status === 'attested' ? 'text-muted-foreground' : c.attest.status === 'rejected' ? 'text-destructive' : 'text-attn'}`}
+                      className={`ph-no-capture ml-2 whitespace-nowrap text-xs ${c.attest.status === 'attested' ? 'text-muted-foreground' : c.attest.status === 'rejected' ? 'text-destructive' : 'text-attn'}`}
                       title={c.attest.rejection_comment ?? undefined}
                     >
                       {t(
@@ -2348,7 +2350,8 @@ export default function ExpenseClaimsPage() {
         <DialogContent size="confirm">
           <DialogHeader>
             <DialogTitle>{t('attest_reject_title')}</DialogTitle>
-            <DialogDescription>
+            {/* data-ph-mask: the claim's description is user data. */}
+            <DialogDescription data-ph-mask="">
               {rejecting &&
                 t('attest_reject_help', {
                   description: rejecting.description,

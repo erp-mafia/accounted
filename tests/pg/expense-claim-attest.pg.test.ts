@@ -1,5 +1,5 @@
 /**
- * The attest of utlägg in the database (migration 20261215213000):
+ * The attest of utlägg in the database (migration 20261216080700):
  *
  *   1. the switch on the policy is off by default, and turning it on is in
  *      the policy's audit like every other rule;

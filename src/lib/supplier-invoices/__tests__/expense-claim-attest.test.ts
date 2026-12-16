@@ -161,6 +161,24 @@ describe('loadAttestBlockedExpenseClaimIds', () => {
     expect(session.tables()).not.toContain('expense_claims')
   })
 
+  it('does not count an approval given in an attester\'s place by a user who has since held the claimant\'s login', async () => {
+    // CFO approved as BOSS's substitute; CFO's user later held the employee's own login.
+    const byClaimant = { ...approval(CFO), on_behalf_of: BOSS }
+    service.setTable('employee_logins', {
+      data: [
+        { employee_id: 'emp-1', user_id: EMPLOYEE_LOGIN },
+        { employee_id: 'emp-1', user_id: CFO },
+      ],
+    })
+    const held = sessionWith({ claims: [claim('claim-1')], trail: [byClaimant] })
+    expect([...(await loadAttestBlockedExpenseClaimIds(held, 'company-1', ['claim-1']))]).toEqual(['claim-1'])
+
+    // The same approval by a user who never held it counts as BOSS's.
+    service.setTable('employee_logins', { data: [{ employee_id: 'emp-1', user_id: EMPLOYEE_LOGIN }] })
+    const counted = sessionWith({ claims: [claim('claim-1')], trail: [byClaimant] })
+    expect((await loadAttestBlockedExpenseClaimIds(counted, 'company-1', ['claim-1'])).size).toBe(0)
+  })
+
   it('does not count the approval of an attester who has left the company', async () => {
     const supabase = sessionWith({ claims: [claim('claim-1')], trail: [approval('user-gone')] })
     policyRead.loadAttestPolicy.mockResolvedValue({ ...POLICY, attesters: [...POLICY.attesters, 'user-gone'] })
@@ -233,6 +251,20 @@ describe('decideExpenseClaimAttest', () => {
       },
     ])
     expect(session.payloads('expense_claim_attestations', 'insert')).toEqual([])
+  })
+
+  it('answers a saved decision as saved when its state after cannot be read', async () => {
+    session = createTableMockSupabase({
+      company_settings: { data: { accounting_method: 'accrual' } },
+      expense_claims: { data: claim('claim-1') },
+      expense_claim_attestations: [{ data: [] }, { data: null, error: { message: 'read failed' } }],
+    })
+    const outcome = await decideExpenseClaimAttest(ctx(session.supabase as unknown as SupabaseClient, BOSS), {
+      claimId: 'claim-1',
+      decision: 'approved',
+    })
+    expect(outcome).toEqual({ ok: true, data: { claim_id: 'claim-1', decision: 'approved', attest: null } })
+    expect(service.payloads('expense_claim_attestations', 'insert')).toHaveLength(1)
   })
 
   it('refuses the registrant, even where the policy lets a preparer attest invoices', async () => {

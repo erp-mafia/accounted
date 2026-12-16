@@ -1030,7 +1030,7 @@ export async function saveAttestPolicy(
   if (supplierRules && !changesSuppliers && isMissingRpcSignature(error)) {
     ;({ error } = await writer.rpc('save_company_attest_policy', params))
   }
-  // The switch for utlägg (migration 20261215213000) is a column of the row
+  // The switch for utlägg (migration 20261216080700) is a column of the row
   // the save just wrote, set after it under the same RLS policy. Until the
   // migration has run, a save that leaves it off goes through without it.
   if (!error && input.expense_claims !== undefined) {
