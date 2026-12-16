@@ -73,7 +73,6 @@ import { parseEntityType } from '@/lib/company/entity-type'
 import { invoicerPageRedirect, isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { isSupportAssistantEnabled } from '@/lib/agent/support/rollout'
 import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
-import { isSendOrderSetupEnabled } from '@/lib/invoices/send-order-rollout'
 import { createCompanyScopedClient } from '@/lib/auth/company-scoped-client'
 import {
   getDashboardAuthContext,
@@ -738,8 +737,6 @@ export default async function DashboardLayout({
     bookingScreen: isBookingScreenEnabled(companyId),
     // Which page the inbox is, as the menu reads it: links to the inbox lead there (useInboxHref).
     inkorgV2: navGate.inkorgV2Enabled,
-    // The send order on Utskick, for the listed users (a saved order shows it to everyone).
-    sendOrderSetup: isSendOrderSetupEnabled(user.id),
   }
 
   // Signpost gate (WL-01): a company is opened ONLY on its home domain. When

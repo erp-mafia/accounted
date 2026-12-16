@@ -6,7 +6,12 @@ import {
   resolveEffectiveChannel,
   type ChannelContext,
 } from '@/lib/invoices/editor/channel'
-import type { SendOrderWay } from '@/lib/invoices/send-order'
+import {
+  availableSendOrderWays,
+  initialSendOrderRows,
+  orderOfRows,
+  type SendOrderWay,
+} from '@/lib/invoices/send-order'
 
 const PEPPOL_OPEN = { available: true, reason: null } as const
 
@@ -50,6 +55,22 @@ describe('resolveEffectiveChannel without a saved send order', () => {
     for (const c of CONTEXTS) {
       for (const o of resolveChannelOptions(c)) {
         expect(resolveEffectiveChannel(o.channel, c, null)).toBe(resolveEffectiveChannel(o.channel, c))
+      }
+    }
+  })
+})
+
+describe('the order Utskick shows before one is saved', () => {
+  // A company that has not saved an order sees one on Försäljning → Utskick;
+  // it must be the order the editor already follows, or the page says one
+  // way goes first while the invoice picks another.
+  it('picks the same channel as no order, for every set of ways a company can have', () => {
+    for (const peppol of [false, true]) {
+      for (const providers of [[], ['kivra'], ['billo'], ['kivra', 'billo']]) {
+        const shown = orderOfRows(initialSendOrderRows(availableSendOrderWays(peppol, providers), null))
+        for (const c of CONTEXTS) {
+          expect(resolveEffectiveChannel(null, c, shown)).toBe(resolveEffectiveChannel(null, c, null))
+        }
       }
     }
   })

@@ -75,10 +75,16 @@ describe('defaultChannelByOrder', () => {
 })
 
 describe('the order list', () => {
-  it('starts from the recommended order, all on, without a saved order', () => {
+  it('starts with only e-post on without a saved order, the other ways off in the recommended order', () => {
     expect(initialSendOrderRows(['peppol', 'email'], null)).toEqual([
-      { way: 'peppol', on: true },
       { way: 'email', on: true },
+      { way: 'peppol', on: false },
+    ])
+    expect(initialSendOrderRows(['peppol', 'kivra', 'billo', 'email'], null)).toEqual([
+      { way: 'email', on: true },
+      { way: 'peppol', on: false },
+      { way: 'kivra', on: false },
+      { way: 'billo', on: false },
     ])
   })
 
@@ -103,7 +109,7 @@ describe('the order list', () => {
   })
 
   it('moves a row one place up or down and keeps a row at the end it moves toward', () => {
-    const rows = initialSendOrderRows(['peppol', 'kivra', 'email'], null)
+    const rows = initialSendOrderRows(['peppol', 'kivra', 'email'], ['peppol', 'kivra', 'email'])
     expect(orderOfRows(moveSendOrderRow(rows, 'email', -1))).toEqual(['peppol', 'email', 'kivra'])
     expect(orderOfRows(moveSendOrderRow(rows, 'peppol', 1))).toEqual(['kivra', 'peppol', 'email'])
     expect(orderOfRows(moveSendOrderRow(rows, 'peppol', -1))).toEqual(['peppol', 'kivra', 'email'])
@@ -111,7 +117,7 @@ describe('the order list', () => {
   })
 
   it('turns a way off and on again, and never e-post', () => {
-    const rows = initialSendOrderRows(['peppol', 'kivra', 'email'], null)
+    const rows = initialSendOrderRows(['peppol', 'kivra', 'email'], ['peppol', 'kivra', 'email'])
     expect(orderOfRows(toggleSendOrderRow(rows, 'kivra'))).toEqual(['peppol', 'email'])
     expect(orderOfRows(toggleSendOrderRow(toggleSendOrderRow(rows, 'kivra'), 'kivra'))).toEqual(['peppol', 'kivra', 'email'])
     let all = rows
@@ -122,7 +128,7 @@ describe('the order list', () => {
   })
 
   it('starts with only the first of Kivra and Billo on, and the ways that are on first', () => {
-    expect(initialSendOrderRows(['peppol', 'kivra', 'billo', 'email'], null)).toEqual([
+    expect(initialSendOrderRows(['peppol', 'kivra', 'billo', 'email'], ['peppol', 'kivra', 'billo', 'email'])).toEqual([
       { way: 'peppol', on: true },
       { way: 'kivra', on: true },
       { way: 'email', on: true },
@@ -135,7 +141,7 @@ describe('the order list', () => {
   })
 
   it('switches Kivra off when Billo is switched on, Billo taking its place, and the other way round', () => {
-    const rows = initialSendOrderRows(['peppol', 'kivra', 'billo', 'email'], null)
+    const rows = initialSendOrderRows(['peppol', 'kivra', 'billo', 'email'], ['peppol', 'kivra', 'email'])
     const billo = toggleSendOrderRow(rows, 'billo')
     expect(billo).toEqual([
       { way: 'peppol', on: true },
@@ -147,7 +153,7 @@ describe('the order list', () => {
   })
 
   it('leaves the other mailbox off when one is switched off', () => {
-    const rows = initialSendOrderRows(['kivra', 'billo', 'email'], null)
+    const rows = initialSendOrderRows(['kivra', 'billo', 'email'], ['kivra', 'email'])
     expect(orderOfRows(toggleSendOrderRow(rows, 'kivra'))).toEqual(['email'])
     expect([isMailboxWay('kivra'), isMailboxWay('billo'), isMailboxWay('peppol'), isMailboxWay('email')]).toEqual([true, true, false, false])
   })

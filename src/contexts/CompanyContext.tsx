@@ -138,12 +138,6 @@ interface CompanyContextValue {
    * company on the new page on to it.
    */
   inkorgV2?: boolean
-  /**
-   * Whether this user sees the send order on Utskick without a saved order,
-   * as the layout read INVOICE_SEND_ORDER_USER_IDS
-   * (lib/invoices/send-order-rollout.ts). Absent reads as no.
-   */
-  sendOrderSetup?: boolean
 }
 
 const CompanyContext = createContext<CompanyContextValue | null>(null)
@@ -164,11 +158,6 @@ export function useBookingScreenEnabled(): boolean {
  */
 export function useInboxHref(): string {
   return inboxHref(useContext(CompanyContext)?.inkorgV2 === true)
-}
-
-/** Whether the send order on Utskick is switched on for this user. Off outside a CompanyProvider. */
-export function useSendOrderSetupEnabled(): boolean {
-  return useContext(CompanyContext)?.sendOrderSetup === true
 }
 
 export function CompanyProvider({

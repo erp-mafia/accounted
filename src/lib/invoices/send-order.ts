@@ -119,13 +119,15 @@ function keepOneMailboxWay(rows: readonly SendOrderRow[]): SendOrderRow[] {
 
 /**
  * The rows to start from: with a saved order its ways first, in its order and
- * on, then the other available ways, off; without one every available way in
- * the recommended order, on. A saved way the company cannot use any more is
+ * on, then the other available ways, off. Without one only e-post is on, the
+ * rest off in the recommended order: the editor's default without an order
+ * is e-post (resolveDefaultChannel), so the list shows what happens today and
+ * not an order nobody saved. A saved way the company cannot use any more is
  * left out, e-post is on even where a saved order left it out, and of Kivra
  * and Billo only the first is on. The ways that are on come first.
  */
 export function initialSendOrderRows(available: readonly SendOrderWay[], saved: readonly SendOrderWay[] | null): SendOrderRow[] {
-  const kept = saved ? saved.filter((way) => available.includes(way)) : [...available]
+  const kept = saved ? saved.filter((way) => available.includes(way)) : []
   const alwaysOn = available.filter((way) => isAlwaysOnWay(way) && !kept.includes(way))
   const rows = keepOneMailboxWay([...kept, ...alwaysOn].map((way) => ({ way, on: true })))
   const on = rows.filter((row) => row.on)
