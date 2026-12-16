@@ -49,33 +49,17 @@ import { codedRefusal } from '@/lib/errors/refusal'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { PendingOperation } from '@/types'
+import { CLAIMING_TYPES, claimedTransactionIds } from './claimed-rows'
 import { rejectPendingOperations } from './reject'
+
+export { claimedTransactionIds } from './claimed-rows'
 
 const log = createLogger('pending-operations/transaction-claims')
 
 export const TRANSACTION_ALREADY_STAGED = 'TRANSACTION_ALREADY_STAGED'
 
-/** The operation types that book bank rows, and where their params name the rows. */
-const CLAIMED_ROWS: Record<string, (params: Record<string, unknown>) => unknown> = {
-  categorize_transaction: (params) => [params.transaction_id],
-  bulk_book_transactions: (params) => params.tx_ids,
-  // The pairs the staging pinned (lib/invoices/ready-supplier-payments.ts).
-  match_ready_supplier_payments: (params) =>
-    Array.isArray(params.matches) ? params.matches.map((m) => (m as { transaction_id?: unknown } | null)?.transaction_id) : [],
-}
-
-const CLAIMING_TYPES = Object.keys(CLAIMED_ROWS)
-
 /** Still open: awaiting approval, or being approved right now. */
 const OPEN_STATUSES = ['pending', 'committing']
-
-/** The bank rows an operation of this type would book; empty for every other type. */
-export function claimedTransactionIds(operationType: string, params: Record<string, unknown> | null | undefined): string[] {
-  const read = CLAIMED_ROWS[operationType]
-  if (!read || !params) return []
-  const ids = read(params)
-  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string' && id.length > 0) : []
-}
 
 /**
  * Who stages, as pending_operations records it: the user the row carries,
