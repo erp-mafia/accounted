@@ -20,7 +20,7 @@ import {
   reverseChargeKindRuta,
   type ReverseChargeKind,
 } from './vat-entries'
-import { grossVat } from './gross-split'
+import { grossVat, vatWithinGrossCeiling } from './gross-split'
 import { isNotVatRegistered, type VatRegistration } from './vat-registration'
 import type {
   CategorizationTemplate,
@@ -462,7 +462,10 @@ export function statedAtShare(p: BookingProposal, amount: number, amountSek: num
   const vatSek = sek > 0 ? inputVatAtShare(grossVat(sek, getVatRate(booking.vat_treatment)), booking.vat_share) : 0
   if (!(vatSek > 0) || !(Math.abs(amount) > 0)) return { ...p, booking: unstated }
   const abs = Math.abs(amount)
-  return { ...p, booking: { ...unstated, vat_amount: sek === abs ? vatSek : vatSek * (abs / sek) } }
+  const vat = sek === abs ? vatSek : vatSek * (abs / sek)
+  // More than the row's own currency can hold (an öre share of a gross in a
+  // currency of small units) is refused by the booking: left unstated.
+  return vatWithinGrossCeiling(vat, abs) ? { ...p, booking: { ...unstated, vat_amount: vat } } : { ...p, booking: unstated }
 }
 
 /**

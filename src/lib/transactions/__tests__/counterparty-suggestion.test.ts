@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 import { buildCounterpartySuggestion } from '../category-suggestions'
 import { accountProposal, categorizeArgsFor, categorizeBodyFor, keepingStatedVat, statedAtShare, whyTextSv, withAccount, withUnknownVat } from '@/lib/bookkeeping/proposal'
 import { buildMappingResultFromCategory } from '@/lib/bookkeeping/category-mapping'
+import { grossVat } from '@/lib/bookkeeping/gross-split'
+import { inputVatAtShare } from '@/lib/bookkeeping/vat-entries'
 import { booksWithoutReview } from '../direct-booking'
 import { isCounterpartyTemplateId } from '@/lib/bookkeeping/counterparty-templates'
 import type { CategorizationTemplate, Transaction } from '@/types'
@@ -247,6 +249,10 @@ describe('buildCounterpartySuggestion: a personbil hire learned at its deductibl
     expect(categorizeBodyFor(unread)).not.toHaveProperty('vat_amount')
     expect(whyTextSv(unread)).toContain('samma del av momsen som hyran drog av')
     expect(categorizeBodyFor(statedAtShare(unread, 1250.05, 14000.56)).vat_amount).toBeCloseTo(body.vat_amount!, 9)
+
+    // An öre share of a gross in a currency of small units would exceed what the row can hold: left unstated.
+    expect(inputVatAtShare(grossVat(0.04, 0.25), 0.5)).toBe(0.01)
+    expect(categorizeBodyFor(statedAtShare(unread, 4, 0.04))).not.toHaveProperty('vat_amount')
   })
 
   it('takes back no share where none was deducted: another account, or a registration that could not be read', () => {
