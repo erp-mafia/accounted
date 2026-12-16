@@ -25,16 +25,15 @@ import { MAX_RAW_EMAIL_BYTES } from './inbound-arrival'
 import { sanitiseFilename } from './upload-and-extract'
 import { uploadRateLimitedResponse } from './upload-rate-limited'
 
-type AddressField = { value: Array<{ address?: string; group?: Array<{ address?: string }> }> }
+type Address = { address?: string; group?: Address[] }
+type AddressField = { value: Address[] }
 
 /** Every address a header names, groups opened, in order. */
 function addressesOf(field: AddressField | AddressField[] | undefined): string[] {
-  const objects = Array.isArray(field) ? field : field ? [field] : []
-  return objects
-    .flatMap((object) => object.value)
-    .flatMap((entry) => (entry.group ? entry.group : [entry]))
-    .map((entry) => entry.address ?? '')
-    .filter((address) => address.length > 0)
+  const objects: AddressField[] = Array.isArray(field) ? field : field ? [field] : []
+  const entries: Address[] = objects.flatMap((object) => object.value)
+  const opened: Address[] = entries.flatMap((entry): Address[] => entry.group ?? [entry])
+  return opened.map((entry) => entry.address ?? '').filter((address) => address.length > 0)
 }
 
 /** A copy of the bytes in an ArrayBuffer of their own. */
