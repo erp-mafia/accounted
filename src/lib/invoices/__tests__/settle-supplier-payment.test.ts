@@ -309,7 +309,10 @@ describe('planSupplierSettlement: what every door refuses', () => {
 
   it('kontantmetoden: a partial of a never-booked invoice, the cash entry books all of it', async () => {
     const { outcome } = await plan(
-      invoice({ registration_journal_entry_id: null, paid_amount: 0, total: 1000 }),
+      invoice({
+        registration_journal_entry_id: null, paid_amount: 0, total: 1000,
+        items: [{ id: 'item-1', account_number: '5410', line_total: 1000, vat_rate: 0, vat_amount: 0 }],
+      }),
       { amount: 400, paymentDate: '2026-05-12' },
       'cash',
     )

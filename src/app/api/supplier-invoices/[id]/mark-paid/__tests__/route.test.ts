@@ -533,7 +533,7 @@ describe('POST /api/supplier-invoices/[id]/mark-paid', () => {
       remaining_amount: 10000,
       paid_amount: 0,
       supplier,
-      items: [],
+      items: [{ id: 'item-1', supplier_invoice_id: 'si-1', sort_order: 0, description: 'Varor', quantity: 1, unit: 'st', unit_price: 10000, line_total: 10000, account_number: '5410', vat_code: null, vat_rate: 0, vat_amount: 0, reverse_charge_rate: null, created_at: '2026-05-01T00:00:00Z' }],
     })
 
     enqueue({ data: invoice, error: null })
@@ -563,7 +563,7 @@ describe('POST /api/supplier-invoices/[id]/mark-paid', () => {
       remaining_amount: 6000,
       paid_amount: 4000,
       supplier,
-      items: [],
+      items: [{ id: 'item-1', supplier_invoice_id: 'si-1', sort_order: 0, description: 'Varor', quantity: 1, unit: 'st', unit_price: 10000, line_total: 10000, account_number: '5410', vat_code: null, vat_rate: 0, vat_amount: 0, reverse_charge_rate: null, created_at: '2026-05-01T00:00:00Z' }],
     })
 
     enqueue({ data: invoice, error: null })
