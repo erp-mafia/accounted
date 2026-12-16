@@ -55,7 +55,15 @@ import {
 import { ArrowPathIcon, Square2StackIcon } from '@/components/icons'
 import { useCapability, useCompany } from '@/contexts/CompanyContext'
 import { createClient } from '@/lib/supabase/client'
-import { SKATTEKONTO_PAYMENT_COVER_STATUSES, skattekontoPaymentsCovering, type SkattekontoPaymentOrderCover } from '@/lib/payments/orders/skattekonto-underway'
+import {
+  readSkattekontoBankPayments,
+  SKATTEKONTO_PAYMENT_COVER_STATUSES,
+  skattekontoBankPaymentCovers,
+  skattekontoPaymentsCovering,
+  type SkattekontoBankPaymentRow,
+  type SkattekontoPaymentOrderCover,
+} from '@/lib/payments/orders/skattekonto-underway'
+import { roundOre } from '@/lib/money'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import type {
   SkatteverketSaldoResponse,
@@ -153,10 +161,19 @@ export default function SkattekontoPage() {
   // payment_order_batches; a failed read counts nothing).
   const companyId = useCompany().company?.id ?? null
   const [skattekontoOrders, setSkattekontoOrders] = useState<SkattekontoPaymentOrderCover[]>([])
+  // The debt prompt below waits for this read: before it answers (or when it
+  // fails) a payment already on its way would read as money still owed.
+  const [skattekontoOrdersRead, setSkattekontoOrdersRead] = useState(false)
   useEffect(() => {
     if (!companyId) return
     let cancelled = false
-    createClient()
+    const supabase = createClient()
+    // A payment to Skatteverket made outside the app counts while its bank row
+    // is unbooked (skattekontoBankPaymentCovers); a failed read of those adds none.
+    const bankPayments = readSkattekontoBankPayments(supabase, companyId, todayIsoStockholm()).catch(
+      (): SkattekontoBankPaymentRow[] => [],
+    )
+    void supabase
       .from('payment_orders')
       .select(
         'amount, status, requested_execution_date, executed_at, provider_payment_id, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)',
@@ -164,8 +181,13 @@ export default function SkattekontoPage() {
       .eq('company_id', companyId)
       .eq('purpose', 'skattekonto')
       .in('status', [...SKATTEKONTO_PAYMENT_COVER_STATUSES])
-      .then(({ data, error }) => {
-        if (!cancelled && !error) setSkattekontoOrders((data ?? []) as SkattekontoPaymentOrderCover[])
+      .then(async ({ data, error }) => {
+        if (cancelled || error) return
+        const placed = (data ?? []) as SkattekontoPaymentOrderCover[]
+        const rows = await bankPayments
+        if (cancelled) return
+        setSkattekontoOrders([...placed, ...skattekontoBankPaymentCovers(rows, placed)])
+        setSkattekontoOrdersRead(true)
       })
     return () => {
       cancelled = true
@@ -759,18 +781,44 @@ export default function SkattekontoPage() {
   // deposits Skatteverket has booked; before they load, only a payment
   // executed after the fetch counts.
   const fetchedAtMs = saldo?.fetchedAt ? Date.parse(saldo.fetchedAt) : Number.NaN
+  // Every deposit Skatteverket booked, ignored here or not: ignoring a row
+  // hides it from the list, never the money from the saldo (the server reads
+  // its credits the same way, lib/worklist/categories.ts).
+  const bookedCredits = tx ? [...tx.booked, ...(tx.ignored ?? []).filter((row) => row.status === 'booked')] : null
+  // One clock reading for both coverage sums, so a signing cutoff cannot fall
+  // between them.
+  const nowMs = Date.now()
   const paymentsCovering = skattekontoPaymentsCovering(
     skattekontoOrders,
     nextCharge?.due ?? null,
     Number.isFinite(fetchedAtMs) ? fetchedAtMs : null,
-    Date.now(),
-    tx ? tx.booked : null,
+    nowMs,
+    bookedCredits,
   )
+  // A day whose rows net to zero draws nothing: no charge to cover, so a
+  // saldo below zero is the debt below (the rule Hem uses, nextCharge > 0).
   const missing =
-    nextCharge && saldoNow !== null && saldoNow < nextCharge.amount
-      ? Math.round((nextCharge.amount - saldoNow - paymentsCovering) * 100) / 100
+    nextCharge && nextCharge.amount > 0 && saldoNow !== null && saldoNow < nextCharge.amount
+      ? roundOre(nextCharge.amount - saldoNow - paymentsCovering)
       : null
   const shortfall = missing !== null && missing > 0 ? missing : null
+  // Without a charge the saldo does not cover, a saldo below zero is a debt
+  // to pay in now (Hem's negative_balance row, listSkattekontoPaymentDue): a
+  // charge drawn and unpaid leaves the upcoming list on the draw day, while
+  // Skatteverket charges kostnadsränta until it is paid in. Every bank
+  // payment on its way pays towards it, so the prompt waits for that read.
+  const debtCovering = skattekontoPaymentsCovering(
+    skattekontoOrders,
+    null,
+    Number.isFinite(fetchedAtMs) ? fetchedAtMs : null,
+    nowMs,
+    bookedCredits,
+  )
+  const debtMissing =
+    shortfall === null && skattekontoOrdersRead && saldoNow !== null && saldoNow < 0
+      ? roundOre(-saldoNow - debtCovering)
+      : null
+  const debt = debtMissing !== null && debtMissing > 0 ? debtMissing : null
 
   const helpNode = (
     <HelpPopover>
@@ -835,12 +883,14 @@ export default function SkattekontoPage() {
           amount: shortfall,
           date: skattekontoBankAppQrDay(nextCharge.due, todayIsoStockholm()),
         })
-      : null
+      : data && debt !== null
+        ? skattekontoBankAppQr({ ocr: data.ocrNummer, amount: debt, date: todayIsoStockholm() })
+        : null
   // The page's one ochre line (convention 6). The shortfall outranks the
   // ledger proposals: it has a date and costs kostnadsränta if missed, while
   // linking the imported rows can wait. The proposals then stay as a quiet
   // line, since hiding them invites a second booking of the same events.
-  const showShortfall = !notConnected && data !== null && shortfall !== null && nextCharge !== null
+  const showShortfall = !notConnected && data !== null && ((shortfall !== null && nextCharge !== null) || debt !== null)
 
   return (
     <div className="space-y-8">
@@ -1008,6 +1058,12 @@ export default function SkattekontoPage() {
                   charge: formatCurrency(nextCharge.amount),
                   missing: formatCurrency(shortfall),
                 })}
+              </AttnLine>
+            ) : debt !== null ? (
+              <AttnLine
+                action={{ label: t('attn_show_payment'), onClick: () => setShowPayment(true) }}
+              >
+                {t('attn_negative_balance', { missing: formatCurrency(debt) })}
               </AttnLine>
             ) : null}
 
@@ -1192,14 +1248,18 @@ export default function SkattekontoPage() {
             <DialogTitle className="text-lg">
               {t('payment_title')}
             </DialogTitle>
-            {nextCharge && (
+            {nextCharge ? (
               <DialogDescription className="text-[13px] leading-relaxed">
                 {t('payment_description', {
                   date: formatDateLong(nextCharge.due),
                   charge: formatCurrency(nextCharge.amount),
                 })}
               </DialogDescription>
-            )}
+            ) : debt !== null ? (
+              <DialogDescription className="text-[13px] leading-relaxed">
+                {t('payment_description_negative_balance', { missing: formatCurrency(debt) })}
+              </DialogDescription>
+            ) : null}
           </DialogHeader>
           <dl className="space-y-3 text-sm">
             <div className="flex items-baseline justify-between gap-4">
@@ -1222,10 +1282,10 @@ export default function SkattekontoPage() {
                 )}
               </dd>
             </div>
-            {shortfall !== null && (
+            {(shortfall ?? debt) !== null && (
               <div className="flex items-baseline justify-between gap-4">
                 <dt className="text-muted-foreground">{t('payment_shortfall_label')}</dt>
-                <dd className="font-medium tabular-nums">{formatCurrency(shortfall)}</dd>
+                <dd className="font-medium tabular-nums">{formatCurrency((shortfall ?? debt) as number)}</dd>
               </div>
             )}
           </dl>

@@ -585,19 +585,27 @@ export interface PaymentsToSignDue {
  * /skattekonto page's Nästa dragning line and its payment dialog.
  */
 export interface SkattekontoPaymentDue {
-  /** ISO due date of the charge (forfallodatum, else transaktionsdatum). */
+  /**
+   * charge: an upcoming charge the saldo does not cover. negative_balance: no
+   * upcoming charge is left uncovered, but the saldo is below zero (a charge
+   * already drawn, unpaid): Skatteverket charges kostnadsränta every day until
+   * it is paid in, so it is due today.
+   */
+  kind: 'charge' | 'negative_balance'
+  /** ISO due date of the charge (forfallodatum, else transaktionsdatum); today for negative_balance. */
   due: string
-  /** Everything Skatteverket draws on `due`, as a positive amount. */
+  /** Everything Skatteverket draws on `due`, as a positive amount; 0 for negative_balance. */
   charge: number
   /** Last synced saldo; null when no balance snapshot exists. */
   balance: number | null
   /**
-   * What has to be paid in: charge minus balance, or the full charge when the balance is unknown, less what
-   * bank payments to the skattekonto already cover (on their way, or executed after the saldo was fetched).
+   * What has to be paid in: charge minus balance, or the full charge when the balance is unknown (for
+   * negative_balance: the debt, minus the balance), less what bank payments to the skattekonto already cover
+   * (on their way, or executed after the saldo was fetched).
    * Always above 0: nothing left to pay in is no row at all.
    */
   amount: number
-  /** Number of skattekonto rows drawn on `due`. */
+  /** Number of skattekonto rows drawn on `due`; 0 for negative_balance. */
   count: number
   /** OCR reference for the payment; null when the company's org number cannot produce one. */
   ocr: string | null

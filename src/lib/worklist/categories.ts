@@ -53,9 +53,12 @@ import { switchStateFor } from '@/lib/bank-feed/switch-campaign'
 import { paymentsAdmitted } from '@/lib/payments/orders/pilot'
 import {
   mayAwaitSkattekontoCredit,
+  readSkattekontoBankPayments,
   SKATTEKONTO_CREDIT_WINDOW_DAYS,
   SKATTEKONTO_PAYMENT_COVER_STATUSES,
+  skattekontoBankPaymentCovers,
   skattekontoPaymentsCovering,
+  type SkattekontoBankPaymentRow,
   type SkattekontoCredit,
   type SkattekontoPaymentOrderCover,
 } from '@/lib/payments/orders/skattekonto-underway'
@@ -1842,7 +1845,8 @@ const BALANCE_SNAPSHOT_KEY = 'skattekonto_balance_snapshot'
 async function skattekontoPaymentsUnderway(
   supabase: SupabaseClient,
   companyId: string,
-  due: string,
+  /** The charge's day; null for a debt already on the account, which every order on its way pays towards. */
+  due: string | null,
   fetchedAtMs: number | null,
   today: string,
 ): Promise<number> {
@@ -1858,7 +1862,17 @@ async function skattekontoPaymentsUnderway(
     logAndZero('skattekonto_payment_due', companyId, error)
     return 0
   }
-  const orders = (data ?? []) as SkattekontoPaymentOrderCover[]
+  const placed = (data ?? []) as SkattekontoPaymentOrderCover[]
+  // A payment to Skatteverket made outside the app is on its way too while its
+  // bank row is unbooked (skattekontoBankPaymentCovers). A failed read adds
+  // none: the row then keeps asking, as for a failed order read.
+  let bankPayments: SkattekontoBankPaymentRow[] = []
+  try {
+    bankPayments = await readSkattekontoBankPayments(supabase, companyId, today)
+  } catch (err) {
+    logAndZero('skattekonto_payment_due', companyId, err)
+  }
+  const orders = [...placed, ...skattekontoBankPaymentCovers(bankPayments, placed)]
   const nowMs = Date.now()
   // The deposits Skatteverket booked lately, read only when an executed
   // payment may still be missing from the saldo: it covers until its own
@@ -1887,9 +1901,13 @@ async function skattekontoPaymentsUnderway(
  * (ignored rows included, Skatteverket draws them regardless of our flag),
  * the sum drawn that day, and the shortfall against the last synced saldo,
  * less what the company's bank payments to the skattekonto already cover
- * (skattekontoPaymentsUnderway). Nothing to pay in (no upcoming charge, a
- * saldo that covers it, or a payment on its way that does) is null, so the
- * Att göra row only appears when money actually has to move.
+ * (skattekontoPaymentsUnderway). Without an uncovered upcoming charge, a
+ * saldo below zero is the debt to pay in today (kind negative_balance): on
+ * the draw day the charge leaves the upcoming list, and an unpaid one would
+ * otherwise vanish from Hem while it costs kostnadsränta. Nothing to pay in
+ * (no charge and no debt, a saldo that covers the charge, or a payment on its
+ * way that does) is null, so the Att göra row only appears when money
+ * actually has to move.
  *
  * Soft-fails to null with a logged error, like every other category.
  */
@@ -1924,11 +1942,9 @@ export async function listSkattekontoPaymentDue(
 
   const dueOf = (r: UpcomingRow) => r.forfallodatum ?? r.transaktionsdatum
   const upcoming = ((rowsRes.data ?? []) as UpcomingRow[]).filter((r) => dueOf(r) >= today)
-  const due = upcoming.map(dueOf).sort()[0]
-  if (!due) return null
-  const rows = upcoming.filter((r) => dueOf(r) === due)
-  const charge = roundOre(Math.abs(rows.reduce((sum, r) => sum + Number(r.belopp_skatteverket), 0)))
-  if (charge <= 0) return null
+  const nextDue = upcoming.map(dueOf).sort()[0]
+  const rows = nextDue ? upcoming.filter((r) => dueOf(r) === nextDue) : []
+  const nextCharge = roundOre(Math.abs(rows.reduce((sum, r) => sum + Number(r.belopp_skatteverket), 0)))
 
   // A failed snapshot read is "balance unknown", never "balance zero": the
   // full charge is then the honest amount to show.
@@ -1938,12 +1954,33 @@ export async function listSkattekontoPaymentDue(
     | undefined)
   const rawBalance = Number(snapshotValue?.saldo?.saldoSkatteverket)
   const balance = snapshotValue && Number.isFinite(rawBalance) ? roundOre(rawBalance) : null
-  if (balance !== null && balance >= charge) return null
-  const shortfall = balance === null ? charge : roundOre(charge - balance)
+  const fetchedAt = typeof snapshotValue?.fetchedAt === 'number' ? snapshotValue.fetchedAt : null
+
+  // The next charge, when there is one the saldo does not cover. Otherwise a
+  // saldo below zero: a charge already drawn and not paid in. Its row has
+  // left the upcoming list on the draw day, but the debt stays on the
+  // skattekonto and costs kostnadsränta every day, so it is due today.
+  let kind: SkattekontoPaymentDue['kind']
+  let due: string
+  let charge: number
+  let shortfall: number
+  if (nextDue && nextCharge > 0 && (balance === null || balance < nextCharge)) {
+    kind = 'charge'
+    due = nextDue
+    charge = nextCharge
+    shortfall = balance === null ? charge : roundOre(charge - balance)
+  } else if (balance !== null && balance < 0) {
+    kind = 'negative_balance'
+    due = today
+    charge = 0
+    shortfall = roundOre(-balance)
+  } else {
+    return null
+  }
   // A payment made through the bank is not in the saldo yet: Hem and the
   // payment dialog must never ask for it again.
-  const fetchedAt = typeof snapshotValue?.fetchedAt === 'number' ? snapshotValue.fetchedAt : null
-  const amount = roundOre(shortfall - (await skattekontoPaymentsUnderway(supabase, companyId, due, fetchedAt, today)))
+  const covered = await skattekontoPaymentsUnderway(supabase, companyId, kind === 'charge' ? due : null, fetchedAt, today)
+  const amount = roundOre(shortfall - covered)
   if (amount <= 0) return null
 
   const { data: company, error: companyError } = await supabase
@@ -1965,7 +2002,7 @@ export async function listSkattekontoPaymentDue(
     })
   }
 
-  return { due, charge, balance, amount, count: rows.length, ocr, bankgiro: SKATTEKONTO_BANKGIRO }
+  return { kind, due, charge, balance, amount, count: kind === 'charge' ? rows.length : 0, ocr, bankgiro: SKATTEKONTO_BANKGIRO }
 }
 
 /** 1 when a skattekonto charge needs a payment in (see listSkattekontoPaymentDue), else 0. */

@@ -3,6 +3,7 @@ import { UNANSWERED_SIGNING_MINUTES } from '../status'
 import {
   isSkattekontoPaymentUnderway,
   SKATTEKONTO_CREDIT_WINDOW_DAYS,
+  skattekontoBankPaymentCovers,
   skattekontoDuplicateRank,
   skattekontoPaymentsCovering,
   type SkattekontoCredit,
@@ -248,9 +249,12 @@ describe('skattekontoPaymentsCovering: an executed payment Skatteverket has not 
     expect(covering(paid, FETCHED_AFTER, NOW_10TH, [])).toBe(36012)
   })
 
-  it('stops covering once Skatteverket has booked a deposit of the same amount on or after the bank day', () => {
+  it('stops covering once a saldo fetched on or after the deposit\'s day holds a deposit of the same amount', () => {
     const booked = [{ transaktionsdatum: '2026-12-14', belopp_skatteverket: '36012.00' }]
-    expect(covering(paid, FETCHED_AFTER, Date.parse('2026-12-14T12:00:00Z'), booked)).toBe(0)
+    const now = Date.parse('2026-12-14T12:00:00Z')
+    expect(covering(paid, Date.parse('2026-12-14T08:00:00Z'), now, booked)).toBe(0)
+    // The saldo from the 10th is older than the deposit: the payment still covers.
+    expect(covering(paid, FETCHED_AFTER, now, booked)).toBe(36012)
   })
 
   it('does not take a deposit of another amount, a charge, or one booked before the bank day for it', () => {
@@ -288,5 +292,55 @@ describe('skattekontoPaymentsCovering: an executed payment Skatteverket has not 
 
   it('without a snapshot still counts no executed payment', () => {
     expect(covering(paid, null, NOW_10TH, [])).toBe(0)
+  })
+
+  it('takes a deposit as in the saldo by Skatteverket\'s date, not by when the sync stored it', () => {
+    const nowLater = Date.parse('2026-12-14T12:00:00Z')
+    const deposit = { transaktionsdatum: '2026-12-13', belopp_skatteverket: '36012.00' }
+    // An old saldo, fetched the day before the deposit was booked, read beside newer rows: not in it.
+    expect(covering(paid, Date.parse('2026-12-12T08:00:00Z'), nowLater, [deposit])).toBe(36012)
+    // A saldo fetched on or after the deposit's day holds it, even when a later sync stored the row.
+    expect(covering(paid, Date.parse('2026-12-13T08:00:00Z'), nowLater, [deposit])).toBe(0)
+    expect(covering(paid, Date.parse('2026-12-14T08:00:00Z'), nowLater, [deposit])).toBe(0)
+  })
+})
+
+describe('skattekontoBankPaymentCovers', () => {
+  const row = (date: string, amount: number, over: Record<string, unknown> = {}) => ({
+    date,
+    amount,
+    merchant_name: null,
+    original_description: 'OCR 1234567890',
+    description: 'OCR 1234567890',
+    counterparty_account: '5050-1055',
+    ...over,
+  })
+
+  it('takes an unbooked bank payment to Skatteverket as an executed payment on its bank day', () => {
+    expect(skattekontoBankPaymentCovers([row('2026-12-10', -36012)], [])).toEqual([
+      expect.objectContaining({ amount: 36012, status: 'executed', requested_execution_date: '2026-12-10', executed_at: '2026-12-10T12:00:00Z', signing: null }),
+    ])
+  })
+
+  it('leaves out other payments, money in, and the bank row of an executed order', () => {
+    const order = { amount: '5000.00', status: 'executed', requested_execution_date: '2026-12-09', executed_at: '2026-12-09T08:00:00Z', signing: null }
+    const covers = skattekontoBankPaymentCovers(
+      [
+        row('2026-12-10', -900, { counterparty_account: '123-4567', description: 'Kortköp', original_description: 'Kortköp' }),
+        row('2026-12-10', 800, { description: 'SKATTEVERKET', original_description: 'SKATTEVERKET' }),
+        row('2026-12-10', -5000),
+        row('2026-12-11', -5000),
+      ],
+      [order],
+    )
+    // The first 5 000 row is the order's own; the second is another payment.
+    expect(covers.map((c) => [c.amount, c.requested_execution_date])).toEqual([[5000, '2026-12-11']])
+  })
+
+  it('covers a debt until a saldo fetched after the deposit holds it', () => {
+    const covers = skattekontoBankPaymentCovers([row('2026-12-10', -36012)], [])
+    const now = Date.parse('2026-12-12T12:00:00Z')
+    expect(covering(covers, Date.parse('2026-12-11T08:00:00Z'), now, [])).toBe(36012)
+    expect(covering(covers, Date.parse('2026-12-12T08:00:00Z'), now, [{ transaktionsdatum: '2026-12-12', belopp_skatteverket: 36012 }])).toBe(0)
   })
 })

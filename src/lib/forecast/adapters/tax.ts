@@ -388,7 +388,7 @@ export async function loadTaxInputs(
     // Deposits Skatteverket booked lately: a payment the bank executed covers until its own is among them.
     supabase
       .from('skattekonto_transactions')
-      .select('transaktionsdatum, belopp_skatteverket')
+      .select('transaktionsdatum, belopp_skatteverket, imported_at')
       .eq('company_id', companyId)
       .eq('status', 'booked')
       .gt('belopp_skatteverket', 0)
