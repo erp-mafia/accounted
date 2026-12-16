@@ -38,6 +38,7 @@ vi.mock('@/lib/api/v1/check-period-lock', () => ({
   checkPeriodLock: vi.fn().mockResolvedValue({ locked: false }),
 }))
 
+import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { isStagingTool, tools } from '../server'
 import { toolCallableVia } from '../tool-reach'
 import { toToolError } from '../tool-result'
@@ -116,13 +117,16 @@ describe('gnubok_categorize_transaction: account_override', () => {
   // A standard BAS account the chart lacks, as gnubok_create_voucher stages
   // it: the approval adds the account, and the card says which one.
   it('stages on a BAS account the chart lacks, and names it as added by the approval', async () => {
+    const actual = await vi.importActual<typeof import('@/lib/bookkeeping/account-validation')>('@/lib/bookkeeping/account-validation')
+    vi.mocked(findUnresolvableAccounts).mockImplementationOnce(actual.findUnresolvableAccounts)
     const { supabase, enqueue, findCall, findCalls } = createQueuedMockSupabase()
     enqueue({ data: coreTxRow() })
     enqueue({ data: [] }) // the gate: no posted verifikat booked from the row (#203)
     enqueue({ data: settingsRow })
     enqueue({ data: [] }) // resolveSettlementAccount: no enabled cash accounts -> 1930
     enqueue({ data: null }) // applyAccountOverride: chart_of_accounts miss
-    enqueue({ data: [{ account_number: '1930', is_active: true }] }) // the lines' accounts in the chart
+    enqueue({ data: [{ account_number: '1930' }] }) // findUnresolvableAccounts: the active accounts
+    enqueue({ data: [] }) // findUnresolvableAccounts: no deactivated 6990
     enqueue({ data: null }) // resolvePeriodStatusForDate: company_settings
     enqueue({ data: null }) // resolvePeriodStatusForDate: fiscal_periods
     enqueue({ data: [], error: null }) // open operations on these rows: none (crm#1264)
@@ -147,7 +151,7 @@ describe('gnubok_categorize_transaction: account_override', () => {
     expect(row.params.account_override).toBe('6990')
     expect(row.preview_data.will_activate_accounts).toEqual(['6990'])
     // Staging writes nothing to the chart.
-    expect(findCalls('chart_of_accounts', 'insert')).toHaveLength(0)
+    expect(findCalls('chart_of_accounts', 'upsert')).toHaveLength(0)
   })
 
   it('sends a deactivated account to the user, through the bridge that carries the tool', async () => {
@@ -216,7 +220,6 @@ describe('gnubok_categorize_transaction: account_override', () => {
     enqueue({ data: settingsRow }) // core: company_settings
     enqueue({ data: [] }) // resolveSettlementAccount: no enabled cash accounts -> 1930
     enqueue({ data: { account_number: '4020', account_class: 4, is_active: true } }) // override chart hit
-    enqueue({ data: [{ account_number: '4020', is_active: true }, { account_number: '1930', is_active: true }] }) // the lines' accounts in the chart
     enqueue({ data: null }) // resolvePeriodStatusForDate: company_settings
     enqueue({ data: null }) // resolvePeriodStatusForDate: fiscal_periods
     enqueue({ data: [], error: null }) // open operations on these rows: none (crm#1264)
@@ -262,7 +265,6 @@ describe('gnubok_categorize_transaction: account_override', () => {
     enqueue({ data: [] }) // resolveSettlementAccount: no enabled cash accounts -> 1930
     enqueue({ data: { account_number: ledger, account_class: 1, is_active: true } }) // override chart hit
     enqueue({ data: [{ id: 'cash-other', ledger_account: ledger, currency, enabled: true, bank_connection_id: null }] }) // guardCounterLegs: the topology
-    enqueue({ data: [{ account_number: ledger, is_active: true }, { account_number: '1930', is_active: true }] }) // the lines' accounts in the chart
     enqueue({ data: null }) // resolvePeriodStatusForDate: company_settings
     enqueue({ data: null }) // resolvePeriodStatusForDate: fiscal_periods
     enqueue({ data: [], error: null }) // open operations on these rows: none (crm#1264)

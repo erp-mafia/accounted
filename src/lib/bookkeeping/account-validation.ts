@@ -1,6 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { MappingResult } from '@/types'
-import { accountsOutsideChart } from '@/lib/bookkeeping/accounts-on-approval'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 
 /**
@@ -54,11 +53,16 @@ export async function findMissingActiveAccounts(
  * returned: createDraftEntry seeds it automatically, so pre-validation in a
  * route must not 400 on it. Read-only on purpose: dry-run/preview paths use
  * the same check without side effects. Preserves first-seen order.
+ *
+ * `addable` collects those absent BAS accounts for a caller that names them:
+ * a staged booking, whose approval adds them (accounts-on-approval.ts). The
+ * same reads answer both, and a chart with every account costs one.
  */
 export async function findUnresolvableAccounts(
   supabase: SupabaseClient,
   companyId: string,
   accountNumbers: readonly string[],
+  addable?: string[],
 ): Promise<string[]> {
   const missing = await findMissingActiveAccounts(supabase, companyId, accountNumbers)
   if (missing.length === 0) return []
@@ -77,30 +81,8 @@ export async function findUnresolvableAccounts(
   if (error) throw error
 
   const existsInactive = new Set<string>((data ?? []).map((r) => r.account_number as string))
+  addable?.push(...basSeedable.filter((num) => !existsInactive.has(num)))
   return missing.filter((num) => !getBASReference(num) || existsInactive.has(num))
-}
-
-/**
- * The standard BAS accounts of a staged booking the chart lacks, which its
- * approval adds (lib/bookkeeping/accounts-on-approval.ts): the other half of
- * findUnresolvableAccounts. Read-only, one chart read. On Supabase error:
- * bubbles up, as above.
- */
-export async function findAccountsAddedOnApproval(
-  supabase: SupabaseClient,
-  companyId: string,
-  accountNumbers: readonly string[],
-): Promise<string[]> {
-  const numbers = [...new Set(accountNumbers)]
-  if (numbers.length === 0) return []
-  const { data, error } = await supabase
-    .from('chart_of_accounts')
-    .select('account_number, is_active')
-    .eq('company_id', companyId)
-    .in('account_number', numbers)
-  if (error) throw error
-  const rows = (data ?? []) as Array<{ account_number: string; is_active: boolean | null }>
-  return accountsOutsideChart(numbers, new Map(rows.map((r) => [r.account_number, r.is_active !== false]))).addable
 }
 
 /**

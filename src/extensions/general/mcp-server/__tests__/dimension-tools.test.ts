@@ -924,8 +924,6 @@ describe('gnubok_categorize_transaction: dimensions bag', () => {
     // checkPeriodLock: no company lock date, no covering period
     enqueue({ data: null, error: null })
     enqueue({ data: null, error: null })
-    // findAccountsAddedOnApproval: the chart has every account
-    enqueue({ data: [{ account_number: '6110' }, { account_number: '1930' }, { account_number: '1931' }, { account_number: '2641' }], error: null })
     enqueue({ data: null, error: null })
     enqueue({ data: null, error: null })
     enqueue({ data: [], error: null }) // open operations on these rows: none (crm#1264)
@@ -965,8 +963,6 @@ describe('gnubok_categorize_transaction: dimensions bag', () => {
     // checkPeriodLock: no company lock date, no covering period
     enqueue({ data: null, error: null })
     enqueue({ data: null, error: null })
-    // findAccountsAddedOnApproval: the chart has every account
-    enqueue({ data: [{ account_number: '6110' }, { account_number: '1930' }, { account_number: '1931' }, { account_number: '2641' }], error: null })
     // resolveDimensionBags: settings → ensure rpc → dimensions → dimension_values
     enqueue({ data: { dimensions_enabled: true }, error: null })
     enqueue({ data: null, error: null })
@@ -1029,8 +1025,6 @@ describe('gnubok_categorize_transaction: dimensions bag', () => {
     // checkPeriodLock: no company lock date, no covering period
     enqueue({ data: null, error: null })
     enqueue({ data: null, error: null })
-    // findAccountsAddedOnApproval: the chart has every account
-    enqueue({ data: [{ account_number: '6110' }, { account_number: '1930' }, { account_number: '1931' }, { account_number: '2641' }], error: null })
     enqueue({ data: null, error: null }) // period status layer 1
     enqueue({ data: null, error: null }) // period status layer 2
     enqueue({ data: [], error: null }) // open operations on these rows: none (crm#1264)

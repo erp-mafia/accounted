@@ -54,13 +54,14 @@ export function withAccountsAddedOnApproval<L extends { account_number: string; 
   lines: readonly L[],
   added: readonly string[],
 ): { lines: L[]; will_activate_accounts?: string[] } {
-  if (added.length === 0) return { lines: [...lines] }
+  const booked = added.filter((number) => lines.some((line) => line.account_number === number))
+  if (booked.length === 0) return { lines: [...lines] }
   return {
     lines: lines.map((line) => {
-      const name = added.includes(line.account_number) ? getBASReference(line.account_number)?.account_name : undefined
+      const name = booked.includes(line.account_number) ? getBASReference(line.account_number)?.account_name : undefined
       return name ? { ...line, account_name: name } : line
     }),
-    will_activate_accounts: [...added],
+    will_activate_accounts: booked,
   }
 }
 

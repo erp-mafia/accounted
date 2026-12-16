@@ -68,7 +68,6 @@ const ATTACH_PREVIEW = {
 function stage(args: Record<string, unknown>) {
   const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
   // The staging's own reads (the booking's dry run is mocked).
-  enqueue({ data: [{ account_number: '6910', is_active: true }, { account_number: '1930', is_active: true }], error: null })
   enqueue({ data: null, error: null })
   enqueue({ data: null, error: null })
   enqueue({ data: [], error: null }) // open operations on this row: none (crm#1264)

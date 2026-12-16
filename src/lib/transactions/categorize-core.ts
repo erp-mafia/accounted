@@ -355,6 +355,8 @@ export interface CategorizePreview {
   currency_counter_legs?: CurrencyCounterLeg[]
   /** How the VAT line of a representation meal was held to the rule (representation_participants). */
   representation?: RepresentationVatApplied
+  /** Standard BAS accounts the chart lacks, which the approval adds (forApproval only). */
+  accounts_added_on_approval?: string[]
 }
 
 /**
@@ -1382,8 +1384,11 @@ export async function categorizeTransaction(
     })
     if (!mapped.ok) return { ...mapped, transaction }
     const { mappingResult, settlementAccount } = mapped
+    const addedOnApproval: string[] = []
+    const accounts = collectMappingResultAccounts(mappingResult)
     return {
       ...mapped,
+      addedOnApproval,
       context,
       underlag,
       rcCheck,
@@ -1391,7 +1396,11 @@ export async function categorizeTransaction(
       boxUnknown,
       // A feed row (Stripe) on a day the ledger already holds (below). Bank rows are never read for.
       coveredRead: wouldBook ? startedAhead(coveredFeedRows(supabase, companyId, [transaction], () => settlementAccount)) : null,
-      missingAccountsRead: startedAhead(findUnresolvableAccounts(supabase, companyId, collectMappingResultAccounts(mappingResult))),
+      missingAccountsRead: startedAhead(
+        dryRun && options.forApproval
+          ? findUnresolvableAccounts(supabase, companyId, accounts, addedOnApproval)
+          : findUnresolvableAccounts(supabase, companyId, accounts),
+      ),
       reviewRulesRead: wouldBook && matchesReviewRules
         ? startedAhead((async () => {
           let lines: CreateJournalEntryLineInput[] | null = null
@@ -1588,6 +1597,7 @@ export async function categorizeTransaction(
         ...(input.reverse_charge_kind ? { reverse_charge_kind: input.reverse_charge_kind } : {}),
         ...(currencyCounterLegs.length > 0 ? { currency_counter_legs: currencyCounterLegs } : {}),
         ...(kontering.representation ? { representation: kontering.representation } : {}),
+        ...(kontering.addedOnApproval.length > 0 ? { accounts_added_on_approval: kontering.addedOnApproval } : {}),
       },
     }
   }

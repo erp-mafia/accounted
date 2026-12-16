@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
 import { eventBus } from '@/lib/events/bus'
-import { findAccountsAddedOnApproval } from '../account-validation'
+import { findUnresolvableAccounts } from '../account-validation'
 import { accountsOutsideChart, addStagedAccounts, stagedAccountsToAdd, withAccountsAddedOnApproval } from '../accounts-on-approval'
 
 const COMPANY = 'company-1'
@@ -34,13 +34,18 @@ describe('what a proposal may name', () => {
     expect(accountsOutsideChart(['3901'], new Map())).toEqual({ addable: [], unknown: ['3901'], inactive: [] })
   })
 
-  it('reads the chart once, and leaves a deactivated account out', async () => {
-    const mock = createTableMockSupabase({
-      chart_of_accounts: { data: [{ account_number: '1930', is_active: true }, { account_number: '6570', is_active: false }] },
-    })
-    expect(await findAccountsAddedOnApproval(mock.supabase as never, COMPANY, ['6990', '6570', '1930'])).toEqual(['6990'])
-    expect(mock.findCalls('chart_of_accounts', 'select')).toHaveLength(1)
-    expect(mock.findCall('chart_of_accounts', 'eq')).toEqual(['company_id', COMPANY])
+  it('comes from the read that checks the accounts: one when the chart has every account', async () => {
+    const complete = createTableMockSupabase({ chart_of_accounts: { data: [{ account_number: '6570' }, { account_number: '1930' }] } })
+    const none: string[] = []
+    expect(await findUnresolvableAccounts(complete.supabase as never, COMPANY, ['6570', '1930'], none)).toEqual([])
+    expect(none).toEqual([])
+    expect(complete.findCalls('chart_of_accounts', 'select')).toHaveLength(1)
+
+    // 6990 is absent, 6570 deactivated, 4020 no BAS number.
+    const lacking = createTableMockSupabase({ chart_of_accounts: [{ data: [{ account_number: '1930' }] }, { data: [{ account_number: '6570' }] }] })
+    const addable: string[] = []
+    expect(await findUnresolvableAccounts(lacking.supabase as never, COMPANY, ['6990', '6570', '4020', '1930'], addable)).toEqual(['6570', '4020'])
+    expect(addable).toEqual(['6990'])
   })
 
   it('names them on the preview, with the BAS name on their lines', () => {
@@ -50,6 +55,7 @@ describe('what a proposal may name', () => {
       will_activate_accounts: ['6990'],
     })
     expect(withAccountsAddedOnApproval(lines, [])).toEqual({ lines })
+    expect(withAccountsAddedOnApproval(lines, ['5420'])).toEqual({ lines })
   })
 
   it.each([[null], [undefined], [{}], [{ will_activate_accounts: 'x', lines: [] }], [{ will_activate_accounts: ['6990'] }]])(

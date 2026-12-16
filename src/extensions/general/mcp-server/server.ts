@@ -164,7 +164,6 @@ import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
 import type { SIEAppendPlan } from '@/lib/import/sie-append'
 import { ACCOUNTS_NOT_IN_CHART } from '@/lib/bookkeeping/errors'
 import { UnusableAccountsError } from '@/lib/bookkeeping/unusable-accounts'
-import { findAccountsAddedOnApproval } from '@/lib/bookkeeping/account-validation'
 import { accountsOutsideChart, withAccountsAddedOnApproval } from '@/lib/bookkeeping/accounts-on-approval'
 import { readRecentRefusals, RECENT_REFUSALS_HOW } from '@/lib/pending-operations/recent-refusals'
 import { dbError, errorCauseTag } from '@/lib/errors/db-error'
@@ -10798,10 +10797,7 @@ export const tools: McpTool[] = [
       }
       // Standard BAS accounts the chart lacks: the approval adds them, and
       // the card names them, as for gnubok_create_voucher.
-      const staged = withAccountsAddedOnApproval(
-        result.lines,
-        await findAccountsAddedOnApproval(supabase, companyId, result.lines.map((l) => l.account_number)),
-      )
+      const staged = withAccountsAddedOnApproval(result.lines, preview.accounts_added_on_approval ?? [])
 
       const txName = tx.merchant_name || tx.description || stagedTitle('transaction')`Transaktion`
       // A reverse charge booked on the caller's word that the underlag's VAT
