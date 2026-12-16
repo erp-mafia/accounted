@@ -1,5 +1,6 @@
 'use client'
 
+import { useState, type ReactNode } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -81,4 +82,31 @@ export default function VoucherWarningsDialog({
       </DialogContent>
     </Dialog>
   )
+}
+
+/**
+ * The ask of a door that answers VOUCHER_NEEDS_CONFIRMATION
+ * (voucherWarningsOfRefusal reads the warnings off the answer): `ask` opens
+ * the dialog with them, and "Bokför ändå" hands their codes to `resend`,
+ * which sends the same request again with them as acknowledged_warnings.
+ * Render `dialog` once.
+ */
+export function useVoucherWarningsAsk(
+  resend: (acknowledgedCodes: string[]) => void,
+  processing: boolean,
+): { ask: (warnings: VoucherWarning[]) => void; dialog: ReactNode } {
+  const [asked, setAsked] = useState<VoucherWarning[] | null>(null)
+  const dialog = (
+    <VoucherWarningsDialog
+      warnings={asked}
+      processing={processing}
+      onCancel={() => setAsked(null)}
+      onConfirm={() => {
+        const acknowledgedCodes = (asked ?? []).map((warning) => warning.code)
+        setAsked(null)
+        resend(acknowledgedCodes)
+      }}
+    />
+  )
+  return { ask: setAsked, dialog }
 }

@@ -39,6 +39,7 @@ import {
   type AlreadyExplainedDetails,
 } from '@/lib/invoices/already-explained-guard'
 import { defineOperation } from './types'
+import { datedAheadNote } from './preview-warnings-note'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
@@ -970,6 +971,9 @@ export const transactionsBulkBook = defineOperation({
           // The later of the two dates: rows in an open period linked to a
           // verifikat in a locked one must report the locked one.
           periodDate: jeDate > txDate ? jeDate : txDate,
+          // A new samlingsverifikat dated after today: the approver reads the
+          // warning the dashboard asks. A link posts nothing.
+          ...(p.mode === 'create_new' ? datedAheadNote(p.tx_date) : {}),
         }
       },
       // The legal limits read as legal limits, with the split that works: a

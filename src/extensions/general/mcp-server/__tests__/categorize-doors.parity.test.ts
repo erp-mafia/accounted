@@ -22,6 +22,11 @@ vi.mock('@/lib/transactions/filed-vat-categorize', () => ({
   filedPeriodCategorizeWarning: async () => null,
   transactionsInFiledVatPeriods: async () => new Set(),
 }))
+// The dashboard door's question about a row dated after today
+// (lib/transactions/dated-ahead-booking.ts) reads the row: none here.
+vi.mock('@/lib/transactions/dated-ahead-booking', () => ({
+  categorizeDatedAheadWarning: async () => null,
+}))
 import { createTableMockSupabase } from '@/tests/helpers'
 import type { MappingResult, Transaction } from '@/types'
 

@@ -48,6 +48,7 @@ import { linkOpenBankRowsToCorrectedVoucher } from '@/lib/reconciliation/voucher
 import type { JournalEntry } from '@/types'
 import { postDraftEntry } from './draft-posting'
 import { defineOperation } from './types'
+import { datedAheadNote } from './preview-warnings-note'
 import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
 import { setEuSaleBuyer } from '@/lib/reports/eu-sale-buyer'
 
@@ -144,7 +145,12 @@ export const journalEntriesCorrectMetadata = defineOperation({
     description:
       'Stage an inline rättelse of a posted verifikat\'s description and/or date within the same fiscal period, logged with who and when (BFL 5 kap 5 §). Open, unlocked periods only; amounts are untouched. For another year use gnubok_redate_entry.',
     keywords: ['rättelse', 'rätta verifikationstext', 'ändra datum verifikat', 'ändra beskrivning', 'verifikationstext'],
-    stage: { pendingType: 'correct_entry_metadata', title: () => stagedTitle('correct_entry_metadata')`Rättelse av verifikationstext/datum` },
+    stage: {
+      pendingType: 'correct_entry_metadata',
+      title: () => stagedTitle('correct_entry_metadata')`Rättelse av verifikationstext/datum`,
+      // A date moved after today: the approver reads the warning the dashboard asks.
+      extras: (_input, p) => datedAheadNote(p.new_entry_date, p.old_entry_date),
+    },
   },
   run: async (ctx, { journal_entry_id, description, entry_date }, { dryRun }) => {
     const outcome = await correctJournalEntryMetadata(ctx, journal_entry_id, { description, entry_date }, { dryRun })
@@ -383,6 +389,8 @@ export const journalEntriesRedate = defineOperation({
     stage: {
       pendingType: 'redate_entry',
       title: (input) => stagedTitle('redate_entry')`Flytta verifikat till ${String(input.new_entry_date ?? '')}`,
+      // A date after today: the approver reads the warning the dashboard asks.
+      extras: (_input, p) => datedAheadNote(p.new_entry_date, p.old_entry_date),
     },
   },
   run: async (ctx, { journal_entry_id, new_entry_date, allow_deep_chain }, { dryRun }) => {

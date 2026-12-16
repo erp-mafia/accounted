@@ -1,6 +1,6 @@
 export default {
   rule: 'voucher-dated-ahead',
-  says: 'A typed verifikat dated after today in Sweden gets one warning the person confirms, never a refusal; a door asks voucherDatedAheadWarning through the voucher warnings guard.',
+  says: 'A typed verifikat dated after today in Sweden gets one warning the person confirms, never a refusal; a door asks voucherDatedAheadWarning through the voucher warnings guard (confirmVoucherWarnings where it has no typed lines: a bank row booked by category, a samlingsverifikat, a date moved by a rättelse), and a staged proposal carries it as a note.',
   home: 'src/lib/bookkeeping/voucher-dated-ahead.ts: voucherDatedAheadWarning',
   why: 'A verifikat dated a year ahead was proposed without a word: no door asked about a date after today.',
   match: [

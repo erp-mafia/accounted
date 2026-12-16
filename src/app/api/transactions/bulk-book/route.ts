@@ -6,7 +6,8 @@ import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { bulkBookTransactions } from '@/lib/transactions/bulk-book'
 import { filedPeriodBulkBookWarning } from '@/lib/transactions/filed-vat-bulk-book'
-import { recordVoucherWarningsAcknowledged } from '@/lib/bookkeeping/voucher-warnings-guard'
+import { confirmVoucherWarnings, recordVoucherWarningsAcknowledged } from '@/lib/bookkeeping/voucher-warnings-guard'
+import { bulkBookDatedAheadWarning } from '@/lib/transactions/dated-ahead-booking'
 
 /**
  * POST /api/transactions/bulk-book
@@ -23,7 +24,11 @@ import { recordVoucherWarningsAcknowledged } from '@/lib/bookkeeping/voucher-war
  * with lines that declaration reads, is asked about first: 409
  * BULK_BOOK_VAT_PERIOD_FILED with the warning in details.warnings, until the
  * same request comes back with confirm_filed_vat_period
- * (lib/transactions/filed-vat-bulk-book.ts). The booking made past it is
+ * (lib/transactions/filed-vat-bulk-book.ts). A new samlingsverifikat dated
+ * after today is asked as a typed verifikat is: 409
+ * VOUCHER_NEEDS_CONFIRMATION with the warning in details.warnings, until the
+ * same request names its code in acknowledged_warnings
+ * (lib/transactions/dated-ahead-booking.ts). A booking made past either is
  * recorded on the verifikat, like a typed verifikat booked past a warning.
  */
 export const POST = withRouteContext(
@@ -37,7 +42,7 @@ export const POST = withRouteContext(
     })
     if (!validation.success) return validation.response
 
-    const { confirm_filed_vat_period: confirmedFiledVat, ...body } = validation.data
+    const { confirm_filed_vat_period: confirmedFiledVat, acknowledged_warnings: acknowledgedWarnings, ...body } = validation.data
     const opCtx = { supabase, companyId: companyId!, userId: user.id, log }
 
     // Asked on every send, so a booking confirmed past it is known as one.
@@ -46,16 +51,23 @@ export const POST = withRouteContext(
       return errorResponseFromCode('BULK_BOOK_VAT_PERIOD_FILED', log, { requestId, details: { warnings: [filedVat] } })
     }
 
+    // The rows' one date after today, asked on every send like the warning above.
+    const dateGuard = confirmVoucherWarnings([await bulkBookDatedAheadWarning(opCtx, body)], acknowledgedWarnings)
+    if (!dateGuard.ok) {
+      return errorResponseFromCode(dateGuard.code, log, { requestId, details: dateGuard.details })
+    }
+
     const outcome = await bulkBookTransactions(opCtx, body, { via: 'bulk_book_force' })
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
 
-    if (filedVat && outcome.data.mode === 'create_new') {
+    const confirmed = [...(filedVat ? [filedVat] : []), ...dateGuard.acknowledged]
+    if (confirmed.length > 0 && outcome.data.mode === 'create_new') {
       await recordVoucherWarningsAcknowledged({
         companyId: companyId!,
         userId: user.id,
         journalEntryId: outcome.data.journal_entry_id,
-        warnings: [filedVat],
+        warnings: confirmed,
         door: 'dashboard_bulk_book',
         log,
       })

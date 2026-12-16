@@ -65,6 +65,7 @@ import { useSkattekontoLedgerProposalCount } from '@/components/skattekonto/use-
 import { useSkattekontoBulkOutcome } from '@/components/skattekonto/use-skattekonto-bulk-outcome'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
+import { voucherWarningsOfRefusal } from '@/lib/bookkeeping/voucher-warnings-refusal'
 import { mapWithConcurrency } from '@/lib/concurrency'
 import {
   foldDeferredRetries,
@@ -569,7 +570,9 @@ export default function TransactionsPage() {
   // its booking changes the underlag for that declaration. The person reads
   // the warning and books anyway (retry sends confirm_filed_vat_period) or
   // leaves the row. A row of a selection is not asked here: the batch names
-  // the reason once for the rows it holds back.
+  // the reason once for the rows it holds back. The same slot asks
+  // VOUCHER_NEEDS_CONFIRMATION, a row dated after today (retry sends
+  // acknowledged_warnings), which a selection is never asked.
   const [filedVatConfirm, setFiledVatConfirm] = useState<{
     warnings: VoucherWarning[]
     retry: () => Promise<unknown>
@@ -2162,6 +2165,8 @@ export default function TransactionsPage() {
     confirmForeignSellerVat?: boolean
     /** The person's answer to the filed-momsperiod warning: sent as confirm_filed_vat_period. */
     confirmFiledVatPeriod?: boolean
+    /** The warning codes the person confirmed (a row dated after today): sent as acknowledged_warnings. */
+    acknowledgedWarnings?: string[]
     // Set after the user confirms the booking-time duplicate warning. force
     // bypasses the guard; the bypass is bound to the reviewed candidate's
     // voucher (journal_entry_id), present on both a sibling-transaction and a
@@ -2184,7 +2189,7 @@ export default function TransactionsPage() {
     // state: a silent row the duplicate guard flagged, parked for the batch's
     // single confirmation and therefore neither booked nor failed.
   }): Promise<BatchCategorizeOutcome> {
-    const { id, isBusiness, category, vatTreatment, reverseChargeKind, accountOverride, templateId, counterpartyTemplateId, clearingRef, proposalId, reviewShown, inBulk, onReviewRequired, inboxItemId, dimensions, vatAmount, confirmNoMatch, confirmForeignSellerVat, confirmFiledVatPeriod, force, expectedDuplicateJournalEntryId, silent, narration } = args
+    const { id, isBusiness, category, vatTreatment, reverseChargeKind, accountOverride, templateId, counterpartyTemplateId, clearingRef, proposalId, reviewShown, inBulk, onReviewRequired, inboxItemId, dimensions, vatAmount, confirmNoMatch, confirmForeignSellerVat, confirmFiledVatPeriod, acknowledgedWarnings, force, expectedDuplicateJournalEntryId, silent, narration } = args
     try {
       setProcessingId(id)
       const response = await fetch(`/api/transactions/${id}/categorize`, {
@@ -2208,6 +2213,7 @@ export default function TransactionsPage() {
           ...(confirmNoMatch ? { confirm_no_match: true } : {}),
           ...(confirmForeignSellerVat ? { confirm_foreign_seller_vat: true } : {}),
           ...(confirmFiledVatPeriod ? { confirm_filed_vat_period: true } : {}),
+          ...(acknowledgedWarnings && acknowledgedWarnings.length > 0 ? { acknowledged_warnings: acknowledgedWarnings } : {}),
           ...(force && expectedDuplicateJournalEntryId
             ? { force: true, expected_duplicate_journal_entry_id: expectedDuplicateJournalEntryId }
             : {}),
@@ -2432,6 +2438,15 @@ export default function TransactionsPage() {
             return { ok: false, journalEntryId: null, heldForFiledVat: true }
           }
           setFiledVatConfirm({ warnings, retry })
+          setProcessingId(null)
+          return { ok: false, journalEntryId: null }
+        }
+        const voucherWarnings = silent ? null : voucherWarningsOfRefusal(result)
+        if (voucherWarnings) {
+          // A row dated after today: nothing was booked. "Bokför ändå" sends
+          // the same booking with the codes shown, and the server asks again.
+          const retry = () => runCategorize({ ...args, acknowledgedWarnings: voucherWarnings.map((w) => w.code) })
+          setFiledVatConfirm({ warnings: voucherWarnings, retry })
           setProcessingId(null)
           return { ok: false, journalEntryId: null }
         }

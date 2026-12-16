@@ -536,6 +536,7 @@ import { previewVoucherVatDeclaration } from '@/lib/vat/voucher-vat-impact'
 import { FOREIGN_SELLER_VAT_NOTE, FOREIGN_SELLER_VAT_RATE_WARNING, swedishVatNumberAbroadNote } from '@/lib/vat/reverse-charge-box'
 import { runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
 import { PERSONBIL_VAT_RULE, personbilVatAboveHalf } from '@/lib/bookkeeping/voucher-plausibility'
+import { voucherDatedAheadWarning } from '@/lib/bookkeeping/voucher-dated-ahead'
 import { foreignSellerVoucherWarnings } from '@/lib/vat/voucher-foreign-seller-warning'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import {
@@ -10806,7 +10807,12 @@ export const tools: McpTool[] = [
       // Leasing or hire of a personbil booked with all its moms as ingående
       // moms: the approver reads the rule, as the typed doors confirm it.
       const personbilVatNote = personbilVatAboveHalf(preview.lines, isPersonbilLeaseOrHireAccount)?.message_sv
-      const complianceNote = [foreignSellerVatNote, currencyLegsNote, personbilVatNote, attachNote].filter((note): note is string => !!note).join(' ')
+      // A row dated after today books a verifikat dated after today: the
+      // approver reads the warning the dashboard's categorize door asks.
+      const datedAheadNote = voucherDatedAheadWarning(tx.date)?.message_sv
+      const complianceNote = [foreignSellerVatNote, currencyLegsNote, personbilVatNote, datedAheadNote, attachNote]
+        .filter((note): note is string => !!note)
+        .join(' ')
 
       // Resolve-don't-select: codes AND natural-language names resolve against
       // the registry in one pass (zero queries when untagged; free-text
