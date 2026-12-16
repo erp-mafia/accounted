@@ -23,7 +23,11 @@ runs:
         # tests/pg/global-setup.ts copies the database, and Postgres, being
         # process 1, inherits the pg_isready it leaves. That one's exit code
         # of 2 reads as a crashed session, and Postgres cuts all the others.
+        # Pulled from Supabase's public ECR mirror, not Docker Hub: Docker
+        # Hub refuses anonymous pulls from shared runners when it rate-limits
+        # them (429), which fails every pg job at once. The digest pins the
+        # same image either way.
         nohup docker run -d --name ci-postgres -p 5432:5432 --no-healthcheck \
           -e POSTGRES_PASSWORD=postgres \
-          supabase/postgres:15.8.1.060@sha256:0e2279598bc0224fb5960c3a61eb23270cd60119427f3a7bdec86ba282600dcc \
+          public.ecr.aws/supabase/postgres:15.8.1.060@sha256:0e2279598bc0224fb5960c3a61eb23270cd60119427f3a7bdec86ba282600dcc \
           > "$RUNNER_TEMP/postgres-start.log" 2>&1 &
