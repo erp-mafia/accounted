@@ -22,6 +22,9 @@ import {
   skattekontoUnexplainedFrom,
   type SkattekontoReconciliationLatest,
 } from '@/lib/reconciliation/skattekonto-latest'
+import { isOutsideTruthStale } from '@/lib/reconciliation/schemas'
+import { readSkatteverketConnection, type SkatteverketConnectionState } from '@/lib/skatteverket/connection-state'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { switchStateFor, type CompanySwitchState } from '@/lib/bank-feed/switch-campaign'
 import { switchDeepLink } from '@/lib/bank-feed/switch-link'
 import { kivraPendingLongEnough } from '@/lib/inkorg/kivra-activation-watch'
@@ -697,10 +700,18 @@ export async function detectOtherAccountHint(
  * The id carries the signed whole-krona amount, so öre-level movement does
  * not resurface a dismissed notice while a materially different difference
  * does.
+ *
+ * Only a successful sync rewrites the summary, so a company whose syncs
+ * stopped (no connection, an expired BankID session, the cron no longer
+ * picking it) kept its last figure for good. The live reconciliation's rules
+ * decide instead: the saldo counts only while the company is connected
+ * (readSkatteverketConnection) and while it is fresh (isOutsideTruthStale).
+ * A stale or disconnected summary says nothing about the books today.
  */
 export async function detectSkvUnexplained(
   supabase: SupabaseClient,
   companyId: string,
+  now: Date = new Date(),
 ): Promise<Notice | null> {
   try {
     if (!ENABLED_EXTENSION_IDS.has(SKATTEKONTO_EXTENSION_ID)) return null
@@ -717,6 +728,13 @@ export async function detectSkvUnexplained(
     const tolerance = typeof toleranceRaw === 'number' ? toleranceRaw : DEFAULT_SKATTEKONTO_TOLERANCE_SEK
     const unexplained = skattekontoUnexplainedFrom(latest, tolerance)
     if (unexplained == null) return null
+    if (isOutsideTruthStale(latest?.as_of, todayIsoStockholm(now))) return null
+    // A failed read is 'unknown', never "not connected": the reconciliation
+    // keeps the saldo then, and so does this notice.
+    const connection = await readSkatteverketConnection(supabase, companyId).catch(
+      (): SkatteverketConnectionState => 'unknown',
+    )
+    if (connection === 'not_connected') return null
     const whole = Math.round(unexplained)
     return {
       id: `skv_unexplained:${whole >= 0 ? '+' : '-'}${Math.abs(whole)}`,

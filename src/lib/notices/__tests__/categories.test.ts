@@ -865,29 +865,33 @@ describe('detectNoFiscalYear', () => {
 })
 
 describe('detectSkvUnexplained', () => {
-  const latest = (unexplained: number | null, external: number | null = 1000) => ({
+  // NOW is 2026-08-19; the saldo was read that morning unless a test says otherwise.
+  const latest = (unexplained: number | null, external: number | null = 1000, asOf = '2026-08-19T04:00:00Z') => ({
     key: 'skattekonto_reconciliation_latest',
     value: {
-      as_of: '2026-08-19T04:00:00Z',
-      computed_at: '2026-08-19T04:00:05Z',
+      as_of: asOf,
+      computed_at: asOf,
       external_balance: external,
       ledger_balance: 900,
       unexplained_difference: unexplained,
       counts: { proposed: 0, unmatched_external: 1, unmatched_ledger: 0 },
     },
   })
+  const connected = () => enqueue({ data: [{ id: 'token-1' }] })
+  const notConnected = () => enqueue({ data: [] })
 
   it('returns null without a persisted summary or within tolerance', async () => {
     enqueue({ data: [] })
-    await expect(detectSkvUnexplained(supabase, COMPANY)).resolves.toBeNull()
+    await expect(detectSkvUnexplained(supabase, COMPANY, NOW)).resolves.toBeNull()
     reset()
     enqueue({ data: [latest(0.4)] })
-    await expect(detectSkvUnexplained(supabase, COMPANY)).resolves.toBeNull()
+    await expect(detectSkvUnexplained(supabase, COMPANY, NOW)).resolves.toBeNull()
   })
 
   it('surfaces the unexplained amount with a whole-krona discriminator and the reconciliation link', async () => {
     enqueue({ data: [latest(-1234.56)] })
-    const notice = await detectSkvUnexplained(supabase, COMPANY)
+    connected()
+    const notice = await detectSkvUnexplained(supabase, COMPANY, NOW)
     expect(notice).toMatchObject({
       id: 'skv_unexplained:-1235',
       category: 'skv_unexplained',
@@ -898,15 +902,57 @@ describe('detectSkvUnexplained', () => {
     })
     expect(String(notice?.messageParams?.amount)).toMatch(/1.?234/)
     expect(mockSupabase.from).toHaveBeenCalledWith('extension_data')
+    expect(findCall('skatteverket_tokens', 'eq')).toEqual(['company_id', COMPANY])
   })
 
   it('honours the configured drift tolerance', async () => {
     enqueue({ data: [latest(40), { key: 'skattekonto_drift_tolerance', value: 50 }] })
-    await expect(detectSkvUnexplained(supabase, COMPANY)).resolves.toBeNull()
+    await expect(detectSkvUnexplained(supabase, COMPANY, NOW)).resolves.toBeNull()
+  })
+
+  // The summary is rewritten only by a successful sync: once the syncs stop,
+  // its figure is history, by the reconciliation's own staleness rule.
+  it('stays quiet on a summary whose saldo is older than the stale limit, and speaks on the last fresh day', async () => {
+    enqueue({ data: [latest(500, 1000, '2026-08-11T04:00:00Z')] })
+    connected()
+    await expect(detectSkvUnexplained(supabase, COMPANY, NOW)).resolves.toBeNull()
+    reset()
+    enqueue({ data: [latest(500, 1000, '2026-08-12T04:00:00Z')] })
+    connected()
+    await expect(detectSkvUnexplained(supabase, COMPANY, NOW)).resolves.toMatchObject({ id: 'skv_unexplained:+500' })
+  })
+
+  it('stays quiet on a summary without a readable date', async () => {
+    for (const asOf of ['', 'not a date']) {
+      reset()
+      enqueue({ data: [latest(500, 1000, asOf)] })
+      connected()
+      await expect(detectSkvUnexplained(supabase, COMPANY, NOW)).resolves.toBeNull()
+    }
+  })
+
+  it('stays quiet for a company no longer connected to Skatteverket, however fresh the summary', async () => {
+    enqueue({ data: [latest(500)] })
+    notConnected()
+    await expect(detectSkvUnexplained(supabase, COMPANY, NOW)).resolves.toBeNull()
+    expect(ombudReadAccessMock).toHaveBeenCalledWith(COMPANY)
+  })
+
+  it('counts an ombud grant as a connection, like the reconciliation', async () => {
+    enqueue({ data: [latest(500)] })
+    notConnected()
+    ombudReadAccessMock.mockResolvedValueOnce(true)
+    await expect(detectSkvUnexplained(supabase, COMPANY, NOW)).resolves.toMatchObject({ id: 'skv_unexplained:+500' })
+  })
+
+  it('keeps the notice when the connection cannot be read: a failed read is never "not connected"', async () => {
+    enqueue({ data: [latest(500)] })
+    enqueue({ error: { message: 'boom' } })
+    await expect(detectSkvUnexplained(supabase, COMPANY, NOW)).resolves.toMatchObject({ id: 'skv_unexplained:+500' })
   })
 
   it('soft-fails to null on a query error', async () => {
     enqueue({ error: { message: 'boom' } })
-    await expect(detectSkvUnexplained(supabase, COMPANY)).resolves.toBeNull()
+    await expect(detectSkvUnexplained(supabase, COMPANY, NOW)).resolves.toBeNull()
   })
 })
