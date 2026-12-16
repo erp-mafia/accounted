@@ -568,16 +568,15 @@ export default function TransactionsPage() {
   const [duplicateProcessing, setDuplicateProcessing] = useState(false)
   // TX_CATEGORIZE_VAT_PERIOD_FILED: the row is dated in a filed momsperiod and
   // its booking changes the underlag for that declaration. The person reads
-  // the warning and books anyway (retry sends confirm_filed_vat_period) or
-  // leaves the row. A row of a selection is not asked here: the batch names
+  // the warning and books anyway (the resend carries confirm_filed_vat_period)
+  // or leaves the row. A row of a selection is not asked here: the batch names
   // the reason once for the rows it holds back. The same slot asks
-  // VOUCHER_NEEDS_CONFIRMATION, a row dated after today (retry sends
-  // acknowledged_warnings), which a selection is never asked.
-  const [filedVatConfirm, setFiledVatConfirm] = useState<{
-    warnings: VoucherWarning[]
-    retry: () => Promise<unknown>
-  } | null>(null)
-  const [filedVatProcessing, setFiledVatProcessing] = useState(false)
+  // VOUCHER_NEEDS_CONFIRMATION, a row dated after today (the resend carries
+  // acknowledged_warnings), which a selection is never asked. The booking that
+  // asked waits for the answer (askBookingQuestion), so its caller gets the
+  // verifikat the resend booked: the review links its underlag to it.
+  const [filedVatConfirm, setFiledVatConfirm] = useState<{ warnings: VoucherWarning[] } | null>(null)
+  const filedVatAnswerRef = useRef<((confirmed: boolean) => void) | null>(null)
   // The same question for a selection, asked once after the pool settles
   // (as the duplicate guard does, #2488): each held row parks its retry.
   const batchFiledVatRef = useRef<Array<{ transactionId: string; warning: VoucherWarning; retry: () => Promise<BatchCategorizeOutcome> }>>([])
@@ -2135,6 +2134,22 @@ export default function TransactionsPage() {
     }, 350)
   }
 
+  // The question of one row's booking (filedVatConfirm), answered before the
+  // booking returns. A question still open is let go (answered no) first.
+  function askBookingQuestion(warnings: VoucherWarning[]): Promise<boolean> {
+    filedVatAnswerRef.current?.(false)
+    return new Promise((resolve) => {
+      filedVatAnswerRef.current = resolve
+      setFiledVatConfirm({ warnings })
+    })
+  }
+  function answerBookingQuestion(confirmed: boolean) {
+    const resolve = filedVatAnswerRef.current
+    filedVatAnswerRef.current = null
+    setFiledVatConfirm(null)
+    resolve?.(confirmed)
+  }
+
   async function runCategorize(args: {
     id: string
     isBusiness: boolean
@@ -2437,18 +2452,17 @@ export default function TransactionsPage() {
             setProcessingId(null)
             return { ok: false, journalEntryId: null, heldForFiledVat: true }
           }
-          setFiledVatConfirm({ warnings, retry })
           setProcessingId(null)
-          return { ok: false, journalEntryId: null }
+          if (!(await askBookingQuestion(warnings))) return { ok: false, journalEntryId: null }
+          return retry()
         }
         const voucherWarnings = silent ? null : voucherWarningsOfRefusal(result)
         if (voucherWarnings) {
           // A row dated after today: nothing was booked. "Bokför ändå" sends
           // the same booking with the codes shown, and the server asks again.
-          const retry = () => runCategorize({ ...args, acknowledgedWarnings: voucherWarnings.map((w) => w.code) })
-          setFiledVatConfirm({ warnings: voucherWarnings, retry })
           setProcessingId(null)
-          return { ok: false, journalEntryId: null }
+          if (!(await askBookingQuestion(voucherWarnings))) return { ok: false, journalEntryId: null }
+          return runCategorize({ ...args, acknowledgedWarnings: voucherWarnings.map((w) => w.code) })
         }
         if (
           !silent &&
@@ -5607,21 +5621,10 @@ export default function TransactionsPage() {
 
       {filedVatConfirm && <VoucherWarningsDialog
         warnings={filedVatConfirm.warnings}
-        processing={filedVatProcessing}
+        processing={false}
         cancelLabel={tCommon('cancel')}
-        onCancel={() => setFiledVatConfirm(null)}
-        onConfirm={async () => {
-          const asked = filedVatConfirm
-          setFiledVatProcessing(true)
-          try {
-            await asked.retry()
-          } finally {
-            setFiledVatProcessing(false)
-            // The resend may have asked the next question (a date after
-            // today after the filed period): that one stays open.
-            setFiledVatConfirm((current) => (current === asked ? null : current))
-          }
-        }}
+        onCancel={() => answerBookingQuestion(false)}
+        onConfirm={() => answerBookingQuestion(true)}
       />}
 
       {batchFiledVatAsk && <VoucherWarningsDialog
