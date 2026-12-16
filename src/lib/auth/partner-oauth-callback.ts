@@ -73,11 +73,14 @@ export interface PartnerOAuthCallback {
   /** Columns the activation returns, for the event. */
   activatedColumns: string
   /**
-   * The activation column naming the partner account, e.g. 'stripe_account_id'.
-   * A second callback for a row the first already activated reports connected
-   * only when the row holds the account its own exchange returned.
+   * The activation column naming the partner account, set only where the
+   * database lets the server alone activate a row and write this column
+   * (stripe_connections: stripe_connection_server_activation). Then a second
+   * callback for a row the first already activated reports connected when
+   * the row holds the account its own exchange returned. Without it, an
+   * active row is no proof the server activated it, and a miss is an error.
    */
-  accountColumn: string
+  serverOwnedAccountColumn?: string
   /** error_message when the account is already actively connected (23505). */
   conflictMessage: string
   /** Extra columns cleared when activation fails, e.g. a stored token. */
@@ -254,28 +257,36 @@ export async function completePartnerOAuthCallback(
       // still exchanging, and by its compare-and-set the first has activated
       // the row. That is the person's connection, not a failure: the row this
       // state named is active for the same company and user, holding the
-      // account this callback's exchange returned. Only read here; nothing is
-      // activated. Any other miss (superseded, failed, another account) is
-      // still refused.
-      const account = activationFields[flow.accountColumn]
-      const { data: current, error: recheckError } = await supabase
-        .from(flow.table)
-        .select(`id, ${flow.accountColumn}`)
-        .eq('id', pending.id)
-        .eq('company_id', pending.company_id)
-        .eq('user_id', pending.user_id)
-        .eq('status', 'active')
-        .maybeSingle()
-      const activeRow = current as Record<string, unknown> | null
-      if (!recheckError && activeRow && account != null && activeRow[flow.accountColumn] === account) {
-        log.info('Connection already activated by an earlier callback for the same state', {
-          connectionId: pending.id,
-        })
-        return redirectWith('connected', 'true')
+      // account this callback's exchange returned, in a column only the
+      // server can write. Only read here; nothing is activated. Any other
+      // miss (superseded, failed, another account) is still refused.
+      const accountColumn = flow.serverOwnedAccountColumn
+      if (accountColumn) {
+        const account = activationFields[accountColumn]
+        const { data: current, error: recheckError } = await supabase
+          .from(flow.table)
+          .select(`id, ${accountColumn}`)
+          .eq('id', pending.id)
+          .eq('company_id', pending.company_id)
+          .eq('user_id', pending.user_id)
+          .eq('status', 'active')
+          .maybeSingle()
+        const activeRow = current as Record<string, unknown> | null
+        if (!recheckError && activeRow && account != null && activeRow[accountColumn] === account) {
+          log.info('Connection already activated by an earlier callback for the same state', {
+            connectionId: pending.id,
+          })
+          return redirectWith('connected', 'true')
+        }
+        if (recheckError) {
+          log.error('Re-read after a missed activation failed', {
+            connectionId: pending.id,
+            error: { message: recheckError.message, code: recheckError.code },
+          })
+        }
       }
       log.error('Pending connection invalidated before activation', {
         connectionId: pending.id,
-        recheckError: recheckError ? { message: recheckError.message, code: recheckError.code } : null,
       })
       return redirectWith('error', 'invalid_state')
     }

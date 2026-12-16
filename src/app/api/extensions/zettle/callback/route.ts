@@ -49,7 +49,6 @@ export function GET(request: Request) {
       }
     },
     activatedColumns: 'id, company_id, user_id, organization_uuid',
-    accountColumn: 'organization_uuid',
     conflictMessage: 'Zettle-organisationen är redan ansluten till ett företag.',
     clearOnFailure: { refresh_token_encrypted: null },
     connectedEvent: (row) => ({
