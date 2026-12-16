@@ -5404,6 +5404,21 @@ const YEAR_END: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_update_bookkeeping_lock',
     },
   },
+  // The app and readiness name the amounts (resultMismatchSentences in
+  // lib/core/bookkeeping/prior-result-guard.ts); this is the sentence without them.
+  YEAR_END_NEXT_YEAR_RESULT_MOVED: {
+    httpStatus: 409,
+    message_sv:
+      'En del av årets resultat är redan bokförd direkt från resultatkontot i nästa räkenskapsår, till exempel som utdelning. Rätta den bokningen så att den går mot kontot för föregående års resultat (2098, i en ideell förening 2068), och gör sedan bokslutet.',
+    message_en:
+      'Part of this year\'s result has already been booked straight off the result account in the next fiscal year, for example as a dividend. Correct that voucher so that it goes against the account for the previous year\'s result (2098, in an ideell förening 2068), then run the closing.',
+    retryable: false,
+    remediation: {
+      description:
+        'Find the voucher with gnubok_get_general_ledger for the result account (2099, in an ideell förening 2069) in the next fiscal year. Tell the user, then stage gnubok_correct_entry with the same lines, but against 2098 (2068) instead of the result account. After approval, run gnubok_year_end_readiness again.',
+      tool: 'gnubok_correct_entry',
+    },
+  },
   YEAR_END_NO_ACTIVITY: {
     httpStatus: 409,
     message_sv:

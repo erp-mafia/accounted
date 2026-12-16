@@ -57,7 +57,14 @@ import {
 import { checkPeriodDuration } from '@/lib/bookkeeping/validate-period-duration'
 import { nextFiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { formatCurrency } from '@/lib/utils'
-import { carryStandsOnAccount, overDisposedAmount, resultAccountLeftover, resultAccountResidual } from './prior-result-guard'
+import {
+  bookedOnResultAccount,
+  carryStandsOnAccount,
+  overDisposedAmount,
+  resultAccountLeftover,
+  resultAccountResidual,
+  resultMismatchSentences,
+} from './prior-result-guard'
 import { ARETS_RESULTAT_CLOSING_ACCOUNT, isAretsResultatAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { priorResultCarry, type PriorResultCarry } from './prior-result-carry'
 import { previousYearStillOpen, type OpenPreviousYear } from './previous-year-open'
@@ -86,6 +93,7 @@ import type {
   JournalEntry,
   VoucherGap,
   SequenceMismatch,
+  TrialBalanceRow,
 } from '@/types'
 import { hasEnded, todayIsoStockholm } from '@/lib/dates/iso'
 
@@ -195,6 +203,52 @@ async function nextYearBlocker(
     message:
       `Nästa räkenskapsår kan inte skapas: tolv månader från ${next.start} går in i räkenskapsåret som börjar ${later.period_start}. ` +
       'Lägg till året mellan dem under Inställningar → Bokföring → Räkenskapsår, så att det slutar dagen före.',
+  }
+}
+
+/**
+ * The next year's balances for the measure of what is booked on its result
+ * account (bookedOnResultAccount). The year's own resultatavslut is left out,
+ * also one an earlier system booked straight from the result accounts
+ * ('exclude-final'): that is the next year's result, not this one's.
+ */
+async function nextYearRows(supabase: SupabaseClient, companyId: string, nextPeriodId: string): Promise<TrialBalanceRow[]> {
+  return (await generateTrialBalance(supabase, companyId, nextPeriodId, { closingEntry: 'exclude-final' })).rows
+}
+
+/**
+ * Why the close would leave the result account wrong in the next year, or
+ * null: something is booked straight against it there (a dividend Dr 2099 /
+ * Cr 2898), so step 11's omföring would move an amount the account does not
+ * hold. The close has posted its entry, closed the year and booked the next
+ * year's ingående balans by then, so it stops here instead. The amounts are
+ * the preview's own (ResultAppropriationPreview.mismatch). Fails closed: a
+ * check that could not be made stops the close too.
+ */
+async function nextYearResultBlocker(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  fiscalPeriodId: string,
+  nextPeriodId: string,
+): Promise<YearEndBlocker | null> {
+  try {
+    // Nothing on the account there is the usual case: one read and no preview.
+    const rows = await nextYearRows(supabase, companyId, nextPeriodId)
+    if ([...ARETS_RESULTAT_ACCOUNTS].every((account) => bookedOnResultAccount(rows, account) === null)) return null
+
+    const preview = await previewYearEndClosing(supabase, companyId, userId, fiscalPeriodId)
+    // A year with no result left to close: the close refuses it on its own and
+    // books no omföring (typically one closed in the previous system).
+    if (preview.closingLines.length === 0 && !preview.currencyRevaluation) return null
+    const sentences = preview.resultAppropriation && resultMismatchSentences(preview.resultAppropriation)
+    return sentences ? { code: 'NEXT_PERIOD_RESULT_MOVED', message: sentences.sv } : null
+  } catch (err) {
+    log.error('year-end readiness: next year result check failed, blocking', err as Error, { companyId, fiscalPeriodId })
+    return {
+      code: 'NEXT_PERIOD_RESULT_CHECK_FAILED',
+      message: 'Kontrollen av vad som är bokfört på årets resultat i nästa räkenskapsår kunde inte genomföras: försök igen',
+    }
   }
 }
 
@@ -691,6 +745,10 @@ export async function validateYearEndReadiness(
       })
     } else {
       warnings.push('Nästa räkenskapsperiod finns redan: ingående balanser bokförs i den')
+      if (!period.is_closed && !period.closing_entry_id && !nextPeriod.is_closed) {
+        const blocker = await nextYearResultBlocker(supabase, companyId, userId, fiscalPeriodId, nextPeriod.id)
+        if (blocker) blockers.push(blocker)
+      }
     }
   }
 
@@ -949,6 +1007,7 @@ export async function previewYearEndClosing(
         projectedIbNet: roundOre(
           resultAccountLeftover(rows, closingAccount) + netResult + (currencyRevaluation?.netEffect ?? 0),
         ),
+        readPeriodRows: (nextPeriodId) => nextYearRows(supabase, companyId, nextPeriodId),
       })
     : null
 

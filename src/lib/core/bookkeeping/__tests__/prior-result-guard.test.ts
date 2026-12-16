@@ -1,11 +1,14 @@
 import { describe, it, expect } from 'vitest'
+import { formatCurrency } from '@/lib/utils'
 import {
+  bookedOnResultAccount,
   movedOffCarry,
   overDisposedAmount,
   overMovedCarry,
   remainingCarry,
   resultAccountLeftover,
   resultAccountResidual,
+  resultMismatchSentences,
 } from '../prior-result-guard'
 
 const row = (account_number: string, closing_debit: number, closing_credit: number) => ({
@@ -30,6 +33,50 @@ describe('resultAccountLeftover', () => {
 
   it('ignores öre-level noise', () => {
     expect(resultAccountLeftover([row('2069', 0, 0.004)], '2069')).toBe(0)
+  })
+})
+
+describe('bookedOnResultAccount', () => {
+  const activity = (account_number: string, period_debit: number, period_credit: number) => ({
+    account_number,
+    period_debit,
+    period_credit,
+  })
+
+  it('is null when no verifikat touches the account, whatever 899x holds', () => {
+    expect(bookedOnResultAccount([activity('2099', 0, 0), activity('1930', 100, 0)], '2099')).toBeNull()
+    // The year's own result closed straight to 2091: nothing on 2099.
+    expect(bookedOnResultAccount([activity('8999', 500, 0), activity('2091', 0, 500)], '2099')).toBeNull()
+  })
+
+  it('reports a dividend booked straight off it as a debit', () => {
+    expect(bookedOnResultAccount([activity('2099', 400, 0), activity('2898', 0, 400)], '2099')).toBe(-400)
+  })
+
+  it('leaves out the year\'s own result closed onto it by hand, and reads a reversed booking as 0', () => {
+    expect(bookedOnResultAccount([activity('2099', 400, 700), activity('8999', 700, 0)], '2099')).toBe(-400)
+    expect(bookedOnResultAccount([activity('2099', 400, 400)], '2099')).toBe(0)
+  })
+})
+
+describe('resultMismatchSentences', () => {
+  const omforing = { from_account: '2099', to_account: '2098', amount: 1000, mismatch: { on_account: 600, booked_directly: 400 } }
+
+  it('names the amount the close moves, the amount on the account and the way out', () => {
+    const sentences = resultMismatchSentences(omforing)
+    expect(sentences?.sv).toBe(
+      `Bokslutet flyttar ${formatCurrency(1000)} från konto 2099 Årets resultat till 2098 i nästa räkenskapsår, men kontot visar då ${formatCurrency(600)}. ` +
+        `${formatCurrency(400)} är redan bokfört direkt mot 2099 i det året, till exempel som utdelning. ` +
+        'Rätta den bokningen så att den går mot 2098 i stället för 2099, och gör sedan bokslutet. Du hittar den i huvudboken för konto 2099.',
+    )
+    expect(sentences?.en).toMatch(/moves 1000 SEK from account 2099 to 2098.*show 600 SEK.*400 SEK is already booked.*against 2098 instead of 2099/)
+  })
+
+  it('names the form\'s own accounts, and is null when the account holds the amount', () => {
+    const forening = resultMismatchSentences({ ...omforing, from_account: '2069', to_account: '2068' })
+    expect(forening?.sv).toContain('går mot 2068 i stället för 2069')
+    expect(`${forening?.sv} ${forening?.en}`).not.toMatch(/209[89]/)
+    expect(resultMismatchSentences({ ...omforing, mismatch: null })).toBeNull()
   })
 })
 
