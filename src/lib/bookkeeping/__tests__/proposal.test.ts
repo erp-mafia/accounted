@@ -373,6 +373,11 @@ describe('categorizeArgsFor', () => {
     expect(categorizeArgsFor(leasing, 'aktiebolag')).not.toHaveProperty('vat_amount')
     expect(categorizeArgsFor(proposalFromTemplate(mobile, 'catalog'), 'aktiebolag', undefined, { amount: -1250, vatRegistered: true })).not.toHaveProperty('vat_amount')
   })
+  it('hands no arguments for a personbil hire when the VAT registration could not be read', () => {
+    const leasing = proposalFromTemplate(getTemplateById('vehicle_leasing')!, 'catalog')
+    expect(categorizeArgsFor(leasing, 'aktiebolag', undefined, { amount: -1250, vatRegistered: undefined })).toBeNull()
+    expect(categorizeArgsFor(proposalFromTemplate(mobile, 'catalog'), 'aktiebolag', undefined, { amount: -1250, vatRegistered: undefined })).toMatchObject({ vat_treatment: 'standard_25' })
+  })
   it('books a personbil hire whose half rounds to no öre without moms, never at the whole rate', () => {
     const args = categorizeArgsFor(proposalFromTemplate(getTemplateById('vehicle_rental')!, 'catalog'), 'aktiebolag', undefined, { amount: -0.02, vatRegistered: true })
     expect(args).toMatchObject({ account_override: '5820', vat_treatment: 'exempt' })

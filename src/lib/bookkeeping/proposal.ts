@@ -834,7 +834,9 @@ function toolVatTreatment(p: BookingProposal, vat: VatTreatment): CategorizeTool
  * personbil) books that part; the tool's account_override and vat_treatment
  * would book all of it, so the part rides along as vat_amount, in the row's
  * currency as the tool takes it. A company that is not VAT-registered books
- * no moms and gets none.
+ * no moms and gets none; one whose registration could not be read
+ * (vatRegistered undefined; null is a company that never said) gets no
+ * arguments for such a template.
  */
 export function categorizeArgsFor(
   p: BookingProposal,
@@ -846,8 +848,11 @@ export function categorizeArgsFor(
   if (!booking) return null
   const share = templateBehind(p)?.input_vat_share
   const rate = getVatRate(booking.vat_treatment)
-  const shares =
-    !!row && share !== undefined && share < 1 && row.amount < 0 && rate > 0 && !isNotVatRegistered(row.vatRegistered)
+  const sharedPurchase = !!row && share !== undefined && share < 1 && row.amount < 0 && rate > 0
+  // Registration not read (undefined): whether any moms books is unknown, so
+  // no arguments rather than a share the booking may refuse or a whole rate.
+  if (row && sharedPurchase && row.vatRegistered === undefined) return null
+  const shares = !!row && sharedPurchase && !isNotVatRegistered(row.vatRegistered)
   const sharedVat = shares ? inputVatAtShare(grossVat(Math.abs(row.amount), rate), share) : 0
   return {
     ...booking,
