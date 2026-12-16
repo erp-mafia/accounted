@@ -124,7 +124,7 @@ describe('a mail door through the real pipeline', () => {
   })
 
   it('a connected mailbox writes mailbox everywhere', async () => {
-    const { archived, row, ingested, received, arrival } = await file(MAILBOX_DOOR, 'mailbox:msg-1', 'owner-1')
+    const { archived, row, ingested, received, arrival } = await file(MAILBOX_DOOR, 'msg-1', 'owner-1')
 
     expect(archived).toMatchObject({ upload_source: 'mail_hunt' })
     expect(row).toMatchObject({
@@ -136,16 +136,17 @@ describe('a mail door through the real pipeline', () => {
     })
     expect(ingested).toMatchObject({ actor: { type: 'system', id: 'mailbox-reader' }, payload: { channel: 'mail_hunt' } })
     expect(received).toMatchObject({ actor: { type: 'system', id: 'mailbox-reader' } })
-    expect(arrival).toMatchObject({ source: 'mailbox', source_ref: 'mailbox:msg-1', fetched_by: { type: 'cron', label: 'mailbox-reader' } })
+    // The arrival keeps the message id as the receipt hunt records it: one arrival per message.
+    expect(arrival).toMatchObject({ source: 'mailbox', source_ref: 'msg-1', fetched_by: { type: 'cron', label: 'mailbox-reader' } })
   })
 
   it("a person's uploaded mail writes the upload door and the person", async () => {
-    const { archived, row, ingested, received, arrival } = await file(UPLOAD_DOOR, 'upload:abc', 'person-1')
+    const { archived, row, ingested, received, arrival } = await file(UPLOAD_DOOR, 'abc', 'person-1')
 
     expect(archived).toMatchObject({ upload_source: 'file_upload' })
     expect(row).toMatchObject({ source: 'upload', channel_context: { intake_source: 'upload' }, resend_email_id: 'upload:abc', user_id: 'person-1' })
     expect(ingested).toMatchObject({ actor: { type: 'user', id: 'person-1' }, payload: { channel: 'upload' } })
     expect(received).toMatchObject({ actor: { type: 'user', id: 'person-1' } })
-    expect(arrival).toMatchObject({ source: 'upload', source_ref: 'upload:abc', fetched_by: { type: 'user', user_id: 'person-1' } })
+    expect(arrival).toMatchObject({ source: 'upload', source_ref: 'abc', fetched_by: { type: 'user', user_id: 'person-1' } })
   })
 })

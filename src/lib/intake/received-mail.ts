@@ -151,12 +151,15 @@ export interface ReceivedMailDoor {
 export interface FileReceivedMailInput {
   mail: ReceivedMail
   /**
-   * The mail's idempotency key: a second delivery under the same key files
-   * nothing twice. Stored as the inbox items' resend_email_id (each part's
-   * key as resend_attachment_id), as the history events' correlation id and
-   * as the arrival's source_ref. The intake address passes Resend's email_id;
-   * every other door its own id of the mail under its prefix
-   * (receivedMailKey). A key receivedMailKeyProblem refuses is not filed.
+   * The door's own id of the mail (Resend's email_id for the intake address,
+   * the provider's message id for a mailbox): a second delivery under the
+   * same id files nothing twice. The arrival keeps it as it is, as its
+   * source_ref: the arrival's source already names the door, so a mailbox's
+   * reader and the receipt hunt record one arrival per message. Where doors
+   * share a column, the id goes under the door's prefix (receivedMailKey):
+   * the inbox items' resend_email_id (each part's key as
+   * resend_attachment_id), the history events' correlation id and a mailed
+   * SIE file's proposal. An id receivedMailKeyProblem refuses is not filed.
    */
   dedupeKey: string
   door: ReceivedMailDoor
@@ -172,6 +175,12 @@ export interface FileReceivedMailInput {
    * always drops.
    */
   mayHandBack?: () => boolean
+  /**
+   * Read each document after the door has its answer: a person's upload,
+   * which waits on it, as the dashboard's own upload does. Omitted, each is
+   * read before the function returns (the intake address).
+   */
+  deferExtraction?: boolean
 }
 
 /** What became of one part, for the mail's history event (codes only). */
@@ -202,6 +211,8 @@ export interface ReceivedMailFiling {
   processed: number
   /** Set when the mail did not take the attachment path: email_body, email_body_duplicate, no_attachments, rate_limited. */
   reason?: string
+  /** With rate_limited: when the company's quota takes mail again, as the quota said. */
+  retryAfterSec?: number
   /** The body underlag (or the one a redelivery found) when the body was filed. */
   inbox_item_id?: string
   results?: ReceivedMailPartResult[]
@@ -219,33 +230,32 @@ export type FileReceivedMail = (
 ) => Promise<FileReceivedMailResult>
 
 /**
- * A door's key for one mail: its own id of the mail under the door's prefix
- * (`mailbox:<message id>`). The intake address's keys are Resend's email ids
- * as they have always been stored, so a Resend retry of a mail filed before
- * there were other doors still finds it; no other door's key can equal one,
- * since only they carry a prefix.
+ * A mail's key where doors share a column (the inbox items' resend_email_id,
+ * the history's correlation id): the door's own id of the mail under the
+ * door's prefix (`mailbox:<message id>`). The intake address's keys are
+ * Resend's email ids as they have always been stored, so a Resend retry of a
+ * mail filed before there were other doors still finds it; no other door's
+ * key can equal one, since only they carry a prefix. The arrival keeps the
+ * bare id: its source column tells the doors apart.
  */
-export function receivedMailKey(door: Exclude<ReceivedMailDoorId, 'intake_email'>, ref: string): string {
-  return `${door}:${ref}`
+export function receivedMailKey(door: ReceivedMailDoorId, ref: string): string {
+  return door === 'intake_email' ? ref : `${door}:${ref}`
 }
 
 /** A door prefix, as receivedMailKey writes one. */
 const DOOR_PREFIX = /^[a-z_]+:/
 
 /**
- * Why a door may not file under this key, or null when it may. The key is
- * also the arrival's source_ref, so it must already be what the arrival
- * stores (arrivalSourceRef): a key the arrival would trim or cut is one key
- * to the arrival and two to the inbox. Only a door other than the intake
- * address may carry a prefix, and only its own.
+ * Why a door may not file under this id of a mail, or null when it may. The
+ * id is the arrival's source_ref as it is, so it must already be what the
+ * arrival stores (arrivalSourceRef): an id the arrival would trim or cut is
+ * one mail to the arrival and two to the inbox. The intake address's ids
+ * carry no door prefix, so none can pose as another door's key.
  */
-export function receivedMailKeyProblem(door: ReceivedMailDoorId, key: string): string | null {
-  if (arrivalSourceRef(key) !== key) return 'the key is empty, or not in the form an arrival stores it in'
-  if (door === 'intake_email') {
-    return DOOR_PREFIX.test(key) ? 'an intake address key carries a door prefix' : null
-  }
-  const prefix = `${door}:`
-  return key.startsWith(prefix) && key.length > prefix.length ? null : `a ${door} key starts with "${prefix}"`
+export function receivedMailKeyProblem(door: ReceivedMailDoorId, ref: string): string | null {
+  if (arrivalSourceRef(ref) !== ref) return 'the id is empty, or not in the form an arrival stores it in'
+  if (door === 'intake_email' && DOOR_PREFIX.test(ref)) return 'an intake address id carries a door prefix'
+  return null
 }
 
 /** The invoice-inbox extension's registry services, as a mail door reads them. */

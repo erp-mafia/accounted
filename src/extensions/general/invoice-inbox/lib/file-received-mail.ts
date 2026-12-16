@@ -19,6 +19,7 @@
  * pose as a forwarded mail's part, and a company named twice files once.
  */
 import {
+  receivedMailKey,
   receivedMailKeyProblem,
   type FileReceivedMail,
   type FileReceivedMailInput,
@@ -99,7 +100,7 @@ interface DoorStamp {
  * actor names it on each document's DocumentIngested; a person's upload
  * leaves that event to name the person, as every upload does.
  */
-function doorStamp(door: ReceivedMailDoor): DoorStamp {
+function doorStamp(door: ReceivedMailDoor, deferExtraction: boolean): DoorStamp {
   if (door.arrivalSource === 'intake_email') return { source: 'email', channelContext: null, pipeline: null }
   // inboxSourceForIntake maps the two other doors to mail_hunt and upload.
   const source = inboxSourceForIntake(door.arrivalSource) as DoorStamp['source']
@@ -107,7 +108,11 @@ function doorStamp(door: ReceivedMailDoor): DoorStamp {
   return {
     source,
     channelContext,
-    pipeline: { channelContext, ...(door.historyActor.type === 'system' ? { actorId: door.historyActor.id } : {}) },
+    pipeline: {
+      channelContext,
+      ...(door.historyActor.type === 'system' ? { actorId: door.historyActor.id } : {}),
+      ...(deferExtraction ? { deferExtraction: true } : {}),
+    },
   }
 }
 
@@ -135,15 +140,26 @@ function firstPerCompany(input: FileReceivedMailInput): { targets: ReceivedMailT
 }
 
 export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
-  const { mail, dedupeKey, door } = input
+  const { mail, dedupeKey: mailId, door } = input
   // A door that breaks the key rules files nothing: under a key that is not
   // its own, its mails could pass for another door's redeliveries.
-  const keyProblem = receivedMailKeyProblem(door.arrivalSource, dedupeKey)
+  const keyProblem = receivedMailKeyProblem(door.arrivalSource, mailId)
   if (keyProblem) throw new Error(`fileReceivedMail: ${keyProblem}`)
+  // The key in the columns doors share (resend_email_id, the history's
+  // correlation id); the arrival keeps the door's own id.
+  const dedupeKey = receivedMailKey(door.arrivalSource, mailId)
   // A company named twice would read its first filing as a redelivery and
   // record the mail twice.
   const { targets, notProcessed } = firstPerCompany(input)
-  const stamp = doorStamp(door)
+  const stamp = doorStamp(door, input.deferExtraction === true)
+  // The intake address unwraps a forwarded mail whole, as it always has
+  // (its caps on nested parts are a decision of their own); every other
+  // door counts a forwarded mail's parts against the mail's caps.
+  const capsForwardedParts = door.arrivalSource !== 'intake_email'
+  // A person's upload runs as the person, and only the system stages a
+  // mailed SIE file's proposal: such a file is read in under Import och
+  // flytt instead (sie-mail-proposal.ts, uploadedMailSIERefusal).
+  const proposesSIE = door.arrivalSource !== 'upload'
   const { from, to, subject, messageId, receivedAt } = mail
   const bodyText = mail.text ?? null
   const rawAttachments = mail.attachments.map((att) => ({ ...att, id: partKey(att.id) }))
@@ -270,7 +286,13 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
       } catch (err) {
         console.error('[invoice-inbox/inbound] RateLimitedDropped append failed:', err)
       }
-      return { processed: 0, reason: 'rate_limited', attachments: [] }
+      return {
+        processed: 0,
+        reason: 'rate_limited',
+        // Only another door is told when to try again: the intake address's answer is as it was.
+        ...(door.arrivalSource !== 'intake_email' && limit.retryAfterSec !== undefined ? { retryAfterSec: limit.retryAfterSec } : {}),
+        attachments: [],
+      }
     }
 
     if (truncatedCount > 0) {
@@ -389,6 +411,13 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
     const results: ReceivedMailPartResult[] = []
     attachmentOutcomes.push(...ignoredOutcomes)
 
+    // What is left of the mail's caps for the parts of a forwarded mail
+    // (capsForwardedParts): parts looked at, and documents among them.
+    let forwardedPartsLeft = MAX_PARTS_PER_EMAIL - attachments.length
+    let forwardedDocumentsLeft = MAX_ATTACHMENTS_PER_EMAIL - documentAttachments.length
+    let forwardedTotal = 0
+    let forwardedDropped = 0
+
     // What one upload became. 'duplicate_delivery' is an overlapping
     // delivery of this mail that filed the attachment first (Resend
     // redelivers while a slow run is still extracting): already
@@ -489,8 +518,16 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
     ): Promise<boolean> => {
       // Loaded here, on a mail that carries one: the import's modules
       // are no part of the inbox's other routes.
-      const { proposeMailedSIEFile } = await import('@/lib/import/sie-mail-proposal')
-      const result = await proposeMailedSIEFile(supabase, companyId, userId, {
+      const sieMail = await import('@/lib/import/sie-mail-proposal')
+      if (!proposesSIE) {
+        const refusal = sieMail.uploadedMailSIERefusal(attachment.bytes)
+        if (refusal === null) return false
+        const rejectedId = await logRejection(attachment.id, attachment.name, attachment.mime, refusal)
+        results.push({ attachment_id: attachment.id, error: 'SIE file refused' })
+        attachmentOutcomes.push({ id: attachment.id, outcome: 'rejected', reason: 'sie_refused', inbox_item_id: rejectedId })
+        return true
+      }
+      const result = await sieMail.proposeMailedSIEFile(supabase, companyId, userId, {
         filename: attachment.name,
         bytes: attachment.bytes,
         emailId: dedupeKey,
@@ -498,7 +535,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         from,
         subject,
         // Only another door is named: the intake address's file reads as it always has.
-        ...(door.arrivalSource === 'intake_email' ? {} : { door: door.arrivalSource }),
+        ...(door.arrivalSource === 'mailbox' ? { door: door.arrivalSource } : {}),
       })
       if (result.outcome === 'not_sie') return false
       if (result.outcome === 'refused') {
@@ -600,7 +637,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
           // route that loads the extension registry.
           const { simpleParser } = await import('mailparser')
           const parsed = await simpleParser(Buffer.from(download.buffer))
-          const innerAttachments = parsed.attachments || []
+          const allInnerAttachments = parsed.attachments || []
           const innerFrom = parsed.from?.text || from
           const innerSubject = parsed.subject || subject
           // Same signature-image rule as the outer mail: mailparser
@@ -610,7 +647,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
           // the outer mail reads from the cid references.
           // Ids keep their position in the full list so a redelivery
           // dedupes against the same keys.
-          const innerIsSignature = innerAttachments.map((inner) =>
+          const allInnerIsSignature = allInnerAttachments.map((inner) =>
             isSignatureImage({
               content_type: inner.contentType,
               content_disposition: inner.contentDisposition,
@@ -619,6 +656,29 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
               embedded: inner.related,
             }),
           )
+          // Past the intake address, the forwarded mail's parts take
+          // what is left of the mail's caps, in order: a prefix keeps
+          // every kept part's position, and so its key.
+          let innerKept = allInnerAttachments.length
+          if (capsForwardedParts) {
+            let parts = 0
+            let documents = 0
+            innerKept = 0
+            for (const signature of allInnerIsSignature) {
+              if (parts >= forwardedPartsLeft || (!signature && documents >= forwardedDocumentsLeft)) break
+              parts += 1
+              if (!signature) documents += 1
+              innerKept += 1
+            }
+            forwardedPartsLeft -= parts
+            forwardedDocumentsLeft -= documents
+            forwardedTotal += allInnerAttachments.length
+            forwardedDropped += allInnerAttachments.length - innerKept
+            // The mail's caps were spent before this part: recorded below, nothing filed.
+            if (innerKept === 0 && allInnerAttachments.length > 0) continue
+          }
+          const innerAttachments = allInnerAttachments.slice(0, innerKept)
+          const innerIsSignature = allInnerIsSignature.slice(0, innerKept)
           const innerSignatureCount = innerIsSignature.filter(Boolean).length
           if (innerSignatureCount === innerAttachments.length) {
             // Gmail "Forward as attachment" of a body-only receipt: the
@@ -851,6 +911,30 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
       }
     }
 
+    // A forwarded mail's parts past the mail's caps: one record of the
+    // counts, as for the mail's own parts.
+    if (forwardedDropped > 0) {
+      try {
+        await appendProcessingHistory({
+          companyId,
+          correlationId: dedupeKey,
+          aggregateType: 'System',
+          aggregateId: dedupeKey,
+          eventType: 'AttachmentsTruncated',
+          payload: {
+            total: forwardedTotal,
+            processed: forwardedTotal - forwardedDropped,
+            dropped: forwardedDropped,
+            forwarded: true,
+          },
+          actor: door.historyActor,
+          occurredAt: new Date(),
+        })
+      } catch (err) {
+        console.error('[invoice-inbox/inbound] AttachmentsTruncated (forwarded) append failed:', err)
+      }
+    }
+
     // Every attachment was refused (a calendar invite, a type outside
     // the allowlist, too large) and none was filed: the body is then
     // filed the way a body-only mail is. A booking confirmation whose
@@ -877,6 +961,11 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
 
     return { processed: results.length, results, attachments: attachmentOutcomes }
   }
+
+  // The door on the mail's history event, so Inkomna mejl can say how a
+  // mail with no inbox address came in. The intake address's event is as
+  // it was: a row without a door is the intake address's.
+  const doorNamed = door.arrivalSource === 'intake_email' ? {} : { door: door.arrivalSource }
 
   const outcomes: Array<{ target: ReceivedMailTarget; outcome: TargetOutcome }> = []
   for (const target of targets) {
@@ -909,6 +998,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
           attachment_count: totalAttachments,
           inbox_item_id: outcome.inbox_item_id ?? null,
           attachments: outcome.attachments,
+          ...doorNamed,
         },
         actor: door.historyActor,
         occurredAt: new Date(),
@@ -936,6 +1026,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
           attachment_count: totalAttachments,
           inbox_item_id: null,
           attachments: [],
+          ...doorNamed,
         },
         actor: door.historyActor,
         occurredAt: new Date(),
@@ -950,7 +1041,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
   // known; best effort, it never changes what the door is told.
   await recordReceivedMailArrivals(supabase, {
     mail,
-    dedupeKey,
+    dedupeKey: mailId,
     door,
     targets: outcomes.map(({ target, outcome }) => ({
       companyId: target.companyId,

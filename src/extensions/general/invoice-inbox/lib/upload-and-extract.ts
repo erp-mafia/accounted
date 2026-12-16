@@ -143,8 +143,10 @@ export const UPLOAD_ALLOWED_MIME_TYPES = new Set(INBOX_UPLOAD_TYPES)
 // The email pipeline additionally accepts HTML: many suppliers send the
 // invoice as the mail body or an attached .html file, and for those the mail
 // IS the underlag (BFL: the received form must be preserved). Deliberately
-// NOT added to UPLOAD_ALLOWED_MIME_TYPES: HTML only enters through the
-// inbound webhook, where the preview surfaces render it fully sandboxed.
+// NOT added to UPLOAD_ALLOWED_MIME_TYPES: HTML only enters as part of a mail
+// (fileReceivedMail: the intake address, a connected mailbox, or a saved mail
+// uploaded whole), never as a file uploaded on its own, and the preview
+// surfaces render it fully sandboxed.
 export const EMAIL_ALLOWED_MIME_TYPES = new Set([...UPLOAD_ALLOWED_MIME_TYPES, 'text/html'])
 
 /**

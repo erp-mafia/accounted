@@ -1564,7 +1564,12 @@ export const invoiceInboxExtension: Extension = {
           )
         }
         try {
-          return NextResponse.json({ data: await readInboundMailHistory(ctx.supabase, ctx.companyId, days) })
+          const history = await readInboundMailHistory(ctx.supabase, ctx.companyId, days)
+          // A saved mail's row says whether the reader uploaded it.
+          const mails = history.mails.map((mail) =>
+            mail.uploaded_by ? { ...mail, uploaded_by_you: mail.uploaded_by === ctx.userId } : mail,
+          )
+          return NextResponse.json({ data: { ...history, mails } })
         } catch (error) {
           ctx.log.error('inbound mail history read failed', toError(error))
           const message = (error as { message?: string } | null)?.message ?? String(error)

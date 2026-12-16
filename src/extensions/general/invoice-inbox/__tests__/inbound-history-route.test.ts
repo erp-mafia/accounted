@@ -123,6 +123,28 @@ describe('GET /inbound-history (#2181)', () => {
     expect(limit?.args).toEqual([201])
   })
 
+  it('says who uploaded a saved mail, and whether it was the reader, from the event actor', async () => {
+    const { supabase, enqueue, calls } = createQueuedMockSupabase()
+    const uploaded = (event_id: string, userId: string) => ({
+      ...EVENT_ROW,
+      event_id,
+      payload: { ...EVENT_ROW.payload, inbox_id: null, tags: [], door: 'upload' },
+      actor: { type: 'user', id: userId },
+    })
+    enqueue({ data: [uploaded('evt-mine', 'user-1'), uploaded('evt-theirs', 'user-2'), { ...EVENT_ROW, actor: { type: 'system', id: 'resend-inbound' } }] })
+    enqueue({ data: [{ id: 'inbox-1', local_part: 'acme-ab-x7f2', status: 'active' }] })
+    const res = await route.handler(createMockRequest('/inbound-history'), buildCtx(supabase))
+    const { body } = await parseJsonResponse<{ data: { mails: Array<Record<string, unknown>> } }>(res)
+
+    expect(body.data.mails[0]).toMatchObject({ door: 'upload', uploaded_by: 'user-1', uploaded_by_you: true, inbox_local_part: null })
+    expect(body.data.mails[1]).toMatchObject({ door: 'upload', uploaded_by: 'user-2', uploaded_by_you: false })
+    // A mail to the inbox address reads as it always did.
+    expect(body.data.mails[2]).not.toHaveProperty('uploaded_by')
+    expect(body.data.mails[2]).not.toHaveProperty('uploaded_by_you')
+    const select = calls.find((c) => c.table === 'processing_history' && c.method === 'select')
+    expect(select?.args[0]).toBe('event_id, correlation_id, occurred_at, payload, actor')
+  })
+
   it('returns 500 when the read fails', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: null, error: { message: 'boom' } })

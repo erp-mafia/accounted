@@ -34,7 +34,15 @@ const COMPANY = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const ITEM = '10000000-0000-4000-8000-000000000001'
 const DOC = '20000000-0000-4000-8000-000000000001'
 const EXISTING_ITEM = '10000000-0000-4000-8000-000000000009'
+/** The mailbox's own id of the mail, and its key where doors share a column. */
+const MESSAGE_ID = 'msg-1'
 const KEY = 'mailbox:msg-1'
+
+const RESEND_DOOR: ReceivedMailDoor = {
+  arrivalSource: 'intake_email',
+  fetchedBy: { type: 'webhook', label: 'resend-inbound' },
+  historyActor: { type: 'system', id: 'resend-inbound' },
+}
 
 const DOOR: ReceivedMailDoor = {
   arrivalSource: 'mailbox',
@@ -85,7 +93,7 @@ function mail(overrides: Partial<ReceivedMail> = {}): ReceivedMail {
 function input(overrides: Partial<FileReceivedMailInput> = {}): FileReceivedMailInput {
   return {
     mail: mail(),
-    dedupeKey: KEY,
+    dedupeKey: MESSAGE_ID,
     door: DOOR,
     targets: [
       { companyId: COMPANY, userId: 'owner-1', inboxId: null, tags: [], unknownTagCount: 0, kindHint: null, tagConflict: false },
@@ -173,7 +181,8 @@ describe('fileReceivedMail', () => {
     expect(arrival).toMatchObject({
       company_id: COMPANY,
       source: 'mailbox',
-      source_ref: KEY,
+      // The arrival keeps the mailbox's own id: its source names the door.
+      source_ref: MESSAGE_ID,
       sender: { from: 'billing@supplier.example', to: ['anna@company.example'], cc: [], reply_to: [] },
       subject: 'Faktura 1001',
       fetched_by: { type: 'cron', label: 'mailbox-reader' },
@@ -241,7 +250,7 @@ describe('fileReceivedMail', () => {
 
     expect(await fileReceivedMail(client, input())).toEqual({
       handedBack: false,
-      filings: [{ companyId: COMPANY, processed: 0, reason: 'rate_limited', attachments: [] }],
+      filings: [{ companyId: COMPANY, processed: 0, reason: 'rate_limited', retryAfterSec: 42, attachments: [] }],
     })
     expect(historyEvents('RateLimitedDropped')[0]).toMatchObject({ payload: { scope: 'minute', retry_after_sec: 42, attachment_count: 1 } })
     expect(historyEvents('InboundMailReceived')[0]).toMatchObject({ payload: { outcome: 'rate_limited' } })
@@ -383,7 +392,7 @@ describe("fileReceivedMail as a person's own upload", () => {
   const uploadInput = (overrides: Partial<FileReceivedMailInput> = {}) =>
     input({
       door: UPLOAD_DOOR,
-      dedupeKey: 'upload:abc',
+      dedupeKey: 'abc',
       targets: [{ companyId: COMPANY, userId: 'person-1', inboxId: null, tags: [], unknownTagCount: 0, kindHint: null, tagConflict: false }],
       ...overrides,
     })
@@ -397,23 +406,34 @@ describe("fileReceivedMail as a person's own upload", () => {
     expect([userId, source, matched, options]).toEqual(['person-1', 'upload', null, { channelContext: { intake_source: 'upload' } }])
     expect(historyEvents('InboundMailReceived')[0]).toMatchObject({ actor: { type: 'user', id: 'person-1' } })
     const [arrival] = payloads('arrivals', 'upsert') as Array<Record<string, unknown>>
-    expect(arrival).toMatchObject({ source: 'upload', source_ref: 'upload:abc', fetched_by: { type: 'user', user_id: 'person-1' } })
+    expect(arrival).toMatchObject({ source: 'upload', source_ref: 'abc', fetched_by: { type: 'user', user_id: 'person-1' } })
+    expect(vi.mocked(uploadAndExtract).mock.calls[0][5]).toMatchObject({ resendEmailId: 'upload:abc' })
+    expect(historyEvents('InboundMailReceived')[0]).toMatchObject({ correlationId: 'upload:abc', payload: { door: 'upload', inbox_id: null } })
   })
 })
 
 describe('fileReceivedMail keeps two doors apart', () => {
   it.each([
-    ['a mailbox key without its prefix', 'msg-1'],
-    ["a mailbox key under another door's prefix", 'upload:msg-1'],
-    ['a mailbox key that is only its prefix', 'mailbox:'],
-    ['a key the arrival would trim', 'mailbox:msg-1 '],
-    ['a key the arrival would cut', `mailbox:${'x'.repeat(600)}`],
+    ['an empty id', ''],
+    ['an id the arrival would trim', 'msg-1 '],
+    ['an id the arrival would cut', 'x'.repeat(600)],
   ])('files nothing under %s', async (_case, dedupeKey) => {
     const { client, tables } = db()
     await expect(fileReceivedMail(client, input({ dedupeKey }))).rejects.toThrow(/fileReceivedMail/)
     expect(tables()).toEqual([])
     expect(checkInboxUploadRateLimit).not.toHaveBeenCalled()
     expect(appendProcessingHistory).not.toHaveBeenCalled()
+  })
+
+  it("keys the inbox rows and history under the door's prefix, and the arrival under the door's own id", async () => {
+    const { client, findCalls, payloads } = db()
+    await fileReceivedMail(client, input())
+
+    expect(findCalls('invoice_inbox_items', 'eq')).toEqual(expect.arrayContaining([['resend_email_id', KEY]]))
+    expect(vi.mocked(uploadAndExtract).mock.calls[0][5]).toMatchObject({ resendEmailId: KEY })
+    expect(historyEvents('InboundMailReceived')[0]).toMatchObject({ correlationId: KEY, payload: { door: 'mailbox' } })
+    // One arrival per message across the receipt hunt and a reader: ('mailbox', <message id>).
+    expect(payloads('arrivals', 'upsert')[0]).toMatchObject({ source: 'mailbox', source_ref: MESSAGE_ID })
   })
 
   it('files nothing for the intake address under a key that carries a door prefix', async () => {
@@ -450,5 +470,81 @@ describe('fileReceivedMail keeps two doors apart', () => {
     expect(received).toHaveLength(1)
     expect(received[0].payload).toMatchObject({ outcome: 'attachments' })
     expect(payloads('arrivals', 'upsert')).toHaveLength(1)
+  })
+})
+
+describe('fileReceivedMail: a forwarded mail of many parts, per door', () => {
+  function nestedEml(parts: number): ArrayBuffer {
+    const lines = [
+      'From: Leverantoren <no-reply@leverantor.example>',
+      'Subject: Fakturor',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/mixed; boundary="OUTER"',
+      '',
+    ]
+    for (let i = 0; i < parts; i++) {
+      lines.push(
+        '--OUTER',
+        `Content-Type: application/pdf; name="f${i}.pdf"`,
+        'Content-Transfer-Encoding: base64',
+        `Content-Disposition: attachment; filename="f${i}.pdf"`,
+        '',
+        Buffer.from(`%PDF-1.4 faktura ${i}`).toString('base64'),
+      )
+    }
+    lines.push('--OUTER--', '')
+    return new TextEncoder().encode(lines.join('\r\n')).buffer as ArrayBuffer
+  }
+  const forwarded = (parts: number) =>
+    part({
+      id: 'fwd-1',
+      filename: 'fakturor.eml',
+      contentType: 'message/rfc822',
+      download: vi.fn(async () => ({ filename: 'fakturor.eml', contentType: 'message/rfc822', buffer: nestedEml(parts) })),
+    })
+
+  it("counts the forwarded mail's parts against the mail's 20 documents for a mailbox, and records the rest", async () => {
+    const { client } = db()
+    await fileReceivedMail(client, input({ mail: mail({ attachments: [forwarded(30)] }) }))
+
+    // The .eml is one of the mail's 20 documents: 19 of its 30 parts are filed.
+    const keys = vi.mocked(uploadAndExtract).mock.calls.map((call) => call[5]?.resendAttachmentId)
+    expect(keys).toEqual(Array.from({ length: 19 }, (_, i) => `fwd-1#${i}`))
+    expect(historyEvents('AttachmentsTruncated')).toEqual([
+      expect.objectContaining({
+        correlationId: KEY,
+        actor: { type: 'system', id: 'mailbox-reader' },
+        payload: { total: 30, processed: 19, dropped: 11, forwarded: true },
+      }),
+    ])
+  })
+
+  it('leaves the intake address unwrapping a forwarded mail whole, as before', async () => {
+    const { client } = db()
+    await fileReceivedMail(client, input({ door: RESEND_DOOR, dedupeKey: 'em_1', mail: mail({ attachments: [forwarded(30)] }) }))
+
+    expect(uploadAndExtract).toHaveBeenCalledTimes(30)
+    expect(historyEvents('AttachmentsTruncated')).toEqual([])
+  })
+})
+
+describe('fileReceivedMail: what a door asks of the pipeline and the quota', () => {
+  it('defers the reading of every document when the door asks', async () => {
+    const { client } = db()
+    await fileReceivedMail(client, input({ deferExtraction: true }))
+    expect(vi.mocked(uploadAndExtract).mock.calls[0][7]).toEqual({
+      channelContext: { intake_source: 'mailbox' },
+      actorId: 'mailbox-reader',
+      deferExtraction: true,
+    })
+  })
+
+  it('tells another door when the day quota takes mail again, and leaves the intake answer as it was', async () => {
+    vi.mocked(checkInboxUploadRateLimit).mockResolvedValue({ ok: false, scope: 'day', retryAfterSec: 3600 })
+    const { client } = db()
+    expect(await fileReceivedMail(client, input())).toMatchObject({ filings: [{ reason: 'rate_limited', retryAfterSec: 3600 }] })
+
+    const intake = await fileReceivedMail(db().client, input({ door: RESEND_DOOR, dedupeKey: 'em_1' }))
+    expect(intake.handedBack === false && intake.filings[0]).not.toHaveProperty('retryAfterSec')
   })
 })

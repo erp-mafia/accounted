@@ -14,12 +14,7 @@ import { NextResponse } from 'next/server'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { SAVED_MAIL_TYPE } from '@/lib/documents/upload-types'
-import {
-  receivedMailKey,
-  type ReceivedMail,
-  type ReceivedMailDoor,
-  type ReceivedMailFiling,
-} from '@/lib/intake/received-mail'
+import type { ReceivedMail, ReceivedMailDoor, ReceivedMailFiling } from '@/lib/intake/received-mail'
 import { fileReceivedMail } from './file-received-mail'
 import { MAX_RAW_EMAIL_BYTES } from './inbound-arrival'
 import { sanitiseFilename } from './upload-and-extract'
@@ -44,9 +39,10 @@ function ownBuffer(bytes: Uint8Array): ArrayBuffer {
 }
 
 /**
- * The saved mail as a mail door hands it on, under its key: the upload
- * door's prefix and the file's SHA-256, so the same file uploaded again files
- * nothing twice. A part's id is its position among the mail's parts.
+ * The saved mail as a mail door hands it on, under its id: the file's
+ * SHA-256, so the same file uploaded again files nothing twice
+ * (fileReceivedMail keys the inbox rows `upload:<sha256>`). A part's id is
+ * its position among the mail's parts.
  */
 export async function receivedMailFromEml(
   bytes: ArrayBuffer,
@@ -102,7 +98,7 @@ export async function receivedMailFromEml(
       mime: SAVED_MAIL_TYPE,
     }),
   }
-  return { mail, dedupeKey: receivedMailKey('upload', sha256) }
+  return { mail, dedupeKey: sha256 }
 }
 
 /** The person's own upload, on the arrival, the rows and the history events. */
@@ -172,13 +168,18 @@ export async function answerSavedMailUpload(ctx: ExtensionContext, file: File): 
       ],
       // The person's browser sends it again after a minute quota's wait.
       mayHandBack: () => true,
+      // As the dashboard's own upload: the answer does not wait for every
+      // document's reading.
+      deferExtraction: true,
     })
     if (filed.handedBack) {
       return uploadRateLimitedResponse({ ok: false, scope: 'minute', retryAfterSec: filed.retryAfterSec })
     }
     const [filing] = filed.filings
     // Only the day quota drops a mail that may be handed back.
-    if (filing.reason === 'rate_limited') return uploadRateLimitedResponse({ ok: false, scope: 'day' })
+    if (filing.reason === 'rate_limited') {
+      return uploadRateLimitedResponse({ ok: false, scope: 'day', retryAfterSec: filing.retryAfterSec })
+    }
     return NextResponse.json({ data: savedMailAnswer(filing) })
   } catch (error) {
     ctx.log.error('[invoice-inbox/upload] Saved mail failed', error)

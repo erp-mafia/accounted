@@ -123,18 +123,29 @@ export interface MailedSIEFile {
   from: string | null
   subject: string | null
   /**
-   * The mail door, when it is not the intake address: recorded with the
-   * mail's ids and named on the card. Absent for the intake address, whose
-   * proposals read as they always have.
+   * The mail door, when it is a connected mailbox: recorded with the mail's
+   * ids and named on the card. Absent for the intake address, whose
+   * proposals read as they always have. A person's uploaded mail proposes
+   * nothing (uploadedMailSIERefusal).
    */
-  door?: Exclude<ReceivedMailDoorId, 'intake_email'>
+  door?: 'mailbox'
 }
 
 /** Where the mail came from, as the card's first note says it. */
-const MAIL_DOOR_NOTE: Record<ReceivedMailDoorId, string> = {
+const MAIL_DOOR_NOTE: Record<Exclude<ReceivedMailDoorId, 'upload'>, string> = {
   intake_email: 'Filen kom i ett mejl till bolagets inkorgsadress, som vem som helst kan skicka till, och avsändaren i ett mejl går att förfalska.',
   mailbox: 'Filen kom i ett mejl i en ansluten brevlåda, och avsändaren i ett mejl går att förfalska.',
-  upload: 'Filen kom i ett sparat mejl som laddades upp, och avsändaren i ett mejl går att förfalska.',
+}
+
+/**
+ * The row an SIE file leaves when it came in a mail a person uploaded, or
+ * null when the file is no SIE despite its name (it is then refused like any
+ * other file). Such a file is not proposed: the upload runs as the person,
+ * and only the system stages a mailed file's proposal. It is read in where
+ * SIE files are, as a file too large to propose is.
+ */
+export function uploadedMailSIERefusal(bytes: ArrayBuffer): string | null {
+  return isSIE(bytes) ? `SIE-filen lästes inte in. Läs in den under ${IMPORT_PAGE}.` : null
 }
 
 export type MailedSIEOutcome =

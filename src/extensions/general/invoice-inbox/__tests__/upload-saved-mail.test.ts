@@ -15,7 +15,7 @@ vi.mock('@/extensions/general/invoice-inbox/lib/upload-and-extract', async (impo
 })
 vi.mock('@/lib/rate-limits/inbox', () => ({ checkInboxUploadRateLimit: vi.fn() }))
 vi.mock('@/lib/processing-history/append', () => ({ appendProcessingHistory: vi.fn().mockResolvedValue('event-id') }))
-vi.mock('@/lib/import/sie-mail-proposal', () => ({ proposeMailedSIEFile: vi.fn() }))
+// The SIE import's mail module is real: an uploaded mail must never reach its proposal.
 
 import { invoiceInboxExtension } from '@/extensions/general/invoice-inbox'
 import { uploadAndExtract, MAX_FILE_SIZE } from '@/extensions/general/invoice-inbox/lib/upload-and-extract'
@@ -66,7 +66,9 @@ function eml(parts: { text?: string; attachment?: { name: string; type: string; 
   ].join('\r\n')
 }
 
-const keyOf = (content: string) => `upload:${createHash('sha256').update(content).digest('hex')}`
+/** The file's id (the arrival's source_ref), and its key in the inbox rows. */
+const idOf = (content: string) => createHash('sha256').update(content).digest('hex')
+const keyOf = (content: string) => `upload:${idOf(content)}`
 
 function db() {
   const items: TableMockResolver = (calls) => {
@@ -129,7 +131,8 @@ describe('POST /upload with a saved mail (.eml)', () => {
     const [, userId, companyId, file, source, meta, matched, options] = vi.mocked(uploadAndExtract).mock.calls[0]
     expect([userId, companyId, file.name, file.type, source, matched]).toEqual([PERSON, COMPANY, 'faktura.pdf', 'application/pdf', 'upload', null])
     expect(new TextDecoder().decode(file.buffer)).toBe('%PDF-1.4 faktura')
-    expect(options).toEqual({ channelContext: { intake_source: 'upload' } })
+    // Read after the answer, as the dashboard's own upload is.
+    expect(options).toEqual({ channelContext: { intake_source: 'upload' }, deferExtraction: true })
     expect(meta).toMatchObject({
       from: '"Leverantoren AB" <billing@supplier.example>',
       subject: 'Faktura 1001',
@@ -142,7 +145,7 @@ describe('POST /upload with a saved mail (.eml)', () => {
     const received = vi.mocked(appendProcessingHistory).mock.calls.map(([e]) => e).find((e) => e.eventType === 'InboundMailReceived')
     expect(received).toMatchObject({ actor: { type: 'user', id: PERSON }, correlationId: keyOf(content) })
     const [arrival] = mock.payloads('arrivals', 'upsert') as Array<Record<string, unknown>>
-    expect(arrival).toMatchObject({ source: 'upload', source_ref: keyOf(content), fetched_by: { type: 'user', user_id: PERSON }, original_mime: 'message/rfc822' })
+    expect(arrival).toMatchObject({ source: 'upload', source_ref: idOf(content), fetched_by: { type: 'user', user_id: PERSON }, original_mime: 'message/rfc822' })
     expect(mock.storageUpload).toHaveBeenCalledTimes(1)
   })
 
@@ -202,6 +205,39 @@ describe('POST /upload with a saved mail (.eml)', () => {
     expect(uploadAndExtract).not.toHaveBeenCalled()
     const [row] = mock.payloads('invoice_inbox_items', 'insert') as Array<Record<string, unknown>>
     expect(row).toMatchObject({ status: 'error', source: 'upload', resend_attachment_id: '0', error_message: 'Bilagan är för stor' })
+  })
+
+  it('refuses an SIE file in the mail calmly, pointing to Import och flytt, and stages nothing as the person', async () => {
+    const sie = ['#FLAGGA 0', '#PROGRAM "Kassan" "1.0"', '#FORMAT PC8', '#GEN 20260310', '#SIETYP 4', '#VER "Z" "1" 20260310 "Dagskassa"', '{', '#TRANS 1910 {} 1250.00', '#TRANS 3001 {} -1250.00', '}'].join('\r\n')
+    const content = eml({ text: 'Dagens kassa.', attachment: { name: 'kassa.si', type: 'application/octet-stream', bytes: new TextEncoder().encode(sie) } })
+    const { status, body, mock } = await upload(content)
+
+    expect(status).toBe(200)
+    expect(body.data).toMatchObject({ inbox_item_id: null, pending_operation_ids: [], nothing_to_file: true })
+    const [row] = mock.payloads('invoice_inbox_items', 'insert') as Array<Record<string, unknown>>
+    expect(row).toMatchObject({
+      status: 'error',
+      source: 'upload',
+      resend_attachment_id: '0',
+      error_message: 'SIE-filen lästes inte in. Läs in den under Bokföring > Import och flytt > SIE-fil.',
+    })
+    // No proposal, no transient "send it again" row: the person's client never writes a system proposal.
+    expect(row.raw_email_payload).not.toHaveProperty('transient')
+    expect(mock.tables()).not.toContain('pending_operations')
+    const received = vi.mocked(appendProcessingHistory).mock.calls.map(([e]) => e).find((e) => e.eventType === 'InboundMailReceived')
+    expect(received?.payload).toMatchObject({ attachments: [{ id: '0', outcome: 'rejected', reason: 'sie_refused' }] })
+  })
+
+  it('answers the day quota with when it takes mail again', async () => {
+    vi.mocked(checkInboxUploadRateLimit)
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: false, scope: 'day', retryAfterSec: 3600 })
+    const mock = db()
+    const response = await route.handler(uploadRequest(new File([eml({ text: RECEIPT_TEXT })], 'kvitto.eml', { type: 'message/rfc822' })), ctxFor(mock.supabase))
+
+    expect(response.status).toBe(429)
+    expect(response.headers.get('Retry-After')).toBe('3600')
+    expect(await response.json()).toMatchObject({ error: { code: 'RATE_LIMITED' }, retry_after: 3600 })
   })
 
   it('hands the mail back over the minute quota as a 429 the browser waits out', async () => {
