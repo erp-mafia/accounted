@@ -25,7 +25,9 @@
  * A rättelse is judged as the pair it posts: the storno takes the original's
  * lines out on the original's date, and the new lines go in on the rättelse's
  * date. A rättelse that leaves the moms as it was (another cost account, a
- * new text) nets to nothing and is not warned about.
+ * new text) nets to nothing and is not warned about. A storno on its own
+ * (`storno`) is read as the declaration reads one: a momsredovisning's storno
+ * is a momsredovisning too.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { VatDeclarationRutor } from '@/types'
@@ -77,17 +79,17 @@ export type FiledPeriodWarningSubject = 'voucher' | 'bank_row' | 'booking'
 export async function filedPeriodVoucherWarning(
   supabase: SupabaseClient,
   companyId: string,
-  input: VoucherBlockWarningInput,
+  input: VoucherBlockWarningInput & { storno?: boolean },
   subject: FiledPeriodWarningSubject = 'voucher',
   options: { filed?: ReadonlyMap<string, FiledVatPeriod> } = {},
 ): Promise<VoucherWarning | null> {
   // What the booking posts: its own lines in, and for a rättelse the
   // original's lines out. A date not known yet (a rättelse sent without its
   // own date and without its original) asks nothing.
-  const postings: Array<{ date: string; lines: readonly VoucherImpactLine[]; sign: 1 | -1 }> = []
-  if (isSaneDateString(input.entry_date)) postings.push({ date: input.entry_date, lines: input.lines, sign: 1 })
+  const postings: Array<{ date: string; lines: readonly VoucherImpactLine[]; sign: 1 | -1; storno: boolean }> = []
+  if (isSaneDateString(input.entry_date)) postings.push({ date: input.entry_date, lines: input.lines, sign: 1, storno: input.storno === true })
   if (input.replaces && isSaneDateString(input.replaces.entry_date)) {
-    postings.push({ date: input.replaces.entry_date, lines: input.replaces.lines, sign: -1 })
+    postings.push({ date: input.replaces.entry_date, lines: input.replaces.lines, sign: -1, storno: false })
   }
   if (postings.length === 0) return null
 
@@ -108,6 +110,7 @@ export async function filedPeriodVoucherWarning(
       // out and decides one inside the period only at posting: neither is a
       // change this can name, so both end as "not counted" below.
       isOpeningBalance: input.opening_balance === true,
+      ...(posting.storno ? { storno: true } : {}),
     })
     if (impact.status === 'unavailable') throw new Error('voucher VAT impact unavailable')
     if (impact.status !== 'ok' || impact.counted !== true) continue

@@ -456,6 +456,8 @@ export async function previewVoucherVatDeclaration(
     entryDate: string
     lines: readonly VoucherImpactLine[]
     isOpeningBalance: boolean
+    /** A storno of a posted verifikat (reverses_id set), whose momsredovisning shape the SQL reads the other way round. */
+    storno?: boolean
   },
 ): Promise<VoucherVatDeclarationImpact> {
   try {
@@ -485,6 +487,7 @@ export async function previewVoucherVatDeclaration(
       vatPeriod,
       taxAccounts,
       dynamicVatAccounts,
+      storno: input.storno === true,
     })
   } catch (err) {
     log.warn('voucher VAT impact unavailable', {
