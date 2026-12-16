@@ -110,16 +110,27 @@ export function savedMailDoor(userId: string): ReceivedMailDoor {
   }
 }
 
-/** What the saved mail became: its inbox items (new, or already there) and proposals. */
+/**
+ * What the saved mail became: its inbox items (new, or already there) and
+ * proposals. `already_had`: everything it held was in the company already
+ * (the same mail uploaded again, or its files sent before), so the answer
+ * says so instead of "uploaded".
+ */
 export function savedMailAnswer(filing: ReceivedMailFiling) {
   const items: string[] = []
+  // The items the mail filed anew; an item it only found again is not one.
+  let fresh = 0
   if (filing.inbox_item_id && (filing.reason === 'email_body' || filing.reason === 'email_body_duplicate')) {
     items.push(filing.inbox_item_id)
+    if (filing.reason === 'email_body') fresh += 1
   }
   const proposals: string[] = []
   for (const result of filing.results ?? []) {
     if (result.error) continue
-    if (result.inbox_item_id && !items.includes(result.inbox_item_id)) items.push(result.inbox_item_id)
+    if (result.inbox_item_id && !items.includes(result.inbox_item_id)) {
+      items.push(result.inbox_item_id)
+      if (!result.duplicate) fresh += 1
+    }
     if (result.pending_operation_id) proposals.push(result.pending_operation_id)
   }
   return {
@@ -129,6 +140,7 @@ export function savedMailAnswer(filing: ReceivedMailFiling) {
     // Nothing in the mail the inbox takes: the Inkorg says so the way it
     // does for a mailed one, with the same words.
     nothing_to_file: items.length === 0 && proposals.length === 0,
+    already_had: items.length > 0 && fresh === 0 && proposals.length === 0,
     // Parts the mail's caps left unread (too many in one mail).
     truncated: filing.truncated ?? 0,
   }

@@ -226,6 +226,31 @@ describe('readUnsavedArrivals', () => {
     expect(findCalls('arrivals', 'select')).toEqual([[GIVEN_UP_READ]])
   })
 
+  it('names the files of a mail from a connected mailbox or an uploaded .eml, read under that door, not as "En fil"', async () => {
+    const { supabase, findCalls } = createTableMockSupabase({
+      processing_history: history(
+        [
+          mailEvent('ev-m', 'mailbox:msg-1', '2026-12-05T10:00:00+00:00', {
+            attachment_count: 3,
+            attachments: [{ id: 'att-1', outcome: 'filed', inbox_item_id: 'item-1' }],
+          }),
+        ],
+        [{ correlation_id: 'mailbox:msg-1', payload: { total: 3, processed: 1, dropped: 2 } }],
+      ),
+      arrivals: (calls: Call[]) => ({
+        // Each door's arrivals keep the bare id under their own source.
+        data: calls.some((c) => c.method === 'eq' && c.args[0] === 'source' && c.args[1] === 'mailbox')
+          ? [arrival('msg-1', [{ id: 'att-1', filename: 'faktura.pdf' }, { id: 'att-2', filename: 'kvitto-2.pdf' }, { id: 'att-3', filename: 'kvitto-3.pdf' }])]
+          : [],
+      }),
+    })
+
+    const { arrivals } = await readUnsavedArrivals(client(supabase), COMPANY)
+    expect(findCalls('arrivals', 'eq')).toContainEqual(['source', 'mailbox'])
+    expect(findCalls('arrivals', 'in')).toEqual([['source_ref', ['msg-1']]])
+    expect(arrivals.map((a) => [a.email_id, a.file_names])).toEqual([['mailbox:msg-1', ['kvitto-2.pdf', 'kvitto-3.pdf']]])
+  })
+
   it('counts the attachments past the cap and names them from the mail, once however often it was delivered', async () => {
     const { supabase, findCalls } = createTableMockSupabase({
       processing_history: history(

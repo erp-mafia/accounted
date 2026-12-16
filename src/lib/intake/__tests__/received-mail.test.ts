@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { arrivalSourceRef } from '@/lib/intake/arrivals'
-import { receivedMailKey, receivedMailKeyProblem } from '@/lib/intake/received-mail'
+import { receivedMailKey, receivedMailKeyParts, receivedMailKeyProblem } from '@/lib/intake/received-mail'
 
 describe('receivedMailKey', () => {
   it("puts another door's own id of the mail under the door's prefix", () => {
@@ -46,5 +46,17 @@ describe('arrivalSourceRef', () => {
     expect(arrivalSourceRef('x'.repeat(600))).toHaveLength(512)
     expect(arrivalSourceRef('   ')).toBeNull()
     expect(arrivalSourceRef(null)).toBeNull()
+  })
+})
+
+describe('receivedMailKeyParts', () => {
+  it('reads a key back into its door and the arrival id', () => {
+    expect(receivedMailKeyParts(receivedMailKey('mailbox', 'msg-1'))).toEqual({ door: 'mailbox', ref: 'msg-1' })
+    expect(receivedMailKeyParts(receivedMailKey('upload', 'sha:abc'))).toEqual({ door: 'upload', ref: 'sha:abc' })
+    expect(receivedMailKeyParts(receivedMailKey('intake_email', 'resend-1'))).toEqual({ door: 'intake_email', ref: 'resend-1' })
+  })
+
+  it('reads a key with no known door prefix as the intake address', () => {
+    expect(receivedMailKeyParts('whatsapp:x')).toEqual({ door: 'intake_email', ref: 'whatsapp:x' })
   })
 })

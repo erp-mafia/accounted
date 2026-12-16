@@ -132,7 +132,7 @@ describe('POST /upload with a saved mail (.eml)', () => {
     const { status, body, mock } = await upload(content)
 
     expect(status).toBe(200)
-    expect(body.data).toEqual({ inbox_item_id: ITEM, inbox_item_ids: [ITEM], pending_operation_ids: [], nothing_to_file: false, truncated: 0 })
+    expect(body.data).toEqual({ inbox_item_id: ITEM, inbox_item_ids: [ITEM], pending_operation_ids: [], nothing_to_file: false, already_had: false, truncated: 0 })
     // One request, one charge against the company's quota: the route's, before the file was read.
     expect(checkInboxUploadRateLimit).toHaveBeenCalledTimes(1)
     expect(simpleParser).toHaveBeenCalled()
@@ -175,7 +175,7 @@ describe('POST /upload with a saved mail (.eml)', () => {
     const { status, body, mock } = await upload(eml({ text: '' }))
 
     expect(status).toBe(200)
-    expect(body.data).toEqual({ inbox_item_id: null, inbox_item_ids: [], pending_operation_ids: [], nothing_to_file: true, truncated: 0 })
+    expect(body.data).toEqual({ inbox_item_id: null, inbox_item_ids: [], pending_operation_ids: [], nothing_to_file: true, already_had: false, truncated: 0 })
     expect(uploadAndExtract).not.toHaveBeenCalled()
     const [row] = mock.payloads('invoice_inbox_items', 'insert') as Array<Record<string, unknown>>
     expect(row).toMatchObject({

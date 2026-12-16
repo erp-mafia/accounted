@@ -40,8 +40,11 @@ export type UploadOutcome =
  * inbox takes, which the Inkorg says as it does for a mailed one.
  */
 export type SavedMailOutcome =
-  /** `truncated`: parts the mail's caps left unread (too many in one mail). */
-  | { ok: true; nothingToFile: boolean; truncated: number }
+  /**
+   * `truncated`: parts the mail's caps left unread (too many in one mail).
+   * `alreadyHad`: everything the mail held was in the company already.
+   */
+  | { ok: true; nothingToFile: boolean; alreadyHad: boolean; truncated: number }
   | Extract<UploadOutcome, { reason: 'failed' }>
 
 /**
@@ -170,11 +173,12 @@ export async function uploadSavedMail(
       return fetch(`${INBOX_URL}/upload`, { method: 'POST', body })
     }, pacing)
     if (!res.ok) return await refusedUpload(res, file, locale)
-    const json = (await res.json()) as { data?: { nothing_to_file?: boolean; truncated?: number } }
+    const json = (await res.json()) as { data?: { nothing_to_file?: boolean; already_had?: boolean; truncated?: number } }
     const truncated = json.data?.truncated
     return {
       ok: true,
       nothingToFile: json.data?.nothing_to_file === true,
+      alreadyHad: json.data?.already_had === true,
       truncated: typeof truncated === 'number' && truncated > 0 ? truncated : 0,
     }
   } catch {
