@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createRowsMockSupabase } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
-import { ensureFiscalPeriod, resolveCategorizeContext } from '../categorize-core'
+import { ensureFiscalPeriod } from '@/lib/bookkeeping/next-fiscal-year'
+import { resolveCategorizeContext } from '../categorize-core'
 
 /**
  * The bank door's räkenskapsår: once a company has recorded years the next one

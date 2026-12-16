@@ -66,6 +66,13 @@ vi.mock('@/lib/core/documents/document-service', async (importOriginal) => ({
   downloadDocumentObject: (...args: unknown[]) => downloadDocumentObjectMock(...args),
 }))
 
+const openYearMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<boolean> => false))
+vi.mock('@/lib/bookkeeping/next-fiscal-year', () => ({
+  fiscalYearToOpen: async () => null,
+  missingYearAt: async () => null,
+  openNextFiscalYear: (...args: unknown[]) => openYearMock(...args),
+}))
+
 vi.mock('@/lib/invoices/issue-and-book-invoice', () => ({
   markInvoiceSentAndBook: (...args: unknown[]) => markSentMock(...args),
   restoreUnbookedDraft: (...args: unknown[]) => restoreDraftMock(...args),
@@ -399,6 +406,25 @@ describe('POST /api/invoices/[id]/peppol/send', () => {
     })
   })
 
+  it('stages once more when the send opened the year the invoice date was missing', async () => {
+    unregister = registerPeppolTransport(makeTransport())
+    realCompany()
+    grantAccess()
+    enqueue({ data: invoiceRow(), error: null })
+    enqueue({ data: company, error: null })
+    attachmentRows()
+    const missing = { data: null, error: { code: 'P0002', message: 'Peppol delivery requires a fiscal period retention basis' } }
+    enqueue(missing)
+    enqueue(missing)
+    openYearMock.mockResolvedValueOnce(true)
+
+    await send()
+
+    expect(openYearMock).toHaveBeenCalledWith(expect.anything(), 'company-1', '2026-08-13')
+    const staged = (mockSupabase.rpc as ReturnType<typeof vi.fn>).mock.calls.filter((c) => String(c[0]).startsWith('stage_peppol_delivery'))
+    expect(staged).toHaveLength(2)
+  })
+
   it('names the missing fiscal year when the stage RPC has no retention basis for the invoice date', async () => {
     const transport = makeTransport()
     unregister = registerPeppolTransport(transport)
@@ -421,10 +447,10 @@ describe('POST /api/invoices/[id]/peppol/send', () => {
     // The date and the way on, as every send door says it. An issued
     // invoice keeps its date, so the year is its only way on.
     expect(body.error.message).toBe(
-      'Det finns inget räkenskapsår som täcker fakturadatumet 2026-08-13. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår och försök igen.',
+      'Det finns inget räkenskapsår som täcker fakturadatumet 2026-08-13. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår och försök igen. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.',
     )
     expect(body.error.message_en).toBe(
-      'No fiscal year covers the invoice date 2026-08-13. Create the fiscal year under Settings → Bookkeeping → Fiscal years and try again.',
+      'No fiscal year covers the invoice date 2026-08-13. Create the fiscal year under Settings → Bookkeeping → Fiscal years and try again. If the company\'s first fiscal year is shorter than twelve months, you can extend it there instead, to at most 18 months.',
     )
     expect(transport.lookupRecipient).not.toHaveBeenCalled()
     expect(serviceRpcMock).not.toHaveBeenCalled()

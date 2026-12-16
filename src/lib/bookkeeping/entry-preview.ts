@@ -24,6 +24,7 @@ import { withBankLegCurrency } from './bank-booking-context'
 import { isLedgerCurrency } from './currency-utils'
 import { validateBalance } from './engine'
 import { storedLineValues } from './line-balance'
+import type { FiscalYearRange } from './suggest-fiscal-period'
 import { resolveDefaultSeriesForSource, type VoucherSeriesMap } from './voucher-series-resolver'
 import type { CreateJournalEntryInput, JournalEntrySourceType } from '@/types'
 
@@ -53,6 +54,8 @@ export interface EntryPreview {
   total_credit: number
   balanced: boolean
   note: string
+  /** The räkenskapsår the booking opens, when the date is in the one after the latest (withOpenedFiscalYear). */
+  opens_fiscal_year?: FiscalYearRange
   /** The verifikationsserie the verifikat will be numbered in. Only on a preview made with toEntryPreviewWithSeries. */
   voucher_series?: string
 }

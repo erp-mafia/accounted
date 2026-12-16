@@ -33,7 +33,7 @@
  */
 import type { NextResponse } from 'next/server'
 import { CreateSupplierInvoiceSchema, CreateSupplierSchema, BookInboxItemDirectlySchema } from '@/lib/api/schemas'
-import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
+import { fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { PurchaseCategoryCode } from '@/lib/categories/purchase-categories'
 import { resolveSupplierInvoiceExchangeRate } from '@/lib/currency/supplier-invoice-rate'
@@ -281,7 +281,7 @@ async function bookInkorgItemOneClick(
       if (!linked.ok) log.warn('one click: the matched supplier could not be named on the item', { itemId, code: linked.code })
     }
     const entryDate = plan.entryDate as string
-    const fiscalPeriodId = await findFiscalPeriod(ctx.supabase, ctx.companyId, entryDate)
+    const fiscalPeriodId = await fiscalPeriodForBooking(ctx.supabase, ctx.companyId, entryDate)
     if (!fiscalPeriodId) return refused(errorResponseFromCode('NO_OPEN_PERIOD_FOR_DATE', log, { requestId, details: { date: entryDate } }))
     const parsed = BookInboxItemDirectlySchema.safeParse({
       fiscal_period_id: fiscalPeriodId,

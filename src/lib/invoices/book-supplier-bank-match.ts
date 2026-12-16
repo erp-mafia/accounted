@@ -76,7 +76,7 @@ import { bankRowRefusalCode, decideBankRowRebooking } from '@/lib/transactions/i
 import { detectDuplicatePaymentVoucher } from '@/lib/invoices/duplicate-payment-detection'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { planSupplierBankMatch, type SupplierBankMatchPlan } from '@/lib/invoices/apply-supplier-payment'
-import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
+import { fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
 import { buildSupplierDescription, supplierInvoiceReference } from '@/lib/bookkeeping/supplier-invoice-description'
 import {
   supplierInvoicePaymentBusinessEvent,
@@ -384,7 +384,7 @@ export async function bookSupplierBankMatch(
   // One open-period gate for every booking shape below: the entry generators
   // only return null for a date outside an open period, which the caller
   // could report as nothing better than a generic failure.
-  const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, transaction.date)
+  const fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, transaction.date)
   if (!fiscalPeriodId) {
     return {
       ok: false,

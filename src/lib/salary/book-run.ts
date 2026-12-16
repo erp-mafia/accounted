@@ -78,7 +78,9 @@ import {
   type ApprovalRosterRow,
   type CheckedRosterRow,
 } from '@/lib/salary/approve-run'
-import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
+import { checkBookingPeriod, fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
+import type { FiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
+import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
 import { paymentDateAheadRefusal } from '@/lib/salary/payout-date'
 import { findNetPayBookedFromBank, NET_PAY_BOOKED_FROM_BANK } from '@/lib/salary/net-pay-booked-from-bank'
 import { resolvePrimaryBankAccount } from '@/lib/bookkeeping/settlement-account'
@@ -344,20 +346,23 @@ export function isNollkorning(run: Record<string, unknown>): boolean {
  * period stands in its way.
  *
  * NO_OPEN_PERIOD_FOR_DATE, likewise before anything moves, when no fiscal
- * year covers the payment date (next year's first run, booked before that
- * year exists): the verifikat has no period to post in
- * (createSalaryRunEntries), and the person creates the year first. This used
- * to surface as a 500 SALARY_RUN_BOOK_FAILED from the posting.
+ * year covers the payment date and the booking does not open it: the
+ * verifikat has no period to post in (createSalaryRunEntries), and the person
+ * creates the year first. The year after the latest one is opened here
+ * (booking-period.ts), so next year's first run books; a dry run only reads
+ * that it would be.
  */
 async function bookingPeriodRefusal(
   supabase: SupabaseClient,
   companyId: string,
   run: Record<string, unknown>,
+  dryRun = false,
 ): Promise<BookRunResult<never> | null> {
   if (isNollkorning(run)) return null
   const paymentDate = run.payment_date as string
-  const verdict = await checkPeriodLock(supabase, companyId, paymentDate)
-  if (verdict.reason === 'no_fiscal_period') {
+  const verdict = await checkBookingPeriod(supabase, companyId, paymentDate)
+  const yearOpened = !verdict.opens_fiscal_year || dryRun || (await fiscalPeriodForBooking(supabase, companyId, paymentDate))
+  if (verdict.reason === 'no_fiscal_period' || !yearOpened) {
     return { ok: false, code: 'NO_OPEN_PERIOD_FOR_DATE', details: { date: paymentDate } }
   }
   if (!verdict.locked) return null
@@ -660,6 +665,7 @@ interface PaidRunForBooking {
 async function loadPaidRunForBooking(
   supabase: SupabaseClient,
   args: BookRunArgs,
+  dryRun = false,
 ): Promise<BookRunResult<PaidRunForBooking>> {
   const { data: run, error: runError } = await supabase
     .from('salary_runs')
@@ -677,7 +683,7 @@ async function loadPaidRunForBooking(
   const ahead = paymentDateAheadRefusal(run, args.confirmPaymentDateAhead)
   if (ahead) return ahead
 
-  const periodRefusal = await bookingPeriodRefusal(supabase, args.companyId, run)
+  const periodRefusal = await bookingPeriodRefusal(supabase, args.companyId, run, dryRun)
   if (periodRefusal) return periodRefusal
 
   const roster = await loadRoster(supabase, args.salaryRunId)
@@ -709,6 +715,8 @@ export interface SalaryRunBookingPreview {
   would_advance_status_to: 'booked'
   nollkorning: boolean
   would_post_entries: string[]
+  /** The räkenskapsår the booking opens, when the payment date is in the one after the latest. */
+  opens_fiscal_year?: FiscalYearRange
   note: string
 }
 
@@ -722,7 +730,7 @@ export async function previewPaidSalaryRunBooking(
   supabase: SupabaseClient,
   args: BookRunArgs,
 ): Promise<BookRunResult<SalaryRunBookingPreview>> {
-  const loaded = await loadPaidRunForBooking(supabase, args)
+  const loaded = await loadPaidRunForBooking(supabase, args, true)
   if (!loaded.ok) return loaded
   const { run, roster } = loaded.data
 
@@ -746,6 +754,7 @@ export async function previewPaidSalaryRunBooking(
     }
   }
 
+  const opensYear = await fiscalYearToOpen(supabase, args.companyId, run.payment_date as string)
   const engineInput = salaryRunDataFromRows(run as unknown as SalaryRunRow, roster)
   const totalVacation = roster.reduce((sum, e) => sum + ((e.vacation_accrual as number) ?? 0), 0)
   const totalVacationAvgifter = roster.reduce(
@@ -782,6 +791,7 @@ export async function previewPaidSalaryRunBooking(
           ? ['pension provision and SLP']
           : []),
       ],
+      ...(opensYear ? { opens_fiscal_year: opensYear } : {}),
       note: 'A live call validates all 1-4 verifikationer before posting the first (createSalaryRunEntries). Voucher numbers are assigned at commit time.',
     },
   }

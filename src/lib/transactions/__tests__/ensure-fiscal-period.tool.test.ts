@@ -19,7 +19,7 @@ import {
 } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
 import { createToolPgClient } from '@/tests/tool-pg/client'
-import { ensureFiscalPeriod } from '@/lib/transactions/categorize-core'
+import { ensureFiscalPeriod } from '@/lib/bookkeeping/next-fiscal-year'
 
 async function periodsOf(companyId: string) {
   const { rows } = await getPool().query(

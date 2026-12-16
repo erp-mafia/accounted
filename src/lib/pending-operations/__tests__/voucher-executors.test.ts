@@ -325,6 +325,43 @@ describe('commitPendingOperation: create_voucher', () => {
     expect(findFiscalPeriod).toHaveBeenCalledWith(expect.anything(), 'company-1', '2026-05-12')
   })
 
+  it('opens the year after the latest one on approval, and books in it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-16T10:00:00Z') })
+    vi.mocked(findFiscalPeriod).mockResolvedValueOnce(null).mockResolvedValueOnce('fp-2027')
+    vi.mocked(createJournalEntry).mockResolvedValueOnce(makeJournalEntry({ id: 'je-2027', voucher_number: 1 }))
+    const year2026 = { id: 'fp-2026', period_start: '2026-01-01', period_end: '2026-12-31' }
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: { id: 'op-1' } }, // CAS claim
+      { data: [year2026] }, // the latest recorded year
+      { data: { role: 'member' } }, // the approver keeps the books
+      { data: [] }, // no open year on the date
+      { data: [year2026] }, // every recorded year
+      { data: [] }, // nothing in the way
+      { data: { id: 'fp-2027' } }, // the insert
+      { data: [] }, // no later year to relink
+      { data: null }, // dispatcher's commit update
+    ])
+
+    const op = makePendingOp({
+      params: {
+        entry_date: '2027-01-04',
+        description: 'Hyra januari',
+        lines: [
+          { account_number: '5010', debit_amount: 100, credit_amount: 0 },
+          { account_number: '1930', debit_amount: 0, credit_amount: 100 },
+        ],
+      },
+    })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op, { actor: { type: 'user' } })
+    vi.useRealTimers()
+
+    expect(result.data).toMatchObject({ fiscal_period_id: 'fp-2027' })
+    expect(findCalls('fiscal_periods', 'insert')).toEqual([
+      [expect.objectContaining({ user_id: 'user-1', period_start: '2027-01-01', period_end: '2027-12-31', previous_period_id: 'fp-2026' })],
+    ])
+  })
+
   it('returns 400 in Swedish when no fiscal period covers the date', async () => {
     vi.mocked(findFiscalPeriod).mockResolvedValueOnce(null)
 
@@ -347,7 +384,7 @@ describe('commitPendingOperation: create_voucher', () => {
 
     expect(result.status).toBe('failed')
     expect(result.http_status).toBe(400)
-    expect(result.error).toMatch(/räkenskapsperiod/i)
+    expect(result.error).toMatch(/^Inget öppet räkenskapsår täcker datumet 2027-12-31\. Skapa räkenskapsåret under Inställningar .* förlänga det där/)
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 

@@ -27,7 +27,7 @@ import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Currency } from '@/types'
 import type { CreateJournalEntryInput, CreateJournalEntryLineInput } from '@/types'
-import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
+import { fiscalPeriodForBooking, fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
 import { resolveReceiptVoucherSeries } from '@/lib/bookkeeping/receipt-voucher-series'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import {
@@ -294,8 +294,9 @@ export async function planExpenseClaim(
     : sekOfForeign(input.vat_amount, rate)
   const netSek = roundOre(amountSek - vatSek)
 
-  const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, input.expense_date)
-  if (!fiscalPeriodId) return { ok: false, code: 'FISCAL_PERIOD_NOT_FOUND' }
+  const findPeriod = options.dryRun ? fiscalPeriodForPreview : fiscalPeriodForBooking
+  const fiscalPeriodId = await findPeriod(supabase, companyId, input.expense_date)
+  if (fiscalPeriodId === null) return { ok: false, code: 'FISCAL_PERIOD_NOT_FOUND' }
 
   const desc = `Utlägg: ${input.description} (${claimantName})`
 

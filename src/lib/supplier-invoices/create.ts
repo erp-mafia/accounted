@@ -45,6 +45,9 @@ import { suggestExpenseBalanceAccount } from '@/lib/bookkeeping/accruals/account
 import { isSlpPensionAccount } from '@/lib/bookkeeping/slp-lines'
 import { AccountsNotInChartError, isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { supplierInvoiceBooksOnRegistration, supplierInvoiceRegistrationDate } from '@/lib/bookkeeping/booking-mode'
+import { fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
+import type { FiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
+import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
 import { sellerVatIsCost } from '@/lib/bookkeeping/vat-registration'
 import { supplierInvoiceStornoBusinessEvent } from '@/lib/bookkeeping/supplier-invoice-business-events'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -204,6 +207,8 @@ export interface CreateSupplierInvoicePreview {
 
 export interface SupplierInvoicePreviewVerifikat {
   entry_date: string
+  /** The räkenskapsår the registration opens, when the date is in the one after the latest. */
+  opens_fiscal_year?: FiscalYearRange
   lines: Array<{
     account_number: string
     debit_amount: number
@@ -1534,6 +1539,7 @@ export async function previewRegistrationVerifikat(
 ): Promise<{ ok: true; verifikat: SupplierInvoicePreviewVerifikat | null } | CreateSupplierInvoiceFailure> {
   const { supabase, companyId } = ctx
   let entryDate: string
+  let fiscalPeriodId: string
   let lines: CreateJournalEntryLineInput[]
   const step = args.paidPrivately ? 'expense_claim' : 'registration_journal_entry'
   try {
@@ -1557,6 +1563,7 @@ export async function previewRegistrationVerifikat(
       const planned = await planExpenseClaim(supabase, companyId, input, { dryRun: true })
       if (!planned.ok) return privatelyPaidClaimFailure(planned, args.body.invoice_date)
       entryDate = input.expense_date
+      fiscalPeriodId = planned.plan.fiscalPeriodId
       lines = planned.plan.lines
     } else if (args.booksOnRegistration) {
       const input = await buildSupplierInvoiceRegistrationEntryInput(
@@ -1566,11 +1573,13 @@ export async function previewRegistrationVerifikat(
         args.items as unknown as SupplierInvoiceItem[],
         args.supplierType,
         args.supplierName,
+        fiscalPeriodForPreview,
       )
       if (!input) {
         return { ok: false, code: 'SI_CREATE_NO_FISCAL_PERIOD', details: { invoice_date: args.body.invoice_date } }
       }
       entryDate = input.entry_date
+      fiscalPeriodId = input.fiscal_period_id
       lines = input.lines
     } else {
       return { ok: true, verifikat: null }
@@ -1590,10 +1599,12 @@ export async function previewRegistrationVerifikat(
     return { ok: false, code: 'SI_CREATE_FAILED', error: new AccountsNotInChartError(unresolvable) }
   }
 
+  const opensYear = fiscalPeriodId ? null : await fiscalYearToOpen(supabase, companyId, entryDate)
   return {
     ok: true,
     verifikat: {
       entry_date: entryDate,
+      ...(opensYear ? { opens_fiscal_year: opensYear } : {}),
       lines: lines.map((l) => ({
         account_number: l.account_number,
         debit_amount: l.debit_amount,

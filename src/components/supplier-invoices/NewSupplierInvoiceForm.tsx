@@ -126,6 +126,8 @@ import {
 import { CURRENCIES } from '@/types'
 import type { Supplier, InvoiceExtractionResult } from '@/types'
 import { todayIsoStockholm, invoiceDueDate } from '@/lib/dates/iso'
+import { fiscalYearOpenedBy } from '@/lib/bookkeeping/suggest-fiscal-period'
+import { fiscalYearLockedToCalendar } from '@/lib/company/entity-type'
 import { isIsoDateShaped } from '@/lib/invariants/iso-date'
 
 // The form's line/field shapes live in lib/supplier-invoices/form-payload.ts
@@ -665,7 +667,12 @@ export default function NewSupplierInvoiceForm({
     periodsLoaded &&
     !!bookedDateHere &&
     !periods.some((p) => bookedDateHere >= p.period_start && bookedDateHere <= p.period_end)
-  const showNoPeriodWarning = willBookAtRegistration && invoiceDateOutsidePeriod
+  // The year after the latest one is opened by the registration itself (fiscalYearOpenedBy).
+  const opensFiscalYear =
+    willBookAtRegistration && invoiceDateOutsidePeriod
+      ? fiscalYearOpenedBy(bookedDateHere, periods, todayIsoStockholm(), fiscalYearLockedToCalendar(entityType))
+      : null
+  const showNoPeriodWarning = willBookAtRegistration && invoiceDateOutsidePeriod && !opensFiscalYear
   // The date the registration books on, against the filed momsdeklarationer:
   // a late invoice dated in a filed period books there, and its moms then
   // changes a declaration already filed.
@@ -2648,6 +2655,11 @@ export default function NewSupplierInvoiceForm({
                   <p className="mt-0.5">{t('no_period_help')}</p>
                 </div>
               </div>
+            )}
+            {opensFiscalYear && (
+              <p className="mt-4 text-xs text-muted-foreground">
+                {t('opens_fiscal_year', { from: opensFiscalYear.start, to: opensFiscalYear.end })}
+              </p>
             )}
             {bookedDateFiledVat && (
               <p className="mt-4 text-xs text-muted-foreground">

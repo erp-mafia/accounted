@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { booksCurrentTax, resolveCompanyEntityType } from '@/lib/company/entity-type'
-import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
+import { fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
+import { CREATE_FISCAL_YEAR_SV, EXTEND_FIRST_FISCAL_YEAR_SV } from '@/lib/errors/missing-fiscal-year'
 import { getEarliestFiscalPeriodStart } from '@/lib/core/bookkeeping/period-service'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 import { roundOre } from '@/lib/money'
@@ -1643,7 +1644,7 @@ export async function bokforSkattekontoTransaction(
       : null
 
   // 4. Resolve fiscal period for entry date
-  const fiscalPeriodId = await findFiscalPeriod(
+  const fiscalPeriodId = await fiscalPeriodForBooking(
     supabase,
     companyId,
     tx.transaktionsdatum,
@@ -1668,7 +1669,7 @@ export async function bokforSkattekontoTransaction(
     }
     throw new SkattekontoBookingError(
       `Datumet ${tx.transaktionsdatum} ligger i en låst eller saknad räkenskapsperiod. ` +
-        'Lås upp perioden eller hoppa över raden.',
+        `Lås upp perioden eller hoppa över raden. Saknas räkenskapsåret? ${CREATE_FISCAL_YEAR_SV}. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
       'PERIOD_LOCKED',
     )
   }

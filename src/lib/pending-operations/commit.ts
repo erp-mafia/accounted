@@ -62,7 +62,9 @@ import {
   type CashAccountCurrencyMismatch,
 } from '@/lib/cash-accounts/service'
 import { ingestTransactions } from '@/lib/transactions/ingest'
-import { findFiscalPeriod, validateBalance } from '@/lib/bookkeeping/engine'
+import { fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
+import { CREATE_FISCAL_YEAR_SV, EXTEND_FIRST_FISCAL_YEAR_SV } from '@/lib/errors/missing-fiscal-year'
+import { validateBalance } from '@/lib/bookkeeping/engine'
 import { withAllLines } from '@/lib/bookkeeping/entry-lines'
 import { postingPort } from '@/lib/posting/port'
 import { approveSupplierInvoice, personalAttestCap } from '@/lib/supplier-invoices/attest-service'
@@ -456,10 +458,6 @@ export interface CommitOptions {
    */
   stopAtCompanySwitch?: boolean
 }
-
-// ensureFiscalPeriod moved to lib/transactions/categorize-core.ts (imported
-// above) so the bulk-book-inbox path and the single-categorize path share one
-// implementation.
 
 // ── Executors ────────────────────────────────────────────────────
 
@@ -5304,10 +5302,10 @@ async function commitCreateVoucher(
   // caller can post a voucher without first calling list_fiscal_periods.
   let fiscalPeriodId = params.fiscal_period_id as string | undefined
   if (!fiscalPeriodId) {
-    const resolved = await findFiscalPeriod(supabase, companyId, entryDate)
+    const resolved = await fiscalPeriodForBooking(supabase, companyId, entryDate)
     if (!resolved) {
       return {
-        error: `Ingen öppen räkenskapsperiod täcker datumet ${entryDate}. Öppna en period eller välj ett annat datum.`,
+        error: `Inget öppet räkenskapsår täcker datumet ${entryDate}. ${CREATE_FISCAL_YEAR_SV}, eller välj ett annat datum. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
         status: 400,
       }
     }

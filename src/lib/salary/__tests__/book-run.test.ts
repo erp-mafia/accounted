@@ -29,6 +29,12 @@ vi.mock('@/lib/salary/ytd', () => ({
 vi.mock('@/lib/api/v1/check-period-lock', () => ({
   checkPeriodLock: vi.fn(),
 }))
+// The year a booking opens (booking-period.ts): none unless a test says.
+vi.mock('@/lib/bookkeeping/next-fiscal-year', () => ({
+  fiscalYearToOpen: vi.fn(),
+  missingYearAt: vi.fn(),
+  openNextFiscalYear: vi.fn(),
+}))
 // The pre-booking claim check stays real (zero queries without linked lines,
 // one queued expense_claims read with them); only the settle RPC is mocked.
 vi.mock('@/lib/salary/expense-claim-lines', async () => {
@@ -60,6 +66,7 @@ import { refreshRunYtd } from '@/lib/salary/ytd'
 import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-balance-snapshot'
 import { eventBus } from '@/lib/events'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
+import { fiscalYearToOpen, missingYearAt, openNextFiscalYear } from '@/lib/bookkeeping/next-fiscal-year'
 
 const log = {
   info: vi.fn(),
@@ -119,6 +126,9 @@ const makeSre = (overrides: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(checkPeriodLock).mockResolvedValue({ locked: false })
+  vi.mocked(fiscalYearToOpen).mockResolvedValue(null)
+  vi.mocked(missingYearAt).mockResolvedValue(null)
+  vi.mocked(openNextFiscalYear).mockResolvedValue(false)
   vi.mocked(findNetPayBookedFromBank).mockResolvedValue(null)
   vi.mocked(resolvePrimaryBankAccount).mockResolvedValue('1930')
   vi.mocked(syncVacationLedgerForEmployees).mockResolvedValue({ ok: true } as never)
@@ -728,6 +738,58 @@ describe('previewPaidSalaryRunBooking', () => {
     const result = await previewPaidSalaryRunBooking(supabase as never, ARGS)
 
     expect(result).toEqual({ ok: false, code: 'NO_OPEN_PERIOD_FOR_DATE', details: { date: '2026-06-25' } })
+  })
+})
+
+describe('the first run of the year after the latest recorded one', () => {
+  const NEXT = { start: '2027-01-01', end: '2027-12-31' }
+  const nextYearRun = (status: string) => makeRun({ status, period_year: 2027, period_month: 1, payment_date: '2027-01-25' })
+
+  beforeEach(() => {
+    vi.mocked(checkPeriodLock).mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
+    vi.mocked(fiscalYearToOpen).mockResolvedValue(NEXT)
+    vi.mocked(missingYearAt).mockResolvedValue(NEXT)
+  })
+
+  it('opens the year and books', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    vi.mocked(openNextFiscalYear).mockResolvedValue(true)
+    enqueueMany([
+      { data: nextYearRun('paid') },
+      { data: [] }, // no year on the payment date
+      { data: [{ id: 'fy-2027' }] }, // the one just opened
+      { data: [makeSre()] },
+      { data: BOOKING_CLAIM },
+      { data: null },
+      { data: { id: 'run-1', status: 'booked' } },
+    ])
+
+    const result = await bookPaidSalaryRun(supabase as never, { ...ARGS, confirmPaymentDateAhead: true })
+
+    expect(result.ok).toBe(true)
+    expect(openNextFiscalYear).toHaveBeenCalledWith(expect.anything(), 'company-1', '2027-01-25')
+    expect(createSalaryRunEntries).toHaveBeenCalledTimes(1)
+  })
+
+  it('is refused before any status moves when the year could not be opened', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([{ data: nextYearRun('review') }, { data: [makeSre()] }, { data: [] }])
+
+    const result = await advanceAndBookSalaryRun(supabase as never, { ...ARGS, confirmPaymentDateAhead: true })
+
+    expect(result).toEqual({ ok: false, code: 'NO_OPEN_PERIOD_FOR_DATE', details: { date: '2027-01-25' } })
+    expect(findCall('salary_runs', 'update')).toBeUndefined()
+    expect(createSalaryRunEntries).not.toHaveBeenCalled()
+  })
+
+  it('is previewed with the year it opens, which the preview does not open', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([{ data: nextYearRun('paid') }, { data: [makeSre()] }])
+
+    const result = await previewPaidSalaryRunBooking(supabase as never, { ...ARGS, confirmPaymentDateAhead: true })
+
+    expect(result).toMatchObject({ ok: true, data: { opens_fiscal_year: NEXT } })
+    expect(openNextFiscalYear).not.toHaveBeenCalled()
   })
 })
 
