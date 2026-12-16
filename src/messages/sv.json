@@ -7915,6 +7915,7 @@
     "posting_rot_rut_payout": "Utbetalningen för {name} är kvittad på skattekontot: Skatteverkets andel bokförs som försäljning och utgående moms (kontantmetoden) och begäran markeras som utbetald.",
     "no_rule_matched": "Ingen bokföringsregel matchade händelsen. Matcha den mot ett befintligt verifikat, eller skapa verifikatet manuellt i Bokföring.",
     "ef_private_tax_hint": "Avdragen skatt på en enskild firmas skattekonto är oftast skatt som en arbetsgivare dragit från din privata lön och ingen affärshändelse i firman, så raden kan ignoreras eller bokföras manuellt.",
+    "deferral_not_booked_hint": "Konto 2852 har inget anståndsbelopp den dagen, så anståndet har inte bokförts där. Har det inte bokförts alls behövs ingen bokföring när det upphör, och raden kan ignoreras.",
     "confirm_book": "Bokför",
     "open_draft": "Öppna som utkast",
     "match_cta": "Matcha mot verifikat",
@@ -7951,6 +7952,7 @@
     "direct_hint": "Vanligt när det tidigare systemet, eller en bankrad här, bokförde betalningen direkt mot skatteskulderna (till exempel moms och personalskatt) i stället för via konto {skattekonto}. Ignorera raden, och månadens andra rader som samma verifikat innehåller. Eller rätta verifikatet så att betalningen går via konto {skattekonto} och koppla sedan raden. Bokför ändå bara om händelsen verkligen saknas i bokföringen.",
     "direct_ignored_title": "Raden är ignorerad",
     "direct_ignored_description": "Händelsen finns redan i bokföringen. Raden finns kvar bland de ignorerade och kan återställas.",
+    "deferral_ignored_description": "Raden finns kvar bland de ignorerade och kan återställas om anståndet ändå bokfördes.",
     "direct_ignore_failed": "Raden kunde inte ignoreras"
   },
   "skv_link_proposals": {

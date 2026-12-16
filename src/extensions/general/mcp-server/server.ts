@@ -926,6 +926,7 @@ import {
   buildSkattekontoEntry,
   counterLineOf,
   DUPLICATE_REASON_MAX_LENGTH,
+  deferralNotBookedMessage,
   findSkattekontoLedgerHolding,
   findSkattekontoLedgerTwins,
   ledgerCoverMessage,
@@ -19291,6 +19292,20 @@ export const tools: McpTool[] = [
       }
 
       const [enriched] = await attachBookingSuggestions(supabase, companyId, [tx])
+      if (!enriched.booking_suggestion && enriched.booking_gate === 'deferral_not_booked') {
+        // The way out is ignoring the row, not the registry's "book it by
+        // hand and link it": this remediation wins over the registry's.
+        throw codedRefusal(
+          'SKATTEKONTO_ROW_NO_RULE',
+          `${deferralNotBookedMessage(tx.transaktionstext)} Ignorera den med gnubok_ignore_transaction.`,
+          {
+            description:
+              'The anstånd that ends here is not on 2852 on the event date, so its end needs no booking if the anstånd was never booked. Ignore the row with gnubok_ignore_transaction. Book it by hand with gnubok_create_voucher only if the user says the anstånd was booked on another account.',
+            tool: 'gnubok_ignore_transaction',
+            args: { transaction_id: tx.id, company_id: companyId },
+          },
+        )
+      }
       if (!enriched.booking_suggestion) {
         throw codedRefusal(
           'SKATTEKONTO_ROW_NO_RULE',

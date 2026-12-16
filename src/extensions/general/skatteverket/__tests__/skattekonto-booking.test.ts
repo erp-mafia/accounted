@@ -499,6 +499,156 @@ describe('guessCounterAccount: a VAT refund clears the 1650 receivable', () => {
   })
 })
 
+// "Tillfälligt betalningsanstånd upphör" matched no rule and sat open on the
+// skattekonto forever. When the anstånd ends, Skatteverket charges the deferred
+// amount back; a company that booked the anstånd holds it on 2852
+// Anståndsbelopp (swedish-daily-bookkeeping, skattekonto-and-owner.md §1.2),
+// so the charge clears 2852. With nothing on 2852 it needs no booking.
+describe('an ended anstånd clears 2852, or needs no booking', () => {
+  const endedText = 'Tillfälligt betalningsanstånd upphör'
+  const deferralName = 'Anståndsbelopp för moms, arbetsgivaravgifter och personalskatt'
+  const guess = (supabase: unknown, belopp: number, text = endedText) =>
+    guessCounterAccount(supabase as SupabaseClient, 'company-1', text, 'aktiebolag', belopp, false, '2026-10-05')
+  const guessWithSeeds = async (belopp: number, text = endedText) => {
+    const { supabase, enqueue } = makeSupabase()
+    enqueue({ data: SEED_RULES })
+    return { supabase, match: await guess(supabase, belopp, text) }
+  }
+  const suggest = async (rows: Array<{ belopp: number; date?: string }>) => {
+    const list = makeSupabase()
+    list.enqueue({ data: SEED_RULES })
+    list.enqueue({ data: { entity_type: 'aktiebolag', employer_registered: false } })
+    return attachBookingSuggestions(
+      list.supabase as unknown as SupabaseClient,
+      'company-1',
+      rows.map((r) => ({
+        transaktionstext: endedText,
+        belopp_skatteverket: r.belopp,
+        journal_entry_id: null,
+        status: 'booked',
+        transaktionsdatum: r.date ?? '2026-10-05',
+      })),
+    )
+  }
+
+  it('debits 2852 when 2852 holds the anstånd on the event date', async () => {
+    sumAccountBalanceMock.mockResolvedValue(-48000)
+
+    const { supabase, match } = await guessWithSeeds(-48000)
+
+    expect(match).toEqual({ account: '2852', label: deferralName })
+    expect(sumAccountBalanceMock).toHaveBeenCalledWith(supabase, 'company-1', '2852', { cutoffDate: '2026-10-05' })
+    const [row] = await suggest([{ belopp: -48000 }])
+    expect(row.booking_suggestion).toMatchObject({ account: '2852', account_name: deferralName })
+    expect(row.booking_gate).toBeUndefined()
+  })
+
+  it('clears 2852 when it holds more than the amount: the anstånd ends in parts', async () => {
+    sumAccountBalanceMock.mockResolvedValue(-90000)
+    expect((await guessWithSeeds(-48000)).match?.account).toBe('2852')
+  })
+
+  it('says no booking is needed when 2852 holds no anstånd', async () => {
+    for (const balance of [0, 500]) {
+      sumAccountBalanceMock.mockResolvedValue(balance)
+      expect((await guessWithSeeds(-48000)).match, `2852 at ${balance}`).toBeNull()
+      const [row] = await suggest([{ belopp: -48000 }])
+      expect(row, `2852 at ${balance}`).toMatchObject({ booking_suggestion: null, booking_gate: 'deferral_not_booked' })
+    }
+  })
+
+  it("keeps today's answer (no rule, no hint) when the 2852 read fails", async () => {
+    sumAccountBalanceMock.mockResolvedValue(null)
+    expect((await guessWithSeeds(-48000)).match).toBeNull()
+    const [unread] = await suggest([{ belopp: -48000 }])
+    expect(unread.booking_suggestion).toBeNull()
+    expect(unread.booking_gate).toBeUndefined()
+
+    findOpeningBalanceFloorMock.mockRejectedValue(new Error('statement timeout'))
+    sumAccountBalanceMock.mockResolvedValue(-48000)
+    expect((await guessWithSeeds(-48000)).match).toBeNull()
+    const [noFloor] = await suggest([{ belopp: -48000 }])
+    expect(noFloor.booking_suggestion).toBeNull()
+    expect(noFloor.booking_gate).toBeUndefined()
+  })
+
+  it('leaves it to the user when 2852 covers only part of the amount', async () => {
+    sumAccountBalanceMock.mockResolvedValue(-20000)
+    expect((await guessWithSeeds(-48000)).match).toBeNull()
+    const [row] = await suggest([{ belopp: -48000 }])
+    expect(row.booking_suggestion).toBeNull()
+    expect(row.booking_gate).toBeUndefined()
+  })
+
+  it('does not show two ended anstånd on one page clearing one 2852 balance', async () => {
+    sumAccountBalanceMock.mockResolvedValue(-1000)
+
+    const rows = await suggest([{ belopp: -600 }, { belopp: -600 }, { belopp: -400 }])
+
+    // 1000 on 2852: the first takes 600, the second finds 400 (part of its
+    // 600, left to the user), the third finds the 400 it needs.
+    expect(rows.map((r) => [r.booking_suggestion?.account ?? null, r.booking_gate ?? null])).toEqual([
+      ['2852', null],
+      [null, null],
+      ['2852', null],
+    ])
+    // Once for the event date, once for today: the page shares both.
+    expect(sumAccountBalanceMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('never advises ignoring a row whose anstånd an earlier suggestion on the page takes', async () => {
+    sumAccountBalanceMock.mockResolvedValue(-1000)
+
+    const rows = await suggest([{ belopp: -1000 }, { belopp: -1000 }])
+
+    // The ledger holds the anstånd: the second row is left to the user, not called unbooked.
+    expect(rows.map((r) => [r.booking_suggestion?.account ?? null, r.booking_gate ?? null])).toEqual([
+      ['2852', null],
+      [null, null],
+    ])
+  })
+
+  it('does not clear 2852 twice when an ending dated later was booked first', async () => {
+    // 1000 on 2852 on the event date; a later ending already booked leaves 400 today.
+    sumAccountBalanceMock.mockImplementation(async (_s, _c, _a, opts: { cutoffDate: string }) =>
+      opts.cutoffDate === '2026-10-05' ? -1000 : -400,
+    )
+
+    expect((await guessWithSeeds(-600)).match).toBeNull()
+    expect((await guessWithSeeds(-400)).match?.account).toBe('2852')
+    const [row] = await suggest([{ belopp: -600 }])
+    expect(row.booking_suggestion).toBeNull()
+    expect(row.booking_gate).toBeUndefined()
+  })
+
+  it('reads nothing for a credit, the anstånd fee or a bare anstånd text', async () => {
+    sumAccountBalanceMock.mockResolvedValue(-48000)
+    expect((await guessWithSeeds(48000)).match).toBeNull()
+    expect((await guessWithSeeds(-350, 'Avgift för tillfälligt anstånd')).match).toBeNull()
+    expect((await guessWithSeeds(-48000, 'Anstånd med skattebetalning')).match).toBeNull()
+    expect(sumAccountBalanceMock).not.toHaveBeenCalled()
+  })
+
+  it("keeps a company's own rule for the text, without reading 2852", async () => {
+    const { supabase, enqueue } = makeSupabase()
+    enqueue({
+      data: [
+        {
+          id: 'own-1', company_id: 'company-1', priority: 5, pattern: 'betalningsanstånd',
+          amount_min: null, amount_max: null, company_type: 'all',
+          counter_account: '2850', counter_account_ef: null,
+          label: 'Eget anstånd', active: true, requires_employer: false,
+        },
+        ...SEED_RULES,
+      ],
+    })
+    sumAccountBalanceMock.mockResolvedValue(-48000)
+
+    expect(await guess(supabase, -48000)).toEqual({ account: '2850', label: 'Eget anstånd' })
+    expect(sumAccountBalanceMock).not.toHaveBeenCalled()
+  })
+})
+
 // crm#1255: Skatteverket sets a rot/rut payout off on the skattekonto when the
 // company owes tax ("Kvittning av utbetalning för rot- och rutarbeten"). The
 // text contains "utbetalning", so the generic payout rule booked it against
