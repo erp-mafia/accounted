@@ -14,7 +14,7 @@ vi.mock('@/lib/composition/voucher-block-warnings', () => ({
 }))
 vi.mock('../voucher-duplicate-check', () => ({ detectVoucherDuplicates: vi.fn().mockResolvedValue([]) }))
 
-import { runVoucherWarningsGuard } from '../voucher-warnings-guard'
+import { confirmVoucherWarnings, runVoucherWarningsGuard } from '../voucher-warnings-guard'
 
 const supabase = {} as SupabaseClient
 const log = { warn: vi.fn(), error: vi.fn(), info: vi.fn() } as unknown as Logger
@@ -147,3 +147,20 @@ describe('runVoucherWarningsGuard: a date ahead and a personbil lease with all i
   })
 })
 
+// A door with no typed lines judges its own warning (a date after today on a
+// bank row, a samlingsverifikat or a rättelse) and asks it the same way.
+describe('confirmVoucherWarnings', () => {
+  it('refuses until every judged warning is acknowledged, then passes them on', () => {
+    expect(confirmVoucherWarnings([FILED, null])).toEqual({
+      ok: false,
+      code: 'VOUCHER_NEEDS_CONFIRMATION',
+      details: { warnings: [FILED] },
+    })
+    expect(confirmVoucherWarnings([FILED], ['INPUT_VAT_ABOVE_RATE'])).toMatchObject({ ok: false })
+    expect(confirmVoucherWarnings([FILED], ['VAT_PERIOD_ALREADY_FILED'])).toEqual({ ok: true, acknowledged: [FILED] })
+  })
+
+  it('passes with nothing acknowledged when nothing was judged', () => {
+    expect(confirmVoucherWarnings([null, undefined], ['VOUCHER_DATED_AHEAD'])).toEqual({ ok: true, acknowledged: [] })
+  })
+})

@@ -109,9 +109,25 @@ export async function runVoucherWarningsGuard(
     }
   }
   warnings.push(...(options.extra ?? []))
+  return confirmVoucherWarnings(warnings, options.acknowledged)
+}
+
+/**
+ * The guard's answer to warnings already judged: refused with
+ * VOUCHER_NEEDS_CONFIRMATION until `acknowledged` names every code. A door
+ * with no typed lines to run the whole guard on judges its own warning and
+ * asks it here (a bank row booked by category, a samlingsverifikat, a date
+ * moved by a rättelse: ./voucher-dated-ahead.ts), so the person confirms it
+ * the same way.
+ */
+export function confirmVoucherWarnings(
+  judged: ReadonlyArray<VoucherWarning | null | undefined>,
+  acknowledgedCodes?: readonly string[] | null,
+): VoucherWarningsGuardResult {
+  const warnings = judged.filter((w): w is VoucherWarning => !!w)
   if (warnings.length === 0) return { ok: true, acknowledged: [] }
 
-  const acknowledged = new Set(options.acknowledged ?? [])
+  const acknowledged = new Set(acknowledgedCodes ?? [])
   if (warnings.some((w) => !acknowledged.has(w.code))) {
     return { ok: false, code: 'VOUCHER_NEEDS_CONFIRMATION', details: { warnings } }
   }

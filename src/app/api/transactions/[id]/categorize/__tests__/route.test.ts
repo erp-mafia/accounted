@@ -147,6 +147,14 @@ vi.mock('@/lib/transactions/filed-vat-categorize', () => ({
   filedPeriodCategorizeWarning: mockFiledVatWarning,
 }))
 
+// The question about a row dated after today (lib/transactions/dated-ahead-booking.ts)
+// reads the row: none by default, so the queued reads stay the booking's own.
+// Its own test pins what it asks.
+const mockDatedAheadWarning = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/transactions/dated-ahead-booking', () => ({
+  categorizeDatedAheadWarning: mockDatedAheadWarning,
+}))
+
 import { POST } from '../route'
 
 describe('POST /api/transactions/[id]/categorize', () => {
@@ -176,6 +184,7 @@ describe('POST /api/transactions/[id]/categorize', () => {
     mockDetectDup.mockResolvedValue(null)
     mockAppendProcessingHistory.mockResolvedValue('evt-1')
     mockFiledVatWarning.mockResolvedValue(null)
+    mockDatedAheadWarning.mockResolvedValue(null)
     mockReverseOrphanedJournalEntry.mockResolvedValue(undefined)
     // Default: no covering period at all. The closed-period test overrides this.
     mockCheckPeriodLock.mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
@@ -648,6 +657,84 @@ describe('POST /api/transactions/[id]/categorize', () => {
       await post({ is_business: false })
 
       expect(mockFiledVatWarning).not.toHaveBeenCalled()
+    })
+  })
+
+  // A row dated after today books a verifikat dated after today: asked as a
+  // typed verifikat is (VOUCHER_NEEDS_CONFIRMATION, acknowledged_warnings).
+  describe('a row dated after today', () => {
+    const AHEAD = {
+      code: 'VOUCHER_DATED_AHEAD',
+      message_sv: 'Verifikationen är daterad 2027-01-20, efter dagens datum 2026-12-16. Stäm av datumet mot underlaget.',
+      message_en: "The voucher is dated 2027-01-20, after today's date 2026-12-16. Check the date against the underlag.",
+      details: { entry_date: '2027-01-20', today: '2026-12-16' },
+    }
+    const post = (body: Record<string, unknown>) =>
+      POST(createMockRequest('/api/transactions/tx-1/categorize', { method: 'POST', body }), createMockRouteParams({ id: 'tx-1' }))
+    const queueBooking = () => {
+      enqueue({ data: makeTransaction({ id: 'tx-1', amount: -500, merchant_name: 'Loopia', journal_entry_id: null }), error: null })
+      enqueue({ data: { entity_type: 'aktiebolag', fiscal_year_start_month: 1 }, error: null })
+      enqueue({ data: [], error: null })
+      enqueue({ data: [{ id: 'period-1' }], error: null })
+      mockCreateTransactionJournalEntry.mockResolvedValue({ id: 'je-1' })
+      mockSaveUserMappingRule.mockResolvedValue(undefined)
+      enqueue({ data: [{ id: 'tx-1' }], error: null })
+    }
+
+    it('asks before booking with the warning, and books nothing', async () => {
+      mockDatedAheadWarning.mockResolvedValue(AHEAD)
+
+      const { status, body } = await parseJsonResponse<{ error: { code: string; details: { warnings: unknown[] } } }>(
+        await post({ is_business: true, category: 'expense_software' }),
+      )
+
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
+      expect(body.error.details.warnings).toEqual([AHEAD])
+      expect(mockCreateTransactionJournalEntry).not.toHaveBeenCalled()
+      expect(mockDatedAheadWarning).toHaveBeenCalledWith(expect.anything(), 'company-1', 'tx-1', expect.anything())
+    })
+
+    it('books once the code is acknowledged, and records the booking as made past the warning', async () => {
+      mockDatedAheadWarning.mockResolvedValue(AHEAD)
+      queueBooking()
+
+      const { status, body } = await parseJsonResponse<{ journal_entry_id: string }>(
+        await post({ is_business: true, category: 'expense_software', acknowledged_warnings: ['VOUCHER_DATED_AHEAD'] }),
+      )
+
+      expect(status).toBe(200)
+      expect(body.journal_entry_id).toBe('je-1')
+      expect(mockCreateTransactionJournalEntry).toHaveBeenCalledTimes(1)
+      expect(mockAppendProcessingHistory).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: 'VoucherWarningsAcknowledged',
+          aggregateId: 'je-1',
+          payload: expect.objectContaining({ door: 'dashboard_categorize', codes: ['VOUCHER_DATED_AHEAD'] }),
+        }),
+      )
+    })
+
+    it('still asks when another code is acknowledged', async () => {
+      mockDatedAheadWarning.mockResolvedValue(AHEAD)
+
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+        await post({ is_business: true, category: 'expense_software', acknowledged_warnings: ['INPUT_VAT_ABOVE_RATE'] }),
+      )
+
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
+      expect(mockCreateTransactionJournalEntry).not.toHaveBeenCalled()
+    })
+
+    it('does not ask one of a selection (in_bulk): the page asks no question for many rows', async () => {
+      mockDatedAheadWarning.mockResolvedValue(AHEAD)
+      queueBooking()
+
+      const { status } = await parseJsonResponse(await post({ is_business: true, category: 'expense_software', in_bulk: true }))
+
+      expect(status).toBe(200)
+      expect(mockDatedAheadWarning).not.toHaveBeenCalled()
     })
   })
 

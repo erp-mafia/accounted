@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   createMockRequest,
   parseJsonResponse,
@@ -35,6 +35,12 @@ vi.mock('@/lib/core/bookkeeping/storno-service', () => ({
 const mockMeetBankRows = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ linked: 0, suggested: 0 })))
 vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
   linkOpenBankRowsToCorrectedVoucher: (...args: unknown[]) => mockMeetBankRows(...args),
+}))
+
+// The behandlingshistorik record of a move past the date-ahead warning.
+const mockAppendHistory = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => 'evt-1'))
+vi.mock('@/lib/processing-history/append', () => ({
+  appendProcessingHistory: (...args: unknown[]) => mockAppendHistory(...args),
 }))
 
 import { POST } from '../route'
@@ -173,5 +179,87 @@ describe('POST /api/bookkeeping/journal-entries/[id]/recordate', () => {
     expect(body.error.details).toEqual({ journal_entry_id: 'entry-1' })
     expect(body.error.message).toMatch(/Återför det med storno/)
     expect(mockMeetBankRows).not.toHaveBeenCalled()
+  })
+})
+
+// A new date after today is asked as a typed verifikat's is
+// (VOUCHER_NEEDS_CONFIRMATION, acknowledged_warnings): one click moves it,
+// and the click is recorded on the verifikat posted on the new date.
+describe('POST /api/bookkeeping/journal-entries/[id]/recordate: a date after today', () => {
+  const mockUser = { id: 'user-1', email: 'test@test.se' }
+  const corrected = makeJournalEntry({ id: 'corrected-1', correction_of_id: 'entry-1', source_type: 'correction', entry_date: '2027-01-20' })
+  const reversal = makeJournalEntry({ id: 'reversal-1', reverses_id: 'entry-1', source_type: 'storno' })
+  /** The client, with the verifikat's own date as the date-ahead check reads it. */
+  function client(read: { data: unknown; error: unknown }) {
+    const chain = {
+      select: vi.fn(() => chain),
+      eq: vi.fn(() => chain),
+      maybeSingle: vi.fn(async () => read),
+    }
+    return {
+      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: mockUser } }), mfa: { listFactors: async () => ({ data: { all: [], totp: [], phone: [] }, error: null }) } },
+      from: vi.fn(() => chain),
+    }
+  }
+  const post = (body: Record<string, unknown>) =>
+    POST(createMockRequest('/api/bookkeeping/journal-entries/entry-1/recordate', { method: 'POST', body }), createMockRouteParams({ id: 'entry-1' }))
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockCreateClient.mockResolvedValue(client({ data: { entry_date: '2026-12-10' }, error: null }))
+    mockRecordateEntry.mockResolvedValue({ reversal, corrected })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-16T10:00:00Z'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('asks before the move, and moves nothing', async () => {
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: { warnings: Array<{ code: string; message_sv: string }> } } }>(
+      await post({ new_entry_date: '2027-01-20' }),
+    )
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
+    expect(body.error.details.warnings.map((w) => w.code)).toEqual(['VOUCHER_DATED_AHEAD'])
+    expect(body.error.details.warnings[0].message_sv).toContain('2027-01-20, efter dagens datum 2026-12-16')
+    expect(mockRecordateEntry).not.toHaveBeenCalled()
+  })
+
+  it('moves once the code is acknowledged, and records the click on the verifikat on the new date', async () => {
+    const { status } = await parseJsonResponse(
+      await post({ new_entry_date: '2027-01-20', allow_deep_chain: true, acknowledged_warnings: ['VOUCHER_DATED_AHEAD'] }),
+    )
+
+    expect(status).toBe(200)
+    expect(mockRecordateEntry).toHaveBeenCalledWith(expect.anything(), 'company-1', 'user-1', 'entry-1', '2027-01-20', { allowDeepChain: true })
+    expect(mockAppendHistory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'VoucherWarningsAcknowledged',
+        aggregateId: 'corrected-1',
+        payload: expect.objectContaining({ door: 'dashboard_recordate', codes: ['VOUCHER_DATED_AHEAD'] }),
+      }),
+    )
+  })
+
+  it('asks nothing, and reads nothing, for a date up to today', async () => {
+    const reading = client({ data: null, error: null })
+    mockCreateClient.mockResolvedValue(reading)
+
+    const { status } = await parseJsonResponse(await post({ new_entry_date: '2026-12-16' }))
+
+    expect(status).toBe(200)
+    expect(reading.from).not.toHaveBeenCalled()
+    expect(mockAppendHistory).not.toHaveBeenCalled()
+  })
+
+  it('asks anyway when the verifikat cannot be read: the typed date is after today', async () => {
+    mockCreateClient.mockResolvedValue(client({ data: null, error: { message: 'timeout' } }))
+
+    const { status } = await parseJsonResponse(await post({ new_entry_date: '2027-01-20' }))
+
+    expect(status).toBe(409)
+    expect(mockRecordateEntry).not.toHaveBeenCalled()
   })
 })

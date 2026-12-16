@@ -13,10 +13,12 @@ import {
 import { submitOnEnter } from '@/components/ui/dialog-keyboard'
 import { Button } from '@/components/ui/button'
 import RattelseExplainer from '@/components/bookkeeping/RattelseExplainer'
+import { useVoucherWarningsAsk } from '@/components/bookkeeping/VoucherWarningsDialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { voucherWarningsOfRefusal } from '@/lib/bookkeeping/voucher-warnings-refusal'
 import { useFiledVatPeriod } from '@/lib/hooks/use-filed-vat-period'
 import { ISO_DATE_RE } from '@/lib/invariants'
 import { formatDate } from '@/lib/utils'
@@ -49,6 +51,9 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
   const [description, setDescription] = useState('')
   const [entryDate, setEntryDate] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // The server's question about a date after today (VOUCHER_NEEDS_CONFIRMATION):
+  // "Bokför ändå" saves the same rättelse with the codes shown.
+  const warningsAsk = useVoucherWarningsAsk((codes) => void handleSubmit(codes), isSubmitting)
 
   useEffect(() => {
     if (open) {
@@ -77,13 +82,14 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
           : null
   const hasChange = (descriptionChanged && description.trim().length > 0) || (dateChanged && entryDate.length > 0)
 
-  async function handleSubmit() {
+  async function handleSubmit(acknowledgedWarnings?: string[]) {
     if (!hasChange) return
     setIsSubmitting(true)
     try {
-      const payload: { description?: string; entry_date?: string } = {}
+      const payload: { description?: string; entry_date?: string; acknowledged_warnings?: string[] } = {}
       if (descriptionChanged && description.trim().length > 0) payload.description = description.trim()
       if (dateChanged && entryDate.length > 0) payload.entry_date = entryDate
+      if (acknowledgedWarnings && acknowledgedWarnings.length > 0) payload.acknowledged_warnings = acknowledgedWarnings
 
       const res = await fetch(`/api/bookkeeping/journal-entries/${entry.id}/correct-metadata`, {
         method: 'POST',
@@ -91,6 +97,11 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
         body: JSON.stringify(payload),
       })
       const result = await res.json()
+      const warnings = voucherWarningsOfRefusal(result)
+      if (warnings) {
+        warningsAsk.ask(warnings)
+        return
+      }
       if (!res.ok) {
         const error = new Error('Failed to correct metadata') as Error & { body?: unknown; status?: number }
         error.body = result
@@ -117,7 +128,7 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="confirm" onKeyDown={(e) => submitOnEnter(e, handleSubmit, hasChange && !isSubmitting)}>
+      <DialogContent size="confirm" onKeyDown={(e) => submitOnEnter(e, () => void handleSubmit(), hasChange && !isSubmitting)}>
         <DialogHeader>
           {/* Convention 7: the how-it-works copy lives behind the "?", not in
               the dialog flow. */}
@@ -179,11 +190,13 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             Avbryt
           </Button>
-          <Button onClick={handleSubmit} disabled={!hasChange || isSubmitting}>
+          <Button onClick={() => handleSubmit()} disabled={!hasChange || isSubmitting}>
             {isSubmitting ? 'Rättar...' : 'Spara rättelse'}
           </Button>
         </DialogFooter>
       </DialogContent>
+
+      {warningsAsk.dialog}
     </Dialog>
   )
 }

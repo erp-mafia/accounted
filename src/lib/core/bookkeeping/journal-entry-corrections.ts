@@ -70,6 +70,8 @@ import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { z } from 'zod'
 import type { StrikeLinesSchema } from '@/lib/api/schemas'
 import { toError } from '@/lib/errors/to-error'
+import { voucherDatedAheadWarning } from '@/lib/bookkeeping/voucher-dated-ahead'
+import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -311,6 +313,37 @@ export async function correctJournalEntryMetadata(
  */
 export function rattelseMovedDate(data: Record<string, unknown>): boolean {
   return data.changed === true && data.new_entry_date !== data.old_entry_date
+}
+
+/**
+ * The date-ahead question (lib/bookkeeping/voucher-dated-ahead.ts) before a
+ * rättelse moves a posted verifikat to a typed date, on the dashboard's doors
+ * (correct-metadata, recordate): the warning, or null when no date is given,
+ * it is not after today, or the verifikat already has it. The verifikat's
+ * own date is read only for a date after today. A verifikat this read cannot
+ * see is the rättelse's to refuse; a read that fails asks anyway, since the
+ * typed date is after today. Staged over MCP the warning is a note on the
+ * proposal (lib/operations/journal-entries.ts); v1 does not ask.
+ */
+export async function rattelseDatedAheadWarning(
+  ctx: OperationContext,
+  entryId: string,
+  newDate: string | undefined,
+): Promise<VoucherWarning | null> {
+  if (!newDate || !voucherDatedAheadWarning(newDate)) return null
+  const { data, error } = await ctx.supabase
+    .from('journal_entries')
+    .select('entry_date')
+    .eq('id', entryId)
+    .eq('company_id', ctx.companyId)
+    .maybeSingle()
+  if (error) {
+    ctx.log.warn('date-ahead check: the verifikat could not be read (asking anyway)', { entryId, error: error.message })
+  } else if (!data) {
+    return null
+  }
+  const current = (data as { entry_date?: unknown } | null)?.entry_date
+  return voucherDatedAheadWarning(newDate, { replacesEntryDate: typeof current === 'string' ? current : null })
 }
 
 async function previewMetadataCorrection(

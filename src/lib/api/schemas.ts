@@ -2804,6 +2804,9 @@ export const CorrectEntryMetadataSchema = z
   .object({
     description: z.string().trim().min(1, 'Beskrivningen kan inte vara tom').max(500).optional(),
     entry_date: isoDate.optional(),
+    // The answer to VOUCHER_NEEDS_CONFIRMATION: the new date is after today
+    // (rattelseDatedAheadWarning in lib/core/bookkeeping/journal-entry-corrections.ts).
+    acknowledged_warnings: AcknowledgedWarningsSchema,
   })
   .refine((body) => body.description !== undefined || body.entry_date !== undefined, {
     message: 'Minst ett fält måste anges',
@@ -2979,6 +2982,9 @@ export const RecordateJournalEntrySchema = z.object({
   // Explicit override of the correction-chain depth guard ("Flytta ändå"):
   // a date move is another storno+rättelse layer, so it carries the guard too.
   allow_deep_chain: z.boolean().optional(),
+  // The answer to VOUCHER_NEEDS_CONFIRMATION: the new date is after today
+  // (rattelseDatedAheadWarning in lib/core/bookkeeping/journal-entry-corrections.ts).
+  acknowledged_warnings: AcknowledgedWarningsSchema,
 })
 
 // ============================================================
@@ -3095,6 +3101,11 @@ export const DashboardCategorizeSchema = CategorizeTransactionSchema.safeExtend(
    * past it.
    */
   confirm_filed_vat_period: z.boolean().optional(),
+  /**
+   * The codes the person confirmed after VOUCHER_NEEDS_CONFIRMATION: the row
+   * is dated after today (lib/transactions/dated-ahead-booking.ts).
+   */
+  acknowledged_warnings: AcknowledgedWarningsSchema,
 })
 
 /**
@@ -3685,6 +3696,9 @@ export const BulkBookSchema = z
  */
 export const DashboardBulkBookSchema = BulkBookSchema.safeExtend({
   confirm_filed_vat_period: z.boolean().optional(),
+  // The answer to VOUCHER_NEEDS_CONFIRMATION: the rows' date is after today
+  // (lib/transactions/dated-ahead-booking.ts).
+  acknowledged_warnings: AcknowledgedWarningsSchema,
 })
 
 /**

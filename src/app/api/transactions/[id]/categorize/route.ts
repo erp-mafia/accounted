@@ -12,8 +12,12 @@
  * that declaration reads, is asked about first: 409
  * TX_CATEGORIZE_VAT_PERIOD_FILED with the warning in details.warnings, until
  * the same request comes back with confirm_filed_vat_period
- * (lib/transactions/filed-vat-categorize.ts). The booking made past it is
- * recorded on the verifikat, like a typed verifikat booked past a warning.
+ * (lib/transactions/filed-vat-categorize.ts). A row dated after today is
+ * asked as a typed verifikat is: 409 VOUCHER_NEEDS_CONFIRMATION with the
+ * warning in details.warnings, until the same request names its code in
+ * acknowledged_warnings (lib/transactions/dated-ahead-booking.ts). A booking
+ * made past either is recorded on the verifikat, like a typed verifikat
+ * booked past a warning.
  */
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
@@ -23,7 +27,8 @@ import { validateBody } from '@/lib/api/validate'
 import { DashboardCategorizeSchema } from '@/lib/api/schemas'
 import { categorizeTransaction } from '@/lib/transactions/categorize-core'
 import { filedPeriodCategorizeWarning } from '@/lib/transactions/filed-vat-categorize'
-import { recordVoucherWarningsAcknowledged } from '@/lib/bookkeeping/voucher-warnings-guard'
+import { confirmVoucherWarnings, recordVoucherWarningsAcknowledged } from '@/lib/bookkeeping/voucher-warnings-guard'
+import { categorizeDatedAheadWarning } from '@/lib/transactions/dated-ahead-booking'
 
 export const POST = withRouteContext(
   'transaction.categorize',
@@ -37,7 +42,12 @@ export const POST = withRouteContext(
     })
     if (!validation.success) return validation.response
 
-    const { in_bulk: inBulk, confirm_filed_vat_period: confirmedFiledVat, ...booking } = validation.data
+    const {
+      in_bulk: inBulk,
+      confirm_filed_vat_period: confirmedFiledVat,
+      acknowledged_warnings: acknowledgedWarnings,
+      ...booking
+    } = validation.data
     // A selection (in_bulk) is booked without a review, and the box the
     // person chose for it is compared with a cost account's own ruta 20-24
     // as a named box is; a single row's review shows the account's box.
@@ -52,6 +62,15 @@ export const POST = withRouteContext(
       : null
     if (filedVat && !confirmedFiledVat) {
       return errorResponseFromCode('TX_CATEGORIZE_VAT_PERIOD_FILED', log, { requestId, details: { warnings: [filedVat] } })
+    }
+
+    // A row dated after today, asked on every send like the warning above.
+    // Not for a selection (in_bulk): one question for many rows, each on its
+    // own date, is not one the page asks.
+    const datedAhead = inBulk ? null : await categorizeDatedAheadWarning(supabase, companyId, id, log)
+    const dateGuard = confirmVoucherWarnings([datedAhead], acknowledgedWarnings)
+    if (!dateGuard.ok) {
+      return errorResponseFromCode(dateGuard.code, log, { requestId, details: dateGuard.details })
     }
 
     const outcome = await categorizeTransaction(supabase, user.id, companyId, id, booking, { ...coreOptions, log })
@@ -74,12 +93,13 @@ export const POST = withRouteContext(
     if (outcome.dryRun) throw new Error('categorize: unexpected dry-run outcome')
 
     const booked = outcome.booked
-    if (filedVat && booked.journal_entry_created && booked.journal_entry_id) {
+    const confirmed = [...(filedVat ? [filedVat] : []), ...dateGuard.acknowledged]
+    if (confirmed.length > 0 && booked.journal_entry_created && booked.journal_entry_id) {
       await recordVoucherWarningsAcknowledged({
         companyId,
         userId: user.id,
         journalEntryId: booked.journal_entry_id,
-        warnings: [filedVat],
+        warnings: confirmed,
         door: 'dashboard_categorize',
         log,
       })
