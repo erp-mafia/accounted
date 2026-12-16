@@ -3,52 +3,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { SIECreateAccountsSchema } from '@/lib/api/schemas'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
-
-/**
- * Determine account type based on account class (first digit)
- */
-function getAccountType(accountNumber: string): 'asset' | 'equity' | 'liability' | 'revenue' | 'expense' {
-  const firstDigit = parseInt(accountNumber.charAt(0), 10)
-
-  switch (firstDigit) {
-    case 1:
-      return 'asset'
-    case 2:
-      // 20xx-20xx is equity, 21xx-29xx is liability
-      const group = parseInt(accountNumber.substring(0, 2), 10)
-      return group <= 20 ? 'equity' : 'liability'
-    case 3:
-      return 'revenue'
-    case 4:
-    case 5:
-    case 6:
-    case 7:
-      return 'expense'
-    case 8:
-      // 8xxx can be either revenue (83xx interest income) or expense
-      const subGroup = parseInt(accountNumber.substring(0, 2), 10)
-      return subGroup >= 83 && subGroup <= 84 ? 'revenue' : 'expense'
-    default:
-      return 'expense'
-  }
-}
-
-/**
- * Determine normal balance based on account type
- */
-function getNormalBalance(accountType: string): 'debit' | 'credit' {
-  switch (accountType) {
-    case 'asset':
-    case 'expense':
-      return 'debit'
-    case 'equity':
-    case 'liability':
-    case 'revenue':
-      return 'credit'
-    default:
-      return 'debit'
-  }
-}
+import { classifyAccount } from '@/lib/bookkeeping/account-classifier'
 
 /**
  * POST /api/import/sie/create-accounts
@@ -79,8 +34,7 @@ export const POST = withRouteContext(
       const accountsToUpsert = accounts.map(account => {
         const accountClass = parseInt(account.number.charAt(0), 10) || 1
         const accountGroup = account.number.substring(0, 2)
-        const accountType = getAccountType(account.number)
-        const normalBalance = getNormalBalance(accountType)
+        const { account_type: accountType, normal_balance: normalBalance } = classifyAccount(account.number)
 
         return {
           user_id: user.id,

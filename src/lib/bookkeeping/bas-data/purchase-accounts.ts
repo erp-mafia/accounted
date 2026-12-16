@@ -1,5 +1,5 @@
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
-import { isAccumulatedContraAccount } from './accumulated-contra-accounts'
+import { isAccumulatedContraAccount } from '../accumulated-contra-accounts'
 
 /**
  * A BAS account a purchase is booked on (Alla inköp, lib/bookkeeping/

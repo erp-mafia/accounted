@@ -38,7 +38,7 @@
  * built, and a version locked for signing renders from its stored copy.
  */
 import { roundOre } from '@/lib/money'
-import { isAccumulatedContraAccount } from '@/lib/bookkeeping/bas-data/accumulated-contra-accounts'
+import { isAccumulatedContraAccount } from '@/lib/bookkeeping/accumulated-contra-accounts'
 import { depreciationStartOf } from '@/lib/bokslut/assets/asset-units'
 import { activeComponentsOf } from '@/lib/bokslut/assets/component-depreciation'
 import { openingDepreciationOf } from '@/lib/bokslut/assets/depreciation-engine'

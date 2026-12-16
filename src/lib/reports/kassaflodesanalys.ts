@@ -11,7 +11,7 @@ import {
 import type { CashFlowK3TransitionRef } from './cash-flow-k3-transition'
 import { CASH_FLOW_K3_TRANSITION } from '@/lib/composition/cash-flow-k3-transition'
 import type { TrialBalanceRow } from '@/types'
-import { isAccumulatedContraAccount } from '@/lib/bookkeeping/bas-data/accumulated-contra-accounts'
+import { isAccumulatedContraAccount } from '@/lib/bookkeeping/accumulated-contra-accounts'
 import { isAretsResultatAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'

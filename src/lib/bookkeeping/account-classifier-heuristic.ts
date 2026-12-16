@@ -6,6 +6,7 @@
  */
 
 import type { AccountType, NormalBalance } from '@/types'
+import { isAccumulatedContraAccount } from './accumulated-contra-accounts'
 
 export type { AccountType, NormalBalance }
 
@@ -19,6 +20,10 @@ export interface ClassifiedAccount {
  * are kostnader (expense). The legacy heuristic defaulted everything not in
  * 83/84 to expense, which silently misclassified dividends, capital gains and
  * bokslutsdispositioner.
+ *
+ * In class 1 the accumulated av- and nedskrivningar of anläggningstillgångar
+ * (10x8/10x9 to 12x8/12x9) are assets with a credit balance, also on a number
+ * BAS 2026 no longer names, such as 1239 from the pre-2026 installationer.
  */
 export function classifyAccountHeuristic(accountNumber: string): ClassifiedAccount {
   const cls = parseInt(accountNumber[0], 10)
@@ -26,6 +31,7 @@ export function classifyAccountHeuristic(accountNumber: string): ClassifiedAccou
 
   switch (cls) {
     case 1:
+      if (isAccumulatedContraAccount(accountNumber)) return { account_type: 'asset', normal_balance: 'credit' }
       return { account_type: 'asset', normal_balance: 'debit' }
     case 2:
       if (group === 20) return { account_type: 'equity', normal_balance: 'credit' }

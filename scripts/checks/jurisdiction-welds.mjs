@@ -55,6 +55,9 @@ export const SE_PACK_TERRITORY = [
   // The resultaträkning's BAS ranges, split out of bas-data/ so client code
   // (the report pickers) can import them (client-server-only).
   'lib/bookkeeping/result-account-ranges.ts',
+  // The BAS accounts of accumulated av- och nedskrivningar, split out of
+  // bas-data/ so the client account classifier can import them.
+  'lib/bookkeeping/accumulated-contra-accounts.ts',
   // The SE pack's BAS account per account role. Only se-bas.ts: the registry
   // and resolver beside it (account-roles/index.ts, roles.ts) are the
   // jurisdiction-agnostic seam and stay BAS-free.
