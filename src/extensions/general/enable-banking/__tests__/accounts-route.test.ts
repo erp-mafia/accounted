@@ -247,7 +247,7 @@ describe('PATCH /accounts (enable-banking)', () => {
     eventBus.clear()
     // Default: the initial backfill wins the shared sync lease.
     mockClaimSyncLease.mockResolvedValue(true)
-    mockSweep.mockResolvedValue({ accounts: [], applied: 0, errors: 0, skippedBelowThreshold: 0, suggested: 0, unmatched: 0 })
+    mockSweep.mockResolvedValue({ accounts: [], applied: 0, errors: 0, skippedBelowThreshold: 0, suggested: 0, unmatched: 0, matchedTransactionIds: [], failedAccounts: 0 })
     // Default: no revoked connections; individual tests override to exercise
     // the self-heal path.
     mockGetRevokedConnectionIds.mockResolvedValue(new Set<string>())
@@ -800,7 +800,7 @@ describe('PATCH /accounts (enable-banking)', () => {
         returnedMinBookingDate: '2026-01-05',
         returnedMaxBookingDate: '2026-05-06',
       })
-      mockSweep.mockResolvedValueOnce({ accounts: [], applied: 5, errors: 0, skippedBelowThreshold: 1, suggested: 0, unmatched: 0 })
+      mockSweep.mockResolvedValueOnce({ accounts: [], applied: 5, errors: 0, skippedBelowThreshold: 1, suggested: 0, unmatched: 0, matchedTransactionIds: [], failedAccounts: 0 })
 
       const stub: SupabaseStub = {
         authUser: { id: 'user-1' },

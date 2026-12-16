@@ -22,7 +22,7 @@ const mockSweep = vi.mocked(runUnattendedReconciliationSweep)
 const log = { info: vi.fn(), warn: vi.fn() }
 
 function sweepResult(applied: number) {
-  return { accounts: [], applied, errors: 0, skippedBelowThreshold: 0, suggested: 0, unmatched: 0 }
+  return { accounts: [], applied, errors: 0, skippedBelowThreshold: 0, suggested: 0, unmatched: 0, matchedTransactionIds: [], failedAccounts: 0 }
 }
 
 function input(overrides: Record<string, unknown> = {}) {
