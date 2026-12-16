@@ -235,6 +235,23 @@ function MarkedLabel({ provider, children }: { provider: string; children: React
   )
 }
 
+/** The form over a refreshed connection: what the person changed stays, everything else follows what is stored now. */
+function rebaseDraft(draft: PaymentFeedSettingsJson, before: PaymentFeedSettingsJson, now: PaymentFeedSettingsJson): PaymentFeedSettingsJson {
+  return {
+    accounts: now.accounts.map((stored) => {
+      const mine = draft.accounts.find((entry) => entry.ref === stored.ref)
+      const was = before.accounts.find((entry) => entry.ref === stored.ref)
+      return {
+        ref: stored.ref,
+        cash_account_id: mine && mine.cash_account_id !== was?.cash_account_id ? mine.cash_account_id : stored.cash_account_id,
+        sync_from: mine && mine.sync_from !== was?.sync_from ? mine.sync_from : stored.sync_from,
+      }
+    }),
+    payouts_from: draft.payouts_from !== before.payouts_from ? draft.payouts_from : now.payouts_from,
+    payouts_account: draft.payouts_account !== before.payouts_account ? draft.payouts_account : now.payouts_account,
+  }
+}
+
 function ConnectionSettings({
   connection,
   otherConnections,
@@ -260,7 +277,7 @@ function ConnectionSettings({
   // Every account, the switched-off ones too: a choice made earlier is named even when it can no longer be made.
   const { cashAccounts } = useCashAccounts()
   const { accounts } = useAccounts()
-  const { catalog } = useBasCatalog({ includeDeactivated: true })
+  const { catalog } = useBasCatalog()
   // Only accounts payouts can clear: the save refuses the rest.
   const payoutsAccounts = useMemo(() => accounts.filter((a) => isPayoutsAccount(a.account_number)), [accounts])
   const payoutsCatalog = useMemo(() => catalog.filter((a) => isPayoutsAccount(a.account_number)), [catalog])
@@ -278,7 +295,7 @@ function ConnectionSettings({
   useEffect(() => {
     const before = savedRef.current
     savedRef.current = connection.resolved_settings
-    setDraft((current) => (JSON.stringify(current) === JSON.stringify(before) ? connection.resolved_settings : current))
+    setDraft((current) => rebaseDraft(current, before, connection.resolved_settings))
   }, [connection.resolved_settings])
 
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(connection.resolved_settings), [draft, connection.resolved_settings])

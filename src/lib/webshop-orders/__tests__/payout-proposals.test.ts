@@ -133,7 +133,7 @@ describe('webshopPayoutProposer.propose', () => {
       const db = createFakeDb({ webshop_payouts: [qliro()], webshop_store_settings: stores, payment_feed_connections: connections, company_settings: [] })
       const row = bankRow({ text: 'QLIRO AB' })
       const proposal = (await webshopPayoutProposer.propose(db.client as never, COMPANY, [row], noBank)).get('tx-1')
-      const lines = await webshopPayoutProposer.booking.lines(db.client as never, COMPANY, row as never, PAYOUT_ID, { vatRegistered: true })
+      const lines = await webshopPayoutProposer.booking!.lines(db.client as never, COMPANY, row as never, PAYOUT_ID, { vatRegistered: true })
       const booked = lines.ok ? lines.lines.map((l) => l.account_number) : lines.code
       const proposed = (proposal?.booking as { account?: string } | undefined)?.account
       // What is proposed is what is booked.

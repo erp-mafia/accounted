@@ -1,11 +1,11 @@
 import type { PaymentFeedConnection, PaymentFeedProvider } from '@accounted/connect-contract'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { loadBookableAccounts } from '@/lib/bookkeeping/bookable-accounts'
 import { companyOrgNumber } from '@/lib/company/org-number'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { Logger } from '@/lib/logger'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
-import { loadBookableAccounts } from '@/lib/spend/sync'
 import { cashAccountChosenTwice, cashAccountsOfOtherBalances, feedCashAccountRefusal, type FeedCashAccount } from './cash-account-choice'
 import {
   PAYMENT_FEEDS_CONNECT_PROTOCOL_ERROR,
