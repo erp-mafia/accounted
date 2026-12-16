@@ -13,16 +13,18 @@ import {
   type TemplateUpsertParams,
 } from '../counterparty-templates'
 import { buildMappingResultFromCategory } from '../category-mapping'
+import { generateReverseChargePurchaseLines } from '../vat-entries'
 
 /**
  * A learned single pair replays its stored moms (vat_treatment) on the next
  * row. A booking on the template's own accounts with another kind of moms is
  * the person saying the stored moms is wrong, as a booking on another account
  * says the stored account is wrong: the template follows the booking instead
- * of counting it as one more approval of the old moms. A reverse-charge
- * purchase from outside the EU teaches no pair (the replay would book the EU
- * basis, crm#1028), but it still takes an occurrence back from a habit it
- * rejects.
+ * of counting it as one more approval of the old moms. So is a reverse charge
+ * in another box, which the pair then remembers
+ * (counterparty-template-reverse-charge-box.test.ts). A reverse-charge
+ * purchase at 12 % teaches no pair (the replay books 25 %, crm#1028), but it
+ * still takes an occurrence back from a habit it rejects.
  */
 
 const SAAS_PAIR = { debit_account: '5420', credit_account: '1930' }
@@ -31,6 +33,18 @@ function reverseChargePurchase(merchant: string, kind: 'eu_services' | 'non_eu_s
   const tx = makeTransaction({ merchant_name: merchant, amount: -250, date: '2026-11-03' })
   const booked = buildMappingResultFromCategory('expense_software', tx, true, 'aktiebolag', 'reverse_charge', null, null, kind)
   booked.debit_account = costAccount
+  return { tx, booked }
+}
+
+/** An EU purchase self-assessed at 12 % with its basis on 4536: no learned pair replays it. */
+function twelvePercentPurchase(merchant: string, costAccount: string) {
+  const { tx, booked } = reverseChargePurchase(merchant, 'eu_services', costAccount)
+  booked.vat_lines = generateReverseChargePurchaseLines({ base: 250, rate: 0.12, kind: 'eu_services' }).map((l) => ({
+    account_number: l.account_number,
+    debit_amount: l.debit_amount,
+    credit_amount: l.credit_amount,
+    description: l.line_description ?? '',
+  }))
   return { tx, booked }
 }
 
@@ -431,9 +445,9 @@ describe('upsertCounterpartyTemplate: a booking whose moms contradicts the learn
     expect(payload).toMatchObject({ vat_treatment: 'reverse_charge', occurrence_count: 1, corrections: 1 })
   })
 
-  it('a reverse-charge purchase from outside the EU takes an occurrence back from a template on another account without moms', async () => {
-    const { tx, booked } = reverseChargePurchase('CLOUDFLARE', 'non_eu_services', '5420')
-    expect(booked.vat_lines.map((l) => l.account_number)).toContain('4531')
+  it('a reverse-charge purchase at 12 % takes an occurrence back from a template on another account without moms', async () => {
+    const { tx, booked } = twelvePercentPurchase('CLOUDFLARE', '5420')
+    expect(booked.vat_lines.map((l) => l.account_number)).toContain('4536')
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: makeCategorizationTemplate({ id: 'tmpl-cf', counterparty_name: 'cloudflare', debit_account: '6110', credit_account: '1930', vat_treatment: null, occurrence_count: 2 }) })
     enqueue({ data: null }) // update
@@ -446,7 +460,7 @@ describe('upsertCounterpartyTemplate: a booking whose moms contradicts the learn
   })
 
   it('switches off a template on the same account without moms when its last occurrence comes off', async () => {
-    const { tx, booked } = reverseChargePurchase('GitHub', 'non_eu_services', '5420')
+    const { tx, booked } = twelvePercentPurchase('GitHub', '5420')
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: makeCategorizationTemplate({ counterparty_name: 'github', ...SAAS_PAIR, vat_treatment: null, occurrence_count: 1 }) })
     enqueue({ data: null }) // update
@@ -457,7 +471,7 @@ describe('upsertCounterpartyTemplate: a booking whose moms contradicts the learn
   })
 
   it('a habit with a long history loses one occurrence, not the template', async () => {
-    const { tx, booked } = reverseChargePurchase('ATLASSIAN', 'non_eu_services', '5420')
+    const { tx, booked } = twelvePercentPurchase('ATLASSIAN', '5420')
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: makeCategorizationTemplate({ counterparty_name: 'atlassian', ...SAAS_PAIR, vat_treatment: null, occurrence_count: 10 }) })
     enqueue({ data: null }) // update
@@ -467,8 +481,8 @@ describe('upsertCounterpartyTemplate: a booking whose moms contradicts the learn
     expect(findCalls('categorization_templates', 'update')).toEqual([[{ occurrence_count: 9, confidence: calculateConfidence(9) }]])
   })
 
-  it('leaves a reverse-charge template on another account: it may be right for the same name\'s EU purchases', async () => {
-    const { tx, booked } = reverseChargePurchase('GOOGLE', 'non_eu_services', '6540')
+  it('leaves a reverse-charge template on another account: it may be right for the same name\'s other purchases', async () => {
+    const { tx, booked } = twelvePercentPurchase('GOOGLE', '6540')
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: makeCategorizationTemplate({ counterparty_name: 'google', ...SAAS_PAIR, vat_treatment: 'reverse_charge', vat_account: '2645', occurrence_count: 1 }) })
 
@@ -478,7 +492,7 @@ describe('upsertCounterpartyTemplate: a booking whose moms contradicts the learn
   })
 
   it('leaves a template that already books reverse charge on the same account', async () => {
-    const { tx, booked } = reverseChargePurchase('GitHub', 'non_eu_services', '5420')
+    const { tx, booked } = twelvePercentPurchase('GitHub', '5420')
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: makeCategorizationTemplate({ counterparty_name: 'github', ...SAAS_PAIR, vat_treatment: 'reverse_charge', vat_account: '2645' }) })
 
@@ -490,7 +504,7 @@ describe('upsertCounterpartyTemplate: a booking whose moms contradicts the learn
 
   it('leaves a rule the person set to book on its own, and a switched-off template', async () => {
     for (const held of [{ mode: 'auto' as const }, { is_active: false }]) {
-      const { tx, booked } = reverseChargePurchase('GitHub', 'non_eu_services', '5420')
+      const { tx, booked } = twelvePercentPurchase('GitHub', '5420')
       const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
       enqueue({ data: makeCategorizationTemplate({ counterparty_name: 'github', ...SAAS_PAIR, vat_treatment: null, ...held }) })
 
@@ -502,7 +516,7 @@ describe('upsertCounterpartyTemplate: a booking whose moms contradicts the learn
 
   it('leaves a template that is not an expense: a supplier payment or a transfer books no moms of its own', async () => {
     for (const pair of [{ debit_account: '2440', credit_account: '1930' }, { debit_account: '1940', credit_account: '1930' }]) {
-      const { tx, booked } = reverseChargePurchase('GitHub', 'non_eu_services', '5420')
+      const { tx, booked } = twelvePercentPurchase('GitHub', '5420')
       const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
       enqueue({ data: makeCategorizationTemplate({ counterparty_name: 'github', ...pair, vat_treatment: null, occurrence_count: 1 }) })
 
@@ -513,7 +527,7 @@ describe('upsertCounterpartyTemplate: a booking whose moms contradicts the learn
   })
 
   it('writes nothing when no template holds the counterparty', async () => {
-    const { tx, booked } = reverseChargePurchase('GitHub', 'non_eu_services', '5420')
+    const { tx, booked } = twelvePercentPurchase('GitHub', '5420')
     const { supabase, findCalls } = createQueuedMockSupabase()
 
     await upsertCounterpartyTemplate(supabase as never, 'company-1', tx, booked, 'user_approved')

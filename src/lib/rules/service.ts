@@ -58,6 +58,25 @@ export async function listRules(supabase: SupabaseClient, companyId: string): Pr
     return await fetchAllRows<RuleRow>(({ from, to }) =>
       supabase
         .from('categorization_templates')
+        .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, reverse_charge_kind, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at')
+        .eq('company_id', companyId)
+        .order('occurrence_count', { ascending: false })
+        .order('updated_at', { ascending: false })
+        .order('id')
+        .range(from, to),
+    )
+  } catch (error) {
+    if ((error as { code?: string }).code !== UNDEFINED_COLUMN) throw error
+    return listRulesWithoutBox(supabase, companyId)
+  }
+}
+
+/** Before migration 20261216161000 the table has no reverse_charge_kind: no rule remembers a box yet. */
+async function listRulesWithoutBox(supabase: SupabaseClient, companyId: string): Promise<RuleRow[]> {
+  try {
+    return await fetchAllRows<RuleRow>(({ from, to }) =>
+      supabase
+        .from('categorization_templates')
         .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at')
         .eq('company_id', companyId)
         .order('occurrence_count', { ascending: false })
@@ -97,6 +116,18 @@ export async function listRules(supabase: SupabaseClient, companyId: string): Pr
 }
 
 export async function getRule(supabase: SupabaseClient, companyId: string, id: string): Promise<RuleRow | null> {
+  const { data, error } = await supabase
+    .from('categorization_templates')
+    .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, reverse_charge_kind, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at')
+    .eq('company_id', companyId)
+    .eq('id', id)
+    .maybeSingle()
+  if (error && error.code === UNDEFINED_COLUMN) return getRuleWithoutBox(supabase, companyId, id)
+  if (error) throw error
+  return (data as unknown as RuleRow) ?? null
+}
+
+async function getRuleWithoutBox(supabase: SupabaseClient, companyId: string, id: string): Promise<RuleRow | null> {
   const { data, error } = await supabase
     .from('categorization_templates')
     .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at')

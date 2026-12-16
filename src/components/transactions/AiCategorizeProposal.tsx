@@ -10,7 +10,7 @@ import { useAgentSheet } from '@/components/agent/AgentSheetProvider'
 import { useAssistantReadsAvailable } from '@/contexts/CompanyContext'
 import { getAccountName } from '@/lib/bookkeeping/client-account-names'
 import { firstSentence, readLeavesMomsUnknown, type AssistantRead } from '@/lib/agent/categorize/read-shape'
-import { UNKNOWN_VAT_REVIEW_TREATMENT } from '@/lib/bookkeeping/proposal'
+import { readFitsBox, UNKNOWN_VAT_REVIEW_TREATMENT } from '@/lib/bookkeeping/proposal'
 import { groupForAccount } from '@/lib/bookkeeping/template-groups'
 import type { ReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
 import type { TransactionCategory, VatTreatment } from '@/types'
@@ -225,9 +225,10 @@ export default function AiCategorizeProposal({
   }
 
   // The same account in another reverse-charge box (ruta 21 against 22) is
-  // not agreement: the line then offers the read's box.
+  // not agreement: the line then offers the read's box. A seller in another
+  // EU country fits ruta 20 as well as 21.
   const boxDiffers =
-    pick.vat === 'reverse_charge' && !!pick.reverseChargeKind && !!currentBox && currentBox !== pick.reverseChargeKind
+    pick.vat === 'reverse_charge' && !!pick.reverseChargeKind && !!currentBox && !readFitsBox(pick.reverseChargeKind, currentBox)
   const agrees = !!currentAccount && pick.account === currentAccount && !boxDiffers
 
   return (

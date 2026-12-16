@@ -27,4 +27,13 @@ describe('the reason on a suggestion with a disputed VAT box', () => {
     expect(sv.tx_quick_review.rec_why_box_unconfirmed).toBeTruthy()
     expect(en.tx_quick_review.rec_why_box_unconfirmed).toBeTruthy()
   })
+
+  it('says a learned pair repeats the box of last time only when no read disputes it', () => {
+    const disputed = source.indexOf("t('rec_why_box_disputed')")
+    const remembered = source.indexOf("if (p.remembered_reverse_charge_kind) return `${text} · ${t('rec_why_box_remembered')}`")
+    expect(disputed).toBeGreaterThan(-1)
+    expect(remembered).toBeGreaterThan(disputed)
+    expect(sv.tx_quick_review.rec_why_box_remembered).toBeTruthy()
+    expect(en.tx_quick_review.rec_why_box_remembered).toBeTruthy()
+  })
 })

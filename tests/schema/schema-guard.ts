@@ -972,6 +972,8 @@ const SPREAD_COLUMN_HELPERS: Record<string, readonly string[]> = {
   scopeFreeLinkBasisColumns: ['link_basis', 'link_evidence'],
   // src/lib/pending-operations/agent-reason.ts: the agent's reason on a staged write.
   agentReasonColumn: ['agent_reason'],
+  // src/lib/bookkeeping/learned-reverse-charge-box.ts: the box a learned counterpart was booked in.
+  reverseChargeKindColumn: ['reverse_charge_kind'],
   // src/lib/observability/trace-column.ts: the request's trace id on a row it writes.
   traceIdColumn: ['trace_id'],
   // src/lib/pending-operations/staged-title-column.ts: a staged title's message.

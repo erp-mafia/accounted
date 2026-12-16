@@ -25,9 +25,10 @@ import {
 import type { RuleMatch } from '@/lib/rules/service'
 import type { RuleTrackRecord } from '@/lib/rules/track-record'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
+import { rememberedReverseChargeKind } from '@/lib/bookkeeping/learned-reverse-charge-box'
 import { DIRECT_BOOKING_ON, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
 import { useViewerLock } from '@/components/ui/viewer-lock'
-import { ModeChip, OneClickControl, saveAlwaysReview } from './RulesList'
+import { alwaysReviewToastKey, ModeChip, OneClickControl, saveAlwaysReview } from './RulesList'
 import { PauseRuleDialog } from './PauseRuleDialog'
 import { RuleTestRunDifferences, RuleTestRunValue, useRuleTestRun } from './RuleTestRun'
 import { accountLabel, counterpartyTitle, ruleTitle, vatLabelKey } from './rule-text'
@@ -91,7 +92,7 @@ export default function RuleDetail({ id }: { id: string }) {
     }
   }
 
-  async function setAlwaysReview(alwaysReview: boolean) {
+  async function setAlwaysReview(rule: RuleRow, alwaysReview: boolean) {
     setBusy(true)
     try {
       const saved = await saveAlwaysReview(id, alwaysReview)
@@ -99,7 +100,7 @@ export default function RuleDetail({ id }: { id: string }) {
         toast({ title: t('toast_failed'), description: getErrorMessage(saved.body, { statusCode: saved.status }), variant: 'destructive' })
         return
       }
-      toast({ title: alwaysReview ? t('toast_always_review_on') : t('toast_always_review_off') })
+      toast({ title: t(alwaysReviewToastKey(rule, alwaysReview)) })
       await mutate()
     } finally {
       setBusy(false)
@@ -141,12 +142,16 @@ export default function RuleDetail({ id }: { id: string }) {
   const vatKey = rule.vat_treatment ? vatLabelKey(rule.vat_treatment) : null
   const vatText = vatKey ? t(vatKey) : rule.vat_treatment ?? ''
 
+  // A rule that repeats a reverse-charge box never books on its own.
+  const repeatsBox = rememberedReverseChargeKind(rule) !== null
+  const booksOnItsOwn = rule.mode === 'auto' && !repeatsBox
+
   const read = t('read_sentence', {
     counterparty: counterpartyTitle(rule.counterparty_name),
     direction: t(`direction_${dir ?? 'unknown'}`),
     account: accountLabel(then[0].value),
     vat: vatText ? t('read_vat', { vat: vatText }) : '',
-    outcome: rule.mode === 'auto' ? t('read_outcome_auto') : t('read_outcome_propose'),
+    outcome: booksOnItsOwn ? t('read_outcome_auto') : t('read_outcome_propose'),
   })
 
   const stepText = [
@@ -154,7 +159,7 @@ export default function RuleDetail({ id }: { id: string }) {
     rule.mode === 'paused'
       ? t('step_paused', { date: rule.paused_at ? formatDate(rule.paused_at) : '' })
       : t('step_propose', { hits: rule.occurrence_count, corrections: rule.corrections }),
-    rule.mode === 'auto' ? t('step_auto_on') : t('step_auto_soon'),
+    repeatsBox ? t('one_click_always_review').toLowerCase() : booksOnItsOwn ? t('step_auto_on') : t('step_auto_soon'),
   ]
 
   return (
@@ -310,7 +315,7 @@ export default function RuleDetail({ id }: { id: string }) {
                   rule={rule}
                   directBooking={data.direct_booking ?? DIRECT_BOOKING_ON}
                   disabled={!canWrite || busy}
-                  onChange={(alwaysReview) => void setAlwaysReview(alwaysReview)}
+                  onChange={(alwaysReview) => void setAlwaysReview(rule, alwaysReview)}
                 />
               }
             />
@@ -321,11 +326,13 @@ export default function RuleDetail({ id }: { id: string }) {
                   ? t('next_paused')
                   : rule.vat_treatment === 'unknown'
                     ? t('next_vat_unknown')
-                    : rule.mode === 'auto'
-                      ? t('next_auto_on')
-                      : remaining > 0
-                        ? t('next_auto', { count: remaining })
-                        : t('next_ready')
+                    : repeatsBox
+                      ? t('next_box')
+                      : rule.mode === 'auto'
+                        ? t('next_auto_on')
+                        : remaining > 0
+                          ? t('next_auto', { count: remaining })
+                          : t('next_ready')
               }
             />
           </Section>

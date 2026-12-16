@@ -1,5 +1,7 @@
 import type { CategorizationTemplateSource, TemplateVatTreatment } from '@/types'
 import { invoicePairLedger } from '@/lib/bookkeeping/invoice-clearing'
+import { rememberedReverseChargeKind } from '@/lib/bookkeeping/learned-reverse-charge-box'
+import type { ReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
 import {
   COUNTERPART_SEEN_FOR_DIRECT,
   reviewReason,
@@ -35,6 +37,8 @@ export interface RuleRow {
   credit_account: string
   vat_treatment: TemplateVatTreatment | null
   vat_account: string | null
+  /** The box the rule was last booked in, for a reverse charge (learned-reverse-charge-box.ts). */
+  reverse_charge_kind?: ReverseChargeKind | null
   category: string | null
   occurrence_count: number
   corrections: number
@@ -137,12 +141,13 @@ export type RuleOneClick =
 
 export function ruleOneClick(
   row: Pick<RuleRow, 'mode' | 'occurrence_count' | 'source' | 'always_review' | 'debit_account' | 'credit_account'> &
-    Partial<Pick<RuleRow, 'vat_treatment'>>,
+    Partial<Pick<RuleRow, 'vat_treatment' | 'reverse_charge_kind'>>,
   settings: DirectBookingSettings,
 ): RuleOneClick {
   // Moms of no one rate (stored 'unknown'): the rule books none of its own,
   // and every hit is reviewed for the underlag's moms.
   const vatUnknown = row.vat_treatment === 'unknown'
+  const rememberedKind = rememberedReverseChargeKind({ vat_treatment: row.vat_treatment ?? null, reverse_charge_kind: row.reverse_charge_kind })
   const reason = reviewReason(
     {
       source: 'counterparty',
@@ -151,6 +156,7 @@ export function ruleOneClick(
       rule_mode: row.mode,
       ...ruleReviewFlags(row),
       ...(vatUnknown ? { vat_unknown: true } : {}),
+      ...(rememberedKind ? { remembered_reverse_charge_kind: rememberedKind } : {}),
     },
     settings,
   )
@@ -163,7 +169,20 @@ export function ruleOneClick(
   if (vatUnknown) return { kind: 'vat_unknown' }
   // The evidence: not yet on the ladder's propose step, or not booked enough times.
   if (row.mode === 'paused' || row.mode === 'proposed') return { kind: row.mode }
+  // Repeats the reverse-charge box it was last booked in: every hit is reviewed.
+  if (rememberedKind) return { kind: 'always_review' }
   return { kind: 'hits', remaining: Math.max(1, COUNTERPART_SEEN_FOR_DIRECT - row.occurrence_count) }
+}
+
+/**
+ * Whether every hit of the rule is reviewed whatever its switch and its count
+ * say: its moms is unknown, it repeats a reverse-charge box, or it was
+ * learned from invoices. The rules page then promises no one click.
+ */
+export function asksOnEveryHit(
+  row: Pick<RuleRow, 'debit_account' | 'credit_account' | 'vat_treatment' | 'reverse_charge_kind'>,
+): boolean {
+  return row.vat_treatment === 'unknown' || rememberedReverseChargeKind(row) !== null || invoicePairLedger(row) !== null
 }
 
 /** Modes a user may set from the UI today. 'auto' waits for the autopilot tier. */

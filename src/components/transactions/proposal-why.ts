@@ -9,7 +9,8 @@ import { reverseChargeBoxDispute, whyKeyFor, type BookingProposal } from '@/lib/
  * toast of a booking that skipped the review. A proposal the assistant's
  * read puts in another reverse-charge box says so, which is why its Bokför
  * opens the review (accounted#37). So does a learned pair whose
- * reverse-charge box nothing confirms (reverse_charge_box_unconfirmed), and
+ * reverse-charge box nothing confirms (reverse_charge_box_unconfirmed), one
+ * that repeats the box it was last booked in (remembered_reverse_charge_kind), and
  * a learned counterpart whose moms is no one rate (vat_unknown): it books no
  * moms of its own, so the underlag's moms is stated in the review. A saved
  * fact's account without one catalog template says the fact names no moms.
@@ -25,6 +26,7 @@ export function useProposalWhy(): (p: BookingProposal) => string {
       ? `${base} · ${t(p.source === 'memory' ? 'rec_why_memory_vat' : 'rec_why_vat_unknown')}`
       : base
     if (reverseChargeBoxDispute(p)) return `${text} · ${t('rec_why_box_disputed')}`
+    if (p.remembered_reverse_charge_kind) return `${text} · ${t('rec_why_box_remembered')}`
     return p.reverse_charge_box_unconfirmed ? `${text} · ${t('rec_why_box_unconfirmed')}` : text
   }
 }

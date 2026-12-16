@@ -13,11 +13,13 @@ import { loadCounterLegTopology, type CounterLegTopology } from '@/lib/cash-acco
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { invoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
+import { learnedReverseChargeKind } from '@/lib/bookkeeping/learned-reverse-charge-box'
+import { businessAccountOfLines, carriesBasisPair } from '@/lib/suggestion-log/business-account'
 import type { AssistantRead } from '@/lib/agent/categorize/read'
 import { ASSISTANT_READS } from '@/lib/composition/assistant-reads'
 import { CLEARING_PROPOSERS } from '@/lib/composition/clearing-proposals'
 import { createLogger } from '@/lib/logger'
-import { booksRevenue, booksSwedishInputVat, proposalFromTemplate, reverseChargeBoxesOf, slateAccount, type BookingProposal } from '@/lib/bookkeeping/proposal'
+import { booksRevenue, booksSwedishInputVat, proposalFromTemplate, readFitsBox, reverseChargeBoxesOf, slateAccount, type BookingProposal } from '@/lib/bookkeeping/proposal'
 import { getTemplateById } from '@/lib/bookkeeping/booking-templates'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
@@ -60,7 +62,9 @@ import type { Transaction, EntityType, CategorizationTemplate, MappingRule } fro
  * proposal the read puts in another reverse-charge box keeps its place and
  * carries the read's box, which sends it to a review (disputeReverseChargeBox).
  * So does a learned pair whose reverse-charge box nothing confirms
- * (markUnconfirmedReverseChargeBoxes).
+ * (markUnconfirmedReverseChargeBoxes). A learned pair that remembers another
+ * box than the default is proposed in it, always into a review
+ * (remembered_reverse_charge_kind).
  * A payment to Skatteverket is the exception to all of it: it leads with the
  * skattekonto, and no learned counterpart is offered for it (leadWithSkattekonto).
  * Money another block already booked onto a clearing account (the till's
@@ -82,8 +86,10 @@ import type { Transaction, EntityType, CategorizationTemplate, MappingRule } fro
  * one account states gets that verifikat's lines (precedent_lines,
  * ./booking-precedent.ts precedentLines): the rows a precedent may be
  * proposed for, a learned counterpart's included, less those a clearing
- * proposal leads, a sale Stripe made as the seller, and lines a booking
- * review rule matches. Not in `proposals`:
+ * proposal leads, a sale Stripe made as the seller, lines a booking
+ * review rule matches, and a reverse-charge purchase on one cost account
+ * beside a learned pair that remembers its box (the pair is that booking, in
+ * the box it was last booked in). Not in `proposals`:
  * the categorize door books one account, so the app offers no such booking.
  * A row whose newest earlier booking moved money between two of the
  * company's own accounts gets that transfer as a precedent
@@ -113,7 +119,7 @@ import type { Transaction, EntityType, CategorizationTemplate, MappingRule } fro
  * way does (matches_final, through businessAccountOfLines): a count over
  * decisions can then tell the two gradings apart.
  */
-export const BANK_PROPOSAL_RULES_REVISION = 'bank-proposals.12'
+export const BANK_PROPOSAL_RULES_REVISION = 'bank-proposals.13'
 
 /**
  * The revision the proposals of this company come from: the common one, or
@@ -375,10 +381,10 @@ export async function proposeForTransactions(
     ]
   }
 
-  // A learned pair that books reverse charge stores no box and books the
-  // EU-service default: unless its cost account or the company's posted
-  // bookings of the counterparty confirm that box, it asks
-  // (reverse_charge_box_unconfirmed, ./reverse-charge-box-evidence.ts).
+  // A learned pair that books reverse charge in the EU-service default asks,
+  // unless its cost account or the company's posted bookings of the
+  // counterparty confirm that box (reverse_charge_box_unconfirmed,
+  // ./reverse-charge-box-evidence.ts).
   await markUnconfirmedReverseChargeBoxes(supabase, companyId, transactions, proposals)
 
   // How the company last booked the counterparty, for the rows no
@@ -422,7 +428,13 @@ export async function proposeForTransactions(
       // review: bulk booking refuses them, in its dry run too.
       for (const tx of lineRows) {
         const replay = lines.get(tx.id)
-        if (!replay || blockRules.length === 0) continue
+        if (!replay) continue
+        const learned = counterpartyMatches.get(tx.id)?.template
+        if (learned && (proposals[tx.id] ?? []).some((p) => p.source === 'counterparty') && pairStatesPurchase(tx, learned, replay)) {
+          lines.delete(tx.id)
+          continue
+        }
+        if (blockRules.length === 0) continue
         const asLines = replay.lines.map((l) => ({ account_number: l.account, debit_amount: l.debit, credit_amount: l.credit }))
         if ((await matchBookingOfRows(supabase, companyId, [tx], asLines, blockRules)).length > 0) lines.delete(tx.id)
       }
@@ -502,6 +514,22 @@ export async function proposeForTransactions(
   }
 
   return { proposals, assistant_reads, direct_booking, ...(precedent_lines ? { precedent_lines } : {}) }
+}
+
+/**
+ * Whether an earlier verifikat's lines only say what the row's learned pair
+ * says better: the pair remembers its reverse-charge box, which is how the
+ * counterparty was last booked whatever the amount, and the lines are a
+ * purchase on one cost account beside its basis pair. They repeat the pair at
+ * best and name an older box at worst, so the pair stands alone.
+ */
+function pairStatesPurchase(tx: Pick<Transaction, 'amount'>, learned: CategorizationTemplate, replay: PrecedentLines): boolean {
+  return (
+    tx.amount < 0 &&
+    learnedReverseChargeKind(learned) !== null &&
+    carriesBasisPair(replay.lines) &&
+    businessAccountOfLines(replay.lines, [replay.bank_account]) !== null
+  )
 }
 
 /**
@@ -646,10 +674,13 @@ export function contestCounterpart(
  * recommendation, but booksWithoutReview never books it from the row, and
  * the review opens on the read's box with the proposal's one click away.
  * The box depends on which company invoices, which is on the invoice: a
- * counterpart learned as one pair never learned it (it books the EU-service
- * default), and a catalog keyword names a vendor, not the company that
- * bills. A read that names no box (none asked, or a reverse charge taken
- * from a candidate's history) disputes nothing.
+ * counterpart learned as one pair repeats the box it was last booked in, or
+ * the EU-service default when it learned none, and a catalog keyword names a
+ * vendor, not the company that bills. A read that names no box (none asked,
+ * or a reverse charge taken from a candidate's history) disputes nothing.
+ * Nor does a read that places the seller in another EU country dispute a
+ * remembered ruta 20: it cannot tell goods from services (readFitsBox), and
+ * the person has.
  *
  * A proposal that books the purchase with Swedish ingående moms (2641) where
  * the read names a box disputes the same way (crm#1498): a learned
@@ -668,6 +699,7 @@ export function disputeReverseChargeBox(
   if (!readKind) return list
   return list.map((p) => {
     if (p.source === 'assistant' || p.source === 'manual') return p
+    if (p.remembered_reverse_charge_kind && readFitsBox(readKind, p.remembered_reverse_charge_kind)) return p
     const boxes = reverseChargeBoxesOf(p)
     const disputed = boxes.length > 0 ? boxes.some((k) => k !== readKind) : booksSwedishInputVat(p)
     return disputed ? { ...p, read_reverse_charge_kind: readKind } : p

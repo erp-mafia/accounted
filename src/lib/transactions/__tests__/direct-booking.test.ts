@@ -19,7 +19,7 @@ const OFF = { enabled: false }
 
 describe('DIRECT_BOOKING_POLICY_VERSION', () => {
   it('spells the thresholds into the recorded policy version', () => {
-    expect(DIRECT_BOOKING_POLICY_VERSION).toBe('direct-booking.6;assistant_sure=0.8;counterpart_seen=3;calibrator=none')
+    expect(DIRECT_BOOKING_POLICY_VERSION).toBe('direct-booking.7;assistant_sure=0.8;counterpart_seen=3;calibrator=none')
   })
 
   /**
@@ -34,7 +34,7 @@ describe('DIRECT_BOOKING_POLICY_VERSION', () => {
     expect({
       revision: DIRECT_BOOKING_POLICY_REVISION,
       sha256: createHash('sha256').update(source).digest('hex'),
-    }).toEqual({ revision: 6, sha256: '3d768888310113090b3dc18e0833d10ce0267c81c3aa3e96744e53e95d347c36' })
+    }).toEqual({ revision: 7, sha256: '2e5176635112f36de00aa2d3b6cc4d27e4d54957d2bd5bac7f68c54546124a2b' })
   })
 
   it('a booking review rule match asks first, whatever the switch, the rule or the evidence (accounted#130 step 2)', () => {
@@ -139,6 +139,10 @@ describe('booksWithoutReview', () => {
   it('never books a proposal the assistant\'s read puts in another reverse-charge box (accounted#37)', () => {
     expect(booksWithoutReview({ source: 'counterparty', seen_count: 9, confidence: 0.9, rule_mode: 'auto', read_reverse_charge_kind: 'non_eu_services' })).toBe(false)
     expect(booksWithoutReview({ source: 'rule', confidence: 0.9, rule_own: true, read_reverse_charge_kind: 'eu_services' })).toBe(false)
+  })
+  it('never books a learned pair that repeats a reverse-charge box other than the default, on auto either', () => {
+    expect(booksWithoutReview({ source: 'counterparty', seen_count: 9, confidence: 0.9, rule_mode: 'propose', remembered_reverse_charge_kind: 'non_eu_services' })).toBe(false)
+    expect(booksWithoutReview({ source: 'counterparty', seen_count: 9, confidence: 0.9, rule_mode: 'auto', remembered_reverse_charge_kind: 'eu_goods' })).toBe(false)
   })
   it('books the assistant only when sure and a receipt was read', () => {
     expect(booksWithoutReview({ source: 'assistant', confidence: 0.9, has_underlag: false })).toBe(false)

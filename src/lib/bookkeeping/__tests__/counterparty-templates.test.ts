@@ -834,17 +834,24 @@ describe('counterparty-templates', () => {
       expect(next.vat_lines.map((l) => l.account_number)).toEqual(booked.vat_lines.map((l) => l.account_number))
     })
 
-    it('does not learn a reverse-charge purchase from outside the EU, which the pair would replay in ruta 21 (crm#1028)', async () => {
+    it('learns the box of a reverse-charge purchase from outside the EU, and replays it in ruta 22 (round trip)', async () => {
       const tx = makeTransaction({ merchant_name: 'Google Play', amount: -250, date: '2026-09-01' })
       const booked = buildMappingResultFromCategory(
         'expense_software', tx, true, 'aktiebolag', 'reverse_charge', null, null, 'non_eu_services',
       )
       expect(booked.vat_lines.map((l) => l.account_number)).toContain('4531')
       const { supabase, inserted, updated } = recordingClient()
-      // The lookup runs (a template it contradicts gives an occurrence back); no template holds the name, so nothing is written.
       await upsertCounterpartyTemplate(supabase, 'company-1', tx, booked, 'user_approved')
-      expect(inserted).toEqual([])
       expect(updated).toEqual([])
+      expect(inserted).toHaveLength(1)
+      expect(inserted[0]).toMatchObject({ debit_account: '5420', vat_treatment: 'reverse_charge', reverse_charge_kind: 'non_eu_services' })
+
+      const next = buildMappingResultFromCounterpartyTemplate(
+        { template: makeCategorizationTemplate(inserted[0] as Partial<CategorizationTemplate>), matchMethod: 'exact_alias', confidence: 0.8 },
+        tx,
+        'aktiebolag',
+      )
+      expect(next.vat_lines).toEqual(booked.vat_lines)
     })
 
     it('still learns a purchase booked straight on a basis account, which the pair replays as booked', async () => {
@@ -920,7 +927,7 @@ describe('counterparty-templates', () => {
       expect(shape(next.vat_lines)).toEqual(shape(booked.vat_lines))
     })
 
-    it('books a second Supabase row on 4531 (ruta 22) too: the first booking teaches no template that would outrank the catalog (crm#1028)', async () => {
+    it('books a second Supabase row on 4531 (ruta 22) too: the template the first booking teaches, which outranks the catalog, keeps the box (crm#1028)', async () => {
       const row = (date: string) =>
         makeTransaction({ description: 'SUPABASE', original_description: 'SUPABASE', merchant_name: null, amount: -250, date })
       const bookFromCatalog = (tx: ReturnType<typeof row>) =>
@@ -931,11 +938,15 @@ describe('counterparty-templates', () => {
       expect(firstBooking.template_id).toBe('it_saas_non_eu')
       const { supabase, inserted, updated } = recordingClient()
       await upsertCounterpartyTemplate(supabase, 'company-1', first, firstBooking, 'user_approved')
-      expect(inserted).toEqual([])
+      expect(inserted).toHaveLength(1)
       expect(updated).toEqual([])
 
-      const secondBooking = bookFromCatalog(row('2026-10-01'))
-      expect(secondBooking.template_id).toBe('it_saas_non_eu')
+      const secondBooking = buildMappingResultFromCounterpartyTemplate(
+        { template: makeCategorizationTemplate(inserted[0] as Partial<CategorizationTemplate>), matchMethod: 'exact_alias', confidence: 0.45 },
+        row('2026-10-01'),
+        'aktiebolag',
+      )
+      expect(secondBooking.debit_account).toBe('5420')
       expect(secondBooking.vat_lines.map((l) => l.account_number)).toEqual(['2645', '2614', '4531', '4598'])
     })
 

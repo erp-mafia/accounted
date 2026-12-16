@@ -233,10 +233,19 @@ export interface BookingProposal {
    * replays by default (ruta 21, an EU service), which neither its cost
    * account nor the company's posted bookings of the counterparty confirm
    * (lib/transactions/reverse-charge-box-evidence.ts). Ruta 22 is a seller
-   * outside the EU, and the pair never learned where the seller is, so it is
+   * outside the EU, and the pair does not know where the seller is, so it is
    * never booked without a review.
    */
   reverse_charge_box_unconfirmed?: boolean
+  /**
+   * The box a learned counterpart of one pair was last booked in, when it is
+   * another than the default one (rememberedReverseChargeKind in
+   * learned-reverse-charge-box.ts): the proposal books that box. It repeats
+   * the person's own choice, and the box still follows the company that
+   * invoices, so it is never booked without a review, however many times it
+   * was booked.
+   */
+  remembered_reverse_charge_kind?: ReverseChargeKind
   /**
    * A learned counterpart whose bookings carried moms that is no one Swedish
    * rate of the net, such as a mixed invoice's (hasUnknownVat in
@@ -445,12 +454,11 @@ export function reverseChargeKindOf(p: BookingProposal): ReverseChargeKind | und
  * its booking posts them: a learned pattern's basis accounts (4515, 4535,
  * 4531 and so on). Otherwise the cost account itself when it is a basis
  * account, else the box the booking names (an account booking's
- * reverse_charge_kind, a catalog template's supplier type), else EU
- * services, the engine's default: a counterpart learned as one pair stores
- * no supplier country, so its box was never learned. Empty when the proposal
- * books no reverse charge. A cost account whose own momskod is a
- * reverse-charge purchase settles its box at booking
- * (reconcileRcBasisWithChart) and is not seen here.
+ * reverse_charge_kind, a catalog template's supplier type, the one a learned
+ * pair remembers), else EU services, the engine's default, which a pair that
+ * learned no box books. Empty when the proposal books no reverse charge. A
+ * cost account whose own momskod is a reverse-charge purchase settles its box
+ * at booking (reconcileRcBasisWithChart) and is not seen here.
  */
 export function reverseChargeBoxesOf(p: BookingProposal): ReverseChargeKind[] {
   if (p.booking.kind === 'counterparty' && p.line_pattern && p.line_pattern.length > 0) {
@@ -467,7 +475,18 @@ export function reverseChargeBoxesOf(p: BookingProposal): ReverseChargeKind[] {
   if (own) return [own.kind]
   if (p.booking.kind === 'account') return [p.booking.reverse_charge_kind ?? DEFAULT_REVERSE_CHARGE_KIND]
   if (template?.reverse_charge_supplier_type) return [reverseChargeKindForSupplierType(template.reverse_charge_supplier_type)]
-  return [DEFAULT_REVERSE_CHARGE_KIND]
+  return [p.remembered_reverse_charge_kind ?? DEFAULT_REVERSE_CHARGE_KIND]
+}
+
+/**
+ * Whether a purchase booked in `booked` fits a read that names `read`. The
+ * read answers where the seller is, not what was bought: its answer for
+ * another EU country covers goods and services alike and is stored as
+ * services (omvand_eu in lib/agent/categorize/select-account.ts), so it says
+ * nothing against ruta 20.
+ */
+export function readFitsBox(read: ReverseChargeKind, booked: ReverseChargeKind): boolean {
+  return read === booked || (read === 'eu_services' && booked === 'eu_goods')
 }
 
 /**
@@ -540,6 +559,8 @@ export function inReverseChargeBox(
     vat_treatment: 'reverse_charge',
     default_dimensions: dims && Object.keys(dims).length > 0 ? dims : null,
     read_reverse_charge_kind: undefined,
+    // Said only of the box it names.
+    remembered_reverse_charge_kind: p.remembered_reverse_charge_kind === kind ? kind : undefined,
   }
 }
 
@@ -813,8 +834,12 @@ type CategorizeToolVatTreatment = VatTreatment | keyof typeof REVERSE_CHARGE_TRE
 function toolVatTreatment(p: BookingProposal, vat: VatTreatment): CategorizeToolVatTreatment {
   // The box the proposal names: an account booking's, or a catalog
   // template's supplier type (it_saas_non_eu is ruta 22), which otherwise
-  // reached the agent as plain reverse_charge and booked ruta 21.
-  const kind = vat === 'reverse_charge' ? reverseChargeKindOf(p) : undefined
+  // reached the agent as plain reverse_charge and booked ruta 21. A
+  // remembered box the read disputes is not named: plain reverse_charge has
+  // the categorize door read the box off the underlag or ask for it, as for a
+  // learned pair without a box.
+  const disputed = !!p.remembered_reverse_charge_kind && !!p.read_reverse_charge_kind
+  const kind = vat === 'reverse_charge' && !disputed ? reverseChargeKindOf(p) : undefined
   const spelled = (Object.keys(REVERSE_CHARGE_TREATMENT_KINDS) as Array<keyof typeof REVERSE_CHARGE_TREATMENT_KINDS>).find(
     (k) => REVERSE_CHARGE_TREATMENT_KINDS[k] === kind,
   )
@@ -938,8 +963,11 @@ export function whyTextSv(p: BookingProposal): string {
       : `${sourceWhySv(p)}, men momsen på motpartens bokningar är inte 25, 12 eller 6 % av beloppet och går inte att föreslå: bokför momsen som underlaget anger (vat_amount), inte som momsfri`
   const box = reverseChargeBoxDispute(p)
   if (!box) {
+    if (p.remembered_reverse_charge_kind) {
+      return `${why}, och förslaget bokför omvänd skattskyldighet i samma ruta som förra gången, ruta ${reverseChargeBoxNumber(p.remembered_reverse_charge_kind)}: rätt ruta beror på vilket bolag som fakturerar, se fakturan`
+    }
     return p.reverse_charge_box_unconfirmed
-      ? `${why}, men motpartens ruta för omvänd skattskyldighet är inte inlärd: förslaget bokför ruta 21 (tjänst från en säljare i ett annat EU-land), ruta 22 gäller en säljare utanför EU. Se fakturan`
+      ? `${why}, men motpartens ruta för omvänd skattskyldighet är inte bekräftad: förslaget bokför ruta 21 (tjänst från en säljare i ett annat EU-land), ruta 22 gäller en säljare utanför EU. Se fakturan`
       : why
   }
   if (box.proposal === 'swedish_vat') {

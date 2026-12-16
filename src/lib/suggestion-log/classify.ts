@@ -73,6 +73,8 @@ export interface SuggestionEvidence {
   read_reverse_charge_kind?: string
   /** Set only when true: a learned pair whose reverse-charge box nothing confirms. */
   reverse_charge_box_unconfirmed?: true
+  /** A learned pair that repeats this reverse-charge box, another than the default, booked only after a review. */
+  remembered_reverse_charge_kind?: string
   /** Set only when true: a read on a row where an auto-learned mapping row no longer read would have proposed. */
   replaces_learned_rule?: true
   /** Set only when true: a learned counterpart whose moms is no one Swedish rate, booked only after a review. */
@@ -154,6 +156,7 @@ function evidenceOf(p: BookingProposal): SuggestionEvidence | undefined {
     ...(p.has_underlag !== undefined ? { has_underlag: p.has_underlag } : {}),
     ...(p.read_reverse_charge_kind ? { read_reverse_charge_kind: p.read_reverse_charge_kind } : {}),
     ...(p.reverse_charge_box_unconfirmed ? { reverse_charge_box_unconfirmed: true as const } : {}),
+    ...(p.remembered_reverse_charge_kind ? { remembered_reverse_charge_kind: p.remembered_reverse_charge_kind } : {}),
     ...(p.replaces_learned_rule ? { replaces_learned_rule: true as const } : {}),
     ...(p.vat_unknown ? { vat_unknown: true as const } : {}),
   }

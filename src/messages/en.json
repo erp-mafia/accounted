@@ -6829,6 +6829,7 @@
     "rec_why_manual": "Chosen by you",
     "rec_why_box_disputed": "check the VAT, the assistant reads it differently",
     "rec_why_box_unconfirmed": "check the reverse-charge box on the invoice: a seller in another EU country or outside the EU",
+    "rec_why_box_remembered": "same reverse-charge box as last time, check it against the invoice",
     "rec_why_vat_unknown": "the VAT is not 25, 12 or 6 % of the amount: enter the VAT the receipt or invoice states",
     "rec_why_memory_vat": "the memory does not say the VAT: enter the VAT the receipt or invoice states",
     "rec_why_clearing_receipt": "Swish receipt {receipt} in the till on {date}; the sale is booked in the daily takings, so the money goes against {account}, not to revenue again",
@@ -13886,6 +13887,7 @@
       "next_auto": "books on its own after {count} more clean hits, once autopilot is on",
       "next_ready": "ready to book on its own once autopilot is on",
       "next_vat_unknown": "reviewed on every hit until the VAT is known: book the VAT the receipt or invoice states",
+      "next_box": "reviewed on every hit: the reverse-charge box depends on which company invoices",
       "sect_linked": "Linked",
       "linked_transactions": "Transactions",
       "open_transactions": "Open Transactions",
@@ -13904,6 +13906,7 @@
       "one_click_vat_unknown": "No, the VAT is unknown",
       "toast_always_review_on": "The rule is always reviewed",
       "toast_always_review_off": "The rule can book with one click",
+      "toast_still_reviewed": "Saved, but the rule is still reviewed on every hit",
       "blocks": {
         "title": "Blocks",
         "lead": "Blocks apply to bank rows, supplier invoices, expense claims and documents in the inbox. A booking a block matches is never booked with one click, in a bulk booking, by a rule for automatic booking or by an agent. A person books it from its review.",

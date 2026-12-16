@@ -19,8 +19,12 @@ import { loadBookingPrecedents, type PrecedentBooking } from './booking-preceden
  * from the row's one click (reverse_charge_box_unconfirmed on the proposal,
  * read by ./direct-booking.ts).
  *
- * A counterpart learned as one pair stores no box: it replays the EU-service
- * default at 25 % (ruta 21, basis 4535; learnedReverseChargeLines in
+ * A pair that remembers another box than the default is proposed in it as an
+ * account booking and always reviewed (rememberedReverseChargeKind in
+ * lib/bookkeeping/learned-reverse-charge-box.ts): nothing here reads it.
+ *
+ * Every other counterpart learned as one pair replays the EU-service default
+ * at 25 % (ruta 21, basis 4535; learnedReverseChargeLines in
  * counterparty-templates.ts). The box turns on where the seller is: ruta 21
  * for a service from a seller in another EU country, ruta 22 for one from a
  * seller outside the EU (Skatteverket, "Fylla i momsdeklarationen", fält 21

@@ -25,7 +25,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { cn, formatDate } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
-import { ruleCategoryAccount, ruleOneClick, type RuleMode, type RuleOneClick, type RuleRow } from '@/lib/rules/model'
+import { asksOnEveryHit, ruleCategoryAccount, ruleOneClick, type RuleMode, type RuleOneClick, type RuleRow } from '@/lib/rules/model'
 import { DIRECT_BOOKING_ON, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
 import { accountLabel, counterpartyTitle, ruleTitle } from './rule-text'
 import { PauseRuleDialog } from './PauseRuleDialog'
@@ -90,6 +90,12 @@ export function OneClickControl({
       <span className={cn(oneClick.kind !== 'yes' && 'text-muted-foreground')}>{oneClickText(t, oneClick)}</span>
     </span>
   )
+}
+
+/** What the toast says once the switch is saved: one click only for a rule that can book with it. */
+export function alwaysReviewToastKey(rule: RuleRow, alwaysReview: boolean): string {
+  if (alwaysReview) return 'toast_always_review_on'
+  return asksOnEveryHit(rule) ? 'toast_still_reviewed' : 'toast_always_review_off'
 }
 
 /** PATCH /api/rules/[id] with always_review; resolves true when it saved. */
@@ -196,7 +202,7 @@ export default function RulesList() {
         toast({ title: t('toast_failed'), description: getErrorMessage(saved.body, { statusCode: saved.status }), variant: 'destructive' })
         return
       }
-      toast({ title: alwaysReview ? t('toast_always_review_on') : t('toast_always_review_off') })
+      toast({ title: t(alwaysReviewToastKey(rule, alwaysReview)) })
       await mutate()
     } finally {
       setBusyId(null)
