@@ -4068,6 +4068,28 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Fakturan kunde inte hittas.',
     message_en: 'Invoice not found.',
   },
+  // Skapa för fler kunder (lib/invoices/copy-to-customers.ts): the source
+  // is an invoice draft, and its rows belong to no single buyer.
+  INVOICE_COPY_TO_CUSTOMERS_NOT_A_DRAFT: {
+    httpStatus: 409,
+    message_sv:
+      'Bara ett fakturautkast kan skapas för fler kunder. Kopiera fakturan till ett nytt utkast först.',
+    message_en: 'Only an invoice draft can be created for more customers. Copy the invoice to a new draft first.',
+  },
+  INVOICE_COPY_TO_CUSTOMERS_OTHER_VAT: {
+    httpStatus: 409,
+    message_sv:
+      'Kunden får en annan moms än utkastets kund, till exempel ett EU-företag med validerat momsnummer. Skapa den kundens faktura för sig.',
+    message_en:
+      "The customer gets a different VAT from the draft's customer, for example an EU business with a validated VAT number. Create that customer's invoice on its own.",
+  },
+  INVOICE_COPY_TO_CUSTOMERS_HAS_DEDUCTION: {
+    httpStatus: 409,
+    message_sv:
+      'Ett utkast med ROT, RUT eller grön teknik gäller en köpare och kan inte skapas för fler kunder. Skapa de fakturorna en i taget.',
+    message_en:
+      'A draft with ROT, RUT or green technology rows is for one buyer and cannot be created for more customers. Create those invoices one at a time.',
+  },
   // Files emailed with an invoice after its PDF (crm#1269,
   // lib/invoices/invoice-attachments.ts). They change only on a draft that
   // has never been emailed; afterwards they are part of what the customer
