@@ -90,6 +90,24 @@ async function jsonOf(response: Response) {
   return { status: response.status, body: await response.json() }
 }
 
+/** A shop feed's open row of an order, as the same-order rule reads it (lib/webshop-orders/same-order.ts). */
+function shopRow(orderNumber: string) {
+  return {
+    id: `woo-${orderNumber}`,
+    platform: 'woocommerce',
+    order_number: orderNumber,
+    row_type: 'order',
+    status: 'processing',
+    is_paid: true,
+    journal_entry_id: null,
+    manually_booked_at: null,
+    manually_voided: false,
+    invoice_id: null,
+    hidden_at: null,
+    legacy_transaction_id: null,
+  }
+}
+
 describe('POST /api/webshop-orders/kustom-settlement', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -253,7 +271,8 @@ describe('POST /api/webshop-orders/kustom-settlement', () => {
   })
 
   it('holds a sale the shop feed already has, and leaves its return out, so nothing is booked twice', async () => {
-    enqueue({ data: [{ order_number: 'REFA' }, { order_number: 'REFC' }] })
+    enqueue({ data: [shopRow('REFA'), shopRow('REFC')] }) // the shop feed's rows of the report's orders
+    enqueue({ data: [] }) // no Kustom row of them is stored yet
     const { status, body } = await jsonOf(await POST(makeFileRequest(REPORT), emptyParams))
     expect(status).toBe(200)
     const rows = upsertMock.mock.calls[0][3] as WebshopOrderUpsert[]
@@ -262,7 +281,8 @@ describe('POST /api/webshop-orders/kustom-settlement', () => {
   })
 
   it("reads a month's report: every payout's rows in one write, each payout stored, in file order", async () => {
-    enqueue({ data: [{ order_number: 'REFC' }] }) // the shop feed has the first payout's returned order
+    enqueue({ data: [shopRow('REFC')] }) // the shop feed has the first payout's returned order
+    enqueue({ data: [] }) // no Kustom row of it is stored yet
     const month = [
       'summary_total_sale_amount;summary_total_fee_amount;summary_total_return_amount;summary_total_settlement_amount;summary_total_tax_amount;summary_settlement_currency;summary_payout_date_start;summary_payout_date_end',
       '1250.00;12.50;300.00;934.37;3.13;SEK;2026-10-31T23:00:00.000Z;2026-11-30T22:59:59.999Z',
@@ -280,6 +300,9 @@ describe('POST /api/webshop-orders/kustom-settlement', () => {
     expect(findCalls('webshop_orders', 'in')).toEqual([
       ['platform', ['woocommerce', 'shopify', 'api']],
       ['order_number', ['REFA', 'REFC', 'REFD', 'REFE']],
+      // The Kustom rows of the orders the shop feed has: one booked keeps the order with Kustom.
+      ['platform', ['kustom']],
+      ['order_number', ['REFC']],
     ])
     expect(upsertMock).toHaveBeenCalledTimes(1)
     const rows = upsertMock.mock.calls[0][3] as WebshopOrderUpsert[]

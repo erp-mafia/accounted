@@ -11,7 +11,7 @@
  * refuses what the commit would and writes nothing, and the order link.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createTableMockSupabase, isIdempotencyClaim, makeJournalEntry, type TableMockResult } from '@/tests/helpers'
+import { createTableMockSupabase, isIdempotencyClaim, makeJournalEntry, type TableMockResolver, type TableMockResult } from '@/tests/helpers'
 
 // The same order from Kustom and from the shop's feed (#3810): the rule and
 // its reads are tested in lib/webshop-orders/__tests__/same-order.test.ts;
@@ -71,7 +71,7 @@ const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
 const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.fn>
 
 /** The per-table mock from tests/helpers, with its recorded calls on the client for the assertions. */
-function makeClient(byTable: Record<string, TableMockResult | TableMockResult[]>) {
+function makeClient(byTable: Record<string, TableMockResult | TableMockResult[] | TableMockResolver>) {
   const { supabase, calls } = createTableMockSupabase(byTable)
   return Object.assign(supabase, { calls })
 }
@@ -346,7 +346,7 @@ describe('POST /api/v1/companies/:companyId/webshop-orders/:orderId/book', () =>
     const kustomRow = order({ id: 'ffffffff-ffff-4fff-8fff-ffffffffffff', platform: 'kustom', journal_entry_id: JE_ID, manually_voided: false, hidden_at: null })
     const client = makeClient({
       company_members: MEMBER,
-      webshop_orders: (chain) => {
+      webshop_orders: (chain: Parameters<TableMockResolver>[0]): TableMockResult => {
         const platforms = chain.find((c) => c.method === 'in' && c.args[0] === 'platform')?.args[1] as string[] | undefined
         if (!platforms) return { data: order(), error: null }
         if (platforms.includes('kustom')) return { data: [kustomRow], error: null }
