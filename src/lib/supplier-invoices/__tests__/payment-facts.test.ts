@@ -168,6 +168,24 @@ describe('ingen betalning hittad: said only where the accounts were searched', (
     expect(await searched({})).toBe(true)
   })
 
+  it('stands until the oldest feed it read is no longer fresh', async () => {
+    const proofOf = async (connections: Row[]) =>
+      (
+        await read(
+          {
+            supplier_invoices: [late()],
+            cash_accounts: [account('account-1'), account('account-2', { ledger_account: '1940', bank_connection_id: 'connection-2' })],
+            bank_connections: connections,
+            transactions: [bankRow('first'), bankRow('first-2', { cash_account_id: 'account-2' })],
+          },
+          ['a'],
+        )
+      ).get('a')!.proof
+    const proof = await proofOf([connection(), connection({ id: 'connection-2', last_synced_at: '2026-12-14T05:00:00Z' })])
+    expect(proof).toMatchObject({ searched_without_hit: true, searched_until: '2026-12-17' })
+    expect((await proofOf([connection()])).searched_until).toBeNull()
+  })
+
   it.each<[string, Record<string, Row[]>]>([
     ['no connected bank account', { cash_accounts: [account('account-1', { bank_connection_id: null })] }],
     ['an account no feed reads', { cash_accounts: [account('account-1'), account('account-2', { bank_connection_id: null })] }],
@@ -205,9 +223,12 @@ describe('ingen betalning hittad: said only where the accounts were searched', (
     const connections = [{ id: 'c', status: 'active', last_synced_at: '2026-12-15T05:00:00Z' }]
     const followed = { enabled: true, kind: 'bank', bank_connection_id: 'c' }
     const first = new Map([['a', '2026-01-01'], ['b', '2026-06-01']])
-    expect(accountsFollowedSince([{ id: 'a', ...followed }, { id: 'b', ...followed }], connections, first, TODAY)).toBe('2026-06-01')
+    expect(accountsFollowedSince([{ id: 'a', ...followed }, { id: 'b', ...followed }], connections, first, TODAY)).toEqual({
+      since: '2026-06-01',
+      freshUntil: '2026-12-18',
+    })
     expect(
-      accountsFollowedSince([{ id: 'a', ...followed }, { id: 'card', enabled: true, kind: 'card', bank_connection_id: null }], connections, first, TODAY),
+      accountsFollowedSince([{ id: 'a', ...followed }, { id: 'card', enabled: true, kind: 'card', bank_connection_id: null }], connections, first, TODAY)?.since,
     ).toBe('2026-01-01')
     expect(accountsFollowedSince([{ id: 'a', ...followed, enabled: false }], connections, first, TODAY)).toBeNull()
   })

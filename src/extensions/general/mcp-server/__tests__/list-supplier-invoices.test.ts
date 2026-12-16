@@ -4,7 +4,20 @@ import { tools } from '../server'
 import { readAttestHold } from '@/lib/supplier-invoices/attest-hold'
 
 // What the attest policy holds back from payment: nothing unless a test says so.
-vi.mock('@/lib/supplier-invoices/attest-hold', () => ({ readAttestHold: vi.fn(async () => () => false) }))
+// readAttestHoldOrUnread is the real one's shape: the strict read, null for every invoice when it fails.
+vi.mock('@/lib/supplier-invoices/attest-hold', () => {
+  const readAttestHold = vi.fn(async (..._args: unknown[]): Promise<(invoice: unknown) => boolean> => () => false)
+  return {
+    readAttestHold,
+    readAttestHoldOrUnread: async (...args: unknown[]) => {
+      try {
+        return await readAttestHold(...args)
+      } catch {
+        return () => null
+      }
+    },
+  }
+})
 
 beforeEach(() => {
   vi.mocked(readAttestHold).mockClear()
@@ -520,13 +533,46 @@ describe('gnubok_list_supplier_invoices: payment_state, in the words the app sho
     const result = (await tool().execute({}, COMPANY, USER, supabase as never)) as ListResult
 
     expect(Object.fromEntries(result.invoices.map((invoice) => [invoice.id, invoice.payment_state]))).toEqual({
-      'si-attest': { state: 'to_attest', date: null, text: 'Att attestera · förfaller 20 jan 2099' },
-      'si-to-pay': { state: 'to_pay', date: null, text: 'Att betala · förfaller 21 jan 2099' },
-      'si-bank': { state: 'scheduled', date: '2099-01-22', text: 'Betalas 22 jan 2099 · skickad till banken' },
-      'si-paid': { state: 'paid', date: '2098-12-14', text: 'Betald 14 dec 2098 · från Företagskontot' },
+      'si-attest': { state: 'to_attest', date: null, text: 'Att attestera' },
+      'si-to-pay': { state: 'to_pay', date: null, text: 'Att betala' },
+      'si-bank': { state: 'scheduled', date: '2099-01-22', text: 'Betalas 22 jan 2099' },
+      'si-paid': { state: 'paid', date: '2098-12-14', text: 'Betald 14 dec 2098' },
     })
     // Read for the state alone.
     expect(result.invoices[3]).not.toHaveProperty('paid_at')
     expect(result.invoices[3]).not.toHaveProperty('payment_journal_entry_id')
+  })
+
+  it('says the chip words: a part-paid invoice past its due date is Förfallen with its date, the tick beside it', async () => {
+    const { supabase } = createRowsMockSupabase({
+      supplier_invoices: [
+        { ...invoiceRow({ id: 'si-part', status: 'partially_paid', due_date: '2020-03-10', remaining_amount: 1200 }), company_id: COMPANY },
+        { ...invoiceRow({ id: 'si-ticked', status: 'overdue', due_date: '2020-03-03', bank_entered_at: '2020-03-01T08:00:00Z' }), company_id: COMPANY },
+      ],
+    })
+
+    const result = (await tool().execute({}, COMPANY, USER, supabase as never)) as ListResult
+
+    expect(Object.fromEntries(result.invoices.map((invoice) => [invoice.id, invoice.payment_state]))).toEqual({
+      'si-part': { state: 'partially_paid', date: null, text: 'Förfallen 10 mars 2020' },
+      'si-ticked': { state: 'overdue', date: '2020-03-03', text: 'Förfallen 3 mars 2020 · I banken' },
+    })
+  })
+
+  it('tells no state where the attest policy could not be read: the stored status, never Att betala', async () => {
+    vi.mocked(readAttestHold).mockRejectedValue(new Error('statement timeout'))
+    const { supabase } = createRowsMockSupabase({
+      supplier_invoices: [
+        { ...invoiceRow({ id: 'si-open', status: 'registered', approved_at: null, due_date: '2099-01-20' }), company_id: COMPANY },
+        { ...invoiceRow({ id: 'si-paid', status: 'paid', remaining_amount: 0, paid_at: '2098-12-14T12:00:00Z' }), company_id: COMPANY },
+      ],
+    })
+
+    const result = (await tool().execute({}, COMPANY, USER, supabase as never)) as ListResult
+
+    expect(Object.fromEntries(result.invoices.map((invoice) => [invoice.id, invoice.payment_state]))).toEqual({
+      'si-open': { state: null, date: null, text: 'Registrerad' },
+      'si-paid': { state: 'paid', date: '2098-12-14', text: 'Betald 14 dec 2098' },
+    })
   })
 })

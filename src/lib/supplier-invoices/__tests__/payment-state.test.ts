@@ -7,6 +7,7 @@ import {
   SUPPLIER_INVOICE_PAYMENT_STATES,
   supplierInvoicePaymentState,
   supplierInvoicePaymentStateNeedsProof,
+  proofClaimHolds,
   supplierInvoicePaymentTone,
   type SupplierInvoicePaymentProof,
   type SupplierInvoicePaymentStateFacts,
@@ -56,6 +57,8 @@ const proof = (over: Partial<SupplierInvoicePaymentProof> = {}): SupplierInvoice
   bank_confirming: false,
   file_payment_day: null,
   searched_without_hit: false,
+  // The feeds the search read stay fresh past TODAY.
+  searched_until: '2026-12-18',
   ...over,
 })
 
@@ -140,6 +143,31 @@ describe('supplierInvoicePaymentState: what each invoice says', () => {
       { locale: 'sv', currency: 'SEK', today: TODAY },
     )
     expect(details).toEqual([{ text: '100 kvar' }, { text: 'förfallen sedan 3 dec', overdue: true }])
+  })
+})
+
+describe('supplierInvoicePaymentState: an unread input never reads as less to do', () => {
+  it('tells no state when the attest policy could not be read for an invoice it could hold', () => {
+    expect(stateOf(invoice({ waits_for_attest: null }))).toBeNull()
+    expect(stateOf(invoice({ waits_for_attest: null, status: 'overdue', due_date: '2026-12-03' }))).toBeNull()
+    // What the policy cannot change keeps its state.
+    expect(stateOf(invoice({ waits_for_attest: null, status: 'paid', remaining_amount: 0 })).code).toBe('paid')
+    expect(stateOf(invoice({ waits_for_attest: null, open_payment: order('accepted') })).code).toBe('scheduled')
+  })
+
+  it('tells no state for an unsettled invoice when what covers it could not be read', () => {
+    expect(stateOf(invoice({ open_payment_unread: true }))).toBeNull()
+    expect(stateOf(invoice({ open_payment_unread: true, status: 'overdue', due_date: '2026-12-03' }))).toBeNull()
+    expect(stateOf(invoice({ open_payment_unread: true, status: 'paid', remaining_amount: 0 })).code).toBe('paid')
+    expect(stateOf(invoice({ open_payment_unread: true, status: 'credited' })).code).toBe('credited')
+  })
+
+  it('drops "ingen betalning hittad" once the bank feeds the search read are no longer fresh', () => {
+    const late = invoice({ status: 'overdue', due_date: '2026-12-03' })
+    expect(stateOf(late, proof({ searched_without_hit: true, searched_until: '2026-12-16' })).no_payment_found).toBe(true)
+    expect(stateOf(late, proof({ searched_without_hit: true, searched_until: '2026-12-15' })).no_payment_found).toBe(false)
+    expect(stateOf(late, proof({ searched_without_hit: true, searched_until: null })).no_payment_found).toBe(false)
+    expect(proofClaimHolds(proof({ searched_without_hit: false, searched_until: '2026-12-30' }), TODAY)).toBe(false)
   })
 })
 

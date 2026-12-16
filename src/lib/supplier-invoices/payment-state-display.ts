@@ -55,8 +55,14 @@ export function supplierInvoicePaymentDisplay(
     overdue: state?.days_late != null,
     ...more,
   })
-  // A status this build does not know: its raw value.
-  if (!state) return shown(invoice.status, 'secondary')
+  // No state (a status this build does not know, or what decides it could
+  // not be read): the stored status as it always read, Förfallen in red; the
+  // raw value for a status nobody named.
+  if (!state) {
+    const stored = supplierInvoiceStatusDisplay(invoice.status, { attests: options.attests })
+    if (!stored) return shown(invoice.status, 'secondary')
+    return shown(t(stored.labelKey), invoice.status === 'overdue' ? 'destructive' : stored.chip)
+  }
 
   const due = state.due_date
   const dated = (key: string, date: string | null) => (date ? t(`${key}_date`, { date: day(date) }) : t(key))

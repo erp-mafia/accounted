@@ -25,7 +25,7 @@ import { isBankConfirming } from '@/lib/payments/orders/status'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import type { AttestInvoiceFacts } from './attest-policy'
-import { readAttestHold } from './attest-hold'
+import { readAttestHoldOrUnread } from './attest-hold'
 import { loadOpenPaymentInstructions } from './lifecycle-stages'
 import {
   supplierInvoicePaymentState,
@@ -57,6 +57,7 @@ export const NO_PAYMENT_PROOF: SupplierInvoicePaymentProof = Object.freeze({
   bank_confirming: false,
   file_payment_day: null,
   searched_without_hit: false,
+  searched_until: null,
 })
 
 /** The columns a state and its proof need, the attest rule's included. */
@@ -80,7 +81,7 @@ export async function loadSupplierInvoicePaymentFacts(
       supabase.from('supplier_invoices').select(FACT_COLUMNS).eq('company_id', companyId).in('id', slice),
     ),
     loadOpenPaymentInstructions(supabase, companyId, ids),
-    readAttestHold(supabase, companyId),
+    readAttestHoldOrUnread(supabase, companyId),
   ])
   if (error) throw error
 
@@ -193,7 +194,7 @@ export async function loadSupplierInvoicePaymentProof(
   const [payments, owed, searched, fileDays, confirming] = await Promise.all([
     safely('payments', new Map<string, { date: string; account: string | null }>(), () => readPayments(supabase, companyId, paid)),
     safely('expense claims', new Map<string, { payer: string | null }>(), () => readOwedClaims(supabase, companyId, paid)),
-    safely('bank search', new Set<string>(), () => readSearchedWithoutHit(supabase, companyId, pastDue, today)),
+    safely('bank search', new Map<string, string>(), () => readSearchedWithoutHit(supabase, companyId, pastDue, today)),
     safely('payment files', new Map<string, string>(), () => readFileDays(supabase, companyId, inFile)),
     safely('signings', new Set<string>(), () => readConfirming(supabase, companyId, inSigning)),
   ])
@@ -206,6 +207,7 @@ export async function loadSupplierInvoicePaymentProof(
       bank_confirming: confirming.has(id),
       file_payment_day: fileDays.get(id) ?? null,
       searched_without_hit: searched.has(id),
+      searched_until: searched.get(id) ?? null,
     })
   }
   return out
@@ -379,8 +381,9 @@ async function readConfirming(
 const FEED_FRESH_DAYS = 3
 
 /**
- * Since when the company's bank accounts have been followed without a gap, or
- * null when they are not all followed now: every enabled bank account has an
+ * Since when the company's bank accounts have been followed without a gap, and
+ * the last day that stays true without a new sync, or null when they are not
+ * all followed now: every enabled bank account has an
  * active connection that answered within FEED_FRESH_DAYS, and the period
  * starts at the first bank row of the account with the shortest history. An
  * account no feed reads may hold the payment, so one such account means
@@ -392,21 +395,28 @@ export function accountsFollowedSince(
   connections: ReadonlyArray<{ id: string; status: string; last_synced_at: string | null }>,
   firstRowOf: ReadonlyMap<string, string>,
   today: string,
-): string | null {
-  const live = new Set(
-    connections
-      .filter((c) => c.status === 'active' && c.last_synced_at !== null && todayIsoStockholm(new Date(c.last_synced_at)) >= addDaysIso(today, -FEED_FRESH_DAYS))
-      .map((c) => c.id),
+): { since: string; freshUntil: string } | null {
+  // The day each live connection last synced.
+  const live = new Map(
+    connections.flatMap((c) => {
+      if (c.status !== 'active' || c.last_synced_at === null) return []
+      const synced = todayIsoStockholm(new Date(c.last_synced_at))
+      return synced >= addDaysIso(today, -FEED_FRESH_DAYS) ? [[c.id, synced] as const] : []
+    }),
   )
   const followed = accounts.filter((a) => a.enabled && (a.kind !== 'card' || a.bank_connection_id !== null))
   if (followed.length === 0) return null
   let since: string | null = null
+  let oldestSync: string | null = null
   for (const account of followed) {
     const first = firstRowOf.get(account.id)
-    if (!account.bank_connection_id || !live.has(account.bank_connection_id) || !first) return null
+    const synced = account.bank_connection_id ? live.get(account.bank_connection_id) : undefined
+    if (!synced || !first) return null
     if (since === null || first > since) since = first
+    if (oldestSync === null || synced < oldestSync) oldestSync = synced
   }
-  return since
+  // The search stands while every feed it read is still fresh.
+  return since && oldestSync ? { since, freshUntil: addDaysIso(oldestSync, FEED_FRESH_DAYS) } : null
 }
 
 /**
@@ -416,16 +426,16 @@ export function accountsFollowedSince(
  * then is for what is left of it. The last is not a match, only what keeps
  * "ingen betalning hittad" from being said beside a row that may be it. An
  * invoice in another currency is left out: what its payment took in kronor is
- * not known.
+ * not known. Each with the last day the search stands (accountsFollowedSince).
  */
 async function readSearchedWithoutHit(
   supabase: SupabaseClient,
   companyId: string,
   invoices: readonly PaymentProofInvoice[],
   today: string,
-): Promise<Set<string>> {
+): Promise<Map<string, string>> {
   const candidates = invoices.filter((i) => isLedgerCurrency(i.currency))
-  if (candidates.length === 0) return new Set()
+  if (candidates.length === 0) return new Map()
   const [accounts, { data: connections, error: connectionError }] = await Promise.all([
     readAccounts(supabase, companyId),
     supabase.from('bank_connections').select('id, status, last_synced_at').eq('company_id', companyId),
@@ -445,14 +455,14 @@ async function readSearchedWithoutHit(
       return [account.id, (data as Array<{ date: string }> | null)?.[0]?.date ?? null] as const
     }),
   )
-  const since = accountsFollowedSince(
+  const followed = accountsFollowedSince(
     accounts,
     (connections ?? []) as Array<{ id: string; status: string; last_synced_at: string | null }>,
     new Map(firstRows.flatMap(([id, date]) => (date ? [[id, date] as const] : []))),
     today,
   )
-  const covered = since === null ? [] : candidates.filter((i) => since <= i.invoice_date)
-  if (covered.length === 0) return new Set()
+  const covered = followed === null ? [] : candidates.filter((i) => followed.since <= i.invoice_date)
+  if (followed === null || covered.length === 0) return new Map()
 
   // What the payment may have been: what is left, and that amount in whole kronor.
   const outgoingOf = (i: PaymentProofInvoice): number[] => {
@@ -482,13 +492,13 @@ async function readSearchedWithoutHit(
   if (proposed.error) throw proposed.error
   if (sameAmount.error) throw sameAmount.error
   const proposedIds = new Set(proposed.data.map((r) => r.potential_supplier_invoice_id))
-  return new Set(
+  return new Map(
     covered
       .filter((i) => {
         if (proposedIds.has(i.id)) return false
         const amounts = outgoingOf(i)
         return !sameAmount.data.some((row) => row.date >= i.invoice_date && amounts.includes(roundOre(Number(row.amount))))
       })
-      .map((i) => i.id),
+      .map((i) => [i.id, followed.freshUntil] as const),
   )
 }

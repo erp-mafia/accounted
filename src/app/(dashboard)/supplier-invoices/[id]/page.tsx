@@ -254,7 +254,7 @@ export default function SupplierInvoiceDetailPage() {
   // The invoice's place on the flow (UI v2 PR 6), derived server-side.
   const routeParams = useParams()
   const invoiceIdParam = typeof routeParams.id === 'string' ? routeParams.id : ''
-  const { data: lifecycle, mutate: mutateLifecycle, isLoading: lifecycleLoading } = useSWR<InvoiceLifecycle | null>(
+  const { data: lifecycle, error: lifecycleError, mutate: mutateLifecycle, isLoading: lifecycleLoading } = useSWR<InvoiceLifecycle | null>(
     invoiceIdParam ? `/api/supplier-invoices/lifecycle?ids=${invoiceIdParam}` : null,
     async (url: string) => {
       const res = await fetch(url)
@@ -907,7 +907,14 @@ export default function SupplierInvoiceDetailPage() {
   // (lib/supplier-invoices/payment-state.ts). Undefined until what covers an
   // open invoice is read: "Att betala" must not flash over a payment on its way.
   const waitsForAttest = (invoice as SupplierInvoice & { waits_for_attest?: boolean | null }).waits_for_attest
-  const stateFacts = { ...invoice, open_payment: lifecycle ?? null, waits_for_attest: waitsForAttest }
+  // A failed lifecycle read (null, or an error) says nothing of what covers
+  // it: the state is then not told, and the header shows the stored status.
+  const stateFacts = {
+    ...invoice,
+    open_payment: lifecycle ?? null,
+    open_payment_unread: !lifecycleLoading && (lifecycle == null || lifecycleError !== undefined),
+    waits_for_attest: waitsForAttest,
+  }
   const paymentState =
     lifecycleLoading && !SETTLED_SUPPLIER_INVOICE_STATUSES.has(invoice.status)
       ? undefined

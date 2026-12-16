@@ -242,7 +242,7 @@ import { invoiceTotalSek, type AttestInvoiceFacts } from '@/lib/supplier-invoice
 import { inboxStatedPaymentDetails, planSupplierPaymentBackfill, type SupplierPaymentColumns } from '@/lib/supplier-invoices/payment-details-backfill'
 import { loadOpenPaymentInstructions } from '@/lib/supplier-invoices/lifecycle-stages'
 import { releasedForRegistration } from '@/lib/supplier-invoices/released-underlag'
-import { readAttestHold, type AttestHold } from '@/lib/supplier-invoices/attest-hold'
+import { readAttestHold, readAttestHoldOrUnread, type AttestHold, type AttestHoldOrUnread } from '@/lib/supplier-invoices/attest-hold'
 import { loadAttestPolicyOn } from '@/lib/supplier-invoices/attest-policy-read'
 import { balanceAccountLineWarning } from '@/lib/supplier-invoices/balance-account-lines'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/payments/batch-eligibility'
@@ -14903,15 +14903,16 @@ export const tools: McpTool[] = [
       // never reads it off status, due_date and open_payment by itself. The
       // attest hold is a display read here: to_pay above reads it strictly.
       const today = todayIsoStockholm()
-      const heldByAttest: AttestHold =
+      // A policy that cannot be read answers null: the state is then not told (payment-state.ts).
+      const heldByAttest: AttestHoldOrUnread =
         attestHoldRead ??
-        (rows.some((row) => !SETTLED_SUPPLIER_INVOICE_STATUSES.has(row.status)) ? await readAttestHold(supabase, companyId) : () => false)
+        (rows.some((row) => !SETTLED_SUPPLIER_INVOICE_STATUSES.has(row.status)) ? await readAttestHoldOrUnread(supabase, companyId) : () => false)
       const stateFacts = rows.map((row) => ({
         ...(row as unknown as PaymentProofInvoice),
         open_payment: openPayments.get(row.id as string) ?? null,
-        waits_for_attest:
-          !SETTLED_SUPPLIER_INVOICE_STATUSES.has(row.status) &&
-          heldByAttest(row as unknown as AttestInvoiceFacts & { approved_at: string | null }),
+        waits_for_attest: SETTLED_SUPPLIER_INVOICE_STATUSES.has(row.status)
+          ? false
+          : heldByAttest(row as unknown as AttestInvoiceFacts & { approved_at: string | null }),
       }))
       const [proofs, answerState] = await Promise.all([
         loadSupplierInvoicePaymentProof(supabase, companyId, stateFacts, today),
@@ -14920,7 +14921,7 @@ export const tools: McpTool[] = [
       const paymentStates = new Map(
         stateFacts.map((facts) => [
           facts.id,
-          answerState(supplierInvoicePaymentState(facts, { today, proof: proofs.get(facts.id) ?? NO_PAYMENT_PROOF }), facts.currency),
+          answerState(facts, supplierInvoicePaymentState(facts, { today, proof: proofs.get(facts.id) ?? NO_PAYMENT_PROOF })),
         ]),
       )
       const invoices = rows.map((row) => {

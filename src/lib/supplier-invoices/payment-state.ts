@@ -89,6 +89,17 @@ export interface SupplierInvoicePaymentProof {
   file_payment_day: string | null
   /** The connected bank accounts were searched through the period and hold no payment of it. */
   searched_without_hit: boolean
+  /**
+   * The last day the search stands: the bank feeds it read were fresh, and
+   * stay so until the oldest of them is FEED_FRESH_DAYS past its last sync
+   * (payment-facts.ts). Past it the claim is not made (proofClaimHolds).
+   */
+  searched_until?: string | null
+}
+
+/** Whether "ingen betalning hittad" may still be said: the search found nothing and the feeds it read are still fresh. */
+export function proofClaimHolds(proof: SupplierInvoicePaymentProof | null | undefined, today: string = todayIsoStockholm()): boolean {
+  return proof?.searched_without_hit === true && !!proof.searched_until && proof.searched_until >= today
 }
 
 /** What the state is read off: the invoice, what covers it, and whether the attest holds it. */
@@ -101,7 +112,17 @@ export interface SupplierInvoicePaymentStateFacts {
   bank_entered_at?: string | null
   paid_at?: string | null
   open_payment?: OpenPaymentInstruction | null
-  /** The attest policy requires attest for it and it has not been given (paymentWaitsForAttest). */
+  /**
+   * What covers it could not be read (a failed lifecycle request): nothing is
+   * said about an unsettled invoice, so a payment on its way never reads as
+   * owed.
+   */
+  open_payment_unread?: boolean
+  /**
+   * The attest policy requires attest for it and it has not been given
+   * (paymentWaitsForAttest). Null: the policy could not be read, and an
+   * invoice it could hold is not called free to pay.
+   */
   waits_for_attest?: boolean | null
 }
 
@@ -145,9 +166,11 @@ function dayOf(value: string | null | undefined): string | null {
 }
 
 /**
- * The invoice's payment state (see the file header), or null for a status
- * this build does not know, so the caller can show the raw value. `today` is
- * todayIsoStockholm().
+ * The invoice's payment state (see the file header), or null when it cannot
+ * be told: a status this build does not know, or an unsettled invoice whose
+ * open payments or attest hold could not be read. The caller then shows the
+ * stored status. An unread input never yields a state that asks less of the
+ * person than the truth might. `today` is todayIsoStockholm().
  */
 export function supplierInvoicePaymentState(
   invoice: SupplierInvoicePaymentStateFacts,
@@ -171,6 +194,9 @@ export function supplierInvoicePaymentState(
     if (proof?.expense_owed) return state('paid_privately', { date, payer: proof.expense_owed.payer })
     return state('paid', { date, account: proof?.paid?.account ?? null })
   }
+
+  // Unread: what covers it decides every state below.
+  if (invoice.open_payment_unread) return null
 
   const late = isSupplierInvoiceOverdue(invoice, today) && dueDate ? daysPastDue(dueDate, today) : null
   const remaining = invoice.status === 'partially_paid' ? Number(invoice.remaining_amount ?? 0) : null
@@ -201,6 +227,8 @@ export function supplierInvoicePaymentState(
   }
 
   if (invoice.waits_for_attest && owed) return state('to_attest', { days_late: late, remaining })
+  // The policy could not be read: it may hold what follows.
+  if (invoice.waits_for_attest === null && owed) return null
 
   if (late !== null) {
     const channel: SupplierInvoicePaymentChannel | null = invoice.auto_debit
@@ -215,7 +243,7 @@ export function supplierInvoicePaymentState(
       date: dueDate,
       days_late: late,
       channel,
-      no_payment_found: proof?.searched_without_hit === true,
+      no_payment_found: proofClaimHolds(proof, today),
     })
   }
 

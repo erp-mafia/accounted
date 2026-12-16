@@ -1,14 +1,36 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { chunk } from '@/lib/utils'
 import type { SupplierInvoicePaymentFacts } from '@/lib/supplier-invoices/payment-facts'
+import { proofClaimHolds } from '@/lib/supplier-invoices/payment-state'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 
 /** Ids per request (the route's own ceiling). */
 const IDS_PER_REQUEST = 100
 
 type Facts = Readonly<Record<string, SupplierInvoicePaymentFacts>>
+
+/**
+ * Which of the wanted invoices to read: those not read yet, read at another
+ * version, or whose "ingen betalning hittad" was said from bank feeds that are
+ * no longer fresh (proofClaimHolds). The cache is keyed on the invoice and on
+ * the coverage its proof stood on.
+ */
+export function paymentFactsToRead(
+  wanted: ReadonlyArray<{ id: string; version?: string | null }>,
+  held: ReadonlyMap<string, string>,
+  facts: Facts,
+  today: string,
+): Array<{ id: string; version: string }> {
+  return wanted
+    .map((w) => ({ id: w.id, version: w.version ?? '' }))
+    .filter(({ id, version }) => {
+      const proof = facts[id]?.proof
+      return held.get(id) !== version || (proof?.searched_without_hit === true && !proofClaimHolds(proof, today))
+    })
+}
 
 /**
  * What the payment state of the supplier invoices on screen is read off, by
@@ -28,17 +50,17 @@ export function useSupplierInvoicePaymentFacts(
   { by = 'invoice' }: { by?: 'invoice' | 'verifikat' } = {},
 ): Facts {
   const companyId = useCompanyOptional()?.company?.id ?? null
-  const [facts, setFacts] = useState<Facts>({})
-  const held = useRef(new Map<string, string>())
-  const key = wanted.map((w) => `${w.id}@${w.version ?? ''}`).join(',')
+  // The facts, and the version each was read at.
+  const [read, setRead] = useState<{ facts: Facts; held: ReadonlyMap<string, string> }>(() => ({ facts: {}, held: new Map() }))
+  const facts = read.facts
+  const today = todayIsoStockholm()
+  // Changes when an invoice's version does, or when the coverage of a claim it holds runs out.
+  const toRead = paymentFactsToRead(wanted, read.held, facts, today)
+  const key = toRead.map((w) => `${w.id}@${w.version}`).join(',')
 
   useEffect(() => {
     if (!companyId || !key) return
-    const missing = key
-      .split(',')
-      .map((part) => part.split('@') as [string, string])
-      .filter(([id, version]) => held.current.get(id) !== version)
-    if (missing.length === 0) return
+    const missing = key.split(',').map((part) => part.split('@') as [string, string])
     let stopped = false
     void (async () => {
       for (const part of chunk(missing, IDS_PER_REQUEST)) {
@@ -48,8 +70,11 @@ export function useSupplierInvoicePaymentFacts(
           if (!res.ok || stopped) return
           const { data } = (await res.json()) as { data: Facts }
           if (stopped) return
-          for (const [id, version] of part) held.current.set(id, version)
-          setFacts((prev) => ({ ...prev, ...data }))
+          setRead((prev) => {
+            const held = new Map(prev.held)
+            for (const [id, version] of part) held.set(id, version)
+            return { facts: { ...prev.facts, ...data }, held }
+          })
         } catch {
           // Unread: each row keeps the state its own facts give, with less beside it.
           return

@@ -62,6 +62,19 @@ describe('supplierInvoicePaymentDisplay: one chip, a marker only where it adds a
     expect(supplierInvoicePaymentDisplay(t, signs, supplierInvoicePaymentState(signs, { today: TODAY }), { locale: 'sv', today: TODAY }).toPayments).toBe(true)
   })
 
+  it('shows the stored status, as it always read, when no state could be told', () => {
+    const unread = (facts: SupplierInvoicePaymentStateFacts) => {
+      const d = supplierInvoicePaymentDisplay(t, facts, null, { locale: 'sv', today: TODAY, attests: true })
+      return [d.label, d.chip].filter((x) => x !== null).join(' | ')
+    }
+    expect(unread(invoice({ status: 'registered', waits_for_attest: null }))).toBe('Registrerad | outline')
+    expect(unread(invoice({ status: 'approved', open_payment_unread: true }))).toBe('Attesterad')
+    expect(unread(invoice({ status: 'overdue', open_payment_unread: true }))).toBe('Förfallen | destructive')
+    // Never Att betala for an invoice whose attest or payments are unread.
+    expect(shows(invoice({ status: 'registered', waits_for_attest: null }))).not.toContain('Att betala')
+    expect(shows(invoice({ open_payment_unread: true }))).not.toContain('Att betala')
+  })
+
   it('shows the raw value of a status this build does not know', () => {
     expect(supplierInvoicePaymentDisplay(t, invoice({ status: 'new_status' }), null, { locale: 'sv', today: TODAY }).label).toBe('new_status')
   })
