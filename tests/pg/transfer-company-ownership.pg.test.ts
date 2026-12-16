@@ -58,14 +58,16 @@ describe('transfer_company_ownership hands the company over', () => {
 
   it('frees the old owner to erase their account, which an owned company blocks', async () => {
     const { companyId, owner, admin } = await seedOwnerAndAdmin()
-    const owned = `SELECT count(*)::int AS n FROM public.company_members cm
-                     JOIN public.companies c ON c.id = cm.company_id
-                    WHERE cm.user_id = $1 AND cm.role = 'owner' AND c.archived_at IS NULL`
-    expect((await getPool().query<{ n: number }>(owned, [owner])).rows[0]!.n).toBe(1)
+    // The real erasure, on the owner's own session. withUserContext rolls the
+    // transaction back, so a successful erasure leaves nothing behind.
+    const erase = () =>
+      withUserContext(owner, (c) => c.query('SELECT public.anonymize_user_account($1)', [owner]))
+
+    await expect(erase()).rejects.toMatchObject({ code: 'P0001' })
 
     await transfer(companyId, owner, await memberId(companyId, admin))
 
-    expect((await getPool().query<{ n: number }>(owned, [owner])).rows[0]!.n).toBe(0)
+    await expect(erase()).resolves.toBeDefined()
   })
 })
 
