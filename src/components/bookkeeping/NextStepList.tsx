@@ -61,9 +61,9 @@ const ReadyMatchesDialog = dynamic(() => import('./ReadyMatchesDialog').then((mo
 /** A group's heading, as Hem draws its groups: a 12px label over a hairline, the count beside it. */
 const BAND_CLASS = 'border-b-hairline px-2 pb-1.5 pt-4 text-left align-bottom text-xs font-medium text-muted-foreground'
 
-/** The table's columns: Datum, Vad, Betalning (when shown), Underlag, Belopp, the row's clear action, the chevron. */
+/** The table's columns: Datum, Vad, Betalning (when shown), Underlag, Belopp, the chevron. */
 function columnCount(showPayment: boolean): number {
-  return showPayment ? 7 : 6
+  return showPayment ? 6 : 5
 }
 
 /**
@@ -372,6 +372,8 @@ export function NextStepList({ inkorgV2Enabled, questionsEnabled }: { inkorgV2En
                 {suggestionLabel(toBookRow.suggestion)}
               </Badge>
             )}
+            {/* The row's way off the list, at the end of its name on hover; on a phone it is where the row opens. */}
+            <span className="-my-1 ml-auto hidden shrink-0 sm:inline-flex">{clearOf(row)}</span>
           </div>
         </td>
         {showPayment && (
@@ -411,7 +413,6 @@ export function NextStepList({ inkorgV2Enabled, questionsEnabled }: { inkorgV2En
         >
           {toBookAmountLabel(row.figure)}
         </td>
-        <td className={cn(TD_CLASS, 'hidden w-px whitespace-nowrap py-2 text-right sm:table-cell')}>{clearOf(row)}</td>
         <td className={cn(TD_CLASS, 'text-muted-foreground')} aria-hidden="true">
           <ChevronRightIcon className="h-4 w-4" />
         </td>
@@ -444,7 +445,6 @@ export function NextStepList({ inkorgV2Enabled, questionsEnabled }: { inkorgV2En
                 {showPayment && <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{tList('col_payment')}</th>}
                 <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{tList('col_underlag')}</th>
                 <th className={cn(TH_CLASS, 'text-right')}>{tList('col_amount')}</th>
-                <th className={cn(TH_CLASS, 'hidden sm:table-cell')} aria-hidden="true" />
                 <th className={cn(TH_CLASS, 'w-8')} aria-hidden="true" />
               </tr>
             </thead>
