@@ -40,6 +40,7 @@ import {
   invoiceNeedsAttest,
   invoiceTotalSek,
   latestRejection,
+  peopleNamedBy,
   ruleOnApproval,
   sameIdSet,
   ruleOnRejection,
@@ -937,28 +938,47 @@ export async function saveAttestPolicy(
   input: AttestPolicyInput,
   options: { dryRun?: boolean; writer?: SupabaseClient } = {},
 ): Promise<OperationOutcome<AttestPolicy>> {
-  const attesters = [...new Set(input.attesters)]
-  if (input.enabled && attesters.length === 0) {
-    return { ok: false, code: 'ATTEST_POLICY_NO_ATTESTERS' }
-  }
-  const preAttesters = input.pre_attesters ? [...new Set(input.pre_attesters)] : null
-  const projectAttesters = projectAttestersOf(input.project_attesters)
-  const codes = Object.keys(projectAttesters ?? {})
+  const givenAttesters = [...new Set(input.attesters)]
+  const givenPreAttesters = input.pre_attesters ? [...new Set(input.pre_attesters)] : null
+  const givenProjectAttesters = projectAttestersOf(input.project_attesters)
+  const codes = Object.keys(givenProjectAttesters ?? {})
   const supplierRules = supplierRulesOf(input.supplier_rules)
   const supplierIds = Object.keys(supplierRules ?? {})
-  const [members, projectValues, suppliers, current] = await Promise.all([
+  const [members, projectValues, suppliers, loaded] = await Promise.all([
     loadActiveAttestMembers(serviceWriter(options.writer), ctx.companyId),
     loadProjectValues(ctx.supabase, ctx.companyId, codes),
     loadAttestSuppliers(ctx.supabase, ctx.companyId, supplierIds),
-    input.two_step_from_sek === undefined || preAttesters || projectAttesters || supplierRules
+    input.two_step_from_sek === undefined || givenPreAttesters || givenProjectAttesters || supplierRules
       ? loadAttestPolicy(ctx.supabase, ctx.companyId)
       : null,
   ])
-  const named = [...attesters, ...(preAttesters ?? []), ...Object.values(projectAttesters ?? {}).flat()]
-  const outsiders = [...new Set(named.filter((id) => !members.has(id)))]
+  const named = [...givenAttesters, ...(givenPreAttesters ?? []), ...Object.values(givenProjectAttesters ?? {}).flat()]
+  const notMembers = [...new Set(named.filter((id) => !members.has(id)))]
+  // Someone who has left the company stays named in the saved policy, and the
+  // settings page lists only members, so nobody can untick them there. Whoever
+  // the saved policy already names is dropped (their attest has not counted
+  // since they left), so the policy read back can still be saved. Only
+  // someone it did not name is refused.
+  const current = loaded ?? (notMembers.length > 0 ? await loadAttestPolicy(ctx.supabase, ctx.companyId) : null)
+  const namedBefore = current ? peopleNamedBy(current) : new Set<string>()
+  const outsiders = notMembers.filter((id) => !namedBefore.has(id))
   if (outsiders.length > 0) {
     return { ok: false, code: 'ATTEST_POLICY_ATTESTER_NOT_MEMBER', details: { user_ids: outsiders } }
   }
+  const stays = (id: string) => !notMembers.includes(id)
+  const attesters = givenAttesters.filter(stays)
+  if (input.enabled && attesters.length === 0) {
+    return { ok: false, code: 'ATTEST_POLICY_NO_ATTESTERS' }
+  }
+  const preAttesters = givenPreAttesters?.filter(stays) ?? null
+  // A project nobody is left to förattest needs someone chosen in their place.
+  const orphaned = Object.values(givenProjectAttesters ?? {}).filter((ids) => !ids.some(stays))
+  if (orphaned.length > 0) {
+    return { ok: false, code: 'ATTEST_POLICY_ATTESTER_NOT_MEMBER', details: { user_ids: [...new Set(orphaned.flat())] } }
+  }
+  const projectAttesters = givenProjectAttesters
+    ? Object.fromEntries(Object.entries(givenProjectAttesters).map(([code, ids]) => [code, ids.filter(stays)]))
+    : null
   const known = new Set(projectValues.map((v) => v.code))
   const unknown = codes.filter((code) => !known.has(code))
   if (unknown.length > 0) return { ok: false, code: 'ATTEST_PROJECT_NOT_FOUND', details: { projects: unknown } }
@@ -980,9 +1000,13 @@ export async function saveAttestPolicy(
   if (input.enabled && twoStep !== null && attesters.length < 2) {
     return { ok: false, code: 'ATTEST_POLICY_TWO_STEP_NEEDS_TWO' }
   }
-  // One limit per person, the last one given.
+  // One limit per person, the last one given; none for someone dropped above.
   const limits = input.limits
-    ? [...new Map(input.limits.map((l) => [l.user_id, l.max_amount_sek === null ? null : roundOre(l.max_amount_sek)])).entries()].map(
+    ? [
+        ...new Map(
+          input.limits.filter((l) => stays(l.user_id)).map((l) => [l.user_id, l.max_amount_sek === null ? null : roundOre(l.max_amount_sek)]),
+        ).entries(),
+      ].map(
         ([user_id, max_amount_sek]) => ({ user_id, max_amount_sek }),
       )
     : null

@@ -249,6 +249,65 @@ describe('supplier-invoices.attest-policy.update', () => {
     expect(mock.findCall('rpc:save_company_attest_policy', 'rpc')?.[0]).toMatchObject({ p_enabled: false, p_supplier_rules: { [SUPPLIER_A]: 'always' } })
   })
 
+  describe('someone the saved policy names has left the company', () => {
+    const DAN = 'd3d3d3d3-3333-4333-8333-333333333333'
+    const EVE = 'e4e4e4e4-4444-4444-8444-444444444444'
+    // Dan was an attester, a förattestant and a project's förattestant; he is no longer a member.
+    const saved = { ...POLICY, attesters: [ANNA, BO, DAN], pre_attesters: [DAN], project_attesters: { P100: [BO, DAN] } }
+    const members = () => [{ data: { role: 'owner' } }, { data: [{ user_id: ANNA, role: 'owner' }, { user_id: BO, role: 'member' }] }]
+    const setup = (policy: Record<string, unknown> = saved) => {
+      const made = ctx({ company_members: members(), company_attest_policies: { data: policy }, profiles: { data: [] } })
+      made.mock.setTable('dimensions', { data: { id: 'dim-6' } })
+      made.mock.setTable('dimension_values', { data: [{ code: 'P100', name: 'Kv. Eken', is_active: true }] })
+      return made
+    }
+    // What the settings page sends back: the policy as read, his limit with it.
+    const asRead = {
+      ...input,
+      attesters: [ANNA, BO, DAN],
+      limits: [
+        { user_id: ANNA, max_amount_sek: null },
+        { user_id: DAN, max_amount_sek: 200000 },
+      ],
+      pre_attesters: [DAN],
+      project_attesters: [{ project: 'P100', attesters: [BO, DAN] }],
+    }
+
+    it('drops him wherever the save names him, with his limit, so the policy read back can still be saved', async () => {
+      const { mock, ctx: c } = setup()
+      expect(await supplierInvoicesAttestPolicyUpdate.run(c, asRead, { dryRun: false })).toMatchObject({ ok: true })
+      expect(mock.findCall('rpc:save_company_attest_policy', 'rpc')?.[0]).toMatchObject({
+        p_attesters: [ANNA, BO],
+        p_limits: [{ user_id: ANNA, max_amount_sek: null }],
+        p_pre_attesters: [],
+        p_project_attesters: { P100: [BO] },
+      })
+    })
+
+    it('still refuses someone who is no member and whom the saved policy never named', async () => {
+      const { mock, ctx: c } = setup()
+      expect(await supplierInvoicesAttestPolicyUpdate.run(c, { ...asRead, attesters: [ANNA, BO, DAN, EVE] }, { dryRun: false })).toMatchObject({
+        ok: false,
+        code: 'ATTEST_POLICY_ATTESTER_NOT_MEMBER',
+        details: { user_ids: [EVE] },
+      })
+      expect(mock.findCalls('rpc:save_company_attest_policy', 'rpc')).toEqual([])
+    })
+
+    it('refuses a policy that is on with nobody left to attest, and a project with nobody left to förattest', async () => {
+      const { mock, ctx: c } = setup({ ...saved, attesters: [DAN] })
+      expect(await supplierInvoicesAttestPolicyUpdate.run(c, { ...input, attesters: [DAN] }, { dryRun: false })).toMatchObject({
+        ok: false,
+        code: 'ATTEST_POLICY_NO_ATTESTERS',
+      })
+      mock.setTable('company_members', members())
+      expect(
+        await supplierInvoicesAttestPolicyUpdate.run(c, { ...input, project_attesters: [{ project: 'P100', attesters: [DAN] }] }, { dryRun: false }),
+      ).toMatchObject({ ok: false, code: 'ATTEST_POLICY_ATTESTER_NOT_MEMBER', details: { user_ids: [DAN] } })
+      expect(mock.findCalls('rpc:save_company_attest_policy', 'rpc')).toEqual([])
+    })
+  })
+
   it('reads a supplier id in upper case as the same supplier', async () => {
     const { mock, ctx: c } = ctx({
       company_members: [{ data: { role: 'owner' } }, { data: [{ user_id: ANNA, role: 'owner' }] }],
