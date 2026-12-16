@@ -28,6 +28,13 @@ vi.mock('@/lib/suggestion-log/record', async (importOriginal) => ({
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(mockSupabase),
 }))
+// The client the approval commits through, pinned to the door's company.
+// The same queue as the session in most tests here (the door's read, then
+// the commit's calls, in order); the company-switch test gives it its own.
+const pinned = vi.hoisted(() => ({ current: null as unknown }))
+vi.mock('@/lib/pending-operations/approval-client', () => ({
+  pinnedApprovalClient: () => pinned.current,
+}))
 vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
 
 vi.mock('@/lib/company/context', () => ({
@@ -91,6 +98,7 @@ describe('POST /api/pending-operations/:id/commit', () => {
     vi.clearAllMocks()
     eventBus.clear()
     reset()
+    pinned.current = mockSupabase
     mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } })
     mockCreateJournalEntry.mockResolvedValue({ id: 'je-1' })
   })
@@ -266,6 +274,44 @@ describe('POST /api/pending-operations/:id/commit', () => {
 
       expect(response.status).toBe(400)
       expect(mockSupabase.from).not.toHaveBeenCalled()
+    })
+
+    it('books in its own company when the active company is switched in another tab after the door', async () => {
+      // After a switch the session's policies hide this company's rows: every
+      // read and write through it answers no row, as the transaction read
+      // that refused an approval in production did ("Transaktionen kunde
+      // inte hittas"). The session's queue holds only the door's read.
+      const commitClient = createQueuedMockSupabase()
+      pinned.current = commitClient.supabase
+      const tx = makeTransaction({ id: 'tx-1', amount: -500, journal_entry_id: null })
+      enqueue({ data: pendingOp })                   // the door's read of the proposal, on the session
+      commitClient.enqueueMany([
+        { data: { id: 'op-1' } },                    // CAS claim
+        { data: tx },                                 // fetch transaction
+        { data: [] },                                 // the gate: no posted verifikat booked from the row
+        { data: makeCompanySettings() },              // fetch company settings
+        { data: [] },                                 // resolveSettlementAccount: no cash accounts -> 1930
+        { data: [{ id: 'fp-1' }] },                  // fiscal period check
+        { data: [{ id: 'tx-1' }], error: null },      // transaction CAS matched
+        { data: null, error: null },                  // upsert counterparty template
+        { data: null, error: null },                  // update pending op status
+      ])
+
+      const request = createMockRequest('/api/pending-operations/op-1/commit', { method: 'POST' })
+      const response = await POST(request, routeParams)
+      const { status, body } = await parseJsonResponse<{ data: { journal_entry_id: string } }>(response)
+
+      expect(status).toBe(200)
+      expect(body.data.journal_entry_id).toBe('je-1')
+      // The booking ran on the pinned client, in the door's company.
+      expect(mockCreateJournalEntry).toHaveBeenCalledTimes(1)
+      expect(mockCreateJournalEntry.mock.calls[0][0]).toBe(commitClient.supabase)
+      expect(mockCreateJournalEntry.mock.calls[0][1]).toBe('company-1')
+      expect(commitClient.findCalls('pending_operations', 'update').map(([p]) => (p as { status: string }).status))
+        .toEqual(['committing', 'committed'])
+      // Nothing after the door went through the session.
+      expect(findCalls('pending_operations', 'update')).toHaveLength(0)
+      expect(findCalls('transactions', 'select')).toHaveLength(0)
     })
 
     it('returns 409 when transaction already categorized', async () => {

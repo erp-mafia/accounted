@@ -10,7 +10,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueuedMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 
-const { supabase: session, enqueue, reset, findCalls } = createQueuedMockSupabase()
+const { supabase: session, enqueue, reset } = createQueuedMockSupabase()
+// The client the approval commits through, pinned to the door's company
+// (lib/pending-operations/approval-client.ts): the claim and the finalize.
+const pinned = createQueuedMockSupabase()
 const service = vi.hoisted(() => ({ current: null as unknown }))
 
 const requireAuthMock = vi.fn()
@@ -27,6 +30,9 @@ vi.mock('@/lib/auth/require-write', () => ({
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(),
   createServiceClient: vi.fn(() => service.current),
+}))
+vi.mock('@/lib/pending-operations/approval-client', () => ({
+  pinnedApprovalClient: () => pinned.supabase,
 }))
 
 import { POST } from '../route'
@@ -75,6 +81,7 @@ const OP = {
 beforeEach(() => {
   vi.clearAllMocks()
   reset()
+  pinned.reset()
   vi.stubEnv('GRANT_SUGGESTIONS', 'true')
   requireAuthMock.mockResolvedValue({ user: { id: OWNER_ID, email: 'anna@example.se' }, supabase: session, error: null })
 })
@@ -89,8 +96,8 @@ describe('POST /api/pending-operations/:id/commit for create_grant', () => {
     })
     service.current = svc.supabase
     enqueue({ data: OP }) // the route's read of the operation
-    enqueue({ data: { id: 'op-1', updated_at: '2026-10-16T10:00:00Z' } }) // the commit's claim
-    enqueue({ data: null }) // finalize
+    pinned.enqueue({ data: { id: 'op-1', updated_at: '2026-10-16T10:00:00Z' } }) // the commit's claim
+    pinned.enqueue({ data: null }) // finalize
 
     const res = await POST(new Request('http://localhost/api/pending-operations/op-1/commit', { method: 'POST' }), {
       params: Promise.resolve({ id: 'op-1' }),
@@ -103,7 +110,7 @@ describe('POST /api/pending-operations/:id/commit for create_grant', () => {
       p_actor_type: 'user',
       p_actor_label: 'anna@example.se',
     })
-    expect(findCalls('pending_operations', 'update').at(-1)?.[0]).toMatchObject({ status: 'committed' })
+    expect(pinned.findCalls('pending_operations', 'update').at(-1)?.[0]).toMatchObject({ status: 'committed' })
   })
 
   it('answers the switch being off with a coded refusal, and accepts nothing', async () => {
@@ -111,8 +118,8 @@ describe('POST /api/pending-operations/:id/commit for create_grant', () => {
     const svc = createTableMockSupabase({ 'rpc:create_company_grant': { data: { ok: true } } })
     service.current = svc.supabase
     enqueue({ data: OP })
-    enqueue({ data: { id: 'op-1', updated_at: '2026-10-16T10:00:00Z' } })
-    enqueue({ data: null })
+    pinned.enqueue({ data: { id: 'op-1', updated_at: '2026-10-16T10:00:00Z' } })
+    pinned.enqueue({ data: null })
 
     const res = await POST(new Request('http://localhost/api/pending-operations/op-1/commit', { method: 'POST' }), {
       params: Promise.resolve({ id: 'op-1' }),
