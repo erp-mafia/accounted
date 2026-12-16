@@ -314,19 +314,31 @@ export async function updateSupplier(
   }
   if (!data) return NOT_FOUND
   if (changed.includes('auto_debit')) {
-    let carry = supabase
-      .from('supplier_invoices')
-      .update({ auto_debit: update.auto_debit })
-      .eq('company_id', companyId)
-      .eq('supplier_id', supplierId)
-      .eq('is_credit_note', false)
-      .in('status', [...UNSETTLED_INVOICE_STATUSES])
-    if (skippedByMark.length > 0) carry = carry.not('id', 'in', `(${skippedByMark.join(',')})`)
-    const { error: invoicesError } = await carry
-    if (invoicesError) {
+    for (let attempt = 1; ; attempt += 1) {
+      let carry = supabase
+        .from('supplier_invoices')
+        .update({ auto_debit: update.auto_debit })
+        .eq('company_id', companyId)
+        .eq('supplier_id', supplierId)
+        .eq('is_credit_note', false)
+        .in('status', [...UNSETTLED_INVOICE_STATUSES])
+      if (skippedByMark.length > 0) carry = carry.not('id', 'in', `(${skippedByMark.join(',')})`)
+      const { error: invoicesError } = await carry
+      if (!invoicesError) break
       // A payment made after the read above: the database refuses the mark
-      // under that invoice's lock, and none of the open invoices takes it.
+      // under that invoice's lock, and the whole carry with it. The supplier
+      // is already saved, so the payments are read again once and the mark
+      // carried to the rest; a second refusal is answered as such.
       const carried = autoDebitRefusedByDatabase(invoicesError)
+      if (carried && attempt === 1) {
+        try {
+          skippedByMark = await invoicesTheMarkSkips(ctx, supplierId)
+        } catch (error) {
+          log.error('supplier auto_debit: open payments of the open invoices not read again', error as Error)
+          return { ok: false, code: 'SUPPLIER_UPDATE_FAILED', error }
+        }
+        continue
+      }
       if (carried) return { ok: false, code: 'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY', details: carried }
       log.error('supplier auto_debit not carried to open invoices', invoicesError)
       return { ok: false, code: 'SUPPLIER_UPDATE_FAILED', error: invoicesError }

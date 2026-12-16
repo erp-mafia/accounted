@@ -51,6 +51,13 @@
 --
 -- Nothing is booked and no row is changed by this migration. Existing rows:
 -- the trigger fires only on a later change of the mark.
+--
+-- LOCKS: CREATE TRIGGER holds supplier_invoices against writes for a moment.
+-- lock_timeout caps the wait for that lock at 5 s: past it the migration
+-- fails and runs again, rather than queueing every invoice write behind a
+-- long transaction.
+
+SELECT set_config('lock_timeout', '5s', true);
 
 -- 1. The mark -------------------------------------------------------------------
 

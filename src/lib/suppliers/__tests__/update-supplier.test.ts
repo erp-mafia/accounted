@@ -233,18 +233,36 @@ describe('updateSupplier', () => {
       expect(findCall('supplier_invoices', 'update')).toBeUndefined()
     })
 
-    it('a payment made after the read is refused the mark by the database, and said so', async () => {
+    const REFUSAL = {
+      code: '23514',
+      message: 'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY',
+      details: JSON.stringify({ reason: 'bank_payment', payment_order_id: 'po-2', supplier_invoice_id: 'si-free' }),
+    }
+
+    it('a payment made after the read: the payments are read again once, and the rest take the mark', async () => {
       enqueue({ data: STORED })
       enqueue({ data: [] })
       enqueue({ data: { ...STORED, auto_debit: true } })
-      enqueue({
-        data: null,
-        error: {
-          code: '23514',
-          message: 'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY',
-          details: JSON.stringify({ reason: 'bank_payment', payment_order_id: 'po-2', supplier_invoice_id: 'si-free' }),
-        },
-      })
+      enqueue({ data: null, error: REFUSAL })
+      enqueue({ data: [OPEN[0]] })
+      enqueue({ data: [] })
+      enqueue({ data: [{ ...ORDER, id: 'po-2', supplier_invoice_id: 'si-free' }] })
+      enqueue({ data: null })
+
+      const outcome = await updateSupplier(ctx, SUPPLIER_ID, { auto_debit: true })
+
+      expect(outcome).toMatchObject({ ok: true, data: { auto_debit: true } })
+      expect(findCalls('supplier_invoices', 'update')).toEqual([[{ auto_debit: true }], [{ auto_debit: true }]])
+      expect(findCalls('supplier_invoices', 'not')).toEqual([['id', 'in', '(si-free)']])
+    })
+
+    it('refused again on the second try, it is said so', async () => {
+      enqueue({ data: STORED })
+      enqueue({ data: [] })
+      enqueue({ data: { ...STORED, auto_debit: true } })
+      enqueue({ data: null, error: REFUSAL })
+      enqueue({ data: [] })
+      enqueue({ data: null, error: REFUSAL })
 
       const outcome = await updateSupplier(ctx, SUPPLIER_ID, { auto_debit: true })
 
@@ -253,6 +271,7 @@ describe('updateSupplier', () => {
         code: 'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY',
         details: { reason: 'bank_payment', payment_order_id: 'po-2', supplier_invoice_id: 'si-free' },
       })
+      expect(findCalls('supplier_invoices', 'update')).toHaveLength(2)
     })
 
     it('turning it off reads no payment and is carried to every open invoice', async () => {
