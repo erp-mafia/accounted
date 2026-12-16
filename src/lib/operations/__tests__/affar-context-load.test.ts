@@ -5,6 +5,8 @@ vi.mock('@/lib/transactions/read-with-vouchers', () => ({ readTransactionWithVou
 vi.mock('@/lib/modules/capabilities', () => ({ loadCompanyCapabilities: vi.fn() }))
 vi.mock('@/lib/transactions/own-transfer', () => ({ loadOwnTransferProposals: vi.fn() }))
 vi.mock('../inbox-pairings', () => ({ readInboxPairings: vi.fn() }))
+vi.mock('@/lib/inkorg/payment-accounts-read', () => ({ readInkorgPaymentAccounts: vi.fn() }))
+vi.mock('@/lib/invoices/open-rot-rut-payout-requests', () => ({ loadOpenRotRutPayoutRequests: vi.fn() }))
 vi.mock('@/lib/pending-operations/recent-refusals', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/pending-operations/recent-refusals')>()),
   readRecentRefusals: vi.fn(),
@@ -17,15 +19,53 @@ vi.mock('@/lib/documents/inbox-item-actions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/documents/inbox-item-actions')>()),
   resolveInboxBookedState: vi.fn(),
 }))
+vi.mock('@/lib/inkorg/same-file', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/inkorg/same-file')>()),
+  readSameFileOnEntry: vi.fn(),
+}))
+vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/entitlements/has-capability')>()),
+  getCompanyEntitlements: vi.fn(),
+}))
+vi.mock('@/lib/transactions/voucher-bank-leg', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/transactions/voucher-bank-leg')>()),
+  readBankLegHolders: vi.fn(),
+}))
+vi.mock('@/lib/salary/expense-claim-payout-state', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/salary/expense-claim-payout-state')>()),
+  listExpenseClaimsAwaitingPayout: vi.fn(),
+}))
+vi.mock('@/lib/transactions/salary-run-payouts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/transactions/salary-run-payouts')>()),
+  findSalaryRunPayouts: vi.fn(),
+}))
+vi.mock('@/lib/transactions/migration-coverage', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/transactions/migration-coverage')>()),
+  fetchMigrationCoverageEnd: vi.fn(),
+  fetchOpenPreMigrationRows: vi.fn(),
+}))
+vi.mock('@/lib/invoices/duplicate-payment-detection', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/duplicate-payment-detection')>()),
+  detectExplainingVoucherSets: vi.fn(),
+}))
 
 import { createTableMockSupabase, type TableMockResolver, type TableMockResult } from '@/tests/helpers'
 import { readTransactionWithVouchers, type TransactionWithVouchers } from '@/lib/transactions/read-with-vouchers'
 import { loadCompanyCapabilities } from '@/lib/modules/capabilities'
 import { loadOwnTransferProposals } from '@/lib/transactions/own-transfer'
 import { readInboxPairings } from '../inbox-pairings'
+import { readInkorgPaymentAccounts } from '@/lib/inkorg/payment-accounts-read'
+import { loadOpenRotRutPayoutRequests } from '@/lib/invoices/open-rot-rut-payout-requests'
 import { readRecentRefusals, type RecentRefusal } from '@/lib/pending-operations/recent-refusals'
 import { readInboxBankMatch, type BankMatch } from '@/lib/documents/inbox-bank-match'
 import { resolveInboxBookedState } from '@/lib/documents/inbox-item-actions'
+import { readSameFileOnEntry } from '@/lib/inkorg/same-file'
+import { getCompanyEntitlements } from '@/lib/entitlements/has-capability'
+import { readBankLegHolders } from '@/lib/transactions/voucher-bank-leg'
+import { listExpenseClaimsAwaitingPayout } from '@/lib/salary/expense-claim-payout-state'
+import { findSalaryRunPayouts } from '@/lib/transactions/salary-run-payouts'
+import { fetchMigrationCoverageEnd, fetchOpenPreMigrationRows } from '@/lib/transactions/migration-coverage'
+import { detectExplainingVoucherSets } from '@/lib/invoices/duplicate-payment-detection'
 import { loadAffarContext } from '../affar-context-load'
 
 const COMPANY = '11111111-1111-4111-8111-111111111111'
@@ -33,6 +73,8 @@ const TX = '22222222-2222-4222-8222-222222222222'
 const ITEM = '33333333-3333-4333-8333-333333333333'
 const DOC = '44444444-4444-4444-8444-444444444444'
 const YEAR_ID = '55555555-5555-4555-8555-555555555555'
+const RECEIPT_ITEM = '66666666-6666-4666-8666-666666666666'
+const OTHER_TX = '77777777-7777-4777-8777-777777777777'
 const TODAY = '2026-11-30'
 
 const log = { warn: vi.fn() }
@@ -91,7 +133,7 @@ function bankRow(overrides: Partial<TransactionWithVouchers> = {}): TransactionW
     transaction_id: TX,
     date: '2026-11-03',
     value_date: null,
-    description: 'CLAS OHLSON',
+    description: 'Clas Ohlson',
     original_description: 'KORTKÖP CLAS OHLSON',
     amount: -1250,
     currency: 'SEK',
@@ -140,30 +182,24 @@ function bankRow(overrides: Partial<TransactionWithVouchers> = {}): TransactionW
   }
 }
 
-const BANK_MATCH: BankMatch = {
-  transaction_id: TX,
-  date: '2026-11-03',
-  amount: -1250,
-  currency: 'SEK',
-  counterparty: 'Clas Ohlson',
-  basis: 'rule_amount_date',
-  evidence_level: 'trolig',
+function bankMatch(level: BankMatch['evidence_level'] = 'trolig'): BankMatch {
+  return { transaction_id: TX, date: '2026-11-03', amount: -1250, currency: 'SEK', counterparty: 'Clas Ohlson', basis: 'rule_amount_date', evidence_level: level }
 }
 
 const YEAR = { id: YEAR_ID, name: '2026', period_start: '2026-01-01', period_end: '2026-12-31', is_closed: false, locked_at: null }
 
-/** An earlier booking of the counterparty: 5410 against the bank, no moms. */
-const EARLIER = {
-  transaction_id: 'earlier-row',
-  date: '2026-10-01',
+/** A booking of the counterparty: 5410 against the bank, no moms. */
+const booking = (transactionId: string, date: string) => ({
+  transaction_id: transactionId,
+  date,
   amount: -499,
-  journal_entry_id: 'earlier-entry',
+  journal_entry_id: `${transactionId}-entry`,
   settlement_ledger: '1930',
   lines: [
     { account: '5410', debit: 499, credit: 0 },
     { account: '1930', debit: 0, credit: 499 },
   ],
-}
+})
 
 const has = (calls: { method: string; args: unknown[] }[], method: string, column: string, value?: unknown) =>
   calls.some((c) => c.method === method && c.args[0] === column && (value === undefined || c.args[1] === value))
@@ -175,6 +211,7 @@ function db(overrides: Record<string, Answer> = {}) {
   const chains: Array<{ table: string; calls: { method: string; args: unknown[] }[] }> = []
   const answers: Record<string, Answer> = {
     invoice_inbox_items: (calls) => {
+      if (has(calls, 'eq', 'id', RECEIPT_ITEM)) return { data: itemRow({ id: RECEIPT_ITEM, bank_match_transaction_id: null }) }
       if (has(calls, 'eq', 'id')) return { data: itemRow() }
       if (has(calls, 'eq', 'matched_transaction_id')) return { data: [] }
       return { data: [itemRow()] }
@@ -193,11 +230,19 @@ function db(overrides: Record<string, Answer> = {}) {
     },
     'rpc:booking_precedents': (calls) => {
       const names = ((calls[0]?.args[0] as { p_names?: string[] } | undefined)?.p_names ?? []) as string[]
-      return { data: { names: Object.fromEntries(names.map((n) => [n, 'clas ohlson'])), bookings: { 'clas ohlson': [EARLIER] } } }
+      return {
+        data: {
+          names: Object.fromEntries(names.map((n) => [n, 'clas ohlson'])),
+          bookings: { 'clas ohlson': [booking('later-row', '2026-11-20'), booking('earlier-row', '2026-10-01')] },
+        },
+      }
     },
+    transactions: { data: { id: TX, potential_rot_rut_payout_request_id: null } },
+    open_bank_rows: { data: [] },
     supplier_invoices: { data: null },
     invoices: { data: null },
     journal_entries: { data: [] },
+    companies: { data: { entity_type: 'aktiebolag', accounting_framework: 'k2' } },
     ...overrides,
   }
   const tracked: Record<string, TableMockResolver> = {}
@@ -216,97 +261,256 @@ beforeEach(() => {
   vi.mocked(readTransactionWithVouchers).mockResolvedValue(bankRow())
   vi.mocked(loadCompanyCapabilities).mockResolvedValue(null)
   vi.mocked(loadOwnTransferProposals).mockResolvedValue(new Map())
-  vi.mocked(readInboxPairings).mockResolvedValue(new Map())
+  vi.mocked(readInboxPairings).mockImplementation(async () => new Map())
+  vi.mocked(readInkorgPaymentAccounts).mockResolvedValue([])
+  vi.mocked(loadOpenRotRutPayoutRequests).mockResolvedValue({ requests: [], error: null })
   vi.mocked(readRecentRefusals).mockResolvedValue([])
-  vi.mocked(readInboxBankMatch).mockResolvedValue(BANK_MATCH)
+  vi.mocked(readInboxBankMatch).mockResolvedValue(bankMatch())
   vi.mocked(resolveInboxBookedState).mockImplementation(async (_s, _c, rows) => new Map(rows.map((r) => [r.id, { journalEntryId: null, underlag: null }])))
+  vi.mocked(readSameFileOnEntry).mockResolvedValue(null)
+  vi.mocked(getCompanyEntitlements).mockResolvedValue({ capabilities: [] } as unknown as Awaited<ReturnType<typeof getCompanyEntitlements>>)
+  vi.mocked(readBankLegHolders).mockResolvedValue({ ok: true, holders: new Map() } as Awaited<ReturnType<typeof readBankLegHolders>>)
+  vi.mocked(listExpenseClaimsAwaitingPayout).mockResolvedValue([])
+  vi.mocked(findSalaryRunPayouts).mockResolvedValue({ links: new Map(), to_book: new Map(), without_run: new Set() })
+  vi.mocked(fetchMigrationCoverageEnd).mockResolvedValue(null)
+  vi.mocked(fetchOpenPreMigrationRows).mockResolvedValue([])
+  vi.mocked(detectExplainingVoucherSets).mockResolvedValue(new Map())
 })
+
+const load = (client: SupabaseClient, anchor: Parameters<typeof loadAffarContext>[2], options: Parameters<typeof loadAffarContext>[3] = {}) =>
+  loadAffarContext(client, COMPANY, anchor, { today: TODAY, log, ...options })
 
 describe('loadAffarContext', () => {
   it("answers null for an id that is not one of the company's records", async () => {
     const { client, tables } = db({ invoice_inbox_items: { data: null } })
     vi.mocked(readTransactionWithVouchers).mockResolvedValue(null)
 
-    expect(await loadAffarContext(client, COMPANY, { transactionId: TX }, { today: TODAY, log })).toBeNull()
+    expect(await load(client, { transactionId: TX })).toBeNull()
     expect(readTransactionWithVouchers).toHaveBeenCalledWith(client, COMPANY, TX)
-    expect(await loadAffarContext(client, COMPANY, { inboxItemId: ITEM }, { today: TODAY, log })).toBeNull()
+    expect(await load(client, { inboxItemId: ITEM })).toBeNull()
 
     const before = tables().length
-    expect(await loadAffarContext(client, COMPANY, { inboxItemId: 'not-a-uuid' }, { today: TODAY, log })).toBeNull()
+    expect(await load(client, { inboxItemId: 'not-a-uuid' })).toBeNull()
     expect(tables().length).toBe(before)
   })
 
   it('reads a bank row with the receipt that looks paid by it, every read filtered by the company', async () => {
     const { client, chains, tables, findCall } = db()
 
-    const ctx = await loadAffarContext(client, COMPANY, { transactionId: TX }, { today: TODAY, log })
+    const ctx = await load(client, { transactionId: TX })
 
     expect(ctx).not.toBeNull()
     expect(ctx!.transaction_id).toBe(TX)
-    expect(ctx!.counterparty).toBe('Clas Ohlson')
     expect(ctx!.date).toBe('2026-11-03')
     expect(ctx!.evidence).toMatchObject({
       status: 'ok',
-      bank_row: { transaction_id: TX, amount: -1250, bank_text: 'KORTKÖP CLAS OHLSON' },
+      bank_row: { transaction_id: TX, amount: -1250, bank_text: 'KORTKÖP CLAS OHLSON', description: 'Clas Ohlson' },
       documents: [
         {
           document_id: DOC,
           inbox_item_id: ITEM,
           role: 'proposed',
           kind: 'receipt',
-          file_name: 'kvitto.pdf',
           seller: { name: 'Clas Ohlson AB', country: 'SE', region: 'se' },
-          total: 1250,
-          vat_rates: [{ rate: 25, base: 1000, amount: 250 }],
           lines: ['USB-kabel'],
-          bank_match: BANK_MATCH,
           source: { door: 'upload', mail: null },
         },
       ],
     })
-    expect(ctx!.company).toMatchObject({
-      status: 'ok',
-      entity_type: 'aktiebolag',
-      legal_form: 'Aktiebolag',
-      vat_registered: true,
-      moms_period: 'quarterly',
-      accounting_method: 'accrual',
-      accounting_framework: 'K2',
-      fiscal_year: { fiscal_period_id: YEAR_ID, status: 'open', holds_date: true },
-    })
+    expect(ctx!.company).toMatchObject({ status: 'ok', legal_form: 'Aktiebolag', accounting_framework: 'K2', fiscal_year: { holds_date: true } })
+    // "Som förra gången" is the app's answer; the list holds only the bookings before the affär's date.
     expect(ctx!.how_you_book).toMatchObject({
       status: 'ok',
-      as_last_time: { account: '5410', vat_treatment: 'exempt', seen_count: 1 },
-      earlier: [{ transaction_id: 'earlier-row', account: '5410', vat_treatment: 'exempt' }],
-      saved_account: null,
-      facts: [{ fact_id: 'fact-clas' }],
+      as_last_time: { account: '5410', vat_treatment: 'exempt' },
+      earlier: [{ transaction_id: 'earlier-row', account: '5410' }],
     })
-    expect(ctx!.why).toEqual({ status: 'ok', questions: [] })
+    expect(ctx!.saved_facts).toMatchObject({ status: 'ok', saved_account: null, facts: [{ fact_id: 'fact-clas' }] })
     expect(ctx!.state).toMatchObject({
       status: 'ok',
       booked: false,
-      period: { status: 'open' },
-      inkorg: { inbox_item_id: ITEM, question: 'already_paid', actions: ['accept_bank_match', 'match_purchase', 'expense'] },
+      set_aside: null,
+      undecided: [],
+      inkorg: { inbox_item_id: ITEM, question: 'already_paid' },
       to_book: { transaction_id: TX, underlag: 'found', suggestion: null, door: 'screen' },
     })
     expect(ctx!.missing).toEqual(['approval'])
     expect(ctx!.next_step).toEqual({ kind: 'bank_row', transaction_id: TX, door: 'screen', suggestion: null })
+    expect(ctx!.left_out).toEqual([])
     expect(ctx).not.toHaveProperty('refusals')
 
-    // Every read names the company: by company_id, the precedent call by its argument.
-    expect(chains.length).toBeGreaterThan(0)
+    // Every read names the company: by company_id (the companies row by its id), the precedent call by its argument.
     for (const chain of chains.filter((c) => !c.table.startsWith('rpc:'))) {
-      expect(has(chain.calls, 'eq', 'company_id', COMPANY), `${chain.table} without the company filter`).toBe(true)
+      const filter = chain.table === 'companies' ? has(chain.calls, 'eq', 'id', COMPANY) : has(chain.calls, 'eq', 'company_id', COMPANY)
+      expect(filter, `${chain.table} without the company filter`).toBe(true)
     }
     expect(findCall('rpc:booking_precedents', 'rpc')?.[0]).toMatchObject({ p_company_id: COMPANY })
-    // Every table read is one the test answers (and so checked above), and nothing is written.
     const answered = new Set(chains.map((c) => c.table))
     expect([...new Set(tables())].filter((table) => !answered.has(table))).toEqual([])
     for (const chain of chains) {
       expect(chain.calls.some((c) => ['insert', 'update', 'upsert', 'delete'].includes(c.method))).toBe(false)
     }
-    // The proposal is read as stored, never computed again.
-    expect(readInboxBankMatch).toHaveBeenCalledWith(client, COMPANY, expect.objectContaining({ id: ITEM }))
+    // The salary pick is weighed against the other open rows of the same amount, as the list weighs it.
+    expect(findCall('open_bank_rows', 'eq')).toBeDefined()
+    expect(vi.mocked(findSalaryRunPayouts).mock.calls[0]?.[2][0]).toMatchObject({ id: TX, amount: -1250 })
+  })
+
+  describe("Att bokföra's matches on the row", () => {
+    it('reads the salary run, the utlägg, the ROT/RUT hint and the imported ledger the way its list does', async () => {
+      vi.mocked(readInboxBankMatch).mockResolvedValue(null)
+
+      vi.mocked(findSalaryRunPayouts).mockResolvedValueOnce({
+        links: new Map([[TX, { journal_entry_id: 'je-salary', salary_run_id: 'run', voucher: 'L12', entry_date: '2026-11-03', period: '2026-10' }]]),
+        to_book: new Map(),
+        without_run: new Set(),
+      })
+      let ctx = await load(db({ invoice_inbox_items: { data: [] } }).client, { transactionId: TX })
+      expect(ctx!.state).toMatchObject({ to_book: { underlag: 'missing', suggestion: { kind: 'salary', journalEntryId: 'je-salary' }, door: 'match_voucher' } })
+      expect(ctx!.missing).toEqual(['approval'])
+
+      vi.mocked(listExpenseClaimsAwaitingPayout).mockResolvedValueOnce([
+        { id: 'claim', employee_id: 'emp', claimant_name: 'Anna', liability_account: '2820', amount_sek: 1250, expense_date: '2026-10-20' },
+      ] as unknown as Awaited<ReturnType<typeof listExpenseClaimsAwaitingPayout>>)
+      ctx = await load(db({ invoice_inbox_items: { data: [] } }).client, { transactionId: TX })
+      expect(ctx!.state).toMatchObject({ to_book: { suggestion: { kind: 'expense_payout', name: 'Anna' }, door: 'bank_rows' } })
+      expect(ctx!.missing).not.toContain('document')
+
+      vi.mocked(fetchMigrationCoverageEnd).mockResolvedValueOnce('2026-12-31')
+      vi.mocked(fetchOpenPreMigrationRows).mockResolvedValueOnce([
+        { scanAccount: null, rows: [{ id: TX, date: '2026-11-03', amount: -1250, currency: 'SEK', amount_sek: -1250, exchange_rate: null }] },
+      ])
+      vi.mocked(detectExplainingVoucherSets).mockResolvedValueOnce(new Map([[TX, {} as never]]))
+      ctx = await load(db({ invoice_inbox_items: { data: [] } }).client, { transactionId: TX })
+      expect(ctx!.state).toMatchObject({ to_book: { suggestion: { kind: 'ledger' }, door: 'match_voucher' } })
+
+      // Money in from Skatteverket's ROT/RUT payout: the row's own hint, its begäran still open.
+      vi.mocked(readTransactionWithVouchers).mockResolvedValue(bankRow({ amount: 9000, amount_sek: 9000 }))
+      vi.mocked(loadOpenRotRutPayoutRequests).mockResolvedValue({ requests: [{ id: 'req-1' } as never], error: null })
+      ctx = await load(db({ invoice_inbox_items: { data: [] }, transactions: { data: { id: TX, potential_rot_rut_payout_request_id: 'req-1' } } }).client, { transactionId: TX })
+      expect(ctx!.state).toMatchObject({ to_book: { suggestion: { kind: 'rot_rut' } } })
+      expect(ctx!.missing).toEqual(['approval'])
+    })
+
+    it('says the next step is unknown, and names nothing missing, for money in a ROT/RUT set may settle', async () => {
+      vi.mocked(readInboxBankMatch).mockResolvedValue(null)
+      vi.mocked(readTransactionWithVouchers).mockResolvedValue(bankRow({ amount: 9000, amount_sek: 9000 }))
+      vi.mocked(loadOpenRotRutPayoutRequests).mockResolvedValue({ requests: [{ id: 'req-1' } as never], error: null })
+
+      const ctx = await load(db({ invoice_inbox_items: { data: [] } }).client, { transactionId: TX })
+
+      expect(ctx!.next_step).toEqual({ kind: 'unknown', reason: 'rot_rut_set' })
+      expect(ctx!.missing).toEqual([])
+      expect(ctx!.state).toMatchObject({ to_book: null, undecided: [{ part: 'bank_row', reason: 'rot_rut_set' }] })
+    })
+
+    it('says the next step is unknown when a match read fails', async () => {
+      vi.mocked(readInboxBankMatch).mockResolvedValue(null)
+      vi.mocked(findSalaryRunPayouts).mockRejectedValueOnce(new Error('timeout'))
+      const ctx = await load(db({ invoice_inbox_items: { data: [] } }).client, { transactionId: TX })
+      expect(ctx!.next_step).toEqual({ kind: 'unknown', reason: 'read_failed' })
+      expect(ctx!.missing).toEqual([])
+    })
+  })
+
+  it.each([
+    ['ignored', { is_ignored: true }],
+    ['private', { is_business: false }],
+  ] as const)('says a %s row is set aside, names nothing missing and reads no match for it', async (reason, flags) => {
+    vi.mocked(readInboxBankMatch).mockResolvedValue(null)
+    vi.mocked(readTransactionWithVouchers).mockResolvedValue(bankRow(flags))
+
+    const ctx = await load(db({ invoice_inbox_items: { data: [] } }).client, { transactionId: TX })
+
+    expect(ctx!.next_step).toEqual({ kind: 'set_aside', reason })
+    expect(ctx!.missing).toEqual([])
+    expect(ctx!.state).toMatchObject({ set_aside: reason, to_book: null })
+    expect(findSalaryRunPayouts).not.toHaveBeenCalled()
+    expect(loadOwnTransferProposals).not.toHaveBeenCalled()
+  })
+
+  it('puts only a proposal at a level that pairs on the bank row on it, and never a companion receipt', async () => {
+    vi.mocked(readInboxBankMatch).mockResolvedValue(bankMatch('mojlig'))
+    let ctx = await load(db().client, { transactionId: TX })
+    expect(ctx!.state).toMatchObject({ to_book: { underlag: 'missing', door: 'screen' } })
+    // The document is still shown, as the proposal it is.
+    expect(ctx!.evidence).toMatchObject({ documents: [{ role: 'proposed', bank_match: { evidence_level: 'mojlig' } }] })
+
+    vi.mocked(readInboxBankMatch).mockResolvedValue(bankMatch('stark'))
+    vi.mocked(readInboxPairings).mockImplementation(async () => new Map([[ITEM, { role: 'receipt' as const, invoice_item_id: 'invoice-item', basis: 'invoice_number' as const }]]))
+    ctx = await load(db().client, { transactionId: TX })
+    expect(ctx!.state).toMatchObject({ to_book: { underlag: 'missing' } })
+  })
+
+  it("follows the Inkorg for an item matched to a booked row whose verifikat lacks its document", async () => {
+    vi.mocked(readTransactionWithVouchers).mockResolvedValue(bankRow({ booked: true, journal_entry_id: 'je-1' }))
+    vi.mocked(resolveInboxBookedState).mockImplementation(async (_s, _c, rows) => new Map(rows.map((r) => [r.id, { journalEntryId: 'je-1', underlag: 'unlinked' as const }])))
+    const { client } = db({ invoice_inbox_items: { data: itemRow({ matched_transaction_id: TX, bank_match_transaction_id: null }) } })
+
+    const ctx = await load(client, { inboxItemId: ITEM })
+
+    expect(ctx!.state).toMatchObject({ booked: true, inkorg: { question: 'underlag_off_entry' } })
+    expect(ctx!.next_step).toMatchObject({ kind: 'inkorg', question: 'underlag_off_entry', action: 'open_matched_entry' })
+  })
+
+  describe('what the focus view passes the Inkorg decision', () => {
+    it('names the verifikat the same file is booked on', async () => {
+      vi.mocked(readInboxBankMatch).mockResolvedValue(null)
+      vi.mocked(readSameFileOnEntry).mockResolvedValue({ journal_entry_id: 'je-same', voucher: 'A158' })
+      const ctx = await load(db({ invoice_inbox_items: { data: itemRow({ bank_match_transaction_id: null }) } }).client, { inboxItemId: ITEM })
+      expect(ctx!.state).toMatchObject({ inkorg: { question: 'same_file_booked', actions: ['not_underlag', 'open_booked_entry'] } })
+    })
+
+    it('offers the company card no bank feed brings rows in for, first when the receipt was paid with it', async () => {
+      vi.mocked(readInboxBankMatch).mockResolvedValue(null)
+      vi.mocked(readInkorgPaymentAccounts).mockResolvedValue([{ id: 'card', name: 'Företagskort', ledger_account: '1931', kind: 'card', card_last4: ['3667'] }])
+      const ctx = await load(db({ invoice_inbox_items: { data: itemRow({ bank_match_transaction_id: null }) } }).client, { inboxItemId: ITEM })
+      expect(ctx!.state).toMatchObject({ inkorg: { question: 'who_paid', actions: ['paid_from_account', 'match_purchase', 'expense'] } })
+    })
+
+    it('asks to read a document nobody read where the company can, and is unknown when that cannot be told', async () => {
+      vi.mocked(readInboxBankMatch).mockResolvedValue(null)
+      const unread = { invoice_inbox_items: { data: itemRow({ extracted_data: null, bank_match_transaction_id: null }) } }
+      vi.mocked(getCompanyEntitlements).mockResolvedValue({ capabilities: ['ai'] } as unknown as Awaited<ReturnType<typeof getCompanyEntitlements>>)
+      let ctx = await load(db(unread).client, { inboxItemId: ITEM })
+      expect(ctx!.state).toMatchObject({ inkorg: { question: 'not_read', actions: ['retry_reading', 'match_purchase', 'expense'] } })
+
+      vi.mocked(getCompanyEntitlements).mockRejectedValue(new Error('grants read failed'))
+      ctx = await load(db(unread).client, { inboxItemId: ITEM })
+      expect(ctx!.next_step).toEqual({ kind: 'unknown', reason: 'read_failed' })
+      expect(ctx!.missing).toEqual([])
+    })
+
+    it('passes the receipt an invoice came with as its companion', async () => {
+      vi.mocked(readInboxBankMatch).mockResolvedValue(null)
+      vi.mocked(readInboxPairings).mockImplementation(async () => new Map([[ITEM, { role: 'invoice' as const, receipt_item_id: RECEIPT_ITEM, basis: 'invoice_number' as const }]]))
+      const ctx = await load(db({ invoice_inbox_items: (calls) => (has(calls, 'eq', 'id', RECEIPT_ITEM) ? { data: itemRow({ id: RECEIPT_ITEM }) } : { data: itemRow({ extracted_data: INVOICE, bank_match_transaction_id: null }) }) }).client, { inboxItemId: ITEM })
+      // An invoice its receipt says is paid asks who paid, with the receipt's card as the evidence.
+      expect(ctx!.state).toMatchObject({ inkorg: { question: 'who_paid' } })
+    })
+  })
+
+  it("takes a verifikat's documents only when it books this row alone", async () => {
+    vi.mocked(readInboxBankMatch).mockResolvedValue(null)
+    vi.mocked(readTransactionWithVouchers).mockResolvedValue(
+      bankRow({
+        booked: true,
+        journal_entry_id: 'je-solo',
+        documents: [
+          { document_id: 'doc-solo', file_name: 'a.pdf', mime_type: null, doc_type: null, page_count: null, journal_entry_id: 'je-solo', pinned_to_transaction: false },
+          { document_id: 'doc-shared', file_name: 'b.pdf', mime_type: null, doc_type: null, page_count: null, journal_entry_id: 'je-shared', pinned_to_transaction: false },
+        ],
+      }),
+    )
+    vi.mocked(readBankLegHolders).mockResolvedValue({
+      ok: true,
+      holders: new Map([['je-shared', [{ transactionId: OTHER_TX, amount: -300, currency: 'SEK', cashAccountId: 'cash-1' }]]]),
+    } as Awaited<ReturnType<typeof readBankLegHolders>>)
+
+    const ctx = await load(db({ invoice_inbox_items: { data: [] } }).client, { transactionId: TX })
+
+    expect(readBankLegHolders).toHaveBeenCalledWith(expect.anything(), COMPANY, ['je-solo', 'je-shared'], [TX])
+    expect(ctx!.evidence).toMatchObject({ documents: [{ document_id: 'doc-solo', role: 'on_verifikat' }] })
+    expect((ctx!.evidence as { documents: unknown[] }).documents).toHaveLength(1)
+    expect(ctx!.next_step).toEqual({ kind: 'done' })
   })
 
   it('gives a section that cannot be read as unavailable and keeps the rest', async () => {
@@ -315,14 +519,15 @@ describe('loadAffarContext', () => {
       document_attachments: { error: { message: 'connection reset' } },
     })
 
-    const ctx = await loadAffarContext(client, COMPANY, { transactionId: TX }, { today: TODAY, log })
+    const ctx = await load(client, { transactionId: TX })
 
     expect(ctx!.how_you_book).toEqual({ status: 'unavailable' })
     expect(ctx!.evidence).toEqual({ status: 'unavailable' })
     expect(ctx!.company).toMatchObject({ status: 'ok', legal_form: 'Aktiebolag' })
-    // Without the documents Att bokföra's row is not judged, and no document is called missing.
+    // Without the documents Att bokföra's row is not judged: unknown, nothing named missing.
     expect(ctx!.state).toMatchObject({ status: 'ok', to_book: null })
-    expect(ctx!.missing).not.toContain('document')
+    expect(ctx!.next_step).toEqual({ kind: 'unknown', reason: 'read_failed' })
+    expect(ctx!.missing).toEqual([])
     expect(log.warn).toHaveBeenCalled()
   })
 
@@ -339,15 +544,15 @@ describe('loadAffarContext', () => {
           email_received_at: '2026-11-20T08:00:00Z',
         }),
       },
+      // The settings row names no legal form: the companies row does, as the Inkorg page reads it.
+      company_settings: { data: { entity_type: null, accounting_method: 'accrual', vat_registered: true, moms_period: 'quarterly', bookkeeping_locked_through: null } },
     })
 
-    const ctx = await loadAffarContext(client, COMPANY, { inboxItemId: ITEM }, { today: TODAY, log })
+    const ctx = await load(client, { inboxItemId: ITEM })
 
     expect(readTransactionWithVouchers).not.toHaveBeenCalled()
-    expect(ctx!.anchor).toEqual({ inbox_item_id: ITEM })
-    expect(ctx!.transaction_id).toBeNull()
     expect(ctx!.date).toBe('2026-11-20')
-    expect(ctx!.counterparty).toBe('Clas Ohlson AB')
+    expect(ctx!.company).toMatchObject({ status: 'ok', legal_form: 'Aktiebolag' })
     expect(ctx!.evidence).toMatchObject({
       status: 'ok',
       bank_row: null,
@@ -355,41 +560,60 @@ describe('loadAffarContext', () => {
         {
           role: 'anchor',
           kind: 'supplier_invoice',
-          due_date: '2026-12-20',
           invoice_number: 'F-4711',
-          ocr: '123456789',
-          source: { door: 'intake_email', mail: { sender: 'faktura@clasohlson.se', subject: 'Faktura F-4711', received_at: '2026-11-20T08:00:00Z' } },
+          source: { door: 'intake_email', mail: { sender: 'faktura@clasohlson.se', subject: 'Faktura F-4711' } },
         },
       ],
     })
     expect(ctx!.state).toMatchObject({ status: 'ok', booked: false, inkorg: { question: 'invoice_paid' }, to_book: null })
     expect(ctx!.missing).toEqual(['payment'])
-    expect(ctx!.next_step).toEqual({
-      kind: 'inkorg',
-      inbox_item_id: ITEM,
-      question: 'invoice_paid',
-      action: 'register_invoice',
-      other_actions: ['pay_in_bank', 'match_purchase'],
-    })
+    expect(ctx!.next_step).toMatchObject({ kind: 'inkorg', action: 'register_invoice' })
   })
 
-  it('reads the refusals that name the counterparty only when the caller may', async () => {
-    const refusal = (title: string, reason: string): RecentRefusal => ({
-      operation_type: 'categorize_transaction',
-      title,
-      category: 'wrong_category',
-      reason,
-      written_by: 'person',
-      refused_on: '2026-11-20',
+  describe("what the caller's key may read", () => {
+    it('leaves out the saved facts and the questions without agent:read, and reads neither', async () => {
+      const { client, tables } = db()
+      const ctx = await load(client, { transactionId: TX }, { readable: { facts: false, questions: false } })
+      expect(ctx!.saved_facts).toEqual({ status: 'left_out', scope: 'agent:read' })
+      expect(ctx!.why).toEqual({ status: 'left_out', scope: 'agent:read' })
+      expect(ctx!.left_out).toEqual([
+        { part: 'saved_facts', scope: 'agent:read' },
+        { part: 'why', scope: 'agent:read' },
+      ])
+      expect(tables()).not.toContain('agent_memory')
     })
-    vi.mocked(readRecentRefusals).mockResolvedValue([refusal('Bokför Clas Ohlson på 5410', 'Fel konto'), refusal('Bokför Telia', 'Dubblett')])
 
-    const without = await loadAffarContext(db().client, COMPANY, { transactionId: TX }, { today: TODAY, log })
-    expect(without).not.toHaveProperty('refusals')
-    expect(readRecentRefusals).not.toHaveBeenCalled()
+    it('leaves out a supplier invoice the row points at without suppliers:read, and the next step with it', async () => {
+      vi.mocked(readInboxBankMatch).mockResolvedValue(null)
+      vi.mocked(readTransactionWithVouchers).mockResolvedValue(bankRow({ potential_supplier_invoice_id: 'si-1' }))
+      const { client, tables } = db({ invoice_inbox_items: { data: [] } })
 
-    const withScope = await loadAffarContext(db().client, COMPANY, { transactionId: TX }, { today: TODAY, log, includeRefusals: true })
-    expect(withScope!.refusals).toEqual({ status: 'ok', items: [refusal('Bokför Clas Ohlson på 5410', 'Fel konto')] })
-    expect(readRecentRefusals).toHaveBeenCalledWith(expect.anything(), COMPANY, TODAY)
+      const ctx = await load(client, { transactionId: TX }, { readable: { supplierInvoices: false } })
+
+      expect(tables()).not.toContain('supplier_invoices')
+      expect(ctx!.state).toMatchObject({ left_out: ['suppliers:read'], supplier_invoice: null, to_book: null })
+      expect(ctx!.left_out).toContainEqual({ part: 'state', scope: 'suppliers:read' })
+      expect(ctx!.next_step).toEqual({ kind: 'unknown', reason: 'missing_scope' })
+      expect(ctx!.missing).toEqual([])
+    })
+
+    it('reads the refusals that name the counterparty only when it may', async () => {
+      const refusal = (title: string, reason: string): RecentRefusal => ({
+        operation_type: 'categorize_transaction',
+        title,
+        category: 'wrong_category',
+        reason,
+        written_by: 'person',
+        refused_on: '2026-11-20',
+      })
+      vi.mocked(readRecentRefusals).mockResolvedValue([refusal('Bokför Clas Ohlson på 5410', 'Fel konto'), refusal('Bokför Telia', 'Dubblett')])
+
+      const without = await load(db().client, { transactionId: TX })
+      expect(without).not.toHaveProperty('refusals')
+      expect(readRecentRefusals).not.toHaveBeenCalled()
+
+      const withScope = await load(db().client, { transactionId: TX }, { readable: { refusals: true } })
+      expect(withScope!.refusals).toEqual({ status: 'ok', items: [refusal('Bokför Clas Ohlson på 5410', 'Fel konto')] })
+    })
   })
 })

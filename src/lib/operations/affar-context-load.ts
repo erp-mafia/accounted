@@ -14,41 +14,67 @@
  * unknown id, or another company's, answers null. Every query filters by
  * company_id (service-role doors have no RLS).
  *
+ * The decisions are the app's own, fed what the app feeds them:
+ *   - the Inkorg's (focusDecision) with what the focus view passes it (the
+ *     package switches, the payment accounts, the companion receipt, the same
+ *     file on a verifikat, whether the company can read documents);
+ *   - Att bokföra's (buildToBookRows, toBookRowDoor) with the documents its
+ *     list holds for the row (Behöver dig, a proposal at a level that pairs
+ *     on the row) and the matches its list reads (the invoices, ROT/RUT, the
+ *     utlägg, the salary runs, the verifikat, the imported ledger).
+ * A read that decides one of them and fails, or that the key may not make,
+ * leaves that decision out (state.undecided): the bundle then says the next
+ * step is unknown rather than guess. A set of ROT/RUT begäran a payment may
+ * settle is decided over every open row of the company at once; it is not
+ * reproduced for one row, and such a row's next step is unknown.
+ *
  * Read only: no write, no model call, no bank check run here (the proposal on
  * an item is read as stored, never computed again).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { loadGivenFactTexts } from '@/lib/agent-context/remembered-facts'
+import { isMatchableInvoiceStatus, isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import type { BookingProposal } from '@/lib/bookkeeping/proposal'
 import { buildToBookRows, toBookRowDoor, type ToBookDocument, type ToBookSuggestionSources } from '@/lib/bookkeeping/to-book'
-import { isMatchableInvoiceStatus, isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { loadCounterLegTopology, type CounterLegTopology } from '@/lib/cash-accounts/service'
 import { currentRegelverk, listFiscalYears, pickCurrentFiscalYear } from '@/lib/company/accounting-framework'
-import { isEntityType, legalFormProfile, resolveCompanyEntityType } from '@/lib/company/entity-type'
-import { loadGivenFactTexts } from '@/lib/agent-context/remembered-facts'
+import { legalFormProfile, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { periodLockVerdict, resolvePeriodLockForDate } from '@/lib/core/bookkeeping/period-status'
-import { todayIsoStockholm } from '@/lib/dates/iso'
-import { readInboxBankMatch, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
+import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { pairsOnBankRow, readInboxBankMatch, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
 import { resolveInboxBookedState } from '@/lib/documents/inbox-item-actions'
 import { INBOX_ITEM_DOCUMENT_HOLD, itemStage, whereInboxItemOpen, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import { resolveInboxKind } from '@/lib/documents/inbox-kind'
+import { getCompanyEntitlements } from '@/lib/entitlements/has-capability'
+import { CAPABILITY } from '@/lib/entitlements/keys'
 import { isCompanyQuestionsEnabled } from '@/lib/env/company-questions-switch'
+import { groupExpenseClaimsByPerson, matchTransactionsToExpensePayouts } from '@/lib/expenses/expense-payout-candidates'
 import { focusDecision, nothingRead } from '@/lib/inkorg/decision'
-import { mailSenderOf, type InkorgItem } from '@/lib/inkorg/items'
+import { mailSenderOf, queueFor, type InkorgItem } from '@/lib/inkorg/items'
 import type { InboxPairing } from '@/lib/inkorg/pairs'
+import { readInkorgPaymentAccounts } from '@/lib/inkorg/payment-accounts-read'
+import { readSameFileOnEntry, type SameFileOnEntry } from '@/lib/inkorg/same-file'
 import { inkorgCompany } from '@/lib/inkorg/startable'
 import { MAIL_SOURCES } from '@/lib/intake/arrival-display'
 import { intakeSourceForInboxItem } from '@/lib/intake/sources'
 import { UUID_RE } from '@/lib/invariants/uuid'
+import { detectExplainingVoucherSets } from '@/lib/invoices/duplicate-payment-detection'
+import { loadOpenRotRutPayoutRequests } from '@/lib/invoices/open-rot-rut-payout-requests'
 import { createLogger, type Logger } from '@/lib/logger'
 import { loadCompanyCapabilities } from '@/lib/modules/capabilities'
 import { readRecentRefusals } from '@/lib/pending-operations/recent-refusals'
 import { listQuestions } from '@/lib/questions/list'
 import type { CompanyQuestion } from '@/lib/questions/types'
+import { listExpenseClaimsAwaitingPayout } from '@/lib/salary/expense-claim-payout-state'
+import { releasedEntries } from '@/lib/supplier-invoices/released-underlag'
 import { bookedAs, loadBookingPrecedents, precedentProposal, type PrecedentBooking } from '@/lib/transactions/booking-precedent'
 import { factsSpeakingOf, memoryAccountsFor, type MemoryFact } from '@/lib/transactions/memory-account'
+import { fetchMigrationCoverageEnd, fetchOpenPreMigrationRows } from '@/lib/transactions/migration-coverage'
 import { loadOwnTransferProposals } from '@/lib/transactions/own-transfer'
 import { readTransactionWithVouchers, type TransactionWithVouchers } from '@/lib/transactions/read-with-vouchers'
+import { findSalaryRunPayouts, salaryRunHref, SALARY_PAYOUT_WINDOW_DAYS } from '@/lib/transactions/salary-run-payouts'
+import { readBankLegHolders } from '@/lib/transactions/voucher-bank-leg'
 import { sellerCountry } from '@/lib/vat/seller-country'
 import type { InboxChannelContext, InvoiceExtractionResult, Transaction } from '@/types'
 import {
@@ -68,10 +94,12 @@ import {
   type AffarEvidence,
   type AffarHowYouBook,
   type AffarQuestion,
+  type AffarSavedFacts,
   type AffarSection,
   type AffarSeller,
   type AffarState,
   type AffarSupplierInvoice,
+  type AffarUnknownReason,
   type AffarWhy,
 } from './affar-context'
 import { readInboxPairings } from './inbox-pairings'
@@ -124,13 +152,35 @@ interface LinkedItem {
   bankMatch: BankMatch | null
 }
 
+/**
+ * What the caller's key may read, part by part (a key's scopes; MCP
+ * gnubok_get_affar_context). A part it may not read is left out and never
+ * read; where it decides the next step, the step is unknown.
+ */
+export interface AffarReadable {
+  /** The company's saved facts (agent_memory): agent:read. */
+  facts: boolean
+  /** The questions put to the company: agent:read. */
+  questions: boolean
+  /** Supplier invoices: suppliers:read. */
+  supplierInvoices: boolean
+  /** Customer invoices: invoices:read. */
+  customerInvoices: boolean
+  /** Refused proposals: pending_operations:read, as in the briefing. */
+  refusals: boolean
+}
+
+/** Everything but the refusals, which a caller always asks for itself. */
+export const AFFAR_READABLE_DEFAULT: AffarReadable = Object.freeze({
+  facts: true,
+  questions: true,
+  supplierInvoices: true,
+  customerInvoices: true,
+  refusals: false,
+})
+
 export interface LoadAffarContextOptions {
-  /**
-   * Read the company's recent refusals that name the counterparty. Only for a
-   * caller that may list proposals (pending_operations:read), as the
-   * briefing's recent_refusals.
-   */
-  includeRefusals?: boolean
+  readable?: Partial<AffarReadable>
   /** The Stockholm calendar day (yyyy-MM-dd) a due date and the precedent window are judged from. */
   today?: string
   log?: Pick<Logger, 'warn'>
@@ -153,13 +203,23 @@ async function section<T>(log: Pick<Logger, 'warn'>, name: string, read: () => P
   }
 }
 
-/** A hint read inside a section, which the section does without, as the Inkorg does. */
+/** A read whose failure the app itself treats as the fallback (the page's own catch), logged. */
 async function hint<T>(log: Pick<Logger, 'warn'>, what: string, read: () => Promise<T>, fallback: T): Promise<T> {
   try {
     return await read()
   } catch (err) {
     log.warn('affär context: a hint could not be read', { what, reason: reason(err) })
     return fallback
+  }
+}
+
+/** A read that decides something: its answer, or the reason it could not be made (logged). */
+async function deciding<T>(log: Pick<Logger, 'warn'>, what: string, read: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false }> {
+  try {
+    return { ok: true, value: await read() }
+  } catch (err) {
+    log.warn('affär context: a deciding read failed', { what, reason: reason(err) })
+    return { ok: false }
   }
 }
 
@@ -266,7 +326,7 @@ function vatRates(reading: InvoiceExtractionResult | null): AffarDocument['vat_r
   })
 }
 
-/** The item as the Inkorg's decision reads it (lib/inkorg/items.ts InkorgItem). */
+/** The item as the Inkorg's list answers it (lib/inkorg/items.ts InkorgItem), for its decision and its queue. */
 function inkorgItemOf(
   item: ItemRow,
   reading: InvoiceExtractionResult | null,
@@ -356,11 +416,15 @@ function bankRowOf(tx: TransactionWithVouchers): AffarBankRow {
     amount: tx.amount,
     currency: tx.currency,
     amount_sek: tx.amount_sek,
+    exchange_rate: tx.exchange_rate,
     bank_text: tx.original_description ?? tx.description,
+    description: tx.description,
     merchant_name: tx.merchant_name,
     reference: tx.reference,
     counterparty_account: tx.counterparty_iban ?? tx.counterparty_account,
     cash_account_id: tx.cash_account_id,
+    is_ignored: tx.is_ignored,
+    is_business: tx.is_business,
   }
 }
 
@@ -478,6 +542,51 @@ async function readEntries(supabase: SupabaseClient, companyId: string, ids: rea
   return (data ?? []) as EntryRow[]
 }
 
+/** The row's ROT/RUT hint, which the detail columns do not carry. */
+async function readRotRutHint(supabase: SupabaseClient, companyId: string, transactionId: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('transactions')
+    .select('id, potential_rot_rut_payout_request_id')
+    .eq('company_id', companyId)
+    .eq('id', transactionId)
+    .maybeSingle()
+  if (error) throw new Error(`rot/rut hint read failed: ${error.message}`)
+  return (data as { potential_rot_rut_payout_request_id?: string | null } | null)?.potential_rot_rut_payout_request_id ?? null
+}
+
+/** The open rows a salary payout's pick weighs this row against: the same amount, within reach of any run near it. */
+async function readSameAmountOpenRows(supabase: SupabaseClient, companyId: string, bank: TransactionWithVouchers) {
+  const date = bank.date as string
+  const { data, error } = await supabase
+    .from('open_bank_rows')
+    .select('id, date, amount, currency, journal_entry_id, is_ignored, cash_account_id')
+    .eq('company_id', companyId)
+    .eq('amount', bank.amount)
+    .gte('date', addDaysIso(date, -2 * SALARY_PAYOUT_WINDOW_DAYS))
+    .lte('date', addDaysIso(date, 2 * SALARY_PAYOUT_WINDOW_DAYS))
+  if (error) throw new Error(`same-amount open rows read failed: ${error.message}`)
+  return ((data ?? []) as Array<{ id: string; date: string; amount: number | string; currency: string | null; journal_entry_id: string | null; is_ignored: boolean | null; cash_account_id: string | null }>)
+    .filter((row) => row.id !== bank.transaction_id)
+    .map((row) => ({ ...row, amount: Number(row.amount), is_ignored: row.is_ignored === true }))
+}
+
+/**
+ * Whether the imported ledger already explains the row (Att bokföra's
+ * "från perioden före din migrering"): the open pre-migration rows of the
+ * row's cash account asked of the detector together, as the coverage route
+ * asks them, so one verifikat explains one row of them.
+ */
+async function ledgerExplains(supabase: SupabaseClient, companyId: string, bank: TransactionWithVouchers): Promise<boolean> {
+  if (bank.is_business !== null || !bank.date) return false
+  const coverageEnd = await fetchMigrationCoverageEnd(supabase, companyId)
+  if (!coverageEnd || bank.date > coverageEnd) return false
+  const groups = await fetchOpenPreMigrationRows(supabase, companyId, coverageEnd)
+  const group = groups.find((g) => g.rows.some((row) => row.id === bank.transaction_id))
+  if (!group) return false
+  const sets = await detectExplainingVoucherSets(supabase, { companyId, bankAccountNumber: group.scanAccount, transactions: group.rows })
+  return sets.has(bank.transaction_id)
+}
+
 /**
  * One affär's context bundle, or null when the anchor is not one of the
  * company's records. Throws only when the anchor itself cannot be read.
@@ -490,6 +599,7 @@ export async function loadAffarContext(
 ): Promise<AffarContext | null> {
   const log = options.log ?? defaultLog
   const today = options.today ?? todayIsoStockholm()
+  const readable: AffarReadable = { ...AFFAR_READABLE_DEFAULT, ...options.readable }
 
   // ---------------------------------------------------------------- anchor
   let tx: TransactionWithVouchers | null = null
@@ -531,18 +641,33 @@ export async function loadAffarContext(
       }
     }
   }
-
   const bank: TransactionWithVouchers | null = tx
+  const setAside: AffarState['set_aside'] = bank?.is_ignored ? 'ignored' : bank?.is_business === false ? 'private' : null
+  const bankOpen = bank !== null && !bank.booked && setAside === null
 
-  // Every document: the items', then the bank row's pin and its verifikat's.
+  // The documents of THIS row: its pin, the items matched to it or proposing
+  // it, and the documents of a verifikat that books it alone (a
+  // samlingsverifikat holds other purchases' underlag too).
   const wanted: Array<{ item: LinkedItem | null; documentId: string | null; role: AffarDocumentRole }> = items.map((item) => ({
     item,
     documentId: item.row.document_id,
     role: item.role,
   }))
-  for (const doc of bank?.documents ?? []) {
-    if (wanted.some((w) => w.documentId === doc.document_id)) continue
-    wanted.push({ item: null, documentId: doc.document_id, role: doc.pinned_to_transaction ? 'pinned' : 'on_verifikat' })
+  if (bank?.document_id && !wanted.some((w) => w.documentId === bank.document_id)) {
+    wanted.push({ item: null, documentId: bank.document_id, role: 'pinned' })
+  }
+  const verifikatDocs = (bank?.documents ?? []).filter((doc) => doc.journal_entry_id && !wanted.some((w) => w.documentId === doc.document_id))
+  if (bank && verifikatDocs.length > 0) {
+    const holders = await readBankLegHolders(supabase, companyId, [...new Set(verifikatDocs.map((doc) => doc.journal_entry_id as string))], [bank.transaction_id])
+    if (holders.ok) {
+      for (const doc of verifikatDocs) {
+        if ((holders.holders.get(doc.journal_entry_id as string) ?? []).length > 0) continue
+        if (wanted.some((w) => w.documentId === doc.document_id)) continue
+        wanted.push({ item: null, documentId: doc.document_id, role: 'on_verifikat' })
+      }
+    } else {
+      log.warn('affär context: who else holds the verifikat could not be read; its documents are left out', {})
+    }
   }
   const shown = wanted.slice(0, AFFAR_MAX_DOCUMENTS)
   const documentIds = [...new Set(shown.flatMap((w) => (w.documentId ? [w.documentId] : [])))]
@@ -560,9 +685,7 @@ export async function loadAffarContext(
       documentRows = new Map(((data ?? []) as DocumentRow[]).map((row) => [row.id, row]))
     }
   }
-
-  // The item the Inkorg asks about: the anchor, else the first matched, else the first proposing.
-  const primary = items.find((item) => item.role === 'anchor') ?? items.find((item) => item.role === 'matched') ?? items[0] ?? null
+  const documentOfItem = (item: LinkedItem) => (item.row.document_id ? documentRows.get(item.row.document_id) : undefined)
 
   // ------------------------------------------------------------- company facts
   const settingsRead = (async () => {
@@ -576,25 +699,119 @@ export async function loadAffarContext(
   })()
   // Read once; each section that needs it waits on it, and logs or fails with its error there.
   void settingsRead.catch(() => undefined) // the sections below handle the error, this only marks it handled
+  // The legal form as the Inkorg page resolves it: the settings row's, else the companies row's.
+  const entityTypeRead = (async () => resolveCompanyEntityType(supabase, companyId, (await settingsRead)?.entity_type))()
+  void entityTypeRead.catch(() => undefined) // as above: every reader handles the error itself
 
-  // ---------------------------------------------------------- the Inkorg item
-  const primaryEnrichment = primary
-    ? await (async () => {
-        const reading = readingOf(primary.row, primary.row.document_id ? documentRows.get(primary.row.document_id) : undefined)
-        const [booked, pairing, capabilities, settings] = await Promise.all([
-          resolveInboxBookedState(supabase, companyId, [primary.row]).then((map) => map.get(primary.row.id)),
-          hint(log, 'the pairing', async () => (await readInboxPairings(supabase, companyId, [primary.row], { readDeliveries: true })).get(primary.row.id) ?? null, null),
-          hint(log, 'the package switches', () => loadCompanyCapabilities(supabase, companyId, { obligations: false }), null),
-          hint(log, 'the company settings', () => settingsRead, null),
-        ])
-        const { startable } = inkorgCompany(capabilities, { entityType: settings?.entity_type ?? null, accountingMethod: settings?.accounting_method ?? null })
-        const inkorgItem = inkorgItemOf(primary.row, reading, booked, primary.bankMatch, pairing)
-        return { inkorgItem, decision: focusDecision(inkorgItem, { bankMatch: primary.bankMatch, startable, today }) }
-      })().catch((err: unknown) => {
-        log.warn('affär context: the Inkorg decision could not be made', { reason: reason(err) })
-        return null
-      })
-    : null
+  // ------------------------------------------------- the Inkorg's view of the items
+  // The items as the Inkorg's list answers them (booked state, pairing), for
+  // its decision and for Att bokföra's documents. Both reads decide: when one
+  // fails neither decision is made.
+  const undecided: AffarState['undecided'] = []
+  const undecide = (part: 'bank_row' | 'inkorg', why: AffarUnknownReason) => {
+    if (!undecided.some((u) => u.part === part)) undecided.push({ part, reason: why })
+  }
+  const inkorgItems = new Map<string, InkorgItem>()
+  if (items.length > 0 && linksRead) {
+    const rows = items.map((item) => item.row)
+    const [booked, pairings] = await Promise.all([
+      deciding(log, 'the items\' booked state', () => resolveInboxBookedState(supabase, companyId, rows)),
+      deciding(log, 'the items\' pairing', () => readInboxPairings(supabase, companyId, rows, { readDeliveries: true })),
+    ])
+    if (booked.ok && pairings.ok) {
+      for (const item of items) {
+        inkorgItems.set(
+          item.row.id,
+          inkorgItemOf(item.row, readingOf(item.row, documentOfItem(item)), booked.value.get(item.row.id), item.bankMatch, pairings.value.get(item.row.id) ?? null),
+        )
+      }
+    }
+  }
+  const itemsKnown = !linksRead || items.length === 0 || inkorgItems.size === items.length
+
+  // The documents Att bokföra holds on the bank row: the proposing items in its
+  // Behöver dig queue, with a file, at a level that pairs on the row (never
+  // the amount alone), first by arrival (use-to-book-rows.ts readDocuments).
+  const found: ToBookDocument[] = bank
+    ? queueFor(
+        items.filter((item) => item.role === 'proposed').flatMap((item) => inkorgItems.get(item.row.id) ?? []),
+        { kind: 'need' },
+      )
+        .filter((item) => !item.matched_transaction_id && item.document_id !== null && !!item.bank_match && pairsOnBankRow(item.bank_match.evidence_level))
+        .map((item) => {
+          const doc = documentRows.get(item.document_id as string)
+          const reading = item.extracted_data ?? doc?.extracted_data ?? null
+          return {
+            id: item.id,
+            name: text(reading?.supplier?.name) ?? item.email_subject ?? '',
+            date: text(reading?.invoice?.invoiceDate) ?? item.created_at.slice(0, 10),
+            amount: finite(reading?.totals?.total),
+            currency: text(reading?.invoice?.currency),
+            bankMatchTransactionId: bank.transaction_id,
+            kind: resolveInboxKind({ kind_hint: item.kind_hint ?? null, extracted_data: reading }),
+          }
+        })
+    : []
+
+  // The item the Inkorg asks about: the anchor, else the one matched to the
+  // row, else the one Att bokföra holds on the row, else the first proposing.
+  const primary =
+    items.find((item) => item.role === 'anchor') ??
+    items.find((item) => item.role === 'matched') ??
+    items.find((item) => item.row.id === found[0]?.id) ??
+    items[0] ??
+    null
+
+  // The Inkorg's decision for it, with what the focus view passes
+  // (FocusStage.tsx): the package switches and the legal form (a failed read
+  // counts every package on, as the page does), the payment accounts (none on
+  // a failed read, as the page), the companion receipt, the same file on a
+  // posted verifikat (the detail read's) and whether the company can read
+  // documents. The last three decide: a failed read leaves the decision out.
+  const primaryItem = primary ? (inkorgItems.get(primary.row.id) ?? null) : null
+  const decision = await (async () => {
+    if (!primary) return null
+    if (!primaryItem) {
+      undecide('inkorg', 'read_failed')
+      return null
+    }
+    const stage = itemStage(primaryItem)
+    const pairing = primaryItem.pairing
+    const [capabilities, entityType, paymentAccounts, companion, sameFile, canRead] = await Promise.all([
+      hint(log, 'the package switches', () => loadCompanyCapabilities(supabase, companyId, { obligations: false }), null),
+      hint(log, 'the legal form', () => entityTypeRead, null),
+      hint(log, 'the payment accounts', () => readInkorgPaymentAccounts(supabase, companyId), []),
+      pairing?.role === 'invoice'
+        ? deciding(log, 'the companion receipt', async () => {
+            const receipt = await readItem(supabase, companyId, pairing.receipt_item_id)
+            return receipt ? inkorgItemOf(receipt, receipt.extracted_data, undefined, null, null) : null
+          })
+        : Promise.resolve({ ok: true as const, value: null }),
+      primaryItem.document_id && (stage === 'needs_action' || stage === 'error')
+        ? deciding(log, 'the same file on a verifikat', () => readSameFileOnEntry(supabase, companyId, primaryItem.document_id as string, releasedEntries))
+        : Promise.resolve({ ok: true as const, value: null as SameFileOnEntry | null }),
+      primaryItem.document_id && nothingRead(primaryItem.extracted_data)
+        ? deciding(log, 'whether the company reads documents', async () =>
+            (await getCompanyEntitlements(supabase, companyId)).capabilities.includes(CAPABILITY.ai),
+          )
+        : Promise.resolve({ ok: true as const, value: false }),
+    ])
+    if (!companion.ok || !sameFile.ok || !canRead.ok) {
+      undecide('inkorg', 'read_failed')
+      return null
+    }
+    const settings = await hint(log, 'the company settings', () => settingsRead, null)
+    const { startable } = inkorgCompany(capabilities, { entityType, accountingMethod: settings?.accounting_method ?? null })
+    return focusDecision(primaryItem, {
+      bankMatch: primary.bankMatch,
+      startable,
+      companion: companion.value,
+      canRead: canRead.value,
+      sameFileOnEntry: sameFile.value,
+      paymentAccounts,
+      today,
+    })
+  })()
 
   // ---------------------------------------------------------------- evidence
   const evidence: AffarSection<AffarEvidence> = linksRead
@@ -608,7 +825,7 @@ export async function loadAffarContext(
             w.documentId ? documentRows.get(w.documentId) : undefined,
             w.documentId,
             w.item?.bankMatch ?? null,
-            w.item && w.item === primary ? (primaryEnrichment?.inkorgItem ?? null) : null,
+            w.item ? (inkorgItems.get(w.item.row.id) ?? null) : null,
           ),
         ),
       }
@@ -619,11 +836,12 @@ export async function loadAffarContext(
   const date = bank?.date ?? isoDay(primaryDocument?.document_date) ?? isoDay(anchorItem?.created_at) ?? null
   const counterparty = (bank ? bankRowName(bank) : null) ?? documents.find((doc) => doc.seller?.name)?.seller?.name ?? null
   const names = namesOf(bank, documents)
+  const leftOut: AffarContext['left_out'] = []
 
   // ------------------------------------------------------------- the sections
   const companyRead = section<AffarCompany>(log, 'company', async () => {
     const settings = await settingsRead
-    const entityType = await resolveCompanyEntityType(supabase, companyId, settings?.entity_type)
+    const entityType = await entityTypeRead
     const day = date ?? today
     const [framework, years] = await Promise.all([
       currentRegelverk(supabase, companyId, entityType, day),
@@ -649,77 +867,85 @@ export async function loadAffarContext(
     }
   })
 
+  // The precedents: the app's "som förra gången" on every booking it reads,
+  // and the list of the counterparty's bookings before the affär's date.
   const howRead = section<AffarHowYouBook>(log, 'how_you_book', async () => {
-    const settings = await hint(log, 'the company settings', () => settingsRead, null)
-    const entityType = isEntityType(settings?.entity_type) ? settings.entity_type : undefined
-    // The row the precedents are read for: the bank row, else the purchase its
-    // document states (money out), named by its seller.
+    const entityType = await hint(log, 'the legal form', () => entityTypeRead, null)
     const asked: Transaction | null = bank ? asTransaction(bank) : documentPurchaseRow(primary?.row.id ?? null, primaryDocument)
-    const [bookings, facts] = await Promise.all([
-      asked ? loadBookingPrecedents(supabase, companyId, [asked], today).then((map) => map.get(asked.id) ?? []) : Promise.resolve([] as PrecedentBooking[]),
-      loadGivenFactTexts(supabase, companyId),
-    ])
-    const savedAccount = bank ? ((await memoryAccountsFor(supabase, companyId, [asTransaction(bank)], facts)).get(bank.transaction_id) ?? null) : null
-    const lastTime = asked ? precedentProposal(asked, bookings, entityType) : null
+    const bookings: PrecedentBooking[] = asked ? ((await loadBookingPrecedents(supabase, companyId, [asked], today)).get(asked.id) ?? []) : []
+    const lastTime = asked ? precedentProposal(asked, bookings, entityType ?? undefined) : null
     const booking = lastTime?.booking ?? null
     const lastBooking = booking?.kind === 'account' ? booking : null
     return {
       as_last_time: lastBooking ? { account: lastBooking.account, vat_treatment: lastBooking.vat_treatment, seen_count: lastTime?.seen_count ?? 1 } : null,
-      earlier: bookings.slice(0, AFFAR_MAX_EARLIER).map((earlier) => {
-        const as = bookedAs(earlier)
-        return {
-          transaction_id: earlier.transaction_id,
-          journal_entry_id: earlier.journal_entry_id,
-          date: earlier.date,
-          amount: Number(earlier.amount),
-          account: as?.account ?? null,
-          vat_treatment: as?.vat_treatment ?? null,
-        }
-      }),
-      saved_account: savedAccount ? { account: savedAccount.account, account_name: savedAccount.account_name, fact_ids: savedAccount.fact_ids } : null,
-      facts: speakingOfAny(names, facts)
-        .slice(0, AFFAR_MAX_FACTS)
-        .map((fact) => ({ fact_id: fact.id, content: fact.content })),
+      earlier: bookings
+        .filter((earlier) => !date || earlier.date < date)
+        .slice(0, AFFAR_MAX_EARLIER)
+        .map((earlier) => {
+          const as = bookedAs(earlier)
+          return {
+            transaction_id: earlier.transaction_id,
+            journal_entry_id: earlier.journal_entry_id,
+            date: earlier.date,
+            amount: Number(earlier.amount),
+            account: as?.account ?? null,
+            vat_treatment: as?.vat_treatment ?? null,
+          }
+        }),
     }
   })
 
+  const savedRead: Promise<AffarSection<AffarSavedFacts>> = readable.facts
+    ? section<AffarSavedFacts>(log, 'saved_facts', async () => {
+        const facts = await loadGivenFactTexts(supabase, companyId)
+        const savedAccount = bank ? ((await memoryAccountsFor(supabase, companyId, [asTransaction(bank)], facts)).get(bank.transaction_id) ?? null) : null
+        return {
+          saved_account: savedAccount ? { account: savedAccount.account, account_name: savedAccount.account_name, fact_ids: savedAccount.fact_ids } : null,
+          facts: speakingOfAny(names, facts)
+            .slice(0, AFFAR_MAX_FACTS)
+            .map((fact) => ({ fact_id: fact.id, content: fact.content })),
+        }
+      })
+    : Promise.resolve({ status: 'left_out' as const, scope: 'agent:read' })
+  if (!readable.facts) leftOut.push({ part: 'saved_facts', scope: 'agent:read' })
+
   const stateRead = section<AffarState>(log, 'state', async () => {
-    // Without the Inkorg's read of the item, whether it is booked is not known.
-    if (primary && !primaryEnrichment) throw new Error('the inbox item\'s state could not be read')
     const row = primary?.row ?? null
-    const entryIds = bank
-      ? []
-      : [
-          ...new Set(
-            [
-              row?.created_journal_entry_id ?? null,
-              row?.document_journal_entry_id ?? null,
-              primaryEnrichment?.inkorgItem.matched_transaction_journal_entry_id ?? null,
-            ].filter((id): id is string => !!id),
-          ),
-        ]
-    const supplierInvoiceRef: { id: string; via: AffarSupplierInvoice['via'] } | null = row?.created_supplier_invoice_id
+    const stateLeftOut: string[] = []
+    // The supplier invoice: the one registered from the document, the one the
+    // row pays, else the one the matcher points the row at. Customer invoices
+    // the same way. Only for a key that may read them.
+    const supplierRef: { id: string; via: AffarSupplierInvoice['via'] } | null = row?.created_supplier_invoice_id
       ? { id: row.created_supplier_invoice_id, via: 'document' }
       : bank?.supplier_invoice_id
-        ? { id: bank.supplier_invoice_id, via: 'bank_row' }
+        ? { id: bank.supplier_invoice_id, via: 'matched' }
         : bank?.potential_supplier_invoice_id
-          ? { id: bank.potential_supplier_invoice_id, via: 'bank_row' }
+          ? { id: bank.potential_supplier_invoice_id, via: 'proposed' }
           : null
-    const customerInvoiceRef: { id: string; via: AffarCustomerInvoice['via'] } | null = bank?.invoice_id
+    const customerRef: { id: string; via: AffarCustomerInvoice['via'] } | null = bank?.invoice_id
       ? { id: bank.invoice_id, via: 'matched' }
       : bank?.potential_invoice_id
         ? { id: bank.potential_invoice_id, via: 'proposed' }
         : null
-    const suggestedEntryId = bank && !bank.booked ? bank.potential_journal_entry_id : null
+    if (supplierRef && !readable.supplierInvoices) stateLeftOut.push('suppliers:read')
+    if (customerRef && !readable.customerInvoices) stateLeftOut.push('invoices:read')
 
+    const entryIds = bank
+      ? []
+      : [
+          ...new Set(
+            [row?.created_journal_entry_id ?? null, row?.document_journal_entry_id ?? null, primaryItem?.matched_transaction_journal_entry_id ?? null].filter(
+              (id): id is string => !!id,
+            ),
+          ),
+        ]
     let topologyRead: Promise<CounterLegTopology | null> | undefined
     const readTopology = () => (topologyRead ??= loadCounterLegTopology(supabase, companyId))
-    const [entries, supplierInvoice, customerInvoice, suggestedEntries, transfers, period] = await Promise.all([
+    const [entries, supplierInvoice, customerInvoice, transfers, period] = await Promise.all([
       readEntries(supabase, companyId, entryIds),
-      supplierInvoiceRef ? readSupplierInvoice(supabase, companyId, supplierInvoiceRef.id, supplierInvoiceRef.via) : Promise.resolve(null),
-      customerInvoiceRef ? readCustomerInvoice(supabase, companyId, customerInvoiceRef.id, customerInvoiceRef.via) : Promise.resolve(null),
-      suggestedEntryId ? readEntries(supabase, companyId, [suggestedEntryId]) : Promise.resolve([] as EntryRow[]),
-      bank && !bank.booked
+      supplierRef && readable.supplierInvoices ? readSupplierInvoice(supabase, companyId, supplierRef.id, supplierRef.via) : Promise.resolve(null),
+      customerRef && readable.customerInvoices ? readCustomerInvoice(supabase, companyId, customerRef.id, customerRef.via) : Promise.resolve(null),
+      bank && bankOpen
         ? loadOwnTransferProposals(supabase, companyId, [asTransaction(bank)], {
             readTopology,
             // No payout (clearing) proposals: their proposers are a composition
@@ -735,71 +961,37 @@ export async function loadAffarContext(
     ])
     const transfer = bank ? (transfers.get(bank.transaction_id)?.transfer_pair ?? null) : null
 
-    // Att bokföra's row for the bank row: the documents that look paid by it,
-    // and the matches it already has, as its list builds them.
+    // Att bokföra's row for an open bank row asked about, with the matches its
+    // list reads (use-to-book-rows.ts readSuggestions), each from the same
+    // server-side read. One that cannot be made leaves the row undecided.
     let toBook: AffarState['to_book'] = null
-    if (bank && linksRead) {
-      const found: ToBookDocument[] = items
-        .filter((item) => item.role === 'proposed')
-        .map((item) => {
-          const doc = documents.find((d) => d.inbox_item_id === item.row.id)
-          return {
-            id: item.row.id,
-            name: doc?.seller?.name ?? item.row.email_subject ?? '',
-            date: doc?.document_date ?? isoDay(item.row.created_at),
-            amount: doc?.total ?? null,
-            currency: doc?.currency ?? null,
-            bankMatchTransactionId: bank.transaction_id,
-            kind: doc?.kind ?? null,
-          }
-        })
-      const suggestions: ToBookSuggestionSources = {
-        invoices:
-          customerInvoice?.via === 'proposed' && customerInvoice.open && !bank.invoice_id
-            ? new Map([[bank.transaction_id, { number: customerInvoice.number }]])
-            : undefined,
-        supplierInvoices:
-          supplierInvoice?.via === 'bank_row' && supplierInvoice.open && !bank.supplier_invoice_id
-            ? new Map([[bank.transaction_id, { number: supplierInvoice.number }]])
-            : undefined,
-        vouchers: suggestedEntries.some((entry) => entry.status === 'posted')
-          ? new Map([[bank.transaction_id, { journalEntryId: suggestedEntries[0].id, voucher: formatVoucher(suggestedEntries[0]) }]])
-          : undefined,
+    if (bank && bankOpen && 'transactionId' in anchor) {
+      const potentialSupplier = !bank.supplier_invoice_id && bank.potential_supplier_invoice_id
+      const potentialCustomer = !bank.invoice_id && bank.potential_invoice_id
+      const why: AffarUnknownReason | null = !linksRead || !itemsKnown
+        ? 'read_failed'
+        : (potentialSupplier && !readable.supplierInvoices) || (potentialCustomer && !readable.customerInvoices)
+          ? 'missing_scope'
+          : null
+      if (why) {
+        undecide('bank_row', why)
+      } else {
+        toBook = await bankRowDecision(bank, found, supplierInvoice, customerInvoice)
       }
-      const [bankRow] = buildToBookRows(
-        [
-          {
-            id: bank.transaction_id,
-            date: bank.date ?? '',
-            description: bank.description ?? '',
-            amount: bank.amount ?? 0,
-            currency: bank.currency,
-            cash_account_id: bank.cash_account_id,
-            document_id: bank.document_id,
-            merchant_name: bank.merchant_name,
-            is_business: bank.is_business,
-            journal_entry_id: bank.journal_entry_id,
-            is_ignored: bank.is_ignored,
-            invoice_id: bank.invoice_id,
-            supplier_invoice_id: bank.supplier_invoice_id,
-          },
-        ],
-        found,
-        [],
-        suggestions,
-      ).filter((r) => r.kind === 'bank')
-      if (bankRow) toBook = { transaction_id: bank.transaction_id, underlag: bankRow.underlag, suggestion: bankRow.suggestion, door: toBookRowDoor(bankRow) }
     }
 
-    const decision = primaryEnrichment?.decision ?? null
-    const stage = primaryEnrichment ? itemStage(primaryEnrichment.inkorgItem) : null
+    const stage = primaryItem ? itemStage(primaryItem) : null
     const verifikat = bank
       ? bank.verifikat.map((v) => ({ journal_entry_id: v.journal_entry_id, voucher: v.voucher, entry_date: v.entry_date, status: v.status }))
       : entries.map((e) => ({ journal_entry_id: e.id, voucher: formatVoucher(e), entry_date: e.entry_date, status: e.status }))
+    for (const scope of stateLeftOut) leftOut.push({ part: 'state', scope })
     return {
       booked: bank ? bank.booked : stage === 'booked',
+      set_aside: setAside,
+      undecided,
+      left_out: stateLeftOut,
       verifikat,
-      linked_documents: bank ? bank.documents.length : 0,
+      linked_documents: documents.filter((doc) => doc.role === 'pinned' || doc.role === 'on_verifikat').length,
       own_transfer: transfer,
       supplier_invoice: supplierInvoice,
       customer_invoice: customerInvoice,
@@ -814,29 +1006,127 @@ export async function loadAffarContext(
     }
   })
 
-  const whyRead = section<AffarWhy>(log, 'why', async () => {
-    if (!isCompanyQuestionsEnabled(companyId)) return { questions: [] }
-    const cited = new Set<string>([
-      ...(bank ? [`transaction:${bank.transaction_id}`] : []),
-      ...documents.flatMap((doc) => (doc.document_id ? [`document:${doc.document_id}`] : [])),
-      ...(bank?.verifikat ?? []).map((v) => `journal_entry:${v.journal_entry_id}`),
-      ...(primary?.row.created_journal_entry_id ? [`journal_entry:${primary.row.created_journal_entry_id}`] : []),
-      ...(primary?.row.created_supplier_invoice_id ? [`supplier_invoice:${primary.row.created_supplier_invoice_id}`] : []),
-      ...(bank?.supplier_invoice_id ? [`supplier_invoice:${bank.supplier_invoice_id}`] : []),
-      ...(bank?.invoice_id ? [`invoice:${bank.invoice_id}`] : []),
+  /**
+   * Att bokföra's row: the documents it holds on the row, and the one match
+   * its list shows (pickToBookSuggestion): an open invoice or supplier
+   * invoice the matcher points at, Skatteverket's ROT/RUT payout, an utlägg
+   * repaid in full, a booked salary run's payout or a run to book, the
+   * verifikat the matcher proposes, the imported ledger. Null with the row
+   * left undecided when one of them cannot be read, or when the row may be
+   * part of a ROT/RUT set (decided over every open row at once).
+   */
+  async function bankRowDecision(
+    row: TransactionWithVouchers,
+    documentsOnRow: ToBookDocument[],
+    supplierInvoice: AffarSupplierInvoice | null,
+    customerInvoice: AffarCustomerInvoice | null,
+  ): Promise<AffarState['to_book']> {
+    const id = row.transaction_id
+    const asked = {
+      id,
+      date: row.date as string,
+      amount: Number(row.amount),
+      currency: row.currency,
+      journal_entry_id: row.journal_entry_id,
+      is_ignored: row.is_ignored,
+      is_business: row.is_business,
+      cash_account_id: row.cash_account_id,
+    }
+    const [voucher, rotRut, expenses, salary, ledger] = await Promise.all([
+      deciding(log, 'the proposed verifikat', () => (row.potential_journal_entry_id ? readEntries(supabase, companyId, [row.potential_journal_entry_id]) : Promise.resolve([] as EntryRow[]))),
+      deciding(log, 'the ROT/RUT payouts', async () => {
+        const hintedId = await readRotRutHint(supabase, companyId, id)
+        const eligibleForSet = !hintedId && !row.journal_entry_id && row.is_business === null && Number(row.amount) > 0
+        if (!hintedId && !eligibleForSet) return { hinted: false, mayBeSet: false }
+        const { requests, error } = await loadOpenRotRutPayoutRequests(supabase, companyId)
+        if (error) throw new Error(error.message)
+        if (hintedId) return { hinted: requests.some((r) => r.id === hintedId), mayBeSet: false }
+        return { hinted: false, mayBeSet: requests.length > 0 }
+      }),
+      deciding(log, 'the utlägg waiting for their payout', async () => {
+        if (!(asked.amount < 0)) return null
+        const people = groupExpenseClaimsByPerson(await listExpenseClaimsAwaitingPayout(supabase, companyId))
+        return matchTransactionsToExpensePayouts([asked], people).get(id)?.person ?? null
+      }),
+      deciding(log, 'the salary runs', async () => {
+        if (!(asked.amount < 0) || !asked.date) return { link: null, toBook: null }
+        const others = await readSameAmountOpenRows(supabase, companyId, row)
+        const payouts = await findSalaryRunPayouts(supabase, companyId, [asked, ...others])
+        return { link: payouts.links.get(id) ?? null, toBook: payouts.to_book.get(id) ?? null }
+      }),
+      deciding(log, 'the imported ledger', () => ledgerExplains(supabase, companyId, row)),
     ])
-    const questions = await listQuestions(supabase, companyId, { limit: QUESTIONS_READ })
-    const about: AffarQuestion[] = questions
-      .filter((q) => q.evidence.some((ref) => cited.has(`${ref.kind}:${ref.id}`)))
-      .map((q) => ({ question_id: q.question_id, status: q.status, question: q.question, answer: answerOf(q), answered_at: q.answered_at }))
-    return { questions: about }
-  })
+    if (!voucher.ok || !rotRut.ok || !expenses.ok || !salary.ok || !ledger.ok) {
+      undecide('bank_row', 'read_failed')
+      return null
+    }
+    if (rotRut.value.mayBeSet) {
+      undecide('bank_row', 'rot_rut_set')
+      return null
+    }
+    const posted = voucher.value.find((entry) => entry.status === 'posted')
+    const suggestions: ToBookSuggestionSources = {
+      invoices: customerInvoice?.via === 'proposed' && customerInvoice.open ? new Map([[id, { number: customerInvoice.number }]]) : undefined,
+      supplierInvoices: supplierInvoice?.via === 'proposed' && supplierInvoice.open ? new Map([[id, { number: supplierInvoice.number }]]) : undefined,
+      rotRut: rotRut.value.hinted ? new Set([id]) : undefined,
+      expensePayouts: expenses.value ? new Map([[id, { name: expenses.value.claimant_name }]]) : undefined,
+      // Only a row with a cash account: the match names the bank account (as on Bankrader).
+      salary: salary.value.link && row.cash_account_id ? new Map([[id, { journalEntryId: salary.value.link.journal_entry_id, period: salary.value.link.period }]]) : undefined,
+      salaryToBook: salary.value.toBook ? new Map([[id, { href: salaryRunHref(salary.value.toBook), period: salary.value.toBook.period }]]) : undefined,
+      vouchers: posted ? new Map([[id, { journalEntryId: posted.id, voucher: formatVoucher(posted) }]]) : undefined,
+      ledger: ledger.value ? new Set([id]) : undefined,
+    }
+    const [toBookRow] = buildToBookRows(
+      [
+        {
+          id,
+          date: row.date ?? '',
+          description: row.description ?? '',
+          amount: row.amount ?? 0,
+          currency: row.currency,
+          cash_account_id: row.cash_account_id,
+          document_id: row.document_id,
+          merchant_name: row.merchant_name,
+          is_business: row.is_business,
+          journal_entry_id: row.journal_entry_id,
+          is_ignored: row.is_ignored,
+          invoice_id: row.invoice_id,
+          supplier_invoice_id: row.supplier_invoice_id,
+        },
+      ],
+      documentsOnRow,
+      [],
+      suggestions,
+    ).filter((r) => r.kind === 'bank')
+    return toBookRow ? { transaction_id: id, underlag: toBookRow.underlag, suggestion: toBookRow.suggestion, door: toBookRowDoor(toBookRow) } : null
+  }
+
+  const whyRead: Promise<AffarSection<AffarWhy>> = readable.questions
+    ? section<AffarWhy>(log, 'why', async () => {
+        if (!isCompanyQuestionsEnabled(companyId)) return { questions: [] }
+        const cited = new Set<string>([
+          ...(bank ? [`transaction:${bank.transaction_id}`] : []),
+          ...documents.flatMap((doc) => (doc.document_id ? [`document:${doc.document_id}`] : [])),
+          ...(bank?.verifikat ?? []).map((v) => `journal_entry:${v.journal_entry_id}`),
+          ...(primary?.row.created_journal_entry_id ? [`journal_entry:${primary.row.created_journal_entry_id}`] : []),
+          ...(primary?.row.created_supplier_invoice_id ? [`supplier_invoice:${primary.row.created_supplier_invoice_id}`] : []),
+          ...(bank?.supplier_invoice_id ? [`supplier_invoice:${bank.supplier_invoice_id}`] : []),
+          ...(bank?.invoice_id ? [`invoice:${bank.invoice_id}`] : []),
+        ])
+        const questions = await listQuestions(supabase, companyId, { limit: QUESTIONS_READ })
+        const about: AffarQuestion[] = questions
+          .filter((q) => q.evidence.some((ref) => cited.has(`${ref.kind}:${ref.id}`)))
+          .map((q) => ({ question_id: q.question_id, status: q.status, question: q.question, answer: answerOf(q), answered_at: q.answered_at }))
+        return { questions: about }
+      })
+    : Promise.resolve({ status: 'left_out' as const, scope: 'agent:read' })
+  if (!readable.questions) leftOut.push({ part: 'why', scope: 'agent:read' })
 
   // Refusals: only for a caller that may read them, and only those that name
   // the counterparty, by the same rule a saved fact is read by. Without a
   // name there is nothing to match, and the section is left out.
   const refusalsRead =
-    options.includeRefusals && names.length > 0
+    readable.refusals && names.length > 0
       ? section(log, 'refusals', async () => {
           const refusals = await readRecentRefusals(supabase, companyId, today)
           const texts = refusals.map((refusal, i) => ({ id: String(i), content: `${refusal.title ?? ''} ${refusal.reason}` }))
@@ -845,7 +1135,7 @@ export async function loadAffarContext(
         })
       : null
 
-  const [company, howYouBook, state, why, refusals] = await Promise.all([companyRead, howRead, stateRead, whyRead, refusalsRead])
+  const [company, howYouBook, savedFacts, state, why, refusals] = await Promise.all([companyRead, howRead, savedRead, stateRead, whyRead, refusalsRead])
 
   const core: AffarContextCore = {
     anchor: 'transactionId' in anchor ? { transaction_id: anchor.transactionId } : { inbox_item_id: anchor.inboxItemId },
@@ -856,9 +1146,11 @@ export async function loadAffarContext(
     evidence,
     company,
     how_you_book: howYouBook,
+    saved_facts: savedFacts,
     why,
     state,
     ...(refusals ? { refusals } : {}),
+    left_out: leftOut,
   }
   return completeAffarContext(core)
 }
