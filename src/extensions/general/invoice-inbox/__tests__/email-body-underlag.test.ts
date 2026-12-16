@@ -14,6 +14,9 @@ import {
   renderEmailBodyUnderlag,
 } from '@/extensions/general/invoice-inbox/lib/email-body-underlag'
 import { validateDocumentMagicBytes } from '@/lib/core/documents/document-service'
+import { readPdfTextLayer } from '@/lib/documents/read/pdf'
+import { FULL_WIDTH_BOX_PT, approxWidthPt } from '@/lib/invoices/pdf/text-fit'
+import { fitToTextColumn } from '@/extensions/general/invoice-inbox/lib/email-body-underlag-pdf'
 
 const RECEIPT_HTML = `
 <html><body>
@@ -253,10 +256,47 @@ describe('renderEmailBodyUnderlag', () => {
     expect(pdf.getPageCount()).toBeGreaterThan(1)
   })
 
+  it('keeps every character of a line wider than the page, on the page', async () => {
+    // A confirmation mail whose only content is a link longer than a line
+    // (Gmail's forwarding confirmation): a token react-pdf was given no break
+    // opportunity in ran off the page edge and the end of the link was lost.
+    const link = `https://mail.example.com/mail/vf-%5B${'Ab3_x-Yz9'.repeat(20)}%5D-${'q'.repeat(30)}`
+    const subject = `Bekräftelse ${'Lång-ämnesrad_'.repeat(8)}`
+    const out = await renderEmailBodyUnderlag(
+      { ...input, subject, html: null, text: `Klicka på länken nedan för att godkänna:\n\n${link}\n\nTack.` },
+      { generatedAt: '2026-09-20' },
+    )
+    const { pages } = await readPdfTextLayer(Buffer.from(out!.buffer))
+    const flat = pages.map((p) => p.text).join('').replace(/\s/g, '')
+    expect(flat).toContain(link)
+    expect(flat).toContain(subject.replace(/\s/g, ''))
+    for (const page of pages) {
+      for (const word of page.words ?? []) expect(word.x1).toBeLessThanOrEqual(page.pageWidth!)
+    }
+  })
+
   it('returns null when there is nothing to render', async () => {
     expect(await renderEmailBodyUnderlag({ ...input, html: null, text: null })).toBeNull()
     expect(
       await renderEmailBodyUnderlag({ ...input, html: null, text: 'Skickat från min iPhone' }, { requireSubstantive: true }),
     ).toBeNull()
+  })
+})
+
+describe('fitToTextColumn', () => {
+  it('leaves text that fits the column exactly as it is', () => {
+    const text = 'Ordernummer:  4711-2026, tack för ditt köp! Konsulttjänsteavtalsförlängningen gäller.'
+    expect(fitToTextColumn(text)).toBe(text)
+  })
+
+  it('cuts only the token wider than the column, into lines that each fit and join back to it', () => {
+    const link = `https://mail.example.com/mail/vf-%5B${'Ab3_x-Yz9'.repeat(20)}%5D-q`
+    const out = fitToTextColumn(`Länk: ${link} slut`)
+    expect(out.startsWith('Länk: https:')).toBe(true)
+    expect(out.endsWith(' slut')).toBe(true)
+    const lines = out.slice('Länk: '.length, -' slut'.length).split('\n')
+    expect(lines.length).toBeGreaterThan(1)
+    expect(lines.join('')).toBe(link)
+    for (const line of lines) expect(approxWidthPt(line)).toBeLessThanOrEqual(FULL_WIDTH_BOX_PT)
   })
 })

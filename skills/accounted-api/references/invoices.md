@@ -2060,7 +2060,7 @@ Example response `200`:
 
 The full send pipeline: preflight PDF render → allocate F-series number atomically → final PDF render → issue: flip status to sent and post the journal entry (real invoice, unless defer_invoice_booking or kontantmetoden, where only an EU sale with vat_treatment reverse_charge books at issue; a deferred invoice is booked afterwards with POST /invoices/{id}/book) BEFORE the email, fail closed → email via the email extension (Resend or SMTP; the PDF, then the invoice's own attachments, copy to company) → archive PDF as underlag → emit invoice.sent. A refused journal entry returns the engine's error and nothing is sent; post-email failures surface as warnings.
 
-**Use when:** You want Accounted to deliver the invoice to the customer via email. Peppol e-invoices go through POST /invoices/{id}/send-peppol (check readiness first with GET /invoices/{id}/peppol; per-company access grant requested with POST /peppol/access-request or under Inställningar > Kopplingar > E-faktura via Peppol (Settings > Connections > E-invoicing via Peppol); senders whose org number is not a personnummer (every legal form except enskild firma), standard invoices only, Swedish org-number buyers whose org number is not a personnummer, SEK with taxable Swedish VAT at 6/12/25 % only, no ROT/RUT deductions). A successful Peppol send issues the invoice itself, so do not call :mark-sent after it; only if it reports that the invoice was sent via Peppol but could not be marked as sent (issuance.ok=false) does :mark-sent complete the issuance. For invoices delivered through another channel (an external e-invoice provider, postal, own SMTP) use :mark-sent instead.
+**Use when:** You want Accounted to deliver the invoice to the customer via email. Kivra and Billo go through POST /invoices/{id}/send-digital-mailbox. Peppol e-invoices go through POST /invoices/{id}/send-peppol (check readiness first with GET /invoices/{id}/peppol; per-company access grant requested with POST /peppol/access-request or under Inställningar > Kopplingar > E-faktura via Peppol (Settings > Connections > E-invoicing via Peppol); senders whose org number is not a personnummer (every legal form except enskild firma), standard invoices only, Swedish org-number buyers whose org number is not a personnummer, SEK with taxable Swedish VAT at 6/12/25 % only, no ROT/RUT deductions). A successful Peppol send issues the invoice itself, so do not call :mark-sent after it; only if it reports that the invoice was sent via Peppol but could not be marked as sent (issuance.ok=false) does :mark-sent complete the issuance. For invoices delivered through another channel (an external e-invoice provider, postal, own SMTP) use :mark-sent instead.
 **Do not use for:** Re-sending an already-sent invoice (returns 409 INVOICE_UPDATE_NOT_DRAFT). Sending a delivery note (400 INVOICE_SEND_DELIVERY_NOTE: it is marked sent with :mark-sent, never emailed). Sending a credit note (use the :credit endpoint to issue the kreditfaktura, then deliver its PDF yourself).
 
 **Pitfalls:**
@@ -2151,6 +2151,94 @@ Example response `200`:
       "billing@gnubok-user.test"
     ],
     "journal_entry_id": "7b3a…"
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/invoices/{id}/send-digital-mailbox`
+
+**Send a customer invoice to the customer's Kivra or Billo mailbox.**
+`scope:invoices:write · risk:high · idempotent · dry-run`
+
+The send the invoice page makes when Kivra or Billo is chosen. Every check runs first and changes nothing: the company's sending through the provider is active, the usage gate, the invoice can go to a mailbox, the customer is identified (organisationsnummer for a Swedish company, personnummer for a private person or a sole trader) and the provider finds the customer's mailbox. Then a draft is numbered, issued and booked (status sent, the verifikat under faktureringsmetoden, the PDF archived as underlag), and only then is the invoice PDF delivered, with the payment details (bankgiro or plusgiro and the OCR or invoice number) when the PDF prints them. An invoice already issued and unpaid is delivered as it is. The dry run runs the checks, the provider's mailbox match included, and issues and sends nothing.
+
+**Use when:** The customer receives invoices in Kivra or Billo, typically a customer whose invoice_send_way is kivra or billo (GET /customers/{id}), and the company has switched sending on for that provider in the app.
+**Do not use for:** Emailing the invoice (POST /invoices/{id}/send), a Peppol e-invoice (POST /invoices/{id}/send-peppol), recording one delivered another way (:mark-sent), credit notes, quotes, proformas, självfakturor or invoices in a currency other than SEK.
+
+**Pitfalls:**
+- A company admin switches sending on for the provider in the app (Inställningar › Kopplingar); until it is active, or while the provider has not yet accepted the request, the send answers 409 DIGITAL_MAILBOX_SENDING_NOT_ACTIVE, with what to do in remediation.
+- The customer must be identifiable at the provider: a swedish_business customer by org_number (a sole trader, whose org_number is the owner's personnummer, reaches the owner's own mailbox), an individual by personal_number. Without one: 422 DIGITAL_MAILBOX_RECIPIENT_UNIDENTIFIED. A customer the provider has no mailbox for: 422 DIGITAL_MAILBOX_RECIPIENT_NOT_REACHABLE, and nothing is issued, so email a draft instead (POST /invoices/{id}/send, which takes drafts only). A failed lookup at the provider answers 502 DIGITAL_MAILBOX_PROVIDER_FAILED and is safe to retry.
+- Only an invoice (document_type invoice, not a credit note or självfaktura) that is a draft or issued and unpaid can go: otherwise 409 DIGITAL_MAILBOX_INVOICE_NOT_SENDABLE. Kivra and Billo take kronor only: 422 DIGITAL_MAILBOX_CURRENCY_UNSUPPORTED for any other currency.
+- Each delivered send counts toward what the month includes (a refusal or a failed delivery does not); past it the send answers 409 USAGE_SUBSCRIPTION_REQUIRED or USAGE_SUBSCRIPTION_STARTING without a subscription, or USAGE_LIMIT_REACHED for a paying company until the charge for more is open, whose remediation says what a person does in the app; an API key cannot open more.
+- A draft is issued before delivery, fail closed: a refused issue (a missing seller or buyer address, a payment account, a locked period, an invoice date no fiscal year covers) returns that error with the invoice still a draft and nothing sent. The dry run does not run the issue checks.
+- A delivery that fails after the issue answers 502 DIGITAL_MAILBOX_SEND_FAILED (413 DIGITAL_MAILBOX_DOCUMENT_TOO_LARGE for a PDF the provider refuses as too large) with details.issued (true when this call issued the draft) and details.journal_entry_id. The invoice stays issued (a posted verifikat is never undone). After a 502, sending again, with the same Idempotency-Key or a new one (a 5xx is never cached), delivers the issued invoice and issues nothing twice; a 502 can also follow a provider that timed out after taking the document, so a second send can reach the customer twice and count twice. After a 413 the invoice is issued and not delivered: POST /invoices/{id}/send takes drafts only, so email it from the invoice page in the app (Skicka igen) or deliver the PDF from GET /invoices/{id}/pdf yourself.
+- Two calls on the same draft at once: one issues and delivers, the other answers 409 INVOICE_MARK_SENT_RACE. Read the invoice (GET /invoices/{id}) before sending again: it is issued now, and a new send delivers it a second time.
+- Files attached to the invoice travel by email only: Kivra and Billo get the invoice PDF alone.
+- A new call (a new Idempotency-Key) on an invoice already delivered delivers it again, and counts as another send.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Request body:
+```ts
+{ provider: "kivra" | "billo" }
+```
+
+Example request:
+```json
+{
+  "provider": "kivra"
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    invoice_id: string,
+    invoice_number: string | null,
+    invoice_status: string | null,
+    provider: "kivra" | "billo",
+    recipient_kind: "company" | "person",
+    issued: boolean,
+    journal_entry_id: string | null,
+    dispatch_id: string | null,
+    provider_ref: string | null
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "invoice_id": "7d1e…",
+    "invoice_number": "F-1042",
+    "invoice_status": "sent",
+    "provider": "kivra",
+    "recipient_kind": "person",
+    "issued": true,
+    "journal_entry_id": "9a0b…",
+    "dispatch_id": "3c4d…",
+    "provider_ref": "kivra-content-1"
   },
   "meta": {
     "request_id": "req_…",

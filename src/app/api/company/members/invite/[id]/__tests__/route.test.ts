@@ -233,6 +233,10 @@ describe('POST /api/company/members/invite/[id] (re-send)', () => {
       token_hash: 'hash-fresh',
       invited_by: 'user-1',
       expires_at: '2026-10-09T10:00:00.000Z',
+      // The link is the inviter's again: the invited person's own request is
+      // over, and their 30 days count from this one.
+      invitee_asked_for_link_at: null,
+      inviter_link_expired_at: null,
     })
 
     expect(sendEmailMock).toHaveBeenCalledTimes(1)

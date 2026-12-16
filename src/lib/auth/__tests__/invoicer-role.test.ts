@@ -332,6 +332,7 @@ describe('the doors the role is refused inside its scopes', () => {
       'invoices.peppol-readiness': 'GET /api/invoices/[id]/peppol',
       'invoices.peppol-deliveries': 'GET /api/invoices/[id]/peppol/deliveries',
       'invoices.send-peppol': 'POST /api/invoices/[id]/peppol/send',
+      'invoices.send-digital-mailbox': 'POST /api/invoices/[id]/digital-mailbox/send',
       'invoices.late-payment-interest.get': 'GET /api/invoices/late-payment-interest',
       'recurring-invoice-schedules.list': 'GET /api/invoices/recurring',
       'recurring-invoice-schedules.create': 'POST /api/invoices/recurring',

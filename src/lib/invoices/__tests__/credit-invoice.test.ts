@@ -9,9 +9,10 @@
  * override accounts), a credit note is refused, and nothing is written or
  * flipped unless the verifikat can be posted.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import type { Logger } from '@/lib/logger'
 
 const mocks = vi.hoisted(() => ({
@@ -582,8 +583,8 @@ describe('creditInvoice: a deferred original that was never booked', () => {
   type Line = { account_number: string; debit_amount: number; credit_amount: number }
   type EntryInput = { source_type: string; source_id: string; entry_date: string; description: string; lines: Line[] }
 
-  function setupDeferred(original: object = UNBOOKED) {
-    const draft = draftOf(original as Invoice & { items: InvoiceItem[] })
+  function setupDeferred(original: object = UNBOOKED, extra: Parameters<typeof createTableMockSupabase>[0] = {}, creditDate?: string) {
+    const draft = draftOf(original as Invoice & { items: InvoiceItem[] }, creditDate ? { invoice_date: creditDate } : {})
     return createTableMockSupabase({
       invoices: [
         { data: original }, // creditInvoice: the original
@@ -605,6 +606,7 @@ describe('creditInvoice: a deferred original that was never booked', () => {
         { data: { voucher_series: 'A', voucher_number: 6 } }, // the original's new verifikat
       ],
       company_settings: { data: DEFERRED_SETTINGS },
+      ...extra,
     })
   }
 
@@ -687,6 +689,75 @@ describe('creditInvoice: a deferred original that was never booked', () => {
     })
     expect(calls.filter((c) => c.method === 'insert' || c.method === 'update')).toEqual([])
     expect(mocks.createJournalEntry).not.toHaveBeenCalled()
+  })
+
+  describe("in a year not recorded yet, for the invoicing role's key", () => {
+    const JANUARY = { ...UNBOOKED, invoice_date: '2027-01-04' } as unknown as Invoice & { items: InvoiceItem[] }
+    const credit = (supabase: unknown, options?: { dryRun: boolean }) =>
+      runWithActor({ type: 'api_key', label: 'Nyckel', userId: USER_ID }, () => creditInvoice(ctx(supabase), ORIGINAL_ID, {}, options))
+
+    /** The books hold 2026 until an insert lands; the lookups answer from what is recorded. */
+    function books(role: string) {
+      const years: Record<string, unknown>[] = [
+        { id: 'fy-2026', company_id: COMPANY_ID, period_start: '2026-01-01', period_end: '2026-12-31', is_closed: false },
+      ]
+      const yearOf = (date: string) => years.find((y) => String(y.period_start) <= date && date <= String(y.period_end))
+      mocks.findFiscalPeriod.mockImplementation(async (_db: unknown, _company: string, date: string) => yearOf(date)?.id ?? null)
+      mocks.checkPeriodLock.mockImplementation(async (_db: unknown, _company: string, date: string) =>
+        yearOf(date) ? { locked: false, fiscal_period_id: yearOf(date)?.id } : { locked: false, reason: 'no_fiscal_period' },
+      )
+      const { supabase, calls } = setupDeferred(JANUARY, {
+        companies: { data: { entity_type: 'aktiebolag' } },
+        company_members: { data: { role } },
+        fiscal_periods: (chain: { method: string; args: unknown[] }[]) => {
+          const inserted = chain.find((c) => c.method === 'insert')?.args[0] as Record<string, unknown> | undefined
+          if (inserted) {
+            years.push({ id: 'fy-2027', is_closed: false, ...inserted })
+            return { data: years[years.length - 1] }
+          }
+          const holds = (year: Record<string, unknown>) =>
+            chain.every(({ method, args: [column, value] }) => {
+              const cell = String(year[String(column)])
+              if (method === 'eq') return cell === String(value)
+              if (method === 'lte') return cell <= String(value)
+              return method !== 'gte' || cell >= String(value)
+            })
+          return { data: years.filter(holds) }
+        },
+      }, '2027-01-10')
+      const inserts = () => calls.filter((c) => c.table === 'fiscal_periods' && c.method === 'insert').map((c) => c.args[0])
+      return { supabase, calls, inserts }
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-10T10:00:00Z') })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('books the original and the credit in the year the credit opens', async () => {
+      const { supabase, inserts } = books('invoicer')
+      expect(await credit(supabase)).toMatchObject({ ok: true, journalEntryId: 'je-credit', originalJournalEntryId: 'je-original' })
+      expect(inserts()).toMatchObject([{ user_id: USER_ID, period_start: '2027-01-01', period_end: '2027-12-31' }])
+      expect(mocks.createJournalEntry.mock.calls.map((call) => call[3].fiscal_period_id)).toEqual(['fy-2027', 'fy-2027'])
+    })
+
+    it('names the year in the dry run and creates nothing', async () => {
+      const { supabase, calls } = books('invoicer')
+      expect(await credit(supabase, { dryRun: true })).toMatchObject({
+        ok: true,
+        dryRun: true,
+        preview: { original_journal_entry: { entry_date: '2027-01-04', opens_fiscal_year: { start: '2027-01-01', end: '2027-12-31' } } },
+      })
+      expect(calls.filter((c) => c.method === 'insert' || c.method === 'update')).toEqual([])
+    })
+
+    it('is refused before any write for someone who only reads the books', async () => {
+      const { supabase, calls } = books('viewer')
+      expect(await credit(supabase)).toMatchObject({ ok: false, code: 'INVOICE_BOOK_NO_FISCAL_PERIOD' })
+      expect(calls.filter((c) => c.method === 'insert' || c.method === 'update')).toEqual([])
+    })
   })
 
   it('dry run: says the original books first and previews its verifikat, writing nothing', async () => {

@@ -4068,6 +4068,35 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Fakturan kunde inte hittas.',
     message_en: 'Invoice not found.',
   },
+  // Skapa för fler kunder (lib/invoices/copy-to-customers.ts): the source
+  // is an invoice draft, and its rows belong to no single buyer.
+  INVOICE_COPY_TO_CUSTOMERS_NOT_A_DRAFT: {
+    httpStatus: 409,
+    message_sv:
+      'Bara ett fakturautkast kan skapas för fler kunder. Kopiera fakturan till ett nytt utkast först.',
+    message_en: 'Only an invoice draft can be created for more customers. Copy the invoice to a new draft first.',
+  },
+  INVOICE_COPY_TO_CUSTOMERS_OTHER_VAT: {
+    httpStatus: 409,
+    message_sv:
+      'Kunden får en annan moms än utkastets kund, till exempel ett EU-företag med validerat momsnummer. Skapa den kundens faktura för sig.',
+    message_en:
+      "The customer gets a different VAT from the draft's customer, for example an EU business with a validated VAT number. Create that customer's invoice on its own.",
+  },
+  INVOICE_COPY_TO_CUSTOMERS_HAS_DEDUCTION: {
+    httpStatus: 409,
+    message_sv:
+      'Ett utkast med ROT, RUT eller grön teknik gäller en köpare och kan inte skapas för fler kunder. Skapa de fakturorna en i taget.',
+    message_en:
+      'A draft with ROT, RUT or green technology rows is for one buyer and cannot be created for more customers. Create those invoices one at a time.',
+  },
+  INVOICE_COPY_TO_CUSTOMERS_STATED_VAT: {
+    httpStatus: 409,
+    message_sv:
+      'Ett utkast med vald momsbehandling eller leveransland gäller en leverans och kan inte skapas för fler kunder. Skapa de fakturorna en i taget.',
+    message_en:
+      'A draft with a chosen VAT treatment or delivery country is for one delivery and cannot be created for more customers. Create those invoices one at a time.',
+  },
   // Files emailed with an invoice after its PDF (crm#1269,
   // lib/invoices/invoice-attachments.ts). They change only on a draft that
   // has never been emailed; afterwards they are part of what the customer
@@ -5402,6 +5431,21 @@ const YEAR_END: Record<string, StructuredErrorEntry> = {
       description:
         'Tell the user why, then stage gnubok_update_bookkeeping_lock with bookkeeping_locked_through before the period end (or null). When auto_lock_period_days is set, send auto_lock_period_days: null in the same call: the automatic lock can move the date forward again the next night. After approval, run gnubok_year_end_readiness again. The user can turn automatic locking back on once the year is closed.',
       tool: 'gnubok_update_bookkeeping_lock',
+    },
+  },
+  // The app and readiness name the amounts (resultMismatchSentences in
+  // lib/core/bookkeeping/prior-result-guard.ts); this is the sentence without them.
+  YEAR_END_NEXT_YEAR_RESULT_MOVED: {
+    httpStatus: 409,
+    message_sv:
+      'En del av årets resultat är redan bokförd direkt från resultatkontot i nästa räkenskapsår, till exempel som utdelning. Rätta den bokningen så att den går mot kontot för föregående års resultat (2098, i en ideell förening 2068), och gör sedan bokslutet.',
+    message_en:
+      'Part of this year\'s result has already been booked straight off the result account in the next fiscal year, for example as a dividend. Correct that voucher so that it goes against the account for the previous year\'s result (2098, in an ideell förening 2068), then run the closing.',
+    retryable: false,
+    remediation: {
+      description:
+        'Find the voucher with gnubok_get_general_ledger for the result account (2099, in an ideell förening 2069) in the next fiscal year. Tell the user, then stage gnubok_correct_entry with the same lines, but against 2098 (2068) instead of the result account. After approval, run gnubok_year_end_readiness again.',
+      tool: 'gnubok_correct_entry',
     },
   },
   YEAR_END_NO_ACTIVITY: {

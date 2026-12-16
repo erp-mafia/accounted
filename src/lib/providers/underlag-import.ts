@@ -32,8 +32,8 @@ export function underlagRunAwaitsReconnect(run: { complete: boolean; needsReconn
 
 /**
  * A finished run that came back without the files on the verifikat because
- * the connection was not given access to them: an ordinary Fortnox connect
- * does not ask for Arkiv and Koppla fil, only the underlag reconnect does. It
+ * the connection was not given access to them: a Fortnox connection made
+ * before every login asked for Arkiv and Koppla fil. It
  * brings the customer invoice copies and ends complete, so nothing but this
  * says the verifikat still lack their files. Another fetch meets the same
  * refusal; the reconnect is what brings them. A missing licence is not one of

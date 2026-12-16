@@ -1,17 +1,16 @@
 import { describe, it, expect, vi } from 'vitest'
 
 /**
- * The voucher-attachment scopes (Arkivplats + Koppla filer) are opt-in per
- * authorize call rather than part of every Fortnox connect. Two reasons, both
- * of which have already cost us once:
+ * The voucher-attachment scopes (Arkivplats + Koppla filer) are part of every
+ * Fortnox login the migration starts: the first connect, a renewal of a dead
+ * token and the underlag reconnect. A migration then brings the files on the
+ * verifikat without a second login. They add no licence the base scopes do
+ * not already need (Fortnox developer docs, Scopes: Archive "Any", File
+ * Connection "Bokföring or Anläggning or Arkivplats").
  *
- *  1. Fortnox derives its customer licence requirements from what the
- *     integration requests, so asking every customer for Arkivplats would put
- *     a licence in front of people who never import a receipt.
- *  2. A scope the registered app lacks makes authorize reject with
- *     invalid_scope before login. Keeping it off the ordinary connect means
- *     the blast radius of getting it wrong is the underlag flow, not every
- *     Fortnox connection in production (incident 2026-08-13).
+ * One set for every login, because the OAuth callback overwrites the
+ * consent's tokens in place: a renewal that asked for less would take the
+ * files back from a connection that had them.
  */
 
 vi.mock('@/lib/supabase/server', () => ({
@@ -36,45 +35,22 @@ import { getAuthUrl } from '../lib/provider-client'
 const scopesOf = (url: string) =>
   new URL(url).searchParams.get('scope')?.split(' ') ?? []
 
-describe('Fortnox document scopes are opt-in', () => {
-  it('leaves the attachment scopes out of an ordinary consent', () => {
-    expect(fortnoxConsentScopes()).not.toContain('archive')
-    expect(fortnoxConsentScopes()).not.toContain('connectfile')
-  })
-
-  // The OAuth callback overwrites the consent's tokens in place, so a document
-  // consent that dropped the base scopes would silently revoke the migration's
-  // own access to the ledger it just imported.
-  it('never drops the base scopes when asking for the attachment scopes', () => {
-    const base = fortnoxConsentScopes()
-    const withDocuments = fortnoxConsentScopes({ documents: true })
-
-    for (const scope of base) {
-      expect(withDocuments).toContain(scope)
-    }
-    expect(withDocuments.length).toBeGreaterThanOrEqual(base.length)
-    expect(new Set(withDocuments).size).toBe(withDocuments.length)
+describe('Fortnox document scopes ride on every migration login', () => {
+  it('puts the attachment scopes in the consent', () => {
+    expect(fortnoxConsentScopes()).toContain('archive')
+    expect(fortnoxConsentScopes()).toContain('connectfile')
   })
 
   it('names both attachment scopes, so the portal registration has a source of truth', () => {
     expect(FORTNOX_DOCUMENT_SCOPES).toEqual(['archive', 'connectfile'])
   })
 
-  it('builds the ordinary connect URL without the attachment scopes', async () => {
+  it('builds the connect URL with the base and the attachment scopes', async () => {
     const { url } = await getAuthUrl('fortnox', 'state-1', 'https://cb.test')
 
     expect(scopesOf(url)).toEqual(fortnoxConsentScopes())
-    expect(scopesOf(url)).not.toContain('archive')
-  })
-
-  it('builds the underlag reconnect URL from the document consent scopes', async () => {
-    const { url } = await getAuthUrl('fortnox', 'state-2', 'https://cb.test', {
-      documentScopes: true,
-    })
-
-    expect(scopesOf(url)).toEqual(fortnoxConsentScopes({ documents: true }))
-    for (const scope of fortnoxConsentScopes()) {
-      expect(scopesOf(url)).toContain(scope)
-    }
+    expect(scopesOf(url)).toContain('bookkeeping')
+    expect(scopesOf(url)).toContain('archive')
+    expect(scopesOf(url)).toContain('connectfile')
   })
 })

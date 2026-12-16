@@ -12,6 +12,7 @@ import {
   scopeSupabaseRequest,
   type CompanyScope,
 } from '../company-scoped-client'
+import { insertFiscalYearAfter } from '@/lib/core/bookkeeping/period-service'
 
 const COMPANY = '11111111-1111-4111-8111-111111111111'
 const OTHER = '22222222-2222-4222-8222-222222222222'
@@ -97,6 +98,21 @@ describe('company-scoped client: tables', () => {
       expect(result.error?.code).toBe('42501')
       expect(result.error?.message).toMatch(/company scope/)
     }
+  })
+
+  it('lets the invoicing role\'s first invoice of a year create that year, in this company only', async () => {
+    const { client, sent } = scopedClient()
+    const year = { start: '2027-01-01', end: '2027-12-31' }
+    await insertFiscalYearAfter(client, COMPANY, USER, null, year)
+    const insert = sent.find((r) => r.method === 'POST')
+    expect(insert?.url.pathname).toBe('/rest/v1/fiscal_periods')
+    expect(JSON.parse(String(insert?.body))).toMatchObject({ company_id: COMPANY, user_id: USER, period_start: year.start })
+    for (const read of sent.filter((r) => r.method === 'GET')) {
+      expect(read.url.searchParams.getAll('company_id')).toContain(`eq.${COMPANY}`)
+    }
+    const before = sent.length
+    await expect(insertFiscalYearAfter(client, OTHER, USER, null, year)).rejects.toThrow(/company scope/)
+    expect(sent.slice(before).filter((r) => r.method === 'POST')).toEqual([])
   })
 
   it('lets an upsert through only when its conflict target holds the company, so it can merge into no other row', async () => {

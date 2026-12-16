@@ -39,7 +39,8 @@ import {
  * It may arrive after the accounts; until the person picks one in the
  * picker, the default follows it. preferPrimary prefers the company's primary
  * bank account (primaryAccount) instead: the skattekonto payment, whose
- * inbetalning is booked against it. toGiro says the payment goes to a
+ * inbetalning is booked against it, and supplier invoices, whose payment file
+ * pays from it. toGiro says the payment goes to a
  * bankgiro or plusgiro number, which Nordea takes only from the company's
  * PlusGiro account: the default is then that one.
  */

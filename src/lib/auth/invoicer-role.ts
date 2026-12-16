@@ -236,6 +236,8 @@ export const INVOICER_API_OPERATION_ROUTES: Readonly<Record<string, string>> = {
   'invoices.peppol-readiness': 'GET /api/invoices/[id]/peppol',
   'invoices.peppol-deliveries': 'GET /api/invoices/[id]/peppol/deliveries',
   'invoices.send-peppol': 'POST /api/invoices/[id]/peppol/send',
+  // Kivra and Billo: sending the invoice to the customer's digital mailbox.
+  'invoices.send-digital-mailbox': 'POST /api/invoices/[id]/digital-mailbox/send',
   'invoices.late-payment-interest.get': 'GET /api/invoices/late-payment-interest',
   'recurring-invoice-schedules.list': 'GET /api/invoices/recurring',
   'recurring-invoice-schedules.create': 'POST /api/invoices/recurring',

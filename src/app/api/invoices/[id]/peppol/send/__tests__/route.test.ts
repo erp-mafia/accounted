@@ -420,7 +420,7 @@ describe('POST /api/invoices/[id]/peppol/send', () => {
 
     await send()
 
-    expect(openYearMock).toHaveBeenCalledWith(expect.anything(), 'company-1', '2026-08-13')
+    expect(openYearMock).toHaveBeenCalledWith(expect.anything(), 'company-1', '2026-08-13', 'customer_invoice')
     const staged = (mockSupabase.rpc as ReturnType<typeof vi.fn>).mock.calls.filter((c) => String(c[0]).startsWith('stage_peppol_delivery'))
     expect(staged).toHaveLength(2)
   })

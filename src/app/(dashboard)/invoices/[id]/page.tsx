@@ -47,6 +47,7 @@ import { creditNoteNeedsJournalEntry } from '@/lib/bookkeeping/booking-mode'
 import { settledByCredits, type OriginalAfterCredits } from '@/lib/bookkeeping/invoice-open-amount'
 import { getCreditNoteSendMode } from '@/lib/invoices/credit-note-send-mode'
 import { canCopyInvoice } from '@/lib/invoices/copy-invoice'
+import { canCopyInvoiceToCustomers } from '@/lib/invoices/copy-to-customers-rules'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { creditNoteRefundedAmount, planCreditNoteRefund } from '@/lib/invoices/credit-note-refund-plan'
 import { isRegisteredFromBooks } from '@/lib/bookkeeping/registered-from-books'
@@ -99,6 +100,7 @@ import {
   ScaleIcon,
   SpinnerIcon,
   Square2StackIcon,
+  UsersIcon,
   TrashIcon,
   XCircleIcon,
 } from '@/components/icons'
@@ -117,6 +119,7 @@ import { InvoiceDueDate } from '@/components/invoices/InvoiceDueDate'
 import { offersInvoiceAttachments } from '@/lib/invoices/invoice-attachment-limits'
 import QuotePartDialog from '@/components/invoices/QuotePartDialog'
 import UncreditInvoiceDialog from '@/components/invoices/UncreditInvoiceDialog'
+import { CopyInvoiceToCustomersDialog } from '@/components/invoices/CopyInvoiceToCustomersDialog'
 import { quoteInvoicingProgress } from '@/lib/invoices/quote-partial-invoice'
 import { VatTreatmentNotice } from '@/components/invoices/VatTreatmentNotice'
 import {
@@ -420,6 +423,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // its number, so the invoice links it and is not credited again here.
   const [undoneCreditNote, setUndoneCreditNote] = useState<Invoice | null>(null)
   const [showUncreditDialog, setShowUncreditDialog] = useState(false)
+  const [showCopyToCustomers, setShowCopyToCustomers] = useState(false)
   const [originalInvoice, setOriginalInvoice] = useState<(Invoice & OriginalAfterCredits) | null>(null)
   const [convertedFromInvoice, setConvertedFromInvoice] = useState<Invoice | null>(null)
   // Offert: the invoice created from this quote (converted_from_id points
@@ -2137,6 +2141,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
     isEditableDraft && !!companySettings && !hasRequiredInvoicePaymentAccount(companySettings, invoice)
   const showPayeePanel = canWrite && (payeeGap || payeeFixFor !== null)
   const isCopyable = canCopyInvoice(invoice)
+  // Skapa för fler kunder: the same draft to many customers (a membership
+  // fee). Outside the invoicer's route allowlist, so not offered to it, and
+  // not on a draft whose customer was deleted: its card is what the rows'
+  // VAT rates are compared against.
+  const canCopyToCustomers = canWrite && !isInvoicer && !!invoice.customer_id && canCopyInvoiceToCustomers(invoice)
   // ROT/RUT (fakturamodellen): the customer owes total minus the deduction and
   // the rest is claimed from Skatteverket. Same helper as the PDF and the
   // invoice email so all three surfaces state the same "Att betala".
@@ -2458,6 +2467,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
     (quoteDecisionInMenu && canDecideQuote) ||
     offersOwnPdf ||
     (isCopyable && canWrite) ||
+    canCopyToCustomers ||
     showManualSendAlternative ||
     canResend ||
     (canCreateCreditNote && canWrite) ||
@@ -2784,6 +2794,12 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                           <Square2StackIcon className="h-4 w-4" />
                           {t('copy_invoice')}
                         </Link>
+                      </DropdownMenuItem>
+                    )}
+                    {canCopyToCustomers && (
+                      <DropdownMenuItem onSelect={() => setShowCopyToCustomers(true)}>
+                        <UsersIcon className="h-4 w-4" />
+                        {t('copy_to_customers')}
                       </DropdownMenuItem>
                     )}
                     {/* The header offers "Skicka via e-post" as the next step; the
@@ -4469,6 +4485,15 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           })}
           confirmLabel={t('resend_fresh_confirm_action')}
           onConfirm={resendInvoice}
+        />
+      )}
+
+      {canCopyToCustomers && showCopyToCustomers && (
+        <CopyInvoiceToCustomersDialog
+          open={showCopyToCustomers}
+          onOpenChange={setShowCopyToCustomers}
+          invoiceId={invoice.id}
+          sourceCustomerId={invoice.customer_id}
         />
       )}
 

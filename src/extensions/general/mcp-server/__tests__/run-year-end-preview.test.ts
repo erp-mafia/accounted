@@ -58,6 +58,7 @@ function omforing(overrides: Partial<ResultAppropriationPreview> = {}): ResultAp
     entry_date: '2027-01-01',
     skipped_reason: null,
     disposed_by: [],
+    mismatch: null,
     ...overrides,
   }
 }
@@ -182,6 +183,28 @@ describe('gnubok_run_year_end: discloses the omföring into the next period', ()
     })
     expect(String(result.preview.will)).toMatch(/no omföring 2069 → 2068: already disposed by A1172/)
     expect(String(result.preview.will)).not.toMatch(/then book the omföring/)
+  })
+
+  it('refuses to stage a close whose omföring the next year\'s account will not hold', async () => {
+    previewWith(omforing({ amount: 1000, mismatch: { on_account: 600, booked_directly: 400 } }))
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: PERIOD }) // fiscal_periods
+    enqueue({ data: { bookkeeping_locked_through: null } }) // company_settings
+    enqueue({ data: PERIOD }) // fiscal_periods (the period covering the date)
+    enqueue({ data: { entity_type: 'aktiebolag' } }) // companies
+
+    const refusal = await runYearEnd
+      .execute({ fiscal_period_id: 'fp-1' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' })
+      .then(() => null, (err: unknown) => err)
+
+    // Both languages name the amounts, and the hint names the tool that corrects the booking.
+    const structured = getStructuredError(refusal)
+    expect(structured.code).toBe('YEAR_END_NEXT_YEAR_RESULT_MOVED')
+    expect(structured.message_sv).toMatch(/flyttar 1\s000\skr .* visar då 600\skr.*mot 2098 i stället för 2099/)
+    expect(structured.message_en).toMatch(/moves 1000 SEK .* show 600 SEK.*against 2098 instead of 2099/)
+    expect(structured.remediation?.tool).toBe('gnubok_correct_entry')
+    expect(structured.retryable).toBe(false)
+    expect(findCalls('pending_operations', 'insert')).toHaveLength(0)
   })
 
   it('adds nothing, and skips the preview, for a form without an omföring (enskild firma)', async () => {

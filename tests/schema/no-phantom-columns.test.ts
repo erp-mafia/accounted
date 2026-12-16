@@ -376,7 +376,12 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // lines embed only with ?include=lines, so a request without it runs the
 // query it ran before. Both arms are the file's JE_COLUMNS and
 // JE_LINE_COLUMNS constants.
-const UNRESOLVED_CEILING = 471
+// 473 (2026-12-16): +2 for the invoice copy to more customers
+// (lib/invoices/copy-to-customers.ts): its invoice insert spreads
+// buildInvoiceWriteData's invoiceFields and its row insert spreads the
+// builder's items, exactly as POST /api/invoices does, so each copy writes
+// the columns the shared builder writes for a new invoice.
+const UNRESOLVED_CEILING = 473
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change

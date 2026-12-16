@@ -585,7 +585,9 @@ async function submitStagedDocument(args: {
           : stagePeppolDeliveryAsActor({ supabase: service, companyId, invoiceId, actorId: userId, document })
       delivery = await stage().catch(async (err: unknown) => {
         // The invoice of a year not recorded yet opens it, as the issue step does on every other send door.
-        if (isFiscalPeriodMissingError(err) && (await openNextFiscalYear(supabase, companyId, invoice.invoice_date))) return stage()
+        if (isFiscalPeriodMissingError(err) && (await openNextFiscalYear(supabase, companyId, invoice.invoice_date, 'customer_invoice'))) {
+          return stage()
+        }
         throw err
       })
     } catch (err) {

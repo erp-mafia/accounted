@@ -442,6 +442,87 @@ describe('GET /api/team/accept (company invitations)', () => {
   })
 })
 
+// "Could not read it" is not "it is invalid": the invited person is told to try again.
+describe('GET /api/team/accept (an invitation that cannot be read)', () => {
+  const ask = () =>
+    GET(new NextRequest('http://localhost/api/team/accept', { headers: { 'X-Invite-Token': 'abc' } }))
+  const failed = { data: null, error: { code: '42703', message: 'column does not exist' } }
+
+  it.each([
+    ['company', () => enqueue(failed)],
+    ['team', () => { enqueue({ data: null, error: { code: 'PGRST116' } }); enqueue(failed) }],
+  ])('%s: a failed read answers 503, try again', async (_kind, arrange) => {
+    arrange()
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(await ask())
+    expect(status).toBe(503)
+    expect(body.error.code).toBe('TRANSIENT_ERROR')
+    expect(body.error.message).toContain('försök igen')
+    expect(JSON.stringify(body)).not.toMatch(/ogiltig|column/i)
+  })
+
+  it('a link no invitation has is still 404', async () => {
+    enqueue({ data: null, error: { code: 'PGRST116' } })
+    enqueue({ data: null, error: { code: 'PGRST116' } })
+    expect((await ask()).status).toBe(404)
+  })
+})
+
+// Whether the expired page offers a new link (POST /api/team/accept/new-link).
+describe('GET /api/team/accept (an expired invitation the invited person can renew)', () => {
+  const DAY = 86_400_000
+  const ask = async () => {
+    const res = await GET(
+      new NextRequest('http://localhost/api/team/accept', { headers: { 'X-Invite-Token': 'abc' } }),
+    )
+    return (await parseJsonResponse<{ data: { expired: boolean; canAskForNewLink: boolean } }>(res)).body.data
+  }
+  const row = (daysAgo: number) => ({
+    id: 'inv-1',
+    email: 'invitee@test.se',
+    role: 'member',
+    status: 'pending',
+    expires_at: new Date(Date.now() - daysAgo * DAY).toISOString(),
+    inviter_link_expired_at: null as string | null,
+  })
+
+  it("counts the 30 days from the inviter's own link, not from a renewal", async () => {
+    for (const [inviterDaysAgo, canAskForNewLink] of [[29, true], [31, false]] as const) {
+      enqueue({
+        data: {
+          ...row(1),
+          inviter_link_expired_at: row(inviterDaysAgo).expires_at,
+          company_id: 'company-1',
+          invited_by: 'owner-1',
+          companies: { name: 'Klient AB' },
+        },
+      })
+      enqueue({ data: false }) // rpc check_email_exists
+      expect(await ask()).toMatchObject({ expired: true, canAskForNewLink })
+    }
+  })
+
+  it.each([
+    [2, true, true],
+    [31, true, false],
+    [-1, false, false],
+  ])('company: link ran out %i days ago', async (daysAgo, expired, canAskForNewLink) => {
+    enqueue({ data: { ...row(daysAgo), company_id: 'company-1', invited_by: 'owner-1', companies: { name: 'Klient AB' } } })
+    enqueue({ data: false }) // rpc check_email_exists
+    expect(await ask()).toMatchObject({ expired, canAskForNewLink })
+  })
+
+  it.each([
+    [2, true, true],
+    [31, true, false],
+    [-1, false, false],
+  ])('team: link ran out %i days ago', async (daysAgo, expired, canAskForNewLink) => {
+    enqueue({ data: null, error: { code: 'PGRST116' } }) // no company invite
+    enqueue({ data: { ...row(daysAgo), team_id: 'team-byra', teams: { name: 'Siffran AB', kind: 'byra' } } })
+    enqueue({ data: false }) // rpc check_email_exists
+    expect(await ask()).toMatchObject({ expired, canAskForNewLink })
+  })
+})
+
 // For #206: one sentence ("redan använts") used to answer every invitation
 // that was no longer pending, and it sent the person who had already joined
 // off to ask for a new one.

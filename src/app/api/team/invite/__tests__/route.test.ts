@@ -386,6 +386,12 @@ describe('POST /api/team/invite', () => {
 
     const updates = findCalls('team_invitations', 'update')
     expect(updates).toHaveLength(1)
-    expect(updates[0]![0]).toMatchObject({ status: 'pending', token_hash: 'hash-test-token' })
+    expect(updates[0]![0]).toMatchObject({
+      status: 'pending',
+      token_hash: 'hash-test-token',
+      // Nothing the invited person asked for earlier outlives a new invitation.
+      invitee_asked_for_link_at: null,
+      inviter_link_expired_at: null,
+    })
   })
 })

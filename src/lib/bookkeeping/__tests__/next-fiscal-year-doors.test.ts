@@ -21,16 +21,30 @@ vi.mock('@/lib/api/v1/check-period-lock', async (importOriginal) => {
   return { ...actual, checkPeriodLock: vi.fn(actual.checkPeriodLock) }
 })
 
-import { checkBookingPeriod, fiscalPeriodForBooking, fiscalPeriodForPreview, withOpenedFiscalYear } from '../booking-period'
+import {
+  checkBookingPeriod,
+  fiscalPeriodForBooking,
+  fiscalPeriodForInvoiceIssue,
+  fiscalPeriodForInvoicePreview,
+  fiscalPeriodForPreview,
+  withOpenedFiscalYear,
+} from '../booking-period'
 import { toEntryPreview } from '../entry-preview'
 import { commitBulkBooking, commitExpensePayoutBatch, findFiscalPeriod } from '../engine'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
-import { buildInvoiceJournalEntryInput, createInvoiceJournalEntry, createInvoicePaymentJournalEntry } from '../invoice-entries'
+import {
+  buildInvoiceJournalEntryInput,
+  createCreditNoteJournalEntry,
+  createInvoiceJournalEntry,
+  createInvoicePaymentJournalEntry,
+} from '../invoice-entries'
 import { planExpenseClaim } from '@/lib/expenses/expense-claims-service'
 import { createSupplierInvoicePaymentEntry, createSupplierInvoiceRegistrationEntry } from '../supplier-invoice-entries'
 
 const COMPANY = 'company-1'
 const PERSON: CommitActor = { type: 'user', userId: 'user-1' }
+/** The recurring invoice run, for the person who set up the schedule. */
+const RECURRING: CommitActor = { type: 'cron', label: 'cron.recurring_invoices', opensFiscalYearFor: 'user-1' }
 const OPENED = { start: '2027-01-01', end: '2027-12-31' }
 
 type Year = { id: string; period_start: string; period_end: string; is_closed?: boolean; locked_at?: string | null }
@@ -132,7 +146,8 @@ describe('fiscalPeriodForBooking', () => {
   })
 
   it.each([
-    ['a scheduled run', { type: 'cron', label: 'invoices.recurring' } as CommitActor, 'owner'],
+    ['a scheduled run', { type: 'cron', label: 'cron.other' } as CommitActor, 'owner'],
+    ['the recurring invoice run outside the issue of its invoice', RECURRING, 'owner'],
     ['the system booking a payment nobody confirmed', { type: 'system', userId: 'user-1' } as CommitActor, 'owner'],
     ['a viewer', PERSON, 'viewer'],
     ['the invoicing role', PERSON, 'invoicer'],
@@ -199,6 +214,56 @@ describe('fiscalPeriodForBooking', () => {
   })
 })
 
+describe('fiscalPeriodForInvoiceIssue', () => {
+  const issue = (db: ReturnType<typeof books>, actor: CommitActor, date = '2027-01-04') =>
+    runWithActor(actor, () => fiscalPeriodForInvoiceIssue(db.supabase, COMPANY, date))
+
+  it.each([
+    ['a person who keeps the books', PERSON, 'member'],
+    ['the invoicing role', PERSON, 'invoicer'],
+    ["the invoicing role's key", { type: 'api_key', label: 'Nyckel', userId: 'user-1' } as CommitActor, 'invoicer'],
+    ['the recurring invoice run for the person who set up the schedule', RECURRING, 'owner'],
+    ['the recurring invoice run for someone who now has the invoicing role', RECURRING, 'invoicer'],
+  ])('opens the year for %s, in their name', async (_case, actor, role) => {
+    const db = books({ role })
+    expect(await issue(db, actor)).toBe('fy-2027')
+    expect(db.created()).toMatchObject([{ user_id: 'user-1', period_start: '2027-01-01', period_end: '2027-12-31' }])
+    // A credit's check of its date answers as the issue does.
+    const verdict = await runWithActor(actor, () => checkBookingPeriod(books({ role }).supabase, COMPANY, '2027-01-04', 'customer_invoice'))
+    expect(verdict).toEqual({ locked: false, opens_fiscal_year: OPENED })
+    // So does the preview of the verifikat, which creates nothing.
+    const preview = books({ role })
+    expect(await runWithActor(actor, () => fiscalPeriodForInvoicePreview(preview.supabase, COMPANY, '2027-01-04'))).toBe('')
+    expect(preview.created()).toEqual([])
+  })
+
+  it.each([
+    ['a viewer', PERSON, 'viewer'],
+    ['any other scheduled run', { type: 'cron', label: 'cron.other' } as CommitActor, 'owner'],
+    ['the system', { type: 'system', userId: 'user-1', opensFiscalYearFor: 'user-1' } as CommitActor, 'owner'],
+    ['a recurring run whose person only reads the books', RECURRING, 'viewer'],
+    ['a recurring run whose person has left the company', { ...RECURRING, opensFiscalYearFor: 'user-2' } as CommitActor, 'owner'],
+  ])('opens nothing for %s', async (_case, actor, role) => {
+    const db = books({ role })
+    expect(await issue(db, actor)).toBeNull()
+    expect(db.created()).toEqual([])
+  })
+
+  it.each([
+    ['more than three months ahead', '2027-04-01', [YEAR_2026]],
+    ['two years after the latest one', '2028-01-04', [YEAR_2026]],
+    ['after a first year that can still be extended', '2027-01-04', [{ ...YEAR_2026, period_start: '2026-03-01' }]],
+    ['in a closed year', '2026-12-16', [{ ...YEAR_2026, is_closed: true }]],
+    ['in a locked year', '2026-12-16', [{ ...YEAR_2026, locked_at: '2026-12-01T00:00:00Z' }]],
+  ] as [string, string, Year[]][])('keeps every other limit for both: %s', async (_case, date, years) => {
+    for (const [actor, role] of [[PERSON, 'invoicer'], [RECURRING, 'owner']] as const) {
+      const db = books({ role, years })
+      await issue(db, actor, date)
+      expect(db.created()).toEqual([])
+    }
+  })
+})
+
 describe('a preview opens nothing and says which year the booking opens', () => {
   it('answers the year in the verdict and in the previewed verifikat', async () => {
     const db = books()
@@ -260,6 +325,25 @@ describe('the doors that refused the first booking of the year', () => {
     post.mockClear()
     expect(await runWithActor({ type: 'cron' }, () => act(scheduled.supabase))).toBeNull()
     expect(post).not.toHaveBeenCalled()
+  })
+
+  it('for the invoicing role and the recurring run, only an invoice and its credit note open the year', async () => {
+    const creditNote = makeInvoice({ invoice_date: '2027-01-04', subtotal: -1000, vat_amount: -250, total: -1250, credited_invoice_id: 'inv-0' })
+    for (const [actor, role] of [[PERSON, 'invoicer'], [RECURRING, 'owner']] as const) {
+      const run = async (act: (db: Db) => Promise<unknown>) => {
+        const db = books({ role })
+        await runWithActor(actor, () => act(db.supabase))
+        return db.created().length
+      }
+      expect(await run((db) => createInvoiceJournalEntry(db, COMPANY, 'user-1', invoice, 'aktiebolag'))).toBe(1)
+      expect(await run((db) => createCreditNoteJournalEntry(db, COMPANY, 'user-1', creditNote, 'aktiebolag'))).toBe(1)
+      expect(
+        await run((db) => createInvoicePaymentJournalEntry(db, COMPANY, 'user-1', invoice, '2027-01-04', undefined, undefined, undefined, '1930')),
+      ).toBe(0)
+      expect(
+        await run((db) => createSupplierInvoiceRegistrationEntry(db, COMPANY, 'user-1', supplierInvoice, items, 'swedish_business')),
+      ).toBe(0)
+    }
   })
 })
 

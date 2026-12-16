@@ -43,8 +43,8 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 
 /**
  * Betala via banken, from the supplier invoice list or one invoice:
- *   preview: one screen. The account to pay from (remembered, shown as a
- *            choice only when there are several), the payment date (per
+ *   preview: one screen. The account to pay from (the primary bank account,
+ *            shown as a choice only when there are several), the payment date (per
  *            invoice unless the person changes it), one line per invoice with
  *            the payee it goes to, and what cannot be paid and why. Nothing is
  *            written: the lines are the server's dry run.
@@ -128,8 +128,11 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
   // plusgiro Nordea takes no payment to from the account: the dialog then
   // moves to the company's PlusGiro account, unless the person picked one.
   const [toGiro, setToGiro] = useState(false)
+  // Opens on the company's primary bank account, the one the supplier payment
+  // file pays from, not on the account a payment in this browser used last: a
+  // savings account the bank refuses to pay from kept coming back as the default.
   const { availability, usage, raiseIncluded, chargeOpened, accountId, setAccountId, payableAccounts, account, unsupportedBank, verificationLine, rememberAccount, accountRefusal, refuseAccount, fail } =
-    useBankPaymentDialog(open, { toGiro })
+    useBankPaymentDialog(open, { preferPrimary: true, toGiro })
 
   const [phase, setPhase] = useState<Phase>('preview')
   const [executionDate, setExecutionDate] = useState('')

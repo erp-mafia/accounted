@@ -98,3 +98,48 @@ describe('primaryPaymentAccount: the skattekonto dialog opens on the primary ban
     expect(pickPaymentAccount(payable, { preferred: primaryPaymentAccount(payable)?.id, remembered: 'savings' })).toBe(savings)
   })
 })
+
+describe('the supplier invoice dialog opens on the primary bank account, as its payment file pays from it', () => {
+  // The dialog's choice as useBankPaymentDialog makes it with preferPrimary (PayViaBankDialog): the primary
+  // account is looked up among all the company's accounts, the choice is made among the payable ones.
+  const supplierDialogAccount = <T extends { id: string; is_primary?: boolean; payable?: boolean; giro_account_id?: string | null }>(
+    accounts: T[],
+    remembered: string | null,
+    toGiro = false,
+  ) =>
+    pickPaymentAccount(
+      accounts.filter((a) => a.payable !== false),
+      { preferred: primaryPaymentAccount(accounts)?.id ?? null, remembered, toGiro },
+    )
+
+  const primaryChecking = { ...checking, is_primary: true }
+  const savingsTheBankRefuses = { ...savings, is_primary: false }
+
+  it('opens on the primary account after a payment was prepared from a savings account the bank then refused', () => {
+    expect(supplierDialogAccount([primaryChecking, savingsTheBankRefuses], 'savings')).toBe(primaryChecking)
+  })
+
+  it('opens on the primary account wherever it stands in the list', () => {
+    const primarySavings = { ...savings, is_primary: true }
+    const plainChecking = { ...checking, is_primary: false }
+    expect(supplierDialogAccount([plainChecking, primarySavings], 'checking')).toBe(primarySavings)
+  })
+
+  it('keeps the remembered account when no account is marked primary', () => {
+    expect(supplierDialogAccount([checking, savings], 'savings')).toBe(savings)
+  })
+
+  it('passes over a primary account that cannot pay: the remembered one, else the first payable', () => {
+    const primaryThatCannotPay = { ...checking, is_primary: true, payable: false }
+    const plainChecking = { id: 'checking-2', ledger_account: '1932', is_primary: false }
+    expect(supplierDialogAccount([primaryThatCannotPay, plainChecking, savingsTheBankRefuses], 'savings')).toBe(savingsTheBankRefuses)
+    expect(supplierDialogAccount([primaryThatCannotPay, plainChecking, savingsTheBankRefuses], null)).toBe(plainChecking)
+  })
+
+  it("still moves to the company's PlusGiro account for a giro number the primary account pays none to", () => {
+    const plusgiro = { id: 'plusgiro', is_primary: false }
+    const primaryNordea = { id: 'ordinary', is_primary: true, giro_account_id: 'plusgiro' as string | null }
+    expect(supplierDialogAccount([plusgiro, primaryNordea], null)).toBe(primaryNordea)
+    expect(supplierDialogAccount([plusgiro, primaryNordea], null, true)).toBe(plusgiro)
+  })
+})

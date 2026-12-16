@@ -14,7 +14,7 @@ import {
   parseJsonResponse,
 } from '@/tests/helpers'
 
-const { supabase: serviceSupabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
+const { supabase: serviceSupabase, enqueue, reset, findCalls, calls } = createQueuedMockSupabase()
 
 const requireAuthMock = vi.fn()
 vi.mock('@/lib/auth/require-auth', () => ({
@@ -288,6 +288,8 @@ describe('DELETE /api/company/members/[id] (shared gate)', () => {
   it('removes a direct member', async () => {
     enqueue({ data: { role: 'admin' } })
     enqueue({ data: directMember })
+    enqueue({ data: { email: 'Member@example.com' } }) // profile
+    enqueue({ data: [] }) // revoke: no pending invitation
     enqueue({ data: [{ id: MEMBER_ID }] }) // the row deleted
 
     const { status, body } = await parseJsonResponse<{ data: { removed: string } }>(await del())
@@ -297,6 +299,15 @@ describe('DELETE /api/company/members/[id] (shared gate)', () => {
     expect(findCalls('company_members', 'delete')).toHaveLength(1)
     // The delete skips a row that holds the owner role at write time.
     expect(findCalls('company_members', 'neq')).toEqual([['role', 'owner']])
+    // A pending invitation to their address in this company is revoked first.
+    expect(findCalls('company_invitations', 'update')).toEqual([[{ status: 'revoked' }]])
+    expect(findCalls('company_invitations', 'eq')).toEqual([
+      ['company_id', 'company-1'],
+      ['email', 'member@example.com'],
+      ['status', 'pending'],
+    ])
+    const order = calls.filter((c) => c.method === 'update' || c.method === 'delete').map((c) => c.table)
+    expect(order).toEqual(['company_invitations', 'company_members'])
   })
 
   it('answers 409 when the member became the owner before the delete', async () => {
@@ -304,6 +315,8 @@ describe('DELETE /api/company/members/[id] (shared gate)', () => {
     // delete's role filter matches no row and the new owner stays.
     enqueue({ data: { role: 'admin' } })
     enqueue({ data: { ...directMember, role: 'admin' } })
+    enqueue({ data: { email: 'member@example.com' } }) // profile
+    enqueue({ data: [] }) // revoke: no pending invitation
     enqueue({ data: [] }) // delete: no row removed
 
     const { status, body } = await parseJsonResponse<{ error: string }>(await del())
@@ -316,11 +329,27 @@ describe('DELETE /api/company/members/[id] (shared gate)', () => {
   it('returns 500 when the delete fails', async () => {
     enqueue({ data: { role: 'admin' } })
     enqueue({ data: directMember })
+    enqueue({ data: { email: 'member@example.com' } }) // profile
+    enqueue({ data: [] }) // revoke: no pending invitation
     enqueue({ data: null, error: { message: 'boom' } })
 
     const { status } = await parseJsonResponse(await del())
 
     expect(status).toBe(500)
+  })
+
+  it.each([
+    ['the address cannot be read', [{ error: { message: 'down' } }]],
+    ['the invitation cannot be revoked', [{ data: { email: 'member@example.com' } }, { error: { message: 'down' } }]],
+  ])('keeps the member (500) when %s', async (_name, answers) => {
+    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: directMember })
+    for (const answer of answers) enqueue(answer)
+
+    const { status } = await parseJsonResponse(await del())
+
+    expect(status).toBe(500)
+    expect(findCalls('company_members', 'delete')).toHaveLength(0)
   })
 
   it('still refuses the owner (400)', async () => {

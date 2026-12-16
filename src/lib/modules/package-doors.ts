@@ -237,6 +237,7 @@ const CUSTOMER_INVOICES: PackageDoors = {
     'POST /api/invoices',
     'POST /api/invoices/:id/convert',
     'POST /api/invoices/:id/convert-to-order',
+    'POST /api/invoices/:id/copy-to-customers',
     'POST /api/invoices/late-payment-interest/invoices',
     'POST /api/invoices/recurring',
     'POST /api/invoices/recurring/:id/run',
@@ -369,6 +370,7 @@ const CUSTOMER_INVOICES: PackageDoors = {
     // A set-off of two invoices already issued and registered.
     'op:invoices.setoff.book',
     'op:invoices.send-peppol',
+    'op:invoices.send-digital-mailbox',
     'op:invoices.send-payment-confirmation',
     'op:invoices.underlag.attach',
     'op:invoices.underlag.detach',

@@ -98,6 +98,35 @@ describe('gnubok_year_end_readiness: registration', () => {
     expect(YEAR_END_BLOCKER_KIND.PRIOR_RESULT_NOT_DISPOSED).toBe('prior_result_left')
   })
 
+  it('maps a result partly gone in the next year to prior_result_left, with the tool that corrects it', async () => {
+    expect(YEAR_END_BLOCKER_KIND.NEXT_PERIOD_RESULT_CHECK_FAILED).toBe('prior_result_left')
+    const message = 'Bokslutet flyttar 1 000 kr från konto 2099 Årets resultat till 2098 i nästa räkenskapsår, men kontot visar då 600 kr.'
+    vi.mocked(validateYearEndReadiness).mockResolvedValue({
+      ready: false,
+      blockers: [{ code: 'NEXT_PERIOD_RESULT_MOVED', message }],
+      errors: [message],
+      warnings: [],
+      draftCount: 0,
+      voucherGaps: [],
+      unexplainedGaps: [],
+      sequenceMismatches: [],
+      trialBalanceBalanced: true,
+    })
+    const tool = tools.find((t) => t.name === 'gnubok_year_end_readiness')!
+    const supabase = makeMockSupabase({
+      id: 'period-1', name: '2026',
+      period_start: '2026-01-01', period_end: '2026-12-31',
+      is_closed: false, locked_at: null, closing_entry_id: null, continuity_verified: true,
+    })
+
+    const result = (await tool.execute({ fiscal_period_id: 'period-1' }, 'company-1', 'user-1', supabase)) as {
+      blockers: Array<{ kind: string; message: string; remediation?: { tool?: string } }>
+    }
+
+    expect(result.blockers).toHaveLength(1)
+    expect(result.blockers[0]).toMatchObject({ kind: 'prior_result_left', message, remediation: { tool: 'gnubok_correct_entry' } })
+  })
+
   it('names every actionable blocker kind the tool can emit', () => {
     const tool = tools.find((t) => t.name === 'gnubok_year_end_readiness')!
     const actionable = [...new Set(Object.values(YEAR_END_BLOCKER_KIND))].filter(
