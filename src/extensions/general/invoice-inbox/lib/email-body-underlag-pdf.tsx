@@ -1,5 +1,6 @@
 import { Document, Page, Text, View, StyleSheet, renderToBuffer } from '@react-pdf/renderer'
 import { AFRelationship, PDFDocument } from 'pdf-lib'
+import { FULL_WIDTH_BOX_PT, approxWidthPt, wrapFullWidthWords } from '@/lib/invoices/pdf/text-fit'
 import type { EmailBodyUnderlagModel } from './email-body-underlag'
 
 /**
@@ -7,6 +8,42 @@ import type { EmailBodyUnderlagModel } from './email-body-underlag'
  * (imported into every route) does not load react-pdf and pdf-lib; the model
  * and the classification helpers stay there.
  */
+
+/**
+ * Every word whole. react-pdf otherwise hyphenates with English patterns and
+ * prints a hyphen at each break ("exam-ple"), a character the mail never had.
+ */
+const keepWordsWhole = (word: string): string[] => [word]
+
+/**
+ * A token wider than the text column (a link, a long reference) cut into
+ * lines of its own, where the column is full. react-pdf breaks inside a word
+ * only at a hyphenation point, where it prints a hyphen; a token it may not
+ * break runs off the page and its end is lost. A confirmation link that ends
+ * up in either form no longer works. Spaces and every other word stay as
+ * they are. The body column is about 507pt and a header value about 435pt;
+ * the budget is estimated at 10pt plus 10% (text-fit.ts), and the text is
+ * set at 9.5pt and 9pt, so a chunk prints at under 380pt.
+ */
+export function fitToTextColumn(text: string): string {
+  return text
+    .split(' ')
+    .map((token) => {
+      if (approxWidthPt(token) <= FULL_WIDTH_BOX_PT) return token
+      const lines: string[] = []
+      let line = ''
+      for (const part of wrapFullWidthWords(token)) {
+        if (line.length > 0 && approxWidthPt(line + part) > FULL_WIDTH_BOX_PT) {
+          lines.push(line)
+          line = ''
+        }
+        line += part
+      }
+      if (line.length > 0) lines.push(line)
+      return lines.join('\n')
+    })
+    .join(' ')
+}
 
 // Built on first render, not at import: many route tests mock
 // '@react-pdf/renderer' with renderToBuffer only, and a top-level
@@ -80,7 +117,9 @@ function HeaderRow({ label, value }: { label: string; value: string }) {
   return (
     <View style={styles.headerRow}>
       <Text style={styles.headerLabel}>{label}</Text>
-      <Text style={styles.headerValue}>{value}</Text>
+      <Text style={styles.headerValue} hyphenationCallback={keepWordsWhole}>
+        {fitToTextColumn(value)}
+      </Text>
     </View>
   )
 }
@@ -106,7 +145,13 @@ export function EmailBodyUnderlagPDF({ model, generatedAt }: { model: EmailBodyU
         </View>
         <View>
           {model.lines.map((line, i) =>
-            line === '' ? <View key={i} style={styles.blank} /> : <Text key={i} style={styles.line}>{line}</Text>,
+            line === '' ? (
+              <View key={i} style={styles.blank} />
+            ) : (
+              <Text key={i} style={styles.line} hyphenationCallback={keepWordsWhole}>
+                {fitToTextColumn(line)}
+              </Text>
+            ),
           )}
           {model.truncated && (
             <Text style={styles.line}>[Texten är förkortad. Hela meddelandet finns inbäddat i denna PDF.]</Text>
