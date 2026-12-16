@@ -164,6 +164,10 @@ describe('gnubok_year_end_readiness: registration', () => {
     }
   })
 
+  it('maps an SIE import that holds the next year to the kind of one that holds this year', () => {
+    expect(YEAR_END_BLOCKER_KIND.NEXT_PERIOD_IMPORT_UNFINISHED).toBe(YEAR_END_BLOCKER_KIND.SIE_IMPORT_UNFINISHED)
+  })
+
   it('names every actionable blocker kind the tool can emit', () => {
     const tool = tools.find((t) => t.name === 'gnubok_year_end_readiness')!
     const actionable = [...new Set(Object.values(YEAR_END_BLOCKER_KIND))].filter(

@@ -5449,7 +5449,7 @@ const YEAR_END: Record<string, StructuredErrorEntry> = {
     },
   },
   // The app and readiness name the year and whether it is closed or locked
-  // (nextYearLockSentences in lib/core/bookkeeping/next-year-lock.ts); this is
+  // (nextYearRefusal in lib/core/bookkeeping/next-year-lock.ts); this is
   // the sentence without them.
   YEAR_END_NEXT_YEAR_LOCKED: {
     httpStatus: 409,

@@ -150,7 +150,7 @@ describe('gnubok_run_year_end: the company lock date over the year\'s last day',
 
 // The close books the next year's opening balances after it has locked and
 // closed this year; a closed or locked next year refused them at approval.
-describe('gnubok_run_year_end: a next year that is closed or locked', () => {
+describe('gnubok_run_year_end: a next year that cannot take its opening balances', () => {
   const NEXT = { id: 'fp-2', name: 'Räkenskapsår 2027', period_start: '2027-01-01', period_end: '2027-12-31', is_closed: false, locked_at: null }
 
   async function stageWithNext(next: Record<string, unknown>, opts: { hasIb?: boolean; entityType?: string } = {}) {
@@ -159,7 +159,7 @@ describe('gnubok_run_year_end: a next year that is closed or locked', () => {
     enqueue({ data: PERIOD }) // fiscal_periods
     enqueue({ data: { bookkeeping_locked_through: null } }) // company_settings
     enqueue({ data: PERIOD }) // fiscal_periods (the period covering the date)
-    if (next.is_closed || next.locked_at) {
+    if (next.is_closed || next.locked_at || next.import_hold) {
       // findExistingOpeningBalance: the pointer, then a posted IB without one.
       enqueue({ data: { opening_balances_set: opts.hasIb ?? false, opening_balance_entry_id: opts.hasIb ? 'ib-1' : null, opening_balance_entry: null } })
       if (!opts.hasIb) enqueue({ data: null })
@@ -185,6 +185,17 @@ describe('gnubok_run_year_end: a next year that is closed or locked', () => {
     expect(structured.message_en).toMatch(en)
     expect(structured.remediation?.description).toMatch(/gnubok_close_fiscal_period_external/)
     expect(structured.retryable).toBe(false)
+    expect(inserts).toHaveLength(0)
+  })
+
+  it('refuses to stage while an SIE import holds it, with the import\'s own code and tool', async () => {
+    const { refusal, inserts } = await stageWithNext({ import_hold: 'imp-1' })
+
+    const structured = getStructuredError(refusal)
+    expect(structured.code).toBe('PERIOD_HAS_UNFINISHED_SIE_IMPORT')
+    expect(structured.message_sv).toMatch(/SIE-import för nästa räkenskapsår \(2027-01-01 till 2027-12-31\) är inte klar/)
+    expect(structured.message_en).toMatch(/is not finished.*resume or undo it/)
+    expect(structured.remediation?.tool).toBe('gnubok_sie_import_status')
     expect(inserts).toHaveLength(0)
   })
 

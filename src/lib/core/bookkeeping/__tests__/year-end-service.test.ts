@@ -1316,6 +1316,7 @@ describe('validateYearEndReadiness', () => {
   describe('a next year that takes no verifikat', () => {
     const LOCKED = { locked_at: '2026-02-01T00:00:00Z' }
     const CLOSED = { locked_at: '2026-02-01T00:00:00Z', is_closed: true }
+    const HELD = { import_hold: 'imp-1' }
 
     function books(next: Parameters<typeof makeFiscalPeriod>[0], period: Parameters<typeof makeFiscalPeriod>[0] = {}) {
       vi.mocked(findNextPeriod).mockResolvedValue(
@@ -1362,11 +1363,21 @@ describe('validateYearEndReadiness', () => {
       expect(result.errors[0]).toMatch(/är stängt.*Öppna det året igen.*Klarmarkera/)
     })
 
-    it.each([['locked', LOCKED], ['closed', CLOSED]])('stops the close before anything is posted (%s)', async (_state, next) => {
+    // guard_sie_held_entry refuses an ingående balans while the import runs.
+    it('blocks on a next year an SIE import still holds, and leaves its half-read figures alone', async () => {
+      const result = await readiness(HELD)
+
+      expect(codes(result)).toEqual(['NEXT_PERIOD_IMPORT_UNFINISHED'])
+      expect(result.errors[0]).toMatch(/SIE-import för nästa räkenskapsår \(2025-01-01 till 2025-12-31\) är inte klar.*Vänta tills importen är klar/)
+      expect(willBook(result)).toBe(false)
+      expect(vi.mocked(generateTrialBalance).mock.calls.map((call) => call[2])).not.toContain('fp-2')
+    })
+
+    it.each([['locked', LOCKED], ['closed', CLOSED], ['held by an SIE import', HELD]])('stops the close before anything is posted (%s)', async (_state, next) => {
       const supabase = books(next)
 
       await expect(executeYearEndClosing(supabase, 'company-1', 'user-1', 'fp-1')).rejects.toThrow(
-        /Bokslutet kan inte verkställas: Nästa räkenskapsår \(2025-01-01 till 2025-12-31\)/,
+        /Bokslutet kan inte verkställas: .*ästa räkenskapsår \(2025-01-01 till 2025-12-31\)/,
       )
 
       expect(createJournalEntry).not.toHaveBeenCalled()

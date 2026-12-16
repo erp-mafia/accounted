@@ -744,7 +744,7 @@ import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { assertNoUnfinishedSieImport } from '@/lib/core/bookkeeping/sie-import-hold'
 import { validateYearEndReadiness, previewYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
 import { resultMismatchSentences } from '@/lib/core/bookkeeping/prior-result-guard'
-import { nextYearLockSentences } from '@/lib/core/bookkeeping/next-year-lock'
+import { nextYearRefusal } from '@/lib/core/bookkeeping/next-year-lock'
 import { prepareKontantmetodCutoffStaging } from '@/lib/pending-operations/kontantmetod-cutoff-staging'
 import { allocateDocumentVat, statedVatFromExtraction, type DocumentRateVat } from '@/lib/vat/document-vat'
 import { previewIngestDedup } from '@/lib/transactions/dedup-preview'
@@ -5162,6 +5162,8 @@ export const YEAR_END_BLOCKER_KIND: Record<YearEndBlockerCode, string> = {
   // there. The message names the year and the way out, and the blocker carries
   // the remediation.
   NEXT_PERIOD_LOCKED: 'next_period_locked',
+  // sie_import_unfinished for the year after: the same two ways out.
+  NEXT_PERIOD_IMPORT_UNFINISHED: 'sie_import_unfinished',
   NEXT_PERIOD_NOT_CALENDAR_YEAR: 'next_period_not_calendar_year',
   NEXT_PERIOD_OVERLAPS: 'next_period_overlaps',
   KONTANTMETOD_CUTOFF_REQUIRED: 'kontantmetod_cutoff_required',
@@ -26997,6 +26999,9 @@ export const tools: McpTool[] = [
         ...(code === 'NEXT_PERIOD_LOCKED'
           ? { remediation: getErrorEntry('YEAR_END_NEXT_YEAR_LOCKED')?.remediation }
           : {}),
+        ...(code === 'NEXT_PERIOD_IMPORT_UNFINISHED'
+          ? { remediation: getErrorEntry('PERIOD_HAS_UNFINISHED_SIE_IMPORT')?.remediation }
+          : {}),
       }))
 
       let preview = null
@@ -27240,15 +27245,16 @@ export const tools: McpTool[] = [
       }
 
       // The same for the year after: the close books its opening balances
-      // there, after this year is locked and closed. Readiness reports it as
-      // next_period_locked; refused here too, so the close is never staged. A
+      // there, after this year is locked and closed. A closed or locked year,
+      // or one an SIE import still holds, refuses them: readiness reports it,
+      // and it is refused here too, so the close is never staged. A
       // next year that already has its opening balances is left to readiness:
       // opening it would not make the close run (next_period_ib_posted).
       const nextPeriod = await findNextPeriod(supabase, companyId, fiscalPeriodId)
       if (nextPeriod) {
-        const locked = nextYearLockSentences(nextPeriod)
-        if (locked && !(await findExistingOpeningBalance(supabase, companyId, nextPeriod.id))) {
-          throw new OperationError('YEAR_END_NEXT_YEAR_LOCKED', { messageSv: locked.sv, messageEn: locked.en })
+        const refusal = nextYearRefusal(nextPeriod)
+        if (refusal && !(await findExistingOpeningBalance(supabase, companyId, nextPeriod.id))) {
+          throw new OperationError(refusal.errorCode, { messageSv: refusal.sv, messageEn: refusal.en })
         }
       }
 

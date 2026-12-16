@@ -68,7 +68,7 @@ import {
 import { ARETS_RESULTAT_CLOSING_ACCOUNT, isAretsResultatAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { priorResultCarry, type PriorResultCarry } from './prior-result-carry'
 import { previousYearStillOpen, type OpenPreviousYear } from './previous-year-open'
-import { nextYearLockSentences } from './next-year-lock'
+import { nextYearRefusal } from './next-year-lock'
 import { buildOpeningBalanceLines, fetchObjectClosingBalances } from './opening-balance-split'
 import { listVoucherGaps } from './voucher-gaps'
 import {
@@ -746,15 +746,16 @@ export async function validateYearEndReadiness(
       })
     } else {
       // The close books that IB after it has locked and closed this year, so a
-      // next year that takes no verifikat stops it here, before anything is
-      // posted (nextYearLockSentences). Only while there is a close to run.
-      const nextYearLock = period.is_closed || period.closing_entry_id ? null : nextYearLockSentences(nextPeriod)
-      if (nextYearLock) {
-        blockers.push({ code: 'NEXT_PERIOD_LOCKED', message: nextYearLock.sv })
+      // next year that cannot take it stops the close here, before anything is
+      // posted (nextYearRefusal). Only while there is a close to run.
+      const refusal = period.is_closed || period.closing_entry_id ? null : nextYearRefusal(nextPeriod)
+      if (refusal) {
+        blockers.push({ code: refusal.blocker, message: refusal.sv })
       } else {
         warnings.push('Nästa räkenskapsperiod finns redan: ingående balanser bokförs i den')
       }
-      if (!period.is_closed && !period.closing_entry_id && !nextPeriod.is_closed) {
+      // Not while an import fills the next year: its figures are half there.
+      if (!period.is_closed && !period.closing_entry_id && !nextPeriod.is_closed && !nextPeriod.import_hold) {
         const blocker = await nextYearResultBlocker(supabase, companyId, userId, fiscalPeriodId, nextPeriod.id)
         if (blocker) blockers.push(blocker)
       }
