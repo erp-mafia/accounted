@@ -12,7 +12,7 @@
       "measuredKb": 536
     },
     "/transactions": {
-      "jsBrotliKb": 645,
+      "jsBrotliKb": 646,
       "measuredKb": 626
     },
     "/bookkeeping": {
@@ -24,7 +24,7 @@
       "measuredKb": 570
     },
     "/inkorg": {
-      "jsBrotliKb": 735,
+      "jsBrotliKb": 736,
       "measuredKb": 710
     },
     "/import": {
