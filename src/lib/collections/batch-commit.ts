@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { isCompanyAdmin } from '@/lib/auth/require-write'
+import { isCompanyAdminById } from '@/lib/auth/require-write'
 import { capabilityBlockedError } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
@@ -76,7 +76,7 @@ export interface BatchApprovalRefusal {
 
 export interface BatchApprovalDeps {
   env?: CollectionsEnv
-  isAdmin?: (supabase: SupabaseClient, companyId: string) => Promise<boolean>
+  isAdmin?: (supabase: SupabaseClient, companyId: string, userId: string) => Promise<boolean>
   loadFacts?: (supabase: SupabaseClient, companyId: string) => Promise<CollectionsGateFacts>
 }
 
@@ -85,14 +85,17 @@ export interface BatchApprovalDeps {
  * approver must be the company's owner or an administrator, and the daily
  * batch's start gates must still say yes (kill switch, pilot list, ladder
  * flag, the paid capability, an active connection with the ladder staged).
- * Runs with the approver's own client.
+ * Runs with the approval's client, the service role pinned to the company
+ * (lib/pending-operations/approval-client.ts): the approver's role is read by
+ * their id.
  */
 export async function batchApprovalRefusal(
   supabase: SupabaseClient,
   companyId: string,
+  userId: string,
   deps: BatchApprovalDeps = {},
 ): Promise<BatchApprovalRefusal | null> {
-  const admin = await (deps.isAdmin ?? isCompanyAdmin)(supabase, companyId)
+  const admin = await (deps.isAdmin ?? isCompanyAdminById)(supabase, companyId, userId)
   if (!admin) {
     return {
       code: 'COLLECTION_BATCH_ADMIN_ONLY',
@@ -114,7 +117,7 @@ export async function batchApprovalRefusal(
 }
 
 export interface CommitBatchInput {
-  /** The approver's own client (gate facts). */
+  /** The approval's client (gate facts), pinned to the company. */
   supabase: SupabaseClient
   userId: string
   /** How the approver is named in the case trail (e-mail when known). */

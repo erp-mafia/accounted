@@ -29,10 +29,8 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { hashPersonalNumber } from '@/lib/auth/bankid'
-import { isBookkeepingWriterRole } from '@/lib/auth/invoicer-role'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
-import { readLiveMembership } from '@/lib/company/company-access'
-import { isMembershipActive } from '@/lib/entitlements/multi-user'
+import { approvalStanding } from '@/lib/pending-operations/approval-standing'
 import { maskPersonnummer } from '@/lib/invariants/personal-number-shape'
 import type { Logger } from '@/lib/logger'
 import type { OperationOutcome } from '@/lib/operations/types'
@@ -91,29 +89,6 @@ export async function accountForBankId(service: SupabaseClient, personalNumber: 
   const row = data as { user_id: string; email_verified_at: string | null } | null
   // A signup whose address was never proven signs nobody in: it is nobody here either.
   return row?.user_id && row.email_verified_at ? row.user_id : null
-}
-
-export type ApprovalStanding = 'may_approve' | 'not_member' | 'read_only' | 'dormant'
-
-/**
- * Whether this person may approve a proposal of the company in Accounted
- * today: a membership of a company that is not archived, a role that keeps
- * the books (a viewer reads, an invoicer invoices), and a seat that is not
- * dormant. The same gates the app's approval route passes.
- *
- * Role and seat only, as the app's payment approval checks today. When
- * per-person permissions are enforced (lib/permissions/shadow.ts runs them in
- * shadow mode; lib/permissions/doors.ts files this link door, /api/godkann,
- * under OUTSIDE.link), this check must also read the person's payment
- * permission (payments.prepare in lib/permissions/catalog.ts), or a member
- * without payment rights approves payments with BankID through the link.
- */
-export async function approvalStanding(service: SupabaseClient, companyId: string, userId: string): Promise<ApprovalStanding> {
-  const membership = await readLiveMembership(service, userId, companyId)
-  if (!membership) return 'not_member'
-  if (!isBookkeepingWriterRole(membership.role)) return 'read_only'
-  if (!(await isMembershipActive(service, companyId, membership.role))) return 'dormant'
-  return 'may_approve'
 }
 
 /**

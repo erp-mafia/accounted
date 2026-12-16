@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { getPool, withUserContext } from './setup'
+import { getPool, runAsServiceRole, withUserContext } from './setup'
+import { ACTOR_HEADER, actorHeaderValue } from '@/lib/supabase/actor-header'
 import { insertAuthUser, insertCashAccount, insertCompanyMember, seedCompany } from './fixtures'
 
 // pg-real coverage for 20261027100000_payment_orders_salary.sql: the salary
@@ -552,6 +553,47 @@ describe('the run follows its bank payments', () => {
       [orders.map((o) => o.id)],
     )
     expect(events.rows.map((e) => e.detail)).toEqual([{ reason: 'salary_run_recalled' }, { reason: 'salary_run_recalled' }])
+  })
+
+  it('names the person a service-role recall acts for, as an approval in the app commits it', async () => {
+    // 20261216091742: the app's approval commits through the service role
+    // pinned to the company, naming the approver in the actor header.
+    const p = await seedPayroll()
+    const ids = (await createdSalaryOrders(p)).map((o) => o.id)
+    await runAsServiceRole(async (client) => {
+      await client.query(`SELECT set_config('request.headers', $1, true)`, [
+        JSON.stringify({ [ACTOR_HEADER]: actorHeaderValue({ type: 'user', userId: p.userId })! }),
+      ])
+      await client.query(`UPDATE public.salary_runs SET status = 'review' WHERE id = $1`, [p.runId])
+    })
+
+    const cancelled = await getPool().query(
+      `SELECT status, cancelled_by FROM public.payment_orders WHERE id = ANY($1::uuid[])`,
+      [ids],
+    )
+    expect(cancelled.rows).toEqual([
+      { status: 'cancelled', cancelled_by: p.userId },
+      { status: 'cancelled', cancelled_by: p.userId },
+    ])
+    const events = await getPool().query(
+      `SELECT actor_user_id FROM public.payment_order_events
+        WHERE payment_order_id = ANY($1::uuid[]) AND event_type = 'cancelled'`,
+      [ids],
+    )
+    expect(events.rows).toEqual([{ actor_user_id: p.userId }, { actor_user_id: p.userId }])
+  })
+
+  it('names nobody for a service-role recall that names nobody, as before', async () => {
+    const p = await seedPayroll()
+    const ids = (await createdSalaryOrders(p)).map((o) => o.id)
+    await runAsServiceRole(async (client) => {
+      await client.query(`UPDATE public.salary_runs SET status = 'review' WHERE id = $1`, [p.runId])
+    })
+    const cancelled = await getPool().query(
+      `SELECT cancelled_by FROM public.payment_orders WHERE id = ANY($1::uuid[])`,
+      [ids],
+    )
+    expect(cancelled.rows).toEqual([{ cancelled_by: null }, { cancelled_by: null }])
   })
 
   it('refuses a payment file while a bank payment of the run is live, and allows one once they are cancelled', async () => {

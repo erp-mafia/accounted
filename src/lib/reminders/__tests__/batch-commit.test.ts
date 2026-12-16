@@ -54,20 +54,41 @@ describe('reminderBatchApprovalRefusal', () => {
     createTableMockSupabase({ company_settings: { data: { send_invoice_reminders: send } } }).supabase as unknown as SupabaseClient
 
   it('lets an owner or administrator approve while reminders are on', async () => {
-    expect(await reminderBatchApprovalRefusal(settings(true), 'company-1', { isAdmin: async () => true, sendingEnabled: true })).toBeNull()
+    expect(await reminderBatchApprovalRefusal(settings(true), 'company-1', 'user-1', { isAdmin: async () => true, sendingEnabled: true })).toBeNull()
+  })
+
+  it('reads the approver\'s role by their id on the approval\'s service-role client', async () => {
+    // The approval commits pinned to the company on the service role, where
+    // user_is_company_admin (auth.uid()) names nobody.
+    const asRole = (role: string | null) =>
+      createTableMockSupabase({
+        company_settings: { data: { send_invoice_reminders: true } },
+        company_members: (chain) => {
+          const asked = Object.fromEntries(chain.filter(({ method }) => method === 'eq').map(({ args }) => args))
+          return asked.company_id === 'company-1' && asked.user_id === 'user-1' && role ? { data: { role } } : { data: null }
+        },
+      })
+    const admin = asRole('admin')
+    expect(await reminderBatchApprovalRefusal(admin.supabase as unknown as SupabaseClient, 'company-1', 'user-1', { sendingEnabled: true })).toBeNull()
+    expect(admin.supabase.rpc).not.toHaveBeenCalled()
+    for (const role of ['member', null]) {
+      expect(
+        await reminderBatchApprovalRefusal(asRole(role).supabase as unknown as SupabaseClient, 'company-1', 'user-1', { sendingEnabled: true }),
+      ).toMatchObject({ code: 'COLLECTION_BATCH_ADMIN_ONLY', status: 403 })
+    }
   })
 
   it('refuses anyone else, and a batch of a company that turned reminders off', async () => {
-    expect(await reminderBatchApprovalRefusal(settings(true), 'company-1', { isAdmin: async () => false, sendingEnabled: true })).toMatchObject({
+    expect(await reminderBatchApprovalRefusal(settings(true), 'company-1', 'user-1', { isAdmin: async () => false, sendingEnabled: true })).toMatchObject({
       code: 'COLLECTION_BATCH_ADMIN_ONLY',
       status: 403,
     })
-    expect(await reminderBatchApprovalRefusal(settings(false), 'company-1', { isAdmin: async () => true, sendingEnabled: true })).toMatchObject({
+    expect(await reminderBatchApprovalRefusal(settings(false), 'company-1', 'user-1', { isAdmin: async () => true, sendingEnabled: true })).toMatchObject({
       code: 'REMINDERS_OFF',
       status: 409,
       messageSv: expect.stringContaining('avstängda'),
     })
-    expect(await reminderBatchApprovalRefusal(settings(true), 'company-1', { isAdmin: async () => true, sendingEnabled: false })).toMatchObject({
+    expect(await reminderBatchApprovalRefusal(settings(true), 'company-1', 'user-1', { isAdmin: async () => true, sendingEnabled: false })).toMatchObject({
       code: 'REMINDERS_OFF',
     })
   })
