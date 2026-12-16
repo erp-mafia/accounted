@@ -176,6 +176,23 @@ export function missingFiscalYears(
   return []
 }
 
+/** How far ahead of today a booking may be dated and still open the next räkenskapsår: further is a mistyped date. */
+const OPENS_YEAR_MONTHS_AHEAD = 3
+
+/**
+ * The räkenskapsår a booking on `date` opens, or null. Only the year that
+ * directly follows the latest recorded one: a date before it, in a gap, past
+ * it or more than three months ahead of `today` opens nothing, and the door
+ * refuses it as a date no räkenskapsår covers. Shared by the booking doors
+ * (next-fiscal-year.ts) and the forms that say it before anything is sent.
+ */
+export function fiscalYearOpenedBy(date: string, periods: PeriodRange[], today: string): FiscalYearRange | null {
+  if (periods.length === 0 || date > addMonthsIso(today, OPENS_YEAR_MONTHS_AHEAD)) return null
+  const latestEnd = periods.reduce((end, period) => (period.period_end > end ? period.period_end : end), '')
+  const next = nextFiscalYearRange(latestEnd)
+  return next.start <= date && date <= next.end ? next : null
+}
+
 /**
  * Seed date for the settings "Skapa räkenskapsår" dialog. Prefers the start of the
  * earliest gap between consecutive periods so the dialog proposes a missing year

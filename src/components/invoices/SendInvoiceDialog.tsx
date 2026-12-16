@@ -29,6 +29,8 @@ import { ToastAction } from '@/components/ui/toast'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { KonteringLinesEditor } from '@/components/bookkeeping/KonteringLinesEditor'
 import { proposeSendLines } from '@/lib/bookkeeping/propose-send-lines'
+import { fiscalYearOpenedBy } from '@/lib/bookkeeping/suggest-fiscal-period'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { creditPreviewIssueOre, fetchOreRoundingAccountOff } from '@/lib/bookkeeping/ledger-carried-sek'
 import { getAmountToPay, hasOreToRound } from '@/lib/bookkeeping/invoice-rounding'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
@@ -837,7 +839,9 @@ export default function SendInvoiceDialog({
   const shownLines = activeLines.filter(
     (line) => (parseFloat(line.debit_amount) || 0) !== 0 || (parseFloat(line.credit_amount) || 0) !== 0,
   )
-  const journalLabel = periodName
+  // The invoice of a year not recorded yet opens it when it books (fiscalYearOpenedBy).
+  const opensYear = periodName ? null : fiscalYearOpenedBy(invoice.invoice_date, fiscalPeriods, todayIsoStockholm())
+  const journalLabel = periodName || opensYear
     ? t('journal_label_dated', { date: formatDate(invoice.invoice_date) })
     : t('journal_label')
   // Why nothing books now (an offert, kontantmetoden, a deferred booking):
@@ -1204,6 +1208,11 @@ export default function SendInvoiceDialog({
                 editor's sentence (convention 10), so not here as well. */}
             {!showJournalPreview && explainText && !createsOnConfirm && (
               <p className="text-[13px] text-muted-foreground">{explainText}</p>
+            )}
+            {showJournalPreview && opensYear && (
+              <p className="text-[13px] text-muted-foreground">
+                {t('explain_opens_fiscal_year', { from: opensYear.start, to: opensYear.end })}
+              </p>
             )}
             {showJournalPreview && booksBeforePayment && (
               <p className="text-[13px] text-muted-foreground">{t('explain_eu_sale_cash')}</p>

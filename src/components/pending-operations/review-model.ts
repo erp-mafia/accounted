@@ -16,6 +16,7 @@ import type { PendingOperation } from '@/types'
 import { formatCurrency } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
+import type { FiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { isUuid } from '@/lib/invariants/uuid'
 import { isRegisterBookedInvoiceParams } from '@/lib/invoices/register-booked-invoice-mode'
 import { handledElsewhereReason, type HandledElsewhereReason } from '@/lib/pending-operations/handled-elsewhere'
@@ -118,6 +119,11 @@ function transactionFacts(data: Data): FactRow[][] {
 export function voucherFacts(data: Data, showSeries = true): FactRow[] {
   const rows: FactRow[] = []
   if (data.entry_date) rows.push(row('entry_date', 'Datum', { kind: 'code', text: str(data.entry_date) }))
+  const opens = data.opens_fiscal_year as FiscalYearRange | undefined
+  if (opens) {
+    const values = { from: opens.start, to: opens.end }
+    rows.push(row('opens_fiscal_year', { key: 'preview_opens_fiscal_year' }, { kind: 'message', key: 'preview_opens_fiscal_year_value', values }))
+  }
   if (data.description) rows.push(row('description', 'Beskrivning', { kind: 'text', text: str(data.description) }))
   if (showSeries) rows.push(row('voucher_series', 'Serie', { kind: 'code', text: str(data.voucher_series ?? 'A') }))
   const vat = vatDeclarationSummary(data.vat_declaration)

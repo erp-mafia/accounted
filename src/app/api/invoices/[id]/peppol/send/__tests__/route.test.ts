@@ -66,6 +66,12 @@ vi.mock('@/lib/core/documents/document-service', async (importOriginal) => ({
   downloadDocumentObject: (...args: unknown[]) => downloadDocumentObjectMock(...args),
 }))
 
+const openYearMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<boolean> => false))
+vi.mock('@/lib/bookkeeping/next-fiscal-year', () => ({
+  fiscalYearToOpen: async () => null,
+  openNextFiscalYear: (...args: unknown[]) => openYearMock(...args),
+}))
+
 vi.mock('@/lib/invoices/issue-and-book-invoice', () => ({
   markInvoiceSentAndBook: (...args: unknown[]) => markSentMock(...args),
   restoreUnbookedDraft: (...args: unknown[]) => restoreDraftMock(...args),
@@ -397,6 +403,25 @@ describe('POST /api/invoices/[id]/peppol/send', () => {
       code: 'VALIDATION_ERROR',
       issues: ['BUYER_REFERENCE_REQUIRED'],
     })
+  })
+
+  it('stages once more when the send opened the year the invoice date was missing', async () => {
+    unregister = registerPeppolTransport(makeTransport())
+    realCompany()
+    grantAccess()
+    enqueue({ data: invoiceRow(), error: null })
+    enqueue({ data: company, error: null })
+    attachmentRows()
+    const missing = { data: null, error: { code: 'P0002', message: 'Peppol delivery requires a fiscal period retention basis' } }
+    enqueue(missing)
+    enqueue(missing)
+    openYearMock.mockResolvedValueOnce(true)
+
+    await send()
+
+    expect(openYearMock).toHaveBeenCalledWith(expect.anything(), 'company-1', '2026-08-13')
+    const staged = (mockSupabase.rpc as ReturnType<typeof vi.fn>).mock.calls.filter((c) => String(c[0]).startsWith('stage_peppol_delivery'))
+    expect(staged).toHaveLength(2)
   })
 
   it('names the missing fiscal year when the stage RPC has no retention basis for the invoice date', async () => {

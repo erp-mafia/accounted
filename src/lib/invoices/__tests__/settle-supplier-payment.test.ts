@@ -11,6 +11,8 @@ import type { Logger } from '@/lib/logger'
 
 const mocks = vi.hoisted(() => ({
   signed: vi.fn(async (..._args: unknown[]): Promise<unknown> => null),
+  yearToOpen: vi.fn(async (..._args: unknown[]): Promise<unknown> => null),
+  openYear: vi.fn(async (..._args: unknown[]): Promise<boolean> => false),
   lock: vi.fn(async (..._args: unknown[]): Promise<Record<string, unknown>> => ({ locked: false })),
   duplicates: vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []),
   bypass: vi.fn(async (..._args: unknown[]) => undefined),
@@ -35,6 +37,11 @@ vi.mock('@/lib/payments/orders/signed-payment', async (importOriginal) => ({
   findSignedBankPayment: (...args: unknown[]) => mocks.signed(...args),
 }))
 vi.mock('@/lib/api/v1/check-period-lock', () => ({ checkPeriodLock: (...args: unknown[]) => mocks.lock(...args) }))
+// The year a payment opens (booking-period.ts): none unless a test says.
+vi.mock('@/lib/bookkeeping/next-fiscal-year', () => ({
+  fiscalYearToOpen: (...args: unknown[]) => mocks.yearToOpen(...args),
+  openNextFiscalYear: (...args: unknown[]) => mocks.openYear(...args),
+}))
 vi.mock('@/lib/invoices/duplicate-payment-candidates', () => ({
   findDuplicatePaymentCandidatesForSupplierInvoice: (...args: unknown[]) => mocks.duplicates(...args),
 }))
@@ -68,6 +75,7 @@ vi.mock('@/lib/supplier-invoices/registration-first', () => ({
   bookRegistrationBeforeSettlement: (...args: unknown[]) => mocks.bookRegistration(...args),
 }))
 
+import { postingPort } from '@/lib/posting/port'
 import {
   bookSupplierSettlement,
   planSupplierSettlement,
@@ -113,6 +121,9 @@ async function planned(si: SettleableSupplierInvoice, input: SupplierSettlementI
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.lock.mockResolvedValue({ locked: false })
+  mocks.yearToOpen.mockResolvedValue(null)
+  mocks.openYear.mockResolvedValue(false)
   mocks.paymentEntry.mockResolvedValue({ id: 'je-pay' })
   mocks.cashEntry.mockResolvedValue({ id: 'je-cash' })
 })
@@ -190,6 +201,38 @@ describe('planSupplierSettlement: what every door refuses', () => {
     })
 
     expect(outcome).toMatchObject({ ok: true, plan: { linesPeriodId: 'fp-1', newStatus: 'paid' } })
+  })
+
+  it('edited rows dated in the year after the latest one: the plan opens nothing, the payment is booked in the year it opens', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-05T10:00:00Z') })
+    const YEAR = { start: '2027-01-01', end: '2027-12-31' }
+    mocks.lock.mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
+    mocks.yearToOpen.mockResolvedValue(YEAR)
+    const db = client()
+    db.enqueue({ data: { accounting_method: 'accrual', last_supplier_payment_account: '1931' } })
+    db.enqueue({ data: [{ account_number: '2440' }, { account_number: '1930' }] })
+    db.enqueue({ data: [] }) // no year on the payment date
+    const input = {
+      paymentDate: '2027-01-04',
+      lines: [
+        { account_number: '2440', debit_amount: 1000, credit_amount: 0 },
+        { account_number: '1930', debit_amount: 0, credit_amount: 1000 },
+      ],
+    }
+
+    const outcome = await planSupplierSettlement(db.ctx, invoice(), input)
+
+    expect(outcome).toEqual({ ok: true, plan: expect.objectContaining({ linesPeriodId: '' }) })
+    expect(mocks.openYear).not.toHaveBeenCalled()
+    if (!outcome.ok) return
+    mocks.openYear.mockResolvedValue(true)
+    db.enqueue({ data: [] })
+    db.enqueue({ data: [{ id: 'fp-2027' }] }) // the year just opened
+    const post = vi.spyOn(postingPort, 'postJournalEntry').mockRejectedValue(new Error('stop here'))
+    await bookSupplierSettlement(db.ctx, outcome.plan, USER_ACTOR)
+    vi.useRealTimers()
+    expect(post.mock.calls[0][0].input).toMatchObject({ fiscal_period_id: 'fp-2027', entry_date: '2027-01-04' })
+    post.mockRestore()
   })
 
   it('an amount above what is owed: 1500 on a remaining 1000 clears nothing', async () => {

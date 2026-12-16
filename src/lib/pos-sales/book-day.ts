@@ -1,7 +1,7 @@
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
-import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
+import { fiscalPeriodForBooking, fiscalPeriodForPreview, withOpenedFiscalYear } from '@/lib/bookkeeping/booking-period'
 import { resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { BookkeepingDatabaseError, isBookkeepingError } from '@/lib/bookkeeping/errors'
@@ -187,8 +187,9 @@ export async function bookPosSalesDay(
   if (verdict.locked) {
     return { ok: false, code: 'PERIOD_LOCKED', details: { reason: verdict.reason, entry_date: day.business_date } }
   }
-  const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, day.business_date)
-  if (!fiscalPeriodId) return { ok: false, code: 'POS_DAY_NO_FISCAL_PERIOD', details: { entry_date: day.business_date } }
+  const findPeriod = options.dryRun ? fiscalPeriodForPreview : fiscalPeriodForBooking
+  const fiscalPeriodId = await findPeriod(supabase, companyId, day.business_date)
+  if (fiscalPeriodId === null) return { ok: false, code: 'POS_DAY_NO_FISCAL_PERIOD', details: { entry_date: day.business_date } }
 
   const entryInput: CreateJournalEntryInput = {
     fiscal_period_id: fiscalPeriodId,
@@ -213,7 +214,7 @@ export async function bookPosSalesDay(
         provider_name: connection.provider_name,
         raw_sha256: day.raw_sha256,
         acknowledged_issues: evaluation.status === 'needs_review' ? evaluation.reasons : [],
-        journal_entry: toEntryPreview(entryInput),
+        journal_entry: await withOpenedFiscalYear(supabase, companyId, toEntryPreview(entryInput)),
       },
     }
   }

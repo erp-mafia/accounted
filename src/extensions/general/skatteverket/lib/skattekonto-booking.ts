@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { booksCurrentTax, resolveCompanyEntityType } from '@/lib/company/entity-type'
-import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
+import { fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
 import { getEarliestFiscalPeriodStart } from '@/lib/core/bookkeeping/period-service'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 import { roundOre } from '@/lib/money'
@@ -1643,7 +1643,7 @@ export async function bokforSkattekontoTransaction(
       : null
 
   // 4. Resolve fiscal period for entry date
-  const fiscalPeriodId = await findFiscalPeriod(
+  const fiscalPeriodId = await fiscalPeriodForBooking(
     supabase,
     companyId,
     tx.transaktionsdatum,

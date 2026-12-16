@@ -8,7 +8,7 @@
  * that replaces the old silent ignoring.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createRowsMockSupabase } from '@/tests/helpers'
 import { eventBus } from '@/lib/events/bus'
 import { generateIncomeStatement } from '@/lib/reports/income-statement'
 import { generateBalanceSheet } from '@/lib/reports/balance-sheet'
@@ -375,5 +375,25 @@ describe('gnubok_get_general_ledger: from_date/to_date', () => {
     await generalLedger.execute({ period_id: 'fp-1', account_from: '1930', account_to: '1930' }, 'company-1', 'user-1', supabase as never)
 
     expect(mockGeneralLedger).toHaveBeenCalledWith(supabase, 'company-1', 'fp-1', '1930', '1930', undefined)
+  })
+})
+
+describe('the year a report reads when the call names none', () => {
+  it('is the newest one that has begun, not one opened ahead of New Year', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-16T10:00:00Z') })
+    const { supabase } = createRowsMockSupabase({
+      fiscal_periods: [
+        { ...PERIOD_ROW, company_id: 'company-1' },
+        { id: 'fp-2', name: '2027', company_id: 'company-1', period_start: '2027-01-01', period_end: '2027-12-31' },
+      ],
+    })
+    mockIncomeStatement.mockResolvedValue({ net_result: 42 } as never)
+    await incomeStatement.execute({}, 'company-1', 'user-1', supabase as never)
+    expect(mockIncomeStatement.mock.calls[0][2]).toBe('fp-1')
+
+    vi.setSystemTime(new Date('2027-01-02T10:00:00Z'))
+    await incomeStatement.execute({}, 'company-1', 'user-1', supabase as never)
+    vi.useRealTimers()
+    expect(mockIncomeStatement.mock.calls[1][2]).toBe('fp-2')
   })
 })

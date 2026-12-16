@@ -42,6 +42,7 @@ import {
   createSchedulesForSupplierInvoice,
 } from '@/lib/bookkeeping/accruals/from-invoices'
 import { supplierInvoiceRegistrationDate } from '@/lib/bookkeeping/booking-mode'
+import { fiscalPeriodForPreview, withOpenedFiscalYear } from '@/lib/bookkeeping/booking-period'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
@@ -212,6 +213,7 @@ export async function bookSupplierInvoice(
         items,
         supplierType,
         supplierName,
+        fiscalPeriodForPreview,
       )
       if (!input) return noPeriod
       return {
@@ -229,7 +231,7 @@ export async function bookSupplierInvoice(
           status: invoice.status,
           // With each line's original amount where it stores one (a foreign
           // invoice's skuld), as the posted lines show it.
-          journal_entry: toEntryPreview(input, { originalAmounts: true }),
+          journal_entry: await withOpenedFiscalYear(supabase, companyId, toEntryPreview(input, { originalAmounts: true })),
           creates_accrual_schedules: items.some((item) => item.accrual_period_start && item.accrual_period_end),
         },
       }

@@ -728,7 +728,9 @@ import {
   validateVoucherForSupplierInvoiceLink,
 } from '@/lib/invoices/supplier-voucher-matching'
 import { resolveSupplierSettlementSide } from '@/lib/invoices/supplier-settlement-side'
-import { findFiscalPeriod, validateBalance } from '@/lib/bookkeeping/engine'
+import { fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
+import { validateBalance } from '@/lib/bookkeeping/engine'
+import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
 import { countUnbookedInPeriod, resolvePeriodLockForDate, type PeriodLockForDate, type PeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { periodLockVerdict } from '@/lib/core/bookkeeping/period-status'
 import { stagedPeriodLockNote } from '@/lib/pending-operations/period-lock'
@@ -5267,8 +5269,8 @@ async function describeFiscalPeriodSpan(supabase: SupabaseClient, companyId: str
  * Resolve the fiscal period a report tool runs against: the caller's
  * `period_id` when given; else, when the call carries a date (from_date,
  * as_of_date, ...), the period that contains that date; else the company's
- * most recent period. An explicit id is re-read scoped to the company, so a
- * foreign id never resolves.
+ * most recent period that has begun. An explicit id is re-read scoped to the
+ * company, so a foreign id never resolves.
  *
  * The date fallback exists because the previous default (most recent period,
  * then a loud range check) made every question about an earlier year fail
@@ -5298,16 +5300,18 @@ async function resolveReportPeriod(
   }
 
   if (!periodId) {
-    const { data: periods } = await supabase
-      .from('fiscal_periods')
-      .select('id')
-      .eq('company_id', companyId)
+    const years = () => supabase.from('fiscal_periods').select('id').eq('company_id', companyId)
+    // The newest year that has begun: one its first booking opened ahead of
+    // New Year is still empty. A company with only a coming year reads that.
+    const { data: begun } = await years()
+      .lte('period_start', todayIsoStockholm())
       .order('period_start', { ascending: false })
       .limit(1)
-      .single()
+      .maybeSingle()
+    const newest = begun ?? (await years().order('period_start', { ascending: false }).limit(1).maybeSingle()).data
 
-    if (!periods) throw codedRefusal('PERIOD_NOT_FOUND', noPeriodsMessage)
-    periodId = periods.id
+    if (!newest) throw codedRefusal('PERIOD_NOT_FOUND', noPeriodsMessage)
+    periodId = newest.id
   }
 
   const { data: period } = await supabase
@@ -29421,17 +29425,19 @@ export const tools: McpTool[] = [
           )
         }
       } else {
-        fiscalPeriodId = await findFiscalPeriod(supabase, companyId, entryDate)
+        // Empty for the räkenskapsår the approval opens, which has no id yet.
+        fiscalPeriodId = await fiscalPeriodForPreview(supabase, companyId, entryDate)
       }
-      if (!fiscalPeriodId) {
+      if (fiscalPeriodId === null) {
         throw codedRefusal('NO_OPEN_PERIOD_FOR_DATE', `No open fiscal period covers ${entryDate}. Open a period or pick a different date.`)
       }
+      const opensFiscalYear = fiscalPeriodId ? null : await fiscalYearToOpen(supabase, companyId, entryDate)
 
       // One IB per year (agent feedback seqs 892914, 897234, 897844): refuse
       // a second opening-balance voucher at staging, so the agent learns the
       // year already has one before a human is asked to approve it. Advisory
       // like the period gate above; commitCreateVoucher re-checks at commit.
-      if (args.is_opening_balance === true) {
+      if (args.is_opening_balance === true && fiscalPeriodId) {
         const existingIb = await findExistingOpeningBalance(supabase, companyId, fiscalPeriodId)
         if (existingIb) {
           throw Object.assign(new Error(existingOpeningBalanceMessage(existingIb)), {
@@ -29635,7 +29641,7 @@ export const tools: McpTool[] = [
         params: {
           entry_date: entryDate,
           description,
-          fiscal_period_id: fiscalPeriodId,
+          fiscal_period_id: fiscalPeriodId || undefined,
           voucher_series: (args.voucher_series as string) || undefined,
           notes,
           is_opening_balance: isOpeningBalance,
@@ -29647,7 +29653,8 @@ export const tools: McpTool[] = [
         preview: {
           entry_date: entryDate,
           description,
-          fiscal_period_id: fiscalPeriodId,
+          fiscal_period_id: fiscalPeriodId || null,
+          ...(opensFiscalYear ? { opens_fiscal_year: opensFiscalYear } : {}),
           // The note the verifikat posts with: preview is all the staged
           // response, the MCP list and the REST pending-operations read.
           ...(notes ? { notes } : {}),

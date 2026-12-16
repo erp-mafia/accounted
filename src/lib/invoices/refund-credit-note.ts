@@ -3,7 +3,7 @@ import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
-import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
+import { fiscalPeriodForBooking, fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { invoicePaymentBusinessEvent } from '@/lib/bookkeeping/invoice-business-events'
@@ -402,8 +402,8 @@ export async function refundCreditNote(
   if (lock.locked) {
     return { ok: false, code: 'PERIOD_LOCKED', details: { payment_date: refundDate, reason: lock.reason } }
   }
-  const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, refundDate)
-  if (!fiscalPeriodId) {
+  const fiscalPeriodId = await (dryRun ? fiscalPeriodForPreview : fiscalPeriodForBooking)(supabase, companyId, refundDate)
+  if (fiscalPeriodId === null) {
     return { ok: false, code: 'INVOICE_PAID_NO_FISCAL_PERIOD', details: { payment_date: refundDate } }
   }
 

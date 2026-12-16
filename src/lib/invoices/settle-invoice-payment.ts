@@ -7,6 +7,7 @@ import {
   createInvoicePaymentJournalEntry,
 } from '@/lib/bookkeeping/invoice-entries'
 import { buildInvoiceCashPartialLines } from '@/lib/bookkeeping/invoice-lines'
+import { fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
 import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
 import { invoicePaymentBusinessEvent, type InvoicePaymentPostingContext } from '@/lib/bookkeeping/invoice-business-events'
 import { cashPartialBlockReason } from '@/lib/bookkeeping/booking-mode'
@@ -433,7 +434,7 @@ export async function settleInvoicePayment(
         }
       }
 
-      customLinesPeriodId = await findFiscalPeriod(supabase, companyId, paymentDate)
+      customLinesPeriodId = await fiscalPeriodForBooking(supabase, companyId, paymentDate)
       if (!customLinesPeriodId) {
         return {
           ok: false,

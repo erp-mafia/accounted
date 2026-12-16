@@ -1,10 +1,9 @@
 import type { z } from 'zod'
 import type { MarkSupplierInvoicePaidSchema } from '@/lib/api/schemas'
-import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { cashPartialBlockReason } from '@/lib/bookkeeping/booking-mode'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
-import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
+import { checkBookingPeriod, fiscalPeriodForBooking, fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
 import { AccountsNotInChartError, isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { MATCHABLE_SUPPLIER_INVOICE_STATUSES, isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { buildSupplierDescription, supplierInvoiceReference } from '@/lib/bookkeeping/supplier-invoice-description'
@@ -144,7 +143,7 @@ export interface SupplierSettlementPlan {
   clearingSek: number
   exchangeRateDifference?: number
   registration: Extract<RegistrationFirstPlan, { ok: true }>
-  /** The period of the edited rows; null without rows. */
+  /** The period of the edited rows; null without rows, empty for a year the payment opens (fiscalPeriodForPreview). */
   linesPeriodId: string | null
   /** The duplicate guard applied and the caller overrode it: the voucher records that. */
   overridesDuplicateGuard: boolean
@@ -206,7 +205,7 @@ export async function planSupplierSettlement(
     return { ok: false, code: 'SI_BANK_PAYMENT_UNDER_WAY', details: signedBankPaymentDetails(signedBankPayment) }
   }
 
-  const lock = await checkPeriodLock(supabase, companyId, paymentDate)
+  const lock = await checkBookingPeriod(supabase, companyId, paymentDate)
   if (lock.locked) {
     return {
       ok: false,
@@ -302,8 +301,8 @@ export async function planSupplierSettlement(
       const error = new AccountsNotInChartError(unresolvable)
       return { ok: false, code: error.code, error }
     }
-    linesPeriodId = await findFiscalPeriod(supabase, companyId, paymentDate)
-    if (!linesPeriodId) {
+    linesPeriodId = await fiscalPeriodForPreview(supabase, companyId, paymentDate)
+    if (linesPeriodId === null) {
       return { ok: false, code: 'INVOICE_PAID_NO_FISCAL_PERIOD', details: { payment_date: paymentDate } }
     }
   }
@@ -550,9 +549,11 @@ async function postPaymentVoucher(
   const { supabase, companyId, userId } = ctx
   const { invoice, input, paymentDate, useCashEntry } = plan
 
-  if (input.lines && plan.linesPeriodId) {
+  if (input.lines) {
+    const fiscalPeriodId = plan.linesPeriodId || (await fiscalPeriodForBooking(supabase, companyId, paymentDate))
+    if (!fiscalPeriodId) return null
     const entryInput: CreateJournalEntryInput = {
-      fiscal_period_id: plan.linesPeriodId,
+      fiscal_period_id: fiscalPeriodId,
       entry_date: paymentDate,
       description: buildSupplierDescription(
         'Utbetalning leverantörsfaktura',

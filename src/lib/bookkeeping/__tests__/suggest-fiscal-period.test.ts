@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   computeSuggestedPeriod,
   fiscalYearName,
+  fiscalYearOpenedBy,
   fiscalYearShortName,
   isDerivedFiscalYearName,
   missingFiscalYears,
@@ -52,6 +53,31 @@ describe('missingFiscalYears', () => {
 
   it('answers nothing for a date further off than the limit', () => {
     expect(missingFiscalYears('2099-03-10', [FY2026], 10)).toEqual([])
+  })
+})
+
+describe('fiscalYearOpenedBy', () => {
+  const TODAY = '2026-12-16'
+  const FY2027 = { start: '2027-01-01', end: '2027-12-31' }
+
+  it('is the year right after the latest one, from its first day', () => {
+    expect(fiscalYearOpenedBy('2027-01-01', [FY2026, FY2024], TODAY)).toEqual(FY2027)
+    expect(fiscalYearOpenedBy('2027-03-16', [FY2026], TODAY)).toEqual(FY2027)
+    // A year left unrecorded while it ran is opened on any day of it.
+    expect(fiscalYearOpenedBy('2027-11-30', [FY2026], '2027-12-01')).toEqual(FY2027)
+  })
+
+  it('is none for a recorded date, a gap, a date before the first year, a year further on or no recorded year', () => {
+    for (const date of ['2026-12-31', '2025-06-01', '2023-06-01']) {
+      expect(fiscalYearOpenedBy(date, [FY2024, FY2026], TODAY)).toBeNull()
+    }
+    expect(fiscalYearOpenedBy('2026-12-16', [FY2024], TODAY)).toBeNull()
+    expect(fiscalYearOpenedBy('2026-12-16', [], TODAY)).toBeNull()
+  })
+
+  it('is none for a date more than three months ahead: the year is mistyped', () => {
+    expect(fiscalYearOpenedBy('2027-03-17', [FY2026], TODAY)).toBeNull()
+    expect(fiscalYearOpenedBy('2028-01-10', [FY2026, { period_start: '2027-01-01', period_end: '2027-12-31' }], '2027-01-10')).toBeNull()
   })
 })
 

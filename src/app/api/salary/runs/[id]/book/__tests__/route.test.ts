@@ -346,8 +346,8 @@ describe('POST /api/salary/runs/[id]/book: payment date still ahead', () => {
   })
 })
 
-// Next year's first run, booked before that year exists: the verifikat has no
-// fiscal year to post in. It used to fail inside the posting as a 500
+// A payment date no fiscal year covers, past the year the booking would open
+// itself: the verifikat has no fiscal year to post in. It used to fail inside the posting as a 500
 // "Lönekörningen kunde inte bokföras."; the person is now told to create the
 // year, before anything is claimed or posted.
 describe('POST /api/salary/runs/[id]/book: no fiscal year covers the payment date', () => {
@@ -363,6 +363,8 @@ describe('POST /api/salary/runs/[id]/book: no fiscal year covers the payment dat
     vi.mocked(createSalaryRunEntries).mockRejectedValue(new Error('Ingen öppen räkenskapsperiod för datum 2026-04-25'))
     enqueueMany([
       { data: makePaidRun({ total_gross: 30000, total_tax: 7000, total_net: 23000, total_avgifter: 9426 }) },
+      // The latest recorded year: the payment date is not in the one after it.
+      { data: [{ period_start: '2024-01-01', period_end: '2024-12-31' }] },
       { data: [{ employee_id: 'e1', employee: { employment_type: 'employee' }, line_items: [] }] },
       { data: 'booking-claim-1' }, // claim_salary_run_booking
     ])

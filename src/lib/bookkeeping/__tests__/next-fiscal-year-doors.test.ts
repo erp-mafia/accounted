@@ -1,0 +1,287 @@
+/**
+ * The räkenskapsår a person's booking opens: the one right after the latest
+ * recorded one, at the doors that used to refuse its first invoice, supplier
+ * invoice or salary. findFiscalPeriod and the year's insert are the real ones,
+ * over rows that behave like the table; only the posting itself is captured.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createRowsMockSupabase, makeInvoice, makeSupplierInvoice } from '@/tests/helpers'
+import { eventBus } from '@/lib/events'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
+import type { CommitActor } from '@/lib/bookkeeping/actor-context'
+import type { CreateJournalEntryInput, SupplierInvoiceItem } from '@/types'
+
+const post = vi.hoisted(() => vi.fn())
+vi.mock('../engine', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../engine')>()),
+  createJournalEntry: post,
+}))
+
+import { checkBookingPeriod, fiscalPeriodForBooking, fiscalPeriodForPreview, withOpenedFiscalYear } from '../booking-period'
+import { toEntryPreview } from '../entry-preview'
+import { commitBulkBooking, commitExpensePayoutBatch } from '../engine'
+import { buildInvoiceJournalEntryInput, createInvoiceJournalEntry, createInvoicePaymentJournalEntry } from '../invoice-entries'
+import { planExpenseClaim } from '@/lib/expenses/expense-claims-service'
+import { createSupplierInvoicePaymentEntry, createSupplierInvoiceRegistrationEntry } from '../supplier-invoice-entries'
+
+const COMPANY = 'company-1'
+const PERSON: CommitActor = { type: 'user', userId: 'user-1' }
+const OPENED = { start: '2027-01-01', end: '2027-12-31' }
+
+type Year = { id: string; period_start: string; period_end: string; is_closed?: boolean; locked_at?: string | null }
+const YEAR_2026: Year = { id: 'fy-2026', period_start: '2026-01-01', period_end: '2026-12-31' }
+
+/** The company's books; `onInsert` answers the year's insert in place of storing it. */
+function books(
+  options: { years?: Year[]; role?: string; entityType?: string; onInsert?: (years: Record<string, unknown>[]) => unknown } = {},
+) {
+  const years: Record<string, unknown>[] = (options.years ?? [YEAR_2026]).map((year) => ({
+    company_id: COMPANY,
+    is_closed: false,
+    locked_at: null,
+    previous_period_id: null,
+    ...year,
+  }))
+  const writes: { table: string; method: string; row: unknown }[] = []
+  const { supabase } = createRowsMockSupabase(
+    {
+      fiscal_periods: years,
+      companies: [{ id: COMPANY, entity_type: options.entityType ?? 'aktiebolag' }],
+      company_settings: [{ company_id: COMPANY, bookkeeping_locked_through: null }],
+      company_members: [{ company_id: COMPANY, user_id: 'user-1', role: options.role ?? 'owner' }],
+      chart_of_accounts: [],
+      invoices: [],
+    },
+    writes,
+    {
+      answerWrite: ({ table, method, row }) => {
+        if (table !== 'fiscal_periods' || method !== 'insert') return undefined
+        if (options.onInsert) return options.onInsert(years) as never
+        const added = { id: 'fy-2027', is_closed: false, locked_at: null, ...(row as Record<string, unknown>) }
+        years.push(added)
+        return { data: added, error: null }
+      },
+    },
+  )
+  const created = () => writes.filter((w) => w.table === 'fiscal_periods' && w.method === 'insert').map((w) => w.row)
+  return { supabase: supabase as never, created }
+}
+
+const book = (db: ReturnType<typeof books>, date: string, actor: CommitActor = PERSON) =>
+  runWithActor(actor, () => fiscalPeriodForBooking(db.supabase, COMPANY, date))
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  eventBus.clear()
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-16T10:00:00Z') })
+  post.mockImplementation(async (_db: unknown, _company: string, _user: string, input: CreateJournalEntryInput) => ({ id: 'je-1', ...input }))
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('fiscalPeriodForBooking', () => {
+  it('opens the year after the latest one, chained to it and named as every door names it', async () => {
+    const db = books()
+    expect(await book(db, '2027-01-04')).toBe('fy-2027')
+    expect(db.created()).toEqual([
+      {
+        company_id: COMPANY,
+        user_id: 'user-1',
+        name: 'Räkenskapsår 2027',
+        period_start: '2027-01-01',
+        period_end: '2027-12-31',
+        previous_period_id: 'fy-2026',
+      },
+    ])
+    // The next booking finds it.
+    expect(await book(db, '2027-01-05')).toBe('fy-2027')
+    expect(db.created()).toHaveLength(1)
+  })
+
+  it('follows a brutet räkenskapsår, and a calendar year in an enskild firma', async () => {
+    const broken = books({ years: [{ id: 'fy', period_start: '2025-07-01', period_end: '2026-06-30' }] })
+    await book(broken, '2026-12-16')
+    expect(broken.created()).toMatchObject([{ period_start: '2026-07-01', period_end: '2027-06-30' }])
+
+    const firma = books({ entityType: 'enskild_firma' })
+    await book(firma, '2027-01-04')
+    expect(firma.created()).toMatchObject([{ period_start: '2027-01-01', period_end: '2027-12-31' }])
+  })
+
+  it.each([
+    ['more than three months ahead', '2027-04-01', [YEAR_2026]],
+    ['two years after the latest one', '2026-12-16', [{ id: 'fy', period_start: '2024-01-01', period_end: '2024-12-31' }]],
+    ['before the first one', '2025-06-01', [YEAR_2026]],
+    ['in a closed one', '2026-12-16', [{ ...YEAR_2026, is_closed: true }]],
+    [
+      'in a gap between two',
+      '2025-06-01',
+      [{ id: 'fy-2024', period_start: '2024-01-01', period_end: '2024-12-31' }, YEAR_2026],
+    ],
+    ['when none is recorded', '2026-12-16', []],
+  ] as [string, string, Year[]][])('opens nothing for a date %s', async (_case, date, years) => {
+    const db = books({ years })
+    expect(await book(db, date)).toBeNull()
+    expect(db.created()).toEqual([])
+  })
+
+  it.each([
+    ['a scheduled run', { type: 'cron', label: 'invoices.recurring' } as CommitActor, 'owner'],
+    ['the system booking a payment nobody confirmed', { type: 'system', userId: 'user-1' } as CommitActor, 'owner'],
+    ['a viewer', PERSON, 'viewer'],
+    ['the invoicing role', PERSON, 'invoicer'],
+    ['someone outside the company', { type: 'user', userId: 'user-2' } as CommitActor, 'owner'],
+  ])('opens nothing for %s', async (_case, actor, role) => {
+    const db = books({ role })
+    expect(await book(db, '2027-01-04', actor)).toBeNull()
+    expect(db.created()).toEqual([])
+  })
+
+  it('opens it for a key that books, as the bank door does', async () => {
+    const db = books()
+    expect(await book(db, '2027-01-04', { type: 'api_key', label: 'Nyckel', userId: 'user-1' })).toBe('fy-2027')
+  })
+
+  it('takes the year a booking at the same moment opened when its own insert is refused', async () => {
+    const db = books({
+      onInsert: (years) => {
+        years.push({ id: 'fy-other', company_id: COMPANY, is_closed: false, locked_at: null, period_start: OPENED.start, period_end: OPENED.end })
+        return { data: null, error: { code: '23P01', message: 'conflicting key value violates exclusion constraint' } }
+      },
+    })
+    expect(await book(db, '2027-01-04')).toBe('fy-other')
+    expect(db.created()).toHaveLength(1)
+  })
+
+  it('answers no year when the database refuses the new one', async () => {
+    const db = books({ onInsert: () => ({ data: null, error: { message: 'sie import holds the company' } }) })
+    expect(await book(db, '2027-01-04')).toBeNull()
+  })
+})
+
+describe('a preview opens nothing and says which year the booking opens', () => {
+  it('answers the year in the verdict and in the previewed verifikat', async () => {
+    const db = books()
+    await runWithActor(PERSON, async () => {
+      expect(await fiscalPeriodForPreview(db.supabase, COMPANY, '2027-01-04')).toBe('')
+      expect(await checkBookingPeriod(db.supabase, COMPANY, '2027-01-04')).toEqual({ locked: false, opens_fiscal_year: OPENED })
+
+      const invoice = makeInvoice({ invoice_date: '2027-01-04' })
+      const input = await buildInvoiceJournalEntryInput(db.supabase, COMPANY, invoice, 'aktiebolag', 'Kund', {
+        findPeriod: fiscalPeriodForPreview,
+      })
+      const preview = await withOpenedFiscalYear(db.supabase, COMPANY, toEntryPreview(input!))
+      expect(preview).toMatchObject({ entry_date: '2027-01-04', opens_fiscal_year: OPENED })
+      expect(preview).not.toHaveProperty('fiscal_period_id')
+    })
+    expect(db.created()).toEqual([])
+  })
+
+  it('keeps every other verdict as it was', async () => {
+    const db = books({ years: [{ ...YEAR_2026, locked_at: '2026-12-01T00:00:00Z' }] })
+    await runWithActor(PERSON, async () => {
+      expect(await checkBookingPeriod(db.supabase, COMPANY, '2026-12-16')).toMatchObject({ locked: true, reason: 'period_locked_at_set' })
+      expect(await checkBookingPeriod(db.supabase, COMPANY, '2028-01-04')).toEqual({ locked: false, reason: 'no_fiscal_period' })
+      expect(await fiscalPeriodForPreview(db.supabase, COMPANY, '2028-01-04')).toBeNull()
+    })
+  })
+})
+
+describe('the doors that refused the first booking of the year', () => {
+  const invoice = makeInvoice({ invoice_date: '2027-01-04' })
+  const supplierInvoice = makeSupplierInvoice({ invoice_date: '2027-01-04' })
+  const items = [{ description: 'Hyra', line_total: 1000, vat_rate: 0.25, vat_amount: 250, account_number: '5010' }] as SupplierInvoiceItem[]
+  type Db = ReturnType<typeof books>['supabase']
+
+  it.each([
+    ['a customer invoice', (db: Db) => createInvoiceJournalEntry(db, COMPANY, 'user-1', invoice, 'aktiebolag')],
+    [
+      'a customer payment',
+      (db: Db) =>
+        createInvoicePaymentJournalEntry(db, COMPANY, 'user-1', invoice, '2027-01-04', undefined, undefined, undefined, '1930'),
+    ],
+    [
+      'a supplier invoice',
+      (db: Db) => createSupplierInvoiceRegistrationEntry(db, COMPANY, 'user-1', supplierInvoice, items, 'swedish_business'),
+    ],
+    [
+      'a supplier payment',
+      (db: Db) => createSupplierInvoicePaymentEntry(db, COMPANY, 'user-1', supplierInvoice, 1250, '2027-01-04', undefined, undefined, '1930'),
+    ],
+  ])('%s is booked in the year it opened', async (_door, act) => {
+    const db = books()
+    const entry = await runWithActor(PERSON, () => act(db.supabase))
+    expect(entry).not.toBeNull()
+    expect(post.mock.calls[0][3]).toMatchObject({ fiscal_period_id: 'fy-2027', entry_date: '2027-01-04' })
+    expect(db.created()).toHaveLength(1)
+
+    // A scheduled run meets the refusal it always did, with nothing posted.
+    const scheduled = books()
+    post.mockClear()
+    expect(await runWithActor({ type: 'cron' }, () => act(scheduled.supabase))).toBeNull()
+    expect(post).not.toHaveBeenCalled()
+  })
+})
+
+describe('an expense claim', () => {
+  const claim = {
+    claimant_name: 'Anna Andersson',
+    description: 'Tågbiljett',
+    expense_date: '2027-01-04',
+    amount: 106,
+    vat_amount: 6,
+    currency: 'SEK',
+    expense_account: '5810',
+  } as Parameters<typeof planExpenseClaim>[2]
+
+  it('is planned in the year it opens, which only the registration opens', async () => {
+    const dry = books()
+    const preview = await runWithActor(PERSON, () => planExpenseClaim(dry.supabase, COMPANY, claim, { dryRun: true }))
+    expect(preview).toMatchObject({ ok: true, plan: { fiscalPeriodId: '' } })
+    expect(dry.created()).toEqual([])
+
+    const db = books()
+    const planned = await runWithActor(PERSON, () => planExpenseClaim(db.supabase, COMPANY, claim))
+    expect(planned).toMatchObject({ ok: true, plan: { fiscalPeriodId: 'fy-2027' } })
+    expect(db.created()).toHaveLength(1)
+  })
+})
+
+describe('the posting RPCs', () => {
+  const bulk = { txIds: ['tx-1'], existingJournalEntryId: null, newEntry: { description: 'Avgifter', lines: [] } } as never
+
+  function withRpc(answers: unknown[]) {
+    const db = books()
+    const rpc = vi.fn(async () => ({ data: answers.shift() ?? null, error: null }))
+    Object.assign(db.supabase, { rpc })
+    return { ...db, rpc }
+  }
+
+  it('are asked once more when the booking opened the year they missed', async () => {
+    const db = withRpc([{ ok: false, code: 'BULK_BOOK_NO_FISCAL_PERIOD', details: { tx_date: '2027-01-04' } }, { ok: true, mode: 'link_existing' }])
+    const answer = await runWithActor(PERSON, () => commitBulkBooking(db.supabase, COMPANY, 'user-1', bulk))
+    expect(answer).toEqual({ data: { ok: true, mode: 'link_existing' }, error: null })
+    expect(db.created()).toHaveLength(1)
+    expect(db.rpc).toHaveBeenCalledTimes(2)
+  })
+
+  it('take the day from the booking when the refusal does not name it', async () => {
+    const db = withRpc([{ ok: false, code: 'FISCAL_PERIOD_NOT_FOUND' }, { ok: true }])
+    const payout = { claimIds: ['c-1'], payoutDate: '2027-01-04', cashAccount: '1930', notes: null, transactionId: null }
+    const answer = await runWithActor(PERSON, () => commitExpensePayoutBatch(db.supabase, COMPANY, 'user-1', payout))
+    expect(answer.data).toEqual({ ok: true })
+    expect(db.created()).toHaveLength(1)
+  })
+
+  it.each([
+    ['another refusal', { ok: false, code: 'BULK_BOOK_PERIOD_LOCKED', details: { tx_date: '2027-01-04' } }],
+    ['a date past the next year', { ok: false, code: 'BULK_BOOK_NO_FISCAL_PERIOD', details: { tx_date: '2028-01-04' } }],
+  ])('are not asked again after %s', async (_case, refusal) => {
+    const db = withRpc([refusal])
+    const answer = await runWithActor(PERSON, () => commitBulkBooking(db.supabase, COMPANY, 'user-1', bulk))
+    expect(answer.data).toEqual(refusal)
+    expect(db.rpc).toHaveBeenCalledTimes(1)
+    expect(db.created()).toEqual([])
+  })
+})

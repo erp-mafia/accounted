@@ -105,6 +105,14 @@ describe('proposalFacts: the typed fields per operation type', () => {
     expect(voucherFacts(data)[2].value).toEqual({ kind: 'code', text: 'A' })
     // A toEntryPreview payload states no series: the engine picks it at commit.
     expect(labels(voucherFacts(data, false))).toEqual(['Datum', 'Beskrivning'])
+    // A räkenskapsår the approval opens is stated beside the date that opens it.
+    const opens = voucherFacts({ ...data, opens_fiscal_year: { start: '2027-01-01', end: '2027-12-31' } }, false)
+    expect(labels(opens)).toEqual(['Datum', 'preview_opens_fiscal_year', 'Beskrivning'])
+    expect(opens[1].value).toEqual({
+      kind: 'message',
+      key: 'preview_opens_fiscal_year_value',
+      values: { from: '2027-01-01', to: '2027-12-31' },
+    })
     const withVat = { ...data, vat_declaration: { summary: 'Ruta 48 ökar med 600 kr', status: 'ok', counted: true, rutor_change: { '48': 600 } } }
     expect(labels(voucherFacts(withVat))).toContainEqual('preview_vat_declaration')
     expect(vatDeclarationSummary({ summary: 'x', status: 'ok', counted: true, rutor_change: {} })).toBeNull()

@@ -61,6 +61,7 @@ import {
   getPeppolAccessSummary,
   type PeppolAccessSummary,
 } from '@/lib/invoices/peppol-access'
+import { openNextFiscalYear } from '@/lib/bookkeeping/next-fiscal-year'
 import {
   findReplaceableSubmission,
   isFiscalPeriodMissingError,
@@ -578,9 +579,15 @@ async function submitStagedDocument(args: {
   try {
     let delivery: PeppolDeliverySummary
     try {
-      delivery = args.stageAsSession
-        ? await stagePeppolDelivery({ supabase, companyId, invoiceId, document })
-        : await stagePeppolDeliveryAsActor({ supabase: service, companyId, invoiceId, actorId: userId, document })
+      const stage = () =>
+        args.stageAsSession
+          ? stagePeppolDelivery({ supabase, companyId, invoiceId, document })
+          : stagePeppolDeliveryAsActor({ supabase: service, companyId, invoiceId, actorId: userId, document })
+      delivery = await stage().catch(async (err: unknown) => {
+        // The invoice of a year not recorded yet opens it, as the issue step does on every other send door.
+        if (isFiscalPeriodMissingError(err) && (await openNextFiscalYear(supabase, companyId, invoice.invoice_date))) return stage()
+        throw err
+      })
     } catch (err) {
       // No fiscal year covers the invoice date: the date and the way on, as
       // the issue step says it on every other send door.
