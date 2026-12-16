@@ -232,22 +232,46 @@ describe('sieBatchNextFileRefusal', () => {
   const carried = (differences: { account: string; file: number; books: number; difference: number }[]) => ({
     openingBalanceContinuity: { carriedForward: true, differences, sourceEdits: [], missingYears: [], noVouchers: false },
   })
+  // The aktiebolag's omföring accounts (resultTransferAccounts).
+  const AB = { result: '2099', carry: '2098', retained: '2091' }
 
   it('lets the next year go when the books carry the file\'s #IB forward', () => {
-    expect(sieBatchNextFileRefusal(file(2024, {}, carried([])))).toBeNull()
+    expect(sieBatchNextFileRefusal(file(2024, {}, carried([])), AB)).toBeNull()
   })
 
-  it('lets last year\'s result moved within eget kapital go: the import books that omföring', () => {
+  it('lets last year\'s result moved off the result account go: the import books that omföring', () => {
+    const toCarry = file(2024, {}, carried([
+      { account: '2098', file: -5900, books: 0, difference: 5900 },
+      { account: '2099', file: 0, books: -5900, difference: -5900 },
+    ]))
+    const toRetained = file(2024, {}, carried([
+      { account: '2091', file: -5900, books: 0, difference: 5900 },
+      { account: '2099', file: 0, books: -5900, difference: -5900 },
+    ]))
+    expect(sieBatchNextFileRefusal(toCarry, AB)).toBeNull()
+    expect(sieBatchNextFileRefusal(toRetained, AB)).toBeNull()
+  })
+
+  it('stops before a year whose equity moved between accounts the omföring does not move between', () => {
+    const reclassified = file(2024, {}, carried([
+      { account: '2081', file: 0, books: -1000, difference: -1000 },
+      { account: '2091', file: -1000, books: 0, difference: 1000 },
+    ]))
+    expect(sieBatchNextFileRefusal(reclassified, AB)).toEqual({ reason: 'opening_balance_differs', filename: 'bok2024.se' })
+  })
+
+  it('stops before any difference for a form that carries no result on an account of its own', () => {
     const next = file(2024, {}, carried([
       { account: '2098', file: -5900, books: 0, difference: 5900 },
       { account: '2099', file: 0, books: -5900, difference: -5900 },
     ]))
-    expect(sieBatchNextFileRefusal(next)).toBeNull()
+    expect(sieBatchNextFileRefusal(next, null)?.reason).toBe('opening_balance_differs')
+    expect(sieBatchNextFileRefusal(file(2024, {}, carried([])), null)).toBeNull()
   })
 
   it('stops before a year whose opening balance differs outside eget kapital', () => {
     const next = file(2024, {}, carried([{ account: '1930', file: 33400, books: 33000, difference: -400 }]))
-    expect(sieBatchNextFileRefusal(next)).toEqual({ reason: 'opening_balance_differs', filename: 'bok2024.se' })
+    expect(sieBatchNextFileRefusal(next, AB)).toEqual({ reason: 'opening_balance_differs', filename: 'bok2024.se' })
   })
 
   it('stops before a year whose equity differs in any other way than one move between two accounts', () => {
@@ -260,19 +284,34 @@ describe('sieBatchNextFileRefusal', () => {
       { account: '2098', file: -4900, books: 0, difference: 4900 },
       { account: '2099', file: 0, books: -5900, difference: -5900 },
     ]))
-    expect(sieBatchNextFileRefusal(uneven)?.reason).toBe('opening_balance_differs')
-    expect(sieBatchNextFileRefusal(three)?.reason).toBe('opening_balance_differs')
+    expect(sieBatchNextFileRefusal(uneven, AB)?.reason).toBe('opening_balance_differs')
+    expect(sieBatchNextFileRefusal(three, AB)?.reason).toBe('opening_balance_differs')
+  })
+
+  it('stops before a year that would book its own #IB instead of opening on the year before', () => {
+    // The year before is no longer in the books (undone meanwhile), or was
+    // never activity: the file's #IB, an unbalanced one too, would be booked
+    // without the review a one-file import gives it.
+    const unbalanced = file(2024, {}, {
+      trialBalance: { totalDebit: 2000, totalCredit: 1000, isBalanced: false },
+      openingBalanceContinuity: { carriedForward: false, differences: [], sourceEdits: [], missingYears: [], noVouchers: false },
+    })
+    expect(sieBatchNextFileRefusal(unbalanced, AB)).toEqual({ reason: 'not_carried_forward', filename: 'bok2024.se' })
+  })
+
+  it('stops before a year whose opening balance could not be compared with the books', () => {
+    expect(sieBatchNextFileRefusal(file(2024), AB)).toEqual({ reason: 'not_carried_forward', filename: 'bok2024.se' })
   })
 
   it('stops before a year that has meanwhile got an import', () => {
-    expect(sieBatchNextFileRefusal(file(2024, { existingImportId: 'imp-2' })))
+    expect(sieBatchNextFileRefusal(file(2024, { existingImportId: 'imp-2' }, carried([])), AB))
       .toEqual({ reason: 'existing_import', filename: 'bok2024.se' })
   })
 
   it('stops before a year the import now refuses, with the import\'s own sentence', () => {
     const message = 'Räkenskapsåret överlappar ett befintligt år.'
-    const next = file(2024, {}, { fiscalYear: { verdict: 'invalid', message } })
-    expect(sieBatchNextFileRefusal(next)).toEqual({ reason: 'fiscal_year_refused', filename: 'bok2024.se', message })
+    const next = file(2024, {}, { ...carried([]), fiscalYear: { verdict: 'invalid', message } })
+    expect(sieBatchNextFileRefusal(next, AB)).toEqual({ reason: 'fiscal_year_refused', filename: 'bok2024.se', message })
   })
 })
 

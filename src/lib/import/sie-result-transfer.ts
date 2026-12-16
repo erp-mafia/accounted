@@ -3,16 +3,13 @@ import type { CommitActor } from '@/lib/bookkeeping/actor-context'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
-import { resolveCompanyEntityType, resultClosingAccounts, retainedResultAccount } from '@/lib/company/entity-type'
-import {
-  planResultAppropriation,
-  postResultAppropriation,
-  type ResultAppropriationTarget,
-} from '@/lib/core/bookkeeping/result-appropriation-service'
+import { resolveCompanyEntityType } from '@/lib/company/entity-type'
+import { planResultAppropriation, postResultAppropriation } from '@/lib/core/bookkeeping/result-appropriation-service'
 import { createLogger } from '@/lib/logger'
-import { equalOre, isZeroOre, roundOre } from '@/lib/money'
+import { equalOre, roundOre } from '@/lib/money'
 import { formatCurrency } from '@/lib/utils'
 import { makeNotice, type ImportNotice } from './notices'
+import { fileResultTransfer, resultTransferAccounts, type FileResultTransfer } from './sie-result-transfer-shape'
 import type { OpeningBalanceDifference, SIEResultTransfer } from './types'
 
 const log = createLogger('sie-result-transfer')
@@ -33,52 +30,14 @@ const log = createLogger('sie-result-transfer')
  * dated the year's first day, onto the account the file's #IB uses. The
  * amount must be the one the year-end would move. Anything else is not
  * explained by the omföring, so nothing is booked and the difference stays
- * the warning it was (continuityNotices).
+ * the warning it was (continuityNotices). Which differences are that move is
+ * fileResultTransfer's (sie-result-transfer-shape.ts, client-safe).
  *
  * The verifikat is the omföring's own, as the close's is: an undo of the
  * import leaves it, and the next import of the year finds it and books none.
  */
 
 const sek = (amount: number) => formatCurrency(amount, 'SEK', { minimumFractionDigits: 2 })
-
-/** The form's accounts the omföring moves between. */
-interface ResultAccounts {
-  /** Årets resultat (aktiebolag 2099). */
-  result: string
-  /** Where the close carries it (aktiebolag 2098). */
-  carry: string
-  /** Balanserat resultat (aktiebolag 2091). */
-  retained: string
-}
-
-/** The omföring the file's #IB has made: where to, and what moves off the result account. */
-export interface FileResultTransfer {
-  to: ResultAppropriationTarget
-  account: string
-  /** Credit-positive, as the year-end plan states it: a profit moved off is > 0. */
-  net: number
-}
-
-/**
- * The omföring the file's #IB has made and the books have not, read off the
- * opening-balance differences (compareOpeningBalances): exactly two accounts
- * differ, the result account and the carry or balanserat resultat account,
- * by the same amount the opposite way. Null for any other set.
- */
-export function fileResultTransfer(
-  differences: readonly OpeningBalanceDifference[],
-  accounts: ResultAccounts,
-): FileResultTransfer | null {
-  if (differences.length !== 2) return null
-  const result = differences.find((row) => row.account === accounts.result)
-  const other = differences.find((row) => row.account !== accounts.result)
-  if (!result || !other) return null
-  const to = other.account === accounts.carry ? 'carry' : other.account === accounts.retained ? 'retained' : null
-  if (!to || !isZeroOre(roundOre(result.difference + other.difference))) return null
-  // books minus file, debit-positive: a profit the books still carry is a
-  // credit the file no longer has there, a negative difference.
-  return { to, account: other.account, net: roundOre(-result.difference) }
-}
 
 interface BookedOmforing {
   id: string
@@ -152,12 +111,11 @@ export async function bookFileResultTransfer(
   // The omföring differs on exactly two accounts: read nothing for any other set.
   if (input.differences.length !== 2) return null
   try {
-    const entityType = await resolveCompanyEntityType(supabase, companyId)
-    const { closing, priorYearCarry } = resultClosingAccounts(entityType)
-    if (!priorYearCarry) return null
-    const file = fileResultTransfer(input.differences,
-      { result: closing, carry: priorYearCarry, retained: retainedResultAccount(entityType) })
+    const accounts = resultTransferAccounts(await resolveCompanyEntityType(supabase, companyId))
+    if (!accounts) return null
+    const file = fileResultTransfer(input.differences, accounts)
     if (!file) return null
+    const closing = accounts.result
     const amount = roundOre(Math.abs(file.net))
 
     const booked = await bookedOmforingar(supabase, companyId, fiscalPeriodId)

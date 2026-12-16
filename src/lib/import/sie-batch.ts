@@ -19,8 +19,9 @@
  * between two files, and files of two organisations.
  *
  * Each later file is read again once the year before it is in the books, and
- * the run stops before booking it when its opening balance differs from what
- * the books carry forward outside eget kapital (sieBatchNextFileRefusal).
+ * the run stops before booking it when it would not open on the year before,
+ * or its opening balance differs from what the books carry forward by more
+ * than last year's result moved (sieBatchNextFileRefusal).
  *
  * Client-safe: the import wizard runs it in the browser.
  */
@@ -29,10 +30,9 @@ import { getMappingStats } from './account-mapper'
 import { planChartChanges } from './chart-plan'
 import { compareSourceOrgNumber } from '@/lib/company/org-number'
 import { addDaysIso } from '@/lib/dates/iso'
-import { isBASEquityGroupAccount } from '@/lib/bookkeeping/result-account-ranges'
-import { isZeroOre, roundOre } from '@/lib/money'
+import { fileResultTransfer, type ResultAccounts } from './sie-result-transfer-shape'
 import type {
-  AccountMapping, ImportPreview, ImportResult, OpeningBalanceDifference, ParseIssue, RcBasisPairEvidence, SIEAccount,
+  AccountMapping, ImportPreview, ImportResult, ParseIssue, RcBasisPairEvidence, SIEAccount,
 } from './types'
 
 /** One parsed file of a batch, as the parse route answered it. */
@@ -56,6 +56,7 @@ export type SIEBatchRefusal =
   | { reason: 'missing_year'; filenames: [string, string]; from: string; to: string }
   | { reason: 'different_organisations'; filenames: [string, string] }
   | { reason: 'opening_balance_differs'; filename: string }
+  | { reason: 'not_carried_forward'; filename: string }
 
 export interface SIEBatchPlan {
   /** The files in the order they are booked: by fiscal year, oldest first. */
@@ -260,37 +261,40 @@ function withoutBatchYears(gap: { from: string; to: string }, ordered: SIEBatchF
 
 /**
  * Whether the next file of a run may be booked, read again from the parse
- * route once the year before it is in the books. Refused: a year that has
- * meanwhile got an import or that the import would refuse, and an opening
- * balance the books carry forward differently from the file's #IB. A one-file
- * import shows those differences and asks before booking; the run stops
- * there, so that file is imported on its own.
+ * route once the year before it is in the books, its opening balance measured
+ * through the mappings the review submits. Refused: a year that has
+ * meanwhile got an import or that the import would refuse; a year that would
+ * not open on the year before it (the year before no longer in the books, or
+ * the comparison could not be read), which would book the file's own #IB
+ * without the review a one-file import gives it; and an opening balance the
+ * books carry forward differently from the file's #IB. A one-file import
+ * shows those differences and asks before booking; the run stops there, so
+ * that file is imported on its own.
  *
  * One difference goes through: last year's result moved in the file's #IB
- * (2099 to 2098 or 2091), which the import books itself as the omföring. The
- * test here is that move's shape, two accounts in eget kapital differing by
- * the same amount the opposite way; fileResultTransfer (sie-result-transfer.ts,
- * server-only) decides on the form's accounts and the amount. A year that
- * still opened on a difference stops the run after it (sieBatchYearOpenedOff).
+ * (2099 to 2098 or 2091), which the import books itself as the omföring.
+ * fileResultTransfer decides it, the same rule the job books by, on the
+ * company's legal-form accounts (`resultAccounts`, null for a form with no
+ * result account of its own: then every difference stops the run). A year
+ * that still opened on a difference, because the year-end would move another
+ * amount, stops the run after it (sieBatchYearOpenedOff).
  */
-export function sieBatchNextFileRefusal(next: Pick<SIEBatchFile, 'filename' | 'preview' | 'existingImportId'>): SIEBatchRefusal | null {
+export function sieBatchNextFileRefusal(
+  next: Pick<SIEBatchFile, 'filename' | 'preview' | 'existingImportId'>,
+  resultAccounts: ResultAccounts | null,
+): SIEBatchRefusal | null {
   if (next.existingImportId) return { reason: 'existing_import', filename: next.filename }
   const verdict = next.preview.fiscalYear
   if (verdict && (verdict.verdict === 'conflict' || verdict.verdict === 'invalid')) {
     return { reason: 'fiscal_year_refused', filename: next.filename, message: verdict.message }
   }
   const continuity = next.preview.openingBalanceContinuity
-  const differences = continuity?.carriedForward ? continuity.differences : []
-  if (differences.length && !looksLikeResultMove(differences)) {
+  if (!continuity?.carriedForward) return { reason: 'not_carried_forward', filename: next.filename }
+  const { differences } = continuity
+  if (differences.length && !(resultAccounts && fileResultTransfer(differences, resultAccounts))) {
     return { reason: 'opening_balance_differs', filename: next.filename }
   }
   return null
-}
-
-function looksLikeResultMove(differences: readonly OpeningBalanceDifference[]): boolean {
-  return differences.length === 2
-    && differences.every((row) => isBASEquityGroupAccount(row.account))
-    && isZeroOre(roundOre(differences[0].difference + differences[1].difference))
 }
 
 /**

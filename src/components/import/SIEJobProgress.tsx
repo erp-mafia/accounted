@@ -16,10 +16,12 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import Link from 'next/link'
 import { SpinnerIcon } from '@/components/icons'
 
-export default function SIEJobProgress({importId,onCompleted,onUndone,onFailed,onNewImport}:{
+export default function SIEJobProgress({importId,onCompleted,onUndone,onFailed,onLost,onNewImport}:{
   importId:string;onCompleted?:(result:ImportResult)=>void;onUndone?:()=>void
   /** The job ended in failed: a run of several files stops there. */
   onFailed?:()=>void
+  /** The job's state can no longer be read (polling stopped): a run of several files stops there too. */
+  onLost?:()=>void
   /** "Ny import" after a failure, where the link alone would not reset the wizard (a job kept out of the URL). */
   onNewImport?:()=>void
 }) {
@@ -33,8 +35,8 @@ export default function SIEJobProgress({importId,onCompleted,onUndone,onFailed,o
   useEffect(() => {announceSIEHoldsChanged()},[importId])
   // Read at the moment they are called: a parent that passes new callbacks on
   // every render must not start a poll that stopped over again.
-  const callbacks = useRef({onCompleted,onUndone,onFailed})
-  useEffect(() => {callbacks.current = {onCompleted,onUndone,onFailed}},[onCompleted,onUndone,onFailed])
+  const callbacks = useRef({onCompleted,onUndone,onFailed,onLost})
+  useEffect(() => {callbacks.current = {onCompleted,onUndone,onFailed,onLost}},[onCompleted,onUndone,onFailed,onLost])
   useEffect(() => {
     const controller = new AbortController()
     let timer:ReturnType<typeof setTimeout>
@@ -51,7 +53,7 @@ export default function SIEJobProgress({importId,onCompleted,onUndone,onFailed,o
       } catch (failure) {
         if (controller.signal.aborted) return
         // A refused session or an import the server does not know answers the same again: stop asking.
-        if (failureEndsPolling(failure)) {setError(t('connectionStopped'));return}
+        if (failureEndsPolling(failure)) {setError(t('connectionStopped'));callbacks.current.onLost?.();return}
         setError(t('connection'))
       }
       if (!controller.signal.aborted) timer = setTimeout(poll,2000)
@@ -114,7 +116,8 @@ export default function SIEJobProgress({importId,onCompleted,onUndone,onFailed,o
       : <Button variant="outline" asChild>
         <Link href="/import?mode=sie">{t('newImport')}</Link>
       </Button>)}
-    <DestructiveConfirmDialog open={confirmUndo} onOpenChange={setConfirmUndo} title={t('undo')}
+    {/* Closed once the job has ended: an undo confirmed after it completed would reverse a year the next one may already build on. */}
+    <DestructiveConfirmDialog open={confirmUndo && !terminal} onOpenChange={setConfirmUndo} title={t('undo')}
       description={t('undoConfirm')} confirmLabel={t('undo')} onConfirm={() => act('undo')}>
       <MigrationRestartOffer />
     </DestructiveConfirmDialog>

@@ -9,20 +9,22 @@ import type { SIEBatchFile } from '@/lib/import/sie-batch'
  * Where a run of several files stands. `imported` holds each completed file's
  * verifikat count, oldest first, so the file after them is the one running.
  * `stopped`: the run ended before the last file, `reason` says why when the
- * job's own screen does not.
+ * job's own screen does not. `unsure`: whether the file it stopped at was
+ * imported is not known here (its submit or its status was lost on the way).
  */
 export interface SIEBatchProgress {
   imported: number[]
   stopped: boolean
   reason: string | null
+  unsure?: boolean
 }
 
-type FileState = 'waiting' | 'running' | 'done' | 'not_imported'
+type FileState = 'waiting' | 'running' | 'done' | 'not_imported' | 'unknown'
 
 function stateOf(index: number, progress: SIEBatchProgress | null): FileState {
   if (!progress) return 'waiting'
   if (index < progress.imported.length) return 'done'
-  if (progress.stopped) return 'not_imported'
+  if (progress.stopped) return progress.unsure && index === progress.imported.length ? 'unknown' : 'not_imported'
   return index === progress.imported.length ? 'running' : 'waiting'
 }
 
@@ -68,7 +70,9 @@ export default function SIEBatchFiles({ files, progress }: {
       {running && <p className="text-sm text-muted-foreground">{t('stay')}</p>}
       {stoppedAt && (
         <div role="alert" className="space-y-1 text-sm">
-          <p className="text-destructive">{t('stopped', { filename: stoppedAt.filename })}</p>
+          <p className="text-destructive">{progress?.unsure
+            ? t('stopped_unsure', { filename: stoppedAt.filename, later: files.length - progress.imported.length - 1 })
+            : t('stopped', { filename: stoppedAt.filename })}</p>
           {progress?.reason && <p className="text-muted-foreground">{progress.reason}</p>}
         </div>
       )}

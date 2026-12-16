@@ -14,7 +14,8 @@ vi.mock('@/lib/core/bookkeeping/result-appropriation-service', async (importOrig
 vi.mock('@/lib/bookkeeping/entry-lines', () => ({ fetchEntryLines: vi.fn() }))
 
 import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
-import { bookFileResultTransfer, fileResultTransfer, resultTransferNotice } from '../sie-result-transfer'
+import { bookFileResultTransfer, resultTransferNotice } from '../sie-result-transfer'
+import { fileResultTransfer } from '../sie-result-transfer-shape'
 
 /**
  * A year imported on top of the year before opens with last year's result on

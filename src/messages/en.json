@@ -16515,7 +16515,7 @@
       "connection_lost": "Lost the connection to the server during the import. Check your internet connection and look under Bookkeeping to see whether the import went through."
     },
     "sie_batch": {
-      "title": "{count} files imported one year at a time, oldest first",
+      "title": "{count} files are imported one year at a time, oldest first",
       "period": "{start} to {end}",
       "vouchers": "{count, plural, one {# voucher} other {# vouchers}}",
       "shared": "The same account mapping and the same choices apply to every file. The fiscal year, vouchers and opening balance below are the first file's.",
@@ -16524,7 +16524,9 @@
       "state_running": "Importing",
       "state_done": "Imported, {count, plural, one {# voucher} other {# vouchers}}",
       "state_not_imported": "Not imported",
-      "stopped": "{filename} and the files after it are not imported. Import them one at a time once the error is fixed.",
+      "state_unknown": "Status unknown",
+      "stopped": "{filename} and the files after it are not imported. Import them one at a time.",
+      "stopped_unsure": "Whether {filename} was imported cannot be seen from here. Check under Bookkeeping before importing it again.{later, plural, =0 {} one { The file after it is not imported.} other { The files after it are not imported.}}",
       "parsed_title": "{count} files read",
       "parsed_description": "Review them once, then they are imported one year at a time.",
       "refused_title": "The files cannot be imported together",
@@ -16535,6 +16537,7 @@
       "stopped_opening_balance": "{filename} opened on another balance than the file's opening balance; the differences are below. Reconcile them before the next year is imported.",
       "refused_missing_year": "The fiscal year {from} to {to} is missing between {first} and {second}. Add that file, or import the files one at a time.",
       "refused_opening_balance": "The opening balance in {filename} differs from what the books carry forward from the year before. Import that file on its own to see the differences before anything is booked.",
+      "refused_not_carried_forward": "{filename} could not be confirmed to open on the closing balance of the year before, so it is not imported in this run. Import that file on its own to see its opening balance before anything is booked.",
       "needs_fiscal_year": "{filename} has no fiscal year in Accounted. Turn on Create the fiscal year, or import the files one at a time.",
       "refused_different_organisations": "{first} and {second} have different organisation numbers. Choose the files of one company at a time.",
       "result_heading": "{filename}, {start} to {end}"

@@ -4,6 +4,7 @@ import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import SIEJobProgress from '@/components/import/SIEJobProgress'
 import SIEBatchFiles, { type SIEBatchProgress } from '@/components/import/SIEBatchFiles'
 import { mergeSIEBatchMappings, planSIEBatch, sieBatchIssues, sieBatchNextFileRefusal, sieBatchPreview, sieBatchYearOpenedOff, type SIEBatchFile, type SIEBatchRefusal } from '@/lib/import/sie-batch'
+import { resultTransferAccounts } from '@/lib/import/sie-result-transfer-shape'
 import { useUnsavedChanges } from '@/lib/hooks/use-unsaved-changes'
 import { ImportWizardRail } from '@/components/import/ImportWizardRail'
 import { useInitialFile } from '@/components/import/use-initial-file'
@@ -830,6 +831,7 @@ function batchRefusalText(batchT: ReturnType<typeof useTranslations<'import.sie_
       from: formatDate(refusal.from), to: formatDate(refusal.to) })
     case 'different_organisations': return batchT('refused_different_organisations', { first: refusal.filenames[0], second: refusal.filenames[1] })
     case 'opening_balance_differs': return batchT('refused_opening_balance', { filename: refusal.filename })
+    case 'not_carried_forward': return batchT('refused_not_carried_forward', { filename: refusal.filename })
   }
 }
 
@@ -897,6 +899,20 @@ function SIEImportWizard({
   const [batchResults,setBatchResults] = useState<ImportResult[]>([])
   // What the review decided, sent again with every later file.
   const batchSubmission = useRef<{ mappings: string; options: string }|null>(null)
+  // A run belongs to the wizard that started it: leaving the wizard or
+  // starting over ends it, and a later file still being read is not sent.
+  const batchRun = useRef(0)
+  useEffect(() => { const run = batchRun; return () => { run.current++ } }, [])
+  // The jobs whose completion moved the run on: a job reported completed
+  // again (its poll started over) never starts the next file twice.
+  const batchHandledJobs = useRef(new Set<string>())
+  // A file of the batch is on its way to the server: closing the tab now
+  // leaves it and the files after it unsent.
+  const [batchSending,setBatchSending] = useState(false)
+  // The legal form's omföring accounts: the one difference a later year may
+  // open on without its own review (sieBatchNextFileRefusal).
+  const { company: activeCompany } = useCompany()
+  const resultAccounts = useMemo(() => activeCompany ? resultTransferAccounts(activeCompany.entity_type) : null, [activeCompany])
   const batchT = useTranslations('import.sie_batch')
   const flowT = useTranslations('import.sie_flow')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
@@ -1408,6 +1424,7 @@ function SIEImportWizard({
       const submittedMappings = JSON.stringify(effectiveMappings)
       formData.append('mappings', submittedMappings)
       const mode: ExistingYearMode = duplicateImportId ? existingYearMode : 'block'
+      if (batch) setBatchSending(true)
       const submittedOptions = JSON.stringify({...options,onExistingPeriod:mode,
         supersedesImportId:mode === 'replace' ? duplicateImportId : undefined,
         // An append books what its plan showed: series-less vouchers under B,
@@ -1452,25 +1469,33 @@ function SIEImportWizard({
       toast({ title: flowT('import_aborted'), description: msg, variant: 'destructive' })
     } finally {
       setIsLoading(false)
+      setBatchSending(false)
     }
   }, [file, batch, batchT, effectiveMappings, leavesOutUnused, storagePath, existingYearMode, includePossibleDuplicates, seriesMap, duplicateImportId, showJob, toast, flowT, locale])
 
   // The next file of a batch, with the answers the review gave the first.
-  // Read again first, now that the year before it is in the books: what a
-  // one-file import would show and ask about before booking stops the run
-  // (sieBatchNextFileRefusal). Answers the job's id, or why it did not start.
-  const submitBatchFile = useCallback(async (next: SIEBatchFile): Promise<{ importId: string } | { reason: string }> => {
+  // Read again first, now that the year before it is in the books, its
+  // opening balance measured through the review's mappings: what a one-file
+  // import would show and ask about before booking stops the run
+  // (sieBatchNextFileRefusal). Answers the job's id, why it did not start
+  // (`unsure` when the request may have reached the server), or that the run
+  // ended meanwhile (`run` is no longer the wizard's): then nothing is sent.
+  const submitBatchFile = useCallback(async (next: SIEBatchFile, run: number):
+    Promise<{ importId: string } | { reason: string; unsure?: boolean } | { cancelled: true }> => {
     const submission = batchSubmission.current
     if (!submission) return { reason: flowT('reupload_required') }
+    let sent = false
     try {
       const parseForm = new FormData()
       parseForm.append('storagePath', next.storagePath)
       parseForm.append('filename', next.filename)
+      parseForm.append('mappings', submission.mappings)
       const parsedRes = await fetch('/api/import/sie/parse', { method: 'POST', body: parseForm })
       const parsedBody = await parsedRes.json()
+      if (run !== batchRun.current) return { cancelled: true }
       if (!parsedRes.ok) return { reason: `${next.filename}: ${getErrorMessage(parsedBody, { locale })}` }
       const refusal = sieBatchNextFileRefusal({ filename: next.filename, preview: parsedBody.preview,
-        existingImportId: parsedBody.existingImport?.id ?? null })
+        existingImportId: parsedBody.existingImport?.id ?? null }, resultAccounts)
       if (refusal) return { reason: batchRefusalText(batchT, refusal) }
 
       const formData = new FormData()
@@ -1478,6 +1503,7 @@ function SIEImportWizard({
       formData.append('filename', next.filename)
       formData.append('mappings', submission.mappings)
       formData.append('options', submission.options)
+      sent = true
       const res = await fetch('/api/import/sie/execute', { method: 'POST', body: formData })
       const data = await res.json()
       if (!res.ok) {
@@ -1487,15 +1513,16 @@ function SIEImportWizard({
       return { importId: data.data.importId }
     } catch (err) {
       const isNetworkError = err instanceof TypeError && (err.message === 'Failed to fetch' || err.message.includes('NetworkError'))
-      return { reason: isNetworkError ? flowT('connection_lost') : getErrorMessage(err, { locale }) }
+      return { reason: isNetworkError ? flowT('connection_lost') : getErrorMessage(err, { locale }), unsure: sent }
     }
-  }, [flowT, batchT, locale])
+  }, [flowT, batchT, locale, resultAccounts])
 
   const goToStep = (targetStep: ImportWizardStep) => { setStep(targetStep); setError(null); setValidationErrors([]); setValidationWarnings([]) }
   const goBack = () => { const i = sieSteps.indexOf(step); if (i > 0) setStep(sieSteps[i - 1]) }
 
   const handleNewImport = () => {
     setBatch(null); setBatchProgress(null); setBatchResults([]); batchSubmission.current = null
+    batchRun.current++; batchHandledJobs.current = new Set(); setBatchSending(false)
     showJob(null); setExistingYearMode('append'); setAppendOnly(false); setIncludePossibleDuplicates(false)
     setSeriesMap({}); setAppendPlan(null); setStoragePath(null)
     setStep('upload'); setFile(null); setParsed(null); setMappings([])
@@ -1508,6 +1535,9 @@ function SIEImportWizard({
   const handleJobCompleted = useCallback(async (result:ImportResult) => {
     void invalidateReferenceData(['ref:accounts','ref:fiscal-periods'])
     if (batch && batchProgress && !batchProgress.stopped) {
+      if (jobId && batchHandledJobs.current.has(jobId)) return
+      if (jobId) batchHandledJobs.current.add(jobId)
+      const run = batchRun.current
       // The year is in the books, so the next one is admitted on top of it
       // and carries it forward (the job's prior_activity).
       const imported = [...batchProgress.imported, result.journalEntriesCreated ?? 0]
@@ -1518,30 +1548,40 @@ function SIEImportWizard({
           reason: batchT('stopped_opening_balance', { filename: batch[imported.length - 1].filename }) })
       } else if (next) {
         setBatchProgress({ imported, stopped: false, reason: null })
-        const started = await submitBatchFile(next)
+        setBatchSending(true)
+        const started = await submitBatchFile(next, run)
+        setBatchSending(false)
+        if ('cancelled' in started) return
         if ('importId' in started) { setJobId(started.importId); return }
-        setBatchProgress({ imported, stopped: true, reason: started.reason })
+        setBatchProgress({ imported, stopped: true, reason: started.reason, unsure: started.unsure })
       } else {
         setBatchProgress({ imported, stopped: false, reason: null })
       }
     }
     setImportResult(result);setStep('result');setJobId(null)
-  },[batch, batchProgress, batchT, submitBatchFile])
+  },[batch, batchProgress, batchT, jobId, submitBatchFile])
   // A failed job of a batch: the files after it are not started.
   const handleJobFailed = useCallback(() => {
     setBatchProgress((prev) => prev && !prev.stopped ? { ...prev, stopped: true } : prev)
   },[])
+  // A job whose state can no longer be read: the run stops, and that year's
+  // own outcome is unknown here (the job's screen says to reload).
+  const handleJobLost = useCallback(() => {
+    setBatchProgress((prev) => prev && !prev.stopped ? { ...prev, stopped: true, unsure: true } : prev)
+  },[])
   // Closing the tab ends the run: the job running finishes on the server,
-  // the files after it are never sent.
-  useUnsavedChanges(Boolean(jobId && batch && batchProgress && !batchProgress.stopped
-    && batchProgress.imported.length < batch.length - 1))
+  // the files after it are never sent. So it warns while a file is on its
+  // way or files wait behind the one running.
+  useUnsavedChanges(Boolean(batch && batchProgress?.stopped !== true && (batchSending
+    || (jobId && batchProgress && batchProgress.imported.length < batch.length - 1))))
   // A running job has no steps to show; the back crumb stays.
   if (jobId) return (
     <div className="space-y-6">
       <ImportWizardRail steps={[]} current={null} label={stepLabel} onBack={onBack} />
       {batch && batchProgress && <SIEBatchFiles files={batch} progress={batchProgress} />}
       <SIEJobProgress key={jobId} importId={jobId} onCompleted={handleJobCompleted} onUndone={handleNewImport}
-        onFailed={batch ? handleJobFailed : undefined} onNewImport={batch ? handleNewImport : undefined}/>
+        onFailed={batch ? handleJobFailed : undefined} onLost={batch ? handleJobLost : undefined}
+        onNewImport={batch ? handleNewImport : undefined}/>
     </div>
   )
 
