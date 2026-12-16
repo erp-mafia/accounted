@@ -283,7 +283,7 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     auto_match_confidence: 0.85,
     default_private: false,
     fallback_category: 'expense_travel',
-    description_sv: 'Leasingavgift för personbil i verksamheten',
+    description_sv: 'Leasingavgift för tjänstefordon',
     common: false,
   },
   {
