@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 538 endpoints.
+  pagination, scopes), and all 539 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,7 +225,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 538 operations. Paths are shown without
+API version `2026-05-12`, 539 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -374,7 +374,7 @@ POST /companies/{companyId}/tax-loss-carryforwards : Save one fiscal year of the
 GET /companies/{companyId}/tax-loss-carryforwards/{id} : One fiscal year of the underskottsregister, checked against the year before it [scope:reports:read risk:low idempotent]
 ```
 
-### Invoices (AR) (39)
+### Invoices (AR) (40)
 
 Full detail: [references/invoices.md](references/invoices.md)
 
@@ -405,6 +405,7 @@ GET /companies/{companyId}/invoices/{id}/peppol : Check whether a customer invoi
 GET /companies/{companyId}/invoices/{id}/peppol/deliveries : List an invoice's Peppol deliveries and their network status [scope:invoices:read risk:low idempotent]
 POST /companies/{companyId}/invoices/{id}/quote-status : Record the customer decision on a quote (offert) [scope:invoices:write risk:low idempotent dry-run reversible]
 POST /companies/{companyId}/invoices/{id}/send : Send a draft invoice to the customer by email [scope:invoices:write risk:high idempotent dry-run]
+POST /companies/{companyId}/invoices/{id}/send-digital-mailbox : Send a customer invoice to the customer's Kivra or Billo mailbox [scope:invoices:write risk:high idempotent dry-run]
 POST /companies/{companyId}/invoices/{id}/send-payment-confirmation : Email a paid invoice to the customer as a payment confirmation (betalningsbekräftelse) [scope:invoices:write risk:medium idempotent dry-run]
 POST /companies/{companyId}/invoices/{id}/send-peppol : Send a customer invoice as a Peppol e-invoice (BIS Billing 3) through the access point [scope:invoices:write risk:high idempotent dry-run]
 GET /companies/{companyId}/invoices/{id}/underlag : List the archived documents a customer invoice rests on (its underlag), oldest link first [scope:invoices:read risk:low idempotent]

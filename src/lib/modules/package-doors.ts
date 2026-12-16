@@ -370,6 +370,7 @@ const CUSTOMER_INVOICES: PackageDoors = {
     // A set-off of two invoices already issued and registered.
     'op:invoices.setoff.book',
     'op:invoices.send-peppol',
+    'op:invoices.send-digital-mailbox',
     'op:invoices.send-payment-confirmation',
     'op:invoices.underlag.attach',
     'op:invoices.underlag.detach',

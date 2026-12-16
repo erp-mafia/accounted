@@ -53,6 +53,7 @@ import { POST as cancel } from '@/app/api/v1/companies/[companyId]/invoices/[id]
 import { GET as peppolReadiness } from '@/app/api/v1/companies/[companyId]/invoices/[id]/peppol/route'
 import { GET as peppolDeliveries } from '@/app/api/v1/companies/[companyId]/invoices/[id]/peppol/deliveries/route'
 import { POST as sendPeppol } from '@/app/api/v1/companies/[companyId]/invoices/[id]/send-peppol/route'
+import { POST as sendDigitalMailbox } from '@/app/api/v1/companies/[companyId]/invoices/[id]/send-digital-mailbox/route'
 import { GET as latePaymentInterest } from '@/app/api/v1/companies/[companyId]/invoices/late-payment-interest/route'
 import {
   GET as listRecurring,
@@ -101,6 +102,7 @@ const HANDLERS: Record<string, Handler> = {
   'invoices.peppol-readiness': peppolReadiness as Handler,
   'invoices.peppol-deliveries': peppolDeliveries as Handler,
   'invoices.send-peppol': sendPeppol as Handler,
+  'invoices.send-digital-mailbox': sendDigitalMailbox as Handler,
   'invoices.late-payment-interest.get': latePaymentInterest as Handler,
   'recurring-invoice-schedules.list': listRecurring as Handler,
   'recurring-invoice-schedules.create': createRecurring as Handler,
