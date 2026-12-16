@@ -7915,6 +7915,7 @@
     "posting_rot_rut_payout": "The payout for {name} was set off on the tax account: Skatteverket's share is booked as sales and output VAT (cash method) and the request is marked as paid.",
     "no_rule_matched": "No booking rule matched this event. Match it to an existing voucher, or create the voucher manually in Bookkeeping.",
     "ef_private_tax_hint": "Deducted tax on a sole trader's tax account is usually tax an employer withheld from your personal salary and not a business event of the company, so the row can be ignored or booked manually.",
+    "deferral_not_booked_hint": "Account 2852 holds no deferred amount on that day, so the deferral was not booked there. If it was not booked at all, its end needs no booking either, and the row can be ignored.",
     "confirm_book": "Post",
     "open_draft": "Open as draft",
     "match_cta": "Match to voucher",
@@ -7951,6 +7952,7 @@
     "direct_hint": "Common when the previous system, or a bank line here, posted the payment straight to the tax liabilities (for example VAT and employee tax) instead of via account {skattekonto}. Ignore the row, and the month's other rows the same voucher holds. Or correct the voucher so the payment goes via account {skattekonto}, then link the row. Post anyway only if the event really is missing from the books.",
     "direct_ignored_title": "Row ignored",
     "direct_ignored_description": "The event is already in the books. The row stays among the ignored ones and can be restored.",
+    "deferral_ignored_description": "The row stays among the ignored ones and can be restored if the deferral was booked after all.",
     "direct_ignore_failed": "The row could not be ignored"
   },
   "skv_link_proposals": {
