@@ -133,7 +133,8 @@ export function ArkivFolders({
 }) {
   const t = useTranslations('arkiv')
   const tCommon = useTranslations('common')
-  const [summary, setSummary] = useState<ArkivFoldersResponse | null>(null)
+  // The counts, with the year they were read for: another year's stay on screen while this one's load, never after they failed.
+  const [counted, setCounted] = useState<{ year: string; data: ArkivFoldersResponse } | null>(null)
   const [failed, setFailed] = useState(false)
   // Bumped by "Försök igen" to run the folder fetch again.
   const [attempt, setAttempt] = useState(0)
@@ -154,12 +155,14 @@ export function ArkivFolders({
         if (!res.ok) throw new Error(String(res.status))
         const { data } = (await res.json()) as { data: ArkivFoldersResponse }
         if (!cancelled) {
-          setSummary(data)
+          setCounted({ year, data })
           setFailed(false)
         }
       })
       .catch(() => {
-        if (!cancelled) setFailed(true)
+        if (cancelled) return
+        setCounted((c) => (c?.year === year ? c : null))
+        setFailed(true)
       })
     return () => {
       cancelled = true
@@ -204,7 +207,7 @@ export function ArkivFolders({
     return (
       <OpenFolder
         folderKey={folder}
-        folder={summary?.folders.find((f) => f.key === folder) ?? null}
+        folder={(counted?.year === year ? counted.data.folders.find((f) => f.key === folder) : null) ?? null}
         page={page}
         empty={empty}
         onLoad={(offset) => void loadPage(folder, offset)}
@@ -212,6 +215,7 @@ export function ArkivFolders({
     )
   }
 
+  const summary = counted?.data ?? null
   const untyped = summary?.folders.find((f) => f.key === 'untyped')?.count ?? 0
   return (
     <div className="space-y-3">
@@ -280,8 +284,10 @@ function OpenFolder({
   const router = useRouter()
   const Icon = ICONS[folderKey]
   const rows = page?.rows ?? []
-  // The count can be missing (its read failed) while the rows are here: the next page is then a full one.
-  const remaining = folder ? Math.max(0, folder.count - rows.length) : PAGE
+  // Whether there are more rows is the page's own answer (page.next). The count only says how many the next
+  // page brings, and it can be missing or behind: that page is then called a full one.
+  const left = folder ? folder.count - rows.length : 0
+  const nextRows = left > 0 ? Math.min(PAGE, left) : PAGE
 
   const typeLabel = (docType: string) => ((DOC_TYPES as readonly string[]).includes(docType) ? t(`types.${docType}` as never) : docType)
   const fileMeta = (row: ArkivDocumentRow) => [row.file_name, row.page_count && row.page_count > 1 ? t('tree_pages', { count: row.page_count }) : null].filter(Boolean).join(' · ')
@@ -360,13 +366,13 @@ function OpenFolder({
           </div>
         )
       ) : null}
-      {page && !page.loading && page.next != null && remaining > 0 ? (
+      {page && !page.loading && page.next != null ? (
         <button
           type="button"
           className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-2 hover:text-foreground"
           onClick={() => onLoad(page.next as number)}
         >
-          {t('tree_show_more', { count: Math.min(PAGE, remaining) })}
+          {t('tree_show_more', { count: nextRows })}
         </button>
       ) : null}
     </div>
