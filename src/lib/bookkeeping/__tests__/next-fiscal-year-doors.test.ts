@@ -160,11 +160,13 @@ describe('fiscalPeriodForBooking', () => {
   })
 
   it.each([
-    ['aktiebolag', null],
-    ['ekonomisk_forening', null],
-    ['enskild_firma', 'fy-2027'],
-  ])('after a first year shorter than twelve months in %s answers %s', async (entityType, expected) => {
-    const years = [{ id: 'fy-2026', period_start: '2026-09-01', period_end: '2026-12-31' }]
+    ['aktiebolag', '2026-03-01', null],
+    ['ekonomisk_forening', '2026-09-01', null],
+    ['enskild_firma', '2026-01-01', 'fy-2027'],
+    ['enskild_firma', '2026-06-30', 'fy-2027'],
+    ['enskild_firma', '2026-07-01', null],
+  ])('after a first year in %s that started %s answers %s', async (entityType, period_start, expected) => {
+    const years = [{ id: 'fy-2026', period_start, period_end: '2026-12-31' }]
     const db = books({ years, entityType })
     expect(await book(db, '2027-01-04')).toBe(expected)
     expect(db.created()).toHaveLength(expected ? 1 : 0)

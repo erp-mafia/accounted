@@ -126,7 +126,8 @@ export async function missingYearAt(
   const today = todayIsoStockholm()
   const year = fiscalYearOpenedBy(date, latest, today, true)
   if (!year) return null
-  // The form decides only after a first year shorter than twelve months, so it is read only there.
+  // A year a calendar-year form does not open, no form does. The other way round
+  // the form decides (a first year shorter than twelve months), and is read only there.
   const anyForm = fiscalYearOpenedBy(date, latest, today, false)
   if (!anyForm && !fiscalYearLockedToCalendar(await resolveCompanyEntityType(supabase, companyId))) return null
 
