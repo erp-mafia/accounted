@@ -444,13 +444,21 @@ export default function SupplierDetailPage() {
                     <span className="ml-auto shrink-0 tabular-nums">
                       {amountWithCurrency(inv.total, inv.currency)}
                     </span>
-                    {/* The state says when it falls due, what is left and what paid it. */}
+                    {/* The state says when it falls due, what is left and what
+                        paid it: in two lines from sm up, every word on a phone. */}
                     <PaymentStateLabel
                       state={paymentState}
                       status={inv.status}
                       currency={inv.currency}
                       layout="stacked"
-                      className="w-36 shrink-0 sm:w-60"
+                      className="hidden w-64 shrink-0 sm:flex"
+                    />
+                    <PaymentStateLabel
+                      state={paymentState}
+                      status={inv.status}
+                      currency={inv.currency}
+                      layout="wrapped"
+                      className="w-40 shrink-0 sm:hidden"
                     />
                   </Link>
                 )

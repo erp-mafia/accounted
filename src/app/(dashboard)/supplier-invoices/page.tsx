@@ -1037,7 +1037,7 @@ export default function SupplierInvoicesPage() {
           rows={6}
           columns={[
             { bar: 'w-48', cell: 'w-full' },
-            { bar: 'w-16', right: true },
+            { bar: 'w-16', cell: 'hidden sm:table-cell', right: true },
             { bar: 'w-20', cell: 'hidden sm:table-cell', right: true },
             { bar: 'w-20', right: true },
             { bar: 'w-16', right: true },
@@ -1119,9 +1119,9 @@ export default function SupplierInvoicesPage() {
            trailing column is one slot for the row's next step: Godkänn while
            attest is pending, the I banken bock (#2220) once attested; it is
            sized for the bock plus its label, the wider of the two. On a phone
-           (below sm) the row is Leverantör with the state under it, Förfaller,
-           Belopp and that slot, sized to what it holds: Fakturanr is in the
-           detail view the row opens. */
+           (below sm) the row is Leverantör with the state and its due date
+           under it, Belopp and that slot, sized to what it holds: Fakturanr is
+           in the detail view the row opens. */
         <div className="@container -mx-2 overflow-x-auto">
           <table className="w-full border-collapse text-[13px]">
             <thead>
@@ -1154,7 +1154,7 @@ export default function SupplierInvoicesPage() {
                 )}
                 <SortableTh
                   label={t('th_due_date')}
-                  className="text-right"
+                  className="hidden text-right sm:table-cell"
                   align="right"
                   direction={sort?.column === 'due' ? sort.direction : null}
                   onSort={() => updateSort('due')}
@@ -1343,13 +1343,15 @@ export default function SupplierInvoicesPage() {
                           </Badge>
                         )}
                       </span>
-                      {/* A phone has no room for the Status column: the state rides under the supplier. */}
+                      {/* A phone has no room for the Förfaller and Status
+                          columns: the state rides under the supplier and says
+                          when it falls due. */}
                       <PaymentStateLabel
                         state={paymentState}
                         status={inv.status}
                         currency={inv.currency}
-                        layout="headline"
-                        className="block text-xs leading-4 sm:hidden"
+                        layout="wrapped"
+                        className="text-xs sm:hidden"
                       />
                       {referenceHit && (
                         <span className="block break-all text-xs text-muted-foreground tabular-nums sm:hidden">
@@ -1398,7 +1400,7 @@ export default function SupplierInvoicesPage() {
                         {formatDate(inv.invoice_date)}
                       </td>
                     )}
-                    <td className={cn(TD_CLASS, 'whitespace-nowrap text-right date-figures text-muted-foreground')}>
+                    <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-right date-figures text-muted-foreground sm:table-cell')}>
                       {formatDate(inv.due_date)}
                     </td>
                     {/* Belopp rounds like the detail page when the invoice's

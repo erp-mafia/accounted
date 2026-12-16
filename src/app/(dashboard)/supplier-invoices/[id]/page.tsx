@@ -42,7 +42,7 @@ import { AccountNumber } from '@/components/ui/account-number'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import dynamic from 'next/dynamic'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
-import { PaymentStateDetails, PaymentStateLabel } from '@/components/supplier-invoices/PaymentStateLabel'
+import { PaymentStateLabel } from '@/components/supplier-invoices/PaymentStateLabel'
 import { useSupplierInvoicePaymentFacts } from '@/components/supplier-invoices/use-payment-facts'
 import { supplierInvoicePaymentState } from '@/lib/supplier-invoices/payment-state'
 import { supplierInvoicePaymentStateText } from '@/lib/supplier-invoices/payment-state-text'
@@ -1092,8 +1092,12 @@ export default function SupplierInvoiceDetailPage() {
 
   const statusChips = (
     <>
+      {/* The bar has room for the state alone; the line under it on a phone for what is known beside it too. */}
       {paymentState !== undefined && (
-        <PaymentStateLabel state={paymentState} status={invoice.status} currency={invoice.currency} layout="headline" className="text-sm" />
+        <>
+          <PaymentStateLabel state={paymentState} status={invoice.status} layout="headline" className="hidden text-sm md:inline" />
+          <PaymentStateLabel state={paymentState} status={invoice.status} currency={invoice.currency} layout="wrapped" className="text-sm md:hidden" />
+        </>
       )}
       {items.some(itemHasAccrual) && (
         <Badge variant="outline" className="gap-1">
@@ -1125,7 +1129,6 @@ export default function SupplierInvoiceDetailPage() {
           </HelpPopover>
         }
         status={statusChips}
-        facts={stateText && stateText.details.length > 0 ? <PaymentStateDetails details={stateText.details} /> : undefined}
         actions={<>
           <DetailPager
             contextKey={listContextKey('supplier-invoices', company?.id)}
@@ -1521,6 +1524,10 @@ export default function SupplierInvoiceDetailPage() {
           {/* Payment: paid / remaining always, plus the payment events once any
               exist, so a partly paid invoice exposes what is still open. */}
           <DetailSection kicker={t('payment_section')}>
+            {/* Paid or not, with what is known beside it: the section's first line. */}
+            {paymentState && (
+              <PaymentStateLabel state={paymentState} status={invoice.status} currency={invoice.currency} layout="wrapped" className="gap-0.5 py-2 text-sm leading-5" />
+            )}
             {lifecycle?.batch && (
               <DefRow label={t('payment_file_label')}>
                 <Link href="/supplier-invoices/payment-files" className="hover:underline underline-offset-4">
