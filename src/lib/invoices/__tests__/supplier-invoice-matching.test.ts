@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { findSupplierInvoiceMatch, supplierInvoiceMatchReading } from '../supplier-invoice-matching'
+import { findSupplierInvoiceMatch, supplierInvoiceMatchLevel, supplierInvoiceMatchReading } from '../supplier-invoice-matching'
 import { makeTransaction, makeSupplierInvoice, makeSupplier } from '@/tests/helpers'
 import type { SupplierInvoice } from '@/types'
 
@@ -592,5 +592,43 @@ describe('supplierInvoiceMatchReading (why one invoice reads as the payment)', (
     expect(supplierInvoiceMatchReading(makeTransaction({ amount: -400, date: '2026-11-20' }), inv)).toBeNull()
     const paid = makeSupplierInvoice({ status: 'paid', remaining_amount: 1000, payment_reference: '4711', supplier })
     expect(supplierInvoiceMatchReading(makeTransaction({ amount: -1000, reference: '4711' }), paid)).toBeNull()
+  })
+})
+
+describe('supplierInvoiceMatchLevel (how sure a bank row is the payment)', () => {
+  const supplier = makeSupplier({ name: 'Exempelrör AB', bankgiro: '999-0003', plusgiro: null })
+  const inv = makeSupplierInvoice({
+    status: 'overdue',
+    total: 1000,
+    remaining_amount: 1000,
+    currency: 'SEK',
+    invoice_date: '2026-11-01',
+    due_date: '2026-11-30',
+    payment_reference: '4711',
+    supplier,
+  })
+
+  it('is exakt when the OCR names the invoice and the row pays what is left to the öre', () => {
+    expect(supplierInvoiceMatchLevel(makeTransaction({ amount: -1000, reference: '4711', date: '2027-01-20' }), inv)).toBe('exakt')
+  })
+
+  it('has no level for an OCR payment of another amount: a part payment does not pay it', () => {
+    expect(supplierInvoiceMatchLevel(makeTransaction({ amount: -400, reference: '4711' }), inv)).toBeNull()
+  })
+
+  it('is stark for what is left paid to the supplier’s giro, however late', () => {
+    expect(supplierInvoiceMatchLevel(makeTransaction({ amount: -1000, date: '2027-02-10', counterparty_account: '999-0003' }), inv)).toBe('stark')
+  })
+
+  it('is trolig for the amount inside the credit period, and for the name within five kronor', () => {
+    const noOcr = { ...inv, payment_reference: null }
+    expect(supplierInvoiceMatchLevel(makeTransaction({ amount: -1000, date: '2026-11-20', description: 'Betalning' }), noOcr)).toBe('trolig')
+    const named = { ...noOcr, supplier: { ...supplier, name: 'Exempelror' } }
+    expect(supplierInvoiceMatchLevel(makeTransaction({ amount: -998, date: '2027-02-01', description: 'EXEMPELROR' }), named)).toBe('trolig')
+  })
+
+  it('is null for the amount alone after the credit period: no pass holds', () => {
+    const noOcr = { ...inv, payment_reference: null }
+    expect(supplierInvoiceMatchLevel(makeTransaction({ amount: -1000, date: '2027-01-20', description: 'Betalning' }), noOcr)).toBeNull()
   })
 })

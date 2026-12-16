@@ -68,6 +68,8 @@ describe('where a row opens', () => {
     expect(LIST).toContain("return { href: '/questions' }")
     expect(LIST).toContain('return { href: `/pending/${row.subject.operationId}` }')
     expect(LIST).toContain('return { href: `/supplier-invoices/${row.subject.supplierInvoiceId}` }')
+    // One whose payment a verifikat already books opens its link to that verifikat, as its chip does.
+    expect(LIST).toContain('if (row.subject.bookedVerifikat) return { href: `/supplier-invoices/${row.subject.supplierInvoiceId}?action=link` }')
     expect(LIST).toContain('switch (toBookRowDoor(row)) {')
     expect(LIST).toContain('bookingScreenHref(toBookScreenSubject(row), TO_BOOK_PATH)')
   })

@@ -4,6 +4,9 @@ import { useMemo } from 'react'
 import useSWR from 'swr'
 import type { PendingOperation } from '@/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import type { SupplierInvoicePaymentFacts } from '@/lib/supplier-invoices/payment-facts'
+import { chunk } from '@/lib/utils'
 import type { ExpectationsResponse } from '@/lib/inkorg/expectations'
 import type { AppQuestion } from '@/lib/questions/app-answer'
 import {
@@ -26,14 +29,17 @@ import { useToBookRows, type ToBookRowsRead } from './use-to-book-rows'
  *   - the proposals: GET /api/pending-operations, Att godkänna's queue (its
  *     newest 100; `proposalCount` says how many wait in all);
  *   - the supplier invoices to pay: GET /api/supplier-invoices?status=to_pay,
- *     the Att betala tab row for row;
+ *     the Att betala tab row for row, and of those, the ones whose payment a
+ *     posted verifikat already books (GET /api/supplier-invoices/payment-facts,
+ *     the payment state's "Betald enligt A123?"): those are linked, not paid;
  *   - the bank purchases Saknar underlag lists (GET .../invoice-inbox/purchases)
  *     and, once there are any, which of their documents are on their way
  *     (GET /api/inkorg/expectations).
  * A read of questions, proposals or invoices that fails fails the list (a part
- * is never shown as the whole). Saknar underlag only refines where a bank row
- * without underlag goes: without it the row is booked as Att bokföra opens it,
- * and without the expectations nothing is På väg.
+ * is never shown as the whole). The booked payments only move an invoice
+ * from Betala to Koppla: without them it stays to pay. Saknar underlag only
+ * refines where a bank row without underlag goes: without it the row is booked
+ * as Att bokföra opens it, and without the expectations nothing is På väg.
  */
 
 const KEY_PREFIX = 'att-gora-list:'
@@ -42,6 +48,9 @@ const PROPOSALS_KEY = `${KEY_PREFIX}proposals`
 const SUPPLIER_INVOICES_KEY = `${KEY_PREFIX}supplier-invoices`
 const PURCHASES_KEY = `${KEY_PREFIX}purchases`
 const EXPECTATIONS_KEY = `${KEY_PREFIX}expectations`
+const BOOKED_PAYMENTS_KEY = `${KEY_PREFIX}booked-payments`
+/** Ids per payment-facts request (the route's own ceiling). */
+const FACTS_PER_REQUEST = 100
 
 /** The proposals read at most, the queue's own page size. */
 export const PROPOSALS_READ = 100
@@ -108,6 +117,33 @@ async function readSupplierInvoices(): Promise<NextStepSupplierInvoice[]> {
   }))
 }
 
+type BookedPayment = NonNullable<NextStepSupplierInvoice['bookedPayment']>
+
+/**
+ * The invoices to pay whose payment one posted verifikat already books, by
+ * invoice id (the payment facts' booked_payment). A read that fails leaves
+ * them where they are, under Betala: it never fails the list.
+ */
+async function readBookedPayments(ids: readonly string[]): Promise<ReadonlyMap<string, BookedPayment>> {
+  const out = new Map<string, BookedPayment>()
+  try {
+    for (const part of chunk([...ids], FACTS_PER_REQUEST)) {
+      const json = await readJson<{ data?: Record<string, SupplierInvoicePaymentFacts> }>(
+        `/api/supplier-invoices/payment-facts?ids=${part.join(',')}`,
+      )
+      for (const [id, facts] of Object.entries(json?.data ?? {})) {
+        const booked = facts.proof?.booked_payment
+        if (booked) out.set(id, { journalEntryId: booked.journal_entry_id, voucher: formatVoucher(booked), date: booked.date })
+      }
+    }
+  } catch (error) {
+    console.error('[att-gora-list] booked payments read failed', error)
+  }
+  return out
+}
+
+const NO_BOOKED: ReadonlyMap<string, BookedPayment> = new Map()
+
 /** The bank rows Saknar underlag lists; null when the company has no such list or it could not be read. */
 async function readPurchases(): Promise<ReadonlySet<string> | null> {
   try {
@@ -147,6 +183,15 @@ function answered(read: { data?: unknown; error?: unknown }): boolean {
   return read.data !== undefined || read.error !== undefined
 }
 
+/** Each invoice with the verifikat that already books its payment, where there is one. */
+function withBookedPayments(
+  invoices: readonly NextStepSupplierInvoice[],
+  booked: ReadonlyMap<string, BookedPayment>,
+): readonly NextStepSupplierInvoice[] {
+  if (booked.size === 0) return invoices
+  return invoices.map((invoice) => (booked.has(invoice.id) ? { ...invoice, bookedPayment: booked.get(invoice.id) } : invoice))
+}
+
 const NO_QUESTIONS: NextStepQuestion[] = []
 const NO_INVOICES: NextStepSupplierInvoice[] = []
 const NO_PROPOSALS: ProposalRead = { proposals: [], count: 0 }
@@ -156,6 +201,10 @@ export function useNextStepRows({ questionsEnabled }: { questionsEnabled: boolea
   const questions = useSWR(questionsEnabled ? QUESTIONS_KEY : null, readQuestions)
   const proposals = useSWR(PROPOSALS_KEY, readProposals)
   const invoices = useSWR(SUPPLIER_INVOICES_KEY, readSupplierInvoices)
+  const invoiceIds = (invoices.data ?? NO_INVOICES).map((invoice) => invoice.id).join(',')
+  const booked = useSWR(invoiceIds ? [BOOKED_PAYMENTS_KEY, invoiceIds] : null, ([, ids]: [string, string]) =>
+    readBookedPayments(ids.split(',')),
+  )
   const purchases = useSWR(PURCHASES_KEY, readPurchases)
   const missing = purchases.data ?? null
   const expectations = useSWR(missing && missing.size > 0 ? EXPECTATIONS_KEY : null, readOnTheWay)
@@ -185,12 +234,12 @@ export function useNextStepRows({ questionsEnabled }: { questionsEnabled: boolea
         missingUnderlag: missing,
         onTheWay: expectations.data ?? NOTHING,
         exact,
-        supplierInvoices: invoices.data ?? NO_INVOICES,
+        supplierInvoices: withBookedPayments(invoices.data ?? NO_INVOICES, booked.data ?? NO_BOOKED),
         questions: questions.data ?? NO_QUESTIONS,
         proposals: proposalSources,
         today: todayIsoStockholm(),
       }),
-    [toBook.rows, toBook.bankRows, toBook.inboxItems, missing, expectations.data, exact, invoices.data, questions.data, proposalSources],
+    [toBook.rows, toBook.bankRows, toBook.inboxItems, missing, expectations.data, exact, invoices.data, booked.data, questions.data, proposalSources],
   )
 
   return {
@@ -202,11 +251,13 @@ export function useNextStepRows({ questionsEnabled }: { questionsEnabled: boolea
       (questionsEnabled && !answered(questions)) ||
       !answered(proposals) ||
       !answered(invoices) ||
+      // An invoice already paid in the books must not show under Betala first.
+      (invoiceIds !== '' && !answered(booked)) ||
       !answered(purchases) ||
       // The ready-made matches decide which Koppla rows are ticked: the list waits for them.
       toBook.readyPending,
     failed: toBook.failed || Boolean(questions.error || proposals.error || invoices.error),
     retry: () =>
-      Promise.all([toBook.retry(), questions.mutate(), proposals.mutate(), invoices.mutate(), purchases.mutate(), expectations.mutate()]),
+      Promise.all([toBook.retry(), questions.mutate(), proposals.mutate(), invoices.mutate(), booked.mutate(), purchases.mutate(), expectations.mutate()]),
   }
 }

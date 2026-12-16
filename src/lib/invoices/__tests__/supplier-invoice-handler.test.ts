@@ -63,14 +63,16 @@ function makeRetroMock(opts: {
     from: vi.fn((table: string) => {
       if (table === 'supplier_invoices') {
         supplierInvoiceReads++
+        // The invoices asked about are read as a list (by id), then the open ones.
         return supplierInvoiceReads === 1
-          ? chain({ data: opts.invoice, error: null })
+          ? chain({ data: opts.invoice ? [opts.invoice] : [], error: null })
           : chain({ data: opts.openInvoices ?? [opts.invoice], error: null })
       }
       if (table === 'open_bank_rows') return chain({ data: opts.candidates, error: null })
       if (table === 'transactions') {
+        const linked = Array.from({ length: opts.linkedCount }, () => ({ supplier_invoice_id: 'si-retro' }))
         return {
-          select: () => chain({ count: opts.linkedCount, data: null, error: null }),
+          select: () => chain({ count: opts.linkedCount, data: linked, error: null }),
           update: (payload: Record<string, unknown>) => {
             updates.push(payload)
             return chain(opts.update ?? { data: [{ id: 'tx-retro' }], error: null })

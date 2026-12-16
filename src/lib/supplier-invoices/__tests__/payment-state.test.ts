@@ -112,6 +112,15 @@ describe('supplierInvoicePaymentState: what each invoice says', () => {
     ['past due though the person was to pay', invoice({ status: 'overdue', due_date: '2026-12-03', bank_entered_at: '2026-12-01T08:00:00Z' }), proof({ searched_without_hit: true }), 'Förfallen sedan 3 dec · 13 dagar, du skulle betala i banken'],
     ['past due though the supplier was to debit', invoice({ status: 'overdue', due_date: '2026-12-03', auto_debit: true }), undefined, 'Förfallen sedan 3 dec · 13 dagar, skulle dras automatiskt'],
     ['past due in a file that may never have reached the bank', invoice({ status: 'overdue', due_date: '2026-12-03', open_payment: file }), undefined, 'Förfallen sedan 3 dec · 13 dagar, i betalfil'],
+    ['past due, a bank row looks like its payment', invoice({ status: 'overdue', due_date: '2026-12-03' }), proof({ looks_paid: { transaction_id: 'tx-1', date: '2026-12-08', level: 'exakt' } }), 'Ser betald ut? · bankrad 8 dec, exakt, förfallen sedan 3 dec'],
+    ['past due though the person was to pay, the row came', invoice({ status: 'overdue', due_date: '2026-12-03', bank_entered_at: '2026-12-01T08:00:00Z' }), proof({ looks_paid: { transaction_id: 'tx-1', date: '2026-12-08', level: 'trolig' } }), 'Ser betald ut? · bankrad 8 dec, trolig, förfallen sedan 3 dec'],
+    ['part paid and past due, a row for the rest', invoice({ status: 'partially_paid', remaining_amount: 1200.5, due_date: '2026-12-03' }), proof({ looks_paid: { transaction_id: 'tx-1', date: '2026-12-10', level: 'stark' } }), 'Ser betald ut? · 1 200,50 kvar, bankrad 10 dec, stark, förfallen sedan 3 dec'],
+    ['owed, its payment already left: never one to pay again', invoice(), proof({ looks_paid: { transaction_id: 'tx-1', date: '2026-12-08', level: 'exakt' } }), 'Ser betald ut? · bankrad 8 dec, exakt, förfaller 20 dec'],
+    ['to be paid by hand, the row came', invoice({ bank_entered_at: '2026-12-10T08:00:00Z' }), proof({ looks_paid: { transaction_id: 'tx-1', date: '2026-12-12', level: 'stark' } }), 'Ser betald ut? · bankrad 12 dec, stark, förfaller 20 dec'],
+    ['a bank payment order is followed by the system itself, not by a proposed row', invoice({ open_payment: order('accepted') }), proof({ looks_paid: { transaction_id: 'tx-1', date: '2026-12-08', level: 'exakt' } }), 'Betalas 20 dec · skickad till banken'],
+    ['past due, a posted verifikat already books its payment', invoice({ status: 'overdue', due_date: '2026-12-03' }), proof({ booked_payment: { journal_entry_id: 'je-9', voucher_series: 'A', voucher_number: 123, date: '2026-12-02' } }), 'Betald enligt A123? · bankrad 2 dec bokförd mot leverantörsskulder, inte kopplad till fakturan, förfallen sedan 3 dec'],
+    ['a booked verifikat goes before a bank row that only looks like it', invoice({ due_date: '2026-12-03', status: 'overdue' }), proof({ booked_payment: { journal_entry_id: 'je-9', voucher_series: 'A', voucher_number: 123, date: '2026-12-02' }, looks_paid: { transaction_id: 'tx-1', date: '2026-12-08', level: 'exakt' } }), 'Betald enligt A123? · bankrad 2 dec bokförd mot leverantörsskulder, inte kopplad till fakturan, förfallen sedan 3 dec'],
+    ['the attest comes before a proposed row', invoice({ status: 'overdue', due_date: '2026-12-03', waits_for_attest: true }), proof({ looks_paid: { transaction_id: 'tx-1', date: '2026-12-08', level: 'exakt' } }), 'Att attestera · förfallen sedan 3 dec'],
     ['stored as overdue, its due date since moved', invoice({ status: 'overdue', due_date: '2026-12-20' }), undefined, 'Att betala · förfaller 20 dec'],
     ['disputed', invoice({ status: 'disputed' }), undefined, 'Tvist · förfaller 20 dec'],
     ['credited', invoice({ status: 'credited', remaining_amount: 0 }), undefined, 'Krediterad'],
@@ -127,6 +136,41 @@ describe('supplierInvoicePaymentState: what each invoice says', () => {
       'Overdue since Dec 3 · 13 days, no payment found in your accounts',
     )
     expect(says(invoice({ auto_debit: true }), undefined, { locale: 'en' })).toBe('To be paid Dec 20 · debited automatically')
+    expect(
+      says(invoice({ status: 'overdue', due_date: '2026-12-03' }), proof({ looks_paid: { transaction_id: 'tx-1', date: '2026-12-08', level: 'stark' } }), { locale: 'en' }),
+    ).toBe('Looks paid? · bank row Dec 8, strong, overdue since Dec 3')
+  })
+
+  it('a bank row that looks like the payment carries the row and how sure, on the row\'s day', () => {
+    const state = stateOf(invoice({ status: 'overdue', due_date: '2026-12-03' }), proof({ looks_paid: { transaction_id: 'tx-1', date: '2026-12-08', level: 'exakt' } }))
+    expect(state).toMatchObject({ code: 'looks_paid', date: '2026-12-08', due_date: '2026-12-03', days_late: 13, bank_row: { transaction_id: 'tx-1', level: 'exakt' } })
+    // Red only when nothing looks like its payment.
+    expect(supplierInvoicePaymentTone(state.code)).toBe('waits')
+    // Before the due date it is not late.
+    expect(stateOf(invoice(), proof({ looks_paid: { transaction_id: 'tx-1', date: '2026-12-08', level: 'exakt' } }))).toMatchObject({ code: 'looks_paid', days_late: null })
+  })
+
+  it('no looks-paid guess while something else is to pay it, or while its attest could not be read', () => {
+    const both = proof({
+      looks_paid: { transaction_id: 'tx-1', date: '2026-12-08', level: 'exakt' },
+      booked_payment: { journal_entry_id: 'je-9', voucher_series: 'A', voucher_number: 123, date: '2026-12-02' },
+    })
+    const handoff = { batch: null, payment_order: null, provider_handoff: { id: 'h-1', provider_name: 'Exempelbetal', status: 'sent' as const, refusal: null, created_at: '2026-12-01T08:00:00Z' } }
+    // A payment file may still reach the bank; a provider and a bank order pay it themselves.
+    expect(stateOf(invoice({ open_payment: file }), both).code).toBe('awaiting_signature')
+    expect(stateOf(invoice({ status: 'overdue', due_date: '2026-12-03', open_payment: file }), both).code).toBe('overdue')
+    expect(stateOf(invoice({ open_payment: handoff }), both).code).toBe('at_payment_provider')
+    expect(stateOf(invoice({ open_payment: order('approved') }), both).code).toBe('awaiting_signature')
+    // An unread attest hold: the stored status, as main shows it, never a guess.
+    expect(supplierInvoicePaymentState(invoice({ waits_for_attest: null }), { today: TODAY, proof: both })).toBeNull()
+    // Nor is the proof asked for: nothing beside a file is said to look paid.
+    expect(supplierInvoicePaymentStateNeedsProof(invoice({ status: 'overdue', due_date: '2026-12-03', open_payment: file }), TODAY)).toBe(false)
+  })
+
+  it('an invoice that looks paid stays in Att betala: the proposal is not a payment until a person confirms it', () => {
+    const facts = invoice({ status: 'approved' })
+    expect(stateOf(facts, proof({ looks_paid: { transaction_id: 'tx-1', date: '2026-12-08', level: 'exakt' } })).code).toBe('looks_paid')
+    expect(isToPayInList(facts as ListTabInvoice)).toBe(true)
   })
 
   it('leaves the due date out where a column beside it shows it, never that it has passed', () => {
@@ -228,9 +272,15 @@ describe('supplierInvoicePaymentState: the rules it composes', () => {
     expect(asks(invoice({ status: 'overdue', due_date: '2026-12-03' }))).toBe(true)
     expect(asks(invoice({ open_payment: file }))).toBe(true)
     expect(asks(invoice({ open_payment: order('awaiting_signature') }))).toBe(true)
-    expect(asks(invoice())).toBe(false)
+    // Owed: a bank row proposed as its payment says it looks paid.
+    expect(asks(invoice())).toBe(true)
+    expect(asks(invoice({ bank_entered_at: '2026-12-10T08:00:00Z' }))).toBe(true)
+    expect(asks(invoice({ waits_for_attest: true }))).toBe(false)
     expect(asks(invoice({ open_payment: order('approved') }))).toBe(false)
-    expect(asks(invoice({ status: 'overdue', due_date: '2026-12-03', auto_debit: true }))).toBe(false)
+    // Past due, whatever was to pay it: a bank row proposed as its payment says it looks paid.
+    expect(asks(invoice({ status: 'overdue', due_date: '2026-12-03', auto_debit: true }))).toBe(true)
+    expect(asks(invoice({ status: 'partially_paid', due_date: '2026-12-03', remaining_amount: 100 }))).toBe(true)
+    expect(asks(invoice({ status: 'partially_paid', remaining_amount: 100 }))).toBe(true)
     expect(asks(invoice({ status: 'credited' }))).toBe(false)
   })
 

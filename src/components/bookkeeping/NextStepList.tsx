@@ -86,6 +86,7 @@ export function NextStepList({ inkorgV2Enabled, questionsEnabled }: { inkorgV2En
   const t = useTranslations('att_gora_list')
   const tList = useTranslations('to_book_list')
   const tInkorg = useTranslations('inkorg')
+  const tSupplier = useTranslations('supplier_invoices')
   const locale = useLocale() as ErrorLocale
   const router = useRouter()
   const { toast } = useToast()
@@ -206,6 +207,8 @@ export function NextStepList({ inkorgV2Enabled, questionsEnabled }: { inkorgV2En
       case 'reading':
         return { href: inboxBase }
       case 'supplier_invoice':
+        // Its payment already in the books: the invoice's Befintlig verifikation, that verifikat picked.
+        if (row.subject.bookedVerifikat) return { href: `/supplier-invoices/${row.subject.supplierInvoiceId}?action=link` }
         return { href: `/supplier-invoices/${row.subject.supplierInvoiceId}` }
       case 'question':
         return { href: '/questions' }
@@ -370,6 +373,12 @@ export function NextStepList({ inkorgV2Enabled, questionsEnabled }: { inkorgV2En
             {toBookRow?.suggestion && (
               <Badge variant="outline" className="shrink-0" data-ph-mask="">
                 {suggestionLabel(toBookRow.suggestion)}
+              </Badge>
+            )}
+            {/* A supplier invoice whose payment a verifikat already books: the invoice's own chip. */}
+            {row.subject.kind === 'supplier_invoice' && row.subject.bookedVerifikat && (
+              <Badge variant="outline" className="shrink-0 text-attn">
+                {tSupplier('chip_looks_booked', { voucher: row.subject.bookedVerifikat.voucher })}
               </Badge>
             )}
             {/* The row's way off the list, at the end of its name on hover; on a phone it is where the row opens. */}

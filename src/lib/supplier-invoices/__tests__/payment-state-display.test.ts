@@ -35,6 +35,7 @@ const shows = (facts: SupplierInvoicePaymentStateFacts) => {
   const d = supplierInvoicePaymentDisplay(t, facts, supplierInvoicePaymentState(facts, { today: TODAY }), { locale: 'sv', today: TODAY })
   return [d.label, d.chip, ...d.markers.map((m) => m.label)].filter((x) => x !== null).join(' | ')
 }
+const looksPaid = { paid: null, expense_owed: null, bank_confirming: false, file_payment_day: null, searched_without_hit: false, looks_paid: { transaction_id: 'tx-1', date: '2026-12-08', level: 'exakt' as const } }
 
 describe('supplierInvoicePaymentDisplay: one chip, a marker only where it adds a fact', () => {
   it.each<[string, SupplierInvoicePaymentStateFacts, string]>([
@@ -75,6 +76,22 @@ describe('supplierInvoicePaymentDisplay: one chip, a marker only where it adds a
     // Never Att betala for an invoice whose attest or payments are unread.
     expect(shows(invoice({ status: 'registered', waits_for_attest: null }))).not.toContain('Att betala')
     expect(shows(invoice({ open_payment_unread: true }))).not.toContain('Att betala')
+  })
+
+  it('a bank row that looks like the payment is an outlined ochre chip with its day and level, leading to the row\'s match', () => {
+    const facts = invoice({ status: 'overdue', due_date: '2026-12-03' })
+    const d = supplierInvoicePaymentDisplay(t, facts, supplierInvoicePaymentState(facts, { today: TODAY, proof: looksPaid }), { locale: 'sv', today: TODAY })
+    expect(d).toMatchObject({ label: 'Ser betald ut? 8 dec · Exakt', chip: 'outline', attn: true, toBankRow: 'tx-1', toPayments: false })
+    // Förfallen stays red only where nothing looks like its payment.
+    const overdue = supplierInvoicePaymentDisplay(t, facts, supplierInvoicePaymentState(facts, { today: TODAY }), { locale: 'sv', today: TODAY })
+    expect(overdue).toMatchObject({ chip: 'destructive', attn: false, toBankRow: null })
+  })
+
+  it('a posted verifikat that books the payment is the same chip, leading to the invoice\'s link to it', () => {
+    const facts = invoice({ status: 'overdue', due_date: '2026-12-03' })
+    const proof = { ...looksPaid, looks_paid: null, booked_payment: { journal_entry_id: 'je-9', voucher_series: 'A', voucher_number: 123, date: '2026-12-02' } }
+    const d = supplierInvoicePaymentDisplay(t, facts, supplierInvoicePaymentState(facts, { today: TODAY, proof }), { locale: 'sv', today: TODAY })
+    expect(d).toMatchObject({ label: 'Betald enligt A123?', chip: 'outline', attn: true, toVerifikat: 'je-9', toBankRow: null })
   })
 
   it('shows the raw value of a status this build does not know', () => {
