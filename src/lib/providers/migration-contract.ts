@@ -165,11 +165,22 @@ export interface ProviderMigrationReview {
   staleOutsideYears: number
 }
 
+/** A finished job before the company's latest one that noted records: enough to offer its list. */
+export interface EarlierMigrationReview {
+  id: string
+  provider: string
+  created_at: string
+  /** Records the job noted. */
+  records: number
+}
+
 export interface ProviderMigrationStatus {
   job: ProviderMigrationJob
   counts: MigrationResourceCounts[]
   issues: ProviderMigrationIssue[]
   review: ProviderMigrationReview
+  /** Only on the read that names no job (the import page opening), newest first. */
+  earlier?: EarlierMigrationReview[]
 }
 
 export function migrationProgress(status: ProviderMigrationStatus): number {

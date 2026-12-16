@@ -19,6 +19,7 @@ import { Switch } from '@/components/ui/switch'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useToast } from '@/components/ui/use-toast'
 import { cn, formatDate } from '@/lib/utils'
+import { useFormat } from '@/lib/hooks/use-format'
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
 import { AttnLine } from '@/components/ui/attn-line'
 import { InfoTooltip } from '@/components/ui/info-tooltip'
@@ -382,9 +383,11 @@ import { canSkipMappingStep } from '@/extensions/general/arcim-migration/lib/map
 import AccountMappingStep from '@/components/import/AccountMappingStep'
 import ProviderMigrationProgress from './ProviderMigrationProgress'
 import ProviderMigrationIssues from './ProviderMigrationIssues'
+import EarlierMigrationsMenu from './EarlierMigrationsMenu'
 import {
   MIGRATION_RESOURCES, emptyMigrationRegisters, migrationRecordsNotImported, migrationRefusalMessageValues, migrationRefusals,
-  USER_RIGHT_REFUSAL_MESSAGE_KEY, type MigrationResource, type ProviderMigrationIssue, type ProviderMigrationStatus,
+  USER_RIGHT_REFUSAL_MESSAGE_KEY, type EarlierMigrationReview, type MigrationResource, type ProviderMigrationIssue,
+  type ProviderMigrationStatus,
 } from '@/lib/providers/migration-contract'
 import ArcimMigrationTheater from '@/components/extensions/general/ArcimMigrationTheater'
 import TheaterCanvas from '@/components/import/TheaterCanvas'
@@ -3187,6 +3190,8 @@ interface ProviderReviewResult {
   truncated: boolean
   provider: string
   acceptedAt: string | null
+  /** When the import ran, for an earlier one opened again; null for the latest. */
+  earlierFrom: string | null
 }
 
 export function ResultStep({
@@ -3230,6 +3235,7 @@ export function ResultStep({
   onReconnectDocuments: () => void
 }) {
   const t = useTranslations('extensions')
+  const { formatDateLong } = useFormat()
   const fiscalYearSpanLabel = useFiscalYearSpanLabel()
   if (error) {
     // Steps run one request each (#2469), so a failure in a later request
@@ -3571,7 +3577,9 @@ export function ResultStep({
       <div className={cn('grid items-center gap-6', showCanvas && 'md:grid-cols-[minmax(280px,380px)_1fr]')}>
         <div>
           <p className="text-xs font-medium text-muted-foreground">
-            Migrering
+            {review?.earlierFrom
+              ? t('ext_arcim_earlier_import_title', { date: formatDateLong(review.earlierFrom) })
+              : 'Migrering'}
           </p>
           <h2 className="mt-2 text-xl text-balance">
             {verdict}
@@ -3899,6 +3907,8 @@ export default function ArcimMigrationWorkspace({
   // Migration state
   const reconnectJobRef = useRef<string | null>(null)
   const [latestJobId, setLatestJobId] = useState<string | null>(null)
+  // Finished jobs before the latest one that noted records.
+  const [earlierReviews, setEarlierReviews] = useState<EarlierMigrationReview[]>([])
   const [providerJobId, setProviderJobId] = useState<string | null>(null)
   const [providerReview, setProviderReview] = useState<ProviderReviewResult | null>(null)
   const [migrationStep, setMigrationStep] = useState('')
@@ -4011,23 +4021,29 @@ export default function ArcimMigrationWorkspace({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  /** The company's latest job, and the earlier ones whose lists are still offered. */
+  const readLatestJob = useCallback(async (signal?: AbortSignal): Promise<ProviderMigrationStatus | null> => {
+    const response = await fetch('/api/extensions/ext/arcim-migration/migration-jobs', { signal, cache: 'no-store' })
+    if (!response.ok) return null
+    const { data } = await response.json() as { data: ProviderMigrationStatus | null }
+    if (!data || signal?.aborted) return null
+    setLatestJobId(data.job.id)
+    setEarlierReviews(data.earlier ?? [])
+    return data
+  }, [])
+
   // Jobs belong to the company, so a refresh, new tab or another consultant
   // can recover progress without browser storage or a surviving response stream.
   useEffect(() => {
     const controller = new AbortController()
-    void fetch('/api/extensions/ext/arcim-migration/migration-jobs', { signal: controller.signal, cache: 'no-store' })
-      .then(async response => {
-        if (!response.ok) return
-        const { data } = await response.json() as { data: ProviderMigrationStatus | null }
-        if (!controller.signal.aborted && data) setLatestJobId(data.job.id)
-        if (!controller.signal.aborted && data && data.job.state !== 'completed') {
-          setProviderJobId(data.job.id)
-          setConsentId(data.job.consent_id)
-          setSelectedProvider(data.job.provider as ArcimProvider)
-        }
-      }).catch(() => {})
+    void readLatestJob(controller.signal).then(data => {
+      if (!data || data.job.state === 'completed') return
+      setProviderJobId(data.job.id)
+      setConsentId(data.job.consent_id)
+      setSelectedProvider(data.job.provider as ArcimProvider)
+    }).catch(() => {})
     return () => controller.abort()
-  }, [])
+  }, [readLatestJob])
 
   // ── Step handlers ──────────────────────────────────────────────
 
@@ -4795,19 +4811,16 @@ export default function ArcimMigrationWorkspace({
    * accepted (migration_jobs_one_active_company).
    */
   const openActiveProviderJob = useCallback(async (): Promise<boolean> => {
-    const response = await fetch('/api/extensions/ext/arcim-migration/migration-jobs', { cache: 'no-store' }).catch(() => null) // caller falls back to its error
-    if (!response?.ok) return false
-    const { data } = await response.json().catch(() => ({ data: null })) as { data: ProviderMigrationStatus | null }
+    const data = await readLatestJob().catch(() => null) // caller falls back to its error
     if (!data || data.job.state === 'completed') return false
     const waitingForReview = data.job.state === 'needs_attention'
     toast({
       title: t(waitingForReview ? 'ext_arcim_job_open_review_title' : 'ext_arcim_job_open_running_title'),
       description: t(waitingForReview ? 'ext_arcim_job_open_review_description' : 'ext_arcim_job_open_running_description'),
     })
-    setLatestJobId(data.job.id)
     setProviderJobId(data.job.id)
     return true
-  }, [t, toast])
+  }, [readLatestJob, t, toast])
 
   const handleStartMigration = useCallback(async () => {
     if (!consentId) return
@@ -5090,15 +5103,24 @@ export default function ArcimMigrationWorkspace({
           migrationRefusalMessageValues(group.resources, providerName, r => t(`ext_arcim_job_resource_${r}`))),
       })))
       if (refused.length) results.stepErrors = refused
-      setMigrationResults(previous => mergeMigrationResults(previous ?? {}, results))
+      // An earlier import opened from its menu changes neither which job is the
+      // latest nor what is left to fetch. A job that just finished makes the
+      // one before it an earlier one.
+      const reopened = earlierReviews.some(job => job.id === status.job.id)
+      setMigrationResults(previous => reopened ? results : mergeMigrationResults(previous ?? {}, results))
       setProviderReview(status.issues.length ? {
         issues: status.issues, total: status.review.total, truncated: status.review.truncated,
         provider: status.job.provider, acceptedAt: status.job.review_accepted_at ?? null,
+        earlierFrom: reopened ? status.job.created_at : null,
       } : null)
-      setLatestJobId(status.job.id)
+      if (!reopened && status.job.id !== latestJobId) {
+        setLatestJobId(status.job.id)
+        void readLatestJob().catch(() => {})
+      }
       setProviderJobId(null)
       setMigrationProgress(100)
       setStep('result')
+      if (reopened) return
       void fetchStatus()
       const provider = resolveArcimDocumentFollowUpProvider(preview?.consent.provider, selectedProvider)
       if (provider && status.job.consent_id) void runDocumentDiscovery(status.job.consent_id, provider, true)
@@ -5111,7 +5133,10 @@ export default function ArcimMigrationWorkspace({
         setStep('preview')
         void handleReconnect('fortnox', id)
       }} />}
-      {step === 'provider' && latestJobId && <Button variant="outline" onClick={() => setProviderJobId(latestJobId)}>{t('ext_arcim_job_latest')}</Button>}
+      {step === 'provider' && latestJobId && <div className="flex flex-wrap items-center gap-2">
+        <Button variant="outline" onClick={() => setProviderJobId(latestJobId)}>{t('ext_arcim_job_latest')}</Button>
+        <EarlierMigrationsMenu earlier={earlierReviews} onOpen={setProviderJobId} />
+      </div>}
       {/* Step indicator: only during interactive steps */}
       {step !== 'provider' && isInteractiveStep && (
         <StepRail steps={userSteps} currentIndex={currentUserStepIndex} />

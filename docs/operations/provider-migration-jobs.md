@@ -12,7 +12,9 @@ register flags must adopt the job API to obtain resumable execution.
   and a `resources` array. Company, actor and imported fiscal years come from the
   authenticated context and database. It responds `202` with `data.jobId`.
 - `GET` on that path, optionally with `?jobId=...`, returns persisted progress.
-  Without an ID it returns the latest job for the active company.
+  Without an ID it returns the latest job for the active company, and in
+  `earlier` the finished jobs before it that noted records (id, provider, date,
+  number), which the import page offers under "Tidigare importer".
 - `POST .../run` nudges a job. `POST .../retry` resumes records needing attention.
   Both take `jobId`. Retry can also take a renewed `consentId`; the source account
   must match. These routes use the extension dispatcher’s normal authorization.
