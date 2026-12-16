@@ -95,6 +95,7 @@ import {
   type AffarDocumentRole,
   type AffarEvidence,
   type AffarHowYouBook,
+  type AffarPeriod,
   type AffarQuestion,
   type AffarSavedFacts,
   type AffarSection,
@@ -170,6 +171,14 @@ export interface AffarReadable {
   customerInvoices: boolean
   /** Refused proposals: pending_operations:read, as in the briefing. */
   refusals: boolean
+  /** The company's settings (legal form, VAT, method, regelverk): companies:read, as gnubok_get_company_settings. */
+  company: boolean
+  /** The fiscal year and the period verdict: reports:read, as gnubok_list_fiscal_periods. */
+  periods: boolean
+  /** The utlägg a row repays, and who is owed: suppliers:read, as gnubok_list_expense_claims. */
+  expenseClaims: boolean
+  /** The salary run a row pays out: payroll:read, as gnubok_get_salary_run. */
+  payroll: boolean
   /**
    * The inbox's documents and the Inkorg's decision: false for a company
    * whose package leaves the inbox out (as tools/list leaves out the inbox
@@ -182,6 +191,10 @@ export interface AffarReadable {
 /** Everything but the refusals, which a caller always asks for itself. */
 export const AFFAR_READABLE_DEFAULT: AffarReadable = Object.freeze({
   inbox: true,
+  company: true,
+  periods: true,
+  expenseClaims: true,
+  payroll: true,
   facts: true,
   questions: true,
   supplierInvoices: true,
@@ -856,34 +869,52 @@ export async function loadAffarContext(
   const leftOut: AffarContext['left_out'] = readable.inbox ? [] : [{ part: 'inbox', scope: `package:${packageForModule('inbox') ?? 'inbox'}` }]
 
   // ------------------------------------------------------------- the sections
-  const companyRead = section<AffarCompany>(log, 'company', async () => {
-    const settings = await settingsRead
-    const entityType = await entityTypeRead
-    const day = date ?? today
-    const [framework, years] = await Promise.all([
-      currentRegelverk(supabase, companyId, entityType, day),
-      listFiscalYears(supabase, companyId),
-    ])
-    const year = pickCurrentFiscalYear(years, day)
-    return {
-      entity_type: entityType,
-      legal_form: legalFormProfile(entityType).label,
-      // A row without the column set says nothing: unknown, never "not registered".
-      vat_registered: settings?.vat_registered ?? null,
-      moms_period: settings?.moms_period ?? null,
-      accounting_method: settings?.accounting_method ?? null,
-      accounting_framework: framework,
-      fiscal_year: year
-        ? {
-            fiscal_period_id: year.id,
-            period_start: year.period_start,
-            period_end: year.period_end,
-            status: periodLockVerdict(day, null, year).status.status,
-            holds_date: year.period_start <= day && day <= year.period_end,
-          }
-        : null,
-    }
-  })
+  // The company's settings: only for a key that may read them (companies:read).
+  // The decisions still read what they need (the method, the legal form), and
+  // show nothing of it but their answer.
+  const companyRead: Promise<AffarSection<AffarCompany>> = readable.company
+    ? section<AffarCompany>(log, 'company', async () => {
+        const settings = await settingsRead
+        const entityType = await entityTypeRead
+        return {
+          entity_type: entityType,
+          legal_form: legalFormProfile(entityType).label,
+          // A row without the column set says nothing: unknown, never "not registered".
+          vat_registered: settings?.vat_registered ?? null,
+          moms_period: settings?.moms_period ?? null,
+          accounting_method: settings?.accounting_method ?? null,
+          accounting_framework: await currentRegelverk(supabase, companyId, entityType, date ?? today),
+        }
+      })
+    : Promise.resolve({ status: 'left_out' as const, scope: 'companies:read' })
+  if (!readable.company) leftOut.push({ part: 'company', scope: 'companies:read' })
+
+  // The fiscal year that holds the date and the period verdict: reports:read.
+  const periodRead: Promise<AffarSection<AffarPeriod>> = readable.periods
+    ? section<AffarPeriod>(log, 'period', async () => {
+        const day = date ?? today
+        const [years, verdict] = await Promise.all([
+          listFiscalYears(supabase, companyId),
+          date ? resolvePeriodLockForDate(supabase, companyId, date) : Promise.resolve(null),
+        ])
+        const year = pickCurrentFiscalYear(years, day)
+        return {
+          fiscal_year: year
+            ? {
+                fiscal_period_id: year.id,
+                period_start: year.period_start,
+                period_end: year.period_end,
+                status: periodLockVerdict(day, null, year).status.status,
+                holds_date: year.period_start <= day && day <= year.period_end,
+              }
+            : null,
+          verdict: verdict
+            ? { status: verdict.status.status, lock_date: verdict.status.lock_date, layer: verdict.layer, lookup_failed: verdict.status.lookup_failed === true }
+            : null,
+        }
+      })
+    : Promise.resolve({ status: 'left_out' as const, scope: 'reports:read' })
+  if (!readable.periods) leftOut.push({ part: 'period', scope: 'reports:read' })
 
   // The precedents: the app's "som förra gången" on every booking it reads,
   // and the list of the counterparty's bookings before the affär's date.
@@ -959,7 +990,7 @@ export async function loadAffarContext(
         ]
     let topologyRead: Promise<CounterLegTopology | null> | undefined
     const readTopology = () => (topologyRead ??= loadCounterLegTopology(supabase, companyId))
-    const [entries, supplierInvoice, customerInvoice, transfers, period] = await Promise.all([
+    const [entries, supplierInvoice, customerInvoice, transfers] = await Promise.all([
       readEntries(supabase, companyId, entryIds),
       supplierRef && readable.supplierInvoices ? readSupplierInvoice(supabase, companyId, supplierRef.id, supplierRef.via) : Promise.resolve(null),
       customerRef && readable.customerInvoices ? readCustomerInvoice(supabase, companyId, customerRef.id, customerRef.via) : Promise.resolve(null),
@@ -975,7 +1006,6 @@ export async function loadAffarContext(
             clearingsOf: async () => new Map<string, BookingProposal>(),
           })
         : Promise.resolve(new Map<string, BookingProposal>()),
-      date ? resolvePeriodLockForDate(supabase, companyId, date) : Promise.resolve(null),
     ])
     const transfer = bank ? (transfers.get(bank.transaction_id)?.transfer_pair ?? null) : null
 
@@ -994,7 +1024,9 @@ export async function loadAffarContext(
       if (why) {
         undecide('bank_row', why)
       } else {
-        toBook = await bankRowDecision(bank, found, supplierInvoice, customerInvoice)
+        toBook = await bankRowDecision(bank, found, supplierInvoice, customerInvoice, (scope) => {
+          if (!stateLeftOut.includes(scope)) stateLeftOut.push(scope)
+        })
       }
     }
 
@@ -1013,9 +1045,6 @@ export async function loadAffarContext(
       own_transfer: transfer,
       supplier_invoice: supplierInvoice,
       customer_invoice: customerInvoice,
-      period: period
-        ? { status: period.status.status, lock_date: period.status.lock_date, layer: period.layer, lookup_failed: period.status.lookup_failed === true }
-        : null,
       inkorg:
         primary && decision && stage
           ? { inbox_item_id: primary.row.id, stage, question: decision.question, actions: decision.actions, quiet_actions: decision.quietActions }
@@ -1038,6 +1067,7 @@ export async function loadAffarContext(
     documentsOnRow: ToBookDocument[],
     supplierInvoice: AffarSupplierInvoice | null,
     customerInvoice: AffarCustomerInvoice | null,
+    leaveOut: (scope: string) => void,
   ): Promise<AffarState['to_book']> {
     const id = row.transaction_id
     const asked = {
@@ -1123,7 +1153,22 @@ export async function loadAffarContext(
       [],
       suggestions,
     ).filter((r) => r.kind === 'bank')
-    return toBookRow ? { transaction_id: id, underlag: toBookRow.underlag, suggestion: toBookRow.suggestion, door: toBookRowDoor(toBookRow) } : null
+    if (!toBookRow) return null
+    // The match the row shows names who is owed an utlägg (suppliers:read) or
+    // a salary run (payroll:read): a key without that scope is told neither
+    // the match nor the step it decides.
+    const shown = toBookRow.suggestion?.kind
+    const scope = shown === 'expense_payout' && !readable.expenseClaims
+      ? 'suppliers:read'
+      : (shown === 'salary' || shown === 'salary_to_book') && !readable.payroll
+        ? 'payroll:read'
+        : null
+    if (scope) {
+      leaveOut(scope)
+      undecide('bank_row', 'missing_scope')
+      return null
+    }
+    return { transaction_id: id, underlag: toBookRow.underlag, suggestion: toBookRow.suggestion, door: toBookRowDoor(toBookRow) }
   }
 
   const whyRead: Promise<AffarSection<AffarWhy>> = readable.questions
@@ -1160,7 +1205,7 @@ export async function loadAffarContext(
         })
       : null
 
-  const [company, howYouBook, savedFacts, state, why, refusals] = await Promise.all([companyRead, howRead, savedRead, stateRead, whyRead, refusalsRead])
+  const [company, period, howYouBook, savedFacts, state, why, refusals] = await Promise.all([companyRead, periodRead, howRead, savedRead, stateRead, whyRead, refusalsRead])
 
   const core: AffarContextCore = {
     anchor: 'transactionId' in anchor ? { transaction_id: anchor.transactionId } : { inbox_item_id: anchor.inboxItemId },
@@ -1170,6 +1215,7 @@ export async function loadAffarContext(
     inbox_item_ids: items.map((item) => item.row.id),
     evidence,
     company,
+    period,
     how_you_book: howYouBook,
     saved_facts: savedFacts,
     why,

@@ -91,6 +91,7 @@ function context(): AffarContext {
       documents: [],
     },
     company: { status: 'unavailable' },
+    period: { status: 'ok', fiscal_year: null, verdict: null },
     how_you_book: { status: 'ok', as_last_time: null, earlier: [] },
     saved_facts: { status: 'ok', saved_account: null, facts: [] },
     why: { status: 'ok', questions: [] },
@@ -106,7 +107,6 @@ function context(): AffarContext {
       own_transfer: null,
       supplier_invoice: null,
       customer_invoice: null,
-      period: null,
       inkorg: null,
       to_book: { transaction_id: TX, underlag: 'missing', suggestion: null, door: 'screen' },
     },
@@ -138,7 +138,18 @@ async function callTool(name: string, args: Record<string, unknown>) {
   return { isError: body.result?.isError === true, text: body.result?.content?.[0]?.text ?? '' }
 }
 
-const ALL_BUT_REFUSALS = { inbox: true, facts: true, questions: true, supplierInvoices: true, customerInvoices: true, refusals: false }
+const ALL_BUT_REFUSALS = {
+  inbox: true,
+  company: true,
+  periods: true,
+  expenseClaims: true,
+  payroll: true,
+  facts: true,
+  questions: true,
+  supplierInvoices: true,
+  customerInvoices: true,
+  refusals: false,
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -184,12 +195,24 @@ describe('gnubok_get_affar_context', () => {
   it("reads each part only under the scope its own tool takes, and refusals only for a key that may list proposals", async () => {
     await execute({ transaction_id: TX, __keyScopes: ['transactions:read'] })
     expect(loadAffarContext).toHaveBeenLastCalledWith(supabase, COMPANY_ID, { transactionId: TX }, {
-      readable: { inbox: true, facts: false, questions: false, supplierInvoices: false, customerInvoices: false, refusals: false },
+      readable: {
+        inbox: true,
+        company: false,
+        periods: false,
+        expenseClaims: false,
+        payroll: false,
+        facts: false,
+        questions: false,
+        supplierInvoices: false,
+        customerInvoices: false,
+        refusals: false,
+      },
     })
-    await execute({ transaction_id: TX, __keyScopes: ['transactions:read', 'agent:read', 'suppliers:read', 'invoices:read', 'pending_operations:read'] })
-    expect(loadAffarContext).toHaveBeenLastCalledWith(supabase, COMPANY_ID, { transactionId: TX }, {
-      readable: { inbox: true, facts: true, questions: true, supplierInvoices: true, customerInvoices: true, refusals: true },
+    await execute({
+      transaction_id: TX,
+      __keyScopes: ['transactions:read', 'companies:read', 'reports:read', 'payroll:read', 'agent:read', 'suppliers:read', 'invoices:read', 'pending_operations:read'],
     })
+    expect(loadAffarContext).toHaveBeenLastCalledWith(supabase, COMPANY_ID, { transactionId: TX }, { readable: { ...ALL_BUT_REFUSALS, refusals: true } })
   })
 
   it('refuses an inbox item of a company whose package leaves the inbox out, as tools/list leaves out the inbox tools', async () => {

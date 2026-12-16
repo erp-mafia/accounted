@@ -41,7 +41,7 @@ import type { DecisionAction, DecisionQuestion } from '@/lib/inkorg/decision'
 import type { IntakeSourceId } from '@/lib/intake/sources'
 import { roundOre } from '@/lib/money'
 import type { RecentRefusal } from '@/lib/pending-operations/recent-refusals'
-import { maskPersonnummerInText } from '@/lib/salary/personnummer-format'
+import { maskIdentifiersInText } from '@/lib/security/identifiers-in-text'
 import { isRepresentationMerchant } from '@/lib/vat/representation-merchant'
 import type { SellerRegion } from '@/lib/vat/seller-country'
 
@@ -145,7 +145,7 @@ export interface AffarFiscalYear {
   fiscal_period_id: string
   period_start: string
   period_end: string
-  /** The year's own state (periodLockVerdict); a company lock date is state.period's to say. */
+  /** The year's own state (periodLockVerdict); a company lock date is the period verdict's to say. */
   status: PeriodStatusValue
   /** Whether the affär's date falls in this year; false when no year holds it and the nearest stands in. */
   holds_date: boolean
@@ -162,7 +162,13 @@ export interface AffarCompany {
   accounting_method: string | null
   /** The regelverk of the year that holds the affär's date. */
   accounting_framework: 'K1' | 'K2' | 'K3' | null
+}
+
+/** The fiscal year and the period verdict for the affär's date: reports:read, as gnubok_list_fiscal_periods. */
+export interface AffarPeriod {
   fiscal_year: AffarFiscalYear | null
+  /** The verdict for the affär's date: open, or locked or closed (and by which layer). */
+  verdict: { status: PeriodStatusValue; lock_date: string | null; layer: PeriodLockLayer | null; lookup_failed: boolean } | null
 }
 
 export interface AffarEarlierBooking {
@@ -238,7 +244,7 @@ export interface AffarState {
   set_aside: 'ignored' | 'private' | null
   /** The decisions that could not be reproduced, and why: that side of the next step is unknown. */
   undecided: Array<{ part: 'bank_row' | 'inkorg'; reason: AffarUnknownReason }>
-  /** Records the key may not read that the state would have shown (suppliers:read, invoices:read). */
+  /** Records the key may not read that the state would have shown or that decide it (suppliers:read, invoices:read, payroll:read). */
   left_out: string[]
   verifikat: Array<{ journal_entry_id: string; voucher: string; entry_date: string | null; status: string | null }>
   /** Documents on those verifikat or pinned to the bank row. */
@@ -247,8 +253,6 @@ export interface AffarState {
   own_transfer: { transaction_id: string; date: string; account: string; account_name: string | null; way: 'to' | 'from' } | null
   supplier_invoice: AffarSupplierInvoice | null
   customer_invoice: AffarCustomerInvoice | null
-  /** The verdict for the affär's date: open, or locked or closed (and by which layer). */
-  period: { status: PeriodStatusValue; lock_date: string | null; layer: PeriodLockLayer | null; lookup_failed: boolean } | null
   /** The Inkorg's decision for the document (focusDecision), when there is an inbox item. */
   inkorg: {
     inbox_item_id: string
@@ -294,6 +298,7 @@ export interface AffarContext {
   inbox_item_ids: string[]
   evidence: AffarSection<AffarEvidence>
   company: AffarSection<AffarCompany>
+  period: AffarSection<AffarPeriod>
   how_you_book: AffarSection<AffarHowYouBook>
   saved_facts: AffarSection<AffarSavedFacts>
   why: AffarSection<AffarWhy>
@@ -647,9 +652,14 @@ function money(amount: number | null | undefined, currency: string | null | unde
   return `${roundOre(amount)} ${(currency ?? 'SEK').toUpperCase()}`
 }
 
-/** Free text written into the bundle: masked and cut for our model, cut for the customer's AI. */
+/**
+ * Free text written into the bundle: for our model every identifier in it is
+ * masked (lib/security/identifiers-in-text.ts: personnummer, IBANs, VAT and
+ * org numbers, giro, card and OCR numbers, e-mail addresses, phone numbers),
+ * wherever it stands (a line description, a fact, a name); cut for both.
+ */
 function freeText(text: string, audience: AffarAudience): string {
-  return cut(audience === 'our_model' ? maskPersonnummerInText(text) : text)
+  return cut(audience === 'our_model' ? maskIdentifiersInText(text) : text)
 }
 
 function quoted(text: string, audience: AffarAudience): string {
@@ -752,7 +762,7 @@ function evidenceLines(ctx: AffarContext, audience: AffarAudience): string[] {
 
 function companyLines(ctx: AffarContext): string[] {
   const company = ok(ctx.company)
-  if (!company) return [UNAVAILABLE]
+  if (!company) return [leftOutLine(ctx.company) ?? UNAVAILABLE]
   const parts: string[] = []
   if (company.legal_form) parts.push(company.legal_form)
   if (company.vat_registered === true) {
@@ -764,12 +774,28 @@ function companyLines(ctx: AffarContext): string[] {
   if (company.accounting_method === 'cash') parts.push('kontantmetoden')
   if (company.accounting_method === 'accrual') parts.push('faktureringsmetoden')
   if (company.accounting_framework) parts.push(company.accounting_framework)
-  const lines = [`- ${parts.join(', ') || 'Inga uppgifter'}.`]
-  const year = company.fiscal_year
+  return [`- ${parts.join(', ') || 'Inga uppgifter'}.`]
+}
+
+function periodLines(ctx: AffarContext): string[] {
+  const period = ok(ctx.period)
+  if (!period) return [leftOutLine(ctx.period) ?? UNAVAILABLE]
+  const lines: string[] = []
+  const year = period.fiscal_year
   if (year) {
     const holds = year.holds_date ? '' : ' (affärens datum ligger utanför räkenskapsåren)'
     lines.push(`- Räkenskapsår ${year.period_start} till ${year.period_end}, ${PERIOD_SV[year.status]}${holds}.`)
   }
+  const verdict = period.verdict
+  if (verdict) {
+    if (verdict.lookup_failed) lines.push('- Periodens läge kunde inte läsas: räkna med att den är låst.')
+    else if (verdict.status === 'open') lines.push('- Perioden för affärens datum är öppen.')
+    else {
+      const by = verdict.layer === 'company_lock_date' ? ` (låsdatum ${verdict.lock_date})` : ''
+      lines.push(`- Perioden för affärens datum är ${PERIOD_SV[verdict.status]}${by}: inget kan bokföras på det datumet, och ett bokfört verifikat rättas bara med storno.`)
+    }
+  }
+  if (lines.length === 0) lines.push('- Inget räkenskapsår och inget datum att pröva.')
   return lines
 }
 
@@ -835,7 +861,7 @@ function stateLines(ctx: AffarContext, audience: AffarAudience): string[] {
   if (state.linked_documents > 0) lines.push(`- ${state.linked_documents} underlag hör till bankraden.`)
   if (state.own_transfer) {
     const t = state.own_transfer
-    const name = t.account_name ? ` ${t.account_name}` : ''
+    const name = t.account_name ? ` ${quoted(t.account_name, audience)}` : ''
     lines.push(`- Ser ut som en överföring ${t.way === 'to' ? 'till' : 'från'} eget konto ${t.account}${name}, motsvarande bankrad ${t.date}.`)
   }
   const si = state.supplier_invoice
@@ -854,14 +880,6 @@ function stateLines(ctx: AffarContext, audience: AffarAudience): string[] {
   }
   if (state.to_book?.suggestion) lines.push(`- Förslag för bankraden: ${SUGGESTION_SV[state.to_book.suggestion.kind]}.`)
   for (const scope of state.left_out) lines.push(`- Utelämnat: anslutningen saknar behörigheten ${scope}.`)
-  if (state.period) {
-    if (state.period.lookup_failed) lines.push('- Periodens läge kunde inte läsas: räkna med att den är låst.')
-    else if (state.period.status === 'open') lines.push('- Perioden för affärens datum är öppen.')
-    else {
-      const by = state.period.layer === 'company_lock_date' ? ` (låsdatum ${state.period.lock_date})` : ''
-      lines.push(`- Perioden för affärens datum är ${PERIOD_SV[state.period.status]}${by}: inget kan bokföras på det datumet, och ett bokfört verifikat rättas bara med storno.`)
-    }
-  }
   return lines
 }
 
@@ -913,6 +931,7 @@ export function renderAffarContext(ctx: AffarContext, audience: AffarAudience): 
   const sections: Array<[string, string[]]> = [
     ['Underlag', evidenceLines(ctx, audience)],
     ['Företaget', companyLines(ctx)],
+    ['Period', periodLines(ctx)],
     ['Så bokför företaget motparten', howYouBookLines(ctx)],
     ['Sparade fakta', savedFactsLines(ctx, audience)],
     ['Varför', whyLines(ctx, audience)],
