@@ -64,9 +64,9 @@ function ConnectForm({ reload, hasActive, failureCopy }: FeedConnectArgs) {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="max-w-prose space-y-4">
       {hasActive && <p className="text-sm font-medium">{t('add_store')}</p>}
-      <div className="max-w-prose space-y-2 text-sm text-muted-foreground">
+      <div className="space-y-2 text-sm text-muted-foreground">
         <p>{t('connect_hint')}</p>
         <p>{t('connect_hint_rights')}</p>
         <p>{t('connect_hint_secret')}</p>
