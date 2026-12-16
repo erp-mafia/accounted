@@ -248,7 +248,14 @@ describe('#63: only the accounts the files use', () => {
   })
 })
 
+it('returns exact source period bounds for pre-import recovery', async () => {
+  const data = await fetchSieData(buildCtx([]))
+  expect(data.fileStatuses).toEqual([
+    expect.objectContaining({ fiscalYear: 2025, fiscalYearStart: '2025-01-01', fiscalYearEnd: '2025-12-31' }),
+    expect.objectContaining({ fiscalYear: 2026, fiscalYearStart: '2026-01-01', fiscalYearEnd: '2026-12-31' }),
+  ])
 
+})
 
 it.each(['/sie-data', '/preview'])('gates %s on the write role in the route definition, before any provider call', (path) => {
   const definition = (arcimMigrationExtension.apiRoutes ?? []).find((r) => r.method === 'GET' && r.path === path)
