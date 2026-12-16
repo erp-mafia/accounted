@@ -42,7 +42,6 @@
 import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { MailMessage, MailMessagesRequest, MailMessagesResponse } from '@accounted/connect-contract'
-import { getConnectorConfig } from '@/lib/connect/instance/config'
 import { ConnectorCallError } from '@/lib/connect/instance/connector-fetch'
 import { addDaysIso, stockholmWallTimeToUtc, todayIsoStockholm } from '@/lib/dates/iso'
 import { recordArrival } from '@/lib/intake/arrivals'
@@ -177,6 +176,8 @@ export interface MailReaderSummary {
 export interface MailReaderDeps {
   now?: () => number
   connect?: MailConnectDeps
+  /** The storage origin the copies' links must be on; defaults to GNUBOK_CONNECT_MAIL_COPIES_ORIGIN. */
+  mailCopiesOrigin?: string | null
   /** The download of a message's copy. */
   fetch?: typeof fetch
   accessToken?: (
@@ -247,14 +248,41 @@ function later(a: string | null, b: string | null): string | null {
   return Date.parse(b) > Date.parse(a) ? b : a
 }
 
-/** The origin of a URL, or null when it does not parse. */
-function originOf(url: string | null | undefined): string | null {
-  if (!url) return null
+/**
+ * Where Connect's mail copies are served: its storage's signed-link path for
+ * the private `mail-copies` bucket. Connect signs the links in its own
+ * Supabase Storage (a copy can be tens of megabytes, more than a function
+ * may answer), so the link is on the storage origin, not Connect's.
+ */
+const MAIL_COPIES_PATH_PREFIX = '/storage/v1/object/sign/mail-copies/'
+
+/**
+ * The storage origin Connect's mail copies come from:
+ * GNUBOK_CONNECT_MAIL_COPIES_ORIGIN, https only, origin only. Unset or
+ * malformed answers null, and every download is refused.
+ */
+export function mailCopiesOrigin(raw: string | undefined = process.env.GNUBOK_CONNECT_MAIL_COPIES_ORIGIN): string | null {
+  const value = raw?.trim()
+  if (!value) return null
   try {
-    return new URL(url).origin
+    const url = new URL(value)
+    if (url.protocol !== 'https:' || url.username || url.password) return null
+    return url.origin
   } catch {
-    // A link that does not parse has no origin, so it matches none and is refused.
+    // A value that does not parse configures no origin: every download is refused.
     return null
+  }
+}
+
+/** Whether a copy's link is on the configured storage origin and the mail-copies signed path, with no credentials in it. */
+export function isMailCopyLink(link: string | null | undefined, allowedOrigin: string | null): boolean {
+  if (!link || !allowedOrigin) return false
+  try {
+    const url = new URL(link)
+    return url.origin === allowedOrigin && !url.username && !url.password && url.pathname.startsWith(MAIL_COPIES_PATH_PREFIX)
+  } catch {
+    // A link that does not parse is not a mail copy's link, so it is refused.
+    return false
   }
 }
 
@@ -284,17 +312,17 @@ async function readCapped(response: Response, max: number): Promise<Uint8Array |
 }
 
 /**
- * The message's .eml from Connect's copy, refused unless the link is on
- * Connect's own origin (`allowedOrigin`, the configured Connect base URL)
- * and the bytes are exactly the `size` whose sha256 Connect named. No
- * redirect is followed and nothing of ours is sent with it.
+ * The message's .eml from Connect's copy, refused unless the link is on the
+ * mail copies' storage origin (`allowedOrigin`) and their signed path
+ * (isMailCopyLink), and the bytes are exactly the `size` whose sha256
+ * Connect named. No redirect is followed and nothing of ours is sent with it.
  */
 export async function downloadMessage(
   message: Pick<MailMessage, 'downloadUrl' | 'size' | 'sha256'>,
   allowedOrigin: string | null,
   fetchImpl: typeof fetch,
 ): Promise<{ ok: true; bytes: ArrayBuffer } | { ok: false; code: string }> {
-  if (!allowedOrigin || originOf(message.downloadUrl) !== allowedOrigin) return { ok: false, code: READER_CODES.downloadOrigin }
+  if (!isMailCopyLink(message.downloadUrl, allowedOrigin)) return { ok: false, code: READER_CODES.downloadOrigin }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS)
   try {
@@ -335,8 +363,8 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
     deps.accessToken ??
     ((client: SupabaseClient, connection: MailConnectionRow, options: { refresh?: boolean }) =>
       getAccessToken(client, connection, canonicalOrigin(), options))
-  // A copy's link must be on Connect's own origin.
-  const connectOrigin = originOf((deps.connect?.config !== undefined ? deps.connect.config : getConnectorConfig())?.baseUrl)
+  // A copy's link must be on the mail copies' storage origin and signed path.
+  const connectOrigin = deps.mailCopiesOrigin !== undefined ? deps.mailCopiesOrigin : mailCopiesOrigin()
 
   // Every consented mailbox of every switched-on company, the one tried
   // longest ago first, so a stuck mailbox never goes first every run.

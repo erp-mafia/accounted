@@ -56,6 +56,8 @@ import {
   readSince,
   runMailReader,
   type MailReaderRun,
+  isMailCopyLink,
+  mailCopiesOrigin,
 } from '../mail-reader'
 
 const NOW = Date.parse('2026-12-16T12:00:00Z')
@@ -65,6 +67,7 @@ const MAILBOX_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const MAILBOX_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const ADDRESS = 'ekonomi@foretaget.example'
 const CONFIG = { baseUrl: 'https://connect.example.se', key: 'gnubok_ck_secret' }
+const COPIES_ORIGIN = 'https://copies.example.supabase.co'
 const LEASE = '2026-12-16T12:06:00.000Z'
 
 function mailbox(id: string = MAILBOX_A, over: Partial<ReadableMailbox> = {}): ReadableMailbox {
@@ -98,7 +101,7 @@ function message(id: string, subject: string | null, content = `eml of ${id}`, o
     receivedAt: '2026-12-15T08:30:00Z',
     size: bytes.byteLength,
     sha256: createHash('sha256').update(bytes).digest('hex'),
-    downloadUrl: `https://connect.example.se/copies/${id}?sig=s`,
+    downloadUrl: `${COPIES_ORIGIN}/storage/v1/object/sign/mail-copies/${id}.eml?token=s`,
     downloadExpiresAt: '2026-12-16T12:15:00Z',
     envelope: {
       from: 'Leverantören AB <faktura@leverantoren.example>',
@@ -149,7 +152,7 @@ function fakeConnect(steps: Step[], ackStatus = 200) {
 /** The copies behind each message's link; a message missing here downloads as its own content. */
 function fakeDownload(overrides: Record<string, string> = {}) {
   return vi.fn(async (url: string) => {
-    const id = /copies\/([^?]+)/.exec(url)![1]
+    const id = /mail-copies\/([^?.]+)/.exec(url)![1]
     return new Response(overrides[id] ?? `eml of ${id}`, { status: 200 })
   })
 }
@@ -177,6 +180,7 @@ function setup(boxes: ReadableMailbox[], steps: Step[], opts: { download?: Retur
       {
         now: () => NOW,
         connect: { config: CONFIG, fetch: connect.fetch as unknown as typeof fetch },
+        mailCopiesOrigin: COPIES_ORIGIN,
         fetch: download as unknown as typeof fetch,
         accessToken,
       },
@@ -320,7 +324,7 @@ describe('a read', () => {
     const summary = await go()
     expect(handledMessageIds).toHaveBeenCalledTimes(1)
     expect(download).toHaveBeenCalledTimes(1)
-    expect(download.mock.calls[0][0]).toContain('/copies/m2')
+    expect(download.mock.calls[0][0]).toContain('/mail-copies/m2.eml')
     expect(fileMail.mock.calls.map((c) => c[1].dedupeKey)).toEqual(['m2'])
     expect(connect.acknowledged).toEqual([['m1', 'm2']])
     expect(summary).toMatchObject({ alreadyHandled: 1, filed: 1 })
@@ -359,7 +363,7 @@ describe('download', () => {
     expect(saveReadPosition).not.toHaveBeenCalled()
   })
 
-  it('never fetches a link off Connect\'s origin: the run stops there, the cursor holds and no attempt is counted', async () => {
+  it('never fetches a link off the mail copies\' storage origin: the run stops there, the cursor holds and no attempt is counted', async () => {
     const m1 = message('m1', 'Faktura 1', undefined, { downloadUrl: 'https://elsewhere.example.net/copies/m1?sig=s' })
     const { download, connect, go } = setup(
       [mailbox(MAILBOX_A, { failures: { m1: 1 } }), mailbox(MAILBOX_B)],
@@ -374,6 +378,20 @@ describe('download', () => {
     ])
     expect(summary.stopped).toBe(READER_CODES.downloadOrigin)
     expect(connect.messages).toHaveLength(1)
+  })
+
+  it('accepts a copy link only on the configured storage origin and the mail-copies signed path', () => {
+    const ok = `${COPIES_ORIGIN}/storage/v1/object/sign/mail-copies/m1.eml?token=s`
+    expect(isMailCopyLink(ok, COPIES_ORIGIN)).toBe(true)
+    expect(isMailCopyLink(ok, null)).toBe(false)
+    expect(isMailCopyLink(`${COPIES_ORIGIN}/storage/v1/object/sign/other-bucket/m1.eml?token=s`, COPIES_ORIGIN)).toBe(false)
+    expect(isMailCopyLink(`${COPIES_ORIGIN}/storage/v1/object/public/mail-copies/m1.eml`, COPIES_ORIGIN)).toBe(false)
+    expect(isMailCopyLink('https://u:p@copies.example.supabase.co/storage/v1/object/sign/mail-copies/m1.eml', COPIES_ORIGIN)).toBe(false)
+    expect(isMailCopyLink('https://evil.example.net/storage/v1/object/sign/mail-copies/m1.eml', COPIES_ORIGIN)).toBe(false)
+    expect(mailCopiesOrigin('https://copies.example.supabase.co/some/path')).toBe(COPIES_ORIGIN)
+    expect(mailCopiesOrigin('http://copies.example.supabase.co')).toBeNull()
+    expect(mailCopiesOrigin('')).toBeNull()
+    expect(mailCopiesOrigin(undefined)).toBeNull()
   })
 })
 
