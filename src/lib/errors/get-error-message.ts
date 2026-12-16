@@ -874,8 +874,10 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // issued on a date no fiscal year covers (it names the date), a
       // finance lease the register refuses (it names the lease or the
       // account), and a giro payment Nordea takes from another account (it
-      // names that account), and the kontantmetoden cut-off the year-end
-      // check prepares (it names the invoices or the filed VAT periods).
+      // names that account), the kontantmetoden cut-off the year-end
+      // check prepares (it names the invoices or the filed VAT periods), and
+      // an attest policy whose project has no förattestant left (it names the
+      // project).
       if (
         locale === 'en' &&
         (FINANCE_LEASE_NAMED_REFUSALS.has(structured.code as string) ||
@@ -887,6 +889,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'INVOICE_BOOK_NO_FISCAL_PERIOD' ||
           structured.code === 'PEPPOL_FISCAL_PERIOD_MISSING' ||
           structured.code === 'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED' ||
+          structured.code === 'ATTEST_PROJECT_NO_PRE_ATTESTER' ||
           structured.code === 'FORBIDDEN') &&
         typeof structured.message_en === 'string' &&
         structured.message_en.trim()
