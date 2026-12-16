@@ -11,6 +11,13 @@ vi.mock('@/lib/company/skattekonto-in-books', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/company/skattekonto-in-books')>()),
   readSkattekontoInBooksOrDefault: async () => inBooks.value,
 }))
+// The unbooked bank payments to Skatteverket: none unless a test sets them
+// (the read itself is tested in lib/payments/orders/__tests__).
+const bankPayments = vi.hoisted(() => ({ rows: [] as unknown[] }))
+vi.mock('@/lib/payments/orders/skattekonto-underway', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/payments/orders/skattekonto-underway')>()),
+  readSkattekontoBankPayments: async () => bankPayments.rows,
+}))
 vi.mock('@/lib/bank-feed/switch-campaign', () => ({
   switchStateFor: (...args: unknown[]) => switchStateMock(...args),
 }))
@@ -1465,6 +1472,21 @@ describe('listSkattekontoPaymentDue', () => {
     enqueue({ data: [] })
     enqueue({ data: null })
     await expect(countSkattekontoPaymentDue(supabase, COMPANY, TODAY)).resolves.toBe(0)
+  })
+
+  it('takes a payment to Skatteverket made outside the app, an unbooked bank row, as on its way', async () => {
+    enqueue({ data: [] }) // no upcoming charge
+    enqueue({ data: { value: { saldo: { saldoSkatteverket: -12345 }, fetchedAt: Date.parse('2026-09-06T06:00:00Z') } } })
+    enqueue({ data: [] }) // no payment orders
+    enqueue({ data: [] }) // no deposit booked yet
+    bankPayments.rows = [
+      { date: '2026-09-07', amount: -12345, merchant_name: null, original_description: 'OCR 1234567890', description: 'OCR 1234567890', counterparty_account: '5050-1055' },
+    ]
+    try {
+      await expect(listSkattekontoPaymentDue(supabase, COMPANY, TODAY)).resolves.toBeNull()
+    } finally {
+      bankPayments.rows = []
+    }
   })
 
   it('subtracts bank payments to the skattekonto on their way, and executed ones the saldo cannot show yet', async () => {

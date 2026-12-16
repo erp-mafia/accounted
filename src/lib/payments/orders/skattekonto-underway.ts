@@ -6,8 +6,10 @@
  * shortfall line in the browser, and the two must never disagree.
  */
 import { roundOre, sumOre } from '@/lib/money'
-import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { addDaysIso, daysBetweenIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { executionDateFor } from '@/lib/payments/bank-days'
+import { isSkatteverketPayment } from '@/lib/bookkeeping/skatteverket-payment'
+import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { isKeptInStoppedSigning, isSignableAgain, SIGNING_FINISHED_BATCH_STATUSES, UNANSWERED_SIGNING_MINUTES } from './status'
 
 /**
@@ -218,4 +220,80 @@ export function skattekontoPaymentsCovering(
  */
 export function skattekontoDuplicateRank(payment: { pays: boolean; status?: string }): number {
   return !payment.pays ? 2 : payment.status === 'executed' ? 1 : 0
+}
+
+/** An unbooked bank row the company may have paid Skatteverket with (readSkattekontoBankPayments). */
+export interface SkattekontoBankPaymentRow {
+  date: string
+  amount: number | string
+  merchant_name: string | null
+  original_description: string | null
+  description: string | null
+  counterparty_account: string | null
+}
+
+/** Days between an executed order's bank day and its own bank row's date that still make them one payment. */
+const ORDER_ROW_DAYS = 3
+
+/**
+ * The unbooked bank rows of the last SKATTEKONTO_CREDIT_WINDOW_DAYS days that take money out
+ * (public.open_bank_rows, lib/transactions/unbooked.ts). skattekontoBankPaymentCovers keeps the
+ * ones that pay Skatteverket. Throws on a failed read.
+ */
+export async function readSkattekontoBankPayments(
+  supabase: SupabaseDataClient,
+  companyId: string,
+  today: string,
+): Promise<SkattekontoBankPaymentRow[]> {
+  const { data, error } = await supabase
+    .from('open_bank_rows')
+    .select('date, amount, merchant_name, original_description, description, counterparty_account')
+    .eq('company_id', companyId)
+    .lt('amount', 0)
+    .gte('date', addDaysIso(today, -SKATTEKONTO_CREDIT_WINDOW_DAYS))
+    .lte('date', today)
+    .order('date', { ascending: true })
+    .limit(500)
+  if (error) throw new Error(`skattekonto bank payments: ${error.message}`)
+  return (data ?? []) as SkattekontoBankPaymentRow[]
+}
+
+/**
+ * A payment to Skatteverket made outside the app (the bank's own app, a payment file) shows
+ * only as a bank row nobody has booked yet. It is on its way to the skattekonto as surely as an
+ * executed order: each such row (isSkatteverketPayment) becomes an executed cover dated on its
+ * bank day, which skattekontoPaymentsCovering counts until Skatteverket's saldo holds its
+ * deposit. A row that is an executed order's own bank row (same amount, within ORDER_ROW_DAYS of
+ * its bank day) is that order already and adds nothing.
+ */
+export function skattekontoBankPaymentCovers(
+  rows: readonly SkattekontoBankPaymentRow[],
+  orders: readonly SkattekontoPaymentOrderCover[],
+): SkattekontoPaymentOrderCover[] {
+  const executed = orders
+    .filter((o) => o.status === 'executed' && o.executed_at)
+    .map((o) => ({ day: todayIsoStockholm(new Date(Date.parse(o.executed_at!))), amount: roundOre(Number(o.amount)), used: false }))
+  const covers: SkattekontoPaymentOrderCover[] = []
+  for (const row of [...rows].sort((a, b) => a.date.localeCompare(b.date))) {
+    const amount = Number(row.amount)
+    if (!(amount < 0)) continue
+    if (!isSkatteverketPayment({ ...row, amount, description: row.description ?? '' })) continue
+    const paid = roundOre(-amount)
+    const own = executed.find((o) => !o.used && o.amount === paid && Math.abs(daysBetweenIso(o.day, row.date)) <= ORDER_ROW_DAYS)
+    if (own) {
+      own.used = true
+      continue
+    }
+    covers.push({
+      amount: paid,
+      status: 'executed',
+      requested_execution_date: row.date,
+      executed_at: `${row.date}T12:00:00Z`,
+      provider_payment_id: null,
+      outcome_unknown_at: null,
+      batch_id: null,
+      signing: null,
+    })
+  }
+  return covers
 }

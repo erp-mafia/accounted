@@ -55,7 +55,14 @@ import {
 import { ArrowPathIcon, Square2StackIcon } from '@/components/icons'
 import { useCapability, useCompany } from '@/contexts/CompanyContext'
 import { createClient } from '@/lib/supabase/client'
-import { SKATTEKONTO_PAYMENT_COVER_STATUSES, skattekontoPaymentsCovering, type SkattekontoPaymentOrderCover } from '@/lib/payments/orders/skattekonto-underway'
+import {
+  readSkattekontoBankPayments,
+  SKATTEKONTO_PAYMENT_COVER_STATUSES,
+  skattekontoBankPaymentCovers,
+  skattekontoPaymentsCovering,
+  type SkattekontoBankPaymentRow,
+  type SkattekontoPaymentOrderCover,
+} from '@/lib/payments/orders/skattekonto-underway'
 import { roundOre } from '@/lib/money'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import type {
@@ -160,7 +167,13 @@ export default function SkattekontoPage() {
   useEffect(() => {
     if (!companyId) return
     let cancelled = false
-    createClient()
+    const supabase = createClient()
+    // A payment to Skatteverket made outside the app counts while its bank row
+    // is unbooked (skattekontoBankPaymentCovers); a failed read of those adds none.
+    const bankPayments = readSkattekontoBankPayments(supabase, companyId, todayIsoStockholm()).catch(
+      (): SkattekontoBankPaymentRow[] => [],
+    )
+    void supabase
       .from('payment_orders')
       .select(
         'amount, status, requested_execution_date, executed_at, provider_payment_id, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)',
@@ -168,9 +181,12 @@ export default function SkattekontoPage() {
       .eq('company_id', companyId)
       .eq('purpose', 'skattekonto')
       .in('status', [...SKATTEKONTO_PAYMENT_COVER_STATUSES])
-      .then(({ data, error }) => {
+      .then(async ({ data, error }) => {
         if (cancelled || error) return
-        setSkattekontoOrders((data ?? []) as SkattekontoPaymentOrderCover[])
+        const placed = (data ?? []) as SkattekontoPaymentOrderCover[]
+        const rows = await bankPayments
+        if (cancelled) return
+        setSkattekontoOrders([...placed, ...skattekontoBankPaymentCovers(rows, placed)])
         setSkattekontoOrdersRead(true)
       })
     return () => {

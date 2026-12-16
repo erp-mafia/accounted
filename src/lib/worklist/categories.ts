@@ -53,9 +53,12 @@ import { switchStateFor } from '@/lib/bank-feed/switch-campaign'
 import { paymentsAdmitted } from '@/lib/payments/orders/pilot'
 import {
   mayAwaitSkattekontoCredit,
+  readSkattekontoBankPayments,
   SKATTEKONTO_CREDIT_WINDOW_DAYS,
   SKATTEKONTO_PAYMENT_COVER_STATUSES,
+  skattekontoBankPaymentCovers,
   skattekontoPaymentsCovering,
+  type SkattekontoBankPaymentRow,
   type SkattekontoCredit,
   type SkattekontoPaymentOrderCover,
 } from '@/lib/payments/orders/skattekonto-underway'
@@ -1856,7 +1859,17 @@ async function skattekontoPaymentsUnderway(
     logAndZero('skattekonto_payment_due', companyId, error)
     return 0
   }
-  const orders = (data ?? []) as SkattekontoPaymentOrderCover[]
+  const placed = (data ?? []) as SkattekontoPaymentOrderCover[]
+  // A payment to Skatteverket made outside the app is on its way too while its
+  // bank row is unbooked (skattekontoBankPaymentCovers). A failed read adds
+  // none: the row then keeps asking, as for a failed order read.
+  let bankPayments: SkattekontoBankPaymentRow[] = []
+  try {
+    bankPayments = await readSkattekontoBankPayments(supabase, companyId, today)
+  } catch (err) {
+    logAndZero('skattekonto_payment_due', companyId, err)
+  }
+  const orders = [...placed, ...skattekontoBankPaymentCovers(bankPayments, placed)]
   const nowMs = Date.now()
   // The deposits Skatteverket booked lately, read only when an executed
   // payment may still be missing from the saldo: it covers until its own
