@@ -96,6 +96,20 @@ describe('POST /api/import/bank-file/parse (skattekonto redirect)', () => {
     expect(body.error.code).toBe('BANK_FILE_SKATTEKONTO_DETECTED')
   })
 
+  it('returns 400, not 500, when the body is not readable multipart', async () => {
+    const response = await POST(
+      new Request('http://localhost:3000/api/import/bank-file/parse', {
+        method: 'POST',
+        headers: { 'content-type': 'multipart/form-data' },
+        body: 'not a form',
+      }),
+      emptyParams,
+    )
+    const body = await response.json()
+    expect(response.status).toBe(400)
+    expect(body.error.code).toBe('REQUEST_FORM_UNREADABLE')
+  })
+
   it('honors an explicit format override as the escape hatch', async () => {
     enqueue({ data: null }) // no prior bank_file_imports row
     const response = await POST(

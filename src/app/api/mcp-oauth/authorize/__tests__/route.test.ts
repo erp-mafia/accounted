@@ -1260,6 +1260,21 @@ describe('role cap on consent', () => {
     expect(location.searchParams.get('code')).toBeNull()
     expect(mocks.createAuthCode).not.toHaveBeenCalled()
   })
+
+  it('POST answers 400, not 500, and mints no code when the consent form cannot be read', async () => {
+    mocks.createClient.mockResolvedValue(buildSupabase({ id: 'user-1' }))
+    const response = await POST(
+      new Request(buildAuthorizeUrl(params), {
+        method: 'POST',
+        headers: { 'content-type': 'multipart/form-data' },
+        body: 'consent=allow',
+      }),
+    )
+    expect(response.status).toBe(400)
+    expect(response.headers.get('location')).toBeNull()
+    expect((await response.json()).error.code).toBe('REQUEST_FORM_UNREADABLE')
+    expect(mocks.createAuthCode).not.toHaveBeenCalled()
+  })
 })
 
 describe('Copilot Studio connectors', () => {

@@ -74,6 +74,17 @@ describe('POST /api/import/sie/append-plan', () => {
     expect((await response.json()).error.code).toBe('SIE_PARSE_NO_FILE')
   })
 
+  it('returns 400, not 500, when the body is not readable multipart', async () => {
+    const response = await POST(new Request('http://localhost:3000/api/import/sie/append-plan', {
+      method: 'POST',
+      headers: { 'content-type': 'multipart/form-data' },
+      body: 'not a form',
+    }), emptyParams)
+    expect(response.status).toBe(400)
+    expect((await response.json()).error.code).toBe('REQUEST_FORM_UNREADABLE')
+    expect(planSIEAppend).not.toHaveBeenCalled()
+  })
+
   it('returns 400 for a series map that is not text to text', async () => {
     const response = await POST(request({ file: new File([SIE], 'append.se'), options: JSON.stringify({ seriesMap: { K: '' } }) }),
       emptyParams)

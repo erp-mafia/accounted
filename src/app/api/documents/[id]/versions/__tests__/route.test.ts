@@ -151,6 +151,19 @@ describe('POST /api/documents/[id]/versions', () => {
     expect(body.error).toBe('No file provided')
   })
 
+  it('returns 400, not 500, when the body is not readable multipart', async () => {
+    const unreadable = new Request('http://localhost/api/documents/x/versions', {
+      method: 'POST',
+      headers: { 'content-type': 'multipart/form-data' },
+      body: 'not a form',
+    })
+    const res = await POST(unreadable, createMockRouteParams({ id: DOC_1 }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('REQUEST_FORM_UNREADABLE')
+    expect(mockCreateNewVersion).not.toHaveBeenCalled()
+  })
+
   it('creates a new version on the happy path', async () => {
     mockCreateNewVersion.mockResolvedValue({ id: 'doc-2', version: 2 })
     const res = await POST(makeReq(), createMockRouteParams({ id: DOC_1 }))

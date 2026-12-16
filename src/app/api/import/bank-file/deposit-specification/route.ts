@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
+import { readFormOr400 } from '@/lib/api/read-form'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { decodeFileContent } from '@/lib/import/shared/encoding'
 import { attachDepositSpecificationFile } from '@/lib/import/deposit-specification'
@@ -28,7 +29,9 @@ export const maxDuration = 300
 export const POST = withRouteContext(
   'bank_file.deposit_specification',
   async (request, { supabase, companyId, user, log, requestId }) => {
-    const formData = await request.formData()
+    const read = await readFormOr400(request, log, requestId)
+    if (!read.ok) return read.response
+    const formData = read.form
     const file = formData.get('file')
     const apply = formData.get('apply') === 'true'
 

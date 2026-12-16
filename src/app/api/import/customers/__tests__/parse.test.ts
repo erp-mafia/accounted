@@ -64,6 +64,20 @@ describe('POST /api/import/customers/parse', () => {
     expect(status).toBe(400)
   })
 
+  it('returns 400, not 500, when the body is not readable multipart', async () => {
+    const request = new Request('http://localhost/api/import/customers/parse', {
+      method: 'POST',
+      headers: { 'content-type': 'multipart/form-data' },
+      body: 'not a form',
+    })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await POST(request, { params: Promise.resolve({}) }),
+    )
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('REQUEST_FORM_UNREADABLE')
+    expect(mockFetchAllRows).not.toHaveBeenCalled()
+  })
+
   it('refuses a workbook the reader cannot open with what to do, not a 500', async () => {
     const cut = new Uint8Array(streamedXlsx({ rows: [['Namn'], ['Acme AB']] })).slice(0, 600)
     const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; message_en: string } }>(

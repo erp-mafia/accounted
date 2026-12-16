@@ -132,6 +132,20 @@ describe('POST /api/byra/brand/logo', () => {
     expect(res.status).toBe(400)
   })
 
+  it('returns 400, not 500, when the body is not readable multipart', async () => {
+    authed()
+    ownerMembership()
+    const res = await POST(
+      new Request('http://localhost/api/byra/brand/logo', {
+        method: 'POST',
+        headers: { 'content-type': 'multipart/form-data' },
+        body: 'not a form',
+      }),
+    )
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.code).toBe('REQUEST_FORM_UNREADABLE')
+  })
+
   it('returns 400 for a disallowed file type', async () => {
     authed()
     ownerMembership()

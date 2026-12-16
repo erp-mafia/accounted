@@ -3,6 +3,7 @@ import { detectEncoding, decodeBuffer, parseSIEFile } from '@/lib/import/sie-par
 import { suggestSIEMappings } from '@/lib/import/sie-preview-mappings'
 import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
 import { withRouteContext } from '@/lib/api/with-route-context'
+import { readFormOr400 } from '@/lib/api/read-form'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { SIEJobMappingsSchema, SIEJobOptionsSchema } from '@/lib/api/schemas'
 import { resolveSIEFiscalYear, SIEIntakeNotFoundError, SIEJobValidationError } from '@/lib/import/sie-jobs'
@@ -30,7 +31,9 @@ const AppendPlanOptionsSchema = SIEJobOptionsSchema.pick({
 export const POST = withRouteContext('sie_import.append_plan', async (request, ctx) => {
   const { supabase, companyId, log, requestId } = ctx
   try {
-    const form = await request.formData()
+    const read = await readFormOr400(request, log, requestId)
+    if (!read.ok) return read.response
+    const form = read.form
     const file = await readSIERequestFile(form, supabase, companyId)
     if (!(file instanceof File)) return errorResponseFromCode('SIE_PARSE_NO_FILE', log, { requestId })
     if (!hasSIEFileExtension(file.name)) return errorResponseFromCode('SIE_PARSE_INVALID_TYPE', log, { requestId })

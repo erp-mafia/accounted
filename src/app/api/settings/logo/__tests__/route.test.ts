@@ -129,6 +129,21 @@ describe('POST /api/settings/logo', () => {
     expect(status).toBe(400)
   })
 
+  it('returns 400, not 500, when the body is not readable multipart', async () => {
+    const response = await POST(
+      new Request('http://localhost/api/settings/logo', {
+        method: 'POST',
+        headers: { 'content-type': 'multipart/form-data' },
+        body: 'not a form',
+      }),
+      params,
+    )
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('REQUEST_FORM_UNREADABLE')
+  })
+
   it('returns 400 for an unsupported file type', async () => {
     const response = await POST(makeFormRequest(new Uint8Array(3), 'application/pdf', 'logo.pdf'), params)
     const { status } = await parseJsonResponse(response)

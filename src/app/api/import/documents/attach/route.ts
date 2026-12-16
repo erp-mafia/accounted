@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
+import { readFormOr400 } from '@/lib/api/read-form'
 import { computeSHA256, uploadDocument, validateDocumentFile } from '@/lib/core/documents/document-service'
 import { readUploadedFile } from '@/lib/core/documents/staged-upload'
 import {
@@ -70,7 +71,9 @@ export const POST = withRouteContext(
   async (request, ctx) => {
     const { user, supabase, companyId, log, requestId } = ctx
 
-    const formData = await request.formData()
+    const read = await readFormOr400(request, log, requestId)
+    if (!read.ok) return read.response
+    const formData = read.form
     const uploaded = await readUploadedFile(formData, companyId, user.id)
     if (!uploaded.ok) {
       return errorResponseFromCode(uploaded.code, log, { requestId })

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
+import { readFormOr400 } from '@/lib/api/read-form'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { decodeFileContent } from '@/lib/import/shared/encoding'
@@ -34,7 +35,9 @@ const DecisionsSchema = z.record(z.string().regex(/^\d{1,16}$/), z.enum(['approv
 export const POST = withRouteContext(
   'autogiro.report.import',
   async (request, { supabase, companyId, user, log, requestId }) => {
-    const formData = await request.formData()
+    const read = await readFormOr400(request, log, requestId)
+    if (!read.ok) return read.response
+    const formData = read.form
     const file = formData.get('file')
     const apply = formData.get('apply') === 'true'
     if (!(file instanceof File)) return errorResponseFromCode('BANK_FILE_NO_FILE', log, { requestId })

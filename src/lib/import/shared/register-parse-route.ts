@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { withRouteContext } from '@/lib/api/with-route-context'
+import { readFormOr400 } from '@/lib/api/read-form'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { UnreadableWorkbookError } from './workbook-reader'
@@ -79,7 +80,9 @@ export function registerParseRoute<TColumns, TRow, TAnnotated>(
   return withRouteContext(config.operation, async (request, ctx) => {
     const { supabase, companyId, log, requestId } = ctx
 
-    const formData = await request.formData()
+    const read = await readFormOr400(request, log, requestId)
+    if (!read.ok) return read.response
+    const formData = read.form
     const file = formData.get('file') as File | null
     const columnOverridesRaw = formData.get('column_overrides') as string | null
 

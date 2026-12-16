@@ -138,6 +138,15 @@ const GENERIC: Record<string, StructuredErrorEntry> = {
     message_sv: 'Några uppgifter stämmer inte. Kontrollera fälten och försök igen.',
     message_en: 'Validation error.',
   },
+  // A body that request.formData() cannot read: a multipart body with no
+  // boundary, one cut off before its end, or no form at all. Answered by
+  // lib/api/read-form.ts, never a 500.
+  REQUEST_FORM_UNREADABLE: {
+    httpStatus: 400,
+    message_sv: 'Det som skickades kunde inte läsas, till exempel för att uppladdningen avbröts. Försök igen.',
+    message_en:
+      'The request body could not be read as a form. Send it as complete multipart/form-data (or application/x-www-form-urlencoded) and try again.',
+  },
   // A typed handle (lib/handles: je_..., inv_...) sent in a field or path
   // parameter that takes another kind of record. Refused at the door, before
   // any lookup, so a mixed-up id never reaches a query as the wrong row.
