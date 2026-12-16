@@ -65,7 +65,7 @@ export async function getCompanyNotices(
       detectVoucherFilesMissing(supabase, companyId, userId),
       detectBackupFailing(supabase, companyId),
       detectExpiringBankConnections(supabase, companyId, now),
-      detectSkvUnexplained(supabase, companyId),
+      detectSkvUnexplained(supabase, companyId, now),
       detectOtherAccountHint(supabase, companyId, userId),
     ]),
     fetchDismissedIds(supabase, companyId, userId),

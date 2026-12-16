@@ -25,8 +25,8 @@ import {
 import { resolveLedgerSettlements, type LedgerSettlementMember } from './ledger-settlement-store'
 import {
   AWAITING_EXTERNAL_DAYS,
+  isOutsideTruthStale,
   SKATTEKONTO_ACCOUNT_KEY,
-  STALE_AFTER_DAYS,
   type BridgeLine,
   type ReconciliationItem,
   type ReconciliationProposal,
@@ -710,7 +710,7 @@ export async function getSkattekontoReconciliationStatus(
 
   const cutoffDate = snapshot ? toIsoDate(snapshot.fetchedAt) : today
   const asOf = snapshot ? snapshot.fetchedAt.toISOString() : new Date(today + 'T00:00:00Z').toISOString()
-  const stale = !snapshot || daysBetweenIso(cutoffDate, today) > STALE_AFTER_DAYS
+  const stale = isOutsideTruthStale(snapshot ? asOf : null, today)
 
   // The IB floor (see the function doc). When it cannot be read the balances
   // are not computed at all: an unfloored sum may count prior years twice.

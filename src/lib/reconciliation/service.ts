@@ -1,15 +1,15 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
-import { daysBetweenIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getReconciliationStatus as getBankReconciliationStatus } from './bank-reconciliation'
 import { checkBankBalance } from './bank-balance-check'
 import { getSkattekontoReconciliationStatus } from './skattekonto-reconciliation'
 import {
   bankAccountKey,
+  isOutsideTruthStale,
   parseAccountKey,
   SKATTEKONTO_ACCOUNT_KEY,
-  STALE_AFTER_DAYS,
   type BridgeLine,
   type ReconciliationAccount,
   type ReconciliationStatus,
@@ -204,7 +204,7 @@ async function bankStatus(
     ),
     syncedAtRead ?? latestBankSyncAt(supabase, companyId, account, connectionSyncedAt),
   ])
-  const stale = !syncedAt || daysBetweenIso(syncedAt.slice(0, 10), today) > STALE_AFTER_DAYS
+  const stale = isOutsideTruthStale(syncedAt, today)
   // The bank-reported (booked) balance, mirrored from the last PSD2 balance
   // refresh. Point-in-time and dated by balance_updated_at, NOT by any
   // through-date a caller asks for. It therefore lives ONLY in the bank block
@@ -373,7 +373,7 @@ export async function listReconciliationAccounts(
       } catch {
         syncedAt = null
       }
-      const stale = !syncedAt || daysBetweenIso(syncedAt.slice(0, 10), today) > STALE_AFTER_DAYS
+      const stale = isOutsideTruthStale(syncedAt, today)
       return {
         account_key: bankAccountKey(a.id),
         kind: 'bank',
