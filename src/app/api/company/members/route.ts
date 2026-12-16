@@ -57,7 +57,7 @@ export const GET = withRouteContext('company_members.list', async (_request, ctx
   // Fetch pending company invitations
   const { data: invitations } = await serviceClient
     .from('company_invitations')
-    .select('id, email, role, status, expires_at, created_at')
+    .select('id, email, role, status, expires_at, created_at, invitee_asked_for_link_at')
     .eq('company_id', companyId)
     .eq('status', 'pending')
     .order('created_at', { ascending: false })

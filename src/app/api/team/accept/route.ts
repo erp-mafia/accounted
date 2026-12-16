@@ -2,6 +2,7 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { NextResponse, type NextRequest } from 'next/server'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { hashInviteToken } from '@/lib/auth/invite-tokens'
+import { canInviteeAskForNewLink } from '@/lib/auth/invite-ttl'
 import {
   acceptPendingTeamInviteByToken,
   redeemCompanyInvitation,
@@ -91,7 +92,9 @@ async function answerSettledInvite(
  * personal teams are uninvitable, so a token pointing at one is invalid.
  * No auth required: this is a public endpoint. An invitation that is no
  * longer pending is answered by answerSettledInvite: 410 with a `reason`, or
- * 200 `alreadyMember` for the signed-in person who already joined.
+ * 200 `alreadyMember` for the signed-in person who already joined. A pending
+ * one whose link ran out answers `expired` with `canAskForNewLink`: whether
+ * the page offers POST /api/team/accept/new-link.
  */
 export async function GET(request: NextRequest) {
   const response = await describeInvitation(request)
@@ -147,6 +150,7 @@ async function describeInvitation(request: NextRequest): Promise<NextResponse> {
         companyName,
         email: companyInvite.email,
         expired,
+        canAskForNewLink: canInviteeAskForNewLink(companyInvite),
         alreadyHasAccount,
         preparedProfile,
       },
@@ -194,6 +198,7 @@ async function describeInvitation(request: NextRequest): Promise<NextResponse> {
       teamName,
       email: teamInvite.email,
       expired,
+      canAskForNewLink: canInviteeAskForNewLink(teamInvite),
       alreadyHasAccount,
     },
   })

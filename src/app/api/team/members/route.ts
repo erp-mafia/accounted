@@ -140,11 +140,12 @@ export async function GET(request: NextRequest) {
     created_at: string
     expires_at: string
     company_ids: string[] | null
+    invitee_asked_for_link_at: string | null
   }[] = []
   if (canInvite) {
     const { data: inviteRows } = await serviceClient
       .from('team_invitations')
-      .select('id, email, role, status, created_at, expires_at, company_ids')
+      .select('id, email, role, status, created_at, expires_at, company_ids, invitee_asked_for_link_at')
       .eq('team_id', teamId)
       .eq('status', 'pending')
       .order('created_at', { ascending: true })

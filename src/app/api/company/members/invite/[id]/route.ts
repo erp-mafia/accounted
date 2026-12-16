@@ -1,10 +1,9 @@
 import { createServiceClient } from '@/lib/supabase/server'
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
-import { generateInviteToken, getInviteExpiry } from '@/lib/auth/invite-tokens'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { getMultiUserState } from '@/lib/entitlements/multi-user'
-import { sendCompanyInviteMail } from '@/lib/email/send-company-invite'
+import { reissueInvitation } from '@/lib/company/reissue-invitation'
 import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { validateBody } from '@/lib/api/validate'
 import { CompanyRoleChangeSchema } from '@/lib/company/member-roles'
@@ -62,8 +61,9 @@ async function loadInviteForManagement(
  * only be replaced by revoking it and inviting the same person again).
  *
  * Same gates as DELETE. Only pending invitations can be re-sent; an expired
- * pending one is revived. The token and expiry are re-issued in place, which
- * also invalidates any previously mailed link. A company whose multi-user
+ * pending one is revived. The token and expiry are re-issued in place
+ * (lib/company/reissue-invitation.ts, shared with the invited person's own
+ * request for a new link), which also invalidates any previously mailed link. A company whose multi-user
  * seat is frozen cannot re-send either: reviving an invitation is inviting
  * again, and POST /api/company/members/invite refuses that in the same state.
  * The response mirrors that route so the client gets a fresh shareable
@@ -110,33 +110,24 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // a new one.
     const appOrigin = await resolveRequestAppOrigin(request)
 
-    const { token, hash } = generateInviteToken()
-    const expiresAt = getInviteExpiry()
-
-    const { error: updateError } = await serviceClient
-      .from('company_invitations')
-      .update({
-        token_hash: hash,
-        invited_by: user.id,
-        expires_at: expiresAt.toISOString(),
-      })
-      .eq('id', invitation.id)
-      .eq('company_id', companyId)
-
-    if (updateError) {
-      log.error('invitation resend failed', toError(updateError))
+    const reissued = await reissueInvitation(
+      serviceClient,
+      {
+        kind: 'company',
+        id: invitation.id,
+        companyId,
+        companyName: company?.name,
+        email: invitation.email,
+        appOrigin,
+      },
+      { who: 'inviter', userId: user.id, email: user.email || '' },
+      log,
+    )
+    if (reissued.status === 'error') {
+      log.error('invitation resend failed', reissued.error)
       return NextResponse.json({ error: 'Kunde inte skicka om inbjudan.' }, { status: 500 })
     }
-
-    const { inviteUrl, emailSent } = await sendCompanyInviteMail({
-      companyId,
-      companyName: company?.name,
-      email: invitation.email,
-      inviterEmail: user.email || '',
-      token,
-      appOrigin,
-      log,
-    })
+    const { inviteUrl, emailSent, expiresAt } = reissued
 
     return NextResponse.json({
       data: {

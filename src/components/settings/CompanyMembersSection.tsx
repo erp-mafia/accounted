@@ -42,6 +42,8 @@ interface CompanyInvitation {
   status: string
   expires_at: string
   created_at: string
+  /** When the invited person last had a new link sent to themselves; null when only the inviter has sent it. */
+  invitee_asked_for_link_at: string | null
 }
 
 /**
@@ -515,6 +517,9 @@ export function CompanyMembersSection() {
               {isInviteExpired(inv.expires_at)
                 ? t('invitations_expired')
                 : t('invitations_expires', { date: formatDateLong(inv.expires_at) })}
+              {inv.invitee_asked_for_link_at && (
+                <> · {t('invitations_asked_for_link', { date: formatDateLong(inv.invitee_asked_for_link_at) })}</>
+              )}
             </span>
           </p>
           {roleCell({ id: inv.id, isInvite: true }, inv.role, inv.email, canInvite)}

@@ -10,8 +10,10 @@
  *
  * 24 hours, down from 7 days: an invitation link is an activation code, and
  * CASA 1.1.2 requires those to expire after a short period. An expired
- * invitation is not lost: the inviter re-sends it from the members list,
- * which issues a fresh link with a fresh expiry.
+ * invitation is not lost: the inviter re-sends it from the members list, or
+ * the invited person asks for a new link on the expired page
+ * (canInviteeAskForNewLink below). Both issue a fresh link with a fresh
+ * expiry of the same length.
  *
  * This file imports nothing on purpose. The invite page is a client
  * component, and invite-tokens.ts imports Node's `crypto`, which must stay
@@ -21,3 +23,26 @@ export const INVITE_TTL_HOURS = 24
 
 /** The same lifetime in seconds: what a cookie `max-age` takes. */
 export const INVITE_TTL_SECONDS = INVITE_TTL_HOURS * 60 * 60
+
+/**
+ * How long after its link ran out an invitation can still be renewed by the
+ * person it was sent to. After that only the inviter can send a new one.
+ */
+export const INVITEE_NEW_LINK_WINDOW_DAYS = 30
+
+/**
+ * Whether the invited person may ask for a new link: the invitation is still
+ * pending, its link has run out, and that was at most
+ * INVITEE_NEW_LINK_WINDOW_DAYS ago. GET /api/team/accept answers it for the
+ * invite page, and the door that mails the link
+ * (lib/company/invitee-new-link.ts) checks it again. An unreadable expiry is
+ * a no.
+ */
+export function canInviteeAskForNewLink(
+  invitation: { status: string; expires_at: string },
+  now: Date = new Date(),
+): boolean {
+  if (invitation.status !== 'pending') return false
+  const sinceExpiry = now.getTime() - new Date(invitation.expires_at).getTime()
+  return sinceExpiry > 0 && sinceExpiry <= INVITEE_NEW_LINK_WINDOW_DAYS * 24 * 60 * 60 * 1000
+}
