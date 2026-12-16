@@ -84,6 +84,7 @@ import {
   companyAttestsSupplierInvoices,
   isUnsettledSupplierInvoiceStatus,
 } from '@/lib/supplier-invoices/lifecycle'
+import { autoDebitBlock } from '@/lib/supplier-invoices/auto-debit'
 import { DetailPager } from '@/components/common/DetailPager'
 import { SupplierPaymentDialog } from '@/components/supplier-invoices/SupplierPaymentDialog'
 import { supplierInvoiceBankAppQr } from '@/lib/payments/bank-app-qr'
@@ -502,7 +503,9 @@ export default function SupplierInvoiceDetailPage() {
       if (!res.ok) {
         toast({ title: t('auto_debit_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
       }
-      await fetchInvoice()
+      // A refusal can mean a payment the page had not read yet: read both
+      // again, so the checkbox follows what the server found.
+      await Promise.all([fetchInvoice(), mutateLifecycle()])
     } catch (err) {
       toast({ title: t('auto_debit_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
     } finally {
@@ -942,14 +945,12 @@ export default function SupplierInvoiceDetailPage() {
     canMarkSupplierInvoiceBankEntered(invoice, companySettings?.accounting_method, attestPolicyOn) &&
     (canWrite || !!invoice.bank_entered_at)
   // "Dras automatiskt" (crm#1463): changeable while the invoice is unsettled
-  // and no payment file or bank payment covers it; shown when set.
+  // and the shared rule (auto-debit.ts: no credit note, no payment file or
+  // bank payment covering it) allows it; shown when set.
   const canSetAutoDebit =
     canWrite &&
-    !invoice.is_credit_note &&
-    !standaloneCredit &&
     isUnsettledSupplierInvoiceStatus(invoice.status) &&
-    !lifecycle?.batch &&
-    !lifecycle?.payment_order
+    autoDebitBlock(invoice, lifecycle) === null
   // Kreditera on the statuses the shared rule names (creditable-statuses.ts);
   // a company without an attest step has its registered invoice creditable
   // as it stands, as it is payable (payableSupplierInvoiceStatuses).

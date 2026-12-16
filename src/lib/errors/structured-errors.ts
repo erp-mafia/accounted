@@ -4915,6 +4915,22 @@ const SUPPLIER_INVOICE: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_correct_entry',
     },
   },
+  SI_AUTO_DEBIT_CREDIT_NOTE: {
+    httpStatus: 409,
+    message_sv: 'En kreditfaktura dras inte av leverantören och kan inte markeras som Dras automatiskt.',
+    message_en: 'A credit note is never debited by the supplier and cannot be marked auto_debit.',
+  },
+  SI_AUTO_DEBIT_PAYMENT_UNDER_WAY: {
+    httpStatus: 409,
+    message_sv:
+      'Fakturan ligger redan i en betalfil eller en betalning via banken. Markeras den som Dras automatiskt betalas den två gånger. Avbryt betalningen under Betalningar först, eller låt den betala fakturan.',
+    message_en:
+      'The invoice is already in a payment file or a bank payment. Marked auto_debit, it would be paid twice. Cancel that payment first, or let it pay the invoice.',
+    remediation: {
+      description:
+        'details.reason says what carries the invoice: bank_payment (details.payment_order_id) or payment_file (details.batch_id); race when a payment made in the same instant was refused without being named. Cancel that payment, then set auto_debit; or leave the mark off and let the payment settle the invoice. On a supplier (auto_debit on the supplier), its invoices that a payment carries are skipped; this answer comes only when payments are made in the same instant twice, and then the supplier is saved with the mark but some of its open invoices may not have taken it: set auto_debit on those one by one.',
+    },
+  },
   SI_APPROVE_UPDATE_FAILED: {
     httpStatus: 500,
     message_sv: 'Kunde inte godkänna leverantörsfakturan.',

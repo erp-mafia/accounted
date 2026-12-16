@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Supplier invoices: marking one as debited by the supplier (2026-12)
+
+- **New: \`auto_debit\` on \`PATCH /supplier-invoices/{id}\`** (2026-12-16). \`auto_debit: true\` marks an invoice the supplier takes itself (autogiro, a card or account debit; "Dras automatiskt" in the app): it leaves to-pay lists and payments and is settled when the debit is matched. **Before**, the field was accepted and ignored. A patch of \`auto_debit\` alone is taken on any unpaid invoice (registered, approved or overdue), as in the app; every other field stays registered-only. New refusals, \`409 SI_AUTO_DEBIT_CREDIT_NOTE\` on a credit note and \`409 SI_AUTO_DEBIT_PAYMENT_UNDER_WAY\` while a payment file or a bank payment carries the invoice (\`details.reason\` \`payment_file\` or \`bank_payment\`). Changing \`auto_debit\` needs \`suppliers:write\`: a \`suppliers:register\` key gets \`403 INSUFFICIENT_SCOPE\`. \`GET /supplier-invoices/{id}\` and the PATCH answer now carry \`auto_debit\`. The MCP tool \`gnubok_update_supplier_invoice\` takes \`auto_debit\` with the same rules. Additive; the API version date is unchanged.
+
 ### Skatteverket: status reads that answer what is known (2026-12)
 
 - **New: \`decided_read\` on \`GET /skatteverket/vat-declarations\`** (2026-12-16), optional. The read asks Skatteverket for the filing first and the beslut second. When the filing is on file and the beslut cannot be read, the answer is now \`200\` with the filing, \`decided: null\` and \`decided_read: "unavailable"\`, where it was an error: \`decided\` is then unknown, so read it again with \`state=decided\`. With nothing on file the whole read still fails. The MCP tool \`gnubok_vat_declaration_status\` answers the same way.

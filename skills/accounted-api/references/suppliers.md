@@ -1791,6 +1791,7 @@ Returns the full supplier-invoice record. Pass ?expand=supplier,items,payments t
 - A self-billing invoice (is_self_billed=true) is one the company issued in the supplier's name: supplier_invoice_number is the company's own series number and the document is GET .../self-billing-pdf.
 - registration_journal_entry_id and payment_journal_entry_id let you trace the SI to its bokföring rows; they are null when no JE has been posted (e.g. on a kontantmetoden SI before payment).
 - status does not say whether an invoice is attested (an attested invoice past its due date is overdue): read approved_at, which kontantmetoden companies leave null (no attest step there). bank_entered_at is set while a payment entered at the bank by hand has not landed; it clears itself when a payment is recorded on the invoice.
+- auto_debit true: the supplier takes the payment itself (autogiro, a card or account debit). The invoice is left out of to-pay lists and payments and is settled when the debit is matched to its bank or card row. Set it with PATCH.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -1842,6 +1843,7 @@ Response `200`:
     reversed_at: string | null,
     approved_at: string | null,
     bank_entered_at: string | null,
+    auto_debit: boolean,
     created_at: string,
     updated_at: string
   },
@@ -1887,13 +1889,14 @@ Example response `200`:
 **Update a registered supplier invoice.**
 `scope:suppliers:register · risk:low · idempotent · dry-run · reversible`
 
-Patches a supplier invoice with the supplied fields. Only allowed on `registered` status: once approved, paid, or credited, the record is effectively immutable from the API's perspective. Idempotent (mandatory Idempotency-Key). Dry-runnable.
+Patches a supplier invoice with the supplied fields. Only allowed on `registered` status: once approved, paid, or credited, the record is effectively immutable from the API's perspective. The one exception is a patch of auto_debit alone ("Dras automatiskt"), taken on any unpaid invoice (registered, approved or overdue), as in the app. Idempotent (mandatory Idempotency-Key). Dry-runnable.
 
-**Use when:** You need to adjust due_date, or attach a payment reference / notes to a registered SI before approval, or attach the underlag of an SI that has none (document_id, e.g. an inbox item's document). Use dry-run to confirm the merged state first.
-**Do not use for:** Editing line items (immutable: credit the SI and register a new one). Changing status (use action verbs). Approved/paid/credited SIs (returns 400 SI_NOT_DRAFT). invoice_date / supplier_invoice_number on an SI that already has a registration verifikat (returns 400 SI_EDIT_VERIFIKAT_LOCKED).
+**Use when:** You need to adjust due_date, or attach a payment reference / notes to a registered SI before approval, or attach the underlag of an SI that has none (document_id, e.g. an inbox item's document), or mark an unpaid SI as taken by the supplier itself by autogiro or an account or card debit (auto_debit: true), so it leaves to-pay lists and payments until the debit is matched. Use dry-run to confirm the merged state first.
+**Do not use for:** Editing line items (immutable: credit the SI and register a new one). Changing status (use action verbs). Approved/paid/credited SIs (returns 400 SI_NOT_DRAFT), except auto_debit alone on one that is registered, approved or overdue. invoice_date / supplier_invoice_number on an SI that already has a registration verifikat (returns 400 SI_EDIT_VERIFIKAT_LOCKED).
 
 **Pitfalls:**
-- Returns 400 SI_NOT_DRAFT when current status !== "registered".
+- Returns 400 SI_NOT_DRAFT when current status !== "registered", unless the patch is auto_debit alone. auto_debit alone on any status but registered, approved or overdue (partially paid, paid, credited, reversed) returns 400 SI_EDIT_INVALID_STATUS.
+- auto_debit: true is refused on a credit note (409 SI_AUTO_DEBIT_CREDIT_NOTE) and while a payment file or a bank payment carries the SI (409 SI_AUTO_DEBIT_PAYMENT_UNDER_WAY, details.reason payment_file or bank_payment): it would then be paid twice. Neither refusal applies to false or to the stored value. Changing auto_debit needs suppliers:write (403 INSUFFICIENT_SCOPE for a register-only key). auto_debit books nothing and records no payment.
 - invoice_date and supplier_invoice_number are on the posted registration verifikat (entry_date and description). Once registration_journal_entry_id is set, patching them returns 400 SI_EDIT_VERIFIKAT_LOCKED: correct the entry via a rättelse (accounted_correct_entry) or credit the SI and re-register. Resending the unchanged value is accepted.
 - Patching a field never re-posts the registration JE.
 - document_id attaches the underlag of an SI whose document_id is null (registered or moved in without its file): the document_id of an open inbox item. The inbox item leaves the inbox, and the document goes on the SI's verifikat once one is posted (at once in an open period). An SI that has a document answers 409 SI_UNDERLAG_ALREADY_ATTACHED (it is never replaced); a document on a verifikat, another SI or a bank row, a superseded version or one no open inbox item carries answers 409 SI_UNDERLAG_NOT_AVAILABLE with details.reason; an unknown id 404 SI_UNDERLAG_NOT_FOUND.
@@ -1970,6 +1973,7 @@ Response `200`:
     reversed_at: string | null,
     approved_at: string | null,
     bank_entered_at: string | null,
+    auto_debit: boolean,
     created_at: string,
     updated_at: string
   },

@@ -34,7 +34,9 @@ const STORED = {
   remaining_amount: 6250,
   registration_journal_entry_id: ENTRY_ID,
   document_id: null,
+  auto_debit: false,
   is_credit_note: false,
+  credited_invoice_id: null,
   is_self_billed: false,
   approved_at: '2026-09-04T08:00:00Z',
 }
@@ -95,9 +97,11 @@ describe('gnubok_update_supplier_invoice: registration', () => {
         'supplier_invoice_id', 'due_date', 'payment_reference', 'notes', 'delivery_date', 'invoice_date', 'supplier_invoice_number',
         // The missing underlag, attached afterwards: no journal write.
         'document_id',
+        // "Dras automatiskt", as the app's checkbox: no journal write either.
+        'auto_debit',
       ]),
     )
-    for (const forbidden of ['status', 'total', 'vat_amount', 'items', 'account_number', 'supplier_id', 'currency', 'auto_debit']) {
+    for (const forbidden of ['status', 'total', 'vat_amount', 'items', 'account_number', 'supplier_id', 'currency']) {
       expect(fields, forbidden).not.toContain(forbidden)
     }
   })
@@ -126,6 +130,7 @@ describe('gnubok_update_supplier_invoice: staging', () => {
     // No bare id, and nothing the rules read for themselves.
     expect(result.preview).not.toHaveProperty('id')
     expect(result.preview).not.toHaveProperty('is_self_billed')
+    expect(result.preview).not.toHaveProperty('credited_invoice_id')
 
     const insert = mock.findCall('pending_operations', 'insert')?.[0] as {
       operation_type: string
@@ -209,6 +214,32 @@ describe('gnubok_update_supplier_invoice: staging', () => {
   )
 })
 
+describe('gnubok_update_supplier_invoice: auto_debit ("Dras automatiskt")', () => {
+  it('stages the mark on an approved invoice that nothing pays', async () => {
+    const mock = client(STORED)
+
+    const result = (await call(mock, { auto_debit: true })) as { staged: boolean; preview: Record<string, unknown> }
+
+    expect(result.staged).toBe(true)
+    expect(result.preview).toMatchObject({ auto_debit: true, changes: { auto_debit: { from: false, to: true } } })
+    const insert = mock.findCall('pending_operations', 'insert')?.[0] as { params: Record<string, unknown> }
+    expect(insert.params).toEqual({ supplier_invoice_id: INVOICE_ID, auto_debit: true })
+    expect(mock.payloads('supplier_invoices', 'update')).toEqual([])
+  })
+
+  it('refuses it at staging while a bank payment carries the invoice: it would be paid twice', async () => {
+    const mock = client(STORED, COMPANY, [SIGNED_ORDER])
+    await expect(call(mock, { auto_debit: true })).rejects.toMatchObject({ code: 'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY' })
+    expect(mock.findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
+  it('refuses it on a credit note', async () => {
+    const mock = client({ ...STORED, total: -6250, remaining_amount: -6250, is_credit_note: true })
+    await expect(call(mock, { auto_debit: true })).rejects.toMatchObject({ code: 'SI_AUTO_DEBIT_CREDIT_NOTE' })
+    expect(mock.findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+})
+
 describe('supplier-invoices.update: the approval', () => {
   const ctx = (mock: ReturnType<typeof createTableMockSupabase>) =>
     ({ supabase: mock.supabase, companyId: COMPANY, userId: 'user-1', log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }) as never
@@ -242,6 +273,33 @@ describe('supplier-invoices.update: the approval', () => {
       data: { due_date: '2999-10-15' },
       warnings: [{ code: 'SI_PAYMENT_DAY_NOT_MOVED', payment_order_id: SIGNED_ORDER.id, requested_execution_date: '2999-10-03' }],
     })
+  })
+
+  it('writes auto_debit and answers it', async () => {
+    const mock = createTableMockSupabase({
+      supplier_invoices: [{ data: STORED }, { data: { ...STORED, auto_debit: true } }],
+      supplier_payment_batch_items: { data: [] },
+      payment_orders: { data: [] },
+    })
+
+    const outcome = await supplierInvoicesUpdate.run(ctx(mock), { supplier_invoice_id: INVOICE_ID, auto_debit: true }, { dryRun: false })
+
+    expect(outcome).toMatchObject({ ok: true, data: { supplier_invoice_id: INVOICE_ID, auto_debit: true } })
+    expect(mock.payloads('supplier_invoices', 'update')).toEqual([{ auto_debit: true }])
+    if (outcome.ok && !outcome.dryRun) expect(supplierInvoicesUpdate.output.safeParse(outcome.data).success).toBe(true)
+  })
+
+  it('a bank payment made between staging and approval refuses the mark at approval', async () => {
+    const mock = createTableMockSupabase({
+      supplier_invoices: { data: STORED },
+      supplier_payment_batch_items: { data: [] },
+      payment_orders: { data: [SIGNED_ORDER] },
+    })
+
+    const outcome = await supplierInvoicesUpdate.run(ctx(mock), { supplier_invoice_id: INVOICE_ID, auto_debit: true }, { dryRun: false })
+
+    expect(outcome).toMatchObject({ ok: false, code: 'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY' })
+    expect(mock.payloads('supplier_invoices', 'update')).toEqual([])
   })
 
   it('an invoice paid between staging and approval is refused, not edited', async () => {

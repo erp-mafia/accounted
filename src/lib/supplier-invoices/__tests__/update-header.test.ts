@@ -255,6 +255,161 @@ describe('updateSupplierInvoiceHeader: an open bank payment keeps its day', () =
   })
 })
 
+describe('updateSupplierInvoiceHeader: "dras automatiskt" where the app offers it', () => {
+  const UNMARKED = { ...STORED, status: 'approved', approved_at: '2026-07-01T08:00:00Z', total: 1000, credited_invoice_id: null, auto_debit: false }
+  const payments = (batches: unknown[] = [], orders: unknown[] = []) => ({
+    supplier_payment_batch_items: { data: batches },
+    payment_orders: { data: orders },
+  })
+  const ORDER = {
+    id: 'po-1',
+    supplier_invoice_id: INVOICE,
+    status: 'accepted',
+    created_at: '2026-06-01T09:00:00Z',
+    requested_execution_date: FUTURE,
+    supplier_invoice_payment_id: null,
+    provider_status: 'ACSP',
+    provider_error_code: null,
+  }
+  const FILE_ROW = { supplier_invoice_id: INVOICE, batch: { id: 'batch-1', status: 'created', created_at: '2026-06-01T09:00:00Z' } }
+
+  it('marks an unpaid invoice that nothing pays', async () => {
+    const { ctx, written } = setup(invoiceTable(UNMARKED), COMPANY, payments())
+
+    const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { auto_debit: true })
+
+    expect(outcome).toMatchObject({ ok: true, data: { auto_debit: true } })
+    expect(written()).toEqual([{ auto_debit: true }])
+  })
+
+  it('refuses while a bank payment or a payment file carries the invoice, dry run included: it would be paid twice', async () => {
+    const cases: Array<[ReturnType<typeof payments>, Record<string, unknown>]> = [
+      [payments([], [ORDER]), { reason: 'bank_payment', payment_order_id: 'po-1' }],
+      [payments([FILE_ROW]), { reason: 'payment_file', batch_id: 'batch-1' }],
+    ]
+    for (const [others, details] of cases) {
+      for (const dryRun of [true, false]) {
+        const { ctx, written } = setup(invoiceTable(UNMARKED), COMPANY, others)
+        const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { auto_debit: true }, { dryRun })
+        expect(outcome).toMatchObject({ ok: false, code: 'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY', details })
+        expect(written()).toEqual([])
+      }
+    }
+  })
+
+  it('a cancelled payment file or a failed bank payment carries nothing', async () => {
+    const { ctx, written } = setup(
+      invoiceTable(UNMARKED),
+      COMPANY,
+      payments([{ ...FILE_ROW, batch: { ...FILE_ROW.batch, status: 'cancelled' } }], [{ ...ORDER, status: 'failed' }]),
+    )
+
+    const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { auto_debit: true })
+
+    expect(outcome.ok).toBe(true)
+    expect(written()).toEqual([{ auto_debit: true }])
+  })
+
+  it('refuses a credit note, by its flag or by its sign', async () => {
+    for (const credit of [
+      { ...UNMARKED, is_credit_note: true, credited_invoice_id: 'si-0', total: -1000 },
+      { ...UNMARKED, total: -1000, remaining_amount: -1000 },
+    ]) {
+      const { ctx, written } = setup(invoiceTable(credit), COMPANY, payments())
+      const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { auto_debit: true })
+      expect(outcome).toMatchObject({ ok: false, code: 'SI_AUTO_DEBIT_CREDIT_NOTE' })
+      expect(written()).toEqual([])
+    }
+  })
+
+  it('a failed read of the payments refuses: it is never taken for "no payment"', async () => {
+    const { ctx, written } = setup(invoiceTable(UNMARKED), COMPANY, {
+      supplier_payment_batch_items: { data: [] },
+      payment_orders: { data: null, error: { message: 'boom' } },
+    })
+
+    const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { auto_debit: true })
+
+    expect(outcome).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+    expect(written()).toEqual([])
+  })
+
+  it('taking the mark off, or sending back a mark already set, reads no payment and is never refused', async () => {
+    for (const [stored, patch] of [
+      [{ ...UNMARKED, auto_debit: true }, { auto_debit: false }],
+      [{ ...UNMARKED, auto_debit: true }, { auto_debit: true }],
+      [{ ...UNMARKED, total: -1000 }, { auto_debit: false }],
+    ] as const) {
+      const { ctx, mock } = setup(invoiceTable(stored), COMPANY, payments([FILE_ROW], [ORDER]))
+      const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, patch)
+      expect(outcome.ok).toBe(true)
+      expect(mock.tables()).not.toContain('payment_orders')
+    }
+  })
+
+  it('the write holds only while the mark is what the checks read: a change made in between is never overwritten', async () => {
+    const pinnedMark = (mock: ReturnType<typeof setup>['mock']) =>
+      mock.findCalls('supplier_invoices', 'eq').filter(([column]) => column === 'auto_debit').map(([, value]) => value)
+    for (const [stored, patch] of [
+      [UNMARKED, { auto_debit: true }],
+      [UNMARKED, { auto_debit: false }],
+      [{ ...UNMARKED, auto_debit: true }, { auto_debit: false }],
+    ] as const) {
+      const { ctx, mock } = setup(invoiceTable(stored), COMPANY, payments())
+      const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, patch)
+      expect(outcome.ok).toBe(true)
+      expect(pinnedMark(mock)).toEqual([stored.auto_debit])
+    }
+
+    // A patch without the mark leaves it out of the write's conditions.
+    const notes = setup(invoiceTable(UNMARKED), COMPANY, payments())
+    await updateSupplierInvoiceHeader(notes.ctx, INVOICE, { notes: 'Autogiro' })
+    expect(pinnedMark(notes.mock)).toEqual([])
+
+    // Set meanwhile by someone else: the stored value sent back matches no row.
+    const { ctx } = setup(invoiceTable(UNMARKED, { writeMatches: false, after: { ...UNMARKED, auto_debit: true } }), COMPANY, payments())
+    const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { auto_debit: false })
+    expect(outcome).toMatchObject({ ok: false, code: 'SI_EDIT_CONFLICT' })
+  })
+
+  it('a payment made after the check is refused the mark by the database, answered as the rule refuses it', async () => {
+    const refusal = {
+      code: '23514',
+      message: 'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY',
+      details: JSON.stringify({ reason: 'payment_file', batch_id: 'batch-2', supplier_invoice_id: INVOICE }),
+    }
+    const table: TableMockResolver = (chain) => (isWrite(chain) ? { data: null, error: refusal } : invoiceTable(UNMARKED)(chain))
+    const { ctx } = setup(table, COMPANY, payments())
+
+    const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { auto_debit: true })
+
+    expect(outcome).toMatchObject({
+      ok: false,
+      code: 'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY',
+      details: { reason: 'payment_file', batch_id: 'batch-2' },
+    })
+
+    // Any other failed write stays a failure.
+    const other: TableMockResolver = (chain) =>
+      isWrite(chain) ? { data: null, error: { code: '23514', message: 'violates check constraint' } } : invoiceTable(UNMARKED)(chain)
+    const failed = setup(other, COMPANY, payments())
+    expect(await updateSupplierInvoiceHeader(failed.ctx, INVOICE, { auto_debit: true })).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+  })
+
+  it('finds the payment when the id comes in upper case', async () => {
+    const ID = '3b4c5d6e-7f80-4a1b-9c2d-0e1f2a3b4c5d'
+    const stored = { ...UNMARKED, id: ID }
+    const table: TableMockResolver = (chain) =>
+      !isWrite(chain) && String(eqValue(chain, 'id')).toLowerCase() === ID ? { data: stored } : { data: null }
+    const { ctx, written } = setup(table, COMPANY, payments([], [{ ...ORDER, supplier_invoice_id: ID }]))
+
+    const outcome = await updateSupplierInvoiceHeader(ctx, ID.toUpperCase(), { auto_debit: true })
+
+    expect(outcome).toMatchObject({ ok: false, code: 'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY', details: { reason: 'bank_payment' } })
+    expect(written()).toEqual([])
+  })
+})
+
 describe('updateSupplierInvoiceHeader: what it refuses', () => {
   it('an update with no field is a validation error before anything is read', async () => {
     const { ctx, mock } = setup(invoiceTable(STORED))

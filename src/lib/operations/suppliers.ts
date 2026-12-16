@@ -147,7 +147,13 @@ export const suppliersUpdate = defineOperation({
     archived_at: z.null().optional().describe('null un-archives an archived supplier.'),
   }),
   output: SupplierRecordSchema,
-  errorCodes: ['SUPPLIER_NOT_FOUND', 'SUPPLIER_DUPLICATE_ORG_NUMBER', 'VALIDATION_ERROR', 'DIMENSION_VALIDATION_FAILED'],
+  errorCodes: [
+    'SUPPLIER_NOT_FOUND',
+    'SUPPLIER_DUPLICATE_ORG_NUMBER',
+    'VALIDATION_ERROR',
+    'DIMENSION_VALIDATION_FAILED',
+    'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY',
+  ],
   http: {
     method: 'PATCH',
     path: '/api/v1/companies/:companyId/suppliers/:id',
