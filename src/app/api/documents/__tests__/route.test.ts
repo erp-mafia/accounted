@@ -104,6 +104,20 @@ describe('POST /api/documents', () => {
     expect(uploadDocumentMock).not.toHaveBeenCalled()
   })
 
+  it('returns 400, not 500, when the body is not readable multipart', async () => {
+    const unreadable = new Request('http://localhost/api/documents', {
+      method: 'POST',
+      headers: { 'content-type': 'multipart/form-data' },
+      body: 'not a form',
+    })
+    const res = await POST(unreadable as never, createMockRouteParams({}))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('REQUEST_FORM_UNREADABLE')
+    expect(uploadDocumentMock).not.toHaveBeenCalled()
+  })
+
   it('returns 400 for a file type the archive does not accept', async () => {
     const res = await POST(makeRequest({ file: pdf('run.exe', 'application/x-msdownload') }) as never, createMockRouteParams({}))
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)

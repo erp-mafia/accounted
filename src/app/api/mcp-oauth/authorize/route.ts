@@ -38,6 +38,7 @@ import {
 } from '@/lib/auth/api-keys'
 import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
+import { readFormOr400 } from '@/lib/api/read-form'
 
 const log = createLogger('mcp-oauth/authorize')
 
@@ -1216,7 +1217,9 @@ export async function POST(request: Request) {
   }
 
   // Parse form body
-  const formData = await request.formData()
+  const read = await readFormOr400(request, log)
+  if (!read.ok) return read.response
+  const formData = read.form
   const consent = formData.get('consent')
 
   if (consent !== 'allow') {

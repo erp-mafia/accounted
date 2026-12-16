@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
+import { readFormOr400 } from '@/lib/api/read-form'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { LOGO_UPLOAD_MAX_BYTES, LOGO_UPLOAD_MAX_MB } from '@/lib/invoices/branding-constants'
 import { detectFileMagic } from '@/lib/core/documents/document-service'
@@ -25,7 +26,9 @@ const LOGO_TYPE_ERROR = 'Otillåten filtyp. Tillåtna: PNG, JPG, WebP.'
 export const POST = withRouteContext(
   'settings.logo.upload',
   async (request, { supabase, companyId, user, log, requestId }) => {
-    const formData = await request.formData()
+    const read = await readFormOr400(request, log, requestId)
+    if (!read.ok) return read.response
+    const formData = read.form
     const file = formData.get('file') as File | null
 
     if (!file) {

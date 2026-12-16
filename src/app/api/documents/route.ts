@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { computeSHA256, declaredDocumentType, uploadDocument, validateDocumentFile } from '@/lib/core/documents/document-service'
 import { withRouteContext } from '@/lib/api/with-route-context'
+import { readFormOr400 } from '@/lib/api/read-form'
 import { readUploadedFile } from '@/lib/core/documents/staged-upload'
 import { missingUploadTarget, type MissingUploadTarget } from '@/lib/core/documents/upload-target'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -44,7 +45,9 @@ export const POST = withRouteContext(
   async (request, ctx) => {
     const { user, supabase, companyId, log, requestId } = ctx
 
-    const formData = await request.formData()
+    const read = await readFormOr400(request, log, requestId)
+    if (!read.ok) return read.response
+    const formData = read.form
     const journalEntryId = formData.get('journal_entry_id') as string | null
     const journalEntryLineId = formData.get('journal_entry_line_id') as string | null
     const selfBilledInvoiceId = formData.get('self_billed_invoice_id') as string | null

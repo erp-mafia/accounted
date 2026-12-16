@@ -7,6 +7,7 @@ import { decodeBankFile } from '@/lib/import/bank-file/workbook'
 import { UnreadableWorkbookError } from '@/lib/import/shared/workbook-reader'
 import { unrecognizedColumnsMessages } from '@/lib/import/bank-file/columns'
 import { withRouteContext } from '@/lib/api/with-route-context'
+import { readFormOr400 } from '@/lib/api/read-form'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import type { BankFileFormatId } from '@/lib/import/bank-file/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
@@ -38,7 +39,9 @@ export const POST = withRouteContext(
   async (request, ctx) => {
     const { supabase, companyId, log, requestId } = ctx
 
-    const formData = await request.formData()
+    const read = await readFormOr400(request, log, requestId)
+    if (!read.ok) return read.response
+    const formData = read.form
     const file = formData.get('file') as File | null
     const formatOverride = formData.get('format') as BankFileFormatId | null
 

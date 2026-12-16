@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
+import { readFormOr400 } from '@/lib/api/read-form'
 import { createServiceClient } from '@/lib/supabase/server'
 import {
   INVOICE_FONT_UPLOAD_MAX_BYTES,
@@ -24,7 +25,9 @@ function safeDisplayName(fileName: string, extension: string): string {
 export const POST = withRouteContext(
   'settings.invoice-font.upload',
   async (request, { supabase, companyId, user, log, requestId }) => {
-    const formData = await request.formData()
+    const read = await readFormOr400(request, log, requestId)
+    if (!read.ok) return read.response
+    const formData = read.form
     const file = formData.get('file')
     if (!(file instanceof File)) {
       return NextResponse.json({ error: 'Ingen typsnittsfil angiven.' }, { status: 400 })

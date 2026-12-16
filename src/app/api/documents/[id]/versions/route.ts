@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
+import { readFormOr400 } from '@/lib/api/read-form'
 import { createNewVersion, validateDocumentFile } from '@/lib/core/documents/document-service'
 import { readUploadedFile } from '@/lib/core/documents/staged-upload'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
@@ -20,7 +21,9 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     const { id } = await params
 
     try {
-      const formData = await request.formData()
+      const read = await readFormOr400(request, log, requestId)
+      if (!read.ok) return read.response
+      const formData = read.form
       const uploaded = await readUploadedFile(formData, companyId, user.id)
       if (!uploaded.ok) {
         return uploaded.code === 'DOC_UPLOAD_NO_FILE'

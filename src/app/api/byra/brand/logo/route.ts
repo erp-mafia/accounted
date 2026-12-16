@@ -8,6 +8,7 @@ import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-m
 import { LOGO_UPLOAD_MAX_BYTES, LOGO_UPLOAD_MAX_MB } from '@/lib/invoices/branding-constants'
 import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
+import { readFormOr400 } from '@/lib/api/read-form'
 
 const log = createLogger('byra/brand/logo')
 
@@ -79,7 +80,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Ingen varumärkesprofil är aktiverad ännu.' }, { status: 404 })
   }
 
-  const formData = await request.formData()
+  const read = await readFormOr400(request, log)
+  if (!read.ok) return read.response
+  const formData = read.form
   const file = formData.get('file') as File | null
 
   if (!file) {
