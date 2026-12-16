@@ -188,9 +188,9 @@ import {
   checkExecutionBudget,
   currentExecutionBudget,
   ExecutionBudgetExceeded,
-  waitInExecutionBudget,
   withExecutionDeadline,
 } from '@/lib/http/execution-budget'
+import { isLockNotAvailable, retryWhileLocked } from '@/lib/supabase/retry-while-locked'
 import { supportsUnderlagImport } from '@/lib/providers/underlag-import'
 import { isPeriodLocked } from '@/lib/documents/underlag-import'
 import { createLogger } from '@/lib/logger'
@@ -308,46 +308,6 @@ export interface ImportDocumentsOptions {
 }
 
 export const DEFAULT_IMPORT_DOCUMENTS_TIME_BUDGET_MS = 30_000
-
-/** lock_not_available: a NOWAIT row lock that another transaction holds. */
-const LOCK_NOT_AVAILABLE = '55P03'
-
-/**
- * Waits before each new try of a write refused with lock_not_available. A
- * file on an imported verifikat passes guard_sie_held_attachment, which takes
- * that verifikat's fiscal year row FOR SHARE NOWAIT; an SIE import in the
- * same company holds the row for its own transaction, a few seconds, and the
- * same write goes through once it ends. Counted failed, the file stayed off
- * its verifikat until a person fetched the missing files again: the server
- * never takes a finished run up on its own. About half a minute in all, then
- * failed as before, so a lock that does not free cannot hold the run.
- */
-const LOCKED_WRITE_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 16_000]
-
-/**
- * Runs a write, and again after each of LOCKED_WRITE_RETRY_DELAYS_MS while
- * the database answers lock_not_available. A wait that does not fit the
- * slice's hard stop throws ExecutionBudgetExceeded: for a voucher file the
- * sweep treats it as any cut in flight (cutInFlight), so the next slice
- * tries the file again; an invoice copy's anchoring reads it as a refused
- * link, as it read the lock before.
- *
- * After each wait the write is tried again only while `stillWanted` says
- * so: the import that held the year may have changed what the write was
- * meant for. Otherwise the lock's error stands, as it did before any wait.
- */
-async function retryWhileLocked<T>(write: () => Promise<T>, stillWanted: () => Promise<boolean>): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await write()
-    } catch (error) {
-      const code = (error as { code?: unknown } | null)?.code
-      if (code !== LOCK_NOT_AVAILABLE || attempt >= LOCKED_WRITE_RETRY_DELAYS_MS.length) throw error
-      await waitInExecutionBudget(LOCKED_WRITE_RETRY_DELAYS_MS[attempt])
-      if (!(await stillWanted())) throw error
-    }
-  }
-}
 
 /**
  * The longest a call reads Fortnox's supplier-invoice list as its index of
@@ -1639,7 +1599,7 @@ export async function importProviderDocuments(
           .eq('company_id', companyId)
           .is('journal_entry_id', null)
           .select('id')
-        if (answer.error?.code === LOCK_NOT_AVAILABLE) throw dbError(answer.error, null)
+        if (isLockNotAvailable(answer.error)) throw dbError(answer.error, null)
         return answer
       }, stillLiveCopy(journalEntryId))
       if (error || !data || data.length === 0) {
@@ -2054,7 +2014,9 @@ export async function importProviderDocuments(
           : undefined)
 
       // An SIE import in this company may hold the verifikat's year for a
-      // moment (retryWhileLocked): the same write goes through after it.
+      // moment (retryWhileLocked): the same write goes through after it. A
+      // wait that does not fit the slice's hard stop is a cut in flight
+      // (cutInFlight), so the next slice tries the file again.
       const document = await retryWhileLocked(() =>
         uploadDocument(
           supabase,

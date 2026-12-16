@@ -229,6 +229,20 @@ describe('POST /api/documents/[id]/link', () => {
     expect(findCalls('document_attachments', 'update')).toHaveLength(0)
   })
 
+  it('answers 503 TRANSIENT_ERROR, try again shortly, while an SIE import holds the verifikat\'s year (55P03)', async () => {
+    enqueueChecks()
+    enqueue({ data: { id: JE_ID } }) // linkToJournalEntry: verifikat company check
+    enqueue({ data: null, error: { code: '55P03', message: 'could not obtain lock on row in relation "fiscal_periods"' } })
+
+    const res = await POST(makeReq({ journal_entry_id: JE_ID }), createMockRouteParams({ id: 'doc-1' }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(res)
+
+    expect(status).toBe(503)
+    expect(body.error.code).toBe('TRANSIENT_ERROR')
+    expect(body.error.message).toBe(getErrorEntry('TRANSIENT_ERROR')!.message_sv)
+    expect(mockSupabase.from).not.toHaveBeenCalledWith('invoice_inbox_items')
+  })
+
   it('maps an already-linked error to DOC_LINK_ALREADY_LINKED', async () => {
     enqueueChecks()
     enqueue({ data: { id: JE_ID } }) // linkToJournalEntry: verifikat company check

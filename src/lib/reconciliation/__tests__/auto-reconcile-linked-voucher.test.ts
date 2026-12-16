@@ -542,4 +542,29 @@ describe('autoReconcileTransactionForLinkedVoucher', () => {
 
     expect(result).toBeNull()
   })
+
+  it('links nothing and waits for nothing while an SIE import holds the verifikat\'s year (55P03): a migration runs this for up to 2000 invoices in one loop', async () => {
+    const { supabase, enqueue, chains } = createQueueMockSupabase()
+    enqueue({ data: [] }, { data: [] })
+    enqueue({ data: POSTED_VOUCHER })
+    enqueue({ data: [
+      { account_number: '1930', debit_amount: 1000, credit_amount: 0 },
+      { account_number: '1510', debit_amount: 0, credit_amount: 1000 },
+    ] })
+    enqueue({ data: [SEK_PRIMARY] })
+    enqueue({ data: [{ id: 'tx-1', amount: 1000 }] })
+    enqueue({ data: makeTransaction({ id: 'tx-1', journal_entry_id: null, cash_account_id: null, amount: 1000, currency: 'SEK' }) })
+    enqueue({ data: { id: 'je-1', user_id: 'company-1', status: 'posted' } })
+    enqueue({ data: [{ debit_amount: 1000, credit_amount: 0, account_number: '1930' }] })
+    enqueue({ data: [] }, { data: [] })
+    enqueue({ error: { code: '55P03', message: 'could not obtain lock on row in relation "fiscal_periods"' } })
+
+    // Real timers: a wait here would outlast the test.
+    const result = await autoReconcileTransactionForLinkedVoucher(
+      supabase as never, 'company-1', 'user-1', 'je-1', { invoiceId: 'inv-1' },
+    )
+
+    expect(result).toBeNull()
+    expect(transactionUpdates(chains)).toHaveLength(1)
+  })
 })

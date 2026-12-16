@@ -2086,6 +2086,28 @@ describe('commitPendingOperation: link_document_to_voucher', () => {
     expect(result.error).toBe('Bilagan är redan kopplad till en verifikation och kopplingen kan inte ändras (BFL 5 kap 6 §).')
   })
 
+  it('stays pending, TRANSIENT_ERROR, while an SIE import holds the verifikat\'s year (55P03): the same approval goes through shortly', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null })                              // CAS claim
+    enqueue({ data: { id: 'doc-1', journal_entry_id: null }, error: null })     // doc fetch
+    enqueue({ data: { id: 'je-1' }, error: null })                              // shared check: the verifikat
+    enqueue({ data: { id: 'je-1' }, error: null })                              // linkToJournalEntry: JE ownership
+    enqueue({
+      data: null,
+      error: { code: '55P03', message: 'could not obtain lock on row in relation "fiscal_periods"' },
+    })                                                                           // linkToJournalEntry: the held year refuses
+    enqueue({ data: null, error: null })                                         // the claim is released
+
+    const result = await commitPendingOperation(
+      supabase as never, 'user-1', 'company-1', makePendingOp(baseOp),
+    )
+    expect(result.status).toBe('failed')
+    expect(result.http_status).toBe(503)
+    expect(result.code).toBe('TRANSIENT_ERROR')
+    expect(result.operation_status).toBe('pending')
+    expect(result.error).toBe(getErrorEntry('TRANSIENT_ERROR')!.message_sv)
+  })
+
   it('happy path: links doc to verifikation with no prior journal_entry_id', async () => {
     const { supabase, enqueue, calls, findCall } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' }, error: null })                              // CAS claim
@@ -2316,6 +2338,28 @@ describe('commitPendingOperation: link_documents_to_vouchers', () => {
       linked_count: 2,
       skipped_count: 0,
     })
+  })
+
+  it('stays pending, TRANSIENT_ERROR, when an SIE import held every row\'s year (55P03): nothing was written', async () => {
+    const HELD = { code: '55P03', message: 'could not obtain lock on row in relation "fiscal_periods"' }
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    for (const row of ['1', '2']) {
+      enqueue({ data: { id: `doc-${row}`, journal_entry_id: null }, error: null }) // doc fetch
+      enqueue({ data: { id: `je-${row}` }, error: null }) // shared check: the verifikat
+      enqueue({ data: { id: `je-${row}` }, error: null }) // linkToJournalEntry: JE ownership
+      enqueue({ data: null, error: HELD }) // linkToJournalEntry: the held year refuses
+    }
+    enqueue({ data: null, error: null }) // the claim is released
+
+    const result = await commitPendingOperation(
+      supabase as never, 'user-1', 'company-1', makePendingOp(baseOp),
+    )
+    expect(result.status).toBe('failed')
+    expect(result.http_status).toBe(503)
+    expect(result.code).toBe('TRANSIENT_ERROR')
+    expect(result.operation_status).toBe('pending')
+    expect(result.error).toBe(getErrorEntry('TRANSIENT_ERROR')!.message_sv)
   })
 
   it('mixed batch: a missing document is skipped without blocking the other rows', async () => {

@@ -1302,7 +1302,10 @@ export async function linkToJournalEntry(
     // the holding verifikat's status. That is a conflict the caller can name,
     // not a server failure: typed so every surface answers 409.
     if (isDocumentImmutabilityRefusal(error.message)) throw new DocumentAlreadyLinkedError(documentId)
-    throw new Error(`Failed to link document: ${error.message}`)
+    // The SQLSTATE stays on the error: a verifikat whose year an SIE import
+    // of the company holds for a moment (55P03, guard_sie_held_attachment)
+    // is then answered TRANSIENT_ERROR, retryable, not as a lasting failure.
+    throw dbError(error, 'Failed to link document')
   }
 
   return data as DocumentAttachment

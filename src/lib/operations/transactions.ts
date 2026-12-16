@@ -392,6 +392,11 @@ export const transactionsLinkJournalEntry = defineOperation({
       if (outcome.code === 'LINK_TX_DB_ERROR') {
         return { ok: false, code: 'UNKNOWN_ERROR', error: new Error(String(outcome.details?.reason ?? 'Database error')) }
       }
+      // Held back for a moment with nothing written: an approval stays
+      // pending, so the same approval goes through shortly.
+      if (outcome.code === 'TRANSIENT_ERROR') {
+        return { ok: false, code: outcome.code, details: outcome.details, returnToPending: true }
+      }
       return { ok: false, code: outcome.code, details: outcome.details }
     }
     const r = outcome.result

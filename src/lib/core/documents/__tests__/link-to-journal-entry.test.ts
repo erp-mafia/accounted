@@ -8,6 +8,7 @@
 import { describe, it, expect } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { linkToJournalEntry } from '../document-service'
+import { getStructuredError } from '@/lib/errors/get-structured-error'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 describe('linkToJournalEntry: line check', () => {
@@ -68,5 +69,21 @@ describe('linkToJournalEntry: line check', () => {
         link_evidence: { rule_id: 'invoice_document_anchor' },
       },
     ])
+  })
+})
+
+describe('linkToJournalEntry: a year an SIE import holds for a moment (55P03)', () => {
+  it('keeps the SQLSTATE, so every door answers TRANSIENT_ERROR, retryable', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'je-1' } })
+    enqueue({ data: null, error: { code: '55P03', message: 'could not obtain lock on row in relation "fiscal_periods"' } })
+
+    const thrown = await linkToJournalEntry(supabase as unknown as SupabaseClient, 'company-1', 'doc-1', 'je-1', {
+      link_basis: 'user_confirmed',
+      link_evidence: null,
+    }).catch((error: unknown) => error)
+
+    expect(thrown).toMatchObject({ code: '55P03', message: expect.stringMatching(/^Failed to link document: could not obtain lock/) })
+    expect(getStructuredError(thrown)).toMatchObject({ code: 'TRANSIENT_ERROR', retryable: true })
   })
 })
