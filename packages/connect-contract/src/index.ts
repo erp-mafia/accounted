@@ -3397,7 +3397,11 @@ export type SpendErrorCode = (typeof SPEND_ERROR_CODES)[number]
  *   `connect` returned, in PAYMENT_FEEDS_CONNECTION_HEADER; the service keeps
  *   only its hash and refuses a handle bound to another key or company
  *   (CONNECTOR_CONNECTION_NOT_OWNED).
- * - Reads only: nothing in this family writes at the provider.
+ * - Reads, unless the provider's profile says it `accepts` something: then the
+ *   installation may hand it supplier invoices to be paid there
+ *   (`supplierInvoices`, `endSupplierInvoices`) and tell it which of its
+ *   transactions are booked (`booked`). Handing over an invoice moves no
+ *   money: a person pays it at the provider.
  * - Amounts are numbers in the row's `currency`, rounded to two decimals by
  *   the service. A transaction is signed from the company's side: positive
  *   is money into the balance. A payout line is signed toward the payout:
@@ -3416,6 +3420,10 @@ export type SpendErrorCode = (typeof SPEND_ERROR_CODES)[number]
  *   installation archives (BFL 7 kap).
  * - One call covers at most PAYMENT_FEEDS_MAX_WINDOW_DAYS days. `more` says
  *   whether rows wait after the answer's last one; `nextCursor` continues.
+ * - A supplier invoice is handed over under a `ref` the installation makes
+ *   for that one hand-over: the same `ref` sent again is the same request and
+ *   changes nothing, and a `ref` that has ended is never used again. A
+ *   transaction that pays it names the `ref` in `settles`.
  */
 export const PAYMENT_FEEDS_BASE_PATH = '/api/connect/payment-feeds'
 
@@ -3448,6 +3456,17 @@ export const PAYMENT_FEED_KINDS = ['transactions', 'payouts'] as const
 export const paymentFeedKindSchema = z.enum(PAYMENT_FEED_KINDS)
 export type PaymentFeedKind = z.infer<typeof paymentFeedKindSchema>
 
+/**
+ * What a provider takes from the installation beside what it delivers.
+ * `supplier_invoices`: invoices to be paid there (the `supplierInvoices` and
+ * `endSupplierInvoices` operations). `booked_marks`: which of its transactions
+ * the installation has booked (`booked`). A list of words on the wire, so a
+ * word added later never refuses a provider on an older installation, which
+ * leaves out the ones it does not know.
+ */
+export const PAYMENT_FEED_ACCEPTS = ['supplier_invoices', 'booked_marks'] as const
+export type PaymentFeedAccepts = (typeof PAYMENT_FEED_ACCEPTS)[number]
+
 /** One value the company enters to connect, as the installation's form shows it. */
 export const paymentFeedCredentialFieldSchema = z.object({
   /** The key the value is sent under in `connect`. */
@@ -3471,6 +3490,8 @@ export const paymentFeedProviderSchema = z.object({
   portalUrl: httpsUrlSchema.nullable(),
   supportUrl: httpsUrlSchema.nullable(),
   feeds: z.array(paymentFeedKindSchema).min(1),
+  /** What the provider takes (PAYMENT_FEED_ACCEPTS); absent for one that only delivers. */
+  accepts: z.array(z.string().trim().min(1).max(64)).max(16).optional(),
   credentials: z.array(paymentFeedCredentialFieldSchema).min(1).max(8),
   /** Where in the provider's portal the company creates the credentials, in Swedish. */
   setupNoteSv: z.string().max(4000).nullable(),
@@ -3545,6 +3566,16 @@ export const PAYMENT_FEED_TRANSACTION_KINDS = [
 export const paymentFeedTransactionKindSchema = z.enum(PAYMENT_FEED_TRANSACTION_KINDS)
 export type PaymentFeedTransactionKind = z.infer<typeof paymentFeedTransactionKindSchema>
 
+/** What one row pays on one supplier invoice the installation handed over. */
+export const paymentFeedSettlementSchema = z.object({
+  /** The `ref` the invoice was handed over under. */
+  ref: paymentFeedRefSchema,
+  /** What the row settles on the invoice, in the invoice's currency; positive. */
+  amount: paymentFeedAmountSchema,
+  currency: paymentFeedCurrencySchema,
+})
+export type PaymentFeedSettlement = z.infer<typeof paymentFeedSettlementSchema>
+
 export const paymentFeedTransactionSchema = z.object({
   /** The provider's own id of the row, unique within the account and the same on every read. */
   id: z.string().trim().min(1).max(200),
@@ -3571,6 +3602,12 @@ export const paymentFeedTransactionSchema = z.object({
   balanceAfter: paymentFeedAmountSchema.nullable(),
   /** Index into `rawPages` of the page this row arrived in. */
   rawPageIndex: z.number().int().min(0),
+  /**
+   * The supplier invoices handed over by the installation that this row pays,
+   * as the provider states it. Absent when it states none. A row can be
+   * delivered before the provider knows what it pays: a later read carries it.
+   */
+  settles: z.array(paymentFeedSettlementSchema).min(1).max(200).optional(),
 })
 export type PaymentFeedTransaction = z.infer<typeof paymentFeedTransactionSchema>
 
@@ -3673,6 +3710,123 @@ export const paymentFeedPayoutsResponseSchema = z.object({
 })
 export type PaymentFeedPayoutsResponse = z.infer<typeof paymentFeedPayoutsResponseSchema>
 
+/** The most supplier invoices one `supplierInvoices` call hands over: the provider is asked several times for each. */
+export const PAYMENT_FEEDS_INVOICES_MAX = 10
+
+/** The most invoices one `endSupplierInvoices` call ends. */
+export const PAYMENT_FEEDS_INVOICE_ENDS_MAX = 25
+
+/** The most transactions one `booked` call names. */
+export const PAYMENT_FEEDS_BOOKED_MAX = 200
+
+/** Where the supplier is paid. Numbers without separators; an IBAN in upper case without spaces. */
+export const paymentFeedInvoicePayeeSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('bankgiro'), bankgiro: z.string().regex(/^\d{7,8}$/) }),
+  z.object({ type: z.literal('plusgiro'), plusgiro: z.string().regex(/^\d{2,8}$/) }),
+  z.object({ type: z.literal('bank_account'), clearing: z.string().regex(/^\d{4,5}$/), account: z.string().regex(/^\d{1,12}$/) }),
+  z.object({
+    type: z.literal('iban'),
+    iban: z.string().regex(/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/),
+    bic: z.string().regex(/^[A-Z0-9]{8}([A-Z0-9]{3})?$/),
+  }),
+])
+export type PaymentFeedInvoicePayee = z.infer<typeof paymentFeedInvoicePayeeSchema>
+
+/** A supplier invoice the company wants to pay at the provider. Never a credit note. */
+export const paymentFeedSupplierInvoiceSchema = z.object({
+  /** The installation's own id of this hand-over (see the conventions above). */
+  ref: paymentFeedRefSchema,
+  supplier: z.object({
+    /** The installation's own id of the supplier, the same on every invoice from it. */
+    ref: paymentFeedRefSchema,
+    name: z.string().trim().min(1).max(200),
+    /** Null when the installation holds none, or when the number is a person's. */
+    orgNumber: z.string().trim().min(1).max(32).nullable(),
+    street: z.string().trim().min(1).max(200).nullable(),
+    postalCode: z.string().trim().min(1).max(32).nullable(),
+    city: z.string().trim().min(1).max(100).nullable(),
+    country: z.string().regex(/^[A-Z]{2}$/, 'country: ISO 3166 alpha-2'),
+  }),
+  payee: paymentFeedInvoicePayeeSchema,
+  invoiceNumber: z.string().trim().min(1).max(200).nullable(),
+  invoiceDate: z.iso.date(),
+  dueDate: z.iso.date(),
+  /** What is to be paid, in `currency`. */
+  amount: z.number().positive(),
+  currency: paymentFeedCurrencySchema,
+  /** What the payment carries to the supplier: an OCR number, or a message. */
+  reference: z.object({ type: z.enum(['ocr', 'message']), value: z.string().trim().min(1).max(140) }),
+})
+export type PaymentFeedSupplierInvoice = z.infer<typeof paymentFeedSupplierInvoiceSchema>
+
+export const paymentFeedSupplierInvoicesRequestSchema = z.object({
+  invoices: z.array(paymentFeedSupplierInvoiceSchema).min(1).max(PAYMENT_FEEDS_INVOICES_MAX),
+})
+export type PaymentFeedSupplierInvoicesRequest = z.infer<typeof paymentFeedSupplierInvoicesRequestSchema>
+
+/**
+ * Why the provider did not take, or did not end, one invoice. Words on the
+ * wire, like an issue's `code`; one an installation does not know reads as
+ * refused. `payee_differs`: the provider holds another account for the
+ * supplier in the invoice's currency, so which one it would pay cannot be
+ * told. `payment_under_way`: a payment of the invoice has begun there, so it
+ * can no longer be withdrawn.
+ */
+export const PAYMENT_FEED_INVOICE_REFUSALS = [
+  'supplier_refused',
+  'payee_refused',
+  'payee_differs',
+  'invoice_refused',
+  'payment_under_way',
+] as const
+export type PaymentFeedInvoiceRefusal = (typeof PAYMENT_FEED_INVOICE_REFUSALS)[number]
+
+/** One result per invoice asked about, by its `ref`. */
+export const paymentFeedInvoiceResultSchema = z.object({
+  ref: paymentFeedRefSchema,
+  /** True when the provider now holds the invoice as asked: handed over, or ended. */
+  done: z.boolean(),
+  /** Set when `done` is false. */
+  refusal: z.string().trim().min(1).max(64).nullable(),
+})
+export type PaymentFeedInvoiceResult = z.infer<typeof paymentFeedInvoiceResultSchema>
+
+export const paymentFeedSupplierInvoicesResponseSchema = z.object({
+  results: z.array(paymentFeedInvoiceResultSchema).max(PAYMENT_FEEDS_INVOICES_MAX),
+})
+export type PaymentFeedSupplierInvoicesResponse = z.infer<typeof paymentFeedSupplierInvoicesResponseSchema>
+
+/**
+ * Invoices that are no longer to be paid at the provider. `settled`: the
+ * installation holds the invoice as paid or credited. `withdrawn`: the
+ * company takes it back to pay it another way; refused once a payment of it
+ * has begun. An invoice the provider does not hold is already ended.
+ */
+export const paymentFeedEndInvoicesRequestSchema = z.object({
+  invoices: z
+    .array(z.object({ ref: paymentFeedRefSchema, reason: z.enum(['settled', 'withdrawn']) }))
+    .min(1)
+    .max(PAYMENT_FEEDS_INVOICE_ENDS_MAX),
+})
+export type PaymentFeedEndInvoicesRequest = z.infer<typeof paymentFeedEndInvoicesRequestSchema>
+
+export const paymentFeedEndInvoicesResponseSchema = z.object({
+  results: z.array(paymentFeedInvoiceResultSchema).max(PAYMENT_FEEDS_INVOICE_ENDS_MAX),
+})
+export type PaymentFeedEndInvoicesResponse = z.infer<typeof paymentFeedEndInvoicesResponseSchema>
+
+/** Transactions the installation has booked, by their `id`. Naming one again changes nothing. */
+export const paymentFeedBookedRequestSchema = z.object({
+  ids: z.array(z.string().trim().min(1).max(200)).min(1).max(PAYMENT_FEEDS_BOOKED_MAX),
+})
+export type PaymentFeedBookedRequest = z.infer<typeof paymentFeedBookedRequestSchema>
+
+export const paymentFeedBookedResponseSchema = z.object({
+  /** The ids the provider cannot mark yet: name them again later. Every other one is marked, or never can be. */
+  waiting: z.array(z.string().trim().min(1).max(200)).max(PAYMENT_FEEDS_BOOKED_MAX),
+})
+export type PaymentFeedBookedResponse = z.infer<typeof paymentFeedBookedResponseSchema>
+
 export const paymentFeedDisconnectResponseSchema = z.object({ disconnected: z.literal(true) })
 
 /**
@@ -3685,6 +3839,9 @@ export const PAYMENT_FEEDS_OPERATIONS = {
   status: { method: 'POST', path: '/status', company: true, connection: true, request: z.object({}), response: paymentFeedStatusResponseSchema },
   transactions: { method: 'POST', path: '/transactions', company: true, connection: true, request: paymentFeedTransactionsRequestSchema, response: paymentFeedTransactionsResponseSchema },
   payouts: { method: 'POST', path: '/payouts', company: true, connection: true, request: paymentFeedPayoutsRequestSchema, response: paymentFeedPayoutsResponseSchema },
+  supplierInvoices: { method: 'POST', path: '/supplier-invoices', company: true, connection: true, request: paymentFeedSupplierInvoicesRequestSchema, response: paymentFeedSupplierInvoicesResponseSchema },
+  endSupplierInvoices: { method: 'POST', path: '/supplier-invoices/end', company: true, connection: true, request: paymentFeedEndInvoicesRequestSchema, response: paymentFeedEndInvoicesResponseSchema },
+  booked: { method: 'POST', path: '/booked', company: true, connection: true, request: paymentFeedBookedRequestSchema, response: paymentFeedBookedResponseSchema },
   disconnect: { method: 'POST', path: '/disconnect', company: true, connection: true, request: z.object({}), response: paymentFeedDisconnectResponseSchema },
 } as const
 export type PaymentFeedsOperation = keyof typeof PAYMENT_FEEDS_OPERATIONS
@@ -3700,6 +3857,8 @@ export type PaymentFeedsOperation = keyof typeof PAYMENT_FEEDS_OPERATIONS
  * CONNECTOR_PAYMENT_FEEDS_MERCHANT_UNNAMED: the credentials work, but the
  * provider names the merchant only on a payout and has made none yet; the
  * company connects again after its first payout.
+ * CONNECTOR_PAYMENT_FEEDS_FEED_UNSUPPORTED: the provider does not deliver the
+ * feed asked for, or does not accept what is handed to it.
  * CONNECTOR_PAYMENT_FEEDS_RECONNECT_REQUIRED: the provider refuses the stored
  * credentials on a read and a person connects again.
  * CONNECTOR_PAYMENT_FEEDS_PROVIDER_ACCESS_DENIED: the credentials are valid

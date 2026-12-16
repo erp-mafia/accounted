@@ -16,8 +16,11 @@ import {
   paymentFeedPayoutSchema,
   paymentFeedPayoutsRequestSchema,
   paymentFeedPayoutsResponseSchema,
+  paymentFeedEndInvoicesRequestSchema,
+  paymentFeedInvoicePayeeSchema,
   paymentFeedProviderSchema,
   paymentFeedStatusResponseSchema,
+  paymentFeedSupplierInvoiceSchema,
   paymentFeedTransactionSchema,
   paymentFeedTransactionsRequestSchema,
   paymentFeedTransactionsResponseSchema,
@@ -100,7 +103,7 @@ describe('payment feeds', () => {
       .filter(([, op]) => op.connection)
       .map(([name]) => name)
       .sort()
-    expect(withHandle).toEqual(['disconnect', 'payouts', 'status', 'transactions'])
+    expect(withHandle).toEqual(['booked', 'disconnect', 'endSupplierInvoices', 'payouts', 'status', 'supplierInvoices', 'transactions'])
     for (const op of Object.values(PAYMENT_FEEDS_OPERATIONS)) {
       expect(op.method).toBe('POST')
       expect(op.company).toBe(true)
@@ -212,5 +215,50 @@ describe('payment feeds', () => {
     expect(paymentFeedPayoutsResponseSchema.safeParse(page).success).toBe(true)
     const tooMany = Array.from({ length: PAYMENT_FEEDS_PAYOUTS_PAGE_MAX + 1 }, () => payout)
     expect(paymentFeedPayoutsResponseSchema.safeParse({ ...page, payouts: tooMany }).success).toBe(false)
+  })
+
+  it('takes a provider with and without what it accepts, and a word it does not know yet', () => {
+    expect(paymentFeedProviderSchema.parse(provider).accepts).toBeUndefined()
+    expect(paymentFeedProviderSchema.parse({ ...provider, accepts: ['supplier_invoices', 'added_later'] }).accepts).toEqual([
+      'supplier_invoices',
+      'added_later',
+    ])
+  })
+
+  it('carries what a row settles, and reads a row without it as before', () => {
+    expect(paymentFeedTransactionSchema.parse(payment)).not.toHaveProperty('settles')
+    const settling = { ...payment, amount: -500, settles: [{ ref: 'handover-1', amount: 500, currency: 'SEK' }] }
+    expect(paymentFeedTransactionSchema.parse(settling).settles).toEqual([{ ref: 'handover-1', amount: 500, currency: 'SEK' }])
+    expect(paymentFeedTransactionSchema.safeParse({ ...settling, settles: [] }).success).toBe(false)
+  })
+
+  const invoice = {
+    ref: 'handover-1',
+    supplier: { ref: 'supplier-1', name: 'Exempel Verktyg AB', orgNumber: '5590123456', street: null, postalCode: null, city: null, country: 'SE' },
+    payee: { type: 'bankgiro', bankgiro: '50501055' },
+    invoiceNumber: '2041',
+    invoiceDate: '2026-11-03',
+    dueDate: '2026-12-03',
+    amount: 1250.5,
+    currency: 'SEK',
+    reference: { type: 'ocr', value: '20417' },
+  }
+
+  it('takes a supplier invoice, never one without an amount to pay', () => {
+    expect(paymentFeedSupplierInvoiceSchema.safeParse(invoice).success).toBe(true)
+    expect(paymentFeedSupplierInvoiceSchema.safeParse({ ...invoice, amount: 0 }).success).toBe(false)
+    expect(paymentFeedSupplierInvoiceSchema.safeParse({ ...invoice, amount: -100 }).success).toBe(false)
+    expect(paymentFeedSupplierInvoiceSchema.safeParse({ ...invoice, reference: { type: 'message', value: '  ' } }).success).toBe(false)
+  })
+
+  it('takes a payee as bare numbers only', () => {
+    expect(paymentFeedInvoicePayeeSchema.safeParse({ type: 'bankgiro', bankgiro: '5050-1055' }).success).toBe(false)
+    expect(paymentFeedInvoicePayeeSchema.safeParse({ type: 'iban', iban: 'DE89 3704 0044 0532 0130 00', bic: 'COBADEFF' }).success).toBe(false)
+    expect(paymentFeedInvoicePayeeSchema.safeParse({ type: 'iban', iban: 'DE89370400440532013000', bic: 'COBADEFF' }).success).toBe(true)
+  })
+
+  it('ends an invoice only with a reason it knows', () => {
+    expect(paymentFeedEndInvoicesRequestSchema.safeParse({ invoices: [{ ref: 'handover-1', reason: 'withdrawn' }] }).success).toBe(true)
+    expect(paymentFeedEndInvoicesRequestSchema.safeParse({ invoices: [{ ref: 'handover-1', reason: 'deleted' }] }).success).toBe(false)
   })
 })
