@@ -12,8 +12,10 @@
  *     reading of the due date (rowStatus);
  *   - Koppla: two halves of one affär that found each other: a bank row with
  *     the match the product already has for it (pickToBookSuggestion), or a
- *     document found for it, and a document the Inkorg found a bank row for
- *     (already_paid);
+ *     document found for it, a document the Inkorg found a bank row for
+ *     (already_paid), and a supplier invoice whose payment one posted
+ *     verifikat already books ("Betald enligt A123?", the payment state's
+ *     looks_booked), linked to it with no new booking;
  *   - Bokför: what has what it needs and is booked next: a bank row with its
  *     underlag, one Saknar underlag does not ask a document for, a
  *     skattekonto event, and the documents the Inkorg asks to book;
@@ -68,7 +70,12 @@ export type NextStepSubject =
   | { kind: 'to_book'; row: ToBookRow }
   /** A document the Inkorg is still reading. */
   | { kind: 'reading'; inboxItemId: string }
-  | { kind: 'supplier_invoice'; supplierInvoiceId: string }
+  | {
+      kind: 'supplier_invoice'
+      supplierInvoiceId: string
+      /** The posted verifikat that already books its payment: the row links the invoice to it. */
+      bookedVerifikat?: { journalEntryId: string; voucher: string } | null
+    }
   | { kind: 'question'; questionId: string }
   | { kind: 'proposal'; operationId: string }
 
@@ -102,6 +109,12 @@ export interface NextStepSupplierInvoice {
   remaining: number
   currency: string
   isCreditNote: boolean
+  /**
+   * The posted verifikat that already books its payment (the payment facts'
+   * booked_payment), with its bank row's day: the invoice is linked to it,
+   * never paid again. Absent while unread.
+   */
+  bookedPayment?: { journalEntryId: string; voucher: string; date: string } | null
 }
 
 /** An open question of the question list (GET /api/questions). */
@@ -327,6 +340,26 @@ export function buildNextStepList(sources: NextStepSources): NextStepList {
   }
   for (const invoice of sources.supplierInvoices) {
     if (paidByOpenRow.has(invoice.id)) continue
+    // Its payment is in the books already: linked to that verifikat (Koppla), never paid again.
+    const booked = invoice.bookedPayment
+    if (booked) {
+      rows.push({
+        key: `si:${invoice.id}`,
+        place: 'koppla',
+        subject: {
+          kind: 'supplier_invoice',
+          supplierInvoiceId: invoice.id,
+          bookedVerifikat: { journalEntryId: booked.journalEntryId, voucher: booked.voucher },
+        },
+        date: booked.date,
+        name: invoice.supplierName ?? invoice.number ?? '',
+        figure: { kind: 'document', amount: invoice.remaining, currency: invoice.currency },
+        overdue: false,
+        exact: false,
+        takenIn: [],
+      })
+      continue
+    }
     rows.push({
       key: `si:${invoice.id}`,
       place: 'betala',

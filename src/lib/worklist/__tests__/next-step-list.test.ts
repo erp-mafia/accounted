@@ -159,6 +159,22 @@ describe('Betala: supplier invoices that wait to be paid', () => {
     expect(groupOf(list, 'si:si-1')).toBeNull()
     expect(groupOf(list, 'si:si-2')).toBe('betala')
   })
+
+  it('moves an invoice a posted verifikat already pays to Koppla, never red, linked to that verifikat', () => {
+    const booked = { ...invoice('si-booked', '2026-12-10'), bookedPayment: { journalEntryId: 'je-9', voucher: 'A123', date: '2026-12-02' } }
+    const list = buildNextStepList(sources({ supplierInvoices: [booked, invoice('si-owed', '2026-12-10')] }))
+    expect(groupOf(list, 'si:si-booked')).toBe('koppla')
+    expect(groupOf(list, 'si:si-owed')).toBe('betala')
+    const row = list.groups.find((g) => g.group === 'koppla')?.rows[0]
+    expect(row).toMatchObject({
+      date: '2026-12-02',
+      overdue: false,
+      exact: false,
+      subject: { kind: 'supplier_invoice', supplierInvoiceId: 'si-booked', bookedVerifikat: { journalEntryId: 'je-9', voucher: 'A123' } },
+    })
+    // Not one of the bank rows the Koppla press confirms: a person links it, on the invoice.
+    expect(exactTransactionIds(list)).toEqual([])
+  })
 })
 
 describe('one affär, one row', () => {
