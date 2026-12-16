@@ -9,10 +9,14 @@
  *
  * The tool takes transactions:read; each part another tool reads under its
  * own scope is read only for a key that holds that scope, and the answer
- * names what was left out (left_out): the saved facts and the questions
- * (agent:read, as gnubok_get_agent_briefing and gnubok_list_questions), the
- * supplier invoices (suppliers:read) and the customer invoices
- * (invoices:read). Recent refusals that name the counterparty come only to a
+ * names what was left out (left_out): the company's settings (companies:read,
+ * as gnubok_get_company_settings), the fiscal year and the period verdict
+ * (reports:read, as gnubok_list_fiscal_periods), the saved facts and the
+ * questions (agent:read, as gnubok_get_agent_briefing and
+ * gnubok_list_questions), the supplier invoices and the utlägg a row repays
+ * (suppliers:read, as gnubok_list_expense_claims), the customer invoices
+ * (invoices:read) and the salary run a row pays out (payroll:read). Where a
+ * part it may not read decides the next step, the step is unknown. Recent refusals that name the counterparty come only to a
  * key that may list proposals (pending_operations:read), as the briefing's
  * recent_refusals. The dispatcher hands the key's scopes in as __keyScopes;
  * without them (the in-app chat, which runs as the member) everything but the
@@ -39,10 +43,14 @@ const log = createLogger('mcp-affar-context')
 /** What the key may read, part by part; no scopes (the member's own session) reads all but the refusals. */
 export function affarReadableFor(keyScopes: readonly ApiKeyScope[] | null): AffarReadable {
   if (keyScopes === null) {
-    return { inbox: true, facts: true, questions: true, supplierInvoices: true, customerInvoices: true, refusals: false }
+    return { inbox: true, company: true, periods: true, expenseClaims: true, payroll: true, facts: true, questions: true, supplierInvoices: true, customerInvoices: true, refusals: false }
   }
   return {
     inbox: true,
+    company: hasScope([...keyScopes], 'companies:read'),
+    periods: hasScope([...keyScopes], 'reports:read'),
+    expenseClaims: hasScope([...keyScopes], 'suppliers:read'),
+    payroll: hasScope([...keyScopes], 'payroll:read'),
     facts: hasScope([...keyScopes], 'agent:read'),
     questions: hasScope([...keyScopes], 'agent:read'),
     supplierInvoices: hasScope([...keyScopes], 'suppliers:read'),
@@ -137,6 +145,7 @@ export function createAffarTools(deps: { readOnly: McpToolAnnotations }): McpToo
           how_you_book: SECTION,
           why: SECTION,
           state: SECTION,
+          period: SECTION,
           saved_facts: SECTION,
           rules: { type: 'object', description: 'Skills to load, each with the signal it rests on.' },
           left_out: {

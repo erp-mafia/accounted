@@ -317,7 +317,8 @@ describe('loadAffarContext', () => {
         },
       ],
     })
-    expect(ctx!.company).toMatchObject({ status: 'ok', legal_form: 'Aktiebolag', accounting_framework: 'K2', fiscal_year: { holds_date: true } })
+    expect(ctx!.company).toMatchObject({ status: 'ok', legal_form: 'Aktiebolag', accounting_framework: 'K2' })
+    expect(ctx!.period).toMatchObject({ status: 'ok', fiscal_year: { fiscal_period_id: YEAR_ID, holds_date: true }, verdict: { status: 'open' } })
     // "Som förra gången" is the app's answer; the list holds only the bookings before the affär's date.
     expect(ctx!.how_you_book).toMatchObject({
       status: 'ok',
@@ -628,6 +629,49 @@ describe('loadAffarContext', () => {
       expect(ctx!.left_out).toContainEqual({ part: 'state', scope: 'suppliers:read' })
       expect(ctx!.next_step).toEqual({ kind: 'unknown', reason: 'missing_scope' })
       expect(ctx!.missing).toEqual([])
+    })
+
+    it('leaves out the company settings without companies:read and the fiscal year without reports:read', async () => {
+      const { client } = db()
+      const ctx = await load(client, { transactionId: TX }, { readable: { company: false, periods: false } })
+      expect(ctx!.company).toEqual({ status: 'left_out', scope: 'companies:read' })
+      expect(ctx!.period).toEqual({ status: 'left_out', scope: 'reports:read' })
+      expect(ctx!.left_out).toEqual(expect.arrayContaining([
+        { part: 'company', scope: 'companies:read' },
+        { part: 'period', scope: 'reports:read' },
+      ]))
+      const json = JSON.stringify(ctx)
+      for (const field of ['accounting_method', 'moms_period', 'vat_registered', 'fiscal_period_id', YEAR_ID]) expect(json).not.toContain(field)
+      // The decisions still read what they need: the row's next step is its own.
+      expect(ctx!.next_step).toMatchObject({ kind: 'bank_row', door: 'screen' })
+    })
+
+    it('shows no claimant without suppliers:read and no salary run without payroll:read, and the step they decide is unknown', async () => {
+      vi.mocked(readInboxBankMatch).mockResolvedValue(null)
+      vi.mocked(listExpenseClaimsAwaitingPayout).mockResolvedValue([
+        { id: 'claim', employee_id: 'emp', claimant_name: 'Anna Andersson', liability_account: '2820', amount_sek: 1250, expense_date: '2026-10-20' },
+      ] as unknown as Awaited<ReturnType<typeof listExpenseClaimsAwaitingPayout>>)
+      let ctx = await load(db({ invoice_inbox_items: { data: [] } }).client, { transactionId: TX }, { readable: { expenseClaims: false } })
+      expect(JSON.stringify(ctx)).not.toContain('Anna')
+      expect(ctx!.next_step).toEqual({ kind: 'unknown', reason: 'missing_scope' })
+      expect(ctx!.missing).toEqual([])
+      expect(ctx!.left_out).toContainEqual({ part: 'state', scope: 'suppliers:read' })
+
+      vi.mocked(listExpenseClaimsAwaitingPayout).mockResolvedValue([])
+      vi.mocked(findSalaryRunPayouts).mockResolvedValue({
+        links: new Map(),
+        to_book: new Map([[TX, { salary_run_id: 'run-4711', period: '2026-10' }]]),
+        without_run: new Set(),
+      })
+      ctx = await load(db({ invoice_inbox_items: { data: [] } }).client, { transactionId: TX }, { readable: { payroll: false } })
+      const json = JSON.stringify(ctx)
+      for (const field of ['run-4711', '/salary/runs', '"period":"2026-10"']) expect(json).not.toContain(field)
+      expect(ctx!.next_step).toEqual({ kind: 'unknown', reason: 'missing_scope' })
+      expect(ctx!.left_out).toContainEqual({ part: 'state', scope: 'payroll:read' })
+
+      // With the scope, the run is the row's match.
+      ctx = await load(db({ invoice_inbox_items: { data: [] } }).client, { transactionId: TX })
+      expect(ctx!.state).toMatchObject({ to_book: { suggestion: { kind: 'salary_to_book', period: '2026-10' }, door: 'salary_run' } })
     })
 
     it('reads the refusals that name the counterparty only when it may', async () => {
