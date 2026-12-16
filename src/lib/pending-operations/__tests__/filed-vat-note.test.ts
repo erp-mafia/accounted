@@ -955,7 +955,7 @@ describe('stagedFiledVatNote: the rest of what approvals post (#4176)', () => {
     const op = { operation_type: 'credit_invoice', params: { invoice_id: 'inv-1' }, preview_data: { posts_journal_entry: true } }
     /** A booked invoice with a momsfri periodiserad line whose schedule posted the months on these verifikat. */
     const books = (
-      entries: Array<{ id: string; status: string; entry_date: string; lines: unknown[]; correction_of_id?: string }>,
+      entries: Array<{ id: string; status: string; entry_date: string; lines: unknown[]; correction_of_id?: string; reverses_id?: string }>,
       calendar: { years: unknown[]; lockedThrough?: string | null },
     ) =>
       tables({
@@ -969,18 +969,20 @@ describe('stagedFiledVatNote: the rest of what approvals post (#4176)', () => {
           {
             id: 's-1',
             installments: entries
-              .filter((entry) => !entry.correction_of_id)
+              .filter((entry) => !entry.correction_of_id && !entry.reverses_id)
               .map((entry) => ({ status: 'posted', journal_entry_id: entry.id, entry: { entry_date: entry.entry_date, lines: entry.lines } })),
           },
         ],
         'rpc:vat_invoice_deferral_schedules': [{ schedule_id: 's-1', with_moms: false }],
         company_settings: { accounting_method: 'accrual', bookkeeping_locked_through: calendar.lockedThrough ?? null },
         fiscal_periods: calendar.years,
-        // Each read answers by what it asks: the months by id, the chain by id or correction_of_id.
+        // Each read answers by what it asks: the months by id, the chain by id or correction_of_id, a standing storno by reverses_id.
         journal_entries: (chain: Array<{ method: string; args: unknown[] }>) => {
           const eq = (column: string) => chain.find((call) => call.method === 'eq' && call.args[0] === column)?.args[1]
           const ids = chain.find((call) => call.method === 'in' && call.args[0] === 'id')?.args[1] as string[] | undefined
           if (ids) return { data: entries.filter((entry) => ids.includes(entry.id)) }
+          const reverses = eq('reverses_id')
+          if (reverses) return { data: entries.filter((entry) => entry.reverses_id === reverses && entry.status === 'posted').map(({ id }) => ({ id })) }
           const correctionOf = eq('correction_of_id')
           if (correctionOf) return { data: entries.filter((entry) => entry.correction_of_id === correctionOf).map(({ id }) => ({ id })) }
           return { data: entries.find((entry) => entry.id === eq('id')) ?? null }
@@ -1025,6 +1027,33 @@ describe('stagedFiledVatNote: the rest of what approvals post (#4176)', () => {
       expect(leaf.filedPeriodVoucherWarning.mock.calls.map((call) => call[2])).toEqual([
         { entry_date: '2025-07-31', lines: stornoLines(1000), storno: true },
       ])
+    })
+
+    it('a month a storno moved out of a locked year already reverses, though it stays posted, is not stornoed again', async () => {
+      filed.dates = new Set(['2025-07-31'])
+      leaf.filedPeriodVoucherWarning.mockResolvedValue(q3Warning({ ruta42: -1000 }))
+      const { client } = books(
+        [
+          { id: 'e-1', status: 'posted', entry_date: '2025-07-31', lines: monthLines(1000) },
+          { id: 'e-1s', status: 'posted', entry_date: '2026-01-15', lines: stornoLines(1000), reverses_id: 'e-1' },
+        ],
+        { years: [OPEN_2025, OPEN_2026] },
+      )
+
+      expect(await stagedNote(client, 'c-1', op, log)).toBeNull()
+      expect(leaf.filedPeriodVoucherWarning).not.toHaveBeenCalled()
+    })
+
+    it('months dated in no filed period: the lock date and the fiscal years are not read', async () => {
+      filed.dates = new Set()
+      const { client, reads } = books(
+        [{ id: 'e-1', status: 'posted', entry_date: '2025-07-31', lines: monthLines(1000) }],
+        { years: [OPEN_2025, OPEN_2026] },
+      )
+
+      expect(await stagedNote(client, 'c-1', op, log)).toBeNull()
+      expect(reads()).not.toContain('fiscal_periods')
+      expect(leaf.filedPeriodVoucherWarning).not.toHaveBeenCalled()
     })
   })
 
@@ -1681,11 +1710,15 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
     it('each posted month stornoed, on its own date in an earlier year, else on the day of the approval', async () => {
       filed.dates = new Set(['2025-09-01', '2026-09-01'])
       leaf.filedPeriodVouchersWarning.mockResolvedValue(q3Warning({ ruta05: -1000 }))
+      const months = [
+        { id: 'e-1', status: 'posted', entry_date: '2025-09-01', lines: month(1000) },
+        { id: 'e-2', status: 'posted', entry_date: '2026-09-01', lines: month(1000) },
+      ]
       const { client } = tables({
-        journal_entries: [
-          { id: 'e-1', status: 'posted', entry_date: '2025-09-01', lines: month(1000) },
-          { id: 'e-2', status: 'posted', entry_date: '2026-09-01', lines: month(1000) },
-        ],
+        // The months by id; no storno stands for either (reverses_id).
+        journal_entries: (chain: Array<{ method: string; args: unknown[] }>) => ({
+          data: chain.some((call) => call.method === 'eq' && call.args[0] === 'reverses_id') ? [] : months,
+        }),
         company_settings: { bookkeeping_locked_through: null },
         fiscal_periods: years,
       })

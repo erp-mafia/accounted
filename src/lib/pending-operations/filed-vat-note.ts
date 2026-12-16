@@ -468,7 +468,7 @@ async function creditNoteDate(ctx: FiledVatNoteContext, invoiceId: string): Prom
  * faktureringsmetoden, and only there does its credit take them back. Each
  * posted month is read as the books carry it now (liveMonths).
  */
-async function postedMonthsReadByAccounts(ctx: FiledVatNoteContext, invoice: InvoiceToBook): Promise<VoucherBlockWarningInput[]> {
+async function postedMonthsReadByAccounts(ctx: FiledVatNoteContext, invoice: InvoiceToBook): Promise<Month[]> {
   if (!invoice.journal_entry_id || !(invoice.items ?? []).some(itemHasAccrual)) return []
   const { supabase, companyId } = ctx
   const [schedules, withMoms] = await Promise.all([
@@ -505,6 +505,9 @@ async function postedMonthsReadByAccounts(ctx: FiledVatNoteContext, invoice: Inv
 
 type MonthEntryRow = { id: string; status?: unknown; entry_date?: unknown; lines?: unknown }
 
+/** A month of a periodisering, with the verifikat it stands on once posted (`entryId`). */
+type Month = VoucherBlockWarningInput & { entryId?: string }
+
 /**
  * The posted months of a periodisering as the books carry them now, from
  * the verifikat each installment names: a posted one as it stands, a
@@ -513,7 +516,7 @@ type MonthEntryRow = { id: string; status?: unknown; entry_date?: unknown; lines
  * all. That is what a storno of the month takes back
  * (stornoInstallmentDissolution).
  */
-async function liveMonths(ctx: FiledVatNoteContext, entryIds: readonly string[]): Promise<VoucherBlockWarningInput[]> {
+async function liveMonths(ctx: FiledVatNoteContext, entryIds: readonly string[]): Promise<Month[]> {
   const read = await readInSlices<MonthEntryRow>(entryIds, (slice) =>
     ctx.supabase
       .from('journal_entries')
@@ -539,9 +542,9 @@ async function liveMonths(ctx: FiledVatNoteContext, entryIds: readonly string[])
       if (data) posted.push(data as MonthEntryRow)
     }
   }
-  return posted.flatMap((row): VoucherBlockWarningInput[] => {
+  return posted.flatMap((row): Month[] => {
     const lines = postedLinesOf(row.lines)
-    return typeof row.entry_date === 'string' && lines ? [{ entry_date: row.entry_date, lines }] : []
+    return typeof row.entry_date === 'string' && lines ? [{ entry_date: row.entry_date, lines, entryId: row.id }] : []
   })
 }
 
@@ -550,22 +553,34 @@ async function liveMonths(ctx: FiledVatNoteContext, entryIds: readonly string[])
  * stornoInstallmentDissolution): its lines the other way, on `reversalDate`
  * when that day lies in the month's own fiscal year, else on the month's own
  * date (reversalDateWithin), and only where a storno can post: a closed or
- * locked year, or a day behind the lock date, refuses it (postsOn). A
- * kreditfaktura dates it by the credit note, an undone periodisering by the
- * day of the approval.
+ * locked year, or a day behind the lock date, refuses it (postsOn), and so
+ * does a storno already standing for a posted month's verifikat: one moved
+ * out of a locked year by a rättelse leaves the verifikat 'posted'
+ * (standingStornoOf, assertStornoTarget). A kreditfaktura dates it by the
+ * credit note, an undone periodisering by the day of the approval.
  */
 async function monthStornos(
   ctx: FiledVatNoteContext,
-  months: readonly VoucherBlockWarningInput[],
+  months: readonly Month[],
   reversalDate: string,
 ): Promise<Posting[]> {
   if (months.length === 0) return []
-  const [calendar, { reversalDateWithin }] = await Promise.all([readPostingCalendar(ctx), import('@/lib/bookkeeping/accruals/service')])
-  return months.flatMap((month) => {
+  const [calendar, { reversalDateWithin }, { standingStornoOf }] = await Promise.all([
+    readPostingCalendar(ctx),
+    import('@/lib/bookkeeping/accruals/service'),
+    import('@/lib/core/bookkeeping/storno-target'),
+  ])
+  const dated = months.flatMap((month) => {
     const ownYear = calendar.years.find((year) => year.period_start <= month.entry_date && month.entry_date <= year.period_end)
     const day = reversalDateWithin(ownYear, reversalDate) ?? month.entry_date
-    return postsOn(calendar, day) ? [{ entry_date: day, lines: mirrored(month.lines), storno: true }] : []
+    return postsOn(calendar, day) ? [{ month, day }] : []
   })
+  const standing = await mapWithConcurrency(dated, JUDGED_AT_ONCE, ({ month }) =>
+    month.entryId ? standingStornoOf(ctx.supabase, ctx.companyId, month.entryId) : Promise.resolve(null),
+  )
+  return dated.flatMap(({ month, day }, index): Posting[] =>
+    standing[index] ? [] : [{ entry_date: day, lines: mirrored(month.lines), storno: true }],
+  )
 }
 
 /**
