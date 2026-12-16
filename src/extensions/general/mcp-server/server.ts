@@ -743,6 +743,7 @@ import { stagedAdvisories } from '@/lib/pending-operations/staged-advisories'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { assertNoUnfinishedSieImport } from '@/lib/core/bookkeeping/sie-import-hold'
 import { validateYearEndReadiness, previewYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
+import { resultMismatchSentences } from '@/lib/core/bookkeeping/prior-result-guard'
 import { prepareKontantmetodCutoffStaging } from '@/lib/pending-operations/kontantmetod-cutoff-staging'
 import { allocateDocumentVat, statedVatFromExtraction, type DocumentRateVat } from '@/lib/vat/document-vat'
 import { previewIngestDedup } from '@/lib/transactions/dedup-preview'
@@ -5166,6 +5167,11 @@ export const YEAR_END_BLOCKER_KIND: Record<YearEndBlockerCode, string> = {
   // Same kind, the other direction: more than the prior result was moved off.
   // The message says which way to correct.
   PRIOR_RESULT_OVER_DISPOSED: 'prior_result_left',
+  // Same kind, one year on: this year's result is partly gone from the result
+  // account in the next year, so the omföring would move too much. The message
+  // names both amounts, and the blocker carries the remediation with the tool.
+  NEXT_PERIOD_RESULT_MOVED: 'prior_result_left',
+  NEXT_PERIOD_RESULT_CHECK_FAILED: 'prior_result_left',
   // A period-state kind like period_locked: the message names the import and
   // the two buttons (Fortsätt, Ångra import) that release the year.
   SIE_IMPORT_UNFINISHED: 'sie_import_unfinished',
@@ -26980,6 +26986,9 @@ export const tools: McpTool[] = [
         ...(code === 'COMPANY_LOCK_DATE'
           ? { remediation: getErrorEntry('YEAR_END_COMPANY_LOCK_DATE')?.remediation }
           : {}),
+        ...(code === 'NEXT_PERIOD_RESULT_MOVED'
+          ? { remediation: getErrorEntry('YEAR_END_NEXT_YEAR_RESULT_MOVED')?.remediation }
+          : {}),
       }))
 
       let preview = null
@@ -27238,6 +27247,12 @@ export const tools: McpTool[] = [
       const omforing = priorYearCarry
         ? (await previewYearEndClosing(supabase, companyId, userId, fiscalPeriodId)).resultAppropriation
         : null
+      // Readiness refuses the close on it at approval (prior_result_left), so
+      // a close that would leave the result account wrong is never staged.
+      const mismatch = omforing && resultMismatchSentences(omforing)
+      if (mismatch) {
+        throw new OperationError('YEAR_END_NEXT_YEAR_RESULT_MOVED', { messageSv: mismatch.sv, messageEn: mismatch.en })
+      }
       const omforingWill = !omforing
         ? ''
         : omforing.skipped_reason === null

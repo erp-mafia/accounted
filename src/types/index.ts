@@ -4475,6 +4475,8 @@ export type YearEndBlockerCode =
   | 'NEXT_PERIOD_HAS_IB'
   | 'NEXT_PERIOD_NOT_CALENDAR_YEAR'
   | 'NEXT_PERIOD_OVERLAPS'
+  | 'NEXT_PERIOD_RESULT_MOVED'
+  | 'NEXT_PERIOD_RESULT_CHECK_FAILED'
   | 'KONTANTMETOD_CUTOFF_REQUIRED'
   | 'KONTANTMETOD_CUTOFF_CHECK_FAILED'
   | 'UNBOOKED_TRANSACTIONS'
@@ -4580,6 +4582,14 @@ export interface ResultAppropriationPreview {
   skipped_reason: 'already_disposed' | 'already_booked' | null
   /** Verifikat in the next period that already moved part or all of it. */
   disposed_by: string[]
+  /**
+   * Set when the result account will not hold `amount` there, because
+   * something is booked straight against it (a dividend Dr 2099 / Cr 2898):
+   * the close then refuses before anything is posted. `on_account` is what the
+   * account will hold, positive on the side `direction` gives the result;
+   * `booked_directly` is how far that is from `amount`. Null when it holds it.
+   */
+  mismatch: { on_account: number; booked_directly: number } | null
 }
 
 export interface YearEndResult {

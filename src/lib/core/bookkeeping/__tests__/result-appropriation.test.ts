@@ -52,6 +52,7 @@ import { createJournalEntry } from '@/lib/bookkeeping/engine'
 import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
 import { findNextPeriod } from '../period-service'
 import { carryAfterDispositions } from '../prior-result-carry'
+import type { TrialBalanceRow } from '@/types'
 
 const FAKE_ENTRY = { id: 'ra-1', voucher_series: 'A', voucher_number: 2 }
 
@@ -83,7 +84,18 @@ beforeEach(() => {
   vi.mocked(createJournalEntry).mockResolvedValue(FAKE_ENTRY as never)
   vi.mocked(fetchEntryLines).mockResolvedValue([] as never)
   vi.mocked(findNextPeriod).mockResolvedValue(null)
+  nextYearActivity([])
 })
+
+/** The read of the next period's balances the year-end close hands in. */
+const readPeriodRows = vi.fn<(periodId: string) => Promise<TrialBalanceRow[]>>()
+
+/** What the next period's verifikat booked per account: [account, debit, credit]. */
+function nextYearActivity(rows: Array<[string, number, number]>) {
+  readPeriodRows.mockResolvedValue(
+    rows.map(([account_number, period_debit, period_credit]) => ({ account_number, period_debit, period_credit })) as TrialBalanceRow[],
+  )
+}
 
 /** Lines of one live entry in the period, as fetchEntryLines returns them. */
 function entryLines(
@@ -402,6 +414,7 @@ describe('previewResultAppropriation (feedback seq 707985)', () => {
     periodEnd: '2024-12-31',
     entityType: entityType as never,
     projectedIbNet,
+    readPeriodRows,
   })
   const NEXT = { id: 'p-2025', period_start: '2025-01-01' }
 
@@ -416,6 +429,7 @@ describe('previewResultAppropriation (feedback seq 707985)', () => {
       entry_date: '2025-01-01',
       skipped_reason: null,
       disposed_by: [],
+      mismatch: null,
     })
     // No next period yet: nothing in it can have moved the carry.
     expect(fetchEntryLines).not.toHaveBeenCalled()
@@ -456,6 +470,7 @@ describe('previewResultAppropriation (feedback seq 707985)', () => {
       entry_date: '2025-01-01',
       skipped_reason: 'already_disposed',
       disposed_by: ['A1172'],
+      mismatch: null,
     })
   })
 
@@ -489,10 +504,11 @@ describe('previewResultAppropriation (feedback seq 707985)', () => {
         { account_number: '2091', debit_amount: 0, credit_amount: 10000 },
       ]) as never
     )
+    nextYearActivity([['2099', 10000, 0], ['2091', 0, 10000]])
 
     const preview = await previewResultAppropriation(makeClient() as never, 'c1', closing('aktiebolag', 30000))
 
-    expect(preview).toMatchObject({ amount: 20000, skipped_reason: null, disposed_by: ['A12'] })
+    expect(preview).toMatchObject({ amount: 20000, skipped_reason: null, disposed_by: ['A12'], mismatch: null })
   })
 
   it('discloses the skip when a live omföring is already booked in the next period', async () => {
@@ -509,6 +525,107 @@ describe('previewResultAppropriation (feedback seq 707985)', () => {
     expect(await previewResultAppropriation(makeClient() as never, 'c1', closing('enskild_firma', 50000))).toBeNull()
     expect(await previewResultAppropriation(makeClient() as never, 'c1', closing('aktiebolag', 0.004))).toBeNull()
     expect(findNextPeriod).not.toHaveBeenCalled()
+  })
+})
+
+describe('previewResultAppropriation: the next year\'s result account does not hold what the omföring moves', () => {
+  const preview = (entityType: string, projectedIbNet: number) => {
+    resultIdx = 0
+    results = [NO_EXISTING]
+    return previewResultAppropriation(makeClient() as never, 'c1', {
+      periodId: 'p-2024',
+      periodEnd: '2024-12-31',
+      entityType: entityType as never,
+      projectedIbNet,
+      readPeriodRows,
+    })
+  }
+
+  beforeEach(() => {
+    vi.mocked(findNextPeriod).mockResolvedValue({ id: 'p-2025', period_start: '2025-01-01', is_closed: false } as never)
+  })
+
+  it('says so when a dividend was booked straight off 2099', async () => {
+    nextYearActivity([['2099', 400, 0], ['2898', 0, 400]])
+
+    expect(await preview('aktiebolag', 1000)).toMatchObject({
+      amount: 1000,
+      skipped_reason: null,
+      mismatch: { on_account: 600, booked_directly: 400 },
+    })
+    expect(readPeriodRows).toHaveBeenCalledWith('p-2025')
+  })
+
+  it('says so when all of the result, or more, was booked off it', async () => {
+    nextYearActivity([['2099', 1000, 0], ['2898', 0, 1000]])
+    expect((await preview('aktiebolag', 1000))?.mismatch).toEqual({ on_account: 0, booked_directly: 1000 })
+
+    nextYearActivity([['2099', 1500, 0], ['1930', 0, 1500]])
+    expect((await preview('aktiebolag', 1000))?.mismatch).toEqual({ on_account: -500, booked_directly: 1500 })
+  })
+
+  it('says so for a loss, covered in part or with money taken out on top of it', async () => {
+    // Dr 2093 / Cr 2099: a contribution covers part of the loss.
+    nextYearActivity([['2093', 400, 0], ['2099', 0, 400]])
+    expect(await preview('aktiebolag', -1000)).toMatchObject({
+      amount: 1000,
+      direction: 'loss',
+      mismatch: { on_account: 600, booked_directly: 400 },
+    })
+
+    nextYearActivity([['2099', 200, 0], ['1930', 0, 200]])
+    expect((await preview('aktiebolag', -1000))?.mismatch).toEqual({ on_account: 1200, booked_directly: 200 })
+  })
+
+  it('reads the form\'s own accounts for an ideell förening', async () => {
+    nextYearActivity([['2069', 400, 0], ['1930', 0, 400]])
+    expect(await preview('ideell_forening', 1000)).toMatchObject({
+      from_account: '2069',
+      to_account: '2068',
+      mismatch: { on_account: 600, booked_directly: 400 },
+    })
+  })
+
+  it('says so when the rest was then moved by hand: the omföring would still move the dividend\'s amount', async () => {
+    vi.mocked(fetchEntryLines).mockResolvedValue(
+      entryLines('m1', 'manual', 7, [
+        { account_number: '2099', debit_amount: 600, credit_amount: 0 },
+        { account_number: '2098', debit_amount: 0, credit_amount: 600 },
+      ]) as never
+    )
+    nextYearActivity([['2099', 1000, 0], ['2098', 0, 600], ['2898', 0, 400]])
+
+    expect(await preview('aktiebolag', 1000)).toMatchObject({
+      amount: 400,
+      mismatch: { on_account: 0, booked_directly: 400 },
+    })
+  })
+
+  it('is clear once the dividend is corrected to go through 2098', async () => {
+    // Dr 2099 / Cr 2898 stornoed, Dr 2098 / Cr 2898 booked instead.
+    vi.mocked(fetchEntryLines).mockResolvedValue([
+      ...entryLines('s1', 'storno', 8, [{ account_number: '2099', debit_amount: 0, credit_amount: 400 }]),
+      ...entryLines('c1', 'correction', 9, [{ account_number: '2098', debit_amount: 400, credit_amount: 0 }]),
+    ] as never)
+    nextYearActivity([['2098', 400, 0], ['2099', 400, 400], ['2898', 400, 800]])
+
+    expect(await preview('aktiebolag', 1000)).toMatchObject({ amount: 1000, mismatch: null })
+  })
+
+  it('is clear when the next year only has its own result closed by hand', async () => {
+    nextYearActivity([['2099', 0, 700], ['8999', 700, 0]])
+    expect(await preview('aktiebolag', 1000)).toMatchObject({ amount: 1000, mismatch: null })
+
+    // Closed straight to 2091, or not booked on at all: nothing on 2099.
+    nextYearActivity([['2091', 0, 700], ['8999', 700, 0]])
+    expect(await preview('aktiebolag', 1000)).toMatchObject({ amount: 1000, mismatch: null })
+  })
+
+  it('does not read a next year that is closed, and has nothing to say where no omföring is booked', async () => {
+    vi.mocked(findNextPeriod).mockResolvedValue({ id: 'p-2025', period_start: '2025-01-01', is_closed: true } as never)
+    expect(await preview('aktiebolag', 1000)).toMatchObject({ amount: 1000, mismatch: null })
+    expect(await preview('enskild_firma', 1000)).toBeNull()
+    expect(readPeriodRows).not.toHaveBeenCalled()
   })
 })
 
