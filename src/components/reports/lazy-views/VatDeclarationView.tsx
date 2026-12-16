@@ -1568,6 +1568,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
             period_type: periodType,
             year,
             period,
+            fiscal_year_start: yearlyFiscalPeriod?.period_start ?? null,
             declaration: bookedDeclaration,
             rutor: upToDate ? (data?.rutor ?? null) : null,
           }}

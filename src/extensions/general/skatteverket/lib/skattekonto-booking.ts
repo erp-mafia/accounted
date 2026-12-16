@@ -23,7 +23,6 @@ import {
 } from '@/lib/reconciliation/skattekonto-reconciliation'
 import { formatCurrency } from '@/lib/utils'
 import { VAT_REFUND_ACCOUNT, VAT_ROUNDING_ACCOUNT, VAT_SETTLEMENT_ACCOUNT } from '@/lib/reports/vat-settlement'
-import { VAT_NET_ROUNDING_LIMIT } from '@/lib/vat/skatteverket-difference'
 import { SALARY_ACCOUNTS } from '@/lib/salary/account-mapping'
 import {
   findAvgifterLiabilityAccount,
@@ -197,10 +196,9 @@ function readVatReceivableBalance(supabase: SupabaseClient, companyId: string): 
  * momsavräkning dropped the öre, so Skatteverket's refund can differ from the
  * receivable by a krona. It also covers a declaration typed in by hand with
  * other whole-krona amounts. The settlement itself puts its rounding on 3740.
- * A larger gap is no rounding: such a refund keeps the rule's account. The
- * Moms page compares Skatteverket's moms with the books by the same limit.
+ * A larger gap is no rounding: such a refund keeps the rule's account.
  */
-const VAT_REFUND_ROUNDING_LIMIT = VAT_NET_ROUNDING_LIMIT
+const VAT_REFUND_ROUNDING_LIMIT = 1
 
 /** Re-assessments of an earlier period keep the rule's account. */
 const VAT_DECISION_TEXT = /ompröv|beslut/i

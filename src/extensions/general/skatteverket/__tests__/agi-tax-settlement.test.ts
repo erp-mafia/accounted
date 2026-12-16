@@ -345,6 +345,19 @@ describe('settleAgiTaxPayments: production two-row format', () => {
     expect(updates[0].payload).toEqual({ tax_paid_at: '2026-06-12T00:00:00Z' })
   })
 
+  it('settles nothing while a debt stands at Kronofogden, whatever is left at Skatteverket', async () => {
+    const { supabase, updates } = createSettlementMock({ declarations: [declaration()] })
+    const settled = await settleAgiTaxPayments(supabase as never, COMPANY, [taxDrawRow(), avgiftDrawRow()], 0, -4200)
+    expect(settled).toBe(0)
+    expect(updates).toEqual([])
+  })
+
+  it.each([0, 150, null, undefined])('settles as before when Kronofogden holds no debt or the answer does not say: %s', async (saldoKronofogden) => {
+    const { supabase } = createSettlementMock({ declarations: [declaration()] })
+    const settled = await settleAgiTaxPayments(supabase as never, COMPANY, [taxDrawRow(), avgiftDrawRow()], 0, saldoKronofogden)
+    expect(settled).toBe(1)
+  })
+
   it('settles on the later date when the pair books on different days', async () => {
     const { supabase, updates } = createSettlementMock({
       declarations: [declaration()],

@@ -21,8 +21,10 @@ const log = createLogger('agi-tax-settlement')
  *    "Arbetsgivaravgift <månad> <år>" (= total_avgifter).
  *
  * The rule is deliberately strict (deterministic, no inference):
- *  - saldo must be >= 0: a deficit means something is still unpaid, so
- *    nothing gets marked paid;
+ *  - saldo must be >= 0, at Skatteverket and at Kronofogden: a deficit means
+ *    something is still unpaid, so nothing gets marked paid. A tax debt handed
+ *    over to Kronofogden leaves Skatteverket's saldo, which can then stand at
+ *    0 with the month still unpaid;
  *  - amounts must match to the ore, and the production pair requires exactly
  *    one row of each kind: corrections, partial draws and duplicate rows fall
  *    back to the manual mark-paid button.
@@ -139,9 +141,11 @@ export async function settleAgiTaxPayments(
   companyId: string,
   bookedRows: SettleableSkattekontoRow[],
   saldoSkatteverket: number,
+  /** Negative: a debt at Kronofogden. Absent when the answer did not say. */
+  saldoKronofogden?: number | null,
 ): Promise<number> {
   try {
-    if (saldoSkatteverket < 0) return 0
+    if (saldoSkatteverket < 0 || (saldoKronofogden ?? 0) < 0) return 0
 
     // Debit rows (money drawn from the account) that classify as an AGI draw,
     // grouped per period so the production tax/avgift pair settles together.

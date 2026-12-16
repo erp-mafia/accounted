@@ -22,6 +22,8 @@ import { PAYMENT_STATUSES_TO_BOOK, SETTLEMENT_STATUSES_TO_BOOK } from '@/lib/col
 import { filterOpenDeadlines } from '@/lib/deadlines/open'
 import { bookedDeclarationFor, readBookedDeclarations, type BookedDeclaration } from '@/lib/tax/skattekonto-declared-periods'
 import { useViewerLock } from '@/components/ui/viewer-lock'
+import { useToast } from '@/components/ui/use-toast'
+import { ToastAction } from '@/components/ui/toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { readSkattekontoOpeningDate, whereSkattekontoRowOpen } from '@/lib/skatteverket/skattekonto-open-rows'
 import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
@@ -584,6 +586,7 @@ export function StepItems({
   const tDeadlines = useTranslations('deadlines')
   const errorLocale = useLocale() as ErrorLocale
   const { canWrite, lockedTitle } = useViewerLock()
+  const { toast } = useToast()
   // An unread document is named as Inkommande names it.
   const tInkorg = useTranslations('inkorg')
   const doorName = useDoorName()
@@ -594,23 +597,42 @@ export function StepItems({
   const [markingId, setMarkingId] = useState<string | null>(null)
   const [markError, setMarkError] = useState<string | null>(null)
 
-  async function markFiled(id: string, bookedOn: string) {
-    setMarkingId(id)
+  /** Marks the deadline as filed on the day Skatteverket booked it, or (no day) puts it back: the tick Frister makes. */
+  async function setFiled(item: StepItem, bookedOn: string | null) {
+    setMarkingId(item.id)
     setMarkError(null)
     try {
-      const res = await fetch(`/api/deadlines/${id}/complete`, {
+      const res = await fetch(`/api/deadlines/${item.id}/complete`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ is_completed: true, done_on: bookedOn }),
+        body: JSON.stringify(bookedOn ? { is_completed: true, done_on: bookedOn } : { is_completed: false }),
       })
       if (!res.ok) {
-        setMarkError(getErrorMessage(await res.json().catch(() => null), { locale: errorLocale, statusCode: res.status }))
+        const message = getErrorMessage(await res.json().catch(() => null), { locale: errorLocale, statusCode: res.status })
+        // The step may be gone when Ångra is pressed: that refusal is a toast.
+        if (bookedOn) setMarkError(message)
+        else toast({ title: tDeadlines('undo_failed'), description: message, variant: 'destructive' })
         return
       }
-      setState((prev) => (prev.status === 'ready' ? { status: 'ready', items: prev.items.filter((item) => item.id !== id) } : prev))
+      if (bookedOn) {
+        setState((prev) => (prev.status === 'ready' ? { status: 'ready', items: prev.items.filter((other) => other.id !== item.id) } : prev))
+        toast({
+          title: tDeadlines('marked_filed', { title: item.name }),
+          action: (
+            <ToastAction altText={tDeadlines('undo')} onClick={() => void setFiled(item, null)}>
+              {tDeadlines('undo')}
+            </ToastAction>
+          ),
+        })
+      } else {
+        setAttempt((n) => n + 1)
+        toast({ title: tDeadlines('marked_not_done', { title: item.name }) })
+      }
       onActed?.()
     } catch (err) {
-      setMarkError(getErrorMessage(err, { locale: errorLocale }))
+      const message = getErrorMessage(err, { locale: errorLocale })
+      if (bookedOn) setMarkError(message)
+      else toast({ title: tDeadlines('undo_failed'), description: message, variant: 'destructive' })
     } finally {
       setMarkingId(null)
     }
@@ -726,7 +748,11 @@ export function StepItems({
                   {/* The name is the link, stretched over the row: one tab stop, the whole row to press. */}
                   <Link
                     href={item.href}
-                    className="min-w-0 truncate text-strong after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring/70"
+                    className={cn(
+                      'min-w-0 truncate text-strong after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring/70',
+                      // On a phone the name gives way before the sentence beside it does.
+                      item.booked && 'max-sm:min-w-10 max-sm:shrink-[99]',
+                    )}
                   >
                     {item.name || (item.door ? tInkorg('row_unknown') : t('step_item_unnamed'))}
                   </Link>
@@ -764,7 +790,7 @@ export function StepItems({
                       disabled={!canWrite || markingId !== null}
                       title={lockedTitle}
                       loading={markingId === item.id}
-                      onClick={() => void markFiled(item.id, item.booked!.booked_on)}
+                      onClick={() => void setFiled(item, item.booked!.booked_on)}
                     >
                       {tDeadlines('mark_filed')}
                     </Button>

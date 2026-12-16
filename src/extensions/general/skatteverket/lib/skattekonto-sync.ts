@@ -687,13 +687,14 @@ export async function syncSkattekonto(
   // Auto-settle AGI tax payments: when the period's AGI debit is booked
   // (one combined "Arbetsgivardeklaration YYYYMM" row in the test
   // environment, the "Avdragen skatt" + "Arbetsgivaravgift" pair in production)
-  // and the account is not in deficit, the period is paid.
-  // Best-effort inside (never throws).
+  // and the account is not in deficit, at Skatteverket or at Kronofogden, the
+  // period is paid. Best-effort inside (never throws).
   await settleAgiTaxPayments(
     ctx.supabase,
     ctx.companyId,
     bookedRows,
     saldo.saldoSkatteverket,
+    saldo.saldoKronofogden,
   )
 
   // The skattekonto's ledger account (1630, or 2012 for an enskild firma

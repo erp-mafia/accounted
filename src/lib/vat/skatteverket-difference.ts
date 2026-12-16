@@ -23,12 +23,13 @@ import {
 import { isNilVatDeclaration } from './landing-step'
 
 /**
- * The largest gap, in SEK, between Skatteverket's moms for a period and the
- * books' that is rounding: each ruta is filed in whole kronor, so a
- * declaration typed in with other whole-krona amounts can land a krona off.
- * The skattekonto books a refund's gap on 3740 up to the same limit.
+ * A difference up to this many SEK is not shown. Each ruta is cut to whole
+ * kronor here (SFF 2011:1261 22 kap. 1 §); a declaration filed from a program
+ * that rounds instead can differ by up to a krona per ruta, and ruta 49 is the
+ * net of ten of them. Not the 1 kr a settlement books as öresavrundning: that
+ * is money on an account, this only decides what is worth a sentence.
  */
-export const VAT_NET_ROUNDING_LIMIT = 1
+export const VAT_DIFFERENCE_NOT_SHOWN_UP_TO = 10
 
 export interface VatSkatteverketDifference {
   /** Skatteverket's moms for the period, with the sign of ruta 49: positive to pay. */
@@ -51,7 +52,27 @@ export function vatSkatteverketDifference(
   if (!declaration || declaration.amount === null || isNilVatDeclaration(rutor)) return null
   const books = buildFiledAmounts(rutor).net
   const difference = Math.abs(roundOre(books - declaration.amount))
-  return difference > VAT_NET_ROUNDING_LIMIT ? { booked: declaration.amount, books, difference } : null
+  return difference > VAT_DIFFERENCE_NOT_SHOWN_UP_TO ? { booked: declaration.amount, books, difference } : null
+}
+
+/**
+ * The booked declaration when it covers the same time as the declaration the
+ * Moms page computes, else null. A helårsmoms there is the whole räkenskapsår.
+ * A company that moved to it during the year has its earlier months declared
+ * apart: "Moms juli 2026 - dec 2026" beside "Moms april 2026 - juni 2026" is
+ * half of what the books add up, and comparing the two would state a
+ * difference that is none. `fiscalYearStart` (YYYY-MM-DD) is the first day of
+ * that räkenskapsår, null for a month or a quarter.
+ */
+export function comparableDeclaration(
+  declaration: BookedDeclaration | null,
+  booked: readonly BookedDeclaration[],
+  fiscalYearStart: string | null,
+): BookedDeclaration | null {
+  if (!declaration || !fiscalYearStart) return declaration
+  const from = fiscalYearStart.slice(0, 7)
+  const declaredApart = booked.some((other) => other.kind === 'vat' && other.to >= from && other.to < declaration.from)
+  return declaredApart ? null : declaration
 }
 
 /**

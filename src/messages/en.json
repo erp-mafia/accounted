@@ -14337,7 +14337,7 @@
     "vat_filed_changed_rutor": "{period} is filed ({date}), but vouchers {vouchers} have changed its boxes since. The change does not reach Skatteverket by itself.",
     "vat_filed_changed_more": "and {count} more",
     "vat_filed_changed_others": "{count, plural, =1 {1 more filed period has changed.} other {# more filed periods have changed.}}",
-    "vat_booked_differs": "Skatteverket has booked {booked} for {period}, but the books give {books}. The difference is {difference}.",
+    "vat_booked_differs": "Skatteverket has booked {booked} for {period}, but the books give {books} right now. The difference is {difference}.",
     "vat_booked_to_pay": "{amount} to pay",
     "vat_booked_to_get_back": "{amount} to get back",
     "vat_filed_changed_open": "Open the period",

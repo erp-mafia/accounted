@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import type { VatDeclarationRutor } from '@/types'
 import type { BookedDeclaration } from '@/lib/tax/skattekonto-declared-periods'
-import { newestBookedVatPeriod, vatSkatteverketDifference } from '../skatteverket-difference'
+import { comparableDeclaration, newestBookedVatPeriod, vatSkatteverketDifference } from '../skatteverket-difference'
 
 const rutor = (values: Partial<VatDeclarationRutor>) => values as VatDeclarationRutor
 const toPay = (amount: number) => rutor({ ruta10: amount, ruta48: 0 })
@@ -25,13 +25,14 @@ describe('vatSkatteverketDifference', () => {
     })
   })
 
-  it('compares the net as filed, and a krona is rounding', () => {
+  it('compares the net as filed, and up to 10 kr is how rutor are rounded', () => {
     // 10 and 48 filed as 1000 and 400: 600, whatever the öre say.
     const withOre = rutor({ ruta10: 1000.9, ruta48: 400.2, ruta49: 600.7 })
-    expect(vatSkatteverketDifference({ amount: 600 }, withOre)).toBeNull()
-    expect(vatSkatteverketDifference({ amount: 601 }, withOre)).toBeNull()
-    expect(vatSkatteverketDifference({ amount: 599 }, withOre)).toBeNull()
-    expect(vatSkatteverketDifference({ amount: 602 }, withOre)?.difference).toBe(2)
+    for (const amount of [600, 601, 599, 610, 590]) {
+      expect(vatSkatteverketDifference({ amount }, withOre)).toBeNull()
+    }
+    expect(vatSkatteverketDifference({ amount: 611 }, withOre)?.difference).toBe(11)
+    expect(vatSkatteverketDifference({ amount: 589 }, withOre)?.difference).toBe(11)
   })
 
   it('says nothing without a settled amount, or for a period the books do not hold', () => {
@@ -45,8 +46,29 @@ describe('vatSkatteverketDifference', () => {
   })
 })
 
+const booked = (from: string, to: string): BookedDeclaration => ({ kind: 'vat', from, to, booked_on: '2026-11-12', amount: 1 })
+
+describe('comparableDeclaration', () => {
+  it('leaves out a year whose earlier months were declared apart', () => {
+    const half = booked('2026-07', '2026-12')
+    const quarters = [booked('2026-04', '2026-06'), booked('2026-01', '2026-03')]
+    expect(comparableDeclaration(half, [half, ...quarters], '2026-01-01')).toBeNull()
+    // The räkenskapsår starts where the declaration does: nothing is missing from it.
+    expect(comparableDeclaration(half, [half, ...quarters], '2026-07-01')).toBe(half)
+  })
+
+  it('keeps a whole year, a first year from the registration, and a month or a quarter', () => {
+    const year = booked('2026-01', '2026-12')
+    expect(comparableDeclaration(year, [year, booked('2025-10', '2025-12')], '2026-01-01')).toBe(year)
+    const first = booked('2026-04', '2026-12')
+    expect(comparableDeclaration(first, [first], '2026-01-01')).toBe(first)
+    const quarter = booked('2026-07', '2026-09')
+    expect(comparableDeclaration(quarter, [quarter, booked('2026-04', '2026-06')], null)).toBe(quarter)
+    expect(comparableDeclaration(null, [quarter], '2026-01-01')).toBeNull()
+  })
+})
+
 describe('newestBookedVatPeriod', () => {
-  const booked = (from: string, to: string): BookedDeclaration => ({ kind: 'vat', from, to, booked_on: '2026-11-12', amount: 1 })
 
   it('keys the newest declaration of the cadence as the Moms page does', () => {
     const rows = [booked('2026-10', '2026-10'), booked('2026-07', '2026-09'), booked('2025-05', '2026-04'), booked('2025-01', '2025-12')]

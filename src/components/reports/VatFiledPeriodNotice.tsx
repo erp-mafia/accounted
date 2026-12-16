@@ -9,6 +9,7 @@ import type { BookedDeclaration } from '@/lib/tax/skattekonto-declared-periods'
 import type { VatFilingRecordWithChange } from '@/lib/vat/filed-period-changes'
 import type { VatFilingPeriodType, VatPeriodKey } from '@/lib/vat/filing-record'
 import {
+  comparableDeclaration,
   newestBookedVatPeriod,
   vatSkatteverketDifference,
   type VatSkatteverketDifference,
@@ -25,8 +26,16 @@ interface VatFiledPeriodNoticeProps {
   changed: readonly VatFilingRecordWithChange[]
   /** The momsdeklarationer Skatteverket has booked, newest period first. */
   booked: readonly BookedDeclaration[]
-  /** The period on screen, what Skatteverket has booked for it, and its declaration once it is read. */
-  selected: VatPeriodOnPage & { declaration: BookedDeclaration | null; rutor: VatDeclaration['rutor'] | null }
+  /**
+   * The period on screen, what Skatteverket has booked for it, and its
+   * declaration once it is read. `fiscal_year_start`: the first day of the
+   * räkenskapsår a yearly period is.
+   */
+  selected: VatPeriodOnPage & {
+    fiscal_year_start: string | null
+    declaration: BookedDeclaration | null
+    rutor: VatDeclaration['rutor'] | null
+  }
   fiscalPeriods: ReadonlyArray<{ id: string; period_start: string; period_end: string }>
   /** Changes when the page reads its figures again. */
   refreshKey: string
@@ -39,41 +48,48 @@ interface VatFiledPeriodNoticeProps {
  * Skatteverket's moms for it is another amount than the books give
  * (lib/vat/skatteverket-difference). Both states figures and no advice.
  *
- * One line at a time: the newest period's. For the same period the changes
- * are shown, since they name the verifikat behind the difference.
+ * One line at a time. The changes are shown as before; a difference takes
+ * their place only for the period on screen, and only when no change concerns
+ * that period or a newer one (for the same period the changes name the
+ * verifikat behind the difference).
  *
- * The page opens on the period after the last filed one, so when the period
- * on screen has no difference the newest one Skatteverket has booked is
- * compared too: one declaration read, once the page has its own.
+ * The page opens on the period after the last filed one, so when there is
+ * nothing to say about the period on screen, and no changes, the newest
+ * period Skatteverket has booked is compared too: one declaration read, once
+ * the page has its own.
  */
 export function VatFiledPeriodNotice({ changed, booked, selected, fiscalPeriods, refreshKey, onOpen }: VatFiledPeriodNoticeProps) {
   const t = useTranslations('reports')
   const { period_type, year, period, rutor } = selected
-  const here = rutor ? vatSkatteverketDifference(selected.declaration, rutor) : null
+  const declarationHere = comparableDeclaration(selected.declaration, booked, selected.fiscal_year_start)
+  const here = rutor ? vatSkatteverketDifference(declarationHere, rutor) : null
 
   const newest = newestBookedVatPeriod(booked, period_type)
-  const fiscalPeriodId =
-    newest && period_type === 'yearly'
-      ? (fiscalPeriodForVatYear(fiscalPeriods, newest.year, todayIsoStockholm())?.id ?? null)
-      : ''
+  const fiscalYear =
+    newest && period_type === 'yearly' ? fiscalPeriodForVatYear(fiscalPeriods, newest.year, todayIsoStockholm()) : null
+  const declarationNewest = newest && comparableDeclaration(newest.declaration, booked, fiscalYear?.period_start ?? null)
   const other =
     newest &&
     rutor &&
     !here &&
-    newest.declaration.amount !== null &&
-    fiscalPeriodId !== null &&
+    changed.length === 0 &&
+    declarationNewest &&
+    declarationNewest.amount !== null &&
+    (period_type !== 'yearly' || fiscalYear) &&
     !(newest.year === year && newest.period === period)
       ? new URLSearchParams({
           periodType: period_type,
           year: String(newest.year),
           period: String(newest.period),
-          ...(fiscalPeriodId ? { fiscal_period_id: fiscalPeriodId } : {}),
+          ...(fiscalYear ? { fiscal_period_id: fiscalYear.id } : {}),
         }).toString()
       : null
   const otherKey = other && `${other}:${refreshKey}`
   const [read, setRead] = useState<{ key: string; rutor: VatDeclaration['rutor'] } | null>(null)
+  const readKey = read?.key ?? null
   useEffect(() => {
-    if (!other || !otherKey) return
+    // Read already: the page went to another period and back.
+    if (!other || !otherKey || readKey === otherKey) return
     let cancelled = false
     fetch(`/api/reports/vat-declaration?${other}`)
       .then(async (res) => {
@@ -86,18 +102,20 @@ export function VatFiledPeriodNotice({ changed, booked, selected, fiscalPeriods,
     return () => {
       cancelled = true
     }
-  }, [other, otherKey])
+  }, [other, otherKey, readKey])
 
-  const found: (VatPeriodKey & { declaration: BookedDeclaration; difference: VatSkatteverketDifference }) | null = (() => {
-    if (here && selected.declaration) return { year, period, declaration: selected.declaration, difference: here }
+  const changesFirst =
+    changed.length > 0 &&
+    (!here || !declarationHere || changed.some((record) => record.period_end.slice(0, 7) >= declarationHere.to))
+  if (changesFirst) return <VatFiledChangesLine changed={changed} onOpen={onOpen} />
+
+  const found: (VatPeriodKey & { difference: VatSkatteverketDifference }) | null = (() => {
+    if (here) return { year, period, difference: here }
     if (!newest || !read || read.key !== otherKey) return null
-    const difference = vatSkatteverketDifference(newest.declaration, read.rutor)
-    return difference && { ...newest, difference }
+    const difference = vatSkatteverketDifference(declarationNewest, read.rutor)
+    return difference && { year: newest.year, period: newest.period, difference }
   })()
-
-  if (!found || changed.some((record) => record.period_end.slice(0, 7) >= found.declaration.to)) {
-    return changed.length > 0 ? <VatFiledChangesLine changed={changed} onOpen={onOpen} /> : null
-  }
+  if (!found) return null
 
   const amount = (value: number) =>
     value === 0
