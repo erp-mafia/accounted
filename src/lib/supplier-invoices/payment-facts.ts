@@ -123,15 +123,23 @@ export async function loadSupplierInvoicePaymentFactsByVerifikat(
 ): Promise<Map<string, SupplierInvoicePaymentFacts>> {
   const ids = [...new Set(journalEntryIds)]
   type Booked = { id: string; registration_journal_entry_id: string | null; payment_journal_entry_id: string | null }
-  const by = (column: 'registration_journal_entry_id' | 'payment_journal_entry_id') =>
+  // Two literal reads, so the schema guard checks both columns.
+  const [registered, paid] = await Promise.all([
     readInSlices<Booked>(ids, (slice) =>
       supabase
         .from('supplier_invoices')
         .select('id, registration_journal_entry_id, payment_journal_entry_id')
         .eq('company_id', companyId)
-        .in(column, slice),
-    )
-  const [registered, paid] = await Promise.all([by('registration_journal_entry_id'), by('payment_journal_entry_id')])
+        .in('registration_journal_entry_id', slice),
+    ),
+    readInSlices<Booked>(ids, (slice) =>
+      supabase
+        .from('supplier_invoices')
+        .select('id, registration_journal_entry_id, payment_journal_entry_id')
+        .eq('company_id', companyId)
+        .in('payment_journal_entry_id', slice),
+    ),
+  ])
   if (registered.error) throw registered.error
   if (paid.error) throw paid.error
   const invoiceOf = new Map([
