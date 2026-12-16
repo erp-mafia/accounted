@@ -7,17 +7,17 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { ArrowTrendingUpIcon, CalendarIcon, ExclamationTriangleIcon, UsersIcon, type Icon as AppIcon } from '@/components/icons'
 import { SupportLink } from '@/components/ui/support-link'
-import { BrandLogos, type BrandLogo } from '@/components/ui/brand-logos'
 
 type StateTone = 'empty' | 'done' | 'error'
 
 interface EmptyStateProps {
   icon?: AppIcon
   /**
-   * A block that asks to connect something shows that thing's logos (the
-   * banks, the shop platforms) in place of the icon.
+   * Drawn in place of the icon: a block that asks to connect something shows
+   * that thing's logos here (components/ui/brand-logos.tsx). A node, so pages
+   * without logos do not load the logo row.
    */
-  logos?: readonly BrandLogo[]
+  visual?: React.ReactNode
   /**
    * Usually static i18n strings. The empty state is data-ph-unmask chrome in
    * session replays, so a title or description carrying user data (e.g. an
@@ -59,7 +59,7 @@ const TONE_ICON_CLASS: Record<StateTone, string> = {
  */
 export function EmptyState({
   icon: Icon,
-  logos,
+  visual,
   title,
   description,
   actionLabel,
@@ -82,11 +82,7 @@ export function EmptyState({
       role={tone === 'error' ? 'alert' : undefined}
       className={cn('mx-auto flex max-w-[560px] flex-col items-center gap-1 pb-2 pt-10 text-center animate-rise', className)}
     >
-      {logos && logos.length > 0 ? (
-        <BrandLogos logos={logos} className="mb-4" />
-      ) : (
-        Icon && <Icon aria-hidden="true" className={cn('mb-2 h-5 w-5', TONE_ICON_CLASS[tone])} />
-      )}
+      {visual ?? (Icon && <Icon aria-hidden="true" className={cn('mb-2 h-5 w-5', TONE_ICON_CLASS[tone])} />)}
       <h2 className="text-[15px] font-medium leading-[22px] text-strong">{title}</h2>
       {description && <div className="text-[13px] text-muted-foreground text-balance">{description}</div>}
 

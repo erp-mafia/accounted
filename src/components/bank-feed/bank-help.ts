@@ -10,7 +10,7 @@
  * rounds) is help, behind the "?".
  */
 
-import { POPULAR_BANKS } from '@/lib/cash-accounts/bank-logos'
+import { POPULAR_BANKS } from '@/lib/cash-accounts/popular-banks'
 import { bankReached } from '@/lib/bank-feed/bank-coverage'
 import type { OpenPaymentsBank } from './open-payments-client'
 
