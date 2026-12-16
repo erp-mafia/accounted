@@ -21,7 +21,7 @@ import { CLEARING_PROPOSERS } from '@/lib/composition/clearing-proposals'
 import { createLogger } from '@/lib/logger'
 import { booksRevenue, booksSwedishInputVat, proposalFromTemplate, readFitsBox, reverseChargeBoxesOf, slateAccount, type BookingProposal } from '@/lib/bookkeeping/proposal'
 import { getTemplateById } from '@/lib/bookkeeping/booking-templates'
-import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
+import { isKronorCurrency, resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import { isSkatteverketPayment } from '@/lib/bookkeeping/skatteverket-payment'
 import { ASSISTANT_LIKELY, COUNTERPART_SEEN_FOR_DIRECT, type DirectBookingSettings } from './direct-booking'
@@ -376,7 +376,7 @@ export async function proposeForTransactions(
     // counterpart learned as a cost is shown as the refund it books as.
     const directionMismatch = contradictsLearnedDirection(cpMatch.template, tx.amount)
     proposals[tx.id] = [
-      buildCounterpartySuggestion(template, cpMatch.confidence, { directionMismatch, amount: tx.amount, entityType, vatRegistered, ownLedger: await ownLedgerOf(template, tx), bookingMoment }),
+      buildCounterpartySuggestion(template, cpMatch.confidence, { directionMismatch, amount: tx.amount, amountSek: resolveSekAmountOrNull(tx.amount, tx.amount_sek, tx.currency, tx.exchange_rate), entityType, vatRegistered, ownLedger: await ownLedgerOf(template, tx), bookingMoment }),
       ...(proposals[tx.id] || []),
     ]
   }
@@ -482,7 +482,7 @@ export async function proposeForTransactions(
   // company's own already books it.
   for (const tx of transactions) {
     const memory = memoryAccounts.get(tx.id)
-    if (memory) proposals[tx.id] = leadWithMemory(proposals[tx.id] ?? [], memory, () => memoryProposal(tx, memory, entityType))
+    if (memory) proposals[tx.id] = leadWithMemory(proposals[tx.id] ?? [], memory, () => memoryProposal(tx, memory, entityType, vatRegistered))
   }
 
   // Money a clearing proposal knows, on either row, is no transfer.

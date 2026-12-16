@@ -34,7 +34,8 @@ import { BOOKING_SCREEN_PATH, bookingScreenHref, bookingScreenOrigin } from '@/l
 import { bookingWalk, bookingWalkOfBack, bookingWalkRows, toBookAmountLabel, toBookScreenSubject, type ToBookRow } from '@/lib/bookkeeping/to-book'
 import { focusKeyAction, focusPosition, neighbour } from '@/lib/inkorg/focus'
 import { isEditableTarget, isOverlayBlocking } from '@/lib/hooks/detail-pager-guards'
-import { categorizeBodyFor, type BookingProposal } from '@/lib/bookkeeping/proposal'
+import { categorizeBodyFor, statedAtShare, type BookingProposal } from '@/lib/bookkeeping/proposal'
+import { resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { rowProposal, type SuggestedTemplate } from '@/lib/transactions/category-suggestions'
 import { fetchProposalPreview } from '@/lib/hooks/use-proposal-preview'
 import { proposalLinesToFormLines, type ProposalLine } from '@/lib/bookkeeping/proposal-lines'
@@ -420,7 +421,9 @@ function TransactionBooking({
     setBusy(true)
     setApplyError(null)
     try {
-      const lines = await fetchProposalPreview({ transaction_id: transaction.id, booking: categorizeBodyFor(chosen) })
+      // A refund's share is stated on the row as it is now (statedAtShare).
+      const sek = resolveSekAmountOrNull(transaction.amount, transaction.amount_sek, transaction.currency, transaction.exchange_rate)
+      const lines = await fetchProposalPreview({ transaction_id: transaction.id, booking: categorizeBodyFor(statedAtShare(chosen, transaction.amount, sek)) })
       // Begun while the lines were read: what the person did stays.
       if (filled && personStarted.current) return
       if (lines.length > 0) setUsed({ proposal: chosen, lines, filled })

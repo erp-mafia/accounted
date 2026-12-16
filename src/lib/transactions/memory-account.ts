@@ -11,7 +11,9 @@ import {
   withUnknownVat,
   type BookingProposal,
 } from '@/lib/bookkeeping/proposal'
-import { templatesForAccount } from './category-suggestions'
+import { refundAtShare, templatesForAccount } from './category-suggestions'
+import type { VatRegistration } from '@/lib/bookkeeping/vat-registration'
+import { resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import type { EntityType, Transaction } from '@/types'
 
 /**
@@ -237,12 +239,14 @@ export const MEMORY_CONFIDENCE = 0.9
  * the row's direction books it with that template's moms, and an account
  * several templates or none book (5420 is Swedish software at 25 % and a SaaS
  * from abroad with reverse charge) books through a review that states the
- * underlag's moms (withUnknownVat).
+ * underlag's moms (withUnknownVat). A refund on an account a template books
+ * at part of its moms takes back that share (refundAtShare).
  */
 export function memoryProposal(
-  tx: Pick<Transaction, 'amount'>,
+  tx: Pick<Transaction, 'amount'> & Partial<Pick<Transaction, 'amount_sek' | 'currency' | 'exchange_rate'>>,
   memory: MemoryAccount,
   entityType?: EntityType,
+  vatRegistered?: VatRegistration,
 ): BookingProposal {
   const direction = tx.amount < 0 ? 'expense' : 'income'
   const templates = templatesForAccount(memory.account, direction, entityType)
@@ -262,5 +266,6 @@ export function memoryProposal(
             confidence: MEMORY_CONFIDENCE,
           }),
         )
-  return { ...base, description_sv: description, requires_review: true, memory_fact_ids: memory.fact_ids }
+  const amountSek = resolveSekAmountOrNull(tx.amount, tx.amount_sek, tx.currency, tx.exchange_rate)
+  return { ...(refundAtShare(base, tx.amount, entityType, vatRegistered, amountSek) ?? base), description_sv: description, requires_review: true, memory_fact_ids: memory.fact_ids }
 }

@@ -785,7 +785,7 @@ import {
   stripeManagedPaymentsProposal,
 } from './stripe-sales'
 import { precedentLinesProposal, withPrecedentLines } from './precedent-lines'
-import { booksRevenue, businessAccount, categorizeArgsFor, OWN_TRANSFER_HINT_SV, reverseChargeBoxDispute, reverseChargeBoxNumber, templateBehind, whyTextSv } from '@/lib/bookkeeping/proposal'
+import { booksRevenue, businessAccount, categorizeArgsFor, OWN_TRANSFER_HINT_SV, reverseChargeBoxDispute, reverseChargeBoxNumber, statedVatOf, templateBehind, whyTextSv } from '@/lib/bookkeeping/proposal'
 import { reviewRequired } from '@/lib/transactions/direct-booking'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 import type { RepresentationVatBreakdownEntry } from '@/lib/transactions/representation-vat-override'
@@ -15443,8 +15443,9 @@ export const tools: McpTool[] = [
                   : businessAccount(p),
               // A counterpart whose moms is no one rate says so, never
               // 'exempt': categorize_args is then null, and the agent books
-              // the underlag's moms itself.
-              vat_treatment: p.vat_unknown
+              // the underlag's moms itself, unless the proposal states the
+              // moms (a refund of a personbil hire at the template's share).
+              vat_treatment: p.vat_unknown && statedVatOf(p) === undefined
                 ? 'unknown'
                 : p.booking.kind === 'account' ? p.booking.vat_treatment : (p.vat_treatment ?? null),
               categorize_args: categorizeArgsFor(p, entityType, skattekontoAccount, { amount: tx.amount, vatRegistered }),

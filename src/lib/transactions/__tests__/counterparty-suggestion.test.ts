@@ -1,9 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import { buildCounterpartySuggestion } from '../category-suggestions'
-import { categorizeBodyFor } from '@/lib/bookkeeping/proposal'
+import { accountProposal, categorizeArgsFor, categorizeBodyFor, keepingStatedVat, statedAtShare, whyTextSv, withAccount, withUnknownVat } from '@/lib/bookkeeping/proposal'
+import { buildMappingResultFromCategory } from '@/lib/bookkeeping/category-mapping'
+import { grossVat } from '@/lib/bookkeeping/gross-split'
+import { inputVatAtShare } from '@/lib/bookkeeping/vat-entries'
 import { booksWithoutReview } from '../direct-booking'
 import { isCounterpartyTemplateId } from '@/lib/bookkeeping/counterparty-templates'
-import type { CategorizationTemplate } from '@/types'
+import type { CategorizationTemplate, Transaction } from '@/types'
 
 /**
  * The "Tidigare motparter" suggestion is the only input the review dialog has
@@ -195,5 +198,73 @@ describe('buildCounterpartySuggestion: a personbil hire learned at its deductibl
       ],
     })
     expect(buildCounterpartySuggestion(split, 0.9, row).booking.kind).not.toBe('template')
+  })
+
+  // A refund of the hire takes back the moms that was deducted, which was the
+  // half (ML 2023:200 7 kap. 48 §, 13 kap. 22 §).
+  const reversedVat = (s: ReturnType<typeof buildCounterpartySuggestion>, amount: number) => {
+    const body = categorizeBodyFor(s)
+    const tx = { amount, currency: 'SEK', amount_sek: null, exchange_rate: null, description: 'Leasing' } as unknown as Transaction
+    return buildMappingResultFromCategory(body.category!, tx, true, 'aktiebolag', body.vat_treatment, body.vat_amount, true).vat_lines
+  }
+  const refund = { ...row, amount: 1250, directionMismatch: true }
+
+  it('proposes a refund of the hire taking back the half on 2641, which the person can still change', () => {
+    const s = buildCounterpartySuggestion(lease(), 0.9, refund)
+    expect(s).toMatchObject({ booking: { kind: 'account', account: '5615' }, direction_mismatch: true, vat_unknown: true, requires_review: true })
+    expect(reversedVat(s, 1250)).toEqual([expect.objectContaining({ account_number: '2641', credit_amount: 125, debit_amount: 0 })])
+    // An odd öre rounds as the hire's half did (roundOre).
+    expect(reversedVat(buildCounterpartySuggestion(lease(), 0.9, { ...refund, amount: 1250.05 }), 1250.05))
+      .toEqual([expect.objectContaining({ account_number: '2641', credit_amount: 125.01 })])
+    expect(reversedVat(buildCounterpartySuggestion(lease({ debit_account: '5820' }), 0.9, refund), 1250))
+      .toEqual([expect.objectContaining({ account_number: '2641', credit_amount: 125 })])
+    // Learned at a lower rate from the half (12 % on 5615): mirrored at that rate it took back 133,93.
+    expect(reversedVat(buildCounterpartySuggestion(lease({ vat_treatment: 'reduced_12' }), 0.9, refund), 1250))
+      .toEqual([expect.objectContaining({ account_number: '2641', credit_amount: 125 })])
+    // An agent gets the half as vat_amount, and the why says so.
+    expect(categorizeArgsFor(s, 'aktiebolag', undefined, { amount: 1250, vatRegistered: true }))
+      .toEqual({ category: s.booking.kind === 'account' ? s.booking.category : '', account_override: '5615', vat_treatment: 'standard_25', vat_amount: 125, proposal_id: s.template_id })
+    expect(whyTextSv(s)).toContain('samma del av momsen som hyran drog av')
+    // The assistant's read of the credit note, naming the same account with unknown moms, keeps the half.
+    const read = (account: string) => withUnknownVat(accountProposal({ id: 'assistant:tx', source: 'assistant', account, label: 'x', category: 'expense_travel', vat_treatment: 'standard_25', amount: 1250 }))
+    expect(categorizeBodyFor(keepingStatedVat(s, read('5615')))).toMatchObject({ vat_amount: 125 })
+    expect(categorizeBodyFor(keepingStatedVat(s, read('5611')))).not.toHaveProperty('vat_amount')
+    // The person's own pick of account or moms books what they pick: the whole, for a taxi or a car hired out.
+    const changed = withAccount(s, '5615', 'standard_25', 1250)
+    expect(categorizeBodyFor(changed)).not.toHaveProperty('vat_amount')
+    expect(reversedVat(changed, 1250)).toEqual([expect.objectContaining({ account_number: '2641', credit_amount: 250 })])
+  })
+
+  it('works a foreign-currency refund\'s share out on its SEK gross, as the template books the hire', () => {
+    const s = buildCounterpartySuggestion(lease(), 0.9, { ...refund, amount: 1250.05, amountSek: 14000.56 })
+    const body = categorizeBodyFor(s)
+    const tx = { amount: 1250.05, currency: 'EUR', amount_sek: 14000.56, exchange_rate: 11.2, description: 'Leasing' } as unknown as Transaction
+    const lines = buildMappingResultFromCategory(body.category!, tx, true, 'aktiebolag', body.vat_treatment, body.vat_amount, true).vat_lines
+    // The template's half of 14 000,56 kr: 25 % moms in the gross is 2 800,11, half of it 1 400,06.
+    expect(lines).toEqual([expect.objectContaining({ account_number: '2641', credit_amount: 1400.06 })])
+
+    // Proposed before the rate is read: the share waits for it, then is stated on the SEK gross.
+    const unread = buildCounterpartySuggestion(lease(), 0.9, { ...refund, amount: 1250.05, amountSek: null })
+    expect(unread.booking).toMatchObject({ kind: 'account', vat_share: 0.5 })
+    expect(categorizeBodyFor(unread)).not.toHaveProperty('vat_amount')
+    expect(whyTextSv(unread)).toContain('samma del av momsen som hyran drog av')
+    expect(categorizeBodyFor(statedAtShare(unread, 1250.05, 14000.56)).vat_amount).toBeCloseTo(body.vat_amount!, 9)
+    // A share already stated stays when the caller's copy of the row has no SEK value yet.
+    expect(categorizeBodyFor(statedAtShare(s, 1250.05, null)).vat_amount).toBe(body.vat_amount)
+
+    // An öre share of a gross in a currency of small units would exceed what the row can hold: left unstated.
+    expect(inputVatAtShare(grossVat(0.04, 0.25), 0.5)).toBe(0.01)
+    expect(categorizeBodyFor(statedAtShare(unread, 4, 0.04))).not.toHaveProperty('vat_amount')
+  })
+
+  it('takes back no share where none was deducted: another account, or a registration that could not be read', () => {
+    // Learned at the whole rate (a taxi, a car hired out): the refund mirrors it whole, as before.
+    expect(buildCounterpartySuggestion(lease({ vat_treatment: 'standard_25' }), 0.9, refund)).toMatchObject({ booking: { kind: 'counterparty' }, direction_mismatch: true })
+    expect(categorizeBodyFor(buildCounterpartySuggestion(lease({ debit_account: '5010' }), 0.9, refund))).not.toHaveProperty('vat_amount')
+    expect(categorizeBodyFor(buildCounterpartySuggestion(lease(), 0.9, { ...refund, vatRegistered: undefined }))).not.toHaveProperty('vat_amount')
+    // Not VAT-registered: the counterpart replays without moms, as on money out.
+    const unregistered = buildCounterpartySuggestion(lease(), 0.9, { ...refund, vatRegistered: false })
+    expect(unregistered.booking.kind).toBe('counterparty')
+    expect(categorizeBodyFor(unregistered)).not.toHaveProperty('vat_amount')
   })
 })

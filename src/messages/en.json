@@ -6976,6 +6976,7 @@
     "rec_why_box_remembered": "same reverse-charge box as last time, check it against the invoice",
     "rec_why_vat_unknown": "the VAT is not 25, 12 or 6 % of the amount: enter the VAT the receipt or invoice states",
     "rec_why_memory_vat": "the memory does not say the VAT: enter the VAT the receipt or invoice states",
+    "rec_why_refund_vat_share": "a refund of a hired or leased car takes back the same part of the VAT the hire deducted; choose the VAT yourself if all of it was deducted",
     "rec_why_clearing_receipt": "Swish receipt {receipt} in the till on {date}; the sale is booked in the daily takings, so the money goes against {account}, not to revenue again",
     "rec_why_clearing_days": "{count, plural, one {Card sales in the till on {first}} other {Card sales in the till {first} to {last}}}; the sale is booked in the daily takings, so the money goes against {account}, not to revenue again",
     "rec_why_clearing_balance": "Card money from the till not yet received, up to {date}; the sale is booked in the daily takings, so the money goes against {account}, not to revenue again",
