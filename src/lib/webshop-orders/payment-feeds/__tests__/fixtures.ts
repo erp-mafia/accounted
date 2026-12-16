@@ -1,4 +1,4 @@
-import type { PaymentFeedConnection, PaymentFeedPayout, PaymentFeedProvider, PaymentFeedTransaction } from '@accounted/connect-contract'
+import type { PaymentFeedConnection, PaymentFeedPayout, PaymentFeedProvider, PaymentFeedSupplierInvoice, PaymentFeedTransaction } from '@accounted/connect-contract'
 
 /** A made-up provider: the ledger never names a real one in a code path. */
 export const PROVIDER: PaymentFeedProvider = {
@@ -70,6 +70,21 @@ export function feedPayout(overrides: Partial<PaymentFeedPayout> = {}): PaymentF
     ],
     report: null,
     issues: [],
+    ...overrides,
+  }
+}
+
+export function feedInvoice(overrides: Partial<PaymentFeedSupplierInvoice> = {}): PaymentFeedSupplierInvoice {
+  return {
+    ref: 'handoff-1',
+    supplier: { ref: 'supplier-1', name: 'Exempel Verktyg AB', orgNumber: '5590123456', street: null, postalCode: null, city: null, country: 'SE' },
+    payee: { type: 'bankgiro', bankgiro: '50501055' },
+    invoiceNumber: '2041',
+    invoiceDate: '2026-12-01',
+    dueDate: '2026-12-31',
+    amount: 1250.5,
+    currency: 'SEK',
+    reference: { type: 'message', value: '2041' },
     ...overrides,
   }
 }

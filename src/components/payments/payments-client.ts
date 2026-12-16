@@ -77,6 +77,8 @@ export interface PaymentsAvailability {
   verification?: CompanyVerification | null
   /** What stands between the company and a signed payment (lib/payments/orders/readiness). Absent from servers before it. */
   readiness?: PaymentsReadiness
+  /** Connected payment providers supplier invoices can be handed over to. Absent from servers before it. */
+  payment_providers?: Array<{ connection_id: string; name: string }>
 }
 
 /** GET /api/payments/verification: the provider's answer and where the verification stands (lib/payments/orders/verification-state). */

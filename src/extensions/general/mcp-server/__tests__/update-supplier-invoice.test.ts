@@ -255,7 +255,7 @@ describe('supplier-invoices.update: the approval', () => {
     expect(mock.payloads('supplier_invoices', 'update')).toEqual([{ due_date: '2999-10-15' }])
     // Nothing pays it, so nothing is said; the payment tables are only read.
     expect(outcome).not.toHaveProperty('warnings')
-    expect(new Set(mock.tables())).toEqual(new Set(['supplier_invoices', 'supplier_payment_batch_items', 'payment_orders']))
+    expect(new Set(mock.tables())).toEqual(new Set(['supplier_invoices', 'supplier_payment_batch_items', 'payment_orders', 'supplier_invoice_provider_handoffs']))
     if (outcome.ok && !outcome.dryRun) expect(supplierInvoicesUpdate.output.safeParse(outcome.data).success).toBe(true)
   })
 

@@ -110,8 +110,15 @@ export function PaymentFeedsSettingsContent() {
     let description: string | undefined
     try {
       const res = await fetch(`${API}/connections/${connection.id}/disconnect`, { method: 'POST' })
-      const json = (await res.json()) as { error?: unknown }
-      if (res.ok && !json.error) return void load()
+      const json = (await res.json()) as { error?: unknown; warnings?: Array<{ message_sv?: string; message_en?: string }> }
+      if (res.ok && !json.error) {
+        // What the end leaves for the person to do, such as invoices the provider still holds.
+        for (const warning of json.warnings ?? []) {
+          const message = errorLocale === 'en' ? warning.message_en : warning.message_sv
+          if (message) toast({ title: message })
+        }
+        return void load()
+      }
       description = getErrorMessage(json, { statusCode: res.status, locale: errorLocale })
     } catch {
       // A request that never answers, or answers unreadably: reported below like a refusal, without a reason.

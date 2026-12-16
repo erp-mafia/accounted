@@ -385,7 +385,12 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // (extensions/general/mcp-server/server.ts gnubok_get_counterparty_templates):
 // it selects reverse_charge_kind, and reads the list without it on a database
 // migration 20261216161000 has not reached. Both arms are literal strings.
-const UNRESOLVED_CEILING = 474
+// 475 (2026-12-16): +1 for the walk over a payment provider's booked rows
+// (lib/webshop-orders/payment-feeds/booked-marks.ts): rows after (updated_at,
+// id), where the two values are the stored cursor's. Rows booked in one
+// transaction share their updated_at, so the time alone could not page them.
+// Both columns are literals in that one filter.
+const UNRESOLVED_CEILING = 475
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change

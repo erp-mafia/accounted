@@ -27,7 +27,9 @@ import {
   fetchPaymentFeedTransactions,
   type PaymentFeedsConnectDeps,
 } from './connect-client'
-import { mapPaymentFeedPayout, mapPaymentFeedTransaction, type PaymentFeedPayoutSkipReason } from './mapping'
+import { markBookedRows, resolveBookedCursor, type BookedCursor } from './booked-marks'
+import { invoicesSettledByRows, pushHandoffs } from './handoffs'
+import { mapPaymentFeedPayout, mapPaymentFeedTransaction, paymentFeedTransactionExternalId, type PaymentFeedPayoutSkipReason } from './mapping'
 import { resolvePaymentFeedSettings } from './settings'
 import { connectionAccounts, connectionFeeds, type PaymentFeedAccountRow, type PaymentFeedConnectionServerRow } from './types'
 
@@ -90,6 +92,11 @@ import { connectionAccounts, connectionFeeds, type PaymentFeedAccountRow, type P
  * switch on at the provider; a company that holds such orders sees nothing,
  * and the count is in the run's closing log line.
  *
+ * A provider that takes supplier invoices (`accepts`) is first told what is
+ * owed on the hand-overs (handoffs.ts), and a row it says pays one of them is
+ * given that invoice as its suggestion. One that takes booked marks is told,
+ * after the reading, which of its rows have been booked (booked-marks.ts).
+ *
  * Nothing here books anything. Writes use the service role: members only
  * read these tables.
  */
@@ -99,7 +106,7 @@ import { connectionAccounts, connectionFeeds, type PaymentFeedAccountRow, type P
  * constant of this file so the schema guard checks each name.
  */
 const SERVER_COLUMNS =
-  'id, company_id, provider, provider_name, route, merchant_ref, merchant_name, feeds, accounts, status, health, health_code, next_run_at, lease_until, last_success_at, last_error_code, last_error_at, failures_in_row, settings, cursors, created_by, created_at, ended_by, ended_at, updated_at, connection_handle'
+  'id, company_id, provider, provider_name, route, merchant_ref, merchant_name, feeds, accepts, accounts, status, health, health_code, next_run_at, lease_until, last_success_at, last_error_code, last_error_at, failures_in_row, settings, cursors, created_by, created_at, ended_by, ended_at, updated_at, connection_handle'
 
 const LEASE_MS = 5 * 60 * 1000
 /** The trailing days of a balance every run reads again. */
@@ -217,6 +224,8 @@ export interface PaymentFeedCursors {
   pending: Array<{ ref: string; day: string }>
   /** The settlement reports the reader refused, each with the refusal and when it is tried again. */
   refused_reports: PaymentFeedRefusedReport[]
+  /** How far the provider has been told which rows are booked; null before the first time. */
+  booked: BookedCursor | null
 }
 
 /** A settlement report that is not read again while the provider issues the same file for its payout. */
@@ -327,6 +336,7 @@ export function resolvePaymentFeedCursors(stored: unknown): PaymentFeedCursors {
     stopped_in: unitOf(source.stopped_in),
     pending,
     refused_reports: refused,
+    booked: resolveBookedCursor(source.booked),
   }
 }
 
@@ -401,6 +411,8 @@ export interface PaymentFeedSyncResult {
     skippedPending: number
     /** Rows ingest could not store; their window is read again. */
     errors: number
+    /** Rows given the supplier invoice the provider says they pay. */
+    suggested: number
   }
   payouts: {
     stored: number
@@ -586,7 +598,7 @@ export async function syncPaymentFeedConnection(
   const result: PaymentFeedSyncResult = {
     connectionId,
     status: 'synced',
-    transactions: { accounts: 0, unmapped: 0, unreadable: 0, imported: 0, duplicates: 0, otherCurrency: 0, skippedPending: 0, errors: 0 },
+    transactions: { accounts: 0, unmapped: 0, unreadable: 0, imported: 0, duplicates: 0, otherCurrency: 0, skippedPending: 0, errors: 0, suggested: 0 },
     payouts: { stored: 0, skipped: {}, issues: [], reports: { imported: 0, withoutConsumerVat: 0, refused: [] } },
   }
 
@@ -740,6 +752,16 @@ export async function syncPaymentFeedConnection(
     /** A feed's first day: the chosen one, held to the first day the lock date leaves open. */
     const heldToLock = (day: string): string => (bookableFrom !== null && bookableFrom > day ? bookableFrom : day)
 
+    const accepts = connection.accepts ?? []
+    if (accepts.includes('supplier_invoices')) {
+      // Before the reading: an invoice paid here meanwhile is closed at the provider as soon as it can be.
+      try {
+        await pushHandoffs(admin, connection, { connect: options.connect, log })
+      } catch (err) {
+        noteOrThrow(err)
+      }
+    }
+
     const units: UnitPlan[] = []
 
     if (feeds.includes('transactions')) {
@@ -829,6 +851,21 @@ export async function syncPaymentFeedConnection(
               result.transactions.errors += ingested.errors
               // A row that was not stored keeps its page unread: the next run reads it again.
               if (ingested.errors > 0) throw new StoreFailure(`${ingested.errors} payment feed rows were not stored`)
+              // After the rows are stored, on a page read again too: the provider can name the invoice later than the row.
+              const settled = await invoicesSettledByRows(admin, connection, answer.transactions.filter((tx) => tx.currency.toUpperCase() === cash.currency))
+              for (const [rowId, invoiceId] of settled) {
+                const { data: suggested, error: suggestError } = await admin
+                  .from('transactions')
+                  .update({ potential_supplier_invoice_id: invoiceId })
+                  .eq('company_id', companyId)
+                  .eq('external_id', paymentFeedTransactionExternalId(connection.provider, connection.merchant_ref, account.ref, rowId))
+                  // A row a person has booked or matched is theirs.
+                  .is('journal_entry_id', null)
+                  .is('supplier_invoice_id', null)
+                  .select('id')
+                if (suggestError) throw new StoreFailure(`payment feed suggestion write failed: ${suggestError.message}`)
+                result.transactions.suggested += (suggested ?? []).length
+              }
             }
             return { more: answer.more, nextCursor: answer.nextCursor, pending: answer.skippedPending }
           },
@@ -976,6 +1013,13 @@ export async function syncPaymentFeedConnection(
     } finally {
       result.payouts.issues = [...issues].sort()
     }
+    if (accepts.includes('booked_marks') && run.failure === null) {
+      try {
+        await markBookedRows(admin, connection, handle, { cursors, connect: options.connect, mayCall: () => mayRead() && (calls += 1) > 0, save: saveProgress })
+      } catch (err) {
+        noteOrThrow(err)
+      }
+    }
     // A unit the connection no longer has leaves nothing to go on with.
     cursors.open = cursors.open.filter((entry) => units.some((unit) => sameUnit(unit, entry)))
     cursors.pending = cursors.pending.filter((entry) => units.some((unit) => unit.feed === 'transactions' && unit.ref === entry.ref))
@@ -1120,6 +1164,7 @@ export async function syncPaymentFeedConnection(
     duplicates: result.transactions.duplicates,
     otherCurrency: result.transactions.otherCurrency,
     skippedPending: result.transactions.skippedPending,
+    suggested: result.transactions.suggested,
     unmapped: result.transactions.unmapped,
     unreadable: result.transactions.unreadable,
     payoutsStored: result.payouts.stored,

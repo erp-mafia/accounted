@@ -1,10 +1,15 @@
 import {
   PAYMENT_FEEDS_BASE_PATH,
   PAYMENT_FEEDS_OPERATIONS,
+  type PaymentFeedBookedResponse,
   type PaymentFeedConnection,
+  type PaymentFeedEndInvoicesRequest,
+  type PaymentFeedEndInvoicesResponse,
   type PaymentFeedPayoutsResponse,
   type PaymentFeedProvidersResponse,
   type PaymentFeedStatusResponse,
+  type PaymentFeedSupplierInvoice,
+  type PaymentFeedSupplierInvoicesResponse,
   type PaymentFeedTransactionsResponse,
   type PaymentFeedsOperation,
 } from '@accounted/connect-contract'
@@ -82,6 +87,9 @@ const TIMEOUT_MS: Record<PaymentFeedsOperation, number> = {
   status: 20_000,
   transactions: 65_000,
   payouts: 65_000,
+  supplierInvoices: 65_000,
+  endSupplierInvoices: 65_000,
+  booked: 65_000,
   disconnect: 20_000,
 }
 
@@ -167,6 +175,35 @@ export function fetchPaymentFeedPayouts(
   deps: PaymentFeedsConnectDeps = {},
 ): Promise<PaymentFeedPayoutsResponse> {
   return call<PaymentFeedPayoutsResponse>('payouts', input, { companyId, handle }, deps)
+}
+
+/** Hands over invoices to be paid at the provider. The same `ref` sent again changes nothing there. */
+export function sendPaymentFeedInvoices(
+  companyId: string,
+  handle: string,
+  invoices: PaymentFeedSupplierInvoice[],
+  deps: PaymentFeedsConnectDeps = {},
+): Promise<PaymentFeedSupplierInvoicesResponse> {
+  return call<PaymentFeedSupplierInvoicesResponse>('supplierInvoices', { invoices }, { companyId, handle }, deps)
+}
+
+export function endPaymentFeedInvoices(
+  companyId: string,
+  handle: string,
+  invoices: PaymentFeedEndInvoicesRequest['invoices'],
+  deps: PaymentFeedsConnectDeps = {},
+): Promise<PaymentFeedEndInvoicesResponse> {
+  return call<PaymentFeedEndInvoicesResponse>('endSupplierInvoices', { invoices }, { companyId, handle }, deps)
+}
+
+/** Tells the provider which of its rows are booked here; answers the ones it can not mark yet. */
+export function markPaymentFeedBooked(
+  companyId: string,
+  handle: string,
+  ids: string[],
+  deps: PaymentFeedsConnectDeps = {},
+): Promise<PaymentFeedBookedResponse> {
+  return call<PaymentFeedBookedResponse>('booked', { ids }, { companyId, handle }, deps)
 }
 
 export function disconnectPaymentFeed(companyId: string, handle: string, deps: PaymentFeedsConnectDeps = {}): Promise<{ disconnected: true }> {

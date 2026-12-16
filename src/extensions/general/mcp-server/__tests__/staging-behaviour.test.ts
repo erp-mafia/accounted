@@ -1201,6 +1201,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       'kontantmetod_cutoff_entries',
       'counterparty_setoffs',
       'supplier_payment_batch_items',
+      'supplier_invoice_provider_handoffs',
       'payment_match_log',
     ],
   },

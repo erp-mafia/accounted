@@ -20,6 +20,8 @@ export interface PaymentFeedConnectionRow {
   merchant_ref: string
   merchant_name: string | null
   feeds: PaymentFeedKind[]
+  /** What the provider takes from this ledger (PAYMENT_FEED_ACCEPTS); [] for one that only delivers. */
+  accepts: string[]
   accounts: PaymentFeedAccountRow[]
   status: PaymentFeedConnectionStatus
   health: PaymentFeedConnectionHealth

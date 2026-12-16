@@ -3,6 +3,7 @@ import { deriveStage, type InvoiceLifecycle, type OpenPaymentInstruction } from 
 import { isSupplierInvoiceAttested } from './reported-status'
 import { loadAttestPolicyOn } from './attest-policy-read'
 import { isOpenPaymentOrder, OPEN_PAYMENT_ORDER_CANDIDATE_STATUSES } from '@/lib/payments/orders/status'
+import { loadOpenProviderHandoffs } from '@/lib/payments/provider-handoffs'
 
 /**
  * Derive the lifecycle stage of every supplier invoice of a company (or a
@@ -69,7 +70,8 @@ async function inChunks<T>(ids: string[], run: (chunk: string[]) => Promise<T[]>
  * is 'cancelled'). A bank payment order is open by isOpenPaymentOrder: not
  * failed, rejected or cancelled, and an executed one only until its debit is
  * matched, the same rule the database uses to refuse a second order or a file
- * for the invoice. Reads by invoice id, so the rows read are bounded by the
+ * for the invoice. A hand-over to a payment provider is open until the
+ * provider no longer holds the invoice. Reads by invoice id, so the rows read are bounded by the
  * invoices asked about.
  */
 export async function loadOpenPaymentInstructions(
@@ -128,6 +130,16 @@ export async function loadOpenPaymentInstructions(
       requested_execution_date: order.requested_execution_date,
       provider_status: order.provider_status ?? null,
       provider_error_code: order.provider_error_code ?? null,
+    }
+  }
+
+  for (const [invoiceId, handoff] of await loadOpenProviderHandoffs(supabase, companyId, ids)) {
+    entry(invoiceId).provider_handoff = {
+      id: handoff.id,
+      provider_name: handoff.provider_name,
+      status: handoff.status,
+      refusal: handoff.refusal,
+      created_at: handoff.created_at,
     }
   }
   return out
@@ -206,6 +218,7 @@ export async function computeSupplierInvoiceLifecycle(
   for (const inv of invoices) {
     const batch = open.get(inv.id)?.batch ?? null
     const order = inv.status !== 'paid' ? (open.get(inv.id)?.payment_order ?? null) : null
+    const handoff = inv.status !== 'paid' ? (open.get(inv.id)?.provider_handoff ?? null) : null
     const txs = txByInvoice.get(inv.id) ?? []
     // Latest paying row decides the paid date; every row must be signed off
     // for the invoice to count as reconciled.
@@ -226,7 +239,7 @@ export async function computeSupplierInvoiceLifecycle(
         status: inv.status,
         approved_at: inv.approved_at,
         is_credit_note: inv.is_credit_note,
-        in_open_batch: batch !== null || order !== null,
+        in_open_batch: batch !== null || order !== null || handoff !== null,
         reconciled: reconciledThrough !== null,
         accounting_method: accountingMethod,
         attest_policy_on: attestPolicyOn,
@@ -234,6 +247,7 @@ export async function computeSupplierInvoiceLifecycle(
       approved_at: inv.approved_at,
       batch,
       payment_order: order,
+      ...(handoff ? { provider_handoff: handoff } : {}),
       paid: latest ? { transaction_id: latest.id, date: latest.date } : null,
       reconciled_through: reconciledThrough,
     }

@@ -226,6 +226,13 @@ async function readRefusal(ctx: OperationContext, invoice: InvoiceRow): Promise<
   } catch (err) {
     return { ok: false, code: 'UNKNOWN_ERROR', error: err }
   }
+  if (instruction?.provider_handoff) {
+    return {
+      ok: false,
+      code: SUPPLIER_CHANGE_REFUSAL_CODES.payment_under_way,
+      details: { reason: 'payment_provider', handoff_id: instruction.provider_handoff.id },
+    }
+  }
   if (instruction?.payment_order || instruction?.batch) {
     return {
       ok: false,

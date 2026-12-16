@@ -8,14 +8,17 @@ import {
   PaymentFeedsConnectError,
   connectPaymentFeed,
   disconnectPaymentFeed,
+  endPaymentFeedInvoices,
   fetchPaymentFeedPayouts,
   fetchPaymentFeedStatus,
   fetchPaymentFeedTransactions,
   isPaymentFeedsConnectConfigured,
   listPaymentFeedProviders,
+  markPaymentFeedBooked,
+  sendPaymentFeedInvoices,
   type PaymentFeedsConnectDeps,
 } from '../connect-client'
-import { CONNECT_CONFIG, HANDLE, PROVIDER, SERVER_TIME, connectionAnswer, feedPayout, feedTransaction } from './fixtures'
+import { CONNECT_CONFIG, HANDLE, PROVIDER, SERVER_TIME, connectionAnswer, feedInvoice, feedPayout, feedTransaction } from './fixtures'
 
 const COMPANY = '7f1c2e3a-4b5d-4c6e-8f70-9a1b2c3d4e5f'
 const SECRET = 'sk_live_this_must_never_be_seen_again'
@@ -65,6 +68,24 @@ describe('the payment feeds Connect client', () => {
       answer: { payouts: [feedPayout()], more: false, nextCursor: null, fetchedAt: SERVER_TIME },
       run: (d) => fetchPaymentFeedPayouts(COMPANY, HANDLE, { dateFrom: '2026-12-01', dateTo: '2026-12-14', cursor: 'next-1' }, d),
       body: { dateFrom: '2026-12-01', dateTo: '2026-12-14', cursor: 'next-1' },
+    },
+    {
+      operation: 'supplierInvoices',
+      answer: { results: [{ ref: 'handoff-1', done: true, refusal: null }] },
+      run: (d) => sendPaymentFeedInvoices(COMPANY, HANDLE, [feedInvoice()], d),
+      body: { invoices: [feedInvoice()] },
+    },
+    {
+      operation: 'endSupplierInvoices',
+      answer: { results: [{ ref: 'handoff-1', done: false, refusal: 'payment_under_way' }] },
+      run: (d) => endPaymentFeedInvoices(COMPANY, HANDLE, [{ ref: 'handoff-1', reason: 'withdrawn' }], d),
+      body: { invoices: [{ ref: 'handoff-1', reason: 'withdrawn' }] },
+    },
+    {
+      operation: 'booked',
+      answer: { waiting: ['tx-2'] },
+      run: (d) => markPaymentFeedBooked(COMPANY, HANDLE, ['tx-1', 'tx-2'], d),
+      body: { ids: ['tx-1', 'tx-2'] },
     },
     {
       operation: 'disconnect',

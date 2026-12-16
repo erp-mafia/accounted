@@ -21,6 +21,7 @@ import { chunk } from '@/lib/utils'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/payments/batch-eligibility'
 import { isOpenPaymentOrder, OPEN_PAYMENT_ORDER_CANDIDATE_STATUSES } from '@/lib/payments/orders/status'
+import { loadOpenProviderHandoffs } from '@/lib/payments/provider-handoffs'
 import { paymentWaitsForAttest, type AttestInvoiceFacts, type AttestPolicy } from './attest-policy'
 import { loadAttestPolicy, toPolicy, withPolicySupplierColumns, type PolicyRow } from './attest-policy-read'
 import { canApproveSupplierInvoice, companyAttestsSupplierInvoices, FULLY_PAID_EPSILON, isOverduePayable } from './lifecycle'
@@ -227,8 +228,8 @@ async function readOwedInvoices(supabase: SupabaseClient, companyIds: readonly s
 }
 
 /**
- * Which of the invoices have an open bank payment: their open payment
- * orders, read across the companies in as few reads as the URL allows, each
+ * Which of the invoices have an open bank payment, or are with a payment
+ * provider to be paid there: their open payment orders and hand-overs, read across the companies in as few reads as the URL allows, each
  * paged (fetchAllRows: PostgREST caps a read at 1000 rows).
  */
 async function readInBankPayment(
@@ -250,6 +251,8 @@ async function readInBankPayment(
     for (const order of orders) {
       if (isOpenPaymentOrder(order)) inBankPayment.add(order.supplier_invoice_id)
     }
+    // Handed over to a payment provider: paid there, so not waiting to be paid here either.
+    for (const id of (await loadOpenProviderHandoffs(supabase, read.companyIds, read.invoiceIds)).keys()) inBankPayment.add(id)
   }
   return inBankPayment
 }

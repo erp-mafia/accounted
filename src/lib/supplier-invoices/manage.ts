@@ -62,6 +62,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { createServiceClient } from '@/lib/supabase/server'
 import { findSignedBankPayment, signedBankPaymentDetails } from '@/lib/payments/orders/signed-payment'
+import { wasHandedToProvider } from '@/lib/payments/provider-handoffs'
 import {
   canMarkSupplierInvoiceBankEntered,
   payableSupplierInvoiceStatuses,
@@ -192,6 +193,14 @@ export async function deleteSupplierInvoice(
   if (batchLookupError) return failed(batchLookupError)
   if (linkedBatchItem) {
     return { ok: false, code: 'SI_DELETE_IN_PAYMENT_BATCH', details: { batchId: linkedBatchItem.batch_id } }
+  }
+
+  // supplier_invoice_provider_handoffs.supplier_invoice_id is ON DELETE RESTRICT
+  // as well, whatever became of the hand-over.
+  try {
+    if (await wasHandedToProvider(supabase, companyId, supplierInvoiceId)) return { ok: false, code: 'SI_DELETE_AT_PAYMENT_PROVIDER' }
+  } catch (handoffLookupError) {
+    return failed(handoffLookupError)
   }
 
   // payment_orders.supplier_invoice_id is ON DELETE RESTRICT too. An order

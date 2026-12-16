@@ -804,6 +804,9 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     // posts a verifikat.
     '/api/webshop-orders/payment-feeds': BOOK_RECORD,
     'POST /api/webshop-orders/payment-feeds/fetch': BOOK_HOUSE,
+    // A supplier invoice handed over to be paid at a provider: the payment file's own doors.
+    '/api/webshop-orders/payment-feeds/supplier-invoices': PAYMENTS,
+    'POST /api/webshop-orders/payment-feeds/supplier-invoices/preview': PAYMENTS_READ,
 
     // ── Bolaget: the company's statutory registers ─────────────────────
     // Ownership and signatories: the aktiebok, the share classes, the roles,

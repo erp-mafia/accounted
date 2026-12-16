@@ -408,6 +408,8 @@ const RETAINED = new Set([
   'payment_feed_connections.created_by',
   'payment_feed_connections.ended_by',
   'nyehandel_connections.user_id',
+  // Who handed a supplier invoice over to be paid: the company's record of a payment instruction.
+  'supplier_invoice_provider_handoffs.created_by',
   'shopify_connections.user_id',
   'skatteverket_company_connections.created_by',
   'stripe_connections.user_id',
