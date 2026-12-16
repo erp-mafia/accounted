@@ -184,47 +184,49 @@ export default function ProviderHandoffDialog({ open, onOpenChange, provider, in
             ) : (
               <>
                 <p className="text-[13px] text-muted-foreground">{t('intro', { provider: provider.name })}</p>
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-[13px]">
-                    <thead>
-                      <tr className="border-b-hairline text-left text-xs text-muted-foreground">
-                        <th className="py-2 pr-3 font-medium">{t('th_supplier')}</th>
-                        <th className="py-2 pr-3 font-medium">{t('th_payee')}</th>
-                        <th className="py-2 pr-3 font-medium">{t('th_reference')}</th>
-                        <th className="py-2 pr-3 font-medium">{t('th_due')}</th>
-                        <th className="py-2 text-right font-medium">{t('th_amount')}</th>
+                {/* Every part wraps: the account and the amount are what a person checks here, so neither is ever cut off. */}
+                <table className="w-full border-collapse text-[13px]">
+                  <thead>
+                    <tr className="border-b-hairline text-left text-xs text-muted-foreground">
+                      <th className="py-2 pr-3 font-medium">{t('th_supplier')}</th>
+                      <th className="py-2 pr-3 font-medium">{t('th_payee')}</th>
+                      <th className="py-2 text-right font-medium">{t('th_amount')}</th>
+                    </tr>
+                  </thead>
+                  <tbody data-ph-mask="">
+                    {preview.eligible.map((line) => (
+                      <tr key={line.id} className="border-b-hairline align-top">
+                        <td className="py-2 pr-3">
+                          <span className="block">{line.supplier_name}</span>
+                          <span className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+                            {line.invoice_number && <span className="tabular-nums">{line.invoice_number}</span>}
+                            {line.warnings.map((warning) => (
+                              <Badge key={warning} variant="outline" className="px-1.5 py-0 text-xs font-normal">
+                                {t(`warning_${warning}`)}
+                              </Badge>
+                            ))}
+                          </span>
+                        </td>
+                        <td className="py-2 pr-3 tabular-nums">
+                          <span className="block">{line.payee_label}</span>
+                          <span className="block break-words text-xs text-muted-foreground">{t('reference_line', { reference: line.reference })}</span>
+                        </td>
+                        <td className="py-2 text-right tabular-nums">
+                          <span className="block">{formatCurrency(line.amount, line.currency)}</span>
+                          <span className="block text-xs text-muted-foreground">{t('due_line', { date: formatDate(line.due_date) })}</span>
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody data-ph-mask="">
-                      {preview.eligible.map((line) => (
-                        <tr key={line.id} className="border-b-hairline align-middle">
-                          <td className="w-1/3 max-w-0 py-2 pr-3">
-                            <span className="block truncate">{line.supplier_name}</span>
-                            <span className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-                              {line.invoice_number && <span className="tabular-nums">{line.invoice_number}</span>}
-                              {line.warnings.map((warning) => (
-                                <Badge key={warning} variant="outline" className="px-1.5 py-0 text-xs font-normal">
-                                  {t(`warning_${warning}`)}
-                                </Badge>
-                              ))}
-                            </span>
-                          </td>
-                          <td className="whitespace-nowrap py-2 pr-3 tabular-nums">{line.payee_label}</td>
-                          <td className="max-w-[140px] truncate whitespace-nowrap py-2 pr-3 tabular-nums text-muted-foreground">{line.reference}</td>
-                          <td className="whitespace-nowrap py-2 pr-3 tabular-nums">{formatDate(line.due_date)}</td>
-                          <td className="whitespace-nowrap py-2 text-right tabular-nums">{formatCurrency(line.amount, line.currency)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                    ))}
+                  </tbody>
+                </table>
               </>
             )}
             {preview.excluded.length > 0 && leftOut(t('excluded_title'), preview.excluded)}
           </div>
         )}
         <DialogFooter>
-          <Button variant="outline" disabled={sending} onClick={() => onOpenChange(false)}>
+          {/* A new button once some were refused: the pressed one is gone, and the focus goes to the one that is left. */}
+          <Button key={refused ? 'close' : 'cancel'} autoFocus={refused !== null} variant="outline" disabled={sending} onClick={() => onOpenChange(false)}>
             {refused ? t('close') : t('cancel')}
           </Button>
           {!refused && preview && preview.eligible.length > 0 && (

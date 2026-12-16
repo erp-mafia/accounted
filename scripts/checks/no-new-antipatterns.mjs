@@ -891,7 +891,6 @@ function findFoldedPublicFlags() {
 // living inside their OWN overflow-x-auto scroll container, so they cannot
 // widen the dialog itself:
 // - PaymentFileDialog: payment-line table wrapped in an overflow-x-auto div.
-// - ProviderHandoffDialog: the same table, in the same wrapper.
 // 11. direct-ai-client. Every model call goes through the job-shaped service
 // in lib/ai (getAiService): that is what lets hosted stay on Bedrock while a
 // sovereign self-host points at an OpenAI-compatible Swedish endpoint, and
@@ -932,7 +931,6 @@ function findDirectAiClients() {
 
 const DIALOG_NOWRAP_ALLOWED = new Set([
   'components/supplier-invoices/PaymentFileDialog.tsx',
-  'components/supplier-invoices/ProviderHandoffDialog.tsx',
   // Betala via banken: the review table (payee, date, amount) sits in its own
   // overflow-x-auto wrapper, the same shape as PaymentFileDialog's.
   'components/payments/PayViaBankDialog.tsx',
