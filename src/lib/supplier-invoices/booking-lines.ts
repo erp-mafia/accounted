@@ -15,7 +15,8 @@
  *     drifts from the booking is worse than none;
  *   - none: why it books nothing (yet), in the words the Bokför step itself
  *     would answer with: kontantmetoden books at payment, a credit note is
- *     not booked through that step, a locked period, no open fiscal year.
+ *     not booked through that step, an invoice without rows, a locked
+ *     period, no open fiscal year.
  *
  * Read only: the dry run writes nothing (the hand-back to a standing
  * registration is skipped on a dry run). Every query filters by company_id

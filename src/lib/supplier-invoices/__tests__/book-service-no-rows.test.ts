@@ -102,8 +102,8 @@ describe('the Bokför step refuses a supplier invoice without rows', () => {
 
     const outcome = await bookSupplierInvoice(ctx(), SI, { dryRun: true })
 
-    expect(outcome.ok).toBe(true)
-    const lines = (outcome as { preview: { journal_entry: { lines: Array<{ account_number: string; debit_amount: number; credit_amount: number }> } } })
+    expect(outcome).toMatchObject({ ok: true, dryRun: true })
+    const lines = (outcome as unknown as { preview: { journal_entry: { lines: Array<{ account_number: string; debit_amount: number; credit_amount: number }> } } })
       .preview.journal_entry.lines
     expect(lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount])).toEqual([
       ['6550', 8000, 0],

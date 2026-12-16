@@ -281,7 +281,7 @@ export const supplierInvoicesBook = defineOperation({
       'An invoice that already has a registration_journal_entry_id answers 400 SI_BOOK_ALREADY_BOOKED.',
       'Status other than registered, approved or overdue answers 400 SI_BOOK_INVALID_STATUS with details.currentStatus.',
       'Under kontantmetoden answers 400 SI_BOOK_CASH_METHOD.',
-      'An invoice without rows (typically one imported from another system) answers 409 SI_BOOK_NO_ROWS, on a dry run too: the registration books the cost and the moms from the rows, and no cost account or moms is guessed. Rows cannot be added to a registered invoice: delete it, then create it again with its items, or register it against the verifikat that already books it (gnubok_register_booked_supplier_invoice).',
+      'An invoice without rows (typically one imported from another system) answers 409 SI_BOOK_NO_ROWS, on a dry run too: the registration books the cost and the moms from the rows, and no cost account or moms is guessed. Rows cannot be added to a registered invoice. When its cost is not in the books yet, delete it (supplier-invoices.delete) and create it again with its items; when an existing verifikat may already book it, or the delete is refused, ask the user to contact support.',
       PERIOD_LOCKED_PITFALL,
       'An invoice date in the räkenskapsår right after the latest one, at most three months ahead, creates that year with the booking (the dry run names it in journal_entry.opens_fiscal_year), unless the latest is the company\'s first, is shorter than twelve months and can be extended. Any other date without an open fiscal year answers 400 SI_BOOK_NO_FISCAL_PERIOD.',
       'Booking does not attest the invoice: :approve is a separate step and may come before or after.',
