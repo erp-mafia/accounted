@@ -70,7 +70,10 @@ vi.mock('@/lib/bookkeeping/invoice-entries', () => ({
   createInvoicePaymentJournalEntry: createInvPmtJE,
   createInvoiceCashEntry: createInvCashJE,
 }))
-vi.mock('@/lib/bookkeeping/supplier-invoice-entries', () => ({
+// The line builders stay real: a storno of the row's own booking waits until
+// every account the generated payment books resolves.
+vi.mock('@/lib/bookkeeping/supplier-invoice-entries', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/supplier-invoice-entries')>()),
   createSupplierInvoicePaymentEntry: createSupplierInvPmtJE,
   createSupplierInvoiceCashEntry: createSupplierInvCashJE,
 }))

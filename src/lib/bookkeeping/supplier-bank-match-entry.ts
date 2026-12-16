@@ -48,7 +48,9 @@ function clearingSupplierName(
  * Book the payment verifikat of a supplier bank match. Returns null when no
  * open period covers the transaction date (the routes check that first).
  * `posting` is the door's side of the purchase.paid event (posting port,
- * step 2e), read only while POSTING_EVENTS is on.
+ * step 2e), read only while POSTING_EVENTS is on. `chartVatTreatments`: the
+ * momskoder a caller already read for a reverse-charge cash payment, so what
+ * it checked is what posts; read here when absent.
  */
 export async function createSupplierBankMatchEntry(
   supabase: SupabaseClient,
@@ -60,9 +62,10 @@ export async function createSupplierBankMatchEntry(
     paymentAccount: string
     transaction: Pick<Transaction, 'id' | 'cash_account_id' | 'date' | 'amount' | 'currency'>
     posting?: () => SupplierPaymentPostingContext
+    chartVatTreatments?: ChartVatTreatments
   },
 ): Promise<JournalEntry | null> {
-  const { invoice, booking, paymentAccount, transaction, posting } = args
+  const { invoice, booking, paymentAccount, transaction, posting, chartVatTreatments } = args
   if (booking.kind === 'cash') {
     return createSupplierInvoiceCashEntry(
       supabase, companyId, userId, invoice,
@@ -75,6 +78,7 @@ export async function createSupplierBankMatchEntry(
       transaction,
       booking.bankFeeSek,
       posting,
+      chartVatTreatments,
     )
   }
   return createSupplierInvoicePaymentEntry(

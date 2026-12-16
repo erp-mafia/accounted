@@ -25,7 +25,10 @@ vi.mock('@supabase/supabase-js', async () => {
   const actual = await vi.importActual<typeof import('@supabase/supabase-js')>('@supabase/supabase-js')
   return { ...actual, createClient: vi.fn().mockReturnValue({}) }
 })
-vi.mock('@/lib/bookkeeping/supplier-invoice-entries', () => ({
+// The line builders stay real: a storno of the row's own booking waits until
+// every account the generated payment books resolves.
+vi.mock('@/lib/bookkeeping/supplier-invoice-entries', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/supplier-invoice-entries')>()),
   createSupplierInvoicePaymentEntry: vi.fn().mockResolvedValue({ id: 'je-1' }),
   createSupplierInvoiceCashEntry: vi.fn().mockResolvedValue({ id: 'je-1' }),
 }))
