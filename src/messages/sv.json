@@ -3314,6 +3314,7 @@
     "reason_in_bank_payment": "har en pågående betalning via banken",
     "reason_in_payment_file": "ligger i en betalfil",
     "reason_at_payment_provider": "ligger redan hos en betaltjänst",
+    "reason_connection_not_active": "kopplingen till {provider} är avslutad",
     "reason_store_failed": "något gick fel, försök igen",
     "reason_supplier_refused": "{provider} tar inte emot leverantören",
     "reason_payee_refused": "{provider} tar inte emot leverantörens konto",

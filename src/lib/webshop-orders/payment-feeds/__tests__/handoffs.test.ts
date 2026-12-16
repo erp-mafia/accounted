@@ -269,6 +269,17 @@ describe('takeBackSupplierInvoice', () => {
     expect(calls.map((call) => call.path)).toEqual(['/supplier-invoices', '/supplier-invoices/end'])
   })
 
+  it('a late answer does not undo an invoice paid here while the take-back was out', async () => {
+    await handOverSupplierInvoices(ctx(), input('si-1'), connect().deps)
+    const { deps } = connect((path) => {
+      // The invoice is matched and paid here while Connect is asked: the database turns the reason to settled.
+      if (path === '/supplier-invoices/end') Object.assign(rows()[0], { end_reason: 'settled' })
+      return path === '/supplier-invoices/end' ? { done: false, refusal: 'payment_under_way' } : { done: true, refusal: null }
+    })
+    await takeBackSupplierInvoice(ctx(), take, deps)
+    expect(rows()[0]).toMatchObject({ status: 'ending', end_reason: 'settled' })
+  })
+
   it('answers when no provider holds the invoice', async () => {
     expect(await takeBackSupplierInvoice(ctx(), take, connect().deps)).toMatchObject({ ok: false, code: 'SI_HANDOFF_NOT_FOUND' })
   })

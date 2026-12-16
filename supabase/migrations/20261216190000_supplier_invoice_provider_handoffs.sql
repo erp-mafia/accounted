@@ -24,14 +24,18 @@
 --
 --   * guard_supplier_invoice_handoff_insert takes the same lock and refuses a
 --     hand-over of an invoice that is not payable, is debited by the supplier,
---     or is covered by an open bank payment or an open payment file;
+--     or is covered by an open bank payment or an open payment file; and one
+--     through a connection that is not active, under a share lock on the
+--     connection row, so a disconnect and a hand-over never both land;
 --   * refuse_payment_for_handed_over_invoice refuses a bank payment or a
 --     payment file line for an invoice with an open hand-over;
 --   * guard_handed_over_invoice_auto_debit refuses the auto_debit mark on one.
 --
 -- An invoice that becomes paid, credited or reversed, whichever way, ends its
--- hand-over: end_handoff_of_settled_invoice marks it and makes the connection
--- due, so the next run (every ten minutes) closes it at the provider.
+-- hand-over; one whose amount left changes (a part credit, a part payment) or
+-- that is disputed is taken back, since the provider would pay what was sent.
+-- end_handoff_when_invoice_changes marks it and makes the connection due, so
+-- the next run (every ten minutes) closes or withdraws it at the provider.
 --
 -- Members read; every write goes through the service role after the route
 -- authorised the user. `request` is what was sent, the payee's account
@@ -145,9 +149,22 @@ SECURITY DEFINER
 SET search_path TO ''
 AS $$
 DECLARE
-  v_invoice public.supplier_invoices%ROWTYPE;
-  v_reason  text;
+  v_invoice    public.supplier_invoices%ROWTYPE;
+  v_connection text;
+  v_reason     text;
 BEGIN
+  -- Shared with every hand-over through the connection, and waited on by a
+  -- disconnect: whichever lands second sees the other.
+  SELECT c.status INTO v_connection
+    FROM public.payment_feed_connections c
+   WHERE c.id = NEW.connection_id AND c.company_id = NEW.company_id
+     FOR SHARE;
+  IF v_connection IS DISTINCT FROM 'active' THEN
+    RAISE EXCEPTION 'SI_HANDOFF_REFUSED'
+      USING ERRCODE = 'check_violation',
+            DETAIL = jsonb_build_object('reason', 'connection_not_active', 'supplier_invoice_id', NEW.supplier_invoice_id)::text;
+  END IF;
+
   -- The lock the payment functions take: whoever waited reads what the other committed.
   SELECT * INTO v_invoice
     FROM public.supplier_invoices si
@@ -264,9 +281,9 @@ CREATE TRIGGER guard_handed_over_invoice_auto_debit
   WHEN (NEW.auto_debit AND NOT OLD.auto_debit)
   EXECUTE FUNCTION public.guard_handed_over_invoice_auto_debit();
 
--- 4. A settled invoice ends its hand-over ------------------------------------------------
+-- 4. A settled or changed invoice ends its hand-over ------------------------------------------
 
-CREATE OR REPLACE FUNCTION public.end_handoff_of_settled_invoice()
+CREATE OR REPLACE FUNCTION public.end_handoff_when_invoice_changes()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -275,12 +292,24 @@ AS $$
 DECLARE
   v_connection_id uuid;
 BEGIN
-  UPDATE public.supplier_invoice_provider_handoffs h
-     SET status = 'ending', end_reason = 'settled'
-   WHERE h.company_id = NEW.company_id
-     AND h.supplier_invoice_id = NEW.id
-     AND h.status IN ('sending', 'sent', 'ending')
-  RETURNING h.connection_id INTO v_connection_id;
+  IF NEW.status IN ('paid', 'credited', 'reversed') THEN
+    -- Nothing left to pay: closed at the provider, a take-back under way included.
+    UPDATE public.supplier_invoice_provider_handoffs h
+       SET status = 'ending', end_reason = 'settled'
+     WHERE h.company_id = NEW.company_id
+       AND h.supplier_invoice_id = NEW.id
+       AND h.status IN ('sending', 'sent', 'ending')
+    RETURNING h.connection_id INTO v_connection_id;
+  ELSIF NEW.status = 'disputed' OR NEW.remaining_amount IS DISTINCT FROM OLD.remaining_amount THEN
+    -- The provider holds an amount that is no longer what is owed: taken back.
+    -- A provider that has begun the payment refuses, and the hand-over stands.
+    UPDATE public.supplier_invoice_provider_handoffs h
+       SET status = 'ending', end_reason = 'withdrawn', refusal = NULL
+     WHERE h.company_id = NEW.company_id
+       AND h.supplier_invoice_id = NEW.id
+       AND h.status IN ('sending', 'sent')
+    RETURNING h.connection_id INTO v_connection_id;
+  END IF;
   IF v_connection_id IS NOT NULL THEN
     UPDATE public.payment_feed_connections c
        SET next_run_at = now()
@@ -290,12 +319,12 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.end_handoff_of_settled_invoice() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.end_handoff_when_invoice_changes() FROM PUBLIC, anon, authenticated, service_role;
 
-CREATE TRIGGER end_handoff_of_settled_invoice
-  AFTER UPDATE OF status ON public.supplier_invoices
+CREATE TRIGGER end_handoff_when_invoice_changes
+  AFTER UPDATE OF status, remaining_amount ON public.supplier_invoices
   FOR EACH ROW
-  WHEN (NEW.status IN ('paid', 'credited', 'reversed') AND OLD.status IS DISTINCT FROM NEW.status)
-  EXECUTE FUNCTION public.end_handoff_of_settled_invoice();
+  WHEN (OLD.status IS DISTINCT FROM NEW.status OR OLD.remaining_amount IS DISTINCT FROM NEW.remaining_amount)
+  EXECUTE FUNCTION public.end_handoff_when_invoice_changes();
 
 NOTIFY pgrst, 'reload schema';

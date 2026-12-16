@@ -197,10 +197,39 @@ describe('what can be handed over', () => {
     })
   }
 
+  it('not through a connection that is not active', async () => {
+    for (const status of ['reconnect_required', 'disconnected']) {
+      const s = await seed()
+      await getPool().query(
+        `UPDATE public.payment_feed_connections SET status = $2, ended_at = CASE WHEN $2 = 'disconnected' THEN now() END,
+                connection_handle = CASE WHEN $2 = 'disconnected' THEN NULL ELSE connection_handle END WHERE id = $1`,
+        [s.connectionId, status],
+      )
+      expect(await refusalOf(handOver(pool(), s))).toEqual({ code: '23514', message: 'SI_HANDOFF_REFUSED', reason: 'connection_not_active' })
+    }
+  })
+
+  it('in the same instant as a disconnect: the hand-over waits for it and is refused once it commits', async () => {
+    const s = await seed()
+    const [ender, hander] = [await getClient(), await getClient()]
+    try {
+      await ender.query('BEGIN')
+      await ender.query(`UPDATE public.payment_feed_connections SET status = 'disconnected', ended_at = now(), connection_handle = NULL WHERE id = $1`, [s.connectionId])
+      const { pending } = await waitUntilBlockedOnLock(hander, () => handOver(hander, s))
+      await ender.query('COMMIT')
+      expect(await refusalOf(pending)).toMatchObject({ reason: 'connection_not_active' })
+    } finally {
+      await ender.query('ROLLBACK').catch(() => undefined)
+      ender.release()
+      hander.release()
+    }
+  })
+
   it('not another company’s invoice, nor through another company’s connection', async () => {
     const [mine, theirs] = [await seed(), await seed()]
     expect(await refusalOf(handOver(pool(), theirs, { companyId: mine.companyId, connectionId: mine.connectionId }))).toMatchObject({ reason: 'not_found' })
-    await expect(handOver(pool(), mine, { connectionId: theirs.connectionId })).rejects.toMatchObject({ code: '23503' })
+    // Another company's connection is not this company's live one: refused before the key is even asked.
+    expect(await refusalOf(handOver(pool(), mine, { connectionId: theirs.connectionId }))).toMatchObject({ reason: 'connection_not_active' })
   })
 })
 
@@ -279,6 +308,25 @@ describe('a settled invoice', () => {
       expect(await dueNow(s.connectionId)).toBe(true)
     })
   }
+
+  it('paid while a take-back is out: closed as settled, not withdrawn', async () => {
+    const s = await seed()
+    const id = await handOver(pool(), s)
+    await getPool().query(`UPDATE public.supplier_invoice_provider_handoffs SET status = 'ending', end_reason = 'withdrawn' WHERE id = $1`, [id])
+    await getPool().query(`UPDATE public.supplier_invoices SET status = 'paid', remaining_amount = 0 WHERE id = $1`, [s.invoiceId])
+    expect(await handoffOf(id)).toMatchObject({ status: 'ending', end_reason: 'settled' })
+  })
+
+  it('an amount left that changes, or a dispute, takes it back: the provider would pay what was sent', async () => {
+    for (const change of [`remaining_amount = 500`, `status = 'disputed'`]) {
+      const s = await seed()
+      const id = await handOver(pool(), s)
+      await getPool().query(`UPDATE public.supplier_invoice_provider_handoffs SET status = 'sent', sent_at = now(), refusal = 'payment_under_way' WHERE id = $1`, [id])
+      await getPool().query(`UPDATE public.supplier_invoices SET ${change} WHERE id = $1`, [s.invoiceId])
+      expect(await handoffOf(id), change).toMatchObject({ status: 'ending', end_reason: 'withdrawn' })
+      expect(await dueNow(s.connectionId), change).toBe(true)
+    }
+  })
 
   it('one that becomes overdue or part paid is still to be paid there, and an ended one is left alone', async () => {
     const s = await seed()

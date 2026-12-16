@@ -183,6 +183,7 @@ describe('deleting a supplier invoice', () => {
       'supplier_invoices.credited_invoice_id': 'n',
       'supplier_payee_confirmations.source_supplier_invoice_id': 'n',
       'supplier_payment_batch_items.supplier_invoice_id,company_id': 'r', // asked first: SI_DELETE_IN_PAYMENT_BATCH
+      'supplier_invoice_provider_handoffs.supplier_invoice_id,company_id': 'r', // asked first: SI_DELETE_AT_PAYMENT_PROVIDER
       'transactions.potential_supplier_invoice_id': 'n',
       'transactions.supplier_invoice_id': 'n',
     })

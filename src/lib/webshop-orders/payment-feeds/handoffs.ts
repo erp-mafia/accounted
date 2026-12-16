@@ -34,8 +34,9 @@ import { PaymentFeedsConnectError, endPaymentFeedInvoices, sendPaymentFeedInvoic
  * so a second send is the same invoice there.
  *
  * What is sent is kept on the row and never recalculated: the amount is what
- * was left to pay that day. An invoice changed afterwards is taken back and
- * handed over again.
+ * was left to pay that day. An invoice whose amount left changes afterwards,
+ * or that is disputed, is taken back from the provider by the database
+ * (end_handoff_when_invoice_changes), and a person can hand it over again.
  */
 
 /** The database's refusal of a hand-over, decided under the invoice row's lock (guard_supplier_invoice_handoff_insert). */
@@ -412,12 +413,14 @@ export async function pushHandoffs(
   /** The row as the provider's answer leaves it; nothing when another push or a settled invoice moved it meanwhile. */
   const settle = async (row: OwedHandoff, change: Partial<HandoffState>) => {
     const next = { ...row, ...change }
-    const { error: writeError } = await admin
+    const write = admin
       .from('supplier_invoice_provider_handoffs')
       .update({ status: next.status, end_reason: next.end_reason, refusal: next.refusal, sent_at: next.sent_at, ended_at: next.ended_at })
       .eq('id', row.id)
       .eq('company_id', connection.company_id)
       .eq('status', row.status)
+    // And the reason it read: an invoice paid here while a take-back was out turns `withdrawn` into `settled`, and a late answer must not undo that.
+    const { error: writeError } = await (row.end_reason === null ? write.is('end_reason', null) : write.eq('end_reason', row.end_reason))
     if (writeError) throw new Error(`supplier invoice hand-over write failed: ${writeError.message}`)
   }
 

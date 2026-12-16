@@ -3314,6 +3314,7 @@
     "reason_in_bank_payment": "has a payment through the bank in progress",
     "reason_in_payment_file": "is in a payment file",
     "reason_at_payment_provider": "is already with a payment provider",
+    "reason_connection_not_active": "the connection to {provider} has ended",
     "reason_store_failed": "something went wrong, try again",
     "reason_supplier_refused": "{provider} does not take the supplier",
     "reason_payee_refused": "{provider} does not take the supplier's account",
