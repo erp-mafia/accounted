@@ -8,7 +8,7 @@ const otherAccountHintMock = vi.hoisted(() => vi.fn())
 const ombudReadAccessMock = vi.hoisted(() => vi.fn(async () => false))
 
 vi.mock('@/lib/extensions/_generated/enabled-extensions', () => ({
-  ENABLED_EXTENSION_IDS: new Set(['cloud-backup', 'skatteverket', 'arcim-migration']),
+  ENABLED_EXTENSION_IDS: new Set(['cloud-backup', 'skatteverket', 'arcim-migration', 'mail']),
 }))
 vi.mock('@/lib/notices/other-account-hint', () => ({
   shouldShowOtherAccountHint: otherAccountHintMock,
@@ -31,6 +31,7 @@ import {
   detectBrokenBankConnections,
   detectExpiringBankConnections,
   detectKivraActivationWaiting,
+  detectMailConnectionBroken,
   detectNoFiscalYear,
   detectOtherAccountHint,
   detectPosConnectionAction,
@@ -642,6 +643,7 @@ describe('never-throws contract', () => {
     await expect(detectNoFiscalYear(throwing, COMPANY)).resolves.toBeNull()
     await expect(detectPosConnectionAction(throwing, COMPANY)).resolves.toBeNull()
     await expect(detectKivraActivationWaiting(throwing, COMPANY, NOW)).resolves.toBeNull()
+    await expect(detectMailConnectionBroken(throwing, USER, COMPANY)).resolves.toBeNull()
   })
 })
 
@@ -829,6 +831,62 @@ describe('detectKivraActivationWaiting', () => {
       for (const key of ['kivra_waiting', 'kivra_waiting_action']) {
         expect(notices[key], `${locale}.${key}`).toBeTruthy()
       }
+    }
+  })
+})
+
+describe('detectMailConnectionBroken', () => {
+  it('reads only the caller\'s own mailboxes of the company that are not working', async () => {
+    enqueue({ data: [] })
+    await expect(detectMailConnectionBroken(supabase, USER, COMPANY)).resolves.toBeNull()
+    expect(findCalls('mail_connections', 'eq')).toEqual([
+      ['company_id', COMPANY],
+      ['connected_by', USER],
+    ])
+    expect(findCalls('mail_connections', 'neq')).toEqual([['status', 'active']])
+    // Safe columns only: never a token.
+    expect(String(findCall('mail_connections', 'select')?.[0])).not.toContain('token')
+  })
+
+  it('names the one mailbox that stopped, and leads to Vägar in to connect it again', async () => {
+    enqueue({ data: [{ id: 'm1', email_address: 'anna@example.se', status: 'needs_reconsent' }] })
+    await expect(detectMailConnectionBroken(supabase, USER, COMPANY)).resolves.toEqual({
+      id: 'mail_connection_broken:m1=needs_reconsent',
+      category: 'mail_connection_broken',
+      severity: 'warning',
+      messageKey: 'mail_connection_broken_one',
+      messageParams: { address: 'anna@example.se' },
+      actionKey: 'mail_connection_broken_action',
+      actionHref: '/settings/ways-in',
+    })
+  })
+
+  it('counts several, under one bounded id that does not depend on their order', async () => {
+    const rows = [
+      { id: 'm1', email_address: 'a@example.se', status: 'needs_reconsent' },
+      { id: 'm2', email_address: 'b@example.se', status: 'revoked' },
+    ]
+    enqueue({ data: rows })
+    const first = await detectMailConnectionBroken(supabase, USER, COMPANY)
+    enqueue({ data: [...rows].reverse() })
+    const second = await detectMailConnectionBroken(supabase, USER, COMPANY)
+    expect(first).toMatchObject({ messageKey: 'mail_connection_broken_many', messageParams: { count: 2 } })
+    expect(first?.id).toMatch(/^mail_connection_broken:2@[0-9a-f]{8}$/)
+    expect(second?.id).toBe(first?.id)
+  })
+
+  it('soft-fails to null on query error', async () => {
+    enqueue({ error: { message: 'boom' } })
+    await expect(detectMailConnectionBroken(supabase, USER, COMPANY)).resolves.toBeNull()
+  })
+
+  it('has its wording in both locales, naming the address and nothing about reading', () => {
+    for (const locale of ['sv', 'en']) {
+      const { notices } = JSON.parse(readFileSync(`src/messages/${locale}.json`, 'utf8')) as { notices: Record<string, string> }
+      for (const key of ['mail_connection_broken_one', 'mail_connection_broken_many', 'mail_connection_broken_action']) {
+        expect(notices[key], `${locale}.${key}`).toBeTruthy()
+      }
+      expect(notices.mail_connection_broken_one).toContain('{address}')
     }
   })
 })

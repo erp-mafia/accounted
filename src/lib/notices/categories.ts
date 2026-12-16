@@ -28,6 +28,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { switchStateFor, type CompanySwitchState } from '@/lib/bank-feed/switch-campaign'
 import { switchDeepLink } from '@/lib/bank-feed/switch-link'
 import { kivraPendingLongEnough } from '@/lib/inkorg/kivra-activation-watch'
+import { WAYS_IN_HREF } from '@/lib/navigation/settings-sections'
 import { expiringBankConnectionsFrom, storedSkvSessionNeedsReconnect } from './predicates'
 import { hasSkatteverketOmbudReadAccess } from '@/lib/skatteverket/ombud-access'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
@@ -485,6 +486,56 @@ export function kivraActivationWaitingNotice(row: KivraWaitingRow | null, now: D
     messageKey: 'kivra_waiting',
     actionKey: 'kivra_waiting_action',
     actionHref: KIVRA_WAITING_HREF,
+  }
+}
+
+/**
+ * mail_connection_broken: the caller's own mailboxes that stopped answering
+ * (see lib/notices/types.ts). mail_connections has RLS with no policies (its
+ * rows carry live refresh tokens), so this reads on the service role, only
+ * the safe columns, filtered to the authenticated caller's company and user.
+ * The id carries each row and its status, so reconnecting and breaking again
+ * is a new notice.
+ */
+export async function detectMailConnectionBroken(
+  service: SupabaseClient,
+  userId: string,
+  companyId: string,
+): Promise<Notice | null> {
+  try {
+    if (!ENABLED_EXTENSION_IDS.has('mail')) return null
+    const { data, error } = await service
+      .from('mail_connections')
+      .select('id, email_address, status')
+      .eq('company_id', companyId)
+      .eq('connected_by', userId)
+      .neq('status', 'active')
+      .order('created_at', { ascending: true })
+    if (error) return logAndNull('mail_connection_broken', companyId, error)
+    return mailConnectionBrokenNotice((data ?? []) as StoppedMailbox[])
+  } catch (err) {
+    return logAndNull('mail_connection_broken', companyId, err instanceof Error ? { message: err.message } : null)
+  }
+}
+
+interface StoppedMailbox {
+  id: string
+  email_address: string
+  status: string
+}
+
+/** The mail_connection_broken notice for the caller's stopped mailboxes (pure; the detector and the tests share it). */
+export function mailConnectionBrokenNotice(rows: StoppedMailbox[]): Notice | null {
+  if (rows.length === 0) return null
+  const one = rows.length === 1 ? rows[0]! : null
+  return {
+    id: `mail_connection_broken:${boundedDiscriminator(rows.map((r) => `${r.id}=${r.status}`))}`,
+    category: 'mail_connection_broken',
+    severity: 'warning',
+    messageKey: one ? 'mail_connection_broken_one' : 'mail_connection_broken_many',
+    messageParams: one ? { address: one.email_address } : { count: rows.length },
+    actionKey: 'mail_connection_broken_action',
+    actionHref: WAYS_IN_HREF,
   }
 }
 
