@@ -36,7 +36,7 @@ import { UPGRADE_REASONS, type UpgradeReason } from '@/lib/entitlements/upgrade-
 // What the paid tier unlocks: the external connections. One item per PAID
 // capability in lib/entitlements/keys.ts (bank_sync, skatteverket,
 // email_send, and stripe_payments + woocommerce_sync + shopify_sync +
-// zettle_sync as one "payments and webshop" item). Keep in step with
+// nyehandel_sync + zettle_sync as one "payments and webshop" item). Keep in step with
 // PAID_CAPABILITIES when a key is added. Bank payments have no key of their
 // own (they ride bank_sync, lib/payments/orders/switched-on.ts) but get an
 // item of their own, under the name Kopplingar gives them: "Bankkoppling"

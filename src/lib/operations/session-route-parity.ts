@@ -1233,6 +1233,13 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/extensions/ext/woocommerce/backfill': covered(['gnubok_backfill_feed']),
   'POST /api/extensions/ext/woocommerce/transaction-sync': gap('P3', EXT_SYNC_SWITCH),
 
+  // nyehandel
+  'POST /api/extensions/ext/nyehandel/connect': uiOnly('enters a third-party store credential'),
+  'DELETE /api/extensions/ext/nyehandel/disconnect': gap('P3'),
+  'POST /api/extensions/ext/nyehandel/sync': gap('P3', EXT_SYNC),
+  'POST /api/extensions/ext/nyehandel/backfill': covered(['gnubok_backfill_feed']),
+  'POST /api/extensions/ext/nyehandel/transaction-sync': gap('P3', EXT_SYNC_SWITCH),
+
   // shopify
   'POST /api/extensions/ext/shopify/connect': uiOnly(OAUTH_CONNECT),
   'DELETE /api/extensions/ext/shopify/disconnect': gap('P3'),
@@ -1398,5 +1405,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 170 -> 171: attesting an utlägg before its payout
  * (POST /api/expense-claims/:id/attest), dashboard first; the switch itself
  * is saved with the attest policy, which v1 and MCP already reach.
+ * 171 -> 174: the Nyehandel feed's disconnect, "Synka nu" and nightly switch,
+ * the same three gaps every shop feed has (WooCommerce, Shopify, Zettle).
  */
-export const GAP_CEILING = 171
+export const GAP_CEILING = 174

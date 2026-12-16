@@ -22,7 +22,7 @@ describe('sameOrderSourceOf', () => {
   it('puts Kustom on one side and the shop feeds on the other, and no other platform on either', () => {
     expect(sameOrderSourceOf('kustom')).toBe('kustom')
     for (const platform of KUSTOM_SHOP_FEEDS) expect(sameOrderSourceOf(platform)).toBe('shop')
-    expect(KUSTOM_SHOP_FEEDS).toEqual(['woocommerce', 'shopify', 'api'])
+    expect(KUSTOM_SHOP_FEEDS).toEqual(['woocommerce', 'shopify', 'nyehandel', 'api'])
     expect(sameOrderSourceOf('zettle')).toBeNull()
   })
 })

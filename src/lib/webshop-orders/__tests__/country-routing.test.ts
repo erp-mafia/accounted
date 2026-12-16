@@ -519,6 +519,23 @@ describe('taxedCountryOf', () => {
   })
 })
 
+describe('Nyehandel rows', () => {
+  const row = (customer_country: string | null, customer_country_taxed = true) => ({
+    platform: 'nyehandel' as const,
+    customer_country,
+    customer_country_taxed,
+  })
+
+  it('carry the taxed country and take country rules, as the sync stores them', () => {
+    expect(takesCountryRules('nyehandel')).toBe(true)
+    expect(carriesTaxedCountry(row('DE'))).toBe(true)
+    expect(carriesTaxedCountry(row('DE', false))).toBe(false)
+    const routing = routeOrderBuckets(row('DE'), [{ rate: 19, net: 1000, tax: 190 }], OSS_PRESET_RULES)
+    expect(routing.buckets[0].rule).toMatchObject({ revenue_account: '3106', vat_account: '2670' })
+    expect(isDestinationUnknown(row(null), OSS_PRESET_RULES)).toBe(true)
+  })
+})
+
 describe('WooCommerce rows', () => {
   // As the sync stores them now: the country the sale is taxed in.
   const woo = (customer_country: string | null) => ({

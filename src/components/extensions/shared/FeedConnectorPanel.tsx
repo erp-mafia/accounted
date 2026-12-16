@@ -2,7 +2,7 @@
 
 /**
  * The settings panel of a cursor-based connector feed (Shopify, WooCommerce,
- * Zettle, Stripe): status, "Synka nu", disconnect, the nightly-sync toggle and
+ * Nyehandel, Zettle, Stripe): status, "Synka nu", disconnect, the nightly-sync toggle and
  * the backfill, against the shared routes in lib/feed-sync/connector-routes.
  *
  * Each connector carried its own ~500-line copy of this panel. A connector now

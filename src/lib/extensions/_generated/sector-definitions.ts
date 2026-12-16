@@ -190,6 +190,17 @@ export const EXTENSION_DEFINITIONS: Record<string, ExtensionDefinition[]> = {
           "hasOwnData": true
     },
     {
+          "slug": "nyehandel",
+          "name": "Nyehandel",
+          "sector": "general",
+          "category": "import",
+          "icon": "ShoppingCart",
+          "dataPattern": "manual",
+          "description": "Hämta ordrar och återbetalningar från din Nyehandel-butik till Ordersidan",
+          "longDescription": "Anslut din Nyehandel-butik så hämtas ordrar och återbetalningar automatiskt varje natt till Ordersidan, med belopp, betalsätt och moms per sats. Inget bokförs automatiskt: du bokför varje order själv från Ordersidan.",
+          "hasOwnData": true
+    },
+    {
           "slug": "zettle",
           "name": "Zettle",
           "sector": "general",

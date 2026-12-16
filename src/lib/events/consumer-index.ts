@@ -69,6 +69,7 @@ const INDEX: Partial<Record<CoreEventType, readonly string[]>> = {
   'mcp.tool_searched': ['event-log'],
   'mcp.tools_list_called': ['event-log'],
   'mcp.workflow_started': ['event-log'],
+  'nyehandel.connected': ['suggestion-detectors'],
   'pending_operation.approved': ['event-log', 'webhooks'],
   'pending_operation.created': ['event-log', 'webhooks'],
   'pending_operation.failed': ['event-log', 'webhooks'],

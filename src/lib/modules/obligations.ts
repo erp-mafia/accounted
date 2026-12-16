@@ -378,7 +378,7 @@ const PROBES: Readonly<Record<ObligationCode, Probe>> = {
     exists('unbooked_pos_days', ctx, 'pos_sales_days', (q) => q.in('status', ['ready', 'needs_review'])),
   active_webshop_connection: async (ctx) => {
     const found = await Promise.all(
-      ['woocommerce_connections', 'shopify_connections', 'zettle_connections'].map((table) =>
+      ['woocommerce_connections', 'shopify_connections', 'nyehandel_connections', 'zettle_connections'].map((table) =>
         exists('active_webshop_connection', ctx, table, (q) => q.neq('status', 'revoked')),
       ),
     )

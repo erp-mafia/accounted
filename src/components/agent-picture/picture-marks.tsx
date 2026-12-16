@@ -6,6 +6,7 @@ import {
   CpuChipIcon,
   EnvelopeIcon,
   KeyIcon,
+  ShoppingCartIcon,
 } from '@/components/icons'
 import { WhatsAppMark } from '@/components/extensions/general/WhatsAppMark'
 import { GoogleMark } from '@/components/ui/provider-marks'
@@ -85,6 +86,12 @@ export function SourceMark({ sourceKey, logo, off = false }: { sourceKey: Pictur
       return (
         <IconTile off={off}>
           <BuildingStorefrontIcon className={ICON_CLASS} aria-hidden="true" />
+        </IconTile>
+      )
+    case 'nyehandel':
+      return (
+        <IconTile off={off}>
+          <ShoppingCartIcon className={ICON_CLASS} aria-hidden="true" />
         </IconTile>
       )
     default:

@@ -172,6 +172,7 @@ export const EXTENSION_PACKAGES: Readonly<Record<string, SwitchablePackageId | n
   'whatsapp-inbox': 'receipts-and-documents',
   woocommerce: 'pos-and-webshop',
   shopify: 'pos-and-webshop',
+  nyehandel: 'pos-and-webshop',
   zettle: 'pos-and-webshop',
   // A payment provider's feed into the inbox and payment links on invoices:
   // no package of its own.
@@ -795,6 +796,7 @@ const ASSETS: PackageDoors = {
 
 const POS_AND_WEBSHOP: PackageDoors = {
   start: [
+    'POST /api/extensions/ext/nyehandel/connect',
     'POST /api/extensions/ext/shopify/connect',
     'POST /api/extensions/ext/woocommerce/connect',
     'POST /api/extensions/ext/woocommerce/manual-connect',
@@ -807,6 +809,10 @@ const POS_AND_WEBSHOP: PackageDoors = {
     'op:pos-sales.connect',
   ],
   continue: [
+    'POST /api/extensions/ext/nyehandel/backfill',
+    'DELETE /api/extensions/ext/nyehandel/disconnect',
+    'POST /api/extensions/ext/nyehandel/sync',
+    'POST /api/extensions/ext/nyehandel/transaction-sync',
     'POST /api/extensions/ext/shopify/backfill',
     'DELETE /api/extensions/ext/shopify/disconnect',
     'POST /api/extensions/ext/shopify/sync',

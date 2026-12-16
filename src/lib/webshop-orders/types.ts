@@ -6,7 +6,7 @@ import type {
 } from '@/types'
 
 /**
- * Row shape the platform syncs (woocommerce/shopify extensions), the Kustom
+ * Row shape the platform syncs (woocommerce/shopify/nyehandel extensions), the Kustom
  * settlement import and the API import (./api-import.ts) hand to
  * upsertWebshopOrders(). Everything the sender knows about one bookable money
  * event; the service owns FX enrichment, legacy cross-marking and the
@@ -41,7 +41,7 @@ export interface WebshopOrderUpsert {
   customer_email: string | null
   customer_orgnr: string | null
   /**
-   * Shopify and WooCommerce: the country the sale is taxed in
+   * Shopify, WooCommerce and Nyehandel: the country the sale is taxed in
    * (taxedCountryOf), the shipping (destination) country or the billing
    * country of an order with nothing shipped. An api row: the taxed country
    * its sender stated.
@@ -49,13 +49,14 @@ export interface WebshopOrderUpsert {
   customer_country: string | null
   /**
    * WooCommerce: customer_country is the taxed country, read with the
-   * shipping address (rows synced before hold the billing country). Api
-   * rows: always true, the sender states the taxed country. Omitted by the
+   * shipping address (rows synced before hold the billing country).
+   * Nyehandel rows: always true. Api rows too, the sender states the taxed
+   * country. Omitted by the
    * other platforms, stored as false.
    */
   customer_country_taxed?: boolean
   /**
-   * The billing address the store sent: WooCommerce and api order rows.
+   * The billing address the store sent: WooCommerce, Nyehandel and api order rows.
    * Omitted by the other platforms and by refund rows, stored as null.
    */
   customer_address_country?: string | null
@@ -64,19 +65,19 @@ export interface WebshopOrderUpsert {
   customer_postal_code?: string | null
   customer_city?: string | null
   /**
-   * The buyer's EU VAT number from the store's checkout: WooCommerce and api
+   * The buyer's EU VAT number from the store's checkout: WooCommerce, Nyehandel and api
    * order rows. Omitted by the other platforms and by refund rows, stored as
    * null.
    */
   customer_vat_number?: string | null
   /**
-   * Shopify and api: no line of the order needs shipping (digital products,
+   * Shopify, Nyehandel and api: no line of the order needs shipping (digital products,
    * services); a refund row takes its order's. Omitted by the other
    * platforms, stored as false.
    */
   ships_nothing?: boolean
   /**
-   * Shopify: every line of the order needs shipping (goods only); a refund row
+   * Shopify and Nyehandel: every line of the order needs shipping (goods only); a refund row
    * takes its order's. Omitted by the other platforms, stored as false.
    */
   ships_everything?: boolean

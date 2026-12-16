@@ -1,6 +1,6 @@
 /**
- * The connector feeds for agents (crm#1385): Stripe, Shopify, WooCommerce and
- * Zettle. An agent saw the rows a feed had imported but not the feed itself,
+ * The connector feeds for agents (crm#1385): Stripe, Shopify, WooCommerce,
+ * Nyehandel and Zettle. An agent saw the rows a feed had imported but not the feed itself,
  * so a row missing at the connection start needed a person to press "Hämta
  * äldre" in the panel.
  *
@@ -33,12 +33,13 @@ import {
 import { stripeFeed } from '@/extensions/general/stripe/index'
 import { shopifyFeed } from '@/extensions/general/shopify/api-routes'
 import { woocommerceFeed } from '@/extensions/general/woocommerce/api-routes'
+import { nyehandelFeed } from '@/extensions/general/nyehandel/api-routes'
 import { zettleFeed } from '@/extensions/general/zettle/api-routes'
 import type { McpTool, McpToolAnnotations } from './server'
 
 const log = createLogger('mcp-feed-tools')
 
-export const FEED_PROVIDERS = ['stripe', 'shopify', 'woocommerce', 'zettle'] as const
+export const FEED_PROVIDERS = ['stripe', 'shopify', 'woocommerce', 'nyehandel', 'zettle'] as const
 type FeedProvider = (typeof FEED_PROVIDERS)[number]
 
 // The specs differ in their connection row and summary types; these tools
@@ -50,6 +51,7 @@ const FEEDS: Record<FeedProvider, AnyFeedSpec> = {
   stripe: stripeFeed,
   shopify: shopifyFeed,
   woocommerce: woocommerceFeed,
+  nyehandel: nyehandelFeed,
   zettle: zettleFeed,
 }
 
@@ -68,6 +70,7 @@ const LANDS_IN: Record<FeedProvider, string> = {
   stripe: 'unbooked in the transactions inbox (gnubok_list_uncategorized_transactions)',
   shopify: ORDERS_PAGE,
   woocommerce: ORDERS_PAGE,
+  nyehandel: ORDERS_PAGE,
   zettle: ORDERS_PAGE,
 }
 
@@ -112,10 +115,10 @@ export function createFeedTools(deps: { readOnly: McpToolAnnotations; writeOpenW
   return [
     {
       name: 'gnubok_list_feed_connections',
-      keywords: ['stripe', 'shopify', 'woocommerce', 'zettle', 'stripe-koppling', 'webbshop', 'kassaregister', 'senast synkad'],
+      keywords: ['stripe', 'shopify', 'woocommerce', 'nyehandel', 'zettle', 'stripe-koppling', 'webbshop', 'kassaregister', 'senast synkad'],
       title: 'List Feed Connections',
       description:
-        "The company's Stripe, Shopify, WooCommerce and Zettle connections: status, connected_at (where the feed starts) and last_synced_at (its cursor). Use before gnubok_backfill_feed when a row from the connection start is missing.",
+        "The company's webshop, Zettle and Stripe connections: status, connected_at (where the feed starts) and last_synced_at (its cursor). Use before gnubok_backfill_feed when a row from the connection start is missing.",
       catalogVisibility: 'search',
       inputSchema: {
         type: 'object',
@@ -136,7 +139,7 @@ export function createFeedTools(deps: { readOnly: McpToolAnnotations; writeOpenW
                 provider: { type: 'string', enum: [...FEED_PROVIDERS] },
                 store: {
                   type: ['string', 'null'],
-                  description: 'What a connection reaches, so several of one provider can be told apart: the shop domain (Shopify), the store URL (WooCommerce), the Stripe account id (Stripe); null for Zettle.',
+                  description: 'What a connection reaches, so several of one provider can be told apart: the shop domain (Shopify), the store URL (WooCommerce), the X-Identifier (Nyehandel), the Stripe account id (Stripe); null for Zettle.',
                 },
                 status: { type: 'string' },
                 connected_at: { type: ['string', 'null'] },
@@ -207,7 +210,7 @@ export function createFeedTools(deps: { readOnly: McpToolAnnotations; writeOpenW
           connections,
           instructions:
             connections.length === 0
-              ? 'No Stripe, Shopify, WooCommerce or Zettle connection. The user connects one in Accounted under Import.'
+              ? 'No Stripe, Shopify, WooCommerce, Nyehandel or Zettle connection. The user connects one in Accounted under Import.'
               : 'A feed imports from connected_at on. To fetch rows from before that, or a day the feed missed, call gnubok_backfill_feed({ provider, from }); last_synced_at is how far it has synced. ' +
                 connected.map((provider) => `${provider} rows land ${LANDS_IN[provider]}.`).join(' '),
         }
@@ -216,10 +219,10 @@ export function createFeedTools(deps: { readOnly: McpToolAnnotations; writeOpenW
 
     {
       name: 'gnubok_backfill_feed',
-      keywords: ['hämta äldre transaktioner', 'hämta äldre ordrar', 'hämta äldre köp', 'backfill', 'synka stripe', 'stripe', 'shopify', 'woocommerce', 'zettle'],
+      keywords: ['hämta äldre transaktioner', 'hämta äldre ordrar', 'hämta äldre köp', 'backfill', 'synka stripe', 'stripe', 'shopify', 'woocommerce', 'nyehandel', 'zettle'],
       title: 'Backfill Feed',
       description:
-        'Refetch a Stripe, Shopify, WooCommerce or Zettle feed from a day; rows land unbooked (shop orders: gnubok_list_webshop_orders). Skips days the books already hold unless include_booked.',
+        'Refetch a connected webshop, Zettle or Stripe feed from a day; rows land unbooked (shop orders: gnubok_list_webshop_orders). Skips days the books already hold unless include_booked.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,

@@ -315,6 +315,21 @@ describe('company migration reset RPCs (pg)', () => {
       count: 1,
     })
 
+    // So is a connected Nyehandel store (20261216193500); a disconnected one
+    // is history.
+    const webshop = await seedCompany()
+    await getPool().query(
+      `INSERT INTO public.nyehandel_connections
+         (company_id, user_id, store_identifier, status, client_id_encrypted, client_secret_encrypted)
+       VALUES ($1, $2, $3, 'active', 'enc:id', 'enc:secret'), ($1, $2, $4, 'revoked', NULL, NULL)`,
+      [webshop.companyId, webshop.userId, `reset-${randomUUID()}`, `reset-${randomUUID()}`],
+    )
+    const webshopPreview = await preview(webshop.userId, webshop.companyId)
+    expect(webshopPreview.eligibility?.blockers).toContainEqual({
+      code: 'active_integrations_or_schedules',
+      count: 1,
+    })
+
     // A pending Zettle connection is an integration too (20260909100400 wraps
     // the snapshot instead of re-issuing its body).
     const pos = await seedCompany()

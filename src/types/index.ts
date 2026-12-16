@@ -5250,10 +5250,10 @@ export interface IngestResult {
   rows_left_at_company_switch?: number
 }
 
-// ── Webshop orders (Orders page; synced by the woocommerce/shopify/zettle extensions, read from a Kustom settlement file, sent over the API) ──
+// ── Webshop orders (Orders page; synced by the woocommerce/shopify/nyehandel/zettle extensions, read from a Kustom settlement file, sent over the API) ──
 
 /** 'api': rows a merchant's own system sends (operation webshop-orders.import). */
-export type WebshopPlatform = 'woocommerce' | 'shopify' | 'zettle' | 'kustom' | 'api'
+export type WebshopPlatform = 'woocommerce' | 'shopify' | 'nyehandel' | 'zettle' | 'kustom' | 'api'
 export type WebshopOrderRowType = 'order' | 'refund'
 
 /** One VAT rate bucket of an order, in the order's currency. */
@@ -5289,6 +5289,7 @@ export interface WebshopOrder {
   parent_order_id: string | null
   /**
    * Frozen feed scheme: woo_{scope}_order_{id} / woo_{scope}_refund_{id};
+   * nyehandel_{identifier}_order_{id} / nyehandel_{identifier}_refund_{id};
    * api_{store_key}_order_{order_id} / api_{store_key}_refund_{refund_id}.
    */
   external_id: string
@@ -5297,7 +5298,7 @@ export interface WebshopOrder {
   /**
    * Raw platform status (pending/processing/completed/refunded/...);
    * 'cancelled' when the store cancelled the order (WooCommerce's own status,
-   * Shopify's cancelledAt).
+   * Shopify's cancelledAt, Nyehandel's canceled).
    */
   status: string
   is_paid: boolean
@@ -5320,9 +5321,9 @@ export interface WebshopOrder {
   /**
    * Order country, ISO 3166-1 alpha-2; drives the country rules, the OSS
    * underlag, the export/EU 0%-sale hint and the bulk-book rate-0 guard.
-   * Shopify and WooCommerce store the country the sale is taxed in
+   * Shopify, WooCommerce and Nyehandel store the country the sale is taxed in
    * (taxedCountryOf): the SHIPPING (destination) country, or the billing
-   * country for an order with nothing to ship (Shopify) or without a
+   * country for an order with nothing to ship (Shopify, Nyehandel) or without a
    * shipping line (WooCommerce), null for a local pickup or when the store
    * withholds addresses. WooCommerce rows synced before the sync read the
    * shipping address hold the BILLING country (customer_country_taxed false).
@@ -5333,21 +5334,21 @@ export interface WebshopOrder {
    * WooCommerce: true when customer_country is the country the sale is taxed
    * in, read with the shipping address. False on rows synced before (their
    * customer_country is the billing country) until the sync reads the order
-   * again. True on every api row: its sender states the taxed country. False
-   * on the other platforms' rows. The country rules key on a WooCommerce or
-   * api row only when true (carriesTaxedCountry); a Shopify row always holds
-   * the taxed country.
+   * again. True on every Nyehandel row, and on every api row: its sender
+   * states the taxed country. False on the other platforms' rows. The country
+   * rules key on a WooCommerce, Nyehandel or api row only when true
+   * (carriesTaxedCountry); a Shopify row always holds the taxed country.
    */
   customer_country_taxed: boolean
   /**
    * The billing address country the store sent, beside the address lines
-   * below (WooCommerce and api order rows; null on the other platforms'
+   * below (WooCommerce, Nyehandel and api order rows; null on the other platforms'
    * rows, on refund rows and on rows synced before it was stored).
    */
   customer_address_country: string | null
   /**
-   * The billing address the store sent with the order, on WooCommerce and
-   * api order rows (null on the other platforms' rows and on refund rows). A
+   * The billing address the store sent with the order, on WooCommerce,
+   * Nyehandel and api order rows (null on the other platforms' rows and on refund rows). A
    * customer that the create-invoice route creates from the order gets it.
    */
   customer_address_line1: string | null
@@ -5355,15 +5356,15 @@ export interface WebshopOrder {
   customer_postal_code: string | null
   customer_city: string | null
   /**
-   * The buyer's EU VAT number from the store's checkout, on WooCommerce and
-   * api order rows (null on the other platforms' rows, on refund rows and on
+   * The buyer's EU VAT number from the store's checkout, on WooCommerce,
+   * Nyehandel and api order rows (null on the other platforms' rows, on refund rows and on
    * rows synced before it was stored). A customer that the create-invoice
    * route creates from the order gets it when VIES confirms it
    * (orderBuyerVatNumber).
    */
   customer_vat_number: string | null
   /**
-   * Shopify and api: true when the store reported that no line of the order
+   * Shopify, Nyehandel and api: true when the store reported that no line of the order
    * needs shipping (digital products, services), on the order row and its
    * refund rows. The country rules then book a sale abroad as services
    * (country-routing.ts). False when a line ships, when that is not known,
@@ -5371,7 +5372,7 @@ export interface WebshopOrder {
    */
   ships_nothing: boolean
   /**
-   * Shopify: true when the store reported that every line of the order needs
+   * Shopify and Nyehandel: true when the store reported that every line of the order needs
    * shipping (goods only), on the order row and its refund rows. False when a
    * line does not ship, when that is not known (a row stored before the
    * column included), and for every other platform. Goods or services is read

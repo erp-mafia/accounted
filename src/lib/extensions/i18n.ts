@@ -30,6 +30,7 @@ const TRANSLATED_EXTENSIONS = new Set([
   'whatsapp-inbox',
   'woocommerce',
   'shopify',
+  'nyehandel',
   'zettle',
   'mail',
 ])

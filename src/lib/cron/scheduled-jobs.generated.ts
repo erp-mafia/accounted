@@ -31,6 +31,7 @@ export const SCHEDULED_JOBS: readonly ScheduledJob[] = [
   { path: '/api/extensions/stripe/transactions/cron', schedule: '30 3 * * *', maxDurationSeconds: 300 },
   { path: '/api/extensions/woocommerce/orders/cron', schedule: '45 3 * * *', maxDurationSeconds: 300 },
   { path: '/api/extensions/shopify/orders/cron', schedule: '15 3 * * *', maxDurationSeconds: 300 },
+  { path: '/api/extensions/nyehandel/orders/cron', schedule: '50 3 * * *', maxDurationSeconds: 300 },
   { path: '/api/extensions/zettle/orders/cron', schedule: '30 3 * * *', maxDurationSeconds: 300 },
   { path: '/api/pos-sales/cron', schedule: '25 * * * *', maxDurationSeconds: 300 },
   { path: '/api/webshop-orders/payment-feeds/cron', schedule: '*/10 * * * *', maxDurationSeconds: 300 },

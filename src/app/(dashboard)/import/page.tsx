@@ -2024,6 +2024,9 @@ const WooCommercePanel = getSettingsPanel('woocommerce')
 // And for the Shopify order feed: same category as the WooCommerce feed above.
 const ShopifyPanel = getSettingsPanel('shopify')
 
+// And for the Nyehandel order feed: same category as the Shopify feed above.
+const NyehandelPanel = getSettingsPanel('nyehandel')
+
 // And for the Zettle purchase feed: same category as the Shopify feed above.
 const ZettlePanel = getSettingsPanel('zettle')
 
@@ -2031,7 +2034,7 @@ const ZettlePanel = getSettingsPanel('zettle')
 // Import Page: one drop zone, the move, the history
 // ============================================================
 
-type ImportMode = null | 'psd2' | 'stripe' | 'woocommerce' | 'shopify' | 'zettle' | 'kustom' | 'api' | 'bank' | 'skattekonto' | 'sie' | 'underlag' | 'csv_data' | 'migration'
+type ImportMode = null | 'psd2' | 'stripe' | 'woocommerce' | 'shopify' | 'nyehandel' | 'zettle' | 'kustom' | 'api' | 'bank' | 'skattekonto' | 'sie' | 'underlag' | 'csv_data' | 'migration'
 
 // Query params the URL sync effect turns into an open mode (and its
 // preselects). "Tillbaka till val" removes them.
@@ -2124,7 +2127,7 @@ export default function ImportPage() {
     // Manual file-import modes (bank file, CSV/Excel, SIE) stay reachable.
     const allowedModes = isSandbox
       ? ['kustom', 'api', 'bank', 'skattekonto', 'sie', 'underlag', 'csv_data']
-      : ['psd2', 'stripe', 'woocommerce', 'shopify', 'zettle', 'kustom', 'api', 'bank', 'skattekonto', 'sie', 'underlag', 'csv_data', 'migration']
+      : ['psd2', 'stripe', 'woocommerce', 'shopify', 'nyehandel', 'zettle', 'kustom', 'api', 'bank', 'skattekonto', 'sie', 'underlag', 'csv_data', 'migration']
     // A read-only member gets no import wizard from a deep link.
     if (!canWrite) {
       // stays on the choices
@@ -2228,6 +2231,7 @@ export default function ImportPage() {
   const hasStripeExtension = ENABLED_EXTENSION_IDS.has('stripe')
   const hasWooCommerceExtension = ENABLED_EXTENSION_IDS.has('woocommerce')
   const hasShopifyExtension = ENABLED_EXTENSION_IDS.has('shopify')
+  const hasNyehandelExtension = ENABLED_EXTENSION_IDS.has('nyehandel')
   const hasZettleExtension = ENABLED_EXTENSION_IDS.has('zettle')
   // The move needs the old system's live credentials, which never enter the sandbox.
   const moveDisabled = !canWrite || isSandbox
@@ -2420,6 +2424,17 @@ export default function ImportPage() {
             icon={ShoppingBagIcon}
             title={t('shopify_not_enabled_title')}
             description={t('shopify_not_enabled_description')}
+          />
+        )
+      )}
+      {mode === 'nyehandel' && (
+        hasNyehandelExtension && NyehandelPanel ? (
+          <NyehandelPanel />
+        ) : (
+          <EmptyState
+            icon={ShoppingCartIcon}
+            title={t('nyehandel_not_enabled_title')}
+            description={t('nyehandel_not_enabled_description')}
           />
         )
       )}

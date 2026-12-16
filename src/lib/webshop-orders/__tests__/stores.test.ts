@@ -79,9 +79,9 @@ describe('listWebshopStores', () => {
     const stores = await listWebshopStores(supabase, 'company-1')
 
     expect(stores.map((s) => `${s.platform}:${s.store_scope}`)).toEqual(['woocommerce:a.se', 'woocommerce:b.se', 'zettle:pos-1'])
-    // Every read asks for one row; five platforms each end on an empty read.
+    // Every read asks for one row; six platforms each end on an empty read.
     expect(reads.every((n) => n <= 1)).toBe(true)
-    expect(reads).toHaveLength(3 + 5)
+    expect(reads).toHaveLength(3 + 6)
   })
 
   it('lists a store whose orders arrive over the API', async () => {

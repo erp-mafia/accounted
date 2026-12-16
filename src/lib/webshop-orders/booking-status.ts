@@ -14,7 +14,7 @@ export type WebshopOrderBookingStatus =
 /**
  * The row status of an order the store cancelled. WooCommerce sends it as
  * its own order status; the Shopify sync writes it when the order carries a
- * cancelledAt (lib/order-sync there).
+ * cancelledAt (lib/order-sync there), the Nyehandel sync for its canceled.
  */
 export const WEBSHOP_ORDER_CANCELLED_STATUS = 'cancelled'
 

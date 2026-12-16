@@ -10,7 +10,7 @@ import { readReleasedWebshopBookings } from './released-booking'
 /**
  * One order from two sources. A shop selling through Kustom Checkout gets
  * each sale on the Orders page twice: from its own feed (WooCommerce,
- * Shopify, or its own system over the API) and from Kustom's settlement
+ * Shopify, Nyehandel, or its own system over the API) and from Kustom's settlement
  * report, each row under its own external id. Booking both doubles the
  * revenue and the VAT. A Kustom row and a shop feed's row are the same order
  * when they carry the same order number in the same company.
@@ -42,7 +42,7 @@ import { readReleasedWebshopBookings } from './released-booking'
  */
 
 /** The shop feeds a Kustom Checkout sale can also arrive through. */
-export const KUSTOM_SHOP_FEEDS: readonly string[] = ['woocommerce', 'shopify', 'api']
+export const KUSTOM_SHOP_FEEDS: readonly string[] = ['woocommerce', 'shopify', 'nyehandel', 'api']
 
 export type SameOrderSource = 'kustom' | 'shop'
 

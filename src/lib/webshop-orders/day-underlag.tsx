@@ -50,6 +50,7 @@ export interface DayUnderlagModel {
 const PLATFORM_LABELS: Record<string, string> = {
   woocommerce: 'WooCommerce',
   shopify: 'Shopify',
+  nyehandel: 'Nyehandel',
   zettle: 'Zettle',
   kustom: 'Kustom',
   api: 'API',

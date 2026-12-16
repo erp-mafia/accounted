@@ -16,6 +16,7 @@ export const ENABLED_EXTENSION_IDS: ReadonlySet<string> = new Set([
   'whatsapp-inbox',
   'woocommerce',
   'shopify',
+  'nyehandel',
   'zettle',
   'mail',
 ])

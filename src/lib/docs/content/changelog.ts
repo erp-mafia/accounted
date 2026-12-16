@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Webshop orders: orders from Nyehandel (2026-12)
+
+- **New: \`platform\` can be \`nyehandel\`** (2026-12-16) on the rows of \`GET /webshop-orders\`, as a filter there, and in \`POST /webshop-orders/book-day\`: the orders and refunds of a connected Nyehandel store. A row has the same fields as a Shopify or WooCommerce one and books the same way. \`PUT /webshop-orders\` answers \`held_elsewhere\` for an order a connected Nyehandel store already delivered.
+
 ### Invoices: send to Kivra or Billo (2026-12)
 
 - **New: \`POST /invoices/{id}/send-digital-mailbox\`** (2026-12-16). Sends a customer invoice to the customer's Kivra or Billo mailbox, \`{ "provider": "kivra" }\` or \`"billo"\`: the send the invoice page makes, with the same checks, numbering and booking. A draft is numbered, issued and booked before the PDF is delivered; an issued, unpaid invoice is delivered as it is. The customer is found by \`org_number\` (a Swedish company) or \`personal_number\` (a private person; a sole trader by the owner's personnummer). It needs \`invoices:write\` and the company's sending through that provider switched on in the app. \`?dry_run=true\` runs the checks, the provider's match of the customer's mailbox included, and issues and sends nothing. A customer without a mailbox there answers \`422 DIGITAL_MAILBOX_RECIPIENT_NOT_REACHABLE\` with nothing issued; a delivery that fails after the issue answers \`502 DIGITAL_MAILBOX_SEND_FAILED\` with \`details.issued\`. \`POST /invoices/{id}/send\` still emails. Additive; the API version date is unchanged.

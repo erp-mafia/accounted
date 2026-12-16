@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest'
 import { getPool, withUserContext } from './setup'
 import { insertAuthUser, insertCompany, insertCompanyMember, seedCompany } from './fixtures'
 
-// Validates migration 20260826120000_get_dashboard_nav_flags (plus zettle):
+// Validates migration 20260826120000_get_dashboard_nav_flags (plus zettle
+// and, since 20261216193400, nyehandel):
 //   1. has_webshop flips on an ACTIVE WooCommerce, Shopify, or Zettle connection
 //      (a pending/revoked one does not count) and has_mileage_trips on any
 //      mileage_trips row.
@@ -72,6 +73,19 @@ describe('get_dashboard_nav_flags()', () => {
       [companyId, userId, `nav-flags-zettle-${companyId}`],
     )
     expect((await flagsAs(userId, companyId)).has_webshop).toBe(true)
+  })
+
+  it('flips has_webshop on an active Nyehandel connection, not on a revoked one', async () => {
+    const { userId, companyId } = await seedCompany()
+    await getPool().query(
+      `INSERT INTO public.nyehandel_connections
+         (company_id, user_id, store_identifier, status, client_id_encrypted, client_secret_encrypted)
+       VALUES ($1, $2, $3, 'active', 'enc:id', 'enc:secret')`,
+      [companyId, userId, `nav-flags-${companyId}`],
+    )
+    expect((await flagsAs(userId, companyId)).has_webshop).toBe(true)
+    await getPool().query(`UPDATE public.nyehandel_connections SET status = 'revoked' WHERE company_id = $1`, [companyId])
+    expect((await flagsAs(userId, companyId)).has_webshop).toBe(false)
   })
 
   it('flips has_mileage_trips on any mileage trip', async () => {
