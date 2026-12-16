@@ -4,6 +4,8 @@ import { createQueuedMockSupabase } from '@/tests/helpers'
 
 vi.mock('@/lib/sandbox/guard', () => ({ isSandboxCompany: vi.fn().mockResolvedValue(false) }))
 vi.mock('@/lib/email/service', () => ({ getEmailService: async () => ({ isConfigured: () => true }) }))
+// A company that pays emails without a limit whatever its grants say; these companies do not pay.
+vi.mock('@/lib/usage/paying', () => ({ readCompanyPays: vi.fn().mockResolvedValue(false) }))
 
 import { loadBulkSendCompanyFacts } from '../bulk-send-facts'
 import { planBulkSend } from '../bulk-send-plan'
