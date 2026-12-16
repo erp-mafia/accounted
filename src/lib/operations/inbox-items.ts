@@ -56,8 +56,8 @@ const text = (value: unknown): string | null => (typeof value === 'string' && va
 export function deleteInboxItemTitle(preview: Record<string, unknown>): StagedTitle {
   const what = [text(preview.supplier_name), text(preview.file_name) ?? text(preview.email_subject)].filter(Boolean)
   return what.length > 0
-    ? titleWithin(200, what.join(', '), (named) => stagedTitle('delete_inbox_item')`Ta bort post ur inkorgen: ${named}`)
-    : stagedTitle('delete_inbox_item_unnamed')`Ta bort post ur inkorgen`
+    ? titleWithin(200, what.join(', '), (named) => stagedTitle('delete_inbox_item')`Ta bort post ur Inkommande: ${named}`)
+    : stagedTitle('delete_inbox_item_unnamed')`Ta bort post ur Inkommande`
 }
 
 const UNDERLAG_STATUS = z
