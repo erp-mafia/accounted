@@ -11,7 +11,17 @@
  * refuses what the commit would and writes nothing, and the order link.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createTableMockSupabase, isIdempotencyClaim, makeJournalEntry, type TableMockResult } from '@/tests/helpers'
+import { createTableMockSupabase, isIdempotencyClaim, makeJournalEntry, type TableMockResolver, type TableMockResult } from '@/tests/helpers'
+
+// The same order from Kustom and from the shop's feed (#3810): the rule and
+// its reads are tested in lib/webshop-orders/__tests__/same-order.test.ts;
+// here the door asks it, and it answers that the row may book unless a test
+// says otherwise.
+const mockSameOrderRefusal = vi.fn(async (..._args: unknown[]): Promise<string | null> => null)
+vi.mock('@/lib/webshop-orders/same-order', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/webshop-orders/same-order')>()),
+  sameOrderRefusalOf: (...args: unknown[]) => mockSameOrderRefusal(...args),
+}))
 
 beforeAll(() => {
   if (process.env.NODE_ENV !== 'test') throw new Error('NODE_ENV=test required')
@@ -61,7 +71,7 @@ const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
 const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.fn>
 
 /** The per-table mock from tests/helpers, with its recorded calls on the client for the assertions. */
-function makeClient(byTable: Record<string, TableMockResult | TableMockResult[]>) {
+function makeClient(byTable: Record<string, TableMockResult | TableMockResult[] | TableMockResolver>) {
   const { supabase, calls } = createTableMockSupabase(byTable)
   return Object.assign(supabase, { calls })
 }
@@ -320,6 +330,36 @@ describe('POST /api/v1/companies/:companyId/webshop-orders/:orderId/book', () =>
     const res = await book()
     expect(res.status).toBe(409)
     expect((await res.json()).error.code).toBe(code)
+    expect(wrote(client)).toBe(false)
+    expect(createDraftEntryMock).not.toHaveBeenCalled()
+  })
+
+  // #3810: the same order from Kustom's settlement report and the shop's
+  // feed. The rule's own reads run here (same-order.ts), against the rows
+  // this door would see.
+  // The dry run is what an agent's MCP call stages from, so it refuses too.
+  it.each([['booking', ''], ['dry run', '?dry_run=true']])("409 WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE on the %s of a shop order the Kustom report already booked, writing nothing", async (_label, query) => {
+    const actual = await vi.importActual<typeof import('@/lib/webshop-orders/same-order')>('@/lib/webshop-orders/same-order')
+    mockSameOrderRefusal.mockImplementationOnce((...args: unknown[]) =>
+      actual.sameOrderRefusalOf(...(args as Parameters<typeof actual.sameOrderRefusalOf>)),
+    )
+    const kustomRow = order({ id: 'ffffffff-ffff-4fff-8fff-ffffffffffff', platform: 'kustom', journal_entry_id: JE_ID, manually_voided: false, hidden_at: null })
+    const client = makeClient({
+      company_members: MEMBER,
+      webshop_orders: (chain: Parameters<TableMockResolver>[0]): TableMockResult => {
+        const platforms = chain.find((c) => c.method === 'in' && c.args[0] === 'platform')?.args[1] as string[] | undefined
+        if (!platforms) return { data: order(), error: null }
+        if (platforms.includes('kustom')) return { data: [kustomRow], error: null }
+        return { data: [order({ manually_voided: false, hidden_at: null })], error: null }
+      },
+      journal_entries: { data: [{ id: JE_ID, status: 'posted', voucher_series: 'A', fiscal_period_id: FP_ID }], error: null },
+    })
+    mockServiceClient.mockReturnValue(client)
+    const res = await book({ lines: LINES }, query)
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body.error.code).toBe('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
+    expect(body.error.details).toMatchObject({ order_number: '#1042' })
     expect(wrote(client)).toBe(false)
     expect(createDraftEntryMock).not.toHaveBeenCalled()
   })

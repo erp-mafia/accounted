@@ -11,6 +11,7 @@ import { ensureWebshopPrefillAccounts } from '@/lib/webshop-orders/ensure-accoun
 import { checkOrderBankRow, linkOrderBankRow, type OrderBankRowLink } from '@/lib/webshop-orders/order-bank-row'
 import { readReleasedWebshopBookings } from '@/lib/webshop-orders/released-booking'
 import { resolvePaymentAccount } from '@/lib/webshop-orders/booking-lines'
+import { sameOrderRefusalOf, type SameOrderRefusal } from '@/lib/webshop-orders/same-order'
 import type {
   CreateJournalEntryLineInput,
   Currency,
@@ -26,7 +27,8 @@ import type {
  * routes:
  *
  *   1. assertOrderBookable(): state guards (already booked/invoiced, unpaid,
- *      refund-of-invoiced-parent, legacy transactions-feed overlap).
+ *      refund-of-invoiced-parent, legacy transactions-feed overlap, the same
+ *      order from Kustom and from the shop's feed).
  *   2. resolveOrderFx(): booking-time retry for a missing SEK conversion on
  *      non-SEK rows.
  *   3. bookOrderThroughEngine(): chart repair for our own prefill accounts,
@@ -54,6 +56,7 @@ export interface OrderBookableFailure {
     | 'WEBSHOP_ORDER_NOT_PAID'
     | 'WEBSHOP_ORDER_LEGACY_TRANSACTION_BOOKED'
     | 'WEBSHOP_ORDER_LEGACY_TRANSACTION_OPEN'
+    | SameOrderRefusal
     | 'WEBSHOP_ORDER_REBOOK_OTHER_SERIES_OR_YEAR'
     | 'WEBSHOP_ORDER_READ_FAILED'
   details?: Record<string, unknown>
@@ -165,6 +168,16 @@ export async function assertOrderBookable(
       }
     }
   }
+
+  // The same order from Kustom's settlement report and from the shop's own
+  // feed books from one of them only (./same-order.ts).
+  let sameOrder: SameOrderRefusal | null
+  try {
+    sameOrder = await sameOrderRefusalOf(supabase, companyId, order)
+  } catch {
+    return { code: 'WEBSHOP_ORDER_READ_FAILED' }
+  }
+  if (sameOrder) return { code: sameOrder, details: { order_number: order.order_number } }
 
   return null
 }
@@ -487,15 +500,12 @@ export async function bookOrderThroughEngine(
     return { ok: false, kind: 'claimed_elsewhere' }
   }
 
-  let journalEntry: JournalEntry | null
-  try {
-    journalEntry = await postingPort.commitJournalEntry({ supabase, companyId, userId, entryId: draft.id })
-  } catch (err) {
-    // Unlink so the row does not point at a cancelled draft, then cancel.
-    // Order matters: the financial-freeze trigger keys on journal_entry_id
-    // being set, but journal_entry_id itself is not in its protected list,
-    // so the unlink passes. A released order gets its reversed verifikat
-    // back, never nothing.
+  // Unlink so the row does not point at a cancelled draft, then cancel.
+  // Order matters: the financial-freeze trigger keys on journal_entry_id
+  // being set, but journal_entry_id itself is not in its protected list,
+  // so the unlink passes. A released order gets its reversed verifikat
+  // back, never nothing.
+  const releaseClaim = async () => {
     await supabase
       .from('webshop_orders')
       .update({ journal_entry_id: claimFrom })
@@ -503,6 +513,33 @@ export async function bookOrderThroughEngine(
       .eq('company_id', companyId)
       .eq('journal_entry_id', draft.id)
     await cancelDraft()
+  }
+
+  // The same order from Kustom and the shop's feed (./same-order.ts), read
+  // again with this row claimed: a row of the other source posted since the
+  // guard, or claimed at the same moment, makes this booking let go.
+  let sameOrder: SameOrderRefusal | null
+  try {
+    sameOrder = await sameOrderRefusalOf(supabase, companyId, order)
+  } catch (err) {
+    log.error('webshop order same-order read failed after the claim', err as Error, { orderId })
+    await releaseClaim()
+    return { ok: false, kind: 'not_bookable', failure: { code: 'WEBSHOP_ORDER_READ_FAILED' } }
+  }
+  if (sameOrder) {
+    await releaseClaim()
+    return {
+      ok: false,
+      kind: 'not_bookable',
+      failure: { code: 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE', details: { order_number: order.order_number } },
+    }
+  }
+
+  let journalEntry: JournalEntry | null
+  try {
+    journalEntry = await postingPort.commitJournalEntry({ supabase, companyId, userId, entryId: draft.id })
+  } catch (err) {
+    await releaseClaim()
     return { ok: false, kind: 'engine_error', stage: 'commit', error: err }
   }
 

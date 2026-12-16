@@ -8,6 +8,16 @@ import {
 } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
 
+// The same order from Kustom and from the shop's feed (#3810): the rule and
+// its reads are tested in lib/webshop-orders/__tests__/same-order.test.ts;
+// here the door asks it, and it answers that the row may book unless a test
+// says otherwise.
+const mockSameOrderRefusal = vi.fn(async (..._args: unknown[]): Promise<string | null> => null)
+vi.mock('@/lib/webshop-orders/same-order', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/webshop-orders/same-order')>()),
+  sameOrderRefusalOf: (...args: unknown[]) => mockSameOrderRefusal(...args),
+}))
+
 const { supabase: mockSupabase, enqueue, reset, findCall } = createQueuedMockSupabase()
 
 const requireAuthMock = vi.fn()
@@ -334,6 +344,42 @@ describe('POST /api/webshop-orders/[id]/create-invoice', () => {
     )
     expect(status).toBe(409)
     expect(body.error.code).toBe('WEBSHOP_ORDER_LEGACY_TRANSACTION_OPEN')
+    expect(mockBuildInvoiceWriteData).not.toHaveBeenCalled()
+  })
+
+  it("returns 409 for an order the Kustom report already booked (#3810): no invoice for the same sale", async () => {
+    enqueue({ data: makeOrderRow() })
+    mockSameOrderRefusal.mockResolvedValueOnce('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details?: Record<string, unknown> } }>(
+      await postCreate(),
+    )
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
+    expect(body.error.details).toMatchObject({ order_number: makeOrderRow().order_number })
+    expect(mockSameOrderRefusal).toHaveBeenCalledWith(expect.anything(), 'company-1', expect.objectContaining({ id: 'order-1' }))
+    expect(mockBuildInvoiceWriteData).not.toHaveBeenCalled()
+  })
+
+  it('deletes its draft when the Kustom row was posted while the invoice was made', async () => {
+    enqueue({ data: makeOrderRow() })
+    enqueue({ data: { id: 'cust-1', name: 'Testbolaget AB', email: 'kund@example.se', default_payment_terms: 30 } }) // email match
+    enqueue({ data: { id: 'inv-1', status: 'draft', invoice_number: null } })
+    enqueue({ data: null }) // items
+    enqueue({ data: [{ id: 'order-1' }] }) // link-back matched
+    mockSameOrderRefusal.mockResolvedValueOnce(null) // the check before the draft
+    mockSameOrderRefusal.mockResolvedValueOnce('WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES') // read again, linked
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await postCreate())
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
+    expect(mockSameOrderRefusal).toHaveBeenCalledTimes(2)
+    expect(findCall('invoices', 'delete')).toBeDefined()
+  })
+
+  it('refuses rather than invoices when the same-order read fails', async () => {
+    enqueue({ data: makeOrderRow() })
+    mockSameOrderRefusal.mockRejectedValueOnce(new Error('read failed'))
+    const { status } = await parseJsonResponse(await postCreate())
+    expect(status).toBeGreaterThanOrEqual(500)
     expect(mockBuildInvoiceWriteData).not.toHaveBeenCalled()
   })
 

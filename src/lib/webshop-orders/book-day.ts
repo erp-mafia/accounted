@@ -29,6 +29,7 @@ import { isCancelledWithoutRefund, whereWebshopOrderBooked } from './booking-sta
 import { ensureWebshopPrefillAccounts } from './ensure-accounts'
 import { readCompanyReleasedWebshopBookings, type ReleasedWebshopBooking } from './released-booking'
 import { deriveUnattendedOrderLines } from './unattended-lines'
+import { readSameOrderRefusals, sameOrderSourceOf, type SameOrderRefusal } from './same-order'
 
 /**
  * Book a store's orders and refunds of one day and one payment method as ONE
@@ -685,6 +686,28 @@ export async function bookWebshopDay(
     return verifyError
       ? { ok: false, code: 'WEBSHOP_DAY_BOOKING_FAILED' }
       : { ok: false, code: 'WEBSHOP_DAY_CHANGED', details: { webshop_order_ids: changed } }
+  }
+
+  // The same order from Kustom and the shop's feed (./same-order.ts), read
+  // again with every row claimed: a row of the other source posted since the
+  // derivation, or claimed at the same moment, loses the day.
+  const sameOrderSource = sameOrderSourceOf(input.platform)
+  if (sameOrderSource) {
+    let refusals: Map<string, SameOrderRefusal>
+    try {
+      refusals = await readSameOrderRefusals(supabase, companyId, sameOrderSource, included.map(({ order }) => order.order_number))
+    } catch (err) {
+      log.error('webshop day same-order check failed', err as Error, { entryId: draft.id })
+      await releaseClaims()
+      await cancelDraft()
+      return { ok: false, code: 'WEBSHOP_DAY_BOOKING_FAILED' }
+    }
+    const bookedElsewhere = included.filter(({ order }) => refusals.has(order.order_number)).map(({ order }) => order.id)
+    if (bookedElsewhere.length > 0) {
+      await releaseClaims()
+      await cancelDraft()
+      return { ok: false, code: 'WEBSHOP_DAY_CHANGED', details: { webshop_order_ids: bookedElsewhere } }
+    }
   }
 
   let committed: JournalEntry | null

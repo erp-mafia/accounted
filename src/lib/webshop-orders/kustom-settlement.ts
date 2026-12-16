@@ -294,11 +294,11 @@ function finalRow(parsed: KustomEntry, hold: KustomHoldReason | null): WebshopOr
 }
 
 /**
- * The rows to import from a read report. A row whose order number the shop's
- * own feed (WooCommerce, Shopify) already has on the Orders page is held as
- * 'elsewhere': a shop selling through Kustom Checkout gets the same sale from
- * its store and from the settlement report, and booking both doubles the
- * revenue and the VAT.
+ * The rows to import from a read report. A row whose order the shop's own
+ * feed (WooCommerce, Shopify, the API) books instead (`knownElsewhere`, from
+ * readSameOrderRefusals in ./same-order.ts) is held as 'elsewhere': a shop
+ * selling through Kustom Checkout gets the same sale from its store and from
+ * the settlement report, and booking both doubles the revenue and the VAT.
  *
  * Booked elsewhere (the till, the shop feed) comes before every other
  * reason, so a return whose sale is booked there is left out also when it

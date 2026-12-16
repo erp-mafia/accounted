@@ -8,6 +8,16 @@ import {
 } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
 
+// The same order from Kustom and from the shop's feed (#3810): the rule and
+// its reads are tested in lib/webshop-orders/__tests__/same-order.test.ts;
+// here the door asks it, and it answers that the row may book unless a test
+// says otherwise.
+const mockSameOrderRefusal = vi.fn(async (..._args: unknown[]): Promise<string | null> => null)
+vi.mock('@/lib/webshop-orders/same-order', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/webshop-orders/same-order')>()),
+  sameOrderRefusalOf: (...args: unknown[]) => mockSameOrderRefusal(...args),
+}))
+
 const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 
 const requireAuthMock = vi.fn()
@@ -691,6 +701,28 @@ describe('POST /api/webshop-orders/bulk-book', () => {
     expect(failed?.error?.details?.journal_entry_id).toBe('je-existing')
     const succeeded = body.data.results.find((r) => r.order_id === ORDER_2)
     expect(succeeded?.success).toBe(true)
+    expect(mockCommitEntry).toHaveBeenCalledTimes(1)
+  })
+
+  it("refuses per order a row whose order the Kustom report already booked (#3810), and books the rest", async () => {
+    enqueue({
+      data: [makeOrderRow(), makeOrderRow({ id: ORDER_2, order_number: '1002', external_id: 'x2' })],
+    })
+    enqueue({ data: [] }) // store settings
+    enqueue({ data: [{ id: ORDER_2 }] }) // claim order 2
+    mockSameOrderRefusal.mockResolvedValueOnce('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE') // order 1, asked first
+    const { status, body } = await parseJsonResponse<BulkResponse>(await postBulk())
+    expect(status).toBe(200)
+    expect(body.data.booked_count).toBe(1)
+    const refused = body.data.results.find((r) => r.order_id === ORDER_1)
+    expect(refused).toMatchObject({
+      success: false,
+      order_number: '1001',
+      error: { code: 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE', details: { order_number: '1001' } },
+    })
+    expect(refused?.error?.message).toContain('Kustom')
+    expect(refused?.error?.message_en).toContain('Kustom')
+    expect(mockSameOrderRefusal.mock.calls[0][2]).toMatchObject({ id: ORDER_1 })
     expect(mockCommitEntry).toHaveBeenCalledTimes(1)
   })
 

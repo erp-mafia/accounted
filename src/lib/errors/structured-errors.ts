@@ -13825,6 +13825,29 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
     message_en:
       'The order is already booked via a transaction under Transactions (imported by the previous order feed).',
   },
+  // One order from Kustom's settlement report and from the shop's own feed
+  // (lib/webshop-orders/same-order.ts): it books from one of them only.
+  WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE: {
+    httpStatus: 409,
+    message_sv:
+      'Samma ordernummer finns både från Kustom-rapporten och från butiken, och ordern är redan bokförd från den andra. Den här raden bokförs inte, så att intäkten och momsen inte bokförs två gånger. En retur som bara finns här bokför du med ett eget verifikat.',
+    message_en:
+      'The same order number comes both from the Kustom report and from the shop, and the order is already booked from the other one. This row is not booked, so the revenue and the VAT are not booked twice. A return that only this row has is booked with a verifikat of your own.',
+  },
+  WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES: {
+    httpStatus: 409,
+    message_sv:
+      'Samma ordernummer är redan bokfört både från Kustom-rapporten och från butiken, alltså två gånger. Inget mer av ordern bokförs förrän den ena bokföringen är borttagen: verifikatet rättat med storno, eller fakturan raderad som utkast eller makulerad.',
+    message_en:
+      'The same order number is already booked both from the Kustom report and from the shop, so twice. Nothing more of the order is booked until one of the bookings is gone: the verifikat reversed with a storno, or the invoice deleted as a draft or cancelled.',
+  },
+  WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED: {
+    httpStatus: 409,
+    message_sv:
+      'Samma ordernummer finns också från butiken, och ordern bokförs från butikens rad. Bokför den i stället, så att intäkten och momsen inte bokförs två gånger. Ska ordern bokföras från Kustom, dölj butikens rader för ordern och läs in Kustom-rapporten igen.',
+    message_en:
+      "The same order number also comes from the shop, and the order is booked from the shop's row. Book that one instead, so the revenue and the VAT are not booked twice. To book the order from Kustom, hide the shop's rows of the order and upload the Kustom report again.",
+  },
   WEBSHOP_ORDER_FX_UNRESOLVED: {
     httpStatus: 422,
     message_sv:

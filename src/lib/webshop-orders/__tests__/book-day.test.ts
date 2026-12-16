@@ -305,6 +305,69 @@ describe('bookWebshopDay', () => {
     expect(row(noSplit.id).journal_entry_id).toBeNull()
   })
 
+  it("leaves out an order the Kustom report already booked (#3810), books the rest, and the Kustom day leaves out its open copy", async () => {
+    const a = order()
+    const twin = order()
+    const kustomBooked = order({
+      platform: 'kustom',
+      store_scope: 'M100',
+      order_number: twin.order_number,
+      payment_method: 'kustom',
+      journal_entry_id: 'je-k',
+      manually_voided: false,
+      hidden_at: null,
+    })
+    const kustomOpen = order({
+      platform: 'kustom',
+      store_scope: 'M100',
+      order_number: a.order_number,
+      payment_method: 'kustom',
+      manually_voided: false,
+      hidden_at: null,
+    })
+    seed([a, twin, kustomBooked, kustomOpen])
+    h.db.tables.journal_entries.push({ id: 'je-k', company_id: COMPANY, status: 'posted', voucher_series: 'L', fiscal_period_id: 'fp-2026' })
+
+    const outcome = await bookWebshopDay(ctx(), INPUT)
+    expect(outcome).toMatchObject({
+      ok: true,
+      data: { skipped: [{ webshop_order_id: twin.id, order_number: twin.order_number, code: 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE' }] },
+    })
+    expect(row(a.id).journal_entry_id).toBe('je-1')
+    expect(row(twin.id).journal_entry_id).toBeNull()
+
+    // The Kustom day: its row of the order the shop just booked is left out.
+    const kustomDay = await bookWebshopDay(ctx(), { platform: 'kustom', store_scope: 'M100', date: DAY, payment_method: 'kustom' })
+    expect(kustomDay).toMatchObject({ ok: false, code: 'WEBSHOP_DAY_NOTHING_BOOKABLE' })
+    expect(row(kustomOpen.id).journal_entry_id).toBeNull()
+  })
+
+  it('loses the whole day when the Kustom row of one of its orders is posted while the day is booked, and posts nothing', async () => {
+    const a = order()
+    const twin = order()
+    const kustomOpen = order({
+      platform: 'kustom',
+      store_scope: 'M100',
+      order_number: twin.order_number,
+      payment_method: 'kustom',
+      manually_voided: false,
+      hidden_at: null,
+    })
+    seed([a, twin, kustomOpen])
+    // Between the guard and the claim, another request posts the Kustom row.
+    h.createDraftEntry.mockImplementationOnce(async () => {
+      h.db.tables.journal_entries.push({ id: 'je-1', status: 'draft' })
+      h.db.tables.journal_entries.push({ id: 'je-k', company_id: COMPANY, status: 'posted', voucher_series: 'L', fiscal_period_id: 'fp-2026' })
+      row(kustomOpen.id).journal_entry_id = 'je-k'
+      return { id: 'je-1' }
+    })
+    const outcome = await bookWebshopDay(ctx(), INPUT)
+    expect(outcome).toMatchObject({ ok: false, code: 'WEBSHOP_DAY_CHANGED', details: { webshop_order_ids: [twin.id] } })
+    expect(h.commitEntry).not.toHaveBeenCalled()
+    expect(row(a.id).journal_entry_id).toBeNull()
+    expect(row(twin.id).journal_entry_id).toBeNull()
+  })
+
   it('refuses when no order of the day can be booked unattended', async () => {
     seed([order({ vat_breakdown: [] })])
     const outcome = await bookWebshopDay(ctx(), INPUT)

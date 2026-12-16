@@ -16,6 +16,7 @@ import { consumerInvoiceTerms } from '@/lib/invoices/consumer-credit'
 import { loadInvoiceTerms } from '@/lib/invoices/due-date'
 import { resolveDefaultPaymentTerms } from '@/lib/customers/default-payment-terms'
 import { defaultEntryDate } from '@/lib/webshop-orders/booking-lines'
+import { sameOrderRefusalOf, type SameOrderRefusal } from '@/lib/webshop-orders/same-order'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { Currency, Customer, CustomerType, Invoice, WebshopOrder } from '@/types'
 
@@ -156,6 +157,15 @@ export async function createInvoiceFromWebshopOrder(
       }
     }
   }
+  // The same order from Kustom's settlement report and from the shop's own
+  // feed books from one of them only, an invoice included (same-order.ts).
+  let sameOrder: SameOrderRefusal | null
+  try {
+    sameOrder = await sameOrderRefusalOf(supabase, companyId, order)
+  } catch (err) {
+    return { ok: false, code: 'UNKNOWN_ERROR', error: err }
+  }
+  if (sameOrder) return { ok: false, code: sameOrder, details: { order_number: order.order_number } }
 
   // Resolve the customer: explicit id, else match by email within the
   // company, else create from the billing snapshot (the one the user
@@ -476,6 +486,29 @@ export async function createInvoiceFromWebshopOrder(
       messageSv: 'Ordern uppdaterades från butiken medan fakturan skapades, så ingen faktura skapades. Försök igen.',
       messageEn: 'The order was updated from the store while the invoice was being made, so no invoice was created. Try again.',
     }
+  }
+
+  // The same order from Kustom and the shop's feed (same-order.ts), read
+  // again with the link in place: a row of the other source posted since the
+  // check, or at the same moment, and this draft goes (deleting the
+  // unnumbered draft releases the order through its foreign key).
+  let sameOrderAfter: SameOrderRefusal | null
+  let sameOrderReadError: unknown = null
+  try {
+    sameOrderAfter = await sameOrderRefusalOf(supabase, companyId, order)
+  } catch (err) {
+    sameOrderAfter = null
+    sameOrderReadError = err
+  }
+  if (sameOrderAfter || sameOrderReadError) {
+    await supabase.from('invoice_items').delete().eq('invoice_id', invoice.id)
+    await supabase.from('invoices').delete().eq('id', invoice.id).eq('company_id', companyId)
+    log.error('same order posted from the other source; rolled back draft invoice', sameOrderReadError ?? undefined, {
+      orderId,
+      invoiceId: invoice.id,
+    })
+    if (sameOrderReadError) return { ok: false, code: 'UNKNOWN_ERROR', error: sameOrderReadError }
+    return { ok: false, code: 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE', details: { order_number: order.order_number } }
   }
 
   try {
