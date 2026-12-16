@@ -84,6 +84,15 @@ describe('parseAgiPeriod', () => {
     })
   })
 
+  it('parses the months as the skattekonto shortens them', () => {
+    const asWritten = ['jan', 'febr', 'mars', 'april', 'maj', 'juni', 'juli', 'aug', 'sept', 'okt', 'nov', 'dec']
+    asWritten.forEach((month, i) => {
+      expect(parseAgiPeriod(`Avdragen skatt ${month} 2026`)).toEqual({ year: 2026, month: i + 1 })
+      expect(parseAgiPeriod(`Arbetsgivaravgift ${month} 2026`)).toEqual({ year: 2026, month: i + 1 })
+    })
+    expect(parseAgiPeriod('Avdragen skatt oktan 2026')).toBeNull()
+  })
+
   it('parses the period from production beslut rows', () => {
     // The 6-digit beslut date must not be mistaken for a YYYYMM period; the
     // month-name token is the real period.

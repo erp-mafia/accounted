@@ -323,10 +323,11 @@ export async function listVatFilings(
 }
 
 /**
- * Why ticking a deadline off today cannot stand, or null when it can. A
- * ticked moms deadline is the period's filing record, filed the day of the
- * tick (toRecord), so the tick holds the date rule every other way of
- * recording a filing holds: a declaration is filed after its period ends.
+ * Why ticking a deadline off cannot stand, or null when it can. A ticked
+ * moms deadline is the period's filing record, filed the day of the tick
+ * (toRecord) or the day the tick names (`filedOn`), so the tick holds the
+ * date rule every other way of recording a filing holds: a declaration is
+ * filed after its period ends.
  * Any other deadline, and a moms deadline whose label names no period (it
  * never reads as a filing), is never refused here.
  */
@@ -334,14 +335,14 @@ export async function vatDeadlineTickProblem(
   supabase: SupabaseClient,
   companyId: string,
   deadline: { tax_deadline_type: string | null | undefined; tax_period: string | null | undefined },
-  today: string = todayIsoStockholm(),
+  { today = todayIsoStockholm(), filedOn = today }: { today?: string; filedOn?: string } = {},
 ): Promise<VatFilingDateProblem | null> {
   if (!(VAT_FILING_DEADLINE_TYPES as readonly string[]).includes(deadline.tax_deadline_type ?? '')) return null
   const parsed = vatFilingPeriodFromTaxPeriod(deadline.tax_period)
   if (!parsed || !deadline.tax_period) return null
   const settings = await loadFilingSettings(supabase, companyId)
   return vatFilingDateProblem(
-    { periodType: parsed.period_type, year: parsed.year, period: parsed.period, filedOn: today },
+    { periodType: parsed.period_type, year: parsed.year, period: parsed.period, filedOn },
     today,
     settings.labelFiscalYearEndMonth(deadline.tax_period, parsed.year),
   )

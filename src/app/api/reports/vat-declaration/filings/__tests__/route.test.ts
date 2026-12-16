@@ -34,6 +34,9 @@ vi.mock('@/lib/vat/filing-record-store', () => store)
 const changes = vi.hoisted(() => ({ listVatFilingsWithChanges: vi.fn() }))
 vi.mock('@/lib/vat/filed-period-changes', () => changes)
 
+const skattekonto = vi.hoisted(() => ({ readBookedDeclarations: vi.fn() }))
+vi.mock('@/lib/tax/skattekonto-declared-periods', () => skattekonto)
+
 import { GET as getRoute, POST as postRoute, DELETE as deleteRoute } from '../route'
 
 // A static route still receives Next's route context as its second argument.
@@ -84,6 +87,7 @@ const validBody = { period_type: 'quarterly', year: 2026, period: 2, filed_on: '
 beforeEach(() => {
   vi.clearAllMocks()
   requireWriteMock.mockResolvedValue({ ok: true })
+  skattekonto.readBookedDeclarations.mockResolvedValue([])
 })
 
 describe('GET /api/reports/vat-declaration/filings', () => {
@@ -119,6 +123,30 @@ describe('GET /api/reports/vat-declaration/filings', () => {
     expect(body.data).toEqual([changed, { ...RECORD, changed_after_filing: null }])
     expect(changes.listVatFilingsWithChanges).toHaveBeenCalledWith({}, 'company-1')
     expect(store.listVatFilings).not.toHaveBeenCalled()
+  })
+
+  it('says beside the records which momsdeklarationer Skatteverket has booked', async () => {
+    auth()
+    const vat = { kind: 'vat', from: '2026-07', to: '2026-09', booked_on: '2026-11-12', amount: 12400 }
+    changes.listVatFilingsWithChanges.mockResolvedValue([])
+    skattekonto.readBookedDeclarations.mockResolvedValue([{ ...vat, kind: 'agi' }, vat])
+    const { body } = await parseJsonResponse<{ data: unknown[]; booked: unknown[] }>(
+      await GET(createMockRequest('/api/reports/vat-declaration/filings')),
+    )
+    expect(body).toEqual({ data: [], booked: [vat] })
+    expect(skattekonto.readBookedDeclarations).toHaveBeenCalledWith({}, 'company-1')
+  })
+
+  it('answers the records when the skattekonto cannot be read', async () => {
+    auth()
+    const record = { ...RECORD, changed_after_filing: null }
+    changes.listVatFilingsWithChanges.mockResolvedValue([record])
+    skattekonto.readBookedDeclarations.mockRejectedValue(new Error('boom'))
+    const { status, body } = await parseJsonResponse<{ data: unknown[]; booked: unknown[] }>(
+      await GET(createMockRequest('/api/reports/vat-declaration/filings')),
+    )
+    expect(status).toBe(200)
+    expect(body).toEqual({ data: [record], booked: [] })
   })
 })
 

@@ -34,6 +34,7 @@ import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-m
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { filterOverdueInvoices } from '@/lib/invoices/overdue'
 import { summarizeOverdueInvoices, type OverdueSummaryRow } from '@/lib/worklist/overdue-summary'
+import { readBookedDeclarations, type BookedDeclaration } from '@/lib/tax/skattekonto-declared-periods'
 
 const supabase = createClient()
 
@@ -63,6 +64,7 @@ export default function DeadlinesPage() {
   const tNav = useTranslations('nav')
   const { canWrite } = useCanWrite()
   const [deadlines, setDeadlines] = useState<Deadline[]>([])
+  const [bookedDeclarations, setBookedDeclarations] = useState<BookedDeclaration[]>([])
   const [overdueInvoices, setOverdueInvoices] = useState<{ count: number; total: number; unconverted: number }>({ count: 0, total: 0, unconverted: 0 })
   const [isLoading, setIsLoading] = useState(true)
   // The last load failed: said in the page, never a toast (Stil v3 states).
@@ -117,7 +119,7 @@ export default function DeadlinesPage() {
       // which would truncate the deadline list and undercount overdue
       // invoices for large companies. The secondary .order('id') gives the
       // stable total order paging requires.
-      const [deadlineRows, overdueRows] = await Promise.all([
+      const [deadlineRows, overdueRows, booked] = await Promise.all([
         fetchAllRows<Deadline>(({ from, to }) =>
           supabase
             .from('deadlines')
@@ -143,6 +145,9 @@ export default function DeadlinesPage() {
             .order('id', { ascending: true })
             .range(from, to),
         ),
+        // What Skatteverket has booked: an addition to the list, so a failed
+        // read leaves the list as it is without it.
+        readBookedDeclarations(supabase, companyId).catch((): BookedDeclaration[] => []),
       ])
 
       // What is still owed, in SEK, the same figure as the Att göra row: a
@@ -151,6 +156,7 @@ export default function DeadlinesPage() {
       const overdue = summarizeOverdueInvoices(overdueRows, today)
 
       setDeadlines(deadlineRows)
+      setBookedDeclarations(booked)
       setOverdueInvoices({
         count: overdue?.count ?? 0,
         total: overdue?.remaining_sek ?? 0,
@@ -312,14 +318,16 @@ export default function DeadlinesPage() {
     [fetchData, toast, t],
   )
 
-  const handleDeadlineToggle = async (deadline: Deadline) => {
+  // `doneOn`: the day Skatteverket booked the declaration, for a deadline
+  // marked as filed from that fact. A tick without it is dated now.
+  const handleDeadlineToggle = async (deadline: Deadline, doneOn?: string) => {
     const wasCompleted = deadline.is_completed
     const newCompleted = !wasCompleted
 
     const response = await fetch(`/api/deadlines/${deadline.id}/complete`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ is_completed: newCompleted }),
+      body: JSON.stringify({ is_completed: newCompleted, ...(doneOn ? { done_on: doneOn } : {}) }),
     }).catch(() => null)
 
     if (!response) {
@@ -344,7 +352,7 @@ export default function DeadlinesPage() {
 
     if (newCompleted) {
       toast({
-        title: t('marked_done', { title: deadline.title }),
+        title: t(doneOn ? 'marked_filed' : 'marked_done', { title: deadline.title }),
         action: (
           <ToastAction
             altText={t('undo')}
@@ -559,7 +567,9 @@ export default function DeadlinesPage() {
       ) : (
         <DeadlineList
           deadlines={deadlines}
+          bookedDeclarations={bookedDeclarations}
           onDeadlineToggle={handleDeadlineToggle}
+          onMarkFiled={handleDeadlineToggle}
           onDeadlineEdit={openEdit}
         />
       )}

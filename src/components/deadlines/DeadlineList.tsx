@@ -10,6 +10,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control'
 import { EmptyState } from '@/components/ui/empty-state'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { isDeadlineOverdue } from '@/lib/calendar/utils'
+import { bookedDeclarationFor, type BookedDeclaration } from '@/lib/tax/skattekonto-declared-periods'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 
 type TypeSegment = 'all' | 'tax' | 'invoicing' | 'own'
@@ -22,7 +23,11 @@ const SEGMENT_TYPES: Record<Exclude<TypeSegment, 'all'>, ReadonlyArray<DeadlineT
 
 interface DeadlineListProps {
   deadlines: Deadline[]
+  /** The declarations Skatteverket has booked on the company's skattekonto. */
+  bookedDeclarations: readonly BookedDeclaration[]
   onDeadlineToggle: (deadline: Deadline) => Promise<void>
+  /** "Markera som inlämnad": records the filing on the day Skatteverket booked it. */
+  onMarkFiled: (deadline: Deadline, bookedOn: string) => Promise<void>
   onDeadlineEdit: (deadline: Deadline) => void
 }
 
@@ -30,10 +35,16 @@ interface DeadlineListProps {
  * Viktiga datum as the concept thread (scene 17): a type seg and borderless
  * rows under hairline section headers. Done deadlines wait behind one
  * "Visa klara" line. Marking done confirms up front via ConfirmDialog.
+ *
+ * An open moms or AGI deadline whose declaration Skatteverket has booked is
+ * neither late nor coming: it stands in a section of its own with that fact
+ * and one press that marks it as filed.
  */
 export function DeadlineList({
   deadlines,
+  bookedDeclarations,
   onDeadlineToggle,
+  onMarkFiled,
   onDeadlineEdit,
 }: DeadlineListProps) {
   const t = useTranslations('deadlines')
@@ -52,13 +63,19 @@ export function DeadlineList({
   const groupedDeadlines = useMemo(() => {
     const today = todayIsoStockholm()
     const overdue: Deadline[] = []
+    const booked: Deadline[] = []
+    const bookedOn = new Map<string, string>()
     const todayDeadlines: Deadline[] = []
     const upcoming: Deadline[] = []
     const completed: Deadline[] = []
 
     for (const d of filteredDeadlines) {
+      const declaration = d.is_completed ? null : bookedDeclarationFor(d, bookedDeclarations)
       if (d.is_completed) {
         completed.push(d)
+      } else if (declaration) {
+        booked.push(d)
+        bookedOn.set(d.id, declaration.booked_on)
       } else if (isDeadlineOverdue(d)) {
         overdue.push(d)
       } else if (d.due_date === today) {
@@ -68,8 +85,8 @@ export function DeadlineList({
       }
     }
 
-    return { overdue, today: todayDeadlines, upcoming, completed }
-  }, [filteredDeadlines])
+    return { overdue, booked, bookedOn, today: todayDeadlines, upcoming, completed }
+  }, [filteredDeadlines, bookedDeclarations])
 
   const handleRequestToggle = (deadline: Deadline) => {
     // Un-completing is a harmless revert: no confirmation (matches the undo
@@ -83,6 +100,7 @@ export function DeadlineList({
 
   const sections = [
     { key: 'overdue', label: t('section_overdue'), items: groupedDeadlines.overdue },
+    { key: 'booked', label: t('section_booked'), items: groupedDeadlines.booked },
     { key: 'today', label: t('section_today'), items: groupedDeadlines.today },
     { key: 'upcoming', label: t('section_upcoming'), items: groupedDeadlines.upcoming },
   ].filter((s) => s.items.length > 0)
@@ -91,7 +109,9 @@ export function DeadlineList({
   // Skattekonto obligations legally share the same due date (moms + AGI +
   // preliminärskatt all fall on "den 12:e"): collapse 2+ such rows into one
   // grouped row per date instead of near-identical rows. Other deadlines
-  // render as before, in their original order.
+  // render as before, in their original order. A booked declaration is marked
+  // as filed by itself, so it never folds into a group.
+  const groups = (d: Deadline) => isSkattekontoDeadline(d) && !groupedDeadlines.bookedOn.has(d.id)
   type ListEntry =
     | { kind: 'single'; deadline: Deadline }
     | { kind: 'group'; date: string; items: Deadline[] }
@@ -99,7 +119,7 @@ export function DeadlineList({
   const toEntries = (items: Deadline[]): ListEntry[] => {
     const byDate = new Map<string, Deadline[]>()
     for (const d of items) {
-      if (!isSkattekontoDeadline(d)) continue
+      if (!groups(d)) continue
       const group = byDate.get(d.due_date) ?? []
       group.push(d)
       byDate.set(d.due_date, group)
@@ -108,7 +128,7 @@ export function DeadlineList({
     const entries: ListEntry[] = []
     for (const d of items) {
       const group = byDate.get(d.due_date)
-      if (isSkattekontoDeadline(d) && group && group.length >= 2) {
+      if (groups(d) && group && group.length >= 2) {
         if (!emittedDates.has(d.due_date)) {
           emittedDates.add(d.due_date)
           entries.push({ kind: 'group', date: d.due_date, items: group })
@@ -144,8 +164,10 @@ export function DeadlineList({
             <DeadlineRow
               key={entry.deadline.id}
               deadline={entry.deadline}
+              bookedOn={groupedDeadlines.bookedOn.get(entry.deadline.id)}
               onEdit={onDeadlineEdit}
               onRequestToggle={handleRequestToggle}
+              onMarkFiled={onMarkFiled}
             />
           ),
         )}

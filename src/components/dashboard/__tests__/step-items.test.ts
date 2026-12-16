@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { countRowSpecs } from '../need-rows'
-import { inboxFocusHref, inboxStepItem, summarize, type StepItem } from '../StepItems'
+import { deadlineItem, inboxFocusHref, inboxStepItem, summarize, type StepItem } from '../StepItems'
 import type { InkorgItem } from '@/lib/inkorg/items'
 import type { WorklistCategory } from '@/lib/worklist/types'
 
@@ -65,6 +65,23 @@ describe('inbox documents in a step', () => {
     // Opened from Att bokföra: the list to return to rides along.
     expect(inboxFocusHref('/inkorg', 'i1', '/att-bokfora?visa=utan-bankrad')).toBe('/inkorg?fokus=i1&tillbaka=%2Fatt-bokfora%3Fvisa%3Dutan-bankrad')
     expect(inboxStepItem(base, '/inkorg').href).toBe('/inkorg?fokus=i1')
+  })
+})
+
+describe('deadlines in a step', () => {
+  const booked = [{ kind: 'vat' as const, from: '2026-07', to: '2026-09', booked_on: '2026-11-12', amount: 1000 }]
+  const moms = { id: 'd1', title: 'Momsdeklaration Q3 2026', due_date: '2026-11-12', tax_deadline_type: 'moms_quarterly', tax_period: '2026-Q3' }
+
+  it('one Skatteverket has booked says so instead of when it was due', () => {
+    const row = deadlineItem(moms, booked, '/deadlines')
+    expect(row.booked).toEqual({ kind: 'vat', booked_on: '2026-11-12' })
+    expect(row.date).toBeNull()
+  })
+
+  it('any other keeps its due date', () => {
+    const row = deadlineItem({ ...moms, id: 'd2', tax_period: '2026-Q2', due_date: '2026-08-17' }, booked, '/deadlines')
+    expect(row).toEqual(item('d2', { name: moms.title, date: '2026-08-17', href: '/deadlines' }))
+    expect(summarize([deadlineItem(moms, booked, '/deadlines'), row], 2).earliest).toBe('2026-08-17')
   })
 })
 
