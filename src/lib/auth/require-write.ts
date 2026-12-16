@@ -151,22 +151,6 @@ export async function isCompanyAdmin(
 }
 
 /**
- * Whether `userId` is the owner or an administrator of `companyId`, read from
- * the membership by the person's id: the rule user_is_company_admin applies
- * to auth.uid(), for a client that holds no session of the person (the
- * service role an approval commits through), where auth.uid() names nobody.
- * A failed read fails closed.
- */
-export async function isCompanyAdminById(
-  supabase: SupabaseClient,
-  companyId: string,
-  userId: string,
-): Promise<boolean> {
-  const result = await getCompanyRole(supabase, userId, { companyId })
-  return result.ok && (result.role === 'owner' || result.role === 'admin')
-}
-
-/**
  * The canonical 403 for an owner/admin-only action: one envelope, whether the
  * wrapper's gate refused or a handler found that RLS refused the row.
  */
