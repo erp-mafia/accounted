@@ -1,6 +1,6 @@
 import type { z } from 'zod'
 import type { MarkSupplierInvoicePaidSchema } from '@/lib/api/schemas'
-import { cashPartialBlockReason, supplierCashRowsRefusal } from '@/lib/bookkeeping/booking-mode'
+import { cashPartialBlockReason, supplierRowsRefusal } from '@/lib/bookkeeping/booking-mode'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { checkBookingPeriod, fiscalPeriodForBooking, fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
@@ -251,7 +251,7 @@ export async function planSupplierSettlement(
   // The generated cash entry books the purchase from the invoice's rows: an
   // invoice without any gives a verifikat with no amounts. Edited rows book
   // what they say and are not refused for it.
-  const noRows = supplierCashRowsRefusal({ useCashEntry, ownLines: !!input.lines, items: invoice.items })
+  const noRows = supplierRowsRefusal({ verifikat: 'cash_payment', useCashEntry, ownLines: !!input.lines, items: invoice.items })
   if (noRows) return { ok: false, ...noRows }
 
   // The cash entry books the FULL invoice and takes no amount, so a partial or

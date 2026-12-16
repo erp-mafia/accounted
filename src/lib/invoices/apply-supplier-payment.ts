@@ -21,7 +21,7 @@
  */
 import { roundOre, ORE_TOLERANCE, ORE_ROUNDING_SETTLEMENT_MAX } from '@/lib/money'
 import { RESIDUAL_MAX_AMOUNT } from '@/lib/reconciliation/residual'
-import { cashPartialBlockReason, supplierCashRowsRefusal } from '@/lib/bookkeeping/booking-mode'
+import { cashPartialBlockReason, supplierRowsRefusal } from '@/lib/bookkeeping/booking-mode'
 import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { fxSettlementOutcome } from '@/lib/bookkeeping/fx-settlement'
 import { clearedSek } from '@/lib/bookkeeping/ledger-carried-sek'
@@ -226,7 +226,7 @@ export function planSupplierBankMatch(args: {
   /**
    * The person's own verifikat rows book the payment (the match's edited
    * lines), so no generator reads the invoice's rows: a kontantmetoden
-   * invoice without rows is not refused for that (supplierCashRowsRefusal).
+   * invoice without rows is not refused for that (supplierRowsRefusal).
    */
   ownLines?: boolean
 }): PlanSupplierBankMatchResult {
@@ -355,7 +355,12 @@ export function planSupplierBankMatch(args: {
   // The kontantmetoden verifikat books the purchase from the invoice's rows:
   // without any it would have no amounts, and the engine refused it only at
   // posting. No cost account or moms is guessed.
-  const noRows = supplierCashRowsRefusal({ useCashEntry, ownLines: args.ownLines === true, items: invoice.items })
+  const noRows = supplierRowsRefusal({
+    verifikat: 'cash_payment',
+    useCashEntry,
+    ownLines: args.ownLines === true,
+    items: invoice.items,
+  })
   if (noRows) return { ok: false, ...noRows }
 
   // Kontantmetoden books the whole invoice at the payment-date rate, so a

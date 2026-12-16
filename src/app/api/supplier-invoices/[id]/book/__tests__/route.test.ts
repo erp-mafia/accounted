@@ -71,7 +71,8 @@ function makeUnbookedInvoice(overrides: Record<string, unknown> = {}) {
     ...makeSupplierInvoice({ id: 'si-1' }),
     registration_journal_entry_id: null,
     is_credit_note: false,
-    items: [],
+    // One row: the registration is built from the rows (SI_BOOK_NO_ROWS without).
+    items: [{ id: 'item-1', description: 'Konsulttjänst', account_number: '6550', line_total: 8000, vat_rate: 0.25, vat_amount: 2000 }],
     supplier: { id: 'supplier-1', name: 'Leverantören AB', supplier_type: 'company' },
     ...overrides,
   }
@@ -165,6 +166,18 @@ describe('POST /api/supplier-invoices/[id]/book', () => {
     expect(status).toBe(400)
     expect(body.error.code).toBe('SI_BOOK_CASH_METHOD')
     expect(mockCreateRegistrationEntry).not.toHaveBeenCalled()
+  })
+
+  it('refuses an invoice without rows with 409 SI_BOOK_NO_ROWS before generating the entry', async () => {
+    enqueue({ data: makeUnbookedInvoice({ items: [] }), error: null })
+    enqueue({ data: { accounting_method: 'accrual' }, error: null })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(await bookRequest())
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SI_BOOK_NO_ROWS')
+    expect(body.error.message).toContain('saknar rader')
+    expect(mockCreateRegistrationEntry).not.toHaveBeenCalled()
+    expect(findCalls('supplier_invoices', 'update')).toEqual([])
   })
 
   it('refuses a locked period with PERIOD_LOCKED before generating the entry', async () => {

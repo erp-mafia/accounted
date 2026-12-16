@@ -2229,7 +2229,7 @@ const MATCH_SI: Record<string, StructuredErrorEntry> = {
     message_en:
       'The cash method cannot auto-book partial payments of an unbooked supplier invoice: the generated entry always books the full invoice. Pay the full amount in one payment or book the payment manually as a journal entry.',
   },
-  // A kontantmetod supplier invoice with no rows (supplierCashRowsRefusal):
+  // A kontantmetod supplier invoice with no rows (supplierRowsRefusal):
   // its generated payment verifikat would have no amounts.
   SI_CASH_NO_ROWS: {
     httpStatus: 409,
@@ -5032,6 +5032,20 @@ const SUPPLIER_INVOICE: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Leverantörsfakturan bokfördes samtidigt av en annan begäran. Ladda om sidan.',
     message_en: 'The supplier invoice was booked concurrently by another request. Reload the page.',
+  },
+  // A supplier invoice with no rows (supplierRowsRefusal): its registration
+  // verifikat would have no amounts. Answered by Bokför and by every door
+  // that books the registration before a payment (registration-first.ts).
+  SI_BOOK_NO_ROWS: {
+    httpStatus: 409,
+    message_sv:
+      'Leverantörsfakturan saknar rader och kan därför inte bokföras: verifikationen bokför kostnad och moms från fakturans rader. Ingenting har bokförts. Rader går inte att lägga till på en registrerad faktura, så kontakta supporten för att få fakturan rätt i bokföringen.',
+    message_en:
+      "The supplier invoice has no rows, so it cannot be booked: the verifikat books the cost and the VAT from the invoice's rows. Nothing was booked. Rows cannot be added to a registered invoice, so contact support to get the invoice into the books correctly.",
+    remediation: {
+      description:
+        "The registration verifikat books the cost accounts and the moms from the invoice's rows and 2440 by their balance. This invoice holds only a header (typically one imported from another system), and no cost account or moms is guessed. Do not retry: Bokför answers the same, and so does every payment of it under defer_invoice_booking (mark-paid, a bank match, a samlingsbetalning, a link to an existing verifikat), as each books the registration first. Rows cannot be added to a registered supplier invoice, and putting it right depends on what the API cannot see (whether an imported verifikat already books its cost, whether its currency can be registered again, payments prepared for it), so do not delete it to create it again on your own: ask the user to contact support. Nothing was written.",
+    },
   },
   SI_BOOK_FAILED: {
     httpStatus: 500,
