@@ -880,7 +880,7 @@ export async function runReconciliation(
         })
         return pair.ok
       }
-      const { data: updatedRows, error } = lockRetriesLeft > 0 ? await retryWhileLocked(link, stillWanted) : await link()
+      const { data: updatedRows, error } = lockRetriesLeft > 0 ? await retryWhileLocked(link, stillWanted, () => lockRetriesLeft > 0) : await link()
 
       if (error || !updatedRows || updatedRows.length === 0) {
         // Zero rows is a race (the row was linked meanwhile); an error is a

@@ -69,6 +69,28 @@ describe('retryWhileLocked', () => {
     expect(stillWanted).toHaveBeenCalledTimes(1)
   })
 
+  it('waits no more once the caller has no try left, so a shared budget never sleeps for nothing', async () => {
+    const write = vi.fn().mockRejectedValue(held())
+    const stillWanted = vi.fn(wanted)
+    let left = 1
+    const mayWait = vi.fn(() => left > 0)
+    const wantedAndCounted = vi.fn(async () => {
+      left--
+      return stillWanted()
+    })
+
+    const running = retryWhileLocked(write, wantedAndCounted, mayWait)
+    const settled = expect(running).rejects.toMatchObject({ code: '55P03' })
+    const started = Date.now()
+    await vi.runAllTimersAsync()
+    await settled
+
+    // One wait (the first delay), one more try, then no second wait.
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(wantedAndCounted).toHaveBeenCalledTimes(1)
+    expect(Date.now() - started).toBe(LOCKED_WRITE_RETRY_DELAYS_MS[0])
+  })
+
   it('throws ExecutionBudgetExceeded when a wait does not fit the hard stop', async () => {
     const write = vi.fn().mockRejectedValue(held())
 

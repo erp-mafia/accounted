@@ -46,13 +46,21 @@ export const LOCKED_WRITE_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_
  * so: the import that held the year may have changed what the write was
  * meant for (a re-sync reverses the verifikat it replaces). Otherwise the
  * lock's error stands, as it did before any wait.
+ *
+ * `mayWait`, asked before each wait, lets a caller that shares one budget of
+ * tries across many writes (the bank sweep) refuse a wait it has no try left
+ * for, instead of sleeping first and finding out after.
  */
-export async function retryWhileLocked<T>(write: () => Promise<T>, stillWanted: () => Promise<boolean>): Promise<T> {
+export async function retryWhileLocked<T>(
+  write: () => Promise<T>,
+  stillWanted: () => Promise<boolean>,
+  mayWait: () => boolean = () => true,
+): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await write()
     } catch (error) {
-      if (!isLockNotAvailable(error) || attempt >= LOCKED_WRITE_RETRY_DELAYS_MS.length) throw error
+      if (!isLockNotAvailable(error) || attempt >= LOCKED_WRITE_RETRY_DELAYS_MS.length || !mayWait()) throw error
       await waitInExecutionBudget(LOCKED_WRITE_RETRY_DELAYS_MS[attempt])
       if (!(await stillWanted())) throw error
       // The read behind stillWanted may itself have run past the hard stop.
