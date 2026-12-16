@@ -10,7 +10,11 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn() }))
  * remaining, booked at 11.30, 11.40 on the payment day: 11 400 kr is the whole
  * remainder at the mid rate.
  */
-const invoice = { total: 1000, paid_amount: 0, remaining_amount: 1000, currency: 'EUR', exchange_rate: 11.3, registration_journal_entry_id: 'je' }
+const invoice = {
+  total: 1000, paid_amount: 0, remaining_amount: 1000, currency: 'EUR', exchange_rate: 11.3, registration_journal_entry_id: 'je',
+  // Its rows: under kontantmetoden the payment books them.
+  items: [{ account_number: '5410', line_total: 1000 }],
+}
 const paymentRate = 11.4
 
 function customer(sek: number) {

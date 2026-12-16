@@ -236,6 +236,18 @@ describe('matchTransactionBatch: one unbooked kontantmetoden supplier invoice (P
     expect(mockBook).not.toHaveBeenCalled()
   })
 
+  // The dry run the approver sees used to show a verifikat with no amounts
+  // for an invoice without rows; the commit then failed at posting.
+  it('an invoice without rows is refused on the dry run, with the single match\'s code', async () => {
+    db.enqueue({ data: TX })
+    db.enqueue({ data: { ...INVOICE, items: [] } })
+
+    const outcome = await matchTransactionBatch(ctx(), TX_ID, one, { dryRun: true })
+
+    expect(outcome).toEqual({ ok: false, code: 'SI_CASH_NO_ROWS', details: { reason: 'no_rows' } })
+    expect(mockBook).not.toHaveBeenCalled()
+  })
+
   it('a paid invoice is not open', async () => {
     db.enqueue({ data: TX })
     db.enqueue({ data: { ...INVOICE, status: 'paid' } })

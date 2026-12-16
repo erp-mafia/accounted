@@ -178,6 +178,8 @@ function enqueueHappyPath(opts: {
     paid_amount?: number
     status?: string
     default_dimensions?: Record<string, string>
+    /** The invoice's rows: the kontantmetoden payment books them. One by default. */
+    items?: unknown[]
   }
   accountingMethod?: string
   // ledger_account returned by the cash_accounts lookup; only enqueued when
@@ -214,7 +216,7 @@ function enqueueHappyPath(opts: {
       paid_amount: opts.invoice.paid_amount ?? 0,
       default_dimensions: opts.invoice.default_dimensions ?? {},
       supplier: { supplier_type: 'eu_business' },
-      items: [],
+      items: opts.invoice.items ?? [{ id: 'item-1', account_number: '5410', line_total: 100, vat_rate: 0, vat_amount: 0 }],
     },
     error: null,
   })
@@ -931,6 +933,75 @@ describe('POST /api/transactions/[id]/match-supplier-invoice: non-FX paths', () 
     const args = mockCreatePaymentEntry.mock.calls[0]
     expect(args[4]).toBe(1965.44)
     expect(args[6]).toBeCloseTo(0.01, 2)
+  })
+})
+
+describe('POST /api/transactions/[id]/match-supplier-invoice: kontantmetoden invoice without rows', () => {
+  // A registered SEK invoice that holds only a header (no supplier_invoice_items)
+  // paid by a bank row of the same amount. The cash verifikat books the
+  // purchase from the rows, so it had no amounts: the engine refused it at
+  // posting and the route answered JOURNAL_ENTRY_NOT_BALANCED ("debits (0) !=
+  // credits (0)"). Refused before anything is written instead.
+  function enqueueRowless(opts: { lines?: boolean } = {}) {
+    enqueue({
+      data: {
+        id: TX_UUID, company_id: 'company-1', amount: -1250, currency: 'SEK', amount_sek: null,
+        supplier_invoice_id: null, journal_entry_id: null, cash_account_id: null, document_id: null,
+        date: '2026-05-12',
+      },
+      error: null,
+    })
+    enqueue({
+      data: {
+        id: SI_UUID, currency: 'SEK', exchange_rate: null, status: 'registered', total: 1250,
+        subtotal: 1250, vat_amount: 0, remaining_amount: 1250, paid_amount: 0,
+        registration_journal_entry_id: null, supplier: { supplier_type: 'swedish_business' }, items: [],
+      },
+      error: null,
+    })
+    enqueue({ data: [], error: null }) // transaction_voucher_links (booked-row gate)
+    enqueue({ data: [], error: null }) // posted verifikat booked from the row: none
+    enqueue({ data: { accounting_method: 'cash' }, error: null })
+    enqueue({ data: [], error: null }) // cash_accounts: the 1930 fallback
+    if (opts.lines) {
+      enqueue({ data: [{ id: TX_UUID }], error: null }) // the row claim
+      enqueue({ data: [{ id: SI_UUID }], error: null }) // the invoice CAS
+      enqueue({ data: { id: 'pay-1' }, error: null }) // supplier_invoice_payments
+    }
+  }
+
+  it('answers 409 SI_CASH_NO_ROWS and writes nothing', async () => {
+    enqueueRowless()
+    const res = await POST(makeReq(), createMockRouteParams({ id: TX_UUID }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(res)
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SI_CASH_NO_ROWS')
+    expect(body.error.message).toMatch(/saknar rader/)
+    expect(mockCreateCashEntry).not.toHaveBeenCalled()
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+    expect(findCalls('transactions', 'update')).toHaveLength(0)
+    expect(findCalls('supplier_invoices', 'update')).toHaveLength(0)
+    expect(findCalls('supplier_invoice_payments', 'insert')).toHaveLength(0)
+  })
+
+  it('books the person\'s own rows for it', async () => {
+    enqueueRowless({ lines: true })
+    const lines = [
+      { account_number: '6540', debit_amount: 1250, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 1250 },
+    ]
+    const req = new Request(`http://localhost/api/transactions/${TX_UUID}/match-supplier-invoice`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ supplier_invoice_id: SI_UUID, lines }),
+    })
+    const res = await POST(req, createMockRouteParams({ id: TX_UUID }))
+    expect(res.status).toBe(200)
+    expect(mockCreateCashEntry).not.toHaveBeenCalled()
+    expect(mockCreateJournalEntry).toHaveBeenCalledTimes(1)
+    const input = mockCreateJournalEntry.mock.calls[0][3] as { source_type: string; lines: Array<{ account_number: string }> }
+    expect(input.source_type).toBe('supplier_invoice_cash_payment')
+    expect(input.lines.map((l) => l.account_number)).toEqual(['6540', '1930'])
   })
 })
 

@@ -263,6 +263,19 @@ describe('GET /api/supplier-invoices/[id]/mark-paid/preview', () => {
     expect(body.error.code).toBe('SI_CASH_PARTIAL_UNSUPPORTED')
   })
 
+  it('kontantmetod: an invoice without rows is refused, as the POST refuses it', async () => {
+    enqueue({
+      data: { ...roundedInvoice(), supplier: { supplier_type: 'swedish_business' }, items: [] },
+      error: null,
+    })
+    enqueue({ data: { accounting_method: 'cash' }, error: null })
+
+    const res = await GET(makeReq('amount=1234.56&payment_account=1930'), createMockRouteParams({ id: 'si-1' }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SI_CASH_NO_ROWS')
+  })
+
   it('faktureringsmetod: the 2440 clearing preview is unchanged (rounding timing there is not this fix)', async () => {
     enqueue({
       data: {

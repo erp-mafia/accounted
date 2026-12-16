@@ -533,7 +533,7 @@ describe('POST /api/supplier-invoices/[id]/mark-paid', () => {
       remaining_amount: 10000,
       paid_amount: 0,
       supplier,
-      items: [],
+      items: [{ id: 'item-1', supplier_invoice_id: 'si-1', sort_order: 0, description: 'Varor', quantity: 1, unit: 'st', unit_price: 10000, line_total: 10000, account_number: '5410', vat_code: null, vat_rate: 0, vat_amount: 0, reverse_charge_rate: null, created_at: '2026-05-01T00:00:00Z' }],
     })
 
     enqueue({ data: invoice, error: null })
@@ -563,7 +563,7 @@ describe('POST /api/supplier-invoices/[id]/mark-paid', () => {
       remaining_amount: 6000,
       paid_amount: 4000,
       supplier,
-      items: [],
+      items: [{ id: 'item-1', supplier_invoice_id: 'si-1', sort_order: 0, description: 'Varor', quantity: 1, unit: 'st', unit_price: 10000, line_total: 10000, account_number: '5410', vat_code: null, vat_rate: 0, vat_amount: 0, reverse_charge_rate: null, created_at: '2026-05-01T00:00:00Z' }],
     })
 
     enqueue({ data: invoice, error: null })
@@ -593,7 +593,8 @@ describe('POST /api/supplier-invoices/[id]/mark-paid', () => {
       paid_amount: 0,
       document_id: 'doc-1',
       supplier,
-      items: [],
+      // Kontantmetoden books the invoice's rows at payment.
+      items: [{ id: 'item-1', supplier_invoice_id: 'si-1', sort_order: 0, description: 'Varor', quantity: 1, unit: 'st', unit_price: 10000, line_total: 10000, account_number: '5410', vat_code: null, vat_rate: 0, vat_amount: 0, reverse_charge_rate: null, created_at: '2026-05-01T00:00:00Z' }],
     })
 
     enqueue({ data: invoice, error: null })
@@ -624,6 +625,33 @@ describe('POST /api/supplier-invoices/[id]/mark-paid', () => {
       'company-1',
       'si-1',
     )
+  })
+
+  // The cash entry books the purchase from the invoice's rows: with none it
+  // had no amounts and the engine refused it only at posting.
+  it('cash method: answers 409 SI_CASH_NO_ROWS for an invoice without rows and writes nothing', async () => {
+    const invoice = makeSupplierInvoice({
+      id: 'si-1',
+      status: 'registered',
+      total: 1250,
+      remaining_amount: 1250,
+      paid_amount: 0,
+      registration_journal_entry_id: null,
+      supplier: makeSupplier(),
+      items: [],
+    })
+    enqueue({ data: invoice, error: null })
+    enqueue({ data: { accounting_method: 'cash' }, error: null })
+
+    const request = createMockRequest('/api/supplier-invoices/si-1/mark-paid', { method: 'POST', body: {} })
+    const response = await POST(request, createMockRouteParams({ id: 'si-1' }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SI_CASH_NO_ROWS')
+    expect(mockCreateSupplierInvoiceCashEntry).not.toHaveBeenCalled()
+    expect(findCalls('supplier_invoice_payments', 'insert')).toHaveLength(0)
+    expect(findCalls('supplier_invoices', 'update')).toHaveLength(0)
   })
 
   it('accrual method: still delegates the anchor check (a no-op once the doc sits on the registration verifikat)', async () => {

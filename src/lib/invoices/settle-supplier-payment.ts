@@ -1,6 +1,6 @@
 import type { z } from 'zod'
 import type { MarkSupplierInvoicePaidSchema } from '@/lib/api/schemas'
-import { cashPartialBlockReason } from '@/lib/bookkeeping/booking-mode'
+import { cashPartialBlockReason, supplierCashRowsRefusal } from '@/lib/bookkeeping/booking-mode'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { checkBookingPeriod, fiscalPeriodForBooking, fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
@@ -247,6 +247,12 @@ export async function planSupplierSettlement(
   // a switch to kontantmetoden, or the debt orphans and the cost counts twice.
   const invoiceAlreadyBooked = !!invoice.registration_journal_entry_id
   const useCashEntry = !invoiceAlreadyBooked && accountingMethod === 'cash'
+
+  // The generated cash entry books the purchase from the invoice's rows: an
+  // invoice without any gives a verifikat with no amounts. Edited rows book
+  // what they say and are not refused for it.
+  const noRows = supplierCashRowsRefusal({ useCashEntry, ownLines: !!input.lines, items: invoice.items })
+  if (noRows) return { ok: false, ...noRows }
 
   // The cash entry books the FULL invoice and takes no amount, so a partial or
   // a part-paid completion of a never-booked kontantmetoden invoice is refused

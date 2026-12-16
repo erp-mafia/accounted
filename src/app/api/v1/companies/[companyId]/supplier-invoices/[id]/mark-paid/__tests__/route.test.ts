@@ -495,6 +495,27 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices/:id/mark-paid', ()
       expect(mockPaymentEntry).not.toHaveBeenCalled()
     })
 
+    // The cash entry books the invoice's rows: with none it had no amounts,
+    // and the engine refused it only at posting.
+    it.each([false, true])('an invoice without rows returns 409 SI_CASH_NO_ROWS and books nothing (dry run %s)', async (dryRun) => {
+      const { supabase, calls } = createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        supplier_invoices: { data: { ...CASH_SI, items: [] }, error: null },
+        company_settings: { data: { accounting_method: 'cash' }, error: null },
+      })
+      mockServiceClient.mockReturnValue(supabase)
+
+      const res = await markPaid(makeRequest({ payment_date: '2026-05-12' }, { dryRun }), detailParams())
+      const body = (await res.json()) as { error: { code: string } }
+
+      expect(res.status).toBe(409)
+      expect(body.error.code).toBe('SI_CASH_NO_ROWS')
+      expect(mockCashEntry).not.toHaveBeenCalled()
+      // Nothing of the books: only the idempotency record the v1 wrapper keeps.
+      const writes = calls.filter((c) => (c.method === 'insert' || c.method === 'update') && c.table !== 'idempotency_keys')
+      expect(writes).toEqual([])
+    })
+
     it('omitting payment_account books on the primary bank account', async () => {
       const { supabase, setTable } = accrualClient()
       setTable('cash_accounts', { data: { id: 'ca-1', ledger_account: '1931', enabled: true, currency: 'SEK' }, error: null })

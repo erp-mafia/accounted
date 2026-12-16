@@ -94,6 +94,20 @@ beforeEach(() => {
 })
 
 describe('createSupplierBankMatchEntry / buildSupplierBankMatchLines', () => {
+  // Why planSupplierBankMatch refuses a kontantmetoden invoice without rows
+  // (SI_CASH_NO_ROWS): the cash builder books the purchase from the rows, so
+  // without any its verifikat has no amounts, and the engine refuses that
+  // only at posting ("debits (0) != credits (0)").
+  it('kontantmetoden: an invoice without rows builds a verifikat with no amounts', () => {
+    const built = buildSupplierBankMatchLines(
+      invoice({ registration_journal_entry_id: null, items: [], subtotal: 1250, vat_amount: 0, total: 1250, remaining_amount: 1250 }),
+      { kind: 'cash', settledBankSek: 1250, bankFeeSek: 0 },
+      '1930',
+    )
+    expect(built.lines.reduce((sum, l) => sum + l.debit_amount, 0)).toBe(0)
+    expect(built.lines.reduce((sum, l) => sum + l.credit_amount, 0)).toBe(0)
+  })
+
   it('SEK clearing with a fee on top: 2440 cleared by the debt, the fee on 6570, the preview identical', async () => {
     const { input, preview } = await bookAndPreview(invoice(), {
       kind: 'clearing',

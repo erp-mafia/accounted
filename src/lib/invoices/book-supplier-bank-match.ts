@@ -352,7 +352,9 @@ export async function bookSupplierBankMatch(
   // guard, öresavrundning (3740), the SEK and kursdifferens resolution and
   // the kontantmetoden refusals. User-edited lines are not exempt: the ledger
   // update below comes from this plan. Refusing here, BEFORE any JE is
-  // created, keeps a doomed match from burning a voucher number.
+  // created, keeps a doomed match from burning a voucher number. A
+  // kontantmetoden invoice without rows is refused here too
+  // (SI_CASH_NO_ROWS): its generated verifikat would have no amounts.
   let fx: Awaited<ReturnType<typeof supplierBankMatchFx>>
   try {
     fx = await supplierBankMatchFx(supabase, companyId, invoice, transaction, {
@@ -365,6 +367,9 @@ export async function bookSupplierBankMatch(
     invoice,
     transaction,
     accountingMethod,
+    // The person's own rows read none of the invoice's: a kontantmetoden
+    // invoice without rows is refused only when the generator would book it.
+    ownLines: !!customLines,
     ...fx,
     ...(args.quote && args.quote.rate > 0 ? { paymentRate: args.quote.rate, quotedFeeSek: args.quote.feeSek } : {}),
   })

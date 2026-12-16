@@ -309,11 +309,57 @@ describe('planSupplierSettlement: what every door refuses', () => {
 
   it('kontantmetoden: a partial of a never-booked invoice, the cash entry books all of it', async () => {
     const { outcome } = await plan(
-      invoice({ registration_journal_entry_id: null, paid_amount: 0, total: 1000 }),
+      invoice({
+        registration_journal_entry_id: null, paid_amount: 0, total: 1000,
+        items: [{ id: 'item-1', account_number: '5410', line_total: 1000, vat_rate: 0, vat_amount: 0 }],
+      }),
       { amount: 400, paymentDate: '2026-05-12' },
       'cash',
     )
     expect(outcome).toMatchObject({ ok: false, code: 'SI_CASH_PARTIAL_UNSUPPORTED' })
+  })
+
+  // The cash entry books the purchase from the rows: with none it had no
+  // amounts, and the engine refused it only at posting.
+  it('kontantmetoden: a never-booked invoice without rows, the cash entry would book no amounts', async () => {
+    const { outcome } = await plan(
+      invoice({ registration_journal_entry_id: null, paid_amount: 0, total: 1000, items: [] }),
+      { paymentDate: '2026-05-12' },
+      'cash',
+    )
+    expect(outcome).toEqual({ ok: false, code: 'SI_CASH_NO_ROWS', details: { reason: 'no_rows' } })
+    expect(mocks.planRegistration).not.toHaveBeenCalled()
+    expect(mocks.cashEntry).not.toHaveBeenCalled()
+  })
+
+  it('kontantmetoden: a partial of an invoice without rows is told about the rows first, as the bank match tells it', async () => {
+    const { outcome } = await plan(
+      invoice({ registration_journal_entry_id: null, paid_amount: 0, total: 1000, items: [] }),
+      { amount: 400, paymentDate: '2026-05-12' },
+      'cash',
+    )
+    expect(outcome).toMatchObject({ ok: false, code: 'SI_CASH_NO_ROWS' })
+  })
+
+  it('kontantmetoden: edited rows pay a never-booked invoice without rows', async () => {
+    const db = client()
+    db.enqueue({ data: { accounting_method: 'cash', last_supplier_payment_account: '1931' } })
+    db.enqueue({ data: [{ account_number: '6540' }, { account_number: '1930' }] })
+    db.enqueue({ data: [{ id: 'fp-1' }] })
+
+    const outcome = await planSupplierSettlement(
+      db.ctx,
+      invoice({ registration_journal_entry_id: null, paid_amount: 0, total: 1000, remaining_amount: 1000, items: [] }),
+      {
+        paymentDate: '2026-05-12',
+        lines: [
+          { account_number: '6540', debit_amount: 1000, credit_amount: 0 },
+          { account_number: '1930', debit_amount: 0, credit_amount: 1000 },
+        ],
+      },
+    )
+
+    expect(outcome).toMatchObject({ ok: true, plan: { useCashEntry: true, newStatus: 'paid' } })
   })
 
   it('edited rows that do not balance', async () => {
@@ -561,7 +607,10 @@ describe('bookSupplierSettlement: one write path', () => {
   })
 
   it('kontantmetoden books the cash entry with the SEK that left the account', async () => {
-    const si = invoice({ registration_journal_entry_id: null, currency: 'USD', paid_amount: 0, total: 1000 })
+    const si = invoice({
+      registration_journal_entry_id: null, currency: 'USD', paid_amount: 0, total: 1000,
+      items: [{ id: 'item-1', account_number: '5410', line_total: 1000, vat_rate: 0, vat_amount: 0 }],
+    })
     const { outcome } = await plan(si, { paymentDate: '2026-05-12', amountSek: 9500 }, 'cash')
     if (!outcome.ok) throw new Error(outcome.code)
     const db = client()
