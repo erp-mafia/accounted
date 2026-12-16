@@ -1,4 +1,8 @@
 {
+  "commitDraft": {
+    "skattekonto_released_title": "The tax account link was removed",
+    "skattekonto_released_description": "{count, plural, one {The voucher no longer books the tax account event linked to it, so the link was removed. Book the event under To book.} other {The voucher no longer books the # tax account events linked to it, so the links were removed. Book the events under To book.}}"
+  },
   "voucherWarnings": {
     "title": "Check the voucher",
     "help": "The warnings compare the voucher with what such a voucher normally looks like, with what is already booked and with VAT periods already declared. If it matches the underlag, book anyway; otherwise close and correct it.",
