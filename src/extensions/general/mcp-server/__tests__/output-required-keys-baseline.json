@@ -138,6 +138,7 @@
     "gnubok_forget_fact": ["fact_id","id","is_active"],
     "gnubok_generate_agi": ["actor","message","preview","risk_level","staged"],
     "gnubok_generate_rot_rut_file": ["deduction_type","generated"],
+    "gnubok_get_affar_context": ["anchor","missing","next_step","text"],
     "gnubok_get_agent_briefing": ["atoms","company","memory","profile_summary","recommended_tools","user_name"],
     "gnubok_get_asset": ["asset","depreciation_schedule"],
     "gnubok_get_attest_policy": ["attesters","enabled","mode","pre_attesters","preparer_may_attest","project_attesters","substitutes","threshold_amount","two_step_from_sek","updated_at"],
