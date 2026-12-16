@@ -922,7 +922,7 @@
   },
   "ways_in": {
     "group_mail_in": "Mejla in",
-    "mail_in_line": "Vidarebefordra hit från en annan brevlåda, med en regel eller genom en grupp.",
+    "mail_in_line": "Vidarebefordra hit från en annan brevlåda, regel eller grupp.",
     "group_other": "Andra vägar",
     "not_connected": "Inte kopplad",
     "upload_state": "Filer du laddar upp hamnar i Inkommande."

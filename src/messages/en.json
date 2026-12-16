@@ -922,7 +922,7 @@
   },
   "ways_in": {
     "group_mail_in": "Mail in",
-    "mail_in_line": "Forward here from another mailbox, with a rule or through a group.",
+    "mail_in_line": "Forward here from another mailbox, a rule or a group.",
     "group_other": "Other ways in",
     "not_connected": "Not connected",
     "upload_state": "Files you upload land in Incoming."
