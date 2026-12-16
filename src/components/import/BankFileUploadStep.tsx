@@ -43,6 +43,7 @@ const FORMAT_NAMES: Record<string, string> = {
   pleo: 'Pleo',
   generic_csv: 'CSV',
   camt053: 'ISO 20022 camt.053',
+  bokio: 'Bokio (PDF)',
 }
 
 /**
@@ -113,7 +114,7 @@ export default function BankFileUploadStep({
   // .txt, .bgm, .dat or with no extension at all: the content decides what it is.
   // Excel (.xls/.xlsx): some banks give account history only as a workbook,
   // Länsförsäkringar's kontoutdrag one file per month (crm#1236).
-  const extensions = ['.csv', '.txt', '.xml', '.bgm', '.bgmax', '.dat', '.xls', '.xlsx', '']
+  const extensions = ['.csv', '.txt', '.xml', '.bgm', '.bgmax', '.dat', '.xls', '.xlsx', '.pdf', '']
 
   const handleFile = useCallback((file: File) => {
     setSelectedFile(file)
