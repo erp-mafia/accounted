@@ -834,6 +834,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
     'the cash account and first day per provider balance, the first day of payouts',
   ),
   'POST /api/webshop-orders/payment-feeds/fetch': gap('P3', 'read the payment feeds now instead of at the next scheduled run'),
+  'POST /api/webshop-orders/payment-feeds/supplier-invoices': gap('P3', 'hand supplier invoices over to a connected payment provider, to be paid there'),
+  'POST /api/webshop-orders/payment-feeds/supplier-invoices/preview': uiOnly(PREVIEW),
+  'POST /api/webshop-orders/payment-feeds/supplier-invoices/take-back': gap('P3', 'take a supplier invoice back from a payment provider'),
   // POS sales (kassasystem via Accounted Connect): lib/operations/pos-sales.ts
   'POST /api/pos-sales/connections': covered([`POST ${V}/pos-sales/connections`, 'gnubok_connect_pos_venue']),
   'POST /api/pos-sales/connections/:id/disconnect': covered([
@@ -1408,5 +1411,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * is saved with the attest policy, which v1 and MCP already reach.
  * 171 -> 174: the Nyehandel feed's disconnect, "Synka nu" and nightly switch,
  * the same three gaps every shop feed has (WooCommerce, Shopify, Zettle).
+ * 174 -> 176: handing supplier invoices over to a connected payment provider
+ * and taking one back (POST .../payment-feeds/supplier-invoices and
+ * .../take-back), new and dashboard first as the rest of payment feeds.
  */
-export const GAP_CEILING = 174
+export const GAP_CEILING = 176

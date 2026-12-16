@@ -30,6 +30,7 @@ import {
   DocumentTextIcon,
   EllipsisHorizontalIcon,
   LockClosedIcon,
+  PaperAirplaneIcon,
   TrashIcon,
 } from '@/components/icons'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
@@ -45,6 +46,7 @@ import { supplierInvoiceStatusDisplay } from '@/lib/supplier-invoices/status-dis
 import type { StatusChip } from '@/lib/status-display'
 const PaymentFileDialog = dynamic(() => import('@/components/supplier-invoices/PaymentFileDialog'), { ssr: false })
 const CreditSetoffDialog = dynamic(() => import('@/components/supplier-invoices/CreditSetoffDialog').then((m) => m.CreditSetoffDialog), { ssr: false })
+const ProviderHandoffDialog = dynamic(() => import('@/components/supplier-invoices/ProviderHandoffDialog'), { ssr: false })
 const PayViaBankDialog = dynamic(() => import('@/components/payments/PayViaBankDialog'), { ssr: false })
 // "Bifoga underlag": the inbox picker, loaded when it is first used.
 const InboxDocumentPicker = dynamic(() => import('@/components/bookkeeping/InboxDocumentPicker'), { ssr: false })
@@ -68,7 +70,7 @@ import { HelpPopover } from '@/components/ui/help-popover'
 import { useUiState } from '@/lib/hooks/use-ui-state'
 import { resolveInitialMode } from '@/lib/ui-state/client'
 import {
-  hasOpenBankPaymentOrder,
+  takesNoNewPayment,
   openPaymentMarker,
   stagesFor,
   type InvoiceLifecycle,
@@ -301,6 +303,7 @@ export default function SupplierInvoiceDetailPage() {
   const t = useTranslations('supplier_invoice_detail')
   const locale = useLocale()
   const tBankHeld = useTranslations('bank_held_payment')
+  const tHandoff = useTranslations('provider_handoff')
   const tAttest = useTranslations('supplier_invoice_attest')
   const tCommon = useTranslations('common')
   // The list page's "Betald {date}" label, so the header reads like the row.
@@ -328,7 +331,7 @@ export default function SupplierInvoiceDetailPage() {
   // shows the spinner while the others only disable. A single boolean put
   // identical pending feedback (none) on every button at once.
   const [processingAction, setProcessingAction] = useState<
-    'approve' | 'book' | 'bank_entered' | 'auto_debit' | 'attach_underlag' | 'credit' | 'uncredit' | 'unlink_voucher' | 'delete' | null
+    'approve' | 'book' | 'bank_entered' | 'take_back' | 'auto_debit' | 'attach_underlag' | 'credit' | 'uncredit' | 'unlink_voucher' | 'delete' | null
   >(null)
   const isProcessing = processingAction !== null
   // "Bifoga underlag": the inbox picker, mounted when first opened.
@@ -343,13 +346,18 @@ export default function SupplierInvoiceDetailPage() {
   // Betala via banken is offered where bank payments are switched on for the
   // company (GET /api/payments/availability), beside the payment file.
   const [bankPaymentsAvailable, setBankPaymentsAvailable] = useState(false)
+  // Connected payment providers that take supplier invoices; none on most companies.
+  const [paymentProviders, setPaymentProviders] = useState<Array<{ connection_id: string; name: string }>>([])
+  const [handoffProvider, setHandoffProvider] = useState<{ connection_id: string; name: string } | null>(null)
   // Seeds the Betala split button with the last-used pay mode.
   const { uiState, loaded: uiStateLoaded } = useUiState()
   useEffect(() => {
     let cancelled = false
     fetchPaymentsAvailability()
       .then((data) => {
-        if (!cancelled) setBankPaymentsAvailable(data.available)
+        if (cancelled) return
+        setBankPaymentsAvailable(data.available)
+        setPaymentProviders(data.payment_providers ?? [])
       })
       .catch(() => {
         if (!cancelled) setBankPaymentsAvailable(false)
@@ -484,6 +492,41 @@ export default function SupplierInvoiceDetailPage() {
     } catch (err) {
       toast({ title: t('bank_entered_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
     } finally {
+      setProcessingAction(null)
+    }
+  }
+
+  // Takes the invoice back from the payment provider that holds it, so it can
+  // be paid another way. The provider refuses once it has begun the payment.
+  async function confirmTakeBack() {
+    const provider = lifecycle?.provider_handoff?.provider_name
+    if (!provider) return
+    const ok = await confirmAction({
+      title: tHandoff('take_back_title', { provider }),
+      description: tHandoff('take_back_body', { provider }),
+      confirmLabel: tHandoff('take_back'),
+      cancelLabel: tCommon('cancel'),
+      variant: 'warning',
+    })
+    if (!ok) return
+    setProcessingAction('take_back')
+    try {
+      const res = await fetch('/api/webshop-orders/payment-feeds/supplier-invoices/take-back', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ supplier_invoice_id: params.id }),
+      })
+      const result = await res.json()
+      if (!res.ok) {
+        toast({ title: tHandoff('take_back_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+      } else {
+        const takenBack = (result?.data as { taken_back?: boolean } | undefined)?.taken_back === true
+        toast({ title: takenBack ? tHandoff('taken_back_toast') : tHandoff('take_back_waiting_toast', { provider }) })
+      }
+    } catch (err) {
+      toast({ title: tHandoff('take_back_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+    } finally {
+      void mutateLifecycle()
       setProcessingAction(null)
     }
   }
@@ -891,7 +934,7 @@ export default function SupplierInvoiceDetailPage() {
         return invoice.approved_at ? formatDate(invoice.approved_at) : null
       case 'in_file': {
         // Same step, two kinds of evidence: a payment file or a bank payment.
-        const opened = lifecycle?.payment_order?.created_at ?? lifecycle?.batch?.created_at
+        const opened = lifecycle?.payment_order?.created_at ?? lifecycle?.batch?.created_at ?? lifecycle?.provider_handoff?.created_at
         return opened ? formatDate(opened) : null
       }
       case 'paid': {
@@ -918,7 +961,8 @@ export default function SupplierInvoiceDetailPage() {
     ['registered', 'approved', 'overdue'].includes(invoice.status) &&
     (!!invoice.approved_at || !attests) &&
     !lifecycle?.batch &&
-    !lifecycle?.payment_order
+    !lifecycle?.payment_order &&
+    !lifecycle?.provider_handoff
   // With bank payments on, Betala via banken comes first and the betalfil
   // second (same order as the list's bulk bar).
   const canPayViaBank = canAddToFile && bankPaymentsAvailable
@@ -929,7 +973,7 @@ export default function SupplierInvoiceDetailPage() {
   // else pays the invoice (no payment file, no bank payment).
   const waitsForAttest = (invoice as SupplierInvoice & { waits_for_attest?: boolean | null }).waits_for_attest
   const bankAppQr =
-    lifecycle != null && !lifecycle.batch && !lifecycle.payment_order && payeeView && !payeeViewError &&
+    lifecycle != null && !lifecycle.batch && !lifecycle.payment_order && !lifecycle.provider_handoff && payeeView && !payeeViewError &&
     typeof waitsForAttest === 'boolean'
       ? supplierInvoiceBankAppQr(invoice, invoice.supplier, {
           payeeHold: payeeView.hold,
@@ -974,7 +1018,7 @@ export default function SupplierInvoiceDetailPage() {
   // Byt leverantör: the row's own rules (change-supplier-rules.ts), and no
   // payment file or bank payment open. The server reads the rest.
   const canChangeSupplier =
-    supplierChangeRowRefusal(invoice) === null && payments.length === 0 && !lifecycle?.batch && !lifecycle?.payment_order
+    supplierChangeRowRefusal(invoice) === null && payments.length === 0 && !lifecycle?.batch && !lifecycle?.payment_order && !lifecycle?.provider_handoff
   // Secondary actions collapse into one overflow menu (convention 9: one
   // obvious next step in the header, the alternatives behind a caret).
   const hasMenu = canCredit || canDelete || canChangeSupplier
@@ -992,13 +1036,21 @@ export default function SupplierInvoiceDetailPage() {
     ...(canAddToFile
       ? [{ key: 'file', label: t('add_to_payment_file'), icon: canWrite ? DocumentTextIcon : LockClosedIcon, onSelect: () => setIsFileDialogOpen(true) }]
       : []),
+    ...(canAddToFile
+      ? paymentProviders.map((provider) => ({
+          key: `provider:${provider.connection_id}`,
+          label: tHandoff('send_to', { provider: provider.name }),
+          icon: canWrite ? PaperAirplaneIcon : LockClosedIcon,
+          onSelect: () => setHandoffProvider(provider),
+        }))
+      : []),
     ...(canMarkPaid
       ? [{ key: 'mark_paid', label: t('mark_paid'), icon: canWrite ? CreditCardIcon : LockClosedIcon, onSelect: () => setIsPayDialogOpen(true) }]
       : []),
   ].map((option) => ({ ...option, disabled: isProcessing || !canWrite, disabledTitle: payDisabledTitle }))
   // "Kvitta mot fakturor": a supplier's credit against its open invoices.
   const canSetOff = standaloneCredit && isMatchableSupplierInvoiceStatus(invoice.status)
-  const payVariant = canApprove || canSetOff || hasOpenBankPaymentOrder(openPayment) ? 'outline' : 'default'
+  const payVariant = canApprove || canSetOff || takesNoNewPayment(openPayment) ? 'outline' : 'default'
   const singlePayOption = payOptions.length === 1 ? payOptions[0] : null
   // No underlag and no verifikat to hold one (kontantmetoden before payment,
   // a deferred booking, an invoice moved in without its file): "Bifoga
@@ -1501,7 +1553,27 @@ export default function SupplierInvoiceDetailPage() {
             {/* The bock (#2220): "I have entered this payment in the bank". A
                 labelled checkbox rather than a button, because it is a fact the
                 user records, not an action that posts anything. */}
-            {showBankEntered && !lifecycle?.batch && (!lifecycle?.payment_order || !!invoice.bank_entered_at) && (
+            {lifecycle?.provider_handoff && (
+              <DefRow label={tHandoff('row_label')}>
+                <span className="flex flex-wrap items-center gap-3">
+                  <span className="text-muted-foreground">
+                    {lifecycle.provider_handoff.refusal
+                      ? tHandoff('row_under_way', { provider: lifecycle.provider_handoff.provider_name })
+                      : lifecycle.provider_handoff.status === 'sent'
+                        ? tHandoff('row_sent', { provider: lifecycle.provider_handoff.provider_name, date: formatDate(lifecycle.provider_handoff.created_at) })
+                        : tHandoff(lifecycle.provider_handoff.status === 'sending' ? 'row_sending' : 'row_ending', {
+                            provider: lifecycle.provider_handoff.provider_name,
+                          })}
+                  </span>
+                  {canWrite && lifecycle.provider_handoff.status !== 'ending' && (
+                    <Button variant="outline" className="-my-1" onClick={confirmTakeBack} disabled={isProcessing} loading={processingAction === 'take_back'}>
+                      {tHandoff('take_back')}
+                    </Button>
+                  )}
+                </span>
+              </DefRow>
+            )}
+            {showBankEntered && !lifecycle?.batch && !lifecycle?.provider_handoff && (!lifecycle?.payment_order || !!invoice.bank_entered_at) && (
               <DefRow label={t('bank_entered_label')}>
                 <label className={cn('inline-flex select-none items-center gap-2', canWrite && !isProcessing ? 'cursor-pointer' : 'cursor-default', processingAction === 'bank_entered' && 'opacity-50')}>
                   <Checkbox
@@ -1630,6 +1702,18 @@ export default function SupplierInvoiceDetailPage() {
         </div>
       </div>
 
+      {handoffProvider && (
+        <ProviderHandoffDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setHandoffProvider(null)
+          }}
+          provider={handoffProvider}
+          invoiceIds={[invoice.id]}
+          invoiceLabelById={new Map([[invoice.id, title]])}
+          onSent={() => void mutateLifecycle()}
+        />
+      )}
       {isBankDialogOpen && (
         <PayViaBankDialog
           open

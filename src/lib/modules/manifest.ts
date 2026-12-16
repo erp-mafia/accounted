@@ -580,7 +580,9 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     // momsdeklaration boxes (lib/webshop-orders/country-routing.ts).
     // transactions: a booking that names its bank row links it to the
     // verifikat through the link door (lib/webshop-orders/order-bank-row.ts).
-    uses: ['transactions', 'vat'],
+    // payments: a supplier invoice handed over to a connected payment provider
+    // is held to the payment file's own rules (payment-feeds/handoffs.ts).
+    uses: ['payments', 'transactions', 'vat'],
     libFolders: ['webshop-orders'],
     operationPrefixes: ['webshop-orders'],
     v1Segments: ['webshop-orders'],

@@ -16,6 +16,14 @@ export const PaymentFeedConnectBodySchema = z.object({
 
 export const PaymentFeedSettingsBodySchema = z.object({ settings: paymentFeedSettingsPatchSchema })
 
+/** One selection in the supplier invoice list, as the payment file takes it. */
+export const PaymentFeedHandoffBodySchema = z.object({
+  connection_id: z.string().uuid(),
+  supplier_invoice_ids: z.array(z.string().uuid()).min(1).max(100),
+})
+
+export const PaymentFeedTakeBackBodySchema = z.object({ supplier_invoice_id: z.string().uuid() })
+
 export const PaymentFeedFetchBodySchema = z.object({
   connection_id: z.string().uuid().optional(),
 })

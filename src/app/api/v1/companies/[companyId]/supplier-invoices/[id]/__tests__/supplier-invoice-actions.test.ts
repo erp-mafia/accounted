@@ -22,6 +22,16 @@ beforeAll(() => {
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||= 'test-anon-key'
 })
 
+// Read in lib/payments/provider-handoffs.ts; no invoice here is with a payment provider unless a test says so.
+const handoffs = vi.hoisted(() => ({
+  loadOpenProviderHandoffs: vi.fn(async () => new Map<string, unknown>()),
+  wasHandedToProvider: vi.fn(async () => false),
+}))
+vi.mock('@/lib/payments/provider-handoffs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/payments/provider-handoffs')>()),
+  ...handoffs,
+}))
+
 vi.mock('@/lib/auth/api-keys', async () => {
   const actual = await vi.importActual<typeof import('@/lib/auth/api-keys')>('@/lib/auth/api-keys')
   return { ...actual, validateApiKey: vi.fn(), createServiceClientNoCookies: vi.fn() }

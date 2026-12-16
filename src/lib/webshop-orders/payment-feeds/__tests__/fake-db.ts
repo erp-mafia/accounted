@@ -2,11 +2,12 @@
  * A small in-memory stand-in for the PostgREST query builder, enough for the
  * payment feed service and sync: select (column lists ignored), insert,
  * update, eq / neq / is / not-is / in / lt / lte filters, maybeSingle /
- * single, and order / limit / range as no-ops.
+ * single, and order / limit / range as no-ops. `or` takes the one shape the
+ * booked marks send: rows after (updated_at, id).
  */
 type Row = Record<string, unknown>
 type Filter = (row: Row) => boolean
-type Answer = { data: unknown; error: { code: string; message: string } | null }
+type Answer = { data: unknown; error: { code: string; message: string } | null; count?: number }
 
 export interface FakeDb {
   tables: Record<string, Row[]>
@@ -57,7 +58,7 @@ export function createFakeDb(seed: Record<string, Row[]> = {}): FakeDb {
       }
       const data = matched.map((row) => structuredClone(row))
       if (single) return { data: data[0] ?? null, error: null }
-      return { data, error: null }
+      return { data, error: null, count: matched.length }
     }
 
     const filter = (f: Filter) => {
@@ -88,7 +89,13 @@ export function createFakeDb(seed: Record<string, Row[]> = {}): FakeDb {
       },
       in: (col: string, values: unknown[]) => filter((row) => values.includes(row[col])),
       lt: (col: string, value: unknown) => filter((row) => compare(row[col], value) < 0),
+      gte: (col: string, value: unknown) => filter((row) => compare(row[col], value) >= 0),
       lte: (col: string, value: unknown) => filter((row) => compare(row[col], value) <= 0),
+      or: (expression: string) => {
+        const after = /^updated_at\.gt\.([^,]+),and\(updated_at\.eq\.\1,id\.gt\.([^)]+)\)$/.exec(expression)
+        if (!after) throw new Error(`fake-db: unsupported or ${expression}`)
+        return filter((row) => compare(row.updated_at, after[1]) > 0 || (row.updated_at === after[1] && compare(row.id, after[2]) > 0))
+      },
       order: () => chain,
       limit: () => chain,
       range: () => chain,

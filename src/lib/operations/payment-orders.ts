@@ -488,6 +488,7 @@ const SKIP_REASON = z
     'in_bank_payment',
     'in_payment_file',
     'already_in_payment',
+    'at_payment_provider',
     'auto_debit',
     'payee_abroad_incomplete',
     'abroad_over_reporting_limit',
@@ -502,7 +503,8 @@ const SKIP_REASON = z
       '(the supplier card has no valid bankgiro, plusgiro or clearing + account); reference_missing; attest_required (the attest policy requires ' +
       'attest and it has not been given); payee_unconfirmed / payee_rejected (the invoice states bank details the supplier card lacks, not ' +
       'approved or rejected by a person: gnubok_confirm_supplier_payee stages the approval); not_found; in_payment_file (sits in an active ' +
-      'betalfil: cancel it first); already_in_payment (an open bank payment covers the invoice); plusgiro_account_required (Nordea takes ' +
+      'betalfil: cancel it first); already_in_payment (an open bank payment covers the invoice); at_payment_provider (handed over to a connected ' +
+      'payment provider to be paid there: a person takes it back first); plusgiro_account_required (Nordea takes ' +
       'the payment to this bankgiro or plusgiro only from the company\'s PlusGiro account: prepare it again from an account with pays_giro true).',
   )
 

@@ -15,7 +15,7 @@ import {
   type PaymentFeedSyncOptions,
 } from '../sync'
 import { createFakeDb, type FakeDb } from './fake-db'
-import { CONNECT_CONFIG, SERVER_TIME, feedPayout, feedTransaction } from './fixtures'
+import { CONNECT_CONFIG, SERVER_TIME, feedInvoice, feedPayout, feedTransaction } from './fixtures'
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn() } as never
 const COMPANY = 'company-1'
@@ -162,6 +162,7 @@ describe('where a run starts and how it windows', () => {
       stopped_in: null,
       pending: [],
       refused_reports: [],
+      booked: null,
     })
     expect(
       resolvePaymentFeedCursors({
@@ -188,6 +189,7 @@ describe('where a run starts and how it windows', () => {
           { reference: 'PAY9', sha256: 'e'.repeat(64), payout_date: '2026-12-09', code: 'X', retry_at: '2026-12-15T10:00:00.000Z' },
           { reference: 'PAY8', sha256: 'e'.repeat(64), payout_date: '2026-12-09', code: 'X', retry_at: 'tomorrow' },
         ],
+        booked: { at: '2026-12-14T09:30:00.123456+00:00', id: '44444444-4444-4444-8444-444444444444', waiting: ['tx-2', 7, ''] },
       }),
     ).toEqual({
       transactions: [{ ref: 'acc-sek', from: '2026-12-01', through: '2026-12-10' }],
@@ -203,7 +205,11 @@ describe('where a run starts and how it windows', () => {
       refused_reports: [
         { reference: 'PAY9', sha256: 'd'.repeat(64), payout_date: '2026-12-09', code: 'KUSTOM_SETTLEMENT_TOTALS_MISMATCH', retry_at: '2026-12-15T10:00:00.000Z' },
       ],
+      booked: { at: '2026-12-14T09:30:00.123456+00:00', id: '44444444-4444-4444-8444-444444444444', waiting: ['tx-2'] },
     })
+    // It goes into a filter as it stands: what is not a timestamp and an id is nothing.
+    expect(resolvePaymentFeedCursors({ booked: { at: '2026-12-14),id.gt.0', id: '44444444-4444-4444-8444-444444444444' } }).booked).toBeNull()
+    expect(resolvePaymentFeedCursors({ booked: { at: '2026-12-14T09:30:00Z', id: 'x,or(1)' } }).booked).toBeNull()
   })
 
   it('reads the units in turn: after a run that stopped on its budget, the others first and the one it stopped in last', () => {
@@ -325,6 +331,7 @@ describe('transactions', () => {
       stopped_in: null,
       pending: [],
       refused_reports: [],
+      booked: null,
     })
   })
 
@@ -1486,5 +1493,117 @@ describe('payouts', () => {
     )
     expect((await run(deps)).payouts.stored).toBe(2)
     expect(calls.map((call) => call.body.cursor ?? null)).toEqual([null, 'next'])
+  })
+})
+
+describe('a provider that takes supplier invoices', () => {
+  const HANDOFF = '33333333-3333-4333-8333-333333333333'
+  const handoff = (overrides: Record<string, unknown> = {}) => ({
+    id: HANDOFF,
+    company_id: COMPANY,
+    connection_id: 'conn-1',
+    supplier_invoice_id: 'si-1',
+    status: 'sent',
+    end_reason: null,
+    sent_at: '2026-12-13T08:00:00Z',
+    ended_at: null,
+    refusal: null,
+    request: { ...feedInvoice(), ref: HANDOFF },
+    ...overrides,
+  })
+  const stored_tx = (overrides: Record<string, unknown> = {}) => ({
+    id: '44444444-4444-4444-8444-444444444444',
+    company_id: COMPANY,
+    external_id: 'pf_examplepay_M100_acc-sek_tx-1',
+    import_source: 'payment_feed',
+    provider_transaction_id: 'tx-1',
+    journal_entry_id: null,
+    supplier_invoice_id: null,
+    potential_supplier_invoice_id: null,
+    cash_account_id: CASH_SEK,
+    updated_at: '2026-12-14T09:00:00+00:00',
+    ...overrides,
+  })
+
+  beforeEach(() => {
+    Object.assign(stored(), { accepts: ['supplier_invoices'] })
+  })
+
+  it('closes there, before it reads, an invoice that was settled here', async () => {
+    db.tables.supplier_invoice_provider_handoffs = [handoff({ status: 'ending', end_reason: 'settled' })]
+    const { calls, deps } = connect((call) =>
+      call.path === '/supplier-invoices/end' ? json({ results: [{ ref: HANDOFF, done: true, refusal: null }] }) : transactionsAnswer([]),
+    )
+    expect((await run(deps)).status).toBe('synced')
+    expect(calls.map((call) => call.path)).toEqual(['/supplier-invoices/end', '/transactions'])
+    expect(db.tables.supplier_invoice_provider_handoffs[0]).toMatchObject({ status: 'ended', end_reason: 'settled' })
+  })
+
+  it('suggests the invoice a row pays, and books nothing', async () => {
+    db.tables.supplier_invoice_provider_handoffs = [handoff()]
+    db.tables.transactions = [stored_tx()]
+    const { deps } = connect(() => transactionsAnswer([feedTransaction({ amount: -1250.5, settles: [{ ref: HANDOFF, amount: 1250.5, currency: 'SEK' }] })]))
+    const result = await run(deps)
+    expect(result.transactions.suggested).toBe(1)
+    expect(db.tables.transactions[0]).toMatchObject({ potential_supplier_invoice_id: 'si-1', journal_entry_id: null, supplier_invoice_id: null })
+  })
+
+  it('leaves a row a person has booked, a ref that is not ours and a row that pays several', async () => {
+    db.tables.supplier_invoice_provider_handoffs = [handoff(), handoff({ id: '55555555-5555-4555-8555-555555555555', supplier_invoice_id: 'si-2' })]
+    db.tables.transactions = [
+      stored_tx({ journal_entry_id: 'je-1' }),
+      stored_tx({ id: 't2', external_id: 'pf_examplepay_M100_acc-sek_tx-2' }),
+      stored_tx({ id: 't3', external_id: 'pf_examplepay_M100_acc-sek_tx-3' }),
+    ]
+    const pays = (...refs: string[]) => refs.map((ref) => ({ ref, amount: 10, currency: 'SEK' }))
+    const { deps } = connect(() =>
+      transactionsAnswer([
+        feedTransaction({ settles: pays(HANDOFF) }),
+        feedTransaction({ id: 'tx-2', settles: pays('INV-FROM-ANOTHER-SYSTEM') }),
+        feedTransaction({ id: 'tx-3', settles: pays(HANDOFF, '55555555-5555-4555-8555-555555555555') }),
+      ]),
+    )
+    expect((await run(deps)).transactions.suggested).toBe(0)
+    expect(db.tables.transactions.map((tx) => tx.potential_supplier_invoice_id)).toEqual([null, null, null])
+  })
+
+  it('does not read while the provider can not be told, and tries again', async () => {
+    db.tables.supplier_invoice_provider_handoffs = [handoff({ status: 'ending', end_reason: 'settled' })]
+    const { calls, deps } = connect(() => refusal('CONNECTOR_PAYMENT_FEEDS_PROVIDER_ERROR', 502, true))
+    expect(await run(deps)).toMatchObject({ status: 'failed', retryable: true })
+    expect(calls).toHaveLength(1)
+    expect(db.tables.supplier_invoice_provider_handoffs[0]).toMatchObject({ status: 'ending' })
+  })
+
+  it('tells it which rows are booked, once, and asks again about the ones that wait', async () => {
+    Object.assign(stored(), { accepts: ['booked_marks'] })
+    db.tables.transactions = [
+      stored_tx({ journal_entry_id: 'je-1' }),
+      stored_tx({ id: '44444444-4444-4444-8444-444444444445', external_id: 'pf_examplepay_M100_acc-sek_tx-2', provider_transaction_id: 'tx-2', journal_entry_id: 'je-2', updated_at: '2026-12-14T09:30:00+00:00' }),
+      stored_tx({ id: '44444444-4444-4444-8444-444444444446', external_id: 'pf_otherpay_M100_acc-sek_tx-9', provider_transaction_id: 'tx-9', journal_entry_id: 'je-3' }),
+      stored_tx({ id: '44444444-4444-4444-8444-444444444447', external_id: 'pf_examplepay_M100_acc-sek_tx-4', provider_transaction_id: 'tx-4' }),
+      // Another merchant's key that starts like this one's: only the cash account tells them apart.
+      stored_tx({ id: '44444444-4444-4444-8444-444444444448', external_id: 'pf_examplepay_M100_x_acc_tx-1', provider_transaction_id: 'tx-1x', journal_entry_id: 'je-4', cash_account_id: CASH_EUR }),
+    ]
+    const first = connect((call) => (call.path === '/booked' ? json({ waiting: ['tx-2'] }) : transactionsAnswer([])))
+    await run(first.deps)
+    expect(first.calls.filter((call) => call.path === '/booked').map((call) => call.body)).toEqual([{ ids: ['tx-1', 'tx-2'] }])
+    expect((stored().cursors as { booked: { waiting: string[] } }).booked.waiting).toEqual(['tx-2'])
+
+    stored().lease_until = new Date(0).toISOString()
+    // The fake keeps rows in the order they were written; the cursor stands after the last one it was given.
+    ;(stored().cursors as { booked: { at: string; id: string } }).booked = { ...(stored().cursors as { booked: { at: string; id: string } }).booked, at: '2026-12-14T09:30:00+00:00', id: '44444444-4444-4444-8444-444444444445' }
+    const second = connect((call) => (call.path === '/booked' ? json({ waiting: [] }) : transactionsAnswer([])))
+    await run(second.deps)
+    expect(second.calls.filter((call) => call.path === '/booked').map((call) => call.body)).toEqual([{ ids: ['tx-2'] }])
+    expect((stored().cursors as { booked: { waiting: string[] } }).booked.waiting).toEqual([])
+  })
+
+  it('does not name a waiting row again once its booking was undone', async () => {
+    Object.assign(stored(), { accepts: ['booked_marks'], cursors: { booked: { at: '2026-12-14T09:30:00+00:00', id: '44444444-4444-4444-8444-444444444445', waiting: ['tx-2'] } } })
+    db.tables.transactions = [stored_tx({ id: '44444444-4444-4444-8444-444444444445', provider_transaction_id: 'tx-2', journal_entry_id: null, updated_at: '2026-12-14T09:30:00+00:00' })]
+    const { calls, deps } = connect(() => transactionsAnswer([]))
+    await run(deps)
+    expect(calls.filter((call) => call.path === '/booked')).toEqual([])
   })
 })

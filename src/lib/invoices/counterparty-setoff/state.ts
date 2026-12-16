@@ -11,6 +11,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { carriedSekOf } from '@/lib/bookkeeping/ledger-carried-sek'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { isOpenPaymentOrder, OPEN_PAYMENT_ORDER_CANDIDATE_STATUSES } from '@/lib/payments/orders/status'
+import { loadOpenProviderHandoffs } from '@/lib/payments/provider-handoffs'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
 import type { SetoffInvoiceFacts, SetoffSupplierInvoiceFacts } from './plan'
@@ -123,8 +124,8 @@ export async function openCollectionInvoiceIds(
 
 /**
  * The supplier invoices among `rows` the bank may still pay in full: entered
- * at the bank, in a payment file that is not cancelled, or in an open payment
- * order (isOpenPaymentOrder). A set-off on top would pay the debt twice.
+ * at the bank, in a payment file that is not cancelled, in an open payment
+ * order (isOpenPaymentOrder), or handed over to a payment provider. A set-off on top would pay the debt twice.
  */
 export async function paymentInFlightSupplierInvoiceIds(
   supabase: SupabaseClient,
@@ -167,6 +168,7 @@ export async function paymentInFlightSupplierInvoiceIds(
       inFlight.add(item.supplier_invoice_id)
     }
   }
+  for (const id of (await loadOpenProviderHandoffs(supabase, companyId, ids)).keys()) inFlight.add(id)
   return inFlight
 }
 

@@ -105,7 +105,7 @@ describe('updateSupplierInvoiceHeader: what it changes', () => {
     await updateSupplierInvoiceHeader(ctx, INVOICE, { due_date: '2999-02-01', payment_reference: '5501200018' })
 
     // A new due date also reads what pays the invoice (the payment-day warning).
-    expect(new Set(mock.tables())).toEqual(new Set(['supplier_invoices', 'supplier_payment_batch_items', 'payment_orders']))
+    expect(new Set(mock.tables())).toEqual(new Set(['supplier_invoices', 'supplier_payment_batch_items', 'payment_orders', 'supplier_invoice_provider_handoffs']))
     for (const table of ['supplier_payment_batch_items', 'payment_orders']) {
       for (const method of ['insert', 'update', 'upsert', 'delete']) expect(mock.findCalls(table, method)).toEqual([])
     }

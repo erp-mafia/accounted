@@ -87,8 +87,8 @@ export function stagesFor(
 /**
  * The open payment instructions covering an invoice: the evidence for the
  * in_file step (lifecycle-stages.ts, loadOpenPaymentInstructions). At most one
- * of the two is set in practice: the database refuses a file item for an
- * invoice with an open order, and an order for an invoice in an open file.
+ * of the three is set in practice: the database refuses a file item, an order
+ * and a hand-over for an invoice one of the others already covers.
  */
 export interface OpenPaymentInstruction {
   /** The open payment batch carrying the invoice, if any. */
@@ -110,6 +110,19 @@ export interface OpenPaymentInstruction {
     provider_status: string | null
     provider_error_code: string | null
   } | null
+  /**
+   * The open hand-over to a connected payment provider, if any: the invoice
+   * is paid there by a person (lib/payments/provider-handoffs.ts). Absent
+   * where nothing read it.
+   */
+  provider_handoff?: {
+    id: string
+    provider_name: string
+    status: 'sending' | 'sent' | 'ending'
+    /** Why the provider last did not let the invoice be taken back. */
+    refusal: string | null
+    created_at: string
+  } | null
 }
 
 /**
@@ -125,10 +138,12 @@ export interface OpenPaymentInstruction {
  * was needed). 'bank_entered': a person ticked "Inlagd i banken" (the payment
  * was typed into the internet bank by hand) and the invoice has not fallen
  * due (bankEnteredHolds, crm#1824). 'payment_file': it sits in a payment file
- * that was generated, which may or may not have reached the bank. Null when
+ * that was generated, which may or may not have reached the bank.
+ * 'payment_provider': a connected payment provider holds the invoice to be
+ * paid there, and every other channel refuses it. Null when
  * nothing covers it or it is settled.
  */
-export type OpenPaymentMarker = 'bank_payment' | 'bank_payment_unsigned' | 'bank_entered' | 'payment_file'
+export type OpenPaymentMarker = 'bank_payment' | 'bank_payment_unsigned' | 'payment_provider' | 'bank_entered' | 'payment_file'
 
 /**
  * True when an open bank payment order covers the invoice, at the bank or
@@ -137,6 +152,15 @@ export type OpenPaymentMarker = 'bank_payment' | 'bank_payment_unsigned' | 'bank
  */
 export function hasOpenBankPaymentOrder(marker: OpenPaymentMarker | null): boolean {
   return marker === 'bank_payment' || marker === 'bank_payment_unsigned'
+}
+
+/**
+ * True when no new payment of the invoice is offered: an open bank payment
+ * order covers it, or a payment provider holds it to be paid there. The
+ * server refuses it in every other channel too.
+ */
+export function takesNoNewPayment(marker: OpenPaymentMarker | null): boolean {
+  return hasOpenBankPaymentOrder(marker) || marker === 'payment_provider'
 }
 
 /** Nothing left to pay on these: no payment instruction is relevant to them. */
@@ -200,7 +224,8 @@ export function paymentDayApartFromDueDate(
 /**
  * The marker of an invoice, the strongest evidence first: a bank payment
  * order the system follows (one that still waits for a person reads as
- * unsigned), then a standing "Inlagd i banken" tick, then a payment file. A
+ * unsigned), then a payment provider that holds the invoice, then a standing
+ * "Inlagd i banken" tick, then a payment file. A
  * tick beside a file reads as the tick: the person says the payment is at the
  * bank, which is the one thing a file cannot tell.
  */
@@ -211,6 +236,7 @@ export function openPaymentMarker(
   if (invoice.is_credit_note || SETTLED_SUPPLIER_INVOICE_STATUSES.has(invoice.status)) return null
   const order = invoice.open_payment?.payment_order
   if (order) return paymentOrderWaitsFor(order) ? 'bank_payment_unsigned' : 'bank_payment'
+  if (invoice.open_payment?.provider_handoff) return 'payment_provider'
   if (bankEnteredHolds(invoice, today)) return 'bank_entered'
   if (invoice.open_payment?.batch) return 'payment_file'
   return null
@@ -224,6 +250,7 @@ export function openPaymentMarker(
 export const OPEN_PAYMENT_MARKER_LABEL_KEYS: Record<OpenPaymentMarker, string> = {
   bank_payment: 'stage_in_file',
   bank_payment_unsigned: 'bank_payment_unsigned_chip',
+  payment_provider: 'payment_provider_chip',
   bank_entered: 'bank_entered_label',
   payment_file: 'in_batch_chip',
 }

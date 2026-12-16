@@ -24,6 +24,17 @@ vi.mock('@/lib/logger', async (importOriginal) => {
 // an IBAN, which borrows the settings IBAN and BIC, as every batch did before
 // accounts carried one (crm#1483).
 const { resolvePayingAccountMock } = vi.hoisted(() => ({ resolvePayingAccountMock: vi.fn() }))
+// Read in lib/payments/provider-handoffs.ts; no invoice here is with a payment provider unless a test says so.
+const handoffs = vi.hoisted(() => ({
+  loadOpenProviderHandoffs: vi.fn(async () => new Map<string, unknown>()),
+  loadInvoiceTakingProviders: vi.fn(async () => [] as Array<{ connection_id: string; name: string }>),
+  wasHandedToProvider: vi.fn(async () => false),
+}))
+vi.mock('@/lib/payments/provider-handoffs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/payments/provider-handoffs')>()),
+  ...handoffs,
+}))
+
 vi.mock('@/lib/payments/paying-account', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/payments/paying-account')>()),
   resolvePayingAccount: resolvePayingAccountMock,
@@ -159,6 +170,23 @@ describe('previewSupplierPaymentBatch', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     eventBus.clear()
+  })
+
+  it('leaves out an invoice that is with a payment provider, and refuses a create naming it', async () => {
+    const atProvider = new Map([['inv-1', { id: 'handoff-1' }]])
+    handoffs.loadOpenProviderHandoffs.mockResolvedValueOnce(atProvider)
+    const previewed = createQueuedMockSupabase()
+    previewed.enqueueMany([{ data: [invoiceRow()] }, { data: [] }, { data: companyRow }, { data: settingsRow }])
+    const preview = await previewSupplierPaymentBatch(previewed.supabase as unknown as SupabaseClient, COMPANY_ID, { ids: ['inv-1'] })
+    expect(preview.eligible).toEqual([])
+    expect(preview.excluded).toEqual([{ id: 'inv-1', reason: 'at_payment_provider' }])
+
+    handoffs.loadOpenProviderHandoffs.mockResolvedValueOnce(atProvider)
+    const created = createQueuedMockSupabase()
+    created.enqueueMany([{ data: companyRow }, { data: settingsRow }, { data: [invoiceRow()] }, { data: [] }])
+    await expect(
+      createSupplierPaymentBatch(created.supabase as unknown as SupabaseClient, COMPANY_ID, USER_ID, { items: [{ supplier_invoice_id: 'inv-1' }] }),
+    ).resolves.toEqual({ ok: false, code: 'ineligible', details: [{ id: 'inv-1', reason: 'at_payment_provider' }] })
   })
 
   it('returns eligible lines with payee, reference and totals', async () => {

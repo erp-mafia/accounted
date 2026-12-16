@@ -152,6 +152,13 @@ async function autoDebitRefusal(
       details: { reason: 'payment_file', batch_id: open.batch.id },
     }
   }
+  if (block === 'payment_provider' && open?.provider_handoff) {
+    return {
+      ok: false,
+      code: 'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY',
+      details: { reason: 'payment_provider', handoff_id: open.provider_handoff.id },
+    }
+  }
   return null
 }
 

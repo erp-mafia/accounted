@@ -33,6 +33,14 @@ const svc = vi.hoisted(() => ({
   updatePaymentFeedSettings: vi.fn(),
   fetchPaymentFeedsNow: vi.fn(),
   syncPaymentFeedConnection: vi.fn(),
+  previewSupplierInvoiceHandoff: vi.fn(),
+  handOverSupplierInvoices: vi.fn(),
+  takeBackSupplierInvoice: vi.fn(),
+}))
+vi.mock('@/lib/webshop-orders/payment-feeds/handoffs', () => ({
+  previewSupplierInvoiceHandoff: svc.previewSupplierInvoiceHandoff,
+  handOverSupplierInvoices: svc.handOverSupplierInvoices,
+  takeBackSupplierInvoice: svc.takeBackSupplierInvoice,
 }))
 vi.mock('@/lib/webshop-orders/payment-feeds/service', () => ({
   listAvailablePaymentFeedProviders: svc.listAvailablePaymentFeedProviders,
@@ -56,6 +64,9 @@ import { GET as listConnections, POST as connect } from '../connections/route'
 import { POST as disconnect } from '../connections/[id]/disconnect/route'
 import { PATCH as updateSettings } from '../connections/[id]/settings/route'
 import { POST as fetchNow } from '../fetch/route'
+import { POST as handOver } from '../supplier-invoices/route'
+import { POST as previewHandOver } from '../supplier-invoices/preview/route'
+import { POST as takeBack } from '../supplier-invoices/take-back/route'
 
 const BASE = '/api/webshop-orders/payment-feeds'
 const ID = '550e8400-e29b-41d4-a716-446655440000'
@@ -70,6 +81,8 @@ interface Envelope {
   error?: { code: string; message?: string; message_en?: string }
   warnings?: unknown[]
 }
+
+const HANDOFF_BODY = { connection_id: ID, supplier_invoice_ids: [CASH] }
 
 const req = (url: string, method: string, body?: unknown) => createMockRequest(url, { method, ...(body === undefined ? {} : { body }) })
 const CTX = { supabase: mockSupabase, companyId: 'company-1', userId: 'user-1' }
@@ -91,6 +104,9 @@ describe('/api/webshop-orders/payment-feeds routes', () => {
       disconnect(req(`${BASE}/connections/${ID}/disconnect`, 'POST'), WITH_ID),
       updateSettings(req(`${BASE}/connections/${ID}/settings`, 'PATCH', { settings: {} }), WITH_ID),
       fetchNow(req(`${BASE}/fetch`, 'POST', {}), NO_PARAMS),
+      handOver(req(`${BASE}/supplier-invoices`, 'POST', HANDOFF_BODY), NO_PARAMS),
+      previewHandOver(req(`${BASE}/supplier-invoices/preview`, 'POST', HANDOFF_BODY), NO_PARAMS),
+      takeBack(req(`${BASE}/supplier-invoices/take-back`, 'POST', { supplier_invoice_id: ID }), NO_PARAMS),
     ])
     for (const response of responses) expect(response.status).toBe(401)
     for (const fn of Object.values(svc)) expect(fn).not.toHaveBeenCalled()
@@ -107,6 +123,9 @@ describe('/api/webshop-orders/payment-feeds routes', () => {
       updateSettings(req(`${BASE}/connections/${ID}/settings`, 'PATCH', { settings: { wallet_account: '1941' } }), WITH_ID),
       updateSettings(req(`${BASE}/connections/${ID}/settings`, 'PATCH', {}), WITH_ID),
       fetchNow(req(`${BASE}/fetch`, 'POST', { connection_id: 'not-a-uuid' }), NO_PARAMS),
+      handOver(req(`${BASE}/supplier-invoices`, 'POST', { ...HANDOFF_BODY, supplier_invoice_ids: [] }), NO_PARAMS),
+      previewHandOver(req(`${BASE}/supplier-invoices/preview`, 'POST', { supplier_invoice_ids: [ID] }), NO_PARAMS),
+      takeBack(req(`${BASE}/supplier-invoices/take-back`, 'POST', { supplier_invoice_id: 'si-1' }), NO_PARAMS),
     ])
     for (const response of responses) {
       expect(response.status).toBe(400)
@@ -250,5 +269,48 @@ describe('/api/webshop-orders/payment-feeds routes', () => {
     const fetched = await parseJsonResponse<Envelope>(await fetchNow(req(`${BASE}/fetch`, 'POST', { connection_id: ID }), NO_PARAMS))
     expect(fetched).toMatchObject({ status: 200, body: { data: { results: [{ connectionId: ID }] } } })
     expect(svc.fetchPaymentFeedsNow).toHaveBeenCalledWith(expect.objectContaining(CTX), { connection_id: ID }, { deadlineMs: expect.any(Number) })
+  })
+
+  it('hands supplier invoices over, previews it and takes one back, for the company of the session', async () => {
+    const result = { provider_name: 'Examplepay', handed_over: [CASH], waiting: [], refused: [] }
+    svc.handOverSupplierInvoices.mockResolvedValue({ ok: true, data: result })
+    svc.previewSupplierInvoiceHandoff.mockResolvedValue({ ok: true, data: { eligible: [], excluded: [] } })
+    svc.takeBackSupplierInvoice.mockResolvedValue({ ok: true, data: { taken_back: true } })
+
+    const handed = await parseJsonResponse<Envelope>(await handOver(req(`${BASE}/supplier-invoices`, 'POST', HANDOFF_BODY), NO_PARAMS))
+    expect(handed).toMatchObject({ status: 200, body: { data: result } })
+    expect(svc.handOverSupplierInvoices).toHaveBeenCalledWith(expect.objectContaining(CTX), HANDOFF_BODY, {})
+    expect((await previewHandOver(req(`${BASE}/supplier-invoices/preview`, 'POST', HANDOFF_BODY), NO_PARAMS)).status).toBe(200)
+    expect((await takeBack(req(`${BASE}/supplier-invoices/take-back`, 'POST', { supplier_invoice_id: ID }), NO_PARAMS)).status).toBe(200)
+    expect(svc.takeBackSupplierInvoice).toHaveBeenCalledWith(expect.objectContaining(CTX), { supplier_invoice_id: ID }, {})
+  })
+
+  it.each([
+    ['PAYMENT_FEED_CONNECTION_NOT_FOUND', 404],
+    ['PAYMENT_FEED_TAKES_NO_INVOICES', 409],
+    ['PAYMENT_FEED_SANDBOX_BLOCKED', 403],
+  ])('answers a refused hand-over as %s', async (code, status) => {
+    svc.handOverSupplierInvoices.mockResolvedValue({ ok: false, code })
+    const answer = await parseJsonResponse<Envelope>(await handOver(req(`${BASE}/supplier-invoices`, 'POST', HANDOFF_BODY), NO_PARAMS))
+    expect(answer.status).toBe(status)
+    expect(answer.body.error?.code).toBe(code)
+  })
+
+  it.each([
+    ['SI_HANDOFF_NOT_FOUND', 404],
+    ['SI_HANDOFF_PAYMENT_UNDER_WAY', 409],
+  ])('answers an invoice that can not be taken back as %s, in Swedish', async (code, status) => {
+    svc.takeBackSupplierInvoice.mockResolvedValue({ ok: false, code })
+    const answer = await parseJsonResponse<Envelope>(await takeBack(req(`${BASE}/supplier-invoices/take-back`, 'POST', { supplier_invoice_id: ID }), NO_PARAMS))
+    expect(answer.status).toBe(status)
+    expect(answer.body.error?.message).toMatch(/^Fakturan /)
+  })
+
+  it('limits how often invoices are handed over and taken back, before any service runs', async () => {
+    vi.mocked(checkRateLimit).mockResolvedValue({ ok: false, response: NextResponse.json({ error: { code: 'RATE_LIMITED' } }, { status: 429 }) })
+    expect((await handOver(req(`${BASE}/supplier-invoices`, 'POST', HANDOFF_BODY), NO_PARAMS)).status).toBe(429)
+    expect((await takeBack(req(`${BASE}/supplier-invoices/take-back`, 'POST', { supplier_invoice_id: ID }), NO_PARAMS)).status).toBe(429)
+    expect(svc.handOverSupplierInvoices).not.toHaveBeenCalled()
+    expect(svc.takeBackSupplierInvoice).not.toHaveBeenCalled()
   })
 })

@@ -17,7 +17,7 @@
  */
 
 import { ORE_TOLERANCE, roundOre } from '@/lib/money'
-import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
+import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { bankDayOnOrBeforeIso } from './bank-days'
 import type { PayeeHold } from './payee-change'
 import {
@@ -251,5 +251,59 @@ export function evaluateForeignInvoiceForBank(
     payee: resolution.payee,
     message,
     warnings: options.companyAttests !== false && !invoice.approved_at ? ['unattested'] : [],
+  }
+}
+
+export type ProviderInvoiceEvaluation =
+  | {
+      eligible: true
+      amount: number
+      payee: SupplierPayee | { type: 'iban'; iban: string; bic: string }
+      reference: { type: 'ocr' | 'message'; value: string }
+      warnings: Array<Extract<BatchItemWarning, 'unattested' | 'ocr_invalid'>>
+    }
+  | { eligible: false; reason: BatchExclusionReason | 'bank_entered'; missing?: ForeignPayeeGap[] }
+
+/**
+ * A supplier invoice handed over to a payment provider, to be paid there
+ * (lib/webshop-orders/payment-feeds/handoffs.ts). The same open, payable, held
+ * and attest rules as every channel. In kronor the payee and the reference
+ * are the payment file's; in another currency the payee abroad is the bank
+ * payment's, whole or not at all. No size limit: the provider reports its own
+ * payments abroad.
+ */
+export function evaluateInvoiceForProvider(
+  invoice: BatchInvoiceFacts & { bank_entered_at?: string | null },
+  supplier: SupplierPayeeSource & ForeignPayeeSource,
+  options: Pick<BatchEvaluationOptions, 'attestBlocked' | 'companyAttests'>,
+): ProviderInvoiceEvaluation {
+  const closed = openInvoiceReason(invoice)
+  if (closed) return { eligible: false, reason: closed }
+  const held = heldInvoiceReason(invoice, { today: '', attestBlocked: options.attestBlocked })
+  if (held) return { eligible: false, reason: held }
+  // "Inlagd i banken": a person said it is already typed into the bank. Unticked first, it can go.
+  if (invoice.bank_entered_at) return { eligible: false, reason: 'bank_entered' }
+  const unattested = options.companyAttests !== false && !invoice.approved_at ? (['unattested'] as const) : []
+  const amount = roundOre(invoice.remaining_amount)
+
+  if (!isKronorCurrency(invoice.currency)) {
+    const resolution = resolveForeignPayee(supplier)
+    if (!resolution.ok) return { eligible: false, reason: resolution.reason, missing: resolution.missing }
+    const message = foreignPaymentMessage(invoice)
+    if (!message) return { eligible: false, reason: 'reference_missing' }
+    const { iban, bic } = resolution.payee
+    return { eligible: true, amount, payee: { type: 'iban', iban, bic }, reference: { type: 'message', value: message }, warnings: [...unattested] }
+  }
+
+  const resolution = resolveSupplierPayee(supplier)
+  if (!resolution.ok) return { eligible: false, reason: resolution.reason }
+  const { reference, ocrInvalid } = resolvePaymentReference(invoice)
+  if (!reference) return { eligible: false, reason: 'reference_missing' }
+  return {
+    eligible: true,
+    amount,
+    payee: resolution.payee,
+    reference: { type: reference.type === 'ocr' ? 'ocr' : 'message', value: reference.value },
+    warnings: [...unattested, ...(ocrInvalid ? (['ocr_invalid'] as const) : [])],
   }
 }

@@ -117,7 +117,7 @@ import { shortDate } from '@/lib/inkorg/dates'
 import { ReskontraTieSentence, useReskontraTie } from '@/components/reports/ReskontraTie'
 import { UnderlagHoverPreview } from '@/components/documents/UnderlagHoverPreview'
 import {
-  hasOpenBankPaymentOrder,
+  takesNoNewPayment,
   openPaymentMarker,
   OPEN_PAYMENT_MARKER_LABEL_KEYS,
 } from '@/lib/supplier-invoices/stages'
@@ -140,6 +140,10 @@ const PaymentFileDialog = dynamic(
 
 // Betala via banken (connections plan, milestone 1): shown only for companies
 // where bank payments are switched on (GET /api/payments/availability).
+const ProviderHandoffDialog = dynamic(
+  () => import('@/components/supplier-invoices/ProviderHandoffDialog'),
+  { ssr: false },
+)
 const PayViaBankDialog = dynamic(
   () => import('@/components/payments/PayViaBankDialog'),
   { loading: DialogLoadingSkeleton },
@@ -259,6 +263,7 @@ const WHERE_EXTRA_COLUMNS_SHOW_HIDDEN_CLASS = '@min-[1260px]:hidden'
 
 export default function SupplierInvoicesPage() {
   const t = useTranslations('supplier_invoices')
+  const tHandoff = useTranslations('provider_handoff')
   const tCommon = useTranslations('common')
   const tFiscalYear = useTranslations('fiscal_year')
   const locale = useLocale()
@@ -401,6 +406,11 @@ export default function SupplierInvoicesPage() {
   // false (the default) hides every bank-payment control, so companies outside
   // the pilot see the list exactly as before.
   const [bankPaymentsAvailable, setBankPaymentsAvailable] = useState(false)
+  // Connected payment providers that take supplier invoices; none on most companies, which then see nothing of it.
+  const [paymentProviders, setPaymentProviders] = useState<Array<{ connection_id: string; name: string }>>([])
+  const [handoffProvider, setHandoffProvider] = useState<{ connection_id: string; name: string } | null>(null)
+  // The invoices as they were picked when the dialog opened: a refresh behind it never changes what is sent.
+  const [handoffIds, setHandoffIds] = useState<string[]>([])
   // Payments abroad open for the company (availability cross_border): an invoice in another currency gets a checkbox.
   const [abroadPaymentsAvailable, setAbroadPaymentsAvailable] = useState(false)
   // The company's verification, when it stands between the company and a
@@ -673,9 +683,9 @@ export default function SupplierInvoicesPage() {
   // The invoices that wait on their attest: the Registrerade segment carries their mark.
   const attestWaiting = attestWaitCount(invoices)
 
-  // An invoice with an open bank payment takes no new payment: no checkbox
+  // An invoice with an open bank payment, or with a payment provider, takes no new payment: no checkbox
   // (the server refuses it in both channels anyway).
-  const isRowSelectable = (inv: ListInvoice) => isBatchSelectable(inv, abroadPaymentsAvailable) && !hasOpenBankPaymentOrder(openPaymentMarker(inv))
+  const isRowSelectable = (inv: ListInvoice) => isBatchSelectable(inv, abroadPaymentsAvailable) && !takesNoNewPayment(openPaymentMarker(inv))
   const selectableInvoices = filteredInvoices.filter(isRowSelectable)
   // The selection is the payable invoices of the current tab, filter and
   // search: a row they hide leaves it (useBulkSelection). Ranges walk the
@@ -714,7 +724,9 @@ export default function SupplierInvoicesPage() {
       .then((data) => {
         if (cancelled) return
         setBankPaymentsAvailable(data.available)
-        setAbroadPaymentsAvailable(data.available && data.cross_border === true)
+        setPaymentProviders(data.payment_providers ?? [])
+        // A provider pays abroad whether or not the bank payments do.
+        setAbroadPaymentsAvailable((data.available && data.cross_border === true) || (data.payment_providers ?? []).length > 0)
         const inTheWay = data.readiness === 'verification_needed' || data.readiness === 'verification_pending'
         setVerificationInTheWay(inTheWay && data.verification ? data.verification : null)
       })
@@ -1002,6 +1014,18 @@ export default function SupplierInvoicesPage() {
         <Button variant={bankPaymentsAvailable ? 'outline' : 'default'} onClick={() => setShowPaymentDialog(true)}>
           {t('bulk_create_file')}
         </Button>
+        {paymentProviders.map((provider) => (
+          <Button
+            key={provider.connection_id}
+            variant="outline"
+            onClick={() => {
+              setHandoffIds(Array.from(selectedIds))
+              setHandoffProvider(provider)
+            }}
+          >
+            {tHandoff('send_to', { provider: provider.name })}
+          </Button>
+        ))}
       </BulkSelectionBar>
 
       {loadFailed && invoices.length > 0 && (
@@ -1233,7 +1257,7 @@ export default function SupplierInvoicesPage() {
                   !canApprove &&
                   !inv.auto_debit &&
                   canMarkSupplierInvoiceBankEntered(inv, companySettings?.accounting_method, attestPolicyOn) &&
-                  (bankEntered || (canWrite && !hasOpenBankPaymentOrder(openPayment)))
+                  (bankEntered || (canWrite && !takesNoNewPayment(openPayment)))
                 // Found by its OCR alone: the list has no column for it, so
                 // the row shows it (under the number, under the supplier on
                 // a phone) or nothing on the row would say why it is here.
@@ -1535,6 +1559,19 @@ export default function SupplierInvoicesPage() {
           invoiceIds={Array.from(selectedIds)}
           invoiceLabelById={invoiceLabelById}
           onCreated={handleBatchCreated}
+        />
+      )}
+
+      {handoffProvider && (
+        <ProviderHandoffDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setHandoffProvider(null)
+          }}
+          provider={handoffProvider}
+          invoiceIds={handoffIds}
+          invoiceLabelById={invoiceLabelById}
+          onSent={handleBatchCreated}
         />
       )}
 

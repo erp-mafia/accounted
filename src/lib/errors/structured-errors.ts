@@ -4990,12 +4990,12 @@ const SUPPLIER_INVOICE: Record<string, StructuredErrorEntry> = {
   SI_AUTO_DEBIT_PAYMENT_UNDER_WAY: {
     httpStatus: 409,
     message_sv:
-      'Fakturan ligger redan i en betalfil eller en betalning via banken. Markeras den som Dras automatiskt betalas den två gånger. Avbryt betalningen under Betalningar först, eller låt den betala fakturan.',
+      'Fakturan ligger redan i en betalfil, en betalning via banken eller hos en betaltjänst. Markeras den som Dras automatiskt betalas den två gånger. Avbryt betalningen under Betalningar först, eller låt den betala fakturan.',
     message_en:
-      'The invoice is already in a payment file or a bank payment. Marked auto_debit, it would be paid twice. Cancel that payment first, or let it pay the invoice.',
+      'The invoice is already in a payment file, a bank payment or with a payment provider. Marked auto_debit, it would be paid twice. Cancel that payment first, or let it pay the invoice.',
     remediation: {
       description:
-        'details.reason says what carries the invoice: bank_payment (details.payment_order_id) or payment_file (details.batch_id); race when a payment made in the same instant was refused without being named. Cancel that payment, then set auto_debit; or leave the mark off and let the payment settle the invoice. On a supplier (auto_debit on the supplier), its invoices that a payment carries are skipped; this answer comes only when payments are made in the same instant twice, and then the supplier is saved with the mark but some of its open invoices may not have taken it: set auto_debit on those one by one.',
+        'details.reason says what carries the invoice: bank_payment (details.payment_order_id), payment_file (details.batch_id) or payment_provider (details.handoff_id: a person takes it back in Accounted); race when a payment made in the same instant was refused without being named. Cancel that payment, then set auto_debit; or leave the mark off and let the payment settle the invoice. On a supplier (auto_debit on the supplier), its invoices that a payment carries are skipped; this answer comes only when payments are made in the same instant twice, and then the supplier is saved with the mark but some of its open invoices may not have taken it: set auto_debit on those one by one.',
     },
   },
   SI_APPROVE_UPDATE_FAILED: {
@@ -8947,6 +8947,11 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
   },
   // crm#1243: a payment made another way beside a bank payment the bank will
   // still execute (lib/payments/orders/signed-payment.ts).
+  SI_BANK_ENTERED_AT_PAYMENT_PROVIDER: {
+    httpStatus: 409,
+    message_sv: 'Fakturan ligger hos en betaltjänst för betalning. Ta tillbaka den från betaltjänsten innan du markerar den som inlagd i banken.',
+    message_en: 'The invoice is with a payment provider to be paid. Take it back from the provider before you mark it as entered at the bank.',
+  },
   SI_BANK_PAYMENT_UNDER_WAY: {
     httpStatus: 409,
     message_sv:
@@ -9159,6 +9164,13 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
       'Leverantörsfakturan ingår i en betalfil och kan inte tas bort: betalfilens rader är underlag för betalningsinstruktionen, även om filen makulerats.',
     message_en:
       'The supplier invoice is part of a payment batch and cannot be deleted: the batch rows document the payment instruction, even if the batch was cancelled.',
+  },
+  SI_DELETE_AT_PAYMENT_PROVIDER: {
+    httpStatus: 409,
+    message_sv:
+      'Leverantörsfakturan har lämnats över till en betaltjänst och kan inte tas bort: överlämningen är underlag för betalningsinstruktionen, även om fakturan tagits tillbaka.',
+    message_en:
+      'The supplier invoice was handed over to a payment provider and cannot be deleted: the hand-over documents the payment instruction, even if the invoice was taken back.',
   },
   SI_DELETE_HAS_MATCH_HISTORY: {
     httpStatus: 409,
@@ -14604,6 +14616,32 @@ const PAYMENT_FEEDS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Inställningarna kunde inte sparas. Försök igen.',
     message_en: 'The settings could not be saved. Try again.',
     retryable: true,
+  },
+  PAYMENT_FEED_TAKES_NO_INVOICES: {
+    httpStatus: 409,
+    message_sv: 'Betaltjänsten tar inte emot leverantörsfakturor.',
+    message_en: 'The payment provider does not take supplier invoices.',
+  },
+  PAYMENT_FEED_HOLDS_INVOICES: {
+    httpStatus: 409,
+    message_sv: 'Betaltjänsten har leverantörsfakturor kvar att betala. Ta tillbaka dem under Leverantörsfakturor, eller betala dem, innan du kopplar från.',
+    message_en: 'The payment provider still holds supplier invoices to pay. Take them back under Supplier invoices, or pay them, before you disconnect.',
+  },
+  SI_HANDOFF_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Fakturan ligger inte hos någon betaltjänst.',
+    message_en: 'The invoice is not with a payment provider.',
+  },
+  SI_HANDOFF_TAKE_BACK_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Fakturan kunde inte tas tillbaka. Försök igen.',
+    message_en: 'The invoice could not be taken back. Try again.',
+    retryable: true,
+  },
+  SI_HANDOFF_PAYMENT_UNDER_WAY: {
+    httpStatus: 409,
+    message_sv: 'Fakturan kunde inte tas tillbaka: betalningen är redan påbörjad hos betaltjänsten.',
+    message_en: 'The invoice could not be taken back: its payment has already begun at the payment provider.',
   },
 }
 

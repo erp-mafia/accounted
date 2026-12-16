@@ -17,6 +17,7 @@
 import { randomUUID } from 'node:crypto'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { evaluateForeignInvoiceForBank, evaluateInvoiceForBatch, type BatchExclusionReason } from '@/lib/payments/batch-eligibility'
+import { loadOpenProviderHandoffs } from '../provider-handoffs'
 import { holdFor, loadPayeeHolds } from '@/lib/payments/payee-alerts'
 import { openPaymentsDoor } from './switched-on'
 import { executionDateFor } from '@/lib/payments/bank-days'
@@ -52,7 +53,7 @@ export interface PreparePaymentOrdersInput {
   dryRun?: boolean
 }
 
-export type PrepareSkipReason = BatchExclusionReason | 'not_found' | 'in_payment_file' | 'already_in_payment' | 'plusgiro_account_required'
+export type PrepareSkipReason = BatchExclusionReason | 'not_found' | 'in_payment_file' | 'already_in_payment' | 'at_payment_provider' | 'plusgiro_account_required'
 
 export interface PreparedOrderWarning {
   supplier_invoice_id: string
@@ -211,9 +212,10 @@ export async function preparePaymentOrders(
   // (the unattested warning; a company without an attest step has none,
   // crm#1141): the same
   // reads the payment file makes, the second only when an invoice lacks attest.
-  const [attestBlocked, companyAttests] = await Promise.all([
+  const [attestBlocked, companyAttests, atProvider] = await Promise.all([
     PAYMENT_ATTEST_GATE.blockedInvoiceIds(supabase, companyId, ids),
     invoices.some((invoice) => !invoice.approved_at) ? PAYMENT_ATTEST_GATE.attestsSupplierInvoices(supabase, companyId) : true,
+    loadOpenProviderHandoffs(supabase, companyId, ids),
   ])
   const useStated = new Set(input.useStatedPayeeFor ?? [])
   // Payments abroad: an invoice in another currency is paid from the SEK
@@ -242,6 +244,10 @@ export async function preparePaymentOrders(
     }
     if (inOpenOrder.has(id)) {
       skipped.push({ supplier_invoice_id: id, reason: 'already_in_payment' })
+      continue
+    }
+    if (atProvider.has(id)) {
+      skipped.push({ supplier_invoice_id: id, reason: 'at_payment_provider' })
       continue
     }
     if (crossBorder && !isKronorCurrency(invoice.currency)) {

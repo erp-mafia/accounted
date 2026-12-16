@@ -167,12 +167,16 @@ describe('GET /api/supplier-invoices', () => {
     const inFile = makeSupplierInvoice({ id: 'si-file', status: 'approved' })
     const rejected = makeSupplierInvoice({ id: 'si-rejected', status: 'approved' })
     const paid = makeSupplierInvoice({ id: 'si-paid', status: 'paid' })
-    setTable('supplier_invoices', { data: [inBank, inFile, rejected, paid] })
+    const atProvider = makeSupplierInvoice({ id: 'si-provider', status: 'approved' })
+    setTable('supplier_invoices', { data: [inBank, inFile, rejected, paid, atProvider] })
     setTable('supplier_payment_batch_items', {
       data: [
         { supplier_invoice_id: 'si-file', batch: { id: 'batch-1', status: 'created', created_at: '2026-10-01T08:00:00Z' } },
         { supplier_invoice_id: 'si-rejected', batch: { id: 'batch-0', status: 'cancelled', created_at: '2026-09-01T08:00:00Z' } },
       ],
+    })
+    setTable('supplier_invoice_provider_handoffs', {
+      data: [{ id: 'handoff-1', supplier_invoice_id: 'si-provider', connection_id: 'conn-1', provider_name: 'Examplepay', status: 'sent', refusal: null, created_at: '2026-12-16T08:00:00Z' }],
     })
     setTable('payment_orders', {
       data: [
@@ -190,10 +194,15 @@ describe('GET /api/supplier-invoices', () => {
       payment_order: { id: 'order-1', status: 'accepted', created_at: '2026-10-15T13:54:35Z', provider_status: null, provider_error_code: null },
     })
     expect(byId.get('si-file')).toEqual({ batch: { id: 'batch-1', created_at: '2026-10-01T08:00:00Z' }, payment_order: null })
+    expect(byId.get('si-provider')).toEqual({
+      batch: null,
+      payment_order: null,
+      provider_handoff: { id: 'handoff-1', provider_name: 'Examplepay', status: 'sent', refusal: null, created_at: '2026-12-16T08:00:00Z' },
+    })
     expect(byId.get('si-rejected')).toBeNull()
     expect(byId.get('si-paid')).toBeNull()
     // Only the unsettled invoices are asked about, inside the company.
-    expect(findCall('payment_orders', 'in')).toEqual(['supplier_invoice_id', ['si-bank', 'si-file', 'si-rejected']])
+    expect(findCall('payment_orders', 'in')).toEqual(['supplier_invoice_id', ['si-bank', 'si-file', 'si-rejected', 'si-provider']])
     expect(findCalls('payment_orders', 'eq')).toContainEqual(['company_id', 'company-1'])
   })
 

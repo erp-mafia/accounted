@@ -5,6 +5,7 @@ import { companyOrgNumber } from '@/lib/company/org-number'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { Logger } from '@/lib/logger'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
+import { OPEN_PROVIDER_HANDOFF_STATUSES } from '@/lib/payments/provider-handoffs'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { cashAccountChosenTwice, cashAccountsOfOtherBalances, feedCashAccountRefusal, type FeedCashAccount } from './cash-account-choice'
 import {
@@ -44,7 +45,7 @@ import { connectionAccounts, connectionFeeds, type PaymentFeedConnectionRow, typ
  * this file so the schema guard checks each name.
  */
 const CONNECTION_COLUMNS =
-  'id, company_id, provider, provider_name, route, merchant_ref, merchant_name, feeds, accounts, status, health, health_code, next_run_at, lease_until, last_success_at, last_error_code, last_error_at, failures_in_row, settings, cursors, created_by, created_at, ended_by, ended_at, updated_at'
+  'id, company_id, provider, provider_name, route, merchant_ref, merchant_name, feeds, accepts, accounts, status, health, health_code, next_run_at, lease_until, last_success_at, last_error_code, last_error_at, failures_in_row, settings, cursors, created_by, created_at, ended_by, ended_at, updated_at'
 
 /** Test seam for the Connect transport. */
 let connectDeps: PaymentFeedsConnectDeps = {}
@@ -230,6 +231,7 @@ export async function connectPaymentFeedProvider(
           provider_name: connection.provider.displayName,
           merchant_name: connection.merchantName,
           feeds: connection.provider.feeds,
+          accepts: connection.provider.accepts ?? [],
           accounts: connection.accounts,
           connection_handle: connection.connectionHandle,
           status: 'active',
@@ -252,6 +254,7 @@ export async function connectPaymentFeedProvider(
           merchant_ref: connection.merchantRef,
           merchant_name: connection.merchantName,
           feeds: connection.provider.feeds,
+          accepts: connection.provider.accepts ?? [],
           accounts: connection.accounts,
           connection_handle: connection.connectionHandle,
           status: 'active',
@@ -315,6 +318,14 @@ export async function disconnectPaymentFeedConnection(
   if (!connection) return { ok: false, code: 'PAYMENT_FEED_CONNECTION_NOT_FOUND', details: { connection_id: input.connection_id } }
 
   const warnings: OperationWarning[] = []
+  // Counted only where it decides: an ended row ends what is left below either way.
+  const openHandoffs = connection.status === 'active' ? await openHandoffCount(ctx, connection.id) : 0
+  // Invoices the provider still holds to be paid: taken back first, while the
+  // provider can be told. Once it refuses the credentials nobody can tell it,
+  // and ending the connection must not wait for that.
+  if (openHandoffs > 0 && connection.status === 'active') {
+    return { ok: false, code: 'PAYMENT_FEED_HOLDS_INVOICES', details: { count: openHandoffs } }
+  }
   const handle = await connectionHandle(ctx.companyId, connection.id)
   let ended = true
   if (handle) {
@@ -334,8 +345,31 @@ export async function disconnectPaymentFeedConnection(
       })
     }
   }
-  const answer = { ok: true as const, data: { connection_id: connection.id, status: 'disconnected' as const }, ...(warnings.length ? { warnings } : {}) }
+  const answer = () => ({ ok: true as const, data: { connection_id: connection.id, status: 'disconnected' as const }, ...(warnings.length ? { warnings } : {}) })
   const client = admin()
+  // Whatever the provider still holds, the ones counted above or one handed
+  // over while Connect was being told (the database refuses a new one once the
+  // row is ended): ended here, said once, so no invoice waits on a connection
+  // that can no longer reach the provider. Asked on a repeated disconnect too,
+  // so a clean-up that failed the first time is made then.
+  const endLeftHandoffs = async () => {
+    const { data: leftRows, error: handoffError } = await client
+      .from('supplier_invoice_provider_handoffs')
+      .update({ status: 'ended', end_reason: 'disconnected', ended_at: new Date().toISOString() })
+      .eq('connection_id', connection.id)
+      .eq('company_id', ctx.companyId)
+      .in('status', [...OPEN_PROVIDER_HANDOFF_STATUSES])
+      .select('id')
+    if (handoffError) ctx.log.error('hand-overs of an ended payment feed connection could not be ended', handoffError, { connectionId: connection.id })
+    const left = (leftRows ?? []).length
+    if (left > 0) {
+      warnings.push({
+        code: 'PAYMENT_FEED_INVOICES_LEFT_AT_PROVIDER',
+        message_sv: `Betaltjänsten har kvar ${left === 1 ? 'en leverantörsfaktura' : `${left} leverantörsfakturor`} att betala. Ta bort dem där innan du betalar dem på annat sätt.`,
+        message_en: `The payment provider still holds ${left === 1 ? 'one supplier invoice' : `${left} supplier invoices`} to pay. Remove them there before paying them another way.`,
+      })
+    }
+  }
   if (connection.status === 'disconnected') {
     // Ended before: only the end at Connect was still owed.
     if (handle && ended) {
@@ -348,7 +382,8 @@ export async function disconnectPaymentFeedConnection(
         .eq('connection_handle', handle)
       if (clearError) ctx.log.error('payment feed handle clear after a repeated disconnect failed', clearError, { connectionId: connection.id })
     }
-    return answer
+    await endLeftHandoffs()
+    return answer()
   }
   const { error } = await client
     .from('payment_feed_connections')
@@ -367,7 +402,20 @@ export async function disconnectPaymentFeedConnection(
     ctx.log.error('payment feed disconnect failed', error, { connectionId: connection.id })
     return { ok: false, code: 'PAYMENT_FEED_DISCONNECT_FAILED' }
   }
-  return answer
+  await endLeftHandoffs()
+  return answer()
+}
+
+/** Supplier invoices the connection's provider still holds to be paid. Throws on a failed read. */
+async function openHandoffCount(ctx: OperationContext, connectionId: string): Promise<number> {
+  const { count, error } = await ctx.supabase
+    .from('supplier_invoice_provider_handoffs')
+    .select('id', { count: 'exact', head: true })
+    .eq('connection_id', connectionId)
+    .eq('company_id', ctx.companyId)
+    .in('status', [...OPEN_PROVIDER_HANDOFF_STATUSES])
+  if (error) throw new Error(`payment feed hand-over count failed: ${error.message}`)
+  return count ?? 0
 }
 
 /** How many owed ends one cron run retries. */
