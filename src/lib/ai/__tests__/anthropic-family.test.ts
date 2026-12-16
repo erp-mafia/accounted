@@ -368,8 +368,8 @@ describe('generateStructured on a model that refuses a forced tool', () => {
   })
 
   it('knows the models by their id in either form', () => {
-    for (const id of ['claude-sonnet-5-5', 'eu.anthropic.claude-sonnet-5-5', 'claude-opus-5-5', 'anthropic.claude-opus-5-5']) expect(refusesForcedTool(id)).toBe(true)
-    for (const id of ['claude-sonnet-5', 'eu.anthropic.claude-sonnet-5', 'claude-haiku-5-5', 'claude-opus-5', 'claude-sonnet-4-5', 'claude-opus-4-8']) expect(refusesForcedTool(id)).toBe(false)
+    for (const id of ['claude-sonnet-5-5', 'eu.anthropic.claude-sonnet-5-5', 'claude-opus-5-5', 'anthropic.claude-opus-5-5', 'claude-fable-5-1', 'claude-fable-5-2', 'claude-mythos-5-2']) expect(refusesForcedTool(id)).toBe(true)
+    for (const id of ['claude-sonnet-5', 'eu.anthropic.claude-sonnet-5', 'claude-haiku-5-5', 'claude-opus-5', 'claude-fable-5', 'claude-sonnet-4-5', 'claude-opus-4-8']) expect(refusesForcedTool(id)).toBe(false)
     expect(structuredMaxTokens('eu.anthropic.claude-sonnet-5-5', 700)).toBe(700)
     expect(structuredMaxTokens('claude-sonnet-5', 700)).toBe(700)
   })

@@ -19,10 +19,15 @@ import {
 } from '@/lib/agent/categorize/select-account'
 import { getTemplateById } from '@/lib/bookkeeping/booking-templates'
 import { getAccountName } from '@/lib/bookkeeping/client-account-names'
+import { normalizeCounterpartyName } from '@/lib/bookkeeping/counterparty-templates'
+import { rateOfStatedVat } from '@/lib/bookkeeping/gross-split'
 import { slateAccount, type BookingProposal, type ProposalSource } from '@/lib/bookkeeping/proposal'
 import {
   DEFAULT_REVERSE_CHARGE_KIND,
+  getVatRate,
   isReverseChargeVatAccount,
+  resolveReverseChargeRate,
+  reverseChargeKindForBasisAccount,
   reverseChargeKindOnOwnAccount,
   type ChartVatTreatments,
 } from '@/lib/bookkeeping/vat-entries'
@@ -33,6 +38,8 @@ import { isUuid } from '@/lib/invariants/uuid'
 import { LEGAL_PROVIDER } from '@/lib/legal/documents'
 import { businessAccountOfLines, carriesMomsLine } from '@/lib/suggestion-log/business-account'
 import type { LoggedSuggestion } from '@/lib/suggestion-log/classify'
+import { booksWithoutReview } from '@/lib/transactions/direct-booking'
+import { fiktivOutputVatRate } from '@/lib/vat/moms-box-mapping'
 
 // ---------------------------------------------------------------------------
 // Whose books
@@ -88,7 +95,7 @@ export type AnsweredVatCase = BookedVatCase | 'abroad' | 'unknown'
  */
 export function bookedVatCase(lines: readonly BookedLine[], chart: ChartVatTreatments): BookedVatCase | null {
   if (!carriesMomsLine(lines)) return 'none'
-  const swedish = lines.some((l) => l.debit > 0 && l.account.startsWith('264') && !isReverseChargeVatAccount(l.account))
+  const swedish = lines.some((l) => l.debit > 0 && isSwedishInputVat(l.account))
   if (!lines.some((l) => isReverseChargeVatAccount(l.account))) return swedish ? 'domestic' : null
   if (swedish) return null
   const kinds = new Set(
@@ -98,6 +105,25 @@ export function bookedVatCase(lines: readonly BookedLine[], chart: ChartVatTreat
   const [kind] = kinds
   if (kind === 'non_eu_services') return 'reverse_charge_non_eu'
   return kind === 'domestic_services' ? null : 'reverse_charge_eu'
+}
+
+/** A deductible Swedish moms line (264x), the input legs of a reverse charge aside. */
+const isSwedishInputVat = (account: string): boolean => account.startsWith('264') && !isReverseChargeVatAccount(account)
+
+/**
+ * The VAT rate of posted lines: 0 without moms, the rate the moms is of the
+ * net on `account`, or the rate of the account a reverse charge is declared
+ * on. Null when the lines state no one rate: a document with two rates, or
+ * moms deducted in part (representation, a hired car).
+ */
+export function bookedVatRate(lines: readonly BookedLine[], vat: BookedVatCase, account: string): number | null {
+  if (vat === 'none') return 0
+  if (vat === 'domestic') {
+    const booked = (of: (account: string) => boolean) => lines.filter((l) => of(l.account)).reduce((sum, l) => sum + l.debit - l.credit, 0)
+    return rateOfStatedVat(booked(isSwedishInputVat), booked((a) => a === account))
+  }
+  const rates = new Set(lines.filter((l) => l.credit > 0).flatMap((l) => fiktivOutputVatRate(l.account) ?? []))
+  return rates.size === 1 ? [...rates][0] : null
 }
 
 /** The VAT case a selection books, read off what the booking would be made from. */
@@ -125,6 +151,18 @@ export function answeredVatCase(selection: AccountSelection, candidates: Account
  */
 export function vatCaseIsRight(answered: AnsweredVatCase, booked: BookedVatCase): boolean {
   return answered === booked || (answered === 'abroad' && booked === 'none')
+}
+
+/**
+ * The rate an answer books: its account's or category's for Swedish VAT, the
+ * engine's own for a reverse charge, 0 without moms. Null when it leaves the
+ * moms to the person who books.
+ */
+export function answeredVatRate(answered: AnsweredVatCase, selection: Pick<AccountSelection, 'account' | 'vatTreatment'>): number | null {
+  if (answered === 'unknown') return null
+  if (answered === 'domestic') return selection.vatTreatment ? getVatRate(selection.vatTreatment) : null
+  if (answered === 'none' || answered === 'abroad') return 0
+  return reverseChargeKindForBasisAccount(selection.account ?? '')?.rate ?? resolveReverseChargeRate({})
 }
 
 // ---------------------------------------------------------------------------
@@ -258,12 +296,25 @@ export interface Entry {
 
 export interface TestRow {
   row: BankRow
+  /** Who was paid, as one key for all its rows: only ever counted, never printed. */
+  merchant: string
   account: string
   vat: BookedVatCase
+  rate: number
   slate: SlateBefore
 }
 
-export type LeftOut = 'not a purchase booked from the bank line' | 'booked on several accounts' | 'a VAT case the assistant has no answer for' | 'no candidates recorded before the booking'
+export type LeftOut =
+  | 'not a purchase booked from the bank line'
+  | 'booked on several accounts'
+  | 'a VAT case the assistant has no answer for'
+  | 'the booked lines do not state one VAT rate'
+  | 'no candidates recorded before the booking'
+
+/** One key per merchant, by the name the counterparty rules learn under. A row that names no one is its own. */
+function merchantOf(row: BankRow): string {
+  return normalizeCounterpartyName(row.merchant_name || row.original_description || row.description || '') || row.id
+}
 
 export interface Books {
   entries: ReadonlyMap<string, Entry>
@@ -313,12 +364,17 @@ export function testRows(rows: readonly BankRow[], books: Books): { rows: TestRo
       skip('a VAT case the assistant has no answer for')
       continue
     }
+    const rate = bookedVatRate(lines, vat, account)
+    if (rate === null) {
+      skip('the booked lines do not state one VAT rate')
+      continue
+    }
     const slate = slateBeforeBooking(first, books.reads.get(row.id), books.decisions.get(row.id) ?? [])
     if (!slate) {
       skip('no candidates recorded before the booking')
       continue
     }
-    out.push({ row, account, vat, slate })
+    out.push({ row, merchant: merchantOf(row), account, vat, rate, slate })
   }
   return { rows: out, leftOut }
 }
@@ -411,6 +467,11 @@ export function callEstimateUsd(model: string, req: GenerateStructuredRequest): 
  * The hard stop. Each call first holds the most it can cost, so calls in
  * flight together cannot pass the limit either; when it returns, the hold is
  * replaced with what it did cost.
+ *
+ * A hold covers one attempt. The SDK tries a call again, at most twice, after
+ * a lost connection, a 429 or a 5xx. Those are not billed, but an answer that
+ * was written and then lost on the way is, so a run can end a few cents above
+ * the limit.
  */
 export class Budget {
   private held = 0
@@ -440,6 +501,8 @@ export type Asker = Pick<AiService, 'generateStructured'>
 export interface Draw {
   result: GenerateStructuredResult | null
   failure: string | null
+  /** The service gave no answer (a quota, an outage, a time limit): nothing about how well the model books. */
+  unreached: boolean
   costUsd: number
   ms: number
 }
@@ -480,7 +543,7 @@ export async function draw(
       refused = true
       return nothing
     }
-    const sample: Draw = { result: null, failure: null, costUsd: 0, ms: 0 }
+    const sample: Draw = { result: null, failure: null, unreached: false, costUsd: 0, ms: 0 }
     draws.push(sample)
     const started = now()
     try {
@@ -489,6 +552,7 @@ export async function draw(
       sample.costUsd = costUsd(model, sample.result.usage)
     } catch (err) {
       sample.failure = failureCode(err)
+      sample.unreached = !(err instanceof StructuredAnswerError)
       sample.costUsd = costOfFailure(err, model, ceiling)
     }
     sample.ms = now() - started
@@ -500,10 +564,18 @@ export async function draw(
 }
 
 export interface Score {
-  /** right and wrong are answers; review is "needs a person"; failed gave no answer at all. */
   account: boolean
-  vat: boolean
-  outcome: 'right' | 'wrong' | 'review' | 'failed'
+  vatCase: boolean
+  /** The case and its rate: 12 % booked as 25 % is the right case at the wrong rate. */
+  vatRate: boolean
+  /**
+   * right is the account, the VAT case and the VAT rate; review is "needs a
+   * person"; stopped is a model that refused or never finished its answer;
+   * unreached is a service that gave none.
+   */
+  outcome: 'right' | 'wrong' | 'review' | 'stopped' | 'unreached'
+  /** The row's one click would book it: the direct-booking policy on this answer. */
+  sure: boolean
   vatAnswer: AnsweredVatCase | null
   costUsd: number
   ms: number
@@ -519,29 +591,43 @@ export async function scoreDraws(
   draws: readonly Draw[],
   samples: number,
   question: SelectAccountInput,
-  truth: Pick<TestRow, 'account' | 'vat'>,
+  truth: Pick<TestRow, 'account' | 'vat' | 'rate'>,
 ): Promise<Score> {
   const used = draws.slice(0, samples)
-  const measured = {
+  const notRight = {
+    account: false,
+    vatCase: false,
+    vatRate: false,
+    sure: false,
+    vatAnswer: null,
     costUsd: used.reduce((sum, d) => sum + d.costUsd, 0),
     ms: Math.max(...used.map((d) => d.ms)),
   }
+  if (used.some((d) => d.unreached)) return { ...notRight, outcome: 'unreached' }
   const answers = used.flatMap((d) => d.result ?? [])
-  if (answers.length < samples) return { account: false, vat: false, outcome: 'failed', vatAnswer: null, ...measured }
+  if (answers.length < samples) return { ...notRight, outcome: 'stopped' }
   let next = 0
   const selection = await selectAccount({
     ...question,
     samples,
     service: { generateStructured: async () => answers[next++] },
   })
-  if (selection.choice.kind === 'needs_review') return { account: false, vat: false, outcome: 'review', vatAnswer: null, ...measured }
+  if (selection.choice.kind === 'needs_review') return { ...notRight, outcome: 'review' }
   const account = selection.account === truth.account
   const vatAnswer = answeredVatCase(selection, question.candidates)
-  const vat = vatCaseIsRight(vatAnswer, truth.vat)
-  return { account, vat, outcome: account && vat ? 'right' : 'wrong', vatAnswer, ...measured }
+  const vatCase = vatCaseIsRight(vatAnswer, truth.vat)
+  const vatRate = vatCase && answeredVatRate(vatAnswer, selection) === truth.rate
+  const sure = booksWithoutReview({
+    source: 'assistant',
+    confidence: selection.confidence,
+    has_underlag: !!question.underlag?.trim(),
+    vat_unknown: vatAnswer === 'unknown',
+  })
+  return { ...notRight, account, vatCase, vatRate, outcome: account && vatRate ? 'right' : 'wrong', sure, vatAnswer }
 }
 
 export interface ScoredRow {
+  merchant: string
   hasDocument: boolean
   hasCandidate: boolean
   suggestionShown: boolean
@@ -598,6 +684,7 @@ export async function runModels(opts: {
     }
     if (budgetRefused) return { rows: scored, spentUsd: budget.spent, stopped: 'budget' }
     scored.push({
+      merchant: test.merchant,
       hasDocument: !!question.underlag?.trim(),
       hasCandidate: question.candidates.length > 0,
       suggestionShown: test.slate.suggestionShown,
@@ -624,10 +711,75 @@ export async function estimateRow(models: readonly string[], question: SelectAcc
 }
 
 // ---------------------------------------------------------------------------
+// How large a difference must be
+// ---------------------------------------------------------------------------
+
+/** Three models are each compared with today's, so each comparison gets a third of the usual 5 %. */
+const CHANCE_LIMIT = 0.05 / (MODELS.length - 1)
+/** The normal quantiles of that limit (two-sided) and of finding a real difference four times in five. */
+const Z_LIMIT = 2.394
+const Z_FOUND = 0.8416
+/** The difference worth finding, as a share of the rows. */
+const WORTH_FINDING = 0.1
+/** How often two models are taken to disagree before any has been asked. */
+const EXPECTED_DISAGREEMENT = 0.2
+
+/**
+ * How often chance alone gives a difference at least this large, when neither
+ * model is better. `byMerchant` holds, per merchant, the rows only one model
+ * got right minus the rows only the other did; chance flips each merchant as a
+ * whole, since ten receipts from one shop are one decision made ten times.
+ * With every merchant seen once this is the sign test.
+ */
+export function chanceOf(byMerchant: readonly number[]): number {
+  let sums = new Map<number, number>([[0, 1]])
+  for (const difference of byMerchant) {
+    if (difference === 0) continue
+    const next = new Map<number, number>()
+    for (const [sum, chance] of sums) {
+      for (const flipped of [sum + difference, sum - difference]) next.set(flipped, (next.get(flipped) ?? 0) + chance / 2)
+    }
+    sums = next
+  }
+  const seen = Math.abs(byMerchant.reduce((sum, difference) => sum + difference, 0))
+  return [...sums].reduce((total, [sum, chance]) => (Math.abs(sum) >= seen ? total + chance : total), 0)
+}
+
+/** The merchants a test needs to find this difference, when the two models disagree on this share of the rows. */
+export function merchantsNeeded(difference: number, disagreement: number): number {
+  const disagree = Math.max(disagreement, difference)
+  const spread = Z_LIMIT * Math.sqrt(disagree) + Z_FOUND * Math.sqrt(disagree - difference ** 2)
+  return Math.ceil(spread ** 2 / difference ** 2)
+}
+
+/** Whether these rows can tell a difference worth finding from chance, and in plain words what they can show. */
+export function whatRowsCanShow(rows: number, merchants: number, disagreement = EXPECTED_DISAGREEMENT): { enough: boolean; text: string } {
+  if (rows === 0) return { enough: false, text: 'There is no row to ask about.' }
+  const points = Math.round(WORTH_FINDING * 100)
+  const from = `${rows} rows from ${merchants} different merchants (rows from one merchant repeat each other, so merchants are what counts)`
+  const needed = merchantsNeeded(WORTH_FINDING, disagreement)
+  if (merchants >= needed) return { enough: true, text: `${from}: enough to tell a difference of ${points} points from chance.` }
+  const shows = Array.from({ length: 100 }, (_, i) => i + 1).find((p) => merchantsNeeded(p / 100, disagreement) <= merchants)
+  const more = Math.ceil((needed * rows) / merchants) - rows
+  return {
+    enough: false,
+    text:
+      `${from}: ${shows ? `they can show a difference of about ${shows} points or more` : 'too few to show any difference'}. ` +
+      `For ${points} points about ${needed} merchants are needed, roughly ${more} more rows like these.`,
+  }
+}
+
+// ---------------------------------------------------------------------------
 // What is printed: counts, shares, prices and times, never a row
 // ---------------------------------------------------------------------------
 
+/** What the background read takes by default (app/api/agent/categorize/cron), which most rows get. */
+const BACKGROUND_SAMPLES = 2
+const ROWS_A_DAY = 400
+const QUESTION = 'Which model is right most often on the account and the VAT together?'
+
 const percent = (part: number, whole: number): string => (whole === 0 ? '-' : `${Math.round((100 * part) / whole)}%`)
+const distinctMerchants = (rows: ReadonlyArray<{ merchant: string }>): number => new Set(rows.map((r) => r.merchant)).size
 
 function median(values: readonly number[]): number {
   const sorted = [...values].sort((a, b) => a - b)
@@ -639,6 +791,94 @@ function median(values: readonly number[]): number {
 function columns(table: string[][]): string[] {
   const widths = table[0].map((_, i) => Math.max(...table.map((cells) => cells[i].length)))
   return table.map((cells) => cells.map((cell, i) => (i === 0 ? cell.padEnd(widths[i]) : cell.padStart(widths[i]))).join('  '))
+}
+
+/** The scores at one sample count, on the rows where every model was reached. */
+class Scored {
+  readonly rows: ScoredRow[]
+  readonly unreached: number
+  constructor(run: Run, readonly samples: number) {
+    this.rows = run.rows.filter((row) => [...row.scores.get(samples)!.values()].every((s) => s.outcome !== 'unreached'))
+    this.unreached = run.rows.length - this.rows.length
+  }
+
+  of(model: string, rows: readonly ScoredRow[] = this.rows): Score[] {
+    return rows.map((row) => row.scores.get(this.samples)!.get(model)!)
+  }
+
+  count(model: string, hit: (score: Score) => boolean): number {
+    return this.of(model).filter(hit).length
+  }
+
+  usdPerDay(model: string): number {
+    const scores = this.of(model)
+    return (ROWS_A_DAY * scores.reduce((sum, s) => sum + s.costUsd, 0)) / scores.length
+  }
+
+  /** The rows only one of the two got right, and how often chance alone gives a gap like it. */
+  pair(model: string, other: string, rows: readonly ScoredRow[] = this.rows): { only: number; onlyOther: number; chance: number } {
+    const right = (row: ScoredRow, m: string) => row.scores.get(this.samples)!.get(m)!.outcome === 'right'
+    const byMerchant = new Map<string, number>()
+    let only = 0
+    let onlyOther = 0
+    for (const row of rows) {
+      const difference = Number(right(row, model)) - Number(right(row, other))
+      if (difference > 0) only++
+      if (difference < 0) onlyOther++
+      byMerchant.set(row.merchant, (byMerchant.get(row.merchant) ?? 0) + difference)
+    }
+    return { only, onlyOther, chance: chanceOf([...byMerchant.values()]) }
+  }
+}
+
+/** The header of a dry run: the question, and whether these rows can answer it. */
+export function plannedHeader(rows: ReadonlyArray<{ merchant: string }>): string[] {
+  return [QUESTION, 'Not answered: no model was called.', whatRowsCanShow(rows.length, distinctMerchants(rows)).text]
+}
+
+/** The answer in words, before any table. It compares today's model with the best of the others. */
+function answerHeader(run: Run, models: readonly string[]): string[] {
+  const scored = new Scored(run, BACKGROUND_SAMPLES)
+  const { rows } = scored
+  if (rows.length === 0) return [QUESTION, 'No verdict: no row was answered by every model.']
+  const [today, ...others] = models
+  const right = (model: string) => scored.count(model, (s) => s.outcome === 'right')
+  const best = others.reduce((a, b) => (right(b) > right(a) ? b : a))
+  const { only, onlyOther, chance } = scored.pair(best, today)
+  const size = whatRowsCanShow(rows.length, distinctMerchants(rows), (only + onlyOther) / rows.length)
+  const shown = rows.filter((r) => r.suggestionShown).length
+  const unshown = rows.filter((r) => !r.suggestionShown)
+  const unaided = scored.pair(best, today, unshown)
+
+  let verdict: string
+  if (chance < CHANCE_LIMIT) {
+    verdict = only > onlyOther ? `${best}, by more than chance.` : `Today's model, ${today}, by more than chance${shown > 0 ? ', but it had an edge (below)' : ''}.`
+  } else if (size.enough) {
+    verdict = 'No clear winner: the difference can be chance, and these rows would most likely have shown one of 10 points.'
+  } else {
+    verdict = 'No verdict: too few rows to tell the difference from chance.'
+  }
+  const share = (model: string) => `${right(model)} of ${rows.length} rows (${percent(right(model), rows.length)})`
+  const standing =
+    right(best) === right(today)
+      ? `today's model, ${today}, and ${best}, on ${share(today)} each.`
+      : right(best) > right(today)
+        ? `${best}, on ${share(best)}. Today's model, ${today}: ${share(today)}.`
+        : `today's model, ${today}, on ${share(today)}. The next, ${best}: ${share(best)}.`
+  const often = chance < 0.01 ? 'less than 1%' : percent(chance, 1)
+  return [
+    QUESTION,
+    verdict,
+    `Most often right on the account, the VAT case and the VAT rate: ${standing}`,
+    `Only ${best} was right on ${only} rows, only ${today} on ${onlyOther}. Chance alone gives a gap at least that large ${often} of the time (p ${chance.toFixed(3)}; it must be under ${CHANCE_LIMIT.toFixed(3)} to count, since ${others.length} models are tried).`,
+    size.text,
+    `Price of ${ROWS_A_DAY} rows a day, ${BACKGROUND_SAMPLES} samples each: ${models.map((m) => `${m} $${scored.usdPerDay(m).toFixed(2)}`).join(', ')} a day.`,
+    `Wrong while shown as sure, where one click books it: ${models.map((m) => `${m} ${scored.count(m, (s) => s.sure && s.outcome === 'wrong')} of ${scored.count(m, (s) => s.sure)}`).join(', ')}.`,
+    `Today's model has an edge: on ${shown} of the rows the assistant's suggestion was there when the row was booked. ` +
+      (unshown.length > 0
+        ? `On the other ${unshown.length}, only ${best} was right on ${unaided.only} and only ${today} on ${unaided.onlyOther}.`
+        : 'There is no row without one to compare on.'),
+  ]
 }
 
 const SEGMENTS: ReadonlyArray<[string, (row: ScoredRow) => boolean]> = [
@@ -654,43 +894,54 @@ const SEGMENTS: ReadonlyArray<[string, (row: ScoredRow) => boolean]> = [
   ['no suggestion was shown before', (r) => !r.suggestionShown],
 ]
 
-/** The report of a run. `models[0]` is the one the others are compared with. */
+/** The report of a run: the answer in words, then the tables. `models[0]` is the one the others are compared with. */
 export function report(run: Run, models: readonly string[], sampleCounts: readonly number[]): string[] {
-  const { rows } = run
-  if (rows.length === 0) return ['No row was scored.']
+  if (run.rows.length === 0) return [QUESTION, 'No verdict: no row was scored.']
+  const reachable = run.rows.filter((r) => r.reachable).length
   const lines = [
-    `${rows.length} rows, every model asked the same question about each. Shares are of all rows; a row for review or without an answer is not right.`,
-    `The booked account was among the choices on ${rows.filter((r) => r.reachable).length} of them: no model can pass ${percent(rows.filter((r) => r.reachable).length, rows.length)} on the account.`,
+    ...answerHeader(run, models),
+    '',
+    'The tables. Every model got the same question about each row. Shares are of all rows in the table; "VAT rate" is the right case at the right rate, and "all right" is the account too.',
+    `The booked account was among the choices on ${reachable} of ${run.rows.length} rows: no model can pass ${percent(reachable, run.rows.length)} on the account.`,
   ]
   for (const n of sampleCounts) {
-    const of = (model: string, from: readonly ScoredRow[] = rows): Score[] => from.map((r) => r.scores.get(n)!.get(model)!)
+    const scored = new Scored(run, n)
+    const { rows } = scored
+    lines.push('', `${n} ${n === 1 ? 'sample' : 'samples'} per row, rows: ${rows.length}`)
+    if (scored.unreached > 0) lines.push(`Rows left out for every model, since one of them could not be reached (a quota, an outage, a time limit): ${scored.unreached}.`)
+    if (rows.length === 0) continue
+    if (n === 2) lines.push('When two samples differ the first one stands, so the second changes how sure an answer is shown, not which answer it is.')
     const share = (scores: Score[], hit: (s: Score) => boolean) => percent(scores.filter(hit).length, scores.length)
-    const right = (row: ScoredRow, model: string) => row.scores.get(n)!.get(model)!.outcome === 'right'
-
-    lines.push('', `${n} ${n === 1 ? 'sample' : 'samples'} per row`)
+    const unshown = rows.filter((r) => !r.suggestionShown)
     lines.push(
       ...columns([
-        ['model', 'account', 'VAT', 'both', 'wrong', 'review', 'failed', 'USD/1000 rows', 'median s', `only it / only ${models[0]}`],
+        ['model', 'account', 'VAT case', 'VAT rate', 'all right', 'wrong', 'review', 'stopped', 'sure: right', 'sure: wrong', `USD/${ROWS_A_DAY} rows`, 'median s', 'only it / only today', 'p', 'the same, no suggestion shown'],
         ...models.map((model) => {
-          const scores = of(model)
-          const gained = rows.filter((r) => right(r, model) && !right(r, models[0])).length
-          const lost = rows.filter((r) => !right(r, model) && right(r, models[0])).length
+          const scores = scored.of(model)
+          const pair = scored.pair(model, models[0])
+          const unaided = scored.pair(model, models[0], unshown)
+          const isToday = model === models[0]
           return [
             model,
             share(scores, (s) => s.account),
-            share(scores, (s) => s.vat),
+            share(scores, (s) => s.vatCase),
+            share(scores, (s) => s.vatRate),
             share(scores, (s) => s.outcome === 'right'),
             share(scores, (s) => s.outcome === 'wrong'),
             share(scores, (s) => s.outcome === 'review'),
-            share(scores, (s) => s.outcome === 'failed'),
-            ((1000 * scores.reduce((sum, s) => sum + s.costUsd, 0)) / scores.length).toFixed(2),
+            share(scores, (s) => s.outcome === 'stopped'),
+            String(scored.count(model, (s) => s.sure && s.outcome === 'right')),
+            String(scored.count(model, (s) => s.sure && s.outcome === 'wrong')),
+            scored.usdPerDay(model).toFixed(2),
             (median(scores.map((s) => s.ms)) / 1000).toFixed(1),
-            model === models[0] ? '' : `${gained} / ${lost}`,
+            isToday ? 'today' : `${pair.only} / ${pair.onlyOther}`,
+            isToday ? '' : pair.chance.toFixed(3),
+            isToday ? '' : `${unaided.only} / ${unaided.onlyOther}`,
           ]
         }),
       ]),
     )
-    lines.push('', 'both (account, VAT)')
+    lines.push('', 'all right (account, VAT case, VAT rate)')
     lines.push(
       ...columns([
         ['rows', 'n', ...models],
@@ -700,9 +951,9 @@ export function report(run: Run, models: readonly string[], sampleCounts: readon
             name,
             String(part.length),
             ...models.map((model) => {
-              const scores = of(model, part)
+              const scores = scored.of(model, part)
               if (scores.length === 0) return '-'
-              return `${share(scores, (s) => s.outcome === 'right')} (${share(scores, (s) => s.account)}, ${share(scores, (s) => s.vat)})`
+              return `${share(scores, (s) => s.outcome === 'right')} (${[share(scores, (s) => s.account), share(scores, (s) => s.vatCase), share(scores, (s) => s.vatRate)].join(', ')})`
             }),
           ]
         }),
@@ -711,14 +962,14 @@ export function report(run: Run, models: readonly string[], sampleCounts: readon
     const withoutVat = rows.filter((r) => r.booked === 'none')
     if (withoutVat.length > 0) {
       const answers = models.map((model) => {
-        const scores = of(model, withoutVat)
+        const scores = scored.of(model, withoutVat)
         return `${model} ${scores.filter((s) => s.vatAnswer === 'abroad').length} abroad, ${scores.filter((s) => s.vatAnswer === 'none').length} none`
       })
       lines.push(`Booked without VAT (${withoutVat.length}), answered: ${answers.join('; ')}`)
     }
   }
   const failures = new Map<string, number>()
-  for (const row of rows) {
+  for (const row of run.rows) {
     for (const [model, codes] of row.failures) for (const code of codes) failures.set(`${model}: ${code}`, (failures.get(`${model}: ${code}`) ?? 0) + 1)
   }
   if (failures.size > 0) lines.push('', 'Calls without an answer:', ...[...failures].map(([what, count]) => `  ${what} (${count})`))

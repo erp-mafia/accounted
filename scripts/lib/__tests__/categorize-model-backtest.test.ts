@@ -7,16 +7,21 @@ import { LEGAL_PROVIDER } from '@/lib/legal/documents'
 import type { LoggedSuggestion } from '@/lib/suggestion-log/classify'
 import {
   answeredVatCase,
+  answeredVatRate,
   bookedVatCase,
+  bookedVatRate,
   Budget,
   callCeilingUsd,
   callEstimateUsd,
+  chanceOf,
   costUsd,
   draw,
   estimateRow,
   failureCode,
+  merchantsNeeded,
   MODELS,
   ownCompanyId,
+  plannedHeader,
   questionFor,
   readOnlyFetch,
   report,
@@ -25,12 +30,16 @@ import {
   slateBeforeBooking,
   testRows,
   vatCaseIsRight,
+  whatRowsCanShow,
   type Asker,
   type BankRow,
   type BookedLine,
   type Books,
   type Entry,
   type LoggedDecision,
+  type Run,
+  type Score,
+  type ScoredRow,
   type TestRow,
 } from '../categorize-model-backtest'
 
@@ -150,6 +159,30 @@ describe('the VAT case the books hold', () => {
   })
 })
 
+describe('the VAT rate', () => {
+  const withMoms = (net: number, moms: number) => [debit('5810', net), debit('2641', moms), credit('1930', net + moms)]
+
+  it('is read off the booked lines, and is not guessed where they state none', () => {
+    expect(bookedVatRate(withMoms(100, 25), 'domestic', '5810')).toBe(0.25)
+    expect(bookedVatRate(withMoms(1000, 120), 'domestic', '5810')).toBe(0.12)
+    expect(bookedVatRate(withMoms(1000, 60), 'domestic', '5810')).toBe(0.06)
+    // Two rates on one receipt, or moms deducted in part.
+    expect(bookedVatRate(withMoms(1000, 180), 'domestic', '5810')).toBeNull()
+    expect(bookedVatRate([debit('6570', 45), credit('1930', 45)], 'none', '6570')).toBe(0)
+    const reverseCharge = (output: string) => [debit('5420', 1000), debit('4535', 1000), credit('4598', 1000), debit('2645', 120), credit(output, 120), credit('1930', 1000)]
+    expect(bookedVatRate(reverseCharge('2614'), 'reverse_charge_eu', '5420')).toBe(0.25)
+    expect(bookedVatRate(reverseCharge('2624'), 'reverse_charge_eu', '5420')).toBe(0.12)
+  })
+
+  it('is what the answer would book', () => {
+    expect(answeredVatRate('domestic', { account: '5831', vatTreatment: 'reduced_12' })).toBe(0.12)
+    expect(answeredVatRate('reverse_charge_non_eu', { account: '5420', vatTreatment: 'reverse_charge' })).toBe(0.25)
+    expect(answeredVatRate('reverse_charge_eu', { account: '4536', vatTreatment: 'reverse_charge' })).toBe(0.12)
+    expect(answeredVatRate('abroad', { account: '5831', vatTreatment: 'exempt' })).toBe(0)
+    expect(answeredVatRate('unknown', { account: '5010', vatTreatment: null })).toBeNull()
+  })
+})
+
 describe('the candidates from before the booking', () => {
   const read = { candidates: [CAND], updated_at: '2026-11-10T09:00:00.000Z' }
 
@@ -203,7 +236,7 @@ const books = (over: Partial<Books> = {}): Books => ({
 describe('the rows', () => {
   it('scores a purchase booked from the bank line against its account and VAT', () => {
     const { rows, leftOut } = testRows([ROW], books())
-    expect(rows).toMatchObject([{ account: '5420', vat: 'domestic', slate: { source: 'log' } }])
+    expect(rows).toMatchObject([{ account: '5420', vat: 'domestic', rate: 0.25, slate: { source: 'log' } }])
     expect(leftOut.size).toBe(0)
   })
 
@@ -228,15 +261,17 @@ describe('the rows', () => {
       ['draft', { ...ENTRY, id: 'draft', status: 'draft' }],
       ['split', { ...ENTRY, id: 'split' }],
       ['odd', { ...ENTRY, id: 'odd' }],
+      ['mixed', { ...ENTRY, id: 'mixed' }],
       ['e1', ENTRY],
     ])
     const linesByEntry = new Map([
       ['split', [debit('5420', 50), debit('6110', 50), credit('1930', 100)]],
       ['odd', [debit('5420', 100), debit('2645', 25), credit('2614', 25), credit('1930', 100)]],
+      ['mixed', [debit('4010', 1000), debit('2641', 180), credit('1930', 1180)]],
       ['e1', [debit('5420', 100), credit('1930', 100)]],
     ])
     const { rows, leftOut } = testRows(
-      ['paid', 'draft', 'split', 'odd', 'e1'].map((id) => ({ ...ROW, id, journal_entry_id: id })),
+      ['paid', 'draft', 'split', 'odd', 'mixed', 'e1'].map((id) => ({ ...ROW, id, journal_entry_id: id })),
       books({ entries, linesByEntry, decisions: new Map() }),
     )
     expect(rows).toEqual([])
@@ -244,8 +279,16 @@ describe('the rows', () => {
       ['not a purchase booked from the bank line', 2],
       ['booked on several accounts', 1],
       ['a VAT case the assistant has no answer for', 1],
+      ['the booked lines do not state one VAT rate', 1],
       ['no candidates recorded before the booking', 1],
     ])
+  })
+
+  it('gives one key to a merchant however the bank wrote it, and its own to a row that names no one', () => {
+    const named = (id: string, merchant_name: string | null) => ({ ...ROW, id, merchant_name, description: null, original_description: null })
+    const rows = [named('a', 'Exempelbutiken AB'), named('b', 'EXEMPELBUTIKEN'), named('c', null), named('d', null)]
+    const tests = testRows(rows, books({ decisions: new Map(rows.map((r) => [r.id, [decision()]])) })).rows
+    expect(new Set(tests.map((t) => t.merchant)).size).toBe(3)
   })
 
   it('asks about the bank\'s own text when a person rewrote the title', () => {
@@ -312,10 +355,10 @@ describe('asking', () => {
       const budget = new Budget(20)
       const [sample] = (await draw('claude-sonnet-5', { generateStructured: async () => { throw err } }, question(), 1, budget, 'low'))!
       expect(sample.result).toBeNull()
-      return { code: sample.failure, spent: budget.spent }
+      return { code: sample.failure, unreached: sample.unreached, spent: budget.spent }
     }
-    expect(await spend(new StructuredAnswerError('x', 'm', usage, 'refusal'))).toEqual({ code: 'stopped: refusal', spent: costUsd('claude-sonnet-5', usage) })
-    expect(await spend(Object.assign(new Error('secret text'), { status: 400 }))).toEqual({ code: 'HTTP 400', spent: 0 })
+    expect(await spend(new StructuredAnswerError('x', 'm', usage, 'refusal'))).toEqual({ code: 'stopped: refusal', unreached: false, spent: costUsd('claude-sonnet-5', usage) })
+    expect(await spend(Object.assign(new Error('secret text'), { status: 429 }))).toEqual({ code: 'HTTP 429', unreached: true, spent: 0 })
     const lost = await spend(new TypeError('secret text'))
     expect(lost.code).toBe('TypeError')
     expect(lost.spent).toBeGreaterThan(0.01)
@@ -328,27 +371,77 @@ describe('asking', () => {
     let clock = 0
     const asker: Asker = { generateStructured: async () => answer(order[next++]) }
     const draws = (await draw('claude-sonnet-5', asker, question(), 3, new Budget(20), 'low', () => (clock += 1000)))!
-    const truth = { account: '5410', vat: 'domestic' as const }
+    const truth = { account: '5410', vat: 'domestic' as const, rate: 0.25 }
     const one = await scoreDraws(draws, 1, question(), truth)
     const three = await scoreDraws(draws, 3, question(), truth)
     expect(one.outcome).toBe('wrong')
-    expect(three).toMatchObject({ outcome: 'right', account: true, vat: true, vatAnswer: 'domestic' })
+    expect(three).toMatchObject({ outcome: 'right', account: true, vatCase: true, vatRate: true, vatAnswer: 'domestic' })
     expect(three.costUsd).toBeCloseTo(3 * one.costUsd)
     expect(three.ms).toBe(Math.max(...draws.map((d) => d.ms)))
     expect(next).toBe(3)
   })
 
-  it('tells a right account with the wrong VAT, an answer for review and a failed sample apart', async () => {
-    const score = async (asker: Asker, samples = 1) => scoreDraws((await draw('claude-sonnet-5', asker, question(), samples, new Budget(20), 'low'))!, samples, question(), { account: '5410', vat: 'domestic' })
-    expect(await score(always('cand:0', 'omvand_utanfor_eu'))).toMatchObject({ account: true, vat: false, outcome: 'wrong', vatAnswer: 'reverse_charge_non_eu' })
-    expect(await score(always('needs_review'))).toMatchObject({ account: false, vat: false, outcome: 'review' })
+  const scoreOf = async (asker: Asker, samples = 1, over: Partial<SelectAccountInput> = {}, rate = 0.25) =>
+    scoreDraws((await draw('claude-sonnet-5', asker, question(over), samples, new Budget(20), 'low'))!, samples, question(over), { account: '5410', vat: 'domestic', rate })
+
+  it('tells the wrong VAT case, the wrong rate and an answer for review apart', async () => {
+    expect(await scoreOf(always('cand:0', 'omvand_utanfor_eu'))).toMatchObject({ account: true, vatCase: false, vatRate: false, outcome: 'wrong', vatAnswer: 'reverse_charge_non_eu' })
+    expect(await scoreOf(always('cand:0'), 1, {}, 0.12)).toMatchObject({ account: true, vatCase: true, vatRate: false, outcome: 'wrong' })
+    expect(await scoreOf(always('needs_review'))).toMatchObject({ account: false, vatCase: false, outcome: 'review', sure: false })
+  })
+
+  it('tells a model that stopped from a service that gave no answer', async () => {
+    const failing = (err: Error): Asker => {
+      let n = 0
+      return { generateStructured: async () => { if (n++ === 1) throw err; return answer('cand:0') } }
+    }
+    const usage = { inputTokens: 1, outputTokens: 1, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 }
+    expect(await scoreOf(failing(new StructuredAnswerError('x', 'm', usage, 'refusal')), 2)).toMatchObject({ outcome: 'stopped' })
+    expect(await scoreOf(failing(Object.assign(new Error('x'), { status: 429 })), 2)).toMatchObject({ outcome: 'unreached' })
+  })
+
+  it('calls an answer sure where the row\'s one click would book it: a document, a candidate behind it, and samples that agree', async () => {
+    const document = { underlag: 'Kvitto: Exempelbutiken, totalt 125 SEK.' }
+    expect((await scoreOf(always('cand:0'), 2, document)).sure).toBe(true)
+    expect((await scoreOf(always('cand:0'), 2)).sure).toBe(false)
+    const order = ['cand:0', 'cat:expense_software']
     let n = 0
-    expect(await score({ generateStructured: async () => { if (n++ === 1) throw new Error('x'); return answer('cand:0') } }, 2)).toMatchObject({ outcome: 'failed' })
+    const split = await scoreOf({ generateStructured: async () => answer(order[n++]) }, 2, document)
+    expect(split).toMatchObject({ outcome: 'right', sure: false })
+  })
+})
+
+describe('how large a difference must be', () => {
+  const merchants = (only: number, onlyOther: number) => [...Array<number>(only).fill(1), ...Array<number>(onlyOther).fill(-1), 0, 0]
+
+  it('is the sign test when every merchant is seen once', () => {
+    expect(chanceOf(merchants(9, 1))).toBeCloseTo(0.0215, 4)
+    expect(chanceOf(merchants(15, 5))).toBeCloseTo(0.0414, 4)
+    expect(chanceOf(merchants(21, 9))).toBeCloseTo(0.0428, 4)
+    expect(chanceOf(merchants(16, 4))).toBeLessThan(0.05 / 3)
+    expect(chanceOf(merchants(5, 5))).toBeCloseTo(1)
+    expect(chanceOf([])).toBe(1)
+  })
+
+  it('counts ten rows from one merchant as one decision', () => {
+    expect(chanceOf([10])).toBe(1)
+    expect(chanceOf([10, 1, 1, 1])).toBeGreaterThan(0.1)
+  })
+
+  it('says what the rows can show and how many more a 10-point difference needs', () => {
+    expect(merchantsNeeded(0.1, 0.2)).toBe(207)
+    expect(merchantsNeeded(0.2, 0.2)).toBeLessThan(merchantsNeeded(0.1, 0.2))
+    const few = whatRowsCanShow(100, 50)
+    expect(few.enough).toBe(false)
+    expect(few.text).toMatch(/^100 rows from 50 different merchants .*about 207 merchants are needed, roughly 314 more rows like these\.$/)
+    expect(whatRowsCanShow(400, 210)).toMatchObject({ enough: true })
+    expect(whatRowsCanShow(3, 3).text).toContain('too few to show any difference')
+    expect(whatRowsCanShow(0, 0).text).toBe('There is no row to ask about.')
   })
 })
 
 describe('a run', () => {
-  const tests: TestRow[] = testRows(['a', 'b', 'c'].map((id) => ({ ...ROW, id, merchant_name: `Butik ${id}` })), books({ decisions: new Map(['a', 'b', 'c'].map((id) => [id, [decision()]])) })).rows
+  const tests: TestRow[] = testRows(['Alfa Handel', 'Beta Bygg', 'Gamma Foto'].map((name) => ({ ...ROW, id: name, merchant_name: name })), books({ decisions: new Map(['Alfa Handel', 'Beta Bygg', 'Gamma Foto'].map((id) => [id, [decision()]])) })).rows
   const questionOf = async (test: TestRow) => questionFor(test, '', { entityType: 'aktiebolag', vatRegistered: true })
   const askersWith = (over: Record<string, Asker> = {}) => new Map(MODELS.map((m) => [m, over[m] ?? always('cand:0')]))
 
@@ -356,11 +449,10 @@ describe('a run', () => {
     const run = await runModels({ askers: askersWith({ 'claude-haiku-5-5': always('needs_review') }), rows: tests, questionOf, sampleCounts: [1, 2], budget: new Budget(20), effort: 'low' })
     expect(run).toMatchObject({ stopped: null, rows: [{ hasCandidate: true, hasDocument: false, reachable: true, booked: 'domestic' }, {}, {}] })
     const text = report(run, MODELS, [1, 2]).join('\n')
-    expect(text).toMatch(/^3 rows/)
-    expect(text).toMatch(/claude-sonnet-5 +100% +100% +100% +0% +0% +0%/)
-    expect(text).toMatch(/claude-haiku-5-5 +0% +0% +0% +0% +100% +0% .* 0 \/ 3/)
-    expect(text).toContain('2 samples per row')
-    for (const leak of ['Butik', 'KORTKÖP', 'Kortköp', '5420', '125']) expect(text).not.toContain(leak)
+    expect(text).toMatch(/claude-sonnet-5 +100% +100% +100% +100% +0% +0% +0%/)
+    expect(text).toMatch(/claude-haiku-5-5 +0% +0% +0% +0% +0% +100% +0% .* 0 \/ 3 +0\.250/)
+    expect(text).toContain('2 samples per row, rows: 3')
+    for (const leak of ['Alfa', 'alfa', 'KORTKÖP', 'Kortköp', '5420', '125']) expect(text).not.toContain(leak)
   })
 
   it('stops before the budget is passed and drops the row it was in', async () => {
@@ -377,11 +469,12 @@ describe('a run', () => {
   it('ends when a model fails on row after row, and counts the failures by code', async () => {
     const down: Asker = { generateStructured: async () => { throw Object.assign(new Error('secret text'), { status: 503 }) } }
     const many = Array.from({ length: 8 }, () => tests[0])
-    const run = await runModels({ askers: askersWith({ 'claude-opus-5-5': down }), rows: many, questionOf, sampleCounts: [1], budget: new Budget(20), effort: 'low' })
+    const run = await runModels({ askers: askersWith({ 'claude-opus-5-5': down }), rows: many, questionOf, sampleCounts: [1, 2], budget: new Budget(20), effort: 'low' })
     expect(run.stopped).toBe('failures')
     expect(run.rows).toHaveLength(5)
-    const text = report(run, MODELS, [1]).join('\n')
-    expect(text).toContain('claude-opus-5-5: HTTP 503 (5)')
+    const text = report(run, MODELS, [1, 2]).join('\n')
+    expect(text).toContain('No verdict: no row was answered by every model.')
+    expect(text).toContain('claude-opus-5-5: HTTP 503 (10)')
     expect(text).not.toContain('secret')
   })
 
@@ -390,6 +483,69 @@ describe('a run', () => {
     expect([...estimate.keys()]).toEqual(MODELS)
     expect(estimate.get('claude-opus-5-5')!).toBeGreaterThan(estimate.get('claude-sonnet-5')!)
     expect(estimate.get('claude-haiku-5-5')!).toBeLessThan(0.01)
-    expect(report({ rows: [], spentUsd: 0, stopped: 'budget' }, MODELS, [1])).toEqual(['No row was scored.'])
+    expect(report({ rows: [], spentUsd: 0, stopped: 'budget' }, MODELS, [1]).at(-1)).toBe('No verdict: no row was scored.')
+  })
+})
+
+describe('the answer in words', () => {
+  const [TODAY, SONNET, OPUS, HAIKU] = MODELS
+  const score = (right: boolean, over: Partial<Score> = {}): Score => ({ account: right, vatCase: right, vatRate: right, outcome: right ? 'right' : 'wrong', sure: false, vatAnswer: 'domestic', costUsd: 0.01, ms: 1000, ...over })
+  /** A row every model is wrong on, the ones named in `right` aside. */
+  const scoredRow = (merchant: string, right: string[], over: Partial<ScoredRow> = {}, scores: Record<string, Score> = {}): ScoredRow => ({
+    merchant, hasDocument: true, hasCandidate: true, suggestionShown: false, reachable: true, booked: 'domestic', failures: new Map(),
+    scores: new Map([1, 2, 3].map((n) => [n, new Map(MODELS.map((m) => [m, scores[m] ?? score(right.includes(m))]))])),
+    ...over,
+  })
+  const rowsOf = (count: number, name: string, right: string[], over: Partial<ScoredRow> = {}) => Array.from({ length: count }, (_, i) => scoredRow(`${name}${i}`, right, over))
+  const runOf = (...rows: ScoredRow[][]): Run => ({ rows: rows.flat(), spentUsd: 1, stopped: null })
+  const header = (run: Run) => report(run, MODELS, [1, 2, 3]).slice(0, 8)
+
+  it('names the model that was right most often, when chance does not explain it', () => {
+    const lines = header(runOf(rowsOf(30, 'both', [TODAY, OPUS]), rowsOf(16, 'opus', [OPUS]), rowsOf(4, 'today', [TODAY])))
+    expect(lines[0]).toBe('Which model is right most often on the account and the VAT together?')
+    expect(lines[1]).toBe(`${OPUS}, by more than chance.`)
+    expect(lines[2]).toContain(`${OPUS}, on 46 of 50 rows (92%). Today's model, ${TODAY}: 34 of 50 rows (68%).`)
+    expect(lines[3]).toContain(`Only ${OPUS} was right on 16 rows, only ${TODAY} on 4.`)
+    expect(lines[3]).toContain('(p 0.012; it must be under 0.017 to count, since 3 models are tried)')
+    expect(lines[5]).toContain(`400 rows a day, 2 samples each: ${TODAY} $4.00, ${SONNET} $4.00, ${OPUS} $4.00, ${HAIKU} $4.00 a day`)
+  })
+
+  it('gives no verdict on too few rows, and says how many more are needed', () => {
+    const lines = header(runOf(rowsOf(30, 'both', [TODAY, OPUS]), rowsOf(9, 'opus', [OPUS]), rowsOf(1, 'today', [TODAY])))
+    expect(lines[1]).toBe('No verdict: too few rows to tell the difference from chance.')
+    expect(lines[4]).toMatch(/^40 rows from 40 different merchants .* roughly \d+ more rows like these\.$/)
+  })
+
+  it('calls it no clear winner when enough rows still show no difference', () => {
+    expect(header(runOf(rowsOf(250, 'both', [TODAY, SONNET, OPUS])))[1]).toMatch(/^No clear winner/)
+  })
+
+  it('says when today\'s model wins with its own suggestion on the rows, and counts the rows without one', () => {
+    const lines = header(runOf(rowsOf(20, 'shown', [TODAY], { suggestionShown: true }), rowsOf(3, 'bare', [OPUS]), rowsOf(2, 'plain', [TODAY])))
+    expect(lines[1]).toBe(`Today's model, ${TODAY}, by more than chance, but it had an edge (below).`)
+    expect(lines[7]).toContain(`on 20 of the rows`)
+    expect(lines[7]).toContain(`On the other 5, only ${OPUS} was right on 3 and only ${TODAY} on 2.`)
+  })
+
+  it('counts an answer that was wrong while shown as sure', () => {
+    const sureWrong = scoredRow('a', [], {}, { [TODAY]: score(false, { sure: true }), [OPUS]: score(true, { sure: true }) })
+    expect(header(runOf([sureWrong], rowsOf(3, 'b', MODELS.slice())))[6]).toContain(`${TODAY} 1 of 1, ${SONNET} 0 of 0, ${OPUS} 0 of 1, ${HAIKU} 0 of 0.`)
+  })
+
+  it('leaves a row out for every model when one could not be reached, and keeps one a model refused', () => {
+    const throttled = scoredRow('a', [TODAY], {}, { [OPUS]: score(false, { outcome: 'unreached' }) })
+    const refused = scoredRow('b', [TODAY], {}, { [OPUS]: score(false, { outcome: 'stopped' }) })
+    const text = report(runOf([throttled, refused]), MODELS, [2]).join('\n')
+    expect(text).toContain('2 samples per row, rows: 1')
+    expect(text).toMatch(/Rows left out for every model, .*: 1\./)
+    expect(text).toContain(`Only ${SONNET} was right on 0 rows, only ${TODAY} on 1.`)
+  })
+
+  it('tells a dry run what its rows can show before anything is paid', () => {
+    expect(plannedHeader(['a', 'a', 'b'].map((merchant) => ({ merchant })))).toEqual([
+      'Which model is right most often on the account and the VAT together?',
+      'Not answered: no model was called.',
+      expect.stringMatching(/^3 rows from 2 different merchants/),
+    ])
   })
 })

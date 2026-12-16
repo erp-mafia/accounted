@@ -185,8 +185,8 @@ export interface GenerateStructuredRequest {
      * then stay inside the structured-outputs subset (additionalProperties
      * false on every object, no minimum/maximum or length constraints), or
      * the request is refused. The OpenAI-compatible service ignores it and
-     * follows AI_STRICT_JSON. A model that refuses a forced tool (Sonnet 5.5,
-     * Opus 5.5) is always asked for JSON that follows the schema.
+     * follows AI_STRICT_JSON. A model that refuses a forced tool
+     * (Sonnet 5.5, Opus 5.5) is always asked for JSON that follows the schema.
      */
     strict?: boolean
   }

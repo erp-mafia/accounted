@@ -18,7 +18,8 @@
  *   BACKTEST_OWN_COMPANY_ID=<uuid> npx tsx --conditions react-server scripts/backtest-categorize-models.ts
  *
  * Options: --budget 20 (dollars; checked before every call, a call that could
- * pass it is not made), --rows 100 (newest first), --effort low|medium|high
+ * pass it is not made; an answer lost on the way and asked for again can still
+ * add a few cents), --rows 100 (newest first), --effort low|medium|high
  * (Sonnet 5.5 and Opus 5.5; default low), --env-file .env.local.
  *
  * The environment (or the env file) needs NEXT_PUBLIC_SUPABASE_URL,
@@ -31,11 +32,13 @@
  * scripts/lib/categorize-model-backtest.ts). A row nothing recorded them for
  * is left out and counted.
  *
- * Reading the result: whoever booked a row may have had the current model's
- * suggestion in front of them, which favours that model. The report therefore
- * splits the rows by whether a suggestion was shown. Samples are scored on the
- * same draws: 1, 2 (what the background read takes) and 3 (what a read asked
- * for in the review takes).
+ * Reading the result: the first lines answer in words, and give no verdict when
+ * the rows are too few for one. "All right" is the account, the VAT case and the
+ * VAT rate; the rate follows the account or category a model chooses. Whoever
+ * booked a row may have had the current model's suggestion in front of them,
+ * which favours that model, so the report also counts the rows where none was
+ * shown. Samples are scored on the same draws: 1, 2 (what the background read
+ * takes) and 3 (what a read asked for in the review takes).
  */
 import { config } from 'dotenv'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -89,7 +92,8 @@ async function main() {
 
   const { rows, questionOf, leftOut, purchases } = await loadRows(supabase, companyId)
   const chosen = rows.slice(0, maxRows)
-  console.log(`${purchases} booked purchases on the bank; ${rows.length} can be scored, the ${chosen.length} newest are used.`)
+  if (dryRun) console.log(`${backtest.plannedHeader(chosen).join('\n')}\n`)
+  console.log(`${purchases} booked purchases on the bank; ${rows.length} can be scored, the ${chosen.length} newest are used${rows.length > chosen.length ? ' (--rows takes more)' : ''}.`)
   for (const [why, count] of leftOut) console.log(`  left out, ${why}: ${count}`)
   if (chosen.length === 0) return
 
@@ -110,10 +114,7 @@ async function main() {
       `candidates from the stored read on ${shape.fromRead}, from the decision log on ${chosen.length - shape.fromRead}.`,
   )
   console.log(`Estimated price: $${total.toFixed(2)} (${[...estimate].map(([model, usd]) => `${model} $${usd.toFixed(2)}`).join(', ')}). Stop at $${budgetUsd.toFixed(2)}.`)
-  if (dryRun) {
-    console.log('Dry run: no model was called.')
-    return
-  }
+  if (dryRun) return
 
   const { readAiConfig } = await import('../src/lib/ai/config')
   const { withCallLimit } = await import('../src/lib/ai/call-limit')

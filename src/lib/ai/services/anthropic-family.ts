@@ -197,15 +197,16 @@ export function buildAnthropicDocumentContent(
   ]
 }
 
-// Claude Sonnet 5.5 and Opus 5.5 answer a forced tool_choice, and thinking
-// switched off with {type: 'disabled'}, with a 400. They get the same question
-// as structured outputs instead. A bare id, a Bedrock profile id, either way.
-const NO_FORCED_TOOL = /claude-(?:sonnet|opus)-5-5(?!\d)/
+// Claude Sonnet 5.5, Opus 5.5, and Fable and Mythos from 5.1 answer a forced
+// tool_choice, and thinking switched off with {type: 'disabled'}, with a 400.
+// They get the same question as structured outputs instead. A bare id, a
+// Bedrock profile id, either way.
+const NO_FORCED_TOOL = /claude-(?:(?:sonnet|opus)-5-5|(?:fable|mythos)-5-[12])(?!\d)/
 const TAKES_BETWEEN_TOOLS = /claude-sonnet-5-5(?!\d)/
 
 /**
  * Room for thinking on top of the caller's maxTokens, on a model that always
- * thinks (Opus 5.5). Thinking counts toward max_tokens, and a caller's number
+ * thinks (all of those but Sonnet 5.5). Thinking counts toward max_tokens, and a caller's number
  * is the size of the answer: 700 for an account choice would be spent before
  * the answer began. Only what is used is billed.
  */
@@ -253,8 +254,8 @@ function compilableSchema(schema: Record<string, unknown>): Record<string, unkno
  * as output_config.format, so the answer is JSON text that follows it.
  *
  * Sonnet 5.5 is asked with 'between_tools', its way of turning thinking off,
- * so the caller's maxTokens stays the size of the answer. Opus 5.5 always
- * thinks: effort limits how much, and it gets room for it. Effort is 'low'
+ * so the caller's maxTokens stays the size of the answer. The others always
+ * think: effort limits how much, and they get room for it. Effort is 'low'
  * unless the caller says otherwise.
  */
 function jsonOutputParams(model: string, req: GenerateStructuredRequest): MessageCreateParams {
