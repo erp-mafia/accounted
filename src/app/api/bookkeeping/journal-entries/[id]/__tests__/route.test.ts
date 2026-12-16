@@ -82,6 +82,29 @@ describe('DELETE /api/bookkeeping/journal-entries/[id]', () => {
       createMockRouteParams({ id: 'je-1' }),
     )
 
+  const runExpecting = (status: string) =>
+    DELETE(
+      createMockRequest(`/api/bookkeeping/journal-entries/je-1?expected_status=${status}`, { method: 'DELETE' }),
+      createMockRouteParams({ id: 'je-1' }),
+    )
+
+  it('refuses when the voucher is no longer in the status the delete was confirmed for', async () => {
+    // A page showing a stale draft (posted meanwhile, its refresh failed) asks to delete a draft.
+    enqueue({ data: { id: 'je-1', status: 'posted', source_type: 'manual', source_id: null } })
+    const response = await runExpecting('draft')
+    expect(response.status).toBe(409)
+    expect((await response.json()).error).toMatchObject({ code: 'JOURNAL_ENTRY_STATUS_CHANGED' })
+    expect(mockSupabase.rpc).not.toHaveBeenCalledWith('delete_last_voucher', expect.anything())
+  })
+
+  it('deletes when the confirmed status still holds', async () => {
+    enqueue({ data: { id: 'je-1', status: 'draft', source_type: 'manual', source_id: null } })
+    enqueue({ data: [] })
+    enqueue({ data: { deleted: true, was_draft: true } })
+    const { status } = await parseJsonResponse(await runExpecting('draft'))
+    expect(status).toBe(200)
+  })
+
   it('re-anchors the documents the deleted voucher orphaned', async () => {
     // delete_last_voucher has to clear journal_entry_id on every attached
     // document (the FK is ON DELETE RESTRICT). A supplier invoice's retained

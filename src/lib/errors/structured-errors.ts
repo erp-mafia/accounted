@@ -531,6 +531,12 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
     message_en: 'A draft has no voucher number yet. Post it, then the entry can be downloaded as a PDF.',
     retryable: false,
   },
+  JOURNAL_ENTRY_STATUS_CHANGED: {
+    httpStatus: 409,
+    message_sv: 'Verifikationen har ändrats sedan du öppnade den (ett utkast kan ha bokförts). Inget raderades. Sidan läses in på nytt.',
+    message_en: 'The entry changed after you opened it (a draft may have been posted). Nothing was deleted. The page reloads it.',
+    retryable: false,
+  },
   CANNOT_REVERSE_NON_POSTED: {
     httpStatus: 400,
     message_sv: 'Endast bokförda verifikationer kan stornas.',
