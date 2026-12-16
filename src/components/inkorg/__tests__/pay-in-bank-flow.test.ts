@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { runPayInBank, type PayInBankStep } from '../pay-in-bank-flow'
+import { runPayInBank, type PayInBankDeps, type PayInBankStep } from '../pay-in-bank-flow'
 
 const ID = 'si-1'
 const invoice = { supplier_invoice_number: 'F-1', payment_reference: null, payee_bankgiro: '5050-1055', status: 'registered', total: 645, remaining_amount: 645, currency: 'SEK', due_date: '2099-01-20', supplier: { name: 'Exempel AB' } }
@@ -10,8 +10,10 @@ function deps(stage: { batch: unknown; payment_order: unknown } | undefined, ove
     [`/api/supplier-invoices/${ID}/payee`]: { hold: null },
     [`/api/supplier-invoices/lifecycle?ids=${ID}`]: { stages: stage ? { [ID]: stage } : {} },
   }
+  // vi.fn cannot carry readJson's generic signature, so the mock is typed as the dependency it stands in for.
+  const readJson = vi.fn(async (url: string) => reads[url])
   return {
-    readJson: vi.fn(async <T,>(url: string) => reads[url] as T),
+    readJson: readJson as unknown as PayInBankDeps['readJson'],
     setTick: vi.fn(over.setTick ?? (async () => true)),
     closed: over.closed ?? (() => false),
   }
