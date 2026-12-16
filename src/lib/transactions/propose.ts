@@ -482,7 +482,7 @@ export async function proposeForTransactions(
   // company's own already books it.
   for (const tx of transactions) {
     const memory = memoryAccounts.get(tx.id)
-    if (memory) proposals[tx.id] = leadWithMemory(proposals[tx.id] ?? [], memory, () => memoryProposal(tx, memory, entityType))
+    if (memory) proposals[tx.id] = leadWithMemory(proposals[tx.id] ?? [], memory, () => memoryProposal(tx, memory, entityType, vatRegistered))
   }
 
   // Money a clearing proposal knows, on either row, is no transfer.

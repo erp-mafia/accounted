@@ -18,6 +18,8 @@ import { clearingLedger, invoicePairLedger } from '@/lib/bookkeeping/invoice-cle
 import type { InvoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
 import { ruleReviewFlags } from './direct-booking'
 import { isNotVatRegistered, type VatRegistration } from '@/lib/bookkeeping/vat-registration'
+import { getVatRate, inputVatAtShare } from '@/lib/bookkeeping/vat-entries'
+import { grossVat } from '@/lib/bookkeeping/gross-split'
 import type {
   Transaction,
   TransactionCategory,
@@ -505,10 +507,14 @@ export function buildCounterpartySuggestion(
   if (opts.amount !== undefined && invoiceLedger) {
     return invoicePaymentProposal(template, invoiceLedger, confidence, opts.amount)
   }
-  const shared = opts.amount !== undefined && opts.amount < 0 && !opts.directionMismatch
-    ? sharedVatTemplate(template, opts.entityType, opts.vatRegistered)
+  const amount = opts.amount
+  const shared = amount !== undefined ? sharedVatTemplate(template, opts.entityType, opts.vatRegistered) : undefined
+  // A refund of such a hire: on its account, taking back the share it deducted.
+  const refund = shared && amount !== undefined && amount > 0
+    ? refundAtShare(unknownVatProposal(template, confidence, amount, opts.entityType, opts.directionMismatch), amount, opts.entityType, opts.vatRegistered)
     : undefined
-  if (shared) {
+  if (refund) return refund
+  if (shared && amount !== undefined && amount < 0 && !opts.directionMismatch) {
     // Still a counterpart whose moms the underlag states: reviewed every time
     // (vat_unknown), never booked with one click, and the assistant and an
     // agent read its moms as unknown. Only the booking it opens on is the
@@ -589,11 +595,42 @@ function sharedVatTemplate(
   if (pattern.filter((l) => l.type === 'business').length > 1 || pattern.some((l) => l.type === 'tax')) return undefined
   const moms = learnedMoms(template)
   if (moms === 'none' || moms === 'reverse_charge') return undefined
-  const account = slateAccount(counterpartyProposal(template, 1))
-  const shared = templatesForAccount(account, 'expense', entityType).find(
+  const shared = partVatTemplateForAccount(slateAccount(counterpartyProposal(template, 1)), entityType)
+  return shared && moms !== shared.vat_treatment ? shared : undefined
+}
+
+/** The catalog template that books this cost account at part of its moms (input_vat_share below 1), if one does. */
+function partVatTemplateForAccount(account: string, entityType: EntityType | undefined): BookingTemplate | undefined {
+  return templatesForAccount(account, 'expense', entityType).find(
     (t) => t.input_vat_share !== undefined && t.input_vat_share < 1,
   )
-  return shared && moms !== shared.vat_treatment ? shared : undefined
+}
+
+/**
+ * A refund (money in) proposed on a cost account that a catalog template
+ * books at part of its moms (input_vat_share: half on leasing or hiring a
+ * personbil), taking back that share of the moms instead of all of it: a
+ * credit reduces the deduction by the part of the moms deducted that falls on
+ * it (ML 2023:200 7 kap. 48 §), and the hire deducted the share (13 kap.
+ * 22 §). The share rides as the booking's vat_amount in the row's currency,
+ * as an agent's arguments carry it (categorizeArgsFor). The person's own pick
+ * of account or moms drops it and books what they pick: all of it for a car
+ * hired out again or a taxi. Undefined when none applies: money out, another
+ * account, a company that is not VAT-registered or whose registration could
+ * not be read, or a share that rounds to no öre.
+ */
+export function refundAtShare(
+  p: BookingProposal,
+  amount: number,
+  entityType: EntityType | undefined,
+  vatRegistered: VatRegistration,
+): BookingProposal | undefined {
+  const booking = p.booking
+  if (!(amount > 0) || booking.kind !== 'account' || vatRegistered === undefined || isNotVatRegistered(vatRegistered)) return undefined
+  const template = partVatTemplateForAccount(booking.account, entityType)
+  if (!template?.vat_treatment) return undefined
+  const vat = inputVatAtShare(grossVat(amount, getVatRate(template.vat_treatment)), template.input_vat_share)
+  return vat > 0 ? { ...p, booking: { ...booking, vat_amount: vat } } : undefined
 }
 
 /**

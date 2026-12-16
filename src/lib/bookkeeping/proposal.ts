@@ -148,6 +148,14 @@ export type ProposalBooking =
       category: TransactionCategory
       reverse_charge_kind?: ReverseChargeKind
       /**
+       * The moms the booking books in place of the rate's, in the row's
+       * currency (the categorize body's vat_amount): a refund of a personbil
+       * hire takes back the share the hire deducted (refundAtShare in
+       * category-suggestions.ts). The person's own pick of account or moms
+       * (personsBooking) drops it.
+       */
+      vat_amount?: number
+      /**
        * A clearing proposal whose record states the whole verifikat (a
        * payout: the bank net, the provider's fees, `account` gross): the
        * booking sends it back and the proposer books those lines.
@@ -697,7 +705,8 @@ export function categorizeBodyFor(
   clearing_ref?: { proposer: string; ref: string }
 } {
   const dims = extras.dimensions && Object.keys(extras.dimensions).length > 0 ? { dimensions: extras.dimensions } : {}
-  const vatAmount = extras.vatAmount != null ? { vat_amount: extras.vatAmount } : {}
+  const statedVat = extras.vatAmount ?? (p.booking.kind === 'account' ? p.booking.vat_amount : undefined)
+  const vatAmount = statedVat != null ? { vat_amount: statedVat } : {}
   const inbox = extras.inboxItemId ? { inbox_item_id: extras.inboxItemId } : {}
   // Which suggestion the booking started from, for suggestion_log. A
   // proposal the person built themselves names none.

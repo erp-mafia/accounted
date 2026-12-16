@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import { buildCounterpartySuggestion } from '../category-suggestions'
-import { categorizeBodyFor } from '@/lib/bookkeeping/proposal'
+import { categorizeBodyFor, withAccount } from '@/lib/bookkeeping/proposal'
+import { buildMappingResultFromCategory } from '@/lib/bookkeeping/category-mapping'
 import { booksWithoutReview } from '../direct-booking'
 import { isCounterpartyTemplateId } from '@/lib/bookkeeping/counterparty-templates'
-import type { CategorizationTemplate } from '@/types'
+import type { CategorizationTemplate, Transaction } from '@/types'
 
 /**
  * The "Tidigare motparter" suggestion is the only input the review dialog has
@@ -195,5 +196,43 @@ describe('buildCounterpartySuggestion: a personbil hire learned at its deductibl
       ],
     })
     expect(buildCounterpartySuggestion(split, 0.9, row).booking.kind).not.toBe('template')
+  })
+
+  // A refund of the hire takes back the moms that was deducted, which was the
+  // half (ML 2023:200 7 kap. 48 §, 13 kap. 22 §).
+  const reversedVat = (s: ReturnType<typeof buildCounterpartySuggestion>, amount: number) => {
+    const body = categorizeBodyFor(s)
+    const tx = { amount, currency: 'SEK', amount_sek: null, exchange_rate: null, description: 'Leasing' } as unknown as Transaction
+    return buildMappingResultFromCategory(body.category!, tx, true, 'aktiebolag', body.vat_treatment, body.vat_amount, true).vat_lines
+  }
+  const refund = { ...row, amount: 1250, directionMismatch: true }
+
+  it('proposes a refund of the hire taking back the half on 2641, which the person can still change', () => {
+    const s = buildCounterpartySuggestion(lease(), 0.9, refund)
+    expect(s).toMatchObject({ booking: { kind: 'account', account: '5615' }, direction_mismatch: true, vat_unknown: true, requires_review: true })
+    expect(reversedVat(s, 1250)).toEqual([expect.objectContaining({ account_number: '2641', credit_amount: 125, debit_amount: 0 })])
+    // An odd öre rounds as the hire's half did (roundOre).
+    expect(reversedVat(buildCounterpartySuggestion(lease(), 0.9, { ...refund, amount: 1250.05 }), 1250.05))
+      .toEqual([expect.objectContaining({ account_number: '2641', credit_amount: 125.01 })])
+    expect(reversedVat(buildCounterpartySuggestion(lease({ debit_account: '5820' }), 0.9, refund), 1250))
+      .toEqual([expect.objectContaining({ account_number: '2641', credit_amount: 125 })])
+    // Learned at a lower rate from the half (12 % on 5615): mirrored at that rate it took back 133,93.
+    expect(reversedVat(buildCounterpartySuggestion(lease({ vat_treatment: 'reduced_12' }), 0.9, refund), 1250))
+      .toEqual([expect.objectContaining({ account_number: '2641', credit_amount: 125 })])
+    // The person's own pick of account or moms books what they pick: the whole, for a taxi or a car hired out.
+    const changed = withAccount(s, '5615', 'standard_25', 1250)
+    expect(categorizeBodyFor(changed)).not.toHaveProperty('vat_amount')
+    expect(reversedVat(changed, 1250)).toEqual([expect.objectContaining({ account_number: '2641', credit_amount: 250 })])
+  })
+
+  it('takes back no share where none was deducted: another account, or a registration that could not be read', () => {
+    // Learned at the whole rate (a taxi, a car hired out): the refund mirrors it whole, as before.
+    expect(buildCounterpartySuggestion(lease({ vat_treatment: 'standard_25' }), 0.9, refund)).toMatchObject({ booking: { kind: 'counterparty' }, direction_mismatch: true })
+    expect(categorizeBodyFor(buildCounterpartySuggestion(lease({ debit_account: '5010' }), 0.9, refund))).not.toHaveProperty('vat_amount')
+    expect(categorizeBodyFor(buildCounterpartySuggestion(lease(), 0.9, { ...refund, vatRegistered: undefined }))).not.toHaveProperty('vat_amount')
+    // Not VAT-registered: the counterpart replays without moms, as on money out.
+    const unregistered = buildCounterpartySuggestion(lease(), 0.9, { ...refund, vatRegistered: false })
+    expect(unregistered.booking.kind).toBe('counterparty')
+    expect(categorizeBodyFor(unregistered)).not.toHaveProperty('vat_amount')
   })
 })

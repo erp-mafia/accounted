@@ -16,7 +16,7 @@ import {
 } from '../memory-account'
 import { leadWithMemory } from '../propose'
 import { booksWithoutReview } from '../direct-booking'
-import { agentBookingFor, accountProposal, proposalFromTemplate, whyTextSv } from '@/lib/bookkeeping/proposal'
+import { agentBookingFor, accountProposal, categorizeBodyFor, proposalFromTemplate, whyTextSv } from '@/lib/bookkeeping/proposal'
 import { getTemplateById } from '@/lib/bookkeeping/booking-templates'
 import { offeredSuggestions } from '@/lib/suggestion-log/classify'
 import { candidateFromProposal } from '@/lib/agent/categorize/candidates'
@@ -179,6 +179,16 @@ describe('memoryProposal', () => {
   it('takes money in on the account\'s credit side', () => {
     const p = memoryProposal({ amount: 15000 }, { account: '1351', account_name: 'Andelar i noterade företag', fact_ids: ['f-2'] }, 'aktiebolag')
     expect([p.debit_account, p.credit_account]).toEqual(['1930', '1351'])
+  })
+
+  it('takes back the deductible half on a refund of a personbil leasing, none without VAT registration', () => {
+    const leasing = { account: '5615', account_name: 'Leasing av personbilar', fact_ids: ['f-4'] }
+    const refund = memoryProposal({ amount: 1250 }, leasing, 'aktiebolag', true)
+    expect(refund).toMatchObject({ vat_unknown: true, requires_review: true, booking: { kind: 'account', account: '5615', vat_amount: 125 } })
+    expect(categorizeBodyFor(refund)).toMatchObject({ account_override: '5615', vat_treatment: 'standard_25', vat_amount: 125 })
+    expect(categorizeBodyFor(memoryProposal({ amount: 1250 }, leasing, 'aktiebolag', false))).not.toHaveProperty('vat_amount')
+    expect(categorizeBodyFor(memoryProposal({ amount: 1250 }, leasing, 'aktiebolag'))).not.toHaveProperty('vat_amount')
+    expect(categorizeBodyFor(memoryProposal({ amount: 15000 }, { account: '1351', account_name: 'Andelar', fact_ids: ['f-2'] }, 'aktiebolag', true))).not.toHaveProperty('vat_amount')
   })
 
   it('is logged and offered to the assistant as the saved memory', () => {
