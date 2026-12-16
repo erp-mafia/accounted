@@ -10,7 +10,7 @@ import { ALL_SCOPES, type ApiKeyScope } from '@/lib/auth/scope-catalog'
 // The panel asks whether the viewer may write; the permission cell reads the same either way.
 vi.mock('@/lib/hooks/use-can-write', () => ({ useCanWrite: () => ({ canWrite: true }) }))
 
-import { McpConnectionsPanel, PermissionDetail } from '../McpConnectionsPanel'
+import { McpConnectionsPanel, PermissionDetail, scrollDetailByKey } from '../McpConnectionsPanel'
 import type { ApiKeyRow } from '../useApiKeys'
 import { grantedScopeGroups, missingScopeGroups, scopeCoverage, scopeVerb } from '../scope-labels'
 
@@ -199,5 +199,46 @@ describe('the permission cell of a connection row', () => {
     expect(rowSummary(ALL_SCOPES)).toBe(sv.settings_api_keys.all_permissions)
     expect(rowSummary(allBut('invoices:draft'))).toBe(sv.settings_api_keys.all_permissions)
     expect(rowSummary([])).toBe(sv.settings_api_keys.no_permissions)
+  })
+})
+
+describe('scrollDetailByKey', () => {
+  /** A detail 600px tall in a 200px window onto it, scrolled to `top`. */
+  const tall = (top = 0) => ({ scrollTop: top, scrollHeight: 600, clientHeight: 200 })
+
+  it('scrolls an overflowing detail a line with the arrows and a screenful with Page Up and Down', () => {
+    const detail = tall()
+    expect(scrollDetailByKey(detail, 'ArrowDown')).toBe(true)
+    expect(detail.scrollTop).toBe(40)
+    expect(scrollDetailByKey(detail, 'PageDown')).toBe(true)
+    expect(detail.scrollTop).toBe(200)
+    expect(scrollDetailByKey(detail, 'ArrowUp')).toBe(true)
+    expect(detail.scrollTop).toBe(160)
+    expect(scrollDetailByKey(detail, 'PageUp')).toBe(true)
+    expect(detail.scrollTop).toBe(0)
+  })
+
+  it('goes to either end with Home and End, and never past them', () => {
+    const detail = tall(100)
+    expect(scrollDetailByKey(detail, 'End')).toBe(true)
+    expect(detail.scrollTop).toBe(400)
+    expect(scrollDetailByKey(detail, 'ArrowDown')).toBe(true)
+    expect(detail.scrollTop).toBe(400)
+    expect(scrollDetailByKey(detail, 'Home')).toBe(true)
+    expect(detail.scrollTop).toBe(0)
+    expect(scrollDetailByKey(detail, 'ArrowUp')).toBe(true)
+    expect(detail.scrollTop).toBe(0)
+  })
+
+  it('leaves the key to the page when the detail fits, is closed, or the key is not a scrolling one', () => {
+    const fits = { scrollTop: 0, scrollHeight: 200, clientHeight: 200 }
+    expect(scrollDetailByKey(fits, 'ArrowDown')).toBe(false)
+    expect(fits.scrollTop).toBe(0)
+    expect(scrollDetailByKey(null, 'ArrowDown')).toBe(false)
+    const detail = tall(40)
+    expect(scrollDetailByKey(detail, 'Tab')).toBe(false)
+    expect(scrollDetailByKey(detail, 'Escape')).toBe(false)
+    expect(scrollDetailByKey(detail, 'Enter')).toBe(false)
+    expect(detail.scrollTop).toBe(40)
   })
 })

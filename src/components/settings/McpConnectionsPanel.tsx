@@ -1,7 +1,7 @@
 'use client'
 
 import { useLocale, useTranslations } from 'next-intl'
-import { useState, useSyncExternalStore } from 'react'
+import { useRef, useState, useSyncExternalStore } from 'react'
 import {
   ArrowUpRightIcon,
   BuildingOfficeIcon,
@@ -176,14 +176,46 @@ export function PermissionDetail({ scopes, source }: { scopes: readonly string[]
 }
 
 /**
+ * Scrolls a tooltip's overflowing detail with the keys pressed on its
+ * trigger. The focus has to stay on the trigger (Radix closes a tooltip
+ * when its trigger loses focus, and nothing inside one can take it), so
+ * without this a keyboard user could not reach the part of a long detail
+ * below the screen's edge. Arrows move a line, Page Up and Down a screenful,
+ * Home and End to either end. Returns whether the key went to the detail:
+ * a detail that fits, or any other key, leaves the key to the page.
+ * Exported for its test.
+ */
+export function scrollDetailByKey(
+  detail: Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'> | null,
+  key: string,
+): boolean {
+  if (!detail || detail.scrollHeight <= detail.clientHeight) return false
+  const line = 40
+  const page = Math.max(line, detail.clientHeight - line)
+  const end = detail.scrollHeight - detail.clientHeight
+  const to: Record<string, number> = {
+    ArrowDown: detail.scrollTop + line,
+    ArrowUp: detail.scrollTop - line,
+    PageDown: detail.scrollTop + page,
+    PageUp: detail.scrollTop - page,
+    Home: 0,
+    End: end,
+  }
+  if (!(key in to)) return false
+  detail.scrollTop = Math.min(end, Math.max(0, to[key]))
+  return true
+}
+
+/**
  * A connection row's permission count out of the catalogue's ("36/37
  * behörigheter"), with PermissionDetail in a tooltip. The count alone did
  * not say which permissions a key has, nor that new ones exist that it
  * lacks. Focusable, so the tooltip opens from the keyboard too (Radix opens
- * it on focus).
+ * it on focus), and its keys scroll a detail taller than the room below.
  */
 function PermissionSummary({ scopes, source }: { scopes: readonly string[]; source?: ApiKeyRow['source'] }) {
   const t = useTranslations('settings_api_keys')
+  const detailRef = useRef<HTMLDivElement>(null)
   const { held, total } = scopeCoverage(scopes)
   const summary =
     held === total
@@ -196,6 +228,9 @@ function PermissionSummary({ scopes, source }: { scopes: readonly string[]; sour
       <TooltipTrigger asChild>
         <span
           tabIndex={0}
+          onKeyDown={(event) => {
+            if (scrollDetailByKey(detailRef.current, event.key)) event.preventDefault()
+          }}
           // The span truncates itself (not its column), so the column does
           // not clip the focus ring.
           className="inline-block max-w-full cursor-help truncate rounded-sm align-top underline decoration-dotted decoration-foreground/25 underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -204,8 +239,9 @@ function PermissionSummary({ scopes, source }: { scopes: readonly string[]; sour
         </span>
       </TooltipTrigger>
       {/* With what a key lacks listed too, a narrow key's detail runs past a
-          short screen: it scrolls inside the room the screen has. */}
-      <TooltipContent side="bottom" align="start" className="max-h-[var(--radix-tooltip-content-available-height)] max-w-xs overflow-y-auto">
+          short screen: it scrolls inside the room the screen has, by pointer
+          or by the trigger's keys. */}
+      <TooltipContent ref={detailRef} side="bottom" align="start" className="max-h-[var(--radix-tooltip-content-available-height)] max-w-xs overflow-y-auto">
         <PermissionDetail scopes={scopes} source={source} />
       </TooltipContent>
     </Tooltip>
