@@ -229,7 +229,7 @@ export interface AffarCustomerInvoice {
 }
 
 /** Why the bundle cannot say what Att bokföra or the Inkorg would. */
-export type AffarUnknownReason = 'read_failed' | 'missing_scope' | 'rot_rut_set'
+export type AffarUnknownReason = 'read_failed' | 'missing_scope' | 'rot_rut_set' | 'inbox_off'
 
 export interface AffarState {
   /** A live verifikat books the bank row, or the document is booked (a verifikat or a supplier invoice). */
@@ -388,7 +388,9 @@ export function missingPieces(ctx: AffarContextCore): AffarMissing[] {
   ) {
     add('document')
   }
-  if (question === 'who_paid' && !ctx.transaction_id) add('bank_row')
+  // Paid with a company card no bank feed brings rows in for: booked against
+  // that account, never matched to a bank row, so no bank row is missing.
+  if (question === 'who_paid' && !ctx.transaction_id && state.inkorg?.actions[0] !== 'paid_from_account') add('bank_row')
   if (question === 'invoice_paid' || (state.supplier_invoice?.via === 'document' && state.supplier_invoice.open && !ctx.transaction_id)) {
     add('payment')
   }
@@ -406,9 +408,11 @@ export function missingPieces(ctx: AffarContextCore): AffarMissing[] {
  *   - an affär asked about by its document follows the Inkorg's decision for
  *     it, whatever its bank row says (an item matched to a booked row whose
  *     verifikat lacks this document is asked about, not done);
- *   - a bank row: done when booked; set aside when marked ignored or private;
- *     otherwise Att bokföra's door, and the Inkorg's decision where that door
- *     leads there.
+ *   - a bank row: when booked, done unless an item matched to it still has an
+ *     open Inkorg question (its document never reached the verifikat), which
+ *     is then followed; set aside when marked ignored or private; otherwise
+ *     Att bokföra's door, and the Inkorg's decision where that door leads
+ *     there.
  * Unknown, with the reason, where that decision could not be reproduced.
  */
 export function nextStep(ctx: AffarContextCore): AffarNextStep {
@@ -424,7 +428,12 @@ export function nextStep(ctx: AffarContextCore): AffarNextStep {
     return { kind: 'inkorg', inbox_item_id: inkorg.inbox_item_id, question: inkorg.question, action, other_actions: other }
   }
   if ('inbox_item_id' in ctx.anchor) return followInkorg()
-  if (state.booked) return { kind: 'done' }
+  if (state.booked) {
+    if (state.inkorg && state.inkorg.stage !== 'booked') return followInkorg()
+    // A matched item whose decision could not be made may be such a question: unknown, not done.
+    if (state.undecided.some((u) => u.part === 'inkorg')) return { kind: 'unknown', reason: reasonFor('inkorg') }
+    return { kind: 'done' }
+  }
   if (state.set_aside) return { kind: 'set_aside', reason: state.set_aside }
   const toBook = state.to_book
   if (!toBook) return { kind: 'unknown', reason: reasonFor('bank_row') }
@@ -612,6 +621,7 @@ const UNKNOWN_SV: Record<AffarUnknownReason, string> = {
   read_failed: 'något som avgör det kunde inte läsas',
   missing_scope: 'anslutningen får inte läsa det som avgör det',
   rot_rut_set: 'raden kan vara en del av Skatteverkets ROT/RUT-utbetalning',
+  inbox_off: 'Inkorgen ingår inte i företagets paket',
 }
 
 const SUGGESTION_SV: Record<ToBookSuggestion['kind'], string> = {
@@ -729,6 +739,9 @@ function evidenceLines(ctx: AffarContext, audience: AffarAudience): string[] {
   const evidence = ok(ctx.evidence)
   if (!evidence) return [UNAVAILABLE]
   const lines: string[] = []
+  if (ctx.left_out.some((l) => l.part === 'inbox')) {
+    lines.push('- Utelämnat: Inkorgens dokument och beslut, Inkorgen ingår inte i företagets paket.')
+  }
   if (evidence.bank_row) lines.push(bankRowLine(evidence.bank_row, audience))
   else lines.push('- Ingen bankrad är kopplad eller föreslagen.')
   if (evidence.documents.length === 0) lines.push('- Inget dokument.')

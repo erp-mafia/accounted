@@ -20,7 +20,8 @@
  *
  * An inbox item of a company whose package leaves the inbox out
  * (capabilitySurface hidden, as tools/list leaves out the inbox tools) is
- * refused with PACKAGE_OFF.
+ * refused with PACKAGE_OFF; for a bank row of such a company the inbox's
+ * documents and the Inkorg's decision are left out (left_out part inbox).
  */
 import { hasScope, type ApiKeyScope } from '@/lib/auth/api-keys'
 import { badArgument, codedRefusal } from '@/lib/errors/refusal'
@@ -38,9 +39,10 @@ const log = createLogger('mcp-affar-context')
 /** What the key may read, part by part; no scopes (the member's own session) reads all but the refusals. */
 export function affarReadableFor(keyScopes: readonly ApiKeyScope[] | null): AffarReadable {
   if (keyScopes === null) {
-    return { facts: true, questions: true, supplierInvoices: true, customerInvoices: true, refusals: false }
+    return { inbox: true, facts: true, questions: true, supplierInvoices: true, customerInvoices: true, refusals: false }
   }
   return {
+    inbox: true,
     facts: hasScope([...keyScopes], 'agent:read'),
     questions: hasScope([...keyScopes], 'agent:read'),
     supplierInvoices: hasScope([...keyScopes], 'suppliers:read'),
@@ -50,18 +52,22 @@ export function affarReadableFor(keyScopes: readonly ApiKeyScope[] | null): Affa
 }
 
 /**
- * PACKAGE_OFF for an inbox item of a company whose package leaves the inbox
- * out, or null. A failed read refuses nothing, as tools/list hides nothing
- * then.
+ * Whether the company's package leaves the inbox out, as tools/list reads it
+ * (capabilitySurface hidden). A failed read hides nothing, as tools/list
+ * hides nothing then.
  */
-async function inboxOffRefusal(supabase: Parameters<McpTool['execute']>[3], companyId: string): Promise<Error | null> {
+async function inboxHidden(supabase: Parameters<McpTool['execute']>[3], companyId: string): Promise<boolean> {
   try {
     const capabilities = await loadCompanyCapabilities(supabase, companyId, { obligations: false })
-    if (!capabilities || !capabilitySurface(capabilities).hidden.includes('inbox')) return null
+    return !!capabilities && capabilitySurface(capabilities).hidden.includes('inbox')
   } catch (err) {
-    log.warn('affär context: capabilities read failed; the inbox item is read', { companyId, error: err instanceof Error ? err.message : String(err) })
-    return null
+    log.warn('affär context: capabilities read failed; the inbox is read', { companyId, error: err instanceof Error ? err.message : String(err) })
+    return false
   }
+}
+
+/** PACKAGE_OFF for an inbox item of a company whose package leaves the inbox out. */
+function inboxOffRefusal(): Error {
   const packageId = packageForModule('inbox')
   const pkg = packageId ? getPackage(packageId) : undefined
   const message = pkg ? packageOffMessageEn(pkg.name, pkg.nameSv) : 'The inbox is not part of this company\'s packages.'
@@ -160,15 +166,13 @@ export function createAffarTools(deps: { readOnly: McpToolAnnotations }): McpToo
         const keyScopes = Array.isArray(args.__keyScopes) ? (args.__keyScopes as ApiKeyScope[]) : null
         const notFound = transactionId ? transactionNotFound(transactionId) : inboxItemNotFound(inboxItemId)
         if (!UUID_RE.test(transactionId || inboxItemId)) throw notFound
-        if (inboxItemId) {
-          const off = await inboxOffRefusal(supabase, companyId)
-          if (off) throw off
-        }
+        const inboxOff = await inboxHidden(supabase, companyId)
+        if (inboxItemId && inboxOff) throw inboxOffRefusal()
         const context = await loadAffarContext(
           supabase,
           companyId,
           transactionId ? { transactionId } : { inboxItemId },
-          { readable: affarReadableFor(keyScopes) },
+          { readable: { ...affarReadableFor(keyScopes), inbox: !inboxOff } },
         )
         if (!context) throw notFound
         return { ...context, text: renderAffarContext(context, 'customer_ai') }

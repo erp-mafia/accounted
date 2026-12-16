@@ -33,6 +33,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { loadGivenFactTexts } from '@/lib/agent-context/remembered-facts'
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { isMatchableInvoiceStatus, isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import type { BookingProposal } from '@/lib/bookkeeping/proposal'
 import { buildToBookRows, toBookRowDoor, type ToBookDocument, type ToBookSuggestionSources } from '@/lib/bookkeeping/to-book'
@@ -63,6 +64,7 @@ import { detectExplainingVoucherSets } from '@/lib/invoices/duplicate-payment-de
 import { loadOpenRotRutPayoutRequests } from '@/lib/invoices/open-rot-rut-payout-requests'
 import { createLogger, type Logger } from '@/lib/logger'
 import { loadCompanyCapabilities } from '@/lib/modules/capabilities'
+import { packageForModule } from '@/lib/modules/packages'
 import { readRecentRefusals } from '@/lib/pending-operations/recent-refusals'
 import { listQuestions } from '@/lib/questions/list'
 import type { CompanyQuestion } from '@/lib/questions/types'
@@ -168,10 +170,18 @@ export interface AffarReadable {
   customerInvoices: boolean
   /** Refused proposals: pending_operations:read, as in the briefing. */
   refusals: boolean
+  /**
+   * The inbox's documents and the Inkorg's decision: false for a company
+   * whose package leaves the inbox out (as tools/list leaves out the inbox
+   * tools). The items are still read, unseen, for Att bokföra's row, which
+   * holds them whatever the package.
+   */
+  inbox: boolean
 }
 
 /** Everything but the refusals, which a caller always asks for itself. */
 export const AFFAR_READABLE_DEFAULT: AffarReadable = Object.freeze({
+  inbox: true,
   facts: true,
   questions: true,
   supplierInvoices: true,
@@ -669,8 +679,11 @@ export async function loadAffarContext(
       log.warn('affär context: who else holds the verifikat could not be read; its documents are left out', {})
     }
   }
-  const shown = wanted.slice(0, AFFAR_MAX_DOCUMENTS)
-  const documentIds = [...new Set(shown.flatMap((w) => (w.documentId ? [w.documentId] : [])))]
+  // Without the inbox the items' documents are not shown (they still count as the row's own).
+  const shown = wanted.filter((w) => readable.inbox || w.item === null).slice(0, AFFAR_MAX_DOCUMENTS)
+  const matchedDocuments = items.filter((item) => item.role === 'matched' && item.row.document_id).length
+  // Read for every link, shown or not: an item's reading falls back to its document's for Att bokföra too.
+  const documentIds = [...new Set(wanted.slice(0, AFFAR_MAX_DOCUMENTS + items.length).flatMap((w) => (w.documentId ? [w.documentId] : [])))]
   let documentRows = new Map<string, DocumentRow>()
   if (linksRead && documentIds.length > 0) {
     const { data, error } = await supabase
@@ -771,6 +784,10 @@ export async function loadAffarContext(
   const primaryItem = primary ? (inkorgItems.get(primary.row.id) ?? null) : null
   const decision = await (async () => {
     if (!primary) return null
+    if (!readable.inbox) {
+      undecide('inkorg', 'inbox_off')
+      return null
+    }
     if (!primaryItem) {
       undecide('inkorg', 'read_failed')
       return null
@@ -836,7 +853,7 @@ export async function loadAffarContext(
   const date = bank?.date ?? isoDay(primaryDocument?.document_date) ?? isoDay(anchorItem?.created_at) ?? null
   const counterparty = (bank ? bankRowName(bank) : null) ?? documents.find((doc) => doc.seller?.name)?.seller?.name ?? null
   const names = namesOf(bank, documents)
-  const leftOut: AffarContext['left_out'] = []
+  const leftOut: AffarContext['left_out'] = readable.inbox ? [] : [{ part: 'inbox', scope: `package:${packageForModule('inbox') ?? 'inbox'}` }]
 
   // ------------------------------------------------------------- the sections
   const companyRead = section<AffarCompany>(log, 'company', async () => {
@@ -851,7 +868,8 @@ export async function loadAffarContext(
     return {
       entity_type: entityType,
       legal_form: legalFormProfile(entityType).label,
-      vat_registered: settings ? settings.vat_registered ?? false : null,
+      // A row without the column set says nothing: unknown, never "not registered".
+      vat_registered: settings?.vat_registered ?? null,
       moms_period: settings?.moms_period ?? null,
       accounting_method: settings?.accounting_method ?? null,
       accounting_framework: framework,
@@ -991,7 +1009,7 @@ export async function loadAffarContext(
       undecided,
       left_out: stateLeftOut,
       verifikat,
-      linked_documents: documents.filter((doc) => doc.role === 'pinned' || doc.role === 'on_verifikat').length,
+      linked_documents: documents.filter((doc) => doc.role === 'pinned' || doc.role === 'on_verifikat').length + (readable.inbox ? 0 : matchedDocuments),
       own_transfer: transfer,
       supplier_invoice: supplierInvoice,
       customer_invoice: customerInvoice,
@@ -1036,7 +1054,8 @@ export async function loadAffarContext(
       deciding(log, 'the proposed verifikat', () => (row.potential_journal_entry_id ? readEntries(supabase, companyId, [row.potential_journal_entry_id]) : Promise.resolve([] as EntryRow[]))),
       deciding(log, 'the ROT/RUT payouts', async () => {
         const hintedId = await readRotRutHint(supabase, companyId, id)
-        const eligibleForSet = !hintedId && !row.journal_entry_id && row.is_business === null && Number(row.amount) > 0
+        // The set matcher's own refusals: an unbooked, undecided SEK income row (rot-rut-payout-set-matching.ts).
+        const eligibleForSet = !hintedId && !row.journal_entry_id && row.is_business === null && Number(row.amount) > 0 && isKronorCurrency(row.currency)
         if (!hintedId && !eligibleForSet) return { hinted: false, mayBeSet: false }
         const { requests, error } = await loadOpenRotRutPayoutRequests(supabase, companyId)
         if (error) throw new Error(error.message)
@@ -1060,14 +1079,20 @@ export async function loadAffarContext(
       undecide('bank_row', 'read_failed')
       return null
     }
-    if (rotRut.value.mayBeSet) {
+    const invoices = customerInvoice?.via === 'proposed' && customerInvoice.open ? new Map([[id, { number: customerInvoice.number }]]) : undefined
+    const supplierInvoices = supplierInvoice?.via === 'proposed' && supplierInvoice.open ? new Map([[id, { number: supplierInvoice.number }]]) : undefined
+    // A set of ROT/RUT begäran is decided over every open row at once. It
+    // matters only where the list would reach it: an open invoice the row is
+    // proposed to pay comes first in its order (pickToBookSuggestion), and
+    // then the set cannot change what the row shows.
+    if (rotRut.value.mayBeSet && !invoices && !supplierInvoices) {
       undecide('bank_row', 'rot_rut_set')
       return null
     }
     const posted = voucher.value.find((entry) => entry.status === 'posted')
     const suggestions: ToBookSuggestionSources = {
-      invoices: customerInvoice?.via === 'proposed' && customerInvoice.open ? new Map([[id, { number: customerInvoice.number }]]) : undefined,
-      supplierInvoices: supplierInvoice?.via === 'proposed' && supplierInvoice.open ? new Map([[id, { number: supplierInvoice.number }]]) : undefined,
+      invoices,
+      supplierInvoices,
       rotRut: rotRut.value.hinted ? new Set([id]) : undefined,
       expensePayouts: expenses.value ? new Map([[id, { name: expenses.value.claimant_name }]]) : undefined,
       // Only a row with a cash account: the match names the bank account (as on Bankrader).
