@@ -61,23 +61,34 @@ describe('fiscalYearOpenedBy', () => {
   const FY2027 = { start: '2027-01-01', end: '2027-12-31' }
 
   it('is the year right after the latest one, from its first day', () => {
-    expect(fiscalYearOpenedBy('2027-01-01', [FY2026, FY2024], TODAY)).toEqual(FY2027)
-    expect(fiscalYearOpenedBy('2027-03-16', [FY2026], TODAY)).toEqual(FY2027)
+    expect(fiscalYearOpenedBy('2027-01-01', [FY2026, FY2024], TODAY, false)).toEqual(FY2027)
+    expect(fiscalYearOpenedBy('2027-03-16', [FY2026], TODAY, false)).toEqual(FY2027)
     // A year left unrecorded while it ran is opened on any day of it.
-    expect(fiscalYearOpenedBy('2027-11-30', [FY2026], '2027-12-01')).toEqual(FY2027)
+    expect(fiscalYearOpenedBy('2027-11-30', [FY2026], '2027-12-01', false)).toEqual(FY2027)
   })
 
   it('is none for a recorded date, a gap, a date before the first year, a year further on or no recorded year', () => {
     for (const date of ['2026-12-31', '2025-06-01', '2023-06-01']) {
-      expect(fiscalYearOpenedBy(date, [FY2024, FY2026], TODAY)).toBeNull()
+      expect(fiscalYearOpenedBy(date, [FY2024, FY2026], TODAY, false)).toBeNull()
     }
-    expect(fiscalYearOpenedBy('2026-12-16', [FY2024], TODAY)).toBeNull()
-    expect(fiscalYearOpenedBy('2026-12-16', [], TODAY)).toBeNull()
+    expect(fiscalYearOpenedBy('2026-12-16', [FY2024], TODAY, false)).toBeNull()
+    expect(fiscalYearOpenedBy('2026-12-16', [], TODAY, false)).toBeNull()
   })
 
   it('is none for a date more than three months ahead: the year is mistyped', () => {
-    expect(fiscalYearOpenedBy('2027-03-17', [FY2026], TODAY)).toBeNull()
-    expect(fiscalYearOpenedBy('2028-01-10', [FY2026, { period_start: '2027-01-01', period_end: '2027-12-31' }], '2027-01-10')).toBeNull()
+    expect(fiscalYearOpenedBy('2027-03-17', [FY2026], TODAY, false)).toBeNull()
+    expect(fiscalYearOpenedBy('2028-01-10', [FY2026, { period_start: '2027-01-01', period_end: '2027-12-31' }], '2027-01-10', false)).toBeNull()
+  })
+
+  it('is none after a first year shorter than twelve months, which may be extended, but for a calendar-year form', () => {
+    const short = [{ period_start: '2026-02-01', period_end: '2026-12-31' }]
+    expect(fiscalYearOpenedBy('2027-01-04', short, TODAY, false)).toBeNull()
+    expect(fiscalYearOpenedBy('2027-01-04', short, TODAY, true)).toEqual(FY2027)
+    // A start inside the month: less than twelve months, also when its month counts in full.
+    expect(fiscalYearOpenedBy('2027-01-04', [{ period_start: '2026-01-15', period_end: '2026-12-31' }], TODAY, false)).toBeNull()
+    // Twelve months or more, or not the first: nothing left to choose.
+    expect(fiscalYearOpenedBy('2027-01-04', [{ period_start: '2025-09-10', period_end: '2026-12-31' }], TODAY, false)).toEqual(FY2027)
+    expect(fiscalYearOpenedBy('2027-01-04', [{ period_start: '2025-07-01', period_end: '2026-01-31' }, ...short], TODAY, false)).toEqual(FY2027)
   })
 })
 

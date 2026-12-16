@@ -15,6 +15,7 @@ import {
   scheduledFiscalYear,
   type FiscalYearRange,
 } from '@/lib/bookkeeping/suggest-fiscal-period'
+import { fiscalYearLockedToCalendar, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { insertFiscalYearAfter } from '@/lib/core/bookkeeping/period-service'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
@@ -94,30 +95,40 @@ export async function ensureFiscalPeriod(
 }
 
 /**
- * The räkenskapsår a booking dated `date` opens for the person now acting, or
- * null: none is missing there, the date is not in the year that follows the
- * latest one (fiscalYearOpenedBy), or nobody who keeps the books is acting. A
- * scheduled or system run opens no year, and neither does a viewer or the
- * invoicing role, whose invoices are booked through a service client the
- * database's own role check does not see. Reads only: a preview asks this.
+ * What a booking dated `date`, which found no open year, has before it: the
+ * räkenskapsår it opens for the person now acting; 'recorded' when the latest
+ * year holds the date by now (a booking made at the same moment opened it), so
+ * the caller looks again; or null. Null is a date outside the year that
+ * follows the latest one (fiscalYearOpenedBy), or nobody who keeps the books
+ * acting: a scheduled or system run opens no year, and neither does a viewer
+ * or the invoicing role, whose invoices are booked through a service client
+ * the database's own role check does not see. Reads only.
  */
-export async function fiscalYearToOpen(
+export async function missingYearAt(
   supabase: SupabaseClient,
   companyId: string,
   date: string,
-): Promise<FiscalYearRange | null> {
+): Promise<FiscalYearRange | 'recorded' | null> {
   const actor = getActor()
   if (!actor?.userId || actor.type === 'cron' || actor.type === 'system') return null
 
-  const { data: latest, error } = await supabase
+  // Two rows tell a company's only year from its latest one.
+  const { data, error } = await supabase
     .from('fiscal_periods')
     .select('period_start, period_end')
     .eq('company_id', companyId)
     .order('period_end', { ascending: false })
-    .limit(1)
+    .limit(2)
   if (error) return null
-  const year = fiscalYearOpenedBy(date, latest ?? [], todayIsoStockholm())
+  const latest = data ?? []
+  if (latest.length > 0 && latest[0].period_start <= date && date <= latest[0].period_end) return 'recorded'
+
+  const today = todayIsoStockholm()
+  const year = fiscalYearOpenedBy(date, latest, today, true)
   if (!year) return null
+  // The form decides only after a first year shorter than twelve months, so it is read only there.
+  const anyForm = fiscalYearOpenedBy(date, latest, today, false)
+  if (!anyForm && !fiscalYearLockedToCalendar(await resolveCompanyEntityType(supabase, companyId))) return null
 
   const { data: member } = await supabase
     .from('company_members')
@@ -128,14 +139,25 @@ export async function fiscalYearToOpen(
   return isBookkeepingWriterRole(member?.role) ? year : null
 }
 
+/** The räkenskapsår a booking on `date` opens, or null. Reads only: a preview names it. */
+export async function fiscalYearToOpen(
+  supabase: SupabaseClient,
+  companyId: string,
+  date: string,
+): Promise<FiscalYearRange | null> {
+  const year = await missingYearAt(supabase, companyId, date)
+  return year === 'recorded' ? null : year
+}
+
 /**
- * Open the year fiscalYearToOpen answers. True when there was one to open:
- * the caller then looks the date up again, also after a failed insert, since
- * a booking made at the same moment may have opened it.
+ * Open the year missingYearAt answers. True when the caller should look the
+ * date up again: the year was opened here, or a booking made at the same
+ * moment opened it, before this one looked or while it wrote.
  */
 export async function openNextFiscalYear(supabase: SupabaseClient, companyId: string, date: string): Promise<boolean> {
   const userId = getActor()?.userId
-  if (!userId || !(await fiscalYearToOpen(supabase, companyId, date))) return false
-  await ensureFiscalPeriod(supabase, userId, companyId, date)
+  const year = userId ? await missingYearAt(supabase, companyId, date) : null
+  if (!userId || !year) return false
+  if (year !== 'recorded') await ensureFiscalPeriod(supabase, userId, companyId, date)
   return true
 }

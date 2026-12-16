@@ -30,7 +30,11 @@ vi.mock('@/lib/api/v1/check-period-lock', () => ({
   checkPeriodLock: vi.fn(),
 }))
 // The year a booking opens (booking-period.ts): none unless a test says.
-vi.mock('@/lib/bookkeeping/next-fiscal-year', () => ({ fiscalYearToOpen: vi.fn(), openNextFiscalYear: vi.fn() }))
+vi.mock('@/lib/bookkeeping/next-fiscal-year', () => ({
+  fiscalYearToOpen: vi.fn(),
+  missingYearAt: vi.fn(),
+  openNextFiscalYear: vi.fn(),
+}))
 // The pre-booking claim check stays real (zero queries without linked lines,
 // one queued expense_claims read with them); only the settle RPC is mocked.
 vi.mock('@/lib/salary/expense-claim-lines', async () => {
@@ -62,7 +66,7 @@ import { refreshRunYtd } from '@/lib/salary/ytd'
 import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-balance-snapshot'
 import { eventBus } from '@/lib/events'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
-import { fiscalYearToOpen, openNextFiscalYear } from '@/lib/bookkeeping/next-fiscal-year'
+import { fiscalYearToOpen, missingYearAt, openNextFiscalYear } from '@/lib/bookkeeping/next-fiscal-year'
 
 const log = {
   info: vi.fn(),
@@ -123,6 +127,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(checkPeriodLock).mockResolvedValue({ locked: false })
   vi.mocked(fiscalYearToOpen).mockResolvedValue(null)
+  vi.mocked(missingYearAt).mockResolvedValue(null)
   vi.mocked(openNextFiscalYear).mockResolvedValue(false)
   vi.mocked(findNetPayBookedFromBank).mockResolvedValue(null)
   vi.mocked(resolvePrimaryBankAccount).mockResolvedValue('1930')
@@ -743,6 +748,7 @@ describe('the first run of the year after the latest recorded one', () => {
   beforeEach(() => {
     vi.mocked(checkPeriodLock).mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
     vi.mocked(fiscalYearToOpen).mockResolvedValue(NEXT)
+    vi.mocked(missingYearAt).mockResolvedValue(NEXT)
   })
 
   it('opens the year and books', async () => {

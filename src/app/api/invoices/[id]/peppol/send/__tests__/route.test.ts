@@ -69,6 +69,7 @@ vi.mock('@/lib/core/documents/document-service', async (importOriginal) => ({
 const openYearMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<boolean> => false))
 vi.mock('@/lib/bookkeeping/next-fiscal-year', () => ({
   fiscalYearToOpen: async () => null,
+  missingYearAt: async () => null,
   openNextFiscalYear: (...args: unknown[]) => openYearMock(...args),
 }))
 
@@ -446,10 +447,10 @@ describe('POST /api/invoices/[id]/peppol/send', () => {
     // The date and the way on, as every send door says it. An issued
     // invoice keeps its date, so the year is its only way on.
     expect(body.error.message).toBe(
-      'Det finns inget räkenskapsår som täcker fakturadatumet 2026-08-13. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår och försök igen.',
+      'Det finns inget räkenskapsår som täcker fakturadatumet 2026-08-13. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår och försök igen. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.',
     )
     expect(body.error.message_en).toBe(
-      'No fiscal year covers the invoice date 2026-08-13. Create the fiscal year under Settings → Bookkeeping → Fiscal years and try again.',
+      'No fiscal year covers the invoice date 2026-08-13. Create the fiscal year under Settings → Bookkeeping → Fiscal years and try again. If the company\'s first fiscal year is shorter than twelve months, you can extend it there instead, to at most 18 months.',
     )
     expect(transport.lookupRecipient).not.toHaveBeenCalled()
     expect(serviceRpcMock).not.toHaveBeenCalled()

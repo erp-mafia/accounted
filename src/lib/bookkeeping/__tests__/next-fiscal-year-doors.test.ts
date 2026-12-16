@@ -12,14 +12,19 @@ import type { CommitActor } from '@/lib/bookkeeping/actor-context'
 import type { CreateJournalEntryInput, SupplierInvoiceItem } from '@/types'
 
 const post = vi.hoisted(() => vi.fn())
-vi.mock('../engine', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../engine')>()),
-  createJournalEntry: post,
-}))
+vi.mock('../engine', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../engine')>()
+  return { ...actual, createJournalEntry: post, findFiscalPeriod: vi.fn(actual.findFiscalPeriod) }
+})
+vi.mock('@/lib/api/v1/check-period-lock', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api/v1/check-period-lock')>()
+  return { ...actual, checkPeriodLock: vi.fn(actual.checkPeriodLock) }
+})
 
 import { checkBookingPeriod, fiscalPeriodForBooking, fiscalPeriodForPreview, withOpenedFiscalYear } from '../booking-period'
 import { toEntryPreview } from '../entry-preview'
-import { commitBulkBooking, commitExpensePayoutBatch } from '../engine'
+import { commitBulkBooking, commitExpensePayoutBatch, findFiscalPeriod } from '../engine'
+import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { buildInvoiceJournalEntryInput, createInvoiceJournalEntry, createInvoicePaymentJournalEntry } from '../invoice-entries'
 import { planExpenseClaim } from '@/lib/expenses/expense-claims-service'
 import { createSupplierInvoicePaymentEntry, createSupplierInvoiceRegistrationEntry } from '../supplier-invoice-entries'
@@ -153,6 +158,38 @@ describe('fiscalPeriodForBooking', () => {
     expect(await book(db, '2027-01-04')).toBe('fy-other')
     expect(db.created()).toHaveLength(1)
   })
+
+  it.each([
+    ['aktiebolag', null],
+    ['ekonomisk_forening', null],
+    ['enskild_firma', 'fy-2027'],
+  ])('after a first year shorter than twelve months in %s answers %s', async (entityType, expected) => {
+    const years = [{ id: 'fy-2026', period_start: '2026-09-01', period_end: '2026-12-31' }]
+    const db = books({ years, entityType })
+    expect(await book(db, '2027-01-04')).toBe(expected)
+    expect(db.created()).toHaveLength(expected ? 1 : 0)
+    // The preview answers as the booking does.
+    const preview = await runWithActor(PERSON, () => checkBookingPeriod(books({ years, entityType }).supabase, COMPANY, '2027-01-04'))
+    expect(preview).toEqual(expected ? { locked: false, opens_fiscal_year: OPENED } : { locked: false, reason: 'no_fiscal_period' })
+  })
+
+  it.each(['owner', 'invoicer'])(
+    'looks again when another booking opened the year between its two reads (%s)',
+    async (role) => {
+      const opened = { id: 'fy-other', period_start: OPENED.start, period_end: OPENED.end }
+      const db = books({ role, years: [YEAR_2026, opened] })
+      await runWithActor(PERSON, async () => {
+        // The first look ran before the other booking's year was there.
+        vi.mocked(findFiscalPeriod).mockResolvedValueOnce(null)
+        expect(await fiscalPeriodForBooking(db.supabase, COMPANY, '2027-01-04')).toBe('fy-other')
+        vi.mocked(findFiscalPeriod).mockResolvedValueOnce(null)
+        expect(await fiscalPeriodForPreview(db.supabase, COMPANY, '2027-01-04')).toBe('fy-other')
+        vi.mocked(checkPeriodLock).mockResolvedValueOnce({ locked: false, reason: 'no_fiscal_period' })
+        expect(await checkBookingPeriod(db.supabase, COMPANY, '2027-01-04')).toEqual({ locked: false, fiscal_period_id: 'fy-other' })
+      })
+      expect(db.created()).toEqual([])
+    },
+  )
 
   it('answers no year when the database refuses the new one', async () => {
     const db = books({ onInsert: () => ({ data: null, error: { message: 'sie import holds the company' } }) })

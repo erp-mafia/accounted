@@ -47,6 +47,16 @@ export interface StructuredErrorEntry {
 // Generic / cross-cutting codes
 // ─────────────────────────────────────────────────────────────────
 
+// The sentences of ./missing-fiscal-year, repeated: the browser copy of this
+// module takes no imports (scripts/build/structured-errors-browser-loader.js).
+// __tests__/missing-fiscal-year.test.ts holds the two alike.
+const CREATE_FISCAL_YEAR_SV = 'Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår'
+const CREATE_FISCAL_YEAR_EN = 'Create the fiscal year under Settings → Bookkeeping → Fiscal years'
+const EXTEND_FIRST_FISCAL_YEAR_SV =
+  'Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.'
+const EXTEND_FIRST_FISCAL_YEAR_EN =
+  "If the company's first fiscal year is shorter than twelve months, you can extend it there instead, to at most 18 months."
+
 const GENERIC: Record<string, StructuredErrorEntry> = {
   UNKNOWN_ERROR: {
     httpStatus: 500,
@@ -1221,8 +1231,8 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
   NO_OPEN_PERIOD_FOR_DATE: {
     httpStatus: 400,
     message_sv:
-      'Det finns ingen räkenskapsperiod som täcker det valda datumet. Skapa eller öppna räkenskapsåret först.',
-    message_en: 'No fiscal period covers the selected date. Create or open the fiscal year first.',
+      `Det finns ingen räkenskapsperiod som täcker det valda datumet. Skapa eller öppna räkenskapsåret först, under Inställningar → Bokföring → Räkenskapsår. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
+    message_en: `No fiscal period covers the selected date. Create or open the fiscal year first, under Settings → Bookkeeping → Fiscal years. ${EXTEND_FIRST_FISCAL_YEAR_EN}`,
     remediation: {
       description: 'Create or open the fiscal year that covers the date before retrying.',
       resource: 'Accounted://period/active',
@@ -2716,8 +2726,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   EXPENSE_CLAIM_NO_FISCAL_PERIOD: {
     httpStatus: 400,
-    message_sv: 'Inget öppet räkenskapsår täcker datumet.',
-    message_en: 'No open fiscal year covers the date.',
+    message_sv: `Inget öppet räkenskapsår täcker datumet. ${CREATE_FISCAL_YEAR_SV}. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
+    message_en: `No open fiscal year covers the date. ${CREATE_FISCAL_YEAR_EN}. ${EXTEND_FIRST_FISCAL_YEAR_EN}`,
   },
   EXPENSE_CLAIM_DOCUMENT_NOT_FOUND: {
     httpStatus: 404,
@@ -2781,8 +2791,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   EXPENSE_PAYOUT_NO_FISCAL_PERIOD: {
     httpStatus: 400,
-    message_sv: 'Inget öppet räkenskapsår täcker utbetalningsdatumet.',
-    message_en: 'No open fiscal year covers the payout date.',
+    message_sv: `Inget öppet räkenskapsår täcker utbetalningsdatumet. ${CREATE_FISCAL_YEAR_SV}. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
+    message_en: `No open fiscal year covers the payout date. ${CREATE_FISCAL_YEAR_EN}. ${EXTEND_FIRST_FISCAL_YEAR_EN}`,
   },
   EXPENSE_PAYOUT_ACCOUNT_NOT_IN_CHART: {
     httpStatus: 400,
@@ -3290,11 +3300,11 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   // (invoice-date-period-refusal.ts). details.invoiceDate.
   INVOICE_BOOK_NO_FISCAL_PERIOD: {
     httpStatus: 400,
-    message_sv: 'Inget öppet räkenskapsår täcker fakturadatumet. Skapa räkenskapsåret först.',
-    message_en: 'No open fiscal period covers the invoice date. Create the fiscal year first.',
+    message_sv: `Inget öppet räkenskapsår täcker fakturadatumet. ${CREATE_FISCAL_YEAR_SV}. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
+    message_en: `No open fiscal period covers the invoice date. ${CREATE_FISCAL_YEAR_EN}. ${EXTEND_FIRST_FISCAL_YEAR_EN}`,
     remediation: {
       description:
-        'No fiscal year covers details.invoiceDate. Create it once the user has confirmed its dates (gnubok_create_fiscal_period, POST /fiscal-periods), then send the request again, on /api/v1 with a new Idempotency-Key. A draft invoice can instead be given another invoice date (gnubok_update_invoice, PATCH /invoices/{id}); a credit note keeps the day it was made.',
+        'No fiscal year covers details.invoiceDate. Create it once the user has confirmed its dates (gnubok_create_fiscal_period, POST /fiscal-periods), then send the request again, on /api/v1 with a new Idempotency-Key. After a first fiscal year shorter than twelve months the user chooses: the next year, or a longer first one (at most 18 months). A draft invoice can instead be given another invoice date (gnubok_update_invoice, PATCH /invoices/{id}); a credit note keeps the day it was made.',
       tool: 'gnubok_create_fiscal_period',
     },
   },
@@ -3860,8 +3870,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   INVOICE_PAID_NO_FISCAL_PERIOD: {
     httpStatus: 400,
-    message_sv: 'Ingen öppen räkenskapsperiod för betalningsdatumet.',
-    message_en: 'No open fiscal period covers the payment date.',
+    message_sv: `Inget öppet räkenskapsår täcker betalningsdatumet. ${CREATE_FISCAL_YEAR_SV}. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
+    message_en: `No open fiscal period covers the payment date. ${CREATE_FISCAL_YEAR_EN}. ${EXTEND_FIRST_FISCAL_YEAR_EN}`,
   },
   INVOICE_PAID_RACE: {
     httpStatus: 409,
@@ -4538,8 +4548,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   // derived from the period, so it cannot be staged without one.
   PEPPOL_FISCAL_PERIOD_MISSING: {
     httpStatus: 422,
-    message_sv: 'Fakturadatumet saknar ett räkenskapsår. Skapa räkenskapsåret innan fakturan skickas via Peppol.',
-    message_en: 'The invoice date falls outside every fiscal year. Create the fiscal year before sending the invoice via Peppol.',
+    message_sv: `Fakturadatumet saknar ett räkenskapsår. ${CREATE_FISCAL_YEAR_SV} innan fakturan skickas via Peppol. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
+    message_en: `The invoice date falls outside every fiscal year. ${CREATE_FISCAL_YEAR_EN} before sending the invoice via Peppol. ${EXTEND_FIRST_FISCAL_YEAR_EN}`,
   },
   // /api/settings/peppol: publishing a company's identifier for receiving.
   PEPPOL_RECEIVING_UNSUPPORTED: {
@@ -4891,8 +4901,8 @@ const SUPPLIER_INVOICE: Record<string, StructuredErrorEntry> = {
   },
   SI_BOOK_NO_FISCAL_PERIOD: {
     httpStatus: 400,
-    message_sv: 'Inget öppet räkenskapsår täcker fakturadatumet. Skapa räkenskapsåret först.',
-    message_en: 'No open fiscal period covers the invoice date. Create the fiscal year first.',
+    message_sv: `Inget öppet räkenskapsår täcker fakturadatumet. ${CREATE_FISCAL_YEAR_SV}. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
+    message_en: `No open fiscal period covers the invoice date. ${CREATE_FISCAL_YEAR_EN}. ${EXTEND_FIRST_FISCAL_YEAR_EN}`,
   },
   SI_BOOK_CONFLICT: {
     httpStatus: 409,
@@ -8642,10 +8652,8 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
   },
   SI_CREATE_NO_FISCAL_PERIOD: {
     httpStatus: 400,
-    message_sv:
-      'Det finns inget räkenskapsår som täcker fakturadatumet. Lägg upp räkenskapsåret först, eller ändra fakturadatumet.',
-    message_en:
-      'No fiscal year covers the invoice date. Create the fiscal year first, or change the invoice date.',
+    message_sv: `Det finns inget räkenskapsår som täcker fakturadatumet. ${CREATE_FISCAL_YEAR_SV}, eller ändra fakturadatumet. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
+    message_en: `No fiscal year covers the invoice date. ${CREATE_FISCAL_YEAR_EN}, or change the invoice date. ${EXTEND_FIRST_FISCAL_YEAR_EN}`,
   },
   // A reverse-charge supplier invoice line on a cost account that cannot take
   // it (supplierInvoiceReverseChargeAccountConflict, the rule the utlägg and
@@ -12118,10 +12126,8 @@ const MATCH_BATCH: Record<string, StructuredErrorEntry> = {
   },
   BATCH_NO_FISCAL_PERIOD: {
     httpStatus: 400,
-    message_sv:
-      'Det finns ingen öppen räkenskapsperiod för transaktionens datum. Skapa perioden först.',
-    message_en:
-      'No fiscal period exists for the transaction date. Create the period first.',
+    message_sv: `Det finns inget öppet räkenskapsår för transaktionens datum. ${CREATE_FISCAL_YEAR_SV}. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
+    message_en: `No fiscal period exists for the transaction date. ${CREATE_FISCAL_YEAR_EN}. ${EXTEND_FIRST_FISCAL_YEAR_EN}`,
   },
   BATCH_PERIOD_LOCKED: {
     httpStatus: 409,
@@ -12299,10 +12305,8 @@ const BULK_BOOK: Record<string, StructuredErrorEntry> = {
   },
   BULK_BOOK_NO_FISCAL_PERIOD: {
     httpStatus: 400,
-    message_sv:
-      'Det finns ingen öppen räkenskapsperiod för transaktionsdatumet. Skapa perioden först.',
-    message_en:
-      'No fiscal period exists for the transaction date. Create the period first.',
+    message_sv: `Det finns inget öppet räkenskapsår för transaktionens datum. ${CREATE_FISCAL_YEAR_SV}. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
+    message_en: `No fiscal period exists for the transaction date. ${CREATE_FISCAL_YEAR_EN}. ${EXTEND_FIRST_FISCAL_YEAR_EN}`,
   },
   BULK_BOOK_PERIOD_LOCKED: {
     httpStatus: 409,
@@ -14254,8 +14258,8 @@ const POS_SALES: Record<string, StructuredErrorEntry> = {
   },
   POS_DAY_NO_FISCAL_PERIOD: {
     httpStatus: 400,
-    message_sv: 'Det finns inget öppet räkenskapsår för dagen.',
-    message_en: 'There is no open fiscal year for the day.',
+    message_sv: `Det finns inget öppet räkenskapsår för dagen. ${CREATE_FISCAL_YEAR_SV}. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
+    message_en: `There is no open fiscal year for the day. ${CREATE_FISCAL_YEAR_EN}. ${EXTEND_FIRST_FISCAL_YEAR_EN}`,
   },
   POS_DAY_BOOKING_FAILED: {
     httpStatus: 500,

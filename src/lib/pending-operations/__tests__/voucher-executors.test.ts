@@ -384,7 +384,7 @@ describe('commitPendingOperation: create_voucher', () => {
 
     expect(result.status).toBe('failed')
     expect(result.http_status).toBe(400)
-    expect(result.error).toMatch(/räkenskapsperiod/i)
+    expect(result.error).toMatch(/^Inget öppet räkenskapsår täcker datumet 2027-12-31\. Skapa räkenskapsåret under Inställningar .* förlänga det där/)
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 

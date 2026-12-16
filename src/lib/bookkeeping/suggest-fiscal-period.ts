@@ -183,14 +183,26 @@ const OPENS_YEAR_MONTHS_AHEAD = 3
  * The räkenskapsår a booking on `date` opens, or null. Only the year that
  * directly follows the latest recorded one: a date before it, in a gap, past
  * it or more than three months ahead of `today` opens nothing, and the door
- * refuses it as a date no räkenskapsår covers. Shared by the booking doors
- * (next-fiscal-year.ts) and the forms that say it before anything is sent.
+ * refuses it as a date no räkenskapsår covers. Nor does a date after a first
+ * year shorter than twelve months: that year may still be extended to at most
+ * 18 months (BFL 3 kap. 3 §), which a year opened after it would stand in the
+ * way of, so the person chooses. A form bound to the calendar year
+ * (`calendarYearOnly`, fiscalYearLockedToCalendar) opens it all the same.
+ * Shared by the booking doors (next-fiscal-year.ts) and the forms that say it
+ * before anything is sent. `periods` may hold the two latest years only.
  */
-export function fiscalYearOpenedBy(date: string, periods: PeriodRange[], today: string): FiscalYearRange | null {
+export function fiscalYearOpenedBy(
+  date: string,
+  periods: PeriodRange[],
+  today: string,
+  calendarYearOnly: boolean,
+): FiscalYearRange | null {
   if (periods.length === 0 || date > addMonthsIso(today, OPENS_YEAR_MONTHS_AHEAD)) return null
-  const latestEnd = periods.reduce((end, period) => (period.period_end > end ? period.period_end : end), '')
-  const next = nextFiscalYearRange(latestEnd)
-  return next.start <= date && date <= next.end ? next : null
+  const latest = periods.reduce((a, b) => (b.period_end > a.period_end ? b : a))
+  const next = nextFiscalYearRange(latest.period_end)
+  if (date < next.start || date > next.end) return null
+  const shortFirstYear = periods.length === 1 && addDays(addMonthsIso(latest.period_start, 12), -1) > latest.period_end
+  return shortFirstYear && !calendarYearOnly ? null : next
 }
 
 /**

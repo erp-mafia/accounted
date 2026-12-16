@@ -39,7 +39,7 @@ vi.mock('@/lib/payments/orders/signed-payment', async (importOriginal) => ({
 vi.mock('@/lib/api/v1/check-period-lock', () => ({ checkPeriodLock: (...args: unknown[]) => mocks.lock(...args) }))
 // The year a payment opens (booking-period.ts): none unless a test says.
 vi.mock('@/lib/bookkeeping/next-fiscal-year', () => ({
-  fiscalYearToOpen: (...args: unknown[]) => mocks.yearToOpen(...args),
+  missingYearAt: (...args: unknown[]) => mocks.yearToOpen(...args),
   openNextFiscalYear: (...args: unknown[]) => mocks.openYear(...args),
 }))
 vi.mock('@/lib/invoices/duplicate-payment-candidates', () => ({

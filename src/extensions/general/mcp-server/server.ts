@@ -731,6 +731,7 @@ import { resolveSupplierSettlementSide } from '@/lib/invoices/supplier-settlemen
 import { fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
 import { validateBalance } from '@/lib/bookkeeping/engine'
 import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
+import { EXTEND_FIRST_FISCAL_YEAR_EN } from '@/lib/errors/missing-fiscal-year'
 import { countUnbookedInPeriod, resolvePeriodLockForDate, type PeriodLockForDate, type PeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { periodLockVerdict } from '@/lib/core/bookkeeping/period-status'
 import { stagedPeriodLockNote } from '@/lib/pending-operations/period-lock'
@@ -29429,7 +29430,7 @@ export const tools: McpTool[] = [
         fiscalPeriodId = await fiscalPeriodForPreview(supabase, companyId, entryDate)
       }
       if (fiscalPeriodId === null) {
-        throw codedRefusal('NO_OPEN_PERIOD_FOR_DATE', `No open fiscal period covers ${entryDate}. Open a period or pick a different date.`)
+        throw codedRefusal('NO_OPEN_PERIOD_FOR_DATE', `No open fiscal period covers ${entryDate}. Create or open the fiscal year, or pick a different date. ${EXTEND_FIRST_FISCAL_YEAR_EN}`)
       }
       const opensFiscalYear = fiscalPeriodId ? null : await fiscalYearToOpen(supabase, companyId, entryDate)
 

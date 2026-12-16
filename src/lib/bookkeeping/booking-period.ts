@@ -7,7 +7,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { checkPeriodLock, type PeriodLockVerdict } from '@/lib/api/v1/check-period-lock'
-import { fiscalYearToOpen, openNextFiscalYear } from '@/lib/bookkeeping/next-fiscal-year'
+import { fiscalYearToOpen, missingYearAt, openNextFiscalYear } from '@/lib/bookkeeping/next-fiscal-year'
 import { findFiscalPeriod } from './engine'
 import type { EntryPreview } from './entry-preview'
 import type { FiscalYearRange } from './suggest-fiscal-period'
@@ -26,7 +26,8 @@ export const fiscalPeriodForBooking: FiscalPeriodLookup = async (supabase, compa
 export const fiscalPeriodForPreview: FiscalPeriodLookup = async (supabase, companyId, date) => {
   const found = await findFiscalPeriod(supabase, companyId, date)
   if (found) return found
-  return (await fiscalYearToOpen(supabase, companyId, date)) ? '' : null
+  const year = await missingYearAt(supabase, companyId, date)
+  return year === 'recorded' ? findFiscalPeriod(supabase, companyId, date) : year ? '' : null
 }
 
 export interface BookingPeriodVerdict extends PeriodLockVerdict {
@@ -42,7 +43,8 @@ export async function checkBookingPeriod(
 ): Promise<BookingPeriodVerdict> {
   const verdict = await checkPeriodLock(supabase, companyId, date)
   if (verdict.reason !== 'no_fiscal_period') return verdict
-  const year = await fiscalYearToOpen(supabase, companyId, date)
+  const year = await missingYearAt(supabase, companyId, date)
+  if (year === 'recorded') return checkPeriodLock(supabase, companyId, date)
   return year ? { locked: false, opens_fiscal_year: year } : verdict
 }
 
