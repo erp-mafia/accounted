@@ -368,9 +368,14 @@ export function actsFor(policy: Pick<AttestPolicy, 'substitutes'>, userId: strin
   return [userId, ...[...new Set(principals)].sort(byteOrder)]
 }
 
+/** Everyone the policy names at some step: the attesters and the förattestants (default and per project). */
+export function peopleNamedBy(policy: Pick<AttestPolicy, 'attesters' | 'pre_attesters' | 'project_attesters'>): Set<string> {
+  return new Set([...policy.attesters, ...(policy.pre_attesters ?? []), ...Object.values(policy.project_attesters ?? {}).flat()])
+}
+
 /** True when the user (or someone they stand in for today) attests at some step: an attester, a förattestant (default or for any project). */
 export function attestsAtAnyStep(policy: AttestPolicy, userId: string): boolean {
-  const named = new Set([...policy.attesters, ...(policy.pre_attesters ?? []), ...Object.values(policy.project_attesters ?? {}).flat()])
+  const named = peopleNamedBy(policy)
   return actsFor(policy, userId).some((id) => named.has(id))
 }
 

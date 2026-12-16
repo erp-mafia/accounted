@@ -28,6 +28,8 @@ vi.mock('@/lib/supplier-invoices/attest-service', () => ({
   saveAttestPolicy: (...args: unknown[]) => saveAttestPolicy(...args),
 }))
 
+import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { GET, PUT } from '../route'
 import { PUT as PUT_MAIL } from '../mail/route'
 
@@ -83,6 +85,32 @@ describe('/api/supplier-invoices/attest-policy', () => {
     expect(saved.status).toBe(200)
     expect(saved.body.data).toEqual(VIEW)
     expect(saveAttestPolicy).toHaveBeenLastCalledWith(expect.objectContaining({ userId: 'user-1', companyId: 'company-1' }), BODY)
+  })
+
+  it('PUT names the project that has no förattestant left, and says what to do when the only limit was a leaver\'s, in both languages', async () => {
+    saveAttestPolicy.mockResolvedValue({
+      ok: false,
+      code: 'ATTEST_PROJECT_NO_PRE_ATTESTER',
+      details: { projects: ['P100'] },
+      messageSv: 'Projekt P100 Kv. Eken har ingen förattestant kvar: den som var vald har lämnat företaget eller får inte längre attestera. Välj en ny förattestant för projektet, eller ta bort det, och spara igen.',
+      messageEn: 'Project P100 Kv. Eken has no pre-approver left: the one chosen has left the company or may no longer attest. Choose a new pre-approver for the project, or remove it, and save again.',
+    })
+    const project = await parseJsonResponse<{ error: { code: string; details: unknown } }>(
+      await PUT(createMockRequest('/api/supplier-invoices/attest-policy', { method: 'PUT', body: BODY }), NO_PARAMS),
+    )
+    expect(project.status).toBe(400)
+    expect(project.body.error).toMatchObject({ code: 'ATTEST_PROJECT_NO_PRE_ATTESTER', details: { projects: ['P100'] } })
+    // What the settings page shows (AttestSettingsContent: getErrorMessage(body, { statusCode, locale })).
+    expect(getErrorMessage(project.body, { statusCode: 400, locale: 'sv' })).toContain('Projekt P100 Kv. Eken har ingen förattestant kvar')
+    expect(getErrorMessage(project.body, { statusCode: 400, locale: 'en' })).toContain('Project P100 Kv. Eken has no pre-approver left')
+
+    saveAttestPolicy.mockResolvedValue({ ok: false, code: 'ATTEST_POLICY_LIMIT_ONLY_FOR_LEAVER' })
+    const limit = await parseJsonResponse<{ error: { code: string } }>(
+      await PUT(createMockRequest('/api/supplier-invoices/attest-policy', { method: 'PUT', body: BODY }), NO_PARAMS),
+    )
+    expect(limit.status).toBe(400)
+    expect(getErrorMessage(limit.body, { statusCode: 400, locale: 'sv' })).toBe(getErrorEntry('ATTEST_POLICY_LIMIT_ONLY_FOR_LEAVER')!.message_sv)
+    expect(getErrorMessage(limit.body, { statusCode: 400, locale: 'en' })).toBe(getErrorEntry('ATTEST_POLICY_LIMIT_ONLY_FOR_LEAVER')!.message_en)
   })
 
   it('PUT takes the levels (#135): two attesters from an amount and a limit per attester', async () => {
