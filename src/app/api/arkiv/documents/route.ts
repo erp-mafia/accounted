@@ -22,7 +22,8 @@ import { chunk } from '@/lib/utils'
  * amount and what it is tied to. `type` is a doc_type or one of the groups
  * (agreement, authority); `q` searches page text and file names. `folder`
  * pages one folder of Arkiv over the whole archive, newest
- * document date first (arkiv_document_page), with `next_offset` for the next page.
+ * added first (arkiv_document_page), with `next_offset` for the next page;
+ * `year` filters it on the document's own date.
  */
 export interface ArkivDocumentRow {
   document_id: string
