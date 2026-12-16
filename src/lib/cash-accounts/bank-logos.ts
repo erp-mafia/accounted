@@ -25,18 +25,29 @@ const BANK_LOGO_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bqliro\b/, 'qliro'],
 ]
 
+/** A bank as the Koppla banken flow's bank list names it, with its full logo. */
+export interface PopularBank {
+  bic: string
+  name: string
+  /** The bank's wordmark under public/logos/banks/wordmarks/. */
+  logo: string
+  /** In px, set per logo so the wordmarks read as one size. */
+  height: number
+}
+
 /**
- * The four big banks' full logos (public/logos/banks/wordmarks/), for a block
- * that asks the company to connect its bank: most companies bank with one of
- * them. In the bank list's popular order (components/bank-feed/bank-help.ts);
- * the heights make the row read as one size. Every other bank is in the list
- * the button opens.
+ * The banks companies here connect most, most first (counted per bank over
+ * the connections in 2026-12). Hem's Koppla banken block offers them as
+ * tiles, and the bank list puts them first (components/bank-feed/bank-help.ts),
+ * so both name the same banks in the same order. Every other bank is one
+ * search away in that list.
  */
-export const BIG_BANK_LOGOS: ReadonlyArray<{ src: string; height: number }> = [
-  { src: '/logos/banks/wordmarks/swedbank.png', height: 22 },
-  { src: '/logos/banks/wordmarks/seb.png', height: 20 },
-  { src: '/logos/banks/wordmarks/nordea.png', height: 16 },
-  { src: '/logos/banks/wordmarks/handelsbanken.png', height: 13 },
+export const POPULAR_BANKS: readonly PopularBank[] = [
+  { bic: 'ESSESESS', name: 'SEB', logo: '/logos/banks/wordmarks/seb.png', height: 20 },
+  { bic: 'HANDSESS', name: 'Handelsbanken', logo: '/logos/banks/wordmarks/handelsbanken.png', height: 13 },
+  { bic: 'LUNADK2B', name: 'Lunar', logo: '/logos/banks/wordmarks/lunar.png', height: 17 },
+  { bic: 'SWEDSESS', name: 'Swedbank', logo: '/logos/banks/wordmarks/swedbank.png', height: 22 },
+  { bic: 'NDEASESS', name: 'Nordea', logo: '/logos/banks/wordmarks/nordea.png', height: 16 },
 ]
 
 /**

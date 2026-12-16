@@ -8,11 +8,11 @@ export interface BrandLogo {
 }
 
 /**
- * The logos of what a block asks the person to connect (the big banks over
- * Koppla banken, the shop platforms over Anslut webshop), in one row above
- * the block's title, so they see their bank or shop before they press. The
- * title and the button say what happens, so the row is decorative. Logos are
- * drawn for white: in dark mode each sits on a white chip.
+ * The logos of what a block asks the person to connect (the shop platforms
+ * over Anslut webshop), in one row above the block's title, so they see their
+ * shop before they press. The title and the button say what happens, so the
+ * row is decorative. Logos are drawn for white: in dark mode each sits on a
+ * white chip.
  */
 export function BrandLogos({ logos, className }: { logos: readonly BrandLogo[]; className?: string }) {
   if (logos.length === 0) return null

@@ -7,12 +7,12 @@ import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useBankConnectFlow, type BankConnectFlow } from '@/components/bank-feed/use-bank-connect-flow'
 import { useOpenPaymentsAvailability } from '@/components/bank-feed/use-open-payments-availability'
-import { BrandLogos } from '@/components/ui/brand-logos'
 import { Button } from '@/components/ui/button'
 import { DrawnCheck } from '@/components/ui/done-chip'
 import { useBookingScreenEnabled } from '@/contexts/CompanyContext'
 import { toBookDoor } from '@/lib/bookkeeping/to-book'
-import { BIG_BANK_LOGOS } from '@/lib/cash-accounts/bank-logos'
+import { POPULAR_BANKS } from '@/lib/cash-accounts/bank-logos'
+import { cn } from '@/lib/utils'
 import {
   AI_CLIENTS,
   aiPrefilledChatLink,
@@ -131,7 +131,7 @@ export function HemFirstThing({
   } else if (kind === 'connect_bank') {
     title = t('first_thing_connect_title')
     why = t('first_thing_connect_why')
-    primary = <ConnectBank href={bankHref} label={t('first_thing_connect_action')} />
+    primary = <ConnectBankTiles href={bankHref} />
     second = link(bankFileHref, t('first_thing_connect_file'), 'link')
   } else if (kind === 'import_bank_file') {
     title = t('first_thing_import_title')
@@ -185,9 +185,6 @@ export function HemFirstThing({
           ))}
         </ul>
       )}
-
-      {/* What the block asks to connect, by its logos: the person sees their bank before pressing. */}
-      {kind === 'connect_bank' && <BrandLogos logos={BIG_BANK_LOGOS} className="mb-6" />}
 
       {/* Said only until what the answers lead to is on the page: the prepared bookings then say it themselves. */}
       {readingAnswers && kind !== 'approve_proposals' && (
@@ -249,25 +246,22 @@ export function HemFirstThing({
 const BankConnectDialog = dynamic(() => import('@/components/bank-feed/BankConnectDialog').then((mod) => mod.BankConnectDialog), { ssr: false })
 
 /**
- * "Koppla banken". Where the company's bank is connected through the BankID
- * dialog, the button opens that dialog right here, and once it closes after a
- * connection the page reads the company again (the first thing is then the
- * next one). Elsewhere, and until that is known, it is the link to where a
- * bank is connected. A bank that signs on its own page comes back to the bank
- * settings, which take the dialog up again.
+ * "Koppla banken" as the banks companies here connect most, one tile each
+ * (POPULAR_BANKS), and "Annan bank" for the rest. Where the company's bank is
+ * connected through the BankID dialog, a tile opens that dialog right here
+ * with its bank already chosen (Annan bank opens it at the list), and once it
+ * closes after a connection the page reads the company again (the first thing
+ * is then the next one). Elsewhere, and until that is known, each tile is the
+ * link to where a bank is connected. A bank that signs on its own page comes
+ * back to the bank settings, which take the dialog up again.
  */
-function ConnectBank({ href, label }: { href: string; label: string }) {
+function ConnectBankTiles({ href }: { href: string }) {
+  const t = useTranslations('dashboard')
   const router = useRouter()
   const openPayments = useOpenPaymentsAvailability()
   const bankFlow = useBankConnectFlow('banking')
   const connected = useRef(false)
-  if (openPayments.status !== 'available') {
-    return (
-      <Button asChild size="toolbar">
-        <Link href={href}>{label}</Link>
-      </Button>
-    )
-  }
+  const inPlace = openPayments.status === 'available'
   // The dialog shows its own last step first: the page is read again when it closes.
   const flow: BankConnectFlow = {
     ...bankFlow,
@@ -276,11 +270,49 @@ function ConnectBank({ href, label }: { href: string; label: string }) {
       if (connected.current) router.refresh()
     },
   }
+
+  const tile = (key: string, label: string, content: ReactNode, onOpen: () => void, className: string) => {
+    const classes = cn(
+      'flex h-14 w-full items-center justify-center rounded-lg border px-3 transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-offset-1 focus-visible:ring-offset-background',
+      className,
+    )
+    return (
+      <li key={key}>
+        {inPlace ? (
+          <button type="button" aria-label={label} className={classes} onClick={onOpen}>
+            {content}
+          </button>
+        ) : (
+          <Link href={href} aria-label={label} className={classes}>
+            {content}
+          </Link>
+        )}
+      </li>
+    )
+  }
+
   return (
     <>
-      <Button type="button" size="toolbar" onClick={() => bankFlow.open('new')}>
-        {label}
-      </Button>
+      <ul aria-label={t('first_thing_connect_action')} className="mb-2 grid w-full max-w-[520px] grid-cols-2 gap-2 sm:grid-cols-3">
+        {POPULAR_BANKS.map((bank) =>
+          tile(
+            bank.bic,
+            t('first_thing_connect_bank', { bank: bank.name }),
+            // Logos are drawn for white: the tile stays white in dark mode too.
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={bank.logo} alt="" style={{ height: bank.height }} className="w-auto" />,
+            () => bankFlow.open('new', { bank: { bic: bank.bic, name: bank.name } }),
+            'border-border bg-white dark:border-transparent',
+          ),
+        )}
+        {tile(
+          'other',
+          t('first_thing_connect_other'),
+          <span className="text-[13px] text-foreground">{t('first_thing_connect_other')}</span>,
+          () => bankFlow.open('new'),
+          'border-border',
+        )}
+      </ul>
       {bankFlow.isOpen ? (
         <BankConnectDialog
           flow={flow}

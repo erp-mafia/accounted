@@ -94,8 +94,18 @@ describe('resolveBankByName', () => {
 })
 
 describe('orderBanks', () => {
-  it('lists the common banks first, then the rest alphabetically', () => {
-    const names = orderBanks([{ name: 'Ålandsbanken' }, { name: 'Nordea' }, { name: 'Avanza' }, { name: 'Swedbank' }, { name: 'SEB' }]).map((b) => b.name)
-    expect(names).toEqual(['Swedbank', 'SEB', 'Nordea', 'Avanza', 'Ålandsbanken'])
+  it('lists the popular banks first, in the order Hem offers them, then the rest alphabetically', () => {
+    const names = orderBanks([
+      { name: 'Ålandsbanken' },
+      { name: 'Danske Bank' },
+      { name: 'Nordea' },
+      { name: 'Avanza' },
+      { name: 'Swedbank' },
+      { name: 'Lunar' },
+      { name: 'Länsförsäkringar Bank' },
+      { name: 'Handelsbanken' },
+      { name: 'SEB' },
+    ]).map((b) => b.name)
+    expect(names).toEqual(['SEB', 'Handelsbanken', 'Lunar', 'Swedbank', 'Nordea', 'Länsförsäkringar Bank', 'Danske Bank', 'Avanza', 'Ålandsbanken'])
   })
 })

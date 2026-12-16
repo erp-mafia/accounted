@@ -14278,6 +14278,8 @@
     "first_thing_connect_why": "The bank rows are then fetched every day. One minute with BankID.",
     "first_thing_connect_action": "Connect the bank",
     "first_thing_connect_file": "or import a bank statement",
+    "first_thing_connect_bank": "Connect {bank}",
+    "first_thing_connect_other": "Another bank",
     "first_thing_import_title": "Start here: import a bank statement.",
     "first_thing_import_why": "Then the bank rows are here to book.",
     "first_thing_import_action": "Import a statement",

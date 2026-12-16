@@ -14278,6 +14278,8 @@
     "first_thing_connect_why": "Då hämtas bankraderna varje dag. En minut med BankID.",
     "first_thing_connect_action": "Koppla banken",
     "first_thing_connect_file": "eller importera ett kontoutdrag",
+    "first_thing_connect_bank": "Koppla {bank}",
+    "first_thing_connect_other": "Annan bank",
     "first_thing_import_title": "Börja här: importera ett kontoutdrag.",
     "first_thing_import_why": "Då finns bankraderna här att bokföra.",
     "first_thing_import_action": "Importera kontoutdrag",
