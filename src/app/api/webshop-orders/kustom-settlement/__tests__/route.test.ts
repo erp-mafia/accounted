@@ -127,6 +127,18 @@ describe('POST /api/webshop-orders/kustom-settlement', () => {
     expect(body.error.code).toBe('KUSTOM_SETTLEMENT_NO_FILE')
   })
 
+  it('returns 400, not 500, when the body is not readable multipart', async () => {
+    const request = new Request('http://localhost:3000/api/webshop-orders/kustom-settlement', {
+      method: 'POST',
+      headers: { 'content-type': 'multipart/form-data' },
+      body: 'not a form',
+    })
+    const { status, body } = await jsonOf(await POST(request, emptyParams))
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('KUSTOM_SETTLEMENT_NO_FILE')
+    expect(upsertMock).not.toHaveBeenCalled()
+  })
+
   it('returns 400 for a file that is not a Kustom settlement report', async () => {
     const { status, body } = await jsonOf(
       await POST(makeFileRequest('Datum;Text;Belopp\n2026-11-18;Insättning;100,00', 'bank.csv'), emptyParams),

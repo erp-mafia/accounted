@@ -74,6 +74,17 @@ describe('POST /api/import/skattekonto-file/parse', () => {
     expect(body.error.code).toBe('SKATTEKONTO_FILE_NO_FILE')
   })
 
+  it('returns 400, not 500, when the body is not readable multipart', async () => {
+    const request = new Request('http://localhost:3000/api/import/skattekonto-file/parse', {
+      method: 'POST',
+      headers: { 'content-type': 'multipart/form-data' },
+      body: 'not a form',
+    })
+    const { status, body } = await jsonOf(await POST(request, emptyParams))
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('SKATTEKONTO_FILE_NO_FILE')
+  })
+
   it('rejects an already-imported file with 409', async () => {
     enqueue({
       data: { id: 'imp-1', status: 'completed', imported_count: 9, created_at: '2026-08-01' },

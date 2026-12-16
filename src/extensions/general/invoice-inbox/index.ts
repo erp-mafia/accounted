@@ -347,8 +347,8 @@ export const invoiceInboxExtension: Extension = {
           )
         }
 
-        const formData = await request.formData()
-        const file = formData.get('file') as File | null
+        const formData = await request.formData().catch(() => null) // unreadable multipart has no file: the 400 below
+        const file = formData?.get('file') as File | null
 
         if (!file) return errorResponseFromCode('INBOX_UPLOAD_NO_FILE', ctx.log)
         if (file.size > MAX_FILE_SIZE) {
