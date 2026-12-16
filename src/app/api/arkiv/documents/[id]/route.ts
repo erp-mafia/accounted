@@ -14,7 +14,7 @@ import { needsReadOnDemand, readLaneFor, type ReadLane } from '@/lib/documents/r
 import { hasStoredPages, isBookedRow } from '@/lib/documents/locked-period'
 import { canDeleteDocument, offersDocumentDelete, readDocumentDeletePins, type DocumentDeletePins } from '@/lib/documents/deletion'
 import { whereInboxItemOpen } from '@/lib/documents/inbox-item-state'
-import { INKORG_FOCUS_QUERY, INKORG_HREF, LEGACY_INBOX_HREF, isInkorgV2Enabled } from '@/lib/inkorg/flag'
+import { inboxItemHref, isInkorgV2Enabled } from '@/lib/inkorg/flag'
 
 /**
  * GET /api/arkiv/documents/[id]
@@ -181,11 +181,7 @@ export const GET = withRouteContext('arkiv.document', async (_request, ctx, { pa
     },
     journal_entry: e ? { id: e.id, voucher: formatVoucher(e) } : null,
     supplier_invoice: invoiceRow,
-    inbox_href: inboxItemId
-      ? isInkorgV2Enabled(ctx.companyId)
-        ? `${INKORG_HREF}?${INKORG_FOCUS_QUERY}=${inboxItemId}`
-        : LEGACY_INBOX_HREF
-      : null,
+    inbox_href: inboxItemId ? inboxItemHref(inboxItemId, isInkorgV2Enabled(ctx.companyId)) : null,
     deletable: pins != null && offersDocumentDelete(d, pins),
     classification: classification.data ? (classification.data as DocumentRecordView['classification']) : null,
     line_items: (d.extracted_data?.lineItems ?? [])

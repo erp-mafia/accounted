@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { inboxHref, inkorgV2Rollout, isInkorgV2Enabled, INKORG_HREF, LEGACY_INBOX_HREF } from '../flag'
+import { inboxHref, inboxItemHref, inkorgV2Rollout, isInkorgV2Enabled, INKORG_HREF, LEGACY_INBOX_HREF } from '../flag'
 
 const saved = process.env.INKORG_V2_COMPANY_IDS
 
@@ -45,5 +45,12 @@ describe('inboxHref', () => {
     expect(inboxHref(true)).toBe('/inkorg')
     expect(inboxHref(false)).toBe(LEGACY_INBOX_HREF)
     expect(inboxHref(false)).toBe('/e/general/invoice-inbox')
+  })
+})
+
+describe('inboxItemHref', () => {
+  it('opens the item in the focus view of the new page, and the workspace list outside its rollout', () => {
+    expect(inboxItemHref('item-1', true)).toBe('/inkorg?fokus=item-1')
+    expect(inboxItemHref('item-1', false)).toBe('/e/general/invoice-inbox')
   })
 })

@@ -307,6 +307,19 @@ export function inboxScope<T extends InkorgItem>(
   }
 }
 
+/**
+ * The view an item opens in when a link asks for it (`?fokus=`): Behöver dig
+ * while it waits for a decision, else the door it came through while it is
+ * still in the inbox (a reading in flight, as a fresh upload is); null once it
+ * has left the inbox, or for an item the list does not hold.
+ */
+export function focusViewFor(item: InkorgItem | undefined): InkorgView | null {
+  if (!item) return null
+  if (needsYou(item)) return DEFAULT_VIEW
+  if (stillInInbox(item)) return { kind: 'door', door: doorOf(item) }
+  return null
+}
+
 /** How many decisions wait: the count beside Behöver dig. */
 export function needCount(items: readonly InkorgItem[]): number {
   return items.filter(needsYou).length
