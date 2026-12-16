@@ -1277,6 +1277,87 @@ describe('ledger twin guard (an SIE-imported or manual verifikat already carries
   })
 })
 
+// "Tillfälligt betalningsanstånd upphör" matched no rule and sat open forever.
+// The charge back clears 2852 Anståndsbelopp when the company booked the
+// anstånd there, and otherwise needs no booking (resolveDeferralEnded).
+describe('an ended anstånd (2852 Anståndsbelopp)', () => {
+  const endedRow = () =>
+    makeSkvRow({
+      transaktionstext: 'Tillfälligt betalningsanstånd upphör',
+      transaktionsdatum: '2026-10-05',
+      belopp_skatteverket: -48000,
+    })
+  const bookOne = async (row: ReturnType<typeof makeSkvRow>) => {
+    const { supabase, enqueue } = makeSupabase()
+    enqueue({ data: row })
+    enqueue({ data: SEED_RULES })
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    enqueue({ data: [{ id: row.id }] })
+    return bokforSkattekontoTransaction(supabase as unknown as SupabaseClient, 'company-1', 'user-1', row.id)
+  }
+
+  it('books D 2852 / K 1630 when 2852 holds the anstånd on the event date', async () => {
+    vi.mocked(sumAccountBalance).mockResolvedValue(-48000)
+
+    await bookOne(endedRow())
+
+    const input = vi.mocked(createDraftEntry).mock.calls[0][3]
+    expect(input.lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount])).toEqual([
+      ['2852', 48000, 0],
+      ['1630', 0, 48000],
+    ])
+    expect(vi.mocked(sumAccountBalance)).toHaveBeenCalledWith(expect.anything(), 'company-1', '2852', {
+      cutoffDate: '2026-10-05',
+    })
+  })
+
+  it('refuses with the no-booking-needed answer when 2852 holds no anstånd', async () => {
+    vi.mocked(sumAccountBalance).mockResolvedValue(0)
+
+    const refusal = bookOne(endedRow())
+
+    await expect(refusal).rejects.toMatchObject({ code: 'NO_COUNTER_ACCOUNT' })
+    await expect(refusal).rejects.toThrow(/konto 2852 har inget anståndsbelopp den dagen.*raden kan ignoreras/)
+    expect(vi.mocked(createDraftEntry)).not.toHaveBeenCalled()
+  })
+
+  it("keeps today's refusal when the 2852 read fails", async () => {
+    vi.mocked(sumAccountBalance).mockResolvedValue(null)
+
+    const refusal = bookOne(endedRow())
+
+    await expect(refusal).rejects.toMatchObject({ code: 'NO_COUNTER_ACCOUNT' })
+    await expect(refusal).rejects.toThrow(/Vi kunde inte gissa motkontot/)
+    expect(vi.mocked(createDraftEntry)).not.toHaveBeenCalled()
+  })
+
+  it('clears 2012 for an enskild firma that runs its skattekonto there (PH 175)', async () => {
+    const { resolveSkattekontoAccount } = await import('@/lib/skatteverket/skattekonto-account')
+    vi.mocked(resolveSkattekontoAccount).mockResolvedValueOnce('2012')
+    vi.mocked(sumAccountBalance).mockResolvedValue(-48000)
+    const { supabase, enqueue } = makeSupabase()
+    const row = endedRow()
+    enqueue({ data: SEED_RULES })
+    enqueue({ data: { entity_type: 'enskild_firma' } })
+    enqueue({ data: row })
+    enqueue({ data: [{ id: row.id }] })
+
+    const result = await bokforSkattekontoTransactionsBatch(
+      supabase as unknown as SupabaseClient,
+      'company-1',
+      'user-1',
+      [row.id],
+    )
+
+    expect(result.results[0]).toMatchObject({ id: row.id, ok: true })
+    const input = vi.mocked(createDraftEntry).mock.calls[0][3]
+    expect(input.lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount])).toEqual([
+      ['2852', 48000, 0],
+      ['2012', 0, 48000],
+    ])
+  })
+})
+
 // Agent feedback seq 975032: Skatteverket's VAT refund clears the 1650
 // receivable the momsavräkning booked, instead of crediting 2650.
 describe('VAT refund routing (1650 receivable)', () => {

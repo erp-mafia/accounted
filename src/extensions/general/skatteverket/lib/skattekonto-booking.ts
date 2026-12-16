@@ -62,6 +62,7 @@ import type {
 import type {
   SkattekontoBatchResult,
   SkattekontoBatchRowResult,
+  SkattekontoBookingGate,
   SkattekontoBookingSuggestion,
   SkattekontoLedgerCoverInfo,
   SkattekontoLedgerTwin,
@@ -89,9 +90,10 @@ import type { BusinessEventDraft } from '@/lib/posting/types'
  *   beloppSkatteverket < 0  (debit on tax account, e.g. F-tax charge)
  *     → Credit 1630, Debit counter-account
  *
- * Anstånd has no system rule on purpose: it's a saldo-only deferral on the SKV
- * side and doesn't move the GL. NO_COUNTER_ACCOUNT lets the user handle the rare
- * case of anstånd granted across a closed period manually.
+ * A granted anstånd ending ("Tillfälligt betalningsanstånd upphör") has no
+ * rule row: its counter account depends on the ledger. It clears 2852 when the
+ * company booked the anstånd there, and otherwise needs no booking
+ * (resolveDeferralEnded). The anstånd's own fee and its grant keep the rules.
  */
 
 /**
@@ -168,20 +170,30 @@ export interface CounterAccountMatch {
   rotRutPayout?: RotRutPayoutLeg
 }
 
-/** Reads the 1650 balance up to an event date (null on a failed read). */
-type VatReceivableBalanceReader = (eventDate: string | undefined) => Promise<number | null>
+/**
+ * Reads an account's balance (debit minus credit) up to an event date, today
+ * without one (null on a failed read). A list's reader also counts what its
+ * earlier suggestions would move; `ledgerOnly` asks for the ledger alone.
+ */
+type LedgerBalanceReader = (
+  account: string,
+  eventDate: string | undefined,
+  options?: { ledgerOnly?: boolean },
+) => Promise<number | null>
 
 /**
- * The 1650 balance on the event date (today without one), floored at the
- * latest ingående balans like every other balance reader: an IB restates the
- * earlier years whose detail stays in the ledger, so an unfloored sum counts
- * them twice and would keep "finding" a receivable that a refund already
- * cleared. A failed floor or sum read answers null (keep the rule's account).
+ * An account's balance on the event date (today without one): the 1650
+ * receivable a VAT refund clears, the 2852 anstånd an ended anstånd clears.
+ * Floored at the latest ingående balans like every other balance reader: an
+ * IB restates the earlier years whose detail stays in the ledger, so an
+ * unfloored sum counts them twice and would keep "finding" a receivable that
+ * a refund already cleared. A failed floor or sum read answers null (keep
+ * what the rules answer).
  */
-function readVatReceivableBalance(supabase: SupabaseClient, companyId: string): VatReceivableBalanceReader {
-  return async (eventDate) => {
+function readLedgerBalance(supabase: SupabaseClient, companyId: string): LedgerBalanceReader {
+  return async (account, eventDate) => {
     try {
-      return await accountBalanceThrough(supabase, companyId, VAT_REFUND_ACCOUNT, eventDate ?? todayIsoStockholm())
+      return await accountBalanceThrough(supabase, companyId, account, eventDate ?? todayIsoStockholm())
     } catch {
       return null
     }
@@ -225,12 +237,12 @@ async function resolveVatRefundCounterAccount(
   belopp: number | undefined,
   transaktionstext: string,
   eventDate: string | undefined,
-  readBalance: VatReceivableBalanceReader,
+  readBalance: LedgerBalanceReader,
 ): Promise<CounterAccountMatch> {
   if (!seedRule || match.account !== VAT_SETTLEMENT_ACCOUNT) return match
   if (belopp === undefined || !(belopp > 0)) return match
   if (VAT_DECISION_TEXT.test(transaktionstext)) return match
-  const receivable = await readBalance(eventDate)
+  const receivable = await readBalance(VAT_REFUND_ACCOUNT, eventDate)
   if (receivable === null || !(receivable > 0)) return match
   const gap = roundOre(belopp - receivable)
   if (Math.abs(gap) > VAT_REFUND_ROUNDING_LIMIT) return match
@@ -238,6 +250,73 @@ async function resolveVatRefundCounterAccount(
   return gap === 0
     ? { account: VAT_REFUND_ACCOUNT, label }
     : { account: VAT_REFUND_ACCOUNT, label, oreRounding: gap }
+}
+
+/** Skatteverket's text when a granted anstånd ends and the deferred amount is charged to the skattekonto. */
+const DEFERRAL_ENDED_TEXT = /tillfälligt betalningsanstånd upphör/i
+
+/** BAS 2852 Anståndsbelopp: where a granted anstånd is split out of the skattekonto balance. */
+const TAX_PAYMENT_DEFERRAL = resolveAccountRole(PINNED_JURISDICTION, 'tax_payment_deferral')
+
+/**
+ * Why an ended anstånd needs no booking, in Swedish, shown as is: the booking
+ * refusal, and the MCP tool's. The list's hint says the same (sv.json
+ * deferral_not_booked_hint).
+ */
+export function deferralNotBookedMessage(transaktionstext: string): string {
+  return (
+    `"${transaktionstext}": konto ${TAX_PAYMENT_DEFERRAL} har inget anståndsbelopp den dagen, så anståndet ` +
+    'har inte bokförts där. Har det inte bokförts alls behövs ingen bokföring när det upphör, och raden kan ignoreras.'
+  )
+}
+
+/**
+ * An ended anstånd ("Tillfälligt betalningsanstånd upphör"), the outcome when
+ * no rule matched its text. Skatteverket charges the deferred amount back to
+ * the skattekonto (a debit event). A company that booked the anstånd moved it
+ * from the skattekonto to 2852 Anståndsbelopp (skill
+ * swedish-daily-bookkeeping, skattekonto-and-owner.md §1.2), so the charge
+ * clears 2852: D 2852 / K the skattekonto account, when 2852 holds a credit
+ * balance that covers the amount both on the event date and today (an ending
+ * dated later and already booked has taken its part of the anstånd). With
+ * nothing on 2852 in the ledger on the event date the anstånd was not booked
+ * there, and if it was not booked at all its end needs no booking either: the
+ * 'deferral_not_booked' outcome, which tells the user so and offers the ignore
+ * action. Everything else stays 'none', as before: another text, a credit
+ * event, 2852 covering only part of the amount, and a failed read.
+ */
+async function resolveDeferralEnded(
+  event: { transaktionstext: string; belopp: number | undefined; transaktionsdatum: string | undefined },
+  readBalance: LedgerBalanceReader,
+): Promise<RuleMatchOutcome> {
+  if (!DEFERRAL_ENDED_TEXT.test(event.transaktionstext)) return { kind: 'none' }
+  if (event.belopp === undefined || !(event.belopp < 0)) return { kind: 'none' }
+  // 2852 is a liability: what it holds is its credit balance.
+  const onDate = await readBalance(TAX_PAYMENT_DEFERRAL, event.transaktionsdatum)
+  if (onDate === null) return { kind: 'none' }
+  if (!(roundOre(-onDate) > 0)) {
+    // Nothing left on the event date. "Not booked" is the ledger's answer
+    // alone: an earlier suggestion on the same list that takes the anstånd
+    // leaves this row to the user, never to the ignore advice.
+    const ledger = await readBalance(TAX_PAYMENT_DEFERRAL, event.transaktionsdatum, { ledgerOnly: true })
+    if (ledger === null || roundOre(-ledger) > 0) return { kind: 'none' }
+    return { kind: 'deferral_not_booked' }
+  }
+  const today = await readBalance(TAX_PAYMENT_DEFERRAL, undefined)
+  if (today === null) return { kind: 'none' }
+  const deferred = roundOre(-Math.max(onDate, today))
+  if (deferred >= roundOre(-event.belopp)) {
+    return {
+      kind: 'match',
+      match: {
+        account: TAX_PAYMENT_DEFERRAL,
+        label: getBASReference(TAX_PAYMENT_DEFERRAL)?.account_name ?? 'Anståndsbelopp',
+      },
+      seedRule: true,
+      words: [DEFERRAL_ENDED_TEXT.source],
+    }
+  }
+  return { kind: 'none' }
 }
 
 /** The account a company's avgifter liability sits on at an event date (null: unknown), memoized per date. */
@@ -514,6 +593,12 @@ type RuleMatchOutcome =
       words: string[]
     }
   | { kind: 'employer_gated' }
+  /**
+   * An ended anstånd while 2852 holds no anstånd (resolveDeferralEnded): no
+   * booking is needed when the anstånd was never booked, so the caller
+   * surfaces the NO_COUNTER_ACCOUNT path with that hint.
+   */
+  | { kind: 'deferral_not_booked' }
   | { kind: 'none' }
 
 /**
@@ -643,7 +728,7 @@ export async function guessCounterAccount(
       readRotRutSetOff: readRotRutSetOff(supabase, companyId),
     },
     { transaktionstext, belopp, transaktionsdatum: eventDate },
-    readVatReceivableBalance(supabase, companyId),
+    readLedgerBalance(supabase, companyId),
   )
   return outcome.kind === 'match' ? outcome.match : null
 }
@@ -743,15 +828,16 @@ export async function loadRuleContext(
  * onto the account the company books it on (resolveTaxEventCounterAccount),
  * and books a seed-rule rot/rut
  * set-off under kontantmetoden as its begäran's payout
- * (resolveRotRutSetOffCounterAccount). A caller only chooses how the 1650
- * balance is read: fresh per row when booking, the page's remaining
- * receivable when suggesting.
+ * (resolveRotRutSetOffCounterAccount). A text no rule matches may be an
+ * ended anstånd (resolveDeferralEnded). A caller only chooses how the 1650
+ * and 2852 balances are read: fresh per row when booking, what the page's
+ * earlier suggestions leave when suggesting.
  */
 async function resolveCounterAccount(
   // The counter side only: the skattekonto side is ctx.account at the builder.
   ctx: Omit<SkattekontoRuleContext, 'account'>,
   event: { transaktionstext: string; belopp: number | undefined; transaktionsdatum: string | undefined },
-  readBalance: VatReceivableBalanceReader,
+  readBalance: LedgerBalanceReader,
 ): Promise<RuleMatchOutcome> {
   const outcome = matchSkattekontoRule(
     ctx.rules,
@@ -760,6 +846,7 @@ async function resolveCounterAccount(
     event.belopp,
     ctx.employerRegistered,
   )
+  if (outcome.kind === 'none') return resolveDeferralEnded(event, readBalance)
   if (outcome.kind !== 'match') return outcome
   const vatMatch = await resolveVatRefundCounterAccount(
     {
@@ -821,7 +908,7 @@ export async function attachBookingSuggestions<
 ): Promise<
   (T & {
     booking_suggestion: SkattekontoBookingSuggestion | null
-    booking_gate?: 'requires_employer' | null
+    booking_gate?: SkattekontoBookingGate | null
   })[]
 > {
   const needsSuggestion = (row: T) =>
@@ -858,30 +945,31 @@ export async function attachBookingSuggestions<
     avgifterDates.length > 0 ? ctx.readAvgifterLiability.prime(avgifterDates) : undefined,
     ...[...taxEventDates.values()].map(({ event, dates }) => ctx.readTaxEventAccount.prime(dates, event)),
   ])
-  // One 1650 read per event date for the whole page. A suggestion posts
-  // nothing, so the refunds already suggested onto 1650 are subtracted in row
-  // order (the order the batch commits them): two refunds against one
-  // receivable must not both be shown clearing it.
-  const readBalance = readVatReceivableBalance(supabase, companyId)
-  const balanceByDate = new Map<string, Promise<number | null>>()
-  const suggestedRefunds: Array<{ date: string | undefined; amount: number }> = []
-  const readRemainingReceivable: VatReceivableBalanceReader = async (eventDate) => {
-    const key = eventDate ?? ''
-    let pending = balanceByDate.get(key)
+  // One read per account and event date for the whole page (1650 for a VAT
+  // refund, 2852 for an ended anstånd). A suggestion posts nothing, so what
+  // the earlier suggestions move on the account is added in row order (the
+  // order the batch commits them): two refunds against one receivable, or two
+  // ended anstånd against one 2852 balance, must not both be shown clearing it.
+  const readBalance = readLedgerBalance(supabase, companyId)
+  const balanceByKey = new Map<string, Promise<number | null>>()
+  const suggestedMoves: Array<{ account: string; date: string | undefined; amount: number }> = []
+  const readRemainingBalance: LedgerBalanceReader = async (account, eventDate, options) => {
+    const key = `${account}|${eventDate ?? ''}`
+    let pending = balanceByKey.get(key)
     if (!pending) {
-      pending = readBalance(eventDate)
-      balanceByDate.set(key, pending)
+      pending = readBalance(account, eventDate)
+      balanceByKey.set(key, pending)
     }
     const balance = await pending
-    if (balance === null) return null
-    const alreadySuggested = suggestedRefunds
-      .filter((r) => !eventDate || !r.date || r.date <= eventDate)
-      .reduce((sum, r) => sum + r.amount, 0)
-    return roundOre(balance - alreadySuggested)
+    if (balance === null || options?.ledgerOnly) return balance
+    const alreadyMoved = suggestedMoves
+      .filter((m) => m.account === account && (!eventDate || !m.date || m.date <= eventDate))
+      .reduce((sum, m) => sum + m.amount, 0)
+    return roundOre(balance + alreadyMoved)
   }
   const enriched: (T & {
     booking_suggestion: SkattekontoBookingSuggestion | null
-    booking_gate?: 'requires_employer' | null
+    booking_gate?: SkattekontoBookingGate | null
   })[] = []
 
   for (const row of rows) {
@@ -897,7 +985,7 @@ export async function attachBookingSuggestions<
         belopp: Number(row.belopp_skatteverket),
         transaktionsdatum: row.transaktionsdatum,
       },
-      readRemainingReceivable,
+      readRemainingBalance,
     )
     if (outcome.kind === 'employer_gated') {
       // No suggestion, but tell the UI WHY so it can show the "likely your
@@ -905,16 +993,24 @@ export async function attachBookingSuggestions<
       enriched.push({ ...row, booking_suggestion: null, booking_gate: 'requires_employer' })
       continue
     }
+    if (outcome.kind === 'deferral_not_booked') {
+      // The "no booking needed" hint with the ignore action, not "no rule matched".
+      enriched.push({ ...row, booking_suggestion: null, booking_gate: 'deferral_not_booked' })
+      continue
+    }
     if (outcome.kind === 'none') {
       enriched.push({ ...row, booking_suggestion: null })
       continue
     }
     const match = outcome.match
-    if (match.account === VAT_REFUND_ACCOUNT) {
-      // What this booking takes off 1650: the receivable, not the refund.
-      suggestedRefunds.push({
+    if (!match.rotRutPayout) {
+      // What this booking moves on its counter account, debit minus credit:
+      // the opposite of the event on the skattekonto, less the 3740 rounding
+      // (a VAT refund takes the receivable off 1650, not the refund).
+      suggestedMoves.push({
+        account: match.account,
         date: row.transaktionsdatum,
-        amount: roundOre(Number(row.belopp_skatteverket) - (match.oreRounding ?? 0)),
+        amount: -roundOre(Number(row.belopp_skatteverket) - (match.oreRounding ?? 0)),
       })
     }
 
@@ -1578,7 +1674,7 @@ export async function bokforSkattekontoTransaction(
       belopp: Number(tx.belopp_skatteverket),
       transaktionsdatum: tx.transaktionsdatum,
     },
-    readVatReceivableBalance(supabase, companyId),
+    readLedgerBalance(supabase, companyId),
   )
   if (outcome.kind === 'employer_gated') {
     throw new SkattekontoBookingError(
@@ -1587,6 +1683,9 @@ export async function bokforSkattekontoTransaction(
         'bokför manuellt om den ändå gäller firmans anställda, annars kan raden ignoreras.',
       'NO_COUNTER_ACCOUNT',
     )
+  }
+  if (outcome.kind === 'deferral_not_booked') {
+    throw new SkattekontoBookingError(deferralNotBookedMessage(tx.transaktionstext), 'NO_COUNTER_ACCOUNT')
   }
   const guess: CounterAccountMatch | null = outcome.kind === 'match' ? outcome.match : null
   if (!guess) {
@@ -1848,7 +1947,7 @@ export async function bokforSkattekontoTransactionsBatch(
           belopp: Number(row.belopp_skatteverket),
           transaktionsdatum: row.transaktionsdatum,
         },
-        readVatReceivableBalance(supabase, companyId),
+        readLedgerBalance(supabase, companyId),
       )
       return outcome.kind === 'match' && !outcome.match.rotRutPayout
         ? counterLineOf(buildSkattekontoEntry(row, outcome.match, ruleContext.account), ruleContext.account)
