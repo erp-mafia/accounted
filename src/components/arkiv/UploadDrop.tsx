@@ -6,12 +6,10 @@ import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import type { PipelineView } from '@/app/api/documents/[id]/pipeline/route'
-import type { DocumentPlaceView } from '@/app/api/documents/[id]/place/route'
 import { DOC_TYPES } from '@/lib/documents/classify/taxonomy'
-import { uploadToArchive } from '@/lib/documents/archive-upload'
 import { DOCUMENT_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
-import { readUnderlagPlace, type UnderlagPlace } from '@/lib/inkorg/underlag-place'
 import { cn, formatDateLong } from '@/lib/utils'
+import { sendToArchive, type ArchivedPlace } from './archive-upload-queue'
 import { ARKIV } from './palette'
 
 /**
@@ -34,22 +32,8 @@ interface Tracked {
   leaving: boolean
   /** The bytes were already in the archive: the row tracks that document, nothing new was stored. */
   duplicate?: boolean
-  /** For a file the company already had: when the earlier copy came in and where it is now. */
-  already?: { receivedAt: string; place: UnderlagPlace }
-}
-
-/** Where a document the company already had is now; null when that cannot be read (the row then tracks it as before). */
-async function readPlace(documentId: string): Promise<{ receivedAt: string; place: UnderlagPlace } | null> {
-  try {
-    const res = await fetch(`/api/documents/${documentId}/place`)
-    if (!res.ok) return null
-    const { data } = (await res.json()) as { data?: DocumentPlaceView }
-    const place = readUnderlagPlace(data?.place)
-    return data && place ? { receivedAt: data.created_at, place } : null
-  } catch {
-    // Offline or refused: the pipeline line still says where it landed.
-    return null
-  }
+  /** For a file the company already had: when the earlier copy came in and where it is now, once that is read. */
+  already?: ArchivedPlace
 }
 
 const POLL_MS = 1500
@@ -106,24 +90,22 @@ export function UploadDrop({ onLanded, className }: { onLanded?: (view: Pipeline
     [onLanded, patch, t],
   )
 
+  // Free-floating: the same file dropped again is the document already archived, not a second copy (and a second
+  // receipt in Underlag). Uploads aimed at a verifikat keep their own copy (POST /api/documents). Every stored file
+  // has its pipeline advanced; where a file the company had is now only changes what its row says.
   const upload = useCallback(
-    async (files: File[]) => {
-      for (const file of files) {
-        const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`
-        setRows((rs) => [...rs, { key, fileName: file.name, documentId: null, view: null, failed: null, done: false, leaving: false }])
-        // Free-floating: the same file dropped again is the document already archived, not a second copy (and a second
-        // receipt in Underlag). Uploads aimed at a verifikat keep their own copy (POST /api/documents).
-        const result = await uploadToArchive(file)
-        if (!result.ok) {
-          patch(key, { failed: t('upload_failed') })
-          continue
-        }
-        patch(key, { documentId: result.documentId, duplicate: result.deduplicated })
-        const already = result.deduplicated ? await readPlace(result.documentId) : null
-        if (already) patch(key, { already })
-        else void track(key, result.documentId)
-      }
-    },
+    (files: File[]) =>
+      sendToArchive(files, {
+        started: (file) => {
+          const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+          setRows((rs) => [...rs, { key, fileName: file.name, documentId: null, view: null, failed: null, done: false, leaving: false }])
+          return key
+        },
+        failed: (key) => patch(key, { failed: t('upload_failed') }),
+        stored: (key, documentId, deduplicated) => patch(key, { documentId, duplicate: deduplicated }),
+        track: (key, documentId) => void track(key, documentId),
+        placed: (key, already) => patch(key, { already }),
+      }),
     [patch, t, track],
   )
 
@@ -208,7 +190,9 @@ export function UploadDrop({ onLanded, className }: { onLanded?: (view: Pipeline
                 </span>
                 {type ? <Badge variant="secondary">{type}</Badge> : null}
                 {r.duplicate && !r.already ? <span className="text-xs text-muted-foreground">{t('upload_already_archived')}</span> : null}
-                {r.already ? (
+                {r.failed ? (
+                  <span className="text-attn">{r.failed}</span>
+                ) : r.already ? (
                   <span className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                     <span>{t('upload_already_sent', { date: formatDateLong(r.already.receivedAt, locale) })}</span>
                     {r.already.place.href ? (
@@ -219,8 +203,6 @@ export function UploadDrop({ onLanded, className }: { onLanded?: (view: Pipeline
                       <span>{tPlace(`place_${r.already.place.kind}`, { voucher: r.already.place.voucher ?? '' })}</span>
                     )}
                   </span>
-                ) : r.failed ? (
-                  <span className="text-attn">{r.failed}</span>
                 ) : r.done && r.view?.landed ? (
                   <Link href={r.view.landed.href} className="underline decoration-foreground/25 underline-offset-4 hover:text-foreground">
                     → {line}
