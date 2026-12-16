@@ -19,14 +19,16 @@ import { voucherPageHref } from '@/lib/bookkeeping/voucher-peek'
 import { invoiceReferenceKeys, MIN_REFERENCE_KEY_DIGITS } from '@/lib/invoices/ocr-keys'
 import { orgNumberKey } from '@/lib/invariants/org-number'
 import { normalizeOcrReference } from '@/lib/invariants/reference-number'
+import { INKORG_HREF, LEGACY_INBOX_HREF } from '@/lib/inkorg/flag'
+import { documentPageHref, type UnderlagPlaceKind } from '@/lib/inkorg/underlag-place'
 import { escapeLikePattern } from '@/lib/supabase/like-pattern'
 
 /** The record kinds, in the order the palette lists their groups. */
-export const RECORD_SEARCH_KINDS = ['voucher', 'invoice', 'supplier_invoice', 'customer', 'supplier'] as const
+export const RECORD_SEARCH_KINDS = ['voucher', 'invoice', 'supplier_invoice', 'customer', 'supplier', 'document'] as const
 export type RecordSearchKind = (typeof RECORD_SEARCH_KINDS)[number]
 
 /** The palette's groups: customers and suppliers share one. */
-export const RECORD_SEARCH_GROUPS = ['vouchers', 'invoices', 'supplier_invoices', 'parties'] as const
+export const RECORD_SEARCH_GROUPS = ['vouchers', 'invoices', 'supplier_invoices', 'parties', 'documents'] as const
 export type RecordSearchGroup = (typeof RECORD_SEARCH_GROUPS)[number]
 
 const GROUP_OF: Record<RecordSearchKind, RecordSearchGroup> = {
@@ -35,6 +37,7 @@ const GROUP_OF: Record<RecordSearchKind, RecordSearchGroup> = {
   supplier_invoice: 'supplier_invoices',
   customer: 'parties',
   supplier: 'parties',
+  document: 'documents',
 }
 
 export function recordSearchGroup(kind: RecordSearchKind): RecordSearchGroup {
@@ -44,18 +47,21 @@ export function recordSearchGroup(kind: RecordSearchKind): RecordSearchGroup {
 /**
  * The list page each kind's records open from: the palette offers a kind only
  * while it offers that page, so a gated package or role gates its records too.
+ * A document is offered while either page that holds documents is: the
+ * company's inbox (the new Inkorg or the workspace) or Dokument.
  */
-export const RECORD_KIND_LIST_HREF: Record<RecordSearchKind, string> = {
+export const RECORD_KIND_LIST_HREF: Record<RecordSearchKind, string | readonly string[]> = {
   voucher: '/bookkeeping',
   invoice: '/invoices',
   supplier_invoice: '/supplier-invoices',
   customer: '/customers',
   supplier: '/suppliers',
+  document: [INKORG_HREF, LEGACY_INBOX_HREF, '/arkiv'],
 }
 
 /** The kinds whose list page is among `pageHrefs`, in list order. */
 export function recordKindsForPages(pageHrefs: ReadonlySet<string>): RecordSearchKind[] {
-  return RECORD_SEARCH_KINDS.filter((kind) => pageHrefs.has(RECORD_KIND_LIST_HREF[kind]))
+  return RECORD_SEARCH_KINDS.filter((kind) => [RECORD_KIND_LIST_HREF[kind]].flat().some((href) => pageHrefs.has(href)))
 }
 
 /** Shortest and longest needle the search reads, after trimming. */
@@ -73,7 +79,20 @@ export interface RecordHit {
   title: string
   subtitle: string | null
   href: string
+  /**
+   * A document's: what it became, where `href` opens it (a verifikat, the
+   * Inkorg, Dokument), for the palette to word in the reader's language.
+   */
+  place?: { kind: UnderlagPlaceKind; voucher: string | null }
 }
+
+/**
+ * The shortest typed word a document is looked for by: its file name, seller
+ * and invoice number are matched on three-letter pieces (pg_trgm), and a
+ * shorter word has none, so it would read every document of the company.
+ * An amount is looked for at any length.
+ */
+export const DOCUMENT_WORD_MIN_LENGTH = 3
 
 /** The record's own page. */
 export function recordHref(kind: RecordSearchKind, id: string): string {
@@ -88,6 +107,9 @@ export function recordHref(kind: RecordSearchKind, id: string): string {
       return `/customers/${id}`
     case 'supplier':
       return `/suppliers/${id}`
+    case 'document':
+      // A document hit opens where the document is now (lib/inkorg/underlag-place.ts); this is its own page.
+      return documentPageHref(id)
   }
 }
 

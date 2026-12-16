@@ -176,6 +176,11 @@ describe('capRecordHits', () => {
     ])
   })
 
+  it('keeps documents in a group of their own, after the parties', () => {
+    const capped = capRecordHits([...hits('document', 4), ...hits('customer', 1)])
+    expect(capped.map((hit) => hit.id)).toEqual(['customer-0', 'document-0', 'document-1', 'document-2'])
+  })
+
   it('counts customers and suppliers as one group', () => {
     const capped = capRecordHits([...hits('customer', 2), ...hits('supplier', 2)])
     expect(capped.map((hit) => hit.id)).toEqual(['customer-0', 'customer-1', 'supplier-0'])
@@ -187,6 +192,13 @@ describe('recordKindsForPages', () => {
     expect(recordKindsForPages(new Set(['/invoices', '/customers', '/reports']))).toEqual(['invoice', 'customer'])
     expect(recordKindsForPages(new Set())).toEqual([])
   })
+
+  it('offers documents while the inbox, either page of it, or Dokument is offered', () => {
+    expect(recordKindsForPages(new Set(['/inkorg']))).toEqual(['document'])
+    expect(recordKindsForPages(new Set(['/e/general/invoice-inbox']))).toEqual(['document'])
+    expect(recordKindsForPages(new Set(['/arkiv', '/bookkeeping']))).toEqual(['voucher', 'document'])
+    expect(recordKindsForPages(new Set(['/bookkeeping', '/reports']))).toEqual(['voucher'])
+  })
 })
 
 describe('recordHref', () => {
@@ -196,6 +208,7 @@ describe('recordHref', () => {
     expect(recordHref('supplier_invoice', 's1')).toBe('/supplier-invoices/s1')
     expect(recordHref('customer', 'c1')).toBe('/customers/c1')
     expect(recordHref('supplier', 'l1')).toBe('/suppliers/l1')
+    expect(recordHref('document', 'd1')).toBe('/arkiv/dokument/d1')
   })
 })
 
