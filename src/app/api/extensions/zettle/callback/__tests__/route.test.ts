@@ -155,10 +155,13 @@ describe('GET /api/extensions/zettle/callback', () => {
     })
     const replayChain = mockChain({ error: null })
     const activateChain = mockChain({ data: null, error: null })
+    // The re-read finds no active row: the superseded row ended in 'error'.
+    const recheckChain = mockChain({ data: null, error: null })
     mockFrom
       .mockReturnValueOnce(findChain)
       .mockReturnValueOnce(replayChain)
       .mockReturnValueOnce(activateChain)
+      .mockReturnValueOnce(recheckChain)
 
     const response = await GET(makeRequest({ code: 'ac_123', state: OAUTH_STATE }))
 
@@ -174,8 +177,42 @@ describe('GET /api/extensions/zettle/callback', () => {
         ['oauth_state', OAUTH_STATE],
       ]),
     )
-    // Must not fall through into the conflict/error cleanup update.
-    expect(mockFrom).toHaveBeenCalledTimes(3)
+    // Must not fall through into the conflict/error cleanup update: the
+    // fourth call only reads.
+    expect(mockFrom).toHaveBeenCalledTimes(4)
+    expect(recheckChain.update).not.toHaveBeenCalled()
+  })
+
+  it('reports connected to a second callback when the first activated the row with the same organization', async () => {
+    // A double submit at Zettle: a second code with the same state passes the
+    // lookup, and the first callback activates the row before its own
+    // compare-and-set.
+    const recheckChain = mockChain({ data: { id: CONNECTION_ID, organization_uuid: 'org-uuid-1' } })
+    mockFrom
+      .mockReturnValueOnce(
+        mockChain({ data: { id: CONNECTION_ID, user_id: 'user-1', company_id: 'company-1' } }),
+      )
+      .mockReturnValueOnce(mockChain({ error: null }))
+      .mockReturnValueOnce(mockChain({ data: null, error: null }))
+      .mockReturnValueOnce(recheckChain)
+    const emitted: unknown[] = []
+    eventBus.on('zettle.connected', async (event) => {
+      emitted.push(event)
+    })
+
+    const response = await GET(makeRequest({ code: 'ac_456', state: OAUTH_STATE }))
+
+    expect(response.headers.get('location')).toBe(
+      'http://localhost:3000/import?mode=zettle&zettle_connected=true',
+    )
+    expect(recheckChain.update).not.toHaveBeenCalled()
+    expect((recheckChain.eq as ReturnType<typeof vi.fn>).mock.calls).toEqual([
+      ['id', CONNECTION_ID],
+      ['company_id', 'company-1'],
+      ['user_id', 'user-1'],
+      ['status', 'active'],
+    ])
+    expect(emitted).toHaveLength(0)
   })
 
   it('returns the browser to the brand origin the connect flow started on', async () => {
