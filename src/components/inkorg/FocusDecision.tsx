@@ -12,7 +12,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
-import { PaymentStateLabel } from '@/components/supplier-invoices/PaymentStateLabel'
+import { PaymentStateChips } from '@/components/supplier-invoices/PaymentStateLabel'
 import { useSupplierInvoicePaymentFacts } from '@/components/supplier-invoices/use-payment-facts'
 import { supplierInvoicePaymentState } from '@/lib/supplier-invoices/payment-state'
 import NewSupplierInvoiceDialog from '@/components/supplier-invoices/NewSupplierInvoiceDialog'
@@ -772,11 +772,10 @@ export function FocusDecision({
           {question}
         </h3>
         {registeredFacts && (
-          <PaymentStateLabel
+          <PaymentStateChips
+            invoice={registeredFacts}
             state={supplierInvoicePaymentState(registeredFacts, { proof: registeredFacts.proof })}
-            status={registeredFacts.status}
-            currency={registeredFacts.currency}
-            className="text-sm"
+            size="sm"
           />
         )}
         {evidence?.kind === 'bank_match' ? (

@@ -37,7 +37,7 @@ export interface SupplierInvoicePaymentStateTextOptions {
 }
 
 /** "20 dec", "20 dec 2025" in another year; "Dec 20" in English. No abbreviation dot, so a "·" or a comma can follow. */
-function stateDay(iso: string, locale: string, today: string): string {
+export function stateDay(iso: string, locale: string, today: string): string {
   const [year, month, day] = iso.split('-').map(Number) as [number, number, number]
   return new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'sv-SE', {
     day: 'numeric',

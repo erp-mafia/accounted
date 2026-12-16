@@ -15,7 +15,7 @@ import { RecordAction, RecordHeader } from '@/components/ui/record-header'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { TrashIcon } from '@/components/icons'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
-import { formatAmount } from '@/lib/utils'
+import { formatAmount, formatDate } from '@/lib/utils'
 import SupplierForm from '@/components/suppliers/SupplierForm'
 import Link from 'next/link'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
@@ -26,7 +26,9 @@ import { usePartyDossier } from '@/components/parties/use-party-dossier'
 import { CounterpartyRoleLink } from '@/components/parties/CounterpartyRoleLink'
 import { fromRegistry, addressRowsFromRegistry, listSv } from '@/lib/parties/registry-summary'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
-import { PaymentStateLabel } from '@/components/supplier-invoices/PaymentStateLabel'
+import { PaymentStateChips } from '@/components/supplier-invoices/PaymentStateLabel'
+import { companyAttestsSupplierInvoices } from '@/lib/supplier-invoices/lifecycle'
+import { useAttestPolicyOn } from '@/components/supplier-invoices/use-attest-policy-on'
 import { useSupplierInvoicePaymentFacts } from '@/components/supplier-invoices/use-payment-facts'
 import { supplierInvoicePaymentState, supplierInvoicePaymentStateNeedsProof } from '@/lib/supplier-invoices/payment-state'
 import type { SupplierInvoiceListRow } from '@/lib/supplier-invoices/supplier-invoice-list-last-read'
@@ -60,7 +62,11 @@ export default function SupplierDetailPage() {
   const tCommon = useTranslations('common')
   const tParties = useTranslations('parties')
   const tInvoices = useTranslations('supplier_invoices')
+  // Without an attest step (kontantmetoden, or no attest policy on)
+  // nothing waits for an attest.
   const { settings: companySettings } = useCompanySettings()
+  const attestPolicyOn = useAttestPolicyOn()
+  const attests = companyAttestsSupplierInvoices(companySettings?.accounting_method, attestPolicyOn)
   const [supplier, setSupplier] = useState<Supplier & { stats?: SupplierStats } | null>(null)
   const partyId = (supplier as { party_id?: string | null } | null)?.party_id ?? null
   // The codes its new invoices are tagged with, in dimension-number order.
@@ -424,7 +430,8 @@ export default function SupplierDetailPage() {
           ) : (
             /* One line per invoice, the customer-detail shape: the side
                column is too narrow for a seven-column table, and arrival
-               number and invoice date live on the invoice itself. */
+               number and invoice date live on the invoice itself.
+               Chips mark exceptions: paid and to pay render as muted text. */
             <div className="divide-y divide-border">
               {invoices.map((inv) => {
                 // Paid or not, in the words of the supplier invoice list and
@@ -441,25 +448,23 @@ export default function SupplierDetailPage() {
                         <span className="text-muted-foreground">{tInvoices('number_missing')}</span>
                       )}
                     </span>
+                    <span className="hidden shrink-0 text-muted-foreground tabular-nums sm:inline">
+                      {formatDate(inv.due_date)}
+                    </span>
                     <span className="ml-auto shrink-0 tabular-nums">
                       {amountWithCurrency(inv.total, inv.currency)}
                     </span>
-                    {/* The state says when it falls due, what is left and what
-                        paid it: in two lines from sm up, every word on a phone. */}
-                    <PaymentStateLabel
-                      state={paymentState}
-                      status={inv.status}
-                      currency={inv.currency}
-                      layout="stacked"
-                      className="hidden w-64 shrink-0 sm:flex"
-                    />
-                    <PaymentStateLabel
-                      state={paymentState}
-                      status={inv.status}
-                      currency={inv.currency}
-                      layout="wrapped"
-                      className="w-40 shrink-0 sm:hidden"
-                    />
+                    {/* A partial payment keeps its outstanding balance visible. */}
+                    {Number(inv.remaining_amount) > 0 &&
+                      Number(inv.remaining_amount) !== Number(inv.total) && (
+                        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                          {t('remaining_inline', {
+                            amount: amountWithCurrency(inv.remaining_amount, inv.currency),
+                          })}
+                        </span>
+                      )}
+                    {/* The same state as the supplier invoice list and the invoice itself. */}
+                    <PaymentStateChips invoice={inv} state={paymentState} attests={attests} className="shrink-0" />
                   </Link>
                 )
               })}

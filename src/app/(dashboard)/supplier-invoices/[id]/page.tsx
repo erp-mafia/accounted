@@ -42,7 +42,7 @@ import { AccountNumber } from '@/components/ui/account-number'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import dynamic from 'next/dynamic'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
-import { PaymentStateLabel } from '@/components/supplier-invoices/PaymentStateLabel'
+import { PaymentStateChips } from '@/components/supplier-invoices/PaymentStateLabel'
 import { useSupplierInvoicePaymentFacts } from '@/components/supplier-invoices/use-payment-facts'
 import { supplierInvoicePaymentState } from '@/lib/supplier-invoices/payment-state'
 import { supplierInvoicePaymentStateText } from '@/lib/supplier-invoices/payment-state-text'
@@ -907,13 +907,11 @@ export default function SupplierInvoiceDetailPage() {
   // (lib/supplier-invoices/payment-state.ts). Undefined until what covers an
   // open invoice is read: "Att betala" must not flash over a payment on its way.
   const waitsForAttest = (invoice as SupplierInvoice & { waits_for_attest?: boolean | null }).waits_for_attest
+  const stateFacts = { ...invoice, open_payment: lifecycle ?? null, waits_for_attest: waitsForAttest }
   const paymentState =
     lifecycleLoading && !SETTLED_SUPPLIER_INVOICE_STATUSES.has(invoice.status)
       ? undefined
-      : supplierInvoicePaymentState(
-          { ...invoice, open_payment: lifecycle ?? null, waits_for_attest: waitsForAttest },
-          { proof: paymentFacts[invoice.id]?.proof },
-        )
+      : supplierInvoicePaymentState(stateFacts, { proof: paymentFacts[invoice.id]?.proof })
   const stateText = paymentState
     ? supplierInvoicePaymentStateText(tList, paymentState, { locale, currency: invoice.currency })
     : null
@@ -1092,13 +1090,7 @@ export default function SupplierInvoiceDetailPage() {
 
   const statusChips = (
     <>
-      {/* The bar has room for the state alone; the line under it on a phone for what is known beside it too. */}
-      {paymentState !== undefined && (
-        <>
-          <PaymentStateLabel state={paymentState} status={invoice.status} layout="headline" className="hidden text-sm md:inline" />
-          <PaymentStateLabel state={paymentState} status={invoice.status} currency={invoice.currency} layout="wrapped" className="text-sm md:hidden" />
-        </>
-      )}
+      {paymentState !== undefined && <PaymentStateChips invoice={stateFacts} state={paymentState} attests={attests} size="sm" />}
       {items.some(itemHasAccrual) && (
         <Badge variant="outline" className="gap-1">
           <CalendarDaysIcon className="h-3 w-3" />
@@ -1524,9 +1516,11 @@ export default function SupplierInvoiceDetailPage() {
           {/* Payment: paid / remaining always, plus the payment events once any
               exist, so a partly paid invoice exposes what is still open. */}
           <DetailSection kicker={t('payment_section')}>
-            {/* Paid or not, with what is known beside it: the section's first line. */}
-            {paymentState && (
-              <PaymentStateLabel state={paymentState} status={invoice.status} currency={invoice.currency} layout="wrapped" className="gap-0.5 py-2 text-sm leading-5" />
+            {/* Paid or not, as the header says it: the section's first line. */}
+            {paymentState !== undefined && (
+              <div className="py-2">
+                <PaymentStateChips invoice={stateFacts} state={paymentState} attests={attests} size="sm" />
+              </div>
             )}
             {lifecycle?.batch && (
               <DefRow label={t('payment_file_label')}>

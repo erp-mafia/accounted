@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useMemo } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { createClient } from '@/lib/supabase/client'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
@@ -31,7 +31,7 @@ import { PICKER_LIMIT, loadOpenInvoicesForMatch } from '@/lib/invoices/open-invo
 import { invoiceStatusDisplay } from '@/lib/invoices/status-display'
 import { invoiceNumberOf } from '@/lib/invoices/display'
 import { effectiveInvoiceStatus } from '@/lib/invoices/overdue'
-import { PaymentStateLabel } from '@/components/supplier-invoices/PaymentStateLabel'
+import { supplierInvoicePaymentDisplay } from '@/lib/supplier-invoices/payment-state-display'
 import { useSupplierInvoicePaymentFacts } from '@/components/supplier-invoices/use-payment-facts'
 import { supplierInvoicePaymentState } from '@/lib/supplier-invoices/payment-state'
 import { statusChipTextClass } from '@/lib/status-display'
@@ -95,6 +95,8 @@ export default function InvoicePicker(props: InvoicePickerProps) {
   const t = useTranslations('tx_invoice_picker')
   const tCommon = useTranslations('common')
   const tInvoices = useTranslations('invoices')
+  const tSupplierInvoices = useTranslations('supplier_invoices')
+  const locale = useLocale()
   const { company } = useCompany()
   const supabase = useMemo(() => createClient(), [])
   // Rows for the applied search term (the newest open invoices without one).
@@ -437,7 +439,9 @@ export default function InvoicePicker(props: InvoicePickerProps) {
           const paymentState = isSupplier
             ? supplierInvoicePaymentState({ ...(invoice as OpenSupplierInvoice), ...facts }, { proof: facts?.proof })
             : null
-          const statusDisplay = isSupplier ? null : invoiceStatusDisplay(effectiveInvoiceStatus(invoice as OpenInvoice))
+          const statusDisplay = isSupplier
+            ? supplierInvoicePaymentDisplay(tSupplierInvoices, { ...(invoice as OpenSupplierInvoice), ...facts }, paymentState, { locale })
+            : invoiceStatusDisplay(effectiveInvoiceStatus(invoice as OpenInvoice))
 
           // Only invoices in the row's own currency are ticked into one
           // payment: a foreign invoice's share is the SEK the bank took, which
@@ -456,12 +460,9 @@ export default function InvoicePicker(props: InvoicePickerProps) {
                   <span className="font-medium text-sm">
                     {rowNumber(invoice) ?? t('no_number')}
                   </span>
-                  {paymentState && paymentState.code !== 'to_pay' && (
-                    <PaymentStateLabel state={paymentState} status={invoice.status} layout="headline" className="text-xs" />
-                  )}
                   {statusDisplay?.chip && (
                     <span className={cn('text-xs', statusChipTextClass(statusDisplay.chip))}>
-                      {tInvoices(statusDisplay.labelKey)}
+                      {'label' in statusDisplay ? statusDisplay.label : tInvoices(statusDisplay.labelKey)}
                     </span>
                   )}
                   {foreignCurrency && (

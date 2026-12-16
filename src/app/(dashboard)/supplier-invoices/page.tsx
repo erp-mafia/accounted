@@ -106,7 +106,7 @@ import { fetchPaymentsAvailability, type CompanyVerification } from '@/component
 import { PaymentsVerificationLine } from '@/components/payments/PaymentsVerificationLine'
 import { SupplierInboxAddress } from '@/components/supplier-invoices/SupplierInboxAddress'
 import { useAttestPolicyOn } from '@/components/supplier-invoices/use-attest-policy-on'
-import { PaymentStateLabel } from '@/components/supplier-invoices/PaymentStateLabel'
+import { PaymentStateChips } from '@/components/supplier-invoices/PaymentStateLabel'
 import { useSupplierInvoicePaymentFacts } from '@/components/supplier-invoices/use-payment-facts'
 import { supplierInvoicePaymentState, supplierInvoicePaymentStateNeedsProof } from '@/lib/supplier-invoices/payment-state'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -1037,7 +1037,7 @@ export default function SupplierInvoicesPage() {
           rows={6}
           columns={[
             { bar: 'w-48', cell: 'w-full' },
-            { bar: 'w-16', cell: 'hidden sm:table-cell', right: true },
+            { bar: 'w-16', right: true },
             { bar: 'w-20', cell: 'hidden sm:table-cell', right: true },
             { bar: 'w-20', right: true },
             { bar: 'w-16', right: true },
@@ -1119,9 +1119,9 @@ export default function SupplierInvoicesPage() {
            trailing column is one slot for the row's next step: Godkänn while
            attest is pending, the I banken bock (#2220) once attested; it is
            sized for the bock plus its label, the wider of the two. On a phone
-           (below sm) the row is Leverantör with the state and its due date
-           under it, Belopp and that slot, sized to what it holds: Fakturanr is
-           in the detail view the row opens. */
+           (below sm) the row is Leverantör, Förfaller, Belopp and that slot,
+           sized to what it holds: Fakturanr and Status are in the detail view
+           the row opens. */
         <div className="@container -mx-2 overflow-x-auto">
           <table className="w-full border-collapse text-[13px]">
             <thead>
@@ -1154,7 +1154,7 @@ export default function SupplierInvoicesPage() {
                 )}
                 <SortableTh
                   label={t('th_due_date')}
-                  className="hidden text-right sm:table-cell"
+                  className="text-right"
                   align="right"
                   direction={sort?.column === 'due' ? sort.direction : null}
                   onSort={() => updateSort('due')}
@@ -1276,7 +1276,7 @@ export default function SupplierInvoicesPage() {
                     )}
                   </IntentLink>
                 )
-                // Who attested or whom it waits for, under the state: the
+                // Who attested or whom it waits for, after the state: the
                 // list has no column to spare (lib/supplier-invoices/list-attest.ts).
                 // Only while the invoice waits to be attested or paid: past
                 // that the line says what pays it, or what did.
@@ -1284,8 +1284,6 @@ export default function SupplierInvoicesPage() {
                   attests && (paymentState?.code === 'to_attest' || paymentState?.code === 'to_pay')
                     ? listAttestLine(inv.attest, inv.status)
                     : null
-                // A payment that waits for its signature leads to where it is signed.
-                const signsOnPayments = openPayment === 'bank_payment_unsigned'
                 return (
                   <Fragment key={inv.id}>
                     {showHeader && (
@@ -1334,8 +1332,8 @@ export default function SupplierInvoicesPage() {
                         )}
                       </td>
                     )}
-                    <td className={cn(TD_CLASS, 'max-w-0 w-full max-sm:py-1.5')}>
-                      <span className="flex min-w-0 items-center gap-2 max-sm:leading-4">
+                    <td className={cn(TD_CLASS, 'max-w-0 w-full')}>
+                      <span className="flex min-w-0 items-center gap-2">
                         <span className="truncate" title={inv.supplier?.name || undefined}>{inv.supplier?.name || '-'}</span>
                         {payeeMarkers.has(inv.id) && (
                           <Badge variant="warning" className="shrink-0 font-normal">
@@ -1343,16 +1341,6 @@ export default function SupplierInvoicesPage() {
                           </Badge>
                         )}
                       </span>
-                      {/* A phone has no room for the Förfaller and Status
-                          columns: the state rides under the supplier and says
-                          when it falls due. */}
-                      <PaymentStateLabel
-                        state={paymentState}
-                        status={inv.status}
-                        currency={inv.currency}
-                        layout="wrapped"
-                        className="text-xs sm:hidden"
-                      />
                       {referenceHit && (
                         <span className="block break-all text-xs text-muted-foreground tabular-nums sm:hidden">
                           {referenceHit}
@@ -1400,7 +1388,7 @@ export default function SupplierInvoicesPage() {
                         {formatDate(inv.invoice_date)}
                       </td>
                     )}
-                    <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-right date-figures text-muted-foreground sm:table-cell')}>
+                    <td className={cn(TD_CLASS, 'whitespace-nowrap text-right date-figures text-muted-foreground')}>
                       {formatDate(inv.due_date)}
                     </td>
                     {/* Belopp rounds like the detail page when the invoice's
@@ -1423,33 +1411,31 @@ export default function SupplierInvoicesPage() {
                     <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-right tabular-nums rr-mask lg:table-cell')}>
                       {formatRowAmount(inv.remaining_amount, inv.currency)}
                     </td>
-                    {/* Two lines in the 44px row: the state, and what is known
-                        beside it. The due date and the rest stand in columns
-                        of their own. */}
-                    <td className={cn(TD_CLASS, 'hidden py-1.5 align-middle sm:table-cell')}>
-                      <PaymentStateLabel
+                    {/* One chip for the state, a marker chip beside it only
+                        where it adds a fact (lib/supplier-invoices/payment-state-display.ts).
+                        A standing "I banken" tick is the bock in the trailing cell: no second chip. */}
+                    <td className={cn(TD_CLASS, 'hidden whitespace-nowrap date-figures sm:table-cell')}>
+                      <PaymentStateChips
+                        invoice={inv}
                         state={paymentState}
-                        status={inv.status}
-                        currency={inv.currency}
-                        layout="stacked"
-                        dueDateShown
-                        className="max-w-64"
-                        href={signsOnPayments ? '/payments' : undefined}
-                        hrefTitle={signsOnPayments ? t('bank_payment_unsigned_link_title') : undefined}
+                        attests={attests}
+                        hideMarkers={showBankEntered ? ['bank_entered'] : undefined}
                         note={
                           attestLine && (
-                            <>
-                              {attestLine.waits && <span className="mr-1.5 inline-flex align-[1px]"><AttestMark /></span>}
-                              {attestText(attestLine.attest)}
-                            </>
+                            <span
+                              className="ml-1 inline-flex min-w-0 max-w-48 items-center gap-1.5 text-xs text-muted-foreground"
+                              title={
+                                attestLine.attest.kind === 'waiting' && attestLine.attest.on.length > 1
+                                  ? attestLine.attest.on.join(', ')
+                                  : undefined
+                              }
+                            >
+                              {attestLine.waits && <AttestMark />}
+                              <span data-ph-mask="" className="min-w-0 truncate">
+                                {attestText(attestLine.attest)}
+                              </span>
+                            </span>
                           )
-                        }
-                        noteTitle={
-                          attestLine
-                            ? attestLine.attest.kind === 'waiting' && attestLine.attest.on.length > 1
-                              ? attestLine.attest.on.join(', ')
-                              : attestText(attestLine.attest)
-                            : undefined
                         }
                       />
                     </td>

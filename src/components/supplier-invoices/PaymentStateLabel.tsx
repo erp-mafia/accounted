@@ -2,123 +2,68 @@
 
 import type { ReactNode } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { CheckIcon } from '@/components/icons'
+import { Badge } from '@/components/ui/badge'
 import { IntentLink } from '@/components/ui/intent-link'
-import type { SupplierInvoicePaymentState, SupplierInvoicePaymentTone } from '@/lib/supplier-invoices/payment-state'
-import {
-  joinStateDetails,
-  supplierInvoicePaymentStateText,
-  type SupplierInvoicePaymentStateText,
-} from '@/lib/supplier-invoices/payment-state-text'
+import type { SupplierInvoicePaymentState, SupplierInvoicePaymentStateFacts } from '@/lib/supplier-invoices/payment-state'
+import { supplierInvoicePaymentDisplay, type PaymentMarkerKind } from '@/lib/supplier-invoices/payment-state-display'
 import { cn } from '@/lib/utils'
 
-/** The colour sits in the text, never on the row: ochre waits for a person, red is past due, settled and closed are muted. */
-const TONE_CLASS: Record<SupplierInvoicePaymentTone, string> = {
-  plain: 'text-foreground',
-  waits: 'text-attn',
-  overdue: 'text-destructive',
-  settled: 'text-muted-foreground',
-  closed: 'text-muted-foreground',
-}
-
-/** What is known beside the state, as one line; the part that says it is past due is red. */
-export function PaymentStateDetails({ details }: { details: SupplierInvoicePaymentStateText['details'] }) {
-  return details.map((detail, i) => (
-    <span key={detail.text}>
-      {i > 0 && ', '}
-      <span className={detail.overdue ? 'text-destructive' : undefined}>{detail.text}</span>
-    </span>
-  ))
-}
-
 /**
- * Whether a supplier invoice is paid, as every surface shows it
- * (lib/supplier-invoices/payment-state.ts decides, payment-state-text.ts
- * words it): the headline, and what is known beside it as muted text. A
- * settled one carries a small green check, so paid and unpaid never look
- * alike.
- *
- * `stacked` puts the details on a second line and fits the 44px list row;
- * `wrapped` is the same with room for every word, for a phone; `inline` is
- * one line with a "·". `headline` is the headline alone.
+ * Whether a supplier invoice is paid, as every surface shows it: one chip, or
+ * muted text for the normal path, and a marker chip where it adds a fact
+ * (lib/supplier-invoices/payment-state-display.ts decides which). One line.
  */
-export function PaymentStateLabel({
+export function PaymentStateChips({
+  invoice,
   state,
-  status,
-  currency,
-  layout = 'inline',
-  dueDateShown,
+  attests,
+  size = 'xs',
+  hideMarkers,
   note,
-  noteTitle,
-  href,
-  hrefTitle,
   className,
 }: {
-  /** Null for a status this build does not know: the raw value shows. */
+  invoice: SupplierInvoicePaymentStateFacts
+  /** payment-state.ts's answer for the invoice; null for a status this build does not know. */
   state: SupplierInvoicePaymentState | null
-  status: string
-  currency?: string | null
-  layout?: 'inline' | 'stacked' | 'wrapped' | 'headline'
-  /** The due date stands in a column beside the state. */
-  dueDateShown?: boolean
-  /** What only this surface knows (who the attest waits for), before the details. */
+  /** Whether the company attests supplier invoices (companyAttestsSupplierInvoices). */
+  attests?: boolean
+  /** The muted text's size: text-xs in lists, text-sm in a record's header. */
+  size?: 'xs' | 'sm'
+  /** Markers the surface shows another way (the list's "I banken" tick). */
+  hideMarkers?: readonly PaymentMarkerKind[]
+  /** What only this surface knows (who the attest waits for), after the state. */
   note?: ReactNode
-  noteTitle?: string
-  /** Where the headline leads (a payment that waits for its signature: Betalningar). */
-  href?: string
-  hrefTitle?: string
   className?: string
 }) {
   const t = useTranslations('supplier_invoices')
   const locale = useLocale()
-  if (!state) return <span className={cn('text-muted-foreground', className)}>{status}</span>
-
-  const { headline, details, tone } = supplierInvoicePaymentStateText(t, state, { locale, currency, dueDateShown })
-  const words = (
-    <span className={cn(layout !== 'wrapped' && 'whitespace-nowrap', layout === 'stacked' && 'min-w-0 truncate', TONE_CLASS[tone])} title={layout === 'stacked' ? headline : undefined}>
-      {tone === 'settled' && <CheckIcon aria-hidden="true" className="-ml-px mr-1 inline-block h-3 w-3 align-[-1px] text-success" />}
-      {headline}
-    </span>
-  )
-  const head = href ? (
-    <IntentLink href={href} title={hrefTitle} onClick={(e) => e.stopPropagation()} className="hover:underline underline-offset-4">
-      {words}
+  const display = supplierInvoicePaymentDisplay(t, invoice, state, { locale, attests })
+  const toPayments = (node: ReactNode) => (
+    <IntentLink href="/payments" onClick={(e) => e.stopPropagation()} title={t('bank_payment_unsigned_link_title')}>
+      {node}
     </IntentLink>
+  )
+  const main = display.chip ? (
+    <Badge variant={display.chip} className={cn('font-normal', display.toPayments && 'hover:bg-secondary/60')}>
+      {display.label}
+    </Badge>
   ) : (
-    words
+    <span className={cn('text-muted-foreground', size === 'sm' ? 'text-sm' : 'text-xs')}>{display.label}</span>
   )
-  if (layout === 'headline') return <span className={className}>{head}</span>
-
-  const joined = joinStateDetails(details)
-  const hasDetails = joined !== '' || !!note
-  const rest = hasDetails && (
-    <span
-      data-ph-mask=""
-      className={cn('min-w-0 text-xs text-muted-foreground', layout === 'stacked' ? 'truncate' : 'text-pretty')}
-      title={layout === 'stacked' ? [noteTitle, joined].filter(Boolean).join(', ') || undefined : undefined}
-    >
-      {note}
-      {note && details.length > 0 ? ', ' : null}
-      <PaymentStateDetails details={details} />
-    </span>
-  )
-  if (layout === 'stacked' || layout === 'wrapped') {
-    return (
-      <span className={cn('flex min-w-0 flex-col leading-4', className)}>
-        {head}
-        {rest}
-      </span>
-    )
-  }
   return (
-    <span className={cn('inline-flex min-w-0 flex-wrap items-baseline gap-x-1.5', className)}>
-      {head}
-      {rest && (
-        <>
-          <span aria-hidden="true" className="text-xs text-muted-foreground">·</span>
-          {rest}
-        </>
-      )}
+    <span className={cn('inline-flex items-center gap-1 whitespace-nowrap', className)}>
+      {display.toPayments ? toPayments(main) : main}
+      {note}
+      {display.markers
+        .filter((marker) => !hideMarkers?.includes(marker.kind))
+        .map((marker) => {
+          const chip = (
+            <Badge key={marker.kind} variant="outline" className={cn('font-normal', marker.toPayments && 'hover:bg-secondary/60')}>
+              {marker.label}
+            </Badge>
+          )
+          return marker.toPayments ? <span key={marker.kind}>{toPayments(chip)}</span> : chip
+        })}
     </span>
   )
 }

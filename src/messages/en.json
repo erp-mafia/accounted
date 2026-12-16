@@ -3237,6 +3237,9 @@
     "status_disputed": "Disputed",
     "status_credited": "Credited",
     "status_reversed": "Reversed",
+    "chip_overdue": "Overdue {date}",
+    "chip_auto_debit": "Debited automatically {date}",
+    "chip_in_file": "In payment file",
     "state_to_attest": "To attest",
     "state_to_pay": "To pay",
     "state_awaiting_approval": "Awaiting approval",
@@ -10626,7 +10629,8 @@
     "invoices_section_title": "Invoices",
     "new_invoice": "New invoice",
     "no_invoices": "No invoices registered for this supplier",
-    "invoices_load_failed": "Could not read the supplier's invoices"
+    "invoices_load_failed": "Could not read the supplier's invoices",
+    "remaining_inline": "Remaining: {amount}"
   },
   "retention_notice": {
     "company_title": "Bookkeeping is retained for 7 years",

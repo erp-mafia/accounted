@@ -3237,6 +3237,9 @@
     "status_disputed": "Tvist",
     "status_credited": "Krediterad",
     "status_reversed": "Makulerad",
+    "chip_overdue": "Förfallen {date}",
+    "chip_auto_debit": "Dras automatiskt {date}",
+    "chip_in_file": "I betalfil",
     "state_to_attest": "Att attestera",
     "state_to_pay": "Att betala",
     "state_awaiting_approval": "Väntar på godkännande",
@@ -10626,7 +10629,8 @@
     "invoices_section_title": "Fakturor",
     "new_invoice": "Ny faktura",
     "no_invoices": "Inga fakturor registrerade för denna leverantör",
-    "invoices_load_failed": "Kunde inte läsa leverantörens fakturor"
+    "invoices_load_failed": "Kunde inte läsa leverantörens fakturor",
+    "remaining_inline": "Kvar: {amount}"
   },
   "retention_notice": {
     "company_title": "Bokföringen behålls i 7 år",

@@ -12,7 +12,7 @@ import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table-classes'
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
-import { PaymentStateLabel } from '@/components/supplier-invoices/PaymentStateLabel'
+import { PaymentStateChips } from '@/components/supplier-invoices/PaymentStateLabel'
 import { useSupplierInvoicePaymentFacts } from '@/components/supplier-invoices/use-payment-facts'
 import { supplierInvoicePaymentState } from '@/lib/supplier-invoices/payment-state'
 import { VoucherPeekLink } from '@/components/bookkeeping/VoucherPeekLink'
@@ -229,15 +229,14 @@ export function PurchaseList() {
                         )}
                       </span>
                     </td>
-                    {/* A leverantörsfaktura says whether it is paid under its kind, inside the 44px row. */}
-                    <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-foreground/80 sm:table-cell', paymentFacts[row.id] && 'py-1.5 leading-4')}>
+                    {/* A leverantörsfaktura says whether it is paid, beside its kind. */}
+                    <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-foreground/80 sm:table-cell')}>
                       {kindLabel[row.kind]}
                       {paymentFacts[row.id] && (
-                        <PaymentStateLabel
+                        <PaymentStateChips
+                          invoice={paymentFacts[row.id]}
                           state={supplierInvoicePaymentState(paymentFacts[row.id], { proof: paymentFacts[row.id].proof })}
-                          status={paymentFacts[row.id].status}
-                          layout="headline"
-                          className="block text-xs leading-4"
+                          className="ml-2"
                         />
                       )}
                     </td>
