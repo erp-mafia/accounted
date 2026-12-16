@@ -398,7 +398,7 @@ export function nextStep(ctx: AffarContextCore): AffarNextStep {
  *   - swedish-vat: a seller outside Sweden, an earlier booking of the
  *     counterparty with reverse charge, or a reading that names a
  *     restaurant, café or hotel;
- *   - swedish-asset-accounting: a purchase in kronor at or above half the
+ *   - swedish-asset-accounting: a purchase in kronor above half the
  *     year's prisbasbelopp (getCapitalizationThreshold), the line under
  *     which an inventarie may be expensed at once.
  */
@@ -418,7 +418,7 @@ export function affarRules(ctx: AffarContextCore): AffarRules {
 
   const year = Number((ctx.date ?? '').slice(0, 4))
   const kronor = purchaseKronor(evidence)
-  if (kronor !== null && Number.isInteger(year) && year > 0 && kronor >= getCapitalizationThreshold(year)) {
+  if (kronor !== null && Number.isInteger(year) && year > 0 && kronor > getCapitalizationThreshold(year)) {
     add('swedish-asset-accounting', 'half_prisbasbelopp')
   }
   return { hints }

@@ -273,12 +273,12 @@ describe('affarRules', () => {
     expect(affarRules(meal).hints).toEqual([{ skill: 'swedish-vat', signal: 'representation' }])
   })
 
-  it("points at swedish-asset-accounting for a purchase at or above half the year's prisbasbelopp", () => {
+  it("points at swedish-asset-accounting for a purchase above half the year's prisbasbelopp, as the one-click planner and the mapping engine compare", () => {
     const half = getCapitalizationThreshold(2026)
+    const above = core({ evidence: { status: 'ok', bank_row: bankRow({ amount: -(half + 1), amount_sek: -(half + 1) }), documents: [] } })
+    expect(affarRules(above).hints).toEqual([{ skill: 'swedish-asset-accounting', signal: 'half_prisbasbelopp' }])
     const at = core({ evidence: { status: 'ok', bank_row: bankRow({ amount: -half, amount_sek: -half }), documents: [] } })
-    expect(affarRules(at).hints).toEqual([{ skill: 'swedish-asset-accounting', signal: 'half_prisbasbelopp' }])
-    const below = core({ evidence: { status: 'ok', bank_row: bankRow({ amount: -(half - 1), amount_sek: -(half - 1) }), documents: [] } })
-    expect(affarRules(below).hints).toEqual([])
+    expect(affarRules(at).hints).toEqual([])
     // Money in is no purchase.
     const sale = core({ evidence: { status: 'ok', bank_row: bankRow({ amount: half * 2, amount_sek: half * 2 }), documents: [] } })
     expect(affarRules(sale).hints).toEqual([])
