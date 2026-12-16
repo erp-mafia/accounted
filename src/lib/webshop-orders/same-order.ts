@@ -15,13 +15,18 @@ import { readReleasedWebshopBookings } from './released-booking'
  * when they carry the same order number in the same company.
  *
  * Such an order books from one source only:
- * - from the source that has already booked a row of it (booked through the
- *   integration and not released by a storno, marked as booked, or
- *   invoiced), so a sale booked from the Kustom report keeps its returns
- *   there and the shop's rows of it are refused;
- * - from neither once both have booked a row of it: it is booked twice
- *   already, and a person sorts it out;
- * - with nothing booked yet, from the shop's feed, as the Kustom upload
+ * - from the source that has posted a row of it (through a verifikat that
+ *   stands, a storno releases it; an invoice; or the transactions feed the
+ *   Orders page replaced), so a sale booked from the Kustom report keeps its
+ *   returns there and the shop's rows of it are refused. A row of the other
+ *   source marked as booked outside the integration is then the person's
+ *   way of clearing the copy, not a second booking;
+ * - with nothing posted, from the source with a row marked as booked: the
+ *   person booked the order by hand from that side;
+ * - from neither once both have posted a row of it, or with nothing posted
+ *   both have marked one: it is booked twice already, and a person corrects
+ *   that first;
+ * - with nothing booked or marked, from the shop's feed, as the Kustom upload
  *   already holds a sale the feed has (its rows carry the order's lines and
  *   customer); from Kustom only when every row the feed holds of it is hidden
  *   or voided, where a person said that row is never booked.
@@ -48,21 +53,32 @@ export function sameOrderSourceOf(platform: string): SameOrderSource | null {
 /** What the rule reads of one row of the order. */
 export interface SameOrderRow {
   source: SameOrderSource
-  /** Booked through the integration (a verifikat that stands), marked as booked, or invoiced. */
-  booked: boolean
+  /** Posted: a verifikat that stands, an invoice, or a row of the transactions feed. */
+  posted: boolean
+  /** Marked as booked outside the integration (a voided row is closed, not marked). */
+  marked: boolean
   /** Hidden or voided: a person said the row is never booked. */
   closed: boolean
 }
 
 /** Why a row of the source does not book: the structured-error code the doors answer with. */
-export type SameOrderRefusal = 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE' | 'WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED'
+export type SameOrderRefusal =
+  | 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE'
+  | 'WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES'
+  | 'WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED'
 
 /** Whether a row of `source` may book, given every row of its order number from both sources. Pure. */
 export function sameOrderRefusal(source: SameOrderSource, rows: readonly SameOrderRow[]): SameOrderRefusal | null {
+  const own = rows.filter((row) => row.source === source)
   const other = rows.filter((row) => row.source !== source)
   if (other.length === 0) return null
-  if (other.some((row) => row.booked)) return 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE'
-  if (rows.some((row) => row.source === source && row.booked)) return null
+  // A posted row outranks a mark; a mark decides only where nothing is posted.
+  for (const level of ['posted', 'marked'] as const) {
+    const otherBooked = other.some((row) => row[level])
+    const ownBooked = own.some((row) => row[level])
+    if (otherBooked) return ownBooked ? 'WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES' : 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE'
+    if (ownBooked) return null
+  }
   if (source === 'shop' || other.every((row) => row.closed)) return null
   return 'WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED'
 }
@@ -144,7 +160,8 @@ export async function readSameOrderRefusals(
     })
     const read: SameOrderRow = {
       source: sameOrderSourceOf(row.platform) as SameOrderSource,
-      booked: status === 'booked' || status === 'marked_booked' || status === 'invoiced',
+      posted: status === 'booked' || status === 'invoiced' || status === 'in_transactions',
+      marked: status === 'marked_booked',
       closed: status === 'hidden' || status === 'voided',
     }
     byNumber.set(row.order_number, [...(byNumber.get(row.order_number) ?? []), read])

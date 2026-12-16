@@ -470,6 +470,10 @@ export const webshopOrdersImport = defineOperation({
 // Book
 // ---------------------------------------------------------------------------
 
+/** The same order from Kustom and from the shop's feed (lib/webshop-orders/same-order.ts), for every door that books or invoices an order. */
+const SAME_ORDER_PITFALL =
+  'A shop selling through Kustom Checkout gets each order twice, from its own feed (woocommerce, shopify, api) and from the Kustom settlement report (kustom), with the same order_number: it books from one of them only. Once a row of the order is posted from one (a verifikat, an invoice), the other\'s rows are refused (WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE): hide such a row, or book a return only it has with your own verifikat and mark the row. With nothing posted, a row marked as booked decides the same way; while nothing of it is booked, the shop\'s row books it and the Kustom row is refused (WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED). Booked from both already: WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES until one is reversed.'
+
 const { lines, voucher_series, notes, description, entry_date, fiscal_period_id } = BookWebshopOrderSchema.shape
 
 export const webshopOrdersBook = defineOperation({
@@ -490,7 +494,7 @@ export const webshopOrdersBook = defineOperation({
       COUNTRY_PITFALL,
       'A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing.',
       'An order with booking_status cancelled books only when money moved and stayed: the store cancelled it, so ask the person before booking it as a sale. A voided one is refused (WEBSHOP_ORDER_VOIDED), and so is a refund of a voided order (WEBSHOP_ORDER_REFUND_PARENT_VOIDED).',
-      'A shop selling through Kustom Checkout gets each order twice, from its own feed (woocommerce, shopify, api) and from the Kustom settlement report (kustom), with the same order_number: it books from one of them only. Once a row of the order is booked from one, the other\'s rows are refused (WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE); while nothing of it is booked, the shop\'s row books it and the Kustom row is refused (WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED).',
+      SAME_ORDER_PITFALL,
       'transaction_id links the bank row that paid the order (a Swish payment on the bank account, a Stripe charge on 1686) to the verifikat in the same approval. Refused before anything is posted unless the row is unbooked and unlinked, its amount is the order total in its currency (negative for a refund) and the lines book exactly that amount on the row\'s account. A link refused after posting leaves the booking standing: transaction_link.linked is false with the refusal; link the row with POST /transactions/{id}/link-journal-entry.',
     ],
     example: {
@@ -559,6 +563,7 @@ export const webshopOrdersBook = defineOperation({
     'WEBSHOP_ORDER_LEGACY_TRANSACTION_OPEN',
     'WEBSHOP_ORDER_LEGACY_TRANSACTION_BOOKED',
     'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE',
+    'WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES',
     'WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED',
     'WEBSHOP_ORDER_FX_UNRESOLVED',
     'JOURNAL_ENTRY_NOT_BALANCED',
@@ -643,6 +648,7 @@ export const webshopOrdersCreateInvoice = defineOperation({
       'Issuing it paid with POST /invoices/{id}/mark-sent needs paid_at_issue.account_number: the account the customer paid to, usually the one the store books the order\'s payment method to (1686 for a card payment provider, 19xx for a bank account).',
       'A new customer gets the order\'s billing address when the store sent one; a scraped organisation number is never written to the customer card.',
       'Creating that customer is a customer write: a key without customers:write gets 403 INSUFFICIENT_SCOPE (details.required_scope customers:write), dry run too, unless customer_id is given or a customer already has the order\'s email.',
+      SAME_ORDER_PITFALL,
     ],
     example: {
       request: { paid_at_issue: true },
@@ -691,6 +697,7 @@ export const webshopOrdersCreateInvoice = defineOperation({
     'WEBSHOP_ORDER_LEGACY_TRANSACTION_BOOKED',
     'WEBSHOP_ORDER_LEGACY_TRANSACTION_OPEN',
     'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE',
+    'WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES',
     'WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED',
     'CUSTOMER_NOT_FOUND',
     'INSUFFICIENT_SCOPE',

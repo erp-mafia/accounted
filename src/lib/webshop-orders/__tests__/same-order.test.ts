@@ -12,8 +12,8 @@ import {
 
 const COMPANY = 'company-1'
 
-const kustom = (over: Partial<SameOrderRow> = {}): SameOrderRow => ({ source: 'kustom', booked: false, closed: false, ...over })
-const shop = (over: Partial<SameOrderRow> = {}): SameOrderRow => ({ source: 'shop', booked: false, closed: false, ...over })
+const kustom = (over: Partial<SameOrderRow> = {}): SameOrderRow => ({ source: 'kustom', posted: false, marked: false, closed: false, ...over })
+const shop = (over: Partial<SameOrderRow> = {}): SameOrderRow => ({ source: 'shop', posted: false, marked: false, closed: false, ...over })
 
 describe('sameOrderSourceOf', () => {
   it('puts Kustom on one side and the shop feeds on the other, and no other platform on either', () => {
@@ -27,24 +27,46 @@ describe('sameOrderSourceOf', () => {
 describe('sameOrderRefusal', () => {
   it('lets a row book when the other source has no row of its order number', () => {
     expect(sameOrderRefusal('kustom', [kustom()])).toBeNull()
-    expect(sameOrderRefusal('shop', [shop(), shop({ booked: true })])).toBeNull()
+    expect(sameOrderRefusal('shop', [shop(), shop({ posted: true })])).toBeNull()
   })
 
-  it('refuses the other source once one has booked a row of the order, either way round', () => {
-    expect(sameOrderRefusal('shop', [shop(), kustom({ booked: true })])).toBe('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
-    expect(sameOrderRefusal('kustom', [kustom(), shop({ booked: true })])).toBe('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
+  it('refuses the other source once one has posted a row of the order, either way round', () => {
+    expect(sameOrderRefusal('shop', [shop(), kustom({ posted: true })])).toBe('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
+    expect(sameOrderRefusal('kustom', [kustom(), shop({ posted: true })])).toBe('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
   })
 
   it("keeps an order the Kustom report booked first with Kustom: its return books there, the shop's rows do not", () => {
-    const rows = [kustom({ booked: true }), kustom(), shop(), shop()]
+    const rows = [kustom({ posted: true }), kustom(), shop(), shop()]
     expect(sameOrderRefusal('kustom', rows)).toBeNull()
     expect(sameOrderRefusal('shop', rows)).toBe('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
   })
 
-  it('books nothing more of an order both sources have booked already', () => {
-    const rows = [kustom({ booked: true }), shop({ booked: true }), kustom(), shop()]
-    expect(sameOrderRefusal('kustom', rows)).toBe('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
+  it("keeps it with Kustom when a person marks the shop's copy as booked: a mark does not outrank a posted row", () => {
+    const rows = [kustom({ posted: true }), kustom(), shop({ marked: true }), shop()]
+    expect(sameOrderRefusal('kustom', rows)).toBeNull()
     expect(sameOrderRefusal('shop', rows)).toBe('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
+    // The mirror: the shop posted, the Kustom copy marked.
+    const mirror = [shop({ posted: true }), shop(), kustom({ marked: true }), kustom()]
+    expect(sameOrderRefusal('shop', mirror)).toBeNull()
+    expect(sameOrderRefusal('kustom', mirror)).toBe('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
+  })
+
+  it('with nothing posted, gives the order to the source a person marked as booked', () => {
+    const rows = [kustom(), shop({ marked: true }), shop()]
+    expect(sameOrderRefusal('shop', rows)).toBeNull()
+    expect(sameOrderRefusal('kustom', rows)).toBe('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
+    const kustomMarked = [kustom({ marked: true }), kustom(), shop()]
+    expect(sameOrderRefusal('kustom', kustomMarked)).toBeNull()
+    expect(sameOrderRefusal('shop', kustomMarked)).toBe('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE')
+  })
+
+  it('books nothing more of an order both sources have booked already, until one is corrected', () => {
+    const posted = [kustom({ posted: true }), shop({ posted: true }), kustom(), shop()]
+    expect(sameOrderRefusal('kustom', posted)).toBe('WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES')
+    expect(sameOrderRefusal('shop', posted)).toBe('WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES')
+    const marked = [kustom({ marked: true }), shop({ marked: true }), kustom(), shop()]
+    expect(sameOrderRefusal('kustom', marked)).toBe('WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES')
+    expect(sameOrderRefusal('shop', marked)).toBe('WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES')
   })
 
   it("gives an order nobody has booked to the shop's feed, whichever row arrived first", () => {
@@ -100,18 +122,29 @@ describe('readSameOrderRefusals', () => {
         stored('api', '1003', { manually_booked_at: '2026-11-01T10:00:00Z' }),
         // 1004: Kustom only.
         stored('kustom', '1004'),
+        // 1005: the shop's row is in the transactions feed the Orders page replaced.
+        stored('kustom', '1005'),
+        stored('woocommerce', '1005', { legacy_transaction_id: 'txn-1' }),
+        // 1006: booked from Kustom, and the shop's copy marked as booked to clear it.
+        stored('kustom', '1006', { journal_entry_id: 'je-k' }),
+        stored('woocommerce', '1006', { manually_booked_at: '2026-11-01T10:00:00Z' }),
+        stored('woocommerce', '1006', { row_type: 'refund', status: 'refund' }),
         // Another company's shop row of 1004 is not this company's order.
         stored('woocommerce', '1004', { company_id: 'company-2' }),
       ],
       [{ id: 'je-k', company_id: COMPANY, status: 'posted', voucher_series: 'A', fiscal_period_id: 'fp-1' }],
     )
-    const kustomSide = await readSameOrderRefusals(supabase, COMPANY, 'kustom', ['1001', '1002', '1003', '1004'])
+    const kustomSide = await readSameOrderRefusals(supabase, COMPANY, 'kustom', ['1001', '1002', '1003', '1004', '1005', '1006'])
     expect(Object.fromEntries(kustomSide)).toEqual({
       '1002': 'WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED',
       '1003': 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE',
+      '1005': 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE',
     })
-    const shopSide = await readSameOrderRefusals(supabase, COMPANY, 'shop', ['1001', '1002', '1003'])
-    expect(Object.fromEntries(shopSide)).toEqual({ '1001': 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE' })
+    const shopSide = await readSameOrderRefusals(supabase, COMPANY, 'shop', ['1001', '1002', '1003', '1005', '1006'])
+    expect(Object.fromEntries(shopSide)).toEqual({
+      '1001': 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE',
+      '1006': 'WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE',
+    })
   })
 
   it('counts a verifikat a plain storno reversed as not booked, and one a rättelse replaced as booked', async () => {

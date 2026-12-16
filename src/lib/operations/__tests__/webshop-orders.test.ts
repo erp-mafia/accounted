@@ -112,7 +112,7 @@ describe('webshop-orders: contract', () => {
   })
 
   it('names the refusals of the same order from Kustom and from the shop feed to an agent (#3810)', () => {
-    for (const code of ['WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE', 'WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED']) {
+    for (const code of ['WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE', 'WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES', 'WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED']) {
       expect(webshopOrdersBook.errorCodes).toContain(code)
       expect(webshopOrdersCreateInvoice.errorCodes).toContain(code)
     }

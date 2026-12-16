@@ -149,6 +149,23 @@ describe('importKustomSettlementReport', () => {
       ])
     })
 
+    it("imports the return bookable when Kustom booked the sale and a person marked the shop's copy as booked", async () => {
+      enqueue({ data: [shopRow('REFC', { manually_booked_at: '2026-11-01T10:00:00Z' })] })
+      enqueue({ data: [kustomRow('REFC', { journal_entry_id: 'je-c' })] })
+      enqueue({ data: [{ id: 'je-c', status: 'posted', voucher_series: 'A', fiscal_period_id: 'fp-1' }] })
+      const outcome = await importKustomSettlementReport(context(), REPORT)
+      expect(outcome).toMatchObject({ ok: true, data: { returns_left_out: [] } })
+      expect(written()).toContainEqual(expect.objectContaining({ order_number: 'REFC', row_type: 'refund', payment_method_title: 'Kustom' }))
+    })
+
+    it("imports the sale bookable when a person hid every row the shop feed holds of the order", async () => {
+      enqueue({ data: [shopRow('REFA', { hidden_at: '2026-11-01T10:00:00Z' })] })
+      enqueue({ data: [] })
+      const outcome = await importKustomSettlementReport(context(), REPORT)
+      expect(outcome).toMatchObject({ ok: true, data: { sales_held: 0 } })
+      expect(written()[0]).toMatchObject({ order_number: 'REFA', is_paid: true, payment_method_title: 'Kustom' })
+    })
+
     it("holds the sale when the shop's row of the order is booked", async () => {
       enqueue({ data: [shopRow('REFA', { journal_entry_id: 'je-s' })] })
       enqueue({ data: [] })
