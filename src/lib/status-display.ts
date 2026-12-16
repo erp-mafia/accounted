@@ -16,10 +16,11 @@ export interface StatusDisplay {
 
 /**
  * The one colour of "Förfallen", for a customer invoice and a supplier
- * invoice alike: ochre, the attention tone (convention 6), not terracotta,
- * which marks a refusal or a failure (Peppol misslyckades, avslag).
+ * invoice alike: red, the destructive badge's tone, so a payment past its
+ * due date stands apart from the ochre states (Delbetald, an expired
+ * offert).
  */
-export const OVERDUE_CHIP: StatusChip = 'warning'
+export const OVERDUE_CHIP: StatusChip = 'destructive'
 
 /** The text tone of a status written as a word instead of a Badge (the transaction pickers). */
 export function statusChipTextClass(chip: StatusChip): string {

@@ -17,12 +17,12 @@ function row(overrides: Partial<InvoiceRowStatusInput> & { status: string }): In
 }
 
 describe('invoiceRowStatus: the status line the list and the customer card share (crm#1084)', () => {
-  it('a sent invoice past its due date reads "Förfallen N dgr" though no reminder set the status', () => {
+  it('a sent invoice past its due date reads "Förfallen N dgr" in red though no reminder set the status', () => {
     expect(invoiceRowStatus(row({ status: 'sent', due_date: '2026-09-13' }), TODAY)).toEqual({
       kind: 'overdue',
       labelKey: 'status_overdue_days',
       values: { days: 30 },
-      chip: 'warning',
+      chip: 'destructive',
     })
   })
 
