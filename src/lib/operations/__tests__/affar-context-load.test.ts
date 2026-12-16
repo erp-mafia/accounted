@@ -390,6 +390,20 @@ describe('loadAffarContext', () => {
       expect(ctx!.missing).toEqual(['approval'])
     })
 
+    it('lets an open customer invoice the row is proposed to pay decide before a ROT/RUT set, as the list orders them', async () => {
+      vi.mocked(readInboxBankMatch).mockResolvedValue(null)
+      vi.mocked(readTransactionWithVouchers).mockResolvedValue(bankRow({ amount: 9000, amount_sek: 9000, potential_invoice_id: 'inv-1' }))
+      vi.mocked(loadOpenRotRutPayoutRequests).mockResolvedValue({ requests: [{ id: 'req-1' } as never], error: null })
+
+      const ctx = await load(
+        db({ invoice_inbox_items: { data: [] }, invoices: { data: { id: 'inv-1', invoice_number: '12', status: 'sent', remaining_amount: 9000, currency: 'SEK' } } }).client,
+        { transactionId: TX },
+      )
+
+      expect(ctx!.state).toMatchObject({ undecided: [], to_book: { suggestion: { kind: 'invoice', number: '12' }, door: 'bank_rows' } })
+      expect(ctx!.next_step).toMatchObject({ kind: 'bank_row', suggestion: 'invoice' })
+    })
+
     it('says the next step is unknown, and names nothing missing, for money in a ROT/RUT set may settle', async () => {
       vi.mocked(readInboxBankMatch).mockResolvedValue(null)
       vi.mocked(readTransactionWithVouchers).mockResolvedValue(bankRow({ amount: 9000, amount_sek: 9000 }))
@@ -568,6 +582,25 @@ describe('loadAffarContext', () => {
     expect(ctx!.state).toMatchObject({ status: 'ok', booked: false, inkorg: { question: 'invoice_paid' }, to_book: null })
     expect(ctx!.missing).toEqual(['payment'])
     expect(ctx!.next_step).toMatchObject({ kind: 'inkorg', action: 'register_invoice' })
+  })
+
+  it('leaves the inbox out for a company without it: no inbox documents, no Inkorg decision', async () => {
+    const ctx = await load(db().client, { transactionId: TX }, { readable: { inbox: false } })
+    expect(ctx!.left_out).toContainEqual({ part: 'inbox', scope: 'package:receipts-and-documents' })
+    expect(ctx!.evidence).toMatchObject({ status: 'ok', documents: [] })
+    expect(ctx!.state).toMatchObject({ inkorg: null, undecided: [{ part: 'inkorg', reason: 'inbox_off' }] })
+    // Att bokföra's row is still its own: the receipt it holds on the row is counted, unseen.
+    expect(ctx!.state).toMatchObject({ to_book: { underlag: 'found', door: 'screen' } })
+    expect(ctx!.next_step).toMatchObject({ kind: 'bank_row', door: 'screen' })
+    expect(readSameFileOnEntry).not.toHaveBeenCalled()
+  })
+
+  it('reads a VAT registration the settings row leaves empty as unknown, never as not registered', async () => {
+    const ctx = await load(
+      db({ company_settings: { data: { entity_type: 'aktiebolag', accounting_method: 'accrual', vat_registered: null, moms_period: null, bookkeeping_locked_through: null } } }).client,
+      { transactionId: TX },
+    )
+    expect(ctx!.company).toMatchObject({ status: 'ok', vat_registered: null })
   })
 
   describe("what the caller's key may read", () => {

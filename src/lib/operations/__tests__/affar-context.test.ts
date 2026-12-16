@@ -167,8 +167,12 @@ describe('missingPieces', () => {
     expect(missingPieces(booked)).toEqual([])
   })
 
-  it('names the bank row when the Inkorg asks who paid the document', () => {
+  it('names the bank row when the Inkorg asks who paid the document, never when its answer is the company card', () => {
     expect(missingPieces(itemCore('who_paid', ['match_purchase', 'expense']))).toEqual(['bank_row'])
+    // A card no bank feed brings rows in for: booked against the card, no bank row to find.
+    const card = itemCore('who_paid', ['paid_from_account', 'match_purchase', 'expense'])
+    expect(nextStep(card)).toMatchObject({ kind: 'inkorg', action: 'paid_from_account' })
+    expect(missingPieces(card)).toEqual([])
   })
 
   it('names the payment of an invoice the Inkorg asks about, and of an open supplier invoice registered from it', () => {
@@ -251,8 +255,25 @@ describe('missingPieces', () => {
 })
 
 describe('nextStep', () => {
-  it('is done for a booked bank row asked about', () => {
+  it('is done for a booked bank row asked about, unless an item matched to it still has an open Inkorg question', () => {
     expect(nextStep(core({ state: { status: 'ok', ...state({ booked: true }) } }))).toEqual({ kind: 'done' })
+    const offEntry = core({
+      inbox_item_ids: [ITEM],
+      state: {
+        status: 'ok',
+        ...state({
+          booked: true,
+          inkorg: { inbox_item_id: ITEM, stage: 'linked', question: 'underlag_off_entry', actions: ['open_matched_entry', 'unmatch'], quiet_actions: [] },
+        }),
+      },
+    })
+    expect(nextStep(offEntry)).toMatchObject({ kind: 'inkorg', question: 'underlag_off_entry', action: 'open_matched_entry' })
+    const itemBooked = core({
+      state: { status: 'ok', ...state({ booked: true, inkorg: { inbox_item_id: ITEM, stage: 'booked', question: 'booked', actions: ['open_entry'], quiet_actions: [] } }) },
+    })
+    expect(nextStep(itemBooked)).toEqual({ kind: 'done' })
+    const undecided = core({ state: { status: 'ok', ...state({ booked: true, undecided: [{ part: 'inkorg', reason: 'inbox_off' }] }) } })
+    expect(nextStep(undecided)).toEqual({ kind: 'unknown', reason: 'inbox_off' })
   })
 
   it('says what an ignored or private row is, and stops', () => {

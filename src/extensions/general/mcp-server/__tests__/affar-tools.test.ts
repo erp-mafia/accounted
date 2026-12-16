@@ -138,7 +138,7 @@ async function callTool(name: string, args: Record<string, unknown>) {
   return { isError: body.result?.isError === true, text: body.result?.content?.[0]?.text ?? '' }
 }
 
-const ALL_BUT_REFUSALS = { facts: true, questions: true, supplierInvoices: true, customerInvoices: true, refusals: false }
+const ALL_BUT_REFUSALS = { inbox: true, facts: true, questions: true, supplierInvoices: true, customerInvoices: true, refusals: false }
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -184,11 +184,11 @@ describe('gnubok_get_affar_context', () => {
   it("reads each part only under the scope its own tool takes, and refusals only for a key that may list proposals", async () => {
     await execute({ transaction_id: TX, __keyScopes: ['transactions:read'] })
     expect(loadAffarContext).toHaveBeenLastCalledWith(supabase, COMPANY_ID, { transactionId: TX }, {
-      readable: { facts: false, questions: false, supplierInvoices: false, customerInvoices: false, refusals: false },
+      readable: { inbox: true, facts: false, questions: false, supplierInvoices: false, customerInvoices: false, refusals: false },
     })
     await execute({ transaction_id: TX, __keyScopes: ['transactions:read', 'agent:read', 'suppliers:read', 'invoices:read', 'pending_operations:read'] })
     expect(loadAffarContext).toHaveBeenLastCalledWith(supabase, COMPANY_ID, { transactionId: TX }, {
-      readable: { facts: true, questions: true, supplierInvoices: true, customerInvoices: true, refusals: true },
+      readable: { inbox: true, facts: true, questions: true, supplierInvoices: true, customerInvoices: true, refusals: true },
     })
   })
 
@@ -200,9 +200,9 @@ describe('gnubok_get_affar_context', () => {
       remediation: { tool: 'gnubok_enable_package', args: { package_id: 'receipts-and-documents' } },
     })
     expect(loadAffarContext).not.toHaveBeenCalled()
-    // A bank row is no inbox item: it is read whatever the inbox.
+    // A bank row is read, with the inbox's parts left out.
     await execute({ transaction_id: TX })
-    expect(loadAffarContext).toHaveBeenCalled()
+    expect(loadAffarContext).toHaveBeenCalledWith(supabase, COMPANY_ID, { transactionId: TX }, { readable: { ...ALL_BUT_REFUSALS, inbox: false } })
   })
 })
 
