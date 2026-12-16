@@ -9273,7 +9273,7 @@
   },
   "invoice_copy_to_customers": {
     "title": "Create for more customers",
-    "description": "Each customer you pick gets a draft of its own with the same rows, dates and currency as this one. Your reference and marking come from the customer card. Nothing is sent or booked: review the drafts and send them from Drafts in the invoice list.",
+    "description": "Each customer you pick gets a draft of its own with the same rows, dates and currency as this one. Your reference and marking come from each customer's card, unless you typed your own on this draft: then every draft gets yours. Nothing is sent or booked: review the drafts and send them from Drafts in the invoice list.",
     "search_placeholder": "Search customers",
     "loading": "Loading customers…",
     "load_failed": "The customers could not be loaded. Close and try again.",

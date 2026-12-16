@@ -9273,7 +9273,7 @@
   },
   "invoice_copy_to_customers": {
     "title": "Skapa för fler kunder",
-    "description": "Varje kund du väljer får ett eget utkast med samma rader, datum och valuta som det här. Er referens och märkning hämtas från kundkortet. Inget skickas eller bokförs: granska utkasten och skicka dem från Utkast i fakturalistan.",
+    "description": "Varje kund du väljer får ett eget utkast med samma rader, datum och valuta som det här. Er referens och märkning hämtas från varje kunds kundkort, om du inte själv har skrivit in dem på det här utkastet: då får alla utkast det du skrev. Inget skickas eller bokförs: granska utkasten och skicka dem från Utkast i fakturalistan.",
     "search_placeholder": "Sök kund",
     "loading": "Hämtar kunder…",
     "load_failed": "Kunderna kunde inte hämtas. Stäng och försök igen.",

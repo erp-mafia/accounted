@@ -144,6 +144,27 @@ export function sameVatDefaults(
     .every((row) => lineVatDefaults(sourceCustomer, row).defaultRate === lineVatDefaults(target, row).defaultRate)
 }
 
+/**
+ * Whether every priced row's rate is one the target's own rules give it:
+ * its default, or a rate it may pick (adoptableRates). A customer locked to
+ * one rate (an EU business with a validated VAT number: 0 %) takes no other.
+ * sameVatDefaults compares the cards as they are today; this also refuses
+ * rows priced against an older card of the source customer (a 25 % row made
+ * before that customer's VAT number was validated).
+ */
+export function rowRatesFitTarget(
+  target: Parameters<typeof lineVatDefaults>[0],
+  rows: Array<{ line_type?: 'product' | 'text' | null; vat_rate?: number | null } & LineSupplyFacts>,
+): boolean {
+  return rows
+    .filter((row) => row.line_type !== 'text' && row.vat_rate != null)
+    .every((row) => {
+      const rate = Number(row.vat_rate)
+      const { defaultRate, adoptableRates } = lineVatDefaults(target, row)
+      return rate === defaultRate || adoptableRates.has(rate)
+    })
+}
+
 function failure(
   customer: { id: string; name?: string | null },
   code: string,
@@ -228,6 +249,7 @@ export async function copyInvoiceToCustomers(
   const rowFacts = source.items.map((item) => ({
     line_type: item.line_type ?? 'product',
     article_type: item.article_id ? (articleTypes.get(item.article_id) ?? null) : null,
+    vat_rate: item.vat_rate,
   }))
 
   const created: CopiedInvoiceDraft[] = []
@@ -240,7 +262,7 @@ export async function copyInvoiceToCustomers(
       failed.push(failure({ id: customerId }, 'INVOICE_CUSTOMER_NOT_FOUND'))
       continue
     }
-    if (vatRegistered && !sameVatDefaults(sourceCustomer, customer, rowFacts)) {
+    if (vatRegistered && !(sameVatDefaults(sourceCustomer, customer, rowFacts) && rowRatesFitTarget(customer, rowFacts))) {
       failed.push(failure(customer, 'INVOICE_COPY_TO_CUSTOMERS_OTHER_VAT'))
       continue
     }

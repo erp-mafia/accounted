@@ -11,7 +11,7 @@ vi.mock('@/lib/invoices/invoice-payee', () => ({
   resolveInvoicePayeeChoice: (...args: unknown[]) => mockPayee(...args),
 }))
 
-import { copyInputForCustomer, copyInvoiceToCustomers, sameVatDefaults } from '../copy-to-customers'
+import { copyInputForCustomer, copyInvoiceToCustomers, rowRatesFitTarget, sameVatDefaults } from '../copy-to-customers'
 import { canCopyInvoiceToCustomers } from '../copy-to-customers-rules'
 
 const { supabase, enqueue, findCall, findCalls, reset } = createQueuedMockSupabase()
@@ -138,6 +138,29 @@ describe('sameVatDefaults', () => {
     expect(sameVatDefaults(FIRST_MEMBER, abroad, [{ line_type: 'product', article_type: 'tjanst' }])).toBe(false)
     // Text rows carry no rate and never decide.
     expect(sameVatDefaults(FIRST_MEMBER, customer('d', VALIDATED_EU), [{ line_type: 'text' }])).toBe(true)
+  })
+})
+
+describe('rowRatesFitTarget', () => {
+  it('takes any rate a Swedish customer may pick: a VAT-exempt membership fee at 0 % among 25 % rows', () => {
+    const rows = [
+      { line_type: 'product' as const, vat_rate: 0 },
+      { line_type: 'product' as const, vat_rate: 25 },
+    ]
+    expect(rowRatesFitTarget(customer('b', { customer_type: 'swedish_business' }), rows)).toBe(true)
+  })
+
+  it('refuses a 25 % row for an EU business with a validated VAT number, even when both cards agree today', () => {
+    // A draft priced at 25 % before its own customer's VAT number was validated.
+    const validated = customer('c', VALIDATED_EU)
+    expect(sameVatDefaults(customer('a', VALIDATED_EU), validated, [{ line_type: 'product' }])).toBe(true)
+    expect(rowRatesFitTarget(validated, [{ line_type: 'product', vat_rate: 25 }])).toBe(false)
+    expect(rowRatesFitTarget(validated, [{ line_type: 'product', vat_rate: 0 }])).toBe(true)
+  })
+
+  it('never judges a text row or a row without a rate', () => {
+    const validated = customer('c', VALIDATED_EU)
+    expect(rowRatesFitTarget(validated, [{ line_type: 'text', vat_rate: 25 }, { line_type: 'product', vat_rate: null }])).toBe(true)
   })
 })
 
