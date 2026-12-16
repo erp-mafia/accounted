@@ -26,7 +26,11 @@ export const fileInboxDelivery: FileInboxDelivery = async (supabase, input) => {
     },
     null,
     // The response carries ids only, so it never waits on the model call.
-    { deferExtraction: true, channelContext: input.channelContext },
+    {
+      deferExtraction: true,
+      channelContext: input.channelContext,
+      ...(input.systemActorId ? { actorId: input.systemActorId } : {}),
+    },
   )
   return {
     document_id: result.document_id,

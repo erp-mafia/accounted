@@ -12,7 +12,16 @@ vi.mock('@/lib/core/documents/document-service', () => ({
   uploadDocument: vi.fn(),
   createPendingDocumentUpload: vi.fn(),
   completePendingDocumentUpload: vi.fn(),
+  readPendingDocumentUpload: vi.fn(),
+  removePendingDocumentUpload: vi.fn(),
   linkToJournalEntry: vi.fn(),
+}))
+
+// A saved mail is filed through the mail doors' function: mocked here, so this
+// file asserts what the signed path hands it (saved-mail tests cover the rest).
+vi.mock('@/extensions/general/invoice-inbox/lib/file-received-mail', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/extensions/general/invoice-inbox/lib/file-received-mail')>()),
+  fileReceivedMail: vi.fn(),
 }))
 
 vi.mock('@/extensions/general/invoice-inbox/lib/upload-and-extract', async (importOriginal) => {
@@ -29,7 +38,10 @@ vi.mock('@/lib/rate-limits/inbox', () => ({
 import {
   createPendingDocumentUpload,
   completePendingDocumentUpload,
+  readPendingDocumentUpload,
+  removePendingDocumentUpload,
 } from '@/lib/core/documents/document-service'
+import { fileReceivedMail } from '@/extensions/general/invoice-inbox/lib/file-received-mail'
 import { processArchivedDocument } from '@/extensions/general/invoice-inbox/lib/upload-and-extract'
 import { checkInboxUploadRateLimit } from '@/lib/rate-limits/inbox'
 
@@ -416,5 +428,128 @@ describe('POST /upload/complete (signed direct-to-storage upload)', () => {
     expect(body.error.code).toBe('INBOX_UPLOAD_FAILED')
     expect(body.error.message).toBe('Uppladdningen misslyckades. Försök igen.')
     expect(body.error.message_en).not.toContain('move failed')
+  })
+})
+
+// A saved mail over the platform's body limit (4.5 MB) cannot be a multipart
+// POST: the browser puts it in Storage through the same signed URL a large
+// PDF takes, and completion reads it back and files it as the mail it is.
+describe('a saved mail (.eml) over the platform body limit, through the signed upload', () => {
+  const EML = [
+    'From: Leverantoren <no-reply@leverantor.example>',
+    'To: anna@company.example',
+    'Subject: Faktura 1001',
+    'Message-ID: <m1@leverantor.example>',
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset=utf-8',
+    '',
+    'Se bifogad faktura.',
+    '',
+  ].join('\r\n')
+  const emlBytes = () => new TextEncoder().encode(EML).buffer as ArrayBuffer
+
+  it('mints a URL for a saved mail up to the intake address limit, above the 10 MB file limit', async () => {
+    const mock = createQueuedMockSupabase()
+    const res = await createRoute.handler(
+      createMockRequest('/upload/create', {
+        method: 'POST',
+        body: createBody({ file_name: 'kvitto.eml', mime_type: 'message/rfc822', size_bytes: 20 * 1024 * 1024 }),
+      }),
+      buildCtx(mock.supabase),
+    )
+    expect(res.status).toBe(200)
+    expect(createPendingDocumentUpload).toHaveBeenCalledTimes(1)
+    // The quota is charged here, once for the upload.
+    expect(checkInboxUploadRateLimit).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses a saved mail over the intake address limit before minting a URL, naming the limit', async () => {
+    const mock = createQueuedMockSupabase()
+    const res = await createRoute.handler(
+      createMockRequest('/upload/create', {
+        method: 'POST',
+        body: createBody({ file_name: 'kvitto.eml', mime_type: 'message/rfc822', size_bytes: 41 * 1024 * 1024 }),
+      }),
+      buildCtx(mock.supabase),
+    )
+    const { body } = await parseJsonResponse<Envelope>(res)
+    expect(body.error.code).toBe('INBOX_UPLOAD_TOO_LARGE')
+    expect(body.error.message).toBe('Mejlet är för stort. Maxstorlek är 40 MB.')
+    expect(createPendingDocumentUpload).not.toHaveBeenCalled()
+  })
+
+  it('reads the mail back, files it as the person, answers as the multipart upload does and removes the pending object', async () => {
+    vi.mocked(readPendingDocumentUpload).mockResolvedValueOnce(emlBytes())
+    vi.mocked(fileReceivedMail).mockResolvedValueOnce({
+      handedBack: false,
+      filings: [{ companyId: 'company-1', processed: 1, reason: 'email_body', inbox_item_id: 'inbox-1', attachments: [] }],
+    })
+    const mock = createQueuedMockSupabase()
+
+    const res = await completeRoute.handler(
+      createMockRequest('/upload/complete', { method: 'POST', body: completeBody({ file_name: 'kvitto.eml', mime_type: 'message/rfc822' }) }),
+      buildCtx(mock.supabase),
+    )
+    const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(res)
+
+    expect(status).toBe(200)
+    expect(body.data).toEqual({ inbox_item_id: 'inbox-1', inbox_item_ids: ['inbox-1'], pending_operation_ids: [], nothing_to_file: false, already_had: false, truncated: 0 })
+    expect(readPendingDocumentUpload).toHaveBeenCalledWith('company-1', 'user-1', UPLOAD_ID, 'kvitto.eml')
+    expect(fileReceivedMail).toHaveBeenCalledWith(
+      mock.supabase,
+      expect.objectContaining({
+        door: expect.objectContaining({ arrivalSource: 'upload' }),
+        quotaAlreadyCharged: true,
+        deferExtraction: true,
+      }),
+    )
+    expect(removePendingDocumentUpload).toHaveBeenCalledWith('company-1', 'user-1', UPLOAD_ID, 'kvitto.eml')
+    // Never archived as one document, never the single-file pipeline.
+    expect(completePendingDocumentUpload).not.toHaveBeenCalled()
+    expect(processArchivedDocument).not.toHaveBeenCalled()
+    expect(checkInboxUploadRateLimit).not.toHaveBeenCalled()
+  })
+
+  it('measures the stored object again and refuses one over the limit, removing it', async () => {
+    vi.mocked(readPendingDocumentUpload).mockResolvedValueOnce(new ArrayBuffer(41 * 1024 * 1024))
+    const mock = createQueuedMockSupabase()
+
+    const res = await completeRoute.handler(
+      createMockRequest('/upload/complete', { method: 'POST', body: completeBody({ file_name: 'kvitto.eml', mime_type: 'message/rfc822' }) }),
+      buildCtx(mock.supabase),
+    )
+    const { body } = await parseJsonResponse<Envelope>(res)
+    expect(body.error.code).toBe('INBOX_UPLOAD_TOO_LARGE')
+    expect(fileReceivedMail).not.toHaveBeenCalled()
+    expect(removePendingDocumentUpload).toHaveBeenCalledTimes(1)
+  })
+
+  it('removes the pending object even when filing throws', async () => {
+    vi.mocked(readPendingDocumentUpload).mockResolvedValueOnce(emlBytes())
+    vi.mocked(fileReceivedMail).mockRejectedValueOnce(new Error('database unavailable'))
+    const mock = createQueuedMockSupabase()
+
+    const res = await completeRoute.handler(
+      createMockRequest('/upload/complete', { method: 'POST', body: completeBody({ file_name: 'kvitto.eml', mime_type: 'message/rfc822' }) }),
+      buildCtx(mock.supabase),
+    )
+    expect(res.status).toBeGreaterThanOrEqual(500)
+    expect(removePendingDocumentUpload).toHaveBeenCalledWith('company-1', 'user-1', UPLOAD_ID, 'kvitto.eml')
+  })
+
+  it('maps a pending object that is gone to 404 in Swedish', async () => {
+    vi.mocked(readPendingDocumentUpload).mockRejectedValueOnce(
+      Object.assign(new Error('Document upload was not found or has expired.'), { code: 'DOCUMENT_UPLOAD_NOT_FOUND' }),
+    )
+    const mock = createQueuedMockSupabase()
+
+    const res = await completeRoute.handler(
+      createMockRequest('/upload/complete', { method: 'POST', body: completeBody({ file_name: 'kvitto.eml', mime_type: 'message/rfc822' }) }),
+      buildCtx(mock.supabase),
+    )
+    const { status, body } = await parseJsonResponse<Envelope>(res)
+    expect(status).toBe(404)
+    expect(body.error.code).toBe('DOCUMENT_UPLOAD_NOT_FOUND')
+    expect(fileReceivedMail).not.toHaveBeenCalled()
   })
 })

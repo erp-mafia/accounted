@@ -263,6 +263,34 @@ export function receivedMailKey(door: ReceivedMailDoorId, ref: string): string {
   return door === 'intake_email' ? ref : `${door}:${ref}`
 }
 
+/**
+ * The forms one mail's Message-ID is stored in, whichever door read it: the
+ * header as a door hands it on is "<id@host>" or the bare "id@host", and an
+ * inbox row keeps it as it came (raw_email_payload.messageId). The same mail
+ * through two doors has one Message-ID, unlike its door keys
+ * (receivedMailKey), so it is what tells two doors' copies of one mail
+ * apart from two mails. Empty for a mail without one.
+ */
+export function messageIdForms(raw: string | null | undefined): string[] {
+  const trimmed = (raw ?? '').trim()
+  const bare = (trimmed.startsWith('<') && trimmed.endsWith('>') ? trimmed.slice(1, -1) : trimmed).trim()
+  // A value a PostgREST in-list cannot carry as given is no key: the door's own key stands alone then.
+  if (bare === '' || /[,()"\\]/.test(bare)) return []
+  return [bare, `<${bare}>`]
+}
+
+/**
+ * A mail's sender as one key across doors: the address, lowercased, without
+ * the display name a door may keep with it ("Butiken <kvitto@butik.se>" and
+ * "kvitto@butik.se" are one sender). Null when no address can be read.
+ */
+export function senderAddressKey(from: string | null | undefined): string | null {
+  const text = (from ?? '').trim()
+  const bracketed = /<([^<>]+)>\s*$/.exec(text)
+  const address = (bracketed ? bracketed[1] : text).trim().toLowerCase()
+  return /^[^\s@]+@[^\s@]+$/.test(address) ? address : null
+}
+
 /** A door prefix, as receivedMailKey writes one. */
 const DOOR_PREFIX = /^[a-z_]+:/
 
