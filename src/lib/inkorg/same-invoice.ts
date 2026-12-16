@@ -23,11 +23,8 @@
  *
  * Pure: no client, no I/O, no React.
  */
-import type { InvoiceExtractionResult } from '@/types'
-import { resolveInboxKind } from '@/lib/documents/inbox-kind'
-import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 import { itemStage, type StageFields } from '@/lib/documents/inbox-item-state'
-import { normaliseInvoiceNumber, normaliseSupplierName } from './pairs'
+import { readsAsSameInvoice, supplierInvoiceReadingKey } from '@/lib/documents/same-invoice-reading'
 
 /** The item columns the rule reads: a wire row, or the table row a server door reads. */
 export type SameInvoiceItem = StageFields & {
@@ -44,30 +41,13 @@ export interface SameInvoice {
   handled_item_id: string | null
 }
 
-/** Supplier and invoice number as one key, or null when the item is no supplier invoice or lacks either. */
+/** Supplier and invoice number as one key for an item (lib/documents/same-invoice-reading.ts). */
 function invoiceKey(item: SameInvoiceItem): { key: string; date: string | null } | null {
-  const data = (item.extracted_data ?? null) as InvoiceExtractionResult | null
-  if (data?.documentKind !== 'supplier_invoice') return null
-  if (resolveInboxKind({ kind_hint: null, extracted_data: data }) !== 'supplier_invoice') return null
-  const supplier = normaliseSupplierName(data.supplier?.name)
-  const number = normaliseInvoiceNumber(data.invoice?.invoiceNumber)
-  if (!supplier || !number) return null
-  const raw = typeof data.invoice?.invoiceDate === 'string' ? data.invoice.invoiceDate.slice(0, 10) : ''
-  return { key: JSON.stringify([supplier, number]), date: ISO_DATE_RE.test(raw) ? raw : null }
+  return supplierInvoiceReadingKey(item.extracted_data)
 }
 
-/**
- * True when two readings are one supplier invoice by this rule: both read as
- * supplier invoices with the same supplier and number, and no two read dates
- * that disagree. A credit note, a receipt or a reading without either is
- * never the same invoice as anything.
- */
-export function readsAsSameInvoice(a: unknown, b: unknown): boolean {
-  const left = invoiceKey({ id: 'a', extracted_data: a } as SameInvoiceItem)
-  const right = invoiceKey({ id: 'b', extracted_data: b } as SameInvoiceItem)
-  if (!left || !right || left.key !== right.key) return false
-  return !left.date || !right.date || left.date === right.date
-}
+/** True when two readings are one supplier invoice by this rule (lib/documents/same-invoice-reading.ts). */
+export { readsAsSameInvoice }
 
 /** Still waiting in the inbox: the items a person or an agent is about to act on. */
 function open(item: SameInvoiceItem): boolean {

@@ -25,7 +25,7 @@ import { uploadDocument } from '@/lib/core/documents/document-service'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { roundOre } from '@/lib/money'
 import { matchSupplierId } from '@/lib/suppliers/match-supplier'
-import { readsAsSameInvoice } from '@/lib/inkorg/same-invoice'
+import { readsAsSameInvoice } from '@/lib/documents/same-invoice-reading'
 import { linkArrivalOutputs, recordArrival, type ArrivalOutputInput } from '@/lib/intake/arrivals'
 import {
   PEPPOL_INBOUND_AWAITING_OWNER,
