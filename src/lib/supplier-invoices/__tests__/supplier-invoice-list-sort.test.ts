@@ -129,23 +129,27 @@ describe('sortSupplierInvoiceList', () => {
     expect(sort(invoices, { column: 'vat', direction: 'desc' }).map((i) => i.id)).toEqual(['high', 'low', 'none'])
   })
 
-  it('ranks statuses in lifecycle order', () => {
+  it('ranks the state the Status column shows, not the stored status', () => {
+    const today = '2024-06-20'
     const invoices = [
       make({ id: 'reversed', status: 'reversed' }),
       make({ id: 'credited', status: 'credited' }),
       make({ id: 'paid', status: 'paid' }),
       make({ id: 'disputed', status: 'disputed' }),
-      make({ id: 'overdue', status: 'overdue' }),
-      make({ id: 'partial', status: 'partially_paid' }),
-      make({ id: 'approved', status: 'approved' }),
-      make({ id: 'registered', status: 'registered' }),
+      make({ id: 'scheduled', status: 'approved', due_date: '2024-07-15', auto_debit: true }),
+      // Stored as approved: past due before the nightly flip has run.
+      make({ id: 'overdue', status: 'approved', due_date: '2024-06-19' }),
+      make({ id: 'partial', status: 'partially_paid', due_date: '2024-07-15' }),
+      make({ id: 'to-pay', status: 'registered', due_date: '2024-07-15' }),
+      { ...make({ id: 'to-attest', status: 'registered', due_date: '2024-07-15' }), waits_for_attest: true },
     ]
 
-    expect(sort(invoices, { column: 'status', direction: 'asc' }).map((i) => i.id)).toEqual([
-      'registered',
-      'approved',
+    expect(sortSupplierInvoiceList(invoices, { column: 'status', direction: 'asc' }, today).map((i) => i.id)).toEqual([
+      'to-attest',
+      'to-pay',
       'partial',
       'overdue',
+      'scheduled',
       'disputed',
       'paid',
       'credited',

@@ -30,6 +30,7 @@
  * Pure: the pages import it.
  */
 import { daysPastDue, todayIsoStockholm } from '@/lib/dates/iso'
+import { ISO_DATE_RE } from '@/lib/invariants'
 import { openPaymentMarker, type OpenPaymentInstruction } from './stages'
 import { paymentOrderWaitsFor } from '@/lib/payments/orders/status'
 import { isSupplierInvoiceOverdue } from './reported-status'
@@ -138,7 +139,7 @@ const EMPTY: Omit<SupplierInvoicePaymentState, 'code' | 'due_date'> = {
 /** The Stockholm day of a moment or a date; null for something that is neither. */
 function dayOf(value: string | null | undefined): string | null {
   if (!value) return null
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value
+  if (ISO_DATE_RE.test(value)) return value
   const at = new Date(value)
   return Number.isNaN(at.getTime()) ? null : todayIsoStockholm(at)
 }

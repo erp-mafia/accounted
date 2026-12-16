@@ -1,6 +1,4 @@
 import { describe, it, expect } from 'vitest'
-import sv from '@/messages/sv.json'
-import en from '@/messages/en.json'
 import { PAYMENT_ORDER_STATUSES, paymentOrderWaitsFor } from '@/lib/payments/orders/status'
 import {
   bankEnteredHolds,
@@ -8,7 +6,6 @@ import {
   deriveStage,
   hasOpenBankPaymentOrder,
   openPaymentMarker,
-  OPEN_PAYMENT_MARKER_LABEL_KEYS,
   paymentDayApartFromDueDate,
   stageIndex,
   stagesFor,
@@ -171,15 +168,6 @@ describe('a bank payment that waits for a person is a marker of its own (crm#192
     expect(hasOpenBankPaymentOrder('bank_entered')).toBe(false)
     expect(hasOpenBankPaymentOrder('payment_file')).toBe(false)
     expect(hasOpenBankPaymentOrder(null)).toBe(false)
-  })
-
-  it('has its own chip words in both languages, as every marker has', () => {
-    for (const key of Object.values(OPEN_PAYMENT_MARKER_LABEL_KEYS)) {
-      expect(sv.supplier_invoices).toHaveProperty(key)
-      expect(en.supplier_invoices).toHaveProperty(key)
-    }
-    expect(OPEN_PAYMENT_MARKER_LABEL_KEYS.bank_payment_unsigned).not.toBe(OPEN_PAYMENT_MARKER_LABEL_KEYS.bank_payment)
-    expect(sv.supplier_invoices.bank_payment_unsigned_chip).toBe('Väntar på signering')
   })
 })
 

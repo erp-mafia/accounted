@@ -247,6 +247,9 @@ import { loadAttestPolicyOn } from '@/lib/supplier-invoices/attest-policy-read'
 import { balanceAccountLineWarning } from '@/lib/supplier-invoices/balance-account-lines'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/payments/batch-eligibility'
 import { isToPayInList, type ListTabInvoice } from '@/lib/supplier-invoices/list-tabs'
+import { loadSupplierInvoicePaymentProof, NO_PAYMENT_PROOF, type PaymentProofInvoice } from '@/lib/supplier-invoices/payment-facts'
+import { supplierInvoicePaymentState } from '@/lib/supplier-invoices/payment-state'
+import { paymentStateAnswerer } from '@/lib/supplier-invoices/payment-state-answer'
 import { SETTLED_SUPPLIER_INVOICE_STATUSES } from '@/lib/supplier-invoices/stages'
 import { filterSupplierInvoicesByReportedStatus } from '@/lib/supplier-invoices/reported-status'
 import { supplierPaymentTermsDays } from '@/lib/supplier-invoices/due-date'
@@ -14771,8 +14774,7 @@ export const tools: McpTool[] = [
       // count: 'exact' so truncation is SIGNALLED (total_count/has_more): the
       // date filters invite period reconciliation, and a silently capped
       // listing reads as complete (same contract as gnubok_list_invoices).
-      // to_pay counts what it keeps itself, and reads the rate the attest
-      // policy weighs (paymentWaitsForAttest), which stays out of the answer.
+      // to_pay counts what it keeps itself.
       // Same filter shapes as the v1 supplier-invoices list: eq on
       // supplier_id, gte/lte on invoice_date.
       const listColumns =
@@ -14781,14 +14783,14 @@ export const tools: McpTool[] = [
         // notes: the free note a person or an agent wrote on the invoice
         // ("this is a payment reminder"), read here so it is seen in the list.
         'id, supplier_id, supplier_invoice_number, invoice_date, due_date, status, approved_at, bank_entered_at, auto_debit, total, total_sek, currency, vat_treatment, remaining_amount, is_credit_note, is_self_billed, self_billing_number, default_dimensions, notes, ' +
+        // Read for payment_state, and out of the answer: the rate the attest
+        // policy weighs, and what paid the invoice.
+        'exchange_rate, paid_at, payment_journal_entry_id, ' +
         `${STATED_PAYEE_COLUMNS}, supplier:suppliers(id, name, ${CARD_PAYEE_COLUMNS})`
       const listQuery = () => {
         let query = supabase
           .from('supplier_invoices')
-          .select(
-            status === 'to_pay' ? `${listColumns}, exchange_rate` : listColumns,
-            status === 'to_pay' ? undefined : { count: 'exact' },
-          )
+          .select(listColumns, status === 'to_pay' ? undefined : { count: 'exact' })
           .eq('company_id', companyId)
         if (status !== 'all') {
           // to_pay: the statuses a payment may be made in, one the supplier
@@ -14816,6 +14818,7 @@ export const tools: McpTool[] = [
       let count: number | null
       // to_pay reads the open payments of every candidate: the page reuses them.
       let openPaymentsRead: Awaited<ReturnType<typeof loadOpenPaymentInstructions>> | null = null
+      let attestHoldRead: AttestHold | null = null
       if (status === 'to_pay') {
         const candidates = await fetchAllRows<Record<string, unknown>>(({ from, to }) =>
           listQuery().range(from, to) as unknown as PromiseLike<{
@@ -14839,6 +14842,7 @@ export const tools: McpTool[] = [
         } catch (holdError) {
           throw dbError(holdError)
         }
+        attestHoldRead = waitsForAttest
         const toPayFilter = (row: Record<string, unknown>) =>
           isToPayInList({
             ...(row as unknown as ListTabInvoice),
@@ -14894,6 +14898,31 @@ export const tools: McpTool[] = [
       } catch (openError) {
         throw dbError(openError)
       }
+      // payment_state: whether it is paid, in the one answer and the words the
+      // app shows (lib/supplier-invoices/payment-state.ts), so an assistant
+      // never reads it off status, due_date and open_payment by itself. The
+      // attest hold is a display read here: to_pay above reads it strictly.
+      const today = todayIsoStockholm()
+      const heldByAttest: AttestHold =
+        attestHoldRead ??
+        (rows.some((row) => !SETTLED_SUPPLIER_INVOICE_STATUSES.has(row.status)) ? await readAttestHold(supabase, companyId) : () => false)
+      const stateFacts = rows.map((row) => ({
+        ...(row as unknown as PaymentProofInvoice),
+        open_payment: openPayments.get(row.id as string) ?? null,
+        waits_for_attest:
+          !SETTLED_SUPPLIER_INVOICE_STATUSES.has(row.status) &&
+          heldByAttest(row as unknown as AttestInvoiceFacts & { approved_at: string | null }),
+      }))
+      const [proofs, answerState] = await Promise.all([
+        loadSupplierInvoicePaymentProof(supabase, companyId, stateFacts, today),
+        paymentStateAnswerer(today),
+      ])
+      const paymentStates = new Map(
+        stateFacts.map((facts) => [
+          facts.id,
+          answerState(supplierInvoicePaymentState(facts, { today, proof: proofs.get(facts.id) ?? NO_PAYMENT_PROOF }), facts.currency),
+        ]),
+      )
       const invoices = rows.map((row) => {
         const {
           payee_bankgiro: _bg,
@@ -14903,10 +14932,12 @@ export const tools: McpTool[] = [
           payee_iban: _iban,
           supplier_id: _supplierId,
           is_credit_note: _creditNote,
-          // Never part of the answer: to_pay reads the rate for the attest
-          // policy alone, and no status returns the registrant's auth id.
+          // Never part of the answer: read for payment_state, and no status
+          // returns the registrant's auth id.
           user_id: _registrant,
           exchange_rate: _rate,
+          paid_at: _paidAt,
+          payment_journal_entry_id: _paymentEntry,
           supplier,
           ...rest
         } = row
@@ -14916,6 +14947,7 @@ export const tools: McpTool[] = [
           supplier: supplier ? { id: supplier.id, name: supplier.name } : null,
           payee_alert: hold === 'payee_rejected' ? 'rejected' : hold === 'payee_unconfirmed' ? 'changed' : null,
           open_payment: openPayments.get(row.id as string) ?? null,
+          payment_state: paymentStates.get(row.id as string) ?? null,
         }
       })
       const totalCount = count ?? invoices.length

@@ -51,6 +51,7 @@ export function useSupplierInvoicePaymentFacts(
           for (const [id, version] of part) held.current.set(id, version)
           setFacts((prev) => ({ ...prev, ...data }))
         } catch {
+          // Unread: each row keeps the state its own facts give, with less beside it.
           return
         }
       }

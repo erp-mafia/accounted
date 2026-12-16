@@ -47,6 +47,7 @@ async function markPaidInBank(supplierInvoiceId: string): Promise<boolean> {
     })
     return res.ok
   } catch {
+    // Unreached: the invoice stays among what is to be paid, which is true either way.
     return false
   }
 }

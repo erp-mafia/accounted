@@ -212,6 +212,12 @@ interface AccountRow {
   bank_connection_id: string | null
 }
 
+interface PaymentEntryLine {
+  journal_entry_id: string
+  account_number: string
+  credit_amount: number | string | null
+}
+
 async function readAccounts(supabase: SupabaseClient, companyId: string): Promise<AccountRow[]> {
   const { data, error } = await supabase
     .from('cash_accounts')
@@ -259,15 +265,18 @@ async function readPayments(
     readInSlices<{ id: string; cash_account_id: string | null }>(bankRowIds, (slice) =>
       supabase.from('transactions').select('id, cash_account_id').eq('company_id', companyId).in('id', slice),
     ),
-    readInSlices<{ journal_entry_id: string; account_number: string; credit_amount: number | string | null }>(entryIds, (slice) =>
-      supabase
-        .from('journal_entry_lines')
-        .select('journal_entry_id, account_number, credit_amount')
-        .in('journal_entry_id', slice)
-        // The cash ledgers only (isCashLedger below); account numbers are text.
-        .gte('account_number', '1900')
-        .lt('account_number', '2000'),
-    ),
+    // Paged: one verifikat may pay a whole batch of invoices, with a line for each.
+    readInSlices<PaymentEntryLine>(entryIds, async (slice) => ({
+      data: await fetchAllRows<PaymentEntryLine>(({ from, to }) =>
+        supabase
+          .from('journal_entry_lines')
+          .select('id, journal_entry_id, account_number, credit_amount')
+          .in('journal_entry_id', slice)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+      error: null,
+    })),
   ])
   if (bankRows.error) throw bankRows.error
   if (lines.error) throw lines.error
@@ -304,7 +313,7 @@ async function readOwedClaims(
   const out = new Map<string, { payer: string | null }>()
   for (const [entryId, claim] of await owedClaimsByVerifikat(supabase, companyId, [...byEntry.keys()])) {
     const invoiceId = byEntry.get(entryId)
-    if (invoiceId) out.set(invoiceId, { payer: claim.claimant_name?.trim() || null })
+    if (invoiceId) out.set(invoiceId, { payer: claim.claimant_name.trim() || null })
   }
   return out
 }
@@ -455,7 +464,7 @@ async function readSearchedWithoutHit(
           .select('id, date, amount')
           .eq('company_id', companyId)
           .gte('date', from)
-          .in('amount', slice)
+          .in('amount', slice.map(Number))
           .order('id', { ascending: true })
           .range(first, to),
       ),
