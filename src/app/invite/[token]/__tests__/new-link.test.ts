@@ -28,3 +28,12 @@ describe('the expired invitation page asks for a new link', () => {
     expect(HANDLER).toContain("setNewLink(res.ok ? 'asked' : 'failed')")
   })
 })
+
+describe('an invitation that could not be read', () => {
+  it('is not called invalid: a server error and a lost connection offer another try', () => {
+    expect(SRC).toMatch(/if \(inviteRes\.status >= 500\) \{\s*setLoadFailed\(true\)/)
+    expect(SRC).toMatch(/\} catch \{\s*setLoadFailed\(true\)/)
+    expect(SRC.indexOf('{loadFailed ? (')).toBeLessThan(SRC.indexOf(') : error ? ('))
+    expect(SRC).toContain("t('load_failed_retry')")
+  })
+})

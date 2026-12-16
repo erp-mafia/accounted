@@ -12,7 +12,7 @@ import {
   parseJsonResponse,
 } from '@/tests/helpers'
 
-const { supabase: serviceSupabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
+const { supabase: serviceSupabase, enqueue, reset, findCalls, calls } = createQueuedMockSupabase()
 
 const requireAuthMock = vi.fn()
 vi.mock('@/lib/auth/require-auth', () => ({
@@ -269,6 +269,8 @@ describe('DELETE /api/company/members/[id] (shared gate)', () => {
   it('removes a direct member', async () => {
     enqueue({ data: { role: 'admin' } })
     enqueue({ data: directMember })
+    enqueue({ data: { email: 'Member@example.com' } }) // profile
+    enqueue({ data: [] }) // revoke: no pending invitation
     enqueue({ data: null }) // delete
 
     const { status, body } = await parseJsonResponse<{ data: { removed: string } }>(await del())
@@ -276,6 +278,29 @@ describe('DELETE /api/company/members/[id] (shared gate)', () => {
     expect(status).toBe(200)
     expect(body.data.removed).toBe(MEMBER_ID)
     expect(findCalls('company_members', 'delete')).toHaveLength(1)
+    // A pending invitation to their address in this company is revoked first.
+    expect(findCalls('company_invitations', 'update')).toEqual([[{ status: 'revoked' }]])
+    expect(findCalls('company_invitations', 'eq')).toEqual([
+      ['company_id', 'company-1'],
+      ['email', 'member@example.com'],
+      ['status', 'pending'],
+    ])
+    const order = calls.filter((c) => c.method === 'update' || c.method === 'delete').map((c) => c.table)
+    expect(order).toEqual(['company_invitations', 'company_members'])
+  })
+
+  it.each([
+    ['the address cannot be read', [{ error: { message: 'down' } }]],
+    ['the invitation cannot be revoked', [{ data: { email: 'member@example.com' } }, { error: { message: 'down' } }]],
+  ])('keeps the member (500) when %s', async (_name, answers) => {
+    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: directMember })
+    for (const answer of answers) enqueue(answer)
+
+    const { status } = await parseJsonResponse(await del())
+
+    expect(status).toBe(500)
+    expect(findCalls('company_members', 'delete')).toHaveLength(0)
   })
 
   it('still refuses the owner (400)', async () => {

@@ -25,24 +25,28 @@ export const INVITE_TTL_HOURS = 24
 export const INVITE_TTL_SECONDS = INVITE_TTL_HOURS * 60 * 60
 
 /**
- * How long after its link ran out an invitation can still be renewed by the
- * person it was sent to. After that only the inviter can send a new one.
+ * How long after the last link the inviter sent ran out the invitation can
+ * still be renewed by the person it was sent to. After that only the inviter
+ * can send a new one.
  */
 export const INVITEE_NEW_LINK_WINDOW_DAYS = 30
 
 /**
  * Whether the invited person may ask for a new link: the invitation is still
- * pending, its link has run out, and that was at most
- * INVITEE_NEW_LINK_WINDOW_DAYS ago. GET /api/team/accept answers it for the
- * invite page, and the door that mails the link
- * (lib/company/invitee-new-link.ts) checks it again. An unreadable expiry is
- * a no.
+ * pending, its link has run out, and the last link the inviter sent ran out at
+ * most INVITEE_NEW_LINK_WINDOW_DAYS ago. A renewal moves `expires_at` but not
+ * `inviter_link_expired_at`, so asking again never extends the window; null
+ * means the link in force is the inviter's own. GET /api/team/accept answers
+ * it for the invite page, and the door that mails the link
+ * (lib/company/invitee-new-link.ts) checks it again. A date that cannot be
+ * read is a no.
  */
 export function canInviteeAskForNewLink(
-  invitation: { status: string; expires_at: string },
+  invitation: { status: string; expires_at: string; inviter_link_expired_at: string | null },
   now: Date = new Date(),
 ): boolean {
   if (invitation.status !== 'pending') return false
-  const sinceExpiry = now.getTime() - new Date(invitation.expires_at).getTime()
-  return sinceExpiry > 0 && sinceExpiry <= INVITEE_NEW_LINK_WINDOW_DAYS * 24 * 60 * 60 * 1000
+  if (!(now.getTime() > new Date(invitation.expires_at).getTime())) return false
+  const inviterLinkExpired = new Date(invitation.inviter_link_expired_at ?? invitation.expires_at).getTime()
+  return now.getTime() - inviterLinkExpired <= INVITEE_NEW_LINK_WINDOW_DAYS * 24 * 60 * 60 * 1000
 }

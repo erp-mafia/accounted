@@ -73,7 +73,7 @@ describe('POST /api/team/accept/new-link', () => {
     const sent = await answerOf(() => sendNewLinkToInvitee.mockResolvedValue('sent'))
     expect(sent).toEqual({ status: 200, body: '{"data":{"status":"received"}}', cache: 'private, no-store' })
 
-    for (const outcome of ['unknown_link', 'not_renewable', 'inviter_may_not_invite', 'seats_frozen', 'too_often', 'changed_meanwhile', 'not_sent']) {
+    for (const outcome of ['unknown_link', 'not_renewable', 'inviter_may_not_invite', 'seats_frozen', 'too_often', 'changed_meanwhile', 'not_sent', 'failed']) {
       expect(await answerOf(() => sendNewLinkToInvitee.mockResolvedValue(outcome))).toEqual(sent)
     }
     expect(await answerOf(() => sendNewLinkToInvitee.mockRejectedValue(new Error('database down')))).toEqual(sent)

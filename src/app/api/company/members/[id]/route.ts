@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { CompanyRoleChangeSchema } from '@/lib/company/member-roles'
+import { revokeInvitationsOfRemovedMember } from '@/lib/company/revoke-invitations'
 import { COMPANY_ADMIN_ROLES } from '@/lib/operations/access'
 import { toError } from '@/lib/errors/to-error'
 
@@ -173,6 +174,8 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
  * Remove a member from the current company.
  * Only company owners and admins can remove members.
  * Cannot remove team-sourced members (they must be removed from the team).
+ * A pending invitation to the member's address is revoked first: its link
+ * would let them back in.
  */
 export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
   'company_members.remove',
@@ -197,6 +200,16 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
     return NextResponse.json({
       error: 'Denna medlem läggs till via teamet. Ta bort från teamet istället.',
     }, { status: 400 })
+  }
+
+  const { error: revokeError } = await revokeInvitationsOfRemovedMember(
+    serviceClient,
+    { userId: member.user_id, from: { companyId } },
+    ctx.log,
+  )
+  if (revokeError) {
+    ctx.log.error('invitation revoke before member removal failed', revokeError)
+    return NextResponse.json({ error: 'Kunde inte ta bort medlem.' }, { status: 500 })
   }
 
   const { error } = await serviceClient

@@ -44,6 +44,7 @@ const companyInvite = (overrides: Record<string, unknown> = {}) => ({
   expires_at: EXPIRED_AT,
   invited_by: 'inviter-1',
   invitee_asked_for_link_at: null,
+  inviter_link_expired_at: null,
   companies: { name: 'Exempelbolaget AB' },
   ...overrides,
 })
@@ -55,6 +56,7 @@ const teamInvite = (overrides: Record<string, unknown> = {}) => ({
   expires_at: EXPIRED_AT,
   invited_by: 'inviter-1',
   invitee_asked_for_link_at: null,
+  inviter_link_expired_at: null,
   teams: { kind: 'byra' },
   ...overrides,
 })
@@ -87,7 +89,9 @@ describe('a company invitation', () => {
     expect(await ask()).toBe('sent')
 
     const [[written]] = findCalls('company_invitations', 'update') as [[Record<string, string>]]
-    expect(Object.keys(written).sort()).toEqual(['expires_at', 'invitee_asked_for_link_at', 'token_hash'])
+    expect(Object.keys(written).sort()).toEqual(['expires_at', 'invitee_asked_for_link_at', 'inviter_link_expired_at', 'token_hash'])
+    // The first renewal: the link that ran out was the inviter's own.
+    expect(written.inviter_link_expired_at).toBe(EXPIRED_AT)
     expect(Math.abs(new Date(written.expires_at!).getTime() - Date.now() - DAY)).toBeLessThan(5_000)
     expect(Math.abs(new Date(written.invitee_asked_for_link_at!).getTime() - Date.now())).toBeLessThan(5_000)
 
@@ -176,7 +180,7 @@ describe('a company invitation', () => {
 
   it('leaves the held link alone when the brand of the host cannot be read', async () => {
     mocks.resolveRequestAppOrigin.mockRejectedValue(new Error('brand lookup failed'))
-    await expect(ask()).rejects.toThrow('brand lookup failed')
+    expect(await ask()).toBe('failed')
     expectNothingHappened()
   })
 
@@ -185,8 +189,9 @@ describe('a company invitation', () => {
     ['threw', () => mocks.sendCompanyInviteMail.mockRejectedValue(new Error('smtp down'))],
   ])('takes the new link back when the mail %s, so the old one can be asked with again', async (_name, fail) => {
     const askedBefore = new Date(Date.now() - 5 * DAY).toISOString()
+    const inviterLinkExpiredAt = new Date(Date.now() - 6 * DAY).toISOString()
     setTable('company_invitations', [
-      { data: companyInvite({ invitee_asked_for_link_at: askedBefore }) },
+      { data: companyInvite({ invitee_asked_for_link_at: askedBefore, inviter_link_expired_at: inviterLinkExpiredAt }) },
       { data: [{ id: 'inv-1' }] },
       { data: null },
     ])
@@ -198,6 +203,7 @@ describe('a company invitation', () => {
       token_hash: OLD_HASH,
       expires_at: EXPIRED_AT,
       invitee_asked_for_link_at: askedBefore,
+      inviter_link_expired_at: inviterLinkExpiredAt,
     })
     // Only the link nobody received: one the inviter sent meanwhile stays.
     expect(findCalls('company_invitations', 'eq').slice(-3)).toEqual([
@@ -207,23 +213,38 @@ describe('a company invitation', () => {
     ])
   })
 
-  it('throws on a failed read instead of guessing', async () => {
+  it('sends nothing on a failed read', async () => {
     setTable('company_invitations', { error: { message: 'timeout' } })
-    await expect(ask()).rejects.toMatchObject({ message: 'timeout' })
+    expect(await ask()).toBe('failed')
     setTable('company_invitations', { data: companyInvite() })
     setTable('company_members', { error: { message: 'timeout' } })
-    await expect(ask()).rejects.toMatchObject({ message: 'timeout' })
+    expect(await ask()).toBe('failed')
     expectNothingHappened()
   })
 
-  it('logs neither the address, the token nor the link', async () => {
+  it('logs the kind and id of the invitation, never the address, the token or the link', async () => {
     await ask()
+    expect(log.info).toHaveBeenCalledWith('invited person asked for a new link', { outcome: 'sent', kind: 'company', invitationId: 'inv-1' })
+
+    // Refused, failed on the way, and not mailed: each names the invitation too.
+    setTable('company_invitations', { data: companyInvite({ status: 'revoked' }) })
+    await ask()
+    expect(log.info).toHaveBeenLastCalledWith('invited person asked for a new link', { outcome: 'not_renewable', kind: 'company', invitationId: 'inv-1' })
+    setTable('company_invitations', { data: companyInvite() })
+    mocks.resolveRequestAppOrigin.mockRejectedValueOnce(new Error('brand lookup failed'))
+    await ask()
+    expect(log.error).toHaveBeenLastCalledWith(
+      'invited person asked for a new link: nothing sent',
+      expect.any(Error),
+      { outcome: 'failed', kind: 'company', invitationId: 'inv-1' },
+    )
     mocks.sendCompanyInviteMail.mockResolvedValue({ inviteUrl: 'x', emailSent: false })
     setTable('company_invitations', [{ data: companyInvite() }, { data: [{ id: 'inv-1' }] }, { error: { message: 'down' } }])
     await ask()
+
     const written = JSON.stringify([vi.mocked(log.info).mock.calls, vi.mocked(log.error).mock.calls])
-    expect(written).toContain('inv-1')
     expect(written).not.toMatch(/invited@example\.com|gnubok_inv_|\/invite\//)
+    expect(written).not.toContain(OLD_HASH)
   })
 })
 
@@ -237,7 +258,9 @@ describe('a byrå-team invitation', () => {
   it('gets a new link through the same re-issue, in the team mail', async () => {
     expect(await ask()).toBe('sent')
     const [[written]] = findCalls('team_invitations', 'update') as [[Record<string, string>]]
-    expect(Object.keys(written).sort()).toEqual(['expires_at', 'invitee_asked_for_link_at', 'token_hash'])
+    expect(Object.keys(written).sort()).toEqual(['expires_at', 'invitee_asked_for_link_at', 'inviter_link_expired_at', 'token_hash'])
+    // The first renewal: the link that ran out was the inviter's own.
+    expect(written.inviter_link_expired_at).toBe(EXPIRED_AT)
     const mail = mocks.sendTeamInviteMail.mock.calls[0]![0]
     expect(mail).toMatchObject({ teamId: 'team-1', email: 'invited@example.com', inviterEmail: 'inviter@example.com' })
     expect(hashInviteToken(mail.token)).toBe(written.token_hash)
@@ -264,5 +287,6 @@ describe('a byrå-team invitation', () => {
     setTable('team_invitations', { data: null })
     expect(await ask()).toBe('unknown_link')
     expectNothingHappened()
+    expect(log.info).toHaveBeenCalledWith('invited person asked for a new link', { outcome: 'unknown_link' })
   })
 })

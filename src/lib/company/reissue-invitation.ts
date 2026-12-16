@@ -31,7 +31,7 @@ interface AskedByInvitee {
   /** Whose invitation it still is: `invited_by` does not change, and the mail names them. */
   inviterEmail: string
   /** The row as it was read: the only link this may replace. */
-  held: { tokenHash: string; expiresAt: string; askedAt: string | null }
+  held: { tokenHash: string; expiresAt: string; askedAt: string | null; inviterLinkExpiredAt: string | null }
 }
 
 type ReissueOutcome =
@@ -82,12 +82,20 @@ export async function reissueInvitation(
   const table = invitation.kind === 'company' ? 'company_invitations' : 'team_invitations'
   const { token, hash } = generateInviteToken()
   const expiresAt = getInviteExpiry()
-  const link = { token_hash: hash, expires_at: expiresAt.toISOString() }
 
   if (askedBy.who === 'inviter') {
     const { error } = await serviceClient
       .from(table)
-      .update({ ...link, invited_by: askedBy.userId })
+      .update({
+        token_hash: hash,
+        invited_by: askedBy.userId,
+        expires_at: expiresAt.toISOString(),
+        // Whatever the invited person asked for before is over, and their 30
+        // days count from this link. The invite routes, which open an existing
+        // invitation again, clear both too.
+        invitee_asked_for_link_at: null,
+        inviter_link_expired_at: null,
+      })
       .eq('id', invitation.id)
       .eq(
         invitation.kind === 'company' ? 'company_id' : 'team_id',
@@ -102,7 +110,13 @@ export async function reissueInvitation(
   const { held } = askedBy
   const { data: replaced, error } = await serviceClient
     .from(table)
-    .update({ ...link, invitee_asked_for_link_at: new Date().toISOString() })
+    .update({
+      token_hash: hash,
+      expires_at: expiresAt.toISOString(),
+      invitee_asked_for_link_at: new Date().toISOString(),
+      // The first renewal keeps when the inviter's own link ran out; later ones leave it.
+      inviter_link_expired_at: held.inviterLinkExpiredAt ?? held.expiresAt,
+    })
     .eq('id', invitation.id)
     .eq('token_hash', held.tokenHash)
     .eq('status', 'pending')
@@ -124,6 +138,7 @@ export async function reissueInvitation(
       token_hash: held.tokenHash,
       expires_at: held.expiresAt,
       invitee_asked_for_link_at: held.askedAt,
+      inviter_link_expired_at: held.inviterLinkExpiredAt,
     })
     .eq('id', invitation.id)
     .eq('token_hash', hash)

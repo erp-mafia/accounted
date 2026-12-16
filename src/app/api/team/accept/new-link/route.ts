@@ -29,8 +29,10 @@ const PER_NETWORK = { maxRequests: 20, windowMs: 60 * 60 * 1000 }
  * up: the work runs in after(), once the answer has left. So neither the
  * answer nor the time it takes says whether a mail was sent, whether the link
  * is known or whether a limit was reached, and no address, link or token can
- * end up in it. What came of the request is in the log, and a sent link is
- * on the invitation for the inviter to see (invitee_asked_for_link_at).
+ * end up in it. (Opening the old link again does tell its holder whether it
+ * was replaced: GET /api/team/accept no longer finds it.) What came of the
+ * request is in the log, and a sent link is on the invitation for the inviter
+ * to see (invitee_asked_for_link_at).
  *
  * Only a body that is not an invitation token at all is refused (400).
  */
@@ -48,10 +50,11 @@ export async function POST(request: Request) {
         identifier: clientNetwork(request),
         ...PER_NETWORK,
       })
-      const outcome = network.ok
-        ? await sendNewLinkToInvitee(createServiceClient(), request, token, log)
-        : 'too_often'
-      log.info('invited person asked for a new link', { outcome })
+      if (!network.ok) {
+        log.info('invited person asked for a new link', { outcome: 'too_often_from_network' })
+        return
+      }
+      await sendNewLinkToInvitee(createServiceClient(), request, token, log)
     } catch (err) {
       log.error('new invitation link request failed', toError(err))
     }

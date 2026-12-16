@@ -4,9 +4,11 @@ import { canInviteeAskForNewLink, INVITE_TTL_HOURS, INVITEE_NEW_LINK_WINDOW_DAYS
 const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
 const now = new Date('2026-12-16T12:00:00Z')
-const expiredAgo = (ms: number, status = 'pending') => ({
+const ago = (ms: number) => new Date(now.getTime() - ms).toISOString()
+const expiredAgo = (ms: number, status = 'pending', inviterLinkExpiredAt: string | null = null) => ({
   status,
-  expires_at: new Date(now.getTime() - ms).toISOString(),
+  expires_at: ago(ms),
+  inviter_link_expired_at: inviterLinkExpiredAt,
 })
 
 describe('canInviteeAskForNewLink', () => {
@@ -33,6 +35,15 @@ describe('canInviteeAskForNewLink', () => {
   })
 
   it('is no for an expiry that cannot be read', () => {
-    expect(canInviteeAskForNewLink({ status: 'pending', expires_at: 'not-a-date' }, now)).toBe(false)
+    expect(canInviteeAskForNewLink({ ...expiredAgo(DAY), expires_at: 'not-a-date' }, now)).toBe(false)
+    expect(canInviteeAskForNewLink(expiredAgo(DAY, 'pending', 'not-a-date'), now)).toBe(false)
+  })
+
+  it("counts from the inviter's last link once the invited person has renewed it", () => {
+    expect(canInviteeAskForNewLink(expiredAgo(HOUR, 'pending', ago(29 * DAY)), now)).toBe(true)
+    expect(canInviteeAskForNewLink(expiredAgo(HOUR, 'pending', ago(30 * DAY)), now)).toBe(true)
+    expect(canInviteeAskForNewLink(expiredAgo(HOUR, 'pending', ago(30 * DAY + 1)), now)).toBe(false)
+    // A renewed link that still works is not renewed, however early in the window.
+    expect(canInviteeAskForNewLink(expiredAgo(-HOUR, 'pending', ago(2 * DAY)), now)).toBe(false)
   })
 })

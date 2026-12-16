@@ -105,6 +105,8 @@ export default function InvitePage() {
 
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // The invitation could not be read right now: says nothing about whether it is valid.
+  const [loadFailed, setLoadFailed] = useState(false)
   const [invite, setInvite] = useState<InviteInfo | null>(null)
   // The invitation is spent, withdrawn or expired (410 with a reason).
   const [gone, setGone] = useState<InviteGoneReason | null>(null)
@@ -129,6 +131,10 @@ export default function InvitePage() {
           fetchSessionUser(),
         ])
 
+        if (inviteRes.status >= 500) {
+          setLoadFailed(true)
+          return
+        }
         const data = await inviteRes.json()
         if (!inviteRes.ok) {
           const reason = inviteGoneReason(data)
@@ -148,7 +154,7 @@ export default function InvitePage() {
         setInvite(data.data)
         setCurrentUserEmail(sessionUser?.email ?? null)
       } catch {
-        setError(t('load_failed'))
+        setLoadFailed(true)
       } finally {
         setIsLoading(false)
       }
@@ -293,15 +299,24 @@ export default function InvitePage() {
         title={
           joinedName !== null
             ? t('header_already_member')
-            : error
-              ? t('header_invalid')
-              : goneCopy
-                ? t(goneCopy.title)
-                : t('header_invited')
+            : loadFailed
+              ? t('load_failed')
+              : error
+                ? t('header_invalid')
+                : goneCopy
+                  ? t(goneCopy.title)
+                  : t('header_invited')
         }
       />
       <StandaloneStack>
-        {error ? (
+        {loadFailed ? (
+          <>
+            <p className="text-sm text-foreground">{t('load_failed_description')}</p>
+            <Button size="lg" className="w-full" onClick={() => window.location.reload()}>
+              {t('load_failed_retry')}
+            </Button>
+          </>
+        ) : error ? (
           <>
             <p className="text-sm text-foreground">
               {error} {t('contact_inviter')}

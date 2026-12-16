@@ -9,7 +9,11 @@ import {
 } from '@/lib/company/pending-invites'
 import { readPreparedProfile } from '@/lib/company/client-profile'
 import type { InviteGoneReason } from '@/lib/auth/invite-gone'
+import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { createLogger } from '@/lib/logger'
 import { INVITE_TOKEN_HEADER } from '@/lib/auth/invite-token-header'
+
+const log = createLogger('team/accept')
 
 interface TeamInviteRow {
   id: string
@@ -18,8 +22,12 @@ interface TeamInviteRow {
   role: string
   status: string
   expires_at: string
+  inviter_link_expired_at: string | null
   teams: { name: string; kind: string } | null
 }
+
+/** PostgREST's answer to `.single()` when no row matched: the one error that means "no such invitation". */
+const NO_ROW = 'PGRST116'
 
 // One sentence per reason (lib/auth/invite-gone.ts); the invite page shows
 // its own localized text and reads only `reason`.
@@ -94,7 +102,8 @@ async function answerSettledInvite(
  * longer pending is answered by answerSettledInvite: 410 with a `reason`, or
  * 200 `alreadyMember` for the signed-in person who already joined. A pending
  * one whose link ran out answers `expired` with `canAskForNewLink`: whether
- * the page offers POST /api/team/accept/new-link.
+ * the page offers POST /api/team/accept/new-link. An invitation that could not
+ * be read is not an invalid one: a failed read answers 503, try again.
  */
 export async function GET(request: NextRequest) {
   const response = await describeInvitation(request)
@@ -118,11 +127,14 @@ async function describeInvitation(request: NextRequest): Promise<NextResponse> {
   const tokenHash = hashInviteToken(token)
   const serviceClient = createServiceClient()
 
-  const { data: companyInvite } = await serviceClient
+  const { data: companyInvite, error: companyReadError } = await serviceClient
     .from('company_invitations')
-    .select('id, email, status, expires_at, company_id, invited_by, companies:company_id(name)')
+    .select('id, email, status, expires_at, inviter_link_expired_at, company_id, invited_by, companies:company_id(name)')
     .eq('token_hash', tokenHash)
     .single()
+  if (companyReadError && companyReadError.code !== NO_ROW) {
+    return errorResponseFromCode('TRANSIENT_ERROR', log, { reason: `company invitation read failed: ${companyReadError.code}` })
+  }
 
   if (companyInvite) {
     const companyName = (companyInvite.companies as unknown as { name: string })?.name || 'Företag'
@@ -158,11 +170,14 @@ async function describeInvitation(request: NextRequest): Promise<NextResponse> {
   }
 
   // No company invitation for this token: try byrå-team invitations.
-  const { data: teamInviteRaw } = await serviceClient
+  const { data: teamInviteRaw, error: teamReadError } = await serviceClient
     .from('team_invitations')
-    .select('id, team_id, email, role, status, expires_at, teams:team_id(name, kind)')
+    .select('id, team_id, email, role, status, expires_at, inviter_link_expired_at, teams:team_id(name, kind)')
     .eq('token_hash', tokenHash)
     .single()
+  if (teamReadError && teamReadError.code !== NO_ROW) {
+    return errorResponseFromCode('TRANSIENT_ERROR', log, { reason: `team invitation read failed: ${teamReadError.code}` })
+  }
 
   const teamInvite = teamInviteRaw as unknown as TeamInviteRow | null
 

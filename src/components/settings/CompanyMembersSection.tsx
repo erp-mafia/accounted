@@ -42,7 +42,7 @@ interface CompanyInvitation {
   status: string
   expires_at: string
   created_at: string
-  /** When the invited person last had a new link sent to themselves; null when only the inviter has sent it. */
+  /** When the link in force was sent at the invited person's own request; null when the inviter sent it. */
   invitee_asked_for_link_at: string | null
 }
 
