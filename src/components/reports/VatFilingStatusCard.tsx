@@ -35,6 +35,8 @@ interface VatFilingStatusCardProps {
   periodLabel: string
   /** The period's filing record, or null when nothing is recorded. */
   record: VatFilingRecord | null
+  /** The day Skatteverket booked the period's moms on the skattekonto, when it has. */
+  bookedOn: string | null
   canWrite: boolean
   /** Called after a mark or undo succeeded: the owner refetches the list. */
   onChanged: () => void
@@ -51,6 +53,10 @@ interface VatFilingStatusCardProps {
  * also says how the books stand on the period (VatFiledPeriodLock): locked
  * through it, or the offer to lock them.
  *
+ * A period nobody has marked, whose moms Skatteverket has booked on the
+ * company's skattekonto, says so, and the button records the filing on that
+ * day at once. Another date, or a reference, is still the dialog's.
+ *
  * Hidden while the period is still running: it cannot have been filed yet.
  */
 export function VatFilingStatusCard({
@@ -60,6 +66,7 @@ export function VatFilingStatusCard({
   fiscalYearEndMonth,
   periodLabel,
   record,
+  bookedOn,
   canWrite,
   onChanged,
 }: VatFilingStatusCardProps) {
@@ -84,7 +91,7 @@ export function VatFilingStatusCard({
     return getErrorMessage(json, { locale: errorLocale, fallback })
   }
 
-  async function mark() {
+  async function mark(filed: { on: string; reference?: string | null }) {
     setBusy(true)
     setError(null)
     try {
@@ -95,8 +102,9 @@ export function VatFilingStatusCard({
           period_type: periodType,
           year,
           period,
-          filed_on: filedOn,
-          reference: reference.trim() || null,
+          filed_on: filed.on,
+          // Left out, the reference on record stays as it is.
+          reference: filed.reference,
         }),
       })
       if (!res.ok) {
@@ -165,6 +173,31 @@ export function VatFilingStatusCard({
           )}
           {error && <span className="text-destructive">{` ${error}`}</span>}
         </p>
+      ) : bookedOn ? (
+        <>
+          <p className="text-[13px] leading-5 text-muted-foreground tabular-nums">
+            {t('vat_filing_booked', { date: formatDate(bookedOn) })}
+            {error && !open && <span className="text-destructive">{` ${error}`}</span>}
+          </p>
+          {canWrite && (
+            <>
+              <Button variant="outline" onClick={() => void mark({ on: bookedOn })} loading={busy}>
+                {t('vat_filing_mark')}
+              </Button>
+              <Button
+                variant="ghost"
+                disabled={busy}
+                onClick={() => {
+                  setError(null)
+                  setFiledOn(bookedOn)
+                  setOpen(true)
+                }}
+              >
+                {t('vat_filing_booked_details')}
+              </Button>
+            </>
+          )}
+        </>
       ) : canWrite ? (
         <Button variant="outline" onClick={() => setOpen(true)}>
           {t('vat_filing_mark')}
@@ -213,7 +246,11 @@ export function VatFilingStatusCard({
             <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
               {tCommon('cancel')}
             </Button>
-            <Button onClick={mark} disabled={filedOn.length !== 10} loading={busy}>
+            <Button
+              onClick={() => void mark({ on: filedOn, reference: reference.trim() || null })}
+              disabled={filedOn.length !== 10}
+              loading={busy}
+            >
               {t('vat_filing_mark')}
             </Button>
           </DialogFooter>

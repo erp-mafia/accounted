@@ -426,6 +426,30 @@ describe('gnubok_connect_migration', () => {
       })
     })
 
+    // The page named the failed files ("Visa vilka"); an agent saw only the count.
+    it('names the failed files the run saved, with what the provider refused', async () => {
+      const result = (await migrationTool.execute(
+        { provider: 'fortnox' }, COMPANY_ID, 'user-1',
+        run({
+          provider: 'fortnox', complete: true, updatedAt: '2026-11-03T13:07:02.863Z', total: 50,
+          linked: 45, skipped: 0, unmatched: 0, failed: 3, locked: 0, unreachableSources: [],
+          failedSamples: [
+            { uploadId: 'u-1', kind: 'voucher', label: 'D 17', date: '2023-04-02', journalEntryId: 'je-17' },
+            { uploadId: 'u-2', kind: 'customer_invoice', label: '1042', date: '2016-09-30', journalEntryId: 'je-42', refused: true },
+            { uploadId: 'u-3', kind: 'supplier_invoice', label: '88', date: '', journalEntryId: null },
+          ],
+        }) as never
+      )) as { underlag: { failed: number; failed_files: unknown[] }; instructions: string }
+
+      expect(result.underlag.failed).toBe(3)
+      expect(result.underlag.failed_files).toEqual([
+        { kind: 'voucher', label: 'D 17', date: '2023-04-02', journal_entry_id: 'je-17' },
+        { kind: 'customer_invoice', label: '1042', date: '2016-09-30', journal_entry_id: 'je-42', refused: true },
+        { kind: 'supplier_invoice', label: '88', date: '', journal_entry_id: null },
+      ])
+      expect(result.instructions).toContain('underlag.failed_files')
+    })
+
     it('tells an unfinished run, and one waiting for a reconnect, apart from a finished one', async () => {
       const open = (await migrationTool.execute(
         { provider: 'fortnox' }, COMPANY_ID, 'user-1',

@@ -124,6 +124,33 @@ describe('reserve_external_call.pg', () => {
     expect((await calls(provider, 'composer')) + (await calls(provider, 'refresh'))).toBe(cap)
   })
 
+  it('holds the total and each subject\'s day when callers with different total caps overlap', async () => {
+    // The shape the assistant's reads ahead of people use
+    // (src/lib/agent/categorize/read-budget.ts): one purpose, the company as
+    // the subject, and a lower total for the rows that leave room for others.
+    const provider = freshProvider()
+    const results = await Promise.all(
+      Array.from({ length: 24 }, async (_, i) => {
+        const client = await getClient()
+        try {
+          const res = await client.query<{ r: Reservation }>(
+            `SELECT public.reserve_external_call($1, $2::date, 'ahead', NULL, $3, $4, 3) AS r`,
+            [provider, CYCLE, i % 2 === 0 ? 7 : 4, `company-${i % 3}`],
+          )
+          return res.rows[0]!.r
+        } finally {
+          client.release()
+        }
+      }),
+    )
+    const granted = results.filter((r) => r.ok).length
+    expect(granted).toBe(7)
+    expect(await calls(provider, '_total')).toBe(granted)
+    for (const company of ['company-0', 'company-1', 'company-2']) {
+      expect(await subjectCalls(provider, 'ahead', company)).toBeLessThanOrEqual(3)
+    }
+  })
+
   it('refuses _total as a purpose', async () => {
     await expect(reserve(freshProvider(), '_total', null, 100)).rejects.toMatchObject({ code: '22023' })
   })

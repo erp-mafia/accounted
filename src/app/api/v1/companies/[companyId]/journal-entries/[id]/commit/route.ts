@@ -158,7 +158,10 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           ctx.companyId!,
           { entry_date: typed.entry_date, description: typed.description ?? '', lines: typed.lines ?? [] },
           ctx.log,
-          { acknowledged, excludeJournalEntryId: entryId },
+          // A date after today and a personbil's full VAT are not asked here:
+          // an integration posts what its own system gives, with nobody there
+          // to confirm (personAdvice).
+          { acknowledged, excludeJournalEntryId: entryId, personAdvice: false },
         )
       : null
     if (voucherGuard && !voucherGuard.ok) {

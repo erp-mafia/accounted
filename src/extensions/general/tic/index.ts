@@ -1511,7 +1511,33 @@ export const ticExtension: Extension = {
           }
 
           if (existing && existing.user_id === userId) {
+            // The account's own BankID: nothing to bind, but its roles may
+            // never have been stored (the read at the link failed, or the link
+            // is older than that read), and this identification can bring
+            // them. Claimed like any other, so a second tab with the same one
+            // gets the same answer and reads nothing.
+            if (await consumeBankIdSession(supabase, sessionId)) {
+              await refreshCompanyRoles(sessionId, userId, personalNumber, supabase)
+            }
             return settle(NextResponse.json({ data: { linked: true, alreadyLinked: true } }))
+          }
+
+          // An account has one BankID (UNIQUE user_id, which still refuses
+          // the insert below if this read fails): say that another is linked,
+          // so the person is not asked to try the same one again.
+          const { data: linkedToAccount } = await supabase
+            .from('bankid_identities')
+            .select('user_id')
+            .eq('user_id', userId)
+            .maybeSingle()
+          if (linkedToAccount) {
+            return settle(NextResponse.json(
+              {
+                error: 'other_bankid_linked',
+                message: 'Ett annat BankID är redan kopplat till ditt konto. Byt det under Inställningar.',
+              },
+              { status: 409 }
+            ))
           }
 
           // Single-use, same reason as /complete: two tabs sharing this

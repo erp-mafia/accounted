@@ -16,6 +16,8 @@ import {
   documentImportRunNote,
   documentOAuthProblemFromReason,
   documentReconnectRefused,
+  documentRunNeedsReconnect,
+  documentRunReconnectPlan,
   fetchKeptDocumentImport,
   fetchResumableDocumentImport,
   finishedDocumentImport,
@@ -1552,5 +1554,32 @@ describe('the offer after a run the server finished on this connection', () => {
       phase: 'offered',
     })
     expect(back.finished).toEqual(offered.finished)
+  })
+})
+
+describe('the reconnect on the connection row', () => {
+  const finished: DocumentImportRunStatus = {
+    provider: 'fortnox', startedAt: '2026-11-22T09:00:00Z', updatedAt: '2026-11-22T09:20:00Z', complete: true,
+    total: 12, scanned: 12, linked: 12, skipped: 0, unmatched: 0, failed: 0, locked: 0, lockedPeriods: [],
+    unmatchedSamples: [], unreachableSources: [], nextCursor: null, stalled: false,
+  }
+
+  it('fetches at once after a run that finished without the files on the verifikat', () => {
+    const run = { ...finished, voucherFilesNeedReconnect: true as const }
+    expect(documentRunNeedsReconnect(run)).toBe(true)
+    expect(documentRunReconnectPlan(run)).toEqual({
+      resume: 'import',
+      problem: { code: 'PROVIDER_DOCUMENT_SCOPES_REQUIRED', requestId: null, reconnectRequired: true },
+    })
+  })
+
+  it('looks again after a run the provider refused (B11)', () => {
+    const run = { ...finished, complete: false, needsReconnect: true }
+    expect(documentRunNeedsReconnect(run)).toBe(true)
+    expect(documentRunReconnectPlan(run)).toMatchObject({ resume: 'discover', problem: { code: 'PROVIDER_AUTH_EXPIRED' } })
+  })
+
+  it('is not offered for a run that got everything', () => {
+    expect(documentRunNeedsReconnect(finished)).toBe(false)
   })
 })

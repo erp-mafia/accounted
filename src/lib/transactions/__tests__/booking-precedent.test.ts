@@ -191,8 +191,11 @@ describe('bookedAs', () => {
         ]),
       ),
     ).toBeNull()
-    // A transfer between two bank ledgers carries none.
+    // A transfer between two bank ledgers carries none, also when the row's own is known.
     expect(bookedAs(booking([line('1940', 500, 0), line('1930', 0, 500)]))).toBeNull()
+    expect(bookedAs(booking([line('1940', 500, 0), line('1930', 0, 500)], { settlement_ledger: '1930' }))).toBeNull()
+    // An öre line is booked again only with the lines (precedentLines).
+    expect(bookedAs(booking([line('6110', 499.6, 0), line('3740', 0.4, 0), line('1930', 0, 500)]))).toBeNull()
   })
 
   it('passes over moms it cannot state as one treatment', () => {

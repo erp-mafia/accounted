@@ -14,7 +14,7 @@ import {
   resultClosingAccounts,
 } from '@/lib/company/entity-type'
 import { requireAccountingMethod } from '@/lib/company/accounting-method'
-import { currentRegelverk } from '@/lib/company/accounting-framework'
+import { currentRegelverk, listFiscalYears, pickCurrentFiscalYear } from '@/lib/company/accounting-framework'
 import {
   REMEMBER_ORIGINS,
   agentMemoryRequiresApproval,
@@ -163,6 +163,8 @@ import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
 import type { SIEAppendPlan } from '@/lib/import/sie-append'
 import { ACCOUNTS_NOT_IN_CHART } from '@/lib/bookkeeping/errors'
+import { UnusableAccountsError } from '@/lib/bookkeeping/unusable-accounts'
+import { readRecentRefusals, RECENT_REFUSALS_HOW } from '@/lib/pending-operations/recent-refusals'
 import { dbError, errorCauseTag } from '@/lib/errors/db-error'
 import { errorResponseFromCode, getStructuredError } from '@/lib/errors/get-structured-error'
 import { userFacing } from '@/lib/errors/user-facing'
@@ -282,6 +284,7 @@ import { KPI_REPORT_OUTPUT_SCHEMA, parseKpiMetrics, pickKpiMetrics } from './kpi
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { parseLedgerAsOfDate } from '@/lib/reports/ledger-as-of'
 import { dimensionFilterPartialView } from '@/lib/reports/dimension-filter'
+import { runRowPersonnelCategory } from '@/lib/reports/salary-journal'
 // The momsdeklaration completeness verdict lives in core (vatFilingVerdict,
 // lib/reports/vat-close-check.ts) and is the web UI's "Kontroll av underlaget"
 // gate. The MCP surface imports it instead of mirroring it: a hand-rolled copy
@@ -485,6 +488,7 @@ import {
   isScopedTool,
   listAccessibleCompanies,
   listPendingOperationCompanies,
+  mcpCompanyWriteRefusal,
   noCompanyYetError,
   parseCompanyPin,
   parseScopeArgument,
@@ -531,6 +535,7 @@ import { VAT_ROUNDING_ACCOUNT } from '@/lib/reports/vat-settlement'
 import { previewVoucherVatDeclaration } from '@/lib/vat/voucher-vat-impact'
 import { FOREIGN_SELLER_VAT_NOTE, FOREIGN_SELLER_VAT_RATE_WARNING, swedishVatNumberAbroadNote } from '@/lib/vat/reverse-charge-box'
 import { runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
+import { PERSONBIL_VAT_RULE, personbilVatAboveHalf } from '@/lib/bookkeeping/voucher-plausibility'
 import { foreignSellerVoucherWarnings } from '@/lib/vat/voucher-foreign-seller-warning'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import {
@@ -558,7 +563,7 @@ import { intakeSourceForInboxItem, type IntakeSourceId } from '@/lib/intake/sour
 import { loadDocumentReading } from '@/lib/documents/reading/load'
 import { peppolReader } from '@/lib/invoices/peppol-reading'
 import { readInboxBankMatch, storedNoMatchReason, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
-import { proposeBankMatchForInboxItem } from '@/lib/operations/inbox-bank-match'
+import { checkNeverCheckedInboxItems, neverCheckedToCheck, proposeAndReadBankMatch, proposeBankMatchForInboxItem, type ItemBankMatch, type NeverCheckedRow } from '@/lib/operations/inbox-bank-match'
 import type { ReadingItemRow } from '@/lib/documents/reading/resolve'
 import type { DocumentReading } from '@/lib/documents/reading/types'
 import { isPeriodLocked } from '@/lib/documents/underlag-import'
@@ -577,7 +582,7 @@ import {
   resolveSupplierInvoiceReverseChargeKind,
   supplierInvoicePayableTotal,
 } from '@/lib/supplier-invoices/create'
-import { deductStagedLines, shareStagedReverseChargeLines } from '@/lib/supplier-invoices/limited-deduction'
+import { deductStagedLines, isPersonbilLeaseOrHireAccount, personbilRowDeductsAllVat, shareStagedReverseChargeLines } from '@/lib/supplier-invoices/limited-deduction'
 import { reverseChargeDeductionRowConflict, slpBaseSek } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
 import { inferVatTreatment } from '@/lib/supplier-invoices/form-payload'
 import { OperationError, throwOutcomeFailure } from '@/lib/operations/errors'
@@ -724,8 +729,12 @@ import {
   validateVoucherForSupplierInvoiceLink,
 } from '@/lib/invoices/supplier-voucher-matching'
 import { resolveSupplierSettlementSide } from '@/lib/invoices/supplier-settlement-side'
-import { findFiscalPeriod, validateBalance } from '@/lib/bookkeeping/engine'
+import { fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
+import { validateBalance } from '@/lib/bookkeeping/engine'
+import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
+import { EXTEND_FIRST_FISCAL_YEAR_EN } from '@/lib/errors/missing-fiscal-year'
 import { countUnbookedInPeriod, resolvePeriodLockForDate, type PeriodLockForDate, type PeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
+import { periodLockVerdict } from '@/lib/core/bookkeeping/period-status'
 import { stagedPeriodLockNote } from '@/lib/pending-operations/period-lock'
 import { referenceReuseNotice } from '@/lib/supplier-invoices/reference-reuse-notice'
 import { stagedAdvisories } from '@/lib/pending-operations/staged-advisories'
@@ -898,7 +907,8 @@ import { booksLockOffer } from '@/lib/operations/vat-filings'
 import { resolveUserReadAuth } from '@/extensions/general/skatteverket/lib/resolve-auth'
 import type { SkvVatDeclarationState } from '@/lib/skatteverket/declaration-status'
 import { skvAuthCodeToStructured } from '@/extensions/general/skatteverket/lib/error-map'
-import { getSkvConnectionHealth, getSkvFilingReadiness, skvReadSessionMessage, SKV_NEEDS_RECONSENT_MESSAGE } from './skv-connection-health'
+import { getSkvConnectionHealth, getSkvFilingReadiness, skvReadSessionMessage, skvReadSessionState, SKV_NEEDS_RECONSENT_MESSAGE, SKV_READ_NEXT } from './skv-connection-health'
+import { vatStatusOnRecord } from './vat-status-on-record'
 import { suggestToolNames } from './tool-suggest'
 // Stage-time preview for book_skattekonto_row(s): same deterministic rule
 // matcher the skattekonto list page and the booking commit path use. The
@@ -2126,7 +2136,7 @@ function inboxItemNotFound(inboxItemId: string): Error {
   })
 }
 
-interface DocumentInboxResult {
+interface DocumentInboxResult extends Partial<ItemBankMatch> {
   document_id: string
   inbox_item_id: string | null
   status: string
@@ -2144,7 +2154,9 @@ interface DocumentInboxResult {
   doc_type?: string
   /** With doc_type on the upload: why the document kept another type. */
   doc_type_note?: string
-  next?: { tool: string; hint: string }
+  /** With bank_match_no_match_reason no_bank_row: what the look covered (withUploadBankMatch). */
+  bank_match_note?: string
+  next?: { tool: string; args?: Record<string, unknown>; hint: string }
 }
 
 /**
@@ -2393,6 +2405,56 @@ async function withMcpUploadArrival(
     fetchedBy: mcpArrivalActor(actor, userId),
   })
   return result
+}
+
+/**
+ * Match on arrival, as every other door that files an inbox item runs it, and
+ * the answer told at once: the bank row the document looks already paid by,
+ * or why none was proposed. It runs when the upload is otherwise done, so the
+ * item carries its reading (made in this call) and its doc_type. A repeat of
+ * the same bytes or of the same upload_id looks again, which rewrites nothing
+ * that did not change; an item something already holds gets no proposal. A
+ * proposal, never a link, and never the upload's failure
+ * (proposeAndReadBankMatch). Undeclared in the outputSchema, like the other
+ * extras: tools/list is frozen.
+ *
+ * Uploading needs transactions:write, which does not include reading bank
+ * rows: without transactions:read the match still runs, for the person in the
+ * Inkorg, and the answer says nothing of it.
+ */
+async function withUploadBankMatch(
+  supabase: SupabaseClient,
+  companyId: string,
+  args: Record<string, unknown>,
+  result: DocumentInboxResult,
+): Promise<DocumentInboxResult> {
+  if (!result.inbox_item_id) return result
+  if (!mayNameBankRows(args)) {
+    await proposeBankMatchForInboxItem(supabase, companyId, result.inbox_item_id, log)
+    return result
+  }
+  const match = await proposeAndReadBankMatch(supabase, companyId, result.inbox_item_id, log)
+  if (!match.bank_match) {
+    return {
+      ...result,
+      ...match,
+      ...(match.bank_match_no_match_reason === 'no_bank_row'
+        ? { bank_match_note: 'Looked among open (unbooked) bank transactions only: the payment may be booked already, or not imported yet.' }
+        : {}),
+    }
+  }
+  return {
+    ...result,
+    ...match,
+    next: {
+      tool: 'gnubok_attach_document_to_transaction',
+      args: { transaction_id: match.bank_match.transaction_id, document_id: result.document_id },
+      hint:
+        'bank_match is the bank transaction this document looks already paid by: a proposal, nothing is linked yet. ' +
+        'Check date, amount and payee, then stage the link with this call' +
+        (match.bank_match.evidence_level === 'mojlig' ? '; only the amount agrees here, so ask the user first.' : '.'),
+    },
+  }
 }
 
 async function createDocumentInboxItem(
@@ -3469,8 +3531,9 @@ async function mapFilingSkvError(
 }
 
 /**
- * gnubok_vat_declaration_status without a live Skatteverket session: the
- * read that answers "was this period filed" from Accounted's own record.
+ * gnubok_vat_declaration_status when Skatteverket gives no answer, or when its
+ * own record could not be read for a company without a live login: the read
+ * that answers "was this period filed" from Accounted's own record.
  */
 const VAT_STATUS_WITHOUT_SKATTEVERKET =
   'gnubok_list_vat_filings needs no connection and lists the periods Accounted has on record as filed (through a Skatteverket kvittens or marked by hand). It is the local record, not what Skatteverket holds.'
@@ -4311,6 +4374,11 @@ function categorizeStagingRefusal(refusal: CategorizeRefusal, transactionId: str
     }
   }
   if (refusal.cause instanceof Error && refusal.code === 'TX_MISSING_SEK_VALUE') return refusal.cause
+  // An account the chart lacks: the call that adds it, as the bulk door answers.
+  if (refusal.cause instanceof UnusableAccountsError) {
+    const { message: messageSv, messageEn, remediation } = refusal.cause
+    return new OperationError(refusal.code, { details: refusal.details, messageSv, messageEn, remediation })
+  }
   log.info('categorize staging refused', { transactionId, code: refusal.code })
   return new OperationError(refusal.code, { details: refusal.details, messageSv: refusal.message?.sv })
 }
@@ -5020,8 +5088,8 @@ const SKV_VAT_STATUS_OUTPUT_SCHEMA = {
     // period), and clients that validate structuredContent refused the whole
     // result when the schema said object (feedback seq 694132). Passed through
     // as Skatteverket sends it, so both shapes are allowed.
-    submitted: { type: ['object', 'array', 'null'], description: 'Inlämnad deklaration as Skatteverket returns it (a list of submissions, or one object), or null if none on file' },
-    decided: { type: ['object', 'array', 'null'], description: 'Beslutad deklaration as Skatteverket returns it, or null if not yet decided' },
+    submitted: { type: ['object', 'array', 'null'], description: 'As Skatteverket returns it (a list of submissions, or one object); null: none on file, or not asked (see note)' },
+    decided: { type: ['object', 'array', 'null'], description: 'Beslut as Skatteverket returns it; null: not decided, or not read (see note)' },
   },
   required: ['redovisare', 'redovisningsperiod', 'submitted', 'decided'],
 } as const
@@ -5047,9 +5115,11 @@ const SKV_AGI_STATUS_OUTPUT_SCHEMA = {
     kvittenser: { type: ['array', 'null'], description: 'Signed receipts from Skatteverket, or null when unavailable' },
     kvittens_read: {
       type: 'string',
-      enum: ['ok', 'unavailable'],
-      description: "unavailable: Skatteverket refuses receipt reads for this installation, so filing_state cannot reach signed. Stop polling; the user verifies the filing in Skatteverket's Arbetsgivardeklaration e-service.",
+      enum: ['ok', 'unavailable', 'not_connected'],
+      description: "unavailable: Skatteverket refuses receipt reads for this installation, so filing_state cannot reach signed. Stop polling; the user verifies the filing in Skatteverket's Arbetsgivardeklaration e-service. not_connected: no live login, so Skatteverket was not asked; filing_state is Accounted's own record, and any state but signed does not mean unfiled at Skatteverket (see note).",
     },
+    note: { type: 'string', description: 'With not_connected: whose login is missing and what the record says' },
+    next: { type: 'object', description: 'With not_connected: how to connect' },
   },
   required: ['salary_run_id', 'period', 'filing_state', 'kvittensnummer', 'local_state', 'kvittenser'],
 } as const
@@ -5201,8 +5271,8 @@ async function describeFiscalPeriodSpan(supabase: SupabaseClient, companyId: str
  * Resolve the fiscal period a report tool runs against: the caller's
  * `period_id` when given; else, when the call carries a date (from_date,
  * as_of_date, ...), the period that contains that date; else the company's
- * most recent period. An explicit id is re-read scoped to the company, so a
- * foreign id never resolves.
+ * most recent period that has begun. An explicit id is re-read scoped to the
+ * company, so a foreign id never resolves.
  *
  * The date fallback exists because the previous default (most recent period,
  * then a loud range check) made every question about an earlier year fail
@@ -5232,16 +5302,18 @@ async function resolveReportPeriod(
   }
 
   if (!periodId) {
-    const { data: periods } = await supabase
-      .from('fiscal_periods')
-      .select('id')
-      .eq('company_id', companyId)
+    const years = () => supabase.from('fiscal_periods').select('id').eq('company_id', companyId)
+    // The newest year that has begun: one its first booking opened ahead of
+    // New Year is still empty. A company with only a coming year reads that.
+    const { data: begun } = await years()
+      .lte('period_start', todayIsoStockholm())
       .order('period_start', { ascending: false })
       .limit(1)
-      .single()
+      .maybeSingle()
+    const newest = begun ?? (await years().order('period_start', { ascending: false }).limit(1).maybeSingle()).data
 
-    if (!periods) throw codedRefusal('PERIOD_NOT_FOUND', noPeriodsMessage)
-    periodId = periods.id
+    if (!newest) throw codedRefusal('PERIOD_NOT_FOUND', noPeriodsMessage)
+    periodId = newest.id
   }
 
   const { data: period } = await supabase
@@ -5952,7 +6024,16 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // Names a bank row holding the document by its date, amount and text only
   // for a key with transactions:read.
   'gnubok_link_document_to_voucher',
+  // Answer the bank row the document looks paid by only to a key with
+  // transactions:read (withUploadBankMatch); they need transactions:write.
+  'gnubok_upload_document',
+  'gnubok_complete_document_upload',
 ])
+
+/** May this call name bank rows by date, amount and payee? The in-app chat passes no __keyScopes: it runs as the signed-in member. */
+function mayNameBankRows(args: Record<string, unknown>): boolean {
+  return !Array.isArray(args.__keyScopes) || hasScope(args.__keyScopes as ApiKeyScope[], 'transactions:read')
+}
 
 /** Whether the dispatcher hands the tool the caller's key scopes (__keyScopes). */
 function receivesKeyScopes(toolName: string): boolean {
@@ -8313,7 +8394,7 @@ export const tools: McpTool[] = [
       // state and its records per resource. Undeclared like underlag.
       const job = await migrationJobStatus(supabase, companyId, provider)
       const underlagStep = underlag
-        ? ` Underlag are a separate step on the same page, after the bookkeeping import: the user clicks "Hämta underlag" on the ${info.name} row${provider === 'fortnox' ? ' and approves Fortnox file access once' : ''}; files already there are skipped.${provider === 'visma' ? ' From Visma that step fetches the PDF of each customer invoice the import brought in, nothing else: other underlag the user uploads ("Ladda upp underlag").' : ''} underlag.status says where that step stands (not_fetched, incomplete, needs_reconnect or complete); call this tool again to check.`
+        ? ` Underlag are a separate step on the same page, after the bookkeeping import: the user clicks "Hämta underlag" on the ${info.name} row${provider === 'fortnox' ? ' and approves Fortnox file access once' : ''}; files already there are skipped.${provider === 'visma' ? ' From Visma that step fetches the PDF of each customer invoice the import brought in, nothing else: other underlag the user uploads ("Ladda upp underlag").' : ''} underlag.status says where that step stands (not_fetched, incomplete, needs_reconnect or complete); call this tool again to check. underlag.failed_files names up to 100 of the files counted in failed (the verifikat or invoice, its date, journal_entry_id when known), so it can hold fewer than failed and is absent on a run stored before it named them; refused: true means ${info.name} will not hand that file out as PDF, so the user keeps a copy from ${info.name}.`
         : ` ${info.name} underlag are not fetched: the user uploads them ("Ladda upp underlag").`
       return {
         provider,
@@ -9316,6 +9397,35 @@ export const tools: McpTool[] = [
       // like the blocks above: a failed read reports no address.
       const inboxAddressRead = resolveInboxAddress(supabase, companyId)
 
+      // The räkenskapsår running today, picked as accounting_framework picks
+      // its year (the latest started one when none covers today), with the id
+      // year_end_readiness and the reports ask for. Best-effort: null when it
+      // could not be read, as when there is none.
+      const fiscalYearRead = (async () => {
+        try {
+          const today = todayIsoStockholm()
+          const year = pickCurrentFiscalYear(await listFiscalYears(supabase, companyId), today)
+          if (!year) return null
+          return {
+            fiscal_period_id: year.id,
+            period_start: year.period_start,
+            period_end: year.period_end,
+            // The year's own state; a company lock date inside it is period_status's to say, per date.
+            status: periodLockVerdict(today, null, year).status.status,
+          }
+        } catch (error) {
+          log.warn('agent briefing: fiscal year read failed', { companyId, error: error instanceof Error ? error.message : String(error) })
+          return null
+        }
+      })()
+
+      // Why the company's latest proposals were refused, only for a key that
+      // may list proposals: the scope gnubok_list_pending_operations asks. No
+      // scopes (the in-app chat hands none on) reads none.
+      const refusalsRead = hasScope([...grantedScopes] as ApiKeyScope[], 'pending_operations:read')
+        ? readRecentRefusals(supabase, companyId)
+        : Promise.resolve([])
+
       const [profile, remembered, userRes, companyRes, settingsRes, dimensionsRes, bankSyncRes] = await Promise.all([
         // The profile's items with the company-form items its records call
         // for (Fåmansbolag from the aktiebok). Throws when a read fails.
@@ -9345,7 +9455,7 @@ export const tools: McpTool[] = [
           .maybeSingle(),
         supabase
           .from('company_settings')
-          .select('accounting_method, dimensions_enabled, company_name')
+          .select('accounting_method, dimensions_enabled, company_name, vat_registered, moms_period')
           .eq('company_id', companyId)
           .maybeSingle(),
         safeDimensionsRead,
@@ -9380,7 +9490,7 @@ export const tools: McpTool[] = [
         | { name: string | null; org_number: string | null; entity_type: string | null }
         | null
       const settingsRow = settingsRes.data as
-        | { accounting_method: string | null; dimensions_enabled?: boolean | null; company_name?: string | null }
+        | { accounting_method: string | null; dimensions_enabled?: boolean | null; company_name?: string | null; vat_registered?: boolean | null; moms_period?: string | null }
         | null
       const agentQuestions = await agentQuestionsRead
       const company = {
@@ -9399,6 +9509,14 @@ export const tools: McpTool[] = [
           log.warn('agent briefing: regelverk read failed', { companyId, error: error instanceof Error ? error.message : String(error) })
           return null
         }),
+        // The VAT registration and its period, as vat_profile in the ledger
+        // context reads them (lib/agent-context/ledger-context.ts): moms_period
+        // is the period_type the VAT tools take (monthly, quarterly, yearly).
+        // Null when the settings could not be read. These and fiscal_year are
+        // undeclared in outputSchema, like agent_questions (tools/list budget).
+        vat_registered: settingsRow ? settingsRow.vat_registered ?? false : null,
+        moms_period: settingsRow?.moms_period ?? null,
+        fiscal_year: await fiscalYearRead,
         ...(agentQuestions ? { agent_questions: agentQuestions } : {}),
       }
 
@@ -9532,6 +9650,7 @@ export const tools: McpTool[] = [
       const unexplainedBlock = await unexplainedRead
       const bolagetBlock = await bolagetRead
       const grantReview = await grantReviewRead
+      const recentRefusals = await refusalsRead
       const capabilityDigestRows = capabilities ? capabilityDigest(capabilities) : null
       // The company's profile beside the digest: which starting point decides
       // the packages tools/list shows, and the packages that are off (by the
@@ -9622,6 +9741,10 @@ export const tools: McpTool[] = [
               })),
               suggestions_how: SUGGESTIONS_HOW,
             }
+          : {}),
+        // Undeclared in outputSchema (catalog ceiling), like suggestions. Absent without a refusal.
+        ...(recentRefusals.length > 0
+          ? { recent_refusals: recentRefusals, recent_refusals_how: RECENT_REFUSALS_HOW }
           : {}),
         // Undeclared in outputSchema (catalog ceiling), like suggestions.
         ...(openQuestions.length > 0
@@ -10433,7 +10556,7 @@ export const tools: McpTool[] = [
           description: 'Optional check: receipt moms per rate, as read.',
           items: { type: 'object', properties: { vat_rate: { type: 'number' }, vat_amount: { type: 'number' } } },
         },
-        account_override: { type: 'string', pattern: '^\\d{4}$', description: 'Books the business side (debit when money goes out, credit when money comes in) on this kontoplan account instead of the category default: the ONLY way to reach company-custom accounts (e.g. VMB). category still decides direction and VAT. Must exist and be active (gnubok_list_accounts; create via gnubok_create_account). VMB carries no deductible moms: vat_treatment "exempt". Without an explicit vat_treatment (or vat_amount) it books GROSS, no moms line. Class-2 overrides outside 2610-2649 drop auto-VAT. Not with category "private". State the affärshändelse in notes (BFL 5 kap).' },
+        account_override: { type: 'string', pattern: '^\\d{4}$', description: 'Books the business side (debit when money goes out, credit when money comes in) on this kontoplan account instead of the category default: the ONLY way to reach company-custom accounts (e.g. VMB). category still decides direction and VAT. Must be active in the chart (gnubok_list_accounts; a missing BAS account: gnubok_activate_accounts). VMB carries no deductible moms: vat_treatment "exempt". Without an explicit vat_treatment (or vat_amount) it books GROSS, no moms line. Class-2 overrides outside 2610-2649 drop auto-VAT. Not with category "private". State the affärshändelse in notes (BFL 5 kap).' },
         notes: { type: 'string', description: 'Appended to the verifikat text, under 200 chars: deltagare (namn, företag) and syfte for representation, the project ref for project work.' },
         dimensions: {
           type: 'object',
@@ -10680,7 +10803,10 @@ export const tools: McpTool[] = [
       // and counts in that currency once the account's own row is linked to
       // the verifikat, so the approver and the agent are told to link it.
       const currencyLegsNote = currencyCounterLegsNote(preview.currency_counter_legs ?? [])
-      const complianceNote = [foreignSellerVatNote, currencyLegsNote, attachNote].filter((note): note is string => !!note).join(' ')
+      // Leasing or hire of a personbil booked with all its moms as ingående
+      // moms: the approver reads the rule, as the typed doors confirm it.
+      const personbilVatNote = personbilVatAboveHalf(preview.lines, isPersonbilLeaseOrHireAccount)?.message_sv
+      const complianceNote = [foreignSellerVatNote, currencyLegsNote, personbilVatNote, attachNote].filter((note): note is string => !!note).join(' ')
 
       // Resolve-don't-select: codes AND natural-language names resolve against
       // the registry in one pass (zero queries when untagged; free-text
@@ -15205,6 +15331,8 @@ export const tools: McpTool[] = [
               ...(p.contested ? { contested: true } : {}),
               ...(p.direction_mismatch ? { direction_mismatch: true } : {}),
               ...(p.transfer_account ? { hint: OWN_TRANSFER_HINT_SV } : {}),
+              // The open row on the other account: the one the hint says to link, never to book.
+              ...(p.transfer_pair ? { other_row: p.transfer_pair } : {}),
               // A saved fact's account names the facts, as the briefing lists them.
               ...(p.memory_fact_ids ? { memory_fact_ids: p.memory_fact_ids } : {}),
               ...(box
@@ -19716,7 +19844,7 @@ export const tools: McpTool[] = [
         userId,
         uploadId,
       )
-      if (existingInbox) return withUploadDocType(supabase, companyId, userId, existingInbox, docType)
+      if (existingInbox) return withUploadBankMatch(supabase, companyId, args, await withUploadDocType(supabase, companyId, userId, existingInbox, docType))
 
       // file_name and mime_type default to what the upload was created with
       // (crm#1474): the reservation holds the name, so repeating it is optional.
@@ -19747,12 +19875,12 @@ export const tools: McpTool[] = [
         { extractionOwner: archiveOnly ? 'none' : 'invoice-inbox', dedupeByContent: true },
       )
       if (completed.document.deduplicated) {
-        return withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, completed.document.id), docType))
+        return withUploadBankMatch(supabase, companyId, args, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, completed.document.id), docType)))
       }
       if (archiveOnly) {
         return withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await archiveOnlyResult(completed.document), docType))
       }
-      return withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await createDocumentInboxItem(
+      return withUploadBankMatch(supabase, companyId, args, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await createDocumentInboxItem(
         supabase,
         companyId,
         userId,
@@ -19761,7 +19889,7 @@ export const tools: McpTool[] = [
         completed.document.mime_type ?? mimeType,
         Buffer.from(completed.buffer),
         uploadId,
-      ), docType))
+      ), docType)))
     },
   },
 
@@ -19819,9 +19947,9 @@ export const tools: McpTool[] = [
       }, { upload_source: 'api', extractionOwner: 'invoice-inbox', dedupeByContent: true })
       // A repeat is still a delivery: its arrival lands on the archived copy ("Kom även via").
       if (doc.deduplicated) {
-        return withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, doc.id), docType))
+        return withUploadBankMatch(supabase, companyId, args, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, doc.id), docType)))
       }
-      return withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await createDocumentInboxItem(
+      return withUploadBankMatch(supabase, companyId, args, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await createDocumentInboxItem(
         supabase,
         companyId,
         userId,
@@ -19829,7 +19957,7 @@ export const tools: McpTool[] = [
         fileName,
         doc.mime_type ?? mimeType,
         buffer,
-      ), docType))
+      ), docType)))
     },
   }),
 
@@ -19908,7 +20036,7 @@ export const tools: McpTool[] = [
         .select(`
           id, document_id, status, source, created_at, extracted_data, matched_supplier_id,
           matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id,
-          routed_to_arkiv_at, email_from, email_subject, error_message, document_attachments(file_name, upload_source),
+          routed_to_arkiv_at, email_from, email_subject, error_message, bank_match_checked_at, bank_match_source_key, document_attachments(file_name, upload_source),
           intake_stamp:channel_context->>intake_source, intake_channel:channel_context->>channel, ${INBOX_ITEM_DOCUMENT_HOLD}
         `)
         .eq('company_id', companyId)
@@ -19932,6 +20060,24 @@ export const tools: McpTool[] = [
         resolveInboxAddress(supabase, companyId),
       ])
       if (error) throw dbError(error)
+
+      // Items the bank was never looked in for (filed before match on arrival,
+      // or by an upload that did not ask): the newest few of this page are
+      // checked after the answer, the same bounded batch as the Inkorg's own
+      // list read, so they heal for a company whose list only an agent opens.
+      // The check writes its answer on the item, so it runs only where the
+      // dispatcher says this call may write transactions: a read-only or test
+      // key, a viewer, the in-app chat and a cross-company read list and
+      // change nothing.
+      const neverCheckedIds = args.__mayWriteTransactions === true
+        ? neverCheckedToCheck(
+            (data || []).map((row) => withDocumentHold(row as unknown as DocumentHoldRow & NeverCheckedRow)),
+            new Date(),
+          )
+        : []
+      if (neverCheckedIds.length > 0) {
+        emitAfterResponse(() => checkNeverCheckedInboxItems(supabase, companyId, neverCheckedIds, log).then(() => undefined))
+      }
 
       // Pages or copies of one supplier invoice, within this read window
       // (lib/inkorg/same-invoice.ts): register it once, the rest is underlag.
@@ -21295,6 +21441,21 @@ export const tools: McpTool[] = [
         : 0
       const [slpDebit, slpCredit] = generateSlpLines(slpBase)
 
+      // A personbil leasing or hire line that deducts all its moms, sent
+      // without vat_deduction_share (personbilRowDeductsAllVat): the agent is
+      // told, never refused, because the full deduction is right for a car
+      // hired out again, a taxi and a few more (ML 2023:200 13 kap. 21 §).
+      // Not in compliance_warning: a company rule refuses every staging that
+      // carries one (supplier_invoice_operation_unfit), and this is advice.
+      const personbilFullVatLines = vatIsCost || noDeductibleSellerVat
+        ? []
+        : readLineItems
+            .filter((line) => personbilRowDeductsAllVat(
+              { account_number: line.account_number, vat_deduction_share: lineDeductionShares.get(line.line_number) },
+              line.vat_amount,
+            ))
+            .map((line) => line.line_number)
+
       const previewData = {
         inbox_item_id: inboxItemId,
         supplier_id: supplierId,
@@ -21420,6 +21581,14 @@ export const tools: McpTool[] = [
               limited_vat_deduction: {
                 lines: limitedVatDeduction,
                 note: 'Begränsat momsavdrag: on these lines only deductible_vat is booked as ingående moms; vat_as_cost is added to the line amount on its cost account. The payable stays the invoice total.',
+              },
+            }
+          : {}),
+        ...(personbilFullVatLines.length > 0
+          ? {
+              personbil_full_vat: {
+                lines: personbilFullVatLines,
+                note: `Line ${personbilFullVatLines.join(', ')} leases or hires a passenger car and deducts all its moms. ${PERSONBIL_VAT_RULE.en} To deduct half, stage again with line_overrides vat_deduction_share 0.5 on that line.`,
               },
             }
           : {}),
@@ -21969,10 +22138,8 @@ export const tools: McpTool[] = [
       // copied onto a second verifikat gets the double-booking note instead.
       // The tool needs bookkeeping:write, not transactions:read, so a bank
       // row holding the document is named by its date, amount and text only
-      // for a key that may read bank rows; otherwise by id prefix. The in-app
-      // chat passes no __keyScopes: it runs as the signed-in member.
-      const keyScopes = Array.isArray(args.__keyScopes) ? (args.__keyScopes as ApiKeyScope[]) : null
-      const bankRows = keyScopes === null || hasScope(keyScopes, 'transactions:read')
+      // for a key that may read bank rows; otherwise by id prefix.
+      const bankRows = mayNameBankRows(args)
       const note = copy
         ? copyDoubleBookingNote(doc.doc_type)
         : await sharedDocumentWarningFor(supabase, companyId, claims, { journal_entry_id: journalEntryId }, { bankRows })
@@ -22873,8 +23040,9 @@ export const tools: McpTool[] = [
         // The embed deliberately excludes personnummer_last4: the mask plus
         // last4 reconstructs the full personnummer (see maskEmployeeForResponse).
         // f_skatt_status feeds the effective figures (an F-skatt row ignores
-        // an avgifter override).
-        .select('*, employee:employees(first_name, last_name, personnummer, f_skatt_status)')
+        // an avgifter override); personnel_category is what an unbooked run
+        // books with.
+        .select('*, employee:employees(first_name, last_name, personnummer, f_skatt_status, personnel_category)')
         .eq('salary_run_id', id)
       const rows = (employees || []) as Array<Record<string, unknown> & EffectiveFiguresInput>
       // total_* and per-employee amounts are the stored (calculated) values;
@@ -22885,6 +23053,13 @@ export const tools: McpTool[] = [
         effective_totals: effectiveRunTotals(rows),
         employees: rows.map(e => ({
           ...e,
+          // The row's own column is the booking's stamp and holds only its
+          // default until the run books: show what the run books with.
+          personnel_category: runRowPersonnelCategory(
+            run.status as string,
+            e.personnel_category as string | null | undefined,
+            (e.employee as { personnel_category?: string | null } | null)?.personnel_category,
+          ),
           effective: effectiveRow(e),
           employee: e.employee ? maskEmployeeForResponse(e.employee as Record<string, unknown>) : null,
         })),
@@ -23559,10 +23734,9 @@ export const tools: McpTool[] = [
     name: 'gnubok_vat_declaration_status',
     keywords: ['momsdeklaration', 'moms'],
     title: 'VAT Declaration Status (Momsdeklaration)',
-    // Says up front that it is a live read and names the local record: 281
-    // calls in 14 days met SKATTEVERKET_NOT_CONNECTED. Kept at the length of
+    // Says up front what the answer is without a login. Kept at the length of
     // the sentence it replaces: the tools/list budget is frozen.
-    description: 'Live read, needs a Skatteverket connection (else gnubok_list_vat_filings): momsdeklaration inlämnat and/or beslutat, null when not on file.',
+    description: "Momsdeklaration at Skatteverket, inlämnat and/or beslutat, null when not on file. No login: Accounted's own record (skatteverket_read not_connected).",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -23588,12 +23762,31 @@ export const tools: McpTool[] = [
       const result = await fetchVatDeclarationStatus(supabase, userId, companyId, { periodType, year, period, state })
       if (!result.ok) {
         if (result.code === 'SKATTEVERKET_NOT_CONNECTED') {
-          throw await skvReadRefusal(supabase, companyId, userId, { meanwhile: VAT_STATUS_WITHOUT_SKATTEVERKET })
+          // No login to ask Skatteverket with: the app's own record answers,
+          // marked as that. Unreadable, the refusal says where it is listed.
+          try {
+            return await vatStatusOnRecord(supabase, companyId, userId, { periodType, year, period })
+          } catch (err) {
+            log.warn('vat status: own record not read', { companyId, message: err instanceof Error ? err.message : String(err) })
+            throw await skvReadRefusal(supabase, companyId, userId, { meanwhile: VAT_STATUS_WITHOUT_SKATTEVERKET })
+          }
         }
         if (result.code === 'SKATTEVERKET_UNAVAILABLE') throw skvUnavailableRefusal(VAT_STATUS_WITHOUT_SKATTEVERKET)
         throw codedRefusal(result.code, result.error)
       }
-      const { redovisare, redovisningsperiod, submitted, decided, lock } = result
+      const { redovisare, redovisningsperiod, submitted, decided, decidedUnread, lock } = result
+      // The filing is on file and the beslut could not be read: `decided` is
+      // null because it is unknown, and the answer says so beside it. Like
+      // `next` below, the marker is not in the output schema.
+      const answer = {
+        redovisare, redovisningsperiod, submitted, decided,
+        ...(decidedUnread
+          ? {
+              decided_read: 'unavailable',
+              note: `The beslut could not be read (${decidedUnread.code}: ${decidedUnread.error}). decided is unknown, not undecided: ask again with state decided if it matters. submitted is Skatteverket's own answer.`,
+            }
+          : {}),
+      }
       // `next` is left out of the output schema on purpose: this tool is in
       // tools/list, whose budget is frozen (payload-size.bench.test.ts), and
       // output schemas are open, so a client takes the key as it comes.
@@ -23603,10 +23796,10 @@ export const tools: McpTool[] = [
       // cron and the Moms panel read it: until then the agent polls again. A
       // beslut alone (state decided) cannot say which filing it decided, so
       // with a lock and no list the answer offers nothing.
-      if (lock && state === 'decided') return { redovisare, redovisningsperiod, submitted, decided }
+      if (lock && state === 'decided') return answer
       if (lock && !vatFilingAfterLock(readVatFilings(submitted), lock)) {
         return {
-          redovisare, redovisningsperiod, submitted, decided,
+          ...answer,
           next: {
             description:
               'Not filed yet: the momsdeklaration locked for signing for this period has no filing at Skatteverket made after the lock (a filing in submitted from before it is the one a correction corrects). It is filed once the user signs it with BankID through its signing link; poll again then.',
@@ -23620,7 +23813,7 @@ export const tools: McpTool[] = [
       const lockOffer = vatDeclarationOnFile(submitted, decided)
         ? await booksLockOffer(supabase, companyId, skvPeriodToEndDate(redovisningsperiod), 'filed')
         : null
-      return { redovisare, redovisningsperiod, submitted, decided, ...(lockOffer ? { next: lockOffer } : {}) }
+      return { ...answer, ...(lockOffer ? { next: lockOffer } : {}) }
     },
   },
 
@@ -23705,7 +23898,7 @@ export const tools: McpTool[] = [
     catalogVisibility: 'search',
     keywords: ['arbetsgivardeklaration'],
     title: 'AGI Declaration Status (Arbetsgivardeklaration)',
-    description: "Fetch AGI filing status for a salary run: run-scoped filing_state and kvittensnummer (a correction run never inherits the superseded original's receipt), plus live Skatteverket kvittenser.",
+    description: "Fetch AGI filing status for a salary run: run-scoped filing_state and kvittensnummer (a correction run never inherits the superseded original's receipt), plus live Skatteverket kvittenser. Without a live login it answers from Accounted's own record.",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -23766,15 +23959,19 @@ export const tools: McpTool[] = [
         const kvittensnummer = resolveRunAgiKvittensnummer(runForFiling, periodRecord)
         // Live kvittenser (read-only). Nothing signed yet is an empty list;
         // any other non-ok read leaves kvittenser null rather than
-        // hard-failing the status check; auth errors throw and map to
-        // SKATTEVERKET_NOT_CONNECTED.
+        // hard-failing the status check.
         let kvittenser: unknown = null
         // Skatteverket's gateway refusing the APIGW client (#2226) is an
         // installation-level state, not this caller's authorisation: failing
         // the whole status read with SKATTEVERKET_ACCESS_DENIED told the agent
         // to send the user off to fix a behörighet that is not the problem,
         // and hid the local filing state it had already resolved.
-        let kvittensRead: 'ok' | 'unavailable' = 'ok'
+        //
+        // No live login (none connected, or one that died during the read) is
+        // the same for the local state: a third of the calls failed on it
+        // although the filing state was resolved above. Its own marker, since
+        // here a login does help.
+        let kvittensRead: 'ok' | 'unavailable' | 'not_connected' = 'ok'
         // The receipts belong to the company, so any member's live BankID
         // login serves the read, the caller's own first (crm#1263): the pick
         // the kvittens reconciler makes (resolveUserReadAuth, #1673). Reading
@@ -23783,19 +23980,19 @@ export const tools: McpTool[] = [
         // ombud role Accounted holds covers the AGI API.
         const resolved = await resolveUserReadAuth(supabase, companyId, { userId })
         if (!resolved.ok) {
-          throw new SkatteverketAuthError(
-            'No live Skatteverket session serves this company.',
-            resolved.reason === 'needs_reconsent' ? 'SESSION_EXPIRED' : 'NOT_CONNECTED',
-          )
-        }
-        try {
-          // The transport audits the call (as the caller who asked), the
-          // gateway refusal included.
-          const res = await agiGetKvittenser(resolved.auth, arbetsgivare, period, { companyId, userId })
-          if (res.ok) kvittenser = res.data.kvittenser
-        } catch (err) {
-          if (!isApigwClientRefusal(err)) throw err
-          kvittensRead = 'unavailable'
+          kvittensRead = 'not_connected'
+        } else {
+          try {
+            // The transport audits the call (as the caller who asked), the
+            // gateway refusal included.
+            const res = await agiGetKvittenser(resolved.auth, arbetsgivare, period, { companyId, userId })
+            if (res.ok) kvittenser = res.data.kvittenser
+          } catch (err) {
+            if (isApigwClientRefusal(err)) kvittensRead = 'unavailable'
+            else if (err instanceof SkatteverketAuthError && skvAuthCodeToStructured(err.code).code === 'SKATTEVERKET_NOT_CONNECTED') {
+              kvittensRead = 'not_connected'
+            } else throw err
+          }
         }
         return {
           salary_run_id: salaryRunId,
@@ -23807,19 +24004,23 @@ export const tools: McpTool[] = [
           local_state: ownSubmission,
           kvittenser,
           kvittens_read: kvittensRead,
+          ...(kvittensRead === 'not_connected'
+            ? {
+                note:
+                  `Skatteverket was not asked: ${await skvReadSessionState(supabase, companyId, userId)} ` +
+                  (filingState === 'signed'
+                    ? 'The run is on record as filed, confirmed by a Skatteverket kvittens.'
+                    : "filing_state is Accounted's own record and shows no signed filing for the run. That does not mean the AGI is not filed at Skatteverket: it may have been signed since, or filed there directly, so do not tell the user it is unfiled."),
+                next: SKV_READ_NEXT,
+              }
+            : {}),
         }
       } catch (err) {
-        // What answers for the run without Skatteverket, whether the session
-        // is gone or Skatteverket gives no answer.
-        const localRecord = `gnubok_get_salary_run with salary_run_id ${salaryRunId} needs no connection and shows what Accounted has on record for the run (status, agi_generated_at, agi_submitted_at).`
-        const mapped = mapSkatteverketError(err, localRecord) as Error & { code?: string }
-        // Names the session the read used: the caller's own or another member's.
-        if (mapped.code === 'SKATTEVERKET_NOT_CONNECTED') {
-          throw await skvReadRefusal(supabase, companyId, userId, {
-            meanwhile: `${localRecord} Only the Skatteverket receipts need the login.`,
-          })
-        }
-        throw mapped
+        // What answers for the run when Skatteverket gives no answer.
+        throw mapSkatteverketError(
+          err,
+          `gnubok_get_salary_run with salary_run_id ${salaryRunId} needs no connection and shows what Accounted has on record for the run (status, agi_generated_at, agi_submitted_at).`,
+        )
       }
     },
   },
@@ -29236,17 +29437,19 @@ export const tools: McpTool[] = [
           )
         }
       } else {
-        fiscalPeriodId = await findFiscalPeriod(supabase, companyId, entryDate)
+        // Empty for the räkenskapsår the approval opens, which has no id yet.
+        fiscalPeriodId = await fiscalPeriodForPreview(supabase, companyId, entryDate)
       }
-      if (!fiscalPeriodId) {
-        throw codedRefusal('NO_OPEN_PERIOD_FOR_DATE', `No open fiscal period covers ${entryDate}. Open a period or pick a different date.`)
+      if (fiscalPeriodId === null) {
+        throw codedRefusal('NO_OPEN_PERIOD_FOR_DATE', `No open fiscal period covers ${entryDate}. Create or open the fiscal year, or pick a different date. ${EXTEND_FIRST_FISCAL_YEAR_EN}`)
       }
+      const opensFiscalYear = fiscalPeriodId ? null : await fiscalYearToOpen(supabase, companyId, entryDate)
 
       // One IB per year (agent feedback seqs 892914, 897234, 897844): refuse
       // a second opening-balance voucher at staging, so the agent learns the
       // year already has one before a human is asked to approve it. Advisory
       // like the period gate above; commitCreateVoucher re-checks at commit.
-      if (args.is_opening_balance === true) {
+      if (args.is_opening_balance === true && fiscalPeriodId) {
         const existingIb = await findExistingOpeningBalance(supabase, companyId, fiscalPeriodId)
         if (existingIb) {
           throw Object.assign(new Error(existingOpeningBalanceMessage(existingIb)), {
@@ -29450,7 +29653,7 @@ export const tools: McpTool[] = [
         params: {
           entry_date: entryDate,
           description,
-          fiscal_period_id: fiscalPeriodId,
+          fiscal_period_id: fiscalPeriodId || undefined,
           voucher_series: (args.voucher_series as string) || undefined,
           notes,
           is_opening_balance: isOpeningBalance,
@@ -29462,7 +29665,8 @@ export const tools: McpTool[] = [
         preview: {
           entry_date: entryDate,
           description,
-          fiscal_period_id: fiscalPeriodId,
+          fiscal_period_id: fiscalPeriodId || null,
+          ...(opensFiscalYear ? { opens_fiscal_year: opensFiscalYear } : {}),
           // The note the verifikat posts with: preview is all the staged
           // response, the MCP list and the REST pending-operations read.
           ...(notes ? { notes } : {}),
@@ -32079,8 +32283,8 @@ function jsonRpcError(
 }
 
 /**
- * Schedule a fire-and-forget telemetry emit so it cannot race Vercel function
- * suspension: `after()` keeps the function alive past the JSON-RPC response
+ * Schedule fire-and-forget work (a telemetry emit, a task, a list read's
+ * never-checked batch) so it cannot race Vercel function suspension: `after()` keeps the function alive past the JSON-RPC response
  * until the emit settles, which is why event_log inserts used to die with
  * "TypeError: fetch failed". Falls back to a plain fire-and-forget emit when
  * no Next request scope exists (direct handler invocation in tests).
@@ -33450,6 +33654,9 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       // The company the call ran for, announced first in the text result of
       // every company-scoped tool (null for company-independent tools).
       let companyEcho: CompanyEcho | null = null
+      // Whether this connection may write bank transactions in that company:
+      // the key's scope and mode, its access there and the person's role.
+      let mayWriteTransactions = false
       let companySelection: 'default' | 'explicit' | 'operation' | 'scope' | 'none' = 'none'
       const companyRoutingStartedAt = Date.now()
       try {
@@ -33577,6 +33784,10 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
             stages: isStagingTool(tool),
           })
           effectiveCompanyId = companyContext.companyId
+          mayWriteTransactions =
+            keyMode !== 'test' &&
+            hasScope(keyScopes, 'transactions:write') &&
+            mcpCompanyWriteRefusal(companyContext, 'transactions:write') === null
           companyEcho = companyEchoFromContext(companyContext)
           if (companySelection === 'none') {
             companySelection = extracted.requestedCompanyId !== undefined ? 'explicit' : 'default'
@@ -33994,6 +34205,11 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
         // (crm#1862). Nothing to say to a key that reaches one.
         if (toolName === 'gnubok_create_document_upload' && !(await resolveSimpleCompanyMode())) {
           (toolArgs as Record<string, unknown>).__multiCompany = true
+        }
+        // The list is a read; only a connection that may write has it check
+        // older items for their bank row after the answer.
+        if (toolName === 'gnubok_list_inbox_items' && mayWriteTransactions) {
+          (toolArgs as Record<string, unknown>).__mayWriteTransactions = true
         }
         // Search reads tools/list's view of the company's packages too, so a
         // hit is never called listed when the list leaves it out. The briefing

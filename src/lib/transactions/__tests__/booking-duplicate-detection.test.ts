@@ -818,6 +818,40 @@ describe('detectLedgerDuplicateVoucher', () => {
     expect(tablesTouched).toContain('rpc:bank_account_unlinked_lines')
   })
 
+  describe('in a batch that booked the transfer itself', () => {
+    // 5 000 from 1930 to 1940, dated a day apart: the batch booked the 1930
+    // row and comes to the 1940 row.
+    const second = { id: 'row-1940', date: '2026-03-27', amount: 5000, currency: 'SEK', cash_account_id: 'ca-1940' }
+    const exclude = { excludeTransactionIds: ['row-1930'], excludeJournalEntryIds: ['je-transfer'] }
+    const batch = (linked_elsewhere: boolean) =>
+      makeLedgerSupabase({
+        ledgerAccount: '1940',
+        lines: [
+          jel({
+            account_number: '1940',
+            debit_amount: 5000,
+            journal_entry: { ...jel().journal_entry, id: 'je-transfer', entry_date: '2026-03-26', source_type: 'bank_transaction', source_id: 'row-1930' },
+          }),
+        ],
+        txLinks: [{ id: 'row-1930', date: '2026-03-26', amount: -5000, currency: 'SEK', cash_account_id: 'ca-1930', journal_entry_id: 'je-transfer' }],
+        unlinkedOnAccount: [{ journal_entry_id: 'je-transfer', linked_elsewhere }],
+      })
+
+    it('names it on the other row when the run asks for second legs', async () => {
+      const result = await detectLedgerDuplicateVoucher(batch(true), COMPANY, second, { ...exclude, flagSecondLegs: true })
+      expect(result).toMatchObject({ journal_entry_id: 'je-transfer', transaction_id: null, account_number: '1940' })
+    })
+
+    it('passes over its own booking as before when that is no second leg here', async () => {
+      expect(await detectLedgerDuplicateVoucher(batch(false), COMPANY, second, { ...exclude, flagSecondLegs: true })).toBeNull()
+    })
+
+    it('passes it over unread when the run does not ask', async () => {
+      expect(await detectLedgerDuplicateVoucher(batch(true), COMPANY, second, exclude)).toBeNull()
+      expect(tablesTouched).not.toContain('rpc:bank_account_unlinked_lines')
+    })
+  })
+
   it('still excludes a voucher whose linking transaction sits on a different known cash account when the read does not call it a second leg', async () => {
     // A row on another account holds it, but the matcher's read does not list
     // it on this account (a row of this account holds it, or the holder sits

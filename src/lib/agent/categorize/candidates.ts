@@ -12,7 +12,9 @@ import type { AccountCandidate } from './select-account'
  * selector reasons over: a learned counterpart, a rule that matched, the
  * company's own earlier booking of the counterparty, the account the
  * company's saved memory names, the catalog's patterns. The assistant's own earlier read is left out, so the
- * model never argues from itself. No model call here.
+ * model never argues from itself. So is a transfer between own accounts: it
+ * holds only while the other account's row is open, and a stored read of it
+ * would stand after the pair is gone. No model call here.
  *
  * Company-scoped throughout. Returns at most `limit` candidates, de-duplicated
  * by account (highest confidence wins), highest confidence first.
@@ -25,7 +27,7 @@ export async function gatherCandidates(
 ): Promise<AccountCandidate[]> {
   const { proposals } = await proposeForTransactions(supabase, companyId, [transaction], { withReads: false })
   const raw = (proposals[transaction.id] ?? [])
-    .filter((p) => p.source !== 'assistant' && p.source !== 'recent')
+    .filter((p) => p.source !== 'assistant' && p.source !== 'recent' && p.source !== 'transfer')
     .map(candidateFromProposal)
   return dedupeByAccount(raw).slice(0, limit)
 }

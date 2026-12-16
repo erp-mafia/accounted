@@ -13,6 +13,9 @@
  *   - the caller names the state it wants. Asking for the state the deadline
  *     already has changes nothing: completed_at keeps the moment it was first
  *     ticked off (or the filing date a recorded moms or AGI filing gave it);
+ *   - a tick may say the day the work was done (`doneOn`): a declaration
+ *     Skatteverket has booked on the skattekonto is recorded on that day
+ *     (lib/tax/skattekonto-declared-periods.ts), not on the day of the press;
  *   - only is_completed and completed_at move. The stored status column
  *     follows the filing flow and the nightly status job, not this tick, so
  *     no reader here hands it out next to is_completed: a deadline ticked off
@@ -141,11 +144,13 @@ export interface DeadlineCompletion {
 /**
  * Sets a deadline's completion. `isCompleted` undefined flips the current
  * state: the dashboard's body-less call, which no machine door offers (an
- * agent that retries a toggle would undo its own tick).
+ * agent that retries a toggle would undo its own tick). `doneOn` (YYYY-MM-DD,
+ * the Swedish day the work was done) dates a tick; without it a tick is dated
+ * now. It is stored at midday UTC, the same Swedish calendar day.
  */
 export async function setDeadlineCompletion(
   ctx: Ctx,
-  input: { deadlineId: string; isCompleted?: boolean },
+  input: { deadlineId: string; isCompleted?: boolean; doneOn?: string },
   {
     dryRun,
     protectConfirmed = false,
@@ -189,9 +194,10 @@ export async function setDeadlineCompletion(
   }
   if (!changed) return { ok: true, data: { deadline: existing, changed: false } }
 
+  const completedAt = input.doneOn ? `${input.doneOn}T12:00:00.000Z` : new Date().toISOString()
   const { data: updated, error: updateError } = await supabase
     .from('deadlines')
-    .update({ is_completed: target, completed_at: target ? new Date().toISOString() : null })
+    .update({ is_completed: target, completed_at: target ? completedAt : null })
     .eq('id', existing.id)
     .eq('company_id', companyId)
     .select(DEADLINE_SELECT)

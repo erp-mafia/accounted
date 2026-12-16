@@ -1259,7 +1259,11 @@ describe('POST /api/transactions/[id]/match-supplier-invoice: the settled invoic
       transaction: { amount: -1000, currency: 'SEK' },
       invoice: { currency, exchange_rate: rate, remaining_amount: currency === 'SEK' ? 1000 : 91 },
     })
-    mockFindFiscalPeriod.mockResolvedValue(null)
+    // The answers queued for the booking are dropped: the next read finds no recorded year to follow.
+    mockFindFiscalPeriod.mockImplementation(async () => {
+      reset()
+      return null
+    })
     const res = await POST(makeReq(), createMockRouteParams({ id: TX_UUID }))
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
     expect(status).toBe(400)

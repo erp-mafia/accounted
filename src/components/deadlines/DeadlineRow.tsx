@@ -1,8 +1,9 @@
 'use client'
 
+import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Deadline } from '@/types'
-import { cn } from '@/lib/utils'
+import { cn, formatDate } from '@/lib/utils'
 import { isDeadlineOverdue, parseDate, startOfDay } from '@/lib/calendar/utils'
 import { HOVER_REVEAL_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { useViewerLock } from '@/components/ui/viewer-lock'
@@ -18,10 +19,14 @@ import {
 
 interface DeadlineRowProps {
   deadline: Deadline
+  /** The day Skatteverket booked the deadline's declaration, when it has. */
+  bookedOn?: string
   /** Row click: open the edit dialog. */
   onEdit?: (deadline: Deadline) => void
   /** "Markera klar" (or un-done): the list confirms before toggling. */
   onRequestToggle: (deadline: Deadline) => void
+  /** "Markera som inlämnad", offered when Skatteverket has booked the declaration. */
+  onMarkFiled?: (deadline: Deadline, bookedOn: string) => Promise<void>
 }
 
 function daysFromToday(dateStr: string): number {
@@ -107,26 +112,30 @@ export function deadlineDateLabel(dateStr: string): string {
  * One deadline as a concept thread row (scene 17): icon circle, "12 aug ·
  * Title" line with the relative date, time and customer as a muted suffix on
  * the same line (convention 4), quiet hover actions. Rows are borderless; the
- * section headers carry the structure.
+ * section headers carry the structure. A declaration Skatteverket has booked
+ * says so in place of how late it is, and its one press is always in view.
  */
-export function DeadlineRow({ deadline, onEdit, onRequestToggle }: DeadlineRowProps) {
+export function DeadlineRow({ deadline, bookedOn, onEdit, onRequestToggle, onMarkFiled }: DeadlineRowProps) {
   const t = useTranslations('deadlines')
   const { canWrite, lockedTitle } = useViewerLock()
-  const overdue = isDeadlineOverdue(deadline)
+  const [marking, setMarking] = useState(false)
+  const overdue = isDeadlineOverdue(deadline) && !bookedOn
   const completed = deadline.is_completed
   const diff = daysFromToday(deadline.due_date)
 
   const relative = completed
     ? null
-    : diff === 0
-      ? t('rel_today')
-      : diff === 1
-        ? t('rel_tomorrow')
-        : diff < 0
-          ? t('rel_days_ago', { count: Math.abs(diff) })
-          : diff <= 14
-            ? t('rel_in_days', { count: diff })
-            : null
+    : bookedOn
+      ? t(deadline.tax_deadline_type === 'arbetsgivardeklaration' ? 'booked_agi' : 'booked_vat', { date: formatDate(bookedOn) })
+      : diff === 0
+        ? t('rel_today')
+        : diff === 1
+          ? t('rel_tomorrow')
+          : diff < 0
+            ? t('rel_days_ago', { count: Math.abs(diff) })
+            : diff <= 14
+              ? t('rel_in_days', { count: diff })
+              : null
 
   const subParts = [
     relative,
@@ -191,6 +200,22 @@ export function DeadlineRow({ deadline, onEdit, onRequestToggle }: DeadlineRowPr
           >
             {t('mark_not_done')}
           </button>
+        ) : bookedOn && onMarkFiled ? (
+          <Button
+            type="button"
+            variant="outline"
+            className="-my-1"
+            disabled={!canWrite}
+            title={lockedTitle}
+            loading={marking}
+            onClick={(e) => {
+              e.stopPropagation()
+              setMarking(true)
+              void onMarkFiled(deadline, bookedOn).finally(() => setMarking(false))
+            }}
+          >
+            {t('mark_filed')}
+          </Button>
         ) : (
           <button
             type="button"

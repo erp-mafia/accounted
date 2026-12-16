@@ -11,6 +11,7 @@
 
 import type { FiscalPeriod } from '@/types'
 import { addDaysIso as addDays, addMonthsIso } from '@/lib/dates/iso'
+import { checkPeriodDuration } from './validate-period-duration'
 
 /** Minimal shape needed for the date math: `FiscalPeriod` satisfies it. */
 type PeriodRange = Pick<FiscalPeriod, 'period_start' | 'period_end'>
@@ -174,6 +175,38 @@ export function missingFiscalYears(
     known.push(next)
   }
   return []
+}
+
+/** How far ahead of today a booking may be dated and still open the next räkenskapsår: further is a mistyped date. */
+const OPENS_YEAR_MONTHS_AHEAD = 3
+
+/**
+ * The räkenskapsår a booking on `date` opens, or null. Only the year that
+ * directly follows the latest recorded one: a date before it, in a gap, past
+ * it or more than three months ahead of `today` opens nothing, and the door
+ * refuses it as a date no räkenskapsår covers. Nor does a date after a first
+ * year that may still be extended (BFL 3 kap. 3 §, at most 18 months), which a
+ * year opened after it would stand in the way of, so the person chooses: one
+ * shorter than twelve months, or for a form bound to the calendar year
+ * (`calendarYearOnly`, fiscalYearLockedToCalendar) one that can run to the
+ * next 31 December, so one that started in July or later.
+ * Shared by the booking doors (next-fiscal-year.ts) and the forms that say it
+ * before anything is sent. `periods` may hold the two latest years only.
+ */
+export function fiscalYearOpenedBy(
+  date: string,
+  periods: PeriodRange[],
+  today: string,
+  calendarYearOnly: boolean,
+): FiscalYearRange | null {
+  if (periods.length === 0 || date > addMonthsIso(today, OPENS_YEAR_MONTHS_AHEAD)) return null
+  const latest = periods.reduce((a, b) => (b.period_end > a.period_end ? b : a))
+  const next = nextFiscalYearRange(latest.period_end)
+  if (date < next.start || date > next.end) return null
+  const mayBeExtended = calendarYearOnly
+    ? checkPeriodDuration(latest.period_start, next.end, { isFirstPeriod: true, calendarYearOnly }) === null
+    : addDays(addMonthsIso(latest.period_start, 12), -1) > latest.period_end
+  return periods.length === 1 && mayBeExtended ? null : next
 }
 
 /**

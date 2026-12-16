@@ -14,6 +14,7 @@ const detectMocks = vi.hoisted(() => ({
   bankSwitch: vi.fn(),
   pos: vi.fn(),
   kivra: vi.fn(),
+  voucherFiles: vi.fn(),
 }))
 
 // The Skatteverket predicate reads a column end-user roles cannot, so the
@@ -34,6 +35,7 @@ vi.mock('../categories', () => ({
   detectBankSwitchNotices: detectMocks.bankSwitch,
   detectPosConnectionAction: detectMocks.pos,
   detectKivraActivationWaiting: detectMocks.kivra,
+  detectVoucherFilesMissing: detectMocks.voucherFiles,
 }))
 
 import { getCompanyNotices } from '../aggregate'
@@ -62,6 +64,7 @@ beforeEach(() => {
   detectMocks.bankSwitch.mockResolvedValue([])
   detectMocks.pos.mockResolvedValue(null)
   detectMocks.kivra.mockResolvedValue(null)
+  detectMocks.voucherFiles.mockResolvedValue(null)
   mockResult({ data: [] }) // notice_dismissals: none
 })
 
@@ -217,6 +220,13 @@ describe('stale-dismissal reaping (contract in lib/notices/types.ts)', () => {
     expect(
       (await getCompanyNotices(qSupabase, 'company-1', { userId: 'user-1' })).map((n) => n.id),
     ).toEqual([BACKUP_ID])
+  })
+
+  it('keeps a dismissal while its category cannot be judged, and shows nothing', async () => {
+    detectMocks.voucherFiles.mockResolvedValue({ unsettled: 'voucher_files_missing' })
+    queued.enqueue({ data: [{ notice_id: 'voucher_files_missing:consent-1' }] })
+    expect(await getCompanyNotices(qSupabase, 'company-1', { userId: 'user-1' })).toEqual([])
+    expect(queued.findCalls('notice_dismissals', 'delete')).toEqual([])
   })
 
   it('never reaps other_account_hint: its id has no category-prefix discriminator', async () => {

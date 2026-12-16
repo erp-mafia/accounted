@@ -55,6 +55,7 @@ import {
   CORRECTION_CHAIN_GUARD_DEPTH,
 } from '@/lib/core/bookkeeping/correction-chain'
 import { assertStornoTarget } from '@/lib/core/bookkeeping/storno-target'
+import { openNextFiscalYear } from '@/lib/bookkeeping/next-fiscal-year'
 import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-status'
 import { resolveDefaultSeriesForSource } from '@/lib/bookkeeping/voucher-series-resolver'
 import { validateEntryDimensions } from '@/lib/bookkeeping/dimension-resolver'
@@ -82,7 +83,7 @@ import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { assertLinesWithinUnattendedCeiling, entryUnattendedCeilingRefusal } from '@/lib/bookkeeping/unattended-ceiling'
 import { commitAsReviewed, isBookingReviewRefusal } from '@/lib/bookkeeping/booking-review-commit'
 import { linkBusinessEventToDraft, type BusinessEventLink, type SqlBusinessEventLink } from '@/lib/bookkeeping/business-event-link'
-import { callWithBusinessEvents } from '@/lib/bookkeeping/business-event-rpc'
+import { callWithBusinessEvents, type BusinessEventRpcParams } from '@/lib/bookkeeping/business-event-rpc'
 import type { PayoutFeeLine } from '@/lib/bookkeeping/payout-fee-lines'
 import type { SupplierDebtLine } from '@/lib/bookkeeping/supplier-debt-lines'
 import {
@@ -2703,7 +2704,7 @@ export async function commitBulkBooking(
   input: BulkBookingInput,
 ): Promise<PostingRpcAnswer> {
   const actor = getActor()
-  const { data, error } = await callWithBusinessEvents('bulk_book_transactions', input.businessEvents, (events) =>
+  const { data, error } = await callOpeningNextFiscalYear({ supabase, companyId }, 'bulk_book_transactions', input.businessEvents, (events) =>
     supabase.rpc('bulk_book_transactions', {
       p_tx_ids: input.txIds,
       p_existing_journal_entry_id: input.existingJournalEntryId,
@@ -2730,6 +2731,33 @@ export async function commitBulkBooking(
 
 /** The raw answer of a posting RPC: its jsonb result, or the transport error. */
 type PostingRpcAnswer = { data: unknown; error: { message: string; code?: string } | null }
+
+const RPC_NO_FISCAL_YEAR_CODES: ReadonlySet<string> = new Set([
+  'BULK_BOOK_NO_FISCAL_PERIOD',
+  'BATCH_NO_FISCAL_PERIOD',
+  'FISCAL_PERIOD_NOT_FOUND',
+])
+
+/**
+ * callWithBusinessEvents, and once more when the RPC refused its date for
+ * want of a räkenskapsår and the booking has opened that year
+ * (openNextFiscalYear). The RPCs look the year up before their first write,
+ * so the refused call changed nothing. `date` is for the RPC whose refusal
+ * does not name the day.
+ */
+async function callOpeningNextFiscalYear<R extends PostingRpcAnswer>(
+  booking: { supabase: SupabaseClient; companyId: string; date?: string },
+  fn: string,
+  link: SqlBusinessEventLink | undefined,
+  call: (eventParams: BusinessEventRpcParams | Record<string, never>) => PromiseLike<R>,
+): Promise<R> {
+  const answer = await callWithBusinessEvents(fn, link, call)
+  const refusal = answer.data as { ok?: boolean; code?: string; details?: { tx_date?: string } } | null
+  if (answer.error || refusal?.ok !== false || !RPC_NO_FISCAL_YEAR_CODES.has(refusal.code ?? '')) return answer
+  const date = refusal.details?.tx_date ?? booking.date
+  if (!date || !(await openNextFiscalYear(booking.supabase, booking.companyId, date))) return answer
+  return callWithBusinessEvents(fn, link, call)
+}
 
 /**
  * Announce a verifikat a SQL function has posted. The posting RPCs below
@@ -2853,7 +2881,7 @@ export async function commitMatchBatchAllocation(
   userId: string,
   input: MatchBatchAllocationInput,
 ): Promise<PostingRpcAnswer> {
-  const { data, error } = await callWithBusinessEvents('match_batch_allocate', input.businessEvents, (events) =>
+  const { data, error } = await callOpeningNextFiscalYear({ supabase, companyId }, 'match_batch_allocate', input.businessEvents, (events) =>
     rpcWithActor(supabase, 'match_batch_allocate', {
       p_tx_id: input.transactionId,
       p_allocations: input.allocations,
@@ -2910,7 +2938,7 @@ export async function commitExpensePayoutBatch(
   userId: string,
   input: ExpensePayoutBatchInput,
 ): Promise<PostingRpcAnswer> {
-  const { data, error } = await callWithBusinessEvents('create_expense_payout_batch', input.businessEvents, (events) =>
+  const { data, error } = await callOpeningNextFiscalYear({ supabase, companyId, date: input.payoutDate }, 'create_expense_payout_batch', input.businessEvents, (events) =>
     rpcWithActor(supabase, 'create_expense_payout_batch', {
       p_company_id: companyId,
       p_claim_ids: input.claimIds,

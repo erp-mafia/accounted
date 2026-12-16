@@ -203,9 +203,10 @@ async function memberName(supabase: SupabaseClient, memberId: string): Promise<s
 
 /**
  * Why a Skatteverket READ found no live session, and the next step: the
- * refusal of gnubok_vat_declaration_status and gnubok_agi_status, which
- * answered Skatteverket's bare "Sessionen har gått ut" (167 times in 30
- * days) with no next step. A read runs on the caller's own BankID login
+ * refusal where Skatteverket's bare "Sessionen har gått ut" (167 times in 30
+ * days) gave no next step. gnubok_vat_declaration_status and gnubok_agi_status
+ * answer from Accounted's own record instead and say the first half of it
+ * (skvReadSessionState). A read runs on the caller's own BankID login
  * when they have one, else on the newest other member's (resolveUserReadAuth
  * picks with findCompanyTokenUser, as here), the AGI receipt read included
  * (crm#1263). So the message says "your own" only when it was, and names the
@@ -218,19 +219,39 @@ export async function skvReadSessionMessage(
 ): Promise<string> {
   const next =
     ' Next step: give the user the connect_url from gnubok_connect_skatteverket so they sign in with BankID. Do not retry until the user confirms.'
+  return `${await skvReadSessionState(supabase, companyId, userId)}${next}`
+}
+
+/**
+ * The `next` of a status answered from Accounted's own record because no login
+ * could read Skatteverket. The record often settles the question, so the login
+ * is offered, not demanded.
+ */
+export const SKV_READ_NEXT = {
+  description:
+    "For Skatteverket's own answer a person signs in with BankID: call gnubok_connect_skatteverket for the connect_url and give it to the user. Do not ask for the status again until they confirm.",
+  tool: 'gnubok_connect_skatteverket',
+} as const
+
+/** skvReadSessionMessage without the next step: only whose session, and why it cannot read. */
+export async function skvReadSessionState(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+): Promise<string> {
   // A lookup failure answers null too, so that branch never claims nobody connected.
   const token = await findCompanyTokenUser(supabase, companyId, { preferUserId: userId })
   if (!token) {
-    return `No live Skatteverket session serves this company's reads: no member's BankID login is connected, or it could not be read.${next}`
+    return `No live Skatteverket session serves this company's reads: no member's BankID login is connected, or it could not be read.`
   }
   const lapsed = 'and its session is no longer valid (personal logins expire by design, so this is normal)'
   if (token.userId === userId) {
-    return `This read uses your own Skatteverket BankID login for this company, ${lapsed}.${next}`
+    return `This read uses your own Skatteverket BankID login for this company, ${lapsed}.`
   }
   const name = await memberName(supabase, token.userId)
   return (
     `This read uses the company's Skatteverket connection made by ${name ? `${name}, another member of the company` : 'another member of the company'}, ` +
-    `${lapsed}. Any member's own BankID login serves the company's reads.${next}`
+    `${lapsed}. Any member's own BankID login serves the company's reads.`
   )
 }
 

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useFiscalPeriods } from '@/lib/reference-data/hooks'
-import { closableFiscalPeriods } from '@/lib/reference-data/fiscal-scope'
+import { closableFiscalPeriods, yearEndPeriodToOpen } from '@/lib/reference-data/fiscal-scope'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -32,6 +32,7 @@ import { AccrualsStep } from '@/components/bookkeeping/year-end/AccrualsStep'
 import { PreviewStep } from '@/components/bookkeeping/year-end/PreviewStep'
 import { ExecuteStep } from '@/components/bookkeeping/year-end/ExecuteStep'
 import { ResultStep } from '@/components/bookkeeping/year-end/ResultStep'
+import { CloseImportedYearsOffer } from '@/components/import/CloseImportedYearsOffer'
 import { ClosedYears } from '@/components/bookkeeping/year-end/ClosedYears'
 import { StepRail } from '@/components/bokslut/StepRail'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
@@ -118,11 +119,12 @@ export default function YearEndPage() {
     const all: FiscalPeriod[] = allPeriods
     const eligible: PeriodOption[] = closableFiscalPeriods(all).map((p) => ({ ...p, eligible: true }))
     setHasAnyPeriods(all.length > 0)
+    const toOpen = yearEndPeriodToOpen(all)?.id ?? null
 
     // The URL ?period= param may point anywhere: at an ineligible period
     // (e.g. a year that has not ended) or, after a company switch, at a
     // period that does not exist in this company at all. An unknown id is
-    // reset to the first eligible period; a known-but-ineligible one is
+    // reset to the year the page opens on; a known-but-ineligible one is
     // kept selectable in the dropdown so the user can navigate away from
     // it instead of being stuck (the readiness step explains why it
     // cannot be closed).
@@ -130,14 +132,14 @@ export default function YearEndPage() {
     if (selectedPeriodId) {
       const known = all.find((p) => p.id === selectedPeriodId)
       if (!known) {
-        setSelectedPeriodId(eligible.length > 0 ? eligible[0].id : null)
+        setSelectedPeriodId(toOpen)
       } else if (!eligible.some((p) => p.id === selectedPeriodId)) {
         options = [...eligible, { ...known, eligible: false }].sort((a, b) =>
           a.period_start.localeCompare(b.period_start),
         )
       }
-    } else if (eligible.length > 0) {
-      setSelectedPeriodId(eligible[0].id)
+    } else if (toOpen) {
+      setSelectedPeriodId(toOpen)
     }
     setPeriods(options)
   }, [selectedPeriodId, allPeriods, periodsLoading, periodsFailed])
@@ -274,13 +276,13 @@ export default function YearEndPage() {
         title: 'Perioden klarmarkerad',
         description: `${selectedOption?.name ?? 'Perioden'} är nu markerad som avslutad i tidigare program.`,
       })
-      // Drop back to "no selection" and refresh the cached list: the effect
-      // above picks the next eligible period (the marked one no longer
-      // qualifies).
+      // Refresh the cached list, then drop back to "no selection": the effect
+      // above picks the year to open again. In the other order it would pick
+      // the marked year from the list that still shows it as open.
+      await invalidateReferenceData('ref:fiscal-periods')
       setPeriods(null)
       setSelectedPeriodId(null)
       setStep('preflight')
-      await invalidateReferenceData('ref:fiscal-periods')
     } catch (err) {
       toast({
         title: 'Kunde inte klarmarkera perioden',
@@ -289,6 +291,20 @@ export default function YearEndPage() {
       })
     }
   }, [selectedPeriodId, selectedOption?.name, toast])
+
+  // Another year on the page, from the picker or from a row that points to it.
+  const openYear = useCallback((periodId: string) => {
+    setSelectedPeriodId(periodId)
+    setStep('preflight')
+    setPreview(null)
+    setResult(null)
+    setExecuteError(null)
+  }, [])
+
+  // Several earlier years marked as closed in one press: the year shown may be
+  // one of them, and its readiness check reads the year before. With no
+  // selection the effect above opens the year again and the check runs anew.
+  const afterEarlierYearsClosed = useCallback(() => setSelectedPeriodId(null), [])
 
   return (
     <div className="space-y-8">
@@ -323,13 +339,7 @@ export default function YearEndPage() {
               }))}
               value={selectedPeriodId}
               disabled={navigationBlocked}
-              onChange={(value) => {
-                setSelectedPeriodId(value)
-                setStep('preflight')
-                setPreview(null)
-                setResult(null)
-                setExecuteError(null)
-              }}
+              onChange={openYear}
               triggerLabel={
                 periods.find((p) => p.id === selectedPeriodId)?.name ?? 'Välj period'
               }
@@ -413,6 +423,16 @@ export default function YearEndPage() {
         />
       )}
 
+      {/* One earlier year is marked on its own; several take one press here. */}
+      {canWrite && showWizard && step === 'preflight' && (
+        <CloseImportedYearsOffer
+          minYears={2}
+          showUnderlagLink
+          onClosed={afterEarlierYearsClosed}
+          className="mx-auto w-full max-w-3xl"
+        />
+      )}
+
       {showWizard && step === 'preflight' && (
         <div className="mx-auto w-full max-w-3xl"><PreflightStep
           report={report}
@@ -420,6 +440,7 @@ export default function YearEndPage() {
           error={reportError}
           onRetry={() => setReportAttempt((n) => n + 1)}
           onContinue={() => setStep('accruals')}
+          onOpenYear={openYear}
         /></div>
       )}
 

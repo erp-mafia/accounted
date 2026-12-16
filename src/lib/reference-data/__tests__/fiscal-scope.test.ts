@@ -9,6 +9,7 @@ import {
   resolveAppFiscalChoice,
   resolveInitialFiscalScope,
   storedAppFiscalChoice,
+  yearEndPeriodToOpen,
 } from '../fiscal-scope'
 import { ALL_YEARS_VALUE } from '@/components/common/fiscal-year-storage'
 import type { FiscalPeriod } from '@/types'
@@ -209,6 +210,22 @@ describe('closableFiscalPeriods (what a year-end flow may close)', () => {
   it('keeps a year open on its last day, and closable the day after (hasEnded)', () => {
     expect(closableFiscalPeriods([p2025], p2025.period_end)).toEqual([])
     expect(closableFiscalPeriods([p2025], '2026-01-01').map((p) => p.id)).toEqual([p2025.id])
+  })
+})
+
+describe('yearEndPeriodToOpen (the year the Bokslut page opens on)', () => {
+  it('is the latest ended year still open, not the oldest', () => {
+    expect(yearEndPeriodToOpen([p2024, p2025, p2026, p2027], '2027-01-01')?.id).toBe(p2026.id)
+    expect(yearEndPeriodToOpen([p2024, p2025, p2026, p2027], '2026-12-31')?.id).toBe(p2025.id)
+  })
+
+  it('falls back to an older open year once the latest ended one is closed', () => {
+    expect(yearEndPeriodToOpen([p2024, { ...p2025, is_closed: true }, p2026], TODAY)?.id).toBe(p2024.id)
+  })
+
+  it('is null when nothing can be closed', () => {
+    expect(yearEndPeriodToOpen([p2026], TODAY)).toBeNull()
+    expect(yearEndPeriodToOpen([], TODAY)).toBeNull()
   })
 })
 

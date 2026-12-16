@@ -73,8 +73,7 @@ import { duplicateCheck, passed, warned, type DecisionCheck, type DuplicateVerdi
 import { reviewReason } from './direct-booking'
 import { reverseOrphanedJournalEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { isCashAccountBusy, retryWhileCashAccountBusy } from '@/lib/bookkeeping/cash-account-busy'
-import { insertFiscalYearAfter } from '@/lib/core/bookkeeping/period-service'
-import { missingFiscalYears, scheduledFiscalYear } from '@/lib/bookkeeping/suggest-fiscal-period'
+import { ensureFiscalPeriod } from '@/lib/bookkeeping/next-fiscal-year'
 import {
   upsertCounterpartyTemplate,
   paysLearnedInvoices,
@@ -464,83 +463,6 @@ export function buildDuplicateBookingClaim(
       ? `bokför redan ${formatProseAmount(dup.amount)} kr på bankkontot`
       : `bokför ${formatProseAmount(dup.amount)} kr på bankkontot, och beloppen kunde inte jämföras: ` +
         `transaktionen är i ${transactionCurrency} utan växelkurs, så vi kan inte avgöra om det är samma affärshändelse`
-}
-
-// ── Helper: ensure a fiscal period covers the date ──────────────────
-//
-// Moved here from lib/pending-operations/commit.ts so the core is
-// self-contained; commit.ts now imports it from this module.
-
-/**
- * More years than this between a date and the last recorded year is a
- * mistyped date, not bookkeeping left undone: BFL keeps seven.
- */
-const MAX_CHAINED_FISCAL_YEARS = 10
-
-export async function ensureFiscalPeriod(
-  supabase: SupabaseClient,
-  userId: string,
-  companyId: string,
-  date: string,
-  fiscalYearStartMonth: number = 1
-): Promise<boolean> {
-  const { data: existing } = await supabase
-    .from('fiscal_periods')
-    .select('id')
-    .eq('company_id', companyId)
-    .lte('period_start', date)
-    .gte('period_end', date)
-    .eq('is_closed', false)
-    .limit(1)
-
-  if (existing && existing.length > 0) return true
-
-  const { data: recordedRows, error: recordedError } = await supabase
-    .from('fiscal_periods')
-    .select('id, period_start, period_end')
-    .eq('company_id', companyId)
-    .order('period_start', { ascending: true })
-  if (recordedError) {
-    log.error('Failed to read fiscal periods:', recordedError)
-    return false
-  }
-  const recorded = (recordedRows ?? []) as { id: string; period_start: string; period_end: string }[]
-
-  // Pre-FY guard (issue #1825): a date before the company's first fiscal
-  // period must NEVER mint a calendar-year rakenskapsar (a pre-registration
-  // year would be legally wrong). Return true and let the pre-FY clamp in
-  // createTransactionJournalEntry book the event on the first fiscal year's
-  // first day.
-  if (recorded.length > 0 && date < recorded[0].period_start) return true
-
-  // A date in a recorded year means that year is closed: nothing to create,
-  // the booking meets its lock.
-  if (recorded.some((year) => year.period_start <= date && date <= year.period_end)) return true
-
-  // Recorded years decide the next one and fiscal_year_start_month only fills
-  // what nothing records. A hole wider than a year fills from its left edge,
-  // up to the date: the rest of it stays as it was.
-  const years =
-    recorded.length > 0
-      ? missingFiscalYears(date, recorded, MAX_CHAINED_FISCAL_YEARS)
-      : [scheduledFiscalYear(date, fiscalYearStartMonth)]
-  if (years.length === 0) {
-    log.warn('Date too far past the last fiscal period to chain to', { companyId, date })
-    return false
-  }
-
-  let previousId = [...recorded].reverse().find((year) => year.period_end < years[0].start)?.id ?? null
-  try {
-    for (const year of years) {
-      previousId = (await insertFiscalYearAfter(supabase, companyId, userId, previousId, year)).id
-    }
-  } catch (error) {
-    // A concurrent booking may have created the year, and the triggers refuse
-    // what the law does: the booking then answers from what is there.
-    log.error('Failed to create fiscal period:', error)
-    return false
-  }
-  return true
 }
 
 // ── The kontering a booking decision maps to ─────────────────────────
@@ -981,6 +903,9 @@ export async function buildCategorizeMapping(
       if (typeof code !== 'string') throw err
       return refuse(code, { accountNumber: input.account_override }, {
         message: { sv: err instanceof Error ? err.message : String(err) },
+        // The agent door answers with the error itself: its English sentence
+        // and the call that makes the account bookable.
+        cause: err,
       })
     }
   }

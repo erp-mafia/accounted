@@ -1,4 +1,5 @@
 import { bankBookingContext } from '@/lib/bookkeeping/bank-booking-context'
+import { fiscalPeriodForBooking, type FiscalPeriodLookup } from './booking-period'
 import { findFiscalPeriod } from './engine'
 import { fxDifferenceLine } from './ore-rounding'
 import { buildCurrencyMetadata, isLedgerCurrency } from './currency-utils'
@@ -152,7 +153,7 @@ export async function createSupplierInvoiceRegistrationEntry(
   posting?: () => SupplierInvoicePostingContext,
 ): Promise<JournalEntry | null> {
   const input = await buildSupplierInvoiceRegistrationEntryInput(
-    supabase, companyId, invoice, items, supplierType, supplierName
+    supabase, companyId, invoice, items, supplierType, supplierName, fiscalPeriodForBooking,
   )
   if (!input) return null
   return postingPort.postJournalEntry({
@@ -181,13 +182,15 @@ export async function buildSupplierInvoiceRegistrationEntryInput(
   invoice: SupplierInvoice,
   items: SupplierInvoiceItem[],
   supplierType: string,
-  supplierName?: string
+  supplierName?: string,
+  // How the date's year is found; the booking and its dry run pass the lookups of booking-period.ts.
+  findPeriod: FiscalPeriodLookup = findFiscalPeriod,
 ): Promise<CreateJournalEntryInput | null> {
   // The invoice date, or for an EU goods acquisition at the latest the 15th
   // of the month after its delivery (ML 7 kap. 26 and 40 §§).
   const entryDate = supplierInvoiceRegistrationDate(invoice, supplierType)
-  const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, entryDate)
-  if (!fiscalPeriodId) {
+  const fiscalPeriodId = await findPeriod(supabase, companyId, entryDate)
+  if (fiscalPeriodId === null) {
     log.warn('No open fiscal period found for registration date:', entryDate)
     return null
   }
@@ -448,7 +451,7 @@ export async function createSupplierInvoicePaymentEntry(
     sekClearingDebt,
     apInInvoiceCurrency,
   })
-  const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, paymentDate)
+  const fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, paymentDate)
   if (!fiscalPeriodId) {
     log.warn('No open fiscal period found for payment date:', paymentDate)
     return null
@@ -740,7 +743,7 @@ export async function createSupplierInvoiceCashEntry(
   bankFeeSek?: number,
   posting?: () => SupplierPaymentPostingContext,
 ): Promise<JournalEntry | null> {
-  const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, paymentDate)
+  const fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, paymentDate)
   if (!fiscalPeriodId) {
     log.warn('No open fiscal period found for payment date:', paymentDate)
     return null
@@ -981,7 +984,7 @@ export async function createSupplierCreditNoteEntry(
   invoicePayableSek?: number | null,
   posting?: () => SupplierInvoicePostingContext,
 ): Promise<JournalEntry | null> {
-  const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, creditNote.invoice_date)
+  const fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, creditNote.invoice_date)
   if (!fiscalPeriodId) {
     log.warn('No open fiscal period found for credit note date:', creditNote.invoice_date)
     return null

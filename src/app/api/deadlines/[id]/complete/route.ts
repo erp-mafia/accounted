@@ -4,6 +4,8 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { completeDeadline } from '@/lib/operations/deadlines'
+import { saneIsoDateSchema } from '@/lib/invariants/zod'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 
 // Strict: `is_completed` must be a genuine boolean or absent. The hand-rolled
 // parser this replaces silently degraded { is_completed: "false" } (a string)
@@ -13,8 +15,15 @@ import { completeDeadline } from '@/lib/operations/deadlines'
 const CompleteDeadlineSchema = z
   .object({
     is_completed: z.boolean().optional(),
+    // The day the work was done, when the caller knows it: the day
+    // Skatteverket booked the declaration on the skattekonto.
+    done_on: saneIsoDateSchema.refine((day) => day <= todayIsoStockholm(), 'Datumet kan inte ligga i framtiden.').optional(),
   })
   .strict()
+  .refine((body) => body.done_on === undefined || body.is_completed === true, {
+    path: ['done_on'],
+    message: 'done_on hör till is_completed: true.',
+  })
 
 /**
  * POST /api/deadlines/[id]/complete
@@ -22,8 +31,10 @@ const CompleteDeadlineSchema = z
  *
  * The body is optional. When it carries a boolean `is_completed` the route sets
  * exactly that state; a caller that sends no body (or `{}`) keeps the original
- * toggle behaviour. A body that IS present but malformed (wrong type, unknown
- * keys, broken JSON) is rejected with 400 instead of being reinterpreted.
+ * toggle behaviour. `done_on` (YYYY-MM-DD, with is_completed true) dates the
+ * tick; without it the tick is dated now. A body that IS present but
+ * malformed (wrong type, unknown keys, broken JSON) is rejected with 400
+ * instead of being reinterpreted.
  *
  * Honouring an explicit state is what makes the "Ångra" affordance an undo
  * rather than a second toggle: the click has to be idempotent, because the row
@@ -46,6 +57,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // treats an empty body as invalid JSON, which would 400 the plain toggle.
     const raw = (await request.text()).trim()
     let requestedState: boolean | null = null
+    let doneOn: string | undefined
     if (raw !== '') {
       const validation = await validateBody(
         new Request(request.url, {
@@ -57,6 +69,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       )
       if (!validation.success) return validation.response
       requestedState = validation.data.is_completed ?? null
+      doneOn = validation.data.done_on
     }
 
     // The rule (which deadline, which state, what is written, and that a
@@ -64,7 +77,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // completeDeadline, shared with gnubok_complete_deadline.
     const outcome = await completeDeadline(
       { supabase, companyId },
-      { deadlineId: id, isCompleted: requestedState ?? undefined },
+      { deadlineId: id, isCompleted: requestedState ?? undefined, doneOn },
       { dryRun: false },
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)

@@ -361,6 +361,51 @@ describe('fetchVatDeclarationStatus', () => {
     })
   })
 
+  // The filing is read first. A refused beslut read used to throw it away.
+  describe('the beslut read fails after the filing was read (state both)', () => {
+    const both = () =>
+      fetchVatDeclarationStatus(supabase, 'user-1', 'company-1', { periodType: 'monthly', year: 2026, period: 3 })
+    const throttled = () => new SkatteverketAuthError('Försök igen om en stund.', 'RATE_LIMITED')
+
+    it.each<[string, () => void, string]>([
+      ['throttled', () => mockSkvRequestWithAuth.mockRejectedValueOnce(throttled()), 'SKATTEVERKET_RATE_LIMITED'],
+      ['no answer', () => mockSkvRequestWithAuth.mockRejectedValueOnce(asSkvUnavailable(NO_ANSWER[0][1]())), 'SKATTEVERKET_UNAVAILABLE'],
+      ['an error answer', () => mockSkvRequestWithAuth.mockResolvedValueOnce(skvJson(500, {})), 'SKATTEVERKET_API_ERROR'],
+    ])('answers the filing and says the beslut is missing: %s', async (_label, fail, code) => {
+      mockSkvRequestWithAuth.mockResolvedValueOnce(skvJson(200, RAML_INLAMNAT_GET))
+      fail()
+
+      const result = await both()
+
+      expect(result).toEqual({
+        ok: true,
+        redovisare: '165560000167',
+        redovisningsperiod: '202603',
+        submitted: RAML_INLAMNAT_GET,
+        decided: null,
+        decidedUnread: { code, error: expect.any(String) },
+      })
+    })
+
+    it('fails whole when nothing was filed: both parts empty would say Skatteverket has nothing on the period', async () => {
+      mockSkvRequestWithAuth.mockResolvedValueOnce(skvJson(404, {})).mockRejectedValueOnce(throttled())
+      expect(await both()).toMatchObject({ ok: false, code: 'SKATTEVERKET_RATE_LIMITED', http_status: 429 })
+    })
+
+    it('fails whole when the filing itself could not be read, and never asks for the beslut', async () => {
+      mockSkvRequestWithAuth.mockRejectedValueOnce(throttled())
+      expect(await both()).toMatchObject({ ok: false, code: 'SKATTEVERKET_RATE_LIMITED' })
+      expect(mockSkvRequestWithAuth).toHaveBeenCalledTimes(1)
+    })
+
+    it('an unknown error is still thrown', async () => {
+      mockSkvRequestWithAuth
+        .mockResolvedValueOnce(skvJson(200, RAML_INLAMNAT_GET))
+        .mockRejectedValueOnce(new Error('Unexpected token < in JSON'))
+      await expect(both()).rejects.toThrow('Unexpected token < in JSON')
+    })
+  })
+
   // crm#1607: an agent signed with BankID, read the kvittens through this
   // service, and the filing record (Moms page step 4, list_vat_filings) still
   // waited for the two-hourly kvittens cron.

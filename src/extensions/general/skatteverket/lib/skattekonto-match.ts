@@ -6,6 +6,7 @@ import { chunk } from '@/lib/utils'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
+import { SKATTEKONTO_MONTH_NUMBERS } from '@/lib/tax/skattekonto-declared-periods'
 import { findCancelledEntryIds, loadLiveSkattekontoEntries } from '@/lib/skatteverket/skattekonto-cancelled-entries'
 import { fetchLiveLedgerSettlements } from '@/lib/reconciliation/ledger-settlement-store'
 import {
@@ -113,26 +114,11 @@ export interface SkattekontoMatchCandidate {
   joins_linked_count?: number
 }
 
-/** Swedish month names exactly as SKV writes them in production transaktionstext. */
-export const SWEDISH_MONTH_NUMBERS: Record<string, number> = {
-  januari: 1,
-  februari: 2,
-  mars: 3,
-  april: 4,
-  maj: 5,
-  juni: 6,
-  juli: 7,
-  augusti: 8,
-  september: 9,
-  oktober: 10,
-  november: 11,
-  december: 12,
-}
+const MONTH_NAME_ALTERNATION = Object.keys(SKATTEKONTO_MONTH_NUMBERS).join('|')
 
-const MONTH_NAME_ALTERNATION = Object.keys(SWEDISH_MONTH_NUMBERS).join('|')
-
-// Production skattekonto rows write the period as "<keyword> <månad> <år>"
-// ("Avdragen skatt maj 2026", "Arbetsgivaravgift maj 2026"); the numeric
+// Production skattekonto rows write the period as "<keyword> <månad> <år>",
+// seven of the months short ("Avdragen skatt maj 2026", "Arbetsgivaravgift
+// okt 2026"); the numeric
 // "Arbetsgivardeklaration 202605" form is what the SKV test environment uses.
 const MONTH_NAME_PERIOD_RE = new RegExp(
   `(?:arbetsgivardeklaration|arbetsgivaravgift|avdragen skatt|\\bagi\\b)\\s+(${MONTH_NAME_ALTERNATION})\\s+(\\d{4})\\b`,
@@ -211,7 +197,7 @@ function parseMonthNameAgiPeriod(
 ): { year: number; month: number } | null {
   const m = MONTH_NAME_PERIOD_RE.exec(transaktionstext)
   if (!m) return null
-  const month = SWEDISH_MONTH_NUMBERS[m[1].toLowerCase()]
+  const month = SKATTEKONTO_MONTH_NUMBERS[m[1].toLowerCase()]
   const year = Number(m[2])
   if (month && isValidPeriod(year, month)) return { year, month }
   return null

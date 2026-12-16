@@ -710,7 +710,8 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     layer: 'surface',
     // capital: the aktiebok's fåmansföretag reading turns the Fåmansbolag knowledge on (agent-skills/profile-knowledge).
     // spend: the support assistant reads whether the company can connect a card or spend platform (agent/support/spend-offer).
-    uses: ['bank-feed', 'capital', 'deadlines', 'inbox', 'spend', 'transactions'],
+    // vat: the account proposal is told which country the seller is in (vat/seller-country). Code only: a pure read of the document.
+    uses: ['bank-feed', 'capital', 'deadlines', 'inbox', 'spend', 'transactions', 'vat'],
     libFolders: ['agent', 'agent-context', 'agent-panel', 'agent-skills', 'ai-handoff', 'context-graph'],
     operationPrefixes: [],
     v1Segments: [],

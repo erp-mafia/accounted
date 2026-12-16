@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   MIGRATION_RESOURCES, isTransientIssueCode, migrationIssueHref, migrationIssueKind, migrationIssueReason,
-  emptyMigrationRegisters, migrationJobErrorMessageKey, migrationRefusalMessageKey, migrationRefusalMessageValues,
+  emptyMigrationRegisters, migrationJobErrorMessageKey, migrationRecordsNotImported, migrationRefusalMessageKey, migrationRefusalMessageValues,
   migrationRefusals, USER_RIGHT_REFUSAL_MESSAGE_KEY,
 } from '../migration-contract'
 import sv from '@/messages/sv.json'
@@ -244,6 +244,17 @@ describe('migrationIssueHref', () => {
         expect(messages.extensions[key], key).toEqual(expect.any(String))
       }
     }
+  })
+})
+
+describe('migrationRecordsNotImported', () => {
+  it('leaves out a flagged record that was imported', () => {
+    // Ten records: one skipped, nine imported, three of them flagged.
+    expect(migrationRecordsNotImported({ total: 10, imported: 9, skipped: 1 })).toBe(0)
+  })
+
+  it('counts the records that never reached Accounted', () => {
+    expect(migrationRecordsNotImported({ total: 10, imported: 6, skipped: 1 })).toBe(3)
   })
 })
 

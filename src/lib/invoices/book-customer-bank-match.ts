@@ -46,7 +46,7 @@ import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { cashPartialBlockReason } from '@/lib/bookkeeping/booking-mode'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
-import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
+import { fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
 import { AccountsNotInChartError, isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { invoicePaymentBusinessEvent, type InvoicePaymentPostingContext } from '@/lib/bookkeeping/invoice-business-events'
 import { buildInvoiceCashLines, createInvoiceCashEntry } from '@/lib/bookkeeping/invoice-entries'
@@ -389,7 +389,7 @@ export async function bookCustomerBankMatch(
 
   // One open period for every booking shape: the cash builder alone returns
   // null for a closed one, which could only be reported as a generic failure.
-  const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, transaction.date)
+  const fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, transaction.date)
   if (!fiscalPeriodId) {
     return { ok: false, code: 'INVOICE_PAID_NO_FISCAL_PERIOD', details: { payment_date: transaction.date } }
   }

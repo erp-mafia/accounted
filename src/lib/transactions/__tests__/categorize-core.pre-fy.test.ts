@@ -68,7 +68,8 @@ vi.mock('@/lib/api/v1/check-period-lock', () => ({
   checkPeriodLock: vi.fn().mockResolvedValue({ locked: false }),
 }))
 
-import { categorizeMatchedTransaction, ensureFiscalPeriod } from '../categorize-core'
+import { ensureFiscalPeriod } from '@/lib/bookkeeping/next-fiscal-year'
+import { categorizeMatchedTransaction } from '../categorize-core'
 
 const TX_ID = '00000000-0000-4000-8000-0000000000fe'
 

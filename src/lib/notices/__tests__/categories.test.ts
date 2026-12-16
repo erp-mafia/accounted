@@ -8,7 +8,7 @@ const otherAccountHintMock = vi.hoisted(() => vi.fn())
 const ombudReadAccessMock = vi.hoisted(() => vi.fn(async () => false))
 
 vi.mock('@/lib/extensions/_generated/enabled-extensions', () => ({
-  ENABLED_EXTENSION_IDS: new Set(['cloud-backup', 'skatteverket']),
+  ENABLED_EXTENSION_IDS: new Set(['cloud-backup', 'skatteverket', 'arcim-migration']),
 }))
 vi.mock('@/lib/notices/other-account-hint', () => ({
   shouldShowOtherAccountHint: otherAccountHintMock,
@@ -36,6 +36,7 @@ import {
   detectPosConnectionAction,
   detectSkvDisconnected,
   detectSkvUnexplained,
+  detectVoucherFilesMissing,
   expiringBankConnectionsFrom,
   skvAuthErrorNeedsReconnect,
   skvStatusNeedsReconnect,
@@ -641,6 +642,86 @@ describe('never-throws contract', () => {
     await expect(detectNoFiscalYear(throwing, COMPANY)).resolves.toBeNull()
     await expect(detectPosConnectionAction(throwing, COMPANY)).resolves.toBeNull()
     await expect(detectKivraActivationWaiting(throwing, COMPANY, NOW)).resolves.toBeNull()
+  })
+})
+
+describe('detectVoucherFilesMissing', () => {
+  const run = (overrides: Record<string, unknown> = {}) => ({
+    data: {
+      value: {
+        provider: 'fortnox', startedAt: '2026-08-18T12:00:00Z', complete: true, vouchersWithoutFiles: 1240,
+        unreachableSources: [{ source: 'voucher_files', scope: 'connectfile', reason: 'permission', providerMessage: null }],
+        ...overrides,
+      },
+    },
+  })
+  const detect = () => detectVoucherFilesMissing(supabase, COMPANY, USER)
+
+  it('says how many verifikat lack their files and leads to the connection', async () => {
+    enqueue(run())
+    enqueue({ data: { id: 'consent-1' } })
+    enqueue({ data: { role: 'member' } })
+    await expect(detect()).resolves.toEqual({
+      id: 'voucher_files_missing:consent-1',
+      category: 'voucher_files_missing',
+      severity: 'warning',
+      messageKey: 'voucher_files_missing',
+      messageParams: { count: 1240, provider: 'Fortnox' },
+      actionKey: 'voucher_files_missing_action',
+      actionHref: '/import?mode=migration',
+    })
+    expect(findCalls('provider_consents', 'eq')).toEqual([['company_id', COMPANY], ['provider', 'fortnox'], ['status', 1]])
+  })
+
+  it.each([
+    ['no run was kept', { data: null }],
+    ['a later run got through', run({ unreachableSources: [] })],
+    ['every imported verifikat has its file', run({ vouchersWithoutFiles: 0 })],
+  ])('stays quiet when %s, and asks nothing more', async (_label, kept) => {
+    enqueue(kept)
+    await expect(detect()).resolves.toBeNull()
+    expect(findCalls('provider_consents', 'select')).toEqual([])
+  })
+
+  it.each([
+    ['a new run is going', run({ complete: false, vouchersWithoutFiles: undefined })],
+    ['the number is not counted yet', run({ vouchersWithoutFiles: undefined })],
+    ['the number could not be counted', run({ vouchersWithoutFiles: -1 })],
+  ])('cannot tell while %s: nothing to show, and a dismissal is kept', async (_label, kept) => {
+    enqueue(kept)
+    await expect(detect()).resolves.toEqual({ unsettled: 'voucher_files_missing' })
+    expect(findCalls('provider_consents', 'select')).toEqual([])
+  })
+
+  it('says a run that stopped waits for the reconnect, without a number, for any provider', async () => {
+    enqueue(run({ provider: 'bokio', complete: false, needsReconnect: true, unreachableSources: [], vouchersWithoutFiles: undefined }))
+    enqueue({ data: { id: 'consent-2' } })
+    enqueue({ data: { role: 'owner' } })
+    await expect(detect()).resolves.toMatchObject({
+      id: 'voucher_files_missing:consent-2',
+      messageKey: 'voucher_files_stopped',
+      messageParams: { provider: 'Bokio' },
+      actionHref: '/import?mode=migration',
+    })
+  })
+
+  it('stays quiet once the connection is removed', async () => {
+    enqueue(run())
+    enqueue({ data: null })
+    enqueue({ data: { role: 'owner' } })
+    await expect(detect()).resolves.toBeNull()
+  })
+
+  it.each(['viewer', 'invoicer', null])('is not shown to someone who may not reconnect (%s)', async (role) => {
+    enqueue(run())
+    enqueue({ data: { id: 'consent-1' } })
+    enqueue({ data: role ? { role } : null })
+    await expect(detect()).resolves.toBeNull()
+  })
+
+  it('soft-fails to null on a failed read', async () => {
+    enqueue({ data: null, error: { message: 'boom' } })
+    await expect(detect()).resolves.toBeNull()
   })
 })
 

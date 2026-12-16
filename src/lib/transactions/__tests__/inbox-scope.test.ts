@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   bankRowInSource,
   countInboxScope,
+  inboxRowsOnScreen,
   skattekontoInSource,
   type InboxScopeInput,
 } from '@/lib/transactions/inbox-scope'
@@ -150,5 +151,38 @@ describe('countInboxScope', () => {
       hiddenBySource: 0,
       outsidePeriod: 0,
     })
+  })
+})
+
+describe('inboxRowsOnScreen', () => {
+  // A backlog far larger than one step of the list, as a company that
+  // imported months of bank rows before booking any has.
+  const backlog = Array.from({ length: 3000 }, (_, i) => ({ data: { id: `r${i}` } }))
+
+  it('mounts only the first rows of a large backlog, in order', () => {
+    const onScreen = inboxRowsOnScreen(backlog, 100, null)
+    expect(onScreen).toHaveLength(100)
+    expect(onScreen[0].data.id).toBe('r0')
+    expect(onScreen[99].data.id).toBe('r99')
+  })
+
+  it('mounts every row when the view is within the step', () => {
+    expect(inboxRowsOnScreen(backlog.slice(0, 40), 100, null)).toHaveLength(40)
+  })
+
+  it('adds a linked row below the cut at the end, and nothing above it', () => {
+    const onScreen = inboxRowsOnScreen(backlog, 100, 'r2500')
+    expect(onScreen).toHaveLength(101)
+    expect(onScreen[100].data.id).toBe('r2500')
+  })
+
+  it('keeps a linked row inside the cut in its place, once', () => {
+    const onScreen = inboxRowsOnScreen(backlog, 100, 'r10')
+    expect(onScreen).toHaveLength(100)
+    expect(onScreen.filter((row) => row.data.id === 'r10')).toHaveLength(1)
+  })
+
+  it('ignores a link to a row the view does not hold', () => {
+    expect(inboxRowsOnScreen(backlog, 100, 'not-pending')).toHaveLength(100)
   })
 })

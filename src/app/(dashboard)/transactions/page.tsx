@@ -12,7 +12,6 @@ import { PAGE_BOTTOM_BAR_PROPS } from '@/components/ui/fab-clearance'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogVeil, useDashShellInert } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { ToastAction } from '@/components/ui/toast'
-import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -22,7 +21,7 @@ import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar
 import { CreateDrawer } from '@/components/ui/create-drawer'
 import { OpenOnParam } from '@/components/ui/open-on-param'
 import { useViewerLock } from '@/components/ui/viewer-lock'
-import { TH_CLASS, QUIET_LINK_CLASS, SortableTh } from '@/components/ui/dry-table'
+import { TH_CLASS, QUIET_LINK_CLASS, SHOW_MORE_STEP, ShowMoreFooter, SortableTh } from '@/components/ui/dry-table'
 import { AdjustmentsHorizontalIcon, CheckIcon, CreditCardIcon, SpinnerIcon } from '@/components/icons'
 import { useUiState } from '@/lib/hooks/use-ui-state'
 import { persistUiState } from '@/lib/ui-state/client'
@@ -44,6 +43,7 @@ import {
   type SkattekontoLedgerAccount,
 } from '@/lib/skatteverket/skattekonto-account'
 import { isOpenSkattekontoRow, skattekontoRowsInBooks } from '@/lib/skatteverket/skattekonto-open-rows'
+import { bookSkattekontoRows, splitSkattekontoBulk } from '@/lib/skatteverket/skattekonto-bulk-book'
 import { CategoryPopover } from '@/components/transactions/CategoryPopover'
 import { cashAccountKontoLabel, cashAccountLogoUrl } from '@/lib/cash-accounts/labels'
 import type { RowProposal } from '@/components/transactions/TransactionInboxCard'
@@ -60,7 +60,9 @@ import TransactionInboxCard from '@/components/transactions/TransactionInboxCard
 import TransactionHistoryList from '@/components/transactions/TransactionHistoryList'
 import InboxZeroState from '@/components/transactions/InboxZeroState'
 import SkattekontoInboxCard from '@/components/transactions/SkattekontoInboxCard'
+import SkattekontoBulkBookDialog from '@/components/skattekonto/SkattekontoBulkBookDialog'
 import { useSkattekontoLedgerProposalCount } from '@/components/skattekonto/use-ledger-proposal-count'
+import { useSkattekontoBulkOutcome } from '@/components/skattekonto/use-skattekonto-bulk-outcome'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import { mapWithConcurrency } from '@/lib/concurrency'
@@ -111,7 +113,6 @@ import {
   writeStoredViewMode,
 } from '@/components/transactions/view-mode-storage'
 import type {
-  SkattekontoBatchResult,
   SkattekontoBatchRowResult,
   SkattekontoTransactionWithSuggestion,
   StoredSkattekontoTransaction,
@@ -187,7 +188,7 @@ import { countUnderlagForJournalEntries } from '@/lib/core/documents/underlag-co
 import { withLivePointer } from '@/lib/transactions/is-booked'
 import { isWithinBounds, resolvePeriodBounds } from '@/lib/transactions/period-filter'
 import { bankRowMatchesSearch, readSearchPages, rowSearchQuery, skattekontoRowMatchesSearch } from '@/lib/transactions/row-search'
-import { bankRowInSource, countInboxScope, skattekontoInSource } from '@/lib/transactions/inbox-scope'
+import { bankRowInSource, countInboxScope, inboxRowsOnScreen, skattekontoInSource } from '@/lib/transactions/inbox-scope'
 
 // Every list fetch embeds the junction so a row split over several verifikat
 // (journal_entry_id NULL, #1553) renders as booked with its verifikat instead
@@ -286,23 +287,10 @@ const TemplatePicker = dynamic(
 // (DB-sourced), but this guard keeps the interpolated list UUID-only, matching
 // /api/documents/counts.
 
-// A skattekonto row qualifies for bulk booking when the outcome is fully
-// deterministic: a rule matched (booking_suggestion), it is not a likely
-// duplicate (match_suggestion), it is unbooked, and it has actually happened
-// (kommande rows have nothing to book yet).
-function isSkvBulkEligible(row: SkattekontoTransactionWithSuggestion): boolean {
-  return (
-    row.booking_suggestion != null &&
-    row.match_suggestion == null &&
-    !row.journal_entry_id &&
-    row.status !== 'upcoming'
-  )
-}
-
 /**
  * Every unbooked skattekonto row in the inbox can be selected: bulk Ignorera
  * applies to all of them, and bulk Bokför re-filters the selection through
- * isSkvBulkEligible at both the button and submit time. Before #2127 only
+ * splitSkattekontoBulk at both the button and submit time. Before #2127 only
  * rows with a deterministic suggestion got a checkbox, so a migration
  * backlog on the skattekonto (pre-first-fiscal-year rows, already-booked
  * history) could only be ignored one row at a time.
@@ -675,6 +663,7 @@ export default function TransactionsPage() {
   // /api/transactions/* and would 404 on skattekonto ids.
   const [skvBulkConfirmOpen, setSkvBulkConfirmOpen] = useState(false)
   const [skvBulkSubmitting, setSkvBulkSubmitting] = useState(false)
+  const { toastOutcome: toastSkvBulkOutcome } = useSkattekontoBulkOutcome()
   // True when an SKV connection exists but is dead (needs_reconsent, or
   // expired with no refresh left). Drives the reconnect banner: without it
   // a user whose token died sees an empty skattekonto and has no reason to
@@ -1119,6 +1108,17 @@ export default function TransactionsPage() {
     })
   }, [effectiveSourceFilter, exitingIds, periodBounds, searchTerm, skvOpeningDate, skvRows, txSort, uncategorizedTransactions])
 
+  // The list mounts its first SHOW_MORE_STEP rows and more on request, as the
+  // invoice lists do. It mounted every pending row, each a full card with its
+  // menus and suggestions, and a backlog of thousands of unbooked rows froze
+  // the tab. The view above stays whole: the counts, the badge and select-all
+  // still cover every pending row (BFL 5 kap: none may silently drop out).
+  const [inboxShown, setInboxShown] = useState(SHOW_MORE_STEP)
+  const inboxOnScreen = useMemo(
+    () => inboxRowsOnScreen(inboxItems, inboxShown, highlightId),
+    [highlightId, inboxItems, inboxShown],
+  )
+
   // Rows the bulkbar's "Markera alla" can select: the visible bank rows
   // (they feed the /api/transactions/* batch handlers) ...
   const selectableInboxIds = useMemo(
@@ -1154,8 +1154,20 @@ export default function TransactionsPage() {
   // Each selection holds only its own selectable rows of the current view:
   // a search, source, period or exit animation that hides a ticked row drops
   // it, so the bar never counts or acts on a row the user cannot see.
-  const bankSelection = useBulkSelection(selectableInboxIds)
-  const skvSelection = useBulkSelection(selectableSkvIds)
+  // Ranges walk the rows on screen in rendered order; select-all takes the
+  // whole view (useBulkSelection's rangeIds, as on the invoice lists).
+  const bankSelection = useBulkSelection(selectableInboxIds, {
+    rangeIds: inboxOnScreen.flatMap((item) =>
+      item.source === 'bank' && !exitingIds.has(item.data.id) ? [item.data.id] : [],
+    ),
+  })
+  const skvSelection = useBulkSelection(selectableSkvIds, {
+    rangeIds: inboxOnScreen.flatMap((item) =>
+      item.source === 'skatteverket' && isSkvSelectable(item.data) && !exitingIds.has(item.data.id)
+        ? [item.data.id]
+        : [],
+    ),
+  })
   const selectedIds = bankSelection.selectedIds
   const skvSelectedIds = skvSelection.selectedIds
 
@@ -1167,42 +1179,9 @@ export default function TransactionsPage() {
   // The subset of the selection that bulk Bokför can take: the button, the
   // confirmation summary and the submit all read this one list.
   const skvBookableSelectedRows = useMemo(
-    () => skvSelectedRows.filter(isSkvBulkEligible),
-    [skvSelectedRows],
+    () => splitSkattekontoBulk(skvSelectedRows, skvOpeningDate).bookable,
+    [skvOpeningDate, skvSelectedRows],
   )
-
-  // Bulk confirmation summary: selected rows grouped by their deterministic
-  // suggestion ("3 × Intäktsränta skattekonto → 8314") with per-group sums.
-  // Count-based on purpose: voucher numbers are assigned atomically at
-  // commit, so predicting them here would lie under concurrency.
-  const skvBulkGroups = useMemo(() => {
-    const groups = new Map<
-      string,
-      { label: string; account: string; count: number; sum: number }
-    >()
-    for (const row of skvBookableSelectedRows) {
-      const suggestion = row.booking_suggestion
-      if (!suggestion) continue
-      const label = suggestion.label ?? suggestion.account_name ?? row.transaktionstext
-      const key = `${suggestion.account}|${label}`
-      const group = groups.get(key) ?? {
-        label,
-        account: suggestion.account,
-        count: 0,
-        sum: 0,
-      }
-      group.count += 1
-      group.sum = roundOre(group.sum + Number(row.belopp_skatteverket))
-      groups.set(key, group)
-    }
-    return Array.from(groups.values())
-  }, [skvBookableSelectedRows])
-
-  const skvBulkTotal = useMemo(
-    () => roundOre(skvBulkGroups.reduce((sum, g) => sum + g.sum, 0)),
-    [skvBulkGroups],
-  )
-
 
   const PAGE_SIZE = 200
 
@@ -1901,8 +1880,8 @@ export default function TransactionsPage() {
   // failed one (the rows answered so far keep their suggestions). Every
   // answer is merged into what is there.
   const suggestionShownIds = useMemo(
-    () => inboxItems.flatMap((item) => (item.source === 'bank' && !exitingIds.has(item.data.id) ? [item.data.id] : [])),
-    [exitingIds, inboxItems],
+    () => inboxOnScreen.flatMap((item) => (item.source === 'bank' && !exitingIds.has(item.data.id) ? [item.data.id] : [])),
+    [exitingIds, inboxOnScreen],
   )
   const suggestionBatchKey = useMemo(
     () => nextSuggestionBatch(suggestionShownIds, suggestionsAsked, suggestionReach).join(','),
@@ -3745,36 +3724,9 @@ export default function TransactionsPage() {
     setSkvBulkSubmitting(true)
     setBatchProgress({ done: 0, total: ids.length })
 
-    const results: SkattekontoBatchRowResult[] = []
-    const CHUNK = 25
+    let results: SkattekontoBatchRowResult[] = []
     try {
-      for (let i = 0; i < ids.length; i += CHUNK) {
-        const chunk = ids.slice(i, i + CHUNK)
-        try {
-          const res = await fetch(
-            '/api/extensions/ext/skatteverket/skattekonto/transaktioner/bokfor-batch',
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ ids: chunk }),
-            },
-          )
-          const json = await res.json()
-          if (res.ok) {
-            results.push(...(json.data as SkattekontoBatchResult).results)
-          } else {
-            const message = getErrorMessage(json, { statusCode: res.status })
-            for (const id of chunk) {
-              results.push({ id, ok: false, error_code: 'UNKNOWN', error_message: message })
-            }
-          }
-        } catch {
-          for (const id of chunk) {
-            results.push({ id, ok: false, error_code: 'UNKNOWN' })
-          }
-        }
-        setBatchProgress({ done: Math.min(i + CHUNK, ids.length), total: ids.length })
-      }
+      results = await bookSkattekontoRows(ids, (done) => setBatchProgress({ done, total: ids.length }))
     } finally {
       setBatchProgress(null)
       setSkvBulkSubmitting(false)
@@ -3806,46 +3758,7 @@ export default function TransactionsPage() {
       }, 350)
     }
     skvSelection.clear()
-
-    const succeeded = results.filter((r) => r.ok).length
-    const failures = results.filter((r) => !r.ok)
-    if (failures.length === 0) {
-      toast({
-        title: t('skv_bulk_done_title'),
-        description: t('skv_bulk_done_description', { count: succeeded }),
-      })
-    } else {
-      const codeCounts = new Map<string, number>()
-      for (const f of failures) {
-        const code = f.error_code ?? 'UNKNOWN'
-        codeCounts.set(code, (codeCounts.get(code) ?? 0) + 1)
-      }
-      const codeLabel = (code: string) =>
-        code === 'PERIOD_LOCKED'
-          ? t('skv_err_period_locked')
-          : code === 'NO_COUNTER_ACCOUNT'
-            ? t('skv_err_no_counter_account')
-            : code === 'ALREADY_BOOKED'
-              ? t('skv_err_already_booked')
-              : code === 'NOT_SETTLED'
-                ? t('skv_err_not_settled')
-                : code === 'COMMIT_FAILED'
-                  ? t('skv_err_commit_failed')
-                  : code === 'LEDGER_TWIN_EXISTS'
-                    ? t('skv_err_ledger_twin')
-                    : code === 'LEDGER_COVER_EXISTS'
-                      ? t('skv_err_ledger_cover')
-                      : code === 'LEDGER_DIRECT_EXISTS'
-                        ? t('skv_err_ledger_direct')
-                        : t('skv_err_other')
-      const parts = [t('skv_bulk_partial_ok', { count: succeeded })]
-      for (const [code, n] of codeCounts) parts.push(`${n} ${codeLabel(code)}`)
-      toast({
-        title: t('skv_bulk_partial_title'),
-        description: parts.join(', '),
-        variant: 'destructive',
-      })
-    }
+    toastSkvBulkOutcome(results)
   }
 
   function handleSkvMatched() {
@@ -4105,9 +4018,7 @@ export default function TransactionsPage() {
     // ignore stays allowed (a migrated backlog is exactly such rows, already
     // in the imported books), but the dialog says how many of them there
     // are so the choice is informed, not accidental.
-    const skvLikelyBusiness = skvIgnorable.filter(
-      (r) => r.booking_suggestion != null && r.match_suggestion == null,
-    ).length
+    const skvLikelyBusiness = skvBookableSelectedRows.length
     const body =
       bankIds.length > 0 && skvIds.length > 0
         ? t('batch_ignore_confirm_body_mixed')
@@ -5096,7 +5007,7 @@ export default function TransactionsPage() {
                 {/* data-ph-mask: session replay masks every text node under it in one
                     lookup instead of walking up from each cell. */}
                 <tbody className="stagger-enter" data-ph-mask="">
-                  {inboxItems.map(item =>
+                  {inboxOnScreen.map(item =>
                     item.source === 'bank' ? (
                       <TransactionInboxCard
                         key={`bank-${item.data.id}`}
@@ -5161,6 +5072,11 @@ export default function TransactionsPage() {
                 </tbody>
               </table>
             </div>
+            <ShowMoreFooter
+              shown={inboxShown}
+              total={inboxItems.length}
+              onMore={() => setInboxShown((count) => count + SHOW_MORE_STEP)}
+            />
           </div>
         )
       ) : (
@@ -5586,47 +5502,13 @@ export default function TransactionsPage() {
         />
       )}
 
-      {/* SKV bulk booking: one summary confirmation for the whole selection,
-          grouped by deterministic suggestion. Count-based: voucher numbers
-          are assigned atomically at commit. */}
       {skvBulkConfirmOpen && (
-        <ConfirmationDialog
-          open
-          onOpenChange={setSkvBulkConfirmOpen}
-          title={t('skv_bulk_title', { count: skvBookableSelectedRows.length })}
+        <SkattekontoBulkBookDialog
+          rows={skvBookableSelectedRows}
           isSubmitting={skvBulkSubmitting}
-          confirmLabel={t('skv_bulk_confirm')}
-          warningText={t('skv_bulk_warning', { count: skvBookableSelectedRows.length })}
+          onOpenChange={setSkvBulkConfirmOpen}
           onConfirm={handleSkvBulkConfirm}
-        >
-          <div className="space-y-2 py-2 text-sm">
-            {skvBulkGroups.map((group) => (
-              <div
-                key={`${group.account}|${group.label}`}
-                className="flex items-baseline justify-between gap-4"
-              >
-                <span className="min-w-0 truncate">
-                  {t('skv_bulk_group', {
-                    count: group.count,
-                    label: group.label,
-                    account: group.account,
-                  })}
-                </span>
-                <span className={cn('shrink-0 tabular-nums', group.sum > 0 && 'text-success')}>
-                  {group.sum > 0 ? '+' : ''}
-                  {formatCurrency(group.sum)}
-                </span>
-              </div>
-            ))}
-            <div className="flex items-baseline justify-between gap-4 border-t-hairline pt-2 font-medium">
-              <span>{t('skv_bulk_total', { count: skvBookableSelectedRows.length })}</span>
-              <span className="tabular-nums">
-                {skvBulkTotal > 0 ? '+' : ''}
-                {formatCurrency(skvBulkTotal)}
-              </span>
-            </div>
-          </div>
-        </ConfirmationDialog>
+        />
       )}
 
       {/* Prong B: match-against-supplier-invoice suggestion */}

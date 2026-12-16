@@ -107,6 +107,44 @@ describe('routeClassifiedDocument', () => {
     expect(findCall('invoice_inbox_items', 'insert')).toBeDefined()
   })
 
+  // An imported or sent invoice's archived copy is held by its delivery and filed on the invoice. The model can type
+  // the company's own invoice as a supplier invoice or a credit note: queueing it put the company's sales in Underlag
+  // as purchases to book.
+  describe('the archived copy of an invoice the company issued', () => {
+    const ownCopy = { ...doc, extracted_data: null, upload_source: 'api', file_name: 'Faktura 746.pdf', created_at: new Date().toISOString() }
+
+    it.each(['supplier_invoice', 'credit_note', 'receipt'])('files nothing when the model typed it as %s', async (docType) => {
+      enqueue({ data: ownCopy })
+      enqueue({ data: [] })
+      enqueue({ data: [] }) // no open employee expense report holds it
+      enqueue({ data: [{ id: 'delivery-1' }] }) // the invoice's delivery holds it
+      expect(await classified(docType, 'admitted', 'model')).toBe('left')
+      expect(findCall('invoice_inbox_items', 'insert')).toBeUndefined()
+      expect(findCalls('invoice_deliveries', 'eq')).toEqual([
+        ['company_id', 'co-1'],
+        ['document_attachment_id', 'doc-1'],
+      ])
+    })
+
+    it('queues it when a person types it in Dokument', async () => {
+      enqueue({ data: ownCopy })
+      enqueue({ data: [] })
+      enqueue({ data: [] }) // no open employee expense report holds it
+      enqueue({})
+      expect(await retypedByPerson('supplier_invoice')).toBe('queued')
+      expect(findCall('invoice_deliveries', 'select')).toBeUndefined()
+    })
+
+    it('does not queue when whether a delivery holds it cannot be read', async () => {
+      enqueue({ data: ownCopy })
+      enqueue({ data: [] })
+      enqueue({ data: [] }) // no open employee expense report holds it
+      enqueue({ error: { code: '57014', message: 'statement timeout' } })
+      await expect(classified('supplier_invoice')).rejects.toMatchObject({ code: '57014' })
+      expect(findCall('invoice_inbox_items', 'insert')).toBeUndefined()
+    })
+  })
+
   it('queues a loose upload whose reading was skipped for any other reason', async () => {
     enqueue({ data: { ...doc, extracted_data: null, extraction_model: 'skipped:opted_out', created_at: new Date().toISOString() } })
     enqueue({ data: [] })
@@ -232,6 +270,7 @@ describe('routeClassifiedDocument', () => {
     enqueue({ data: { ...doc, extracted_data: null } })
     enqueue({ data: [] })
     enqueue({ data: [] }) // no open employee expense report holds it
+    enqueue({ data: [] }) // no invoice delivery holds it
     enqueue({}) // the insert
     enqueue({ data: { extracted_data: { supplier: { name: 'Elgiganten' } } } }) // the look after filing
     enqueue({ data: [{ id: 'item-new' }] }) // the item it just filed, still unread
@@ -258,8 +297,9 @@ describe('routeClassifiedDocument', () => {
   it('queues even when the look after filing fails', async () => {
     enqueue({ data: { ...doc, extracted_data: null } })
     enqueue({ data: [] })
-    enqueue({})
-    enqueue({ data: { extracted_data: { supplier: { name: 'Elgiganten' } } } })
+    enqueue({ data: [] }) // no open employee expense report holds it
+    enqueue({ data: [] }) // no invoice delivery holds it
+    enqueue({}) // the insert
     enqueue({ error: { message: 'boom' } })
     expect(await classified('receipt')).toBe('queued')
   })

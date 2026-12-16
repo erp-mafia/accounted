@@ -270,6 +270,49 @@ describe('gnubok_get_salary_run: personnummer contract', () => {
   })
 })
 
+describe('gnubok_get_salary_run: personnel category', () => {
+  // salary_run_employees.personnel_category is the booking's stamp: until the
+  // run books, the column holds its default, 'tjansteman'.
+  const row = (stamped: string, onCard: string) => ({
+    id: 'sre-1',
+    salary_run_id: 'run-1',
+    employee_id: 'emp-1',
+    personnel_category: stamped,
+    employee: { first_name: 'Anna', last_name: 'Andersson', personnummer: SAMPLE_PERSONNUMMER, personnel_category: onCard },
+  })
+
+  it.each(['draft', 'review', 'approved', 'paid'])(
+    'a %s run shows the category on the employee card, which its booking will use',
+    async (status) => {
+      const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'run-1', status } })
+      enqueue({ data: [row('tjansteman', 'arbetare')] })
+
+      const result = (await getSalaryRun.execute(
+        { salary_run_id: 'run-1' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' },
+      )) as { employees: Array<{ personnel_category: string }> }
+
+      expect(result.employees[0].personnel_category).toBe('arbetare')
+      expect(String(findCall('salary_run_employees', 'select')?.[0])).toMatch(/employee:employees\([^)]*personnel_category/)
+    },
+  )
+
+  it.each(['booked', 'corrected'])(
+    'a %s run shows the category its verifikat was posted with, whatever the card says now',
+    async (status) => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'run-1', status } })
+      enqueue({ data: [row('arbetare', 'tjansteman')] })
+
+      const result = (await getSalaryRun.execute(
+        { salary_run_id: 'run-1' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' },
+      )) as { employees: Array<{ personnel_category: string }> }
+
+      expect(result.employees[0].personnel_category).toBe('arbetare')
+    },
+  )
+})
+
 describe('gnubok_get_salary_run: effective figures', () => {
   it('adds per-employee `effective` and run `effective_totals` with the overrides applied', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()

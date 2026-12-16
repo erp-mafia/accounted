@@ -13,16 +13,15 @@ import { useCompanySettings } from '@/components/settings/useSettings'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { buildVoucherSeriesOptions, formatVoucher, resolveDefaultSeriesForSource } from '@/lib/bookkeeping/voucher-series-resolver'
 import { stageSkvManualPrefill } from '@/lib/skatteverket/manual-verifikat-prefill'
+import { payoutCreditAccounts } from '@/lib/skatteverket/rot-rut-payout-accounts'
 import { readSkattekontoTwinProbe } from '@/lib/skatteverket/skattekonto-twin-probe'
 import type { SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 import { SkattekontoLinkProposalsDialog } from './SkattekontoLinkProposalsDialog'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
-import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import type {
   SkattekontoBatchResult,
   SkattekontoBatchRowResult,
-  SkattekontoBookingSuggestion,
   SkattekontoLedgerCoverInfo,
   SkattekontoLedgerTwin,
   SkattekontoTransactionWithSuggestion,
@@ -79,23 +78,6 @@ const TWIN_PROBE_TIMEOUT_MS = 8000
  * The server refusal stays the guard; the probe only stops the dialog from
  * offering a booking it would refuse.
  */
-
-/** The receivable a rot/rut payout clears (1513 in the SE pack). */
-const ROT_RUT_RECEIVABLE = resolveAccountRole(PINNED_JURISDICTION, 'rot_rut_receivable')
-
-/**
- * The accounts a rot/rut set-off booked as its begäran's payout credits
- * (buildRotRutPayoutLines): 1513 for any part already on it, then the
- * share's revenue and moms.
- */
-function payoutCreditAccounts(leg: NonNullable<SkattekontoBookingSuggestion['rot_rut_payout']>['leg']): string[] {
-  const recognised = leg.recognition?.amount ?? 0
-  const accounts = roundOre(leg.amount - recognised) > 0 ? [ROT_RUT_RECEIVABLE] : []
-  for (const line of leg.recognition?.lines ?? []) {
-    if (!accounts.includes(line.account_number)) accounts.push(line.account_number)
-  }
-  return accounts
-}
 
 export default function SkattekontoBookDialog({
   row,

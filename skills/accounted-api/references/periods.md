@@ -6482,6 +6482,7 @@ Fetches the momsdeklaration for one period as Skatteverket has it on file: `subm
 - This is a live Skatteverket read: it fails with SKATTEVERKET_NOT_CONNECTED (401) when the company has neither a member's BankID connection (made under Installningar) nor a verified ombud grant, and the response reflects SKV's state, not the books. Personal BankID sessions expire after ~1 hour by design, so an expired connection is normal: ask the user to reconnect; only a person can, so do not retry until they confirm.
 - submitted=null and decided=null with HTTP 200 means "nothing on file for the period": it is not an error.
 - A submitted declaration can lack a beslut for days: poll decided separately rather than assuming both appear together.
+- decided_read=unavailable (only with state=both, and only when submitted holds a filing) means Skatteverket answered the filing but not the beslut: decided is null because it is unknown, not because the period is undecided. Read it again with state=decided.
 - submitted lists every filing of the period, so a corrected period has more than one: the latest is the one with the newest inlamnadTidpunkt, and a correction counts as filed only once its own kvittensnummer appears.
 - redovisningsperiod is SKV's YYYYMM format (the period's LAST month): quarterly period 1 is 03, not 01.
 
@@ -6496,7 +6497,13 @@ Fetches the momsdeklaration for one period as Skatteverket has it on file: `subm
 Response `200`:
 ```ts
 {
-  data: { redovisare: string, redovisningsperiod: string, submitted?: unknown, decided?: unknown },
+  data: {
+    redovisare: string,
+    redovisningsperiod: string,
+    submitted?: unknown,
+    decided?: unknown,
+    decided_read?: "unavailable"
+  },
   meta: {
     request_id: string,
     api_version: string,

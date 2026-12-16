@@ -37,7 +37,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
-import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
+import { checkBookingPeriod } from '@/lib/bookkeeping/booking-period'
 import { creditBooksOriginalFirst } from '@/lib/bookkeeping/booking-mode'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { scheduleCollectionForwardDrain } from '@/lib/collections/forward-hook'
@@ -993,7 +993,7 @@ async function creditPeriodRefusal(
   companyId: string,
   date: string,
 ): Promise<CreditRefusal | null> {
-  const verdict = await checkPeriodLock(supabase, companyId, date)
+  const verdict = await checkBookingPeriod(supabase, companyId, date)
   if (verdict.reason === 'no_fiscal_period') {
     const { errorCode, details, messageSv, messageEn } = noFiscalYearRefusal(date, CREDIT_NOTE_DATE)
     return { code: errorCode, details, messageSv, messageEn }

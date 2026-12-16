@@ -335,7 +335,7 @@ describe('POST /bankid/link', () => {
   it('refuses to link twice off one identification', async () => {
     mockAuthenticated()
     const { admin, client } = mockServiceClient(
-      [{ data: null }], // pnr not linked to anyone yet
+      [{ data: null }, { data: null }], // pnr not linked to anyone yet, nor the account to another BankID
       {},
       { error: { code: '23505', message: 'duplicate key' } }, // another tab claimed it first
     )
@@ -350,7 +350,7 @@ describe('POST /bankid/link', () => {
     expect(status).toBe(400)
     // The identity insert never ran, so nothing was bound twice.
     const inserts = vi.mocked(client.from).mock.calls.filter((c) => c[0] === 'bankid_identities')
-    expect(inserts).toHaveLength(1) // the pnr lookup only
+    expect(inserts).toHaveLength(2) // the two lookups only
     expect(admin.updateUserById).not.toHaveBeenCalled()
   })
 
@@ -383,6 +383,7 @@ describe('POST /bankid/link', () => {
     const { admin } = mockServiceClient(
       [
         { data: null }, // pnr lookup: not linked anywhere
+        { data: null }, // the account has no other BankID
         { error: null }, // bankid_identities insert OK
       ],
       { has_password: true }
@@ -416,6 +417,7 @@ describe('POST /bankid/link', () => {
     const { admin } = mockServiceClient(
       [
         { data: null }, // pnr lookup → not linked anywhere
+        { data: null }, // the account has no other BankID
         { error: null }, // bankid_identities insert OK
       ],
       { has_password: true }

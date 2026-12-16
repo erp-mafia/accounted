@@ -36,6 +36,8 @@ import {
 } from '@/lib/expenses/friskvard-allowance'
 import { readFriskvardAllowance } from '@/lib/expenses/friskvard-allowance-read'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
+import { checkBookingPeriod } from '@/lib/bookkeeping/booking-period'
+import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
 import { decodeDefaultCursor, encodeDefaultCursor } from '@/lib/api/v1/pagination'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import { bankRowRefusalCode, decideBankRowRebooking, type GatedBankRow } from '@/lib/transactions/is-booked'
@@ -376,6 +378,7 @@ export async function createExpenseClaim(
         },
         plan.amountSek,
       )
+      const opensYear = plan.fiscalPeriodId ? null : await fiscalYearToOpen(supabase, companyId, input.expense_date)
       return {
         ok: true,
         dryRun: true,
@@ -385,7 +388,9 @@ export async function createExpenseClaim(
           expense_account: input.expense_account,
           liability_account: plan.liabilityAccount,
           expense_date: input.expense_date,
-          fiscal_period_id: plan.fiscalPeriodId,
+          // Null for the räkenskapsår the registration opens, which has no id yet.
+          fiscal_period_id: plan.fiscalPeriodId || null,
+          ...(opensYear ? { opens_fiscal_year: opensYear } : {}),
           amount_sek: plan.amountSek,
           vat_sek: plan.vatSek,
           currency: input.currency,
@@ -673,7 +678,7 @@ async function previewPayout(
     }
   }
 
-  const verdict = await checkPeriodLock(supabase, companyId, input.payout_date)
+  const verdict = await checkBookingPeriod(supabase, companyId, input.payout_date)
   if (verdict.reason === 'no_fiscal_period') return { ok: false, code: 'EXPENSE_PAYOUT_NO_FISCAL_PERIOD' }
   if (verdict.locked) {
     return {
@@ -710,6 +715,7 @@ async function previewPayout(
       total_sek: total,
       payout_date: input.payout_date,
       fiscal_period_id: verdict.fiscal_period_id ?? null,
+      ...(verdict.opens_fiscal_year ? { opens_fiscal_year: verdict.opens_fiscal_year } : {}),
       ...(transaction ? { transaction_id: transaction.transaction_id } : {}),
       verifikat: {
         description,

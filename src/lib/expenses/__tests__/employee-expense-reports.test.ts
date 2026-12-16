@@ -52,6 +52,20 @@ vi.mock('@/lib/core/documents/document-service', () => ({
 vi.mock('@/lib/expenses/employee-receipt-rate-limit', () => ({
   checkEmployeeReceiptRateLimit: vi.fn(async () => ({ ok: true })),
 }))
+// Who is booking, and the mark a one press books under (withoutReview).
+const actorMock = vi.hoisted(() => ({ getActor: vi.fn(), runWithActor: vi.fn() }))
+vi.mock('@/lib/bookkeeping/actor-context', async (load) => ({
+  ...(await load<typeof import('@/lib/bookkeeping/actor-context')>()),
+  getActor: () => actorMock.getActor(),
+}))
+vi.mock('@/lib/bookkeeping/actor-context-node', () => ({
+  runWithActor: (actor: unknown, fn: () => Promise<unknown>) => actorMock.runWithActor(actor, fn),
+}))
+// How each claim is being paid (lib/salary/expense-claim-payout-state.ts has its own tests).
+const payoutStateMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/salary/expense-claim-payout-state', () => ({
+  withExpenseClaimPayoutState: (...args: unknown[]) => payoutStateMock(...args),
+}))
 vi.mock('@/lib/expenses/expense-claim-actions', () => ({
   createExpenseClaim: vi.fn(),
 }))
@@ -86,7 +100,7 @@ const storedRow = {
 }
 /** As the module answers it: the receipt has been read, so nothing more is on its way. */
 const { read_at: _readAt, ...readRow } = storedRow
-const row = { ...readRow, amount_sek: 349.5, stated_amount_sek: null, merchant: null, receipt_kind: null, reading_pending: false, question: null, claim: null }
+const row = { ...readRow, decision_reason: null, amount_sek: 349.5, stated_amount_sek: null, merchant: null, receipt_kind: null, reading_pending: false, question: null, claim: null }
 
 const pdf = (bytes = 1024) => ({ name: 'kvitto.pdf', type: 'application/pdf', buffer: new ArrayBuffer(bytes) })
 const photo = (bytes = 1024) => ({ name: 'IMG_0001.jpg', type: 'image/jpeg', buffer: new ArrayBuffer(bytes) })
@@ -561,6 +575,13 @@ describe('employeeExpenseDecisionNotice', () => {
   }
   const notice = () => employeeExpenseDecisionNotice(client, COMPANY_ID, REPORT_ID)
 
+  it("tells apart a plain rejection and a receipt the company's own card paid", async () => {
+    read({ ...decided, status: 'rejected', decision_reason: 'company_card', expense_claim_id: null })
+    expect(await notice()).toMatchObject({ decision: 'company_card', what: 'Taxi Stockholm', amount: 445 })
+    read({ ...decided, status: 'rejected', decision_reason: null, expense_claim_id: null })
+    expect(await notice()).toMatchObject({ decision: 'rejected' })
+  })
+
   it('tells an approval to the address of the employee\'s own login, with the amount that was registered', async () => {
     read(decided)
     expect(await notice()).toEqual({
@@ -691,6 +712,13 @@ describe('answerEmployeeExpenseReport', () => {
 })
 
 describe('listOwnEmployeeExpenseReports', () => {
+  /** Nothing scheduled for any claim, unless a test says otherwise. */
+  const unscheduled = (claims: Array<Record<string, unknown>>): Array<Record<string, unknown>> =>
+    claims.map((claim) => ({ ...claim, awaits_payout: claim.status === 'registered', salary_run: null, bank_payment: null }))
+  beforeEach(() => {
+    payoutStateMock.mockReset().mockImplementation(async (_client: unknown, _companyId: string, claims: Array<Record<string, unknown>>) => unscheduled(claims))
+  })
+
   it('reads only what this person reported for this employee and company', async () => {
     mock.enqueue({ data: [{ ...storedRow, expense_claim_id: null }] })
     const result = await listOwnEmployeeExpenseReports(client, employment, USER_ID)
@@ -715,21 +743,69 @@ describe('listOwnEmployeeExpenseReports', () => {
     })
     mock.enqueue({
       data: [
-        { id: CLAIM_ID, amount_sek: '340.00', expense_date: '2026-12-06', status: 'paid' },
-        { id: SECOND_CLAIM, amount_sek: '349.50', expense_date: '2026-12-07', status: 'registered' },
+        { id: CLAIM_ID, amount_sek: '340.00', expense_date: '2026-12-06', status: 'paid', payout_batch_id: null },
+        { id: SECOND_CLAIM, amount_sek: '349.50', expense_date: '2026-12-07', status: 'registered', payout_batch_id: null },
       ],
     })
     const result = await listOwnEmployeeExpenseReports(client, employment, USER_ID)
     expect(result.ok && result.data.map((r) => [r.id, r.claim])).toEqual([
       // The approver corrected the amount against the receipt: the claim's is what was registered.
-      ['r-paid', { amount_sek: 340, expense_date: '2026-12-06', paid: true }],
-      ['r-owed', { amount_sek: 349.5, expense_date: '2026-12-07', paid: false }],
+      ['r-paid', { amount_sek: 340, expense_date: '2026-12-06', paid: true, paid_date: null, planned: null }],
+      ['r-owed', { amount_sek: 349.5, expense_date: '2026-12-07', paid: false, paid_date: null, planned: null }],
       ['r-waiting', null],
     ])
     expect(mock.findCalls('expense_claims', 'eq')).toEqual([['company_id', COMPANY_ID]])
     expect(mock.findCall('expense_claims', 'in')).toEqual(['id', [CLAIM_ID, SECOND_CLAIM]])
     // Neither the claim's id nor the receipt's leaves with the list.
     expect(result.ok && Object.keys(result.data[0])).not.toContain('expense_claim_id')
+  })
+
+  it('says when a claim was paid, and how and when one that is not paid yet is scheduled', async () => {
+    const ON_PAYSLIP = '99999999-9999-4999-8999-999999999991'
+    const IN_BANK = '99999999-9999-4999-8999-999999999992'
+    const BATCH_ID = '88888888-8888-4888-8888-888888888888'
+    mock.enqueue({
+      data: [
+        { ...storedRow, id: 'r-paid', status: 'approved', expense_claim_id: CLAIM_ID },
+        { ...storedRow, id: 'r-salary', status: 'approved', expense_claim_id: ON_PAYSLIP },
+        { ...storedRow, id: 'r-bank', status: 'approved', expense_claim_id: IN_BANK },
+      ],
+    })
+    mock.enqueue({
+      data: [
+        { id: CLAIM_ID, amount_sek: '340.00', expense_date: '2026-12-06', status: 'paid', payout_batch_id: BATCH_ID },
+        { id: ON_PAYSLIP, amount_sek: '100.00', expense_date: '2026-12-07', status: 'registered', payout_batch_id: null },
+        { id: IN_BANK, amount_sek: '200.00', expense_date: '2026-12-08', status: 'registered', payout_batch_id: null },
+      ],
+    })
+    mock.enqueue({ data: [{ id: BATCH_ID, payout_date: '2026-12-10' }] })
+    payoutStateMock.mockImplementation(async (_client: unknown, _companyId: string, claims: Array<Record<string, unknown>>) =>
+      unscheduled(claims).map((claim) =>
+        claim.id === ON_PAYSLIP
+          ? { ...claim, awaits_payout: false, salary_run: { salary_run_id: 'run-1', status: 'draft', period_year: 2026, period_month: 12, payment_date: '2026-12-23' } }
+          : claim.id === IN_BANK
+            ? { ...claim, awaits_payout: false, bank_payment: { payment_order_id: 'po-1', status: 'draft', requested_execution_date: '2026-12-16', matched_transaction_id: null, claim_ids: [IN_BANK] } }
+            : claim,
+      ),
+    )
+    const result = await listOwnEmployeeExpenseReports(client, employment, USER_ID)
+    expect(result.ok && result.data.map((r) => [r.id, r.claim?.paid, r.claim?.paid_date, r.claim?.planned])).toEqual([
+      ['r-paid', true, '2026-12-10', null],
+      ['r-salary', false, null, { with: 'salary', date: '2026-12-23' }],
+      ['r-bank', false, null, { with: 'bank', date: '2026-12-16' }],
+    ])
+    // Asked for this company, on the same client; the batch is the company's own.
+    expect(payoutStateMock.mock.calls[0][1]).toBe(COMPANY_ID)
+    expect(mock.findCalls('expense_payout_batches', 'eq')).toEqual([['company_id', COMPANY_ID]])
+    expect(mock.findCall('expense_payout_batches', 'in')).toEqual(['id', [BATCH_ID]])
+  })
+
+  it('still lists the reports when how the claims are paid cannot be read: no day is shown', async () => {
+    mock.enqueue({ data: [{ ...storedRow, id: 'r-owed', status: 'approved', expense_claim_id: CLAIM_ID }] })
+    mock.enqueue({ data: [{ id: CLAIM_ID, amount_sek: '340.00', expense_date: '2026-12-06', status: 'registered', payout_batch_id: null }] })
+    payoutStateMock.mockRejectedValueOnce(new Error('boom'))
+    const result = await listOwnEmployeeExpenseReports(client, employment, USER_ID)
+    expect(result.ok && result.data[0].claim).toEqual({ amount_sek: 340, expense_date: '2026-12-06', paid: false, paid_date: null, planned: null })
   })
 
   it('a failed read answers INTERNAL_ERROR', async () => {
@@ -1130,6 +1206,40 @@ describe('decideEmployeeExpenseReport', () => {
     expect(createExpenseClaim).not.toHaveBeenCalled()
   })
 
+  it("says the company's own card paid through the same locked decision, as a reject with its reason, and registers nothing", async () => {
+    service.enqueue({ data: { ...claimed, status: 'rejected', decision_reason: 'company_card' } })
+    const result = await decide({ decision: 'company_card', note: ' Tack! ' })
+    expect(result).toEqual({
+      ok: true,
+      data: { id: REPORT_ID, status: 'rejected', decision_reason: 'company_card', expense_claim_id: null, decided_now: true },
+    })
+    expect(service.supabase.rpc).toHaveBeenCalledTimes(1)
+    expect(service.supabase.rpc).toHaveBeenCalledWith(...step('company_card', { p_note: 'Tack!' }))
+    expect(createExpenseClaim).not.toHaveBeenCalled()
+  })
+
+  it('answers a report that was decided meanwhile, or has no receipt, with the refusal of the decision', async () => {
+    for (const code of ['EMPLOYEE_EXPENSE_REPORT_RECEIPT_MISSING', 'EMPLOYEE_EXPENSE_REPORT_OWN']) {
+      service.enqueue(refusedBy(code))
+      expect(await decide({ decision: 'company_card' })).toEqual({ ok: false, code })
+    }
+    // Rejected or approved by a colleague, or not readable: the refusal stands.
+    for (const read of [{ data: { decision_reason: null } }, { data: null, error: { message: 'boom' } }]) {
+      service.enqueue(refusedBy('EMPLOYEE_EXPENSE_REPORT_DECIDED'))
+      mock.enqueue(read)
+      expect(await decide({ decision: 'company_card' })).toEqual({ ok: false, code: 'EMPLOYEE_EXPENSE_REPORT_DECIDED' })
+    }
+  })
+
+  it('answers the company card said again as it stands, without the mark of having decided', async () => {
+    service.enqueue(refusedBy('EMPLOYEE_EXPENSE_REPORT_DECIDED'))
+    mock.enqueue({ data: { decision_reason: 'company_card' } })
+    expect(await decide({ decision: 'company_card' })).toEqual({
+      ok: true,
+      data: { id: REPORT_ID, status: 'rejected', decision_reason: 'company_card', expense_claim_id: null },
+    })
+  })
+
   it('answers a reject of a report that is being approved with its own refusal', async () => {
     service.enqueue(refusedBy('EMPLOYEE_EXPENSE_REPORT_BEING_APPROVED'))
     expect(await decide({ decision: 'reject' })).toEqual({ ok: false, code: 'EMPLOYEE_EXPENSE_REPORT_BEING_APPROVED' })
@@ -1250,6 +1360,59 @@ describe('decideEmployeeExpenseReport', () => {
     expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
     // Never approved after a refusal.
     expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
+  })
+
+  describe('one press on a proposed booking (review_shown false)', () => {
+    const actor = { type: 'user', id: EMPLOYER_ID }
+    beforeEach(() => {
+      actorMock.getActor.mockReset().mockReturnValue(actor)
+      actorMock.runWithActor.mockReset().mockImplementation((_actor: unknown, fn: () => Promise<unknown>) => fn())
+    })
+
+    it('registers the claim as a booking nobody reviewed, with the same input as the form', async () => {
+      reads()
+      service.enqueue({ data: claimed })
+      registered()
+      service.enqueue({ data: approvedRow })
+      expect(await decide({ ...approval, review_shown: false })).toEqual(approved)
+      expect(actorMock.runWithActor).toHaveBeenCalledTimes(1)
+      expect(actorMock.runWithActor.mock.calls[0][0]).toEqual({ ...actor, withoutReview: true })
+      // The mark is the approval's: the claim's own input never carries it.
+      expect(vi.mocked(createExpenseClaim).mock.calls[0][1]).not.toHaveProperty('review_shown')
+      expect(vi.mocked(createExpenseClaim).mock.calls[0][1]).toMatchObject({ amount: 340, vat_amount: 19.25, expense_account: '5800' })
+    })
+
+    it('an approval made in the form is registered as the person reviewing it', async () => {
+      for (const reviewShown of [undefined, true]) {
+        reads()
+        service.enqueue({ data: claimed })
+        registered()
+        service.enqueue({ data: approvedRow })
+        expect(await decide({ ...approval, review_shown: reviewShown })).toEqual(approved)
+      }
+      expect(actorMock.runWithActor).not.toHaveBeenCalled()
+    })
+
+    it('a booking review rule that stops the one press releases the report and answers its own refusal', async () => {
+      reads()
+      service.enqueue({ data: claimed })
+      vi.mocked(createExpenseClaim).mockResolvedValueOnce({ ok: false, code: 'BOOKING_REVIEW_REQUIRED' })
+      service.enqueue({ data: { ...claimed, status: 'pending' } })
+      expect(await decide({ ...approval, review_shown: false })).toEqual({ ok: false, code: 'BOOKING_REVIEW_REQUIRED' })
+      // Claimed, then released: the report waits again, for the form.
+      expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
+      expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
+    })
+
+    it('registers plainly where no actor is bound (a door without one)', async () => {
+      actorMock.getActor.mockReturnValue(undefined)
+      reads()
+      service.enqueue({ data: claimed })
+      registered()
+      service.enqueue({ data: approvedRow })
+      expect(await decide({ ...approval, review_shown: false })).toEqual(approved)
+      expect(actorMock.runWithActor).not.toHaveBeenCalled()
+    })
   })
 
   it('a registration whose answer was lost approves the report: the database releases none that a registered claim names', async () => {

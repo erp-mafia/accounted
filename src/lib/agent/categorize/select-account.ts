@@ -9,6 +9,7 @@ import {
 import { getTemplateById } from '@/lib/bookkeeping/booking-templates'
 import { vatTreatmentForRegistration } from '@/lib/bookkeeping/vat-registration'
 import type { ReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
+import { ENTITY_TYPE_LABELS_SV } from '@/lib/company/entity-type'
 import type { ExpenseVatCase } from '@/lib/expenses/expense-claim-vat'
 import type { EntityType, TransactionCategory, VatTreatment } from '@/types'
 
@@ -278,6 +279,7 @@ function buildPrompt(input: SelectAccountInput, optionsPrompt: string): string {
   parts.push(`- Beskrivning: ${t.description}`)
   parts.push(`- Belopp: ${t.amount} ${t.currency ?? 'SEK'} (${flow})`)
   if (t.date) parts.push(`- Datum: ${t.date}`)
+  parts.push(`- Företagsform: ${ENTITY_TYPE_LABELS_SV[input.entityType]}.`)
   parts.push(`- Företaget är ${input.vatRegistered ? 'momsregistrerat' : 'ej momsregistrerat'}.`)
   parts.push('')
   if (input.underlag && input.underlag.trim()) {

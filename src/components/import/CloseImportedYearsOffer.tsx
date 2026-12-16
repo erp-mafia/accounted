@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
+import useSWR from 'swr'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
@@ -11,8 +12,18 @@ import { useCompanySettings } from '@/components/settings/useSettings'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useFiscalPeriods } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
-import { closableImportedYears, closeYearsInOrder } from '@/lib/onboarding/closable-imported-years'
+import { closableImportedYears, closeYearsInOrder, latestEndedYearToProve } from '@/lib/onboarding/closable-imported-years'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { cn } from '@/lib/utils'
+
+/** The years the server lets one press close; no answer offers none. */
+async function readClosableYears(): Promise<string[]> {
+  const res = await fetch('/api/bookkeeping/fiscal-periods/closable-earlier-years')
+  if (!res.ok) return []
+  const body = await res.json()
+  const ids = body?.data?.fiscal_period_ids
+  return Array.isArray(ids) ? ids : []
+}
 
 /**
  * "Klarmarkera åren": the explicit, user-initiated close of imported
@@ -23,7 +34,11 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
  *
  * Reuses the existing klarmarkera path (close-external, the same route the
  * Årsbokslut page calls) one year at a time, oldest first, and stops at the
- * first refusal. Renders nothing when no earlier year is still open.
+ * first refusal. The server reads the books and answers which years are among
+ * them (yearsClosableTogether): never one with a result booked here, and the
+ * latest ended year only when it is proven closed in the previous system. It
+ * holds the close to the same rule. Renders nothing when no earlier year is
+ * still open.
  *
  * For a VAT-registered company it also links to marking the earlier moms
  * periods as filed: the Moms page opens its dialog for that, and the person
@@ -32,23 +47,40 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
  */
 export function CloseImportedYearsOffer({
   showUnderlagLink = false,
+  minYears = 1,
   onClosed,
+  className,
 }: {
   showUnderlagLink?: boolean
+  /** Render only from this many open earlier years (the Bokslut page marks a single one itself). */
+  minYears?: number
   onClosed?: () => void
+  className?: string
 }) {
   const t = useTranslations('import')
   const { toast } = useToast()
-  const { role } = useCompany()
+  const { company, role } = useCompany()
   const { dialogProps, confirm } = useDestructiveConfirm()
   const { periods, refresh } = useFiscalPeriods()
   const { settings } = useCompanySettings()
   const [running, setRunning] = useState(false)
 
   const today = todayIsoStockholm()
-  const targets = useMemo(() => closableImportedYears(periods, today), [periods, today])
+  // The years that can be in the offer by their dates, oldest first.
+  const candidates = useMemo(() => {
+    const latest = latestEndedYearToProve(periods, today)
+    return [...closableImportedYears(periods, today), ...(latest ? [latest] : [])]
+  }, [periods, today])
+  // Asked only when there are years enough to offer, and again when they change.
+  const asks = role !== 'member' && candidates.length > 0 && candidates.length >= minYears
+  const { data: closableIds } = useSWR(
+    asks ? ['closable-earlier-years', company?.id, candidates.map((p) => p.id).join()] : null,
+    readClosableYears,
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  )
+  const targets = asks ? candidates.filter((p) => closableIds?.includes(p.id)) : []
 
-  if (role === 'member' || targets.length === 0) return null
+  if (targets.length === 0 || targets.length < minYears) return null
 
   const names = targets.map((p) => p.name).join(', ')
 
@@ -64,7 +96,7 @@ export function CloseImportedYearsOffer({
     setRunning(true)
     try {
       const result = await closeYearsInOrder(targets, async (id) => {
-        const res = await fetch(`/api/bookkeeping/fiscal-periods/${id}/close-external`, { method: 'POST' })
+        const res = await fetch(`/api/bookkeeping/fiscal-periods/${id}/close-external?earlier_years=1`, { method: 'POST' })
         if (res.ok) return null
         // The route answers with the { error: { code, message } } envelope;
         // the refusal (for example unbooked bank transactions) is the useful part.
@@ -73,7 +105,8 @@ export function CloseImportedYearsOffer({
       })
       if (result.closed.length > 0) {
         void refresh()
-        void invalidateReferenceData('ref:fiscal-periods')
+        // Waited for, so onClosed runs when the cached list knows the years are closed.
+        await invalidateReferenceData('ref:fiscal-periods')
         onClosed?.()
       }
       if (result.failed) {
@@ -91,7 +124,7 @@ export function CloseImportedYearsOffer({
   }
 
   return (
-    <div className="space-y-2 rounded-lg p-4 text-sm bg-control shadow-raised">
+    <div className={cn('space-y-2 rounded-lg bg-control p-4 text-sm shadow-raised', className)}>
       <p className="font-medium">{t('close_years_title', { count: targets.length, years: names })}</p>
       <p className="text-muted-foreground">{t('close_years_body')}</p>
       <div className="flex flex-wrap items-center gap-3 pt-1">

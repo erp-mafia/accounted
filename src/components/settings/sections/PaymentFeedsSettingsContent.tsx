@@ -18,6 +18,8 @@ import {
   SettingsSelect,
 } from '@/components/settings/SettingsRows'
 import { ConnectPaymentFeedDialog } from '@/components/payment-feeds/ConnectPaymentFeedDialog'
+import { PaymentProviderMark } from '@/components/payment-feeds/PaymentProviderMark'
+import { LogoTile } from '@/components/settings/ConnectionLogo'
 import { paymentFeedHealthAsksForAction, usePaymentFeedFetchToast, usePaymentFeedHealthText } from '@/components/payment-feeds/reason-text'
 import type {
   PaymentFeedAccountJson,
@@ -174,7 +176,7 @@ export function PaymentFeedsSettingsContent() {
                 </SettingsRow>
               ) : (
                 offered.map((provider) => (
-                  <SettingsRow key={provider.ref} label={provider.displayName} help={provider.setupNoteSv ?? undefined}>
+                  <SettingsRow key={provider.ref} label={<MarkedLabel provider={provider.displayName}>{provider.displayName}</MarkedLabel>} help={provider.setupNoteSv ?? undefined}>
                     <SettingsRowEnd>
                       <Button variant="outline" disabled={!canWrite} onClick={() => setConnectingTo(provider)}>
                         {t('connect_button')}
@@ -215,6 +217,18 @@ export function PaymentFeedsSettingsContent() {
 
 function connectionLabel(connection: PaymentFeedConnectionJson): string {
   return `${connection.provider_name} (${connection.merchant_name ?? connection.merchant_ref})`
+}
+
+/** A row's label behind the provider's mark, as the rows on Kopplingar start. */
+function MarkedLabel({ provider, children }: { provider: string; children: React.ReactNode }) {
+  return (
+    <span className="flex items-center gap-3">
+      <LogoTile>
+        <PaymentProviderMark name={provider} />
+      </LogoTile>
+      <span className="min-w-0">{children}</span>
+    </span>
+  )
 }
 
 function ConnectionSettings({
@@ -332,7 +346,7 @@ function ConnectionSettings({
   return (
     <>
       <SettingsGroup label={t('group_connection')}>
-        <SettingsRow label={connectionLabel(connection)}>
+        <SettingsRow label={<MarkedLabel provider={connection.provider_name}>{connectionLabel(connection)}</MarkedLabel>}>
           <SettingsRowNote className={connection.health === 'ok' && !waitsForReconnect ? undefined : 'text-attn'}>{state}</SettingsRowNote>
           <SettingsRowEnd>
             {waitsForReconnect ? (

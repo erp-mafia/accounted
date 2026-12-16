@@ -432,7 +432,10 @@ describe('gnubok_bulk_book_transactions: bank net and accounts at stage (crm#150
       .catch((e: unknown) => e as Error & { code?: string })
 
     expect((err as Error & { code?: string }).code).toBe('BULK_BOOK_INVALID_ACCOUNT')
-    expect((err as Error).message).toContain('Not active in the chart: 2645. Ask the user, then activate them with gnubok_activate_accounts')
+    // The single door's own words (lib/bookkeeping/unusable-accounts.ts).
+    const error = getStructuredError(err)
+    expect(error.message_en).toContain('Account 2645 is not in the chart of accounts yet, but is a standard BAS 2026 account. Keep it: activate it with gnubok_activate_accounts (account_numbers ["2645"])')
+    expect(error.remediation).toMatchObject({ tool: 'gnubok_activate_accounts', args: { account_numbers: ['2645'] } })
   })
 })
 

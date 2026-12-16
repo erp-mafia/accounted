@@ -240,7 +240,8 @@ describe('the tree', () => {
     expect(labels('todo')).toEqual(['Hem', 'Att bokföra', 'Att godkänna', 'Frågor', 'Gjort'])
     expect(labels('money')).toEqual(['Bankrader', 'Konton och saldo'])
     expect(labels('tax')).toEqual(['Moms', 'Skattekonto', 'Frister'])
-    expect(labels('reports')).toEqual(['Resultat', 'Balans', 'Huvudbok', 'Nyckeltal', 'Budget', 'Fler rapporter'])
+    // Nyckeltal first: Rapporter opens on the company's overview.
+    expect(labels('reports')).toEqual(['Nyckeltal', 'Resultat', 'Balans', 'Huvudbok', 'Budget', 'Fler rapporter'])
     expect(labels('payroll')).toEqual(['Lönekörningar', 'Anställda', 'Löneunderlag'])
   })
 

@@ -34,6 +34,7 @@ import { loadBookingPrecedents, loadPrecedentLines, loadPrecedentTransfers, prec
 import { markUnconfirmedReverseChargeBoxes } from './reverse-charge-box-evidence'
 import { isManagedPaymentsRow } from './managed-payments'
 import { memoryAccountsFor, memoryProposal, type MemoryAccount, type MemoryFact } from './memory-account'
+import { leadWithOwnTransfer, loadOwnTransferProposals } from './own-transfer'
 import { SAVED_FACTS } from '@/lib/composition/saved-facts'
 import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import type { Transaction, EntityType, CategorizationTemplate, MappingRule } from '@/types'
@@ -47,6 +48,9 @@ import type { Transaction, EntityType, CategorizationTemplate, MappingRule } fro
  * Order per row: the company's learned counterpart first, then a mapping
  * rule that matched, the account the company's saved memory names for the
  * counterparty (./memory-account.ts) unless one of those already books it,
+ * the transfer between two own accounts that the row and an open row on the
+ * other account make together (./own-transfer.ts), which leads a counterpart
+ * no person has confirmed too,
  * the assistant's stored read when at least likely, the catalog's keyword
  * and MCC matches, an unsure assistant read, and last templates a rule
  * merely points at (picker only). A weak counterpart match the stored read
@@ -104,10 +108,12 @@ import type { Transaction, EntityType, CategorizationTemplate, MappingRule } fro
  * The rules behind a bank line's suggestions, recorded with every decision
  * as suggestion_log.rule_version (with the program version, which pins the
  * exact code). Bump by hand when what proposeForTransactions offers for the
- * same row changes on purpose: a source added or dropped, the order, the
- * contest or box-dispute rules.
+ * same row changes on purpose (a source added or dropped, the order, the
+ * contest or box-dispute rules), or when what counts as booked the proposed
+ * way does (matches_final, through businessAccountOfLines): a count over
+ * decisions can then tell the two gradings apart.
  */
-export const BANK_PROPOSAL_RULES_REVISION = 'bank-proposals.10'
+export const BANK_PROPOSAL_RULES_REVISION = 'bank-proposals.12'
 
 /**
  * The revision the proposals of this company come from: the common one, or
@@ -154,7 +160,11 @@ export async function proposeForTransactions(
   const precedentOn = isBookingPrecedentEnabled(companyId)
   const linesOn = opts.withPrecedentLines === true
   const readsPrecedents = precedentOn || linesOn
-  const [companyRules, globalRules, direct_booking, settingsRead, counterpartyMatches, storedReads, clearings, blockRules, switchedOffRules, switchedOffByName, memoryFacts] = await Promise.all([
+  // The company's own accounts, read once and only when a rule below asks.
+  let topologyRead: Promise<CounterLegTopology | null> | undefined
+  const readTopology = () => (topologyRead ??= loadCounterLegTopology(supabase, companyId))
+  const clearingsOf = (rows: readonly Transaction[]) => proposeClearings(supabase, companyId, rows, CLEARING_PROPOSERS, log)
+  const [companyRules, globalRules, direct_booking, settingsRead, counterpartyMatches, storedReads, clearings, blockRules, switchedOffRules, switchedOffByName, memoryFacts, ownTransfers] = await Promise.all([
     supabase
       .from('mapping_rules')
       .select('*')
@@ -181,9 +191,7 @@ export async function proposeForTransactions(
       ? ASSISTANT_READS.load(supabase, companyId, transactions.map((t) => t.id)).catch(() => new Map<string, AssistantRead>())
       : Promise.resolve(null),
     // Best effort, like the reads: the list never waits on a failed proposer.
-    proposeClearings(supabase, companyId, transactions, CLEARING_PROPOSERS, log).catch(
-      () => new Map<string, BookingProposal>(),
-    ),
+    clearingsOf(transactions).catch(() => new Map<string, BookingProposal>()),
     loadActiveBookingReviewRules(supabase, companyId),
     // The rows a switched-off counterparty rule would match, read only where
     // precedents are proposed. A failed read answers null: no precedent is
@@ -217,6 +225,15 @@ export async function proposeForTransactions(
         error: err instanceof Error ? err.message : String(err),
       })
       return [] as MemoryFact[]
+    }),
+    // The rows that are one side of a transfer between two own accounts.
+    // Best effort, like the reads.
+    loadOwnTransferProposals(supabase, companyId, transactions, { readTopology, clearingsOf }).catch((err: unknown) => {
+      log.warn('own transfers read failed; the list stands without them', {
+        companyId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return new Map<string, BookingProposal>()
     }),
   ])
   const storedRules = [
@@ -296,9 +313,7 @@ export async function proposeForTransactions(
       ...(tmpl.line_pattern ?? []).map((entry) => entry.account),
     ].filter((account) => isCashLedger(account) || isCardLedgerAccount(account))
     if (accounts.length === 0) return tmpl
-    if (counterLegTopology === undefined) {
-      counterLegTopology = await loadCounterLegTopology(supabase, companyId)
-    }
+    if (counterLegTopology === undefined) counterLegTopology = await readTopology()
     if (!counterLegTopology) return tmpl
     const { settlementLedger, twins } = counterLegTopology.contextFor(tx.cash_account_id)
 
@@ -456,6 +471,12 @@ export async function proposeForTransactions(
   for (const tx of transactions) {
     const memory = memoryAccounts.get(tx.id)
     if (memory) proposals[tx.id] = leadWithMemory(proposals[tx.id] ?? [], memory, () => memoryProposal(tx, memory, entityType))
+  }
+
+  // Money a clearing proposal knows, on either row, is no transfer.
+  for (const [txId, transfer] of ownTransfers) {
+    if (clearings.has(txId) || clearings.has(transfer.transfer_pair?.transaction_id ?? '')) continue
+    proposals[txId] = leadWithOwnTransfer(proposals[txId] ?? [], transfer)
   }
 
   for (const tx of transactions) {

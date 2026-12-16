@@ -54,6 +54,26 @@ describe('supersedeIdenticalProposals', () => {
     expect(findCalls('pending_operations', 'select')).toHaveLength(0)
   })
 
+  it('takes the omföring of last year\'s result as one intention: a fiscal year has one', async () => {
+    const { supabase, findCalls } = createQueuedMockSupabase()
+
+    await supersedeIdenticalProposals(
+      supabase as never,
+      'company-1',
+      {
+        id: 'op-new',
+        operationType: 'create_voucher',
+        params: { fiscal_period_id: 'fp-1', lines: [], moves_prior_result: true },
+        batchId: null,
+        operationNumber: NUMBER,
+      },
+      REPLACEMENT,
+    )
+
+    expect(findCalls('pending_operations', 'eq')).toContainEqual(['operation_type', 'create_voucher'])
+    expect(findCalls('pending_operations', 'lt')).toEqual([['operation_number', NUMBER]])
+  })
+
   it('finds a key by its id, so an older proposal under another actor type is still its own', async () => {
     const { supabase, findCalls } = createQueuedMockSupabase()
 

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { withCronContext } from '@/lib/api/with-cron-context'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { runDocumentImportContinuation } from '@/extensions/general/arcim-migration/lib/document-import-continuation'
+import { countVouchersWithoutFiles } from '@/extensions/general/arcim-migration/lib/vouchers-without-files'
 
 // crm#1581: carries on an underlag run its tab left silent, from the cursor
 // the run stopped at (document-import-continuation.ts).
@@ -13,8 +14,13 @@ const SWEEP_UNTIL_MS = 690_000
 const HARD_STOP_MS = 770_000
 
 export const GET = withCronContext('cron.arcim_migration_document_import', async (_request, ctx) => {
+  const supabase = createServiceClientNoCookies()
+  // First, because the sweep may take the whole invocation. Never in its way:
+  // a failed count is tried again by the next run.
+  await countVouchersWithoutFiles(supabase).catch((error: unknown) =>
+    ctx.log.error('verifikat without files not counted', error as Error))
   const result = await runDocumentImportContinuation({
-    supabase: createServiceClientNoCookies(),
+    supabase,
     deadline: ctx.startedAt + SWEEP_UNTIL_MS,
     hardDeadline: ctx.startedAt + HARD_STOP_MS,
   })

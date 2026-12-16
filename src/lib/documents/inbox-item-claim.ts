@@ -26,6 +26,7 @@ import { reverseOrphanedJournalEntry } from '@/lib/bookkeeping/cancel-orphaned-e
 import { INBOX_ITEM_DOCUMENT_HOLD, SPENT_ENTRY_STATUSES, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import { createLogger } from '@/lib/logger'
 import type { BusinessEventDraft } from '@/lib/posting/types'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 
 const log = createLogger('documents/inbox-item-claim')
 
@@ -214,21 +215,38 @@ export interface InboxItemBookingRow extends DocumentHoldRow {
   created_supplier_invoice_id: string | null
 }
 
-/** readInboxItemBookingState for a door that read the row itself, INBOX_ITEM_DOCUMENT_HOLD included. */
-export async function bookingStateOfItem(
-  supabase: SupabaseClient,
-  companyId: string,
-  item: Omit<InboxItemBookingRow, 'document_hold'> & { document_journal_entry_id: string | null },
-): Promise<InboxItemBookingState> {
+type HeldInboxItem = Omit<InboxItemBookingRow, 'document_hold'> & { document_journal_entry_id: string | null }
+
+/**
+ * The one reading of what holds an item: `pointerStatus` is the status of the
+ * verifikat created_journal_entry_id names, null when there is none to read.
+ */
+function bookingVerdict(
+  item: HeldInboxItem,
+  pointerStatus: string | null,
+): Extract<InboxItemBookingState, { state: 'open' | 'booked' }> {
   const pointer = item.created_journal_entry_id ?? null
   const supplierInvoiceId = item.created_supplier_invoice_id ?? null
   if (supplierInvoiceId) {
     return { state: 'booked', journal_entry_id: pointer, supplier_invoice_id: supplierInvoiceId }
   }
+  if (pointer && !(pointerStatus && SPENT_ENTRY_STATUSES.has(pointerStatus))) {
+    return { state: 'booked', journal_entry_id: pointer, supplier_invoice_id: null }
+  }
   const heldBy = item.document_journal_entry_id
-  const openOrHeld = (replaces: string | null): InboxItemBookingState =>
-    heldBy ? { state: 'booked', journal_entry_id: heldBy, supplier_invoice_id: null } : { state: 'open', replaces }
-  if (!pointer) return openOrHeld(null)
+  return heldBy
+    ? { state: 'booked', journal_entry_id: heldBy, supplier_invoice_id: null }
+    : { state: 'open', replaces: pointer }
+}
+
+/** readInboxItemBookingState for a door that read the row itself, INBOX_ITEM_DOCUMENT_HOLD included. */
+export async function bookingStateOfItem(
+  supabase: SupabaseClient,
+  companyId: string,
+  item: HeldInboxItem,
+): Promise<InboxItemBookingState> {
+  const pointer = item.created_journal_entry_id ?? null
+  if (!pointer || item.created_supplier_invoice_id) return bookingVerdict(item, null)
 
   const { data: entry, error: entryError } = await supabase
     .from('journal_entries')
@@ -237,7 +255,41 @@ export async function bookingStateOfItem(
     .eq('company_id', companyId)
     .maybeSingle()
   if (entryError) return { state: 'error', error: entryError }
-  const status = (entry?.status as string | undefined) ?? null
-  if (status && SPENT_ENTRY_STATUSES.has(status)) return openOrHeld(pointer)
-  return { state: 'booked', journal_entry_id: pointer, supplier_invoice_id: null }
+  return bookingVerdict(item, (entry?.status as string | undefined) ?? null)
+}
+
+/**
+ * Of these items, the ones readInboxItemBookingState answers 'booked', read in
+ * slices for a list of items at once. A missing item is not among them. Throws
+ * on a failed read, so an unread item is never taken for a booked one.
+ */
+export async function readBookedInboxItemIds(
+  supabase: SupabaseClient,
+  companyId: string,
+  inboxItemIds: readonly string[],
+): Promise<Set<string>> {
+  const items = await readInSlices<InboxItemBookingRow & { id: string }>([...new Set(inboxItemIds)], (slice) =>
+    supabase
+      .from('invoice_inbox_items')
+      .select(`id, created_journal_entry_id, created_supplier_invoice_id, ${INBOX_ITEM_DOCUMENT_HOLD}`)
+      .eq('company_id', companyId)
+      .in('id', slice),
+  )
+  if (items.error) throw new Error(`invoice_inbox_items read failed: ${items.error.message}`)
+
+  const pointers = [...new Set(items.data.flatMap((item) => (item.created_journal_entry_id ? [item.created_journal_entry_id] : [])))]
+  const entries = await readInSlices<{ id: string; status: string | null }>(pointers, (slice) =>
+    supabase.from('journal_entries').select('id, status').eq('company_id', companyId).in('id', slice),
+  )
+  if (entries.error) throw new Error(`journal_entries read failed: ${entries.error.message}`)
+  const statusOf = new Map(entries.data.map((entry) => [entry.id, entry.status]))
+
+  return new Set(
+    items.data
+      .filter((item) => {
+        const pointer = item.created_journal_entry_id
+        return bookingVerdict(withDocumentHold(item), pointer ? (statusOf.get(pointer) ?? null) : null).state === 'booked'
+      })
+      .map((item) => item.id),
+  )
 }

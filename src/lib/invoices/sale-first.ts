@@ -57,7 +57,7 @@
  * where the company books in a separate step.
  */
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
-import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
+import { checkBookingPeriod } from '@/lib/bookkeeping/booking-period'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { invoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
 import type { EntryPreview } from '@/lib/bookkeeping/entry-preview'
@@ -192,7 +192,7 @@ async function settlementDateRefusal(
   settlementDate: string,
   codes: { locked: string; noPeriod: string } = PAYMENT_DATE_CODES,
 ): Promise<SaleFirstRefusal | null> {
-  const verdict = await checkPeriodLock(ctx.supabase, ctx.companyId, settlementDate)
+  const verdict = await checkBookingPeriod(ctx.supabase, ctx.companyId, settlementDate)
   if (verdict.locked) {
     return refusal(invoiceId, codes.locked, {
       reason: verdict.reason,

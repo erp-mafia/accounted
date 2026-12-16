@@ -165,6 +165,8 @@ describe('syncSkattekonto: a response that repeats a dedup_key', () => {
     })
     // The AGI settlement sees the transaction once, as the upsert does: a repeated draw would not match the declaration.
     expect(vi.mocked(settleAgiTaxPayments).mock.calls[0][2]).toEqual([expect.objectContaining({ dedup_key: 'id:4711', belopp_skatteverket: -10500 })])
+    // With both balances: a debt at Kronofogden is a deficit too.
+    expect(vi.mocked(settleAgiTaxPayments).mock.calls[0].slice(3)).toEqual([1200, 0])
   })
 
   it('takes over one file-imported row per transaction when an id is repeated', async () => {

@@ -50,9 +50,26 @@ import type {
  * that account, else as the account with the underlag's moms (vat_unknown),
  * and never books without a review.
  *
+ * 'transfer' is a move between two of the company's own accounts, read from
+ * its two open bank rows (lib/transactions/own-transfer.ts): the other
+ * account against the bank, with transfer_pair the other row. It never books
+ * without a review.
+ *
  * Client-safe: pure data and pure functions over the static catalog.
  */
-export type ProposalSource = 'rule' | 'recent' | 'catalog' | 'counterparty' | 'assistant' | 'manual' | 'clearing' | 'precedent' | 'memory'
+export type ProposalSource = 'rule' | 'recent' | 'catalog' | 'counterparty' | 'assistant' | 'manual' | 'clearing' | 'precedent' | 'memory' | 'transfer'
+
+/** What a 'transfer' proposal rests on: the bank row on the other account. */
+export interface OwnTransferPair {
+  transaction_id: string
+  date: string
+  /** The other account's 19xx ledger, the proposal's transfer_account. */
+  account: string
+  /** What the company's bank account is called, when it has a name. */
+  account_name: string | null
+  /** Whether this row's money went to that account, or came from it. */
+  way: 'to' | 'from'
+}
 
 /**
  * What a clearing proposal (source 'clearing') rests on: another block's own
@@ -236,6 +253,8 @@ export interface BookingProposal {
   clearing?: ClearingEvidence
   /** Source 'memory': the saved facts (agent_memory ids) that name the account. */
   memory_fact_ids?: string[]
+  /** Source 'transfer': the other bank row of the same transfer. */
+  transfer_pair?: OwnTransferPair
   /**
    * Set on the assistant's proposal for a row that one of the company's
    * auto-learned mapping rows would have proposed for, where those rows are
@@ -710,6 +729,13 @@ export function whyKeyFor(p: BookingProposal): { key: string; values?: Record<st
       return { key: 'rec_why_precedent', values: { count: p.seen_count ?? 1 } }
     case 'memory':
       return { key: 'rec_why_memory' }
+    case 'transfer':
+      return p.transfer_pair
+        ? {
+            key: p.transfer_pair.way === 'to' ? 'rec_why_transfer_to' : 'rec_why_transfer_from',
+            values: { account: transferPairAccount(p.transfer_pair), date: p.transfer_pair.date },
+          }
+        : { key: 'rec_why_manual' }
     case 'assistant':
       return { key: p.has_underlag ? 'rec_why_assistant_doc' : 'rec_why_assistant_row' }
     default:
@@ -858,6 +884,18 @@ export function clearingReasonSv(e: ClearingEvidence): string {
   return `${what}. Försäljningen bokförs i dagskassan, så raden bokförs mot ${e.account} och inte som intäkt igen, annars räknas försäljningen två gånger.`
 }
 
+/** "1940 Sparkonto": the account the other row of a transfer is on, as the why names it. */
+function transferPairAccount(pair: OwnTransferPair): string {
+  return pair.account_name ? `${pair.account} ${pair.account_name}` : pair.account
+}
+
+/** A 'transfer' proposal's reason in Swedish: which account the same amount is on, and which day. */
+export function ownTransferReasonSv(pair: OwnTransferPair): string {
+  return pair.way === 'to'
+    ? `Samma belopp kom in på ${transferPairAccount(pair)} ${pair.date}`
+    : `Samma belopp gick ut från ${transferPairAccount(pair)} ${pair.date}`
+}
+
 /** What an agent is told beside a proposal that moves money between two own accounts (MCP, Swedish like `why`). */
 export const OWN_TRANSFER_HINT_SV =
   'Överföring mellan egna konton: den bokförs en gång. Har det andra kontot en egen bankrad för överföringen kopplas den till samma verifikat (gnubok_link_transaction_to_journal_entry) och bokförs inte.'
@@ -916,6 +954,10 @@ function sourceWhySv(p: BookingProposal): string {
     }
     case 'memory':
       return `Bolagets sparade minne säger konto ${businessAccount(p)} för motparten (memory_fact_ids). Det är ingen regel, så bokningen granskas`
+    case 'transfer':
+      return p.transfer_pair
+        ? `${ownTransferReasonSv(p.transfer_pair)}: pengarna ser ut att ha flyttats mellan egna konton. Det är ingen regel, så bokningen granskas`
+        : 'Överföring mellan egna konton'
     case 'assistant':
       return p.has_underlag ? 'Assistentens läsning av underlaget' : 'Assistentens läsning av raden'
     default:

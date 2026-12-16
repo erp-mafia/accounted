@@ -283,6 +283,39 @@ describe('POST /api/deadlines/[id]/complete', () => {
     expect(captured.update).toBeUndefined()
   })
 
+  it('dates the tick on done_on', async () => {
+    const captured: Captured = {}
+    auth(
+      createCapturingSupabase(
+        [{ data: { id: DEADLINE_ID, is_completed: false } }, { data: { id: DEADLINE_ID, is_completed: true } }],
+        captured,
+      ),
+    )
+    const { status } = await parseJsonResponse(
+      await POST(
+        createMockRequest('/x', { method: 'POST', body: { is_completed: true, done_on: '2026-11-12' } }),
+        idParams,
+      ),
+    )
+    expect(status).toBe(200)
+    expect(captured.update).toEqual({ is_completed: true, completed_at: '2026-11-12T12:00:00.000Z' })
+  })
+
+  it.each([
+    ['a day that is no date', { is_completed: true, done_on: '2026-02-31' }],
+    ['a day in the future', { is_completed: true, done_on: '2099-01-01' }],
+    ['a deadline put back', { is_completed: false, done_on: '2026-11-12' }],
+    ['a toggle', { done_on: '2026-11-12' }],
+  ])('rejects done_on with 400 for %s', async (_name, body) => {
+    const captured: Captured = {}
+    auth(createCapturingSupabase([], captured))
+    const { status } = await parseJsonResponse(
+      await POST(createMockRequest('/x', { method: 'POST', body }), idParams),
+    )
+    expect(status).toBe(400)
+    expect(captured.update).toBeUndefined()
+  })
+
   it('treats an explicit empty object as a toggle', async () => {
     const captured: Captured = {}
     auth(

@@ -5,15 +5,9 @@ import { selectAccount, type AccountCandidate, type AccountSelection } from './s
 import { getAccountName } from '@/lib/bookkeeping/client-account-names'
 import { accountProposal, categoryForAccount, withUnknownVat, type BookingProposal } from '@/lib/bookkeeping/proposal'
 export { categoryForAccount }
-import { isSandboxCompany } from '@/lib/sandbox/guard'
-import { hasCapability } from '@/lib/entitlements/has-capability'
-import { CAPABILITY } from '@/lib/entitlements/keys'
 import type { EntityType, Transaction } from '@/types'
-import { readIsFresh, firstSentence, readLeavesMomsUnknown, type AssistantRead } from './read-shape'
+import { firstSentence, readLeavesMomsUnknown, type AssistantRead } from './read-shape'
 import { underlagKeyFor } from '@/lib/transactions/underlag-key'
-import { createLogger } from '@/lib/logger'
-
-const log = createLogger('agent/categorize/read')
 
 /**
  * The assistant's read of one transaction, done before anyone opens it.
@@ -177,97 +171,4 @@ export function assistantSuggestionFromRead(
     has_underlag: read.has_underlag,
   })
   return vatUnknown ? withUnknownVat(proposal) : proposal
-}
-
-export interface PlannedRead {
-  companyId: string
-  entityType: EntityType
-  vatRegistered: boolean
-  tx: Transaction
-}
-
-export interface PlanOptions {
-  /** Reads per run, fleet-wide. */
-  perRun: number
-  /** Reads per company per run, so one backlog cannot starve the rest. */
-  perCompany: number
-  /** How far back an unbooked transaction is still worth a read. */
-  windowDays: number
-  now?: Date
-}
-
-const TX_COLUMNS =
-  'id, company_id, document_id, merchant_name, description, original_description, amount, amount_sek, date, currency, category, is_business, is_ignored, mcc_code, cash_account_id, journal_entry_id'
-
-/**
- * The next unbooked transactions worth a read: newest first, without a
- * fresh read, in companies that are not sandboxes and have the AI
- * capability. Service-role client: this crosses companies.
- */
-export async function planAssistantReads(supabase: SupabaseClient, opts: PlanOptions): Promise<PlannedRead[]> {
-  const now = opts.now ?? new Date()
-  const since = new Date(now.getTime() - opts.windowDays * 86_400_000).toISOString().slice(0, 10)
-  // A failed read is a failed run, never an empty plan: this one query spans
-  // every company, so its timeout would otherwise answer "nothing to read"
-  // every ten minutes.
-  const { data: rows, error: rowsError } = await supabase
-    .from('transactions')
-    .select(TX_COLUMNS)
-    .is('is_business', null)
-    .is('journal_entry_id', null)
-    .eq('is_ignored', false)
-    .gte('date', since)
-    .order('date', { ascending: false })
-    .limit(Math.max(opts.perRun * 8, 50))
-  if (rowsError) throw new Error(`assistant read candidates failed: ${rowsError.message}`)
-  const txs = ((rows ?? []) as unknown as Transaction[]).filter((t) => t.amount !== 0)
-  if (txs.length === 0) return []
-
-  const { data: readRows, error: readsError } = await supabase
-    .from('transaction_assistant_reads')
-    .select('transaction_id, underlag_key')
-    .in('transaction_id', txs.map((t) => t.id))
-  if (readsError) throw new Error(`assistant read freshness failed: ${readsError.message}`)
-  const fresh = new Set<string>()
-  for (const r of (readRows ?? []) as Array<{ transaction_id: string; underlag_key: string | null }>) {
-    const tx = txs.find((t) => t.id === r.transaction_id)
-    if (tx && readIsFresh(r, tx)) fresh.add(r.transaction_id)
-  }
-
-  const perCompany = new Map<string, Transaction[]>()
-  for (const tx of txs) {
-    if (fresh.has(tx.id)) continue
-    const list = perCompany.get(tx.company_id) ?? []
-    if (list.length >= opts.perCompany) continue
-    list.push(tx)
-    perCompany.set(tx.company_id, list)
-  }
-
-  const planned: PlannedRead[] = []
-  for (const [companyId, list] of perCompany) {
-    if (planned.length >= opts.perRun) break
-    if (await isSandboxCompany(supabase, companyId)) continue
-    if (!(await hasCapability(supabase, companyId, CAPABILITY.ai))) continue
-    const [{ data: company, error: companyError }, { data: settings, error: settingsError }] = await Promise.all([
-      supabase.from('companies').select('entity_type').eq('id', companyId).maybeSingle(),
-      supabase.from('company_settings').select('vat_registered').eq('company_id', companyId).maybeSingle(),
-    ])
-    // Never guess the legal form or the VAT status: a read made as an
-    // unregistered enskild firma is stored as fresh, and a sure one with a
-    // receipt behind it books with one click. The company waits for the next run.
-    if (companyError || settingsError) {
-      log.error('assistant reads skipped a company: its legal form or VAT status could not be read', {
-        companyId,
-        message: (companyError ?? settingsError)?.message,
-      })
-      continue
-    }
-    const entityType = ((company?.entity_type as EntityType | undefined) ?? 'enskild_firma')
-    const vatRegistered = settings?.vat_registered ?? false
-    for (const tx of list) {
-      if (planned.length >= opts.perRun) break
-      planned.push({ companyId, entityType, vatRegistered, tx })
-    }
-  }
-  return planned
 }

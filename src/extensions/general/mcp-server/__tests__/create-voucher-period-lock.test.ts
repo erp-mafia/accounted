@@ -30,6 +30,7 @@ vi.mock('@/lib/vat/voucher-vat-impact', () => ({
   }),
 }))
 
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { tools } from '../server'
 
 const createVoucher = tools.find((t) => t.name === 'gnubok_create_voucher')!
@@ -111,5 +112,33 @@ describe('gnubok_create_voucher: an open date', () => {
     expect(result.period_status).toMatchObject({ status: 'open' })
     expect(result.message).toMatch(/^Staged as pending_operation op-open-1 \(risk: high\)\. This posts in the books\./)
     expect(result.message).not.toMatch(/PERIOD (LOCKED|CLOSED)/)
+  })
+})
+
+describe('gnubok_create_voucher: a date in the year after the latest one', () => {
+  it('stages, opens nothing, and says which räkenskapsår the approval opens', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-16T10:00:00Z') })
+    mockFindFiscalPeriod.mockResolvedValue(null)
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    for (let read = 0; read < 2; read++) {
+      enqueue({ data: [{ period_start: '2026-01-01', period_end: '2026-12-31' }] })
+      enqueue({ data: { role: 'owner' } })
+    }
+    enqueueVoucherReads(enqueue)
+    enqueue({ data: { bookkeeping_locked_through: null } })
+    enqueue({ data: null }) // period check: no year covers the date
+    enqueue({ data: { id: 'op-next-1' } })
+
+    const result = (await runWithActor({ type: 'mcp_oauth', userId: 'user-1' }, () =>
+      createVoucher.execute({ ...VOUCHER, entry_date: '2027-01-04' }, 'company-1', 'user-1', supabase as never),
+    )) as Staged
+    vi.useRealTimers()
+
+    expect(result.staged).toBe(true)
+    const [inserted] = findCall('pending_operations', 'insert') as [{ preview_data: Record<string, unknown>; params: Record<string, unknown> }]
+    expect(inserted.preview_data.opens_fiscal_year).toEqual({ start: '2027-01-01', end: '2027-12-31' })
+    // The approval looks the year up by its date.
+    expect(inserted.params.fiscal_period_id).toBeUndefined()
+    expect(findCall('fiscal_periods', 'insert')).toBeUndefined()
   })
 })

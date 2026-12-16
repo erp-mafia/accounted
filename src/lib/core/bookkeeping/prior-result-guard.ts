@@ -105,6 +105,19 @@ export function overDisposedAmount(overMoved: number, residual: number): number 
   return Math.abs(residual) < Math.abs(overMoved) ? residual : overMoved
 }
 
+/**
+ * Whether the result account still holds exactly what is left to move of the
+ * prior result: `remaining` (remainingCarry) against `residual`
+ * (resultAccountResidual), both credit-positive. They differ when part of the
+ * result left the account without touching the carry or balanserat resultat (a
+ * dividend booked Dr 2099 / Cr 2898), which movedOffCarry does not count. An
+ * omföring of `remaining` would then move more than is there, and this year's
+ * result would close onto the difference.
+ */
+export function carryStandsOnAccount(remaining: number, residual: number): boolean {
+  return Math.abs(roundOre(remaining - residual)) < ORE_TOLERANCE
+}
+
 /** One live journal entry in the period, with its lines on the equity accounts. */
 export interface CarryEntry {
   sourceType: string | null

@@ -37,6 +37,7 @@ import {
   loadErrorTexts,
   siCreateInvalidInputMessages,
 } from './structured-errors'
+import { EXTEND_FIRST_FISCAL_YEAR_SV } from './missing-fiscal-year'
 import { bankRowAlreadyBookedMessages } from './match-si-tx-already-booked'
 import { FOREIGN_KEY_REFUSAL_CODES, foreignKeyRefusal } from './foreign-key-refusal'
 import { DOCUMENT_PERIOD_LOCK_REFUSAL } from './document-period-lock-refusal'
@@ -1011,7 +1012,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       }
 
       if (structured.code === 'NO_OPEN_PERIOD_FOR_DATE') {
-        return 'Det finns ingen räkenskapsperiod som täcker det valda datumet. Skapa eller öppna räkenskapsåret först.'
+        return `Det finns ingen räkenskapsperiod som täcker det valda datumet. Skapa eller öppna räkenskapsåret först, under Inställningar → Bokföring → Räkenskapsår. ${EXTEND_FIRST_FISCAL_YEAR_SV}`
       }
 
       // TARGET_PERIOD_CLOSED has no branch here: the registry's sentence (both

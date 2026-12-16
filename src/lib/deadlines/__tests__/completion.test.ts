@@ -45,6 +45,18 @@ beforeEach(() => {
 })
 
 describe('setDeadlineCompletion', () => {
+  it('dates a tick on the day the caller says the work was done, and only a tick', async () => {
+    const done = setup()
+    done.enqueueMany([{ data: deadline() }, { data: deadline({ is_completed: true }) }])
+    await setDeadlineCompletion(done.ctx, { deadlineId: DEADLINE_ID, isCompleted: true, doneOn: '2026-11-12' }, { dryRun: false, tickRule: null })
+    expect(done.findCall('deadlines', 'update')).toEqual([{ is_completed: true, completed_at: '2026-11-12T12:00:00.000Z' }])
+
+    const back = setup()
+    back.enqueueMany([{ data: deadline({ is_completed: true }) }, { data: deadline() }])
+    await setDeadlineCompletion(back.ctx, { deadlineId: DEADLINE_ID, isCompleted: false, doneOn: '2026-11-12' }, { dryRun: false, tickRule: null })
+    expect(back.findCall('deadlines', 'update')).toEqual([{ is_completed: false, completed_at: null }])
+  })
+
   it('ticks an open deadline off and stamps completed_at', async () => {
     const { ctx, enqueueMany, findCall, findCalls } = setup()
     enqueueMany([

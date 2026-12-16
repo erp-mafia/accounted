@@ -116,18 +116,19 @@ export const deadlinesList = defineOperation({
 /**
  * Ticks a deadline off or puts it back: the one way every door does it.
  * A ticked moms deadline is the period's filing record, filed the day of
- * the tick, so the tick holds the VAT block's date rule
- * (vatDeadlineTickProblem): a declaration is filed after its period ends.
+ * the tick (or the day the caller says, doneOn), so the tick holds the VAT
+ * block's date rule (vatDeadlineTickProblem): a declaration is filed after
+ * its period ends.
  * The deadlines block cannot ask it itself (vat depends on deadlines).
  */
 export function completeDeadline(
   ctx: Pick<OperationContext, 'supabase' | 'companyId'>,
-  input: { deadlineId: string; isCompleted?: boolean },
+  input: { deadlineId: string; isCompleted?: boolean; doneOn?: string },
   options: { dryRun: boolean; protectConfirmed?: boolean },
 ): Promise<OperationOutcome<DeadlineCompletion>> {
   return setDeadlineCompletion(ctx, input, {
     ...options,
-    tickRule: (deadline) => vatDeadlineTickProblem(ctx.supabase, ctx.companyId, deadline),
+    tickRule: (deadline) => vatDeadlineTickProblem(ctx.supabase, ctx.companyId, deadline, { filedOn: input.doneOn }),
   })
 }
 

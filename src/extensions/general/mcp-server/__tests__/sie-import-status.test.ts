@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { tools } from '../server'
+import { SIE_NOT_IN_FILE_NOTE } from '../sie-import-status'
 
 const IMPORT = '11111111-1111-4111-8111-111111111111'
 const OTHER = '22222222-2222-4222-8222-222222222222'
@@ -19,9 +20,19 @@ describe('MCP SIE legacy recovery', () => {
       transactions_count: 81, error_message: null, job_result: { completed: true } } })
     const result = await call()
     expect(result).toEqual({ import_id: IMPORT, kind: 'durable', state: 'completed', chunks_done: 4,
-      chunks_total: 4, vouchers_written: 81, error_message: null, result: { completed: true } })
+      chunks_total: 4, vouchers_written: 81, error_message: null, result: { completed: true }, not_in_file: SIE_NOT_IN_FILE_NOTE })
     expect(outputValidator.safeParse(result).success).toBe(true)
     expect(outputValidator.safeParse({ ...result, kind: 'legacy' }).success).toBe(false)
+  })
+
+  it('says what the file never carries once the import has completed, and not while it runs', async () => {
+    expect(SIE_NOT_IN_FILE_NOTE).toContain('fixed asset register')
+    expect(SIE_NOT_IN_FILE_NOTE).toContain('Bokföring > Periodiseringar')
+    db.enqueue({ data: { id: IMPORT, job_state: 'running', chunks_done: 1, chunks_total: 4,
+      transactions_count: 20, error_message: null, job_result: null } })
+    const result = await call()
+    expect(result).not.toHaveProperty('not_in_file')
+    expect(outputValidator.safeParse(result).success).toBe(true)
   })
 
   // crm#1967: the job result's review is a receipt of the moment the import

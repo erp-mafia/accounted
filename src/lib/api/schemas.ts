@@ -7138,6 +7138,8 @@ const employeeExpenseDecisionNote = z.string().trim().max(500).nullable().option
  */
 export const DecideEmployeeExpenseReportSchema = z.discriminatedUnion('decision', [
   z.object({ decision: z.literal('reject'), note: employeeExpenseDecisionNote }),
+  // The company's own card paid: no expense claim, and the receipt goes to Underlag.
+  z.object({ decision: z.literal('company_card'), note: employeeExpenseDecisionNote }),
   z.object({
     decision: z.literal('approve'),
     note: employeeExpenseDecisionNote,
@@ -7149,6 +7151,10 @@ export const DecideEmployeeExpenseReportSchema = z.discriminatedUnion('decision'
     dimensions: CreateExpenseClaimSchema.shape.dimensions,
     reverse_charge: CreateExpenseClaimSchema.shape.reverse_charge,
     lines: CreateExpenseClaimSchema.shape.lines,
+    // False when the approver pressed once on a proposed booking, without the
+    // form: a booking review rule then stops the registration, as for every
+    // one click.
+    review_shown: z.boolean().optional(),
   }),
 ])
 

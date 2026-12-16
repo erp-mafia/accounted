@@ -289,6 +289,18 @@ describe('bank_balance_vs_bank equals the bank balance minus the balance sheet r
     expect(onFetchDay).toMatchObject({ status: 'unexplained', difference: 150, as_of: '2026-06-30' })
   })
 
+  it('reads the books at the end of the day whose bank rows end on a balance the bank named no day for', async () => {
+    // Fetched on the 30th with no day: 55 500 is the balance after the 29th's
+    // last row, before the 150 the bank moved on the 30th, already delivered.
+    const at = '2026-06-30T10:00:00.000Z'
+    const transactions = [
+      unbookedRow({ date: '2026-06-29', amount: 1000, balance_after: 55500 }),
+      unbookedRow({ id: 'd0000000-0000-4000-8000-000000000002', date: '2026-06-30', amount: -150, balance_after: 55350 }),
+    ]
+    const row = await bankRow(ledger({ bankBalance: { amount: 55500, at }, transactions }))
+    expect(row).toMatchObject({ status: 'ok', difference: 0, as_of: '2026-06-29', facts: { balance_fetched_at: at, balance_type: null } })
+  })
+
   it('cannot check an account the bank reported no balance for, nor a payment-provider account', async () => {
     const data = await check(ledger(), 'bank_balance_vs_bank')
     const savings = data.results.find((r) => r.subject.kind === 'bank_account' && r.subject.cash_account_id === CA_1940)!

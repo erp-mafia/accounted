@@ -1,0 +1,30 @@
+/**
+ * The archived copy of an invoice the company issued itself: a document an
+ * invoice delivery holds (invoice_deliveries.document_attachment_id). That is
+ * the PDF a customer was sent, or the previous system's original that a
+ * provider migration imported onto the invoice. It is not underlag waiting
+ * for a verifikat: the invoice is booked through its own flow, and the copy
+ * is already filed on it.
+ *
+ * Reads invoice_deliveries itself, whose SELECT policy shows a member only
+ * the deliveries they sent: call it on the service role, as the Arkiv
+ * routing does (invoice-inbox route-from-arkiv.ts). A failed read throws
+ * with its SQLSTATE (dbError): an unknown hold never reads as free.
+ */
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { dbError } from '@/lib/errors/db-error'
+
+export async function isIssuedInvoiceCopy(
+  supabase: SupabaseClient,
+  companyId: string,
+  documentId: string,
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('invoice_deliveries')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('document_attachment_id', documentId)
+    .limit(1)
+  if (error) throw dbError(error, null)
+  return Array.isArray(data) && data.length > 0
+}

@@ -37,7 +37,9 @@ vi.mock('@/lib/api/v1/check-period-lock', () => ({
   checkPeriodLock: vi.fn().mockResolvedValue({ locked: false }),
 }))
 
-import { tools } from '../server'
+import { isStagingTool, tools } from '../server'
+import { toolCallableVia } from '../tool-reach'
+import { toToolError } from '../tool-result'
 
 const categorize = tools.find((t) => t.name === 'gnubok_categorize_transaction')!
 
@@ -108,6 +110,34 @@ describe('gnubok_categorize_transaction: account_override', () => {
         supabase as never,
       ),
     ).rejects.toMatchObject({ code: 'TX_CATEGORIZE_INVALID_ACCOUNT', message: expect.stringMatching(/finns inte i kontoplanen/) })
+  })
+
+  // A standard BAS number the chart lacks: agents answered "create it or pick
+  // another account" booked on an account that happened to be active.
+  it('names the one step that adds a BAS account the chart lacks, and says to keep the account', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: coreTxRow() })
+    enqueue({ data: [] }) // the gate: no posted verifikat booked from the row (#203)
+    enqueue({ data: settingsRow })
+    enqueue({ data: [] }) // resolveSettlementAccount: no enabled cash accounts -> 1930
+    enqueue({ data: null }) // applyAccountOverride: chart_of_accounts miss
+
+    const refused = await categorize
+      .execute({ transaction_id: TX_ID, category: 'expense_other', account_override: '6310' }, 'company-1', 'user-1', supabase as never)
+      .catch((err: unknown) => err)
+    const { error } = toToolError(refused)
+    expect(error).toMatchObject({
+      code: 'TX_CATEGORIZE_INVALID_ACCOUNT',
+      details: { accountNumber: '6310' },
+      remediation: { tool: 'gnubok_activate_accounts', args: { account_numbers: ['6310'] } },
+    })
+    expect(error.message_en).toContain('Do not pick another account because this one is missing.')
+    expect(error.message_sv).toContain('Konto 6310 finns inte i kontoplanen än')
+    expect(JSON.stringify(error)).not.toContain('gnubok_create_account')
+    // The text sends a client that sees tools/list only through the bridge that carries the tool.
+    const activate = tools.find((t) => t.name === 'gnubok_activate_accounts')!
+    expect(toolCallableVia(activate, { listed: false, stages: isStagingTool(activate) })).toBe('stage_tool')
+    expect(error.remediation?.description).toContain('gnubok_stage_tool({ tool: "gnubok_activate_accounts", arguments: { account_numbers: ["6310"] } })')
   })
 
   it('rejects at staging when the override account is inactive', async () => {

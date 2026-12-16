@@ -215,6 +215,45 @@ describe('GET /api/v1/companies/:companyId/documents', () => {
     expect((await get('?linked=false')).status).toBeGreaterThanOrEqual(500)
   })
 
+  it('400 on a fiscal_period_id that is not a UUID, asking the database nothing', async () => {
+    const client = makeClient({ company_members: MEMBER })
+    mockServiceClient.mockReturnValue(client)
+    const res = await get('?fiscal_period_id=2026')
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
+    expect(client.calls.some((c) => c.table === 'document_attachments')).toBe(false)
+  })
+
+  it('fiscal_period_id lists the underlag of the verifikat in that period, joined through journal_entry_id', async () => {
+    const PERIOD_ID = '33333333-3333-4333-8333-333333333333'
+    const client = makeClient({
+      company_members: MEMBER,
+      document_attachments: { data: [docRow({ journal_entry_id: JE_ID, journal_entries: { fiscal_period_id: PERIOD_ID } })], error: null },
+    })
+    mockServiceClient.mockReturnValue(client)
+    const res = await get(`?fiscal_period_id=${PERIOD_ID}`)
+    expect(res.status).toBe(200)
+    const [doc] = (await res.json()).data.documents
+    expect(doc).toMatchObject({ document_id: DOC_ID, linked: true, journal_entry_id: JE_ID })
+    // The join only filters: it is not part of the answer.
+    expect(doc.journal_entries).toBeUndefined()
+    const docCalls = client.calls.filter((c) => c.table === 'document_attachments')
+    expect(String(docCalls.find((c) => c.method === 'select')?.args[0])).toContain(
+      'journal_entries!document_attachments_journal_entry_id_fkey!inner(fiscal_period_id)',
+    )
+    expect(docCalls).toContainEqual(expect.objectContaining({ method: 'eq', args: ['journal_entries.fiscal_period_id', PERIOD_ID] }))
+    expect(docCalls).toContainEqual(expect.objectContaining({ method: 'neq', args: ['journal_entries.status', 'cancelled'] }))
+    expect(docCalls).toContainEqual(expect.objectContaining({ method: 'eq', args: ['company_id', COMPANY_ID] }))
+  })
+
+  it('joins no verifikat when fiscal_period_id is not asked for', async () => {
+    const client = makeClient({ company_members: MEMBER, document_attachments: { data: [docRow()], error: null } })
+    mockServiceClient.mockReturnValue(client)
+    expect((await get('?linked=true')).status).toBe(200)
+    const docCalls = client.calls.filter((c) => c.table === 'document_attachments')
+    expect(String(docCalls.find((c) => c.method === 'select')?.args[0])).not.toContain('journal_entries')
+  })
+
   it('lists as before while the expense reports table is not in the database yet', async () => {
     const client = makeClient({
       company_members: MEMBER,

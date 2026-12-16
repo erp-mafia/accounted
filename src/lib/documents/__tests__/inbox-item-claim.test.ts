@@ -10,6 +10,7 @@ vi.mock('@/lib/bookkeeping/cancel-orphaned-entry', () => ({
 import {
   claimInboxItemForEntry,
   claimInboxItemOrReverseEntry,
+  readBookedInboxItemIds,
   readInboxItemBookingState,
 } from '../inbox-item-claim'
 
@@ -182,5 +183,40 @@ describe('readInboxItemBookingState', () => {
     enqueue({ data: { created_journal_entry_id: 'je-1', created_supplier_invoice_id: null } })
     enqueue({ error: { message: 'timeout' } })
     expect((await readInboxItemBookingState(sb, COMPANY, 'item-1')).state).toBe('error')
+  })
+})
+
+describe('readBookedInboxItemIds: the same reading for a list of items', () => {
+  it('answers the booked ones: a supplier invoice, a live pointer or a live verifikat on the document', async () => {
+    const { sb, enqueue } = client()
+    enqueue({
+      data: [
+        { id: 'invoice', created_journal_entry_id: null, created_supplier_invoice_id: 'si-1' },
+        { id: 'booked', created_journal_entry_id: 'je-1', created_supplier_invoice_id: null },
+        { id: 'stale', created_journal_entry_id: 'je-gone', created_supplier_invoice_id: null },
+        {
+          id: 'held',
+          created_journal_entry_id: 'je-gone',
+          created_supplier_invoice_id: null,
+          document_hold: { journal_entry_id: 'je-correction', entry: { status: 'posted' } },
+        },
+        { id: 'open', created_journal_entry_id: null, created_supplier_invoice_id: null },
+      ],
+    })
+    enqueue({ data: [{ id: 'je-1', status: 'posted' }, { id: 'je-gone', status: 'reversed' }] })
+    expect(await readBookedInboxItemIds(sb, COMPANY, ['invoice', 'booked', 'stale', 'held', 'open', 'missing'])).toEqual(
+      new Set(['invoice', 'booked', 'held']),
+    )
+  })
+
+  it('throws on a failed read of either table', async () => {
+    const items = client()
+    items.enqueue({ error: { message: 'timeout' } })
+    await expect(readBookedInboxItemIds(items.sb, COMPANY, ['item-1'])).rejects.toThrow('timeout')
+
+    const entries = client()
+    entries.enqueue({ data: [{ id: 'item-1', created_journal_entry_id: 'je-1', created_supplier_invoice_id: null }] })
+    entries.enqueue({ error: { message: 'timeout' } })
+    await expect(readBookedInboxItemIds(entries.sb, COMPANY, ['item-1'])).rejects.toThrow('timeout')
   })
 })
