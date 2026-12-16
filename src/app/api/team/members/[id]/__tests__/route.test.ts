@@ -231,6 +231,8 @@ describe('PATCH /api/team/members/[id] with companyIds', () => {
     enqueue({ data: targetRow() })
     enqueue({ data: { role: 'admin' } })
     enqueue({ data: [{ id: companyA }, { id: companyB }] })
+    enqueue({ data: { email: 'konsult@byra.se' } }) // profile
+    enqueue({ data: [] }) // pending invitations to the team's companies: none
     enqueue({}) // set_team_member_companies
 
     const { status, body } = await parseJsonResponse<{
@@ -266,9 +268,51 @@ describe('PATCH /api/team/members/[id] with companyIds', () => {
     enqueue({ data: targetRow() })
     enqueue({ data: { role: 'admin' } })
     enqueue({ data: [{ id: companyA }] })
-    enqueue({ error: { message: 'boom' } })
+    enqueue({ data: { email: 'konsult@byra.se' } }) // profile
+    enqueue({ data: [] }) // pending invitations: none
+    enqueue({ error: { message: 'boom' } }) // set_team_member_companies
     const res = await PATCH(companiesReq([companyA]), routeParams)
     expect(res.status).toBe(500)
+    expect(serviceSupabase.rpc).toHaveBeenCalledTimes(1)
+  })
+
+  it('revokes first the pending invitations to the companies the member loses, and no others', async () => {
+    enqueue({ data: targetRow() })
+    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: [{ id: companyA }] }) // the one company they keep
+    enqueue({ data: { email: 'Konsult@byra.se' } }) // profile
+    enqueue({
+      data: [
+        { id: 'inv-kept', company_id: companyA },
+        { id: 'inv-lost', company_id: companyB },
+        { id: 'inv-unrelated', company_id: 'company-c' },
+      ],
+    })
+    enqueue({ data: [{ company_id: companyB }] }) // reached through the team: not company-c
+    enqueue({ data: [{ id: 'inv-lost' }] }) // revoke
+    enqueue({}) // set_team_member_companies
+
+    expect((await PATCH(companiesReq([companyA]), routeParams)).status).toBe(200)
+
+    expect(findCalls('company_members', 'in')).toEqual([['company_id', [companyB, 'company-c']]])
+    expect(findCalls('company_invitations', 'update')).toEqual([[{ status: 'revoked' }]])
+    expect(findCalls('company_invitations', 'in')).toEqual([['id', ['inv-lost']]])
+    expect(findCalls('company_invitations', 'eq')).toContainEqual(['email', 'konsult@byra.se'])
+    // They stay in the team: an invitation to it is not touched.
+    expect(findCalls('team_invitations', 'update')).toHaveLength(0)
+  })
+
+  it('changes nothing (500) when an invitation cannot be revoked', async () => {
+    enqueue({ data: targetRow() })
+    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: [{ id: companyA }] })
+    enqueue({ data: { email: 'konsult@byra.se' } })
+    enqueue({ data: [{ id: 'inv-lost', company_id: companyB }] })
+    enqueue({ data: [{ company_id: companyB }] })
+    enqueue({ error: { message: 'down' } })
+
+    expect((await PATCH(companiesReq([companyA]), routeParams)).status).toBe(500)
+    expect(serviceSupabase.rpc).not.toHaveBeenCalled()
   })
 })
 

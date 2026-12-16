@@ -3,9 +3,9 @@ import { toError } from '@/lib/errors/to-error'
 import type { Logger } from '@/lib/logger'
 
 /**
- * Revoke the pending invitations that would let a member who is being removed
- * back in. Call it before the membership is deleted, and do not delete it when
- * this answers an error.
+ * Revoke the pending invitations that would let a member back in where their
+ * access is being taken away. Call it before the access goes, and leave the
+ * access as it is when this answers an error.
  *
  * Somebody invited to a company may have come in another way, through the
  * byrå's team: their own invitation is then still pending, and the invited
@@ -14,15 +14,20 @@ import type { Logger } from '@/lib/logger'
  *
  * - From a company: the pending invitation to that person's address there.
  * - From a byrå team: the pending invitation to the team, and to each client
- *   company they reach through the team. An invitation to a company they were
- *   not in is not theirs to lose here.
+ *   company they reach through the team.
+ * - Limited to chosen companies of the team (`keepCompanyIds`): the pending
+ *   invitation to each company they reach through the team and were not given.
+ *   They stay in the team, so an invitation to it stays too.
  *
- * Before the delete, since the team's company memberships go with it
- * (remove_team_member_from_companies) and name the companies.
+ * An invitation to a company they do not reach through the team has nothing to
+ * do with the change and stays.
+ *
+ * Before, since the team's company memberships name those companies and go with
+ * the access (remove_team_member_from_companies, set_team_member_companies).
  */
 export async function revokeInvitationsOfRemovedMember(
   serviceClient: SupabaseClient,
-  removed: { userId: string; from: { companyId: string } | { teamId: string } },
+  removed: { userId: string; from: { companyId: string } | { teamId: string; keepCompanyIds?: string[] } },
   log: Logger,
 ): Promise<{ error: Error | null }> {
   const { userId, from } = removed
@@ -50,15 +55,17 @@ export async function revokeInvitationsOfRemovedMember(
     return { error: null }
   }
 
-  const { data: teamData, error: teamError } = await serviceClient
-    .from('team_invitations')
-    .update({ status: 'revoked' })
-    .eq('team_id', from.teamId)
-    .eq('email', email)
-    .eq('status', 'pending')
-    .select('id')
-  if (teamError) return { error: toError(teamError) }
-  logRevoked(log, 'team', teamData)
+  if (!from.keepCompanyIds) {
+    const { data, error } = await serviceClient
+      .from('team_invitations')
+      .update({ status: 'revoked' })
+      .eq('team_id', from.teamId)
+      .eq('email', email)
+      .eq('status', 'pending')
+      .select('id')
+    if (error) return { error: toError(error) }
+    logRevoked(log, 'team', data)
+  }
 
   const { data: open, error: openError } = await serviceClient
     .from('company_invitations')
@@ -67,7 +74,10 @@ export async function revokeInvitationsOfRemovedMember(
     .eq('status', 'pending')
     .eq('companies.team_id', from.teamId)
   if (openError) return { error: toError(openError) }
-  const invitations = (open ?? []) as unknown as { id: string; company_id: string }[]
+  const kept = new Set(from.keepCompanyIds)
+  const invitations = ((open ?? []) as unknown as { id: string; company_id: string }[]).filter(
+    (invitation) => !kept.has(invitation.company_id),
+  )
   if (invitations.length === 0) return { error: null }
 
   const { data: reached, error: reachedError } = await serviceClient
@@ -94,5 +104,5 @@ export async function revokeInvitationsOfRemovedMember(
 
 function logRevoked(log: Logger, kind: 'company' | 'team', rows: unknown): void {
   const ids = ((rows ?? []) as { id: string }[]).map((row) => row.id)
-  if (ids.length > 0) log.info('pending invitations revoked with the membership', { kind, invitationIds: ids })
+  if (ids.length > 0) log.info('pending invitations revoked with the access', { kind, invitationIds: ids })
 }

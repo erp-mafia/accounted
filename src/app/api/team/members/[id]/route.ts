@@ -103,7 +103,8 @@ async function countTeamOwners(
  * them every company again with null. Owners and admins always have every
  * company, so only a member row can be limited. The write is one call to
  * set_team_member_companies (migration 20261028110000), which moves only
- * team-sourced company_members rows.
+ * team-sourced company_members rows. Pending invitations to the companies the
+ * member loses are revoked first: their links would let them back in.
  */
 async function updateCompanyAccess(
   serviceClient: ReturnType<typeof createServiceClient>,
@@ -118,6 +119,16 @@ async function updateCompanyAccess(
     const onTeam = await filterTeamClientCompanyIds(serviceClient, target.team_id, companyIds)
     if (onTeam.length !== companyIds.length) {
       return NextResponse.json({ error: COMPANIES_OUTSIDE_TEAM_MESSAGE }, { status: 400 })
+    }
+
+    const { error: revokeError } = await revokeInvitationsOfRemovedMember(
+      serviceClient,
+      { userId: target.user_id, from: { teamId: target.team_id, keepCompanyIds: companyIds } },
+      log,
+    )
+    if (revokeError) {
+      log.error('invitation revoke before limiting company access failed', revokeError)
+      return NextResponse.json({ error: 'Kunde inte ändra tillgången.' }, { status: 500 })
     }
   }
 

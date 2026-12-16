@@ -26,7 +26,7 @@ vi.mock('@/lib/company/context', () => ({
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => supabase }))
 
 import { DELETE as removeCompanyMember } from '@/app/api/company/members/[id]/route'
-import { DELETE as removeTeamMember } from '@/app/api/team/members/[id]/route'
+import { DELETE as removeTeamMember, PATCH as changeTeamMember } from '@/app/api/team/members/[id]/route'
 import { hashInviteToken } from '@/lib/auth/invite-tokens'
 import { sendNewLinkToInvitee } from '@/lib/company/invitee-new-link'
 import { reissueInvitation } from '@/lib/company/reissue-invitation'
@@ -156,6 +156,27 @@ describe('a removed member does not renew their way back in', () => {
 
     const res = await removeTeamMember(createMockRequest('/api/team/members/tm-1', { method: 'DELETE' }), createMockRouteParams({ id: 'tm-1' }))
     expect(res).toBeInstanceOf(NextResponse)
+    expect(res.status).toBe(200)
+
+    expect(invitation.status).toBe('revoked')
+    expect(await ask()).toBe('not_renewable')
+    expect(mocks.sendMail).not.toHaveBeenCalled()
+  })
+
+  it('invited directly, joined through the team, limited to other companies of the team', async () => {
+    const other = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+    setTable('team_members', [
+      { data: { id: 'tm-1', team_id: 'team-1', user_id: 'user-2', role: 'member', teams: { kind: 'byra' } } },
+      { data: { role: 'admin' } }, // the caller
+    ])
+    setTable('companies', { data: [{ id: other }] })
+    setTable('company_members', [{ data: [{ company_id: 'company-1' }] }, { data: { role: 'owner', companies: {} } }])
+    setTable('rpc:set_team_member_companies', { data: null })
+
+    const res = await changeTeamMember(
+      createMockRequest('/api/team/members/tm-1', { method: 'PATCH', body: { companyIds: [other] } }),
+      createMockRouteParams({ id: 'tm-1' }),
+    )
     expect(res.status).toBe(200)
 
     expect(invitation.status).toBe('revoked')
