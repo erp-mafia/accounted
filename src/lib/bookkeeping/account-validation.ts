@@ -53,11 +53,16 @@ export async function findMissingActiveAccounts(
  * returned: createDraftEntry seeds it automatically, so pre-validation in a
  * route must not 400 on it. Read-only on purpose: dry-run/preview paths use
  * the same check without side effects. Preserves first-seen order.
+ *
+ * `addable` collects those absent BAS accounts for a caller that names them:
+ * a staged booking, whose approval adds them (accounts-on-approval.ts). The
+ * same reads answer both, and a chart with every account costs one.
  */
 export async function findUnresolvableAccounts(
   supabase: SupabaseClient,
   companyId: string,
   accountNumbers: readonly string[],
+  addable?: string[],
 ): Promise<string[]> {
   const missing = await findMissingActiveAccounts(supabase, companyId, accountNumbers)
   if (missing.length === 0) return []
@@ -76,6 +81,7 @@ export async function findUnresolvableAccounts(
   if (error) throw error
 
   const existsInactive = new Set<string>((data ?? []).map((r) => r.account_number as string))
+  addable?.push(...basSeedable.filter((num) => !existsInactive.has(num)))
   return missing.filter((num) => !getBASReference(num) || existsInactive.has(num))
 }
 

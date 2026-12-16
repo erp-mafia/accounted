@@ -2488,6 +2488,8 @@
     "preview_vat_declaration": "Momsdeklaration",
     "preview_opens_fiscal_year": "Nytt räkenskapsår",
     "preview_opens_fiscal_year_value": "{from} till {to}, läggs upp när du godkänner",
+    "preview_added_accounts": "Kontoplan",
+    "preview_added_accounts_value": "{count, plural, one {Kontot {accounts} läggs till i kontoplanen} other {Kontona {accounts} läggs till i kontoplanen}}",
     "preview_account_sru_code": "SRU-kod",
     "preview_account_is_active": "Aktivt",
     "preview_yes": "Ja",

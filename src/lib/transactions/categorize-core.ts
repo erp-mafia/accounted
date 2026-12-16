@@ -245,6 +245,13 @@ export interface CategorizeInput {
 export interface CategorizeOptions {
   dryRun?: boolean
   /**
+   * This dry run is staged for a person to approve: an account_override on a
+   * standard BAS account the chart lacks is then previewed, since the
+   * approval adds it (lib/bookkeeping/accounts-on-approval.ts), instead of
+   * refused. Read on a dry run only.
+   */
+  forApproval?: boolean
+  /**
    * A row whose pointer names a posted verifikat. The dashboard and v1 doors
    * update its is_business / category flags and leave the verifikat alone
    * (their documented fast path); the approval doors refuse, because an
@@ -348,6 +355,8 @@ export interface CategorizePreview {
   currency_counter_legs?: CurrencyCounterLeg[]
   /** How the VAT line of a representation meal was held to the rule (representation_participants). */
   representation?: RepresentationVatApplied
+  /** Standard BAS accounts the chart lacks, which the approval adds (forApproval only). */
+  accounts_added_on_approval?: string[]
 }
 
 /**
@@ -530,6 +539,8 @@ export interface CategorizeMappingOptions {
    * re-checks it.
    */
   preview?: boolean
+  /** See CategorizeOptions.forApproval. */
+  forApproval?: boolean
   /**
    * The box the caller stated for a reverse-charge booking: named
    * at an agent or API door (reverseChargeBoxParam), or chosen in the app
@@ -896,7 +907,7 @@ export async function buildCategorizeMapping(
         // Explicit VAT intent: a stated treatment or an underlag vat_amount.
         // Without it the override books gross (see applyAccountOverride).
         input.vat_treatment != null || input.vat_amount != null,
-        { allowUnlisted: options.preview === true },
+        { allowUnlisted: options.preview === true, forApproval: options.forApproval === true },
       )
     } catch (err) {
       const code = (err as { code?: unknown }).code
@@ -1368,12 +1379,16 @@ export async function categorizeTransaction(
       log: txLog,
       loadChart: options.loadChart,
       statedReverseChargeBox,
+      forApproval: dryRun && options.forApproval === true,
       ...(representationReceipt ? { representationReceipt } : {}),
     })
     if (!mapped.ok) return { ...mapped, transaction }
     const { mappingResult, settlementAccount } = mapped
+    const addedOnApproval: string[] = []
+    const accounts = collectMappingResultAccounts(mappingResult)
     return {
       ...mapped,
+      addedOnApproval,
       context,
       underlag,
       rcCheck,
@@ -1381,7 +1396,11 @@ export async function categorizeTransaction(
       boxUnknown,
       // A feed row (Stripe) on a day the ledger already holds (below). Bank rows are never read for.
       coveredRead: wouldBook ? startedAhead(coveredFeedRows(supabase, companyId, [transaction], () => settlementAccount)) : null,
-      missingAccountsRead: startedAhead(findUnresolvableAccounts(supabase, companyId, collectMappingResultAccounts(mappingResult))),
+      missingAccountsRead: startedAhead(
+        dryRun && options.forApproval
+          ? findUnresolvableAccounts(supabase, companyId, accounts, addedOnApproval)
+          : findUnresolvableAccounts(supabase, companyId, accounts),
+      ),
       reviewRulesRead: wouldBook && matchesReviewRules
         ? startedAhead((async () => {
           let lines: CreateJournalEntryLineInput[] | null = null
@@ -1578,6 +1597,7 @@ export async function categorizeTransaction(
         ...(input.reverse_charge_kind ? { reverse_charge_kind: input.reverse_charge_kind } : {}),
         ...(currencyCounterLegs.length > 0 ? { currency_counter_legs: currencyCounterLegs } : {}),
         ...(kontering.representation ? { representation: kontering.representation } : {}),
+        ...(kontering.addedOnApproval.length > 0 ? { accounts_added_on_approval: kontering.addedOnApproval } : {}),
       },
     }
   }

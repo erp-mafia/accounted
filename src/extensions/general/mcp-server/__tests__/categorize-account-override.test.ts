@@ -5,6 +5,7 @@
  * category → account maps, so account_override is the ONLY path by which the
  * MCP categorize surface can book on them. These tests pin:
  *   - staging-time validation (unknown / inactive / malformed / private),
+ *   - a BAS account the chart lacks staged as one the approval adds,
  *   - the override landing in both the staged params (for the commit
  *     executor) and the preview (for the approver),
  * Companion suites:
@@ -37,6 +38,7 @@ vi.mock('@/lib/api/v1/check-period-lock', () => ({
   checkPeriodLock: vi.fn().mockResolvedValue({ locked: false }),
 }))
 
+import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { isStagingTool, tools } from '../server'
 import { toolCallableVia } from '../tool-reach'
 import { toToolError } from '../tool-result'
@@ -112,15 +114,53 @@ describe('gnubok_categorize_transaction: account_override', () => {
     ).rejects.toMatchObject({ code: 'TX_CATEGORIZE_INVALID_ACCOUNT', message: expect.stringMatching(/finns inte i kontoplanen/) })
   })
 
-  // A standard BAS number the chart lacks: agents answered "create it or pick
-  // another account" booked on an account that happened to be active.
-  it('names the one step that adds a BAS account the chart lacks, and says to keep the account', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
+  // A standard BAS account the chart lacks, as gnubok_create_voucher stages
+  // it: the approval adds the account, and the card says which one.
+  it('stages on a BAS account the chart lacks, and names it as added by the approval', async () => {
+    const actual = await vi.importActual<typeof import('@/lib/bookkeeping/account-validation')>('@/lib/bookkeeping/account-validation')
+    vi.mocked(findUnresolvableAccounts).mockImplementationOnce(actual.findUnresolvableAccounts)
+    const { supabase, enqueue, findCall, findCalls } = createQueuedMockSupabase()
     enqueue({ data: coreTxRow() })
     enqueue({ data: [] }) // the gate: no posted verifikat booked from the row (#203)
     enqueue({ data: settingsRow })
     enqueue({ data: [] }) // resolveSettlementAccount: no enabled cash accounts -> 1930
     enqueue({ data: null }) // applyAccountOverride: chart_of_accounts miss
+    enqueue({ data: [{ account_number: '1930' }] }) // findUnresolvableAccounts: the active accounts
+    enqueue({ data: [] }) // findUnresolvableAccounts: no deactivated 6990
+    enqueue({ data: null }) // resolvePeriodStatusForDate: company_settings
+    enqueue({ data: null }) // resolvePeriodStatusForDate: fiscal_periods
+    enqueue({ data: [], error: null }) // open operations on these rows: none (crm#1264)
+    enqueue({ data: { id: 'op-added-1' } }) // pending_operations insert
+
+    const result = (await categorize.execute(
+      { transaction_id: TX_ID, category: 'expense_other', account_override: '6990', vat_treatment: 'exempt' },
+      'company-1',
+      'user-1',
+      supabase as never,
+      { type: 'api_key' },
+    )) as { staged: boolean; preview: Record<string, unknown> }
+
+    expect(result.staged).toBe(true)
+    expect(result.preview).toMatchObject({ debit_account: '6990', will_activate_accounts: ['6990'] })
+    // The line carries the BAS name: no chart has one to read yet.
+    expect(result.preview.lines).toEqual([
+      expect.objectContaining({ account_number: '6990', account_name: 'Övriga externa kostnader' }),
+      expect.not.objectContaining({ account_name: expect.anything() }),
+    ])
+    const [row] = findCall('pending_operations', 'insert') as [{ params: Record<string, unknown>; preview_data: Record<string, unknown> }]
+    expect(row.params.account_override).toBe('6990')
+    expect(row.preview_data.will_activate_accounts).toEqual(['6990'])
+    // Staging writes nothing to the chart.
+    expect(findCalls('chart_of_accounts', 'upsert')).toHaveLength(0)
+  })
+
+  it('sends a deactivated account to the user, through the bridge that carries the tool', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: coreTxRow() })
+    enqueue({ data: [] }) // the gate: no posted verifikat booked from the row (#203)
+    enqueue({ data: settingsRow })
+    enqueue({ data: [] }) // resolveSettlementAccount: no enabled cash accounts -> 1930
+    enqueue({ data: { account_number: '6310', account_class: 6, is_active: false } })
 
     const refused = await categorize
       .execute({ transaction_id: TX_ID, category: 'expense_other', account_override: '6310' }, 'company-1', 'user-1', supabase as never)
@@ -131,9 +171,7 @@ describe('gnubok_categorize_transaction: account_override', () => {
       details: { accountNumber: '6310' },
       remediation: { tool: 'gnubok_activate_accounts', args: { account_numbers: ['6310'] } },
     })
-    expect(error.message_en).toContain('Do not pick another account because this one is missing.')
-    expect(error.message_sv).toContain('Konto 6310 finns inte i kontoplanen än')
-    expect(JSON.stringify(error)).not.toContain('gnubok_create_account')
+    expect(error.message_en).toContain('Ask the user')
     // The text sends a client that sees tools/list only through the bridge that carries the tool.
     const activate = tools.find((t) => t.name === 'gnubok_activate_accounts')!
     expect(toolCallableVia(activate, { listed: false, stages: isStagingTool(activate) })).toBe('stage_tool')

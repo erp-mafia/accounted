@@ -138,7 +138,7 @@ export async function stageOperation(
   const stage = operationStageBinding(op)
   if (!stage) throw new Error(`operation ${op.id} has no staging binding`)
 
-  const preview = await op.run(ctx, input, { dryRun: true })
+  const preview = await op.run({ ...ctx, forApproval: true }, input, { dryRun: true })
   if (!preview.ok) return { ok: false, outcome: preview }
   const previewData = preview.dryRun ? preview.preview : {}
   const plan = planStagedOperation(stage, input, previewData)

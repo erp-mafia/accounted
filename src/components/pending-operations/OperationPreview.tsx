@@ -43,7 +43,7 @@ import { complianceWarningOf, type ComplianceWarning } from './vocabulary'
 import { formatPreviewNumber } from './preview-facts'
 import { Fact, FactGroupLabel, FactList, FactRows, PreviewBlock, PreviewDensityContext, ReviewTitleContext, useIsTemplate } from './preview-parts'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
-import { proposalFacts, voucherFacts } from './review-model'
+import { proposalFacts, voucherFacts, withoutAccountsInChart } from './review-model'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 
 // The subset of a PendingOperation the preview actually reads. operation_type
@@ -1462,7 +1462,7 @@ export function useComplianceWarningText(): (warning: ComplianceWarning) => stri
  * the underlag to the template, which has a fixed place for each.
  */
 export function OperationPreview({
-  op,
+  op: proposal,
   detail = false,
   template = false,
 }: {
@@ -1470,6 +1470,8 @@ export function OperationPreview({
   detail?: boolean
   template?: boolean
 }) {
+  const chart = useContext(AccountNamesContext)
+  const op = { ...proposal, preview_data: withoutAccountsInChart(proposal, chart) }
   const warningText = useComplianceWarningText()
   const warning = complianceWarningOf(op)
   const body = (() => {

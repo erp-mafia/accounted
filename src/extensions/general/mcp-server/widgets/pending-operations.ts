@@ -363,8 +363,22 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
       });
       html += '</tbody></table></div>';
     }
+    const added = addedAccounts(op.preview_data, lines);
+    if (added) html += '<div>' + esc(added) + '</div>';
     if (raw) html += '<details><summary>Alla uppgifter</summary>' + raw + '</details>';
     return html + '</div>';
+  }
+
+  // The standard BAS accounts the approval adds to the kontoplan, as the
+  // app's review says it (review-model.ts, addedAccountsFact).
+  function addedAccounts(data, lines) {
+    const numbers = data && Array.isArray(data.will_activate_accounts) ? data.will_activate_accounts : [];
+    if (!numbers.length) return '';
+    const named = numbers.map(function(number) {
+      const line = lines.filter(function(l) { return l.account_number === number && l.account_name; })[0];
+      return line ? number + ' ' + line.account_name : String(number);
+    });
+    return (numbers.length === 1 ? 'Kontot ' : 'Kontona ') + named.join(', ') + ' l\\u00e4ggs till i kontoplanen';
   }
 
   function warnings(data) {

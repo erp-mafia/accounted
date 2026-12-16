@@ -261,7 +261,7 @@ export function createOperationTools(operations: readonly AnyOperation[], deps: 
         // The preview runs every check the commit will run, so a staged
         // operation that could never commit is refused here, not at approval.
         const preview = await op.run(
-          { supabase, companyId, userId, log: log.child({ operation: op.id }) },
+          { supabase, companyId, userId, log: log.child({ operation: op.id }), forApproval: true },
           input,
           { dryRun: true },
         )

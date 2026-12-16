@@ -78,6 +78,17 @@ describe('the card beside Godkänn', () => {
     )
   })
 
+  it('says which account the approval adds, until the chart has it', () => {
+    const adding = (accounts: string[], status?: string): Op =>
+      ({ ...categorised, status, preview_data: { ...categorised.preview_data, will_activate_accounts: accounts } }) as Op
+    const lines = { ...adding(['5420']).preview_data, lines: [{ account_number: '5420', account_name: 'Programvaror', debit_amount: 245, credit_amount: 0 }] }
+    expect(read({ ...categorised, preview_data: lines }, 'sv')).toContain('Kontoplan Kontot 5420 Programvaror läggs till i kontoplanen')
+    expect(read({ ...categorised, preview_data: lines }, 'en')).toContain('Account 5420 Programvaror is added to the chart of accounts')
+    // 6110 is in the page's chart by now: an approval before this one added it.
+    expect(read(adding(['6110']), 'sv')).not.toContain('kontoplanen')
+    expect(read(adding(['6110'], 'committed'), 'sv')).toContain('Kontot 6110 läggs till i kontoplanen')
+  })
+
   it('a supplier invoice from the inbox, before the server answers: the supplier, the number and the total, then its rows being asked for', () => {
     const html = render(supplierInvoice, 'sv')
     const sv = visibleText(html).join(' ')

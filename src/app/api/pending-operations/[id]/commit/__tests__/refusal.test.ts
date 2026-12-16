@@ -122,6 +122,24 @@ describe('POST /api/pending-operations/:id/commit: a refused approval', () => {
     )
   })
 
+  // An approval that added accounts to the chart and was then refused
+  // (lib/pending-operations/added-accounts-answer.ts).
+  it.each([
+    ['a closing refusal', 'PERIOD_LOCKED', 'rejected', {}],
+    ['a possible duplicate the person answers', 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE', 'pending', { candidate: { journal_entry_id: 'je-9' } }],
+  ] as const)('says that the account was added and nothing booked: %s', async (_case, code, operationStatus, data) => {
+    const added = 'Kontot 6990 Övriga externa kostnader lades till i kontoplanen, men förslaget bokfördes inte.'
+    const { body } = await approve('categorize_transaction', {
+      status: 'failed',
+      error: `Perioden är låst. Kör om med allow_duplicate=true. ${added}`,
+      http_status: 409,
+      code,
+      data: { ...data, message_en: 'Refused. Account 6990 was added.', added_accounts: ['6990'] },
+      operation_status: operationStatus,
+    })
+    expect(body.error).toMatchObject({ code, message: `Perioden är låst. ${added}`, details: { ...data, added_accounts: ['6990'] } })
+  })
+
   // #248: a document on a locked year keeps PERIOD_LOCKED but speaks the
   // document answer; its English and next step were the registry's for the
   // code (change the entry date).

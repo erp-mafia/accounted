@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { backfillStandardBASAccounts } from '../account-backfill'
+import { backfillStandardBASAccounts, seedStandardBASAccounts } from '../account-backfill'
 
 /**
  * Flexible supabase mock: every chain method returns the chain; awaiting it
@@ -8,6 +8,8 @@ import { backfillStandardBASAccounts } from '../account-backfill'
 function createMockSupabase(opts: {
   existingRows?: { account_number: string }[]
   insertError?: { code?: string; message: string } | null
+  /** Accounts a concurrent request inserts between the read and the write: skipped, and not answered. */
+  concurrent?: string[]
 }) {
   const inserts: unknown[] = []
   const makeChain = (result: { data?: unknown; error?: unknown }) => {
@@ -28,9 +30,13 @@ function createMockSupabase(opts: {
     from: vi.fn().mockImplementation(() => {
       const base: Record<string, unknown> = {
         select: () => makeChain({ data: opts.existingRows ?? [] }),
-        insert: (rows: unknown) => {
+        upsert: (rows: Array<{ account_number: string }>, options: unknown) => {
           inserts.push(rows)
-          return makeChain({ error: opts.insertError ?? null })
+          expect(options).toEqual({ onConflict: 'company_id,account_number', ignoreDuplicates: true })
+          return makeChain({
+            data: opts.insertError ? null : rows.filter((r) => !opts.concurrent?.includes(r.account_number)),
+            error: opts.insertError ?? null,
+          })
         },
       }
       return base
@@ -90,20 +96,17 @@ describe('backfillStandardBASAccounts', () => {
     expect(inserts).toHaveLength(0)
   })
 
-  it('treats a concurrent duplicate insert (23505) as success', async () => {
-    const { supabase } = createMockSupabase({
-      existingRows: [],
-      insertError: { code: '23505', message: 'duplicate key value' },
+  it('adds the others when a concurrent request adds one of the accounts first', async () => {
+    const { supabase } = createMockSupabase({ existingRows: [], concurrent: ['3740'] })
+
+    expect(await seedStandardBASAccounts(supabase as never, 'company-1', 'user-1', ['3740', '6580'])).toEqual({
+      present: ['3740', '6580'],
+      added: ['6580'],
+      failed: [],
     })
-
-    const result = await backfillStandardBASAccounts(
-      supabase as never, 'company-1', 'user-1', ['3740'],
-    )
-
-    expect(result).toEqual(['3740'])
   })
 
-  it('returns [] on a non-duplicate insert error', async () => {
+  it('returns [] when the insert is refused', async () => {
     const { supabase } = createMockSupabase({
       existingRows: [],
       insertError: { code: '42501', message: 'permission denied' },

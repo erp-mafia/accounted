@@ -5,7 +5,7 @@ import { unusableAccountsError } from '../unusable-accounts'
 const CODE = 'TX_CATEGORIZE_INVALID_ACCOUNT'
 
 describe('unusableAccountsError', () => {
-  it('a BAS number the chart lacks: activate it and keep it, never another account', () => {
+  it('a BAS number the chart lacks: keep it, staged for approval or activated first, never another account', () => {
     const error = getStructuredError(unusableAccountsError(CODE, { missing: ['6990'] }))
     expect(error).toMatchObject({
       code: CODE,
@@ -13,10 +13,10 @@ describe('unusableAccountsError', () => {
       remediation: { tool: 'gnubok_activate_accounts', args: { account_numbers: ['6990'] } },
     })
     expect(error.message_en).toBe(
-      'Account 6990 is not in the chart of accounts yet, but is a standard BAS 2026 account. Keep it: activate it with gnubok_activate_accounts (account_numbers ["6990"]), then book on the same account. Do not pick another account because this one is missing.',
+      'Account 6990 is not in the chart of accounts yet, but is a standard BAS 2026 account. Keep it: staged for approval, the booking adds it when a person approves. To book without approval, activate it first with gnubok_activate_accounts (account_numbers ["6990"]). Do not pick another account because this one is missing.',
     )
     expect(error.message_sv).toBe(
-      'Konto 6990 finns inte i kontoplanen än, men i BAS 2026. Behåll kontot: aktivera det (gnubok_activate_accounts) och bokför på samma konto. Byt inte konto för att det saknas.',
+      'Konto 6990 finns inte i kontoplanen än, men i BAS 2026. Behåll kontot: ett förslag som en person godkänner lägger till det. Annars aktivera det först (gnubok_activate_accounts). Byt inte konto för att det saknas.',
     )
     expect(error.message_en).not.toContain('gnubok_create_account')
   })

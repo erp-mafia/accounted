@@ -34,12 +34,15 @@ const quoted = (accounts: readonly string[]): string => `[${accounts.map((accoun
  * lines of a bulk booking (lib/operations/transactions.ts).
  *
  * The number is the caller's choice of where the purchase belongs, so one that
- * is a standard BAS account is kept and added to the chart in one step
- * (gnubok_activate_accounts). Told only that it is missing, with another
- * account offered as the way out, an agent books on one that happens to be
- * active. A number outside the chart and BAS 2026 has no step but creating
- * it, with the name and type only the company knows. A deactivated account
- * was turned off by somebody, so the user is asked before it comes back.
+ * is a standard BAS account is kept. A proposal books on it as it is: the
+ * approval adds it to the chart (./accounts-on-approval.ts), so only a door
+ * that books without a person approving refuses it, and names both ways:
+ * staging the booking, or adding the account first. Told only that it is
+ * missing, with another account offered as the way out, an agent books on one
+ * that happens to be active. A number outside the chart and BAS 2026 has no
+ * step but creating it, with the name and type only the company knows. A
+ * deactivated account was turned off by somebody, so the user is asked before
+ * it comes back.
  */
 export function unusableAccountsError(code: string, accounts: UnusableAccounts): UnusableAccountsError {
   const missing = [...new Set(accounts.missing ?? [])]
@@ -53,13 +56,13 @@ export function unusableAccountsError(code: string, accounts: UnusableAccounts):
     const many = inBas.length > 1
     sv.push(
       `Konto ${inBas.join(', ')} finns inte i kontoplanen än, men i BAS 2026. ` +
-        `Behåll ${many ? 'kontona: aktivera dem' : 'kontot: aktivera det'} (gnubok_activate_accounts) och bokför på samma konto. Byt inte konto för att det saknas.`,
+        `Behåll ${many ? 'kontona: ett förslag som en person godkänner lägger till dem. Annars aktivera dem' : 'kontot: ett förslag som en person godkänner lägger till det. Annars aktivera det'} först (gnubok_activate_accounts). Byt inte konto för att det saknas.`,
     )
     en.push(
       (many
-        ? `Accounts ${inBas.join(', ')} are not in the chart of accounts yet, but are standard BAS 2026 accounts. Keep them: activate them`
-        : `Account ${inBas[0]} is not in the chart of accounts yet, but is a standard BAS 2026 account. Keep it: activate it`) +
-        ` with gnubok_activate_accounts (account_numbers ${quoted(inBas)}), then book on the same account. Do not pick another account because this one is missing.`,
+        ? `Accounts ${inBas.join(', ')} are not in the chart of accounts yet, but are standard BAS 2026 accounts. Keep them: staged for approval, the booking adds them when a person approves. To book without approval, activate them`
+        : `Account ${inBas[0]} is not in the chart of accounts yet, but is a standard BAS 2026 account. Keep it: staged for approval, the booking adds it when a person approves. To book without approval, activate it`) +
+        ` first with gnubok_activate_accounts (account_numbers ${quoted(inBas)}). Do not pick another account because this one is missing.`,
     )
   }
   if (inactive.length > 0) {

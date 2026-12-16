@@ -11,6 +11,7 @@
  * client stages it through MCP or a person books it in the app.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { withAccountsAddedOnApproval } from '@/lib/bookkeeping/accounts-on-approval'
 import type { Logger } from '@/lib/logger'
 import { insertStagedOperation, type StagedOperationInserted } from '@/lib/pending-operations/stage'
 import { categorizeTransaction, type CategorizeInput } from '@/lib/transactions/categorize-core'
@@ -32,6 +33,7 @@ export async function stageBlockedCategorization(
   if (booking.template_id || booking.counterparty_template_id) return null
   const dry = await categorizeTransaction(supabase, input.userId, input.companyId, input.transactionId, booking, {
     dryRun: true,
+    forApproval: true,
     onBooked: 'refuse',
     invoiceMatchIntercept: false,
     reverseChargeBoxParam: 'reverse_charge_kind',
@@ -72,12 +74,15 @@ export async function stageBlockedCategorization(
         amount: Math.abs(tx.amount),
         currency: tx.currency,
         date: tx.date,
-        lines: preview.lines.map((l) => ({
-          account_number: l.account_number,
-          debit_amount: l.debit_amount,
-          credit_amount: l.credit_amount,
-          description: l.line_description ?? '',
-        })),
+        ...withAccountsAddedOnApproval(
+          preview.lines.map((l) => ({
+            account_number: l.account_number,
+            debit_amount: l.debit_amount,
+            credit_amount: l.credit_amount,
+            description: l.line_description ?? '',
+          })),
+          preview.accounts_added_on_approval ?? [],
+        ),
         vat_lines: preview.mappingResult.vat_lines.map((v) => ({
           account_number: v.account_number,
           debit_amount: v.debit_amount,

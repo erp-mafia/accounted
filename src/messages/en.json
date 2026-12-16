@@ -2488,6 +2488,8 @@
     "preview_vat_declaration": "VAT return",
     "preview_opens_fiscal_year": "New fiscal year",
     "preview_opens_fiscal_year_value": "{from} to {to}, created when you approve",
+    "preview_added_accounts": "Chart of accounts",
+    "preview_added_accounts_value": "{count, plural, one {Account {accounts} is added to the chart of accounts} other {Accounts {accounts} are added to the chart of accounts}}",
     "preview_account_sru_code": "SRU code",
     "preview_account_is_active": "Active",
     "preview_yes": "Yes",

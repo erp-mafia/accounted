@@ -38,9 +38,11 @@
  * a rate); the booking-time duplicate guard per row unless force=true (then
  * each dismissed candidate is recorded in behandlingshistorik); the lines of
  * a new verifikat (manual or from a template) only on accounts active in the
- * company's chart (chartCheck); a template the caller can see (system, the company's own, or a team the user
- * belongs to: the RLS rule, re-applied here because the v1 door runs as the
- * service role); the dimension policy (account rules and registry
+ * company's chart, or, when the call is staged for a person to approve,
+ * standard BAS accounts the approval adds to it (chartCheck); a template the
+ * caller can see (system, the company's own, or a team the user belongs to:
+ * the RLS rule, re-applied here because the v1 door runs as the service
+ * role); the dimension policy (account rules and registry
  * validation). The RPC re-checks tenant scope, date, direction, balance,
  * bank net, periods and not-already-booked.
  *
@@ -99,6 +101,7 @@ import {
 import { bookingTargetOf } from '@/lib/transactions/booking-target'
 import { bankLegConsumedMessage } from '@/lib/transactions/voucher-bank-leg'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
+import { accountsOutsideChart } from '@/lib/bookkeeping/accounts-on-approval'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 import { finalFromLines, recordDecisions, snapshotSuggestions } from '@/lib/suggestion-log/record'
 import { duplicateCheck, passed, type DecisionCheck, type DuplicateVerdict } from '@/lib/suggestion-log/checks'
@@ -292,12 +295,15 @@ export async function bulkBookTransactions(
   const rowLedgers = () => (ledgersRead ??= settlementLedgersByRow(supabase, companyId, txTyped, opLog))
 
   let newEntryPayload: { description: string; lines: ComputedLine[] } | null = null
+  // Standard BAS accounts the chart lacks: named only for a proposal.
+  let addedOnApproval: string[] = []
 
   if (body.manual_lines && body.entry_description) {
     // The schema validated the account format; the RPC checks balance and
     // sides. Here: every account exists and is active in THIS company's chart.
-    const chart = await chartCheck(supabase, companyId, body.manual_lines.map((l) => l.account_number), opLog)
-    if (chart) return chart
+    const chart = await chartCheck(ctx, body.manual_lines.map((l) => l.account_number), opLog)
+    if (!chart.ok) return chart
+    addedOnApproval = chart.addedOnApproval
 
     let isBusinessLine: (account: string) => boolean = () => false
     if (body.default_dimensions) {
@@ -425,8 +431,9 @@ export async function bulkBookTransactions(
     }
     // A template's accounts meet the manual lines' rule, here and not first
     // at approval, where the RPC refused an inactive one.
-    const chart = await chartCheck(supabase, companyId, lines.map((l) => l.account_number), opLog)
-    if (chart) return chart
+    const chart = await chartCheck(ctx, lines.map((l) => l.account_number), opLog)
+    if (!chart.ok) return chart
+    addedOnApproval = chart.addedOnApproval
     newEntryPayload = { description: body.entry_description, lines }
   }
 
@@ -611,6 +618,7 @@ export async function bulkBookTransactions(
           ? {
               entry_description: newEntryPayload.description,
               lines: await withAccountNames(supabase, companyId, newEntryPayload.lines),
+              ...(addedOnApproval.length > 0 ? { will_activate_accounts: addedOnApproval } : {}),
             }
           : {}),
         ...(body.force ? { duplicate_guard: 'bypassed (force=true)' } : {}),
@@ -1095,15 +1103,17 @@ export function foreignBankNetRefusal(
  * The accounts of a new verifikat's lines (manual or from a template) must
  * be active in the company's chart: the RPC refuses any other with
  * BULK_BOOK_INVALID_ACCOUNT at commit, so staging refuses it first, saying
- * which are deactivated and which are not in the chart at all. One chart
- * read; null when every account is active.
+ * which are deactivated and which are not in the chart at all. A standard
+ * BAS account the chart lacks is let through, and named, only when the call
+ * is staged for a person: the approval adds it before this runs again
+ * (lib/bookkeeping/accounts-on-approval.ts). One chart read.
  */
 async function chartCheck(
-  supabase: SupabaseClient,
-  companyId: string,
+  ctx: OperationContext,
   accounts: string[],
   log: Logger,
-): Promise<Failure | null> {
+): Promise<Failure | { ok: true; addedOnApproval: string[] }> {
+  const { supabase, companyId } = ctx
   const accountNumbers = Array.from(new Set(accounts))
   const { data, error } = await supabase
     .from('chart_of_accounts')
@@ -1120,10 +1130,10 @@ async function chartCheck(
       a.is_active !== false,
     ]),
   )
-  const inactive = accountNumbers.filter((n) => inChart.get(n) === false)
-  const missing = accountNumbers.filter((n) => !inChart.has(n))
+  const { addable, unknown, inactive } = accountsOutsideChart(accountNumbers, inChart)
+  const missing = accountNumbers.filter((n) => unknown.includes(n) || (!ctx.forApproval && addable.includes(n)))
   const invalid = [...inactive, ...missing].sort()
-  if (invalid.length === 0) return null
+  if (invalid.length === 0) return { ok: true, addedOnApproval: addable }
   return {
     ok: false,
     code: 'BULK_BOOK_INVALID_ACCOUNT',

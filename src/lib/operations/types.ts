@@ -55,6 +55,13 @@ export interface OperationContext {
    */
   pendingOperationId?: string
   /**
+   * Set only by the doors that stage (the MCP tool, v1 `?stage=true`), on
+   * the dry run whose preview a person approves: an operation may then
+   * preview what only the approval does, such as adding a standard BAS
+   * account to the chart (lib/bookkeeping/accounts-on-approval.ts).
+   */
+  forApproval?: true
+  /**
    * Set only by the staged-operation commit path, from a person's single
    * approval in the app: the refusal codes they read and confirmed when the
    * first approval asked (the commit route's acknowledged_warnings). No other
