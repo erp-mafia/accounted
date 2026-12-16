@@ -16,6 +16,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { keepPersonPurchaseCategory } from '@/lib/categories/purchase-category-override'
+import { ownSalesReading } from '@/lib/documents/inbox-kind'
 
 /** The key on the reading that lists the paths a person corrected. */
 export const PERSON_FIELDS_KEY = 'personFields'
@@ -113,7 +114,10 @@ function valueAt(reading: Record<string, unknown>, path: PersonFieldPath): { hel
 export function keepPersonCorrections<T extends object>(previous: unknown, next: T): T {
   const paths = personFieldPaths(previous)
   if (paths.length === 0 || !isRecord(previous)) return next
-  const out: Record<string, unknown> = { ...(next as Record<string, unknown>) }
+  // A person who said the seller is the company itself says it of the new
+  // reading too (ownSalesReading), so a credit note it reads stays one.
+  const ownSale = paths.includes('sellerIsOwnCompany') && previous.sellerIsOwnCompany === true
+  const out: Record<string, unknown> = { ...((ownSale ? ownSalesReading(next) : next) as Record<string, unknown>) }
   const kept: PersonFieldPath[] = []
   for (const path of paths) {
     const { held, value } = valueAt(previous, path)

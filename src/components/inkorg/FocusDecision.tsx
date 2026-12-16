@@ -986,7 +986,7 @@ export function FocusDecision({
           }}
         />
       )}
-      {ownSale && (
+      {ownSale?.invoiceDate && (
         <EditKonteringDialog
           open={open === 'sale'}
           onOpenChange={(next) => setOpen(next ? 'sale' : null)}
@@ -997,7 +997,8 @@ export function FocusDecision({
           fileName={null}
           // The sale, not its payment: no bank row. The payment is booked against 1510 when it arrives.
           transactionId={null}
-          entryDate={ownSale.invoiceDate ?? todayIsoStockholm()}
+          // Never today in its place: the answer is offered only with an invoice date read (focusDecision).
+          entryDate={ownSale.invoiceDate}
           description={ownSale.description}
           lines={ownSale.lines}
           onBooked={() => {

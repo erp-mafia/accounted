@@ -38,7 +38,8 @@
  * (ML 2023:200 2 kap. 12 §) is owed to the state all the same (16 kap.
  * 23 §), never revenue. A foreign-currency document gets the accounts without amounts:
  * its kronor are typed, as Bokför direkt refuses the face amount
- * (book-direct-prefill). A credit note (ownInvoiceIsCredit) gets no lines.
+ * (book-direct-prefill). A credit note (ownInvoiceIsCredit) gets no lines,
+ * nor does a moms specification that does not fit the rows (statedVatByRate).
  *
  * Nothing is registered in the kundreskontra: the invoice was not issued
  * here. Its payment is booked against 1510 when it reaches the bank.
@@ -79,30 +80,40 @@ export interface OwnSale {
 const finite = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? roundOre(value) : null
 
+/** A line of a moms specification with nothing on it: a base and a moms both read as zero. */
+function emptyEntry(entry: { base?: unknown; amount?: unknown } | null | undefined): boolean {
+  return finite(entry?.base) === 0 && finite(entry?.amount) === 0
+}
+
 /**
- * Whether the document states moms anywhere: a moms total, a moms
- * specification or a row with a sats. Read off the reading as it is, before
- * rowsFromReading drops a moms of zero beside rows that charge one.
+ * Whether the document states moms anywhere: a moms total, a sats or a moms
+ * in its moms specification, or a row with a sats. Read off the reading as it
+ * is, before rowsFromReading drops a moms of zero beside rows that charge one.
  */
 function statesVat(reading: InvoiceExtractionResult): boolean {
   if ((finite(reading.totals?.vatAmount) ?? 0) !== 0) return true
-  if ((reading.vatBreakdown ?? []).some((entry) => (finite(entry?.amount) ?? 0) !== 0)) return true
+  const specification = (reading.vatBreakdown ?? []).filter((entry) => !emptyEntry(entry))
+  if (specification.some((entry) => (finite(entry?.amount) ?? 0) !== 0 || normalizeVatRateToFraction(entry?.rate) > 0)) {
+    return true
+  }
   return (reading.lineItems ?? []).some((line) => normalizeVatRateToFraction(line.vatRate) > 0)
 }
 
 /**
  * The one row a reading with totals and no read lines gives: the net at the
- * Swedish sats its stated moms is of that net (rateOfStatedVat), or the
- * whole total at 0 % for a document without moms or a company that charges
- * none. None when the moms fits no one sats.
+ * Swedish sats its stated moms is of that net (rateOfStatedVat), or, for a
+ * document without moms or a company that charges none, the net it states
+ * (else its total) at 0 %, so a total rounded to whole kronor still ties
+ * through 3740. None when the moms fits no one sats.
  */
 function rowFromTotals(reading: InvoiceExtractionResult, read: ReadingRows, vatRegistered: boolean): ReadingRow[] {
   const total = read.invoiceTotal as number
   const description = ''
-  if (!vatRegistered || read.invoiceVat === 0) return [{ description, amount: total, vat_rate: 0 }]
-  const vat = read.invoiceVat as number
   const subtotal = finite(reading.totals?.subtotal)
-  const net = subtotal != null && subtotal > 0 ? subtotal : roundOre(total - vat)
+  const statedNet = subtotal != null && subtotal > 0 ? subtotal : null
+  if (!vatRegistered || read.invoiceVat === 0) return [{ description, amount: statedNet ?? total, vat_rate: 0 }]
+  const vat = read.invoiceVat as number
+  const net = statedNet ?? roundOre(total - vat)
   const rate = rateOfStatedVat(vat, net)
   return rate == null ? [] : [{ description, amount: net, vat_rate: rate }]
 }
@@ -114,7 +125,15 @@ function rowFromTotals(reading: InvoiceExtractionResult, read: ReadingRows, vatR
  * to the moms total). 'computed' where several satser come with no
  * specification: each sats' moms is then the moms on its base, which the
  * caller takes only when it sums to the document's moms total to the öre.
- * Null when a specification is there and does not fit the rows.
+ *
+ * A line with nothing on it is no part of the specification.
+ *
+ * Null when a specification is there and does not fit the rows, whatever
+ * their number of satser: it names a sats the rows do not charge or misses
+ * one they do (rows read off the totals at one sats where the document
+ * specifies two), its moms for the one sats is not the moms total, an entry
+ * carries moms at a sats that could not be read (as 0 %), or it has a 0 %
+ * part the rows do not carry.
  */
 function statedVatByRate(
   reading: InvoiceExtractionResult,
@@ -122,19 +141,33 @@ function statedVatByRate(
   rows: ReadingRow[],
 ): StatedRateVat[] | 'computed' | null {
   const charging = [...new Set(rows.map((row) => row.vat_rate).filter((rate) => rate > 0))]
-  if (charging.length === 0) return []
-  if (charging.length === 1) return [{ rate: charging[0], vatAmount: invoiceVat }]
-  const stated: StatedRateVat[] = []
+  const specified: { rate: number; vatAmount: number | null }[] = []
   for (const entry of reading.vatBreakdown ?? []) {
+    if (emptyEntry(entry)) continue
     const rate = roundOre(normalizeVatRateToFraction(entry?.rate))
     const amount = finite(entry?.amount)
-    if (rate === 0) continue
-    if (amount == null || stated.some((s) => s.rate === rate)) return null
-    stated.push({ rate, vatAmount: amount })
+    if (rate === 0) {
+      if ((amount ?? 0) !== 0) return null
+      if ((finite(entry?.base) ?? 0) !== 0 && !rows.some((row) => row.vat_rate === 0)) return null
+      continue
+    }
+    // A sats printed on two lines (goods and services at 25 %): its moms is the two together.
+    const same = specified.find((s) => s.rate === rate)
+    if (same) same.vatAmount = same.vatAmount == null || amount == null ? null : sumOre([same.vatAmount, amount])
+    else specified.push({ rate, vatAmount: amount })
   }
-  if (stated.length === 0) return 'computed'
-  const covers = stated.length === charging.length && charging.every((rate) => stated.some((s) => s.rate === rate))
-  return covers && equalOre(sumOre(stated.map((s) => s.vatAmount)), invoiceVat) ? stated : null
+  if (specified.length === 0) {
+    if (charging.length <= 1) return charging.map((rate) => ({ rate, vatAmount: invoiceVat }))
+    return 'computed'
+  }
+  const covers = specified.length === charging.length && charging.every((rate) => specified.some((s) => s.rate === rate))
+  if (!covers) return null
+  if (charging.length === 1) {
+    const amount = specified[0].vatAmount
+    return amount == null || equalOre(amount, invoiceVat) ? [{ rate: charging[0], vatAmount: invoiceVat }] : null
+  }
+  const stated = specified.flatMap((s) => (s.vatAmount == null ? [] : [{ rate: s.rate, vatAmount: s.vatAmount }]))
+  return stated.length === specified.length && equalOre(sumOre(stated.map((s) => s.vatAmount)), invoiceVat) ? stated : null
 }
 
 export function ownSaleBooking(

@@ -39,6 +39,7 @@ export interface InboxKindSource {
   extracted_data?: {
     documentKind?: string | null
     sellerIsOwnCompany?: boolean | null
+    ownCreditNote?: boolean
     supplier?: { name?: string | null } | null
     totals?: { subtotal?: unknown; vatAmount?: unknown; total?: unknown } | null
     invoice?: { creditedInvoiceNumber?: string | null } | null
@@ -85,12 +86,15 @@ export function isOwnIssuedInvoice(extracted: InboxKindSource['extracted_data'] 
 }
 
 /**
- * Whether the company's own document is a credit note: it names the invoice
- * it credits, or its totals read as a credit's (readsAsCredit). A credit
- * note printed with positive amounts is still a credit, never a sale.
+ * Whether the company's own document is a credit note: it was read as one
+ * before it became the company's own (ownSalesReading keeps that as
+ * ownCreditNote), it names the invoice it credits, or its totals read as a
+ * credit's (readsAsCredit). A credit note printed with positive amounts is
+ * still a credit, never a sale.
  */
 export function ownInvoiceIsCredit(extracted: InboxKindSource['extracted_data'] | Record<string, unknown>): boolean {
   const data = (extracted ?? null) as InboxKindSource['extracted_data']
+  if (data?.ownCreditNote === true) return true
   const credited = data?.invoice?.creditedInvoiceNumber
   if (typeof credited === 'string' && credited.trim() !== '') return true
   return readsAsCredit(data, { labelled: true })
@@ -115,11 +119,28 @@ const NO_SELLER = {
  * nothing offers a supplier to create or a payee to pay. Written by the
  * reader when it finds the company as the seller (stripOwnCompanyAsSupplier)
  * and by a person who says so (mergeInboxItemFields, sellerIsOwnCompany).
+ * A document read as a credit note keeps that as ownCreditNote, since
+ * documentKind 'other' no longer says it (ownInvoiceIsCredit).
  */
 export function ownSalesReading<T extends object>(
   data: T,
-): T & { documentKind: 'other'; sellerIsOwnCompany: true; supplier: { [K in keyof typeof NO_SELLER]: null } } {
-  return { ...data, documentKind: 'other', sellerIsOwnCompany: true, supplier: { ...NO_SELLER } }
+): T & {
+  documentKind: 'other'
+  sellerIsOwnCompany: true
+  ownCreditNote?: boolean
+  supplier: { [K in keyof typeof NO_SELLER]: null }
+} {
+  const { ownCreditNote: was, ...rest } = data as T & { ownCreditNote?: unknown }
+  const kind = (data as { documentKind?: unknown }).documentKind
+  // Kept while the reading stays the company's own; a kind read or typed since says what it is now.
+  const credit = kind === 'credit_note' || (kind === 'other' && was === true)
+  return {
+    ...(rest as T),
+    ...(credit ? { ownCreditNote: true } : {}),
+    documentKind: 'other',
+    sellerIsOwnCompany: true,
+    supplier: { ...NO_SELLER },
+  }
 }
 
 /** The label key of an item's kind: the company's own invoice says so, everything else is its kind. */

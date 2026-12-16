@@ -173,6 +173,71 @@ describe('ownSaleBooking', () => {
     expect(ownSaleBooking(doc, { vatRegistered: true, entityType: null }).lines).toEqual([])
   })
 
+  it('proposes nothing when the moms specification names other satser than the rows read off the totals', () => {
+    // 600 at 25 % and 1 300 at 6 %: the moms total is 12 % of the whole net, which is no sats on the document.
+    const mixed = ownInvoice([], { subtotal: 1900, vatAmount: 228, total: 2128 }, {}, [
+      { rate: 25, base: 600, amount: 150 },
+      { rate: 6, base: 1300, amount: 78 },
+    ])
+    expect(ownSaleBooking(mixed, AB).lines).toEqual([])
+    // 1 200 at 25 % and 1 300 at 0 %: likewise 12 % of the whole net.
+    const withExempt = ownInvoice([], { subtotal: 2500, vatAmount: 300, total: 2800 }, {}, [
+      { rate: 25, base: 1200, amount: 300 },
+      { rate: 0, base: 1300, amount: 0 },
+    ])
+    expect(ownSaleBooking(withExempt, AB).lines).toEqual([])
+    // One sats on both sides, but the specification's moms is not the moms total.
+    const offByTen = ownInvoice([line('Tjänst', 1000)], { subtotal: 1000, vatAmount: 250, total: 1250 }, {}, [{ rate: 25, base: 1000, amount: 240 }])
+    expect(ownSaleBooking(offByTen, AB).lines).toEqual([])
+    // The same sats on both sides: the proposal stands, also beside a line of the specification with nothing on it.
+    const fits = ownInvoice([line('Tjänst', 1000)], { subtotal: 1000, vatAmount: 250, total: 1250 }, {}, [
+      { rate: 25, base: 1000, amount: 250 },
+      { rate: 12, base: 0, amount: 0 },
+    ])
+    expect(ownSaleBooking(fits, AB).lines.map((l) => l.account_number)).toEqual(['1510', '3001', '2611'])
+    // One sats printed on two lines, goods and services.
+    const twoLines = ownInvoice([line('Varor', 600), line('Tjänst', 400)], { subtotal: 1000, vatAmount: 250, total: 1250 }, {}, [
+      { rate: 25, base: 600, amount: 150 },
+      { rate: 25, base: 400, amount: 100 },
+    ])
+    expect(ownSaleBooking(twoLines, AB).lines.map((l) => [l.account_number, l.credit_amount])).toEqual([
+      ['1510', 0],
+      ['3001', 1000],
+      ['2611', 250],
+    ])
+  })
+
+  it('proposes nothing when the specification carries moms at a sats that could not be read', () => {
+    const unread = [
+      { rate: null, base: 1000, amount: 120 },
+      { rate: null, base: 2000, amount: 500 },
+    ] as unknown as VatBreakdownItem[]
+    expect(ownSaleBooking(twoRates(unread), AB).lines).toEqual([])
+  })
+
+  it('proposes nothing for a company that is not momsregistrerad whose specification names a sats without a moms read', () => {
+    const doc = ownInvoice([], { total: 1000 }, {}, [{ rate: 25, base: 800, amount: null }] as unknown as VatBreakdownItem[])
+    expect(ownSaleBooking(doc, { vatRegistered: false, entityType: 'aktiebolag' }).lines).toEqual([])
+    // A line with nothing on it states no moms.
+    const empty = ownInvoice([], { total: 1000 }, {}, [{ rate: 25, base: 0, amount: 0 }])
+    expect(ownSaleBooking(empty, { vatRegistered: false, entityType: 'aktiebolag' }).lines.map((l) => l.account_number)).toEqual(['1510', '3004'])
+  })
+
+  it('books a document without moms read off its totals at its stated net, the rounding to whole kronor on 3740', () => {
+    const doc = ownInvoice([], { subtotal: 999.6, vatAmount: 0, total: 1000 })
+    const sale = ownSaleBooking(doc, { vatRegistered: false, entityType: 'aktiebolag' })
+    expect(sale.lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount])).toEqual([
+      ['1510', 1000, 0],
+      ['3004', 0, 999.6],
+      ['3740', 0, 0.4],
+    ])
+  })
+
+  it('proposes nothing for a credit note the reader took for one before it became the company\'s own', () => {
+    const doc = { ...ownInvoice([line('Tjänst', 1000)], { subtotal: 1000, vatAmount: 250, total: 1250 }), ownCreditNote: true }
+    expect(ownSaleBooking(doc, AB).lines).toEqual([])
+  })
+
   it('texts without a number when the invoice has none', () => {
     const sale = ownSaleBooking(ownInvoice([line('Tjänst', 100)], { subtotal: 100, vatAmount: 25, total: 125 }, { invoiceNumber: null }), AB)
     expect(sale.description).toBe('Kundfaktura')

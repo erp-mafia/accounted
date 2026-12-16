@@ -11,7 +11,7 @@ import {
   withPersonFields,
 } from '../person-corrections'
 import { mergeInboxItemFields } from '../inbox-item-actions'
-import { isOwnIssuedInvoice, resolveInboxKind } from '../inbox-kind'
+import { isOwnIssuedInvoice, ownInvoiceIsCredit, resolveInboxKind } from '../inbox-kind'
 import type { InvoiceExtractionResult } from '@/types'
 
 const CHOICE = { code: 'expense.equipment.hardware', source: 'person', set_at: '2026-10-15T09:00:00.000Z', set_via: 'dashboard' }
@@ -172,6 +172,17 @@ describe('saying the seller is the company itself (sellerIsOwnCompany, crm#2594)
     const reread = keepPersonCorrections(marked, { ...READ_AS_PURCHASE, supplier: { ...READ_AS_PURCHASE.supplier, bic: 'ESSESESS' } })
     expect(isOwnIssuedInvoice(reread)).toBe(true)
     expect(reread.supplier).toEqual({ name: null, orgNumber: null, vatNumber: null, address: null, bankgiro: null, plusgiro: null, iban: null, bic: null })
+  })
+
+  it('keeps a credit note the new reading reads a credit note once the person marked it the company\'s own', () => {
+    const credit: InvoiceExtractionResult = { ...READ_AS_PURCHASE, documentKind: 'credit_note' }
+    const marked = mergeInboxItemFields(credit, { sellerIsOwnCompany: true })
+    expect(ownInvoiceIsCredit(marked)).toBe(true)
+    const reread = keepPersonChoices(marked, credit)
+    expect(isOwnIssuedInvoice(reread)).toBe(true)
+    expect(ownInvoiceIsCredit(reread)).toBe(true)
+    // A new reading of an invoice is an invoice.
+    expect(ownInvoiceIsCredit(keepPersonChoices(marked, READ_AS_PURCHASE))).toBe(false)
   })
 
   it('false only clears the mark', () => {

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   inboxKindLabelKey,
   isOwnIssuedInvoice,
+  ownInvoiceIsCredit,
+  ownSalesReading,
   resolveInboxKind,
 } from '@/lib/documents/inbox-kind'
 
@@ -102,6 +104,20 @@ describe("the company's own invoice (crm#1830)", () => {
     expect(resolveInboxKind({ kind_hint: 'receipt', extracted_data: own })).toBe('other')
     // Not even with a credit's amounts: it credits nothing the company owes.
     expect(resolveInboxKind({ kind_hint: 'supplier_invoice', extracted_data: { ...own, totals: { subtotal: -100, vatAmount: -25, total: -125 } } })).toBe('other')
+  })
+
+  it('stays a credit note once it is the company\'s own, until it is read or typed as something else', () => {
+    const credit = ownSalesReading({ documentKind: 'credit_note', supplier: { name: 'Kunden AB' } })
+    expect(isOwnIssuedInvoice(credit)).toBe(true)
+    expect(credit.ownCreditNote).toBe(true)
+    expect(ownInvoiceIsCredit(credit)).toBe(true)
+    // Marked again as the company's own: still the credit note.
+    expect(ownInvoiceIsCredit(ownSalesReading(credit))).toBe(true)
+    // Typed as a supplier invoice, then marked as the company's own: an invoice.
+    const retyped = ownSalesReading({ ...credit, documentKind: 'supplier_invoice' })
+    expect('ownCreditNote' in retyped).toBe(false)
+    expect(ownInvoiceIsCredit(retyped)).toBe(false)
+    expect(ownInvoiceIsCredit(ownSalesReading({ documentKind: 'supplier_invoice', supplier: { name: 'Kunden AB' } }))).toBe(false)
   })
 
   it('is labelled as the own invoice; everything else by its kind', () => {

@@ -507,8 +507,13 @@ export function focusDecision(
   // answers stay three.
   if (isOwnIssuedInvoice(item.extracted_data)) {
     const selfBilled = startable.customerInvoices && !startable.cashMethod
-    // A credit note of the company's own is no sale to book.
-    const bookSale = !startable.cashMethod && !ownInvoiceIsCredit(item.extracted_data)
+    // A credit note of the company's own is no sale to book. The sale is
+    // booked on its invoice date, which the verifikat form does not ask
+    // for: without one read, typing it in the reading brings the answer.
+    const bookSale =
+      !startable.cashMethod &&
+      !ownInvoiceIsCredit(item.extracted_data) &&
+      normalizeDate(item.extracted_data?.invoice?.invoiceDate) != null
     if (!bookSale) {
       return {
         question: 'own_invoice',

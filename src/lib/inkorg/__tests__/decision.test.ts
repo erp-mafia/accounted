@@ -729,6 +729,24 @@ describe("the company's own invoice (crm#1830)", () => {
     }
   })
 
+  it('never books a credit note of its own as a sale when the reader took it for a credit note and the amounts are positive', () => {
+    // The reader found the company as the seller of a credit note: documentKind becomes 'other', the credit is kept.
+    const read = { ...reading({ documentKind: 'credit_note', invoice: { invoiceDate: '2026-10-01' }, totals: { subtotal: 1000, vatAmount: 250, total: 1250 } }) }
+    const d = focusDecision(makeItem({ extracted_data: ownSalesReading(read) }), { today: '2026-11-20' })
+    expect(d.question).toBe('own_invoice')
+    expect(d.evidence).toEqual({ kind: 'own_invoice', bookSale: false })
+    expect([...d.actions, ...d.quietActions]).not.toContain('book_sale')
+  })
+
+  it('books the sale only with an invoice date read: never on today in its place', () => {
+    const data = own()
+    for (const invoiceDate of [null, 'okänt']) {
+      const d = focusDecision(makeItem({ extracted_data: { ...data, invoice: { ...data.invoice, invoiceDate } } }), { today: '2026-11-20' })
+      expect(d.evidence).toEqual({ kind: 'own_invoice', bookSale: false })
+      expect([...d.actions, ...d.quietActions]).not.toContain('book_sale')
+    }
+  })
+
   it('is not settled against a bank row that looks like a purchase, and its row says neither paid nor overdue', () => {
     const item = makeItem({ kind_hint: 'supplier_invoice', extracted_data: own() })
     expect(focusDecision(item, { bankMatch }).question).toBe('own_invoice')
