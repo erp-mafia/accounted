@@ -21,7 +21,7 @@
  * Core lib: no extension imports.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { ArrivalActor, ArrivalOriginalBytes, ArrivalSource } from '@/lib/intake/arrivals'
+import { arrivalSourceRef, type ArrivalActor, type ArrivalOriginalBytes, type ArrivalSource } from '@/lib/intake/arrivals'
 import type { InboxDeliveryKind } from '@/lib/intake/partner-delivery'
 
 /** The invoice-inbox registry service that files a received mail. */
@@ -39,7 +39,8 @@ export interface ReceivedMailAttachment {
   /**
    * The provider's id of the part, the same on every delivery of the mail:
    * the part's dedupe key. A part found inside a forwarded mail is keyed
-   * `<id>#<position>`.
+   * `<id>#<position>`, so an id holding '#' (or '%') is stored with those
+   * escaped (%23, %25): no part's key can be another's forwarded part.
    */
   id: string
   filename: string | null
@@ -115,31 +116,56 @@ export interface ReceivedMailRouting {
 
 /** A company the mail is filed for. */
 export interface ReceivedMailTarget extends ReceivedMailRouting {
-  /** The user the inbox items are filed as: the company's owner. */
+  /**
+   * The user the inbox items and documents are filed as: the company's owner
+   * for a mail door, the person for their own upload.
+   */
   userId: string
 }
 
-/** Who the door is, on the arrival and the mail's history events. */
+/**
+ * The doors that hand a mail to fileReceivedMail (lib/intake/sources.ts): the
+ * intake address, a connected mailbox, and a saved mail a person uploads.
+ */
+export type ReceivedMailDoorId = Extract<ArrivalSource, 'intake_email' | 'mailbox' | 'upload'>
+
+/**
+ * Who the door is. Every row the mail becomes says it: the arrival's source,
+ * the inbox items' source (inboxSourceForIntake) with the door in
+ * channel_context.intake_source, the documents' upload_source (email,
+ * mail_hunt, file_upload) and the actor on the history events. The intake
+ * address writes what it wrote before there were other doors: no
+ * channel_context, and its documents' DocumentIngested names resend-inbound.
+ */
 export interface ReceivedMailDoor {
-  arrivalSource: ArrivalSource
+  arrivalSource: ReceivedMailDoorId
   fetchedBy: ArrivalActor
-  /** The system actor id on the history events. */
-  historyActorId: string
+  /**
+   * The actor on the mail's history events and on each document's
+   * DocumentIngested: the door's system actor, or the person whose own
+   * upload it is (the targets' userId).
+   */
+  historyActor: { type: 'system' | 'user'; id: string }
 }
 
 export interface FileReceivedMailInput {
   mail: ReceivedMail
   /**
-   * The mail's idempotency key: a second delivery under the same key files
-   * nothing twice. Stored as the inbox items' resend_email_id (each part's
-   * key as resend_attachment_id), as the history events' correlation id and
-   * as the arrival's source_ref. The intake address passes Resend's email_id.
+   * The door's own id of the mail (Resend's email_id for the intake address,
+   * the provider's message id for a mailbox): a second delivery under the
+   * same id files nothing twice. The arrival keeps it as it is, as its
+   * source_ref: the arrival's source already names the door, so a mailbox's
+   * reader and the receipt hunt record one arrival per message. Where doors
+   * share a column, the id goes under the door's prefix (receivedMailKey):
+   * the inbox items' resend_email_id (each part's key as
+   * resend_attachment_id), the history events' correlation id and a mailed
+   * SIE file's proposal. An id receivedMailKeyProblem refuses is not filed.
    */
   dedupeKey: string
   door: ReceivedMailDoor
-  /** The companies to file for, in order. */
+  /** The companies to file for, in order; a company named again is filed once, under its first naming. */
   targets: ReceivedMailTarget[]
-  /** Companies the mail named past the door's fan-out cap: recorded as not processed, nothing filed. */
+  /** Companies the mail named past the door's fan-out cap: recorded as not processed, nothing filed. A company already among the targets is not recorded again. */
   notProcessed?: ReceivedMailRouting[]
   /**
    * Whether the door can have the mail delivered again later, asked only
@@ -149,6 +175,19 @@ export interface FileReceivedMailInput {
    * always drops.
    */
   mayHandBack?: () => boolean
+  /**
+   * Read each document after the door has its answer: a person's upload,
+   * which waits on it, as the dashboard's own upload does. Omitted, each is
+   * read before the function returns (the intake address).
+   */
+  deferExtraction?: boolean
+  /**
+   * A person's upload only (the upload door): the request was already
+   * charged against the company's inbox quota before its file was read, so
+   * the function charges it no second time. Never derived from the mail;
+   * refused for any other door.
+   */
+  quotaAlreadyCharged?: boolean
 }
 
 /** What became of one part, for the mail's history event (codes only). */
@@ -179,6 +218,13 @@ export interface ReceivedMailFiling {
   processed: number
   /** Set when the mail did not take the attachment path: email_body, email_body_duplicate, no_attachments, rate_limited. */
   reason?: string
+  /** With rate_limited: when the company's quota takes mail again, as the quota said. */
+  retryAfterSec?: number
+  /**
+   * Parts the mail's caps left unread (its own and a forwarded mail's), when
+   * any did; told to every door but the intake address.
+   */
+  truncated?: number
   /** The body underlag (or the one a redelivery found) when the body was filed. */
   inbox_item_id?: string
   results?: ReceivedMailPartResult[]
@@ -194,6 +240,35 @@ export type FileReceivedMail = (
   supabase: SupabaseClient,
   input: FileReceivedMailInput,
 ) => Promise<FileReceivedMailResult>
+
+/**
+ * A mail's key where doors share a column (the inbox items' resend_email_id,
+ * the history's correlation id): the door's own id of the mail under the
+ * door's prefix (`mailbox:<message id>`). The intake address's keys are
+ * Resend's email ids as they have always been stored, so a Resend retry of a
+ * mail filed before there were other doors still finds it; no other door's
+ * key can equal one, since only they carry a prefix. The arrival keeps the
+ * bare id: its source column tells the doors apart.
+ */
+export function receivedMailKey(door: ReceivedMailDoorId, ref: string): string {
+  return door === 'intake_email' ? ref : `${door}:${ref}`
+}
+
+/** A door prefix, as receivedMailKey writes one. */
+const DOOR_PREFIX = /^[a-z_]+:/
+
+/**
+ * Why a door may not file under this id of a mail, or null when it may. The
+ * id is the arrival's source_ref as it is, so it must already be what the
+ * arrival stores (arrivalSourceRef): an id the arrival would trim or cut is
+ * one mail to the arrival and two to the inbox. The intake address's ids
+ * carry no door prefix, so none can pose as another door's key.
+ */
+export function receivedMailKeyProblem(door: ReceivedMailDoorId, ref: string): string | null {
+  if (arrivalSourceRef(ref) !== ref) return 'the id is empty, or not in the form an arrival stores it in'
+  if (door === 'intake_email' && DOOR_PREFIX.test(ref)) return 'an intake address id carries a door prefix'
+  return null
+}
 
 /** The invoice-inbox extension's registry services, as a mail door reads them. */
 export interface ReceivedMailServices {

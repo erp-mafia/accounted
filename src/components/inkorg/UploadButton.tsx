@@ -7,11 +7,11 @@ import { ArrowUpTrayIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { ToastAction } from '@/components/ui/toast'
 import { useToast } from '@/components/ui/use-toast'
-import { INBOX_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
+import { INBOX_UPLOAD_WITH_MAIL_ACCEPT, isSavedMailFile } from '@/lib/documents/upload-types'
 import { formatMegabytes, INBOX_MAX_UPLOAD_BYTES } from '@/lib/documents/upload-size'
 import { uploadAnswer, type UploadedFile } from '@/lib/inkorg/upload-answer'
 import { formatDateLong } from '@/lib/utils'
-import { uploadToInbox, type UploadOutcome } from './attach-underlag'
+import { uploadSavedMail, uploadToInbox, type UploadOutcome } from './attach-underlag'
 
 /**
  * Ladda upp, the page's primary action in the top bar: files chosen here
@@ -24,6 +24,10 @@ import { uploadToInbox, type UploadOutcome } from './attach-underlag'
  * company already had is not filed again: it joins the item that came in
  * first, and the toast says when that one came in and where it is now, on its
  * verifikat, in the Inkorg or in Dokument, and opens it there (PH 225).
+ *
+ * A saved mail (.eml) goes up too, and is filed as the mail it is: its
+ * attachments and its body when that is the receipt (uploadSavedMail). One
+ * that holds nothing to file is answered with the words a mailed one gets.
  *
  * A large selection outruns the inbox's per-minute upload limit: the file
  * that meets it waits for the limit to reset and is sent again, and the
@@ -58,6 +62,8 @@ export function useInboxUpload(onUploaded: () => Promise<void>) {
   const t = useTranslations('inkorg')
   // The waiting and stopped wording is the Underlag workspace's, so both uploads say it alike.
   const tUpload = useTranslations('inbox_workspace')
+  // What the Inkorg says of a mail's attachments past its caps.
+  const tUnsaved = useTranslations('inbox_unsaved')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
   const router = useRouter()
   const { toast } = useToast()
@@ -72,17 +78,28 @@ export function useInboxUpload(onUploaded: () => Promise<void>) {
     const failures: Extract<UploadOutcome, { ok: false }>[] = []
     // Every file that went in, a new one or one the company already had, with where it is now.
     const landed: UploadedFile[] = []
+    // Saved mails that held nothing the inbox takes, and their parts past a mail's caps.
+    let nothingFiled = 0
+    let notTaken = 0
     // Set when the upload limit still refuses after waiting: this file and the rest are not uploaded.
     let stopped: { count: number; message: string } | null = null
     try {
       for (const [index, file] of files.entries()) {
-        const outcome = await uploadToInbox(file, locale, { onWait: setWaitSec })
+        const outcome = isSavedMailFile(file)
+          ? await uploadSavedMail(file, locale, { onWait: setWaitSec })
+          : await uploadToInbox(file, locale, { onWait: setWaitSec })
         if (!outcome.ok && outcome.reason === 'failed' && outcome.limited) {
           stopped = { count: files.length - index, message: outcome.message }
           break
         }
         if (!outcome.ok) failures.push(outcome)
-        else {
+        else if ('nothingToFile' in outcome) {
+          notTaken += outcome.truncated
+          // A saved mail is filed as the mail it is; its parts land in Inkommande, as
+          // possibly several items, so the answer names no single one to open.
+          if (outcome.nothingToFile) nothingFiled += 1
+          else landed.push({ name: file.name, place: { kind: 'inbox', voucher: null, href: null } })
+        } else {
           landed.push({
             name: file.name,
             place: outcome.place,
@@ -95,6 +112,8 @@ export function useInboxUpload(onUploaded: () => Promise<void>) {
       setProgress(null)
       setWaitSec(null)
     }
+    // Parts a saved mail's caps left unread, said calmly beside what went in.
+    const overCap = notTaken > 0 ? tUnsaved('over_cap', { count: notTaken }) : null
     // One toast for what went in: what happened first, then where it is, and one action that opens it there.
     const answer = uploadAnswer(landed)
     if (answer) {
@@ -110,6 +129,7 @@ export function useInboxUpload(onUploaded: () => Promise<void>) {
           description: [
             t('uploaded_body', { count: answer.count }),
             answer.alreadyHad > 0 ? t('uploaded_also_had', { count: answer.alreadyHad }) : null,
+            overCap,
           ]
             .filter(Boolean)
             .join(' '),
@@ -129,6 +149,11 @@ export function useInboxUpload(onUploaded: () => Promise<void>) {
         })
       }
       await onUploaded()
+    }
+    // A mail with nothing to file: the words a mailed one gets in the Inkorg, calmly.
+    if (nothingFiled > 0) {
+      toast({ description: overCap ?? tUpload('error_no_attachments') })
+      if (!answer) await onUploaded()
     }
     // The page shows one toast at a time: a stopped upload is the message that
     // stays, counting every file that did not go in (any earlier failure too),
@@ -160,12 +185,12 @@ export function useInboxUpload(onUploaded: () => Promise<void>) {
   }
 
   const input = (
-    // The inbox route's own list (lib/documents/upload-types), as the workspace's upload uses.
+    // The inbox route's own list (lib/documents/upload-types), and a saved mail.
     <input
       ref={inputRef}
       type="file"
       multiple
-      accept={INBOX_UPLOAD_ACCEPT}
+      accept={INBOX_UPLOAD_WITH_MAIL_ACCEPT}
       className="hidden"
       onChange={(e) => {
         const files = Array.from(e.target.files ?? [])

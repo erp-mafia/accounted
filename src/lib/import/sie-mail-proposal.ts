@@ -40,6 +40,7 @@ import { createLogger } from '@/lib/logger'
 import { APPEND_IF_IMPORTED, INBOX_MAIL_ACTOR_LABEL } from '@/lib/pending-operations/inbox-proposal-actor'
 import { insertStagedOperation } from '@/lib/pending-operations/stage'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
+import type { ReceivedMailDoorId } from '@/lib/intake/received-mail'
 import { mappingsToMap } from './account-mapper'
 import { checkSIEImportAdmission, NO_MATCHING_FISCAL_YEAR, type SIEAdmissionRefusal } from './sie-admission'
 import { sieAccountsCarryingAnyAmount, sieAccountsOfferedForMapping } from './sie-amounts-without-target'
@@ -121,6 +122,30 @@ export interface MailedSIEFile {
   attachmentId: string
   from: string | null
   subject: string | null
+  /**
+   * The mail door, when it is a connected mailbox: recorded with the mail's
+   * ids and named on the card. Absent for the intake address, whose
+   * proposals read as they always have. A person's uploaded mail proposes
+   * nothing (uploadedMailSIERefusal).
+   */
+  door?: 'mailbox'
+}
+
+/** Where the mail came from, as the card's first note says it. */
+const MAIL_DOOR_NOTE: Record<Exclude<ReceivedMailDoorId, 'upload'>, string> = {
+  intake_email: 'Filen kom i ett mejl till bolagets inkorgsadress, som vem som helst kan skicka till, och avsändaren i ett mejl går att förfalska.',
+  mailbox: 'Filen kom i ett mejl i en ansluten brevlåda, och avsändaren i ett mejl går att förfalska.',
+}
+
+/**
+ * The row an SIE file leaves when it came in a mail a person uploaded, or
+ * null when the file is no SIE despite its name (it is then refused like any
+ * other file). Such a file is not proposed: the upload runs as the person,
+ * and only the system stages a mailed file's proposal. It is read in where
+ * SIE files are, as a file too large to propose is.
+ */
+export function uploadedMailSIERefusal(bytes: ArrayBuffer): string | null {
+  return isSIE(bytes) ? `SIE-filen lästes inte in. Läs in den under ${IMPORT_PAGE}.` : null
 }
 
 export type MailedSIEOutcome =
@@ -405,7 +430,7 @@ export async function proposeMailedSIEFile(
 
   // A redelivered mail: the attachment was proposed already, whatever a
   // person has decided since.
-  const mail = { email_id: file.emailId, attachment_id: file.attachmentId }
+  const mail = { email_id: file.emailId, attachment_id: file.attachmentId, ...(file.door ? { door: file.door } : {}) }
   const delivered = await openProposal(supabase, companyId, { mail }, null)
   if (delivered) return { outcome: 'duplicate', operationId: delivered }
   // The same file mailed twice: one card to approve. A file that has been
@@ -450,7 +475,7 @@ export async function proposeMailedSIEFile(
     const remapped = remappedSIEAccounts(checked.parsed, checked.mappings)
     const heldCount = heldNumbers(entries)
     const notes = [
-      'Filen kom i ett mejl till bolagets inkorgsadress, som vem som helst kan skicka till, och avsändaren i ett mejl går att förfalska. Godkänn bara om beloppen stämmer med era egna underlag.',
+      `${MAIL_DOOR_NOTE[file.door ?? 'intake_email']} Godkänn bara om beloppen stämmer med era egna underlag.`,
       // Only a top-up compares the file with what is booked.
       ...(append
         ? []

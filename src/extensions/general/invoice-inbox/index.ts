@@ -44,6 +44,9 @@ import {
 } from './lib/upload-and-extract'
 import { fileInboxDelivery } from './lib/inbox-delivery'
 import { fileReceivedMail } from './lib/file-received-mail'
+import { answerSavedMailUpload } from './lib/saved-mail'
+import { uploadRateLimitedResponse } from './lib/upload-rate-limited'
+import { isSavedMailFile } from '@/lib/documents/upload-types'
 import { RESEND_INBOUND_DOOR, receivedMailFromResend } from './lib/resend-received-mail'
 import { recordDocumentArrival } from '@/lib/intake/arrivals'
 import { withUploadPlace } from '@/lib/inkorg/underlag-place-read'
@@ -301,32 +304,19 @@ export const invoiceInboxExtension: Extension = {
       handler: async (request: Request, ctx: ExtensionContext) => {
         // Per-company rate limit (30/min, 500/day). Defense against script
         // floods and compromised sessions; never hit by real users in normal
-        // monthly receipt-clearing.
+        // monthly receipt-clearing. Checked before the body is read, so a
+        // refused request costs no parsing.
         const limit = await checkInboxUploadRateLimit(ctx.supabase, ctx.companyId)
-        if (!limit.ok) {
-          return NextResponse.json(
-            {
-              error: {
-                code: 'RATE_LIMITED',
-                message:
-                  limit.scope === 'minute'
-                    ? 'För många uppladdningar på kort tid. Försök igen om en stund.'
-                    : 'Dagsgränsen för uppladdningar är nådd. Försök igen imorgon.',
-                message_en:
-                  limit.scope === 'minute'
-                    ? 'Too many uploads in a short time. Try again in a moment.'
-                    : 'The daily upload limit has been reached. Try again tomorrow.',
-              },
-              retry_after: limit.retryAfterSec,
-            },
-            { status: 429, headers: { 'Retry-After': String(limit.retryAfterSec ?? 60) } },
-          )
-        }
+        if (!limit.ok) return uploadRateLimitedResponse(limit)
 
         const formData = await request.formData().catch(() => null) // unreadable multipart has no file: the 400 below
         const file = formData?.get('file') as File | null
 
         if (!file) return errorResponseFromCode('INBOX_UPLOAD_NO_FILE', ctx.log)
+        // A saved mail (.eml) is filed as the mail it is, through the mail
+        // doors' function, as the person's own upload (lib/saved-mail.ts),
+        // which is told this request has paid its quota above.
+        if (isSavedMailFile(file)) return answerSavedMailUpload(ctx, file)
         if (file.size > MAX_FILE_SIZE) {
           return errorResponseFromCode('INBOX_UPLOAD_TOO_LARGE', ctx.log, {
             messageSv: `Filen är för stor. Maxstorlek är ${MAX_FILE_SIZE / 1024 / 1024} MB.`,
@@ -391,25 +381,7 @@ export const invoiceInboxExtension: Extension = {
       path: '/upload/create',
       handler: async (request: Request, ctx: ExtensionContext) => {
         const limit = await checkInboxUploadRateLimit(ctx.supabase, ctx.companyId)
-        if (!limit.ok) {
-          return NextResponse.json(
-            {
-              error: {
-                code: 'RATE_LIMITED',
-                message:
-                  limit.scope === 'minute'
-                    ? 'För många uppladdningar på kort tid. Försök igen om en stund.'
-                    : 'Dagsgränsen för uppladdningar är nådd. Försök igen imorgon.',
-                message_en:
-                  limit.scope === 'minute'
-                    ? 'Too many uploads in a short time. Try again in a moment.'
-                    : 'The daily upload limit has been reached. Try again tomorrow.',
-              },
-              retry_after: limit.retryAfterSec,
-            },
-            { status: 429, headers: { 'Retry-After': String(limit.retryAfterSec ?? 60) } },
-          )
-        }
+        if (!limit.ok) return uploadRateLimitedResponse(limit)
 
         const parsed = await validateBody(request, CreateSignedUploadSchema)
         if (!parsed.success) return parsed.response
@@ -1592,7 +1564,12 @@ export const invoiceInboxExtension: Extension = {
           )
         }
         try {
-          return NextResponse.json({ data: await readInboundMailHistory(ctx.supabase, ctx.companyId, days) })
+          const history = await readInboundMailHistory(ctx.supabase, ctx.companyId, days)
+          // A saved mail's row says whether the reader uploaded it.
+          const mails = history.mails.map((mail) =>
+            mail.uploaded_by ? { ...mail, uploaded_by_you: mail.uploaded_by === ctx.userId } : mail,
+          )
+          return NextResponse.json({ data: { ...history, mails } })
         } catch (error) {
           ctx.log.error('inbound mail history read failed', toError(error))
           const message = (error as { message?: string } | null)?.message ?? String(error)

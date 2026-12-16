@@ -299,6 +299,10 @@ interface InboundMail {
   attachment_count: number
   inbox_item_id: string | null
   attachments: InboundMailAttachment[]
+  /** The mail door when it is not the inbox address: a connected mailbox, or a saved mail a person uploaded. */
+  door?: 'mailbox' | 'upload'
+  /** A saved mail the reader uploaded themselves. */
+  uploaded_by_you?: boolean
 }
 // Window for the received-mail panel; the route caps at 365.
 const INBOUND_MAIL_DAYS = 30
@@ -2194,6 +2198,18 @@ function InboundMailRow({
   onOpenItem: (id: string) => void
 }) {
   const t = useTranslations('inbox_workspace')
+  const tArrivals = useTranslations('inbox_arrivals')
+  // A mail that came another way than the inbox address says how, with its
+  // time, in the words the item's own provenance line uses.
+  const receivedAt = formatDateTime(mail.occurred_at)
+  const door =
+    mail.door === 'upload'
+      ? mail.uploaded_by_you
+        ? tArrivals('line.upload_self', { date: receivedAt })
+        : tArrivals('line.upload', { date: receivedAt })
+      : mail.door === 'mailbox'
+        ? tArrivals('line.mailbox', { date: receivedAt })
+        : null
   // The address is reconstructed from the inbox row, never read from the
   // event: one line per tag the mail used, or the bare address.
   const tags = mail.tags ?? []
@@ -2237,8 +2253,14 @@ function InboundMailRow({
   return (
     <li className="space-y-0.5">
       <div className="flex flex-wrap items-baseline gap-x-2">
-        <span className="tabular-nums shrink-0">{formatDateTime(mail.occurred_at)}</span>
-        <span className="truncate text-foreground">{address}</span>
+        {door ? (
+          <span className="truncate text-foreground">{door}</span>
+        ) : (
+          <>
+            <span className="tabular-nums shrink-0">{receivedAt}</span>
+            <span className="truncate text-foreground">{address}</span>
+          </>
+        )}
         {(mail.unknown_tag_count ?? 0) > 0 && (
           <span>{t('inbound_unknown_tags', { count: mail.unknown_tag_count })}</span>
         )}

@@ -26,7 +26,7 @@ import { isInboxMailProposal } from '@/lib/pending-operations/inbox-proposal-act
 import type { SIEPreparedEntry } from '../sie-job-contract'
 import type { SIEAppendVerdict } from '../sie-append'
 import {
-  MAILED_SIE_MAX_BYTES, MAILED_SIE_MAX_SHOWN_BYTES, MAILED_SIE_MAX_VOUCHERS, MAILED_SIE_MAX_WAITING, mailedSIEFileOf, mailedSIETopsUp, proposeMailedSIEFile,
+  MAILED_SIE_MAX_BYTES, MAILED_SIE_MAX_SHOWN_BYTES, MAILED_SIE_MAX_VOUCHERS, MAILED_SIE_MAX_WAITING, mailedSIEFileOf, mailedSIETopsUp, proposeMailedSIEFile, uploadedMailSIERefusal,
 } from '../sie-mail-proposal'
 
 const ACCOUNTS = ['1910', '1930', '2611', '3001', '6110']
@@ -156,6 +156,25 @@ describe('proposeMailedSIEFile: what it stages', () => {
     expect(staged().complianceNote).toContain('avsändaren i ett mejl går att förfalska')
     // A top-up is compared with the books, so nothing says that it was not.
     expect(staged().complianceNote).not.toContain('inte jämförts')
+  })
+
+  it('names the intake address on its own proposal, and another mail door on its, with the door kept by the mail ids', async () => {
+    await propose(books(), register())
+    expect(staged().complianceNote).toMatch(/^Filen kom i ett mejl till bolagets inkorgsadress/)
+    expect((staged().params as { mail: unknown }).mail).toEqual({ email_id: 'em_1', attachment_id: 'att_1' })
+
+    vi.mocked(insertStagedOperation).mockClear()
+    await proposeMailedSIEFile(books().db, 'company-1', 'owner-1', {
+      filename: 'kassa.si', bytes: bytesOf(register()), emailId: 'mailbox:msg-1', attachmentId: 'part-1',
+      from: 'kassa@register.example', subject: 'Dagsrapport', door: 'mailbox',
+    })
+    expect(staged().complianceNote).toMatch(/^Filen kom i ett mejl i en ansluten brevlåda/)
+    expect((staged().params as { mail: unknown }).mail).toEqual({ email_id: 'mailbox:msg-1', attachment_id: 'part-1', door: 'mailbox' })
+  })
+
+  it('tells an SIE file in an uploaded mail to be read in under Import och flytt, and a file only named so apart', () => {
+    expect(uploadedMailSIERefusal(bytesOf(register()))).toBe('SIE-filen lästes inte in. Läs in den under Bokföring > Import och flytt > SIE-fil.')
+    expect(uploadedMailSIERefusal(bytesOf('%PDF-1.4 inte en SIE-fil'))).toBeNull()
   })
 
   it('stages a file for a year with no import as its first, held to the same bar', async () => {

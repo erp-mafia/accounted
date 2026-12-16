@@ -34,12 +34,20 @@ const COMPANY = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const ITEM = '10000000-0000-4000-8000-000000000001'
 const DOC = '20000000-0000-4000-8000-000000000001'
 const EXISTING_ITEM = '10000000-0000-4000-8000-000000000009'
+/** The mailbox's own id of the mail, and its key where doors share a column. */
+const MESSAGE_ID = 'msg-1'
 const KEY = 'mailbox:msg-1'
+
+const RESEND_DOOR: ReceivedMailDoor = {
+  arrivalSource: 'intake_email',
+  fetchedBy: { type: 'webhook', label: 'resend-inbound' },
+  historyActor: { type: 'system', id: 'resend-inbound' },
+}
 
 const DOOR: ReceivedMailDoor = {
   arrivalSource: 'mailbox',
   fetchedBy: { type: 'cron', label: 'mailbox-reader' },
-  historyActorId: 'mailbox-reader',
+  historyActor: { type: 'system', id: 'mailbox-reader' },
 }
 
 const RECEIPT_TEXT =
@@ -85,7 +93,7 @@ function mail(overrides: Partial<ReceivedMail> = {}): ReceivedMail {
 function input(overrides: Partial<FileReceivedMailInput> = {}): FileReceivedMailInput {
   return {
     mail: mail(),
-    dedupeKey: KEY,
+    dedupeKey: MESSAGE_ID,
     door: DOOR,
     targets: [
       { companyId: COMPANY, userId: 'owner-1', inboxId: null, tags: [], unknownTagCount: 0, kindHint: null, tagConflict: false },
@@ -144,8 +152,11 @@ describe('fileReceivedMail', () => {
     expect(findCalls('invoice_inbox_items', 'eq')).toEqual(
       expect.arrayContaining([['resend_email_id', KEY], ['resend_attachment_id', 'part-1']]),
     )
-    const [, userId, companyId, file, source, emailMeta] = vi.mocked(uploadAndExtract).mock.calls[0]
-    expect([userId, companyId, file.name, source]).toEqual(['owner-1', COMPANY, 'faktura.pdf', 'email'])
+    const [, userId, companyId, file, source, emailMeta, matched, options] = vi.mocked(uploadAndExtract).mock.calls[0]
+    // The mailbox door's own spelling: inbox source and upload_source
+    // mail_hunt, the door in channel_context, its actor on DocumentIngested.
+    expect([userId, companyId, file.name, source, matched]).toEqual(['owner-1', COMPANY, 'faktura.pdf', 'mail_hunt', null])
+    expect(options).toEqual({ channelContext: { intake_source: 'mailbox' }, actorId: 'mailbox-reader' })
     expect(emailMeta).toEqual({
       from: 'billing@supplier.example',
       subject: 'Faktura 1001',
@@ -170,7 +181,8 @@ describe('fileReceivedMail', () => {
     expect(arrival).toMatchObject({
       company_id: COMPANY,
       source: 'mailbox',
-      source_ref: KEY,
+      // The arrival keeps the mailbox's own id: its source names the door.
+      source_ref: MESSAGE_ID,
       sender: { from: 'billing@supplier.example', to: ['anna@company.example'], cc: [], reply_to: [] },
       subject: 'Faktura 1001',
       fetched_by: { type: 'cron', label: 'mailbox-reader' },
@@ -238,7 +250,7 @@ describe('fileReceivedMail', () => {
 
     expect(await fileReceivedMail(client, input())).toEqual({
       handedBack: false,
-      filings: [{ companyId: COMPANY, processed: 0, reason: 'rate_limited', attachments: [] }],
+      filings: [{ companyId: COMPANY, processed: 0, reason: 'rate_limited', retryAfterSec: 42, attachments: [] }],
     })
     expect(historyEvents('RateLimitedDropped')[0]).toMatchObject({ payload: { scope: 'minute', retry_after_sec: 42, attachment_count: 1 } })
     expect(historyEvents('InboundMailReceived')[0]).toMatchObject({ payload: { outcome: 'rate_limited' } })
@@ -273,5 +285,341 @@ describe('fileReceivedMail', () => {
     expect(arrival.source_meta).toMatchObject({ message_id: '<record@supplier.example>', original_missing: 'no_raw_from_provider' })
     // The documents are filed under the fields the door named first.
     expect(vi.mocked(uploadAndExtract).mock.calls[0][5]).toMatchObject({ subject: 'Faktura 1001', messageId: '<m1@supplier.example>' })
+  })
+})
+
+describe('fileReceivedMail as a mailbox door: every written value says mailbox', () => {
+  const MAILBOX_ROW = { source: 'mail_hunt', channel_context: { intake_source: 'mailbox' } }
+  const MAILBOX_PIPELINE = { channelContext: { intake_source: 'mailbox' }, actorId: 'mailbox-reader' }
+
+  function forwardedEml(): ArrayBuffer {
+    const eml = [
+      'From: Leverantoren <no-reply@leverantor.example>',
+      'Subject: Er faktura 2002',
+      'Message-ID: <inner-1@leverantor.example>',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/mixed; boundary="OUTER"',
+      '',
+      '--OUTER',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      'Se bifogad faktura',
+      '--OUTER',
+      'Content-Type: application/pdf; name="inner.pdf"',
+      'Content-Transfer-Encoding: base64',
+      'Content-Disposition: attachment; filename="inner.pdf"',
+      '',
+      Buffer.from('%PDF-1.4 inner').toString('base64'),
+      '--OUTER--',
+      '',
+    ].join('\r\n')
+    return new TextEncoder().encode(eml).buffer as ArrayBuffer
+  }
+
+  it('writes the error row of a mail with nothing to file as the mailbox, with the door in channel_context', async () => {
+    const { client, payloads } = db()
+    await fileReceivedMail(client, input({ mail: mail({ text: null, attachments: [] }) }))
+
+    const [row] = payloads('invoice_inbox_items', 'insert') as Array<Record<string, unknown>>
+    expect(row).toMatchObject({ ...MAILBOX_ROW, status: 'error', resend_email_id: KEY, error_message: 'Email had no attachments' })
+    expect(historyEvents('InboundMailReceived')[0]).toMatchObject({ actor: { type: 'system', id: 'mailbox-reader' }, payload: { outcome: 'no_attachments' } })
+  })
+
+  it('writes the rejection row of a refused part as the mailbox', async () => {
+    const zip = part({ id: 'zip-1', filename: 'kvitton.zip', contentType: 'application/zip' })
+    const { client, payloads } = db()
+    await fileReceivedMail(client, input({ mail: mail({ attachments: [zip] }) }))
+
+    const [row] = payloads('invoice_inbox_items', 'insert') as Array<Record<string, unknown>>
+    expect(row).toMatchObject({ ...MAILBOX_ROW, status: 'error', resend_attachment_id: 'zip-1' })
+    expect(uploadAndExtract).not.toHaveBeenCalled()
+  })
+
+  it('files the body underlag through the pipeline as the mailbox', async () => {
+    const { client } = db()
+    await fileReceivedMail(client, input({ mail: mail({ subject: 'Ditt kvitto', text: RECEIPT_TEXT, attachments: [] }) }))
+
+    const [, , , file, source, , matched, options] = vi.mocked(uploadAndExtract).mock.calls[0]
+    expect(file.type).toBe('application/pdf')
+    expect([source, matched, options]).toEqual(['mail_hunt', null, MAILBOX_PIPELINE])
+  })
+
+  it("files a forwarded mail's parts as the mailbox, under <part>#<position>", async () => {
+    const eml = part({
+      id: 'fwd-1',
+      filename: 'vidarebefordrat.eml',
+      contentType: 'message/rfc822',
+      download: vi.fn(async () => ({ filename: 'vidarebefordrat.eml', contentType: 'message/rfc822', buffer: forwardedEml() })),
+    })
+    const { client } = db()
+    await fileReceivedMail(client, input({ mail: mail({ attachments: [eml] }) }))
+
+    const calls = vi.mocked(uploadAndExtract).mock.calls
+    expect(calls).toHaveLength(1)
+    const [, , , file, source, meta, matched, options] = calls[0]
+    expect(file).toMatchObject({ name: 'inner.pdf', type: 'application/pdf' })
+    expect([source, matched, options]).toEqual(['mail_hunt', null, MAILBOX_PIPELINE])
+    expect(meta).toMatchObject({ resendEmailId: KEY, resendAttachmentId: 'fwd-1#0', subject: 'Er faktura 2002' })
+  })
+
+  it('names the mailbox on an SIE file it proposes', async () => {
+    const { proposeMailedSIEFile } = await import('@/lib/import/sie-mail-proposal')
+    vi.mocked(proposeMailedSIEFile).mockResolvedValue({ outcome: 'proposed', operationId: 'op-1' })
+    const sie = part({ id: 'sie-1', filename: 'kassa.se', contentType: 'application/octet-stream' })
+    const { client } = db()
+    await fileReceivedMail(client, input({ mail: mail({ attachments: [sie] }) }))
+
+    expect(vi.mocked(proposeMailedSIEFile).mock.calls[0][3]).toMatchObject({ emailId: KEY, attachmentId: 'sie-1', door: 'mailbox' })
+  })
+
+  it('names the history actor on every event it writes, over the quota too', async () => {
+    vi.mocked(checkInboxUploadRateLimit).mockResolvedValue({ ok: false, scope: 'day', retryAfterSec: 3600 })
+    const { client } = db()
+    await fileReceivedMail(client, input())
+
+    const actors = vi.mocked(appendProcessingHistory).mock.calls.map(([event]) => event.actor)
+    expect(actors.length).toBeGreaterThan(0)
+    expect(new Set(actors.map((a) => JSON.stringify(a)))).toEqual(new Set([JSON.stringify({ type: 'system', id: 'mailbox-reader' })]))
+  })
+})
+
+describe("fileReceivedMail as a person's own upload", () => {
+  const UPLOAD_DOOR: ReceivedMailDoor = {
+    arrivalSource: 'upload',
+    fetchedBy: { type: 'user', user_id: 'person-1' },
+    historyActor: { type: 'user', id: 'person-1' },
+  }
+  const uploadInput = (overrides: Partial<FileReceivedMailInput> = {}) =>
+    input({
+      door: UPLOAD_DOOR,
+      dedupeKey: 'abc',
+      targets: [{ companyId: COMPANY, userId: 'person-1', inboxId: null, tags: [], unknownTagCount: 0, kindHint: null, tagConflict: false }],
+      ...overrides,
+    })
+
+  it('files as the person: inbox source upload, the door in channel_context, the person on every event', async () => {
+    const { client, payloads } = db()
+    await fileReceivedMail(client, uploadInput())
+
+    const [, userId, , , source, , matched, options] = vi.mocked(uploadAndExtract).mock.calls[0]
+    // No actorId: DocumentIngested names the uploading person, as any upload.
+    expect([userId, source, matched, options]).toEqual(['person-1', 'upload', null, { channelContext: { intake_source: 'upload' } }])
+    expect(historyEvents('InboundMailReceived')[0]).toMatchObject({ actor: { type: 'user', id: 'person-1' } })
+    const [arrival] = payloads('arrivals', 'upsert') as Array<Record<string, unknown>>
+    expect(arrival).toMatchObject({ source: 'upload', source_ref: 'abc', fetched_by: { type: 'user', user_id: 'person-1' } })
+    expect(vi.mocked(uploadAndExtract).mock.calls[0][5]).toMatchObject({ resendEmailId: 'upload:abc' })
+    expect(historyEvents('InboundMailReceived')[0]).toMatchObject({ correlationId: 'upload:abc', payload: { door: 'upload', inbox_id: null } })
+  })
+})
+
+describe('fileReceivedMail keeps two doors apart', () => {
+  it.each([
+    ['an empty id', ''],
+    ['an id the arrival would trim', 'msg-1 '],
+    ['an id the arrival would cut', 'x'.repeat(600)],
+  ])('files nothing under %s', async (_case, dedupeKey) => {
+    const { client, tables } = db()
+    await expect(fileReceivedMail(client, input({ dedupeKey }))).rejects.toThrow(/fileReceivedMail/)
+    expect(tables()).toEqual([])
+    expect(checkInboxUploadRateLimit).not.toHaveBeenCalled()
+    expect(appendProcessingHistory).not.toHaveBeenCalled()
+  })
+
+  it("keys the inbox rows and history under the door's prefix, and the arrival under the door's own id", async () => {
+    const { client, findCalls, payloads } = db()
+    await fileReceivedMail(client, input())
+
+    expect(findCalls('invoice_inbox_items', 'eq')).toEqual(expect.arrayContaining([['resend_email_id', KEY]]))
+    expect(vi.mocked(uploadAndExtract).mock.calls[0][5]).toMatchObject({ resendEmailId: KEY })
+    expect(historyEvents('InboundMailReceived')[0]).toMatchObject({ correlationId: KEY, payload: { door: 'mailbox' } })
+    // One arrival per message across the receipt hunt and a reader: ('mailbox', <message id>).
+    expect(payloads('arrivals', 'upsert')[0]).toMatchObject({ source: 'mailbox', source_ref: MESSAGE_ID })
+  })
+
+  it('files nothing for the intake address under a key that carries a door prefix', async () => {
+    const { client, tables } = db()
+    const intake: ReceivedMailDoor = { arrivalSource: 'intake_email', fetchedBy: { type: 'webhook', label: 'resend-inbound' }, historyActor: { type: 'system', id: 'resend-inbound' } }
+    await expect(fileReceivedMail(client, input({ door: intake, dedupeKey: 'mailbox:msg-1' }))).rejects.toThrow(/door prefix/)
+    expect(tables()).toEqual([])
+  })
+
+  it("keys a part whose id holds '#' so it cannot pose as a forwarded mail's part", async () => {
+    const { client, findCalls } = db()
+    const result = await fileReceivedMail(client, input({ mail: mail({ attachments: [part({ id: 'part#0' }), part({ id: '50%' })] }) }))
+
+    const keys = vi.mocked(uploadAndExtract).mock.calls.map((call) => call[5]?.resendAttachmentId)
+    expect(keys).toEqual(['part%230', '50%25'])
+    expect(findCalls('invoice_inbox_items', 'eq')).toEqual(expect.arrayContaining([['resend_attachment_id', 'part%230']]))
+    expect(result).toMatchObject({ filings: [{ attachments: [{ id: 'part%230' }, { id: '50%25' }] }] })
+  })
+
+  it('files a company named twice once, and does not record it again as not processed', async () => {
+    const { client, payloads } = db()
+    const target = { companyId: COMPANY, userId: 'owner-1', inboxId: null, tags: [], unknownTagCount: 0, kindHint: null, tagConflict: false }
+    const result = await fileReceivedMail(
+      client,
+      input({ targets: [target, { ...target, userId: 'someone-else' }], notProcessed: [{ ...target, inboxId: 'inbox-2' }] }),
+    )
+
+    expect(result).toMatchObject({ handedBack: false, filings: [{ companyId: COMPANY }] })
+    expect(result.handedBack === false && result.filings).toHaveLength(1)
+    expect(checkInboxUploadRateLimit).toHaveBeenCalledTimes(1)
+    expect(uploadAndExtract).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(uploadAndExtract).mock.calls[0][1]).toBe('owner-1')
+    const received = historyEvents('InboundMailReceived')
+    expect(received).toHaveLength(1)
+    expect(received[0].payload).toMatchObject({ outcome: 'attachments' })
+    expect(payloads('arrivals', 'upsert')).toHaveLength(1)
+  })
+})
+
+describe('fileReceivedMail: a forwarded mail of many parts, per door', () => {
+  function nestedEml(parts: number): ArrayBuffer {
+    const lines = [
+      'From: Leverantoren <no-reply@leverantor.example>',
+      'Subject: Fakturor',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/mixed; boundary="OUTER"',
+      '',
+    ]
+    for (let i = 0; i < parts; i++) {
+      lines.push(
+        '--OUTER',
+        `Content-Type: application/pdf; name="f${i}.pdf"`,
+        'Content-Transfer-Encoding: base64',
+        `Content-Disposition: attachment; filename="f${i}.pdf"`,
+        '',
+        Buffer.from(`%PDF-1.4 faktura ${i}`).toString('base64'),
+      )
+    }
+    lines.push('--OUTER--', '')
+    return new TextEncoder().encode(lines.join('\r\n')).buffer as ArrayBuffer
+  }
+  const forwarded = (parts: number) =>
+    part({
+      id: 'fwd-1',
+      filename: 'fakturor.eml',
+      contentType: 'message/rfc822',
+      download: vi.fn(async () => ({ filename: 'fakturor.eml', contentType: 'message/rfc822', buffer: nestedEml(parts) })),
+    })
+
+  it("counts the forwarded mail's parts against the mail's 20 documents for a mailbox, and records the rest", async () => {
+    const { client } = db()
+    const result = await fileReceivedMail(client, input({ mail: mail({ attachments: [forwarded(30)] }) }))
+
+    // The .eml's wrapper is no document of its own: 20 of its 30 parts are filed.
+    const keys = vi.mocked(uploadAndExtract).mock.calls.map((call) => call[5]?.resendAttachmentId)
+    expect(keys).toEqual(Array.from({ length: 20 }, (_, i) => `fwd-1#${i}`))
+    expect(historyEvents('AttachmentsTruncated')).toEqual([
+      expect.objectContaining({
+        correlationId: KEY,
+        actor: { type: 'system', id: 'mailbox-reader' },
+        payload: { total: 30, processed: 20, dropped: 10, forwarded: true },
+      }),
+    ])
+    // The door is told how many parts went unread.
+    expect(result).toMatchObject({ filings: [{ truncated: 10 }] })
+  })
+
+  it('files a forwarded PDF next to 19 direct ones: only parts that become documents count', async () => {
+    const direct = Array.from({ length: 19 }, (_, i) => part({ id: `pdf-${i}`, filename: `f${i}.pdf` }))
+    const { client } = db()
+    const result = await fileReceivedMail(client, input({ mail: mail({ attachments: [...direct, forwarded(1)] }) }))
+
+    const keys = vi.mocked(uploadAndExtract).mock.calls.map((call) => call[5]?.resendAttachmentId)
+    expect(keys).toEqual([...direct.map((d) => d.id), 'fwd-1#0'])
+    expect(historyEvents('AttachmentsTruncated')).toEqual([])
+    expect(result.handedBack === false && result.filings[0]).not.toHaveProperty('truncated')
+  })
+
+  it('classifies a forward whole before the caps: a dropped PDF beside its logo does not turn it into a body-only mail', async () => {
+    const logoForward = [
+      'From: Butiken <no-reply@butik.example>',
+      'Subject: Kvitto',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/mixed; boundary="OUTER"',
+      '',
+      '--OUTER',
+      'Content-Type: multipart/related; boundary="REL"',
+      '',
+      '--REL',
+      'Content-Type: text/html; charset=utf-8',
+      '',
+      `<p>${RECEIPT_TEXT.replace(/\n/g, '<br>')}</p><img src="cid:logo@butik">`,
+      '--REL',
+      'Content-Type: image/png; name="logo.png"',
+      'Content-Transfer-Encoding: base64',
+      'Content-ID: <logo@butik>',
+      'Content-Disposition: inline; filename="logo.png"',
+      '',
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString('base64'),
+      '--REL--',
+      '--OUTER',
+      'Content-Type: application/pdf; name="kvitto.pdf"',
+      'Content-Transfer-Encoding: base64',
+      'Content-Disposition: attachment; filename="kvitto.pdf"',
+      '',
+      Buffer.from('%PDF-1.4 kvitto').toString('base64'),
+      '--OUTER--',
+      '',
+    ].join('\r\n')
+    const fwdB = part({
+      id: 'fwd-b',
+      filename: 'kvitto.eml',
+      contentType: 'message/rfc822',
+      download: vi.fn(async () => ({ filename: 'kvitto.eml', contentType: 'message/rfc822', buffer: new TextEncoder().encode(logoForward).buffer as ArrayBuffer })),
+    })
+    // 18 direct PDFs and the first forward's 2 parts spend the mail's 20 documents before the second forward.
+    const direct = Array.from({ length: 18 }, (_, i) => part({ id: `pdf-${i}`, filename: `f${i}.pdf` }))
+    const fwdA = { ...forwarded(2), id: 'fwd-a' }
+    const { client } = db()
+    const result = await fileReceivedMail(client, input({ mail: mail({ attachments: [...direct, fwdA, fwdB] }) }))
+
+    const keys = vi.mocked(uploadAndExtract).mock.calls.map((call) => call[5]?.resendAttachmentId)
+    // Neither the body of the second forward nor its PDF is filed: the PDF is past the cap and recorded.
+    expect(keys).toEqual([...direct.map((d) => d.id), 'fwd-a#0', 'fwd-a#1'])
+    expect(keys).not.toContain('fwd-b')
+    expect(historyEvents('AttachmentsTruncated')[0]).toMatchObject({ payload: { total: 4, processed: 3, dropped: 1, forwarded: true } })
+    expect(result).toMatchObject({ filings: [{ truncated: 1 }] })
+  })
+
+  it('leaves the intake address unwrapping a forwarded mail whole, as before', async () => {
+    const { client } = db()
+    await fileReceivedMail(client, input({ door: RESEND_DOOR, dedupeKey: 'em_1', mail: mail({ attachments: [forwarded(30)] }) }))
+
+    expect(uploadAndExtract).toHaveBeenCalledTimes(30)
+    expect(historyEvents('AttachmentsTruncated')).toEqual([])
+  })
+})
+
+describe('fileReceivedMail: what a door asks of the pipeline and the quota', () => {
+  it("charges no quota for a person's upload the route already charged, and refuses that for any other door", async () => {
+    const upload: ReceivedMailDoor = { arrivalSource: 'upload', fetchedBy: { type: 'user', user_id: 'person-1' }, historyActor: { type: 'user', id: 'person-1' } }
+    await fileReceivedMail(db().client, input({ door: upload, dedupeKey: 'abc', quotaAlreadyCharged: true }))
+    expect(checkInboxUploadRateLimit).not.toHaveBeenCalled()
+    expect(uploadAndExtract).toHaveBeenCalledTimes(1)
+
+    const { client, tables } = db()
+    await expect(fileReceivedMail(client, input({ quotaAlreadyCharged: true }))).rejects.toThrow(/upload door/)
+    expect(tables()).toEqual([])
+  })
+
+    it('defers the reading of every document when the door asks', async () => {
+    const { client } = db()
+    await fileReceivedMail(client, input({ deferExtraction: true }))
+    expect(vi.mocked(uploadAndExtract).mock.calls[0][7]).toEqual({
+      channelContext: { intake_source: 'mailbox' },
+      actorId: 'mailbox-reader',
+      deferExtraction: true,
+    })
+  })
+
+  it('tells another door when the day quota takes mail again, and leaves the intake answer as it was', async () => {
+    vi.mocked(checkInboxUploadRateLimit).mockResolvedValue({ ok: false, scope: 'day', retryAfterSec: 3600 })
+    const { client } = db()
+    expect(await fileReceivedMail(client, input())).toMatchObject({ filings: [{ reason: 'rate_limited', retryAfterSec: 3600 }] })
+
+    const intake = await fileReceivedMail(db().client, input({ door: RESEND_DOOR, dedupeKey: 'em_1' }))
+    expect(intake.handedBack === false && intake.filings[0]).not.toHaveProperty('retryAfterSec')
   })
 })

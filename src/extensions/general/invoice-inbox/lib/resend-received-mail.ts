@@ -18,7 +18,7 @@ import { fetchInboundAttachment, fetchReceivingEmail, type ResendReceivedEmail }
 export const RESEND_INBOUND_DOOR: ReceivedMailDoor = {
   arrivalSource: 'intake_email',
   fetchedBy: { type: 'webhook', label: 'resend-inbound' },
-  historyActorId: 'resend-inbound',
+  historyActor: { type: 'system', id: 'resend-inbound' },
 }
 
 /** The webhook event's header fields the documents are filed under. */

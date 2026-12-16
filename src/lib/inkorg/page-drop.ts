@@ -1,4 +1,4 @@
-import { isAllowedInboxFile } from '@/lib/documents/upload-types'
+import { isAllowedInboxUploadWithMail } from '@/lib/documents/upload-types'
 import type { InkorgView } from './items'
 
 /**
@@ -14,12 +14,12 @@ export function pageDropUploads(view: InkorgView): boolean {
  * A page drop split into the files the inbox upload takes and the ones its
  * route would refuse for their type. A drop skips the picker's `accept`
  * filter, so a Word file, a zip or a folder (no type) can arrive with the
- * receipts; those are counted, not sent. The check is the route's own
- * (isAllowedInboxFile).
+ * receipts; those are counted, not sent. The check is Ladda upp's own
+ * (isAllowedInboxUploadWithMail): the route's types and a saved mail.
  */
-export function splitPageDrop<T extends { type?: string | null }>(files: readonly T[]): { upload: T[]; refused: T[] } {
+export function splitPageDrop<T extends { name?: string | null; type?: string | null }>(files: readonly T[]): { upload: T[]; refused: T[] } {
   const upload: T[] = []
   const refused: T[] = []
-  for (const file of files) (isAllowedInboxFile(file) ? upload : refused).push(file)
+  for (const file of files) (isAllowedInboxUploadWithMail(file) ? upload : refused).push(file)
   return { upload, refused }
 }

@@ -4,9 +4,12 @@ import {
   DOCUMENT_UPLOAD_ACCEPT,
   INBOX_UPLOAD_ACCEPT,
   INBOX_UPLOAD_TYPES,
+  INBOX_UPLOAD_WITH_MAIL_ACCEPT,
   declaredDocumentType,
   isAllowedDocumentFile,
   isAllowedInboxFile,
+  isAllowedInboxUploadWithMail,
+  isSavedMailFile,
 } from '../upload-types'
 
 describe('declaredDocumentType', () => {
@@ -90,5 +93,31 @@ describe('INBOX_UPLOAD_ACCEPT', () => {
     expect(isAllowedInboxFile({ type: 'application/pdf' })).toBe(true)
     expect(isAllowedInboxFile({ type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })).toBe(false)
     expect(isAllowedInboxFile({ type: '' })).toBe(false)
+  })
+})
+
+describe('a saved mail (.eml)', () => {
+  it('is offered by the Inkorg\'s Ladda upp only, on top of what the inbox route takes', () => {
+    expect(INBOX_UPLOAD_WITH_MAIL_ACCEPT.split(',')).toEqual([...INBOX_UPLOAD_ACCEPT.split(','), '.eml'])
+    expect(INBOX_UPLOAD_ACCEPT.split(',')).not.toContain('.eml')
+    expect(DOCUMENT_UPLOAD_ACCEPT.split(',')).not.toContain('.eml')
+  })
+
+  it('is read by its type, or by its name when the browser gave none or only the generic one', () => {
+    expect(isSavedMailFile({ name: 'kvitto.eml', type: 'message/rfc822' })).toBe(true)
+    expect(isSavedMailFile({ name: 'kvitto', type: 'message/rfc822' })).toBe(true)
+    expect(isSavedMailFile({ name: 'Kvitto.EML', type: '' })).toBe(true)
+    expect(isSavedMailFile({ name: 'kvitto.eml', type: 'application/octet-stream' })).toBe(true)
+    expect(isSavedMailFile({ name: 'kvitto.eml', type: 'application/pdf' })).toBe(false)
+    expect(isSavedMailFile({ name: 'kvitto.pdf', type: '' })).toBe(false)
+  })
+
+  it('is no document of its own: neither the archive nor the inbox route takes it as one', () => {
+    const eml = { name: 'kvitto.eml', type: 'message/rfc822' }
+    expect(isAllowedDocumentFile(eml)).toBe(false)
+    expect(isAllowedInboxFile(eml)).toBe(false)
+    expect(isAllowedInboxUploadWithMail(eml)).toBe(true)
+    expect(isAllowedInboxUploadWithMail({ name: 'kvitto.pdf', type: 'application/pdf' })).toBe(true)
+    expect(isAllowedInboxUploadWithMail({ name: 'avtal.docx', type: '' })).toBe(false)
   })
 })

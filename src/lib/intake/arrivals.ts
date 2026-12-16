@@ -175,6 +175,16 @@ function cleanText(value: string | null | undefined, max: number): string | null
   return cleaned.length > max ? cleaned.slice(0, max) : cleaned
 }
 
+/**
+ * The source_ref an arrival is recorded under: trimmed, without NUL, capped;
+ * null when nothing is left. A door that dedupes its own rows on the same
+ * reference (fileReceivedMail) checks that its key is already in this form,
+ * so the two can never tell one delivery from another differently.
+ */
+export function arrivalSourceRef(ref: string | null | undefined): string | null {
+  return cleanText(ref?.trim(), MAX_SOURCE_REF_CHARS)
+}
+
 /** A jsonb-safe copy: no NUL characters, long strings capped, no undefined. */
 export function sanitiseArrivalJson(value: unknown, depth = 0): unknown {
   if (value == null) return null
@@ -292,7 +302,7 @@ export async function recordArrival(
   supabase: SupabaseClient,
   input: RecordArrivalInput,
 ): Promise<RecordArrivalResult | null> {
-  const sourceRef = cleanText(input.sourceRef?.trim(), MAX_SOURCE_REF_CHARS)
+  const sourceRef = arrivalSourceRef(input.sourceRef)
   if (!isArrivalSource(input.source) || !sourceRef || !UUID_RE.test(input.companyId ?? '')) {
     log.warn('arrival refused: unknown source, empty reference or bad company id', {
       companyId: input.companyId,

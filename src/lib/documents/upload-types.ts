@@ -147,6 +147,29 @@ function extensionOf(name: string | null | undefined): string {
   return dot >= 0 ? lower.slice(dot + 1) : ''
 }
 
+/**
+ * A saved mail (.eml). Only the Inkorg's Ladda upp takes one, and files it as
+ * the mail it is (its attachments, and its body when that is the receipt),
+ * never as a document of its own: it is in no list above, so no other upload,
+ * picker or the document archive takes it.
+ */
+export const SAVED_MAIL_TYPE = 'message/rfc822'
+
+/** True for a saved mail: declared message/rfc822, or named .eml with no type or only the generic one. */
+export function isSavedMailFile(file: { name?: string | null; type?: string | null }): boolean {
+  const type = (file.type ?? '').toLowerCase()
+  if (type === SAVED_MAIL_TYPE) return true
+  return extensionOf(file.name) === 'eml' && (type === '' || type === 'application/octet-stream')
+}
+
+/** The `accept` attribute of the Inkorg's Ladda upp: what the inbox upload takes, and a saved mail. */
+export const INBOX_UPLOAD_WITH_MAIL_ACCEPT = `${INBOX_UPLOAD_ACCEPT},.eml`
+
+/** True when the Inkorg's Ladda upp sends this file: a type the inbox upload takes, or a saved mail. */
+export function isAllowedInboxUploadWithMail(file: { name?: string | null; type?: string | null }): boolean {
+  return isAllowedInboxFile(file) || isSavedMailFile(file)
+}
+
 /** The declared type, or the one the file extension implies when the browser declared none, only the generic one, or a known alias of CSV; a known alias of JPEG reads as image/jpeg. */
 export function declaredDocumentType(file: { name?: string | null; type?: string | null }): string {
   const ext = extensionOf(file.name)
