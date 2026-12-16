@@ -1,0 +1,71 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { createMockRequest, createMockRouteParams, createMockSupabase, parseJsonResponse } from '@/tests/helpers'
+
+const { supabase } = createMockSupabase()
+
+const requireAuthMock = vi.fn()
+vi.mock('@/lib/auth/require-auth', () => ({ requireAuth: (...args: unknown[]) => requireAuthMock(...args) }))
+vi.mock('@/lib/company/context', () => ({
+  getActiveCompanyId: vi.fn().mockResolvedValue('company-1'),
+  requireCompanyId: vi.fn().mockResolvedValue('company-1'),
+}))
+
+const isGjortListEnabled = vi.fn()
+vi.mock('@/lib/env/gjort-list-switch', () => ({
+  isGjortListEnabled: (...args: unknown[]) => isGjortListEnabled(...args),
+}))
+const readGjortPage = vi.fn()
+vi.mock('@/lib/worklist/gjort', () => ({
+  readGjortPage: (...args: unknown[]) => readGjortPage(...args),
+}))
+
+import { GET } from '../route'
+
+const get = (query = '') => GET(createMockRequest(`/api/worklist/gjort${query}`), createMockRouteParams({}))
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase, error: null })
+  isGjortListEnabled.mockReturnValue(true)
+  readGjortPage.mockResolvedValue({ rows: [], next_cursor: null })
+})
+
+describe('GET /api/worklist/gjort', () => {
+  it('returns 401 when not authenticated', async () => {
+    const { NextResponse } = await import('next/server')
+    requireAuthMock.mockResolvedValue({ user: null, supabase, error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) })
+    expect((await get()).status).toBe(401)
+    expect(readGjortPage).not.toHaveBeenCalled()
+  })
+
+  it('refuses a cursor no page could have given with 400', async () => {
+    const res = await get(`?cursor=${'x'.repeat(401)}`)
+    expect(res.status).toBe(400)
+    expect(readGjortPage).not.toHaveBeenCalled()
+  })
+
+  it('answers an empty page outside the switch, without reading', async () => {
+    isGjortListEnabled.mockReturnValue(false)
+    const res = await get()
+    expect(res.status).toBe(200)
+    const { body } = await parseJsonResponse<{ data: { rows: unknown[]; next_cursor: string | null } }>(res)
+    expect(body.data).toEqual({ rows: [], next_cursor: null })
+    expect(isGjortListEnabled).toHaveBeenCalledWith('company-1')
+    expect(readGjortPage).not.toHaveBeenCalled()
+  })
+
+  it('reads the page after the cursor for the active company and the person asking', async () => {
+    const row = { key: 'booking:e1', kind: 'booking', at: '2026-12-16T10:00:00+00:00' }
+    readGjortPage.mockResolvedValue({ rows: [row], next_cursor: 'next-1' })
+    const res = await get('?cursor=abc')
+    expect(res.status).toBe(200)
+    const { body } = await parseJsonResponse<{ data: { rows: unknown[]; next_cursor: string | null } }>(res)
+    expect(body.data).toEqual({ rows: [row], next_cursor: 'next-1' })
+    expect(readGjortPage).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', { cursor: 'abc' })
+  })
+
+  it('starts from the top without a cursor', async () => {
+    await get()
+    expect(readGjortPage).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', { cursor: null })
+  })
+})

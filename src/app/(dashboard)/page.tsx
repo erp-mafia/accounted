@@ -5,6 +5,7 @@ import { cookies } from 'next/headers'
 import DashboardContent from '@/components/dashboard/DashboardContent'
 import { ChecklistSkeleton, PanesSkeleton } from '@/components/dashboard/HemSkeletons'
 import { HemDone } from '@/components/dashboard/HemDone'
+import { HemGjortLazy } from '@/components/dashboard/HemGjortLazy'
 import { HEM_ACTION_SLOT_ID } from '@/components/dashboard/hem-slot'
 import { parseHemView } from '@/components/dashboard/need-model'
 import { RefreshWhenRestored } from '@/components/system/RefreshWhenRestored'
@@ -21,6 +22,7 @@ import {
 import { HemChecklistSection, HemLeftAfterKnownSection, HemNoticesSection, HemPanesSection } from './hem-sections'
 import { HemFirstThingSection } from './hem-first-thing-section'
 import { isHemFirstThingEnabled } from '@/lib/onboarding/first-thing-rollout'
+import { isGjortListEnabled } from '@/lib/env/gjort-list-switch'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { getTranslations } from 'next-intl/server'
@@ -160,7 +162,8 @@ export default async function DashboardPage({
     <DashboardContent
       panes={
         vy === 'gjort' ? (
-          <HemDone />
+          // Everything handled where Gjort's switch is on, else the decided proposals.
+          isGjortListEnabled(companyId) ? <HemGjortLazy /> : <HemDone />
         ) : (
           <Suspense fallback={<PanesSkeleton view={vy} />}>
             {vy === 'hem' ? noticesSection : null}
