@@ -119,6 +119,61 @@ describe('webshopPayoutProposer.propose', () => {
     expect(out.get('tx-1')?.booking).toMatchObject({ account: '1687' })
   })
 
+  describe('the account chosen on the payment feed connection', () => {
+    const qliro = () => payout({ platform: 'qliro', external_id: 'qliro_M100_payout_PAY123', lines: payoutLines([['sale', 1250], ['return', 315.63]]) })
+    const connection = (over: Record<string, unknown> = {}) => ({
+      company_id: COMPANY,
+      provider: 'qliro',
+      merchant_ref: 'M100',
+      settings: { payouts_account: '1681' },
+      created_at: '2026-11-01T08:00:00.000Z',
+      ...over,
+    })
+    const accountFor = async (connections: Array<Record<string, unknown>>, stores: Array<Record<string, unknown>> = []) => {
+      const db = createFakeDb({ webshop_payouts: [qliro()], webshop_store_settings: stores, payment_feed_connections: connections, company_settings: [] })
+      const row = bankRow({ text: 'QLIRO AB' })
+      const proposal = (await webshopPayoutProposer.propose(db.client as never, COMPANY, [row], noBank)).get('tx-1')
+      const lines = await webshopPayoutProposer.booking!.lines(db.client as never, COMPANY, row as never, PAYOUT_ID, { vatRegistered: true })
+      const booked = lines.ok ? lines.lines.map((l) => l.account_number) : lines.code
+      const proposed = (proposal?.booking as { account?: string } | undefined)?.account
+      // What is proposed is what is booked.
+      expect(booked).toEqual([proposed])
+      return proposed
+    }
+
+    it('is what the payout is proposed and booked against', async () => {
+      expect(await accountFor([connection()])).toBe('1681')
+    })
+
+    it("falls back to the default without a choice, and never takes another company's, provider's or merchant's", async () => {
+      expect(await accountFor([])).toBe('1686')
+      expect(await accountFor([connection({ settings: {} })])).toBe('1686')
+      expect(
+        await accountFor([connection({ company_id: 'company-2' }), connection({ provider: 'svea' }), connection({ merchant_ref: 'M200' })]),
+      ).toBe('1686')
+    })
+
+    it('reads a stored value payouts cannot clear as no choice', async () => {
+      expect(await accountFor([connection({ settings: { payouts_account: '1930' } })])).toBe('1686')
+      expect(await accountFor([connection({ settings: { payouts_account: '3001' } })])).toBe('1686')
+    })
+
+    it("gives way to the store's own mapping, where the orders are booked", async () => {
+      const store = { company_id: COMPANY, platform: 'qliro', store_scope: 'M100', payment_method_account_map: { qliro: { mode: 'book', account: '1687' } } }
+      expect(await accountFor([connection()], [store])).toBe('1687')
+      expect(await accountFor([connection()], [{ ...store, payment_method_account_map: {} }])).toBe('1681')
+    })
+
+    it("takes the newest connection's choice when the merchant was connected again", async () => {
+      expect(
+        await accountFor([
+          connection({ settings: { payouts_account: '1689' }, created_at: '2026-10-01T08:00:00.000Z' }),
+          connection(),
+        ]),
+      ).toBe('1681')
+    })
+  })
+
   it('proposes nothing for a booked payout, one another row claimed, or a cash ledger', async () => {
     const booked = createFakeDb({
       webshop_payouts: [payout({ transaction_id: 'tx-old', journal_entry_id: 'je-1' })],

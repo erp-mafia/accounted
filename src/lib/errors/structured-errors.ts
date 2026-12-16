@@ -14559,6 +14559,16 @@ const PAYMENT_FEEDS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Första dagen att hämta kan inte ligga efter dagens datum.',
     message_en: 'The first day to fetch cannot be after today.',
   },
+  PAYMENT_FEED_PAYOUTS_ACCOUNT_KIND: {
+    httpStatus: 400,
+    message_sv: 'Välj ett balanskonto (klass 1 eller 2) som inte är ett bankkonto: försäljningen är redan bokförd, och bankkontot är den andra sidan av utbetalningen.',
+    message_en: 'Choose a balance sheet account (class 1 or 2) that is not a bank account: the sales are booked already, and the bank account is the other side of the payout.',
+  },
+  PAYMENT_FEED_PAYOUTS_ACCOUNT_UNKNOWN: {
+    httpStatus: 400,
+    message_sv: 'Kontot finns varken i kontoplanen eller i BAS, eller är avstängt. Välj ett konto som finns.',
+    message_en: 'The account is neither in the chart of accounts nor in BAS, or is deactivated. Choose an existing account.',
+  },
   PAYMENT_FEED_SETTINGS_FAILED: {
     httpStatus: 500,
     message_sv: 'Inställningarna kunde inte sparas. Försök igen.',

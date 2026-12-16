@@ -5,6 +5,7 @@ import { companyOrgNumber } from '@/lib/company/org-number'
 import { orgNumberKey } from '@/lib/invariants/org-number'
 import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
 import type { Logger } from '@/lib/logger'
+import { loadBookableAccounts } from '@/lib/bookkeeping/bookable-accounts'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
@@ -40,7 +41,7 @@ import {
   type SpendSettings,
   type SpendSettingsPatch,
 } from './settings'
-import { evaluationContextFor, loadBookableAccounts, reevaluateSpendItems, syncSpendConnection, type SpendSyncResult } from './sync'
+import { evaluationContextFor, reevaluateSpendItems, syncSpendConnection, type SpendSyncResult } from './sync'
 import {
   SPEND_CONNECTION_COLUMNS,
   SPEND_ITEM_SUMMARY_COLUMNS,

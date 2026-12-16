@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { SpendAckResult, SpendExpense, SpendFile } from '@accounted/connect-contract'
+import { loadBookableAccounts } from '@/lib/bookkeeping/bookable-accounts'
 import { DimensionValidationError } from '@/lib/bookkeeping/dimension-errors'
 import { SPEND_CONNECT_PROTOCOL_ERROR, SPEND_CONNECT_UNREACHABLE } from '../connect-client'
 import { buildSpendMasterData } from '../master-data'
-import { loadBookableAccounts, reevaluateSpendItems, syncSpendConnection, type SpendSyncOptions } from '../sync'
+import { reevaluateSpendItems, syncSpendConnection, type SpendSyncOptions } from '../sync'
 import { createFakeDb, type FakeDb } from './fake-db'
 
 const mocks = vi.hoisted(() => ({

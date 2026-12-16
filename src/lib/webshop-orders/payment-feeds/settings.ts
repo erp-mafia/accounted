@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { saneIsoDateSchema } from '@/lib/invariants/zod'
+import { accountNumberSchema, saneIsoDateSchema } from '@/lib/invariants/zod'
+import { storedPayoutsAccount } from './payouts-account'
 import type { PaymentFeedAccountRow } from './types'
 
 /**
@@ -9,10 +10,11 @@ import type { PaymentFeedAccountRow } from './types'
  * - per balance the provider keeps (an entry of the connection's accounts, by
  *   its ref): the cash account its rows land on, and the first day to read.
  *   A balance without a cash account is not read;
- * - for payouts: the first day to read.
+ * - for payouts: the first day to read, and the account they clear when the
+ *   sales do not wait on the default one (payouts-account.ts).
  *
- * A first day that is not set is the day the connection was made. Nothing
- * here names an account number: the cash account carries its ledger account.
+ * A first day that is not set is the day the connection was made. A balance
+ * names no account number: its cash account carries the ledger account.
  */
 
 const accountRefSchema = z.string().trim().min(1).max(128)
@@ -28,6 +30,8 @@ export interface PaymentFeedSettings {
   /** One entry per balance of the connection, in the connection's order. */
   accounts: PaymentFeedAccountSetting[]
   payouts_from: string | null
+  /** The account payouts clear; null is the default one. */
+  payouts_account: string | null
 }
 
 /** What a caller may send to change settings: any subset; an account entry changes only the keys it names. */
@@ -45,6 +49,7 @@ export const paymentFeedSettingsPatchSchema = z
       )
       .max(100),
     payouts_from: saneIsoDateSchema.nullable(),
+    payouts_account: accountNumberSchema.nullable(),
   })
   .partial()
   .strict()
@@ -79,6 +84,7 @@ export function resolvePaymentFeedSettings(stored: unknown, accounts: readonly P
       }
     }),
     payouts_from: saneIsoDateSchema.safeParse(source.payouts_from).success ? (source.payouts_from as string) : null,
+    payouts_account: storedPayoutsAccount(source),
   }
 }
 
@@ -96,6 +102,7 @@ export function applyPaymentFeedSettingsPatch(current: PaymentFeedSettings, patc
       }
     }),
     payouts_from: patch.payouts_from !== undefined ? patch.payouts_from : current.payouts_from,
+    payouts_account: patch.payouts_account !== undefined ? patch.payouts_account : current.payouts_account,
   }
 }
 

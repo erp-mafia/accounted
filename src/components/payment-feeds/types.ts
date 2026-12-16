@@ -34,6 +34,8 @@ export interface PaymentFeedAccountSettingJson {
 export interface PaymentFeedSettingsJson {
   accounts: PaymentFeedAccountSettingJson[]
   payouts_from: string | null
+  /** The account payouts clear; null is the default one. */
+  payouts_account: string | null
 }
 
 export interface PaymentFeedConnectionJson {

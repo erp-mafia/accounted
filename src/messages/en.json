@@ -21993,6 +21993,8 @@
     "group_payouts_help": "Each payout to the bank is fetched with its sales, returns and fees, and is then proposed on the bank row when the money arrives.",
     "payouts_from_label": "First day to fetch",
     "first_day_help": "Leave empty to fetch from the day the connection was made.",
+    "payouts_account_label": "Account for the sales",
+    "payouts_account_help": "The account where the sales through {provider} wait as a claim until the money reaches the bank. The payouts are proposed against it.",
     "save": "Save",
     "discard": "Discard changes",
     "save_failed": "Could not save",

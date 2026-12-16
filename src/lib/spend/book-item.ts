@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
+import { loadBookableAccounts } from '@/lib/bookkeeping/bookable-accounts'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import { resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
@@ -28,7 +29,7 @@ import {
 import { loadSpendCompanyContext } from './master-data'
 import { sameDayRepresentation } from './representation-occasion'
 import { resolveSpendSettings } from './settings'
-import { evaluationContextFor, loadBookableAccounts } from './sync'
+import { evaluationContextFor } from './sync'
 import { SPEND_ITEM_SUMMARY_COLUMNS, normalizeItemSummary, type SpendConnectionRow, type SpendItemRow } from './types'
 
 /**

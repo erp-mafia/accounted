@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { SpendAckResult, SpendExpense } from '@accounted/connect-contract'
 import { SPEND_ACK_MAX, SPEND_EXPENSES_PAGE_MAX } from '@accounted/connect-contract'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
-import { isStandardBASAccount } from '@/lib/bookkeeping/bas-reference'
+import { loadBookableAccounts } from '@/lib/bookkeeping/bookable-accounts'
 import { liveEntryOf } from '@/lib/core/bookkeeping/correction-chain'
 import { DimensionValidationError } from '@/lib/bookkeeping/dimension-errors'
 import { validateEntryDimensions } from '@/lib/bookkeeping/dimension-resolver'
@@ -164,25 +164,6 @@ async function holdLease(admin: SupabaseClient, lease: Lease, clock: () => numbe
 /** Thrown inside a run that found another run holding its connection: it stops and leaves the row to that run. */
 class SpendLeaseLost extends Error {
   readonly name = 'SpendLeaseLost'
-}
-
-/**
- * Which accounts the engine can book on: an active chart account, or a
- * standard BAS account the chart does not hold yet (the engine seeds it on
- * first use). A deactivated account never is: the engine never reactivates.
- */
-export async function loadBookableAccounts(admin: SupabaseClient, companyId: string): Promise<(account: string) => boolean> {
-  const rows = await fetchAllRows<{ account_number: string; is_active: boolean }>(({ from, to }) =>
-    admin
-      .from('chart_of_accounts')
-      .select('account_number, is_active')
-      .eq('company_id', companyId)
-      .order('account_number', { ascending: true })
-      .range(from, to),
-  )
-  const active = new Set(rows.filter((r) => r.is_active).map((r) => r.account_number))
-  const inactive = new Set(rows.filter((r) => !r.is_active).map((r) => r.account_number))
-  return (account: string) => active.has(account) || (!inactive.has(account) && isStandardBASAccount(account))
 }
 
 /** The context evaluateSpendExpense needs for one expense: the period of its date and its dimension codes. */
