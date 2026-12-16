@@ -158,6 +158,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/company/members/invite/:id': uiOnly(PRIVILEGE),
   'PATCH /api/company/members/:id': uiOnly(PRIVILEGE),
   'DELETE /api/company/members/:id': uiOnly(PRIVILEGE),
+  'POST /api/company/members/:id/owner': uiOnly(PRIVILEGE),
   'POST /api/company/team-transfer/:id': uiOnly(PRIVILEGE),
   'POST /api/team/invite': uiOnly(PRIVILEGE),
   'POST /api/team/invite/:id': uiOnly(PRIVILEGE),

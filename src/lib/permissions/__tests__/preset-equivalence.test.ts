@@ -58,6 +58,8 @@ const HAND_ROLLED_GATES: Readonly<Record<string, Gate>> = {
   'POST /api/company/:id/migration-reset': 'owner',
   // requireWrite at the route; loadMemberForManagement asks for the owner, as enforce_company_member_role_transitions does.
   'PATCH /api/company/members/:id': 'owner',
+  // requireWrite at the route; transfer_company_ownership refuses everyone but the owner.
+  'POST /api/company/members/:id/owner': 'owner',
   // requireWrite at the route; only the owner answers a byrå's ask to take the company in (isCompanyOwner), as companies.team_id holds.
   'POST /api/company/team-transfer/:id': 'owner',
   // requireWrite at the route; the handler (or loadMemberForManagement, loadInviteForManagement) asks for owner or admin.
