@@ -1293,6 +1293,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       <RunCalculationDetails
         periodYear={run.period_year}
         employees={employees}
+        isCalculated={isCalculated}
         calculationParams={run.calculation_params}
       />
       {preview && (

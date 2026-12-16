@@ -1997,6 +1997,42 @@ describe('salary entries: FoU-avdrag (lag 2023:747)', () => {
     expect(linesOn(avgifter, '2731')).toEqual([expect.objectContaining({ credit_amount: 12568 })])
   })
 
+  it('credits the avdrag on the dimensions of the employees who earn it', async () => {
+    const pay = { gross_salary: 40000, avgifter_basis: 40000, avgifter_amount: 12568 }
+    const employees = [
+      makeEmployee({ employee_id: 'a', default_dimensions: { '1': 'KS01' }, ...pay }),
+      makeEmployee({ employee_id: 'b', default_dimensions: { '1': 'KS02' }, ...pay, avgifter_basis: 20000, avgifter_amount: 6284 }),
+      makeEmployee({ employee_id: 'sales', default_dimensions: { '1': 'KS03' }, ...pay }),
+    ]
+    await createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', fou(employees, ['a', 'b']))
+    const avgifter = entryByDescription('Arbetsgivaravgifter')
+    const credits = linesOn(avgifter, '7510').filter((l) => l.credit_amount > 0)
+    expect(credits.map((l) => [l.dimensions, l.credit_amount])).toEqual([
+      [{ '1': 'KS01' }, 8000],
+      [{ '1': 'KS02' }, 4000],
+    ])
+    expect(linesOn(avgifter, '2731')).toEqual([expect.objectContaining({ credit_amount: 19420 })])
+    assertBalanced(avgifter)
+  })
+
+  it('splits a capped avdrag over the bags without losing a krona', async () => {
+    const employees = ['a', 'b', 'c'].map((id, i) =>
+      makeEmployee({
+        employee_id: id,
+        default_dimensions: { '1': `KS0${i + 1}` },
+        gross_salary: 7_000_000,
+        avgifter_basis: 7_000_000,
+        avgifter_amount: 2_199_400,
+      }),
+    )
+    await createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', fou(employees, ['a', 'b', 'c']))
+    const avgifter = entryByDescription('Arbetsgivaravgifter')
+    const credits = linesOn(avgifter, '7510').filter((l) => l.credit_amount > 0)
+    expect(credits).toHaveLength(3)
+    expect(credits.reduce((sum, l) => sum + l.credit_amount, 0)).toBe(3_000_000)
+    assertBalanced(avgifter)
+  })
+
   it('books both avdrag with regionalt stöd capped at the ålderspensionsavgift', async () => {
     const employee = makeEmployee({ employee_id: 'ceo', gross_salary: 40000, avgifter_basis: 40000, avgifter_amount: 12568 })
     await createSalaryRunEntries(

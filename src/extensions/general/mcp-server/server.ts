@@ -24076,6 +24076,18 @@ export const tools: McpTool[] = [
         .eq('id', employeeId)
         .eq('company_id', companyId)
         .maybeSingle()
+      // Before fou_eligible's migration (20261216080000, 42703): the employee
+      // without it, read as not ticked, every other column as stored.
+      if ((read.error as { code?: string } | null)?.code === '42703') {
+        read = await supabase
+          .from('employees')
+          .select(
+            'id, first_name, last_name, personnummer, employee_number, employment_type, personnel_category, employment_start, employment_end, employment_degree, hours_per_week, workdays_per_week, salary_type, monthly_salary, hourly_rate, tax_table_number, tax_column, tax_municipality, is_sidoinkomst, f_skatt_status, f_skatt_verified_at, jamkning_percentage, jamkning_valid_from, jamkning_valid_to, extra_tax_amount, extra_tax_percentage, clearing_number, bank_account_number, vacation_rule, vacation_days_per_year, vacation_days_saved, semestertillagg_rate, vacation_pay_rate, vaxa_stod_eligible, vaxa_stod_start, vaxa_stod_end, email, phone, address_line1, postal_code, city, default_dimensions, is_active, fora_fok_id, fora_fok_start_date, workplace_street, workplace_city, workplace_several, arbetsstallenummer, regional_support',
+          )
+          .eq('id', employeeId)
+          .eq('company_id', companyId)
+          .maybeSingle()
+      }
       // Before regional_support's migration (20261213114634, 42703): the
       // employee without it, read as not ticked.
       if ((read.error as { code?: string } | null)?.code === '42703') {
@@ -24149,7 +24161,7 @@ export const tools: McpTool[] = [
           start: e.vaxa_stod_start,
           end: e.vaxa_stod_end,
         },
-        fou_eligible: e.fou_eligible === true,
+        fou_eligible: (e as { fou_eligible?: boolean }).fou_eligible === true,
         bank: {
           clearing_number: e.clearing_number,
           bank_account_number: e.bank_account_number,

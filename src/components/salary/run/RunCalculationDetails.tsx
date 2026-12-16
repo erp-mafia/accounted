@@ -17,11 +17,13 @@ type SreWithEmployee = SalaryRunEmployee & {
 interface RunCalculationDetailsProps {
   periodYear: number
   employees: SalaryRunEmployee[]
+  /** False while a change waits for a new calculation. */
+  isCalculated: boolean
   /** The run's frozen payroll-config snapshot (sats and caps for the AGI figure). */
   calculationParams: Record<string, unknown> | null
 }
 
-export function RunCalculationDetails({ periodYear, employees, calculationParams }: RunCalculationDetailsProps) {
+export function RunCalculationDetails({ periodYear, employees, isCalculated, calculationParams }: RunCalculationDetailsProps) {
   const t = useTranslations('salary_run')
   const withBreakdown = employees.filter(e => e.calculation_breakdown)
   if (withBreakdown.length === 0) return null
@@ -33,7 +35,8 @@ export function RunCalculationDetails({ periodYear, employees, calculationParams
   const declared = declaredAvgifterNote(employees, calculationParams)
   // With an FoU-avdrag or regionalt stöd the declared avgift is not what
   // Skatteverket draws: the block then ends in FK487, the amount on 2731.
-  const afterDeductions = avgiftAfterDeductionsForRun(employees, calculationParams)
+  // Not while the run waits for a new calculation, as in RunEmployeesTable.
+  const afterDeductions = isCalculated ? avgiftAfterDeductionsForRun(employees, calculationParams) : null
 
   return (
     <DetailSection kicker={t('calculation_details_title')}>

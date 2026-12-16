@@ -1179,7 +1179,8 @@ export function avgiftDeductionsForBooking(
  * Credit: 2731 Avräkning sociala avgifter (whole kronor: the amount
  *         Skatteverket computes from the declared underlag and draws)
  * Credit: 3740 Öres- och kronutjämning (the remainder)
- * Credit: 7510 Avdrag FoU (whole kronor, lag 2023:747): the FK475 avdrag
+ * Credit: 7510 Avdrag FoU (whole kronor, lag 2023:747): the FK475 avdrag,
+ *         on the dimensions of the employees who earn it
  * Credit: 7510 Avdrag regionalt stöd (whole kronor, PH 208): the FK476
  *         avdrag. Each lowers both the avgift cost and the 2731 liability,
  *         so 2731 still equals the FK487 the AGI files and Skatteverket draws
@@ -1208,6 +1209,16 @@ function buildAvgifterLines(run: SalaryRunData, desc: string): CreateJournalEntr
   const fouDeduction = Math.min(deductions.fou, Math.max(grossLiability, 0))
   const regionalDeduction = Math.min(deductions.regional, Math.max(grossLiability - fouDeduction, 0))
   const liabilityAvgifter = roundOre(grossLiability - fouDeduction - regionalDeduction)
+  // The FoU-avdrag lowers the cost where the cost was booked: split over the
+  // FoU employees' bags by what each earns alone, parts summing to the avdrag.
+  const fouBuckets = bucketByEmployeeDimensions(
+    run.employees,
+    (e) => avgiftDeductionsForBooking({ employees: [e], calculation_params: run.calculation_params }).fou,
+  )
+  const fouParts =
+    fouBuckets.length > 0
+      ? splitOverWageBags(fouDeduction, fouBuckets.map((b) => ({ dimensions: b.dimensions, weight: b.amount })))
+      : [{ dimensions: undefined, amount: fouDeduction }]
 
   const lines: CreateJournalEntryLineInput[] = [
     ...buckets.map((bucket): CreateJournalEntryLineInput => ({
@@ -1249,16 +1260,15 @@ function buildAvgifterLines(run: SalaryRunData, desc: string): CreateJournalEntr
             } satisfies CreateJournalEntryLineInput,
           ]
         : []),
-    ...(fouDeduction > 0
-      ? [
-          {
-            account_number: SALARY_ACCOUNTS.AVGIFTER_EXPENSE,
-            debit_amount: 0,
-            credit_amount: fouDeduction,
-            line_description: `${desc}: Avdrag FoU`,
-          } satisfies CreateJournalEntryLineInput,
-        ]
-      : []),
+    ...fouParts
+      .filter((part) => part.amount > 0)
+      .map((part): CreateJournalEntryLineInput => ({
+        account_number: SALARY_ACCOUNTS.AVGIFTER_EXPENSE,
+        debit_amount: 0,
+        credit_amount: part.amount,
+        line_description: `${desc}: Avdrag FoU`,
+        dimensions: part.dimensions,
+      })),
     ...(regionalDeduction > 0
       ? [
           {

@@ -106,6 +106,19 @@ describe('gnubok_get_employee', () => {
     expect(result.tax).toMatchObject({ extra_tax_amount: null, extra_tax_percentage: 45 })
   })
 
+  it('keeps regional_support when only the fou_eligible column is missing', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { code: '42703', message: 'column employees.fou_eligible does not exist' } })
+    enqueue({ data: { ...EMPLOYEE_ROW, regional_support: true } })
+
+    const result = (await getEmployee.execute(
+      { employee_id: EMPLOYEE_ROW.id }, 'company-1', 'user-1', supabase as never, { type: 'api_key' },
+    )) as Record<string, unknown>
+
+    expect(result.fou_eligible).toBe(false)
+    expect(JSON.stringify(result)).toContain('"regional_support":true')
+  })
+
   it('throws for an unknown employee', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: null })

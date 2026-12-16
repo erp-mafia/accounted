@@ -108,8 +108,10 @@ export function computeFouAvdrag(
   // The ålderspensionsavgift floor (8 § second sentence): on full-rate
   // underlag the 20 % never reaches it (31,42 % less 10,21 %), but the
   // sats come from the run's snapshot, so the floor is applied, not assumed.
-  const alderspension = alderspensionRate(calculationParams)
-  const room = Math.trunc((underlag * Math.round((standardRate - alderspension) * 10_000)) / 10_000)
+  // On the whole kronor FK487 is filed in: avgift with öretal dropped, floor
+  // rounded up, so an underlag of a few kronor cannot round below it either.
+  const avgift = Math.trunc((underlag * Math.round(standardRate * 10_000)) / 10_000)
+  const room = avgift - alderspensionFloor(underlag, calculationParams)
   const deduction = Math.max(
     Math.min(Math.trunc((underlag * FOU_AVDRAG_PERCENT) / 100), room, FOU_AVDRAG_MAX_PER_PERIOD),
     0,
@@ -121,6 +123,11 @@ export function computeFouAvdrag(
 function alderspensionRate(calculationParams: Record<string, unknown> | null | undefined): number {
   const value = calculationParams?.['avgifterAlderspension']
   return typeof value === 'number' && Number.isFinite(value) ? value : 0.1021
+}
+
+/** The ålderspensionsavgift on an underlag in whole kronor, rounded up: what the avgift after an avdrag may not go below. */
+function alderspensionFloor(underlag: number, calculationParams: Record<string, unknown> | null | undefined): number {
+  return Math.ceil((underlag * Math.round(alderspensionRate(calculationParams) * 10_000)) / 10_000)
 }
 
 /**
@@ -148,7 +155,9 @@ export interface AvgiftDeductions {
  * The FoU-avdrag goes first (lag 2001:1170 7 §); the regionalt stöd is then
  * capped so the avgift after both is at least the ålderspensionsavgift on
  * the declared underlag (lag 2001:1170 5 §, B_014). Rounding the floor up
- * and counting all underlag can only under-claim.
+ * and counting all underlag can only under-claim. Rows with a manual avgift
+ * stay out of that floor, avgift and underlag both: the booking and the AGI
+ * read another basis for them, and 2731 must equal FK487.
  */
 export function avgiftDeductionsOf<T extends { employee_id?: string | null }>(
   rows: T[],
@@ -165,8 +174,11 @@ export function avgiftDeductionsOf<T extends { employee_id?: string | null }>(
       : null
   let regional = regionalSupportOf(rows, calculationParams, toDeclaredRows)
   if (regional && fou) {
-    const declared = computeDeclaredAvgifterWithOverrides(toDeclaredRows(rows), resolveDeclaredAvgifterParams(calculationParams))
-    const floor = Math.ceil((declared.totalUnderlag * Math.round(alderspensionRate(calculationParams) * 10_000)) / 10_000)
+    const declared = computeDeclaredAvgifterWithOverrides(
+      toDeclaredRows(rows).filter((row) => row.overrideAmount == null),
+      resolveDeclaredAvgifterParams(calculationParams),
+    )
+    const floor = alderspensionFloor(declared.totalUnderlag, calculationParams)
     const room = Math.max(declared.totalAmount - fou.deduction - floor, 0)
     regional = room > 0 ? { underlag: regional.underlag, deduction: Math.min(regional.deduction, room) } : null
   }

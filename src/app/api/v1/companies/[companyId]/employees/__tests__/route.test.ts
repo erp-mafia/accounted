@@ -62,6 +62,7 @@ function makeFlexibleSupabase(byTable: Record<string, TableResp | TableResp[]>) 
   // Payloads handed to `.insert()` and `.eq()` filters, per table.
   const inserts: Record<string, unknown[]> = {}
   const eqs: Record<string, unknown[][]> = {}
+  const selects: Record<string, unknown[]> = {}
   const ins: Record<string, unknown[][]> = {}
   const buildChain = (table: string): unknown => {
     const handler: ProxyHandler<object> = {
@@ -76,6 +77,7 @@ function makeFlexibleSupabase(byTable: Record<string, TableResp | TableResp[]>) 
         return (...args: unknown[]) => {
           if (prop === 'update') (updates[table] ??= []).push(args[0])
           if (prop === 'insert') (inserts[table] ??= []).push(args[0])
+          if (prop === 'select') (selects[table] ??= []).push(args[0])
           if (prop === 'eq') (eqs[table] ??= []).push(args)
           if (prop === 'in') (ins[table] ??= []).push(args)
           return buildChain(table)
@@ -84,7 +86,7 @@ function makeFlexibleSupabase(byTable: Record<string, TableResp | TableResp[]>) 
     }
     return new Proxy({}, handler)
   }
-  return { updates, inserts, eqs, ins, from: vi.fn((table: string) => buildChain(table)) }
+  return { updates, inserts, eqs, ins, selects, from: vi.fn((table: string) => buildChain(table)) }
 }
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -906,6 +908,31 @@ describe('PATCH /api/v1/companies/:companyId/employees/:id', () => {
     const body = await res.json()
     expect(body.data.hours_per_week).toBe(32)
     expect(body.data.workdays_per_week).toBe(4)
+  })
+
+  it('writes fou_eligible and reads it back in the detail projection', async () => {
+    const supabase = makeFlexibleSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      employees: [
+        { data: { ...SAMPLE_EMPLOYEE, fou_eligible: false }, error: null },
+        { data: { ...SAMPLE_EMPLOYEE, fou_eligible: true }, error: null },
+      ],
+      idempotency_keys: { data: null, error: null },
+    })
+    mockServiceClient.mockReturnValue(supabase)
+
+    const res = await updateEmployee(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/employees/${EMPLOYEE_ID}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ fou_eligible: true }),
+      }),
+      detailParams(COMPANY_ID, EMPLOYEE_ID),
+    )
+
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.fou_eligible).toBe(true)
+    expect(supabase.updates.employees).toEqual([expect.objectContaining({ fou_eligible: true })])
+    expect(supabase.selects.employees.at(-1)).toContain('fou_eligible')
   })
 
   it('rejects an out-of-range work schedule', async () => {

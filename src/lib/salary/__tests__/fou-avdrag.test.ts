@@ -112,6 +112,22 @@ describe('avgiftDeductionsForRun', () => {
     expect(avgiftAfterDeductionsForRun([runRow()], PARAMS)).toBeNull()
   })
 
+  it('never rounds FK487 below the ålderspensionsavgift on an underlag of a few kronor', () => {
+    // 5 kr: avgift 1 kr, floor ceil(0,51) = 1 kr, so nothing is left to deduct.
+    const params = { ...PARAMS, salary_fou_employee_ids: ['ceo'] }
+    expect(avgiftDeductionsForRun([runRow({ avgifter_basis: 5 })], params).fou).toBeNull()
+  })
+
+  it('keeps a row with a manual avgift out of the floor both avdrag share', () => {
+    const params = { ...PARAMS, salary_fou_employee_ids: ['ceo'], salary_regional_support: true }
+    const zeroed = { employee_id: 'board', avgifter_amount_override: 0 }
+    // The booking reads the stored basis, the AGI the overridden one: same answer.
+    const stored = avgiftDeductionsForRun([runRow(), runRow(zeroed)], params)
+    const overridden = avgiftDeductionsForRun([runRow(), runRow({ ...zeroed, avgifter_basis_override: 0 })], params)
+    expect(stored.regional?.deduction).toBe(484)
+    expect(stored).toEqual(overridden)
+  })
+
   it('leaves regionalt stöd alone without a FoU-avdrag', () => {
     const result = avgiftDeductionsForRun([runRow({ employee_id: 'sales' })], {
       ...PARAMS,
