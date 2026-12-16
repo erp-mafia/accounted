@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFStream, PDFString, decodePDFRawStream } from 'pdf-lib'
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRawStream, PDFStream, PDFString, decodePDFRawStream } from 'pdf-lib'
 import {
   SIGNATURE_IMAGE_MAX_BYTES,
   SUBSTANTIVE_BODY_MIN_CHARS,
@@ -16,7 +16,7 @@ import {
 import { validateDocumentMagicBytes } from '@/lib/core/documents/document-service'
 import { readPdfTextLayer } from '@/lib/documents/read/pdf'
 import { FULL_WIDTH_BOX_PT, approxWidthPt } from '@/lib/invoices/pdf/text-fit'
-import { fitToTextColumn } from '@/extensions/general/invoice-inbox/lib/email-body-underlag-pdf'
+import { fitToTextColumn, linkSegments } from '@/extensions/general/invoice-inbox/lib/email-body-underlag-pdf'
 
 const RECEIPT_HTML = `
 <html><body>
@@ -275,11 +275,65 @@ describe('renderEmailBodyUnderlag', () => {
     }
   })
 
+  it('makes a link printed over several lines open the whole address from each of them', async () => {
+    // Text alone is no link in a PDF: a viewer guesses one from the text, and
+    // Chrome's joins two lines only where the first ends in a hyphen, so a
+    // wrapped confirmation link opened cut and Gmail refused it.
+    const link = `https://mail.example.com/mail/vf-%5B${'Ab3x9Yz'.repeat(20)}_${'Qr7'.repeat(20)}%5D-${'q'.repeat(30)}`
+    const help = 'http://support.example.com/mail/bin/answer.py?answer=184973'
+    const out = await renderEmailBodyUnderlag(
+      { ...input, html: null, text: `Klicka på länken nedan för att godkänna:\n\n${link}\n\nLäs mer på: ${help}.` },
+      { generatedAt: '2026-09-20' },
+    )
+    const pdf = await PDFDocument.load(out!.buffer)
+    const links: Array<{ uri: string; row: number }> = []
+    for (const page of pdf.getPages()) {
+      const annots = page.node.Annots()
+      for (let i = 0; i < (annots?.size() ?? 0); i++) {
+        const annot = annots!.lookup(i, PDFDict)
+        if (annot.lookup(PDFName.of('Subtype')) !== PDFName.of('Link')) continue
+        const uri = annot.lookup(PDFName.of('A'), PDFDict).lookup(PDFName.of('URI')) as PDFString | PDFHexString
+        const bottom = annot.lookup(PDFName.of('Rect'), PDFArray).lookup(1, PDFNumber).asNumber()
+        links.push({ uri: uri.decodeText(), row: Math.round(bottom) })
+      }
+    }
+    const uris = links.map((l) => l.uri)
+    const { pages } = await readPdfTextLayer(Buffer.from(out!.buffer))
+    const printedLines = pages.flatMap((p) => p.text.split('\n')).filter((l) => l.trim() && link.includes(l.trim()))
+    expect(printedLines.length).toBeGreaterThan(1)
+    // Every printed line of the link opens the whole address (a line may be
+    // covered by more than one annotation, one per text run).
+    expect(new Set(links.filter((l) => l.uri === link).map((l) => l.row)).size).toBe(printedLines.length)
+    // The full stop after an address ends the sentence, not the address.
+    expect(uris).toContain(help)
+    expect(uris.every((u) => u === link || u === help)).toBe(true)
+  })
+
   it('returns null when there is nothing to render', async () => {
     expect(await renderEmailBodyUnderlag({ ...input, html: null, text: null })).toBeNull()
     expect(
       await renderEmailBodyUnderlag({ ...input, html: null, text: 'Skickat från min iPhone' }, { requireSubstantive: true }),
     ).toBeNull()
+  })
+})
+
+describe('linkSegments', () => {
+  it('splits a line into its text and its web addresses, and joins back to the line', () => {
+    const line = 'Se (https://example.com/a?b=1&c=2), eller http://x.example.se/v-1_2. Klart'
+    const segments = linkSegments(line)
+    expect(segments.map((s) => s.text).join('')).toBe(line)
+    expect(segments.filter((s) => s.href).map((s) => s.href)).toEqual(['https://example.com/a?b=1&c=2', 'http://x.example.se/v-1_2'])
+  })
+
+  it('keeps a closing bracket that belongs to the address', () => {
+    expect(linkSegments('https://sv.example.org/wiki/Moms_(Sverige).').filter((s) => s.href)).toEqual([
+      { text: 'https://sv.example.org/wiki/Moms_(Sverige)', href: 'https://sv.example.org/wiki/Moms_(Sverige)' },
+    ])
+  })
+
+  it('leaves a line without an address, or with a bare scheme, as one text', () => {
+    expect(linkSegments('Ordernummer: 4711-2026')).toEqual([{ text: 'Ordernummer: 4711-2026' }])
+    expect(linkSegments('Skriv http://. här')).toEqual([{ text: 'Skriv http://. här' }])
   })
 })
 

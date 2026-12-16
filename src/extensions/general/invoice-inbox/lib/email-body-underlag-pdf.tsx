@@ -1,4 +1,4 @@
-import { Document, Page, Text, View, StyleSheet, renderToBuffer } from '@react-pdf/renderer'
+import { Document, Link, Page, Text, View, StyleSheet, renderToBuffer } from '@react-pdf/renderer'
 import { AFRelationship, PDFDocument } from 'pdf-lib'
 import { FULL_WIDTH_BOX_PT, approxWidthPt, wrapFullWidthWords } from '@/lib/invoices/pdf/text-fit'
 import type { EmailBodyUnderlagModel } from './email-body-underlag'
@@ -43,6 +43,51 @@ export function fitToTextColumn(text: string): string {
       return lines.join('\n')
     })
     .join(' ')
+}
+
+const WEB_ADDRESS = /https?:\/\/[^\s<>"]+/gi
+const AFTER_SCHEME = /^https?:\/\/[^/\s]/i
+
+/** Count of one character in a string. */
+const count = (text: string, ch: string): number => text.split(ch).length - 1
+
+/**
+ * The end of a sentence is not part of the address it follows: a trailing
+ * full stop, comma, colon or quote, and a closing bracket the address did
+ * not open.
+ */
+function trimSentenceEnd(address: string): string {
+  let end = address.length
+  for (;;) {
+    const last = address[end - 1]
+    const kept = address.slice(0, end)
+    if ('.,;:!?\'"'.includes(last)) end--
+    else if (last === ')' && count(kept, ')') > count(kept, '(')) end--
+    else if (last === ']' && count(kept, ']') > count(kept, '[')) end--
+    else return kept
+  }
+}
+
+/**
+ * A body line as its text and its web addresses, in order; joined, the
+ * segments are the line. A PDF has no links of its own in its text: a viewer
+ * guesses them, and Chrome's joins two lines only where the first ends in a
+ * hyphen, so an address fitToTextColumn spreads over several lines opened
+ * cut (a mail's confirmation link then fails at the sender). Each address
+ * is printed as a link to the whole of it, which every line it covers opens.
+ */
+export function linkSegments(line: string): Array<{ text: string; href?: string }> {
+  const segments: Array<{ text: string; href?: string }> = []
+  let last = 0
+  for (const match of line.matchAll(WEB_ADDRESS)) {
+    const href = trimSentenceEnd(match[0])
+    if (!AFTER_SCHEME.test(href)) continue
+    if (match.index > last) segments.push({ text: line.slice(last, match.index) })
+    segments.push({ text: href, href })
+    last = match.index + href.length
+  }
+  if (last < line.length) segments.push({ text: line.slice(last) })
+  return segments
 }
 
 // Built on first render, not at import: many route tests mock
@@ -149,7 +194,15 @@ export function EmailBodyUnderlagPDF({ model, generatedAt }: { model: EmailBodyU
               <View key={i} style={styles.blank} />
             ) : (
               <Text key={i} style={styles.line} hyphenationCallback={keepWordsWhole}>
-                {fitToTextColumn(line)}
+                {linkSegments(line).map((segment, j) =>
+                  segment.href ? (
+                    <Link key={j} src={segment.href}>
+                      {fitToTextColumn(segment.text)}
+                    </Link>
+                  ) : (
+                    fitToTextColumn(segment.text)
+                  ),
+                )}
               </Text>
             ),
           )}
