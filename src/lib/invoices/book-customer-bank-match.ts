@@ -360,6 +360,9 @@ export async function bookCustomerBankMatch(
   } catch (err) {
     log.warn('customer bank match: settlement account not resolved', err as Error)
     const code = (err as { code?: unknown } | null)?.code
+    // Without the error: the approval of a staged match rethrows one, and
+    // would answer a server error for a refusal that has its own message.
+    if (code === 'BANK_BOOKING_CURRENCY_MISMATCH') return { ok: false, code, details: { currency: transaction.currency } }
     return { ok: false, code: typeof code === 'string' ? code : 'INVOICE_PAID_BOOK_FAILED', error: err }
   }
 

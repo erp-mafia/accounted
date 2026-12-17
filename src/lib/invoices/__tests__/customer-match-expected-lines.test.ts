@@ -230,7 +230,7 @@ describe('customerMatchExpectedLines: the preview is what the approval posts', (
   })
 })
 
-describe('customerMatchExpectedLines: a preview never refuses', () => {
+describe('customerMatchExpectedLines: when the lines cannot be built', () => {
   it('answers null when the accounting method cannot be read', async () => {
     expect(await preview({ settings: { data: null, error: { message: 'boom' } } })).toBeNull()
   })
@@ -252,5 +252,10 @@ describe('customerMatchExpectedLines: a preview never refuses', () => {
         invoice: { currency: 'USD', exchange_rate: null, total: 100, remaining_amount: 100 },
       }),
     ).toBeNull()
+  })
+
+  it('refuses when the bank account is in another currency: no approval can book that match', async () => {
+    mockSettlementAccount.mockRejectedValueOnce(Object.assign(new Error('other currency'), { code: 'BANK_BOOKING_CURRENCY_MISMATCH' }))
+    await expect(preview({})).rejects.toMatchObject({ code: 'BANK_BOOKING_CURRENCY_MISMATCH' })
   })
 })
