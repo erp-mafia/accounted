@@ -34,10 +34,11 @@ import type { MailEnvelope } from '@accounted/connect-contract'
 import { isOwnIssuedInvoice, resolveInboxKind, type InboxDocumentKind } from '@/lib/documents/inbox-kind'
 import { pairsOnBankRow, type BankMatchEvidenceLevel } from '@/lib/documents/inbox-bank-match'
 import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
+import { roundOre } from '@/lib/money'
 import type { IntakeSourceId } from '@/lib/intake/sources'
 import type { EvidenceLevel } from '@/lib/suggestion-log/receipt-display'
 import type { CreditTargetResolution } from '@/lib/supplier-invoices/credit-target'
-import type { SupplierInvoiceDuplicateLookup } from '@/lib/supplier-invoices/duplicate-lookup'
+import type { RegisteredSupplierInvoice, SupplierInvoiceDuplicateLookup } from '@/lib/supplier-invoices/duplicate-lookup'
 import { EXTRACTED_DOCUMENT_ROLES, type ExtractedDocumentRole } from '@/types'
 
 // ---------------------------------------------------------------------------
@@ -60,6 +61,8 @@ export type SortDestination = (typeof SORT_DESTINATIONS)[number]
  *     unread                   no reading yet
  *     own_sale                 the company's own sales invoice (isOwnIssuedInvoice)
  *     reminder_unmatched       a reminder with no exact registered invoice
+ *     reminder_with_fee        a reminder of an exact registered invoice that asks for more than is left on it:
+ *                              a fee, interest, or an amount above what is left to pay
  *     copy_unmatched           a copy with no exact registered invoice
  *     credit_unmatched         a credit note whose billing reference names no single invoice of its supplier
  *     confirmation_unpaired    an order or booking confirmation with no bank row
@@ -73,9 +76,8 @@ export type SortDestination = (typeof SORT_DESTINATIONS)[number]
  *     copy_same_document       a copy, by OCR, date and amount
  *     credit_billing_reference a credit note, the invoice its billing reference names
  *   task
- *     authority_letter         a letter from an authority with no bill on it
- *     bank_notice              a notice (a bank's, an insurer's) with no bill on it
- *     kivra_notice             a Kivra delivery with no bill on it
+ *     authority_letter         a letter from an authority, shown to be one, with nothing on it to book
+ *     bank_notice              a notice (a bank's, an insurer's), read as one, with nothing on it to book
  *   bank_pair
  *     order_confirmation       the underlag of the bank row that paid the order
  *     booking_confirmation     the underlag of the bank row that paid the booking
@@ -89,6 +91,7 @@ export const SORT_REASONS = {
     'unread',
     'own_sale',
     'reminder_unmatched',
+    'reminder_with_fee',
     'copy_unmatched',
     'credit_unmatched',
     'confirmation_unpaired',
@@ -103,7 +106,7 @@ export const SORT_REASONS = {
     'copy_same_document',
     'credit_billing_reference',
   ],
-  task: ['authority_letter', 'bank_notice', 'kivra_notice'],
+  task: ['authority_letter', 'bank_notice'],
   bank_pair: ['order_confirmation', 'booking_confirmation'],
   dokument: ['arkiv_type', 'person_arkiv_type'],
 } as const satisfies Record<SortDestination, readonly string[]>
@@ -297,10 +300,19 @@ export type SortableReading = {
   documentKind?: string | null
   documentRole?: string | null
   sellerIsOwnCompany?: boolean | null
-  supplier?: { name?: string | null } | null
-  invoice?: { invoiceNumber?: string | null; invoiceDate?: string | null; creditedInvoiceNumber?: string | null } | null
+  supplier?: { name?: string | null; bankgiro?: string | null; plusgiro?: string | null; iban?: string | null } | null
+  invoice?: {
+    invoiceNumber?: string | null
+    invoiceDate?: string | null
+    dueDate?: string | null
+    paymentReference?: string | null
+    currency?: string | null
+    creditedInvoiceNumber?: string | null
+  } | null
   totals?: { subtotal?: unknown; vatAmount?: unknown; total?: unknown } | null
-  lineItems?: ReadonlyArray<{ description?: string | null }> | null
+  lineItems?: ReadonlyArray<{ description?: string | null; lineTotal?: unknown; unitPrice?: unknown }> | null
+  vatBreakdown?: ReadonlyArray<{ amount?: unknown }> | null
+  prominentAmounts?: ReadonlyArray<{ amount?: unknown }> | null
 }
 
 /** What the caller looked up for the document. Each is optional: a fact not passed is a fact not known. */
@@ -319,14 +331,18 @@ export interface SortFacts {
   creditTarget?: Pick<CreditTargetResolution, 'status' | 'matched_on' | 'invoice'> | null
   /** The bank row it is paired with ('paired': matched_transaction_id) or proposed for (bank_match_*). */
   bankMatch?: { transactionId: string; level: BankMatchEvidenceLevel | 'paired' } | null
-  /** What Arkiv typed the document, when it has. `underlag`: a type Underlag books from (UNDERLAG_DOC_TYPES). */
+  /**
+   * What Arkiv typed the document, when it has. `underlag`: a type Underlag books from (UNDERLAG_DOC_TYPES).
+   * Its `decision.skatteverket` (a decision or letter from Skatteverket with nothing to pay) is the evidence an
+   * authority's letter is one (sortReading rule 7).
+   */
   arkiv?: { docType: string; underlag: boolean; decidedBy: 'model' | 'human' } | null
   /** Whether the company sees the Dokument section (isArkivSectionEnabled): nothing leaves for a page it cannot open. */
   dokumentSectionOpen?: boolean
 }
 
 export interface SortReadingInput {
-  /** The door it came through. */
+  /** The door it came through: kept with the decision, never a rule of its own (the same reading sorts the same through every door). */
   door: IntakeSourceId | null
   /** The reading; null while it is not read. */
   reading: SortableReading | null
@@ -381,17 +397,95 @@ export function sortableKind(reading: SortableReading | null, kindHint?: string 
 function exactInvoice(
   reading: SortableReading,
   lookup: SortFacts['registeredInvoice'],
-): { on: 'invoice_number' | 'same_document'; supplierInvoiceId: string } | null {
+): { on: 'invoice_number' | 'same_document'; invoice: RegisteredSupplierInvoice } | null {
   if (!lookup) return null
   const twin = lookup.reference?.twin
-  if (twin) return { on: 'same_document', supplierInvoiceId: twin.id }
+  if (twin) return { on: 'same_document', invoice: twin }
   const byNumber = lookup.number
   const number = reading.invoice?.invoiceNumber?.trim()
   const date = reading.invoice?.invoiceDate ?? null
   if (!byNumber || !number || byNumber.supplier_invoice_number !== number) return null
   if (!date || !ISO_DATE_RE.test(date) || byNumber.invoice_date !== date) return null
-  return { on: 'invoice_number', supplierInvoiceId: byNumber.id }
+  // Another currency is another document, whatever its number says.
+  if (currencyCode(reading.invoice?.currency) !== currencyCode(byNumber.currency)) return null
+  return { on: 'invoice_number', invoice: byNumber }
 }
+
+/** A currency code as it is compared: no code is SEK, and case does not count. */
+const currencyCode = (code: string | null | undefined): string => (code || 'SEK').trim().toUpperCase()
+
+/** A number the reading holds, else null: a number, or a numeric string (an older reading's). */
+function amountOf(value: unknown): number | null {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN
+  return Number.isFinite(n) ? n : null
+}
+
+/**
+ * "Påminnelseavgift", "Dröjsmålsränta", "Reminder fee", "Late fee", "Interest": a line of a reminder that
+ * charges for being reminded or for paying late. "Avgift" alone is not one: an invoice's own lines
+ * ("Månadsavgift") come back on its reminder.
+ */
+const FEE_LINE = /påminnelse\s*avgift|påminnelsekostnad|förseningsavgift|inkassoavgift|dröjsmålsränta|ränta|reminder\s*fee|late\s*(fee|charge)|interest/i
+
+/**
+ * Öresavrundning rounds what an invoice asks for to whole kronor, so a reminder that restates the amount
+ * may differ from the invoice's total by up to half a krona without asking for more.
+ */
+const ROUNDING_SLACK = 0.5
+
+/** What is left to pay on the registered invoice, as its payment stands (registeredInvoicePayment). */
+function leftToPay(invoice: RegisteredSupplierInvoice): number {
+  const total = Math.abs(Number(invoice.total))
+  if (invoice.payment.state === 'paid') return 0
+  if (invoice.payment.state === 'partially_paid') return Math.max(0, roundOre(total - Math.abs(invoice.payment.paid_amount)))
+  return total
+}
+
+/**
+ * A reminder that asks for more than the invoice it reminds of: a line that charges a fee or interest, or a
+ * total above what is left on the invoice (by more than öresavrundning). Such a reminder carries a cost of
+ * its own, so it is never linked by itself: a person decides on the fee.
+ */
+function reminderAsksForMore(reading: SortableReading, invoice: RegisteredSupplierInvoice): boolean {
+  if ((reading.lineItems ?? []).some((line) => FEE_LINE.test(line.description ?? ''))) return true
+  const total = amountOf(reading.totals?.total)
+  return total !== null && roundOre(Math.abs(total) - leftToPay(invoice)) > ROUNDING_SLACK
+}
+
+/** Any amount on the reading, its total, a line, a VAT row or one of the amounts printed on it. */
+function readingHasAnAmount(reading: SortableReading): boolean {
+  const nonZero = (value: unknown): boolean => {
+    const n = amountOf(value)
+    return n !== null && n !== 0
+  }
+  const totals = reading.totals
+  if (nonZero(totals?.total) || nonZero(totals?.subtotal) || nonZero(totals?.vatAmount)) return true
+  if ((reading.lineItems ?? []).some((line) => nonZero(line.lineTotal) || nonZero(line.unitPrice))) return true
+  if ((reading.vatBreakdown ?? []).some((row) => nonZero(row.amount))) return true
+  return (reading.prominentAmounts ?? []).some((printed) => nonZero(printed.amount))
+}
+
+const present = (value: string | null | undefined): boolean => typeof value === 'string' && value.trim() !== ''
+
+/**
+ * Nothing on the reading a booking or a payment could use: no amount anywhere, no due date, no OCR or
+ * payment reference, and no giro or account to pay to. Read strictly: a letter that carries any of these
+ * may be booked (a skattekonto statement or specification is, against 1630), so it stays in Inkommande.
+ */
+export function nothingToBook(reading: SortableReading): boolean {
+  if (readingHasAnAmount(reading)) return false
+  const invoice = reading.invoice
+  if (present(invoice?.dueDate) || present(invoice?.paymentReference)) return false
+  const supplier = reading.supplier
+  return !present(supplier?.bankgiro) && !present(supplier?.plusgiro) && !present(supplier?.iban)
+}
+
+/**
+ * Arkiv's types that show a government letter is a letter to handle, not underlag: a decision, a register
+ * letter or an extract from Skatteverket with nothing to pay on it (taxonomy.ts). A skattekonto statement
+ * (tax_account_statement) is booked from, and is never one.
+ */
+const AUTHORITY_LETTER_TYPES: ReadonlySet<string> = new Set(['decision.skatteverket'])
 
 /**
  * The invoice a credit note's billing reference names, on the supplier card
@@ -430,21 +524,27 @@ function pairingConfidence(level: BankMatchEvidenceLevel | 'paired'): SortConfid
  *      Dokument moves it, as Arkiv's routing does;
  *   2. unread, or the company's own sale: Inkommande;
  *   3. a reminder or a copy is linked to its supplier invoice only when it is
- *      exactly that invoice (exactInvoice), else Inkommande;
+ *      exactly that invoice (exactInvoice), else Inkommande; a reminder that
+ *      asks for more than is left on the invoice (a fee, interest) stays in
+ *      Inkommande too (reminderAsksForMore);
  *   4. a credit note is linked to the invoice its billing reference names
  *      (creditLink), else Inkommande;
  *   5. an order or booking confirmation is the underlag of the bank row that
  *      paid it, else Inkommande;
  *   6. a record Arkiv typed goes to Dokument under the conditions of Arkiv's
  *      routing (the section open, no bill seen);
- *   7. a letter, a notice or a Kivra delivery with no bill on it is a task;
- *      any amount keeps it in Inkommande (inboxSawABill, read as strictly as
- *      for a document Arkiv could only call "other"), and so does Arkiv
- *      reading it as underlag (the readers disagree, a person decides);
- *   8. everything else: Inkommande.
+ *   7. a task only on positive evidence that the document is a letter to
+ *      handle and carries nothing to book (nothingToBook: no amount, due
+ *      date, OCR or giro anywhere on it): a government letter read as a
+ *      letter or a notice, or typed by Arkiv as a decision from Skatteverket
+ *      (AUTHORITY_LETTER_TYPES), and another document read as a notice.
+ *      Never a skattekonto statement, never what Arkiv reads as underlag, and
+ *      never by the door alone: a Kivra delivery is sorted as any other
+ *      document;
+ *   8. everything else: Inkommande. When in doubt, Inkommande.
  */
 export function sortReading(input: SortReadingInput): SortDecision {
-  const { door, reading } = input
+  const { reading } = input
   const facts = input.facts ?? {}
   const arkiv = facts.arkiv ?? null
   const extracted = reading as Record<string, unknown> | null
@@ -462,9 +562,10 @@ export function sortReading(input: SortReadingInput): SortDecision {
   const role = documentRoleOf(reading, kind)
 
   if (role === 'reminder' || role === 'copy') {
-    const invoice = exactInvoice(reading, facts.registeredInvoice)
-    if (!invoice) return decide('inkommande', LINK_REASONS[role].unmatched, 'likely')
-    return decide('link_invoice', LINK_REASONS[role][invoice.on], 'exact', { supplierInvoiceId: invoice.supplierInvoiceId })
+    const exact = exactInvoice(reading, facts.registeredInvoice)
+    if (!exact) return decide('inkommande', LINK_REASONS[role].unmatched, 'likely')
+    if (role === 'reminder' && reminderAsksForMore(reading, exact.invoice)) return decide('inkommande', 'reminder_with_fee', 'strong')
+    return decide('link_invoice', LINK_REASONS[role][exact.on], 'exact', { supplierInvoiceId: exact.invoice.id })
   }
 
   if (kind === 'credit_note') return creditLink(reading, facts) ?? decide('inkommande', 'credit_unmatched', 'likely')
@@ -479,9 +580,11 @@ export function sortReading(input: SortReadingInput): SortDecision {
   if (toDokument('model')) return decide('dokument', 'arkiv_type', 'likely')
 
   const sawABill = inboxSawABill(extracted, 'other')
-  if (!sawABill && !arkiv?.underlag) {
-    if (kind === 'government_letter') return decide('task', 'authority_letter', 'likely')
-    if (kind === 'other' && door === 'kivra') return decide('task', 'kivra_notice', 'likely')
+  const arkivAllowsATask = !arkiv || (!arkiv.underlag && arkiv.docType !== 'tax_account_statement')
+  if (!sawABill && arkivAllowsATask && nothingToBook(reading)) {
+    const readAsLetter = role === 'letter' || role === 'notice'
+    const arkivReadsALetter = !!arkiv && AUTHORITY_LETTER_TYPES.has(arkiv.docType)
+    if (kind === 'government_letter' && (readAsLetter || arkivReadsALetter)) return decide('task', 'authority_letter', 'likely')
     if (kind === 'other' && role === 'notice') return decide('task', 'bank_notice', 'likely')
   }
 

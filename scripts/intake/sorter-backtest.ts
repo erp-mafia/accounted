@@ -30,12 +30,18 @@
  * counts as the model's: who typed it is not stored. Whether a company sees
  * Dokument is read from company_features and the allow-list in the
  * environment the script runs with.
+ *
+ * Every item the sorter would move out of Inkommande is broken down further,
+ * per destination and reason: by the kind the sorter read (sortableKind), by
+ * Arkiv's document type, and, for the ones people booked, by whether that
+ * verifikat touched the skattekonto (1630) or a cost account (BAS classes 4
+ * to 7). Counts only, as everywhere else.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fileURLToPath } from 'node:url'
 import { isArkivSectionEnabled } from '@/lib/arkiv/flag'
 import { setCompanyFeatureRows } from '@/lib/company-features/rollout'
-import { UNDERLAG_DOC_TYPES } from '@/lib/documents/classify/taxonomy'
+import { isDocType, UNDERLAG_DOC_TYPES } from '@/lib/documents/classify/taxonomy'
 import { isBankMatchEvidenceLevel } from '@/lib/documents/inbox-bank-match'
 import {
   documentRoleOf,
@@ -45,6 +51,7 @@ import {
   SORT_DESTINATIONS,
   SORT_REASONS,
   type SortableReading,
+  type SortDecision,
   type SortDestination,
   type SortFacts,
   type SortReason,
@@ -97,6 +104,8 @@ export interface BacktestReader {
   dokumentSectionOpen(companyId: string): boolean
   registeredInvoice(companyId: string, item: BacktestItem): Promise<SortFacts['registeredInvoice']>
   creditTarget(companyId: string, item: BacktestItem): Promise<SortFacts['creditTarget']>
+  /** The account numbers each of the company's verifikat books on, by verifikat id. */
+  entryAccounts(companyId: string, entryIds: string[]): Promise<Map<string, string[]>>
 }
 
 /** What people did with the item, the first that holds (see the header). */
@@ -157,6 +166,29 @@ export function lookupsFor(item: BacktestItem): { registeredInvoice: boolean; cr
 
 type Matrix = Record<SortDestination, Record<Outcome, number>>
 
+/** What a booked verifikat touched: the skattekonto (1630), a cost account (BAS classes 4 to 7), both or neither. */
+export const BOOKING_TOUCHES = ['skattekonto', 'cost', 'both', 'neither', 'not_read'] as const
+export type BookingTouch = (typeof BOOKING_TOUCHES)[number]
+
+/** Account numbers are identifiers: told by their leading digits, never by arithmetic. */
+export function bookingTouch(accounts: readonly string[] | null | undefined): BookingTouch {
+  if (!accounts) return 'not_read'
+  const skattekonto = accounts.some((account) => account.startsWith('1630'))
+  const cost = accounts.some((account) => /^[4-7]/.test(account))
+  return skattekonto && cost ? 'both' : skattekonto ? 'skattekonto' : cost ? 'cost' : 'neither'
+}
+
+/** One decision that moves an item out of Inkommande, broken down. */
+export interface MovedOut {
+  items: number
+  /** By the kind the sorter read ('none' when it read none). */
+  kinds: Map<string, number>
+  /** By Arkiv's document type ('none' when it has not typed it). */
+  docTypes: Map<string, number>
+  /** The booked ones, by what their verifikat touched. */
+  booked: Record<BookingTouch, number>
+}
+
 export interface BacktestTally {
   companies: number
   items: number
@@ -164,13 +196,43 @@ export interface BacktestTally {
   /** Destination by outcome, per door ('unknown_door' when the door cannot be told). */
   byDoor: Map<string, Matrix>
   reasons: Map<SortReason, number>
+  /** Every decision out of Inkommande, by `${destination} ${reason}`. */
+  movedOut: Map<string, MovedOut>
 }
 
 const emptyMatrix = (): Matrix =>
   Object.fromEntries(SORT_DESTINATIONS.map((d) => [d, Object.fromEntries(OUTCOMES.map((o) => [o, 0]))])) as Matrix
 
 export function emptyTally(): BacktestTally {
-  return { companies: 0, items: 0, removed: 0, byDoor: new Map(), reasons: new Map() }
+  return { companies: 0, items: 0, removed: 0, byDoor: new Map(), reasons: new Map(), movedOut: new Map() }
+}
+
+const bump = (counts: Map<string, number>, key: string): void => {
+  counts.set(key, (counts.get(key) ?? 0) + 1)
+}
+
+/** Counts an item the sorter moves out of Inkommande; a booked one with what its verifikat touched. */
+export function countMovedOut(
+  tally: BacktestTally,
+  decision: { destination: SortDestination; reason: SortReason },
+  facts: { kind: string | null; docType: string | null; outcome: Outcome; touch: BookingTouch | null },
+): void {
+  if (decision.destination === 'inkommande') return
+  const key = `${decision.destination} ${decision.reason}`
+  const entry =
+    tally.movedOut.get(key) ??
+    ({ items: 0, kinds: new Map(), docTypes: new Map(), booked: Object.fromEntries(BOOKING_TOUCHES.map((t) => [t, 0])) } as MovedOut)
+  entry.items += 1
+  bump(entry.kinds, facts.kind ?? 'none')
+  // Arkiv's types are a closed list; anything else is not printed as written.
+  bump(entry.docTypes, facts.docType ? (isDocType(facts.docType) ? facts.docType : 'unlisted') : 'none')
+  if (facts.outcome === 'booked') entry.booked[facts.touch ?? 'not_read'] += 1
+  tally.movedOut.set(key, entry)
+}
+
+/** The verifikat a booked item sits on: its own, else the one that holds its document. */
+export function bookedEntryOf(item: BacktestItem, document: BacktestDocument | null): string | null {
+  return item.created_journal_entry_id ?? document?.journal_entry_id ?? null
 }
 
 export function countDecision(tally: BacktestTally, door: string, destination: SortDestination, reason: SortReason, outcome: Outcome): void {
@@ -211,6 +273,7 @@ export async function runSorterBacktest(
     }
     const dokumentSectionOpen = reader.dokumentSectionOpen(companyId)
 
+    const movedOut: Array<{ decision: SortDecision; kind: string | null; docType: string | null; outcome: Outcome; entryId: string | null }> = []
     for (const entry of all) {
       const document = entry.item.document_id ? (documents.get(entry.item.document_id) ?? null) : null
       const asks = lookupsFor(entry.item)
@@ -220,7 +283,32 @@ export async function runSorterBacktest(
         dokumentSectionOpen,
       })
       const decision = sortReading(input)
-      countDecision(tally, input.door ?? 'unknown_door', decision.destination, decision.reason, outcomeOf(entry.item, document, entry.removed))
+      const outcome = outcomeOf(entry.item, document, entry.removed)
+      countDecision(tally, input.door ?? 'unknown_door', decision.destination, decision.reason, outcome)
+      if (decision.destination !== 'inkommande') {
+        movedOut.push({
+          decision,
+          kind: sortableKind(input.reading, input.kindHint),
+          docType: document?.doc_type ?? null,
+          outcome,
+          entryId: outcome === 'booked' ? bookedEntryOf(entry.item, document) : null,
+        })
+      }
+    }
+
+    // What the booked ones' verifikat touched, read once for the company's moved-out items.
+    const entryIds = [...new Set(movedOut.map((m) => m.entryId).filter((id): id is string => !!id))]
+    const accounts = new Map<string, string[]>()
+    for (let i = 0; i < entryIds.length; i += DOCUMENT_CHUNK) {
+      for (const [id, numbers] of await reader.entryAccounts(companyId, entryIds.slice(i, i + DOCUMENT_CHUNK))) accounts.set(id, numbers)
+    }
+    for (const m of movedOut) {
+      countMovedOut(tally, m.decision, {
+        kind: m.kind,
+        docType: m.docType,
+        outcome: m.outcome,
+        touch: m.outcome === 'booked' ? bookingTouch(m.entryId ? accounts.get(m.entryId) : null) : null,
+      })
     }
   }
   return tally
@@ -267,6 +355,27 @@ export function formatTally(tally: BacktestTally, days: number): string[] {
   lines.push('', 'Reason codes')
   const reasons = SORT_DESTINATIONS.flatMap((destination) => SORT_REASONS[destination].map((reason) => [destination, reason] as const))
   lines.push(...table(reasons.filter(([, reason]) => tally.reasons.has(reason)).map(([destination, reason]) => [`${destination} ${reason}`, String(tally.reasons.get(reason))])))
+  lines.push('', 'Moved out of Inkommande', ...movedOutLines(tally))
+  return lines
+}
+
+const byCount = (counts: Map<string, number>): string =>
+  [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([key, count]) => `${key} ${count}`)
+    .join(', ')
+
+/** Per decision out of Inkommande: the kinds, Arkiv's types and, for the booked ones, what their verifikat touched. */
+function movedOutLines(tally: BacktestTally): string[] {
+  if (tally.movedOut.size === 0) return ['(none)']
+  const lines: string[] = []
+  for (const [key, entry] of [...tally.movedOut.entries()].sort((a, b) => b[1].items - a[1].items || a[0].localeCompare(b[0]))) {
+    const booked = BOOKING_TOUCHES.reduce((sum, touch) => sum + entry.booked[touch], 0)
+    lines.push(`${key}: ${entry.items}`)
+    lines.push(`  kind: ${byCount(entry.kinds)}`)
+    lines.push(`  document type: ${byCount(entry.docTypes)}`)
+    lines.push(`  booked ${booked}: ${BOOKING_TOUCHES.map((touch) => `${touch === 'skattekonto' ? '1630' : touch} ${entry.booked[touch]}`).join(', ')}`)
+  }
   return lines
 }
 
@@ -342,6 +451,16 @@ export async function createSupabaseReader(supabase: SupabaseClient): Promise<Ba
         // Its own registration is what a person did with it, never a fact the sorter had.
         excludeInvoiceId: item.created_supplier_invoice_id ?? undefined,
       })
+    },
+    async entryAccounts(companyId, entryIds) {
+      const { data, error } = await supabase
+        .from('journal_entries')
+        .select('id, lines:journal_entry_lines(account_number)')
+        .eq('company_id', companyId)
+        .in('id', entryIds)
+      if (error) throw new Error(`verifikat read failed: ${error.message}`)
+      const rows = (data ?? []) as Array<{ id: string; lines: Array<{ account_number: string | null }> | null }>
+      return new Map(rows.map((row) => [row.id, (row.lines ?? []).map((line) => line.account_number ?? '').filter(Boolean)]))
     },
     async creditTarget(companyId, item) {
       if (!item.matched_supplier_id) return null

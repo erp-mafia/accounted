@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
+  bookingTouch,
   createSupabaseReader,
   formatTally,
   outcomeOf,
@@ -63,20 +64,24 @@ const LIVE: BacktestItem[] = [
   item('item-upload', { source: 'upload', document_id: 'doc-upload', extracted_data: { documentKind: 'receipt', totals: { total: SECRET_AMOUNT } } }),
   // A mailed supplier invoice, registered.
   item('item-invoice', { extracted_data: invoice(), matched_supplier_id: 'supplier-card-z', created_supplier_invoice_id: 'supplier-invoice-own' }),
-  // A Kivra letter with nothing to pay, still open.
+  // A Kivra letter with nothing to pay, still open: the door alone makes no task.
   item('item-kivra', { source: 'upload', channel_context: { intake_source: 'kivra' }, extracted_data: { documentKind: 'other' } }),
   // An agreement Arkiv typed, routed to Dokument.
   item('item-agreement', { document_id: 'doc-agreement', extracted_data: { documentKind: 'other' }, routed_to_arkiv_at: IN_WINDOW }),
   // Put back after a removal: counted once, as it stands.
   item('item-restored', { extracted_data: invoice() }),
+  // A decision from Skatteverket Arkiv typed, booked on the skattekonto.
+  item('item-decision', { document_id: 'doc-decision', extracted_data: { documentKind: 'government_letter', supplier: { name: SECRET_NAME } } }),
+  // A reminder with a fee: stays in Inkommande.
+  item('item-fee', { extracted_data: invoice({ lineItems: [{ description: 'Påminnelseavgift' }] }), matched_supplier_id: 'supplier-card-z' }),
 ]
 
 const REMOVED: BacktestItem[] = [
   item('item-reminder', {
-    extracted_data: invoice({ lineItems: [{ description: 'Påminnelseavgift' }] }),
+    extracted_data: invoice({ lineItems: [{ description: 'Betalningspåminnelse' }] }),
     matched_supplier_id: 'supplier-card-z',
   }),
-  item('item-letter', { extracted_data: { documentKind: 'government_letter', supplier: { name: SECRET_NAME } } }),
+  item('item-letter', { extracted_data: { documentKind: 'government_letter', documentRole: 'letter', supplier: { name: SECRET_NAME } } }),
   item('item-restored', { extracted_data: invoice() }),
   // Arrived before the window: not counted.
   item('item-old', { created_at: BEFORE_WINDOW, extracted_data: invoice() }),
@@ -85,6 +90,7 @@ const REMOVED: BacktestItem[] = [
 const DOCUMENTS: BacktestDocument[] = [
   document('doc-upload', { upload_source: 'file_upload', journal_entry_id: 'entry-1' }),
   document('doc-agreement', { doc_type: 'agreement.rental', admission_state: 'admitted' }),
+  document('doc-decision', { doc_type: 'decision.skatteverket', admission_state: 'admitted', journal_entry_id: 'entry-2' }),
 ]
 
 const REGISTERED = {
@@ -111,6 +117,7 @@ function memoryReader() {
     dokumentSectionOpen: (companyId) => companyId === 'company-a',
     registeredInvoice,
     creditTarget,
+    entryAccounts: async (_companyId, ids) => new Map(ids.filter((id) => id === 'entry-2').map((id) => [id, ['1630', '1930']])),
   }
   return { reader, registeredInvoice, creditTarget }
 }
@@ -120,32 +127,53 @@ describe('runSorterBacktest', () => {
     const { reader } = memoryReader()
     const tally = await runSorterBacktest(reader, { days: 90, now: NOW })
 
-    expect(tally.items).toBe(7)
+    expect(tally.items).toBe(9)
     expect(tally.removed).toBe(2)
     expect(tally.companies).toBe(1)
     expect(Object.fromEntries(tally.reasons)).toEqual({
       person_upload: 1,
       purchase: 2,
-      kivra_notice: 1,
-      arkiv_type: 1,
+      unknown: 1,
+      arkiv_type: 2,
+      reminder_with_fee: 1,
       reminder_invoice_number: 1,
       authority_letter: 1,
     })
     const email = tally.byDoor.get('intake_email')!
     expect(email.inkommande.registered).toBe(1)
-    expect(email.inkommande.open).toBe(1)
+    expect(email.inkommande.open).toBe(2)
     expect(email.link_invoice.removed).toBe(1)
     expect(email.task.removed).toBe(1)
     expect(email.dokument.dokument).toBe(1)
-    expect(tally.byDoor.get('kivra')!.task.open).toBe(1)
+    expect(email.dokument.booked).toBe(1)
+    expect(tally.byDoor.get('kivra')!.inkommande.open).toBe(1)
     expect(tally.byDoor.get('upload')!.inkommande.booked).toBe(1)
+  })
+
+  it('breaks every decision out of Inkommande down by kind, Arkiv type and what a booking touched', async () => {
+    const tally = await runSorterBacktest(memoryReader().reader, { days: 90, now: NOW })
+    expect([...tally.movedOut.keys()].sort()).toEqual(['dokument arkiv_type', 'link_invoice reminder_invoice_number', 'task authority_letter'])
+    const dokument = tally.movedOut.get('dokument arkiv_type')!
+    expect(dokument.items).toBe(2)
+    expect(Object.fromEntries(dokument.kinds)).toEqual({ other: 1, government_letter: 1 })
+    expect(Object.fromEntries(dokument.docTypes)).toEqual({ 'agreement.rental': 1, 'decision.skatteverket': 1 })
+    expect(dokument.booked).toEqual({ skattekonto: 1, cost: 0, both: 0, neither: 0, not_read: 0 })
+    expect(Object.fromEntries(tally.movedOut.get('task authority_letter')!.docTypes)).toEqual({ none: 1 })
+  })
+
+  it('tells what a verifikat touched by the accounts its lines book on', () => {
+    expect(bookingTouch(['1630', '1930'])).toBe('skattekonto')
+    expect(bookingTouch(['5410', '2641', '1930'])).toBe('cost')
+    expect(bookingTouch(['1630', '6570'])).toBe('both')
+    expect(bookingTouch(['1510', '3001'])).toBe('neither')
+    expect(bookingTouch(null)).toBe('not_read')
   })
 
   it('asks the invoice lookup only for a reminder or a copy, and the credit lookup only for a credit note', async () => {
     const { reader, registeredInvoice, creditTarget } = memoryReader()
     await runSorterBacktest(reader, { days: 90, now: NOW })
-    expect(registeredInvoice).toHaveBeenCalledTimes(1)
-    expect(registeredInvoice.mock.calls[0][1].id).toBe('item-reminder')
+    expect(registeredInvoice).toHaveBeenCalledTimes(2)
+    expect(registeredInvoice.mock.calls.map((call) => call[1].id).sort()).toEqual(['item-fee', 'item-reminder'])
     expect(creditTarget).not.toHaveBeenCalled()
   })
 
@@ -153,6 +181,8 @@ describe('runSorterBacktest', () => {
     const report = formatTally(await runSorterBacktest(memoryReader().reader, { days: 90, now: NOW }), 90).join('\n')
     expect(report).toContain('Door: intake_email')
     expect(report).toContain('link_invoice reminder_invoice_number')
+    expect(report).toContain('Moved out of Inkommande')
+    expect(report).toContain('booked 1: 1630 1, cost 0, both 0, neither 0, not_read 0')
     for (const secret of [SECRET_NAME, 'Leverantören', String(SECRET_AMOUNT), '48213', SECRET_NUMBER, '55501', 'item-', 'doc-', 'company-', 'supplier-', 'entry-', 'Uppfunnen', 'invented']) {
       expect(report).not.toContain(secret)
     }
@@ -183,11 +213,13 @@ describe('createSupabaseReader', () => {
     enqueue({ data: LIVE }) // invoice_inbox_items
     enqueue({ data: REMOVED.map((removed, i) => ({ id: `decision-${i}`, removed_item: removed })) }) // suggestion_log
     enqueue({ data: DOCUMENTS }) // document_attachments
+    enqueue({ data: [{ id: 'entry-2', lines: [{ account_number: '1630' }, { account_number: '1930' }] }] }) // journal_entries
     const reader = await createSupabaseReader(supabase as never)
     const tally = await runSorterBacktest({ ...reader, registeredInvoice: async () => null }, { days: 90, now: NOW, companyIds: ['company-a'] })
 
-    expect(tally.items).toBe(7)
-    for (const table of ['invoice_inbox_items', 'suggestion_log', 'document_attachments']) {
+    expect(tally.items).toBe(9)
+    expect(tally.movedOut.get('dokument arkiv_type')!.booked.skattekonto).toBe(1)
+    for (const table of ['invoice_inbox_items', 'suggestion_log', 'document_attachments', 'journal_entries']) {
       const reads = calls.filter((c) => c.table === table && c.method === 'select')
       expect(reads.length, table).toBeGreaterThan(0)
       const filters = calls.filter((c) => c.table === table && c.method === 'eq').map((c) => c.args)
