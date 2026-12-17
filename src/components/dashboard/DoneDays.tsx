@@ -104,6 +104,25 @@ export function ProposalDecision({ status }: { status: string }) {
   )
 }
 
+/**
+ * A day heading's words for a day (yyyy-MM-dd) seen from `today`: today and
+ * yesterday in words, a day of this year by its weekday, an older one by its
+ * date. Gjort's days and an Arkiv folder's added days read the same.
+ */
+export function useDayHeading(today: string): (day: string) => string {
+  const t = useTranslations('hem')
+  const locale = useLocale()
+  return (day: string): string => {
+    if (day.slice(0, 4) !== today.slice(0, 4)) return formatDate(day)
+    const [y, m, d] = day.split('-').map(Number)
+    const long = new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'sv-SE', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(y, m - 1, d))
+    const kind = dayKindOf(day, today)
+    if (kind === 'today') return t('done_day_today', { date: long })
+    if (kind === 'yesterday') return t('done_day_yesterday', { date: long })
+    return long.charAt(0).toLocaleUpperCase(locale === 'en' ? 'en-GB' : 'sv-SE') + long.slice(1)
+  }
+}
+
 /** The rows under their day headings, each row an `<li>` from renderRow. */
 export function DoneDays<R>({
   rows,
@@ -118,23 +137,13 @@ export function DoneDays<R>({
   renderRow: (row: R) => ReactNode
 }) {
   const t = useTranslations('hem')
-  const locale = useLocale()
+  const dayHeading = useDayHeading(today)
   const days: Array<{ day: string; rows: R[] }> = []
   for (const row of rows) {
     const day = dayOf(when(row))
     const last = days[days.length - 1]
     if (last && last.day === day) last.rows.push(row)
     else days.push({ day, rows: [row] })
-  }
-  // A day heading: today and yesterday in words, a day of this year by its weekday, an older one by its date.
-  const dayHeading = (day: string): string => {
-    if (day.slice(0, 4) !== today.slice(0, 4)) return formatDate(day)
-    const [y, m, d] = day.split('-').map(Number)
-    const long = new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'sv-SE', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(y, m - 1, d))
-    const kind = dayKindOf(day, today)
-    if (kind === 'today') return t('done_day_today', { date: long })
-    if (kind === 'yesterday') return t('done_day_yesterday', { date: long })
-    return long.charAt(0).toLocaleUpperCase(locale === 'en' ? 'en-GB' : 'sv-SE') + long.slice(1)
   }
   return (
     <div className="stagger-enter -mx-2">
