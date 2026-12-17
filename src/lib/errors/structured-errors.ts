@@ -1670,6 +1670,20 @@ const TRANSACTIONS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Transaktionen kategoriserades av en annan förfrågan. Ladda om och försök igen.',
     message_en: 'Transaction was already categorized by another request.',
   },
+  // A verifikat posted for a bank row, an underlag or an invoice that could
+  // not be tied to it, and that still stands: its storno did not go through,
+  // or none was made. 409 and not retryable: the same call again books twice.
+  VOUCHER_POSTED_NOT_LINKED: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikationen är bokförd, men den kunde inte kopplas till underlaget, banktransaktionen eller fakturan och den är inte återförd. Öppna verifikationen i bokföringen och koppla den där, eller återför den. Bokför inte samma sak en gång till.',
+    message_en:
+      'The voucher is posted, but it could not be linked to the document, bank transaction or invoice, and it has not been reversed. Open the voucher and link it there, or reverse it. Do not book the same thing again.',
+    remediation: {
+      description:
+        'details.journal_entry_id names the posted verifikat. Read it and the document, bank transaction or invoice it was posted for. When nothing else books the same event, link it to the verifikat; when another verifikat does, reverse this one (storno). Do not retry the call: it would post a second verifikat.',
+    },
+  },
   TX_CATEGORIZE_JOURNAL_ENTRY_FAILED: {
     httpStatus: 409,
     message_sv:
@@ -17680,7 +17694,7 @@ const PENDING_OPERATIONS: Record<string, StructuredErrorEntry> = {
     message_en: 'The approval was accepted but the commit refused or failed.',
     remediation: {
       description:
-        'details.reason says why and details.pending_operation where it landed: status pending means nothing was consumed and it can be approved again once the cause is fixed; rejected or failed_partial means it is resolved (failed_partial posted result.posted_ids first: correct that with a storno).',
+        'details.reason says why and details.pending_operation where it landed: status pending means nothing was consumed and it can be approved again once the cause is fixed; rejected or failed_partial means it is resolved (failed_partial posted result.posted_ids first: details.reason says what stands. When it stands and is the only booking of the event, link what is missing to it; when the event is booked twice, reverse it with a storno).',
     },
   },
   STAGE_NOT_SUPPORTED: {

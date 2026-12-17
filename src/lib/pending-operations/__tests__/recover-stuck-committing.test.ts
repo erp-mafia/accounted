@@ -48,7 +48,7 @@ function createCapturingSupabase() {
         }
         return chain
       }
-    for (const method of ['select', 'update', 'eq', 'lt', 'in', 'is', 'order', 'range', 'maybeSingle']) {
+    for (const method of ['select', 'update', 'eq', 'neq', 'gte', 'lt', 'in', 'is', 'order', 'range', 'maybeSingle']) {
       chain[method] = vi.fn(record(method))
     }
     chain.then = (resolve: (v: unknown) => unknown) => Promise.resolve(result).then(resolve)
@@ -366,6 +366,147 @@ describe('findPostedEvidence', () => {
     })
   })
 
+  describe('create_voucher', () => {
+    const lines = [
+      { account_number: '5410', debit_amount: 250, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 250 },
+    ]
+    const voucherRow = (params: Record<string, unknown> = {}) =>
+      makeRow({
+        operation_type: 'create_voucher',
+        params: { entry_date: '2026-07-21', description: 'Kvitto', lines, inbox_item_id: 'item-1', ...params },
+      })
+    const posted = (over: Record<string, unknown> = {}) => ({
+      id: 'je-1',
+      voucher_series: 'A',
+      voucher_number: 19,
+      entry_date: '2026-07-21',
+      description: 'Kvitto',
+      source_type: 'manual',
+      status: 'posted',
+      // As stored: another order, the amounts as the database writes them.
+      journal_entry_lines: [
+        { account_number: '1930', debit_amount: '0.00', credit_amount: '250.00' },
+        { account_number: '5410', debit_amount: '250.00', credit_amount: '0.00' },
+      ],
+      ...over,
+    })
+
+    const pointed = { created_journal_entry_id: 'je-1' }
+
+    it('is committed, naming the verifikat, when the item points at it', async () => {
+      const { supabase, captures, enqueue } = createCapturingSupabase()
+      enqueue({ data: pointed })
+      enqueue({ data: [posted()] })
+      enqueue({ data: [] }) // no other operation names it
+      const row = voucherRow()
+      const evidence = await findPostedEvidence(supabase, row)
+      expect(evidence).toEqual({ evidence: 'voucher_posted', journalEntryId: 'je-1' })
+      expect(buildRecoveryUpdate(row, evidence, '2026-07-22T02:30:00.000Z')).toMatchObject({
+        status: 'committed',
+        result_data: { recovered: true, journal_entry_id: 'je-1', recovery: { evidence: 'voucher_posted' } },
+      })
+
+      // Service role: every read is the operation's own company, and only the
+      // minutes the approval could run.
+      expect(captures.map((c) => c.target)).toEqual(['invoice_inbox_items', 'journal_entries', 'pending_operations'])
+      for (const capture of captures) {
+        expect(capture.filters).toContainEqual({ method: 'eq', args: ['company_id', 'company-1'] })
+      }
+      expect(captures[1]!.filters).toEqual(
+        expect.arrayContaining([
+          { method: 'gte', args: ['committed_at', '2026-07-22T00:00:00.000Z'] },
+          { method: 'lt', args: ['committed_at', '2026-07-22T00:14:00.000Z'] },
+        ]),
+      )
+    })
+
+    it('asks only other create_voucher operations: a linked document or a note names a verifikat it did not post', async () => {
+      const { supabase, captures, enqueue } = createCapturingSupabase()
+      enqueue({ data: pointed })
+      enqueue({ data: [posted()] })
+      enqueue({ data: [] })
+      await findPostedEvidence(supabase, voucherRow())
+      expect(captures[2]!.filters).toContainEqual({ method: 'eq', args: ['operation_type', 'create_voucher'] })
+      expect(captures[2]!.filters).toContainEqual({ method: 'neq', args: ['id', 'op-1'] })
+    })
+
+    it.each([
+      ['never linked', null, 'voucher_posted_underlag_not_linked'],
+      ['linked', 'je-1', 'voucher_posted'],
+    ])('reads the staged document too: %s', async (_case, documentEntry, label) => {
+      const { supabase, captures, enqueue } = createCapturingSupabase()
+      enqueue({ data: pointed })
+      enqueue({ data: [posted()] })
+      enqueue({ data: [] })
+      enqueue({ data: { journal_entry_id: documentEntry } })
+      const row = voucherRow({ document_id: 'doc-1' })
+      const evidence = await findPostedEvidence(supabase, row)
+      expect(evidence).toMatchObject({ evidence: label })
+      expect(captures.at(-1)!.filters).toContainEqual({ method: 'eq', args: ['company_id', 'company-1'] })
+      if (documentEntry === null) {
+        const update = buildRecoveryUpdate(row, evidence, '2026-07-22T02:30:00.000Z')
+        expect(update).toMatchObject({ status: 'failed_partial', result_data: { posted_ids: { journal_entry_id: 'je-1' } } })
+        expect(update.result_data.error).toContain('A19 is posted and stands')
+      }
+    })
+
+    it('is partial when the verifikat was reversed', async () => {
+      const { supabase, enqueue } = createCapturingSupabase()
+      enqueue({ data: pointed })
+      enqueue({ data: [posted({ status: 'reversed' })] })
+      enqueue({ data: [] })
+      expect(await findPostedEvidence(supabase, voucherRow())).toMatchObject({
+        evidence: 'voucher_posted_then_reversed',
+        postedIds: { journal_entry_id: 'je-1' },
+      })
+    })
+
+    it.each([
+      ['another operation posted it', pointed, [posted()], [{ id: 'op-2', booked: 'je-1', posted: null }]],
+      ['another partial operation posted it', pointed, [posted()], [{ id: 'op-2', booked: null, posted: 'je-1' }]],
+      ['its lines differ', pointed, [posted({ journal_entry_lines: [{ account_number: '5410', debit_amount: 250, credit_amount: 0 }] })], []],
+      ['its date differs', pointed, [posted({ entry_date: '2026-07-20' })], []],
+      ['the item points at another verifikat', { created_journal_entry_id: 'je-winner' }, [posted()], []],
+      ['the item points at nothing', { created_journal_entry_id: null }, [posted()], []],
+    ])('is no evidence when %s', async (_case, item, entries, operations) => {
+      const { supabase, enqueue } = createCapturingSupabase()
+      enqueue({ data: item })
+      enqueue({ data: entries })
+      enqueue({ data: operations })
+      expect(await findPostedEvidence(supabase, voucherRow())).toBeNull()
+    })
+
+    it('a failed read throws, so the sweep leaves the row for its next run', async () => {
+      const { supabase, enqueue } = createCapturingSupabase()
+      enqueue({ error: { message: 'connection reset' } })
+      await expect(findPostedEvidence(supabase, voucherRow())).rejects.toThrow(/connection reset/)
+    })
+
+    // What a company switch leaves behind: the verifikat stands and no item
+    // points at it. Never "no trace", and never called done on a likeness.
+    it('names the verifikat that matches when the item points at nothing', async () => {
+      const { supabase, captures, enqueue } = createCapturingSupabase()
+      const { log } = createLogSpy()
+      const entries = [posted({ id: 'je-0', voucher_number: 18, description: 'Annat' }), posted()]
+      enqueue({ data: [voucherRow()] })
+      enqueue({ data: { created_journal_entry_id: null } })
+      enqueue({ data: entries })
+      enqueue({ data: [] })
+      enqueue({ data: { id: 'op-1' } }) // CAS finalize
+
+      await recoverStuckCommittingOperations(supabase, { log })
+
+      const write = captures.at(-1)!.payload as { status: string; result_data: { recovery: Record<string, unknown> } }
+      expect(write.status).toBe('unknown')
+      expect(write.result_data.recovery.note).not.toContain('no trace')
+      expect(write.result_data.recovery.note).toContain('lines staged: verifikat A19.')
+      // Only the one that matches: the other is not this operation's to tell.
+      expect(write.result_data.recovery.matching_verifikat).toEqual([{ id: 'je-1', voucher: 'A19' }])
+      expect(JSON.stringify(write.result_data)).not.toContain('A18')
+    })
+  })
+
   it('throws on probe errors so the caller skips instead of rejecting', async () => {
     const { supabase, enqueue } = createCapturingSupabase()
     enqueue({ error: { message: 'connection reset' } })
@@ -398,6 +539,7 @@ describe('recoverStuckCommittingOperations', () => {
     enqueue({ data: [bookedOp, unknownOp] }) // listing page
     enqueue({ data: true }) // is_transaction_booked probe
     enqueue({ data: { id: 'op-booked' } }) // CAS finalize committed
+    enqueue({ data: [] }) // no verifikat posted while op-unknown ran
     enqueue({ data: { id: 'op-unknown' } }) // CAS finalize unknown
 
     const summary = await recoverStuckCommittingOperations(supabase, { log, now })
@@ -437,7 +579,7 @@ describe('recoverStuckCommittingOperations', () => {
     )
 
     // No-evidence finalize: terminal unknown, never back to pending.
-    const unknownWrite = captures[3]
+    const unknownWrite = captures[4]
     expect(unknownWrite.payload).toMatchObject({ status: 'unknown' })
     expect((unknownWrite.payload!.result_data as Record<string, unknown>).outcome_unknown).toBe(true)
     expect(unknownWrite.filters).toEqual(
@@ -515,6 +657,22 @@ describe('recoverStuckCommittingOperations', () => {
     expect(line.args[1]).toMatchObject({ outcome: 'failed_partial', evidence: 'reconciliation_pairs_partly_linked' })
   })
 
+  it('never says "no trace" when verifikat were posted while the operation ran, and names none of them', async () => {
+    const { supabase, captures, enqueue } = createCapturingSupabase()
+    const { log } = createLogSpy()
+    enqueue({ data: [makeRow({ id: 'op-other', operation_type: 'post_draft_entry' })] })
+    enqueue({ data: [{ id: 'je-1', voucher_series: 'A', voucher_number: 19, status: 'posted' }] })
+    enqueue({ data: { id: 'op-other' } }) // CAS finalize
+
+    await recoverStuckCommittingOperations(supabase, { log })
+
+    const write = captures.at(-1)!.payload as { status: string; result_data: { recovery: { note: string } } }
+    expect(write.status).toBe('unknown')
+    expect(write.result_data.recovery.note).not.toContain('no trace')
+    expect(write.result_data.recovery.note).toContain('may be its own')
+    expect(JSON.stringify(write.result_data)).not.toMatch(/A19|je-1/)
+  })
+
   it('skips a row when the evidence probe fails, leaving it for the next run', async () => {
     const { supabase, captures, enqueue } = createCapturingSupabase()
     const { log, calls } = createLogSpy()
@@ -559,6 +717,7 @@ describe('recoverStuckCommittingOperations', () => {
     const { supabase, enqueue } = createCapturingSupabase()
     const { log, calls } = createLogSpy()
     enqueue({ data: [makeRow({ id: 'op-write-fail' })] })
+    enqueue({ data: [] }) // no verifikat posted meanwhile
     enqueue({ error: { message: 'write down' } })
 
     await recoverStuckCommittingOperations(supabase, { log, failureLevel: 'warn' })
@@ -572,6 +731,7 @@ describe('recoverStuckCommittingOperations', () => {
     const { log, calls } = createLogSpy()
 
     enqueue({ data: [makeRow({ id: 'op-raced' })] })
+    enqueue({ data: [] }) // no verifikat posted meanwhile
     enqueue({ data: null }) // CAS matched zero rows
 
     const summary = await recoverStuckCommittingOperations(supabase, { log })

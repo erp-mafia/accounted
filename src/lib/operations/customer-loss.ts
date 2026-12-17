@@ -72,6 +72,7 @@ export const invoicesRecordCustomerLoss = defineOperation({
     amount: z.number(),
   }),
   errorCodes: [
+    'VOUCHER_POSTED_NOT_LINKED',
     'CUSTOMER_LOSS_DISABLED',
     'CUSTOMER_LOSS_INVOICE_NOT_FOUND',
     'CUSTOMER_LOSS_INVOICE_NOT_OPEN',

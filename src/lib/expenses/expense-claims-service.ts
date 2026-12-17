@@ -28,6 +28,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Currency } from '@/types'
 import type { CreateJournalEntryInput, CreateJournalEntryLineInput } from '@/types'
 import { fiscalPeriodForBooking, fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
+import { readOrphanOutcome } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { resolveReceiptVoucherSeries } from '@/lib/bookkeeping/receipt-voucher-series'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import {
@@ -172,6 +173,8 @@ export type RegisterExpenseClaimResult =
         | 'INBOX_ITEM_PAIR_BOOKED'
       detail?: string
     }
+  /** The claim and its verifikat stand, but their underlag was not settled on them. */
+  | { ok: false; code: 'INBOX_ITEM_NOT_SETTLED'; claim: ExpenseClaimRow; detail?: string }
 
 export type RegisterExpenseClaimFailure = Extract<RegisterExpenseClaimResult, { ok: false }>
 
@@ -654,6 +657,16 @@ export async function registerExpenseClaim(
     const itemClaim = await claimInboxItemForEntry(supabase, companyId, input.inbox_item_id, journalEntryId, {
       expected: replacesEntryId,
     })
+    if (itemClaim.status === 'unsettled') {
+      // Nobody is known to hold the receipt: the claim and its verifikat may
+      // be its only booking, so nothing is taken back on a guess.
+      return {
+        ok: false,
+        code: 'INBOX_ITEM_NOT_SETTLED',
+        claim: { ...(claim as ExpenseClaimRow), journal_entry_id: journalEntryId },
+        detail: `claim ${claim.id} posted as entry ${journalEntryId}, its inbox item was not settled: ${itemClaim.error.message}`,
+      }
+    }
     if (itemClaim.status !== 'claimed') {
       if (itemClaim.status === 'failed') {
         await releaseInboxItemClaim(supabase, companyId, input.inbox_item_id, journalEntryId, replacesEntryId)
@@ -675,6 +688,14 @@ export async function registerExpenseClaim(
           inbox_item_id: input.inbox_item_id,
           detail: undone.detail,
         })
+        if ((await readOrphanOutcome(supabase, companyId, journalEntryId)) === 'stands') {
+          return {
+            ok: false,
+            code: 'INBOX_ITEM_NOT_SETTLED',
+            claim: { ...(claim as ExpenseClaimRow), journal_entry_id: journalEntryId },
+            detail: `claim ${claim.id} posted as entry ${journalEntryId}, its inbox item was not won and the claim could not be removed`,
+          }
+        }
       }
       return itemClaim.status === 'taken'
         ? { ok: false, code: 'INBOX_ITEM_BOOKED' }

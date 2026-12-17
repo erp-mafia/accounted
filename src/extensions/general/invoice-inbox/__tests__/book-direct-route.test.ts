@@ -140,7 +140,7 @@ describe('POST /items/:id/book-direct', () => {
     createJournalEntryMock.mockReset()
     linkToJournalEntryMock.mockReset()
     reverseOrphanedJournalEntryMock.mockReset()
-    reverseOrphanedJournalEntryMock.mockResolvedValue(undefined)
+    reverseOrphanedJournalEntryMock.mockResolvedValue('reversed')
     followPairedReceiptMock.mockReset()
     followPairedReceiptMock.mockResolvedValue({ status: 'no_receipt' })
     mockResolveReceiptSeries.mockReset()
@@ -679,6 +679,7 @@ describe('POST /items/:id/book-direct', () => {
     // The read sees an unbooked item: the other call has not stamped yet.
     enqueue({ data: makeInvoiceInboxItem({ document_id: 'doc-1' }) })
     enqueue({ data: [] }) // item claim: compare-and-set matched no row
+    enqueue({ data: { created_journal_entry_id: 'je-winner', created_supplier_invoice_id: null } }) // who holds it
 
     const request = createMockRequest('/items/item-1/book-direct', {
       method: 'POST',
@@ -707,10 +708,30 @@ describe('POST /items/:id/book-direct', () => {
     expect(followPairedReceiptMock).not.toHaveBeenCalled()
   })
 
+  it('names the verifikat that stands when the claim matched no row and nobody holds the item', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: makeInvoiceInboxItem({ document_id: 'doc-1' }) })
+    enqueue({ data: [] }) // item claim matched no row
+    enqueue({ data: { created_journal_entry_id: null, created_supplier_invoice_id: null } })
+
+    const request = createMockRequest('/items/item-1/book-direct', {
+      method: 'POST',
+      body: VALID_BODY,
+      searchParams: { _id: 'item-1' },
+    })
+    const { status, body } = await parseJsonResponse(await route.handler(request, buildCtx(supabase)))
+
+    expect(status).toBe(409)
+    expect(body).toMatchObject({ error: { code: 'VOUCHER_POSTED_NOT_LINKED', details: { journal_entry_id: 'je-1' } } })
+    expect(reverseOrphanedJournalEntryMock).not.toHaveBeenCalled()
+    expect(linkToJournalEntryMock).not.toHaveBeenCalled()
+  })
+
   it('releases its own claim and reverses the verifikat when the claim write errors', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: makeInvoiceInboxItem({ document_id: 'doc-1' }) })
     enqueue({ error: { message: 'connection reset', code: '08006' } }) // item claim
+    enqueue({ data: { created_journal_entry_id: null, created_supplier_invoice_id: null } }) // nobody holds it
     enqueue({ data: null }) // release, keyed on this verifikat's id
 
     const request = createMockRequest('/items/item-1/book-direct', {

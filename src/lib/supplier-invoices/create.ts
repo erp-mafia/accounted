@@ -1157,7 +1157,7 @@ export async function createSupplierInvoice(
       }
     }
 
-    if (!claimResult.ok) {
+    if (!('claim' in claimResult)) {
       if (claimResult.code === 'LINK_WRITE_FAILED') {
         // The verifikat is posted and immutable: deleting the invoice now
         // would orphan it. Keep both rows and surface the desync loudly.
@@ -1205,6 +1205,19 @@ export async function createSupplierInvoice(
         // The claim's verifikat is the payment and it stands; the row is what
         // the reversal and the kontantmetod cut-off read, so it must be seen.
         log.error('privately paid invoice: payment row not written', new Error(recorded.error), { invoiceId })
+      }
+    }
+    if (!claimResult.ok) {
+      // Invoice, claim and verifikat all stand, tied to each other above;
+      // only the underlag is not theirs. Never "could not be created", which
+      // invites a second one.
+      log.error('expense claim posted but its inbox item was not settled', new Error(claimResult.detail ?? claimResult.code), {
+        invoiceId,
+      })
+      return {
+        ok: false,
+        code: 'VOUCHER_POSTED_NOT_LINKED',
+        details: { journal_entry_id: claim.journal_entry_id, supplier_invoice_id: invoiceId, step: 'expense_claim' },
       }
     }
     if (inboxItem) {

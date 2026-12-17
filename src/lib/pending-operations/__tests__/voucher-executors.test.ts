@@ -773,7 +773,18 @@ describe('commitPendingOperation: create_voucher', () => {
   // signal that drops the row out of "needs action") and attach the OCR
   // document to the new JE. Status is left untouched: the status CHECK only
   // allows received|error, so the link column alone marks the row processed.
-  const UNBOOKED_ITEM = { created_journal_entry_id: null, created_supplier_invoice_id: null }
+  const STANDS_PARAMS = {
+  entry_date: '2026-05-12',
+  description: 'kvitto',
+  fiscal_period_id: 'fp-1',
+  inbox_item_id: 'inbox-1',
+  document_id: 'doc-1',
+  lines: [
+    { account_number: '5410', debit_amount: 250, credit_amount: 0 },
+    { account_number: '1930', debit_amount: 0, credit_amount: 250 },
+  ],
+}
+const UNBOOKED_ITEM = { created_journal_entry_id: null, created_supplier_invoice_id: null }
 
   it('inbox-direct: posts the entry, links the inbox row, and attaches the document', async () => {
     vi.mocked(createJournalEntry).mockResolvedValueOnce(
@@ -1135,6 +1146,7 @@ describe('commitPendingOperation: create_voucher', () => {
     enqueue({ data: { id: 'op-1' }, error: null })
     enqueue({ data: UNBOOKED_ITEM, error: null }) // the read still sees it unbooked
     enqueue({ data: [], error: null }) // inbox claim returned ZERO rows (race lost)
+    enqueue({ data: { created_journal_entry_id: 'je-winner', created_supplier_invoice_id: null }, error: null }) // who holds it
     enqueue({ data: null, error: null }) // dispatcher's failed_partial update
 
     const op = makePendingOp({
@@ -1169,6 +1181,50 @@ describe('commitPendingOperation: create_voucher', () => {
     expect(mockBankLink).not.toHaveBeenCalled()
   })
 
+  // The active company switched in another tab between the posting and the
+  // claim: the write matches no row though nobody holds the item, and the
+  // storno would be refused by the same rule.
+  it('inbox-direct: a claim that matched no row of a free item reverses nothing and says the verifikat stands', async () => {
+    vi.mocked(createJournalEntry).mockResolvedValueOnce(
+      makeJournalEntry({ id: 'je-only-booking', voucher_series: 'A', voucher_number: 19 })
+    )
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null })
+    enqueue({ data: UNBOOKED_ITEM, error: null })
+    enqueue({ data: [], error: null }) // inbox claim matched no row
+    enqueue({ data: UNBOOKED_ITEM, error: null }) // nobody holds it
+    enqueue({ data: null, error: null }) // dispatcher's failed_partial update: no row either
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', makePendingOp({ params: STANDS_PARAMS }))
+
+    expect(reverseEntry).not.toHaveBeenCalled()
+    expect(result.operation_status).toBe('failed_partial')
+    expect(result.data).toMatchObject({ posted_ids: { journal_entry_id: 'je-only-booking' } })
+    expect(result.error).toContain('A19')
+    expect(result.error).toContain('står kvar')
+    expect(result.error).not.toMatch(/återförts|annan verifikation/)
+  })
+
+  it('inbox-direct: never says the verifikat was reversed when its storno failed', async () => {
+    vi.mocked(createJournalEntry).mockResolvedValueOnce(
+      makeJournalEntry({ id: 'je-loser-stands', voucher_series: 'A', voucher_number: 19 })
+    )
+    vi.mocked(reverseEntry).mockRejectedValueOnce(new Error('new row violates row-level security policy'))
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null })
+    enqueue({ data: UNBOOKED_ITEM, error: null })
+    enqueue({ data: [], error: null }) // inbox claim matched no row
+    enqueue({ data: { created_journal_entry_id: 'je-winner', created_supplier_invoice_id: null }, error: null })
+    enqueue({ data: { status: 'posted' }, error: null }) // the verifikat after the failed storno
+    enqueue({ data: null, error: null })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', makePendingOp({ params: STANDS_PARAMS }))
+
+    expect(result.operation_status).toBe('failed_partial')
+    expect(result.error).toContain('kunde inte återföras')
+    expect(result.error).not.toContain('har återförts')
+  })
+
   it('inbox-direct: a claim write that errors releases its own claim and reverses the verifikat', async () => {
     vi.mocked(createJournalEntry).mockResolvedValueOnce(
       makeJournalEntry({ id: 'je-inbox-fails', voucher_number: 20 })
@@ -1178,6 +1234,7 @@ describe('commitPendingOperation: create_voucher', () => {
     enqueue({ data: { id: 'op-1' }, error: null })
     enqueue({ data: UNBOOKED_ITEM, error: null })
     enqueue({ data: null, error: { message: 'connection reset' } }) // inbox claim errors
+    enqueue({ data: UNBOOKED_ITEM, error: null }) // nobody holds it: the write did not land
     enqueue({ data: null, error: null }) // release keyed on this verifikat's id
     enqueue({ data: null, error: null }) // dispatcher's failed_partial update
 

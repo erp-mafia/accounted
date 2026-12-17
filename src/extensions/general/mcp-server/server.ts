@@ -6213,15 +6213,20 @@ function settledApprovalOutcome(
         operation_status: 'failed_partial',
         idempotency_replay: true,
       }
-    case 'unknown':
+    case 'unknown': {
+      // What the recovery sweep saw: it names a verifikat that may be this one's.
+      const note = (stored.recovery as { note?: unknown } | null | undefined)?.note
       return {
         status: 'failed',
         operation_id: operation.id,
-        error: 'The approval was interrupted and its outcome could not be verified. Nothing was replayed; verify the affected records before staging again.',
+        error:
+          'The approval was interrupted and its outcome could not be verified. Nothing was replayed; verify the affected records before staging again.' +
+          (typeof note === 'string' ? ` ${note}` : ''),
         error_code: 'PENDING_OPERATION_OUTCOME_UNKNOWN',
         operation_status: 'unknown',
         idempotency_replay: true,
       }
+    }
     case 'rejected':
       return {
         status: 'rejected',

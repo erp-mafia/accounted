@@ -71,6 +71,7 @@ import { loadEntryLines, recordInboxDecision, snapshotInboxExtraction } from '@/
 import { bookedTotals } from '@/lib/suggestion-log/inbox-classify'
 import { duplicateCheck, passed, warned, type DecisionCheck, type DuplicateVerdict } from '@/lib/suggestion-log/checks'
 import { reviewReason } from './direct-booking'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { reverseOrphanedJournalEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { isCashAccountBusy, retryWhileCashAccountBusy } from '@/lib/bookkeeping/cash-account-busy'
 import { ensureFiscalPeriod } from '@/lib/bookkeeping/next-fiscal-year'
@@ -1772,9 +1773,25 @@ export async function categorizeTransaction(
   await decisionRecorded
   clock.lap('link')
   if (updateError || !updated || updated.length === 0) {
-    await reverseOrphanedJournalEntry(supabase, companyId, userId, bookedEntry.id, ORPHAN_REVERSAL_NOTE)
+    const storno = await reverseOrphanedJournalEntry(supabase, companyId, userId, bookedEntry.id, ORPHAN_REVERSAL_NOTE)
     if (clearingBooking && input.clearing_ref) {
       await releaseClearingAfterOrphan(supabase, companyId, clearingBooking, input.clearing_ref, txId, bookedEntry.id, txLog)
+    }
+    // Not reversed: the verifikat still books the row's event. Said so, never
+    // answered as a race or a retry, which would book it a second time.
+    if (storno === 'stands') {
+      txLog.error('verifikat posted but not linked to its bank row, and not reversed', updateError ?? new Error('the link matched no row'), {
+        journalEntryId: bookedEntry.id,
+      })
+      const voucher = formatVoucher(bookedEntry)
+      return refuseFor('VOUCHER_POSTED_NOT_LINKED', { journal_entry_id: bookedEntry.id, voucher, transaction_id: txId }, {
+        // Named: a batch tells each row's failure by this text alone.
+        message: {
+          sv: `Verifikation ${voucher} är bokförd, men den kunde inte kopplas till banktransaktionen och den är inte återförd. Koppla den till banktransaktionen, eller återför den. Bokför inte transaktionen en gång till.`,
+          en: `Voucher ${voucher} is posted, but it could not be linked to the bank transaction and it has not been reversed. Link it to the bank transaction, or reverse it. Do not book the transaction again.`,
+        },
+        cause: updateError ?? undefined,
+      })
     }
     if (updateError) {
       // Still busy after the retries: the retryable 409 the person can act
@@ -2315,6 +2332,8 @@ export function coreResultFromRefusal(refusal: CategorizeRefusal): CategorizeCor
     error: refusal.message?.sv ?? entry?.message_sv ?? refusal.code,
     errorCode: refusal.code,
     status,
+    // The verifikat that stands: the approval ends as failed_partial naming it.
+    ...(refusal.code === 'VOUCHER_POSTED_NOT_LINKED' && refusal.details ? { data: refusal.details } : {}),
   }
 }
 
@@ -2337,7 +2356,14 @@ export interface BulkBookInboxInput {
 export interface BulkBookInboxResult {
   booked: Array<{ item_id: string; transaction_id: string; journal_entry_id: string | null }>
   /** `warning` rides with reason filed_vat_period: what the person is asked to confirm. */
-  skipped: Array<{ item_id: string; reason: string; detail?: string; warning?: VoucherWarning }>
+  skipped: Array<{
+    item_id: string
+    reason: string
+    detail?: string
+    warning?: VoucherWarning
+    /** A verifikat this item posted that stands, tied to neither its bank row nor its underlag. */
+    standing_journal_entry_id?: string
+  }>
 }
 
 /**
@@ -2581,11 +2607,19 @@ export async function bulkBookMatchedInboxItems(
           : result.errorCode === 'TX_MISSING_SEK_VALUE' ? 'missing_sek_value'
           // A booking review rule matches (accounted#130): a person books it from its review.
           : result.errorCode === 'TX_CATEGORIZE_REVIEW_REQUIRED' || result.errorCode === 'BOOKING_REVIEW_REQUIRED' ? 'booking_review_required'
+          // Booked by this call but not tied to its row: the detail says what stands.
+          : result.errorCode === 'VOUCHER_POSTED_NOT_LINKED' ? 'error'
           : result.status === 404 ? 'transaction_not_found'
           : result.status === 409 ? 'already_booked_or_duplicate'
           : result.status === 400 ? 'no_account_mapping'
           : 'error'
-      skipped.push({ item_id: itemId, reason, detail: result.error })
+      const standing = result.errorCode === 'VOUCHER_POSTED_NOT_LINKED' ? result.data?.journal_entry_id : undefined
+      skipped.push({
+        item_id: itemId,
+        reason,
+        detail: result.error,
+        ...(typeof standing === 'string' ? { standing_journal_entry_id: standing } : {}),
+      })
       continue
     }
 

@@ -5599,17 +5599,35 @@ async function commitCreateVoucher(
         stornoEvent: () => ownRowsStornoBusinessEvent({ type: 'inbox_item', id: inboxItemId }, todayIsoStockholm(), linkBasisColumns('system_derived')),
       })
       if (claim.status !== 'claimed') {
-        // Posted, then reversed: the voucher number is used, so the op lands
-        // in failed_partial carrying the id instead of passing as rejected.
-        return {
-          error:
-            claim.status === 'taken'
-              ? 'Underlaget bokfördes samtidigt i en annan verifikation. Verifikationen som skapades här har återförts med en storno.'
-              : `Verifikationen kunde inte kopplas till underlaget och har återförts med en storno: ${claim.error.message}`,
-          ...(claim.status === 'taken' ? { errorCode: 'INBOX_ITEM_ALREADY_BOOKED' } : {}),
-          status: claim.status === 'taken' ? 409 : 500,
-          partialPostedIds: { journal_entry_id: entry.id },
+        // Posted: the voucher number is used, so the op lands in
+        // failed_partial carrying the id instead of passing as rejected. The
+        // text says what is in the books now: the verifikat was reversed, or
+        // it stands.
+        const partialPostedIds = { journal_entry_id: entry.id }
+        if (claim.entryStands) {
+          const voucher = formatVoucher(entry)
+          return {
+            error:
+              claim.status === 'taken'
+                ? `Underlaget är bokfört i en annan verifikation, men verifikation ${voucher} som skapades här kunde inte återföras och står kvar i bokföringen. Återför den där, annars är underlaget bokfört två gånger.`
+                : `Verifikation ${voucher} är bokförd och står kvar, men den kunde inte kopplas till underlaget. Koppla underlaget till verifikationen. Bokför det inte en gång till.`,
+            errorCode: 'VOUCHER_POSTED_NOT_LINKED',
+            status: 409,
+            partialPostedIds,
+          }
         }
+        return claim.status === 'taken'
+          ? {
+              error: 'Underlaget bokfördes samtidigt i en annan verifikation. Verifikationen som skapades här har återförts med en storno.',
+              errorCode: 'INBOX_ITEM_ALREADY_BOOKED',
+              status: 409,
+              partialPostedIds,
+            }
+          : {
+              error: `Verifikationen kunde inte kopplas till underlaget och har återförts med en storno: ${claim.error.message}`,
+              status: 500,
+              partialPostedIds,
+            }
       }
     }
 
@@ -6846,6 +6864,31 @@ async function commitBulkBookInboxItems(
     skippedCount: skipped.length,
   })
 
+  // An item that posted a verifikat which could be neither tied to its bank
+  // row nor reversed is no skip: the approval is partly done, and names it
+  // beside what it booked.
+  const standing = skipped.filter((item) => item.standing_journal_entry_id)
+  if (standing.length > 0) {
+    // Sentences for a person: an ordinary skip counts by number, and its own
+    // text follows when it has one. Never the bare reason, which is a code.
+    const ordinary = skipped.filter((item) => !item.standing_journal_entry_id)
+    const sentences = [
+      `${booked.length} av ${parsed.data.item_ids.length} underlag bokfördes.`,
+      ...standing.map((item) => item.detail),
+      ...(ordinary.length > 0 ? [`Överhoppade underlag: ${ordinary.length}.`] : []),
+      ...new Set(ordinary.flatMap((item) => (item.detail ? [item.detail] : []))),
+    ]
+    return {
+      error: sentences.join(' '),
+      errorCode: 'VOUCHER_POSTED_NOT_LINKED',
+      status: 409,
+      partialPostedIds: Object.fromEntries([
+        ...standing.map((item, index) => [`not_linked_${index + 1}`, item.standing_journal_entry_id!]),
+        ...booked.flatMap((item, index) => (item.journal_entry_id ? [[`booked_${index + 1}`, item.journal_entry_id]] : [])),
+      ]),
+    }
+  }
+
   return {
     data: {
       booked_count: booked.length,
@@ -7789,10 +7832,15 @@ async function commitPendingOperationInner(
     // via the ExecutorResult contract instead of throwing. Must run before
     // the auto-reject branch: a 409 AFTER a voucher was posted is a partial
     // commit, not a re-stageable rejection.
+    // A refusal that names a verifikat which still stands says the same.
+    const standingEntryId =
+      result.errorCode === 'VOUCHER_POSTED_NOT_LINKED' ? result.data?.journal_entry_id : undefined
     const partialPostedIds =
       result.partialPostedIds && Object.keys(result.partialPostedIds).length > 0
         ? result.partialPostedIds
-        : null
+        : typeof standingEntryId === 'string'
+          ? { journal_entry_id: standingEntryId }
+          : null
     if (partialPostedIds) {
       const resolvedAt = new Date().toISOString()
       const { data: ended } = await supabase
