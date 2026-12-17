@@ -2,6 +2,8 @@ import {
   MAIL_BASE_PATH,
   MAIL_OPERATIONS,
   type MailAcknowledgeResponse,
+  type MailFetchRequest,
+  type MailFetchResponse,
   type MailMessagesRequest,
   type MailMessagesResponse,
   type MailOperation,
@@ -20,9 +22,9 @@ import {
  * The ledger's one adapter for received mail: Accounted Connect's `mail`
  * family (packages/connect-contract, MAIL_OPERATIONS). Connect reads the
  * provider; the installation keeps the mailbox grant (mail_connections) and
- * sends a short-lived access token on each `messages` call, which Connect
- * uses for that call only. Without a connector key (GNUBOK_CONNECTOR_KEY)
- * the family is simply unavailable.
+ * sends a short-lived access token on each `messages` and `fetch` call,
+ * which Connect uses for that call only. Without a connector key
+ * (GNUBOK_CONNECTOR_KEY) the family is simply unavailable.
  *
  * The round trip is the shared one, callConnectorOperation
  * (lib/connect/instance/connector-fetch.ts): https only, the request checked
@@ -58,12 +60,13 @@ export class MailConnectError extends ConnectorCallError {
 }
 
 /**
- * Connect's mail route answers within its 180 s; a `messages` page copies
- * each listed mail before it answers, so the reader asks for small pages and
- * waits at most this long for one.
+ * Connect's mail route answers within its 180 s; a `fetch` copies each
+ * message it names before it answers, so the reader asks for small pages and
+ * few copies at a time, and waits at most this long for either.
  */
 export const MAIL_TIMEOUT_MS: Record<MailOperation, number> = {
   messages: 90_000,
+  fetch: 90_000,
   acknowledge: 20_000,
 }
 
@@ -114,8 +117,8 @@ async function call<T>(
 
 /**
  * One page of what the mailbox received since the cursor (or since a day, on
- * the first call): envelopes, and per message a short-lived link to Connect's
- * copy of the whole message. `mailbox` is the connection row's id.
+ * the first call): envelopes only. Connect reads no message's body for it.
+ * `mailbox` is the connection row's id.
  */
 export function listMailMessages(
   companyId: string,
@@ -126,7 +129,21 @@ export function listMailMessages(
   return call<MailMessagesResponse>('messages', request, { companyId, accessToken }, deps)
 }
 
-/** The installation is done with these messages, read or not: Connect deletes its copies. Carries no token. */
+/**
+ * Connect's copies of the messages the reader chose from their envelopes,
+ * and of no other: per id a short-lived link to the whole message (.eml)
+ * with its size and sha256, or why there is none.
+ */
+export function fetchMailCopies(
+  companyId: string,
+  accessToken: string,
+  request: MailFetchRequest,
+  deps: MailConnectDeps = {},
+): Promise<MailFetchResponse> {
+  return call<MailFetchResponse>('fetch', request, { companyId, accessToken }, deps)
+}
+
+/** The installation is done with these messages, fetched or not: Connect deletes its copies. Carries no token. */
 export function acknowledgeMailMessages(
   companyId: string,
   mailbox: string,

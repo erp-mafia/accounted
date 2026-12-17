@@ -17,8 +17,9 @@
  *                             payment) in its subject or in an attachment's
  *                             name, and must not be one the mailbox sent.
  *
- * Only a mail chosen here is ever downloaded; every other mail of the
- * mailbox stays unread, which is what the read-only grant promises.
+ * Only a mail chosen here is ever fetched and downloaded (Connect reads and
+ * copies its body for no other); every other mail of the mailbox stays
+ * unread, which is what the read-only grant promises.
  */
 import type { MailEnvelope } from '@accounted/connect-contract'
 
