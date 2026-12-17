@@ -3357,6 +3357,15 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Fakturan kunde inte bokföras och ligger kvar som utkast.',
     message_en: 'The invoice could not be posted and remains a draft.',
   },
+  // A 409 and not a 500: a client tries again after a server error, and the
+  // invoice is no longer a draft to issue.
+  INVOICE_MARK_SENT_BOOKING_UNREAD: {
+    httpStatus: 409,
+    message_sv:
+      'Fakturan har fått status skickad, men det gick inte att läsa om den hann bokföras. Öppna fakturan och välj Bokför. Kontrollera också att kunden har fått den.',
+    message_en:
+      'The invoice was set to sent, but whether it was posted could not be read. Open the invoice and choose Book. Also check that the customer has received it.',
+  },
   // crm#1281: issuing a kontantfaktura (paid at issue) is refused for a
   // document that is not a plain faktura, or one with periodiserade lines or
   // user-edited issuance lines. details.reason names which.

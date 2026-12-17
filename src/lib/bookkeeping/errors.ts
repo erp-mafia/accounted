@@ -1397,6 +1397,7 @@ export type BookkeepingOperation =
   | 'create_entry_lines'
   | 'cancel_draft_entry'
   | 'commit_entry'
+  | 'fetch_committed_entry'
   | 'commit_asset_disposal'
   | 'fetch_asset_disposal_entry'
   | 'commit_asset_depreciation'

@@ -100,10 +100,7 @@ export async function createJournalEntries(
   const posted: JournalEntry[] = []
   for (let i = 0; i < drafts.length; i++) {
     try {
-      const committed = await commitEntry(supabase, companyId, userId, drafts[i].id)
-      // commitEntry returns the reloaded row; the voucher is committed even
-      // when that reload came back empty, so the draft row stands in for it.
-      posted.push(committed ?? ({ ...drafts[i], status: 'posted' } as JournalEntry))
+      posted.push(await commitEntry(supabase, companyId, userId, drafts[i].id))
     } catch (err) {
       await cancelDrafts(supabase, companyId, userId, drafts.slice(i))
       if (posted.length > 0) {

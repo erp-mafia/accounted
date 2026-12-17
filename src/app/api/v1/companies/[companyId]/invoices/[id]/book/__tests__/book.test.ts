@@ -319,7 +319,11 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/book', () => {
   it('409 INVOICE_BOOK_CONFLICT and a cancelled entry when another request booked first', async () => {
     const client = makeClient({
       company_members: MEMBER,
-      invoices: [{ data: sentInvoice(), error: null }, { data: null, error: { message: 'no rows' } }],
+      invoices: [
+        { data: sentInvoice(), error: null },
+        { data: null, error: { message: 'no rows' } }, // the link
+        { data: { journal_entry_id: 'je-other' }, error: null }, // what the other request linked
+      ],
       company_settings: [ACCRUAL, NO_LOCK_DATE],
       fiscal_periods: OPEN_PERIOD,
     })

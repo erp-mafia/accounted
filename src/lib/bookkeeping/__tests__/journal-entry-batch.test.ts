@@ -243,12 +243,4 @@ describe('createJournalEntries: one business event, all vouchers or none', () =>
     expect(commitEntry).not.toHaveBeenCalled()
     expect(vi.mocked(cancelDraftEntry).mock.calls.map((call) => call[3])).toEqual(['draft-1', 'draft-2'])
   })
-
-  it('a committed voucher whose reload came back empty is still returned by id', async () => {
-    vi.mocked(commitEntry).mockResolvedValueOnce(null as never)
-
-    const posted = await createJournalEntries(supabase, 'co-1', 'user-1', SET.slice(0, 1))
-
-    expect(posted).toEqual([expect.objectContaining({ id: 'draft-Lön', status: 'posted' })])
-  })
 })
