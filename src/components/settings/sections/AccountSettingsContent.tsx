@@ -5,13 +5,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import {
-  ArrowTopRightOnSquareIcon,
-  ComputerDesktopIcon,
-  MoonIcon,
-  SunIcon,
-} from '@/components/icons'
-import { useTheme } from 'next-themes'
+import { ArrowTopRightOnSquareIcon } from '@/components/icons'
 import { createClient } from '@/lib/supabase/client'
 import { needsSecondStep, secondStepUrl } from '@/lib/auth/second-step'
 import { fetchSessionUser } from '@/lib/auth/session-client'
@@ -32,17 +26,13 @@ import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-exten
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useToast } from '@/components/ui/use-toast'
 import { SUPPORTED_LOCALES, type Locale } from '@/i18n/config'
-import { PalettePicker } from '@/components/settings/PalettePicker'
-import { usePalette } from '@/components/providers/PaletteProvider'
+import { PaletteChoices } from '@/components/theme/PaletteChoices'
+import { ThemeModeChoice } from '@/components/theme/ThemeModeChoice'
 import { useAssistantChatEnabled, useCompanyOptional } from '@/contexts/CompanyContext'
-import type { Palette } from '@/lib/theme/palettes'
 
 export function AccountSettingsContent() {
   const router = useRouter()
   const supabase = createClient()
-  const { theme, setTheme } = useTheme()
-  const { palette, setPalette } = usePalette()
-  const [mounted, setMounted] = useState(false)
   const hasCalendarExtension = ENABLED_EXTENSION_IDS.has('calendar')
   const assistantChatEnabled = useAssistantChatEnabled()
   // Without the built-in chat the corner holds the support's button, where
@@ -64,8 +54,6 @@ export function AccountSettingsContent() {
   const [currentEmail, setCurrentEmail] = useState('')
   const [savingEmail, setSavingEmail] = useState(false)
   const [pendingEmail, setPendingEmail] = useState<string | null>(null)
-
-  useEffect(() => { setMounted(true) }, [])
 
   // Pre-fill the name field from profiles.full_name. Self-contained client
   // fetch: mirrors BankIdSettings.
@@ -193,13 +181,6 @@ export function AccountSettingsContent() {
     en: tCommon('language_english'),
   }
 
-  const paletteLabels: Record<Palette, string> = {
-    neutral: tSettings('palette_neutral'),
-    indigo: tSettings('palette_indigo'),
-    forest: tSettings('palette_forest'),
-    sand: tSettings('palette_sand'),
-  }
-
   const nameUnchanged = !fullName.trim() || fullName.trim() === initialName
 
   return (
@@ -272,44 +253,7 @@ export function AccountSettingsContent() {
         </SettingsRow>
 
         <SettingsRow label={tSettings('section_appearance')}>
-          {/* Drawn unseen until the browser's own choice is known: the rows keep
-              their height, and no wrong choice is shown as picked. */}
-          <div className={mounted ? 'contents' : 'invisible contents'}>
-            <SettingsSeg
-              value={mounted ? (theme ?? 'system') : 'system'}
-              onChange={setTheme}
-              aria-label={tSettings('section_appearance')}
-              options={[
-                {
-                  value: 'light',
-                  label: (
-                    <span className="inline-flex items-center gap-1.5">
-                      <SunIcon className="h-3.5 w-3.5" />
-                      {tCommon('theme_light')}
-                    </span>
-                  ),
-                },
-                {
-                  value: 'dark',
-                  label: (
-                    <span className="inline-flex items-center gap-1.5">
-                      <MoonIcon className="h-3.5 w-3.5" />
-                      {tCommon('theme_dark')}
-                    </span>
-                  ),
-                },
-                {
-                  value: 'system',
-                  label: (
-                    <span className="inline-flex items-center gap-1.5">
-                      <ComputerDesktopIcon className="h-3.5 w-3.5" />
-                      {tCommon('theme_system')}
-                    </span>
-                  ),
-                },
-              ]}
-            />
-          </div>
+          <ThemeModeChoice aria-label={tSettings('section_appearance')} />
         </SettingsRow>
 
         <SettingsRow
@@ -317,14 +261,7 @@ export function AccountSettingsContent() {
           help={tSettings('palette_description')}
           align="baseline"
         >
-          <div className={mounted ? 'contents' : 'invisible contents'}>
-            <PalettePicker
-              value={palette}
-              onChange={setPalette}
-              labels={paletteLabels}
-              aria-label={tSettings('palette_label')}
-            />
-          </div>
+          <PaletteChoices aria-label={tSettings('palette_label')} className="w-full" />
         </SettingsRow>
 
         <SettingsRow

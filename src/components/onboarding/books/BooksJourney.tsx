@@ -16,7 +16,7 @@ import { useCompany } from '@/contexts/CompanyContext'
 import { isLegalPersonOrgNumber } from '@/lib/invariants/org-number'
 import { booksReducer, hasStepBehind, initialState, stationCount, stationOf, type BooksEntry, type BooksFlags } from '@/lib/onboarding-books/reducer'
 import JourneyOrb, { type OrbState } from '@/components/onboarding/journey/JourneyOrb'
-import JourneyTrack from '@/components/onboarding/journey/JourneyTrack'
+import JourneyTrack, { stationFraction } from '@/components/onboarding/journey/JourneyTrack'
 import '@/components/onboarding/journey/journey.css'
 import './books.css'
 import type { BooksCtx } from './context'
@@ -30,12 +30,11 @@ import { SkvStep } from './steps/SkvStep'
 import { AiStep } from './steps/AiStep'
 import { DocsStep } from './steps/DocsStep'
 import { DoneStep } from './steps/DoneStep'
+import { LookStep } from './steps/LookStep'
+import { usePaletteLabel } from '@/components/theme/use-palette-label'
 import { AI_CLIENTS } from '@/lib/onboarding/ai-clients'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-
-const STATION_FRACS = [0.07, 0.36, 0.64, 0.93]
-const SOURCES_STATION_FRACS = [0.07, 0.242, 0.414, 0.586, 0.758, 0.93]
 
 interface BooksJourneyProps {
   draftScope: string
@@ -69,7 +68,7 @@ interface BooksJourneyProps {
 
 /**
  * Act two of the onboarding journey (issue #2438): Böckerna, Banken,
- * Skatteverket, Klart on the journey rail. The import, the bank round trip
+ * Skatteverket, Ditt utseende, Klart on the journey rail. The import, the bank round trip
  * and the Skatteverket consent happen inside this chrome, each ending on
  * a verdict computed from the company's own data. Bank and Skatteverket
  * are recommended, never mandatory. Leaving the act clears the
@@ -123,6 +122,8 @@ export default function BooksJourney(props: BooksJourneyProps) {
   const sourcesFlow = flags.sourcesFlow === true
   const station = stationOf(state.step, flags)
   const lastStation = stationCount(flags) - 1
+  const lookStation = stationOf('look', flags)
+  const paletteLabel = usePaletteLabel()
   const navigation = useOnboardingNavigation({
     scope: props.draftScope,
     step: state.step === 'bank' && state.bankPhase === 'authed' ? 'bank-accounts' : state.step,
@@ -271,6 +272,7 @@ export default function BooksJourney(props: BooksJourneyProps) {
         { label: t('station_ai'), answer: station > 2 ? ai : null },
         { label: t('station_docs') },
         { label: t('station_skv'), answer: station > 4 ? skv : null },
+        { label: t('station_look'), answer: station > lookStation ? paletteLabel : null },
         { label: t('station_done') },
       ]
     }
@@ -278,9 +280,10 @@ export default function BooksJourney(props: BooksJourneyProps) {
       { label: t('station_books'), answer: station > 0 ? books : null },
       { label: t('station_bank'), answer: station > 1 ? bank : null },
       { label: t('station_skv'), answer: station > 2 ? skv : null },
+      { label: t('station_look'), answer: station > lookStation ? paletteLabel : null },
       { label: t('station_done') },
     ]
-  }, [findings, state.path, state.bankSkipped, state.skvSkipped, station, sourcesFlow, t])
+  }, [findings, state.path, state.bankSkipped, state.skvSkipped, station, lookStation, paletteLabel, sourcesFlow, t])
 
   const skip = booksSkip(state, (findings?.books.entries ?? 0) > 0)
 
@@ -327,6 +330,8 @@ export default function BooksJourney(props: BooksJourneyProps) {
         return <DocsStep ctx={ctx} />
       case 'skv':
         return <SkvStep ctx={ctx} />
+      case 'look':
+        return <LookStep ctx={ctx} />
       case 'done':
         return <DoneStep ctx={ctx} onLeave={(o, href) => void leave(o, href)} leaving={leaving} />
     }
@@ -337,7 +342,7 @@ export default function BooksJourney(props: BooksJourneyProps) {
       <div className="jny-dawn" aria-hidden="true" />
       <div className="bks-center">
         <JourneyTrack stations={stations} active={station} orbLabel={t(`orb_${orbState}`)}>
-          <JourneyOrb state={orbState} targetX={(sourcesFlow ? SOURCES_STATION_FRACS : STATION_FRACS)[station]} />
+          <JourneyOrb state={orbState} targetX={stationFraction(station, lastStation + 1)} />
         </JourneyTrack>
         <div className="bks-backrow">
           <Button variant="ghost" className={backShown ? 'text-muted-foreground' : 'invisible'} disabled={!canGoBack || !navigation.ready} onClick={() => navigation.back(() => navigation.stepBack(() => dispatch({ type: 'GO_BACK', flags })))}>

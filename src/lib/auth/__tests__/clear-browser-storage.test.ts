@@ -31,7 +31,9 @@ function seededLocal(): MemoryStorage {
   const local = new MemoryStorage()
   // Display preferences (kept).
   local.setItem('theme', 'dark')
-  local.setItem('accounted-palette', 'sand')
+  local.setItem('accounted-palette', 'custom:ab12cd34')
+  local.setItem('accounted-custom-palettes', '[{"id":"ab12cd34","name":"Mina färger","main":"#C23B6B","background":"#FBF4EE"}]')
+  local.setItem('accounted-palette-css', '{"id":"ab12cd34","css":""}')
   local.setItem('Accounted:chat-sidebar-collapsed', 'true')
   local.setItem('accounted_claude_open_in', 'desktop')
   local.setItem('Accounted:system-notice-dismissed', '1790000000000')

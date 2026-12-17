@@ -85,8 +85,8 @@ describe('booksReducer', () => {
     const s0 = initialState(entry())
     expect(booksReducer(s0, { type: 'PICK_FRESH', flags: ALL }).step).toBe('bank')
     expect(booksReducer(s0, { type: 'PICK_FRESH', flags: { ...ALL, hasBanking: false } }).step).toBe('skv')
-    expect(booksReducer(s0, { type: 'PICK_FRESH', flags: NONE }).step).toBe('done')
-    expect(stepAfterBooks(NONE)).toBe('done')
+    expect(booksReducer(s0, { type: 'PICK_FRESH', flags: NONE }).step).toBe('look')
+    expect(stepAfterBooks(NONE)).toBe('look')
   })
 
   it('IMPORTED collects the account numbers without duplicates', () => {
@@ -130,9 +130,23 @@ describe('booksReducer', () => {
     s = booksReducer(s, { type: 'SKV_PHASE', phase: 'back' })
     expect(s.working).toBe(false)
     s = booksReducer(s, { type: 'SKV_PHASE', phase: 'done' })
+    s = booksReducer(s, { type: 'AFTER_SKV' })
+    expect(s.step).toBe('look')
+    expect(stationOf('look')).toBe(3)
     s = booksReducer(s, { type: 'TO_DONE' })
     expect(s.step).toBe('done')
-    expect(stationOf('done')).toBe(3)
+    expect(stationOf('done')).toBe(4)
+  })
+
+  it('Ditt utseende stands between Skatteverket and Klart, whether Skatteverket was connected or skipped', () => {
+    const skv = initialState(entry({ station: 'skv' }))
+    expect(booksReducer(skv, { type: 'SKV_SKIP' })).toMatchObject({ step: 'look', skvSkipped: true, working: false })
+    expect(booksReducer(skv, { type: 'AFTER_SKV' }).step).toBe('look')
+    // Without Skatteverket the look follows the bank.
+    expect(booksReducer({ ...skv, step: 'bank' }, { type: 'AFTER_BANK', flags: { ...ALL, hasSkatteverket: false } }).step).toBe('look')
+    // Back from the look is Skatteverket; back from Klart is the look.
+    expect(booksReducer({ ...skv, step: 'look' }, { type: 'GO_BACK', flags: ALL }).step).toBe('skv')
+    expect(booksReducer({ ...skv, step: 'done' }, { type: 'GO_BACK', flags: ALL }).step).toBe('look')
   })
 
   it('GO_BACK walks one step back along the rail', () => {
@@ -144,7 +158,7 @@ describe('booksReducer', () => {
     expect(s.step).toBe('source')
     s = booksReducer(initialState(entry({ station: 'skv' })), { type: 'GO_BACK', flags: ALL })
     expect(s.step).toBe('bank')
-    s = booksReducer({ ...initialState(entry()), step: 'done' }, { type: 'GO_BACK', flags: ALL })
+    s = booksReducer({ ...initialState(entry()), step: 'look' }, { type: 'GO_BACK', flags: ALL })
     expect(s.step).toBe('skv')
     s = booksReducer({ ...initialState(entry()), step: 'bank', imported: true }, { type: 'GO_BACK', flags: ALL })
     expect(s.step).toBe('insight')
@@ -179,13 +193,13 @@ describe('booksReducer', () => {
 
   it('skips unavailable stations when going back from a redirect entry', () => {
     const flags = { hasMigration: true, hasBanking: false, hasSkatteverket: false }
-    expect(booksReducer({ ...initialState(entry()), step: 'done' }, { type: 'GO_BACK', flags }).step).toBe('source')
+    expect(booksReducer({ ...initialState(entry()), step: 'look' }, { type: 'GO_BACK', flags }).step).toBe('source')
     expect(booksReducer({ ...initialState(entry()), step: 'skv', imported: true }, { type: 'GO_BACK', flags }).step).toBe('insight')
   })
 })
 
 describe('Tillbaka never acts as a skip', () => {
-  const STEPS: BooksStep[] = ['source', 'sie', 'provider', 'resume', 'insight', 'bank', 'skv', 'done']
+  const STEPS: BooksStep[] = ['source', 'sie', 'provider', 'resume', 'insight', 'bank', 'skv', 'look', 'done']
   const BANK_PHASES = ['pick', 'connecting', 'authed', 'fetching', 'connected'] as const
   const FLAG_SETS = [ALL, NONE, { ...ALL, hasBanking: false }, { ...ALL, hasSkatteverket: false }]
 
