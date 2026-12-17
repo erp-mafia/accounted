@@ -83,6 +83,8 @@ export interface BankConnectControllerOptions {
   /** The banks, once known; a locked bank named by a connection row resolves its BIC here. */
   banks: OpenPaymentsBank[] | null
   banksFailed: boolean
+  /** The company is an enskild firma: it chooses the account type on the bank step, so a chosen bank still opens there. */
+  soleTrader?: boolean
   /** Called once per session when the connection is live (accounts chosen, first sync run, running on, or attempted). */
   onConnected?: (connection: ConnectionView, sync: { imported: number } | null) => void
 }
@@ -141,11 +143,11 @@ export interface BankConnectController {
  * verification poll and the QR countdown. The reducer
  * (connect-flow-reducer.ts) holds the transitions; this hook drives them.
  */
-export function useBankConnectController({ session, backend, banks, banksFailed, onConnected }: BankConnectControllerOptions): BankConnectController {
+export function useBankConnectController({ session, backend, banks, banksFailed, soleTrader = false, onConnected }: BankConnectControllerOptions): BankConnectController {
   const t = useTranslations('bank_connect')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
-  const [state, dispatch] = useReducer(flowReducer, session, (s) => openFlow(s.mode, s.options))
+  const [state, dispatch] = useReducer(flowReducer, session, (s) => openFlow(s.mode, s.options, soleTrader))
   const [signerKnown, setSignerKnown] = useState(false)
   const [personalNumberInvalid, setPersonalNumberInvalid] = useState(false)
   const [psuAuthoriserIdInvalid, setPsuAuthoriserIdInvalid] = useState(false)
