@@ -16,6 +16,7 @@ import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { putInUnderlagByAPerson, routeClassifiedDocument, VOUCHER_TYPES } from './route-from-arkiv'
 import { matchSupplierId } from '@/lib/suppliers/match-supplier'
 import { proposeBankMatchForInboxItem } from '@/lib/operations/inbox-bank-match'
+import { sortInboxItem } from '@/lib/operations/inbox-sort'
 import { proposeSupplierInvoiceForInboxItem } from '@/lib/operations/inbox-supplier-invoice-proposal'
 import { adoptQueuedInboxItem } from '@/lib/documents/queued-inbox-item'
 import { duplicateItemState, isInboxItemTaken, whereInboxItemFree, type DuplicateItemState } from '@/lib/documents/inbox-item-state'
@@ -905,6 +906,9 @@ async function processArchivedDocumentInner(
   // Match on arrival: a bank row that already paid it becomes a proposal on
   // the item, never a booking. Best effort, logged inside.
   await proposeBankMatchForInboxItem(supabase, companyId, inbox.id)
+  // Where it belongs, from the reading and that proposal: the decision
+  // columns only, for a company the inflow sorter is on for. Never throws.
+  await sortInboxItem(supabase, companyId, inbox.id)
   // A complete supplier invoice becomes a ready proposal in Att godkänna,
   // after the answer: staging loads the staging tool. Never throws.
   proposeAfterResponse(companyId, inbox.id)
@@ -1120,6 +1124,8 @@ function scheduleDeferredExtraction(job: DeferredExtractionJob): void {
 
       // Match on arrival, now that the item has its reading.
       await proposeBankMatchForInboxItem(supabase, job.companyId, job.itemId)
+      // Where it belongs, as on the synchronous path. Never throws.
+      await sortInboxItem(supabase, job.companyId, job.itemId)
       // A complete supplier invoice becomes a ready proposal. Never throws.
       await proposeSupplierInvoiceForInboxItem(job.companyId, job.itemId)
     } catch (err) {

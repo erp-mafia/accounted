@@ -1200,6 +1200,11 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
     [`POST ${V}/inbox-items/:id/match-transaction`, 'gnubok_link_document_to_voucher'],
     'the receipt that came with an invoice lands on the invoice\'s booking: matched to its booked bank row, or its document linked to the verifikat',
   ),
+  // The inflow sorter's two person decisions (lib/operations/inbox-sort.ts):
+  // Ångra on a reminder or copy it linked, and Klar on a letter it made a
+  // task. No machine door makes or undoes either yet.
+  'POST /api/inkorg/items/:id/unlink': gap('P3', 'undo the inflow sorter\'s link of a reminder or copy to its supplier invoice'),
+  'POST /api/inkorg/items/:id/handled': gap('P3', 'mark a letter the inflow sorter made a task as handled, or undo it'),
   // The company's own supplier portals: where a supplier keeps its invoices
   // behind a login. Kvittojakten's worklist reads them (portal, next_step);
   // no machine door adds or changes one yet.
@@ -1432,5 +1437,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 174 -> 176: handing supplier invoices over to a connected payment provider
  * and taking one back (POST .../payment-feeds/supplier-invoices and
  * .../take-back), new and dashboard first as the rest of payment feeds.
+ * 176 -> 178: Ångra on a reminder or copy the inflow sorter linked, and Klar
+ * on a letter it made a task (POST /api/inkorg/items/:id/unlink and
+ * .../handled), dashboard first while the sorter rolls out per company.
  */
-export const GAP_CEILING = 176
+export const GAP_CEILING = 178

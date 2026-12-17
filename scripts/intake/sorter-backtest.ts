@@ -44,9 +44,9 @@ import { setCompanyFeatureRows } from '@/lib/company-features/rollout'
 import { isDocType, UNDERLAG_DOC_TYPES } from '@/lib/documents/classify/taxonomy'
 import { isBankMatchEvidenceLevel } from '@/lib/documents/inbox-bank-match'
 import {
-  documentRoleOf,
   putInUnderlagByAPerson,
   sortableKind,
+  sortLookups,
   sortReading,
   SORT_DESTINATIONS,
   SORT_REASONS,
@@ -154,14 +154,8 @@ export function sortInputOf(
 
 /** Which lookups the sorter would ask for an item: only those its rules read. */
 export function lookupsFor(item: BacktestItem): { registeredInvoice: boolean; creditTarget: boolean } {
-  const reading = item.extracted_data as SortableReading | null
-  if (!reading || !item.matched_supplier_id) return { registeredInvoice: false, creditTarget: false }
-  const kind = sortableKind(reading, item.kind_hint)
-  const role = documentRoleOf(reading, kind)
-  return {
-    registeredInvoice: role === 'reminder' || role === 'copy',
-    creditTarget: kind === 'credit_note' && !!reading.invoice?.creditedInvoiceNumber?.trim(),
-  }
+  if (!item.matched_supplier_id) return { registeredInvoice: false, creditTarget: false }
+  return sortLookups(item.extracted_data as SortableReading | null, item.kind_hint)
 }
 
 type Matrix = Record<SortDestination, Record<Outcome, number>>

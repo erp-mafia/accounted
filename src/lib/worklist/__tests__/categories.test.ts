@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+import { resetCompanyFeatureSnapshot, setCompanyFeatureRows } from '@/lib/company-features/rollout'
 
 const switchStateMock = vi.hoisted(() => vi.fn())
 // The company runs its skattekonto in the books (the default): the choice is
@@ -394,6 +395,28 @@ describe('countInboxDocuments', () => {
   it('soft-fails to 0 on query error', async () => {
     enqueue({ error: { message: 'boom' } })
     await expect(countInboxDocuments(supabase, COMPANY)).resolves.toBe(0)
+  })
+
+  it("leaves out what the inflow sorter took out of the Inkorg, only where it is on for the company", async () => {
+    const rows = [
+      { id: 'i1', document_id: 'd1' },
+      { id: 'i2', document_id: 'd2', sorted_as: 'link_invoice', sort_reason: 'reminder_invoice_number', concerns_supplier_invoice_id: 'si-1' },
+      { id: 'i3', document_id: 'd3', sorted_as: 'task', sort_reason: 'authority_letter' },
+      { id: 'i4', document_id: 'd4', sorted_as: 'link_invoice', sort_reason: 'credit_billing_reference', concerns_supplier_invoice_id: 'si-1' },
+    ]
+    setCompanyFeatureRows([{ company_id: COMPANY, feature_key: 'inflow_sorter' }])
+    try {
+      enqueue({ data: rows })
+      await expect(countInboxDocuments(supabase, COMPANY)).resolves.toBe(2)
+      expect(String(findCall('invoice_inbox_items', 'select')?.[0])).toContain('sorted_as')
+    } finally {
+      resetCompanyFeatureSnapshot()
+    }
+    reset()
+    // Off: the columns are not read, so nothing is left out.
+    enqueue({ data: rows.map(({ id, document_id }) => ({ id, document_id })) })
+    await expect(countInboxDocuments(supabase, COMPANY)).resolves.toBe(4)
+    expect(String(findCall('invoice_inbox_items', 'select')?.[0])).not.toContain('sorted_as')
   })
 })
 

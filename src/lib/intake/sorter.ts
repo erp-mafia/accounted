@@ -69,6 +69,7 @@ export type SortDestination = (typeof SORT_DESTINATIONS)[number]
  *     purchase                 a receipt or a supplier invoice
  *     bill_seen                an amount on a letter or another document (inboxSawABill)
  *     unknown                  nothing says otherwise
+ *     person_unlinked          a person undid the sorter's link (Ångra in Gjort): never sorted again
  *   link_invoice
  *     reminder_invoice_number  a reminder, the supplier card's invoice with its number and date
  *     reminder_same_document   a reminder, the supplier card's invoice with its OCR, date and amount
@@ -98,6 +99,7 @@ export const SORT_REASONS = {
     'purchase',
     'bill_seen',
     'unknown',
+    'person_unlinked',
   ],
   link_invoice: [
     'reminder_invoice_number',
@@ -113,6 +115,15 @@ export const SORT_REASONS = {
 
 export type SortReasonOf<D extends SortDestination> = (typeof SORT_REASONS)[D][number]
 export type SortReason = SortReasonOf<SortDestination>
+
+/**
+ * The rules sortReading decides by, written with every decision (DocumentSorted), raised whenever they change
+ * where a document goes:
+ *   1  the first rules;
+ *   2  a task only on positive evidence and with nothing to book, never by the door; a reminder that asks
+ *      for more than is left on its invoice stays in Inkommande.
+ */
+export const SORT_RULES_VERSION = 2
 
 /** How sure the sorter is of the place, in the words a person is shown. A person's own choice is not the sorter's. */
 export type SortConfidence = Exclude<EvidenceLevel, 'your_choice'>
@@ -349,6 +360,21 @@ export interface SortReadingInput {
   /** The kind declared with the item (kind_hint): a door's +lev / +ver, Arkiv's queueing, a person's type. */
   kindHint?: string | null
   facts?: SortFacts
+}
+
+/**
+ * Which of the looked-up facts sortReading's rules read for a reading: the supplier card's registered invoice
+ * for a reminder or a copy, the credit target for a credit note with a billing reference. A lookup not asked
+ * for is never made: every door, and the backtest, asks these and no others.
+ */
+export function sortLookups(reading: SortableReading | null, kindHint?: string | null): { registeredInvoice: boolean; creditTarget: boolean } {
+  if (!reading) return { registeredInvoice: false, creditTarget: false }
+  const kind = sortableKind(reading, kindHint)
+  const role = documentRoleOf(reading, kind)
+  return {
+    registeredInvoice: role === 'reminder' || role === 'copy',
+    creditTarget: kind === 'credit_note' && !!reading.invoice?.creditedInvoiceNumber?.trim(),
+  }
 }
 
 /** The kinds each role refines; a role given against another kind is not trusted. */
@@ -591,4 +617,60 @@ export function sortReading(input: SortReadingInput): SortDecision {
   if (kind === 'receipt' || kind === 'supplier_invoice') return decide('inkommande', 'purchase', 'strong')
   if (sawABill) return decide('inkommande', 'bill_seen', 'strong')
   return decide('inkommande', 'unknown', 'likely')
+}
+
+// ---------------------------------------------------------------------------
+// The stored decision, as the lists read it
+// ---------------------------------------------------------------------------
+
+/**
+ * The sorter's columns on an inbox item (invoice_inbox_items, 20261217160100). The list routes send them only
+ * for a company the inflow_sorter switch is on for; without them every reading below answers as if nothing
+ * was sorted, so the lists read as before.
+ */
+/**
+ * The sorter's columns as a select fragment: read beside an item's own only where the switch is on, so a
+ * company switched off reads nothing new. tests/schema/schema-guard.ts reads it as a fragment.
+ */
+export const INBOX_ITEM_SORTED_PLACE = 'sorted_as, sort_reason, sort_confidence, sorted_at, concerns_supplier_invoice_id, handled_at, handled_by'
+
+export interface SortedItemFields {
+  sorted_as?: string | null
+  sort_reason?: string | null
+  sorted_at?: string | null
+  concerns_supplier_invoice_id?: string | null
+  handled_at?: string | null
+}
+
+/** The reasons a reminder or a copy is linked by: the links that take an item out of the to-do lists. */
+export const LINK_BY_ITSELF_REASONS: ReadonlySet<SortReason> = new Set<SortReason>([
+  'reminder_invoice_number',
+  'reminder_same_document',
+  'copy_invoice_number',
+  'copy_same_document',
+])
+
+/** A reminder or a copy linked to the supplier invoice it is of: nothing waits on it, Gjort shows it with Ångra. */
+export function linkedBySorter(item: SortedItemFields): boolean {
+  return item.sorted_as === 'link_invoice' && !!item.concerns_supplier_invoice_id && LINK_BY_ITSELF_REASONS.has(item.sort_reason as SortReason)
+}
+
+/** A credit note linked to the invoice its billing reference names: it waits in Bokför, to be credited. */
+export function creditLinked(item: SortedItemFields): boolean {
+  return item.sorted_as === 'link_invoice' && !!item.concerns_supplier_invoice_id && item.sort_reason === 'credit_billing_reference'
+}
+
+/** A task: listed under Hantera in Att göra until a person marks it Klar, never in Inkommande. */
+export function isSortedTask(item: SortedItemFields): boolean {
+  return item.sorted_as === 'task'
+}
+
+/** A task still to handle. */
+export function openTask(item: SortedItemFields): boolean {
+  return isSortedTask(item) && !item.handled_at
+}
+
+/** Out of the inbox's queues by the sorter's decision: a reminder or a copy it linked, and every task. */
+export function sortedOutOfInbox(item: SortedItemFields): boolean {
+  return linkedBySorter(item) || isSortedTask(item)
 }

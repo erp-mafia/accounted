@@ -12,6 +12,8 @@ import { useAttribution } from '@/lib/attribution/use-attribution'
 import { shortDate } from '@/lib/inkorg/dates'
 import type { GjortRow } from '@/lib/worklist/gjort'
 import { useDoorName } from '@/components/inkorg/door-icon'
+import { useToast } from '@/components/ui/use-toast'
+import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { DoneDays, DoneHeadline, DoneNotReady, ProposalDecision, dayOf, timeOf, useDoneLoad } from './DoneDays'
 
 /**
@@ -51,6 +53,8 @@ export function HemGjort() {
   const tCommon = useTranslations('common')
   const { state, retry } = useDoneLoad(firstPage)
   const [later, setLater] = useState<Later | null>(null)
+  // Rows whose link was undone here: back in Inkommande, so no longer done.
+  const [undone, setUndone] = useState<ReadonlySet<string>>(new Set())
 
   if (state.status !== 'ready') return <DoneNotReady failed={state.status === 'error'} onRetry={retry} />
   const rows = later ? [...state.value.rows, ...later.rows] : state.value.rows
@@ -73,7 +77,12 @@ export function HemGjort() {
     <div className="space-y-4">
       {/* The count is what is listed; while more can be read it is the latest. */}
       <DoneHeadline>{next ? t('gjort_headline_latest', { count: shown }) : t('gjort_headline_all', { count: shown })}</DoneHeadline>
-      <DoneDays rows={rows} when={whenOf} today={state.today} renderRow={(row) => <GjortLine key={row.key} row={row} />} />
+      <DoneDays
+        rows={rows.filter((row) => !undone.has(row.key))}
+        when={whenOf}
+        today={state.today}
+        renderRow={(row) => <GjortLine key={row.key} row={row} onUndone={() => setUndone((keys) => new Set(keys).add(row.key))} />}
+      />
       {next && (
         <div className="flex justify-center">
           <Button type="button" variant="ghost" loading={later?.status === 'loading'} onClick={loadMore}>
@@ -86,8 +95,11 @@ export function HemGjort() {
 }
 
 /** One handled thing on one line: when, what it is and where it came from, and what it became. */
-function GjortLine({ row }: { row: GjortRow }) {
+function GjortLine({ row, onUndone }: { row: GjortRow; onUndone: () => void }) {
   const t = useTranslations('hem')
+  const { toast } = useToast()
+  const { canWrite } = useCanWrite()
+  const [undoing, setUndoing] = useState(false)
   const tKind = useTranslations('inbox_workspace')
   const tFolder = useTranslations('arkiv')
   // The door's name as Vägar in and Inkommande's rows give it (Gmail, Inkorgsadress, Peppol).
@@ -132,10 +144,37 @@ function GjortLine({ row }: { row: GjortRow }) {
         if (o.earlier === 'arkiv') return t('gjort_same_file_arkiv', { date })
         return t('gjort_same_file_inbox', { date })
       }
+      case 'linked':
+        if (o.role === 'copy') return o.number ? t('gjort_linked_copy', { number: o.number }) : t('gjort_linked_copy_plain')
+        return o.number ? t('gjort_linked_reminder', { number: o.number }) : t('gjort_linked_reminder_plain')
+      case 'handled':
+        return who ? t('gjort_handled_by', { who }) : t('gjort_handled')
       case 'decided':
         return ''
     }
   }
+
+  // Ångra on a link the inflow sorter made: the item goes back to Inkommande (POST /api/inkorg/items/:id/unlink).
+  const undoLink = async () => {
+    if (row.outcome.kind !== 'linked') return
+    const { inbox_item_id: itemId, supplier_invoice_id: supplierInvoiceId } = row.outcome
+    setUndoing(true)
+    try {
+      const res = await fetch(`/api/inkorg/items/${itemId}/unlink`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ supplier_invoice_id: supplierInvoiceId }),
+      })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      toast({ title: t('gjort_unlinked') })
+      onUndone()
+    } catch {
+      toast({ title: t('gjort_unlink_failed'), variant: 'destructive' })
+    } finally {
+      setUndoing(false)
+    }
+  }
+  const undoable = row.outcome.kind === 'linked' && canWrite
 
   const name =
     row.proposal ? proposalTitle(row.proposal) : (row.name ?? (row.kind === 'booking' ? t('gjort_unnamed_booking') : t('gjort_unnamed')))
@@ -157,6 +196,27 @@ function GjortLine({ row }: { row: GjortRow }) {
       )}
     </>
   )
+
+  if (undoable) {
+    // The row still opens what it became; Ångra sits on top of it at the end.
+    return (
+      <li className="relative flex items-center border-b-hairline">
+        {row.href ? (
+          <Link
+            href={row.href}
+            className="flex min-h-11 min-w-0 flex-1 items-center gap-3 px-2 py-2 transition-colors duration-150 hover:bg-secondary/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            {line}
+          </Link>
+        ) : (
+          <div className="flex min-h-11 min-w-0 flex-1 items-center gap-3 px-2 py-2">{line}</div>
+        )}
+        <Button variant="row" className="ml-1 shrink-0" loading={undoing} onClick={() => void undoLink()}>
+          {t('gjort_undo')}
+        </Button>
+      </li>
+    )
+  }
 
   return (
     <li className="border-b-hairline">

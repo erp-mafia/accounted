@@ -26,6 +26,8 @@ import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { listExpenseClaimsAwaitingPayout } from '@/lib/salary/expense-claim-payout-state'
 import { INBOX_ITEM_DOCUMENT_HOLD, isOpenInboxItem, whereInboxItemOpen, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import { BANK_ROW_PAIRING_LEVELS } from '@/lib/documents/inbox-bank-match'
+import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
+import { INBOX_ITEM_SORTED_PLACE, sortedOutOfInbox, type SortedItemFields } from '@/lib/intake/sorter'
 import { documentsHeldByOpenExpenseReports } from '@/lib/documents/expense-report-hold'
 import { filterTypeQuestions } from '@/lib/documents/type-questions'
 import {
@@ -302,6 +304,12 @@ export async function countUnbookedSkattekontoRows(
   return dated.count ?? 0
 }
 
+/** The columns the inbox count reads of an item; with the inflow sorter's decision where it is on. */
+const INBOX_COUNT_COLUMNS =
+  'id, status, source, document_id, resend_email_id, channel_context, kind_hint, extracted_data, routed_to_arkiv_at, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id'
+const INBOX_COUNT_SELECT = `${INBOX_COUNT_COLUMNS}, ${INBOX_ITEM_DOCUMENT_HOLD}`
+const INBOX_COUNT_SORTED_SELECT = `${INBOX_COUNT_COLUMNS}, ${INBOX_ITEM_SORTED_PLACE}, ${INBOX_ITEM_DOCUMENT_HOLD}`
+
 /**
  * The documents of the open inbox items (isOpenInboxItem, lib/documents/inbox-item-state.ts),
  * each counted once. A receipt that rides on its invoice (an invoice and its
@@ -316,15 +324,15 @@ export async function countInboxDocuments(
   companyId: string,
   options: { companionIds?: (rows: readonly Record<string, unknown>[]) => Promise<ReadonlySet<string>> } = {},
 ): Promise<number> {
-  const { data, error } = await whereInboxItemOpen(
-    supabase
-      .from('invoice_inbox_items')
-      .select(`id, status, source, document_id, resend_email_id, channel_context, kind_hint, extracted_data, routed_to_arkiv_at, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id, ${INBOX_ITEM_DOCUMENT_HOLD}`)
-      .eq('company_id', companyId)
-      .not('document_id', 'is', null),
-  ).limit(INBOX_SCAN_CAP)
+  // Where the inflow sorter is on, what it took out of the Inkorg's queues (a linked reminder, a task) is not counted.
+  const read = isInflowSorterEnabled(companyId)
+    ? supabase.from('invoice_inbox_items').select(INBOX_COUNT_SORTED_SELECT)
+    : supabase.from('invoice_inbox_items').select(INBOX_COUNT_SELECT)
+  const { data, error } = await whereInboxItemOpen(read.eq('company_id', companyId).not('document_id', 'is', null)).limit(INBOX_SCAN_CAP)
   if (error) return logAndZero('inbox_document', companyId, error)
-  const rows = ((data ?? []) as unknown as Array<DocumentHoldRow & { id: string; document_id: string }>).map(withDocumentHold).filter(isOpenInboxItem)
+  const rows = ((data ?? []) as unknown as Array<DocumentHoldRow & SortedItemFields & { id: string; document_id: string }>)
+    .map(withDocumentHold)
+    .filter((row) => isOpenInboxItem(row) && !sortedOutOfInbox(row))
 
   let companions: ReadonlySet<string> = new Set<string>()
   try {

@@ -14,6 +14,10 @@ const isAttGoraListEnabled = vi.fn()
 vi.mock('@/lib/env/att-gora-list-switch', () => ({
   isAttGoraListEnabled: (...args: unknown[]) => isAttGoraListEnabled(...args),
 }))
+const isInflowSorterEnabled = vi.fn()
+vi.mock('@/lib/env/inflow-sorter-switch', () => ({
+  isInflowSorterEnabled: (...args: unknown[]) => isInflowSorterEnabled(...args),
+}))
 const readGjortPage = vi.fn()
 vi.mock('@/lib/worklist/gjort', () => ({
   readGjortPage: (...args: unknown[]) => readGjortPage(...args),
@@ -27,6 +31,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase, error: null })
   isAttGoraListEnabled.mockReturnValue(true)
+  isInflowSorterEnabled.mockReturnValue(false)
   readGjortPage.mockResolvedValue({ rows: [], next_cursor: null })
 })
 
@@ -61,11 +66,18 @@ describe('GET /api/worklist/gjort', () => {
     expect(res.status).toBe(200)
     const { body } = await parseJsonResponse<{ data: { rows: unknown[]; next_cursor: string | null } }>(res)
     expect(body.data).toEqual({ rows: [row], next_cursor: 'next-1' })
-    expect(readGjortPage).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', { cursor: 'abc' })
+    expect(readGjortPage).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', { cursor: 'abc', sorter: false })
   })
 
   it('starts from the top without a cursor', async () => {
     await get()
-    expect(readGjortPage).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', { cursor: null })
+    expect(readGjortPage).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', { cursor: null, sorter: false })
+  })
+
+  it("reads the inflow sorter's links and handled letters where the company has it on", async () => {
+    isInflowSorterEnabled.mockReturnValue(true)
+    await get()
+    expect(isInflowSorterEnabled).toHaveBeenCalledWith('company-1')
+    expect(readGjortPage).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', { cursor: null, sorter: true })
   })
 })
