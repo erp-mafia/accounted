@@ -42,7 +42,6 @@ import {
   providerSupportsSie,
   fetchProviderSieFiles,
   classifySieFetchFailure,
-  type BokioSieExportsDeniedError,
   FiscalYearSelectionError,
   MAX_SELECTED_FISCAL_YEARS,
   type SieFetchFailure,
@@ -1369,8 +1368,10 @@ export const arcimMigrationExtension: Extension = {
               // closing the ledger, not a dead grant: the migration
               // orchestrator reads its company step the same way.
               if (err instanceof SieRequestLimitError) return sieRequestLimitResponse(err)
-              // All exports refused after the year list answered also proves it.
-              sieError = classifySieFetchFailure(err, { grantProven: mapped !== null || (err instanceof BokioApiError && (err as BokioSieExportsDeniedError).grantProven === true) })
+              // A Bokio 403 is the token's scopes or the plan, whether the year
+              // list or every export refused: /sie-data answers it the same
+              // way (bokioSiePermissionResponse), with or without a company card.
+              sieError = classifySieFetchFailure(err, { grantProven: mapped !== null || (err instanceof BokioApiError && err.statusCode === 403) })
               log.info(`SIE export failed (${sieError.code}):`, err instanceof Error ? err.message : String(err))
             }
           }

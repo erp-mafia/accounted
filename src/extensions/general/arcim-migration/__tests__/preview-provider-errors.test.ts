@@ -153,18 +153,21 @@ describe('GET /preview: Bokio SIE permissions', () => {
     expect(body.sieError).toMatchObject({ code: 'PROVIDER_RESOURCE_FORBIDDEN' })
   })
 
-  it('names the missing scope when every export was refused after the year list, even without a company card', async () => {
-    // The company card failed (503), so it proves nothing; the year list that
-    // answered on the same token does (BokioSieExportsDeniedError.grantProven).
+  it('names the missing scope for a Bokio 403 without a company card, as /sie-data does', async () => {
+    // The company card failed (503), so it proves nothing. A Bokio 403 is the
+    // token's scopes or the plan either way: on the year list itself, and
+    // when every export was refused after it (BokioSieExportsDeniedError).
     ;(fetchCompanyInfoDirect as Mock).mockRejectedValue(new BokioApiError('Unavailable', 503))
-    ;(fetchProviderSieFiles as Mock).mockRejectedValue(Object.assign(new BokioApiError('Forbidden', 403), { grantProven: true }))
-    const { status, body } = await parseJsonResponse<{ sieError: { code: string } | null }>(await previewHandler(previewRequest(), buildCtx()))
-    expect(status).toBe(200)
-    expect(body.sieError).toMatchObject({ code: 'PROVIDER_RESOURCE_FORBIDDEN' })
-    // Without that proof the same 403 stays an expired grant.
-    ;(fetchProviderSieFiles as Mock).mockRejectedValue(new BokioApiError('Forbidden', 403))
-    const again = await parseJsonResponse<{ sieError: { code: string } | null }>(await previewHandler(previewRequest(), buildCtx()))
-    expect(again.body.sieError).toMatchObject({ code: 'PROVIDER_AUTH_EXPIRED' })
+    for (const refusal of [new BokioApiError('Forbidden', 403), Object.assign(new BokioApiError('Forbidden', 403), { grantProven: true })]) {
+      ;(fetchProviderSieFiles as Mock).mockRejectedValue(refusal)
+      const { status, body } = await parseJsonResponse<{ sieError: { code: string } | null }>(await previewHandler(previewRequest(), buildCtx()))
+      expect(status).toBe(200)
+      expect(body.sieError).toMatchObject({ code: 'PROVIDER_RESOURCE_FORBIDDEN' })
+    }
+    // A 401 is still the expired grant.
+    ;(fetchProviderSieFiles as Mock).mockRejectedValue(new BokioApiError('Unauthorized', 401))
+    const expired = await parseJsonResponse<{ sieError: { code: string } | null }>(await previewHandler(previewRequest(), buildCtx()))
+    expect(expired.body.sieError).toMatchObject({ code: 'PROVIDER_AUTH_EXPIRED' })
   })
 
   it('keeps transient export failures soft', async () => {
