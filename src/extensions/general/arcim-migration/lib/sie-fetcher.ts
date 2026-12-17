@@ -333,7 +333,7 @@ export async function fetchProviderSieFiles(
   // A working year listing does not imply permission to download SIE.
   // Keep partial exports usable, but do not present an all-denied run as empty.
   if (deniedBokioExports.length > 0 && deniedBokioExports.length === toFetch.length) {
-    throw deniedBokioExports[0]
+    throw new BokioSieExportsDeniedError(deniedBokioExports[0])
   }
 
   files.sort((a, b) => a.fiscalYear - b.fiscalYear)
@@ -343,6 +343,20 @@ export async function fetchProviderSieFiles(
     return { files, availableYears, sourceYears, failedYears, omittedYears, ...(byteLimited ? { byteLimited } : { timeLimited }) }
   }
   return { files, availableYears, sourceYears, failedYears, omittedYears }
+}
+
+/**
+ * Bokio refused every selected export after its year listing answered on the
+ * same token: the grant is proven, so this is the scopes or the plan, not an
+ * expired connection. Still a BokioApiError (403) for the /sie-data answer.
+ */
+export class BokioSieExportsDeniedError extends BokioApiError {
+  /** Read by the preview's classification; a flag, so callers need no runtime import. */
+  readonly grantProven = true as const
+  constructor(first: BokioApiError) {
+    super(first.message, first.statusCode, first.body)
+    this.name = 'BokioSieExportsDeniedError'
+  }
 }
 
 interface SieFetcher {

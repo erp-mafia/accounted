@@ -192,10 +192,18 @@ describe('fetchProviderSieFiles', () => {
       try {
         await expect(fetchProviderSieFiles('bokio','token','company-1')).rejects.toBeInstanceOf(ExecutionBudgetExceeded)
         // The request's own budget runs out during the export: the preview cannot answer, so it does not stop softly.
-        await expect(withExecutionDeadline(Date.now()+60_000,'preview',async()=>{
-          download.mockImplementation(async()=>{await new Promise(resolve=>setTimeout(resolve,80));throw new ExecutionBudgetExceeded('provider-sie-export')})
-          return withExecutionDeadline(Date.now()+40,'route',()=>fetchProviderSieFiles('bokio','token','company-1',{stopAtByteLimit:true}))
-        })).rejects.toBeInstanceOf(ExecutionBudgetExceeded)
+        // The clock is moved past the request deadline inside the download, so the export
+        // starts with time left and its failure meets a spent request (no real timing).
+        const realNow=Date.now.bind(Date);let skew=0
+        const now=vi.spyOn(Date,'now').mockImplementation(()=>realNow()+skew)
+        let downloaded=false
+        try {
+          await expect(withExecutionDeadline(Date.now()+120_000,'preview',async()=>{
+            download.mockImplementation(async()=>{downloaded=true;skew=60_000;throw new ExecutionBudgetExceeded('provider-sie-export')})
+            return withExecutionDeadline(Date.now()+PREVIEW_ANSWER_RESERVE_MS+10_000,'route',()=>fetchProviderSieFiles('bokio','token','company-1',{stopAtByteLimit:true}))
+          })).rejects.toBeInstanceOf(ExecutionBudgetExceeded)
+          expect(downloaded).toBe(true)
+        } finally {now.mockRestore()}
       } finally {download.mockRestore()}
     })
     it('reads held years last in a run that fits, so the limit falls on them', async () => {
@@ -275,7 +283,7 @@ describe('fetchProviderSieFiles', () => {
         { match: '/fiscal-years?page=2', respond: () => yearsResponse(2) },
         { match: '/sie/', respond: () => new Response('Forbidden', { status: 403 }) },
       ])
-      await expect(fetchProviderSieFiles('bokio', 'token', 'company-1')).rejects.toMatchObject({ statusCode: 403 })
+      await expect(fetchProviderSieFiles('bokio', 'token', 'company-1')).rejects.toMatchObject({ statusCode: 403, grantProven: true, name: 'BokioSieExportsDeniedError' })
     })
 
     it('keeps successful years when another export is denied', async () => {

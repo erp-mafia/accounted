@@ -153,6 +153,20 @@ describe('GET /preview: Bokio SIE permissions', () => {
     expect(body.sieError).toMatchObject({ code: 'PROVIDER_RESOURCE_FORBIDDEN' })
   })
 
+  it('names the missing scope when every export was refused after the year list, even without a company card', async () => {
+    // The company card failed (503), so it proves nothing; the year list that
+    // answered on the same token does (BokioSieExportsDeniedError.grantProven).
+    ;(fetchCompanyInfoDirect as Mock).mockRejectedValue(new BokioApiError('Unavailable', 503))
+    ;(fetchProviderSieFiles as Mock).mockRejectedValue(Object.assign(new BokioApiError('Forbidden', 403), { grantProven: true }))
+    const { status, body } = await parseJsonResponse<{ sieError: { code: string } | null }>(await previewHandler(previewRequest(), buildCtx()))
+    expect(status).toBe(200)
+    expect(body.sieError).toMatchObject({ code: 'PROVIDER_RESOURCE_FORBIDDEN' })
+    // Without that proof the same 403 stays an expired grant.
+    ;(fetchProviderSieFiles as Mock).mockRejectedValue(new BokioApiError('Forbidden', 403))
+    const again = await parseJsonResponse<{ sieError: { code: string } | null }>(await previewHandler(previewRequest(), buildCtx()))
+    expect(again.body.sieError).toMatchObject({ code: 'PROVIDER_AUTH_EXPIRED' })
+  })
+
   it('keeps transient export failures soft', async () => {
     ;(fetchProviderSieFiles as Mock).mockRejectedValue(new BokioApiError('Unavailable', 503))
     expect((await previewHandler(previewRequest(), buildCtx())).status).toBe(200)
@@ -226,6 +240,13 @@ describe('GET /sie-data: Bokio SIE permissions', () => {
     ;(fetchProviderSieFiles as Mock).mockResolvedValue({ files: [], availableYears: [], sourceYears: [], omittedYears: [], failedYears: [] })
     ;({ body } = await parseJsonResponse<{ error: { code: string; message: string; message_en: string } }>(await handler(request(), buildCtx())))
     expect(body.error.message_en).toBe('The provider has no fiscal years.')
+    // Years outside the default window: the source is not empty, they must be picked.
+    ;(fetchProviderSieFiles as Mock).mockResolvedValue({ files: [], availableYears: [],
+      sourceYears: [{ year: 2020, fromDate: '2020-01-01', toDate: '2020-12-31', inDefaultSelection: false }], omittedYears: [], failedYears: [] })
+    ;({ body } = await parseJsonResponse<{ error: { code: string; message: string; message_en: string } }>(await handler(request(), buildCtx())))
+    expect(body.error.code).toBe('PROVIDER_SIE_NO_YEARS')
+    expect(body.error.message_en).toBe('No fiscal years are in the default selection. Pick the years to fetch in the list.')
+    expect(body.error.message).toBe('Inga räkenskapsår ingår i standardurvalet. Välj de år du vill hämta i listan.')
   })
 
   it('answers expired authentication when every selected export refused the token', async () => {
