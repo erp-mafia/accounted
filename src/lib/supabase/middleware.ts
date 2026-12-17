@@ -495,6 +495,14 @@ async function updateSessionInner(
     return supabaseResponse
   }
 
+  // The client connect link: a byrå's client opens /anslut/<token> to
+  // identify with BankID and connect the company (bank, Skatteverket, Kivra)
+  // without an account (the token is resolved server-side against
+  // client_connect_links). See app/anslut/[token]/page.tsx.
+  if (pathname.startsWith('/anslut/')) {
+    return supabaseResponse
+  }
+
   // The payment signing link: a firmatecknare opens /betala/<token> to sign a
   // basket of approved bank payments for a company without an account (the
   // token is resolved server-side against payment_signing_links). See

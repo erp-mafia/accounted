@@ -72,6 +72,7 @@ const ATTEST_LINK = 'token route of the attest mail\'s link (/attest/<token>): t
 const ATTEST_LIST_LINK = 'token route of the batched attest mail\'s list link (/attest/lista/<token>): the attester decides each invoice in person, authenticated by the link; the same decisions are POST /api/v1/.../supplier-invoices/:id/approve or /reject'
 const PAYMENT_SIGNING_LINK = 'token route of the payment signing link (/betala/<token>): the firmatecknare signs the payments in person with BankID, authenticated by the link, no machine door signs'
 const SIGNING_CEREMONY = 'BankID signing of a document: the signer signs in person, by the link (/signera/<token>) or as the member named; agents and API clients request, chase and read, no machine door signs'
+const CLIENT_LINK = 'token route of a byrå\'s client connect link (/anslut/<token>): the client\'s representative identifies with BankID and connects the company in person, authenticated by the link and the BankID sitting; no machine door identifies or consents'
 const BANKID_LINK = 'token route of a proposal\'s BankID link (/godkann/<token>): a person who may approve the proposal decides it in person with BankID; the agent stages it and reads the link (gnubok_confirm_supplier_payee, gnubok_request_payment_approval, gnubok_list_pending_operations), no machine door decides'
 const PREVIEW = 'preview/parse helper for an unsaved form or import wizard; the API takes structured input'
 const EXT_SYNC = 'webshop/payment integration sync is cron-driven; "Synka nu" has no door of its own (gnubok_backfill_feed refetches from a named day, which moves the cursor)'
@@ -174,6 +175,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/clients/take-in': uiOnly('a byrå asks the owner of an existing company to move it into the client list; the owner answers in the app'),
   'POST /api/clients/:companyId/access': uiOnly("a byrå chooses who pays for a client's full access: its own card through Stripe Checkout, or a mail asking the client to pay"),
   'DELETE /api/clients/:companyId/access': uiOnly("a byrå stops paying for a client's full access on its own subscription"),
+  'POST /api/clients/:companyId/connect-link': gap('P2', "a byrå sends a client the connect link (BankID, bank, Skatteverket, Kivra); a byrå's own portal or agent cannot send it yet"),
   'POST /api/clients/:companyId/kyc': uiOnly("a byrå person's own kundkännedom of a client under the anti-money-laundering act (risk profile, PEP answer), recorded as theirs; an agent or API key never makes that assessment"),
   'POST /api/clients/billing/portal': uiOnly("opens Stripe's card change for the byrå's own subscription, a browser redirect"),
 
@@ -803,6 +805,16 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/koppla/:token/connections/:id': uiOnly(SIGNATORY_LINK),
   'POST /api/koppla/:token/verification/start': uiOnly(SIGNATORY_LINK),
 
+  // ── The client connect link (lib/clients/connect-link): token routes a byrå's client reaches without a login ──
+  'POST /api/anslut/:token/identify/start': uiOnly(CLIENT_LINK),
+  'POST /api/anslut/:token/identify/poll': uiOnly(CLIENT_LINK),
+  'POST /api/anslut/:token/answer': uiOnly(CLIENT_LINK),
+  'POST /api/anslut/:token/bank': uiOnly(CLIENT_LINK),
+  'POST /api/anslut/:token/skatteverket': uiOnly(CLIENT_LINK),
+  'POST /api/anslut/:token/skatteverket/check': uiOnly(CLIENT_LINK),
+  'POST /api/anslut/:token/kivra': uiOnly(CLIENT_LINK),
+  'POST /api/anslut/:token/kivra/check': uiOnly(CLIENT_LINK),
+
   // ── Expenses, mileage, webshop ─────────────────────────────────────
   'POST /api/expense-claims': covered([`POST ${V}/expense-claims`, 'gnubok_create_expense_claim']),
   'DELETE /api/expense-claims/:id': covered([`DELETE ${V}/expense-claims/:id`, 'gnubok_delete_expense_claim']),
@@ -1419,5 +1431,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 174 -> 176: handing supplier invoices over to a connected payment provider
  * and taking one back (POST .../payment-feeds/supplier-invoices and
  * .../take-back), new and dashboard first as the rest of payment feeds.
+ * 176 -> 177: a byrå sends a client the connect link
+ * (POST /api/clients/:companyId/connect-link), dashboard first; the v1 and
+ * MCP door for a byrå's own portal or agent follows.
  */
-export const GAP_CEILING = 176
+export const GAP_CEILING = 177

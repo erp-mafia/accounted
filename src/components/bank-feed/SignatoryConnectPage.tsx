@@ -26,6 +26,7 @@ import { parseBankConnectReturn, stripBankConnectReturn } from './return-link'
 import { createSignatoryBackend, recallSignatoryPersonalNumber } from './signatory-client'
 import { replacedAccountContext } from './connection-kind'
 import { useBankConnectController } from './use-bank-connect-controller'
+import { clientLinkReturnPath, forgetClientLinkReturn } from '@/components/client-link/return-to-link'
 import type { BankConnectSession } from './use-bank-connect-flow'
 
 export interface SignatoryConnectPageProps {
@@ -194,15 +195,7 @@ function SignatoryFlow({
   }
 
   if (outcome !== 'open') {
-    return (
-      <StandaloneOutcome
-        className="border-t-hairline pt-4"
-        mark={outcome === 'finished' ? <StatusGlyph tone="ok" size={16} /> : undefined}
-        title={t(outcome === 'finished' ? 'finished_title' : 'cancelled_title')}
-      >
-        {t(outcome === 'finished' ? 'finished_body' : 'cancelled_body')}
-      </StandaloneOutcome>
-    )
+    return <SignatoryOutcome outcome={outcome} />
   }
 
   const position = flowPosition(state)
@@ -263,5 +256,31 @@ function SignatoryFlow({
         onConfirm={cancel}
       />
     </>
+  )
+}
+
+/**
+ * The end of the flow. Opened from a client connect link (/anslut), the
+ * person goes back to it: at once after a finished connection, with a button
+ * after a cancel, so the link's next step follows without a mail in between.
+ */
+function SignatoryOutcome({ outcome }: { outcome: 'finished' | 'cancelled' }) {
+  const t = useTranslations('koppla')
+  const [returnPath] = useState<string | null>(() => (typeof window === 'undefined' ? null : clientLinkReturnPath()))
+  useEffect(() => {
+    if (outcome !== 'finished' || !returnPath) return
+    forgetClientLinkReturn()
+    const timer = setTimeout(() => window.location.assign(returnPath), 1200)
+    return () => clearTimeout(timer)
+  }, [outcome, returnPath])
+  return (
+    <div className="space-y-4 border-t-hairline pt-4">
+      <StandaloneOutcome mark={outcome === 'finished' ? <StatusGlyph tone="ok" size={16} /> : undefined} title={t(outcome === 'finished' ? 'finished_title' : 'cancelled_title')}>
+        {returnPath && outcome === 'finished' ? null : t(outcome === 'finished' ? 'finished_body' : 'cancelled_body')}
+      </StandaloneOutcome>
+      {returnPath && (
+        <Button onClick={() => window.location.assign(returnPath)}>{t(outcome === 'finished' ? 'continue_to_link' : 'back_to_link')}</Button>
+      )}
+    </div>
   )
 }

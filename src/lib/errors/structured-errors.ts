@@ -17381,6 +17381,36 @@ const COMMITMENTS: Record<string, StructuredErrorEntry> = {
 // ─────────────────────────────────────────────────────────────────
 
 const SIGNING: Record<string, StructuredErrorEntry> = {
+  // The client connect link (/anslut/<token>): a call that needs the
+  // person's BankID sitting made without it (another browser, or the sitting
+  // ended), a step only a firmatecknare may take, and a step that cannot be
+  // offered for the company here.
+  CLIENT_LINK_IDENTIFY_FIRST: {
+    httpStatus: 401,
+    message_sv: 'Legitimera dig med BankID först. Öppna länken igen och börja om.',
+    message_en: 'Identify with BankID first. Open the link again and start over.',
+  },
+  CLIENT_LINK_NOT_SIGNATORY: {
+    httpStatus: 403,
+    message_sv: 'Det här steget görs av någon som tecknar firman. Skicka länken vidare till den personen.',
+    message_en: 'This step is taken by someone who signs for the company. Pass the link on to that person.',
+  },
+  CLIENT_LINK_STEP_UNAVAILABLE: {
+    httpStatus: 409,
+    message_sv: 'Det här steget går inte att göra från länken just nu. Den som skickade länken kan hjälpa till.',
+    message_en: 'This step cannot be taken from the link right now. The person who sent the link can help.',
+  },
+  CLIENT_LINK_BANKID_UNAVAILABLE: {
+    httpStatus: 503,
+    message_sv: 'BankID svarar inte just nu. Försök igen om en stund.',
+    message_en: 'BankID is not answering right now. Try again in a while.',
+    retryable: true,
+  },
+  CLIENT_LINK_NOTHING_TO_ASK: {
+    httpStatus: 409,
+    message_sv: 'Allt är redan kopplat för det här företaget. Det finns inget att skicka.',
+    message_en: 'Everything is already connected for this company. There is nothing to send.',
+  },
   SIGNING_UNAVAILABLE: {
     httpStatus: 403,
     message_sv: 'Signering med BankID är inte tillgänglig här.',

@@ -16,6 +16,7 @@ import {
   KYC_IDENTITY_METHODS,
   KYC_RISK_LEVELS,
   KYC_TEXT_MAX_LENGTH,
+  type ClientKycAnswer,
   type ClientKycView,
   type KycBeneficialOwners,
   type KycIdentityMethod,
@@ -99,6 +100,16 @@ const EMPTY_FORM: KycForm = {
   identity_note: '',
 }
 
+/**
+ * A new assessment starts from what the client told on its connect link: the
+ * PEP answer, and BankID as the way identity was checked. The byrå still sets
+ * the risk, the purpose and what it did about a yes.
+ */
+function prefilledForm(answer: ClientKycAnswer | null): KycForm {
+  if (!answer) return EMPTY_FORM
+  return { ...EMPTY_FORM, pep: answer.pep === true ? 'yes' : answer.pep === false ? 'no' : '', identity_methods: ['bankid'] }
+}
+
 /** Every question the act asks has an answer; the server holds the same rule (lib/clients/kyc.ts). */
 function formComplete(form: KycForm): boolean {
   return (
@@ -150,6 +161,7 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote }:
       const body = (await res.json().catch(() => ({}))) as { data?: ClientKycView }
       if (!res.ok || !body.data) throw new Error(`kyc read ${res.status}`)
       setLoad({ state: 'ready', view: body.data })
+      setForm(prefilledForm(body.data.client_answer ?? null))
       setEditing(body.data.records.length === 0 && body.data.can_write)
     } catch {
       setLoad({ state: 'failed' })
@@ -217,6 +229,7 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote }:
           )}
           {load.state === 'failed' && companyId && <LoadError title={t('kyc_load_failed')} onRetry={() => void fetchView(companyId)} />}
           {view && !editing && !current && <EmptyState title={t('kyc_none')} description={t('kyc_read_only')} />}
+          {view?.client_answer && <ClientAnswerLine answer={view.client_answer} />}
           {view && editing && <KycFormFields form={form} onChange={setForm} owners={view.beneficial_owners} disabled={saving} />}
           {view && !editing && current && (
             <>
@@ -266,7 +279,14 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote }:
                 </Button>
               </>
             ) : view.can_write ? (
-              <Button onClick={() => setEditing(true)}>{t('kyc_new')}</Button>
+              <Button
+                onClick={() => {
+                  setForm(prefilledForm(view.client_answer ?? null))
+                  setEditing(true)
+                }}
+              >
+                {t('kyc_new')}
+              </Button>
             ) : (
               <DialogConsequence>{readOnlyNote ?? t('kyc_read_only')}</DialogConsequence>
             )}
@@ -290,6 +310,23 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 }
 
 /** The company's beneficial owners as the assessment holds them, or that it had none. */
+/** What the client told on its connect link, above the record: input to the byrå's own assessment. */
+function ClientAnswerLine({ answer }: { answer: ClientKycAnswer }) {
+  const t = useTranslations('clients')
+  const pep =
+    answer.pep === true
+      ? t('kyc_client_answer_pep_yes', { note: answer.pep_note ?? '' })
+      : answer.pep === false
+        ? t('kyc_client_answer_pep_no')
+        : t('kyc_client_answer_pep_none')
+  return (
+    <p className="rounded-lg bg-secondary/50 px-3 py-2 text-[13px] text-foreground" data-ph-mask="">
+      {t('kyc_client_answer', { name: answer.name, date: formatDate(answer.identified_on) })}
+      {answer.signatory ? ` ${t('kyc_client_answer_signatory')}` : ''} {pep}
+    </p>
+  )
+}
+
 function OwnersLine({ owners, missing }: { owners: KycBeneficialOwners | null; missing: string }) {
   const t = useTranslations('clients')
   if (!owners) return <>{missing}</>

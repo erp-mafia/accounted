@@ -27,6 +27,7 @@ export const SCHEDULED_JOBS: readonly ScheduledJob[] = [
   { path: '/api/extensions/tic/budget/cron', schedule: '20 6 * * *', maxDurationSeconds: 300 },
   { path: '/api/bank/open-payments/sync/cron', schedule: '*/10 * * * *', maxDurationSeconds: 300 },
   { path: '/api/bank/open-payments/switch-reminders/cron', schedule: '30 6 * * *', maxDurationSeconds: 300 },
+  { path: '/api/clients/connect-link/reminders/cron', schedule: '15 * * * *', maxDurationSeconds: 300 },
   { path: '/api/bank/open-payments/unended-consents/cron', schedule: '5 4 * * *', maxDurationSeconds: 300 },
   { path: '/api/extensions/stripe/transactions/cron', schedule: '30 3 * * *', maxDurationSeconds: 300 },
   { path: '/api/extensions/woocommerce/orders/cron', schedule: '45 3 * * *', maxDurationSeconds: 300 },

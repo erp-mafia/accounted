@@ -61,6 +61,10 @@
       "schedule": "30 6 * * *"
     },
     {
+      "path": "/api/clients/connect-link/reminders/cron",
+      "schedule": "15 * * * *"
+    },
+    {
       "path": "/api/bank/open-payments/unended-consents/cron",
       "schedule": "5 4 * * *"
     },
