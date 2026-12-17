@@ -94,6 +94,7 @@ describe('bookInvoiceDeferred', () => {
 
     it('is not booked when that cannot be read', async () => {
       enqueue({ error: { message: 'canceling statement due to statement timeout' } })
+      enqueue({ error: { message: 'canceling statement due to statement timeout' } })
       expect(await book(selfBilled())).toEqual({ ok: false, kind: 'code', errorCode: 'INVOICE_BOOK_FAILED' })
       expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
     })

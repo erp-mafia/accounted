@@ -169,8 +169,6 @@ export type RegisterExpenseClaimResult =
         | 'CLAIM_INSERT_FAILED'
         | 'COMPANY_NOT_FOUND'
         | 'LINK_WRITE_FAILED'
-        /** The booking failed and the books could not be asked whether it was posted: the claim is kept. */
-        | 'KEPT_UNREAD'
         | 'INBOX_ITEM_NOT_FOUND'
         | 'INBOX_ITEM_BOOKED'
         | 'INBOX_ITEM_PAIR_BOOKED'
@@ -178,6 +176,8 @@ export type RegisterExpenseClaimResult =
     }
   /** The claim and its verifikat stand, but their underlag was not settled on them. */
   | { ok: false; code: 'INBOX_ITEM_NOT_SETTLED'; claim: ExpenseClaimRow; detail?: string }
+  /** The booking failed and the books could not be asked whether it was posted: the claim is kept. */
+  | { ok: false; code: 'KEPT_UNREAD'; claimId: string; detail?: string }
 
 export type RegisterExpenseClaimFailure = Extract<RegisterExpenseClaimResult, { ok: false }>
 
@@ -635,7 +635,7 @@ export async function registerExpenseClaim(
         claim_id: claim.id,
         booking_error: err instanceof Error ? err.message : String(err),
       })
-      return { ok: false, code: 'KEPT_UNREAD', detail: `claim ${claim.id}: ${err instanceof Error ? err.message : String(err)}` }
+      return { ok: false, code: 'KEPT_UNREAD', claimId: claim.id as string, detail: `claim ${claim.id}: ${err instanceof Error ? err.message : String(err)}` }
     }
     if (!journalEntryId) {
       await removeUnpostedClaim()

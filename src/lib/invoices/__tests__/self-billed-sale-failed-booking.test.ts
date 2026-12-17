@@ -45,12 +45,24 @@ describe('a self-billed sale whose booking threw', () => {
     expect(db.findCalls('invoices', 'delete')).toHaveLength(1)
   })
 
-  it('with the verifikat posted: the invoice stays and names it', async () => {
+  // The engine answers null when its read after the posting fails, as it does when no fiscal year takes the date.
+  it.each([
+    ['threw', () => createEntry.mockRejectedValue(new Error('fetch failed'))],
+    ['answered no verifikat', () => createEntry.mockResolvedValue(null)],
+  ])('with the verifikat posted although the booking %s: the invoice stays and names it', async (_how, booking) => {
+    booking()
     db.setTable('journal_entries', { data: { id: 'je-posted', status: 'posted' } })
     expect(await register()).toMatchObject({ ok: true, journalEntryId: 'je-posted' })
     expect(db.findCalls('invoices', 'delete')).toHaveLength(0)
     expect(db.payloads('invoices', 'update')).toContainEqual({ journal_entry_id: 'je-posted' })
     expect(db.findCalls('journal_entries', 'eq')).toEqual(expect.arrayContaining([['source_type', 'invoice_created'], ['source_id', 'inv-1']]))
+  })
+
+  it('with no fiscal year for the date and nothing in the books: the invoice goes', async () => {
+    createEntry.mockResolvedValue(null)
+    db.setTable('journal_entries', { data: null })
+    expect(await register()).toEqual({ ok: false, failure: { code: 'no_fiscal_period' } })
+    expect(db.findCalls('invoices', 'delete')).toHaveLength(1)
   })
 
   it('with books that cannot be read: the invoice stays, and the answer says it was saved', async () => {

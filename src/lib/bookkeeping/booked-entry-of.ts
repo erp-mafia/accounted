@@ -13,7 +13,8 @@ import { dbError } from '@/lib/errors/db-error'
 /**
  * The newest verifikat booked from the row, posted or reversed; null when none
  * is in the books (a draft, or one the engine cancelled, never was). Throws
- * when the books could not be read: that is not "none".
+ * when the books could not be read: that is not "none". Asked once more
+ * first, since the failure it is asked after is often over a moment later.
  */
 export async function bookedEntryOf(
   supabase: SupabaseClient,
@@ -21,16 +22,19 @@ export async function bookedEntryOf(
   sourceType: 'expense_claim' | 'invoice_created',
   sourceId: string,
 ): Promise<{ id: string; status: 'posted' | 'reversed' } | null> {
-  const { data, error } = await supabase
-    .from('journal_entries')
-    .select('id, status')
-    .eq('company_id', companyId)
-    .eq('source_type', sourceType)
-    .eq('source_id', sourceId)
-    .in('status', ['posted', 'reversed'])
-    .order('committed_at', { ascending: false })
-    .limit(1)
-    .maybeSingle()
+  const ask = () =>
+    supabase
+      .from('journal_entries')
+      .select('id, status')
+      .eq('company_id', companyId)
+      .eq('source_type', sourceType)
+      .eq('source_id', sourceId)
+      .in('status', ['posted', 'reversed'])
+      .order('committed_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+  let { data, error } = await ask()
+  if (error) ({ data, error } = await ask())
   if (error) throw dbError(error)
   return (data as { id: string; status: 'posted' | 'reversed' } | null) ?? null
 }

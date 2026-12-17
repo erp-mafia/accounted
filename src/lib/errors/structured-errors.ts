@@ -2317,12 +2317,13 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Beloppet i SEK eller bokföringsmetoden stämmer inte längre med förslaget. Lägg fram självfakturan på nytt för granskning.',
     message_en: 'The SEK amount or accounting method no longer matches the proposal. Stage the self-billed invoice again for review.',
   },
+  // 409, not a server error: a client that tries again would register a second one.
   SELF_BILLED_INVOICE_KEPT_UNREAD: {
-    httpStatus: 500,
+    httpStatus: 409,
     message_sv:
-      'Självfakturan sparades, men det gick inte att läsa om den hann bokföras. Registrera den inte en gång till. Öppna den under Fakturor och välj Bokför: om den hann bokföras kopplas verifikationen till fakturan, annars bokförs den.',
+      'Självfakturan sparades, men det gick inte att läsa om den hann bokföras. Registrera den inte en gång till. Öppna den under Fakturor och välj Bokför innan betalningen bokförs: om den hann bokföras kopplas verifikationen till fakturan, annars bokförs den.',
     message_en:
-      'The self-billed invoice was saved, but whether its verifikat was posted could not be read. Do not register a second one: book it (details.invoice_id), which links a verifikat that stands instead of posting another.',
+      'The self-billed invoice was saved, but whether its verifikat was posted could not be read. Do not register a second one: book it (details.invoice_id) before its payment is booked, which links a verifikat that stands instead of posting another.',
   },
   SELF_BILLED_INVOICE_FX_RATE_UNAVAILABLE: {
     httpStatus: 502,
@@ -2819,12 +2820,13 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Utlägget bokfördes men kunde inte kopplas till sin verifikation. Kontakta supporten innan du försöker igen.',
     message_en: 'The expense claim was booked but could not be linked to its voucher. Contact support before retrying.',
   },
+  // 409, not a server error: a client that tries again would register a second one.
   EXPENSE_CLAIM_KEPT_UNREAD: {
-    httpStatus: 500,
+    httpStatus: 409,
     message_sv:
       'Utlägget sparades, men det gick inte att läsa om det hann bokföras. Registrera det inte en gång till. Ta bort utlägget under Utlägg och registrera det sedan på nytt: om det hann bokföras återförs verifikationen när du tar bort det.',
     message_en:
-      'The expense claim was saved, but whether its verifikat was posted could not be read. Do not register a second one: delete this claim, which reverses a verifikat that was posted, and register it again.',
+      'The expense claim was saved, but whether its verifikat was posted could not be read. Do not register a second one: delete this claim (details.expense_claim_id), which reverses a verifikat that was posted, and register it again.',
   },
   EXPENSE_CLAIM_ALREADY_PAID: {
     httpStatus: 409,

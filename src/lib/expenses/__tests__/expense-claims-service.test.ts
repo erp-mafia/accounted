@@ -851,9 +851,11 @@ describe('registerExpenseClaim', () => {
     })
 
     it('and the books cannot be read: the claim is kept, and the answer is not a plain failure', async () => {
+      // Asked once more before it gives up.
+      enqueue({ error: { message: 'canceling statement due to statement timeout', code: '57014' } })
       enqueue({ error: { message: 'canceling statement due to statement timeout', code: '57014' } })
 
-      expect(await register()).toMatchObject({ ok: false, code: 'KEPT_UNREAD' })
+      expect(await register()).toMatchObject({ ok: false, code: 'KEPT_UNREAD', claimId: 'claim-1' })
       expect(findCall('expense_claims', 'delete')).toBeFalsy()
     })
   })

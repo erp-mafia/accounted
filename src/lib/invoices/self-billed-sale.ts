@@ -360,6 +360,7 @@ export async function createSelfBilledSaleInvoice(
       })
       return { ok: false, failure: { code: 'insert_failed', stage: 'refetch_before_booking' } }
     }
+    let bookingError: unknown = null
     try {
       const journalEntry = await createInvoiceJournalEntry(
         supabase,
@@ -378,31 +379,32 @@ export async function createSelfBilledSaleInvoice(
       )
       journalEntryId = journalEntry?.id ?? null
     } catch (err) {
-      // The engine can throw after the verifikat was posted, so the books are
-      // asked before the invoice goes. Posted, the registration goes on with it.
+      bookingError = err
+    }
+    if (!journalEntryId) {
+      // No verifikat answered: the booking threw, no fiscal year takes the
+      // date, or the engine posted and its read after that failed. The books
+      // are asked before the invoice goes. Posted, the registration goes on with it.
       try {
         journalEntryId = (await bookedEntryOf(supabase, companyId, 'invoice_created', invoice.id as string))?.id ?? null
       } catch (lookupError) {
         log.error('self-billed invoice kept: whether its verifikat was posted could not be read', lookupError as Error, {
           invoiceId: invoice.id,
-          bookingError: err instanceof Error ? err.message : String(err),
+          bookingError: bookingError instanceof Error ? bookingError.message : null,
         })
         return { ok: false, failure: { code: 'kept_unread', invoiceId: invoice.id as string } }
       }
       if (!journalEntryId) {
         await supabase.from('invoices').delete().eq('id', invoice.id)
-        log.error('failed to book self-billed invoice; rolled back', err as Error, { invoiceId: invoice.id })
-        throw err
+        if (!bookingError) return { ok: false, failure: { code: 'no_fiscal_period' } }
+        log.error('failed to book self-billed invoice; rolled back', bookingError as Error, { invoiceId: invoice.id })
+        throw bookingError
       }
-      log.warn('self-billed invoice booked although its booking threw', {
+      log.warn('self-billed invoice booked although its booking did not answer with the verifikat', {
         invoiceId: invoice.id,
         journalEntryId,
-        error: err instanceof Error ? err.message : String(err),
+        error: bookingError instanceof Error ? bookingError.message : null,
       })
-    }
-    if (!journalEntryId) {
-      await supabase.from('invoices').delete().eq('id', invoice.id)
-      return { ok: false, failure: { code: 'no_fiscal_period' } }
     }
 
     try {

@@ -2151,6 +2151,8 @@ function selfBilledInvoiceRefusal(failure: SelfBilledSaleFailure): ExecutorResul
     errorCode: code,
     status: entry?.httpStatus ?? 400,
     returnToPending: failure.code === 'fx_rate_unavailable',
+    // The invoice was saved: the operation says so, and which one.
+    ...(failure.code === 'kept_unread' ? { partialPostedIds: { invoice_id: failure.invoiceId } } : {}),
   }
 }
 
