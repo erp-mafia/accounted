@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { FOLDER_ORDER, folderFor, folderHref, folderQuery, foldersFromCounts, isFolderKey } from '../folders'
+import { FOLDER_ORDER, byAddedDay, folderFor, folderHref, folderQuery, foldersFromCounts, isFolderKey } from '../folders'
 import { DOC_TYPES } from '@/lib/documents/classify/taxonomy'
 
 describe('folderFor', () => {
@@ -76,3 +76,36 @@ describe('foldersFromCounts', () => {
   })
 })
 
+
+describe('byAddedDay', () => {
+  const row = (id: string, created_at: string) => ({ id, created_at })
+
+  it('groups a folder, newest added first, under the Swedish day each was added', () => {
+    const days = byAddedDay([
+      row('a', '2026-12-17T08:15:00Z'),
+      // 23:30 UTC on the 16th is 00:30 on the 17th in Stockholm.
+      row('b', '2026-12-16T23:30:00Z'),
+      row('c', '2026-12-16T22:59:00Z'),
+      row('d', '2026-12-14T10:00:00+00:00'),
+    ])
+    expect(days.map((d) => [d.day, d.rows.map((r) => r.id)])).toEqual([
+      ['2026-12-17', ['a', 'b']],
+      ['2026-12-16', ['c']],
+      ['2026-12-14', ['d']],
+    ])
+  })
+
+  it('keeps a day that runs on into the next page under one heading', () => {
+    const first = [row('a', '2026-12-17T09:00:00Z'), row('b', '2026-12-16T15:00:00Z')]
+    const next = [row('c', '2026-12-16T11:00:00Z'), row('d', '2026-12-15T11:00:00Z')]
+    expect(byAddedDay([...first, ...next]).map((d) => [d.day, d.rows.map((r) => r.id)])).toEqual([
+      ['2026-12-17', ['a']],
+      ['2026-12-16', ['b', 'c']],
+      ['2026-12-15', ['d']],
+    ])
+  })
+
+  it('has no days for no rows', () => {
+    expect(byAddedDay([])).toEqual([])
+  })
+})

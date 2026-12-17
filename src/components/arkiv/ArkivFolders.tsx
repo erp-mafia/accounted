@@ -29,16 +29,18 @@ import { Folder, FOLDER_TILE_CLASS } from '@/components/skills/Folder'
 import type { ArkivDocumentRow } from '@/app/api/arkiv/documents/route'
 import type { ArkivFoldersResponse } from '@/app/api/arkiv/documents/folders/route'
 import { DOC_TYPES } from '@/lib/documents/classify/taxonomy'
-import { folderHref, type FolderCount, type FolderKey } from '@/lib/arkiv/folders'
+import { byAddedDay, folderHref, type FolderCount, type FolderKey } from '@/lib/arkiv/folders'
 import { formatCurrency, formatDate } from '@/lib/utils'
-import { stockholmYearMonth } from '@/lib/dates/iso'
+import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
+import { useDayHeading } from '@/components/dashboard/DoneDays'
 
 /**
  * The archive as a desktop of folders: one folder per kind of document, its
  * mark on the flap, its name and how many documents it holds under it. The
  * folder opens a little under the pointer (skills/Folder, the app's folder).
  * Choosing one opens it in place, at its own address (`?folder=`), so the
- * back button closes it: the folder stands open over its documents, each the
+ * back button closes it: the folder stands open over its documents, newest
+ * added first under the day each was added (Gjort's day headings), each the
  * same one line: date, title with its file, counterparty, amount, what it is
  * tied to.
  *
@@ -50,6 +52,8 @@ const PAGE = 25
 /** The app's folder colour, as the knowledge folders have it. */
 const FOLDER_HUE = 34
 const DESKTOP_CLASS = 'grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2'
+/** The day a folder's documents were added, as Gjort heads its days: a 12px label over a hairline. */
+const DAY_BAND_CLASS = 'border-b-hairline px-2 pb-1.5 pt-4 text-left align-bottom text-xs font-medium text-muted-foreground'
 
 // Myndigheter is a stamp, not a bank; a receipt is a purchase already paid, so a bag, not a till slip (2026-09-24).
 const ICONS: Record<FolderKey, AppIcon> = {
@@ -88,6 +92,8 @@ interface FolderPage {
   next: number | null
   loading: boolean
   failed: boolean
+  /** Today in Stockholm, fixed when the rows landed, so the day headings do not move under a reader. */
+  today: string
 }
 
 /**
@@ -172,16 +178,17 @@ export function ArkivFolders({
   const loadPage = useCallback(
     async (key: FolderKey, offset: number) => {
       const slot = `${year}:${key}`
-      setPages((m) => ({ ...m, [slot]: { rows: m[slot]?.rows ?? [], next: m[slot]?.next ?? null, loading: true, failed: false } }))
+      const today = todayIsoStockholm()
+      setPages((m) => ({ ...m, [slot]: { rows: m[slot]?.rows ?? [], next: m[slot]?.next ?? null, loading: true, failed: false, today: m[slot]?.today ?? today } }))
       const params = new URLSearchParams({ folder: key, offset: String(offset), limit: String(PAGE) })
       if (year !== 'all') params.set('year', year)
       try {
         const res = await fetch(`/api/arkiv/documents?${params.toString()}`)
         if (!res.ok) throw new Error(String(res.status))
         const { data, next_offset } = (await res.json()) as { data: ArkivDocumentRow[]; next_offset: number | null }
-        setPages((m) => ({ ...m, [slot]: { rows: offset === 0 ? data : [...(m[slot]?.rows ?? []), ...data], next: next_offset, loading: false, failed: false } }))
+        setPages((m) => ({ ...m, [slot]: { rows: offset === 0 ? data : [...(m[slot]?.rows ?? []), ...data], next: next_offset, loading: false, failed: false, today } }))
       } catch {
-        setPages((m) => ({ ...m, [slot]: { rows: m[slot]?.rows ?? [], next: m[slot]?.next ?? null, loading: false, failed: true } }))
+        setPages((m) => ({ ...m, [slot]: { rows: m[slot]?.rows ?? [], next: m[slot]?.next ?? null, loading: false, failed: true, today: m[slot]?.today ?? today } }))
       }
     },
     [year],
@@ -284,6 +291,7 @@ function OpenFolder({
   const router = useRouter()
   const Icon = ICONS[folderKey]
   const rows = page?.rows ?? []
+  const dayHeading = useDayHeading(page?.today ?? '')
   // Whether there are more rows is the page's own answer (page.next). The count only says how many the next
   // page brings, and it can be missing or behind: that page is then called a full one.
   const left = folder ? folder.count - rows.length : 0
@@ -325,26 +333,34 @@ function OpenFolder({
           // max-w-0) and truncates only where the next filled column
           // starts; a column no row fills shrinks to its padding.
           <table className="w-full min-w-[46rem] border-collapse text-[13px]">
-            <tbody className="stagger-enter">
-              {rows.map((row) => (
-                <tr key={row.document_id} className="cursor-pointer hover:bg-secondary/35" onClick={() => router.push(row.href)}>
-                  <td className={`${TD_CLASS} whitespace-nowrap tabular-nums text-muted-foreground`}>{row.document_date ?? formatDate(row.created_at)}</td>
-                  <td className={`${TD_CLASS} w-full max-w-0`} title={fileMeta(row)}>
-                    <span className="block truncate">
-                      <Link href={row.href} className={`${QUIET_LINK_CLASS} text-[13px] text-foreground`}>
-                        {row.title}
-                      </Link>
-                      <span className="ml-2 text-xs text-muted-foreground">{fileMeta(row)}</span>
-                    </span>
-                  </td>
-                  <td className={`${TD_CLASS} text-muted-foreground`} title={row.counterparty ?? undefined}>
-                    {row.counterparty ? <span className="block max-w-[200px] truncate">{row.counterparty}</span> : null}
-                  </td>
-                  <td className={`${TD_CLASS} whitespace-nowrap text-right tabular-nums`}>{amountLabel(row)}</td>
-                  <td className={`${TD_CLASS} whitespace-nowrap text-muted-foreground`}>{linked(row)}</td>
+            {/* Under the day each was added, newest first; every row keeps the document's own date. */}
+            {byAddedDay(rows).map(({ day, rows: dayRows }) => (
+              <tbody key={day} className="stagger-enter" aria-labelledby={`arkiv-added-${day}`}>
+                <tr>
+                  <th id={`arkiv-added-${day}`} scope="rowgroup" colSpan={5} className={DAY_BAND_CLASS}>
+                    {dayHeading(day)}
+                  </th>
                 </tr>
-              ))}
-            </tbody>
+                {dayRows.map((row) => (
+                  <tr key={row.document_id} className="cursor-pointer hover:bg-secondary/35" onClick={() => router.push(row.href)}>
+                    <td className={`${TD_CLASS} whitespace-nowrap tabular-nums text-muted-foreground`}>{row.document_date ?? formatDate(row.created_at)}</td>
+                    <td className={`${TD_CLASS} w-full max-w-0`} title={fileMeta(row)}>
+                      <span className="block truncate">
+                        <Link href={row.href} className={`${QUIET_LINK_CLASS} text-[13px] text-foreground`}>
+                          {row.title}
+                        </Link>
+                        <span className="ml-2 text-xs text-muted-foreground">{fileMeta(row)}</span>
+                      </span>
+                    </td>
+                    <td className={`${TD_CLASS} text-muted-foreground`} title={row.counterparty ?? undefined}>
+                      {row.counterparty ? <span className="block max-w-[200px] truncate">{row.counterparty}</span> : null}
+                    </td>
+                    <td className={`${TD_CLASS} whitespace-nowrap text-right tabular-nums`}>{amountLabel(row)}</td>
+                    <td className={`${TD_CLASS} whitespace-nowrap text-muted-foreground`}>{linked(row)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            ))}
           </table>
         ) : null}
       </div>

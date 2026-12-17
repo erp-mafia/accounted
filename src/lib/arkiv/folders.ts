@@ -8,6 +8,7 @@
  * has typed yet last, where their question is visible.
  */
 import { CORPORATE_DOC_TYPES, DOC_TYPES } from '@/lib/documents/classify/taxonomy'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 
 export type FolderKey =
   | 'agreements'
@@ -96,4 +97,21 @@ export function folderQuery(key: FolderKey): { mode: 'in' | 'not_in' | 'untyped'
   if (key === 'booked') return { mode: 'booked', types: null }
   if (key === 'other') return { mode: 'not_in', types: DOC_TYPES.filter((t) => folderFor(t) !== 'other') }
   return { mode: 'in', types: DOC_TYPES.filter((t) => folderFor(t) === key) }
+}
+
+/**
+ * An open folder's rows under the day each was added, on the Swedish calendar:
+ * the folder lists newest added first (arkiv_document_page), so the days come
+ * newest first. Each day is one group however many pages its rows arrived in,
+ * so a day that runs on into the next page gets no second heading.
+ */
+export function byAddedDay<R extends { created_at: string }>(rows: readonly R[]): Array<{ day: string; rows: R[] }> {
+  const days = new Map<string, R[]>()
+  for (const row of rows) {
+    const day = todayIsoStockholm(new Date(row.created_at))
+    const group = days.get(day)
+    if (group) group.push(row)
+    else days.set(day, [row])
+  }
+  return [...days].map(([day, dayRows]) => ({ day, rows: dayRows }))
 }
