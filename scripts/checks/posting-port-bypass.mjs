@@ -112,6 +112,7 @@ export const ENGINE_HELPERS = {
   'lib/bookkeeping/engine': {
     validateBalance: 'a pure check of debit against credit, no I/O',
     assertLinesWellFormed: 'a pure check of line sides and amounts, no I/O',
+    assertEntryLinesPostable: 'reads the dimension rules and registry to refuse lines the engine would refuse; writes nothing',
     peekNextVoucherNumber: 'reads voucher_sequences without advancing it',
     findFiscalPeriod: 'reads the fiscal period of a date',
     updateDraftEntry:

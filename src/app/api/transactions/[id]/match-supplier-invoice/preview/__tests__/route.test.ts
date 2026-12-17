@@ -82,7 +82,7 @@ describe('GET /api/transactions/[id]/match-supplier-invoice/preview: settlement 
     // Stale sticky setting from an earlier private-funds payment: must be
     // ignored now that the route resolves the account from the transaction.
     enqueue({ data: { accounting_method: 'accrual', last_supplier_payment_account: '2893' }, error: null })
-    enqueue({ data: { ledger_account: '1930' }, error: null }) // cash_accounts lookup
+    enqueue({ data: { ledger_account: '1930', currency: 'SEK' }, error: null }) // cash_accounts lookup
 
     const res = await GET(makeReq(), createMockRouteParams({ id: TX_UUID }))
     const { body } = await parseJsonResponse<{
@@ -287,7 +287,7 @@ describe('GET /api/transactions/[id]/match-supplier-invoice/preview: settlement 
       error: null,
     })
     enqueue({ data: { accounting_method: 'accrual' }, error: null })
-    enqueue({ data: { ledger_account: '1940' }, error: null }) // cash_accounts lookup
+    enqueue({ data: { ledger_account: '1940', currency: 'SEK' }, error: null }) // cash_accounts lookup
 
     const res = await GET(makeReq(), createMockRouteParams({ id: TX_UUID }))
     const { body } = await parseJsonResponse<{

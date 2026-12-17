@@ -63,9 +63,15 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
-import { bankBookingContext } from '@/lib/bookkeeping/bank-booking-context'
+import { bankBookingContext, booksBankLineInBankDirection } from '@/lib/bookkeeping/bank-booking-context'
 import { buildSupplierBankMatchLines, createSupplierBankMatchEntry } from '@/lib/bookkeeping/supplier-bank-match-entry'
 import { carriedSekOf } from '@/lib/bookkeeping/ledger-carried-sek'
+import { assertEntryLinesPostable } from '@/lib/bookkeeping/engine'
+import { getActor } from '@/lib/bookkeeping/actor-context'
+import { settlementReviewRefusal } from '@/lib/booking-review/check'
+import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
+import { classifyError } from '@/lib/errors/get-structured-error'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { actorUnattendedCeiling, debitTotal, unattendedCeilingRefusal } from '@/lib/bookkeeping/unattended-ceiling'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
@@ -92,7 +98,8 @@ import { emitSupplierInvoicePaidIfSettled } from '@/lib/invoices/paid-events'
 import { eventBus } from '@/lib/events/bus'
 import type { CreateJournalEntryInput, CreateJournalEntryLineInput, SupplierInvoice, Transaction } from '@/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
-import { MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
+import { paymentPrecedesCarry } from '@/lib/bookkeeping/kontantmetod-carry-guard'
+import { isMatchableSupplierInvoiceStatus, MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { recordSupplierInvoicePaymentRow } from '@/lib/invoices/supplier-invoice-payment-row'
 import { linkBasisColumns, linkBasisColumnsFor, type LinkBasisInput } from '@/lib/links/stamp'
 import {
@@ -221,9 +228,121 @@ export async function supplierBankMatchFx(
   return { paymentRate, carriedSek }
 }
 
+/** What this match has posted before the payment, for a refusal after it. */
+interface MatchProgress {
+  /** The row's categorization, once its storno has posted. */
+  reversed: { journalEntryId: string; voucher: string | null } | null
+  /** The registration verifikat booked first (defer_invoice_booking). */
+  registrationJournalEntryId: string | null
+  /** This match's payment verifikat, when it posted and its cancel failed. */
+  standingPaymentEntryId: string | null
+  /** The claimed row could not be released from the invoice again. */
+  rowNotReleased: boolean
+}
+
+/** Another booking took the row: the claim after the posting, or the commit's own guard. */
+const ROW_TAKEN_CODES = new Set(['MATCH_SI_TX_ALREADY_BOOKED', 'BANK_ROW_ALREADY_BOOKED'])
+
 export async function bookSupplierBankMatch(
   supabase: SupabaseClient,
   args: BookSupplierBankMatchArgs,
+): Promise<BookSupplierBankMatchResult> {
+  const progress: MatchProgress = { reversed: null, registrationJournalEntryId: null, standingPaymentEntryId: null, rowNotReleased: false }
+  const result = await runSupplierBankMatch(supabase, args, progress)
+  return result.ok || !progress.reversed ? result : refusedAfterStorno(result, progress.reversed, progress)
+}
+
+/**
+ * A match that stops after the storno: the codes it stops with say that
+ * nothing was saved, or only what the engine refused, while the row's
+ * categorization is already reversed. The answer says what stands, with the
+ * refusal itself as `cause`, and the registration it booked first, when it
+ * did. The row reads as unbooked, so the same match again books the payment
+ * without a second storno. When another booking took the row the code is one
+ * that is never resent as it is: the same request could reverse that booking.
+ */
+function refusedAfterStorno(
+  refusal: Extract<BookSupplierBankMatchResult, { ok: false }>,
+  reversed: NonNullable<MatchProgress['reversed']>,
+  progress: MatchProgress,
+): BookSupplierBankMatchResult {
+  const thrown = refusal.error !== undefined ? classifyError(refusal.error) : null
+  const thrownEntry = thrown && thrown.code !== 'UNKNOWN_ERROR' ? getErrorEntry(thrown.code) : undefined
+  // As errorResponse words it: an error no code names keeps the match's own code.
+  const own = thrownEntry ? thrown : null
+  const code = own?.code ?? refusal.code
+  const entry = thrownEntry ?? getErrorEntry(refusal.code)
+  const details = own?.details ?? refusal.details
+  return {
+    ok: false,
+    code: ROW_TAKEN_CODES.has(code) ? 'MATCH_SI_ROW_TAKEN_AFTER_STORNO' : 'MATCH_SI_PAYMENT_FAILED_AFTER_STORNO',
+    details: {
+      reversed_journal_entry_id: reversed.journalEntryId,
+      reversed_voucher: reversed.voucher,
+      ...(progress.registrationJournalEntryId ? { registration_journal_entry_id: progress.registrationJournalEntryId } : {}),
+      ...(progress.standingPaymentEntryId ? { standing_payment_journal_entry_id: progress.standingPaymentEntryId } : {}),
+      ...(progress.rowNotReleased ? { row_released: false } : {}),
+      cause: {
+        code,
+        ...(entry ? { message_sv: own?.message_sv ?? entry.message_sv, message_en: own?.message_en ?? entry.message_en } : {}),
+        ...(details ? { details } : {}),
+      },
+    },
+  }
+}
+
+/**
+ * What the payment can still be refused for, asked before the row's
+ * categorization is reversed (a storno cannot be taken back): the invoice's
+ * status, a year-end carry dated after the payment, the bank leg, the
+ * accounts, the period of the payment day, the engine's own line checks
+ * (dimensions included) and the booking review rules. Null when none refuses;
+ * throws the engine's refusal of the lines, or a check that could not be read.
+ * The engine and the database ask again when the payment posts.
+ */
+async function paymentRefusal(
+  supabase: SupabaseClient,
+  companyId: string,
+  payment: {
+    input: CreateJournalEntryInput
+    transaction: SupplierBankMatchTransactionRow
+    invoice: SupplierInvoice
+    paymentAccount: string
+    userId: string
+  },
+): Promise<Extract<BookSupplierBankMatchResult, { ok: false }> | null> {
+  const { input, transaction, invoice, paymentAccount, userId } = payment
+  if (!isMatchableSupplierInvoiceStatus(invoice.status)) return { ok: false, code: 'MATCH_SI_NOT_OPEN', details: { status: invoice.status } }
+  if (await paymentPrecedesCarry(supabase, companyId, invoice.registration_journal_entry_id, input.entry_date)) {
+    return { ok: false, code: 'KONTANTMETOD_CARRIED_PAYMENT_BEFORE_CUTOFF' }
+  }
+  if (!booksBankLineInBankDirection(input.lines, paymentAccount, transaction.amount)) {
+    return { ok: false, code: 'BANK_BOOKING_SETTLEMENT_CHANGED', details: { settlement_account: paymentAccount, required_side: 'credit' } }
+  }
+  const missingAccounts = await findUnresolvableAccounts(supabase, companyId, input.lines.map((l) => l.account_number))
+  if (missingAccounts.length > 0) {
+    return { ok: false, code: 'ACCOUNTS_NOT_IN_CHART', error: new AccountsNotInChartError(missingAccounts) }
+  }
+  const lock = await checkPeriodLock(supabase, companyId, input.entry_date)
+  // A failed read says nothing about the period: retryable, nothing written.
+  if (lock.reason === 'lookup_failed') return { ok: false, code: 'MATCH_SI_JE_FAILED', details: { reason: 'period_lookup_failed' } }
+  if (lock.locked) return { ok: false, code: 'PERIOD_LOCKED', details: { ...lock, entry_date: input.entry_date } }
+  await assertEntryLinesPostable(supabase, companyId, input)
+  const review = await settlementReviewRefusal(supabase, companyId, {
+    sourceType: input.source_type,
+    invoice,
+    row: { ...transaction, merchant_name: transaction.merchant_name ?? null, description: transaction.description ?? '' },
+    lines: input.lines,
+    userId,
+    actor: getActor(),
+  })
+  return review ? { ok: false, code: review.code, error: review } : null
+}
+
+async function runSupplierBankMatch(
+  supabase: SupabaseClient,
+  args: BookSupplierBankMatchArgs,
+  progress: MatchProgress,
 ): Promise<BookSupplierBankMatchResult> {
   const { transaction, invoice, userId, companyId, log, customLines, match } = args
   const transactionId = transaction.id
@@ -320,12 +439,15 @@ export async function bookSupplierBankMatch(
   // matched transaction settled from. Reusing it here silently misbooked a
   // genuine 1930 bank payment to 2893 once a private payment had set that
   // sticky default.
-  const paymentAccount = await resolveSettlementAccount(
-    supabase,
-    companyId,
-    transaction.cash_account_id,
-    log,
-  )
+  // In the row's own currency, as the commit looks the account up.
+  let paymentAccount: string
+  try {
+    paymentAccount = await resolveSettlementAccount(supabase, companyId, transaction.cash_account_id, log, transaction.currency)
+  } catch (err) {
+    log.warn('supplier bank match: settlement account not resolved', err as Error)
+    const code = (err as { code?: unknown } | null)?.code
+    return { ok: false, code: typeof code === 'string' ? code : 'MATCH_SI_JE_FAILED', error: err }
+  }
 
   // Faktureringsmetoden with defer_invoice_booking: an invoice registered
   // without its verifikat is booked first by the Bokför step, then paid. Its
@@ -429,17 +551,33 @@ export async function bookSupplierBankMatch(
     }
   }
 
-  // A storno cannot be taken back, so every refusal the payment can still
-  // meet runs before it: every account the generated payment books (the
-  // settlement account, and under kontantmetoden the cost, moms and basis
-  // accounts) must resolve. Custom lines name their own accounts, checked
-  // with their balance above.
-  if (replaced && !customLines) {
-    const generated = buildSupplierBankMatchLines(invoice, plan.booking, paymentAccount, chartVatTreatments).lines
-    const missingAccounts = await findUnresolvableAccounts(supabase, companyId, generated.map((l) => l.account_number))
-    if (missingAccounts.length > 0) {
-      return { ok: false, code: 'ACCOUNTS_NOT_IN_CHART', error: new AccountsNotInChartError(missingAccounts) }
+  const paymentSourceType = plan.booking.kind === 'cash' ? 'supplier_invoice_cash_payment' : 'supplier_invoice_paid'
+  if (replaced) {
+    let refusal: Awaited<ReturnType<typeof paymentRefusal>>
+    try {
+      refusal = await paymentRefusal(supabase, companyId, {
+        input: {
+          fiscal_period_id: fiscalPeriodId,
+          entry_date: transaction.date,
+          description: desc,
+          source_type: paymentSourceType,
+          source_id: invoice.id,
+          bank_booking_context: [bankBookingContext(transaction, paymentAccount)],
+          lines: customLines ?? buildSupplierBankMatchLines(invoice, plan.booking, paymentAccount, chartVatTreatments).lines,
+        },
+        transaction,
+        invoice,
+        paymentAccount,
+        userId,
+      })
+    } catch (err) {
+      log.warn('supplier bank match: payment refused or unchecked before the storno', err as Error)
+      const code = isBookkeepingError(err) ? (err as { code?: unknown }).code : null
+      return typeof code === 'string'
+        ? { ok: false, code, error: err }
+        : { ok: false, code: 'MATCH_SI_JE_FAILED', details: { reason: 'check_failed' } }
     }
+    if (refusal) return refusal
   }
 
   // An API key's unattended ceiling, on the payment verifikat, before the
@@ -479,6 +617,7 @@ export async function bookSupplierBankMatch(
 
   const registration = await bookRegistrationBeforeSettlement(opCtx, registrationPlan)
   if (!registration.ok) return registration
+  if (registration.bookedHere) progress.registrationJournalEntryId = registration.journalEntryId
 
   // The row's own categorization, which the person asked to replace: reversed
   // last, once nothing above can refuse. The engine releases the row (its
@@ -502,6 +641,7 @@ export async function bookSupplierBankMatch(
       })
       return { ok: false, code: 'MATCH_SI_JE_FAILED', error: err }
     }
+    progress.reversed = { journalEntryId: replaced.journalEntryId, voucher: replaced.voucher }
     await logMatchEvent(supabase, userId, transactionId, 'storno_conflict_resolved', {
       supplierInvoiceId,
       previousState: { journal_entry_id: replaced.journalEntryId },
@@ -518,12 +658,11 @@ export async function bookSupplierBankMatch(
 
   try {
     if (customLines) {
-      const sourceType = plan.booking.kind === 'cash' ? 'supplier_invoice_cash_payment' : 'supplier_invoice_paid'
       const input: CreateJournalEntryInput = {
         fiscal_period_id: fiscalPeriodId,
         entry_date: transaction.date,
         description: desc,
-        source_type: sourceType,
+        source_type: paymentSourceType,
         source_id: invoice.id,
         bank_booking_context: [bankBookingContext(transaction, paymentAccount)],
         lines: customLines,
@@ -582,6 +721,10 @@ export async function bookSupplierBankMatch(
     return { ok: false, code: 'MATCH_SI_JE_FAILED' }
   }
   const paymentEntryId = journalEntryId
+  const cancelPayment = async (explanation: string) => {
+    const cancelled = await cancelOrphanedPaymentEntry(supabase, companyId, userId, paymentEntryId, explanation)
+    if (!cancelled) progress.standingPaymentEntryId = paymentEntryId
+  }
 
   // Claim the bank row right after its payment verifikat posts, as a
   // compare-and-set on what the gate read: a concurrent booking or match of
@@ -623,10 +766,7 @@ export async function bookSupplierBankMatch(
   const { data: claimedRows, error: claimError } = claimed
 
   if (claimError || !claimedRows || claimedRows.length === 0) {
-    await cancelOrphanedPaymentEntry(
-      supabase, companyId, userId, paymentEntryId,
-      'Automatiskt makulerad: dubblettbokning förhindrad av samtidighetsskydd',
-    )
+    await cancelPayment('Automatiskt makulerad: dubblettbokning förhindrad av samtidighetsskydd')
     if (claimError) {
       log.error('failed to link transaction to supplier invoice', claimError)
       return { ok: false, code: 'MATCH_SI_LINK_TX_FAILED' }
@@ -671,8 +811,11 @@ export async function bookSupplierBankMatch(
       .eq('id', transactionId)
       .eq('company_id', companyId)
       .eq('journal_entry_id', paymentEntryId)
-    if (releaseError) log.error('supplier bank match: bank row not released', releaseError, { journalEntryId: paymentEntryId })
-    await cancelOrphanedPaymentEntry(supabase, companyId, userId, paymentEntryId, explanation)
+    if (releaseError) {
+      progress.rowNotReleased = true
+      log.error('supplier bank match: bank row not released', releaseError, { journalEntryId: paymentEntryId })
+    }
+    await cancelPayment(explanation)
   }
 
   // Ledger update from the plan computed up front. An öre-absorbed settlement
@@ -751,6 +894,7 @@ export async function bookSupplierBankMatch(
     if (recorded.code === '23505') {
       return { ok: false, code: 'MATCH_SI_DUPLICATE_PAYMENT' }
     }
+    if (recorded.error === 'KONTANTMETOD_CARRIED_PAYMENT_BEFORE_CUTOFF') return { ok: false, code: recorded.error }
     log.error('failed to record supplier invoice payment', new Error(recorded.error))
     return { ok: false, code: 'MATCH_SI_RECORD_PAYMENT_FAILED' }
   }

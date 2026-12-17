@@ -65,6 +65,7 @@ import {
   fetchActiveDimensionRules,
   isDimensionRuleExemptSource,
   isDimensionValidationExemptSource,
+  type AccountDimensionRule,
 } from '@/lib/bookkeeping/dimension-rules'
 import { fetchEntryLines, withAllLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { buildStornoLines } from '@/lib/bookkeeping/line-side'
@@ -445,16 +446,16 @@ async function linkDraftToBusinessEvent(
 }
 
 /**
- * Create a draft journal entry with lines (no voucher number assigned yet)
- * The entry stays in 'draft' status until commitEntry() is called.
+ * The line checks createDraftEntry runs before it writes anything: sides and
+ * balance, the default/fixed dimension rules, and the dimension registry.
+ * Reads only. Answers the lines as they are stored and the company's rules.
  */
-export async function createDraftEntry(
+async function checkEntryLines(
   supabase: SupabaseClient,
   companyId: string,
-  userId: string,
   input: CreateJournalEntryInput,
-  options: CreateEntryOptions = {}
-): Promise<JournalEntry> {
+  options: CreateEntryOptions = {},
+): Promise<{ lines: CreateJournalEntryLineInput[]; rules: AccountDimensionRule[] | null }> {
   // Validate sides and balance
   assertLinesWellFormed(input.lines)
   const balance = validateBalance(input.lines)
@@ -493,6 +494,42 @@ export async function createDraftEntry(
   if (!options.replayDimensions && !isDimensionValidationExemptSource(input.source_type)) {
     await validateEntryDimensions(supabase, companyId, lines)
   }
+
+  return { lines, rules }
+}
+
+/**
+ * Throws what the engine would refuse these lines with: createDraftEntry's
+ * line checks, and the 'required' dimension rules the commit asserts. Writes
+ * nothing. For a door that must reverse something before it posts (a storno
+ * cannot be taken back), so the refusal comes first. Not the whole commit:
+ * the accounts (findUnresolvableAccounts), the period and the database's own
+ * checks are asked separately, and the engine asks everything again.
+ */
+export async function assertEntryLinesPostable(
+  supabase: SupabaseClient,
+  companyId: string,
+  input: CreateJournalEntryInput,
+): Promise<void> {
+  const { lines, rules } = await checkEntryLines(supabase, companyId, input)
+  // The commit fails open on rules it cannot read; here that could let a
+  // reversal through that the commit then leaves without its posting.
+  if (rules === null) throw new Error('dimension rules could not be read')
+  assertMandatoryDimensions(lines, rules)
+}
+
+/**
+ * Create a draft journal entry with lines (no voucher number assigned yet)
+ * The entry stays in 'draft' status until commitEntry() is called.
+ */
+export async function createDraftEntry(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  input: CreateJournalEntryInput,
+  options: CreateEntryOptions = {}
+): Promise<JournalEntry> {
+  const { lines } = await checkEntryLines(supabase, companyId, input, options)
 
   // Validate that entry_date falls within the selected fiscal period
   const { data: period, error: periodError } = await supabase

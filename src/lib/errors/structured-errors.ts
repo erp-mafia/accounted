@@ -2196,6 +2196,33 @@ const MATCH_SI: Record<string, StructuredErrorEntry> = {
       'Failed to create the payment voucher. The match was aborted: no changes were saved.',
     retryable: true,
   },
+  // The row's own categorization was reversed (storno_existing) and the payment
+  // then did not book (details.reversed_voucher, details.cause); the sentence
+  // is composed in match-si-after-storno.ts.
+  MATCH_SI_PAYMENT_FAILED_AFTER_STORNO: {
+    httpStatus: 500,
+    message_sv: 'Transaktionens tidigare bokföring är återförd (storno), men betalningen bokfördes inte.',
+    message_en: "The transaction's earlier booking is reversed (storno), but the payment was not booked.",
+    retryable: true,
+    remediation: {
+      description:
+        'The storno stands and is not undone. details.cause names what stopped the payment: clear that, then send the match again without storno_existing: the transaction is unbooked, so there is nothing to reverse, and a booking made since is then refused instead of reversed. details.row_released false means the transaction still points at the invoice: read both first. details.standing_payment_journal_entry_id, when present, is a payment verifikat that could not be cancelled: reverse it first. If details.cause.code is MATCH_SI_NOT_OPEN or MATCH_SI_DUPLICATE_PAYMENT the invoice was paid by another request: read it before anything else.',
+    },
+  },
+  // The same stop, because another booking took the row after the storno. Not
+  // retryable: the same request could reverse that booking.
+  MATCH_SI_ROW_TAKEN_AFTER_STORNO: {
+    httpStatus: 409,
+    message_sv:
+      'Transaktionens tidigare bokföring är återförd (storno), men betalningen bokfördes inte: transaktionen bokfördes samtidigt på annat håll. Ladda om sidan.',
+    message_en:
+      "The transaction's earlier booking is reversed (storno), but the payment was not booked: another booking took the transaction at the same time. Read the transaction again.",
+    retryable: false,
+    remediation: {
+      description:
+        'Read the transaction to see what books it now. Do not resend the match with storno_existing: true before that: it would reverse the new booking.',
+    },
+  },
   MATCH_SI_RECORD_PAYMENT_FAILED: {
     httpStatus: 500,
     message_sv: 'Kunde inte registrera leverantörsfakturabetalningen.',
