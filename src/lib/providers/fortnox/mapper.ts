@@ -14,6 +14,7 @@ import { sourceVoucherFromParts } from '../source-voucher';
 import { fortnoxSupplierInvoiceBookingParts } from './supplier-invoice-voucher';
 import { splitGrossVat } from '@/lib/bookkeeping/gross-split';
 import { ORE_TOLERANCE, roundOre } from '@/lib/money';
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils';
 
 /**
  * A row amount net of VAT.
@@ -128,15 +129,48 @@ function isCancelled(raw: Record<string, unknown>): boolean {
 }
 
 /**
+ * Whether a payment is registered on a Fortnox sales invoice, in full or in
+ * part. `FinalPayDate` is on both the list and the detail form. The published
+ * schema says only that it is a date; the .NET SDK for the API
+ * (softwerkab/fortnox-csharp-api-sdk) documents it as the day the invoice became
+ * fully paid, there only when it is. It counts only beside a balance of 0. The
+ * schema has no `FullyPaid`, which is kept for a payload that carries it. A part
+ * payment has no date and shows only as a balance below the amount to pay
+ * (`TotalToPay`, detail form), by a krona or more so that a rounding is never
+ * taken for one. That is read on an ordinary invoice in kronor only: how
+ * `Balance` relates to it on a rot or rut invoice or in another currency is not
+ * documented, and a guess would issue a draft. A balance of exactly 0 says
+ * nothing on its own (see documentState).
+ */
+function salesPaymentStated(raw: Record<string, unknown>): boolean {
+  if (raw['FullyPaid'] === true) return true;
+  const balance = Math.abs(readNumber(raw, ['Balance']) ?? 0);
+  if (balance < ORE_TOLERANCE) return nonEmptyString(raw['FinalPayDate']) !== undefined;
+  if (raw['HouseWork'] === true || !isKronorCurrency(raw['Currency'] as string | undefined)) return false;
+  return Math.abs(readNumber(raw, ['TotalToPay']) ?? 0) - balance >= 1;
+}
+
+/**
+ * Whether Fortnox says a sales invoice went out by something other than `Sent`
+ * and `Booked`. Both can stay false on an issued one: under kontantmetoden the
+ * sale is booked when it is paid, and an invoice handed to Fortnox's invoice
+ * service (`NoxFinans`) is delivered by the service.
+ */
+function issuedWithoutFlags(raw: Record<string, unknown>): boolean {
+  return raw['NoxFinans'] === true || salesPaymentStated(raw);
+}
+
+/**
  * What a Fortnox document is. It was never issued when it states it was
  * neither sent (`Sent`) nor booked (`Booked`), the two status flags both the
- * list and the detail form carry. Both have to be stated false: a payload that
- * omits them (the supplier-invoice forms have no `Sent`) says nothing.
+ * list and the detail form carry, and nothing else says it went out
+ * (issuedWithoutFlags). Both have to be stated false: a payload that omits
+ * them (the supplier-invoice forms have no `Sent`) says nothing.
  */
 function fortnoxDocumentState(raw: Record<string, unknown>, total: number): DocumentState {
   return documentState({
-    issued: !(raw['Sent'] === false && raw['Booked'] === false),
-    paymentStated: raw['FullyPaid'] === true,
+    issued: !(raw['Sent'] === false && raw['Booked'] === false) || raw['NoxFinans'] === true,
+    paymentStated: salesPaymentStated(raw),
     cancelled: isCancelled(raw),
     creditFlag: isFlaggedCredit(raw),
     total,
@@ -209,10 +243,10 @@ function creditedInvoiceRefOf(
   return { id: reference, invoiceNumber: reference };
 }
 
-function deriveInvoiceStatus(raw: Record<string, unknown>, paid: boolean): InvoiceStatusCode {
+function deriveInvoiceStatus(raw: Record<string, unknown>, paid: boolean, issued = false): InvoiceStatusCode {
   if (paid) return 'paid';
   if (raw['Booked'] === true) return 'booked';
-  if (raw['Sent'] === true) return 'sent';
+  if (raw['Sent'] === true || issued) return 'sent';
   return 'draft';
 }
 
@@ -380,7 +414,7 @@ export function mapFortnoxToSalesInvoice(raw: Record<string, unknown>): SalesInv
     // importer resolves the sign convention once for every provider.
     creditedInvoiceRef: invoiceTypeCode ? creditedInvoiceRefOf(raw) : undefined,
     currencyCode: currency,
-    status: doc.status ?? deriveInvoiceStatus(raw, paid),
+    status: doc.status ?? deriveInvoiceStatus(raw, paid, issuedWithoutFlags(raw)),
     supplier: buildParty(
       (raw['CompanyName'] ?? '') as string,
       raw['OrganisationNumber'] as string | undefined,

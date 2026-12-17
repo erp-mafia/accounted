@@ -15,9 +15,9 @@ const data = {
 
 describe('employee reports waiting mail', () => {
   it('says how much waits, what came in, each kind that has any, and where each is approved', () => {
-    expect(generateEmployeeReportsWaitingEmailSubject(data)).toBe('Bolaget & Co AB: 7 att godkänna från anställda')
+    expect(generateEmployeeReportsWaitingEmailSubject(data)).toBe('Bolaget & Co AB: 7 att godkänna')
     const text = generateEmployeeReportsWaitingEmailText(data)
-    expect(text).toContain('Anställda i Bolaget & Co AB har skickat in 3 nya saker sedan förra mejlet.')
+    expect(text).toContain('Bolaget & Co AB har fått in 3 nya saker sedan förra mejlet.')
     expect(text).toContain('- 2 utlägg med kvitto')
     expect(text).toContain('- 1 frånvaroanmälan')
     expect(text).toContain('- 4 dagar med rapporterad tid')
@@ -32,7 +32,7 @@ describe('employee reports waiting mail', () => {
   it('opens Utlägg when only expenses wait, and counts one thing as one', () => {
     const one = { ...data, waiting: { expenses: 1, absence: 0, workedHours: 0, payInputs: 0 }, newCount: 1 }
     const text = generateEmployeeReportsWaitingEmailText(one)
-    expect(text).toContain('har skickat in en ny sak sedan förra mejlet')
+    expect(text).toContain('har fått in en ny sak sedan förra mejlet')
     expect(text).toContain('Du godkänner dem under Utlägg.')
     expect(text).toContain('Öppna Utlägg: https://app.accounted.se/expenses')
     const payroll = { ...data, waiting: { expenses: 0, absence: 2, workedHours: 1, payInputs: 3 } }

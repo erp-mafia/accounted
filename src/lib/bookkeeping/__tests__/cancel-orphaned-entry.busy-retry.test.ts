@@ -79,13 +79,13 @@ describe('reverseOrphanedJournalEntry: busy bank-account lock', () => {
   })
 
   it('does not retry a refusal that is not the lock', async () => {
-    const { supabase } = createQueuedMockSupabase()
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { status: 'posted' } }) // what became of the verifikat
     reverseEntryMock.mockRejectedValueOnce(new Error('period locked'))
 
-    await run(supabase)
+    expect(await run(supabase)).toBe('stands')
 
     expect(reverseEntryMock).toHaveBeenCalledTimes(1)
-    expect(supabase.from).not.toHaveBeenCalled()
   })
 
   it('gives up after the configured waits and never throws', async () => {
@@ -96,7 +96,7 @@ describe('reverseOrphanedJournalEntry: busy bank-account lock', () => {
     }
     reverseEntryMock.mockRejectedValue(busyLines())
 
-    await expect(run(supabase)).resolves.toBeUndefined()
+    await expect(run(supabase)).resolves.toBe('stands')
 
     // The first try plus one per configured wait.
     expect(reverseEntryMock).toHaveBeenCalledTimes(5)

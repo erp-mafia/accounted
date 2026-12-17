@@ -12,7 +12,7 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { tools } from '@/extensions/general/mcp-server/server'
-import { todayIsoStockholm } from '@/lib/dates/iso'
+import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { insertAuthUser } from '@/tests/pg/fixtures'
 import { getPool, runAsServiceRole } from '@/tests/pg/setup'
 import { createToolPgClient } from './client'
@@ -148,6 +148,47 @@ describe('the byrå task tools on the service role', () => {
     expect(removed.rule.ended_on).toBe(today)
     // Removed is removed: again changes nothing.
     expect(((await remove.execute({ rule_id: moved.rule.rule_id }, b.clientA, b.memberId, supabase)) as { rule: { ended_on: string } }).rule.ended_on).toBe(today)
+  })
+
+  it('a quarterly and a yearly task come back on their days, and nowhere in between', async () => {
+    const b = await seedByra()
+    const year = Number(todayIsoStockholm().slice(0, 4)) + 1
+    const dueIn = async (date: string) => {
+      const week = (await list.execute({ week: date }, '', b.memberId, supabase)) as { days: Array<{ tasks: Array<{ title: string; due_date: string }> }> }
+      return week.days.flatMap((d) => d.tasks).map((t) => `${t.title} ${t.due_date}`)
+    }
+    const quarterly = (await create.execute({ title: 'Kvartalsmoms', cadence: 'quarterly', month: 5, month_day: 12 }, b.clientA, b.memberId, supabase)) as {
+      rule: { rule_id: string; month: number; month_day: number }
+    }
+    // Any month of the quarter names it; the first is the one kept.
+    expect(quarterly.rule).toMatchObject({ month: 2, month_day: 12 })
+    for (const month of ['02', '05', '08', '11']) expect(await dueIn(`${year}-${month}-12`)).toEqual([`Kvartalsmoms ${year}-${month}-12`])
+    for (const month of ['03', '06', '12']) expect(await dueIn(`${year}-${month}-12`)).toEqual([])
+
+    // Moved to once a year: the successor carries the new schedule through the database function.
+    const yearly = (await update.execute({ rule_id: quarterly.rule.rule_id, title: 'Bokslut', cadence: 'yearly', month: 6, month_day: 30 }, b.clientA, b.memberId, supabase)) as {
+      rule: { cadence: string; month: number; month_day: number }
+      replaced_rule_id: string
+    }
+    expect(yearly).toMatchObject({ rule: { cadence: 'yearly', month: 6, month_day: 30 }, replaced_rule_id: quarterly.rule.rule_id })
+    expect(await dueIn(`${year}-06-30`)).toEqual([`Bokslut ${year}-06-30`])
+    expect(await dueIn(`${year}-05-12`)).toEqual([])
+  })
+
+  it('a yearly task left undone is late half a year on, and its tick is read from as far back', async () => {
+    const b = await seedByra()
+    const due = addDaysIso(todayIsoStockholm(), -180)
+    // In force since before it fell due, which no door can write: they start a rule today.
+    const { rows } = await getPool().query<{ id: string }>(
+      `INSERT INTO public.byra_task_rules (team_id, company_id, title, cadence, month, month_day, assignee_user_id, starts_on)
+       VALUES ($1, $2, 'Bokslut', 'yearly', $3, $4, $5, $6::date - 1) RETURNING id`,
+      [b.teamId, b.clientA, Number(due.slice(5, 7)), Number(due.slice(8, 10)), b.memberId, due],
+    )
+    const late = async () =>
+      ((await list.execute({}, '', b.memberId, supabase)) as { late: Array<{ due_date: string }> }).late.map((t) => t.due_date)
+    expect(await late()).toEqual([due])
+    await complete.execute({ rule_id: rows[0]!.id, date: due }, b.clientA, b.memberId, supabase)
+    expect(await late()).toEqual([])
   })
 
   it('tells a recorded creator from none: the seven-argument reschedule on the service role names nobody', async () => {

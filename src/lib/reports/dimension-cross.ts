@@ -8,6 +8,7 @@ import { defaultDimensionName, normalizeCode } from './dimension-pnl'
 import { RESULTATKONTO_FIRST, RESULTATKONTO_LAST } from '@/lib/bookkeeping/result-account-ranges'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import type { DimensionCrossLinesPage, DimensionCrossReport, DimensionCrossValue } from '@/types'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 /**
  * Resultat across two dimensions (accounted#133): dimension A's values as
@@ -92,13 +93,13 @@ export async function generateDimensionCross(
   const ranged = options.accountFrom !== undefined && options.accountTo !== undefined
   const accounts = ranged ? { from: options.accountFrom!, to: options.accountTo! } : { ...RESULT_ACCOUNTS }
 
-  const { data: period } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('period_start, period_end')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
-  if (!period) throw new Error('Fiscal period not found')
+  const period = requireFiscalPeriod(periodRead)
 
   const [pnlRows, bucketRows, registry] = await Promise.all([
     resultatrapportRows(supabase, companyId, fiscalPeriodId, { fromDate: options.fromDate, toDate: options.toDate }),

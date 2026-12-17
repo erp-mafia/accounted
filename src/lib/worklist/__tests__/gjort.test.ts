@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
+import { INBOX_ITEM_SORTED_PLACE } from '@/lib/intake/sorted-place'
 import {
   afterCursor,
   bookingRow,
@@ -387,5 +388,59 @@ describe('readGjortPage', () => {
   it('fails the page when a read fails', async () => {
     mock.setTable('pending_operations', { error: { message: 'boom' } })
     await expect(readGjortPage(mock.supabase as never, COMPANY, VIEWER)).rejects.toThrow(/proposals read failed/)
+  })
+})
+
+describe('Gjort with the inflow sorter on', () => {
+  const linked = (over: Record<string, unknown> = {}) =>
+    item({
+      source: 'email',
+      extracted_data: { supplier: { name: 'Påhittad Leverantör AB' }, documentKind: 'supplier_invoice', invoice: { invoiceNumber: '1234' } },
+      sorted_as: 'link_invoice',
+      sort_reason: 'reminder_invoice_number',
+      concerns_supplier_invoice_id: id(700),
+      document_hold: { file_name: 'paminnelse.pdf', upload_source: 'email', doc_type: null, journal_entry_id: null, entry: null },
+      ...over,
+    })
+
+  it('lists a reminder or a copy the sorter linked as linked, opening its invoice, with what Ångra needs', () => {
+    expect(underlagRow(linked() as never, VIEWER)).toMatchObject({
+      key: `underlag:${id(1)}`,
+      outcome: { kind: 'linked', inbox_item_id: id(1), supplier_invoice_id: id(700), role: 'reminder', number: '1234' },
+      href: `/supplier-invoices/${id(700)}`,
+      actor: null,
+    })
+    expect(underlagRow(linked({ sort_reason: 'copy_same_document' }) as never, VIEWER)?.outcome).toMatchObject({ kind: 'linked', role: 'copy' })
+  })
+
+  it('leaves out a credit note it linked: it still waits to be credited', () => {
+    expect(underlagRow(linked({ sort_reason: 'credit_billing_reference' }) as never, VIEWER)).toBeNull()
+  })
+
+  it('lists a letter marked Klar as handled, saying who when it was not the viewer', () => {
+    const letter = item({ sorted_as: 'task', sort_reason: 'authority_letter', handled_at: '2026-12-16T14:10:00Z', handled_by: VIEWER })
+    expect(underlagRow(letter as never, VIEWER)).toMatchObject({ outcome: { kind: 'handled', inbox_item_id: id(1) }, actor: null, href: `/arkiv/dokument/${id(500)}` })
+    expect(underlagRow({ ...letter, handled_by: OTHER } as never, VIEWER)?.actor).toEqual({ type: 'user', label: null, user_id: OTHER })
+    // An open task still waits, in Att göra.
+    expect(underlagRow(item({ sorted_as: 'task', sort_reason: 'authority_letter' }) as never, VIEWER)).toBeNull()
+  })
+
+  it('reads the sorted items only with the switch on, and reads as before without it', async () => {
+    const mock = createTableMockSupabase({
+      invoice_inbox_items: { data: [linked()] },
+      suggestion_log: { data: [] },
+      processing_history: { data: [] },
+      journal_entries: { data: [] },
+      pending_operations: { data: [] },
+    })
+    const on = await readGjortPage(mock.supabase as never, COMPANY, VIEWER, { sorter: true })
+    expect(on.rows.map((r) => r.outcome.kind)).toEqual(['linked'])
+    expect(mock.findCalls('invoice_inbox_items', 'or')[0][0]).toContain('concerns_supplier_invoice_id.not.is.null,handled_at.not.is.null')
+    expect(String(mock.findCalls('invoice_inbox_items', 'select')[0][0])).toContain(INBOX_ITEM_SORTED_PLACE)
+
+    mock.reset()
+    await readGjortPage(mock.supabase as never, COMPANY, VIEWER)
+    expect(mock.findCalls('invoice_inbox_items', 'or')[0][0]).not.toContain('concerns_supplier_invoice_id')
+    expect(String(mock.findCalls('invoice_inbox_items', 'select')[0][0])).not.toContain('sorted_as')
   })
 })

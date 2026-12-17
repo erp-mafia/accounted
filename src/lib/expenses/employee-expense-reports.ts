@@ -1,6 +1,10 @@
 /**
  * An expense (utlägg) an employee reports through their own login
- * (employee_expense_reports), and the employer's decision on it. The
+ * (employee_expense_reports), and the employer's decision on it. An
+ * association's member who is not employed reports the same way
+ * (./expense-submitters.ts): below, "employee" is whoever reports, and what
+ * differs is only whose the link is (ofPerson) and who the claim is owed
+ * to (claimantOf). The
  * employee states two things: what the expense was for, and the receipt.
  * The date and the amount are read off the receipt by the system
  * (readEmployeeExpenseReceipt) where the company has the document reading,
@@ -44,8 +48,8 @@
  * reading is made only for a file the limit let through.
  *
  * The employee's side runs on the service client, pinned to the link
- * resolveEmploymentForUser found from the signed-in user id, and reads and
- * withdraws only what that same person reported for that employee. The
+ * resolveExpenseReporterForUser found from the signed-in user id, and reads
+ * and withdraws only what that same person reported through it. The
  * employer reads on their own session (RLS); a decision goes through
  * decide_employee_expense_report (server only, under a row lock), and the
  * claim is registered on the employer's own session.
@@ -76,7 +80,7 @@ import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import type { ResolvedEmployment } from '@/lib/salary/employee-logins'
+import { ofPerson, type LoginPerson, type ResolvedExpenseReporter } from '@/lib/salary/employee-logins'
 import { withEmployeeNames } from '@/lib/salary/employee-names'
 import { withExpenseClaimPayoutState } from '@/lib/salary/expense-claim-payout-state'
 import { approvalWriteWindow, failedWriteOutcome } from '@/lib/salary/report-claim'
@@ -86,6 +90,7 @@ import type { ExtractedLegibility, ExtractedMerchantCategory, InvoiceExtractionR
 import { checkEmployeeReceiptRateLimit } from './employee-receipt-rate-limit'
 import { createExpenseClaim } from './expense-claim-actions'
 import type { RegisterExpenseClaimInput } from './expense-claims-service'
+import { submittersOfReports } from './expense-submitters'
 
 const log = createLogger('expenses/employee-reports')
 
@@ -154,7 +159,9 @@ export interface OwnEmployeeExpenseReport {
  */
 export interface CompanyEmployeeExpenseReport {
   id: string
-  employee_id: string
+  /** Null for a person who is not employed (./expense-submitters.ts). */
+  employee_id: string | null
+  /** The name of whoever reported it, employed or not. */
   employee_name: string
   /** As read off the receipt; null when it was not read, or gave none. */
   expense_date: string | null
@@ -317,15 +324,17 @@ export async function employeeExpensesOpen(service: SupabaseClient, companyId: s
  */
 export async function employeeExpensesOffered(
   service: SupabaseClient,
-  employment: Pick<ResolvedEmployment, 'companyId' | 'employeeId'>,
+  employment: LoginPerson & { companyId: string },
   userId: string,
 ): Promise<boolean> {
   if (await employeeExpensesOpen(service, employment.companyId)) return true
-  const { data, error } = await service
-    .from('employee_expense_reports')
-    .select('id')
-    .eq('company_id', employment.companyId)
-    .eq('employee_id', employment.employeeId)
+  const { data, error } = await ofPerson(
+    service
+      .from('employee_expense_reports')
+      .select('id')
+      .eq('company_id', employment.companyId),
+    employment,
+  )
     .eq('requested_by', userId)
     .limit(1)
   // A failed read offers nothing; so does a table that is not in the database yet.
@@ -339,7 +348,7 @@ interface OpenReport extends Omit<StoredReport, 'expense_claim_id'> {
 /** The reports this login has open: waiting, or being approved. */
 async function readOpenReports(
   service: SupabaseClient,
-  employment: ResolvedEmployment,
+  employment: ResolvedExpenseReporter,
 ): Promise<EmployeeExpenseReportResult<OpenReport[]>> {
   const { data, error } = await service
     .from('employee_expense_reports')
@@ -355,7 +364,7 @@ async function readOpenReports(
 
 /** Counted against the login's own limit (./employee-receipt-rate-limit.ts), never the company's. */
 async function uploadLimitRefusal(
-  employment: ResolvedEmployment,
+  employment: ResolvedExpenseReporter,
 ): Promise<Extract<EmployeeExpenseReportResult<never>, { ok: false }> | null> {
   const limit = await checkEmployeeReceiptRateLimit(employment.id)
   if (limit.ok) return null
@@ -386,14 +395,16 @@ function tooManyOpen(): Extract<EmployeeExpenseReportResult<never>, { ok: false 
 /** What the signed-in person reported for this employment, newest first. */
 export async function listOwnEmployeeExpenseReports(
   service: SupabaseClient,
-  employment: ResolvedEmployment,
+  employment: ResolvedExpenseReporter,
   userId: string,
 ): Promise<EmployeeExpenseReportResult<OwnEmployeeExpenseReport[]>> {
-  const { data, error } = await service
-    .from('employee_expense_reports')
-    .select('id, expense_date, amount_sek, stated_amount_sek, description, status, decided_at, decision_note, decision_reason, created_at, read_at, reading, expense_claim_id')
-    .eq('company_id', employment.companyId)
-    .eq('employee_id', employment.employeeId)
+  const { data, error } = await ofPerson(
+    service
+      .from('employee_expense_reports')
+      .select('id, expense_date, amount_sek, stated_amount_sek, description, status, decided_at, decision_note, decision_reason, created_at, read_at, reading, expense_claim_id')
+      .eq('company_id', employment.companyId),
+    employment,
+  )
     .eq('requested_by', userId)
     // Newest sent first: the date on the receipt is not known for every report.
     .order('created_at', { ascending: false })
@@ -541,7 +552,7 @@ async function openReportWithReceipt(
  */
 export async function createEmployeeExpenseReport(
   service: SupabaseClient,
-  employment: ResolvedEmployment,
+  employment: ResolvedExpenseReporter,
   userId: string,
   input: NewEmployeeExpenseReport,
 ): Promise<EmployeeExpenseReportResult<OwnEmployeeExpenseReport> & { existing?: true; toRead?: boolean }> {
@@ -613,20 +624,37 @@ export async function createEmployeeExpenseReport(
   }
 
   const toRead = await receiptIsRead(service, employment.companyId, input.receipt)
-  const { data, error } = await service
-    .from('employee_expense_reports')
-    .insert({
-      company_id: employment.companyId,
-      employee_id: employment.employeeId,
-      login_id: employment.id,
-      requested_by: userId,
-      description,
-      document_id: documentId,
-      // Never read: said at once, so nothing waits for a reading that is not coming.
-      read_at: toRead ? null : new Date().toISOString(),
-    })
-    .select('id, expense_date, amount_sek, stated_amount_sek, description, status, decided_at, decision_note, created_at, read_at, reading')
-    .single()
+  // Never read: said at once, so nothing waits for a reading that is not coming.
+  const readAt = toRead ? null : new Date().toISOString()
+  // Written out for each kind of person: the payloads are literals.
+  const { data, error } =
+    employment.submitterId !== undefined
+      ? await service
+          .from('employee_expense_reports')
+          .insert({
+            company_id: employment.companyId,
+            submitter_id: employment.submitterId,
+            login_id: employment.id,
+            requested_by: userId,
+            description,
+            document_id: documentId,
+            read_at: readAt,
+          })
+          .select('id, expense_date, amount_sek, stated_amount_sek, description, status, decided_at, decision_note, created_at, read_at, reading')
+          .single()
+      : await service
+          .from('employee_expense_reports')
+          .insert({
+            company_id: employment.companyId,
+            employee_id: employment.employeeId,
+            login_id: employment.id,
+            requested_by: userId,
+            description,
+            document_id: documentId,
+            read_at: readAt,
+          })
+          .select('id, expense_date, amount_sek, stated_amount_sek, description, status, decided_at, decision_note, created_at, read_at, reading')
+          .single()
   if (error || !data) {
     // No report holds the receipt: it leaves the archive again.
     await removeReceipt(service, employment.companyId, documentId)
@@ -830,16 +858,18 @@ async function removeReceipt(service: SupabaseClient, companyId: string, documen
  */
 export async function withdrawEmployeeExpenseReport(
   service: SupabaseClient,
-  employment: ResolvedEmployment,
+  employment: ResolvedExpenseReporter,
   userId: string,
   reportId: string,
 ): Promise<EmployeeExpenseReportResult<{ id: string }>> {
-  const { data, error } = await service
-    .from('employee_expense_reports')
-    .update({ status: 'withdrawn' })
-    .eq('id', reportId)
-    .eq('company_id', employment.companyId)
-    .eq('employee_id', employment.employeeId)
+  const { data, error } = await ofPerson(
+    service
+      .from('employee_expense_reports')
+      .update({ status: 'withdrawn' })
+      .eq('id', reportId)
+      .eq('company_id', employment.companyId),
+    employment,
+  )
     .eq('requested_by', userId)
     .eq('status', 'pending')
     .select('id, document_id')
@@ -851,12 +881,14 @@ export async function withdrawEmployeeExpenseReport(
     return { ok: true, data: { id: withdrawn.id } }
   }
 
-  const { data: existing, error: readError } = await service
-    .from('employee_expense_reports')
-    .select('id, status')
-    .eq('id', reportId)
-    .eq('company_id', employment.companyId)
-    .eq('employee_id', employment.employeeId)
+  const { data: existing, error: readError } = await ofPerson(
+    service
+      .from('employee_expense_reports')
+      .select('id, status')
+      .eq('id', reportId)
+      .eq('company_id', employment.companyId),
+    employment,
+  )
     .eq('requested_by', userId)
     .maybeSingle()
   if (readError) return { ok: false, code: 'INTERNAL_ERROR' }
@@ -883,18 +915,20 @@ export type EmployeeExpenseAnswer = z.infer<typeof AnswerEmployeeExpenseReportSc
  */
 export async function answerEmployeeExpenseReport(
   service: SupabaseClient,
-  employment: ResolvedEmployment,
+  employment: ResolvedExpenseReporter,
   userId: string,
   reportId: string,
   answer: EmployeeExpenseAnswer,
 ): Promise<EmployeeExpenseReportResult<OwnEmployeeExpenseReport>> {
   const own = () =>
-    service
-      .from('employee_expense_reports')
-      .select('id, expense_date, amount_sek, stated_amount_sek, description, status, decided_at, decision_note, created_at, read_at, reading')
-      .eq('id', reportId)
-      .eq('company_id', employment.companyId)
-      .eq('employee_id', employment.employeeId)
+    ofPerson(
+      service
+        .from('employee_expense_reports')
+        .select('id, expense_date, amount_sek, stated_amount_sek, description, status, decided_at, decision_note, created_at, read_at, reading')
+        .eq('id', reportId)
+        .eq('company_id', employment.companyId),
+      employment,
+    )
       .eq('requested_by', userId)
       .maybeSingle()
   const before = await own()
@@ -916,29 +950,35 @@ export async function answerEmployeeExpenseReport(
   // Written out for each case: the payloads are literals, and the same pins on each.
   const { error } =
     values.description !== undefined && values.stated_amount_sek !== undefined
-      ? await service
-          .from('employee_expense_reports')
-          .update({ description: values.description, stated_amount_sek: values.stated_amount_sek })
-          .eq('id', reportId)
-          .eq('company_id', employment.companyId)
-          .eq('employee_id', employment.employeeId)
+      ? await ofPerson(
+          service
+            .from('employee_expense_reports')
+            .update({ description: values.description, stated_amount_sek: values.stated_amount_sek })
+            .eq('id', reportId)
+            .eq('company_id', employment.companyId),
+          employment,
+        )
           .eq('requested_by', userId)
           .eq('status', 'pending')
       : values.description !== undefined
-        ? await service
-            .from('employee_expense_reports')
-            .update({ description: values.description })
-            .eq('id', reportId)
-            .eq('company_id', employment.companyId)
-            .eq('employee_id', employment.employeeId)
+        ? await ofPerson(
+            service
+              .from('employee_expense_reports')
+              .update({ description: values.description })
+              .eq('id', reportId)
+              .eq('company_id', employment.companyId),
+            employment,
+          )
             .eq('requested_by', userId)
             .eq('status', 'pending')
-        : await service
-            .from('employee_expense_reports')
-            .update({ stated_amount_sek: values.stated_amount_sek })
-            .eq('id', reportId)
-            .eq('company_id', employment.companyId)
-            .eq('employee_id', employment.employeeId)
+        : await ofPerson(
+            service
+              .from('employee_expense_reports')
+              .update({ stated_amount_sek: values.stated_amount_sek })
+              .eq('id', reportId)
+              .eq('company_id', employment.companyId),
+            employment,
+          )
             .eq('requested_by', userId)
             .eq('status', 'pending')
   if (error) {
@@ -993,16 +1033,27 @@ export async function listPendingEmployeeExpenseReports(
     noteMissingExpenseReportsTable()
     return { ok: true, data: [] }
   }
-  return withEmployeeNames(
-    supabase,
-    args.companyId,
-    rows.map(({ requested_by, ...row }) => ({
+  const [employees, submitters] = await Promise.all([
+    withEmployeeNames(
+      supabase,
+      args.companyId,
+      rows.flatMap((row) => (row.employee_id === null ? [] : [{ id: row.id, employee_id: row.employee_id }])),
+    ),
+    submittersOfReports(supabase, args.companyId, rows.filter((row) => row.employee_id === null).map((row) => row.id)),
+  ])
+  if (!employees.ok) return employees
+  if (!submitters.ok) return submitters
+  const employeeName = new Map(employees.data.map((row) => [row.id, row.employee_name]))
+  return {
+    ok: true,
+    data: rows.map(({ requested_by, ...row }) => ({
       ...row,
+      employee_name: employeeName.get(row.id) ?? submitters.data.get(row.id)?.name ?? '',
       amount_sek: amountOf(row.amount_sek),
       stated_amount_sek: amountOf(row.stated_amount_sek),
       own: requested_by === args.userId,
     })),
-  )
+  }
 }
 
 /** What the employee is told about a decision on a report of theirs, and where. */
@@ -1086,7 +1137,7 @@ const claimStands = (state: unknown): boolean => state === 'registered' || state
 /** What decide_employee_expense_report answers: the report after the step. */
 interface DecidedReport {
   id: string
-  employee_id: string
+  employee_id: string | null
   document_id: string | null
   expense_date: string | null
   amount_sek: number | null
@@ -1323,12 +1374,14 @@ export async function decideEmployeeExpenseReport(
     .maybeSingle()
   if (readError) return { ok: false, code: 'INTERNAL_ERROR' }
   if (!found) return { ok: false, code: 'EMPLOYEE_EXPENSE_REPORT_NOT_FOUND' }
-  const waiting = found as { employee_id: string; document_id: string | null; status: EmployeeExpenseReportStatus }
+  const waiting = found as { employee_id: string | null; document_id: string | null; status: EmployeeExpenseReportStatus }
   // Approved already: the person who approved it is answered again, should
   // the first answer never have reached them (approve, above).
   if (waiting.status === 'approved') return approve()
 
-  const claim = expenseClaimOf(decision, waiting)
+  const claimant = await claimantOf(ctx, args.reportId, waiting.employee_id)
+  if (!claimant) return { ok: false, code: 'INTERNAL_ERROR' }
+  const claim = expenseClaimOf(decision, claimant, waiting.document_id)
   if (!claim.ok) return claim
 
   const stillOnTime = approvalWriteWindow()
@@ -1379,16 +1432,35 @@ function refusalAfterRelease(
 }
 
 /**
+ * Who the claim of a report is owed to: the employee, or for a person who is
+ * not employed their name on the company's list, as a claim a member types
+ * for them names them. From the report, never from the request, and the
+ * database holds the claim to the same person
+ * (expense_claims_employee_report_claim_held). Null when it could not be read.
+ */
+async function claimantOf(
+  ctx: Pick<OperationContext, 'supabase' | 'companyId'>,
+  reportId: string,
+  employeeId: string | null,
+): Promise<Pick<RegisterExpenseClaimInput, 'employee_id' | 'claimant_name'> | null> {
+  if (employeeId !== null) return { employee_id: employeeId }
+  const submitters = await submittersOfReports(ctx.supabase, ctx.companyId, [reportId])
+  const person = submitters.ok ? submitters.data.get(reportId) : undefined
+  return person ? { claimant_name: person.name } : null
+}
+
+/**
  * The claim an approval registers, as POST /api/expense-claims validates one
  * a member types: the same schema, field by field, so nothing else the
  * request may carry (another claimant, an inbox item) reaches it. The
- * employee and the receipt are the report's; the date and the amount are the
+ * claimant and the receipt are the report's; the date and the amount are the
  * approver's, checked against the receipt; the currency is SEK, which is
  * what an employee is repaid in.
  */
 function expenseClaimOf(
   decision: Extract<EmployeeExpenseDecision, { decision: 'approve' }>,
-  report: { employee_id: string; document_id: string | null },
+  claimant: Pick<RegisterExpenseClaimInput, 'employee_id' | 'claimant_name'>,
+  documentId: string | null,
 ): { ok: true; data: RegisterExpenseClaimInput } | DecisionFailure {
   const parsed = CreateExpenseClaimSchema.safeParse({
     description: decision.description,
@@ -1400,14 +1472,20 @@ function expenseClaimOf(
     reverse_charge: decision.reverse_charge,
     lines: decision.lines,
     currency: 'SEK',
-    employee_id: report.employee_id,
+    ...claimant,
     // A report whose receipt is gone is refused by the database, with its own answer.
-    document_id: report.document_id ?? undefined,
+    document_id: documentId ?? undefined,
   })
   if (parsed.success) {
     return {
       ok: true,
-      data: { ...parsed.data, employee_id: report.employee_id, document_id: report.document_id ?? undefined, inbox_item_id: undefined },
+      data: {
+        ...parsed.data,
+        employee_id: claimant.employee_id,
+        claimant_name: claimant.claimant_name,
+        document_id: documentId ?? undefined,
+        inbox_item_id: undefined,
+      },
     }
   }
   const issue = parsed.error.issues[0]
@@ -1439,7 +1517,7 @@ async function registerClaim(
     const register = () =>
       createExpenseClaim(ctx, {
         ...claim,
-        employee_id: report.employee_id,
+        employee_id: report.employee_id ?? undefined,
         document_id: report.document_id ?? undefined,
         inbox_item_id: undefined,
         // The registration asks the same clock again right before it posts.
@@ -1455,6 +1533,9 @@ async function registerClaim(
     if (outcome.code === 'EXPENSE_CLAIM_SAVE_FAILED' && !stillOnTime()) {
       return { ok: false, code: 'EMPLOYEE_EXPENSE_REPORT_APPROVAL_TIMED_OUT' }
     }
+    // The claim is kept, and approving the report again settles it: the
+    // database approves one that was posted and takes out one that was not.
+    if (outcome.code === 'EXPENSE_CLAIM_KEPT_UNREAD') return { ok: false, code: 'EMPLOYEE_EXPENSE_REPORT_APPROVAL_TIMED_OUT' }
     return outcome
   } catch (err) {
     // A registration that threw is a refused one: the approval goes on to

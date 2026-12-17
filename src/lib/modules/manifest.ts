@@ -731,12 +731,16 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     // supplier-invoices: the client list's Väntar på kund and Redo att betala read its attest queues (crm#1569).
     // invoicing: the client list sorts by the byrå's customer number with the customer register's
     // Kundnr collation (lib/customers/sort.ts). Code only: a pure compare, no invoicing data.
-    uses: ['bank-feed', 'deadlines', 'invoicing', 'supplier-invoices'],
+    // parties, skatteverket: the client connect link (lib/clients/connect-link) proves who signs for
+    // the client from the register roles (company-lookup/signatory.ts) and reads and mints the ombud
+    // appointment through the Skatteverket extension's seam. Code only.
+    uses: ['bank-feed', 'deadlines', 'invoicing', 'parties', 'skatteverket', 'supplier-invoices'],
     // byra-billing: the firm chooses which clients keep full access and who pays.
     libFolders: ['byra', 'byra-billing', 'clients', 'portfolio'],
     // The firm's recurring tasks for agents (#4166): the writes per client, the week across them.
-    operationPrefixes: ['byra-tasks'],
-    v1Segments: ['portfolio', 'byra', 'byra-tasks'],
+    // The client connect link for a firm's own portal (lib/clients/connect-link).
+    operationPrefixes: ['byra-tasks', 'client-links'],
+    v1Segments: ['portfolio', 'byra', 'byra-tasks', 'client-links'],
     jurisdictions: [],
   },
 ]

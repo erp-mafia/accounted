@@ -64,6 +64,7 @@ function sampleDeclaration(overrides: Partial<INK2SRutor>): INK2Declaration {
     ink2r: {} as INK2Declaration['ink2r'],
     breakdown: {} as INK2Declaration['breakdown'],
     totals: { totalAssets: 0, totalEquityLiabilities: 0, operatingResult: 0, aretsResultat: 0 },
+    resultWithOre: 0,
     arsredovisningUpplysningar: { uppdragstagare: null, revision: null },
     confirmedFigures: [],
     shareSales: { sales: [], figures: [], lossNotDeducted: 0 },

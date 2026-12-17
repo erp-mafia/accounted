@@ -205,7 +205,10 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/accruals', () => {
 
   /** fiscal_periods answers the period; journal_entries (the idempotency
    *  lookup) answers no earlier accrual. */
-  function mockSupabaseForPost(period: Record<string, unknown> | null) {
+  function mockSupabaseForPost(
+    period: Record<string, unknown> | null,
+    earlierAccrual: { data: unknown; error: unknown } = { data: [], error: null },
+  ) {
     const periodChain: Record<string, unknown> = {}
     periodChain.select = () => periodChain
     periodChain.eq = () => periodChain
@@ -215,7 +218,7 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/accruals', () => {
     entriesChain.select = () => entriesChain
     entriesChain.eq = () => entriesChain
     entriesChain.ilike = () => entriesChain
-    entriesChain.limit = () => Promise.resolve({ data: [], error: null })
+    entriesChain.limit = () => Promise.resolve(earlierAccrual)
     return {
       auth: { getUser: vi.fn().mockResolvedValue({ data: { user: mockUser } }), mfa: { listFactors: async () => ({ data: { all: [], totp: [], phone: [] }, error: null }) } },
       from: vi.fn((table: string) => (table === 'fiscal_periods' ? periodChain : entriesChain)),
@@ -260,6 +263,19 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/accruals', () => {
     mockCreateClient.mockResolvedValue(mockSupabaseForPost(null))
     const res = await post({ items: [{ ...accrued, dimensions: { '6': 'P001' } }] })
     expect(res.status).toBe(404)
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
+  // Read as "not booked yet", the same accrual was posted a second time.
+  it('posts nothing when the earlier accrual could not be looked up', async () => {
+    mockCreateClient.mockResolvedValue(mockSupabaseForPost(OPEN_PERIOD, {
+      data: null,
+      error: { code: '57014', message: 'canceling statement due to statement timeout' },
+    }))
+    const res = await post({ items: [accrued] })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+    expect(status).toBe(503)
+    expect(body.error.code).toBe('TRANSIENT_ERROR')
     expect(mockCreateJournalEntry).not.toHaveBeenCalled()
   })
 

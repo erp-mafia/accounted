@@ -197,8 +197,20 @@ describe('/api/clients/:companyId/kyc', () => {
     session.setTable('beneficial_owner_assessments', { data: [] })
     const { status, body } = await parseJsonResponse<DataBody>(await GET(request('GET'), params()))
     expect(status).toBe(200)
-    expect(body.data).toEqual({ records: [], beneficial_owners: null, can_write: true })
+    expect(body.data).toEqual({ records: [], beneficial_owners: null, can_write: true, client_answer: null })
     expect(session.findCall('beneficial_owner_assessments', 'in')).toBeUndefined()
+  })
+
+  it("carries the client's own BankID identification and PEP answer from its connect link, the answered one first", async () => {
+    seed({ records: [] })
+    session.setTable('client_connect_identities', {
+      data: [
+        { given_name: 'Bo', surname: 'Berg', signatory: false, pep: null, pep_note: null, answered_at: null, identified_at: '2026-12-16T09:00:00Z' },
+        { given_name: 'Anna', surname: 'Andersson', signatory: true, pep: true, pep_note: 'Kommunalråd', answered_at: '2026-12-15T10:01:00Z', identified_at: '2026-12-15T10:00:00Z' },
+      ],
+    })
+    const { body } = await parseJsonResponse<DataBody>(await GET(request('GET'), params()))
+    expect(body.data.client_answer).toEqual({ name: 'Anna Andersson', signatory: true, identified_on: '2026-12-15', pep: true, pep_note: 'Kommunalråd' })
   })
 
   it("says a viewer of the client may not write, asking the table's own write rule for this pair", async () => {

@@ -162,7 +162,8 @@
   --sh-drawer: 0 0 0 0.5px rgb(28 24 18 / 0.08), -16px 0 40px -16px rgb(28 24 18 / 0.22);
   /* The page panel's own edge on the frame (no border). */
   --sh-panel: 0 0 0 0.5px rgb(28 24 18 / 0.07), 0 1px 2px 0 rgb(28 24 18 / 0.04);
-  --material: rgb(255 255 255 / 0.72);
+  /* From the page's own colour, so the bars follow every palette, light and dark. */
+  --material: color-mix(in srgb, hsl(var(--background)) 72%, transparent);
   /* The veil behind a dialog: dims the whole window, sidebar included. */
   --veil: rgb(28 24 18 / 0.16);
 
@@ -312,7 +313,6 @@
   --sh-pop: 0 0 0 0.5px rgb(255 255 255 / 0.1), 0 16px 36px -12px rgb(0 0 0 / 0.7), 0 1px 2px 0 rgb(0 0 0 / 0.5);
   --sh-drawer: 0 0 0 0.5px rgb(255 255 255 / 0.1), -16px 0 40px -16px rgb(0 0 0 / 0.7);
   --sh-panel: 0 0 0 0.5px rgb(255 255 255 / 0.06);
-  --material: rgb(30 30 32 / 0.72);
   --veil: rgb(0 0 0 / 0.55);
 }
 
@@ -322,35 +322,61 @@
    Neutral is the default (it is always applied), so it repeats the :root and
    .dark values; the tinted palettes follow the same Stil v3 recipe in their
    own hue: an opaque ink, a translucent wash of the primary hue for selected
-   and hover, and translucent lines of the ink for outlines and dividers. */
+   and hover, and translucent lines of the ink for outlines and dividers.
+   Every block sets every palette token (PALETTE_TOKEN_NAMES in
+   lib/theme/custom-palette.ts), the ones equal to the :root and .dark values
+   included: a preview of one palette then shows that palette whole inside a
+   page in another (the onboarding Your look step, Settings > Appearance). */
 :root[data-palette="neutral"],
 [data-palette-preview="neutral"] {
   --background: 0 0% 100%;
   --foreground: 33 10% 18%;
+  --strong: 38 21% 7%;
   --frame: 43 26% 95%;
+  --card: 0 0% 100%;
+  --card-foreground: 33 10% 18%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 33 10% 18%;
+  --control: 0 0% 100%;
   --primary: 36 22% 9%;
+  --primary-foreground: 0 0% 99%;
   --secondary: 38 36% 35% / 0.1;
+  --secondary-foreground: 38 21% 7%;
   --muted: 38 36% 35% / 0.07;
+  --muted-foreground: 40 3% 44%;
   --accent: 38 36% 35% / 0.07;
+  --accent-foreground: 38 21% 7%;
   --border: 36 22% 9% / 0.1;
   --input: 36 22% 9% / 0.12;
   --line: 36 22% 9% / 0.08;
   --line-strong: 36 22% 9% / 0.18;
+  --ring: 215 100% 44%;
 }
 
 .dark[data-palette="neutral"],
 .dark [data-palette-preview="neutral"] {
   --background: 240 3% 11%;
   --foreground: 240 4% 95%;
+  --strong: 240 11% 96%;
   --frame: 0 0% 5%;
+  --card: 240 3% 11%;
+  --card-foreground: 240 4% 95%;
+  --popover: 240 3% 15%;
+  --popover-foreground: 240 4% 95%;
+  --control: 240 3% 18%;
   --primary: 0 0% 98%;
+  --primary-foreground: 240 4% 9%;
   --secondary: 0 0% 100% / 0.08;
+  --secondary-foreground: 240 11% 96%;
   --muted: 0 0% 100% / 0.06;
+  --muted-foreground: 240 1% 68%;
   --accent: 0 0% 100% / 0.06;
+  --accent-foreground: 240 11% 96%;
   --border: 0 0% 100% / 0.12;
   --input: 0 0% 100% / 0.14;
   --line: 0 0% 100% / 0.1;
   --line-strong: 0 0% 100% / 0.2;
+  --ring: 218 100% 72%;
 }
 
 :root[data-palette="indigo"],
@@ -363,6 +389,7 @@
   --card-foreground: 229 30% 14%;
   --popover: 0 0% 100%;
   --popover-foreground: 229 30% 14%;
+  --control: 0 0% 100%;
   --primary: 231 48% 34%;
   --primary-foreground: 225 40% 98%;
   --secondary: 231 48% 34% / 0.1;
@@ -414,6 +441,7 @@
   --card-foreground: 150 24% 12%;
   --popover: 0 0% 100%;
   --popover-foreground: 150 24% 12%;
+  --control: 0 0% 100%;
   --primary: 151 42% 28%;
   --primary-foreground: 140 30% 98%;
   --secondary: 151 42% 28% / 0.1;

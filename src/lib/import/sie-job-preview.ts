@@ -117,7 +117,7 @@ async function previewWarnings(
   const { parsed, mappings, appendPlan } = checked
   const artifacts = scanSieForCp1252Artifacts(parsed)
   const remapped = remappedSIEAccounts(parsed, mappings)
-  // An append refuses an IB unlike the year's instead of warning about it.
+  // An append's plan compares the IB itself: it refuses, or warns in its own warnings.
   const continuity = appendPlan ? null : await diagnoseOpeningBalanceContinuity(supabase, companyId, parsed, mappings)
   return [
     ...(artifacts.flagged ? [formatSieArtifactWarning(artifacts)] : []),

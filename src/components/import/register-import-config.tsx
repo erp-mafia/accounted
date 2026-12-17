@@ -21,6 +21,9 @@ import type { AnnotatedCustomerRow } from '@/lib/import/customers/types'
 import type { AnnotatedSupplierRow } from '@/lib/import/suppliers/types'
 import type { AnnotatedArticleRow, DetectedArticleColumns } from '@/lib/import/articles/types'
 import type { AnnotatedEmployeeRow } from '@/lib/import/employees/types'
+import { withPickedKommun } from '@/lib/import/employees/picked-kommun'
+import { stockholmYearMonth } from '@/lib/dates/iso'
+import MunicipalityCombobox from '@/components/salary/MunicipalityCombobox'
 import { parseArticleFileInBrowser, type ArticleBrowserParseOutcome } from '@/lib/import/articles/browser-parse'
 
 /**
@@ -143,6 +146,7 @@ const employeeColumnSpecs = (tEmployees: EmployeeLabels): RegisterColumnSpec<str
   { key: 'personnummer_col', label: tEmployees('field_personnummer'), required: true },
   { key: 'employee_number_col', label: tEmployees('field_employee_number'), required: false },
   { key: 'employment_start_col', label: tEmployees('field_employment_start'), required: false },
+  { key: 'employment_end_col', label: tEmployees('field_employment_end'), required: false },
   { key: 'employment_degree_col', label: tEmployees('field_employment_degree'), required: false },
   { key: 'personnel_category_col', label: tEmployees('field_personnel_category'), required: false },
   { key: 'salary_type_col', label: tEmployees('field_salary_type'), required: false },
@@ -229,6 +233,8 @@ export function useRegisterImportConfig(entity: RegisterImportEntity): RegisterI
   const tArticles = useTranslations('articles')
   const tCustomerForm = useTranslations('form_customer')
   const tEmployees = useTranslations('import.register_employees')
+  // The income year whose kommun list the review step's kommun picker reads.
+  const kommunYear = stockholmYearMonth().year
   const customerFields = useCustomerReviewFields()
   const employeeFields = useEmployeeReviewFields()
   const supplierFields = useSupplierReviewFields()
@@ -330,7 +336,8 @@ export function useRegisterImportConfig(entity: RegisterImportEntity): RegisterI
         entity,
         columnSpecs: employeeColumnSpecs(tEmployees),
         // The masked number is the review's; the full one rides in the payload.
-        executeReviewOnly: ['personnummer_masked'],
+        // The kommun pick's bookkeeping is the review step's too.
+        executeReviewOnly: ['personnummer_masked', 'tax_place_errors', 'kommun_picked', 'kommun_table_derived'],
         reviewFields: employeeFields,
         possibleDuplicate: null,
         columns: [
@@ -371,6 +378,25 @@ export function useRegisterImportConfig(entity: RegisterImportEntity): RegisterI
               row.employee.tax_table_number === undefined
                 ? '-'
                 : tEmployees('tax_table_column', { table: row.employee.tax_table_number, column: row.employee.tax_column }),
+          },
+          {
+            // A PAXml file names no folkbokföringskommun: the row asks for it
+            // here, and the kommun brings its skattetabell when the file has none.
+            key: 'kommun',
+            header: tEmployees('col_kommun'),
+            headClassName: 'w-44',
+            cellClassName: 'whitespace-nowrap',
+            cell: (row, update) =>
+              row.tax_place_errors.length > 0 || row.kommun_picked ? (
+                <MunicipalityCombobox
+                  value={row.employee.tax_municipality ?? ''}
+                  year={kommunYear}
+                  className="w-40"
+                  onSelect={(kommun, tableNumber) => update(withPickedKommun(row, kommun, tableNumber))}
+                />
+              ) : (
+                <span className="text-muted-foreground">{row.employee.tax_municipality || '-'}</span>
+              ),
           },
         ],
       }
@@ -468,5 +494,5 @@ export function useRegisterImportConfig(entity: RegisterImportEntity): RegisterI
       },
     }
     return config as unknown as RegisterImportConfig
-  }, [entity, t, tColumn, tCustomers, tSuppliers, tArticles, tCustomerForm, tEmployees, customerFields, supplierFields, articleFields, employeeFields])
+  }, [entity, t, tColumn, tCustomers, tSuppliers, tArticles, tCustomerForm, tEmployees, kommunYear, customerFields, supplierFields, articleFields, employeeFields])
 }

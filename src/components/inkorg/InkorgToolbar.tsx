@@ -102,9 +102,10 @@ export function InkorgToolbar({
       )}
       {addMailboxHref && (
         <Button asChild variant="outline" size="toolbar" className="ml-auto">
-          <Link href={addMailboxHref}>
+          {/* On a phone the plus alone, so the button shares the pickers' row instead of taking one of its own. */}
+          <Link href={addMailboxHref} aria-label={t('add_mailbox')}>
             <PlusIcon className="h-4 w-4" />
-            {t('add_mailbox')}
+            <span className="hidden sm:inline">{t('add_mailbox')}</span>
           </Link>
         </Button>
       )}

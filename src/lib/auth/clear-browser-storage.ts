@@ -21,8 +21,17 @@
 export const PRESERVED_LOCAL_STORAGE_KEYS: readonly string[] = [
   // next-themes: light / dark / system.
   'theme',
-  // Colour palette (lib/theme/palettes.ts).
+  // Colour palette (lib/theme/palettes.ts), this browser's copy of the
+  // palettes a person made and the CSS of the chosen one: colours and the
+  // names given to them. With them, a mark of whose they are that says
+  // nothing about who that is (lib/theme/look-owner.ts), so the next person
+  // to sign in here gets their own look; and, under the same mark, a change
+  // that could not be saved yet, which goes up when its owner is back.
   'accounted-palette',
+  'accounted-custom-palettes',
+  'accounted-palette-css',
+  'accounted-look',
+  'accounted-look-unsaved',
   // Assistant chat sidebar collapsed or not (components/agent/ChatSidebar).
   'Accounted:chat-sidebar-collapsed',
   // Where "open in Claude" links go on this device: web or desktop

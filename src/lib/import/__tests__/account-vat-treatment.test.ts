@@ -11,6 +11,7 @@ import {
   needsMomskodChoice,
   rcBasisPairFindings,
   rcMomskodSetAside,
+  vatReviewForRegistration,
 } from '../account-vat-treatment'
 import { suggestMappings } from '../account-mapper'
 import { buildSIEVatDefaults } from '../account-sync'
@@ -684,5 +685,76 @@ describe('a reverse-charge basis the file books on a separate pair (crm#1096)', 
     expect(defaults.get('5420')).toEqual({ treatment: null, rate: null })
     expect(defaults.get('6540')).toEqual({ treatment: 'reverse_charge_non_eu_services', rate: 0.25 })
     expect(defaults.get('6550')).toEqual({ treatment: 'reverse_charge_eu_services', rate: 0.25 })
+  })
+})
+
+describe('vatReviewForRegistration', () => {
+  const awaiting = (rows: AccountMapping[]) =>
+    rows.filter((row) => row.requiresVatTreatmentReview && !row.vatTreatmentReviewed).map((row) => row.sourceAccount)
+  // A chart from a system that puts a momskod on every account, whoever the company is.
+  const chart = () => enrichAccountMappingsWithVat(
+    applySourceVatCodes(
+      [
+        mapping('3010', 'Medlemsavgifter'),
+        mapping('3001', 'Försäljning varor'),
+        mapping('3004', 'Försäljning momsfri'),
+        mapping('4010', 'Inköp material'),
+        mapping('4535', 'Inköp tjänster EU 25%'),
+        mapping('5420', 'Programvaror'),
+      ],
+      new Map([['3001', 'MP1'], ['3004', 'MF'], ['5420', 'ITEU']]),
+      fortnoxVatCodeToTreatment,
+    ),
+    [],
+  )
+
+  it('asks a registered company, and one whose setting is unknown, as before', () => {
+    const rows = chart()
+    expect(awaiting(rows)).toEqual(['3010', '3001', '3004', '4010', '4535', '5420'])
+    for (const registered of [true, null, undefined]) {
+      expect(vatReviewForRegistration(rows, registered)).toBe(rows)
+    }
+  })
+
+  it('asks a company outside the VAT register only about the momskoder its registration does not settle', () => {
+    const rows = vatReviewForRegistration(chart(), false)
+    expect(awaiting(rows)).toEqual(['3004', '4535', '5420'])
+    expect(rows[1]).toMatchObject({
+      defaultVatTreatment: null,
+      vatTreatmentSuggested: false,
+      vatTreatmentReviewed: false,
+      requiresVatTreatmentReview: false,
+    })
+  })
+
+  it('writes nothing onto the kontoplan for a row nobody was asked about, also after the bulk confirm', () => {
+    const confirmed = applyVatTreatmentReviewAll(chart(), false)
+    const defaults = buildSIEVatDefaults(vatReviewForRegistration(confirmed, false))
+    expect([...defaults.keys()]).toEqual(['3004', '4535', '5420'])
+    // Momsfri survives: without it the account's number would read it into ruta 05 after a registration.
+    expect(defaults.get('3004')).toMatchObject({ treatment: 'exempt' })
+  })
+
+  it('asks about the rows it left out when the company turns out to be registered after the bulk confirm', () => {
+    const confirmed = applyVatTreatmentReviewAll(chart(), false)
+    const rows = vatReviewForRegistration(confirmed, true)
+    expect(awaiting(rows)).toEqual(['3010', '3001', '4010'])
+    expect(rows[1]).toMatchObject({ defaultVatTreatment: 'standard_25', vatTreatmentSuggested: true })
+  })
+
+  it('still asks where the file books the account with utgående moms: the file contradicts the setting', () => {
+    const rows = vatReviewForRegistration(
+      enrichAccountMappingsWithVat([{ ...mapping('3001', 'Försäljning varor'), soldWithOutputVat: true }], []),
+      false,
+    )
+    expect(awaiting(rows)).toEqual(['3001'])
+  })
+
+  it('keeps a momskod the user set by hand', () => {
+    const [, answered] = vatReviewForRegistration(
+      applyVatTreatmentReview(chart(), '3001', 'standard_25', 0.25),
+      false,
+    )
+    expect(answered).toMatchObject({ defaultVatTreatment: 'standard_25', vatTreatmentReviewed: true })
   })
 })

@@ -31,7 +31,14 @@ vi.mock('@/lib/mail-search/service', () => ({
   }),
 }))
 
-import { ingestMailCandidate, sniffMimeType } from '../ingest'
+const mockRecordArrival = vi.fn()
+const mockLinkArrivalOutputs = vi.fn()
+vi.mock('@/lib/intake/arrivals', () => ({
+  recordArrival: (...args: unknown[]) => mockRecordArrival(...args),
+  linkArrivalOutputs: (...args: unknown[]) => mockLinkArrivalOutputs(...args),
+}))
+
+import { HUNT_NOT_SAVED_TEXT, ingestMailCandidate, sniffMimeType } from '../ingest'
 
 function candidate(overrides: Partial<MailCandidate> = {}): MailCandidate {
   return {
@@ -90,6 +97,8 @@ function mockSupabase(
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockRecordArrival.mockResolvedValue({ arrival: { id: 'arrival-1' }, created: true })
+  mockLinkArrivalOutputs.mockResolvedValue(undefined)
   mockMatchSupplierId.mockResolvedValue(null)
   mockUploadDocument.mockResolvedValue({ id: 'doc-1', mime_type: 'application/pdf' })
   mockFetchAttachment.mockResolvedValue({
@@ -212,16 +221,60 @@ describe('ingestMailCandidate', () => {
     expect(mockFetchAttachment).not.toHaveBeenCalled()
   })
 
-  it('skips an oversized attachment rather than storing a report', async () => {
+  it('stores no oversized attachment, and leaves the row the mail doors leave for one, under its key', async () => {
     mockFetchAttachment.mockResolvedValue({
       filename: 'arsredovisning.pdf',
       mimeType: 'application/pdf',
       bytes: Buffer.alloc(11 * 1024 * 1024),
     })
-    const { client, inserted } = mockSupabase(null)
+    const { client, inserted } = mockSupabase(null, { data: { id: 'row-1' } })
     const result = await ingestMailCandidate(client, 'co-1', 'user-1', candidate())
     expect(result).toBeNull()
-    expect(inserted).toHaveLength(0)
+    expect(mockUploadDocument).not.toHaveBeenCalled()
+    expect(inserted).toEqual([
+      expect.objectContaining({
+        source: 'mail_hunt',
+        status: 'error',
+        error_message: 'Bilagan är för stor',
+        raw_email_payload: { attachment_name: 'arsredovisning.pdf', mime: 'application/pdf' },
+      }),
+    ])
+    expect(inserted[0]).not.toHaveProperty('document_id')
+    // The file's key keeps the next run from fetching it again; no receipt identity, so the purchase is not held.
+    const ctx = inserted[0].channel_context as Record<string, unknown>
+    expect(ctx.mail_file_key).toBe('msg-1::att-1')
+    expect(ctx).not.toHaveProperty('receipt_identity')
+    // The mail's arrival says which file it did not keep, and names the row.
+    expect(mockRecordArrival.mock.calls[0][1].sourceMeta.not_saved).toEqual([
+      { attachment_id: 'att-1', reason: 'too_large', size_bytes: 11 * 1024 * 1024 },
+    ])
+    expect(mockLinkArrivalOutputs.mock.calls[0][2]).toEqual([{ kind: 'inbox_item', id: 'row-1', role: 'attachment', position: 0 }])
+  })
+
+  it('leaves the same row for bytes no underlag can be, and nothing for a failure on our side', async () => {
+    mockUploadDocument.mockRejectedValueOnce(Object.assign(new Error('File content does not match'), { code: 'DOC_UPLOAD_INVALID_CONTENT' }))
+    const unreadable = mockSupabase(null, { data: { id: 'row-1' } })
+    await expect(ingestMailCandidate(unreadable.client, 'co-1', 'user-1', candidate())).resolves.toBeNull()
+    expect(unreadable.inserted).toEqual([expect.objectContaining({ status: 'error', error_message: HUNT_NOT_SAVED_TEXT.unreadable })])
+
+    mockUploadDocument.mockRejectedValueOnce(new Error('storage unavailable'))
+    const transient = mockSupabase(null)
+    await expect(ingestMailCandidate(transient.client, 'co-1', 'user-1', candidate())).resolves.toBeNull()
+    expect(transient.inserted).toEqual([])
+  })
+
+  it('leaves no row for a file it could not keep when another file of the mail landed', async () => {
+    mockFetchAttachment
+      .mockResolvedValueOnce({ filename: 'villkor.pdf', mimeType: 'application/pdf', bytes: Buffer.alloc(11 * 1024 * 1024) })
+      .mockResolvedValueOnce({ filename: 'kvitto.pdf', mimeType: 'application/pdf', bytes: Buffer.from('%PDF-1.4 fake') })
+    const { client, inserted } = mockSupabase(null)
+    const result = await ingestMailCandidate(client, 'co-1', 'user-1', candidate({ attachmentIds: ['big', 'good'] }))
+    expect(result).toMatchObject({ documentId: 'doc-1' })
+    expect(inserted.map((row) => row.status)).toEqual(['received'])
+    // The arrival of the receipt that landed notes the one that did not.
+    expect(mockRecordArrival.mock.calls[0][1].sourceMeta.not_saved).toEqual([
+      { attachment_id: 'big', reason: 'too_large', size_bytes: 11 * 1024 * 1024 },
+    ])
   })
 
   it('tries the next attachment when one cannot be fetched', async () => {

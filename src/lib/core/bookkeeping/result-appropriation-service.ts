@@ -15,6 +15,7 @@ import { bookedOnResultAccount, carryStandsOnAccount } from './prior-result-guar
 import { findNextPeriod } from './period-service'
 import { postingPort } from '@/lib/posting/port'
 import { resultAppropriationBusinessEvent, type YearEndPostingContext } from './year-end-business-events'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 const log = createLogger('result-appropriation-service')
 
@@ -101,13 +102,13 @@ export async function planResultAppropriation(
 
   if (await hasLiveAppropriation(supabase, companyId, periodId)) return null
 
-  const { data: period } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('period_start, name, opening_balance_entry_id')
     .eq('id', periodId)
     .eq('company_id', companyId)
     .single()
-  if (!period) throw new Error('Fiscal period not found')
+  const period = requireFiscalPeriod(periodRead)
 
   // What is still carried on the result account: its ingående balans less
   // what a disposition already booked in this period moved (by the owner, or

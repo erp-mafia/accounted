@@ -1,4 +1,5 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest'
+import { createQueuedMockSupabase } from '@/tests/helpers'
 
 const { reverseEntryMock, cancelOrphanedEntryMock } = vi.hoisted(() => ({
   reverseEntryMock: vi.fn(),
@@ -231,6 +232,34 @@ describe('reverseOrphanedJournalEntry', () => {
     )
 
     expect(inserts['voucher_gap_explanations']).toBeUndefined()
+  })
+})
+
+describe('reverseOrphanedJournalEntry: says what became of the verifikat', () => {
+  const run = (supabase: unknown) => reverseOrphanedJournalEntry(supabase as never, 'company-1', 'user-1', 'je-1', 'x')
+
+  it('reversed when the storno went through', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    expect(await run(supabase)).toBe('reversed')
+  })
+
+  it('reversed when the storno failed because another one came first', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { status: 'reversed' } })
+    reverseEntryMock.mockRejectedValueOnce(new Error('already reversed'))
+    expect(await run(supabase)).toBe('reversed')
+    expect(findCalls('journal_entries', 'eq')).toContainEqual(['company_id', 'company-1'])
+  })
+
+  it.each([
+    ['it is still posted', { data: { status: 'posted' } }],
+    ['it cannot be found', { data: null }],
+    ['it cannot be read', { error: { message: 'down' } }],
+  ])('stands when the storno was refused and %s', async (_case, answer) => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue(answer)
+    reverseEntryMock.mockRejectedValueOnce(new Error('new row violates row-level security policy'))
+    expect(await run(supabase)).toBe('stands')
   })
 })
 

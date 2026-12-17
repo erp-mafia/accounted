@@ -32,6 +32,7 @@ import {
 } from '@/lib/salary/agi-submission-state'
 import { getErrorMessage as getUserErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { agiMissingCompanyFields, type AgiCompanyField } from '@/lib/salary/agi/missing-company-data'
+import { BankIdMark } from '@/components/bankid/BankIdMark'
 import { AgiCompanyDataFix } from '@/components/salary/AgiCompanyDataFix'
 import { downloadFile } from '@/lib/browser/download-file'
 import { failureDescription } from '@/lib/browser/action-failure'
@@ -974,7 +975,7 @@ export function AGIPanel(props: AGIPanelProps) {
           <div className="mt-3 flex flex-wrap justify-end gap-2">
             {downloadXmlButton}
             <Button onClick={handleConnect} disabled={connecting}>
-              <LinkIcon className="h-4 w-4" />
+              <BankIdMark size={16} className="invert dark:invert-0" />
               {connecting ? t('connect_waiting') : t('connect_button')}
             </Button>
           </div>

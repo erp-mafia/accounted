@@ -21,8 +21,14 @@ function builder(table: string) {
       call.filters.push([column, value])
       return chain
     },
+    in: (column: string, values: unknown) => {
+      call.filters.push([column, values])
+      return chain
+    },
+    is: () => chain,
     maybeSingle: async () => statusAnswer,
-    then: (resolve: (value: Answer) => unknown) => Promise.resolve(updateAnswer).then(resolve),
+    then: (resolve: (value: Answer) => unknown) =>
+      Promise.resolve(call.op === 'update' ? updateAnswer : { data: [], error: null }).then(resolve),
   }
   return chain
 }
@@ -32,7 +38,7 @@ vi.mock('@/lib/auth/api-keys', () => ({
   createServiceClientNoCookies: () => createClient(),
 }))
 
-import { moveTaxAccountRowsOnCorrection } from '../tax-row-follows-correction'
+import { moveTaxAccountRowsOnCorrection, releaseRuleLinksOnReversal } from '../tax-row-follows-correction'
 
 const payload = {
   original: { id: 'orig-1' },
@@ -42,14 +48,49 @@ const payload = {
   companyId: 'company-1',
 } as unknown as EventPayload<'journal_entry.corrected'>
 
-describe('moveTaxAccountRowsOnCorrection', () => {
-  beforeEach(() => {
-    calls.length = 0
-    statusAnswer = { data: { status: 'reversed' }, error: null }
-    updateAnswer = { error: null }
-    createClient.mockClear()
+beforeEach(() => {
+  calls.length = 0
+  statusAnswer = { data: { status: 'reversed' }, error: null }
+  updateAnswer = { error: null }
+  createClient.mockClear()
+})
+
+describe('releaseRuleLinksOnReversal', () => {
+  const reversed = {
+    originalEntry: { id: 'orig-1' },
+    reversalEntry: { id: 'storno-1' },
+    userId: 'user-1',
+    companyId: 'company-1',
+  } as unknown as EventPayload<'journal_entry.reversed'>
+
+  it("ends the sync's own links to the reversed verifikat, company-scoped, and leaves a person's for now", async () => {
+    await releaseRuleLinksOnReversal(reversed)
+    expect(calls.filter((c) => c.op === 'update')).toEqual([
+      {
+        table: 'skattekonto_transactions',
+        op: 'update',
+        values: { journal_entry_id: null, link_basis: null, link_evidence: { ended_with: 'verifikat' } },
+        filters: [
+          ['company_id', 'company-1'],
+          ['journal_entry_id', ['orig-1']],
+          ['link_basis', ['rule_ocr_reference', 'rule_amount_date', 'rule_counterparty']],
+        ],
+      },
+    ])
   })
 
+  it('does not throw when the write fails or the client cannot be made', async () => {
+    updateAnswer = { error: { message: 'permission denied' } }
+    await expect(releaseRuleLinksOnReversal(reversed)).resolves.toBeUndefined()
+    expect(calls.some((c) => c.op === 'update')).toBe(true)
+    createClient.mockImplementationOnce(() => {
+      throw new Error('no service key')
+    })
+    await expect(releaseRuleLinksOnReversal(reversed)).resolves.toBeUndefined()
+  })
+})
+
+describe('moveTaxAccountRowsOnCorrection', () => {
   it('moves the rows of the reversed original to the corrected verifikat, company-scoped', async () => {
     await moveTaxAccountRowsOnCorrection(payload)
 

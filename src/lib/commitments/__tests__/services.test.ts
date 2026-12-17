@@ -9,7 +9,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
 import { agreementView, createAgreement, endAgreement, listAgreements, updateAgreement, type AgreementRow } from '../agreements'
 import { createSecurity, listSecurities } from '../securities'
-import { createGroupLink } from '../group-links'
+import { createGroupLink, deleteGroupLink } from '../group-links'
 
 const COMPANY = 'company-1'
 const TODAY = '2026-10-29'
@@ -258,5 +258,23 @@ describe('group links', () => {
     )
     expect(outcome).toMatchObject({ ok: true, created: true, data: { group_link_id: 'g-1', ownership_percent: 100 } })
     expect(mock.payloads('company_group_links', 'insert')[0]).toMatchObject({ company_id: COMPANY, user_id: 'user-1', relation: 'parent' })
+  })
+
+  it('remove one link of this company, and say so when there is none', async () => {
+    const { mock, ctx } = ctxWith({ companies: { data: { entity_type: 'aktiebolag' } }, company_group_links: { data: { id: 'g-1' } } })
+    expect(await deleteGroupLink(ctx, 'g-1')).toEqual({ ok: true, data: { group_link_id: 'g-1', deleted: true } })
+    const calls = mock.calls.filter((c) => c.table === 'company_group_links')
+    expect(calls.some((c) => c.method === 'delete')).toBe(true)
+    expect(calls.filter((c) => c.method === 'eq').map((c) => c.args)).toEqual([['company_id', COMPANY], ['id', 'g-1']])
+
+    const empty = ctxWith({ companies: { data: { entity_type: 'aktiebolag' } }, company_group_links: { data: null } })
+    expect(await deleteGroupLink(empty.ctx, 'g-1')).toEqual({ ok: false, code: 'GROUP_LINK_NOT_FOUND' })
+  })
+
+  it('remove nothing outside the rollout', async () => {
+    vi.stubEnv('BOLAGET_COMPANY_IDS', 'someone-else')
+    const { mock, ctx } = ctxWith({ companies: { data: { entity_type: 'aktiebolag' } }, company_group_links: { data: { id: 'g-1' } } })
+    expect(await deleteGroupLink(ctx, 'g-1')).toEqual({ ok: false, code: 'COMMITMENTS_UNAVAILABLE' })
+    expect(mock.payloads('company_group_links', 'delete')).toEqual([])
   })
 })

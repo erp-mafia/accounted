@@ -27,6 +27,8 @@ export interface SkatteverketOmbudServices {
   hasOmbudReadAccess: (companyId: string) => Promise<boolean>
   /** Where the company's appointment stands (./ombud-appointment.ts). */
   getOmbudAppointment: (companyId: string) => Promise<OmbudAppointment>
+  /** The same for several companies in one read (a list that shows each). */
+  getOmbudAppointments: (companyIds: readonly string[]) => Promise<Map<string, OmbudAppointment>>
 }
 
 function services(): Partial<SkatteverketOmbudServices> | undefined {
@@ -80,5 +82,21 @@ export async function getSkatteverketOmbudAppointment(companyId: string): Promis
       error: err instanceof Error ? err.message : String(err),
     })
     return { state: 'none', predatesOptIn: false }
+  }
+}
+
+/**
+ * Where each company's appointment stands, in one read: the byrå's client
+ * list. Best-effort like the single answer: a failure, or the extension not
+ * here, leaves the map empty, which the list shows as not known.
+ */
+export async function getSkatteverketOmbudAppointments(companyIds: readonly string[]): Promise<Map<string, OmbudAppointment>> {
+  const check = services()?.getOmbudAppointments
+  if (!check || companyIds.length === 0) return new Map()
+  try {
+    return await check(companyIds)
+  } catch (err) {
+    log.warn('ombud appointments lookup failed', { error: err instanceof Error ? err.message : String(err) })
+    return new Map()
   }
 }

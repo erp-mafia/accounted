@@ -4,6 +4,7 @@ import { uploadViaSignedUrl } from '@/lib/documents/direct-upload'
 import { sendPacedUpload, type PacedUploadOptions } from '@/lib/documents/upload-pacing'
 import { shrinkImageForUpload } from '@/lib/documents/shrink-image'
 import { exceedsHostedUploadLimit, exceedsInboxUploadLimit } from '@/lib/documents/upload-size'
+import { SAVED_MAIL_TYPE } from '@/lib/documents/upload-types'
 import { inboxPlace, readUnderlagPlace, type UnderlagPlace } from '@/lib/inkorg/underlag-place'
 
 const INBOX_URL = '/api/extensions/ext/invoice-inbox'
@@ -40,8 +41,11 @@ export type UploadOutcome =
  * inbox takes, which the Inkorg says as it does for a mailed one.
  */
 export type SavedMailOutcome =
-  /** `truncated`: parts the mail's caps left unread (too many in one mail). */
-  | { ok: true; nothingToFile: boolean; truncated: number }
+  /**
+   * `truncated`: parts the mail's caps left unread (too many in one mail).
+   * `alreadyHad`: everything the mail held was in the company already.
+   */
+  | { ok: true; nothingToFile: boolean; alreadyHad: boolean; truncated: number }
   | Extract<UploadOutcome, { reason: 'failed' }>
 
 /**
@@ -153,28 +157,33 @@ async function refusedUpload(res: Response, file: File, locale: ErrorLocale): Pr
 
 /**
  * Send a saved mail (.eml) to the inbox upload, which files it as the mail it
- * is. Always a multipart POST: the signed upload archives one file as one
- * document. A mail over the platform's body limit gets the platform's 413,
- * which reads as a file too large to send; the route's own limit is the
- * intake address's for a whole mail.
+ * is. A mail over the platform's body limit goes straight to Storage through
+ * a signed URL, as a large PDF does, declared as a saved mail so the route
+ * reads it back as the mail it is instead of archiving it as one document;
+ * everything else is a multipart POST /upload. The route's own limit is the
+ * intake address's for a whole mail, named in its refusal.
  */
 export async function uploadSavedMail(
-  file: File,
+  original: File,
   locale: ErrorLocale,
   pacing: PacedUploadOptions = {},
 ): Promise<SavedMailOutcome> {
+  // An .eml often comes with no type, or only the generic one: both steps of the signed upload carry the declared one.
+  const file = original.type === SAVED_MAIL_TYPE ? original : new File([original], original.name, { type: SAVED_MAIL_TYPE })
   try {
     const res = await sendPacedUpload(() => {
+      if (exceedsHostedUploadLimit(file.size)) return uploadViaSignedUrl(file)
       const body = new FormData()
       body.append('file', file)
       return fetch(`${INBOX_URL}/upload`, { method: 'POST', body })
     }, pacing)
     if (!res.ok) return await refusedUpload(res, file, locale)
-    const json = (await res.json()) as { data?: { nothing_to_file?: boolean; truncated?: number } }
+    const json = (await res.json()) as { data?: { nothing_to_file?: boolean; already_had?: boolean; truncated?: number } }
     const truncated = json.data?.truncated
     return {
       ok: true,
       nothingToFile: json.data?.nothing_to_file === true,
+      alreadyHad: json.data?.already_had === true,
       truncated: typeof truncated === 'number' && truncated > 0 ? truncated : 0,
     }
   } catch {

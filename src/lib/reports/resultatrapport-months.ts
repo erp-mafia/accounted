@@ -11,6 +11,7 @@ import {
 } from './resultatrapport'
 import type { Class8GroupKey } from './class-8-groups'
 import type { TrialBalanceRow } from '@/types'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 /**
  * Resultatrapport per månad: the resultatrapport for the fiscal year with one
@@ -188,16 +189,13 @@ export async function generateResultatrapportMonths(
     today?: string
   },
 ): Promise<ResultatrapportMonthsReport> {
-  const { data: period } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('period_start, period_end')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
-
-  if (!period) {
-    throw new Error('Fiscal period not found')
-  }
+  const period = requireFiscalPeriod(periodRead)
 
   const months = fiscalYearMonthWindows(period.period_start, period.period_end, options?.today ?? todayIsoStockholm())
   // One chart read for every window: it only labels the rows.

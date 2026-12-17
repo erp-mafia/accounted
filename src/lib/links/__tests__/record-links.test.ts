@@ -173,6 +173,8 @@ describe('readSkattekontoRow', () => {
     journal_entry_id: JE,
     suggested_journal_entry_id: null,
     suggested_at: null,
+    link_basis: 'rule_amount_date',
+    link_evidence: { rule_id: 'skattekonto_exact_match' },
     source: 'api',
     imported_at: '2026-10-13T00:00:00Z',
     updated_at: '2026-10-13T00:00:00Z',
@@ -191,8 +193,16 @@ describe('readSkattekontoRow', () => {
     const row = await readSkattekontoRow(supabase, CO, SKV)
     expect(row).toMatchObject({ skattekonto_transaction_id: SKV, transaktionsidentitet: 123456, belopp_skatteverket: -29, belopp_kronofogden: null, is_ignored: false, journal_entry_id: JE })
     expect(row).not.toHaveProperty('id')
+    // Why the row is linked sits on the link, once.
+    expect(row).not.toHaveProperty('link_basis')
     expect(row!.links).toEqual([
-      { relation: 'booked_by', record_ref: `journal_entry:${JE}`, basis: null, via: 'pointer' },
+      {
+        relation: 'booked_by',
+        record_ref: `journal_entry:${JE}`,
+        basis: 'rule_amount_date',
+        evidence: { rule_id: 'skattekonto_exact_match' },
+        via: 'pointer',
+      },
       { relation: 'settled_with', record_ref: `journal_entry:${JE2}`, basis: 'user_confirmed', amount: -8, settlement_id: 'st-1' },
       { relation: 'shares_verifikat', record_ref: 'skattekonto_transaction:skv-2', basis: null },
     ])

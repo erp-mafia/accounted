@@ -55,7 +55,7 @@ function bodyLines(data: EmployeeExpenseDecisionEmailData): string[] {
     data.decision === 'company_card'
       ? [
           expense ? `${employer(data)} har tagit emot ditt kvitto: ${expense}.` : `${employer(data)} har tagit emot ditt kvitto.`,
-          'Köpet betalades med företagets kort, så det blir inget utlägg och inget betalas ut till dig. Du behöver inte göra något mer. Hör av dig till din arbetsgivare om du betalade med egna pengar.',
+          `Köpet betalades med företagets kort, så det blir inget utlägg och inget betalas ut till dig. Du behöver inte göra något mer. Hör av dig till ${employer(data)} om du betalade med egna pengar.`,
         ]
       : data.decision === 'approved'
       ? [
@@ -64,7 +64,7 @@ function bodyLines(data: EmployeeExpenseDecisionEmailData): string[] {
         ]
       : [
           expense ? `${employer(data)} har avslagit ditt utlägg: ${expense}.` : `${employer(data)} har avslagit ditt utlägg.`,
-          'Inget betalas ut för det. Hör av dig till din arbetsgivare om du har frågor, eller skicka in kvittot igen om något saknades.',
+          `Inget betalas ut för det. Hör av dig till ${employer(data)} om du har frågor, eller skicka in kvittot igen om något saknades.`,
         ]
   if (data.note) lines.splice(1, 0, `Meddelande från ${employer(data)}: ${data.note}`)
   return lines

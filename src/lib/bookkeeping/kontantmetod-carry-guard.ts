@@ -18,6 +18,7 @@
  * ordinary year_end storno that has nothing to do with the cut-off.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('kontantmetod-carry-guard')
@@ -62,6 +63,40 @@ export async function findKontantmetodCarry(
     invoiceId: row.invoice_id,
     supplierInvoiceId: row.supplier_invoice_id,
   }
+}
+
+/**
+ * True when the invoice's live booking is a carry dated on or after
+ * `paymentDate`: the payment row the database then refuses
+ * (guard_kontantmetod_carried_payment_row, over kontantmetod_live_carry).
+ * Asked before a storno that cannot be taken back, so unlike the checks
+ * around it a failed read throws.
+ */
+export async function paymentPrecedesCarry(
+  supabase: SupabaseClient,
+  companyId: string,
+  registrationEntryId: string | null | undefined,
+  paymentDate: string,
+): Promise<boolean> {
+  if (!registrationEntryId) return false
+  const { data: markers, error: markerError } = await supabase
+    .from('kontantmetod_cutoff_entries')
+    .select('kind')
+    .eq('company_id', companyId)
+    .eq('journal_entry_id', registrationEntryId)
+    .eq('kind', 'payable_invoice')
+    .limit(1)
+  if (markerError) throw dbError(markerError, null)
+  if ((markers ?? []).length === 0) return false
+  const { data, error } = await supabase
+    .from('journal_entries')
+    .select('entry_date, status')
+    .eq('company_id', companyId)
+    .eq('id', registrationEntryId)
+    .maybeSingle()
+  if (error) throw dbError(error, null)
+  const entry = data as { entry_date?: string; status?: string } | null
+  return entry?.status === 'posted' && !!entry.entry_date && paymentDate <= entry.entry_date
 }
 
 /**

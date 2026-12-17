@@ -23,7 +23,7 @@ vi.mock('../lib/skattekonto-client', async (importOriginal) => ({
 }))
 // The steps after the upsert read other tables; they are not what this file tests.
 vi.mock('../lib/agi-tax-settlement', () => ({ settleAgiTaxPayments: vi.fn().mockResolvedValue(undefined) }))
-vi.mock('../lib/skattekonto-proposals', () => ({ refreshSkattekontoProposals: vi.fn().mockResolvedValue({ proposed: 0, cleared: 0 }) }))
+vi.mock('../lib/skattekonto-proposals', () => ({ refreshSkattekontoProposals: vi.fn().mockResolvedValue({ proposed: 0, cleared: 0, linked: [] }) }))
 vi.mock('@/lib/skatteverket/skattekonto-account', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/skatteverket/skattekonto-account')>()),
   ensureSkattekontoAccountDerived: vi.fn().mockResolvedValue('1630'),
@@ -33,6 +33,7 @@ vi.mock('@/lib/reconciliation/skattekonto-reconciliation', async (importOriginal
   getSkattekontoReconciliationStatus: vi.fn().mockResolvedValue(null),
 }))
 
+import { refreshSkattekontoProposals } from '../lib/skattekonto-proposals'
 import { syncSkattekonto, SKATTEKONTO_SKIPPED_ROWS_KEY } from '../lib/skattekonto-sync'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -113,6 +114,34 @@ describe('syncSkattekonto: a response larger than one URL holds', () => {
       kommandeTransaktioner: [forecast],
       listed: true,
     })
+  })
+
+  it('announces the rows it linked by itself, after everything else it has to say', async () => {
+    const linked = [1, 2].map((n) => ({ skattekonto_transaction_id: uuid(n), journal_entry_id: `entry-${n}` }))
+    vi.mocked(refreshSkattekontoProposals).mockResolvedValueOnce({ considered: 2, proposed: 0, cleared: 0, unchanged: 0, linked })
+    const books = storedBooks()
+    books.skattekonto_transactions.pop()
+    const ctx = makeCtx(createGatewaySupabase(books).supabase)
+
+    await syncSkattekonto(ctx)
+
+    const emitted = (ctx.emit as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0] as { type: string; payload: unknown })
+    expect(emitted.map((e) => e.type)).toEqual([
+      'skattekonto.synced',
+      'skattekonto.transaction.upcoming',
+      'reconciliation.matched',
+      'reconciliation.matched',
+    ])
+    expect(emitted.slice(2).map((e) => e.payload)).toEqual(
+      linked.map((l) => ({
+        accountKey: 'skattekonto',
+        externalId: l.skattekonto_transaction_id,
+        journalEntryId: l.journal_entry_id,
+        method: 'rule',
+        userId: 'user-1',
+        companyId: COMPANY,
+      })),
+    )
   })
 
   it('reads the stored rows back in slices the gateway takes, and leaves the row stored as booked alone', async () => {

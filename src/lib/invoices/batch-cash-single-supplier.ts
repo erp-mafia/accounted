@@ -91,7 +91,7 @@ export async function settleSingleSupplierPayment(
     // on the account the commit credits (bookSupplierBankMatch's own call).
     let paymentAccount: string
     try {
-      paymentAccount = await resolveSettlementAccount(supabase, companyId, transaction.cash_account_id, log)
+      paymentAccount = await resolveSettlementAccount(supabase, companyId, transaction.cash_account_id, log, transaction.currency)
     } catch (err) {
       return { ok: false, code: 'UNKNOWN_ERROR', error: err }
     }

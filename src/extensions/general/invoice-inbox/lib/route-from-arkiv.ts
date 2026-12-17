@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { arkivSectionRollout, isArkivSectionEnabled } from '@/lib/arkiv/flag'
-import { isOwnIssuedInvoice, resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
+import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
+import { inboxSawABill, putInUnderlagByAPerson } from '@/lib/intake/sorter'
 import { inboxSourceForIntake, intakeSourceFromUploadSource } from '@/lib/intake/sources'
 import { isInboxItemTaken, isOpenInboxItem, whereInboxItemFree, whereInboxItemOpen } from '@/lib/documents/inbox-item-state'
 import { carryReadingToQueuedItems } from '@/lib/documents/inbox-extraction/carry-to-queue'
@@ -29,40 +30,11 @@ import { UNDERLAG_DOC_TYPES } from '@/lib/documents/classify/taxonomy'
 export const VOUCHER_TYPES: ReadonlySet<string> = new Set(UNDERLAG_DOC_TYPES)
 
 /**
- * A queue item stays in Underlag, whatever Arkiv typed its document, when the inbox reader saw a bill in it:
- * a receipt or supplier invoice, or an amount on a government letter or on a document Arkiv could only call
- * "other". Where the two readers disagree, a person decides, and a person only sees Underlag. Seen 2026-09-25:
- * congestion-tax bills typed as Skatteverket decisions, credit notes typed "other" and supplier invoices typed
- * as customer invoices left the queue for a section their companies could not open. The company's own sales
- * invoice stays too (crm#1830): Underlag is where it is linked to the payment it brought in, or dropped.
- * The amount counts whatever its sign (crm#1887): a bank's advice of money paid out reads as a negative total,
- * and it is as much a verifikat's underlag as a bill is.
+ * Whether the inbox reader saw a bill in it (inboxSawABill) and whether a person filed it by hand
+ * (putInUnderlagByAPerson) are the inflow sorter's (lib/intake/sorter.ts): its content stage reads them for
+ * Dokument as this routing does.
  */
-export function inboxSawABill(extracted: Record<string, unknown> | null | undefined, arkivType: string): boolean {
-  if (!extracted) return false
-  if (isOwnIssuedInvoice(extracted)) return true
-  const kind = typeof extracted.documentKind === 'string' ? extracted.documentKind : null
-  if (kind === 'receipt' || kind === 'supplier_invoice' || kind === 'credit_note') return true
-  const totals = extracted.totals as { total?: unknown } | null | undefined
-  const total = typeof totals?.total === 'number' ? totals.total : Number(totals?.total ?? 0)
-  if (!(Number.isFinite(total) && total !== 0)) return false
-  return kind === 'government_letter' || arkivType === 'other'
-}
-
-/**
- * A person put it in Underlag by hand (crm#1954): the dashboard's upload door files its item with source 'upload'
- * and no door stamp, which every other door writing source 'upload' sets (Arkiv's queueing, MCP, partner and
- * digital-mailbox deliveries, lib/intake/sources.ts). An 'api' document under such an item is an MCP upload from
- * before the MCP tools stamped theirs. The routing leaves such an item in Underlag whatever the model types it: a
- * person filed it to be handled there, and only their own type in Dokument moves it.
- */
-export function putInUnderlagByAPerson(
-  item: { source?: string | null; channel_context?: { intake_source?: unknown; channel?: unknown } | null },
-  documentUploadSource: string | null | undefined,
-): boolean {
-  if (item.source !== 'upload' || documentUploadSource === 'api') return false
-  return item.channel_context?.intake_source == null && item.channel_context?.channel == null
-}
+export { inboxSawABill, putInUnderlagByAPerson }
 
 export type RouteOutcome =
   | 'queued'

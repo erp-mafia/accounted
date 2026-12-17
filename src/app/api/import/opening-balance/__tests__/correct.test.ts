@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
   createMockRequest,
+  createMockRouteParams,
   parseJsonResponse,
   createQueuedMockSupabase,
 } from '@/tests/helpers'
@@ -217,6 +218,20 @@ describe('POST /api/import/opening-balance/correct', () => {
 
     expect(status).toBe(409)
     expect((body.error as unknown as { code: string }).code).toBe('OB_CORRECT_YEAR_END_EXISTS')
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+    expect(mockReverseEntry).not.toHaveBeenCalled()
+  })
+
+  it('corrects nothing when the year-end close could not be looked up', async () => {
+    enqueue({ data: openPeriodWithOB() }) // period
+    enqueue({ data: { bookkeeping_locked_through: null } }) // company lock-date pre-flight
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }) // year-end entry count
+
+    const res = await POST(makeRequest({ fiscal_period_id: PERIOD_ID, lines: BALANCED_LINES }), createMockRouteParams({}))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+
+    expect(status).toBe(500)
+    expect(body.error.code).toBe('OB_CORRECT_FAILED')
     expect(mockCreateJournalEntry).not.toHaveBeenCalled()
     expect(mockReverseEntry).not.toHaveBeenCalled()
   })

@@ -3,6 +3,7 @@ import type { MessageTree, PageTextIndex } from '../page-text-index'
 import { isPageTextIndex } from '../page-text-index'
 import {
   examplePath,
+  loadMessageTree,
   matchRoute,
   pageParts,
   plainText,
@@ -164,6 +165,19 @@ const parts = [{ name: 'page', texts: [{ text: 'x'.repeat(40) }, { text: 'y'.rep
     expect(text).toContain('x'.repeat(40))
     expect(text).not.toContain('z'.repeat(40))
     expect(text).toContain('texter till i den här delen')
+  })
+})
+
+describe('the credit page', () => {
+  // Its table has columns (Antal, à-pris) and no fields. Without this sentence
+  // the assistant told users to change the rows to credit part of an invoice,
+  // on a page that credits all of it. Change it when the rows can be edited.
+  it.each([
+    ['sv', 'Hela fakturan krediteras, och raderna går inte att ändra här.'],
+    ['en', 'The whole invoice is credited, and the rows cannot be changed here.'],
+  ] as const)('says in %s that the whole invoice is credited', async (locale, sentence) => {
+    const messages = await loadMessageTree(locale)
+    expect((messages.invoice_credit as MessageTree).warning_description).toContain(sentence)
   })
 })
 

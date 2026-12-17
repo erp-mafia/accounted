@@ -221,6 +221,14 @@ describe('sendRecurringInvoiceByWay: e-faktura', () => {
     })
   })
 
+  it('an invoice issued with its books unread is left for Bokför, not sent by e-post as well', async () => {
+    mockSendViaPeppol.mockResolvedValue({ ok: false, code: 'INVOICE_MARK_SENT_BOOKING_UNREAD' })
+    await expect(sendRecurringInvoiceByWay(ctx, 'inv-1', 'peppol')).resolves.toEqual({
+      kind: 'failed',
+      warning: expect.stringContaining('Öppna fakturan och välj Bokför.'),
+    })
+  })
+
   it('a month without sends left is a refusal too', async () => {
     mockSendViaPeppol.mockResolvedValue({ ok: false, code: 'PEPPOL_SEND_LIMIT_REACHED' })
     await expect(sendRecurringInvoiceByWay(ctx, 'inv-1', 'peppol')).resolves.toEqual({

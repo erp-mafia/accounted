@@ -35,6 +35,7 @@ import { buildFiledAmounts } from './vat-manual-filing'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { isInterimBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { readVatDecisions, redovisningsperiodOf, yearAfterDecidedPeriods } from './vat-skatteverket-decisions'
+import { fiscalPeriodOrNull } from '@/lib/bookkeeping/fiscal-period-row'
 
 const log = createLogger('reports/vat-declaration')
 
@@ -191,12 +192,13 @@ export async function resolvePeriodDates(
 ): Promise<ResolvedVatPeriod> {
   if (periodType === 'yearly') {
     if (fiscalPeriodId) {
-      const { data: fp } = await supabase
+      const periodRead = await supabase
         .from('fiscal_periods')
         .select('period_start, period_end')
         .eq('id', fiscalPeriodId)
         .eq('company_id', companyId)
         .maybeSingle()
+      const fp = fiscalPeriodOrNull(periodRead)
       if (fp?.period_start && fp?.period_end) {
         return placeYearByDecisions(supabase, companyId, fp)
       }

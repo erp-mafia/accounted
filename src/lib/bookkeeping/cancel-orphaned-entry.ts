@@ -103,6 +103,11 @@ export async function recordVoucherGapExplanation(
  * storno pointing at it. Given up on the first refusal, the verifikat stayed
  * posted beside a bank row that still read as unbooked, and the row was then
  * booked a second time.
+ *
+ * Never throws. Answers 'reversed' once the verifikat is out of the books (by
+ * this storno, or by another one that came first) and 'stands' otherwise,
+ * also when it could not be read: a caller answers 'stands' with
+ * VOUCHER_POSTED_NOT_LINKED, never with a text that says it was reversed.
  */
 export async function reverseOrphanedJournalEntry(
   supabase: SupabaseClient,
@@ -111,7 +116,7 @@ export async function reverseOrphanedJournalEntry(
   journalEntryId: string,
   gapExplanation: string,
   stornoEvent?: () => BusinessEventDraft,
-): Promise<void> {
+): Promise<'reversed' | 'stands'> {
   const retryDelays = CASH_ACCOUNT_BUSY_RETRY.delaysMs
   for (let attempt = 0; ; attempt++) {
     let reverseError: unknown
@@ -127,7 +132,7 @@ export async function reverseOrphanedJournalEntry(
             voucherStornoBusinessEvent({ entryId: journalEntryId, occurredOn: todayIsoStockholm(), linkBasis: linkBasisColumns('system_derived') })),
         role: 'reversal',
       })
-      return
+      return 'reversed'
     } catch (err) {
       reverseError = err
     }
@@ -164,7 +169,27 @@ export async function reverseOrphanedJournalEntry(
       journalEntryId,
       unusedVoucher,
     })
-    return
+    return await readOrphanOutcome(supabase, companyId, journalEntryId)
+  }
+}
+
+/** Whether the verifikat is reversed all the same, after a compensation that failed. Never throws. */
+export async function readOrphanOutcome(
+  supabase: SupabaseClient,
+  companyId: string,
+  journalEntryId: string,
+): Promise<'reversed' | 'stands'> {
+  try {
+    const { data, error } = await supabase
+      .from('journal_entries')
+      .select('status')
+      .eq('company_id', companyId)
+      .eq('id', journalEntryId)
+      .maybeSingle()
+    return !error && (data as { status?: string } | null)?.status === 'reversed' ? 'reversed' : 'stands'
+  } catch (err) {
+    log.warn('could not read the orphaned journal entry after its storno failed', err as Error, { companyId, journalEntryId })
+    return 'stands'
   }
 }
 

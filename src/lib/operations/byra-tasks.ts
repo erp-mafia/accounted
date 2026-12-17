@@ -34,7 +34,12 @@ const RuleSchema = z.object({
   note: z.string().nullable(),
   cadence: z.enum(TASK_CADENCES),
   weekday: z.number().int().nullable().describe('Weekly: the ISO weekday it falls due, 1 = Monday ... 7 = Sunday.'),
-  month_day: z.number().int().nullable().describe('Monthly: the day of the month; a shorter month uses its last day.'),
+  month_day: z.number().int().nullable().describe('Monthly, quarterly and yearly: the day of the month; a shorter month uses its last day.'),
+  month: z
+    .number()
+    .int()
+    .nullable()
+    .describe('Yearly: the month, 1 = January ... 12 = December. Quarterly: the first of its four months in a year, 1 to 3 (2 = February, May, August and November).'),
   owner_user_id: z.string().uuid().nullable().describe('The team member who owns the task.'),
   starts_on: z.string().describe('YYYY-MM-DD: the first day it can fall due.'),
   ended_on: z.string().nullable().describe('YYYY-MM-DD: the first day without it, once removed or rescheduled; null while in force.'),
@@ -53,13 +58,14 @@ const EXAMPLE_RULE = {
   cadence: 'weekly',
   weekday: 4,
   month_day: null,
+  month: null,
   owner_user_id: '0c6a2f0e-4d1b-4c3a-8e2f-9a8b7c6d5e4f',
   starts_on: '2026-11-30',
   ended_on: null,
 }
 
 const SCHEDULE_PITFALL =
-  'cadence weekly takes weekday (1 = Monday ... 7 = Sunday) and no month_day; monthly takes month_day (1-31) and no weekday. A month shorter than month_day uses its last day.'
+  'cadence weekly takes weekday (1 = Monday ... 7 = Sunday); monthly takes month_day (1-31); quarterly and yearly take month (1-12) and month_day. A field the cadence does not use is refused. A quarterly task falls due in month and every third month from it, so any of its four months names the same schedule and the answer gives the first (month 5 comes back as 2). A month shorter than month_day uses its last day.'
 const CLIENT_PITFALL =
   "The company in the path is the client: the key's user must be in the byrå team the client belongs to (FORBIDDEN otherwise) and may not only read it."
 
@@ -71,6 +77,7 @@ const ruleWire = (rule: TaskRuleRow) => ({
   cadence: rule.cadence,
   weekday: rule.weekday,
   month_day: rule.month_day,
+  month: rule.month,
   owner_user_id: rule.assignee_user_id,
   starts_on: rule.starts_on,
   ended_on: rule.ended_on,
@@ -150,8 +157,8 @@ export const byraTasksCreate = defineOperation({
   docs: {
     summary: 'Create a recurring task of the accounting firm for this client company.',
     description:
-      'Adds a recurring task to the firm\'s Uppgifter for the client company in the path, as Ny uppgift in the app does: a title, weekly on a weekday or monthly on a day of the month, an owner from the firm\'s team (the key\'s user when left out) and an optional note. It starts today and falls due on its days from then on; nothing is copied into rows. Not bookkeeping: no verifikat, period or filing is touched, so it is written directly (no approval) under tasks:write. Dry-runnable.',
-    useWhen: 'The firm sets up work it does for a client again and again, e.g. the supplier ledger every Thursday or payslips on the 15th.',
+      'Adds a recurring task to the firm\'s Uppgifter for the client company in the path, as Ny uppgift in the app does: a title, weekly on a weekday or on a day of the month every month, quarter or year, an owner from the firm\'s team (the key\'s user when left out) and an optional note. It starts today and falls due on its days from then on; nothing is copied into rows. Not bookkeeping: no verifikat, period or filing is touched, so it is written directly (no approval) under tasks:write. Dry-runnable.',
+    useWhen: 'The firm sets up work it does for a client again and again, e.g. the supplier ledger every Thursday, payslips on the 15th, the quarterly VAT or the yearly closing.',
     doNotUseFor:
       'A one-off date or a statutory deadline: those are the company\'s deadlines (gnubok_list_deadlines). Several clients: call once per client (their ids: gnubok_list_companies, or gnubok_client_overview with scope team).',
     pitfalls: [
@@ -167,9 +174,10 @@ export const byraTasksCreate = defineOperation({
   input: z
     .object({
       title: z.string().describe('What is to be done, at most 200 characters.'),
-      cadence: z.enum(TASK_CADENCES).describe('weekly or monthly.'),
+      cadence: z.enum(TASK_CADENCES).describe('weekly, monthly, quarterly or yearly.'),
       weekday: z.number().int().optional().describe('Weekly: 1 = Monday ... 7 = Sunday.'),
-      month_day: z.number().int().optional().describe('Monthly: 1-31; a shorter month uses its last day.'),
+      month_day: z.number().int().optional().describe('Monthly, quarterly and yearly: 1-31; a shorter month uses its last day.'),
+      month: z.number().int().optional().describe('Quarterly and yearly: 1-12, a month it falls due in.'),
       assignee_user_id: z.string().uuid().optional().describe("The owner, a member of the firm's team. Left out: the key's user."),
       note: z.string().optional().describe('At most 2000 characters.'),
     })
@@ -181,8 +189,8 @@ export const byraTasksCreate = defineOperation({
     name: 'gnubok_create_byra_task',
     title: 'Create Firm Task',
     description:
-      "Create a recurring task of the accounting firm for this client: weekly on a weekday or monthly on a day, an owner from the team (default: you). Written directly, no approval: a task is planning, never bookkeeping. One client per call.",
-    keywords: ['uppgift', 'uppgifter', 'återkommande', 'byrå', 'rutin', 'checklista', 'varje vecka', 'varje månad', 'trello', 'ansvarig'],
+      "Create a recurring task of the accounting firm for this client: weekly on a weekday, or on a day of the month every month, quarter or year, an owner from the team (default: you). Written directly, no approval: a task is planning, never bookkeeping. One client per call.",
+    keywords: ['uppgift', 'uppgifter', 'återkommande', 'byrå', 'rutin', 'checklista', 'varje vecka', 'varje månad', 'varje kvartal', 'varje år', 'trello', 'ansvarig'],
     direct: true,
   },
   run: async (ctx, input, { dryRun }) => {
@@ -214,7 +222,7 @@ export const byraTasksUpdate = defineOperation({
     useWhen: 'A task moves to another day, gets another owner or its title or note changes.',
     doNotUseFor: 'Stopping a task (gnubok_remove_byra_task) or ticking a day done (gnubok_complete_byra_task).',
     pitfalls: [
-      SCHEDULE_PITFALL + ' Send cadence with its day to change the schedule.',
+      SCHEDULE_PITFALL + ' Send cadence with its fields to change the schedule.',
       CLIENT_PITFALL,
       'After a schedule change the task has a new rule_id: use the returned rule for later calls.',
     ],
@@ -232,9 +240,10 @@ export const byraTasksUpdate = defineOperation({
       title: z.string().optional(),
       note: z.string().nullable().optional().describe('null or an empty string removes the note.'),
       assignee_user_id: z.string().uuid().optional(),
-      cadence: z.enum(TASK_CADENCES).optional().describe('With weekday or month_day: a new schedule from today.'),
+      cadence: z.enum(TASK_CADENCES).optional().describe('With its weekday, month_day or month: a new schedule from today.'),
       weekday: z.number().int().optional(),
       month_day: z.number().int().optional(),
+      month: z.number().int().optional(),
     })
     .strict(),
   output: z.object({

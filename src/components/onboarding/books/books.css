@@ -352,6 +352,8 @@ body.bks-theater [data-onboarding-backdrop] { opacity: 0.3; }
 
 /* ── the agent: a serif header, one chip per client, then what the app already found ── */
 .bks .jny-card { max-width: 440px; }
+/* The Look row on Klart: the chosen main colour before its name. */
+.done-sw { display: inline-block; width: 12px; height: 12px; margin-right: 6px; border-radius: 3px; background: hsl(var(--primary)); vertical-align: -1px; }
 .agent-title { font-family: var(--font-body); font-weight: 500; font-size: 20px; line-height: 1.25; margin: 34px 0 6px; opacity: 0; animation: bks-fade-in 300ms var(--ease-out) 600ms forwards; }
 .agent-lead { margin: 0 0 14px; font-size: 13px; color: hsl(var(--muted-foreground)); opacity: 0; animation: bks-fade-in 300ms var(--ease-out) 600ms forwards; }
 .agent-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; opacity: 0; animation: bks-fade-in 300ms var(--ease-out) 700ms forwards; }
@@ -385,10 +387,10 @@ body.bks-theater [data-onboarding-backdrop] { opacity: 0.3; }
   .stamp.is-away .wait { animation: none; opacity: 0.55; }
 }
 
-/* Six stations on the rail (the arrangement with the AI and receipts steps): a wider band and narrower labels so neighbours never overlap. */
-.bks-six .jny-journey { width: min(760px, 94vw); }
-/* Six stops: each takes at most a sixth of the rail, so the last one stays inside a phone screen. */
-.bks-six .jny-pt { width: min(120px, 15vw); }
+/* Seven stations on the rail (the arrangement with the AI and receipts steps): a wider band and narrower labels so neighbours never overlap. */
+.bks-six .jny-journey { width: min(800px, 94vw); }
+/* Seven stops: each label box is narrower than the gap between two stations, so the last one stays inside the screen. */
+.bks-six .jny-pt { width: min(104px, 12vw); }
 
 /* The bank step's way on without a bank is a whole sentence. On a screen
    narrower than the sentence (a phone) it wraps onto a second line and
@@ -397,3 +399,29 @@ body.bks-theater [data-onboarding-backdrop] { opacity: 0.3; }
 .bks .bank-manual { height: auto; min-height: 1.75rem; max-width: 100%; white-space: normal; text-align: center; }
 /* the receipts step lists the mailbox rows inline, left aligned like the other hosted lists */
 .docs-list { text-align: left; max-width: 560px; margin: 0 auto; }
+
+/* ── Ditt utseende (LookStep): its tiles, picture and maker are look.css ── */
+/* Side by side: the title and the choices on the left, the picture of the
+   app on the right, as tall as the left column (its top on the title's cap
+   height, its bottom on Continue's). Stacked under 840px: title, picture,
+   choices. */
+.lk-step {
+  display: grid; grid-template-columns: minmax(0, 360px) minmax(0, 1fr); grid-template-areas: "head fig" "form fig";
+  column-gap: 48px; max-width: 880px; margin: 24px auto 0; text-align: left;
+}
+.lk-head { grid-area: head; }
+.lk-head .jny-qtitle { font-size: 20px; margin: -5px 0 18px; }
+.lk-form { grid-area: form; }
+.lk-fig { grid-area: fig; position: relative; container-type: size; }
+.lk-fig .lk-pv { position: absolute; top: 0; left: 0; width: 100%; height: min(100cqh, 100cqw); }
+.lk-lbl { margin: 0 0 8px; font-size: 12px; font-weight: 500; line-height: 16px; color: hsl(var(--muted-foreground)); }
+.lk-lbl.is-gap { margin-top: 24px; }
+/* Continue is one colour column wide and 40px tall: at the app's 44px (Button lg) it was the heaviest thing beside the tiles. */
+.lk-go { width: calc(50% - 4px); height: 40px; margin-top: 32px; gap: 6px; }
+.lk-enter { opacity: 0; animation: bks-fade-in 300ms var(--ease-out) forwards; animation-delay: calc(120ms + var(--i, 0) * 35ms); }
+@media (max-width: 840px) {
+  .lk-step { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "fig" "form"; max-width: 520px; margin-top: 12px; }
+  .lk-fig { container-type: normal; margin-bottom: 24px; }
+  .lk-fig .lk-pv { position: relative; height: auto; aspect-ratio: 640 / 400; }
+}
+@media (max-width: 640px) { .lk-go { width: 100%; height: 44px; } }

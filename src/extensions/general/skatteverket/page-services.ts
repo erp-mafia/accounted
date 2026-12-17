@@ -1,6 +1,6 @@
 import { ombudAppointment } from '@/lib/skatteverket/ombud-appointment'
 import type { SkatteverketOmbudServices } from '@/lib/skatteverket/ombud-access'
-import { getConnection } from './lib/connection-store'
+import { getConnection, getConnectionsOrThrow } from './lib/connection-store'
 import { currentSkvEnvironment, hasOmbudReadAccess, isSystemReadActive } from './lib/resolve-auth'
 
 /**
@@ -17,4 +17,8 @@ export const pageServices = {
   hasOmbudReadAccess,
   getOmbudAppointment: async (companyId) =>
     ombudAppointment(await getConnection(companyId, currentSkvEnvironment())),
+  getOmbudAppointments: async (companyIds) => {
+    const rows = await getConnectionsOrThrow(companyIds, currentSkvEnvironment())
+    return new Map(companyIds.map((companyId) => [companyId, ombudAppointment(rows.get(companyId) ?? null)]))
+  },
 } satisfies SkatteverketOmbudServices

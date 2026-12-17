@@ -50,7 +50,7 @@ describe('booksMoveStopOf: what each stop in the act keeps', () => {
   })
 
   it('on past the books the act holds the move done (a provider run that brought only registers goes on too)', () => {
-    for (const step of ['bank', 'ai', 'docs', 'skv', 'done'] as const) {
+    for (const step of ['bank', 'ai', 'docs', 'skv', 'look', 'done'] as const) {
       expect(booksMoveStopOf(at({ step, path: 'migration', provider: 'fortnox' })), step).toBeNull()
     }
   })

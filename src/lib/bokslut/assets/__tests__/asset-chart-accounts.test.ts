@@ -67,6 +67,17 @@ describe('chartAwareDefaultAccounts', () => {
     })
   })
 
+  it('skips an earlier row stored with one account for both and takes the next distinct one', async () => {
+    const shared = { bas_asset_account: '1250', bas_accumulated_account: '1250', bas_expense_account: '7835' }
+    mock.enqueue({ data: [shared, LEGACY] }) // newest first
+    mock.enqueue({ data: chartRows(['1229', '7832', '1250', '1259', '7835']) })
+    await expect(chartAwareDefaultAccounts(supabase, COMPANY, 'computer', COMPUTER)).resolves.toEqual({
+      asset: '1250',
+      accumulated: '1259',
+      expense: '7835',
+    })
+  })
+
   it('falls back to the default when no earlier asset sits on active accounts', async () => {
     mock.enqueue({ data: [LEGACY] })
     mock.enqueue({ data: chartRows(['1229', '7832', '1250', '1259'], ['7835']) })
@@ -274,6 +285,17 @@ describe('checkCreateAssetGates: ACCOUNTS_NOT_IN_CHART', () => {
     mock.enqueue({ data: chartRows(['1224', '1229'], ['7832']) }) // unusable check
     const gate = await checkCreateAssetGates(supabase, COMPANY, body)
     expect(gate).toMatchObject({ code: 'ACCOUNTS_NOT_IN_CHART', status: 422, details: { account_numbers: ['7832'] } })
+  })
+
+  it('refuses at staging an asset account that is the default accumulated account', async () => {
+    mock.enqueue({ data: { accounting_framework: 'k2', entity_type: 'aktiebolag' } }) // gate framework
+    mock.enqueue({ data: { accounting_framework: 'k2', entity_type: 'aktiebolag' } }) // resolveCreateAccounts
+    mock.enqueue({ data: [] }) // earlier computers
+    mock.enqueue({ data: chartRows(['1224', '1229', '7832']) }) // default resolution
+    mock.enqueue({ data: chartRows(['1229', '7832']) }) // unusable check
+    const gate = await checkCreateAssetGates(supabase, COMPANY, { ...body, bas_asset_account: '1229' })
+    expect(gate).toMatchObject({ code: 'ASSET_ACCOUNTS_NOT_DISTINCT', status: 400 })
+    expect(gate?.message_sv).toMatch(/samma konto/)
   })
 
   // F1: the v1 and MCP gates judge the year the asset is acquired in. A

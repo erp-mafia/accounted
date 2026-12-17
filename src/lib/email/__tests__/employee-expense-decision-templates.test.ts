@@ -40,7 +40,7 @@ describe('employee expense decision mail', () => {
     expect(generateEmployeeExpenseDecisionEmailSubject(card)).toBe('Bolaget & Co AB har tagit emot ditt kvitto')
     const text = generateEmployeeExpenseDecisionEmailText(card)
     expect(text).toContain('Köpet betalades med företagets kort, så det blir inget utlägg och inget betalas ut till dig.')
-    expect(text).toContain('Hör av dig till din arbetsgivare om du betalade med egna pengar.')
+    expect(text).toContain('Hör av dig till Bolaget & Co AB om du betalade med egna pengar.')
     expect(text + generateEmployeeExpenseDecisionEmailHtml(card)).not.toMatch(/avslag|avslagit/i)
   })
 

@@ -16,7 +16,7 @@
  *    standard update_updated_at_column() BEFORE UPDATE trigger, so updated_at
  *    IS the claim timestamp on a stuck row (nothing else updates a
  *    'committing' row without also changing its status). 15 minutes is well
- *    past the Vercel function ceiling (300s), so no in-flight executor can
+ *    past the longest function ceiling (800s), so no in-flight executor can
  *    still be running when a row qualifies.
  *
  *  - Rows with positive evidence that the side-effects posted are finalized
@@ -28,12 +28,18 @@
  *    the executor links its pairs one after another in one request) with
  *    some pairs linked and some not goes to terminal 'failed_partial', with
  *    how many are linked and the pairs that are not. Calling it 'unknown'
- *    said nothing posted while most of the batch had.
+ *    said nothing posted while most of the batch had. The same for a
+ *    create_voucher whose verifikat stands without its document: it names
+ *    the verifikat.
  *
  *  - Rows with no detectable evidence go to terminal 'unknown'. NEVER back to
  *    'pending': re-executing could duplicate side-effects that posted without
  *    leaving a detectable trace (sent emails, journal entries not referenced
  *    by the params). The person verifies the entities before staging anew.
+ *    The note says "no trace" only when no verifikat was posted in the company
+ *    while the approval ran, and names those that carry what a voucher was
+ *    staged with. Others are counted in, never named: whoever reads the
+ *    operation may not be allowed to read the ledger.
  *
  *  - Every terminal write is CAS-guarded on status='committing' so a
  *    concurrent finalize (or a second sweep run) can never clobber a row that
@@ -63,6 +69,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger, type Logger } from '@/lib/logger'
 import { readStagedPairsLinked, stagedMatchPairs } from '@/lib/reconciliation/approval-batch'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { roundOre } from '@/lib/money'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { emitProposalsResolved } from './events'
 
 /**
@@ -71,6 +79,13 @@ import { emitProposalsResolved } from './events'
  * sweep can never race an in-flight executor.
  */
 export const STUCK_COMMITTING_THRESHOLD_MINUTES = 15
+
+/**
+ * Minutes after its claim during which an approval can have posted something:
+ * the longest request, the extension route that serves MCP, ends at 800 s.
+ * Below the threshold above, so the whole run is over when it is read.
+ */
+export const COMMIT_RUN_MINUTES = 14
 
 export interface StuckCommittingRow {
   id: string
@@ -90,6 +105,19 @@ export type PostedEvidence =
   | 'transaction_linked_to_target_entry'
   | 'invoice_payment_recorded'
   | 'reconciliation_pairs_linked'
+  | VoucherPosted
+
+/** The verifikat of a create_voucher was found posted, tied to its underlag when it has one. */
+export interface VoucherPosted {
+  evidence: 'voucher_posted'
+  journalEntryId: string
+}
+
+/** A verifikat the sweep can name. */
+export interface NamedEntry {
+  id: string
+  voucher: string
+}
 
 /**
  * Some of an operation's side-effects observed, some not: the row goes to
@@ -97,9 +125,14 @@ export type PostedEvidence =
  * and `detail` beside the evidence in result_data.recovery.
  */
 export interface PartialEvidence {
-  evidence: 'reconciliation_pairs_partly_linked'
+  evidence:
+    | 'reconciliation_pairs_partly_linked'
+    | 'voucher_posted_underlag_not_linked'
+    | 'voucher_posted_then_reversed'
   message: string
   detail: Record<string, unknown>
+  /** What was posted, under the key an approval's own failed_partial uses. */
+  postedIds?: Record<string, string>
 }
 
 export interface RecoverySummary {
@@ -137,8 +170,15 @@ export interface RecoverySummary {
  *  - reconciliation_match: every staged pair stands linked as staged
  *    (readStagedPairsLinked). Some of them, and the batch was cut off part
  *    way: PartialEvidence naming the pairs that are not. None: null.
+ *  - create_voucher with an inbox item: the item points at a verifikat that
+ *    was posted while the approval ran and carries the staged date, text and
+ *    lines. Reversed since, or without its document: PartialEvidence naming
+ *    the verifikat and what to do. Without that pointer nothing says whose the
+ *    verifikat is (the same voucher can be booked by hand, or by a second
+ *    proposal), so the row is 'unknown' and its note names the verifikat that
+ *    matches.
  *
- * Everything else returns null by design: create_* ops don't know the id of
+ * Everything else returns null by design: the other create_* ops don't know the id of
  * the row they would have created, and state-flag types (period locks,
  * invoice statuses) can't be distinguished from a user doing the same thing
  * manually while the row sat stuck. Be conservative: no evidence, no
@@ -232,9 +272,168 @@ export async function findPostedEvidence(
       }
     }
 
+    case 'create_voucher':
+      return findPostedVoucher(supabase, row)
+
     default:
       return null
   }
+}
+
+interface EntryOfRun {
+  id: string
+  voucher_series: string | null
+  voucher_number: number | null
+  entry_date: string
+  description: string | null
+  source_type: string | null
+  status: string
+  journal_entry_lines?: Array<{ account_number: string; debit_amount: number | string | null; credit_amount: number | string | null }> | null
+}
+
+/**
+ * The verifikat that took a number in the company while the approval could
+ * still run (its claim is the row's updated_at). Throws on a failed read, so
+ * the row waits for the next run.
+ */
+async function entriesPostedDuringRun(supabase: SupabaseClient, row: StuckCommittingRow): Promise<EntryOfRun[]> {
+  const until = new Date(new Date(row.updated_at).getTime() + COMMIT_RUN_MINUTES * 60_000).toISOString()
+  return fetchAllRows<EntryOfRun>(({ from, to }) =>
+    supabase
+      .from('journal_entries')
+      .select(
+        'id, voucher_series, voucher_number, entry_date, description, source_type, status, journal_entry_lines(account_number, debit_amount, credit_amount)',
+      )
+      .eq('company_id', row.company_id)
+      .in('status', ['posted', 'reversed'])
+      .gte('committed_at', row.updated_at)
+      .lt('committed_at', until)
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
+}
+
+/**
+ * Those of `entries` that carry what the create_voucher was staged with and
+ * that no other create_voucher names as its own: in a bulk approval each
+ * verifikat belongs to one operation. Other types are not asked: many name a
+ * verifikat they did not post (a linked document, a note).
+ */
+async function entriesMatchingVoucher(
+  supabase: SupabaseClient,
+  row: StuckCommittingRow,
+  entries: readonly EntryOfRun[],
+): Promise<EntryOfRun[]> {
+  const matching = entries.filter((entry) => matchesStagedVoucher(row.params ?? {}, entry))
+  if (matching.length === 0) return []
+  const others = await fetchAllRows<{ id: string; booked: string | null; posted: string | null }>(({ from, to }) =>
+    supabase
+      .from('pending_operations')
+      .select('id, booked:result_data->>journal_entry_id, posted:result_data->posted_ids->>journal_entry_id')
+      .eq('company_id', row.company_id)
+      .eq('operation_type', 'create_voucher')
+      .neq('id', row.id)
+      .gte('updated_at', row.updated_at)
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
+  const claimed = new Set(others.flatMap((op) => [op.booked, op.posted]))
+  return matching.filter((entry) => !claimed.has(entry.id))
+}
+
+function namedEntry(entry: EntryOfRun): NamedEntry {
+  return { id: entry.id, voucher: formatVoucher(entry) }
+}
+
+/** The lines as account and amounts, in an order that does not depend on how they were read. */
+function lineKey(lines: unknown): string {
+  if (!Array.isArray(lines)) return ''
+  return lines
+    .map((raw) => {
+      const line = raw as Record<string, unknown>
+      return [
+        String(line.account_number),
+        roundOre(Number(line.debit_amount) || 0),
+        roundOre(Number(line.credit_amount) || 0),
+      ].join('|')
+    })
+    .sort()
+    .join(';')
+}
+
+/** Whether the verifikat carries what the voucher was staged with. */
+function matchesStagedVoucher(params: Record<string, unknown>, entry: EntryOfRun): boolean {
+  const staged = lineKey(params.lines)
+  return (
+    staged !== '' &&
+    entry.entry_date === params.entry_date &&
+    entry.description === params.description &&
+    lineKey(entry.journal_entry_lines) === staged
+  )
+}
+
+async function findPostedVoucher(
+  supabase: SupabaseClient,
+  row: StuckCommittingRow,
+): Promise<PostedEvidence | PartialEvidence | null> {
+  const params = row.params ?? {}
+  if (typeof params.inbox_item_id !== 'string') return null
+  const { data: item, error } = await supabase
+    .from('invoice_inbox_items')
+    .select('created_journal_entry_id')
+    .eq('id', params.inbox_item_id)
+    .eq('company_id', row.company_id)
+    .maybeSingle()
+  if (error) throw new Error(`invoice_inbox_items probe failed: ${error.message}`)
+  const pointer = (item as { created_journal_entry_id?: string | null } | null)?.created_journal_entry_id
+  if (!pointer) return null
+
+  const posted = await entriesPostedDuringRun(supabase, row)
+  const entry = (await entriesMatchingVoucher(supabase, row, posted)).find((match) => match.id === pointer)
+  if (!entry) return null
+  const { id, voucher } = namedEntry(entry)
+  const detail = { journal_entry_id: id, voucher, inbox_item_id: params.inbox_item_id }
+
+  if (entry.status === 'reversed') {
+    return {
+      evidence: 'voucher_posted_then_reversed',
+      message:
+        `The approval was cut off: verifikat ${voucher} was posted and has been reversed (storno), so nothing of it remains in effect. ` +
+        'Check whether the event is booked elsewhere before staging it again.',
+      detail,
+      postedIds: { journal_entry_id: id },
+    }
+  }
+  if (!(await documentLinked(supabase, row.company_id, params.document_id, id))) {
+    return {
+      evidence: 'voucher_posted_underlag_not_linked',
+      message:
+        `The approval was cut off: verifikat ${voucher} is posted and stands, but its document was not linked to it. ` +
+        'Link the document with gnubok_link_document_to_voucher (copy: true when it already sits on a reversed verifikat). ' +
+        'Do not stage the voucher again: that would book it twice.',
+      detail,
+      postedIds: { journal_entry_id: id },
+    }
+  }
+  return { evidence: 'voucher_posted', journalEntryId: id }
+}
+
+/** Whether the staged document sits on the verifikat; true when none was staged. */
+async function documentLinked(
+  supabase: SupabaseClient,
+  companyId: string,
+  documentId: unknown,
+  entryId: string,
+): Promise<boolean> {
+  if (typeof documentId !== 'string') return true
+  const { data, error } = await supabase
+    .from('document_attachments')
+    .select('journal_entry_id')
+    .eq('id', documentId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error) throw new Error(`document_attachments probe failed: ${error.message}`)
+  return (data as { journal_entry_id?: string | null } | null)?.journal_entry_id === entryId
 }
 
 /** The evidence as result_data and the log line name it. */
@@ -242,11 +441,36 @@ function evidenceLabel(evidence: PostedEvidence | PartialEvidence | null): strin
   return evidence !== null && typeof evidence === 'object' ? evidence.evidence : evidence
 }
 
+/** The note of an 'unknown' row: what the sweep saw, and no more than that. */
+function unknownNote({ matching, posted }: PostedMeanwhile): string {
+  if (matching.length > 0) {
+    return (
+      'Operation was interrupted and its outcome could not be established. ' +
+      `Posted in the company while it ran, with exactly the date, text and lines staged: verifikat ${matching.map((entry) => entry.voucher).join(', ')}. ` +
+      'Most likely that is this operation. Check that it has its underlag and that the event is not booked twice. ' +
+      'Do not stage the voucher again unless that verifikat belongs to something else.'
+    )
+  }
+  return (
+    (posted
+      ? 'Operation was interrupted and its outcome could not be established. Verifikat were posted in the company while it ran, and one of them may be its own. '
+      : 'Operation was interrupted and no trace of posted side effects was found. ') +
+    'Closed without re-execution; verify the target entities manually before re-staging.'
+  )
+}
+
+/** For a row without evidence: whether any verifikat was posted while it ran, and those that carry what it was staged with. */
+interface PostedMeanwhile {
+  posted: boolean
+  matching: readonly NamedEntry[]
+}
+
 /** Pure builder for the terminal update payload, pinned by unit and pg tests. */
 export function buildRecoveryUpdate(
   row: StuckCommittingRow,
   evidence: PostedEvidence | PartialEvidence | null,
   sweptAtIso: string,
+  meanwhile: PostedMeanwhile = { posted: false, matching: [] },
 ): {
   status: 'committed' | 'failed_partial' | 'unknown'
   resolved_at: string
@@ -258,7 +482,7 @@ export function buildRecoveryUpdate(
     stuck_since: row.updated_at,
     swept_at: sweptAtIso,
   }
-  if (evidence !== null && typeof evidence === 'object') {
+  if (evidence !== null && typeof evidence === 'object' && evidence.evidence !== 'voucher_posted') {
     // The dispatcher's failed_partial shape: `error` is what an approval
     // answers for the row (MCP, v1), the rest is the sweep's record.
     return {
@@ -267,6 +491,7 @@ export function buildRecoveryUpdate(
       result_data: {
         error: evidence.message,
         reason: 'stuck_committing',
+        ...(evidence.postedIds ? { posted_ids: evidence.postedIds } : {}),
         recovery: { ...recovery, ...evidence.detail },
       },
     }
@@ -275,7 +500,11 @@ export function buildRecoveryUpdate(
     return {
       status: 'committed',
       resolved_at: sweptAtIso,
-      result_data: { recovered: true, recovery },
+      result_data: {
+        recovered: true,
+        ...(typeof evidence === 'object' ? { journal_entry_id: evidence.journalEntryId } : {}),
+        recovery,
+      },
     }
   }
   return {
@@ -286,9 +515,8 @@ export function buildRecoveryUpdate(
       reason: 'stuck_committing',
       recovery: {
         ...recovery,
-        note:
-          'Operation was interrupted and no trace of posted side effects was found. ' +
-          'Closed without re-execution; verify the target entities manually before re-staging.',
+        note: unknownNote(meanwhile),
+        ...(meanwhile.matching.length > 0 ? { matching_verifikat: meanwhile.matching } : {}),
       },
     },
   }
@@ -345,8 +573,14 @@ export async function recoverStuckCommittingOperations(
     }
 
     let evidence: PostedEvidence | PartialEvidence | null
+    let meanwhile: PostedMeanwhile | undefined
     try {
       evidence = await findPostedEvidence(supabase, row)
+      if (evidence === null) {
+        const posted = await entriesPostedDuringRun(supabase, row)
+        const matching = row.operation_type === 'create_voucher' ? await entriesMatchingVoucher(supabase, row, posted) : []
+        meanwhile = { posted: posted.length > 0, matching: matching.map(namedEntry) }
+      }
     } catch (err) {
       // Transient probe failure: leave the row 'committing' for the next
       // run rather than rejecting on incomplete information.
@@ -355,7 +589,7 @@ export async function recoverStuckCommittingOperations(
       continue
     }
 
-    const update = buildRecoveryUpdate(row, evidence, new Date().toISOString())
+    const update = buildRecoveryUpdate(row, evidence, new Date().toISOString(), meanwhile)
 
     // CAS on status='committing': if a concurrent finalize resolved the row
     // between the listing and this write, zero rows match and we skip. The

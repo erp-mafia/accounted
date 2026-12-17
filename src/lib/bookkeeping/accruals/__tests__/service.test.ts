@@ -825,6 +825,35 @@ describe('cancelSchedulesForSource', () => {
     )
   })
 
+  // Read as "nothing posted", the schedule ended as cancelled with its posted
+  // months still in the books.
+  it('keeps the schedule active and counts a failure when its posted months could not be read', async () => {
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [makeSchedule()] },
+      { data: null }, // pending -> cancelled
+      { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }, // posted rows
+      { data: null },
+    ])
+
+    const result = await cancelSchedulesForSource(
+      supabase as unknown as SupabaseClient,
+      COMPANY,
+      USER,
+      { supplierInvoiceId: 'si-1' },
+      { reversalDate: '2026-05-01' },
+    )
+
+    expect(result).toEqual({ cancelledSchedules: 0, reversedEntries: 0, failedReversals: 1 })
+    expect(mockReverseEntry).not.toHaveBeenCalled()
+    expect(findCalls('accrual_schedules', 'update')).toEqual([])
+    // The months say why, as after a storno that failed.
+    const updates = findCalls('accrual_schedule_installments', 'update')
+    expect(updates[1]).toEqual([{ last_error: expect.stringContaining('Storno vid kreditering misslyckades') }])
+    // An active schedule is one the cron posts: its remaining months are cancelled again.
+    expect(updates[2]).toEqual([{ status: 'cancelled' }])
+  })
+
   // A storno is numbered and booked in its original's year (BFL 5 kap 5 §,
   // BFNAR 2013:2 p. 2.17-2.18): a 2025 dissolution credited in 2026 is
   // stornoed on its own date, while the 2026 one takes the credit date.

@@ -1350,7 +1350,7 @@ export async function cancelSchedules(
 
     // The dissolution's own fiscal year rides along: its storno may take the
     // credit date only inside that year.
-    const { data: postedData } = await supabase
+    const { data: postedData, error: postedError } = await supabase
       .from('accrual_schedule_installments')
       .select(
         'id, journal_entry_id, journal_entry:journal_entries!journal_entry_id(fiscal_period:fiscal_periods!journal_entries_fiscal_period_id_fkey(period_start, period_end))',
@@ -1358,6 +1358,38 @@ export async function cancelSchedules(
       .eq('company_id', companyId)
       .eq('schedule_id', schedule.id)
       .eq('status', 'posted')
+    // Unread is not "nothing posted": marked cancelled here, the schedule
+    // would leave its posted months in the books with nothing to show it. It
+    // stays active, counted as one storno that did not go through.
+    if (postedError) {
+      failedReversals++
+      log.error('could not read the posted months of an accrual schedule; it stays active', postedError, {
+        companyId,
+        scheduleId: schedule.id,
+      })
+      // The months name the reason, as a storno that failed does below.
+      await supabase
+        .from('accrual_schedule_installments')
+        .update({ last_error: `${options.failurePrefix}: ${getErrorMessage(postedError)}` })
+        .eq('company_id', companyId)
+        .eq('schedule_id', schedule.id)
+        .eq('status', 'posted')
+      // The schedule stays active, so the cron still reads it: the months not
+      // posted yet are cancelled once more, in case the write above failed too.
+      const { error: pendingError } = await supabase
+        .from('accrual_schedule_installments')
+        .update({ status: 'cancelled' })
+        .eq('company_id', companyId)
+        .eq('schedule_id', schedule.id)
+        .eq('status', 'pending')
+      if (pendingError) {
+        log.error('could not cancel the remaining months of an accrual schedule that stays active', pendingError, {
+          companyId,
+          scheduleId: schedule.id,
+        })
+      }
+      continue
+    }
 
     let scheduleFailures = 0
     for (const installment of (postedData ?? []) as unknown as PostedInstallmentRow[]) {

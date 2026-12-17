@@ -12,6 +12,20 @@ import { getActiveCompanyId } from '@/lib/company/context'
 
 const call = () => GET(new Request('http://localhost/api/arkiv/review'), {} as never)
 
+/** A classification waiting for a type, with the document it is about. */
+const untyped = (id: string, fileName: string, reading: Record<string, unknown> = {}) => ({
+  document_id: id,
+  doc_type: 'other',
+  confidence: 0.5,
+  relevance: 'relevant',
+  relevance_reason: null,
+  addressed_to: null,
+  summary: null,
+  suggested_type: null,
+  document_attachments: { id, file_name: fileName, created_at: '2026-09-13T10:00:00Z', page_count: 1, doc_type: 'other' },
+  ...reading,
+})
+
 beforeEach(() => {
   vi.clearAllMocks()
   reset()
@@ -31,12 +45,11 @@ describe('GET /api/arkiv/review', () => {
     process.env.ARKIV_BRAIN_COMPANY_IDS = ''
     process.env.ARKIV_COMPANY_IDS = 'company-1'
     enqueue({ data: [], error: null }) // held
-    enqueue({ data: [{ document_id: 'u1', doc_type: 'other', confidence: 0.5, relevance: 'relevant', relevance_reason: null, addressed_to: null, summary: null, suggested_type: 'intyg' }], error: null })
-    enqueue({ data: [{ id: 'u1', file_name: 'intyg.pdf', created_at: '2026-09-13T10:00:00Z', page_count: 1, doc_type: 'other' }], error: null })
+    enqueue({ data: [untyped('u1', 'intyg.pdf', { suggested_type: 'intyg' })], error: null })
     const { status, body } = await parseJsonResponse(await call())
     expect(status).toBe(200)
     expect((body as { data: { unclassified: unknown[]; fields: unknown[] } }).data).toMatchObject({ unclassified: [{ document_id: 'u1' }], fields: [] })
-    expect(findCalls('document_attachments', 'is')).toEqual(expect.arrayContaining([['journal_entry_id', null], ['journal_entry_line_id', null]]))
+    expect(findCalls('document_classifications', 'is')).toEqual([['document_attachments.journal_entry_id', null], ['document_attachments.journal_entry_line_id', null]])
     delete process.env.ARKIV_COMPANY_IDS
   })
 
@@ -46,20 +59,8 @@ describe('GET /api/arkiv/review', () => {
     process.env.ARKIV_BRAIN_COMPANY_IDS = ''
     process.env.ARKIV_COMPANY_IDS = 'company-1'
     enqueue({ data: [{ id: 'h1', file_name: 'kvitto-1.jpg', created_at: '2026-09-14T10:00:00Z', page_count: 1, doc_type: 'other' }], error: null })
-    enqueue({
-      data: [
-        { document_id: 'u1', doc_type: 'other', confidence: 0.5, relevance: 'relevant', relevance_reason: null, addressed_to: null, summary: null, suggested_type: 'kvitto' },
-        { document_id: 'u2', doc_type: 'other', confidence: 0.5, relevance: 'relevant', relevance_reason: null, addressed_to: null, summary: null, suggested_type: 'intyg' },
-      ],
-      error: null,
-    })
-    enqueue({
-      data: [
-        { id: 'u1', file_name: 'kvitto-2.jpg', created_at: '2026-09-13T10:00:00Z', page_count: 1, doc_type: 'other' },
-        { id: 'u2', file_name: 'intyg.pdf', created_at: '2026-09-13T10:00:00Z', page_count: 1, doc_type: 'other' },
-      ],
-      error: null,
-    })
+    enqueue({ data: [], error: null }) // the held document's reading
+    enqueue({ data: [untyped('u1', 'kvitto-2.jpg', { suggested_type: 'kvitto' }), untyped('u2', 'intyg.pdf', { suggested_type: 'intyg' })], error: null })
     enqueue({ data: [{ document_id: 'h1' }, { document_id: 'u1' }], error: null }) // the open reports' receipts
     const { status, body } = await parseJsonResponse(await call())
     expect(status).toBe(200)
@@ -83,23 +84,21 @@ describe('GET /api/arkiv/review', () => {
   it('returns the held documents with their reason and the admitted ones the model could not type', async () => {
     // held documents
     enqueue({ data: [{ id: 'h1', file_name: 'semester.jpg', created_at: '2026-09-14T10:00:00Z', page_count: 1, doc_type: 'other' }], error: null })
-    // uncertain current model classifications (held one + one admitted 'other')
+    // what the model said of it
     enqueue({
-      data: [
-        { document_id: 'h1', doc_type: 'other', confidence: 0.4, relevance: 'ask', relevance_reason: 'Ingen koppling till bolaget.', addressed_to: null, summary: 'Ett foto.', suggested_type: 'foto' },
-        { document_id: 'u1', doc_type: 'other', confidence: 0.5, relevance: 'relevant', relevance_reason: 'Rör bolaget.', addressed_to: 'Exempelbolaget AB', summary: 'Något om bolaget.', suggested_type: 'intyg' },
-      ],
+      data: [{ document_id: 'h1', doc_type: 'other', confidence: 0.4, relevance: 'ask', relevance_reason: 'Ingen koppling till bolaget.', addressed_to: null, summary: 'Ett foto.', suggested_type: 'foto' }],
       error: null,
     })
-    // the admitted documents behind the uncertain ids
-    enqueue({ data: [{ id: 'u1', file_name: 'intyg.pdf', created_at: '2026-09-13T10:00:00Z', page_count: 2, doc_type: 'other' }], error: null })
+    // the admitted documents waiting for a type
+    enqueue({ data: [untyped('u1', 'intyg.pdf', { relevance_reason: 'Rör bolaget.', addressed_to: 'Exempelbolaget AB', summary: 'Något om bolaget.', suggested_type: 'intyg' })], error: null })
     const { status, body } = await parseJsonResponse(await call())
     expect(status).toBe(200)
     const data = (body as { data: { held: Array<Record<string, unknown>>; unclassified: Array<Record<string, unknown>> } }).data
     expect(data.held).toHaveLength(1)
     expect(data.held[0]).toMatchObject({ document_id: 'h1', title: 'semester', relevance: 'ask', relevance_reason: 'Ingen koppling till bolaget.' })
     expect(data.unclassified).toHaveLength(1)
-    expect(data.unclassified[0]).toMatchObject({ document_id: 'u1', suggested_type: 'intyg' })
+    expect(data.unclassified[0]).toMatchObject({ document_id: 'u1', title: 'intyg', suggested_type: 'intyg' })
+    expect(findCalls('document_classifications', 'in')).toEqual([['document_id', ['h1']]])
   })
 
   it('returns the fields to confirm with the readings to choose between and the check that failed', async () => {

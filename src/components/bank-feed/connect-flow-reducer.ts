@@ -14,7 +14,7 @@
 
 import { initialSelection, setLedger, toggleAccount, type SelectionMap } from './account-selection'
 import type { VerificationState } from '@/lib/payments/orders/verification-state'
-import { bankRequiresOffice, bankSigningApproach, type SigningApproach } from './bank-help'
+import { bankRequiresOffice, bankSelectable, bankSigningApproach, type SigningApproach } from './bank-help'
 import { dismissPolicy, firstStep, nextStep, type FlowMode, type FlowStep } from './flow-steps'
 import type {
   AccountContext,
@@ -68,6 +68,8 @@ export interface FlowState {
   bank: FlowBank | null
   /** Prefilled from the connection being replaced: the person cannot pick another bank. */
   bankLocked: boolean
+  /** The flow opened at its BankID with the bank chosen before it opened (opensAtBankId): the start says what the bank step says about the bank. */
+  bankStepSkipped: boolean
   /** The bank's details, once read for the chosen BIC: signing approach and sparbanker. */
   bankDetails: OpenPaymentsBankDetails | null
   /** The BIC whose details could not be read: the flow goes on with what the list said. */
@@ -151,16 +153,38 @@ export interface OpenFlowOptions {
   connectionId?: string | null
   /** A return from the bank's own page: ok polls at once, error shows the bank's code with Försök igen. */
   returned?: FlowReturn | null
+  /**
+   * The person chose the bank before the flow opened (Hem's bank tiles), and
+   * the bank list offers and reaches it: a new connection with nothing more
+   * to choose opens at its BankID (opensAtBankId).
+   */
+  bankChosen?: boolean
 }
 
-export function openFlow(mode: FlowMode, options: OpenFlowOptions = {}): FlowState {
+/**
+ * Whether a new connection opens at its BankID instead of the bank step: its
+ * bank was chosen before the flow opened, and the bank step has nothing left
+ * to ask. An enskild firma chooses the account type there, a bank that needs
+ * one of its offices waits there for that choice, and a bank that signs
+ * neither way is said so there.
+ */
+export function opensAtBankId(mode: FlowMode, options: OpenFlowOptions, soleTrader: boolean): boolean {
+  const bank = options.bank
+  if (mode !== 'new' || options.bankChosen !== true || !bank?.bic || soleTrader) return false
+  return !bankRequiresOffice(bank) && bankSelectable({ decoupled: bank.decoupled ?? null, redirect: bank.redirect ?? null })
+}
+
+/** The flow as it opens. `soleTrader`: the company is an enskild firma, which chooses the account type on the bank step. */
+export function openFlow(mode: FlowMode, options: OpenFlowOptions = {}, soleTrader = false): FlowState {
   const bank = options.bank ?? null
   const returned = mode === 'resume' ? (options.returned ?? null) : null
+  const bankStepSkipped = opensAtBankId(mode, options, soleTrader)
   return {
     mode,
-    step: firstStep(mode),
+    step: bankStepSkipped ? 'bankid' : firstStep(mode),
     bank,
     bankLocked: bank !== null && (mode === 'switch' || mode === 'renew'),
+    bankStepSkipped,
     bankDetails: null,
     bankDetailsFailedBic: null,
     affiliate: null,

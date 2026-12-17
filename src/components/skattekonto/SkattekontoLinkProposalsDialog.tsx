@@ -19,14 +19,13 @@ import { ToastAction } from '@/components/ui/toast'
 import { useToast } from '@/components/ui/use-toast'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { skattekontoManualMatchHref } from '@/lib/reconciliation/manual-match-href'
 import { proposalPairsOf, type ProposalPairsSummary } from '@/lib/reconciliation/proposal-pairs'
 import type { ReconciliationItem } from '@/lib/reconciliation/schemas'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import type { SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 
 const BASE = '/api/reconciliation/accounts/skattekonto'
-/** Where rows no proposal covers are linked by hand. */
-const MANUAL_MATCH_HREF = '/reconciliation?account=skattekonto&mode=match'
 /** The items route's page size (MAX_ITEMS_LIMIT). */
 const PAGE = 200
 /** Pairs per link request: each pair is its own all-or-nothing write. */
@@ -58,7 +57,7 @@ export function SkattekontoLinkProposalsDialog({
   open,
   onOpenChange,
   onLinked,
-  focusRowId,
+  focusRow,
   onManual,
   skattekontoAccount,
 }: {
@@ -68,10 +67,10 @@ export function SkattekontoLinkProposalsDialog({
   onOpenChange: (open: boolean) => void
   /** Called after links were made or undone, so the caller reloads its rows. */
   onLinked?: () => void
-  /** The row the person came from: said so when no proposal holds it. */
-  focusRowId?: string | null
-  /** Opens the manual match view; omitted, the dialog navigates there. */
-  onManual?: () => void
+  /** The row the person came from: said so when no proposal holds it, and the manual match view opens on its year. */
+  focusRow?: { id: string; date: string } | null
+  /** Opens the manual match view on the year of the row's date; omitted, the dialog navigates there. */
+  onManual?: (rowDate?: string) => void
 }) {
   const t = useTranslations('skv_link_proposals')
   const { toast } = useToast()
@@ -177,13 +176,13 @@ export function SkattekontoLinkProposalsDialog({
 
   function openManual() {
     onOpenChange(false)
-    if (onManual) onManual()
-    else router.push(MANUAL_MATCH_HREF)
+    if (onManual) onManual(focusRow?.date)
+    else router.push(skattekontoManualMatchHref(focusRow?.date))
   }
 
   const empty = summary !== null && summary.pairs.length === 0
   const focusOutside =
-    !!focusRowId && summary !== null && !summary.pairs.some((p) => p.external_ids.includes(focusRowId))
+    !!focusRow && summary !== null && !summary.pairs.some((p) => p.external_ids.includes(focusRow.id))
 
   return (
     <Dialog open={open} onOpenChange={(next) => !linking && onOpenChange(next)}>
@@ -203,7 +202,7 @@ export function SkattekontoLinkProposalsDialog({
             </DialogDescription>
           )}
           {empty && (
-            <DialogDescription className="text-[13px] leading-relaxed">{t('empty_body', { skattekonto: skattekontoAccount })}</DialogDescription>
+            <DialogDescription className="text-[13px] leading-relaxed">{t('empty_body')}</DialogDescription>
           )}
         </DialogHeader>
 

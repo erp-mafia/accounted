@@ -24,7 +24,7 @@ function client() {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  reverseOrphanedJournalEntryMock.mockResolvedValue(undefined)
+  reverseOrphanedJournalEntryMock.mockResolvedValue('reversed')
 })
 
 describe('claimInboxItemForEntry', () => {
@@ -40,10 +40,59 @@ describe('claimInboxItemForEntry', () => {
     ])
   })
 
-  it('answers taken when the compare-and-set matched no row', async () => {
+  it.each([
+    ['another verifikat', { created_journal_entry_id: 'je-winner', created_supplier_invoice_id: null }],
+    ['a supplier invoice', { created_journal_entry_id: null, created_supplier_invoice_id: 'si-1' }],
+  ])('answers taken when the compare-and-set matched no row and %s holds the item', async (_holder, item) => {
+    const { sb, enqueue, findCalls } = client()
+    enqueue({ data: [] })
+    enqueue({ data: item })
+    expect(await claimInboxItemForEntry(sb, COMPANY, 'item-1', 'je-1')).toEqual({ status: 'taken' })
+    // The item is read in the company too, not by id alone.
+    expect(findCalls('invoice_inbox_items', 'eq').filter(([column]) => column === 'company_id')).toEqual([
+      ['company_id', COMPANY],
+      ['company_id', COMPANY],
+    ])
+  })
+
+  it('answers claimed when the write matched no row but the item names this verifikat', async () => {
     const { sb, enqueue } = client()
     enqueue({ data: [] })
-    expect(await claimInboxItemForEntry(sb, COMPANY, 'item-1', 'je-1')).toEqual({ status: 'taken' })
+    enqueue({ data: { created_journal_entry_id: 'je-1', created_supplier_invoice_id: null } })
+    expect(await claimInboxItemForEntry(sb, COMPANY, 'item-1', 'je-1')).toEqual({ status: 'claimed' })
+  })
+
+  it('answers claimed when the write errored after it landed', async () => {
+    const { sb, enqueue } = client()
+    enqueue({ error: { message: 'connection reset' } })
+    enqueue({ data: { created_journal_entry_id: 'je-1', created_supplier_invoice_id: null } })
+    expect(await claimInboxItemForEntry(sb, COMPANY, 'item-1', 'je-1')).toEqual({ status: 'claimed' })
+  })
+
+  it('is not won when the item names this verifikat without the bank row settled with it', async () => {
+    const { sb, enqueue } = client()
+    enqueue({ data: [] })
+    enqueue({ data: { created_journal_entry_id: 'je-1', matched_transaction_id: null } })
+    const claim = await claimInboxItemForEntry(sb, COMPANY, 'item-1', 'je-1', { also: { matched_transaction_id: 'tx-1' } })
+    expect(claim.status).toBe('unsettled')
+  })
+
+  it('a stale pointer the door may replace holds nothing', async () => {
+    const { sb, enqueue } = client()
+    enqueue({ data: [] })
+    enqueue({ data: { created_journal_entry_id: 'je-reversed', created_supplier_invoice_id: null } })
+    expect((await claimInboxItemForEntry(sb, COMPANY, 'item-1', 'je-2', { expected: 'je-reversed' })).status).toBe('unsettled')
+  })
+
+  it.each([
+    ['the item is free', { data: { created_journal_entry_id: null, created_supplier_invoice_id: null } }],
+    ['the item is not found', { data: null }],
+    ['the item cannot be read', { error: { message: 'down' } }],
+  ])('never answers taken when nobody is known to hold the item: %s', async (_case, answer) => {
+    const { sb, enqueue } = client()
+    enqueue({ data: [] })
+    enqueue(answer)
+    expect((await claimInboxItemForEntry(sb, COMPANY, 'item-1', 'je-1')).status).toBe('unsettled')
   })
 
   it('compares against a stale pointer it was told to replace', async () => {
@@ -66,7 +115,8 @@ describe('claimInboxItemOrReverseEntry', () => {
   it('reverses its own verifikat when another booking holds the item', async () => {
     const { sb, enqueue, findCalls } = client()
     enqueue({ data: [] })
-    expect(await claimInboxItemOrReverseEntry(sb, COMPANY, USER, 'item-1', 'je-1')).toEqual({ status: 'taken' })
+    enqueue({ data: { created_journal_entry_id: 'je-winner', created_supplier_invoice_id: null } })
+    expect(await claimInboxItemOrReverseEntry(sb, COMPANY, USER, 'item-1', 'je-1')).toEqual({ status: 'taken', entryStands: false })
     expect(reverseOrphanedJournalEntryMock).toHaveBeenCalledWith(sb, COMPANY, USER, 'je-1', expect.any(String))
     // Nothing to release: the row holds someone else's stamp.
     expect(findCalls('invoice_inbox_items', 'update')).toHaveLength(1)
@@ -75,12 +125,41 @@ describe('claimInboxItemOrReverseEntry', () => {
   it('releases a claim that may have landed before reversing, back to the value it replaced', async () => {
     const { sb, enqueue, findCalls } = client()
     enqueue({ error: { message: 'connection reset' } })
+    enqueue({ data: { created_journal_entry_id: 'je-old', created_supplier_invoice_id: null } })
     enqueue({ data: null })
     const claim = await claimInboxItemOrReverseEntry(sb, COMPANY, USER, 'item-1', 'je-1', { expected: 'je-old' })
-    expect(claim.status).toBe('failed')
+    expect(claim).toMatchObject({ status: 'failed', entryStands: false })
     expect(findCalls('invoice_inbox_items', 'update')[1]).toEqual([{ created_journal_entry_id: 'je-old' }])
     expect(findCalls('invoice_inbox_items', 'eq')).toContainEqual(['created_journal_entry_id', 'je-1'])
     expect(reverseOrphanedJournalEntryMock).toHaveBeenCalledTimes(1)
+  })
+
+  // The company was switched in another tab while the approval ran: the write
+  // matched no row, nobody held the item, and the one correct verifikat was
+  // about to be reversed as a duplicate.
+  it('reverses nothing when the write matched no row and nobody holds the item', async () => {
+    const { sb, enqueue, findCalls } = client()
+    enqueue({ data: [] })
+    enqueue({ data: { created_journal_entry_id: null, created_supplier_invoice_id: null } })
+    expect(await claimInboxItemOrReverseEntry(sb, COMPANY, USER, 'item-1', 'je-1')).toMatchObject({ status: 'unsettled', entryStands: true })
+    expect(reverseOrphanedJournalEntryMock).not.toHaveBeenCalled()
+    expect(findCalls('invoice_inbox_items', 'update')).toHaveLength(1)
+  })
+
+  it('reverses nothing when the write errored and the item cannot be read', async () => {
+    const { sb, enqueue } = client()
+    enqueue({ error: { message: 'connection reset' } })
+    enqueue({ error: { message: 'down' } })
+    expect(await claimInboxItemOrReverseEntry(sb, COMPANY, USER, 'item-1', 'je-1')).toMatchObject({ status: 'unsettled', entryStands: true })
+    expect(reverseOrphanedJournalEntryMock).not.toHaveBeenCalled()
+  })
+
+  it('says the verifikat stands when its storno did not go through', async () => {
+    reverseOrphanedJournalEntryMock.mockResolvedValue('stands')
+    const { sb, enqueue } = client()
+    enqueue({ data: [] })
+    enqueue({ data: { created_journal_entry_id: 'je-winner', created_supplier_invoice_id: null } })
+    expect(await claimInboxItemOrReverseEntry(sb, COMPANY, USER, 'item-1', 'je-1')).toEqual({ status: 'taken', entryStands: true })
   })
 })
 

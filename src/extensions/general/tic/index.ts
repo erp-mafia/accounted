@@ -41,6 +41,7 @@ import { hashPersonalNumber, encryptPersonalNumberForStorage } from '@/lib/auth/
 import { generateAuthPassword } from '@/lib/auth/generated-password'
 import { openBankIdResult, sealBankIdResult } from './lib/bankid-flow-result'
 import { bankIdSigningServices } from './lib/bankid-signing'
+import { bankIdIdentificationServices } from './lib/bankid-identification'
 import type { BankIdFlowResult, BankIdFlowState } from './lib/bankid-flow-cookie'
 import type { BankIdUser, CompanyRole } from './lib/bankid-types'
 import {
@@ -628,6 +629,9 @@ export const ticExtension: Extension = {
     [OWNERSHIP_TREE_SERVICE]: (request: OwnershipTreeRequest, charge?: { purpose?: unknown; subject?: unknown }) =>
       fetchOwnershipTreeOutcome(request, charge),
     ...bankIdSigningServices,
+    // A BankID identification without an account, with the person's register
+    // roles (lib/auth/bankid-identification.ts): the client connect link.
+    ...bankIdIdentificationServices,
   },
 
   apiRoutes: [

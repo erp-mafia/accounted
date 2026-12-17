@@ -571,6 +571,7 @@ import { loadDocumentReading } from '@/lib/documents/reading/load'
 import { peppolReader } from '@/lib/invoices/peppol-reading'
 import { readInboxBankMatch, storedNoMatchReason, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
 import { checkNeverCheckedInboxItems, neverCheckedToCheck, proposeAndReadBankMatch, proposeBankMatchForInboxItem, type ItemBankMatch, type NeverCheckedRow } from '@/lib/operations/inbox-bank-match'
+import { sortInboxItem } from '@/lib/operations/inbox-sort'
 import { SUPPLIER_PAYMENT_PROOF_RULES } from '@/lib/operations/supplier-invoice-payment-check'
 import type { ReadingItemRow } from '@/lib/documents/reading/resolve'
 import type { DocumentReading } from '@/lib/documents/reading/types'
@@ -741,6 +742,7 @@ import { fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
 import { validateBalance } from '@/lib/bookkeeping/engine'
 import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
 import { EXTEND_FIRST_FISCAL_YEAR_EN } from '@/lib/errors/missing-fiscal-year'
+import { fiscalPeriodOrNull } from '@/lib/bookkeeping/fiscal-period-row'
 import { countUnbookedInPeriod, findNextPeriod, resolvePeriodLockForDate, type PeriodLockForDate, type PeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import { periodLockVerdict } from '@/lib/core/bookkeeping/period-status'
 import { stagedPeriodLockNote } from '@/lib/pending-operations/period-lock'
@@ -3846,6 +3848,17 @@ function skattekontoLedgerCoverRefusal(
 ): Error {
   const lead = rowCount > 1 ? `Alla ${rowCount} rader ser redan ut att vara bokförda. ` : ''
   const target = cover.entries[0]?.journal_entry_id
+  if (cover.kind === 'planned_link' && cover.entry_count > 1) {
+    // Several verifikat of the same amount fit: name them all and no link.
+    const candidates = cover.entries
+      .map((e) => `${e.voucher_number ? formatVoucher(e) : 'no number'} ${e.entry_date} (${e.journal_entry_id})`)
+      .join(', ')
+    return codedRefusal('SKATTEKONTO_BOOK_LEDGER_COVER_EXISTS', `${lead}${ledgerCoverMessage(cover)}`, {
+      description: `Do not book. These unlinked verifikat each equal the sum of the rows ${(cover.event_ids ?? rowIds).slice(0, 50).join(', ')}, and only one of them books those events: ${candidates}. The amounts cannot tell which, so nothing is proposed. Ask the user which verifikat books this event (usually the one whose declaration period is the event's), then link the rows to it as one pair with gnubok_reconcile_match, dry_run first. ${SKATTEKONTO_TWIN_TAIL}`,
+      tool: 'gnubok_list_reconciliation_items',
+      args: { account_key: 'skattekonto', bucket: 'unmatched_ledger' },
+    })
+  }
   if (cover.kind === 'planned_link' && target) {
     // The ledger plan names the one verifikat and every row it holds: the
     // exact link, no remainder, is the args.
@@ -3860,7 +3873,7 @@ function skattekontoLedgerCoverRefusal(
   }
   return codedRefusal('SKATTEKONTO_BOOK_LEDGER_COVER_EXISTS', `${lead}${ledgerCoverMessage(cover)}`, {
     description:
-      `Do not book. Rows that one verifikat holds exactly are already proposed (bucket proposed, a group named in external_ids): gnubok_reconcile_match with use_proposals: true links them all, dry_run first. Link the other open rows up to ${cover.through_date} to the unlinked verifikat on ${cover.account_number} that already hold them (gnubok_list_reconciliation_items, account_key "skattekonto": rows with covered_by_ledger in unmatched_external, the verifikat in unmatched_ledger): gnubok_reconcile_match with pairs of at most 50 rows per verifikat, and allow_remainder: true on a pair whose rows do not sum to the verifikat (a summarised verifikat: the rest stays on it as its remainder). With several verifikat ask the user which rows belong to which. ${SKATTEKONTO_TWIN_TAIL}`,
+      `Do not book. Rows that only one verifikat can hold exactly are already proposed (bucket proposed, a group named in external_ids): gnubok_reconcile_match with use_proposals: true links them all, dry_run first. Link the other open rows up to ${cover.through_date} to the unlinked verifikat on ${cover.account_number} that already hold them (gnubok_list_reconciliation_items, account_key "skattekonto": rows with covered_by_ledger in unmatched_external, the verifikat in unmatched_ledger): gnubok_reconcile_match with pairs of at most 50 rows per verifikat, and allow_remainder: true on a pair whose rows do not sum to the verifikat (a summarised verifikat: the rest stays on it as its remainder). With several verifikat ask the user which rows belong to which. ${SKATTEKONTO_TWIN_TAIL}`,
     tool: 'gnubok_reconcile_match',
     args: {
       account_key: 'skattekonto',
@@ -3917,7 +3930,7 @@ function skattekontoCoverNote(cover: SkattekontoLedgerCoverInfo): string {
     .join(', ')
   const held =
     cover.kind === 'planned_link'
-      ? `unlinked verifikat ${refs} on ${cover.account_number} already holds this row exactly, with ${cover.event_count - 1} other open row(s)`
+      ? `unlinked verifikat ${refs} on ${cover.account_number} ${cover.entry_count > 1 ? 'each equal this row exactly (one of them books it)' : 'already holds this row exactly'}, with ${cover.event_count - 1} other open row(s)`
       : `unlinked verifikat on ${cover.account_number} (${refs}) already hold the open rows up to ${cover.through_date}`
   return `DUPLICATE_OVERRIDE: ${held}. Approving books them a second time; approve only if the events really are missing from the ledger, otherwise reject and link the rows instead.`
 }
@@ -5277,7 +5290,7 @@ async function findFiscalPeriodContaining(
   companyId: string,
   date: string,
 ): Promise<{ id: string; name: string; period_start: string; period_end: string } | null> {
-  const { data } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('id, name, period_start, period_end')
     .eq('company_id', companyId)
@@ -5286,16 +5299,17 @@ async function findFiscalPeriodContaining(
     .order('period_start', { ascending: false })
     .limit(1)
     .maybeSingle()
-  return data ?? null
+  return fiscalPeriodOrNull(periodRead)
 }
 
 /** "the company's fiscal periods span A to B", for an error that names a date no period covers. */
 async function describeFiscalPeriodSpan(supabase: SupabaseClient, companyId: string): Promise<string> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('fiscal_periods')
     .select('period_start, period_end')
     .eq('company_id', companyId)
     .order('period_start', { ascending: true })
+  if (error) throw dbError(error)
   const rows = (data ?? []) as { period_start: string; period_end: string }[]
   if (rows.length === 0) return 'the company has no fiscal periods'
   return `the company's fiscal periods span ${rows[0].period_start} to ${rows[rows.length - 1].period_end}`
@@ -5339,24 +5353,28 @@ async function resolveReportPeriod(
     const years = () => supabase.from('fiscal_periods').select('id').eq('company_id', companyId)
     // The newest year that has begun: one its first booking opened ahead of
     // New Year is still empty. A company with only a coming year reads that.
-    const { data: begun } = await years()
+    const begunRead = await years()
       .lte('period_start', todayIsoStockholm())
       .order('period_start', { ascending: false })
       .limit(1)
       .maybeSingle()
-    const newest = begun ?? (await years().order('period_start', { ascending: false }).limit(1).maybeSingle()).data
+    let newest = fiscalPeriodOrNull(begunRead)
+    if (!newest) {
+      const newestRead = await years().order('period_start', { ascending: false }).limit(1).maybeSingle()
+      newest = fiscalPeriodOrNull(newestRead)
+    }
 
     if (!newest) throw codedRefusal('PERIOD_NOT_FOUND', noPeriodsMessage)
     periodId = newest.id
   }
 
-  const { data: period } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('id, name, period_start, period_end')
     .eq('id', periodId)
     .eq('company_id', companyId)
     .single()
-
+  const period = fiscalPeriodOrNull(periodRead)
   if (!period) throw periodNotFound()
   return period
 }
@@ -6213,15 +6231,20 @@ function settledApprovalOutcome(
         operation_status: 'failed_partial',
         idempotency_replay: true,
       }
-    case 'unknown':
+    case 'unknown': {
+      // What the recovery sweep saw: it names a verifikat that may be this one's.
+      const note = (stored.recovery as { note?: unknown } | null | undefined)?.note
       return {
         status: 'failed',
         operation_id: operation.id,
-        error: 'The approval was interrupted and its outcome could not be verified. Nothing was replayed; verify the affected records before staging again.',
+        error:
+          'The approval was interrupted and its outcome could not be verified. Nothing was replayed; verify the affected records before staging again.' +
+          (typeof note === 'string' ? ` ${note}` : ''),
         error_code: 'PENDING_OPERATION_OUTCOME_UNKNOWN',
         operation_status: 'unknown',
         idempotency_replay: true,
       }
+    }
     case 'rejected':
       return {
         status: 'rejected',
@@ -9855,7 +9878,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_create_transactions',
     keywords: ['banktransaktion', 'kontohändelse', 'kontoutdrag'],
     title: 'Create Bank Transactions',
-    description: 'Stage bank/cash-account transactions; each becomes a pending operation. For external rows (Airtable, CSV); max 10. A transaction models a cash-account movement: for cashless events (privat utlägg) use gnubok_create_voucher.',
+    description: 'Stage bank/cash-account transactions; each becomes a pending operation. For external rows (Airtable, CSV); max 10. Utlägg (paid privately): gnubok_create_expense_claim; other cashless events: gnubok_create_voucher.',
     outputSchema: {
       type: 'object',
       properties: {
@@ -10580,7 +10603,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_categorize_transaction',
     keywords: ['bokför', 'kontera', 'kategorisera', 'banktransaktion'],
     title: 'Categorize Bank Transaction',
-    description: 'Categorize a bank transaction. Stages the verifikat: cost line NET of moms, bank line gross (always the tx\'s cash account). Money out on income_* is a refund. document_id attaches its underlag in the same proposal. Cashless events (privat utlägg): gnubok_create_voucher.',
+    description: 'Categorize a bank transaction. Stages the verifikat: cost line NET of moms, bank line gross (always the tx\'s cash account). Money out on income_* is a refund. document_id attaches its underlag in the same proposal. Utlägg (no bank row): gnubok_create_expense_claim.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -13565,6 +13588,7 @@ export const tools: McpTool[] = [
           companyId,
           invoice: {
             invoice_number: invoice.invoice_number,
+            invoice_date: invoice.invoice_date ?? null,
             customer_name: invoice.customer.name,
             currency: invoice.currency ?? null,
             total: invoice.total ?? null,
@@ -17824,7 +17848,7 @@ export const tools: McpTool[] = [
       const { data: invoice, error: invErr } = await supabase
         .from('invoices')
         .select(
-          'id, invoice_number, status, document_type, credited_invoice_id, currency, total, paid_amount, remaining_amount, due_date, paid_at, exchange_rate, journal_entry_id, customer_id, customer:customers(id, name)'
+          'id, invoice_number, status, document_type, credited_invoice_id, currency, total, paid_amount, remaining_amount, due_date, paid_at, exchange_rate, journal_entry_id, is_self_billed, customer_id, customer:customers(id, name)'
         )
         .eq('id', invoiceId)
         .eq('company_id', companyId)
@@ -26825,13 +26849,14 @@ export const tools: McpTool[] = [
       const SIZE_LIMIT_BYTES = AUDIT_PACKAGE_MAX_BYTES
 
       // Verify period belongs to the company
-      const { data: period, error: periodErr } = await supabase
+      const periodRead = await supabase
         .from('fiscal_periods')
         .select('id, name, period_start, period_end')
         .eq('id', fiscalPeriodId)
         .eq('company_id', companyId)
         .single()
-      if (periodErr || !period) throw periodNotFound()
+      const period = fiscalPeriodOrNull(periodRead)
+      if (!period) throw periodNotFound()
 
       const generatedAt = new Date().toISOString()
 
@@ -27018,12 +27043,13 @@ export const tools: McpTool[] = [
 
       // Fetch period for context (the validate function returns errors if not found,
       // but agents benefit from period metadata in the response)
-      const { data: period } = await supabase
+      const periodRead = await supabase
         .from('fiscal_periods')
         .select('id, name, period_start, period_end, is_closed, locked_at, closing_entry_id, continuity_verified')
         .eq('id', fiscalPeriodId)
         .eq('company_id', companyId)
         .single()
+      const period = fiscalPeriodOrNull(periodRead)
 
       if (!period) throw periodNotFound()
 
@@ -29396,7 +29422,7 @@ export const tools: McpTool[] = [
     // old spelling stays accepted for agents that learned it.
     undeclaredArgs: [LEGACY_ACKNOWLEDGE_WARNINGS_ARG],
     title: 'Create Manual Voucher (Verifikation)',
-    description: 'Stage a manual verifikation with balanced lines: capitalization, accruals, FX, rättelser, IB. Omvänd moms: a line\'s vat_code. For a received handling pass inbox_item_id: the document becomes the verifikation (BFL 5 kap 6§); a filename in notes is not underlag. HIGH risk.',
+    description: 'Stage a balanced manual verifikat: capitalization, accruals, FX, rättelser, IB. Not utlägg: gnubok_create_expense_claim. Omvänd moms: a line\'s vat_code. Received handling: inbox_item_id makes it the verifikation (BFL 5 kap 6§); a filename in notes is not underlag. HIGH risk.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -31989,6 +32015,8 @@ export const tools: McpTool[] = [
 
       // Match on arrival looks in the bank again for the corrected reading.
       await proposeBankMatchForInboxItem(supabase, companyId, inboxItemId, log)
+      // And the inflow sorter reads where it belongs again. Never throws.
+      await sortInboxItem(supabase, companyId, inboxItemId, log)
 
       return {
         inbox_item_id: inboxItemId,

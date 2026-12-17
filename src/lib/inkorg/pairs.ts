@@ -39,6 +39,10 @@ import type { InvoiceExtractionResult } from '@/types'
 import { resolveInboxKind } from '@/lib/documents/inbox-kind'
 import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 import { itemStage, type StageFields } from '@/lib/documents/inbox-item-state'
+import { normaliseInvoiceNumber, normaliseSupplierName } from '@/lib/documents/same-invoice-reading'
+
+// The two normalisers live beside the documents they read (lib/documents/same-invoice-reading.ts).
+export { normaliseInvoiceNumber, normaliseSupplierName }
 
 /** What made the two one purchase. */
 export type PairBasis = 'invoice_number' | 'supplier_amount_date'
@@ -94,25 +98,6 @@ export interface PurchaseFacts {
 
 function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null
-}
-
-/** An invoice number as printed: case, spaces and a leading # do not make it another one. */
-export function normaliseInvoiceNumber(value: unknown): string | null {
-  const raw = text(value)
-  if (!raw) return null
-  const cleaned = raw.toUpperCase().replace(/\s+/g, '').replace(/^#/, '')
-  return cleaned === '' ? null : cleaned
-}
-
-/** A supplier name as read: case and punctuation do not make it another one. */
-export function normaliseSupplierName(value: unknown): string | null {
-  const raw = text(value)
-  if (!raw) return null
-  const cleaned = raw
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim()
-  return cleaned === '' ? null : cleaned
 }
 
 /**

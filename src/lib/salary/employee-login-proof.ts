@@ -9,6 +9,8 @@
  *   email   the account's email is the address the invite went to;
  *   bankid  the account holds a proven BankID identity (bankid_identities
  *           with email_verified_at set) whose personnummer is the employee's.
+ * A person who is not employed and only reports expenses (expense_submitters)
+ * has no personnummer in the company, so for them only the email is.
  *
  * A pending BankID identity (a signup whose address was never confirmed)
  * proves nothing. Both personnummer are brought to the 12-digit form
@@ -133,6 +135,8 @@ export function employeeLoginProof(
  * personnummer are read only when the email did not prove it.
  *
  * The refusals say what is known and nothing more:
+ *   EXPENSE_SUBMITTER_WRONG_EMAIL  another email, on the invite of a person
+ *                                who is not employed;
  *   EMPLOYEE_LOGIN_WRONG_EMAIL   the account has no proven BankID identity
  *                                and another email;
  *   EMPLOYEE_LOGIN_WRONG_PERSON  both personnummer were read and they
@@ -144,13 +148,15 @@ export function employeeLoginProof(
 export async function proveEmployeeInvite(
   service: SupabaseClient,
   account: { userId: string; email: string | null | undefined },
-  invite: { company_id: string; employee_id: string; email: string },
+  invite: { company_id: string; employee_id: string | null; email: string },
 ): Promise<EmployeeLoginResult<EmployeeLoginProof>> {
   const byEmail = employeeLoginProof(
     { email: account.email, bankIdPersonalNumber: null },
     { email: invite.email, employeePersonalNumber: null },
   )
   if (byEmail) return { ok: true, data: byEmail }
+  // Not an employee's invite: the company holds no personnummer to compare with.
+  if (invite.employee_id === null) return { ok: false, code: 'EXPENSE_SUBMITTER_WRONG_EMAIL' }
 
   const own = await readProvenBankIdPersonalNumber(service, account.userId)
   if (!own.ok) return own

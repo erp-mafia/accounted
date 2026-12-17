@@ -20,6 +20,7 @@ import type { IntakeSourceId } from '@/lib/intake/sources'
 import { INKORG_FOCUS_QUERY, INKORG_HREF } from '@/lib/inkorg/flag'
 import { PAYMENT_STATUSES_TO_BOOK, SETTLEMENT_STATUSES_TO_BOOK } from '@/lib/collections/settlements-ui'
 import { filterOpenDeadlines } from '@/lib/deadlines/open'
+import { filterTypeQuestions } from '@/lib/documents/type-questions'
 import { bookedDeclarationFor, readBookedDeclarations, type BookedDeclaration } from '@/lib/tax/skattekonto-declared-periods'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { useToast } from '@/components/ui/use-toast'
@@ -87,9 +88,6 @@ export type StepItemsKind =
   | 'given'
 
 export const STEP_ITEMS_CAP = 8
-
-/** The window the unclassified-documents count looks back over (lib/worklist/categories REVIEW_RECENT_DAYS). */
-const REVIEW_RECENT_DAYS = 60
 
 /** How many inbox items the step asks Inkommande's read for: the newest, which hold every open one of an ordinary inbox. */
 const INBOX_READ_LIMIT = 200
@@ -440,17 +438,12 @@ async function loadFromTables(kind: StepItemsKind, companyId: string, href: stri
     case 'unclassified':
       return (
         await rows(
-          supabase
-            .from('document_classifications')
-            .select('id, document_id, created_at, document_attachments!inner(file_name, created_at, journal_entry_id, journal_entry_line_id)')
-            .eq('company_id', companyId)
-            .eq('is_current', true)
-            .eq('decided_by', 'model')
-            .eq('relevance', 'relevant')
-            .or('doc_type.eq.other,confidence.lt.0.6')
-            .gte('document_attachments.created_at', new Date(Date.now() - REVIEW_RECENT_DAYS * 86_400_000).toISOString())
-            .is('document_attachments.journal_entry_id', null)
-            .is('document_attachments.journal_entry_line_id', null)
+          filterTypeQuestions(
+            supabase
+              .from('document_classifications')
+              .select('id, document_id, created_at, document_attachments!inner(file_name, created_at)')
+              .eq('company_id', companyId),
+          )
             .order('created_at', { ascending: true })
             .limit(STEP_ITEMS_CAP),
         )

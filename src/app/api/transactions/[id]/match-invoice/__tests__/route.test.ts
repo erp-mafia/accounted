@@ -1076,7 +1076,7 @@ describe('POST /api/transactions/[id]/match-invoice', () => {
       enqueue({ data: invoice, error: null }) // invoices
       enqueue({ data: [], error: null }) // hard-duplicate check
       enqueue({ data: { accounting_method: 'accrual', entity_type: 'enskild_firma' }, error: null }) // company_settings
-      enqueue({ data: { ledger_account: '1940' }, error: null }) // cash_accounts lookup
+      enqueue({ data: { ledger_account: '1940', currency: 'SEK' }, error: null }) // cash_accounts lookup
 
       mockCreateJournalEntry.mockResolvedValue({ id: 'je-1940' })
 
@@ -1134,7 +1134,7 @@ describe('POST /api/transactions/[id]/match-invoice', () => {
       enqueue({ data: invoice, error: null })
       enqueue({ data: [], error: null }) // hard-duplicate check
       enqueue({ data: { accounting_method: 'cash', entity_type: 'enskild_firma' }, error: null })
-      enqueue({ data: { ledger_account: '1940' }, error: null }) // cash_accounts lookup
+      enqueue({ data: { ledger_account: '1940', currency: 'SEK' }, error: null }) // cash_accounts lookup
 
       mockCreateInvoiceCashEntry.mockResolvedValue({ id: 'je-cash-1940' })
 
@@ -1502,6 +1502,21 @@ describe('POST /api/transactions/[id]/match-invoice', () => {
     expect(status).toBe(409)
     expect(body.error.code).toBe('MATCH_INVOICE_ALREADY_HAS_PAYMENT_VOUCHER')
     expect(body.error.details?.existing_journal_entry_id).toBe('je-existing')
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
+  // Read as "no payment voucher", the same payment was booked a second time.
+  it('returns 503 and books nothing when the payment rows could not be read', async () => {
+    enqueue({ data: makeTransaction({ id: 'tx-1', amount: 12500, invoice_id: null }), error: null })
+    enqueue({ data: makeInvoice({ id: VALID_UUID, status: 'sent', total: 12500, remaining_amount: 12500 }), error: null })
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const request = createMockRequest('/api/transactions/tx-1/match-invoice', { method: 'POST', body: { invoice_id: VALID_UUID } })
+    const response = await POST(request, createMockRouteParams({ id: 'tx-1' }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(503)
+    expect(body.error.code).toBe('BANK_ROW_READ_FAILED')
     expect(mockCreateJournalEntry).not.toHaveBeenCalled()
   })
 

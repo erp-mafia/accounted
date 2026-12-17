@@ -46,6 +46,13 @@ import {
 } from './AssetIdentificationFields'
 import { AssetAcquisitionTypeField } from './AssetAcquisitionTypeField'
 import { arrivesDepreciated } from '@/lib/bokslut/assets/acquisition-type'
+import { typedAssetAccountIssues } from '@/lib/bokslut/assets/asset-account-ranges'
+import {
+  AssetAccountFields,
+  EMPTY_ASSET_ACCOUNTS,
+  useAssetAccountIssueMessage,
+  type AssetAccountDraft,
+} from './AssetAccountFields'
 
 interface CreateAssetDialogProps {
   open: boolean
@@ -72,12 +79,12 @@ const CATEGORY_OPTIONS: { value: AssetCategory; label: string; defaultYears: num
   { value: 'other_tangible', label: 'Övrig materiell tillgång', defaultYears: 5 },
 ]
 
-// No account override here on purpose. The server resolves the immaterial
-// default per framework (defaultAccountsForCategory in
-// lib/bokslut/assets/asset-service.ts): 1090/1099 for K2, 1010/1019 for K3.
-// Sending an explicit pair from this dialog would duplicate that rule on a
-// second surface, and the edit dialog (which has no account inputs at all)
-// could never mirror it. The hint below just tells the user where it lands.
+// An account left empty is not sent: the server resolves the default
+// (defaultAccountsForCategory in lib/bokslut/assets/asset-service.ts,
+// framework-aware for immaterial: 1090/1099 for K2, 1010/1019 for K3), so
+// this dialog never holds a second copy of that rule. Only an account the
+// user picks is sent, judged first by the API's own rule
+// (typedAssetAccountIssues).
 
 export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAssetDialogProps) {
   const t = useTranslations('assets')
@@ -120,6 +127,10 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
   // K3 component depreciation (17.4): the section is opt-in.
   const [useComponents, setUseComponents] = useState(false)
   const [componentDrafts, setComponentDrafts] = useState<ComponentDraft[]>([])
+  // Kept between entries like the category: a register moved from another
+  // system often puts several assets on the same accounts in a row.
+  const [accounts, setAccounts] = useState<AssetAccountDraft>(EMPTY_ASSET_ACCOUNTS)
+  const accountIssueMessage = useAssetAccountIssueMessage()
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Building and vehicle identification (Bolaget rollout only).
@@ -131,7 +142,13 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
     setCategory(next)
     const option = CATEGORY_OPTIONS.find((o) => o.value === next)
     if (option) setUsefulLifeYears(option.defaultYears.toString())
+    // Another category has other windows: its fields start from its defaults.
+    setAccounts(EMPTY_ASSET_ACCOUNTS)
   }
+  // Own development under K3 has its own pair (1010/1019/7810, set by the
+  // server from the flag): no account is chosen beside it, so the flag is
+  // never silently undone by an account outside 101x.
+  const ownDevelopmentPair = category === 'immaterial' && isK3 && internallyGenerated
   const isLand = category === 'land'
   const optionLabel = (option: { value: AssetCategory; label: string }) =>
     option.value === 'land'
@@ -168,6 +185,20 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
       setError(
         !basicsMissing && takenOver ? t('remaining_life.error') : 'Fyll i namn, anskaffningsvärde och avskrivningstid.',
       )
+      return
+    }
+    const chosenAccounts = ownDevelopmentPair ? EMPTY_ASSET_ACCOUNTS : accounts
+    const accountIssues = typedAssetAccountIssues(category, chosenAccounts)
+    if (accountIssues.length > 0) {
+      setError(accountIssueMessage(accountIssues[0]))
+      return
+    }
+    // A depreciated asset takes its asset account and its accumulated
+    // depreciation account together: one picked alone is paired with the
+    // category default of the other, which can sit in another post of the
+    // balance sheet (1216 Arbetsfordon with 1229). Land is not depreciated.
+    if (!isLand && Boolean(chosenAccounts.asset) !== Boolean(chosenAccounts.accumulated)) {
+      setError(t('accounts.error_pair'))
       return
     }
     // K3 components: only when both the framework permits (gate at API)
@@ -226,6 +257,9 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
           ...(!isLand && startDate ? { depreciation_start_date: startDate } : {}),
           ...(category === 'immaterial' && isK3 && internallyGenerated ? { internally_generated: true } : {}),
           ...(componentsPayload !== null ? { k3_components: componentsPayload } : {}),
+          ...(chosenAccounts.asset ? { bas_asset_account: chosenAccounts.asset } : {}),
+          ...(chosenAccounts.accumulated ? { bas_accumulated_account: chosenAccounts.accumulated } : {}),
+          ...(chosenAccounts.expense ? { bas_expense_account: chosenAccounts.expense } : {}),
           ...(opening > 0
             ? {
                 opening_accumulated_depreciation: roundOre(opening),
@@ -315,7 +349,10 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
               <label className="flex items-start gap-2 text-xs text-muted-foreground">
                 <Checkbox
                   checked={internallyGenerated}
-                  onCheckedChange={(checked) => setInternallyGenerated(checked === true)}
+                  onCheckedChange={(checked) => {
+                    setInternallyGenerated(checked === true)
+                    if (checked === true) setAccounts(EMPTY_ASSET_ACCOUNTS)
+                  }}
                   className="mt-0.5"
                 />
                 <span>{t('own_development')}</span>
@@ -462,6 +499,18 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
                 </p>
               )}
             </div>
+          )}
+          {!ownDevelopmentPair && (
+            <AssetAccountFields
+              category={category}
+              value={accounts}
+              onChange={setAccounts}
+              baseline={EMPTY_ASSET_ACCOUNTS}
+              resetTo={EMPTY_ASSET_ACCOUNTS}
+              resetLabel={t('accounts.use_defaults')}
+              ownDevelopment={false}
+              idPrefix="asset"
+            />
           )}
           {isK3 && !isLand && (
             <div className="space-y-3 rounded-lg p-4 bg-control shadow-raised">

@@ -211,7 +211,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     const { data: invoice, error: fetchErr } = await ctx.supabase
       .from('invoices')
       .select(
-        `${INVOICE_MARK_PAID_RESPONSE_COLUMNS}, journal_entry_id, deduction_total, customer:customers(id, name, customer_type), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
+        `${INVOICE_MARK_PAID_RESPONSE_COLUMNS}, journal_entry_id, deduction_total, is_self_billed, customer:customers(id, name, customer_type), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
       )
       .eq('company_id', ctx.companyId!)
       .eq('id', invoiceId)
@@ -522,6 +522,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           companyId: ctx.companyId!,
           invoice: {
             invoice_number: typed.invoice_number,
+            invoice_date: typed.invoice_date ?? null,
             customer_name: customerName,
             currency: typed.currency ?? null,
             total: typed.total ?? null,

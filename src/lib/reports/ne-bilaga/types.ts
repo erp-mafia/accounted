@@ -163,6 +163,8 @@ export interface NEDeclaration {
   // The booked result (öre) from the same pre-closing trial balance: what R11
   // must equal, up to the öre truncation of R1-R10.
   bookedResult: number
+  // R11 with the öre its rows dropped: what the books are held to.
+  resultWithOre: number
   // Why the SRU file is refused (an account without a ruta, R11 differing
   // from bookedResult, a booked periodiseringsfond or a booked skatt). Empty
   // when it can be filed; each text is also in warnings.

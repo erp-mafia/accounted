@@ -1,6 +1,7 @@
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { NextResponse } from 'next/server'
 import { generateJournalRegister } from '@/lib/reports/journal-register'
+import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import {
   reportToWorkbook,
@@ -27,7 +28,7 @@ interface FlatRow {
 }
 
 
-export const GET = withRouteContext('report.journal_register.xlsx', async (request, { supabase, companyId }) => {
+export const GET = withRouteContext('report.journal_register.xlsx', async (request, { supabase, companyId, log, requestId }) => {
   const { searchParams } = new URL(request.url)
   const periodId = searchParams.get('period_id')
 
@@ -97,6 +98,11 @@ export const GET = withRouteContext('report.journal_register.xlsx', async (reque
     const filename = xlsxFilename('grundbok', companyRow?.company_name ?? '', report.period.end)
     return fileResponse(new Uint8Array(buffer), { filename: filename, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
   } catch (err) {
+    // The period is not the active company's (a page still holding the
+    // previous company's year after a company switch): a stale request.
+    if ((err as { code?: unknown } | null)?.code === 'PERIOD_NOT_FOUND') {
+      return errorResponseFromCode('PERIOD_NOT_FOUND', log.child({ periodId }), { requestId })
+    }
     return NextResponse.json(
       { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte generera grundbok' },
       { status: 500 }

@@ -8,8 +8,10 @@
  * identical. The query counts pin what one report costs.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createTableMockSupabase } from '@/tests/helpers'
 import { createLedgerFakeDb } from '@/tests/ledger-fake-db'
 import { BOOKS_COMPANY_ID, reportBooks, type BooksForm } from '@/tests/fixtures/report-books'
+import { buildArsredovisningData } from '../build-data'
 import { buildCanonicalAnnualReport } from '../model'
 import { buildIxbrlInput } from '@/lib/bokslut/ixbrl/build-input'
 import { generateBalanceSheet } from '@/lib/reports/balance-sheet'
@@ -50,5 +52,22 @@ describe.each(['aktiebolag', 'enskild_firma'] as const)('annual report over a le
     for (const periodId of ['fp-2023', 'fp-2024', 'fp-2025']) {
       expect(await generateBalanceSheet(db.supabase as never, BOOKS_COMPANY_ID, periodId)).toMatchSnapshot(periodId)
     }
+  })
+})
+
+describe('an annual report whose company data cannot be read', () => {
+  /** The ledger, with one table answering the way a read that timed out does. */
+  function withUnread(table: string) {
+    const { supabase } = ledger('aktiebolag')
+    const client = supabase as unknown as { from: (name: string) => unknown }
+    const unread = createTableMockSupabase({ [table]: { error: { message: `${table} timed out`, code: '57014' } } }).supabase as unknown as typeof client
+    return new Proxy(client, {
+      get: (target, prop) => (prop === 'from' ? (name: string) => (name === table ? unread : target).from(name) : Reflect.get(target, prop)),
+    })
+  }
+
+  // It used to be built without a company name and number, under no legal form, or with nobody employed.
+  it.each(['company_settings', 'companies', 'employees'])('is not built without %s', async (table) => {
+    await expect(buildArsredovisningData(withUnread(table) as never, BOOKS_COMPANY_ID, 'fp-2025')).rejects.toThrow('timed out')
   })
 })

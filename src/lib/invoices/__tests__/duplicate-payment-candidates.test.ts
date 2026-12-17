@@ -55,6 +55,7 @@ const sweepLogic = (currency: 'SEK' | 'EUR', needle: string) =>
 
 const sekInvoice = {
   invoice_number: '2026-0042',
+  invoice_date: '2026-04-01' as string | null,
   customer_name: 'Acme AB',
   currency: 'SEK' as string | null,
   total: 12500 as number | null,
@@ -64,6 +65,7 @@ const sekInvoice = {
 
 const eurInvoiceWithRate = {
   invoice_number: '2026-0043',
+  invoice_date: '2026-04-01' as string | null,
   customer_name: 'Acme AB',
   currency: 'EUR' as string | null,
   total: 1000 as number | null,
@@ -302,6 +304,59 @@ describe('findDuplicatePaymentCandidatesForInvoice', () => {
       const { supabase } = createRecordingSupabase([rows, failed, failed])
 
       expect((await sweep(supabase)).map((c) => [c.id, c.match_reason])).toEqual(ALL)
+    })
+
+    describe('dated before the invoice, on a verifikat of the previous system\'s books', () => {
+      const guard = (supabase: SupabaseClient) =>
+        findDuplicatePaymentCandidatesForInvoice(supabase, {
+          companyId: 'company-1',
+          invoice: { ...sekInvoice, invoice_date: '2026-05-01' },
+          paymentAmount: 12500,
+          paymentDate: '2026-05-10',
+        })
+      const reasons = async (supabase: SupabaseClient) => (await guard(supabase)).map((c) => [c.id, c.match_reason])
+      const imported = [{ id: 'je-march-payment', description: 'Inbetalning' }]
+      const aprilInvoice = { invoice_date: '2026-04-15', total: 12500, counterparty: { name: 'Acme AB' }, payments: [] }
+      const line = (account: string, debit: number, credit: number) => ({
+        id: `line-${account}`,
+        journal_entry_id: 'je-march-payment',
+        account_number: account,
+        debit_amount: debit,
+        credit_amount: credit,
+      })
+      const PAID = [line('1930', 12500, 0), line('1510', 0, 12500)]
+
+      it('is no candidate when it paid a kundfordran and the customer was invoiced since', async () => {
+        const { supabase, queries } = createRecordingSupabase([rows, [], [], imported, PAID, [aprilInvoice]])
+        expect(await reasons(supabase)).toEqual(WITHOUT_MARCH)
+        expect(queries[5].from).toEqual([['invoices']])
+        expect(queries[5].eq).toEqual([['document_type', 'invoice'], ['company_id', 'company-1'], ['currency', 'SEK']])
+        expect(queries[5].not).toEqual([['status', 'in', '(draft,cancelled,credited)']])
+        expect(queries[5].is).toEqual([['credited_invoice_id', null]])
+      })
+
+      it('stays a candidate when this is the first invoice after it: it may be an advance for it', async () => {
+        const { supabase } = createRecordingSupabase([rows, [], [], imported, PAID, []])
+        expect(await reasons(supabase)).toEqual(ALL)
+      })
+
+      it('stays a candidate when the money was booked straight to a sale: it may be the advance for this invoice', async () => {
+        const { supabase } = createRecordingSupabase([
+          rows, [], [], imported, [line('1930', 12500, 0), line('3001', 0, 12500)], [aprilInvoice],
+        ])
+        expect(await reasons(supabase)).toEqual(ALL)
+      })
+
+      // Only a verifikat known to have no payment row is asked about its debt.
+      it.each([
+        ['another counterparty\'s payment holds it', [customerPayment('je-march-payment', 'Gamma Rör AB')]],
+        ['the payment that holds it has no counterparty name', [customerPayment('je-march-payment', null)]],
+        ['the payment rows cannot be read', { error: { code: '57014', message: 'canceling statement due to statement timeout' } }],
+      ])('stays a candidate when %s', async (_label, payments) => {
+        const { supabase, queries } = createRecordingSupabase([rows, payments, [], imported, PAID, [aprilInvoice]])
+        expect(await reasons(supabase)).toEqual(ALL)
+        expect(queries).toHaveLength(3)
+      })
     })
 
     it('asks nothing when no row is booked', async () => {
@@ -597,6 +652,7 @@ describe('findDuplicatePaymentCandidatesForSupplierInvoice', () => {
 
   const hi3gInvoice = {
     supplier_invoice_number: '4471023987',
+    invoice_date: '2026-08-01' as string | null,
     payment_reference: null as string | null,
     supplier_name: 'Hi3G Access AB' as string | null | undefined,
     currency: 'SEK' as string | null,
@@ -680,6 +736,288 @@ describe('findDuplicatePaymentCandidatesForSupplierInvoice', () => {
       ['tx-unlinked', 'name_amount_fuzzy', null],
     ])
     expect(candidates[0].match_confidence).toBe(0.85)
+  })
+
+  // A monthly rent: the payment two months back came in with the previous
+  // system's books, on a verifikat no payment row here names.
+  describe('a booked row dated before the invoice', () => {
+    const decemberRent = {
+      ...hi3gInvoice,
+      supplier_invoice_number: 'LO-1204',
+      payment_reference: '120400210' as string | null,
+      supplier_name: 'Lokalen AB' as string | null | undefined,
+      invoice_date: '2026-12-01' as string | null,
+      total: 18000 as number | null,
+      total_sek: 18000 as number | null,
+    }
+    const octoberRow = (over: Partial<Record<string, unknown>> = {}) =>
+      outboundRow({
+        id: 'tx-october',
+        date: '2026-10-30',
+        amount: -18000,
+        description: 'LEV LOKALEN',
+        journal_entry_id: 'je-october',
+        ...over,
+      })
+    const line = (account: string, debit: number, credit: number) => ({
+      id: `line-${account}-${debit}`,
+      journal_entry_id: 'je-october',
+      account_number: account,
+      debit_amount: debit,
+      credit_amount: credit,
+      line_description: null as string | null,
+    })
+    const PAID_A_DEBT = [line('1930', 0, 18000), line('2440', 18000, 0)]
+    /** The verifikat as imported_entries answers: the previous system's books hold it. */
+    const IMPORTED = [{ id: 'je-october', description: 'Betalning Lokalen AB' }]
+    /** November's rent, registered here: the invoice between the payment and this one. */
+    const NOVEMBER = {
+      invoice_date: '2026-11-02',
+      total: 18000,
+      counterparty: { name: 'Lokalen AB' },
+      payments: [{ payment_date: '2026-11-30' }],
+    }
+    const MID_NOVEMBER = { ...NOVEMBER, invoice_date: '2026-11-15' }
+    const UNREAD = { error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+    /** A second payment of the same size, on an imported verifikat of its own. */
+    const SECOND = { id: 'je-second', description: 'Betalning Lokalen AB' }
+    const SECOND_PAID = PAID_A_DEBT.map((l) => ({ ...l, id: `${l.id}-second`, journal_entry_id: 'je-second' }))
+    const secondRow = (date: string) => octoberRow({ id: 'tx-second', date, journal_entry_id: 'je-second' })
+    const guard = (supabase: SupabaseClient, invoice = decemberRent) =>
+      findDuplicatePaymentCandidatesForSupplierInvoice(supabase, {
+        companyId: 'company-1',
+        invoice,
+        paymentAmount: 18000,
+        paymentDate: '2026-12-17',
+      })
+    const reasons = async (found: ReturnType<typeof guard>) => (await found).map((c) => [c.id, c.match_reason])
+    const STILL_WARNED = [['tx-october', 'already_booked']]
+
+    it('is no candidate when its verifikat paid a leverantörsskuld and another invoice came since', async () => {
+      const { supabase, queries } = createRecordingSupabase([[octoberRow()], [], [], IMPORTED, PAID_A_DEBT, [NOVEMBER]])
+
+      expect(await guard(supabase)).toEqual([])
+      expect(queries.map((q) => q.from[0][0])).toEqual([
+        'transactions',
+        'invoice_payments',
+        'supplier_invoice_payments',
+        'imported_entries',
+        'journal_entry_lines',
+        'supplier_invoices',
+      ])
+      // Posted, in the company, and not brought by a mailed SIE file.
+      expect(queries[3].eq).toEqual([['company_id', 'company-1'], ['status', 'posted']])
+      expect(queries[3].not).toEqual([['mailed_file', 'is', true]])
+      expect(queries[3].in).toEqual([['id', ['je-october']]])
+      // A standing invoice of the same size, from the payment's day to the day before this one.
+      expect(queries[5].eq).toEqual([
+        ['is_credit_note', false],
+        ['paid_with_private_funds', false],
+        ['company_id', 'company-1'],
+        ['currency', 'SEK'],
+      ])
+      expect(queries[5].not).toEqual([['status', 'in', '(credited,reversed)']])
+      expect(queries[5].gte).toEqual([['total', 17640], ['invoice_date', '2026-10-30']])
+      expect(queries[5].lte).toEqual([['total', 18360]])
+      expect(queries[5].lt).toEqual([['invoice_date', '2026-12-01']])
+    })
+
+    // The books look the same for a prepayment and a paid debt: the first invoice after the money is asked about.
+    it.each([
+      ['this is the first invoice after it', []],
+      ['the invoice between is another supplier\'s', [{ ...NOVEMBER, counterparty: { name: 'Lokalen Syd AB' } }]],
+      ['the invoice between has no supplier name', [{ ...NOVEMBER, counterparty: null }]],
+      ['the invoice between fits the payment worse than this one', [{ ...NOVEMBER, total: 17700 }]],
+      ['the invoice between had an early payment of its own', [{ ...NOVEMBER, payments: [{ payment_date: '2026-10-30' }] }]],
+      ['the invoices between cannot be read', UNREAD],
+    ])('stays a candidate when %s', async (_label, between) => {
+      const { supabase } = createRecordingSupabase([[octoberRow()], [], [], IMPORTED, PAID_A_DEBT, between])
+
+      expect(await reasons(guard(supabase))).toEqual(STILL_WARNED)
+    })
+
+    it.each([
+      ['one invoice between speaks for the oldest of two payments only', '2026-10-31', [NOVEMBER], [['tx-second', 'already_booked']]],
+      ['two invoices between speak for two', '2026-10-31', [NOVEMBER, MID_NOVEMBER], []],
+      [
+        'an invoice from before a payment does not speak for it',
+        '2026-11-20',
+        [NOVEMBER, MID_NOVEMBER],
+        [['tx-second', 'already_booked']],
+      ],
+    ])('%s', async (_label, date, between, expected) => {
+      const { supabase } = createRecordingSupabase([
+        [secondRow(date), octoberRow()], [], [], [...IMPORTED, SECOND], [...PAID_A_DEBT, ...SECOND_PAID], between,
+      ])
+
+      expect(await reasons(guard(supabase))).toEqual(expected)
+    })
+
+    // Registered in the previous system and here again, dated today: the same invoice.
+    it.each([
+      ['its text', [{ ...IMPORTED[0], description: 'Betalning LO-1204 Lokalen' }], PAID_A_DEBT],
+      ['its bank line', IMPORTED, [{ ...PAID_A_DEBT[0], line_description: 'Lokalen 1204' }, PAID_A_DEBT[1]]],
+    ])('stays a candidate when its verifikat names this invoice in %s', async (_label, entries, lines) => {
+      const { supabase } = createRecordingSupabase([[octoberRow()], [], [], entries, lines, [NOVEMBER]])
+
+      expect(await reasons(guard(supabase))).toEqual(STILL_WARNED)
+    })
+
+    it('stays a candidate when two rows share a verifikat that cleared only one of them', async () => {
+      const { supabase } = createRecordingSupabase([
+        [octoberRow(), octoberRow({ id: 'tx-twin' })], [], [], IMPORTED, PAID_A_DEBT, [NOVEMBER, MID_NOVEMBER],
+      ])
+
+      expect((await guard(supabase)).map((c) => c.id)).toEqual(['tx-october', 'tx-twin'])
+    })
+
+    it.each([
+      ['invoice_payments', UNREAD, []],
+      ['supplier_invoice_payments', [], UNREAD],
+    ])('stays a candidate when %s cannot be read, and its verifikat is not asked', async (_table, customer, supplier) => {
+      const { supabase, queries } = createRecordingSupabase([
+        [octoberRow()], customer, supplier, IMPORTED, PAID_A_DEBT, [NOVEMBER],
+      ])
+
+      expect(await reasons(guard(supabase))).toEqual(STILL_WARNED)
+      expect(queries).toHaveLength(3)
+    })
+
+    // Booked here on 2440 with no payment row: the money came before the
+    // invoice, and marking the invoice paid would book the bank twice.
+    it('stays a candidate when its verifikat was booked here: a prepayment is this invoice\'s money', async () => {
+      const { supabase, queries } = createRecordingSupabase([[octoberRow()], [], [], []])
+
+      expect(await reasons(guard(supabase))).toEqual(STILL_WARNED)
+      expect(queries).toHaveLength(4)
+    })
+
+    it('stays a candidate from the invoice date on, and its verifikat is not read', async () => {
+      const { supabase, queries } = createRecordingSupabase([[octoberRow({ date: '2026-12-01' })], [], []])
+
+      expect(await reasons(guard(supabase))).toEqual(STILL_WARNED)
+      expect(queries).toHaveLength(3)
+    })
+
+    it.each([
+      [
+        'booked the money straight to a cost: it may be this very purchase, paid before the invoice came',
+        [line('1930', 0, 18000), line('5010', 18000, 0)],
+      ],
+      [
+        'booked purchase and payment in one, so no earlier debt was paid',
+        [line('1930', 0, 18000), line('2440', 18000, 0), line('2440', 0, 18000), line('5010', 18000, 0)],
+      ],
+      ['paid a debt of only part of the row', [line('1930', 0, 18000), line('2440', 1000, 0), line('5010', 17000, 0)]],
+      [
+        'also books a cost: shared by several rows, it does not say which of them paid the debt',
+        [line('1930', 0, 36000), line('2440', 18000, 0), line('5010', 18000, 0)],
+      ],
+      ['paid a debt smaller than the row', [line('1930', 0, 17000), line('2440', 17000, 0)]],
+      ['paid one debt and booked another', [line('1930', 0, 18000), line('2440', 36000, 0), line('2440', 0, 18000)]],
+    ])('stays a candidate when its verifikat %s', async (_label, lines) => {
+      const { supabase } = createRecordingSupabase([[octoberRow()], [], [], IMPORTED, lines, [NOVEMBER]])
+
+      expect(await reasons(guard(supabase))).toEqual(STILL_WARNED)
+    })
+
+    it.each([
+      ['in its text', { description: 'LEV LOKALEN 120400210' }],
+      ['as its reference', { reference: '1204 00210' }],
+      ['inside its reference', { reference: 'OCR 120400210 kund 88' }],
+      ['after zeros and a date', { reference: '2026-10-30 0000120400210' }],
+      ['by the digits of its number', { description: 'LEV LOKALEN 1204' }],
+      ['with other separators', { description: 'LOKALEN 120400/210' }],
+      ['with a colon in it', { description: 'LOKALEN 120400:210' }],
+      ['by its number with a length and a check digit', { reference: '120469' }],
+    ])('stays a candidate when the row names this invoice %s, whatever its date', async (_label, over) => {
+      const { supabase } = createRecordingSupabase([[octoberRow(over)], [], [], IMPORTED, PAID_A_DEBT, [NOVEMBER]])
+
+      expect(await reasons(guard(supabase))).toEqual(STILL_WARNED)
+    })
+
+    it.each([
+      ['F-117', { description: 'LOKALEN FAKTURA 117' }],
+      ['7', { reference: '7' }],
+    ])('stays a candidate when the row names invoice %s, too short for an OCR key', async (number, over) => {
+      const short = { ...decemberRent, supplier_invoice_number: number, payment_reference: null }
+      const { supabase } = createRecordingSupabase([[octoberRow(over)], [], [], IMPORTED, PAID_A_DEBT, [NOVEMBER]])
+
+      expect(await reasons(guard(supabase, short))).toEqual(STILL_WARNED)
+    })
+
+    it.each([
+      ['is no candidate when its verifikat paid the row\'s value in kronor', 11400, -11400, []],
+      ['stays a candidate when its verifikat paid only the figure in the row\'s currency', 1000, -11400, ['already_booked']],
+      ['stays a candidate when it has no value in kronor', 11400, null, ['already_booked']],
+    ])('a row in euro %s', async (_label, kronor, amount_sek, expected) => {
+      // A foreign invoice is swept twice: rows in its currency, rows in kronor.
+      const { supabase } = createRecordingSupabase([
+        [octoberRow({ amount: -1000, currency: 'EUR', amount_sek })],
+        [],
+        [],
+        [],
+        IMPORTED,
+        [line('1930', 0, kronor), line('2440', kronor, 0)],
+        [{ ...NOVEMBER, total: 1000 }],
+      ])
+
+      const found = await findDuplicatePaymentCandidatesForSupplierInvoice(supabase, {
+        companyId: 'company-1',
+        invoice: { ...decemberRent, currency: 'EUR', total: 1000, total_sek: 11500, exchange_rate: 11.5 },
+        paymentAmount: 1000,
+        paymentDate: '2026-12-17',
+      })
+      expect(found.map((c) => c.match_reason)).toEqual(expected)
+    })
+
+    it.each([
+      ['is no candidate when the invoice between is of exactly this one\'s amount', 1000, []],
+      ['stays a candidate when the invoice between is of another amount: which of them it fits is not known', 990, ['already_booked']],
+    ])('a row in kronor for an invoice in euro %s', async (_label, total, expected) => {
+      const { supabase } = createRecordingSupabase([
+        [],
+        [octoberRow({ amount: -11500 })],
+        [],
+        [],
+        IMPORTED,
+        [line('1930', 0, 11500), line('2440', 11500, 0)],
+        [{ ...NOVEMBER, total }],
+      ])
+
+      const found = await findDuplicatePaymentCandidatesForSupplierInvoice(supabase, {
+        companyId: 'company-1',
+        invoice: { ...decemberRent, currency: 'EUR', total: 1000, total_sek: 11500, exchange_rate: 11.5 },
+        paymentAmount: 1000,
+        paymentDate: '2026-12-17',
+      })
+      expect(found.map((c) => c.match_reason)).toEqual(expected)
+    })
+
+    it('is no candidate when this invoice\'s number is only digits inside a longer one', async () => {
+      const { supabase } = createRecordingSupabase([
+        [octoberRow({ description: 'LEV LOKALEN 91204002109' })],
+        [],
+        [],
+        IMPORTED,
+        PAID_A_DEBT,
+        [NOVEMBER],
+      ])
+
+      expect(await guard(supabase)).toEqual([])
+    })
+
+    it('stays a candidate when its verifikat cannot be read', async () => {
+      const { supabase } = createRecordingSupabase([[octoberRow()], [], [], IMPORTED, UNREAD, [NOVEMBER]])
+
+      expect(await reasons(guard(supabase))).toEqual(STILL_WARNED)
+    })
+
+    it('stays a candidate when the invoice has no date', async () => {
+      const { supabase } = createRecordingSupabase([[octoberRow()], [], [], IMPORTED, PAID_A_DEBT, [NOVEMBER]])
+
+      expect(await reasons(guard(supabase, { ...decemberRent, invoice_date: null }))).toEqual(STILL_WARNED)
+    })
   })
 
   it('the payment reference typed into the bank transfer is an exact OCR match', async () => {

@@ -3,6 +3,7 @@
  * step without showing its account mapping page.
  */
 
+import type { VatRegistration } from '@/lib/bookkeeping/vat-registration'
 import { obsAccountsOf } from '@/lib/import/sie-preview-mappings'
 
 /** The fields of a /sie-data mapping row, after the wizard's VAT enrichment, that this reads. */
@@ -30,4 +31,18 @@ export function canSkipMappingStep(
   if (unmapped > 0) return false
   if (rows.some((row) => row.requiresVatTreatmentReview && !row.vatTreatmentReviewed)) return false
   return obsAccountsOf(rows).length === 0
+}
+
+/**
+ * The VAT registration the mapping page may trust: the company's setting,
+ * unless the run can still change it. The run stores a VAT number the source
+ * system states and registers the company with it (migration-orchestrator), so
+ * a stated number leaves the registration unknown here. So does company
+ * information the preview could not read, because the run reads it again.
+ */
+export function registrationDuringMigration(
+  companyInfo: { vat_number: string | null } | null | undefined,
+  vatRegistered: VatRegistration,
+): VatRegistration {
+  return companyInfo && !companyInfo.vat_number ? vatRegistered : undefined
 }

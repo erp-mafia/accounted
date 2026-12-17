@@ -26,6 +26,7 @@ import { invoiceInboxExtension } from '@/extensions/general/invoice-inbox'
 import { uploadAndExtract, MAX_FILE_SIZE } from '@/extensions/general/invoice-inbox/lib/upload-and-extract'
 import { MAX_RAW_EMAIL_BYTES } from '@/extensions/general/invoice-inbox/lib/inbound-arrival'
 import { checkInboxUploadRateLimit } from '@/lib/rate-limits/inbox'
+import { receivedMailHistoryId } from '@/lib/intake/received-mail'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { simpleParser } from 'mailparser'
 
@@ -132,7 +133,7 @@ describe('POST /upload with a saved mail (.eml)', () => {
     const { status, body, mock } = await upload(content)
 
     expect(status).toBe(200)
-    expect(body.data).toEqual({ inbox_item_id: ITEM, inbox_item_ids: [ITEM], pending_operation_ids: [], nothing_to_file: false, truncated: 0 })
+    expect(body.data).toEqual({ inbox_item_id: ITEM, inbox_item_ids: [ITEM], pending_operation_ids: [], nothing_to_file: false, already_had: false, truncated: 0 })
     // One request, one charge against the company's quota: the route's, before the file was read.
     expect(checkInboxUploadRateLimit).toHaveBeenCalledTimes(1)
     expect(simpleParser).toHaveBeenCalled()
@@ -152,7 +153,7 @@ describe('POST /upload with a saved mail (.eml)', () => {
     })
     // The person on the mail's history event, the upload door on its arrival.
     const received = vi.mocked(appendProcessingHistory).mock.calls.map(([e]) => e).find((e) => e.eventType === 'InboundMailReceived')
-    expect(received).toMatchObject({ actor: { type: 'user', id: PERSON }, correlationId: keyOf(content) })
+    expect(received).toMatchObject({ actor: { type: 'user', id: PERSON }, correlationId: receivedMailHistoryId(keyOf(content)), payload: { mail_key: keyOf(content) } })
     const [arrival] = mock.payloads('arrivals', 'upsert') as Array<Record<string, unknown>>
     expect(arrival).toMatchObject({ source: 'upload', source_ref: idOf(content), fetched_by: { type: 'user', user_id: PERSON }, original_mime: 'message/rfc822' })
     expect(mock.storageUpload).toHaveBeenCalledTimes(1)
@@ -175,7 +176,7 @@ describe('POST /upload with a saved mail (.eml)', () => {
     const { status, body, mock } = await upload(eml({ text: '' }))
 
     expect(status).toBe(200)
-    expect(body.data).toEqual({ inbox_item_id: null, inbox_item_ids: [], pending_operation_ids: [], nothing_to_file: true, truncated: 0 })
+    expect(body.data).toEqual({ inbox_item_id: null, inbox_item_ids: [], pending_operation_ids: [], nothing_to_file: true, already_had: false, truncated: 0 })
     expect(uploadAndExtract).not.toHaveBeenCalled()
     const [row] = mock.payloads('invoice_inbox_items', 'insert') as Array<Record<string, unknown>>
     expect(row).toMatchObject({

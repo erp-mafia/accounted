@@ -222,3 +222,23 @@ export async function updateGroupLink(
   if (error) throw error
   return { ok: true, data: groupLinkView(data as GroupLinkRow) }
 }
+
+/**
+ * Removes a link entered by mistake. A link that held and ended gets valid_to
+ * through updateGroupLink instead, so it stays in the history. The audit
+ * trigger keeps the removed row, with who removed it.
+ */
+export async function deleteGroupLink(ctx: CommitmentsContext, id: string): Promise<OperationOutcome<{ group_link_id: string; deleted: true }>> {
+  const refusedGate = await gate(ctx)
+  if (refusedGate) return refusedGate
+  const { data, error } = await ctx.supabase
+    .from('company_group_links')
+    .delete()
+    .eq('company_id', ctx.companyId)
+    .eq('id', id)
+    .select('id')
+    .maybeSingle()
+  if (error) throw error
+  if (!data) return { ok: false, code: 'GROUP_LINK_NOT_FOUND' }
+  return { ok: true, data: { group_link_id: id, deleted: true } }
+}

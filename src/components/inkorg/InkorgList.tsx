@@ -15,6 +15,8 @@ import { inboxKindLabelKey } from '@/lib/documents/inbox-kind'
 import { shortDate, shortDateTime } from '@/lib/inkorg/dates'
 import { rowStatus } from '@/lib/inkorg/decision'
 import { doorOf, itemHeadline, type InkorgItem, type InkorgView } from '@/lib/inkorg/items'
+import { sortedLine } from '@/lib/inkorg/sorted-line'
+import { linkedBySorter } from '@/lib/intake/sorted-place'
 import { useDoorName } from './door-icon'
 import { ROW_CLASS, RowChevron, RowTitle } from './row-parts'
 import type { LoadState } from './use-inkorg-data'
@@ -128,14 +130,21 @@ function InkorgRow({
   const locale = useLocale()
   const shiftHeld = useRef(false)
   const headline = itemHeadline(item)
-  const status = rowStatus(item, bankMatch)
+  // A reminder or a copy the sorter linked waits for nothing: its line says where it went, and no chip says otherwise.
+  const linked = linkedBySorter(item)
+  const status = linked ? null : rowStatus(item, bankMatch)
   const invoiceNumber = item.extracted_data?.invoice?.invoiceNumber?.trim() || null
   const subject = item.email_subject?.trim() || null
+  const sorted = sortedLine(item)
 
-  // The document's own line: what the mail said, else its kind and number.
+  // The document's own line: the inflow sorter's decision in one line where it
+  // made one, else what the mail said, else its kind and number.
   const kindLabelKey = inboxKindLabelKey(headline.kind, item.extracted_data)
-  const ownLine =
-    subject && subject !== headline.name
+  const ownLine = sorted
+    ? sorted.number
+      ? t(sorted.key, { number: sorted.number })
+      : t(`${sorted.key}_plain`)
+    : subject && subject !== headline.name
       ? subject
       : invoiceNumber && kindLabelKey
         ? t('row_doc_number', { kind: tKind(kindLabelKey), number: invoiceNumber })
@@ -146,8 +155,7 @@ function InkorgRow({
   // The marker sits beside the line, never inside it, so a long subject truncates without hiding it.
   const withReceipt = item.pairing?.role === 'invoice'
 
-  const pill =
-    status.kind === 'looks_paid' ? (
+  const pill = !status ? null : status.kind === 'looks_paid' ? (
       <Badge variant="warning">{t('q_already_paid')}</Badge>
     ) : status.kind === 'maybe_paid' ? (
       <Badge variant="secondary">{t('status_maybe_paid')}</Badge>
@@ -230,7 +238,8 @@ function InkorgRow({
           <span data-ph-mask="" className="font-medium tabular-nums">
             {amount}
           </span>
-          <span className="sm:hidden">{pill}</span>
+          {/* A linked reminder's line is hidden on a phone: the word says where it went. */}
+          <span className="sm:hidden">{linked ? <span className="text-xs text-muted-foreground">{t('status_linked')}</span> : pill}</span>
         </span>
         <RowChevron />
       </button>

@@ -183,6 +183,9 @@ export async function deliverMailboxDocument(
     subject: document.subject,
     receivedAt: document.receivedAt,
     channelContext: { intake_source: source, external_ref: ref },
+    // The mailbox's own fetch, never the person who connected it: a file
+    // that came in again is the mailbox's repeat, not their upload.
+    systemActorId: `${source}-mailbox`,
   })
 
   const recorded = await recordDocumentArrival(service, {

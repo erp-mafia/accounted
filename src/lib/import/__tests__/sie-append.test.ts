@@ -149,6 +149,61 @@ describe('planSIEAppend', () => {
     expect(plan.refusal?.message).toContain('1930 (filen 500, bokfört 400)')
   })
 
+  describe('a new year the source system created while the old one is still booked', () => {
+    // The #IB is the balance of the day the year was created; the #UB -1 is
+    // the old year as booked since. Its result is not on 2099 yet.
+    const file = (previousBank: string | null, ...vouchers: string[][]) => parseSIEFile(sie(...vouchers)
+      .replace('#RAR 0 20260101 20261231', ['#RAR 0 20260101 20261231', '#RAR -1 20250101 20251231', '#IB 0 1930 500.00',
+        ...(previousBank ? [`#UB -1 1930 ${previousBank}`] : [])].join('\n')))
+    const booksOpenOn = (amount: number) => vi.mocked(appendOpeningBalanceDifferences).mockResolvedValueOnce([
+      ...(amount === 500 ? [] : [{ account: '1930', file: 500, books: amount, difference: amount - 500 }]),
+      { account: '2099', file: 0, books: -amount, difference: -amount }])
+
+    it('has nothing to add from a year without vouchers, whatever its #IB', async () => {
+      const plan = await planSIEAppend(books(), 'company-1', file(null), mappings)
+      expect(plan.refusal?.code).toBe('SIE_IMPORT_APPEND_NOTHING_NEW')
+      expect(appendOpeningBalanceDifferences).not.toHaveBeenCalled()
+    })
+
+    it('adds its vouchers when the books open on the file\'s own #UB -1, and names the difference', async () => {
+      booksOpenOn(400)
+      const plan = await planSIEAppend(books(), 'company-1', file('400.00', A2), mappings)
+      expect(plan.refusal).toBeNull()
+      expect(plan.counts.toAdd).toBe(1)
+      expect(plan.warnings).toEqual([expect.stringContaining('på 2 konton: 1930 (filen 500, bokfört 400), 2099 (filen 0, bokfört -400)')])
+      expect(plan.warnings[0]).toContain('ändrades för hand')
+    })
+
+    it('adds its vouchers when only the old year\'s result differs, on 2099', async () => {
+      booksOpenOn(500)
+      const plan = await planSIEAppend(books(), 'company-1', file('500.00', A2), mappings)
+      expect(plan.refusal).toBeNull()
+      expect(plan.counts.toAdd).toBe(1)
+      expect(plan.warnings[0]).toContain('på 1 konto: 2099')
+      expect(plan.warnings[0]).not.toContain('ändrades för hand')
+    })
+
+    it.each([
+      ['differs from the #UB -1 too: one side holds a voucher the other does not', '450.00'],
+      ['has no #UB -1 to be judged by', null],
+    ])('refuses its vouchers when the books\' opening balance %s', async (_case, previousBank) => {
+      booksOpenOn(400)
+      const plan = await planSIEAppend(books(), 'company-1', file(previousBank, A2), mappings)
+      expect(plan.refusal?.code).toBe('SIE_IMPORT_APPEND_OPENING_BALANCE_DIFFERS')
+    })
+
+    // A cost the owner paid is booked on an equity account and a result
+    // account only: the bank agrees, 2018 does not.
+    it('refuses when only an equity account and the result differ', async () => {
+      vi.mocked(appendOpeningBalanceDifferences).mockResolvedValueOnce([
+        { account: '1930', file: 500, books: 400, difference: -100 },
+        { account: '2018', file: 0, books: -30, difference: -30 },
+        { account: '2099', file: 0, books: -370, difference: -370 }])
+      const plan = await planSIEAppend(books(), 'company-1', file('400.00', A2), mappings)
+      expect(plan.refusal?.code).toBe('SIE_IMPORT_APPEND_OPENING_BALANCE_DIFFERS')
+    })
+  })
+
   it('is strict about balance: a voucher 0.50 off refuses, where the import books 3740 öresutjämning', async () => {
     const off = ver('A', '3', '20260308', 'Avrundad', [['1930', '100.50'], ['3001', '-100.00']])
     const plan = await planSIEAppend(books(), 'company-1', parseSIEFile(sie(off)), mappings)

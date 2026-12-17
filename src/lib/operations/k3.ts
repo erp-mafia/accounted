@@ -97,7 +97,7 @@ export const assetsValueAdjustmentsCreate = defineOperation({
     ...ValueAdjustmentSchema.shape,
   }),
   output: z.object({ asset_id: z.string(), journal_entry_id: z.string(), amount: z.number() }),
-  errorCodes: ['ASSET_NOT_FOUND', 'ASSET_VALUE_ADJUSTMENT_BLOCKED', 'PERIOD_LOCKED'],
+  errorCodes: ['ASSET_NOT_FOUND', 'PERIOD_NOT_FOUND', 'ASSET_VALUE_ADJUSTMENT_BLOCKED', 'PERIOD_LOCKED'],
   http: { method: 'POST', path: `${V}/assets/:id/value-adjustments`, pathParams: { id: 'asset_id' } },
   mcp: {
     name: 'gnubok_post_asset_value_adjustment',
@@ -148,7 +148,7 @@ export const assetsComponentsReplace = defineOperation({
     ...ReplaceComponentSchema.shape,
   }),
   output: z.object({ asset_id: z.string(), journal_entry_id: z.string(), new_component_id: z.string().nullable() }),
-  errorCodes: ['ASSET_NOT_FOUND', 'ASSET_COMPONENT_NOT_FOUND', 'ASSET_COMPONENT_REPLACEMENT_BLOCKED', 'INVALID_K3_COMPONENTS'],
+  errorCodes: ['ASSET_NOT_FOUND', 'ASSET_COMPONENT_NOT_FOUND', 'PERIOD_NOT_FOUND', 'ENTRY_DATE_OUTSIDE_FISCAL_PERIOD', 'ASSET_COMPONENT_REPLACEMENT_BLOCKED', 'INVALID_K3_COMPONENTS'],
   http: {
     method: 'POST',
     path: `${V}/assets/:id/components/:componentId/replace`,

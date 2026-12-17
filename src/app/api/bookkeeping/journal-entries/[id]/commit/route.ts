@@ -31,12 +31,17 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // A typed draft (the voucher form's "spara som utkast", an agent's or an
     // API draft) meets the same booking-time warnings as a direct posting;
     // drafts other flows generate keep their own checks.
-    const { data: draft } = await supabase
+    const { data: draft, error: draftError } = await supabase
       .from('journal_entries')
       .select('entry_date, description, source_type, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
       .eq('id', id)
       .eq('company_id', companyId)
       .maybeSingle()
+    // Unread is not "no typed draft": the engine would post it without the warnings.
+    if (draftError) {
+      log.error('draft read failed before posting', draftError, { entryId: id })
+      return errorResponseFromCode('BOOKKEEPING_DATABASE_ERROR', log, { requestId })
+    }
     let posted: PostDraftResult
     try {
       posted = await postDraftVoucher({

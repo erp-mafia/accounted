@@ -7,7 +7,9 @@ import {
 } from '@/lib/bokslut/tax-provision/tax-adjustment-service'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { truncateToWholeKronor } from '@/lib/money'
+import { roundOre, truncateToWholeKronor } from '@/lib/money'
+import { checkBalanceWarning, checkResultWarning, resultLeftWarning, ROUNDING_TOLERANCE_KR } from '@/lib/reports/declaration-tie'
+import { resultInEquity } from '@/lib/reports/result-in-equity'
 import {
   SIGN_RECLASSIFICATION_RULES,
   selectReclassifiedAccounts,
@@ -41,7 +43,7 @@ import { computeSarskildLoneskattUnderlag } from './sarskild-loneskatt-underlag'
 import { priorYearDeficit, priorYearDeficitWarning } from './prior-year-deficit'
 import { bolagsskattOn } from './corporate-tax'
 
-import { isEntityType, keepsShareRegister, usesInk2 } from '@/lib/company/entity-type'
+import { isEntityType, keepsShareRegister, resultClosingAccounts, usesInk2 } from '@/lib/company/entity-type'
 import { arsredovisningUpplysningarFrom } from './arsredovisning-upplysningar'
 import { confirmedFigureWarnings, gavaOvrigUpplysningWarning, ink2ConfirmedFigures } from './confirmed-figures'
 import { loadInk2Inputs } from './inputs'
@@ -57,6 +59,7 @@ import {
   shareSaleContextFrom,
   shareSaleTaxEffect,
 } from './share-sales'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 // Re-exported so existing importers (ne-engine, tests) keep their paths.
 export { INK2R_ACCOUNT_MAPPINGS, isAccountInMapping }
 
@@ -122,26 +125,6 @@ const SIGN_RECLASSIFICATION_ROUTES: Record<
   vat_liability_debit_to_receivable: { from: '7369', to: '7261' },
 }
 
-/**
- * Slack allowed before a difference counts as a real disagreement. Every INK2
- * field is in whole kronor with the öre truncated ("Ange belopp i hela
- * kronor"), so a few öre of truncation residual can accumulate across the
- * form legitimately (SKV 294: "Bortse från eventuella avrundningsfel som
- * därvid kan uppstå").
- */
-const ROUNDING_TOLERANCE_KR = 2
-
-/**
- * Check if the balance sheet totals differ beyond the expected rounding tolerance.
- */
-export function checkBalanceWarning(totalAssets: number, totalEquityLiabilities: number): string | null {
-  const balanceDiff = Math.abs(totalAssets - totalEquityLiabilities)
-  if (balanceDiff > ROUNDING_TOLERANCE_KR && (totalAssets > 0 || totalEquityLiabilities > 0)) {
-    return `Balansräkningen är inte i balans. Tillgångar: ${totalAssets} kr, Eget kapital och skulder: ${totalEquityLiabilities} kr (differens: ${balanceDiff} kr).`
-  }
-  return null
-}
-
 /** Create zero-initialized INK2R rutor */
 function createEmptyINK2RRutor(): INK2RRutor {
   return {
@@ -169,6 +152,37 @@ function createEmptyINK2RRutor(): INK2RRutor {
 // Reuse canonical code arrays from types.ts (single source of truth)
 const ASSET_CODES = INK2R_ASSET_CODES
 const EQUITY_LIABILITY_CODES = INK2R_EQUITY_LIABILITY_CODES
+
+/** What the INK2R rows add up to: the rows as they are filed, or the same rows with their öre. */
+function ink2rSums(rows: INK2RRutor) {
+  const totalAssets = ASSET_CODES.reduce((sum, code) => sum + rows[code], 0)
+  const totalEquityLiabilities = EQUITY_LIABILITY_CODES.reduce((sum, code) => sum + rows[code], 0)
+
+  // Operating result: revenue minus costs (costs are positive per Skatteverket convention)
+  const operatingResult =
+    rows['7410'] + rows['7411'] - rows['7510'] + rows['7412'] + rows['7413']
+    - rows['7511'] - rows['7512'] - rows['7513'] - rows['7514']
+    - rows['7515'] - rows['7516'] - rows['7517']
+
+  // Financial items: income minus costs
+  const financialItems =
+    rows['7414'] - rows['7518'] + rows['7415'] - rows['7519']
+    + rows['7423'] - rows['7530'] + rows['7416'] - rows['7520'] + rows['7417']
+    - rows['7521'] - rows['7522']
+
+  // Bokslutsdispositioner: subtract debit-normal, add credit-normal and net
+  const bokslutsdispositioner =
+    - rows['7524'] + rows['7419'] + rows['7420'] - rows['7525']
+    + rows['7421'] - rows['7526'] + rows['7422'] - rows['7527']
+
+  // Result before tax
+  const resultBeforeTax = operatingResult + financialItems + bokslutsdispositioner
+
+  // Result after tax (7528 is positive, subtract it)
+  const aretsResultat = resultBeforeTax - rows['7528']
+
+  return { totalAssets, totalEquityLiabilities, operatingResult, aretsResultat }
+}
 
 /** One account's contribution to an SRU code, before orientation and truncation. */
 interface AccountContribution {
@@ -245,22 +259,6 @@ function applySignReclassifications(
 }
 
 /**
- * The result still sitting on the result accounts (BAS class 3-8, 899x
- * included), credit-positive: profit is positive. In the closed books this
- * is the part of årets resultat that no resultatavslut has moved into
- * equity yet.
- */
-function resultOnResultAccounts(rows: TrialBalanceRow[]): number {
-  let net = 0
-  for (const row of rows) {
-    if (row.account_number >= '3' && row.account_number < '9') {
-      net += (Number(row.closing_credit) || 0) - (Number(row.closing_debit) || 0)
-    }
-  }
-  return Math.round(net * 100) / 100
-}
-
-/**
  * A few kronor between the booked tax and the tax on the declared överskott
  * are the form's truncation: every field drops its öre, and a ten-krona floor
  * can then fall one step lower. More than this is a tax booked on another base.
@@ -285,16 +283,13 @@ export async function generateINK2Declaration(
 ): Promise<INK2Declaration> {
 
   // Fetch fiscal period
-  const { data: period, error: periodError } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
-
-  if (periodError || !period) {
-    throw new Error('Fiscal period not found')
-  }
+  const period = requireFiscalPeriod(periodRead)
 
   // Fetch company settings
   const { data: settings } = await supabase
@@ -344,16 +339,17 @@ export async function generateINK2Declaration(
   const balanceSheetBalances = toSignedBalances(closedTrialBalance.rows)
   const incomeBalances = toSignedBalances(preClosingTrialBalance.rows)
 
-  // How much of årets resultat the books have already moved into equity. The
-  // two views differ by exactly the result transfers (ours, or one booked in
-  // the previous system or by hand), so what is still on the result accounts
-  // in the closed view is the part not yet in 2099. Read as an amount, not a
-  // closed/open flag: a partial transfer (an öresutjämning against 2099 in an
-  // open year) then moves exactly its own amount instead of switching the
-  // whole add-back off.
-  const unclosedResult = resultOnResultAccounts(closedTrialBalance.rows)
-  const resultTransferred =
-    Math.abs(resultOnResultAccounts(preClosingTrialBalance.rows) - unclosedResult) >= 0.01
+  // How much of årets resultat the books have already moved into equity (ours,
+  // or a transfer booked in the previous system or by hand): what is still on
+  // the result accounts in the closed view is the part not yet in 2099. Read
+  // as an amount, not a closed/open flag: a partial transfer (an öresutjämning
+  // against 2099 in an open year) then moves exactly its own amount instead of
+  // switching the whole add-back off.
+  const { unclosedResult, resultTransferred } = resultInEquity(
+    closedTrialBalance.rows,
+    preClosingTrialBalance.rows,
+    resultClosingAccounts(entityType).closing,
+  )
   // Fully closed: nothing left on the result accounts, and either a transfer
   // was found or our own year-end run linked one. The link keeps the
   // declared-versus-2099 alarm below alive when the pre-closing view fails to
@@ -464,6 +460,9 @@ export async function generateINK2Declaration(
     }
   }
 
+  // The rows before each drops its öre: what the checks against the books read.
+  const rowsWithOre = { ...ink2r }
+
   // Normalize accumulated float drift to öre before dropping them. A raw
   // sum of 2495.99999999999955 represents 2496 kronor (#2597).
   for (const code of allCodes) {
@@ -498,32 +497,8 @@ export async function generateINK2Declaration(
     sruBlockers.push(negativeProvision)
   }
 
-  // Calculate totals
-  const totalAssets = ASSET_CODES.reduce((sum, code) => sum + ink2r[code], 0)
-  const totalEquityLiabilities = EQUITY_LIABILITY_CODES.reduce((sum, code) => sum + ink2r[code], 0)
-
-  // Operating result: revenue minus costs (costs are positive per Skatteverket convention)
-  const operatingResult =
-    ink2r['7410'] + ink2r['7411'] - ink2r['7510'] + ink2r['7412'] + ink2r['7413']
-    - ink2r['7511'] - ink2r['7512'] - ink2r['7513'] - ink2r['7514']
-    - ink2r['7515'] - ink2r['7516'] - ink2r['7517']
-
-  // Financial items: income minus costs
-  const financialItems =
-    ink2r['7414'] - ink2r['7518'] + ink2r['7415'] - ink2r['7519']
-    + ink2r['7423'] - ink2r['7530'] + ink2r['7416'] - ink2r['7520'] + ink2r['7417']
-    - ink2r['7521'] - ink2r['7522']
-
-  // Bokslutsdispositioner: subtract debit-normal, add credit-normal and net
-  const bokslutsdispositioner =
-    - ink2r['7524'] + ink2r['7419'] + ink2r['7420'] - ink2r['7525']
-    + ink2r['7421'] - ink2r['7526'] + ink2r['7422'] - ink2r['7527']
-
-  // Result before tax
-  const resultBeforeTax = operatingResult + financialItems + bokslutsdispositioner
-
-  // Result after tax (7528 is positive, subtract it)
-  const aretsResultat = resultBeforeTax - ink2r['7528']
+  const { totalAssets, totalEquityLiabilities, operatingResult, aretsResultat } = ink2rSums(ink2r)
+  const withOre = ink2rSums(rowsWithOre)
 
   // Set årets resultat: vinst (7450) or förlust (7550)
   if (aretsResultat >= 0) {
@@ -720,20 +695,19 @@ export async function generateINK2Declaration(
   // Add warnings
   if (!(period as FiscalPeriod).is_closed) {
     warnings.push('Räkenskapsåret är inte stängt; deklarationen kan genereras, men siffrorna kan ändras om fler bokföringar görs.')
-  } else if (resultTransferred && Math.abs(unclosedResult) > ROUNDING_TOLERANCE_KR) {
-    // A closed year whose resultatavslut (typically one imported from the
-    // previous system) moved only part of the result into equity. The
-    // add-back above keeps the balance sheet tied, so say it out loud.
-    warnings.push(
-      `Räkenskapsåret är stängt men ${truncateToWholeKronor(unclosedResult)} kr av årets resultat finns kvar på resultatkontona och har inte förts över till eget kapital. Kontrollera bokslutsverifikationen innan deklarationen lämnas in.`,
-    )
+  } else {
+    const resultLeft = resultLeftWarning(unclosedResult)
+    if (resultLeft) warnings.push(resultLeft)
   }
 
   if (totalAssets === 0 && totalEquityLiabilities === 0 && ink2r['7410'] === 0) {
     warnings.push('Inga bokförda transaktioner hittades för perioden.')
   }
 
-  const balanceWarning = checkBalanceWarning(totalAssets, adjustedEquityLiabilities)
+  const balanceWarning = checkBalanceWarning(
+    withOre.totalAssets,
+    withOre.totalEquityLiabilities + (resultTransferred ? unclosedResult : withOre.aretsResultat),
+  )
   if (balanceWarning) {
     warnings.push(balanceWarning)
     sruBlockers.push(balanceWarning)
@@ -741,18 +715,18 @@ export async function generateINK2Declaration(
 
   // Cross-surface self-check. When the year is closed, the resultaträkning the
   // form reports must equal the årets resultat the books actually carry on 2099,
-  // which is also the figure the fastställda årsredovisningen shows. Mirrors the
-  // equivalent check in lib/bokslut/ixbrl/k2-mapper.ts so both statutory reports
-  // catch the same disagreement.
+  // which is also the figure the fastställda årsredovisningen shows. The K2
+  // årsredovisning makes the same comparison to the krona, since it evens out
+  // the rounding of its rows first (lib/bokslut/ixbrl/k2-mapper.ts).
   //
   // This is the alarm that was missing: when INK2R reported 0 kr against a
   // booked result of 469 542 kr, nothing warned, because the balance sheet
   // still tied out on its own. A customer found it instead.
   if (resultClosedIntoEquity) {
-    const bookedResult = truncateToWholeKronor(-(balanceSheetBalances.get('2099') ?? 0))
-    const declaredResult = aretsResultat
-    if (Math.abs(bookedResult - declaredResult) > ROUNDING_TOLERANCE_KR) {
-      const resultWarning = `Årets resultat enligt resultaträkningen (${declaredResult} kr) stämmer inte med det bokförda resultatet på konto 2099 (${bookedResult} kr). Deklarationen stämmer då inte med det fastställda bokslutet.`
+    const bookedResult = -(balanceSheetBalances.get('2099') ?? 0)
+    const mismatch = checkResultWarning(withOre.aretsResultat, bookedResult, '2099')
+    if (mismatch) {
+      const resultWarning = `${mismatch} Deklarationen stämmer då inte med det fastställda bokslutet.`
       warnings.push(resultWarning)
       sruBlockers.push(resultWarning)
     }
@@ -792,6 +766,7 @@ export async function generateINK2Declaration(
       operatingResult,
       aretsResultat,
     },
+    resultWithOre: roundOre(withOre.aretsResultat),
     arsredovisningUpplysningar: upplysningar.upplysningar,
     confirmedFigures,
     shareSales: shares.shareSales,

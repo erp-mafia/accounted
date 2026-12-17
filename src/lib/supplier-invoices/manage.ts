@@ -70,6 +70,7 @@ import {
 } from '@/lib/supplier-invoices/lifecycle'
 import { loadAttestPolicyOn } from '@/lib/supplier-invoices/attest-policy-read'
 import { registeredAgainAs, type UnderlagHolder } from '@/lib/supplier-invoices/released-underlag'
+import { findStandingRegistration } from '@/lib/supplier-invoices/standing-registration'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -236,6 +237,15 @@ export async function deleteSupplierInvoice(
     .maybeSingle()
   if (matchLogLookupError) return failed(matchLogLookupError)
   if (matchLogRow) return { ok: false, code: 'SI_DELETE_HAS_MATCH_HISTORY' }
+
+  // A verifikat can stand while the invoice names none (standing-registration.ts).
+  try {
+    if (await findStandingRegistration(supabase, companyId, supplierInvoiceId)) {
+      return { ok: false, code: 'SI_DELETE_HAS_BOOKING', details: { reason: 'registration_journal_entry' } }
+    }
+  } catch (registrationLookupError) {
+    return failed(registrationLookupError)
+  }
 
   if (options.dryRun) {
     return {

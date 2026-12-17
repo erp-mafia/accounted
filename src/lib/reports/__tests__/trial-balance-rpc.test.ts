@@ -500,7 +500,9 @@ describe('generateTrialBalance via get_trial_balance_aggregates', () => {
 
   it('returns the empty report when neither IB nor activity exists', async () => {
     mockResults = {
-      fiscal_periods: [{ data: null, error: null }],
+      fiscal_periods: [
+        { data: { period_start: '2026-01-01', period_end: '2026-12-31', opening_balance_entry_id: null }, error: null },
+      ],
       chart_of_accounts: [{ data: [], error: null }],
     }
 

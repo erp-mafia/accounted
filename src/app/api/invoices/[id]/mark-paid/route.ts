@@ -272,6 +272,7 @@ export const POST = withRouteContext(
           companyId: companyId!,
           invoice: {
             invoice_number: invoice.invoice_number,
+            invoice_date: invoice.invoice_date ?? null,
             customer_name: customerName,
             currency: invoice.currency ?? null,
             total: invoice.total ?? null,
@@ -402,7 +403,7 @@ export const GET = withRouteContext(
 
     const { data: invoice, error } = await supabase
       .from('invoices')
-      .select('id, currency, total, paid_amount, remaining_amount, journal_entry_id, document_type, credited_invoice_id')
+      .select('id, currency, total, paid_amount, remaining_amount, journal_entry_id, document_type, credited_invoice_id, is_self_billed')
       .eq('id', id)
       .eq('company_id', companyId)
       .single()

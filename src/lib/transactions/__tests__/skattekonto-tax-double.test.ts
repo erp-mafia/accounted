@@ -247,10 +247,10 @@ describe('detectSkattekontoTaxDouble', () => {
 })
 
 describe('isSkattekontoTaxCandidateFor', () => {
-  const read = async (row: unknown) => {
+  const read = async (row: unknown, bookingDate = '2026-07-10') => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: row })
-    return isSkattekontoTaxCandidateFor(supabase as never, COMPANY, '2026-07-10', 'je-moms')
+    return isSkattekontoTaxCandidateFor(supabase as never, COMPANY, bookingDate, 'je-moms')
   }
   const base = {
     id: 'je-moms',
@@ -265,11 +265,22 @@ describe('isSkattekontoTaxCandidateFor', () => {
     expect(await read(base)).toBe(true)
   })
 
-  it('refuses another month, a storno, a reversed one, one without the skattekonto, and a missing one', async () => {
+  it('accepts a payment between a bank account and Skatteverket a few days away, across a month too', async () => {
+    const payment = { ...base, journal_entry_lines: [{ account_number: '1630' }, { account_number: '1935' }] }
+    expect(await read(payment)).toBe(true)
+    expect(await read({ ...payment, journal_entry_lines: [{ account_number: '2650' }, { account_number: '1935' }] })).toBe(true)
+    expect(await read({ ...payment, entry_date: '2026-07-17' })).toBe(true)
+    expect(await read({ ...payment, entry_date: '2026-07-18' })).toBe(false)
+    expect(await read({ ...payment, entry_date: '2026-06-29' }, '2026-07-02')).toBe(true)
+    expect(await read({ ...payment, entry_date: '2026-06-24' }, '2026-07-02')).toBe(false)
+    expect(await read({ ...payment, journal_entry_lines: [{ account_number: '5010' }, { account_number: '1935' }] })).toBe(false)
+  })
+
+  it('refuses another month, a storno, a reversed one, one with no bank and no skattekonto, and a missing one', async () => {
     expect(await read({ ...base, entry_date: '2026-08-12' })).toBe(false)
     expect(await read({ ...base, reverses_id: 'je-x' })).toBe(false)
     expect(await read({ ...base, status: 'reversed' })).toBe(false)
-    expect(await read({ ...base, journal_entry_lines: [{ account_number: '2650' }, { account_number: '1930' }] })).toBe(false)
+    expect(await read({ ...base, journal_entry_lines: [{ account_number: '2650' }, { account_number: '7510' }] })).toBe(false)
     expect(await read(null)).toBe(false)
   })
 })

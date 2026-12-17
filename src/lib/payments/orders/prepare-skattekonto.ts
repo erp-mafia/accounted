@@ -38,7 +38,7 @@ import { earliestExecutionDateIso, executionDateFor } from '@/lib/payments/bank-
 import { needsPlusgiroAccount } from '@/lib/payments/nordea-giro'
 import { formatPayeeLabel } from '@/lib/payments/supplier-payee'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
-import { readReportedSkattekontoSaldo, resolveSkattekontoOcr, SKATTEKONTO_BANKGIRO } from '@/lib/skatteverket/skattekonto-ocr'
+import { readReportedSkattekontoSaldo, ReportedOcrUnreadError, resolveSkattekontoOcr, SKATTEKONTO_BANKGIRO } from '@/lib/skatteverket/skattekonto-ocr'
 import { createServiceClient } from '@/lib/supabase/server'
 import { listSkattekontoPaymentDue } from '@/lib/worklist/categories'
 import { loadDebtor } from './debtor'
@@ -225,6 +225,8 @@ async function skattekontoOcr(supabase: SupabaseClient, companyId: string, log: 
     // (toRedovisare12); an unknown one throws, never defaults.
     return await resolveSkattekontoOcr(supabase, companyId, orgNumber ?? '', parseEntityType(company?.entity_type))
   } catch (err) {
+    // The reported OCR could not be read: tried again, never paid on the derived one.
+    if (err instanceof ReportedOcrUnreadError) throw err
     log.warn('skattekonto payment: no OCR number', { companyId, reason: (err as { message?: string })?.message })
     return null
   }
@@ -281,7 +283,7 @@ export async function prepareSkattekontoPaymentOrder(
     source = resolved.due
     declarations = [source]
   }
-  const due = input.source ? null : await listSkattekontoPaymentDue(supabase, companyId, input.today)
+  const due = input.source ? null : await listSkattekontoPaymentDue(supabase, companyId, input.today, { failClosed: true })
   const amount =
     chosenAmount ?? (combined ? (combined.total > 0 ? combined.total : null) : source ? source.payable : (due?.amount ?? null))
   if (amount === null) {

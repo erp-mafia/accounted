@@ -55,3 +55,20 @@ export function sameTaxEventAccounts(account: string): readonly string[] {
  * whichever the company chose.
  */
 export const SKATTEKONTO_LEDGER_ACCOUNT_SET: ReadonlySet<string> = new Set(['1630', '2012'])
+
+/**
+ * Skatteverket's side of a payment as a verifikat may book it: the
+ * skattekonto, or a tax account the bank line was booked straight to. What
+ * tells a payment to Skatteverket from any other payment of the same amount.
+ */
+export function isSkatteverketSideAccount(account: string): boolean {
+  return SKATTEKONTO_LEDGER_ACCOUNT_SET.has(account) || SKATTEKONTO_TAX_ACCOUNTS.has(account)
+}
+
+/** BAS class 19, Kassa och bank: the bank side of such a payment. */
+export function isCashAccount(account: string): boolean {
+  return account.startsWith('19')
+}
+
+/** The same as a PostgREST condition on journal_entry_lines, for an `or` filter. */
+export const ANY_CASH_ACCOUNT = 'and(account_number.gte.1900,account_number.lt.2000)'

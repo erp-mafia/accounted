@@ -309,6 +309,17 @@ describe('decideExpenseClaimAttest', () => {
     expect(service.payloads('expense_claim_attestations', 'insert')).toEqual([])
   })
 
+  it('refuses the person who reported it through a login of their own without being employed, and nobody else', async () => {
+    service.setTable('employee_expense_reports', { data: [{ expense_claim_id: 'claim-1', requested_by: CFO }] })
+    const owedByName = claim('claim-1', { employee_id: null })
+    const refused = await decideExpenseClaimAttest(ctx(sessionWith({ claims: owedByName }), CFO), { claimId: 'claim-1', decision: 'approved' })
+    expect(refused).toEqual({ ok: false, code: 'EXPENSE_CLAIM_ATTEST_NOT_ALLOWED', details: { reason: 'claimant' } })
+    expect(service.payloads('expense_claim_attestations', 'insert')).toEqual([])
+
+    const supabase = sessionWith({ claims: owedByName, trail: [[], [approval(BOSS)]] })
+    expect(await decideExpenseClaimAttest(ctx(supabase, BOSS), { claimId: 'claim-1', decision: 'approved' })).toMatchObject({ ok: true })
+  })
+
   it('refuses an attester whose limit does not cover the amount', async () => {
     policyRead.loadAttestLimits.mockResolvedValue(new Map([[CFO, 2000]]))
     const supabase = sessionWith({ claims: claim('claim-1') })

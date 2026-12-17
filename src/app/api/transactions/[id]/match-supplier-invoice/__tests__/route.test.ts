@@ -119,6 +119,7 @@ vi.mock('@/lib/bookkeeping/engine', () => ({
   createJournalEntry: (...args: unknown[]) => mockCreateJournalEntry(...args),
   findFiscalPeriod: (...args: unknown[]) => mockFindFiscalPeriod(...args),
   reverseEntry: (...args: unknown[]) => mockReverseEntry(...args),
+  assertEntryLinesPostable: vi.fn(async () => undefined),
 }))
 
 // The ledger duplicate guard (accounted#58): its own queries are pinned by
@@ -231,7 +232,7 @@ function enqueueHappyPath(opts: {
   // otherwise the currency-fallback listing (issue #1722), empty here so the
   // 1930 fallback applies.
   if (opts.transaction.cash_account_id) {
-    enqueue({ data: { ledger_account: opts.cashAccountLedger ?? '1930' }, error: null })
+    enqueue({ data: { ledger_account: opts.cashAccountLedger ?? '1930', currency: 'SEK' }, error: null })
   } else {
     enqueue({ data: [], error: null })
   }
@@ -501,7 +502,7 @@ describe('POST /api/transactions/[id]/match-supplier-invoice: settlement account
     enqueue({ data: [], error: null }) // transaction_voucher_links (booked-row gate)
     enqueue({ data: [], error: null }) // posted verifikat booked from the row: none
     enqueue({ data: { accounting_method: 'accrual', last_supplier_payment_account: '2893' }, error: null })
-    enqueue({ data: { ledger_account: '1930' }, error: null }) // cash_accounts lookup
+    enqueue({ data: { ledger_account: '1930', currency: 'SEK' }, error: null }) // cash_accounts lookup
     enqueue({ data: [{ id: TX_UUID }], error: null }) // transactions claim (CAS)
     enqueue({ data: [{ id: SI_UUID }], error: null })
     enqueue({ data: null, error: null })
@@ -546,7 +547,7 @@ describe('POST /api/transactions/[id]/match-supplier-invoice: settlement account
     enqueue({ data: [], error: null }) // transaction_voucher_links (booked-row gate)
     enqueue({ data: [], error: null }) // posted verifikat booked from the row: none
     enqueue({ data: { accounting_method: 'accrual' }, error: null })
-    enqueue({ data: { ledger_account: '1940' }, error: null }) // cash_accounts lookup
+    enqueue({ data: { ledger_account: '1940', currency: 'SEK' }, error: null }) // cash_accounts lookup
     enqueue({ data: [{ id: TX_UUID }], error: null }) // transactions claim (CAS)
     enqueue({ data: [{ id: SI_UUID }], error: null })
     enqueue({ data: null, error: null })
@@ -1589,7 +1590,8 @@ describe('POST /api/transactions/[id]/match-supplier-invoice: a bank row that is
     enqueue({ data: [OWN_ENTRY] }) // posted verifikat booked from the row: the pointer's only (#203)
     enqueue({ data: { accounting_method: 'accrual' } }) // company_settings
     enqueue({ data: [] }) // cash_accounts listing: 1930
-    enqueue({ data: [{ account_number: '1930' }] }) // chart check before the storno
+    enqueue({ data: { bookkeeping_locked_through: null } }) // the payment day's lock date, before the storno
+    enqueue({ data: [{ id: 'fp-1', is_closed: false, locked_at: null }] }) // and its fiscal year
     enqueue({ data: [{ id: TX_UUID }] }) // transactions claim (CAS)
     enqueue({ data: [{ id: SI_UUID }] }) // supplier_invoices update (CAS)
     enqueue({ data: { id: 'pay-1' } }) // supplier_invoice_payments insert

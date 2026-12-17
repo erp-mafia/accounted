@@ -5,7 +5,7 @@ import { CreateEmployeeExpenseReportSchema } from '@/lib/api/schemas'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { PRIVATE_NO_STORE_HEADERS } from '@/lib/api/private-no-store'
 import { readUploadedFile } from '@/lib/core/documents/staged-upload'
-import { employmentOfSignedInUser } from '@/lib/salary/employment-route'
+import { expenseReporterOfSignedInUser } from '@/lib/salary/employment-route'
 import { employeeExpenseRefusalResponse, receiptRefusalResponse } from '@/lib/expenses/employee-expense-door-response'
 import {
   createEmployeeExpenseReport,
@@ -52,13 +52,13 @@ type Params = { params: Promise<{ id: string }> }
  * expense on the same receipt is refused (409).
  *
  * The employment id in the path is checked against the signed-in user id
- * before anything else (employmentOfSignedInUser): another person's id, a
+ * before anything else (expenseReporterOfSignedInUser): another person's id, a
  * revoked login or an archived company is a 404. Everything after runs on
  * the service client pinned to that link.
  */
 export async function GET(_request: Request, { params }: Params) {
   const { id } = await params
-  const resolved = await employmentOfSignedInUser(id, log)
+  const resolved = await expenseReporterOfSignedInUser(id, log)
   if (resolved.response) return resolved.response
   const { service, employment, userId } = resolved.context
 
@@ -69,7 +69,7 @@ export async function GET(_request: Request, { params }: Params) {
 
 export async function POST(request: Request, { params }: Params) {
   const { id } = await params
-  const resolved = await employmentOfSignedInUser(id, log)
+  const resolved = await expenseReporterOfSignedInUser(id, log)
   if (resolved.response) return resolved.response
   const { service, employment, userId } = resolved.context
 

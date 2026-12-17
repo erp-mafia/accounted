@@ -327,7 +327,7 @@ export async function supplierInvoiceLinks(supabase: SupabaseClient, companyId: 
 export const SKATTEKONTO_ROW_COLUMNS =
   'id, transaktionsidentitet, transaktionsdatum, forfallodatum, ranteberakningsdatum, transaktionstext, ' +
   'belopp_skatteverket, belopp_kronofogden, status, is_ignored, journal_entry_id, suggested_journal_entry_id, suggested_at, ' +
-  'source, imported_at, updated_at'
+  'link_basis, link_evidence, source, imported_at, updated_at'
 
 export interface SkattekontoRowRecord {
   skattekonto_transaction_id: string
@@ -365,7 +365,8 @@ export async function readSkattekontoRow(supabase: SupabaseClient, companyId: st
     .maybeSingle()
   if (error) throw dbError(error)
   if (!data) return null
-  const row = data as unknown as Record<string, unknown> & { id: string; journal_entry_id: string | null; suggested_journal_entry_id: string | null }
+  const row = data as unknown as Record<string, unknown> &
+    BasisRow & { id: string; journal_entry_id: string | null; suggested_journal_entry_id: string | null }
 
   const [siblings, settlements] = await Promise.all([
     row.journal_entry_id
@@ -399,7 +400,7 @@ export async function readSkattekontoRow(supabase: SupabaseClient, companyId: st
     : { data: [], error: null }
 
   const links: RecordLink[] = []
-  if (row.journal_entry_id) links.push(link('booked_by', ref('journal_entry', row.journal_entry_id), null, { via: 'pointer' }))
+  if (row.journal_entry_id) links.push(link('booked_by', ref('journal_entry', row.journal_entry_id), row, { via: 'pointer' }))
   for (const m of rowsOf<BasisRow & { settlement_id: string; journal_entry_id: string; amount: unknown }>(members)) {
     if (m.journal_entry_id === row.journal_entry_id) continue
     links.push(link('settled_with', ref('journal_entry', m.journal_entry_id), m, { amount: num(m.amount), settlement_id: m.settlement_id }))
@@ -409,7 +410,8 @@ export async function readSkattekontoRow(supabase: SupabaseClient, companyId: st
     links.push(link('suggested_match', ref('journal_entry', row.suggested_journal_entry_id), null))
   }
 
-  const { id, transaktionsidentitet, belopp_skatteverket, belopp_kronofogden, is_ignored, ...fields } = row
+  // The basis is the booked_by link's, not a field of the event.
+  const { id, transaktionsidentitet, belopp_skatteverket, belopp_kronofogden, is_ignored, link_basis: _basis, link_evidence: _evidence, ...fields } = row
   return {
     skattekonto_transaction_id: id,
     ...(fields as Omit<SkattekontoRowRecord, 'skattekonto_transaction_id' | 'transaktionsidentitet' | 'belopp_skatteverket' | 'belopp_kronofogden' | 'is_ignored' | 'links'>),

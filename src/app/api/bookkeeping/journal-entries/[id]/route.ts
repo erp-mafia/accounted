@@ -15,7 +15,8 @@ import { sessionFailureResponse } from '@/lib/operations/session'
 import { bookkeepingErrorResponse } from '@/lib/bookkeeping/errors'
 import { withAllLines } from '@/lib/bookkeeping/entry-lines'
 import { reanchorOrphanedSupplierInvoiceDocuments } from '@/lib/core/documents/supplier-invoice-underlag'
-import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { foreignKeyRefusal } from '@/lib/errors/foreign-key-refusal'
 import { conflictCode } from '@/lib/errors/structured-errors'
 import {
   SIE_DELETE_BLOCK_CODE,
@@ -145,6 +146,12 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
         requestId,
         details: { entry_id: id },
       })
+    }
+    // A register still points at the verifikat (a periodisering, an asset or
+    // a payroll run): its foreign key refuses the delete on purpose, and the
+    // mapped sentence names the register's own way back.
+    if (foreignKeyRefusal(error)?.code === 'JOURNAL_ENTRY_DELETE_BLOCKED_BY_REGISTER') {
+      return errorResponse(error, log, { requestId, details: { entry_id: id } })
     }
     logger.error('delete_last_voucher failed', { entryId: id, error })
     return NextResponse.json(

@@ -10,6 +10,7 @@ import { isUuid } from '@/lib/invariants/uuid'
 import { isMailConnectConfigured } from '@/extensions/general/mail/lib/connect-mail'
 import { isGoogleMailConfigured } from '@/extensions/general/mail/lib/google-oauth'
 import { runMailReader } from '@/extensions/general/mail/lib/mail-reader'
+import { gmailPushEnabled, PUSH_FALLBACK, renewWatches } from '@/extensions/general/mail/lib/mail-push'
 
 /**
  * GET /api/extensions/mail/reader/cron, every 15 minutes: received mail from
@@ -25,6 +26,12 @@ import { runMailReader } from '@/extensions/general/mail/lib/mail-reader'
  *
  * Writes no journal entries: what is filed becomes Inkorg underlag, like a
  * mail to the intake address.
+ *
+ * While mail push is on (GMAIL_PUSH_ENABLED, lib/mail-push.ts) the run first
+ * makes or renews the consented mailboxes' watches, then leaves a mailbox to
+ * its announcements, reading it at most hourly, only while they demonstrably
+ * arrive and none waits uncovered (mail-reader.ts, leftToPush); its claims
+ * clear the push marks they cover. Off, the run is exactly as before.
  */
 
 // The Inkorg reads each filed document before the filing returns, so the
@@ -33,6 +40,8 @@ export const maxDuration = 300
 
 /** No step of the run is started that could run past this, and no model call is open after it. */
 const RUN_BUDGET_MS = 270_000
+/** The part of the run watches may take, before the read. */
+const WATCH_BUDGET_MS = 60_000
 
 export const GET = withCronContext(
   'cron.mail_reader',
@@ -60,18 +69,26 @@ export const GET = withCronContext(
       | Partial<ReceivedMailServices>
       | undefined
 
+    const service = createServiceClientNoCookies()
+    const pushOn = gmailPushEnabled()
+    const watches = pushOn
+      ? await renewWatches(service, { companyIds, deadlineAt: ctx.startedAt + WATCH_BUDGET_MS, log: ctx.log })
+      : null
+
     const deadlineAt = ctx.startedAt + RUN_BUDGET_MS
     const summary = await withAiDeadline(deadlineAt, () =>
       runMailReader({
-        service: createServiceClientNoCookies(),
+        service,
         companyIds,
         services: services ?? null,
         deadlineAt,
         log: ctx.log,
+        push: pushOn,
+        pushFallback: pushOn ? PUSH_FALLBACK : null,
       }),
     )
-    ctx.log.info('mail reader run complete', { ...summary })
-    return NextResponse.json({ data: summary })
+    ctx.log.info('mail reader run complete', { ...summary, ...(watches ? { watches } : {}) })
+    return NextResponse.json({ data: watches ? { ...summary, watches } : summary })
   },
   { requireExtension: 'mail' },
 )

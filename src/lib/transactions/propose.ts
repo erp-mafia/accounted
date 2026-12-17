@@ -170,7 +170,7 @@ export async function proposeForTransactions(
   let topologyRead: Promise<CounterLegTopology | null> | undefined
   const readTopology = () => (topologyRead ??= loadCounterLegTopology(supabase, companyId))
   const clearingsOf = (rows: readonly Transaction[]) => proposeClearings(supabase, companyId, rows, CLEARING_PROPOSERS, log)
-  const [companyRules, globalRules, direct_booking, settingsRead, counterpartyMatches, storedReads, clearings, blockRules, switchedOffRules, switchedOffByName, memoryFacts, ownTransfers] = await Promise.all([
+  const [companyRules, globalRules, directBookingRead, settingsRead, counterpartyMatches, storedReads, clearings, blockRules, switchedOffRules, switchedOffByName, memoryFacts, ownTransfers] = await Promise.all([
     supabase
       .from('mapping_rules')
       .select('*')
@@ -188,7 +188,7 @@ export async function proposeForTransactions(
       .from('company_settings')
       .select('entity_type, vat_registered, accounting_method, defer_invoice_booking')
       .eq('company_id', companyId)
-      .single(),
+      .maybeSingle(),
     // Batch counterparty template matching (1 DB query, in-memory matching)
     findCounterpartyTemplatesBatch(supabase, companyId, transactions),
     // The assistant's stored reads. Best effort: the list never waits on a
@@ -242,6 +242,14 @@ export async function proposeForTransactions(
       return new Map<string, BookingProposal>()
     }),
   ])
+  // Without the company's rules or its settings a proposal may be another than
+  // the one they would lead to (its account, its moms). The list stands, and
+  // every proposal in it is opened before it is booked.
+  const unread = companyRules.error ?? globalRules.error ?? settingsRead.error
+  if (unread) {
+    log.warn('booking rules or settings read failed; every suggestion asks for a review', { companyId, error: unread.message })
+  }
+  const direct_booking: DirectBookingSettings = unread ? { enabled: false } : directBookingRead
   const storedRules = [
     ...((companyRules.data ?? []) as MappingRule[]),
     ...((globalRules.data ?? []) as MappingRule[]),

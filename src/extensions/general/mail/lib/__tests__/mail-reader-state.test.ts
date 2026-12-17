@@ -12,10 +12,18 @@ vi.mock('../connections', () => ({ listActiveConnections: vi.fn(), findConnectio
 import { findConnectionOwner, listActiveConnections, type MailConnectionRow } from '../connections'
 import {
   claimMailbox,
+  clearReaderWatch,
   handledMessageIds,
   listReadableMailboxes,
+  liveWatchElsewhere,
+  markPushed,
+  PUSH_MARK_STALE_MS,
+  pushStates,
+  pushTargets,
   readerStatusOf,
+  readerWatchOf,
   recordReadFailure,
+  saveReaderWatch,
   setReaderConsent,
 } from '../mail-reader-state'
 
@@ -34,7 +42,7 @@ function client(answer: (call: Call) => { data: unknown; error: unknown }) {
       const call: Call = { table, ops: [] }
       calls.push(call)
       const chain: Record<string, unknown> = {}
-      for (const op of ['select', 'update', 'insert', 'eq', 'in', 'not', 'lte']) {
+      for (const op of ['select', 'update', 'insert', 'eq', 'neq', 'in', 'not', 'is', 'lt', 'lte', 'gt', 'limit', 'maybeSingle']) {
         chain[op] = (...args: unknown[]) => {
           call.ops.push([op, ...args])
           return chain
@@ -86,6 +94,20 @@ describe('listReadableMailboxes', () => {
         ['not', 'reader_consented_at', 'is', null],
       ]),
     )
+  })
+
+  it('reads the end of the watch only when asked to, so with push off it reads the columns it always read', async () => {
+    vi.mocked(listActiveConnections).mockResolvedValue([connection('m-yes')])
+    const row = { id: 'm-yes', reader_consented_at: '2026-12-01T10:00:00Z', reader_cursor: null, reader_last_read_at: null, reader_last_attempt_at: null, reader_next_read_at: null, reader_failures: {}, reader_newest_filed_at: null, reader_watch_expires_at: '2026-12-20T10:00:00Z', reader_last_push_at: '2026-12-17T09:00:00Z', reader_push_pending_at: null }
+    const { supabase, calls } = client(() => ({ data: [row], error: null }))
+    const [plain] = await listReadableMailboxes(supabase, COMPANY)
+    const plainSelect = String(calls[0].ops.find((op) => op[0] === 'select')?.[1])
+    for (const column of ['reader_watch_expires_at', 'reader_last_push_at', 'reader_push_pending_at']) expect(plainSelect).not.toContain(column)
+    expect('watchExpiresAt' in plain || 'lastPushAt' in plain || 'pushPendingAt' in plain).toBe(false)
+    const [watched] = await listReadableMailboxes(supabase, COMPANY, { withWatch: true })
+    const watchSelect = String(calls[1].ops.find((op) => op[0] === 'select')?.[1])
+    for (const column of ['reader_watch_expires_at', 'reader_last_push_at', 'reader_push_pending_at']) expect(watchSelect).toContain(column)
+    expect(watched).toMatchObject({ watchExpiresAt: '2026-12-20T10:00:00Z', lastPushAt: '2026-12-17T09:00:00Z', pushPendingAt: null })
   })
 
   it('reads no state at all for a company without a usable Gmail grant', async () => {
@@ -219,5 +241,127 @@ describe('setReaderConsent', () => {
     await expect(setReaderConsent(supabase, { companyId: COMPANY, connectionId: 'm1', userId: 'user-1', on: true, now: NOW })).resolves.toBe('not_owner')
     await expect(setReaderConsent(supabase, { companyId: COMPANY, connectionId: 'm9', userId: 'user-1', on: true, now: NOW })).resolves.toBe('not_found')
     expect(calls).toEqual([])
+  })
+})
+
+describe('the watch state', () => {
+  const NOW_MS = Date.parse('2026-12-17T12:00:00Z')
+
+  it('finds the consented, active Gmail mailboxes of an address in the switched-on companies only, case aside', async () => {
+    const { supabase, calls } = client(() => ({ data: [{ id: 'm1', company_id: COMPANY }], error: null }))
+    await expect(pushTargets(supabase, ' Ekonomi@Foretaget.Example ', [COMPANY])).resolves.toEqual([{ id: 'm1', companyId: COMPANY }])
+    expect(calls[0].ops).toEqual([
+      ['select', 'id, company_id'],
+      ['in', 'company_id', [COMPANY]],
+      ['eq', 'provider', 'gmail'],
+      ['eq', 'status', 'active'],
+      ['eq', 'email_address', 'ekonomi@foretaget.example'],
+      ['not', 'reader_consented_at', 'is', null],
+    ])
+  })
+
+  it('asks nothing for an address when no company is switched on', async () => {
+    const { supabase, calls } = client(() => ({ data: [], error: null }))
+    await expect(pushTargets(supabase, 'a@b.example', [])).resolves.toEqual([])
+    expect(calls).toEqual([])
+  })
+
+  it('keeps the end of a watch only while the consent stands, within the company', async () => {
+    const { supabase, calls } = client(() => ({ data: null, error: null }))
+    await saveReaderWatch(supabase, connection('m1'), '2026-12-24T12:00:00.000Z')
+    expect(calls[0].ops).toEqual([
+      ['update', { reader_watch_expires_at: '2026-12-24T12:00:00.000Z' }],
+      ['eq', 'id', 'm1'],
+      ['eq', 'company_id', COMPANY],
+      ['not', 'reader_consented_at', 'is', null],
+    ])
+    await clearReaderWatch(supabase, connection('m1'))
+    expect(calls[1].ops).toEqual([
+      ['update', { reader_watch_expires_at: null }],
+      ['eq', 'id', 'm1'],
+      ['eq', 'company_id', COMPANY],
+    ])
+  })
+
+  it('reads a mailbox\'s grant, consent and watch end within the company', async () => {
+    const row = { ...connection('m1'), reader_consented_at: '2026-12-01T10:00:00Z', reader_watch_expires_at: '2026-12-20T00:00:00Z' }
+    const { supabase, calls } = client(() => ({ data: row, error: null }))
+    await expect(readerWatchOf(supabase, COMPANY, 'm1')).resolves.toEqual({ connection: connection('m1'), consented: true, watchExpiresAt: '2026-12-20T00:00:00Z' })
+    expect(calls[0].ops).toEqual(expect.arrayContaining([['eq', 'id', 'm1'], ['eq', 'company_id', COMPANY], ['maybeSingle']]))
+  })
+
+  it('looks for a live watch of the same account in any company, other than this mailbox', async () => {
+    const { supabase, calls } = client(() => ({ data: [{ id: 'm2' }], error: null }))
+    await expect(liveWatchElsewhere(supabase, connection('m1'), NOW_MS)).resolves.toBe(true)
+    expect(calls[0].ops).toEqual([
+      ['select', 'id'],
+      ['eq', 'provider', 'gmail'],
+      ['eq', 'status', 'active'],
+      ['eq', 'email_address', 'm1@foretaget.example'],
+      ['neq', 'id', 'm1'],
+      ['not', 'reader_consented_at', 'is', null],
+      ['gt', 'reader_watch_expires_at', '2026-12-17T12:00:00.000Z'],
+      ['limit', 1],
+    ])
+    const none = client(() => ({ data: [], error: null }))
+    await expect(liveWatchElsewhere(none.supabase, connection('m1'), NOW_MS)).resolves.toBe(false)
+  })
+})
+
+describe('push marks', () => {
+  const NOW_MS = Date.parse('2026-12-17T12:00:00Z')
+  const targets = [
+    { id: 'm1', companyId: COMPANY },
+    { id: 'm2', companyId: COMPANY },
+  ]
+
+  it('records every announced mailbox, and marks only those without a live mark: the announcement owns those reads', async () => {
+    // m2 had no mark; m1's mark is an abandoned one, taken over.
+    const { supabase, calls } = client((call) => ({
+      data: call.ops.some((op) => op[0] === 'is') ? [{ id: 'm2' }] : call.ops.some((op) => op[0] === 'lt') ? [{ id: 'm1' }] : null,
+      error: null,
+    }))
+    await expect(markPushed(supabase, targets, NOW_MS)).resolves.toEqual(new Set(['m1', 'm2']))
+    expect(calls[0].ops).toEqual([
+      ['update', { reader_last_push_at: '2026-12-17T12:00:00.000Z' }],
+      ['in', 'id', ['m1', 'm2']],
+      ['in', 'company_id', [COMPANY]],
+    ])
+    expect(calls[1].ops).toEqual([
+      ['update', { reader_push_pending_at: '2026-12-17T12:00:00.000Z' }],
+      ['in', 'id', ['m1', 'm2']],
+      ['in', 'company_id', [COMPANY]],
+      ['is', 'reader_push_pending_at', null],
+      ['select', 'id'],
+    ])
+    expect(calls[2].ops).toEqual([
+      ['update', { reader_push_pending_at: '2026-12-17T12:00:00.000Z' }],
+      ['in', 'id', ['m1', 'm2']],
+      ['in', 'company_id', [COMPANY]],
+      ['lt', 'reader_push_pending_at', new Date(NOW_MS - PUSH_MARK_STALE_MS).toISOString()],
+      ['select', 'id'],
+    ])
+  })
+
+  it('asks nothing for no mailbox', async () => {
+    const { supabase, calls } = client(() => ({ data: [], error: null }))
+    await expect(markPushed(supabase, [], NOW_MS)).resolves.toEqual(new Set())
+    expect(calls).toEqual([])
+  })
+
+  it('reads the mark, the last claim, the lease and the wait of the announced mailboxes, within their companies', async () => {
+    const row = { id: 'm1', reader_push_pending_at: '2026-12-17T11:59:00Z', reader_last_attempt_at: null, reader_lease_until: '1970-01-01T00:00:00Z', reader_next_read_at: null }
+    const { supabase, calls } = client(() => ({ data: [row], error: null }))
+    const states = await pushStates(supabase, targets)
+    expect(states.get('m1')).toEqual({ pendingAt: '2026-12-17T11:59:00Z', lastAttemptAt: null, leaseUntil: '1970-01-01T00:00:00Z', nextReadAt: null })
+    expect(calls[0].ops).toEqual(expect.arrayContaining([['in', 'id', ['m1', 'm2']], ['in', 'company_id', [COMPANY]]]))
+  })
+
+  it('a claim with push on clears the mark it covers, in the same conditional update; without, it writes no push column', async () => {
+    const { supabase, calls } = client(() => ({ data: [{ id: 'm1' }], error: null }))
+    await claimMailbox(supabase, connection('m1'), NOW_MS, { clearPushMark: true })
+    expect(calls[0].ops[0]).toEqual(['update', expect.objectContaining({ reader_push_pending_at: null })])
+    await claimMailbox(supabase, connection('m1'), NOW_MS)
+    expect(calls[1].ops[0][1]).not.toHaveProperty('reader_push_pending_at')
   })
 })

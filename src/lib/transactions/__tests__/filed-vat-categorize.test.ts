@@ -145,6 +145,12 @@ describe('filedPeriodCategorizeWarning', () => {
     expect(leaf.filedPeriodVoucherWarning).not.toHaveBeenCalled()
   })
 
+  it('says in the log that the question was not asked when a read of the dry run failed', async () => {
+    core.categorizeTransaction.mockResolvedValueOnce({ ok: false, code: 'TRANSIENT_ERROR', cause: { message: 'timeout' } })
+    expect(await ask(db({ date: '2026-09-27' }).client)).toBeNull()
+    expect(log.warn).toHaveBeenCalledTimes(1)
+  })
+
   it('asks nothing of a row that is not there', async () => {
     expect(await ask(db(null).client)).toBeNull()
     expect(core.categorizeTransaction).not.toHaveBeenCalled()

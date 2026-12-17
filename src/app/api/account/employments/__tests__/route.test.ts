@@ -55,8 +55,8 @@ describe('GET /api/account/employments', () => {
     listMock.mockResolvedValue({
       ok: true,
       data: [
-        { id: 'login-1', company_id: 'company-1', employee_id: 'emp-1', company_name: 'Exempel AB' },
-        { id: 'login-2', company_id: 'company-2', employee_id: 'emp-2', company_name: 'Exempel två AB' },
+        { id: 'login-1', company_id: 'company-1', kind: 'employee', person_id: 'emp-1', company_name: 'Exempel AB' },
+        { id: 'login-2', company_id: 'company-2', kind: 'member', person_id: 'person-2', company_name: 'Exempelföreningen' },
       ],
     })
     expensesOfferedMock.mockImplementation(async (_service: unknown, link: { companyId: string }) => link.companyId === 'company-1')
@@ -67,7 +67,7 @@ describe('GET /api/account/employments', () => {
       ['login-2', false],
     ])
     expect(expensesOfferedMock).toHaveBeenCalledWith(service, { companyId: 'company-1', employeeId: 'emp-1' }, 'user-1')
-    expect(expensesOfferedMock).toHaveBeenCalledWith(service, { companyId: 'company-2', employeeId: 'emp-2' }, 'user-1')
+    expect(expensesOfferedMock).toHaveBeenCalledWith(service, { companyId: 'company-2', submitterId: 'person-2' }, 'user-1')
   })
 
   it('lists the employers of the signed-in person, keyed by their own user id', async () => {

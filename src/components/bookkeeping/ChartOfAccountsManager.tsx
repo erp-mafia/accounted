@@ -52,6 +52,7 @@ import type { BASReferenceAccount } from '@/lib/bookkeeping/bas-reference'
 import { isStandardBASAccountNumber } from '@/lib/bookkeeping/bas-account-numbers'
 import { ensureBasLoaded } from '@/lib/bookkeeping/bas-lazy'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 
 // ---------------------------------------------------------------------------
@@ -328,7 +329,11 @@ export default function ChartOfAccountsManager() {
     }
   }, [referenceLoaded, referenceLoading, fetchReference, hideK2Excluded, accountingFramework])
 
+  // After every change to the chart made on this page.
   const refreshAll = useCallback(async () => {
+    // The account pickers read the chart from the shared cache: without this
+    // they offered the old list for up to a minute.
+    void invalidateReferenceData('ref:accounts')
     await Promise.all([
       fetchAccounts(),
       fetchUsage(),

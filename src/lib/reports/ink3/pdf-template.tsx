@@ -1,6 +1,6 @@
 import { Document, Page, Text, View, StyleSheet } from '@react-pdf/renderer'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
-import { formatDateSv, pdfNumberText } from '@/lib/pdf/number-text'
+import { formatDateSv, pdfNumberText, pdfText } from '@/lib/pdf/number-text'
 import { ink3IsPercent, ink3Sections, ink3SignMark } from './presentation'
 import type { Ink3Field, Ink3FirstPageField, Ink3Underlag } from './types'
 
@@ -248,7 +248,7 @@ export function Ink3UnderlagPDF({ underlag, generatedAt }: { underlag: Ink3Under
             <Text style={styles.section}>Att kontrollera</Text>
             {underlag.warnings.map((warning, i) => (
               <Text key={i} style={styles.warning}>
-                {warning}
+                {pdfText(warning)}
               </Text>
             ))}
           </View>

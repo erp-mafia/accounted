@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { requireAuth } from '@/lib/auth/require-auth'
 import { validateBody } from '@/lib/api/validate'
 import { isMissingTableError } from '@/lib/bookkeeping/business-event-link'
-import { getByraMembership } from '@/lib/clients/fetch-client-overview'
+import { requireByraMember } from '@/lib/clients/byra-route'
 import { KycCreateSchema, createClientKyc, loadClientKyc, type KycScope } from '@/lib/clients/kyc'
+import { isLiveClientOf } from '@/lib/clients/live-client'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { createLogger } from '@/lib/logger'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -66,31 +66,18 @@ async function run(
 ): Promise<Response> {
   const requestId = `req_${crypto.randomUUID()}`
   try {
-    const auth = await requireAuth()
-    if (auth.error) return auth.error
-    const { user, supabase } = auth
-
-    const membership = await getByraMembership(supabase, user.id)
-    if (!membership) {
-      return errorResponseFromCode('FORBIDDEN', log, {
-        requestId,
-        messageSv: 'Kundkännedom finns för byråns team.',
-        messageEn: "Customer due diligence is for an accounting firm's team.",
-      })
-    }
+    const member = await requireByraMember(log, requestId, {
+      messageSv: 'Kundkännedom finns för byråns team.',
+      messageEn: "Customer due diligence is for an accounting firm's team.",
+    })
+    if (!member.ok) return member.response
+    const { supabase, membership } = member
 
     const { companyId } = await context.params
     if (!z.string().uuid().safeParse(companyId).success) {
       return errorResponseFromCode('NOT_FOUND', log, { requestId })
     }
-    const { data: client, error: clientError } = await supabase
-      .from('companies')
-      .select('id')
-      .eq('id', companyId)
-      .eq('team_id', membership.teamId)
-      .is('archived_at', null)
-      .maybeSingle()
-    if (clientError) throw clientError
+    const client = await isLiveClientOf(supabase, membership.teamId, companyId)
     if (!client) {
       // A former client: the team's owners and admins read its records, and
       // only those (byra_client_kyc_select_team_admin). The writable check in

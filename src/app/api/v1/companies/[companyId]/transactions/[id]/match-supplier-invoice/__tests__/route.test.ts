@@ -36,6 +36,7 @@ vi.mock('@/lib/bookkeeping/engine', () => ({
   createJournalEntry: vi.fn().mockResolvedValue({ id: 'je-1' }),
   findFiscalPeriod: vi.fn().mockResolvedValue('fp-1'),
   reverseEntry: vi.fn(),
+  assertEntryLinesPostable: vi.fn(async () => undefined),
 }))
 
 // The registration-first planner (defer_invoice_booking) has its own suite;

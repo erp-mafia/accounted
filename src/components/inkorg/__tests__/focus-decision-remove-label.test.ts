@@ -17,9 +17,9 @@ const source = fs.readFileSync(path.resolve(__dirname, '../FocusDecision.tsx'), 
 
 describe('Inkorg removal answer', () => {
   it('says Ta bort, the words of its own confirm dialog', () => {
-    expect(sv.inkorg.action_not_underlag).toBe('Ta bort ur Inkorgen')
+    expect(sv.inkorg.action_not_underlag).toBe('Ta bort ur Inkommande')
     expect(sv.inkorg.drop_confirm_title).toBe(`${sv.inkorg.action_not_underlag}?`)
-    expect(en.inkorg.action_not_underlag).toBe('Remove from the Inbox')
+    expect(en.inkorg.action_not_underlag).toBe('Remove from Incoming')
     expect(en.inkorg.drop_confirm_title).toBe(`${en.inkorg.action_not_underlag}?`)
   })
 

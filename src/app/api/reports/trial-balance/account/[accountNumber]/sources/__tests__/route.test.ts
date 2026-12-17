@@ -31,6 +31,8 @@ interface PageRow {
   description: string | null
 }
 
+const PERIOD = { period_start: '2026-01-01', period_end: '2026-12-31' }
+
 /**
  * The route reads one page through the get_general_ledger_account_page RPC,
  * which returns the account's lines already in report order (the order
@@ -41,6 +43,7 @@ function buildSupabase(
   account: { account_number: string; account_name: string } | null,
   rows: PageRow[],
   rpcError: unknown = null,
+  period: typeof PERIOD | null = PERIOD,
 ): SupabaseShape {
   return {
     from: vi.fn().mockImplementation((table: string) => {
@@ -49,6 +52,13 @@ function buildSupabase(
           select: vi.fn().mockReturnThis(),
           eq: vi.fn().mockReturnThis(),
           maybeSingle: vi.fn().mockResolvedValue({ data: account, error: null }),
+        }
+      }
+      if (table === 'fiscal_periods') {
+        return {
+          select: vi.fn().mockReturnThis(),
+          eq: vi.fn().mockReturnThis(),
+          single: vi.fn().mockResolvedValue({ data: period, error: null }),
         }
       }
       throw new Error(`unexpected table ${table}`)
@@ -238,30 +248,10 @@ describe('GET /api/reports/trial-balance/account/[accountNumber]/sources', () =>
 })
 
 describe('GET /api/reports/trial-balance/account/[accountNumber]/sources with a date range', () => {
-  const PERIOD = { period_start: '2026-01-01', period_end: '2026-12-31' }
-
-  /** Wraps buildSupabase with the fiscal_periods read the range needs. */
-  function withPeriod(base: SupabaseShape, period: typeof PERIOD | null): SupabaseShape {
-    const inner = base.from as unknown as (table: string) => Record<string, unknown>
-    return {
-      rpc: base.rpc,
-      from: vi.fn().mockImplementation((table: string) => {
-        if (table === 'fiscal_periods') {
-          return {
-            select: vi.fn().mockReturnThis(),
-            eq: vi.fn().mockReturnThis(),
-            maybeSingle: vi.fn().mockResolvedValue({ data: period, error: null }),
-          }
-        }
-        return inner(table)
-      }),
-    }
-  }
-
   const ACCOUNT = { account_number: '1931', account_name: 'Betalkonto' }
 
   it('limits the lines to the report range', async () => {
-    const supabase = withPeriod(buildSupabase(ACCOUNT, []), PERIOD)
+    const supabase = buildSupabase(ACCOUNT, [])
     authOk(supabase)
 
     const req = createMockRequest('/api/reports/trial-balance/account/1931/sources', {
@@ -275,7 +265,7 @@ describe('GET /api/reports/trial-balance/account/[accountNumber]/sources with a 
   })
 
   it('puts no date filter on the lines without a range', async () => {
-    const supabase = withPeriod(buildSupabase(ACCOUNT, []), PERIOD)
+    const supabase = buildSupabase(ACCOUNT, [])
     authOk(supabase)
 
     const req = createMockRequest('/api/reports/trial-balance/account/1931/sources', {
@@ -289,7 +279,7 @@ describe('GET /api/reports/trial-balance/account/[accountNumber]/sources with a 
   })
 
   it('returns 400 when the range reaches outside the räkenskapsår', async () => {
-    authOk(withPeriod(buildSupabase(ACCOUNT, []), PERIOD))
+    authOk(buildSupabase(ACCOUNT, []))
 
     const req = createMockRequest('/api/reports/trial-balance/account/1931/sources', {
       searchParams: { fiscal_period_id: 'period-1', from_date: '2025-12-01' },
@@ -298,11 +288,11 @@ describe('GET /api/reports/trial-balance/account/[accountNumber]/sources with a 
     expect(res.status).toBe(400)
   })
 
-  it('returns 404 when the räkenskapsår is not the company\'s', async () => {
-    authOk(withPeriod(buildSupabase(ACCOUNT, []), null))
+  it.each<Record<string, string>>([{}, { to_date: '2026-06-30' }])('returns 404 when the räkenskapsår is not the company\'s (%j)', async (range) => {
+    authOk(buildSupabase(ACCOUNT, [], null, null))
 
     const req = createMockRequest('/api/reports/trial-balance/account/1931/sources', {
-      searchParams: { fiscal_period_id: 'other-period', to_date: '2026-06-30' },
+      searchParams: { fiscal_period_id: 'other-period', ...range },
     })
     const res = await GET(req, createMockRouteParams({ accountNumber: '1931' }))
     expect(res.status).toBe(404)

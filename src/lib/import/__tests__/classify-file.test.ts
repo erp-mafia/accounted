@@ -66,6 +66,16 @@ describe('classifyImportFile', () => {
     expect(classify('export.dat', 'something the readers do not know')).toEqual({ kind: 'bank' })
   })
 
+  it("sends a PAXml personnel register (Fortnox Lön's employee export) to the employee import", () => {
+    // Not a real personnummer: the classifier only looks for the attribute.
+    const pax = '<?xml version="1.0" encoding="iso-8859-1"?><paxml><personal><person anstid="1" persnr="000000000000"><fornamn>A</fornamn></person></personal></paxml>'
+    expect(classify('LONIN (1).pax', pax)).toEqual({ kind: 'employees' })
+    expect(classify('personal.xml', pax)).toEqual({ kind: 'employees' })
+    // A PAXml time file names no personnummer: not claimed.
+    const time = '<paxml><personal><person anstid="1"><fornamn>A</fornamn></person></personal><tidtransaktioner/></paxml>'
+    expect(classify('tid.pax', time)).toEqual({ kind: 'unsupported' })
+  })
+
   it('never guesses what the rows of an unclaimed table are', () => {
     expect(classify('Kunder.csv', CUSTOMER_CSV)).toEqual({ kind: 'table', spreadsheet: false })
     expect(classify('data.txt', 'a;b;c\n1;2;3')).toEqual({ kind: 'table', spreadsheet: false })
