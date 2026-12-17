@@ -18,8 +18,8 @@ import {
 const pickStartPages = (data: StoredPreferences) => storedStartPages(data?.start_page)
 
 // Startsida, a row of Ditt konto (/settings/account): the page this person
-// lands on in the ACTIVE company after signing in or switching to it
-// (lib/company/start-page.ts). Chosen per company, so the row names the
+// lands on in the ACTIVE company when opening the app, signing in or
+// switching to it (lib/company/start-page.ts). Chosen per company, so the row names the
 // company it applies to. Only the pages the person can open there are
 // offered; a stored choice they can no longer open shows as Att göra, which
 // is where they land. Read from GET /api/user/preferences, written through

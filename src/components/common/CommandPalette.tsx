@@ -41,6 +41,7 @@ import { getBranding } from '@/lib/branding/service'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { groupPalettePages, paletteOpensForRole, palettePages, paletteStartPages, type PageAlias } from './palette-pages'
 import { INBOX_SEARCH_KEYWORDS, INKORG_HREF, LEGACY_INBOX_HREF } from '@/lib/inkorg/flag'
+import { menuAddress } from '@/lib/navigation/hem-address'
 import { PALETTE_WORD_ALIASES } from '@/lib/navigation/palette-aliases'
 import { ADD_COMPANY_HREF } from '@/components/settings/company-deletion'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
@@ -260,7 +261,7 @@ export default function CommandPalette({
   const openHref = useCallback(
     (href: string) => {
       setOpen(false)
-      router.push(href)
+      router.push(menuAddress(href))
     },
     [router],
   )

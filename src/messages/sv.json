@@ -1321,7 +1321,7 @@
     "language_saved": "Språket har uppdaterats",
     "language_save_failed": "Kunde inte spara språkinställningen",
     "start_page_label": "Startsida",
-    "start_page_description": "Sidan du kommer till när du loggar in eller byter till företaget. En länk du öppnar går före.",
+    "start_page_description": "Sidan du kommer till när du öppnar appen, loggar in eller byter till företaget. En länk du öppnar går före.",
     "start_page_company": "Gäller {company}.",
     "start_page_saved": "Startsidan har sparats",
     "start_page_save_failed": "Kunde inte spara startsidan",

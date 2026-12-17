@@ -11,6 +11,8 @@ import { parseHemView } from '@/components/dashboard/need-model'
 import { RefreshWhenRestored } from '@/components/system/RefreshWhenRestored'
 import { COMPANY_PICKED_COOKIE } from '@/lib/company/context'
 import { isCockpitLandingRole } from '@/lib/company/home-domain'
+import { resolveStartPath } from '@/lib/company/start-page-server'
+import { HEM_HREF } from '@/lib/navigation/hem-address'
 import { decideHemGate } from '@/lib/onboarding/hem-gate'
 import {
   getDashboardAuthContext,
@@ -53,7 +55,11 @@ export default async function DashboardPage({
   const query = (await searchParams) ?? {}
   const vy = parseHemView(query.vy)
   const initialStep = (Array.isArray(query.steg) ? query.steg[0] : query.steg) ?? null
-  const [{ user }, companyId] = await Promise.all([
+  // The bare address is the app's front door (a bookmark, a typed address, the
+  // installed app, the logo): it opens the person's start page. Any query
+  // names something on Hem, and Hem's own links carry one (HEM_HREF).
+  const frontDoor = Object.values(query).every((value) => value === undefined)
+  const [{ supabase, user }, companyId] = await Promise.all([
     getDashboardAuthContext(),
     getDashboardCompanyId(),
   ])
@@ -102,7 +108,10 @@ export default async function DashboardPage({
   // that sent fully onboarded users back to the wizard on a transient query
   // failure (issue #1053). Throw to the error boundary (retryable) and only
   // redirect on a genuinely incomplete or missing settings row.
-  const { data: settings, error: settingsError } = await getDashboardSettings()
+  const [{ data: settings, error: settingsError }, startPath] = await Promise.all([
+    getDashboardSettings(),
+    frontDoor ? resolveStartPath(supabase, user.id, companyId) : '/',
+  ])
   if (settingsError) {
     throw new Error(`company_settings fetch failed: ${settingsError.message}`)
   }
@@ -123,6 +132,11 @@ export default async function DashboardPage({
   // `!settings` cannot be true once the gate says 'render' (a missing row
   // reads as not onboarded); it is here to narrow the type for the code below.
   if (hemGate === 'onboarding' || !settings) redirect('/onboarding')
+
+  // People stay signed in for months, so the sign-in landing alone never
+  // reached them: the choice (lib/company/start-page.ts) holds here too, after
+  // the gates above. '/' is no choice, or one this person cannot open.
+  if (startPath !== '/') redirect(startPath)
 
   const initialSetup = {
     path: settings.initial_setup_path ?? null,
@@ -192,7 +206,7 @@ export default async function DashboardPage({
   const header = (
     <PageHeader
       title={title}
-      parent={vy === 'borja' ? { label: tHem('title'), href: '/' } : undefined}
+      parent={vy === 'borja' ? { label: tHem('title'), href: HEM_HREF } : undefined}
       help={vy === 'hem' ? <HelpPopover>{tHem('help')}</HelpPopover> : undefined}
       meta={
         vy === 'hem' ? (

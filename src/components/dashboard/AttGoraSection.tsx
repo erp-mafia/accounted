@@ -26,6 +26,7 @@ import { useBookingScreenEnabled, useCompany } from '@/contexts/CompanyContext'
 import type { AiTaskCategory } from '@/lib/worklist/ai-task'
 import type { DocumentToSignDue, PaymentFailedDue, PaymentsVerificationDue, SuggestedMatch, SupplierPayeeChangeDue } from '@/lib/worklist/types'
 import type { AllocationTransaction } from '@/components/transactions/MatchAllocationDialog'
+import { HEM_HREF } from '@/lib/navigation/hem-address'
 import { PAYMENTS_PAGE_PATH } from '@/lib/payments/orders/page-path'
 import { failedPaymentReasonText, type BankPaymentsTranslator } from '@/lib/payments/orders/failed-payment-reason'
 import type { MissingUnderlagSample } from '@/lib/worklist/missing-underlag'
@@ -890,7 +891,7 @@ export default function AttGoraSection({
       icon: LightBulbIcon,
       label: s.title,
       detail: s.reason ?? undefined,
-      href: '/#decide',
+      href: `${HEM_HREF}#decide`,
       embed: (
         <ViewerLock>
           <SuggestionCards
@@ -918,7 +919,7 @@ export default function AttGoraSection({
       group: 'review',
       icon: ShieldCheckIcon,
       label: t('band_grant_postings'),
-      href: '/#review',
+      href: `${HEM_HREF}#review`,
       count: grantReview.postings.length,
       embed: (
         <div>
