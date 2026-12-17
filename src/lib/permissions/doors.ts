@@ -953,6 +953,8 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     'POST /api/extensions/ext/tic/lookup': OUTSIDE.newCompany,
     '/api/extensions/ext/tic/bankid': OUTSIDE.personal,
     '/api/extensions/ext/whatsapp-inbox': OUTSIDE.personal,
+    // A customer's number linked to the company, not to the caller: requireWrite.
+    '/api/extensions/ext/whatsapp-inbox/company-link': BOOK_HOUSE,
   })
 
 interface ParsedRule {

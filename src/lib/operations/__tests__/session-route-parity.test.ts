@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest'
 import { listEndpoints } from '@/lib/api/v1/registry'
 import '@/lib/api/v1/load-routes'
 import { TOOL_SCOPE_MAP } from '@/lib/auth/scope-catalog'
-import { FIRST_PARTY_EXTENSIONS } from '@/lib/extensions/_generated/extension-list'
+import { loadShippedExtensions } from '@/tests/shipped-extensions'
 import { GAP_CEILING, SESSION_ROUTE_PARITY } from '../session-route-parity'
 
 const WRITE_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'] as const
@@ -84,10 +84,12 @@ function sessionFileRouteKeys(): string[] {
   return keys
 }
 
-/** Extension routes as served by the dispatcher, for the extensions this build loads. */
+const SHIPPED_EXTENSIONS = await loadShippedExtensions()
+
+/** Extension routes as served by the dispatcher, for every extension in the repository. */
 function extensionRouteKeys(): string[] {
   const keys: string[] = []
-  for (const extension of FIRST_PARTY_EXTENSIONS) {
+  for (const extension of SHIPPED_EXTENSIONS) {
     for (const route of extension.apiRoutes ?? []) {
       if (!(WRITE_METHODS as readonly string[]).includes(route.method)) continue
       keys.push(`${route.method} ${EXT_PREFIX}${extension.id}${route.path}`)
@@ -96,22 +98,19 @@ function extensionRouteKeys(): string[] {
   return keys
 }
 
-function extensionIdOf(key: string): string | null {
-  const routePath = key.slice(key.indexOf(' ') + 1)
-  if (!routePath.startsWith(EXT_PREFIX)) return null
-  return routePath.slice(EXT_PREFIX.length).split('/')[0] ?? null
-}
-
 describe('session route parity manifest', () => {
   const fileKeys = sessionFileRouteKeys()
   const extKeys = extensionRouteKeys()
   const liveKeys = new Set([...fileKeys, ...extKeys])
-  const loadedExtensionIds = new Set(FIRST_PARTY_EXTENSIONS.map((e) => e.id))
   const manifestKeys = Object.keys(SESSION_ROUTE_PARITY)
 
   it('finds session write routes on disk (walker sanity check)', () => {
     expect(fileKeys.length).toBeGreaterThan(100)
     expect(fileKeys).toContain('POST /api/supplier-invoices/:id/approve')
+  })
+
+  it('finds extension write routes whatever extensions.config.json enables', () => {
+    expect(extKeys).toContain('POST /api/extensions/ext/invoice-inbox/upload')
   })
 
   it('parses every handler export shape', () => {
@@ -133,15 +132,7 @@ describe('session route parity manifest', () => {
   })
 
   it('has no stale entries', () => {
-    const stale = manifestKeys
-      .filter((key) => !liveKeys.has(key))
-      // An extension this build does not load (e.g. CI's zero-extension core
-      // build) cannot prove its routes stale.
-      .filter((key) => {
-        const extId = extensionIdOf(key)
-        return extId === null || loadedExtensionIds.has(extId)
-      })
-      .sort()
+    const stale = manifestKeys.filter((key) => !liveKeys.has(key)).sort()
     expect(stale, 'SESSION_ROUTE_PARITY entries with no route behind them: delete them.').toEqual([])
   })
 

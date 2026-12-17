@@ -1244,6 +1244,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/extensions/ext/whatsapp-inbox/link/unmute': uiOnly('links the logged-in person\'s own WhatsApp number'),
   'POST /api/extensions/ext/whatsapp-inbox/link/questions': uiOnly('the logged-in person\'s own choice for the questions sent to their WhatsApp number'),
   'POST /api/extensions/ext/whatsapp-inbox/link/default-company': uiOnly('links the logged-in person\'s own WhatsApp number'),
+  'POST /api/extensions/ext/whatsapp-inbox/company-link/start': gap('P3', 'the link a customer without a login opens to send underlag to the company over WhatsApp'),
+  'POST /api/extensions/ext/whatsapp-inbox/company-link/revoke': gap('P3', 'disconnect a customer\'s WhatsApp number from the company'),
 
   // woocommerce
   'POST /api/extensions/ext/woocommerce/connect': uiOnly(OAUTH_CONNECT),
@@ -1431,5 +1433,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 174 -> 176: handing supplier invoices over to a connected payment provider
  * and taking one back (POST .../payment-feeds/supplier-invoices and
  * .../take-back), new and dashboard first as the rest of payment feeds.
+ * 176 -> 178: the WhatsApp link a company gives a customer without a login,
+ * and disconnecting that number (POST .../whatsapp-inbox/company-link/start
+ * and .../revoke), dashboard first like the inbox address's rotate.
  */
-export const GAP_CEILING = 176
+export const GAP_CEILING = 178

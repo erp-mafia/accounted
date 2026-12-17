@@ -560,6 +560,8 @@ const RECEIPTS_AND_DOCUMENTS: PackageDoors = {
     // The removal undone: the item the inbox held comes back.
     'POST /api/inkorg/items/restore',
     'DELETE /api/extensions/ext/mail/connections',
+    'POST /api/extensions/ext/whatsapp-inbox/company-link/revoke',
+    'POST /api/extensions/ext/whatsapp-inbox/company-link/start',
     'POST /api/extensions/ext/whatsapp-inbox/link/default-company',
     'POST /api/extensions/ext/whatsapp-inbox/link/questions',
     'POST /api/extensions/ext/whatsapp-inbox/link/revoke',
