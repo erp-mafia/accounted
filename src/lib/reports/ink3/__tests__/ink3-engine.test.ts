@@ -321,6 +321,25 @@ describe('INK3 checks', () => {
     expect(r.totals.totalEquityLiabilities).toBe(50_000)
     expect(r.warnings.join(' ')).not.toMatch(/inte i balans/)
   })
+
+  it('counts the result once when one verifikat books the tax and moves the result to 2069', () => {
+    // 8910 3 000 and 8999 15 000 against 2510 3 000 and 2069 15 000: the 2510
+    // line makes it no result transfer by shape, so both views hold it.
+    const rows = tb({ ...PRE_CLOSING, '2069': -15_000, '2510': -3_000, '8910': 3_000, '8999': 15_000 })
+    const r = run({ closedRows: rows, preClosingRows: rows, hasLinkedClosingEntry: false })
+    expect(r.totals).toMatchObject({ totalAssets: 50_000, totalEquityLiabilities: 50_000, bookkeepingResult: 15_000 })
+    expect(r.warnings.join(' ')).not.toMatch(/inte i balans|stämmer inte med det bokförda resultatet/)
+  })
+
+  it.each([
+    ['part of the result', 10_000],
+    ['the result before tax', 18_000],
+    ['the result on the wrong side', -15_000],
+  ])('still warns when that verifikat moved %s', (_moved, amount) => {
+    const rows = tb({ ...PRE_CLOSING, '2069': -amount, '2510': -3_000, '8910': 3_000, '8999': amount })
+    const r = run({ closedRows: rows, preClosingRows: rows, hasLinkedClosingEntry: false })
+    expect(r.warnings.join(' ')).toMatch(/inte i balans/)
+  })
 })
 
 // A räkenskapsår ending 2026-01-01 to 2026-08-31 files with the 2025P4

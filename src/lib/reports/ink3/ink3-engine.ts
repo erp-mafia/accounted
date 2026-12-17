@@ -3,6 +3,7 @@ import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { sumOre, truncateToWholeKronor } from '@/lib/money'
 import { schablonintaktForTaxYear } from '@/lib/reports/ink2/schablonintakt'
+import { resultInEquity } from '@/lib/reports/result-in-equity'
 import {
   SIGN_RECLASSIFICATION_RULES,
   selectReclassifiedAccounts,
@@ -126,15 +127,6 @@ function toSignedBalances(rows: TrialBalanceRow[]): Map<string, number> {
     balances.set(row.account_number, (Number(row.closing_debit) || 0) - (Number(row.closing_credit) || 0))
   }
   return balances
-}
-
-/** The result still on the result accounts, credit-positive (profit positive). */
-function resultOnResultAccounts(rows: TrialBalanceRow[]): number {
-  return sumOre(
-    rows
-      .filter((row) => row.account_number >= '3' && row.account_number < '9')
-      .map((row) => (Number(row.closing_credit) || 0) - (Number(row.closing_debit) || 0)),
-  )
 }
 
 function isNonZero(amount: number): boolean {
@@ -526,8 +518,7 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
     const amount = truncateToWholeKronor(bookSums.get(row.code) ?? 0)
     return sum + (row.sign === '+' ? amount : -amount)
   }, 0)
-  const unclosedResult = resultOnResultAccounts(input.closedRows)
-  const resultTransferred = Math.abs(resultOnResultAccounts(input.preClosingRows) - unclosedResult) >= 0.01
+  const { unclosedResult, resultTransferred } = resultInEquity(input.closedRows, input.preClosingRows, input.closingAccount)
   const resultClosedIntoEquity =
     Math.abs(unclosedResult) <= ROUNDING_TOLERANCE_KR && (resultTransferred || input.hasLinkedClosingEntry)
   const adjustedEquityLiabilities = resultTransferred
