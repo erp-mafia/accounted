@@ -1,7 +1,7 @@
 /**
  * The typed client for Connect's mail family: the access token rides in its
- * own header on `messages` only, every request and answer is held to the
- * contract, and a refusal keeps Connect's code and Retry-After.
+ * own header on `messages` and `fetch` only, every request and answer is
+ * held to the contract, and a refusal keeps Connect's code and Retry-After.
  */
 import { describe, it, expect, vi } from 'vitest'
 import { CONTRACT_VERSION } from '@accounted/connect-contract'
@@ -10,6 +10,7 @@ import {
   MAIL_CONNECT_UNCONFIGURED,
   MailConnectError,
   acknowledgeMailMessages,
+  fetchMailCopies,
   isMailConnectConfigured,
   listMailMessages,
 } from '../connect-mail'
@@ -28,15 +29,19 @@ const PAGE = {
     {
       id: '18c0ffee00000001',
       receivedAt: '2026-12-01T09:00:00Z',
-      size: 1200,
-      sha256: SHA,
-      downloadUrl: 'https://store.example.se/copies/1?sig=x',
-      downloadExpiresAt: '2026-12-01T09:15:00Z',
       envelope: { from: 'a@b.example', to: [], cc: [], subject: 'Faktura', hasAttachments: true, attachmentNames: ['f.pdf'] },
     },
   ],
   nextCursor: 'c-2',
   more: false,
+}
+
+const COPY = {
+  id: '18c0ffee00000001',
+  size: 1200,
+  sha256: SHA,
+  downloadUrl: 'https://store.example.se/copies/1?sig=x',
+  downloadExpiresAt: '2026-12-01T09:15:00Z',
 }
 
 async function failure(promise: Promise<unknown>): Promise<MailConnectError> {
@@ -104,6 +109,28 @@ describe('listMailMessages', () => {
       listMailMessages(COMPANY, 't', { mailbox: MAILBOX, provider: 'gmail', cursor: 'c-1' }, { config: CONFIG, fetch: fetchMock }),
     )
     expect(err.code).toBe(MAIL_CONNECT_PROTOCOL_ERROR)
+  })
+})
+
+describe('fetchMailCopies', () => {
+  it('posts the chosen ids to the family path with the access token in its own header, and reads copies and failures', async () => {
+    const answer = { copies: [COPY], failures: [{ id: '18c0ffee00000002', code: 'CONNECTOR_MAIL_MESSAGE_NOT_FOUND', retryable: false }] }
+    const fetchMock = vi.fn().mockResolvedValue(json(200, answer))
+    const result = await fetchMailCopies(COMPANY, 'ya29.token', { mailbox: MAILBOX, provider: 'gmail', ids: ['18c0ffee00000001', '18c0ffee00000002'] }, { config: CONFIG, fetch: fetchMock })
+    expect(result).toEqual(answer)
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('https://connect.example.se/api/connect/mail/fetch')
+    expect(init.headers).toMatchObject({ 'X-Connector-Company': COMPANY, 'X-Connector-Upstream-Authorization': 'Bearer ya29.token' })
+    expect(JSON.parse(init.body)).toEqual({ mailbox: MAILBOX, provider: 'gmail', ids: ['18c0ffee00000001', '18c0ffee00000002'] })
+  })
+
+  it('refuses a request past the contract (an id twice) before sending it, and a copy link that is not https after', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json(200, { copies: [{ ...COPY, downloadUrl: 'http://store.example.se/copies/1' }], failures: [] }))
+    const twice = await failure(fetchMailCopies(COMPANY, 't', { mailbox: MAILBOX, provider: 'gmail', ids: ['x1', 'x1'] }, { config: CONFIG, fetch: fetchMock }))
+    expect(twice.code).toBe(MAIL_CONNECT_PROTOCOL_ERROR)
+    expect(fetchMock).not.toHaveBeenCalled()
+    const insecure = await failure(fetchMailCopies(COMPANY, 't', { mailbox: MAILBOX, provider: 'gmail', ids: ['x1'] }, { config: CONFIG, fetch: fetchMock }))
+    expect(insecure.code).toBe(MAIL_CONNECT_PROTOCOL_ERROR)
   })
 })
 

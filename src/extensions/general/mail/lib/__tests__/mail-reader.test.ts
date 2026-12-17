@@ -1,8 +1,8 @@
 /**
  * The mail reader against a fake Connect (the real typed client, so every
- * request and answer is held to the contract), a fake download, and the
- * Inkorg's services, its quota and the arrivals as mocks. Google and Connect
- * are never called.
+ * request and answer is held to the contract: a listed message reaches the
+ * reader as its envelope only), a fake download, and the Inkorg's services,
+ * its quota and the arrivals as mocks. Google and Connect are never called.
  */
 import { createHash } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -46,6 +46,7 @@ import {
 import { markNeedsReconsent } from '../connections'
 import { inboxQuotaLeft } from '@/lib/rate-limits/inbox'
 import { recordArrival } from '@/lib/intake/arrivals'
+import { MAIL_FETCH_MAX } from '@accounted/connect-contract'
 import {
   MAILBOX_READER_DOOR,
   MAX_ATTEMPTS,
@@ -94,7 +95,12 @@ function mailbox(id: string = MAILBOX_A, over: Partial<ReadableMailbox> = {}): R
   }
 }
 
-/** A message whose copy holds `content`, with the size and sha256 Connect would name, linked on Connect's origin. */
+/**
+ * A listed message, and what Connect's copy of it would be: `content`, with
+ * the size and sha256 Connect would name, linked on the copies' origin. The
+ * copy fields travel in the fake listing only to be dropped by the contract;
+ * the reader meets them in a `fetch` answer.
+ */
 function message(id: string, subject: string | null, content = `eml of ${id}`, over: Record<string, unknown> = {}) {
   const bytes = new TextEncoder().encode(content)
   return {
@@ -134,20 +140,49 @@ function json(step: Step): Response {
   return new Response(JSON.stringify(step.body), { status: step.status, headers: { 'Content-Type': 'application/json', ...step.headers } })
 }
 
-/** Connect as the reader sees it: `messages` answers from the script, `acknowledge` records the ids. */
-function fakeConnect(steps: Step[], ackStatus = 200) {
+interface FetchScript {
+  /** Whole answers to the next `fetch` calls, in order; after them, copies of the listed messages. */
+  fetchSteps?: Step[]
+  /** Per id, the failure Connect answers instead of a copy. */
+  fetchFailures?: Record<string, { code: string; retryable: boolean }>
+}
+
+/**
+ * Connect as the reader sees it: `messages` answers from the script, `fetch`
+ * answers a copy of each listed message it names (or the scripted failure),
+ * `acknowledge` records the ids.
+ */
+function fakeConnect(steps: Step[], ackStatus = 200, script: FetchScript = {}) {
   const messages: Array<{ body: Record<string, unknown>; headers: Record<string, string> }> = []
+  const fetches: Array<{ body: Record<string, unknown>; headers: Record<string, string> }> = []
   const acknowledged: string[][] = []
+  const listed = new Map<string, Message>()
   const fetch = vi.fn(async (url: string, init: RequestInit) => {
     const body = JSON.parse(init.body as string) as Record<string, unknown>
     if (url.endsWith('/messages')) {
       messages.push({ body, headers: init.headers as Record<string, string> })
-      return json(steps.shift() ?? page([], 'c-end'))
+      const step = steps.shift() ?? page([], 'c-end')
+      for (const m of (step.body as { messages?: Message[] }).messages ?? []) listed.set(m.id, m)
+      return json(step)
+    }
+    if (url.endsWith('/fetch')) {
+      fetches.push({ body, headers: init.headers as Record<string, string> })
+      const scripted = script.fetchSteps?.shift()
+      if (scripted) return json(scripted)
+      const ids = body.ids as string[]
+      const failures = ids.filter((id) => script.fetchFailures?.[id]).map((id) => ({ id, ...script.fetchFailures![id] }))
+      const copies = ids
+        .filter((id) => !script.fetchFailures?.[id])
+        .map((id) => {
+          const { size, sha256, downloadUrl, downloadExpiresAt } = listed.get(id)!
+          return { id, size, sha256, downloadUrl, downloadExpiresAt }
+        })
+      return json({ status: 200, body: { copies, failures } })
     }
     acknowledged.push(body.ids as string[])
     return json(ackStatus === 200 ? { status: 200, body: { deleted: (body.ids as string[]).length } } : refusal(ackStatus, 'CONNECTOR_UPSTREAM_ERROR'))
   })
-  return { fetch, messages, acknowledged }
+  return { fetch, messages, fetches, acknowledged }
 }
 
 /** The copies behind each message's link; a message missing here downloads as its own content. */
@@ -164,9 +199,9 @@ const fileMail = vi.fn()
 const readEml = vi.fn()
 const accessToken = vi.fn()
 
-function setup(boxes: ReadableMailbox[], steps: Step[], opts: { download?: ReturnType<typeof fakeDownload>; ackStatus?: number } = {}) {
+function setup(boxes: ReadableMailbox[], steps: Step[], opts: { download?: ReturnType<typeof fakeDownload>; ackStatus?: number } & FetchScript = {}) {
   vi.mocked(listReadableMailboxes).mockResolvedValue(boxes)
-  const connect = fakeConnect(steps, opts.ackStatus)
+  const connect = fakeConnect(steps, opts.ackStatus, opts)
   const download = opts.download ?? fakeDownload()
   const go = (over: Partial<MailReaderRun> = {}) =>
     runMailReader(
@@ -272,8 +307,11 @@ describe('a read', () => {
     expect(connect.messages[0].headers['X-Connector-Upstream-Authorization']).toBe('Bearer ya29.first')
     expect(connect.messages[0].headers['X-Connector-Company']).toBe(COMPANY)
 
-    // Only the chosen mail is looked up, downloaded and filed.
+    // Only the chosen mail is looked up, fetched, downloaded and filed: Connect never copies the others.
     expect(handledMessageIds).toHaveBeenCalledWith(expect.anything(), COMPANY, ['m1'])
+    expect(connect.fetches.map((f) => f.body)).toEqual([{ mailbox: MAILBOX_A, provider: 'gmail', ids: ['m1'] }])
+    expect(connect.fetches[0].headers['X-Connector-Upstream-Authorization']).toBe('Bearer ya29.first')
+    expect(connect.fetches[0].headers['X-Connector-Company']).toBe(COMPANY)
     expect(download).toHaveBeenCalledTimes(1)
     expect(download.mock.calls[0][0]).toBe(invoice.downloadUrl)
     expect(readEml).toHaveBeenCalledWith(expect.any(ArrayBuffer), 'm1.eml')
@@ -324,6 +362,7 @@ describe('a read', () => {
     const { download, connect, go } = setup([mailbox()], [page([message('m1', 'Faktura 1'), message('m2', 'Faktura 2')], 'c-2')])
     const summary = await go()
     expect(handledMessageIds).toHaveBeenCalledTimes(1)
+    expect(connect.fetches.map((f) => f.body.ids)).toEqual([['m2']])
     expect(download).toHaveBeenCalledTimes(1)
     expect(download.mock.calls[0][0]).toContain('/mail-copies/m2.eml')
     expect(fileMail.mock.calls.map((c) => c[1].dedupeKey)).toEqual(['m2'])
@@ -429,6 +468,128 @@ describe('download', () => {
   })
 })
 
+describe('fetch', () => {
+  it('fetches the chosen mails only, at most MAIL_FETCH_MAX at a time, and files them in order', async () => {
+    // Room in the Inkorg's minute for the whole page above its reserve.
+    vi.mocked(inboxQuotaLeft).mockResolvedValue({ minute: 60, day: 500 })
+    const invoices = Array.from({ length: PAGE_LIMIT }, (_, i) => message(`i${i}`, `Faktura ${i}`))
+    const chatter = [message('x1', 'Hej'), message('x2', 'Möte imorgon')]
+    const { connect, go } = setup([mailbox()], [page([...invoices.slice(0, 3), ...chatter, ...invoices.slice(3)], 'c-2')])
+    const summary = await go()
+    const asked = connect.fetches.map((f) => f.body.ids as string[])
+    expect(asked.map((ids) => ids.length)).toEqual([MAIL_FETCH_MAX, PAGE_LIMIT - MAIL_FETCH_MAX])
+    expect(asked.flat()).toEqual(invoices.map((m) => m.id))
+    expect(asked.flat()).not.toContain('x1')
+    expect(asked.flat()).not.toContain('x2')
+    expect(fileMail.mock.calls.map((c) => c[1].dedupeKey)).toEqual(invoices.map((m) => m.id))
+    expect(summary).toMatchObject({ chosen: PAGE_LIMIT, filed: PAGE_LIMIT })
+    expect(saveReadPosition).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ cursor: 'c-2' }))
+  })
+
+  it('calls no fetch for an answer with nothing chosen', async () => {
+    const { connect, go } = setup([mailbox()], [page([message('m1', 'Lunch?'), message('m2', 'Nyhetsbrev: fakturamallar')], 'c-2')])
+    await go()
+    expect(connect.fetches).toEqual([])
+    expect(connect.acknowledged).toEqual([['m1', 'm2']])
+    expect(saveReadPosition).toHaveBeenCalled()
+  })
+
+  it('gives up at once on a mail Connect says it cannot copy, and moves the cursor', async () => {
+    const { go } = setup([mailbox()], [page([message('m1', 'Faktura 1'), message('m2', 'Faktura 2')], 'c-2')], {
+      fetchFailures: { m1: { code: 'CONNECTOR_MAIL_MESSAGE_TOO_LARGE', retryable: false } },
+    })
+    const summary = await go()
+    expect(vi.mocked(recordArrival).mock.calls.map((c) => [c[1].sourceRef, c[1].sourceMeta?.not_filed])).toEqual([['m1', 'CONNECTOR_MAIL_MESSAGE_TOO_LARGE']])
+    expect(fileMail.mock.calls.map((c) => c[1].dedupeKey)).toEqual(['m2'])
+    expect(summary).toMatchObject({ givenUp: 1, filed: 1 })
+    expect(saveReadPosition).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ cursor: 'c-2' }))
+  })
+
+  it('leaves the mails Connect did not reach for the next run, without an attempt', async () => {
+    const notFetched = { code: 'CONNECTOR_MAIL_NOT_FETCHED', retryable: true }
+    const { connect, go } = setup([mailbox(MAILBOX_A, { failures: { m2: 1 } })], [page([message('m1', 'Faktura 1'), message('m2', 'Faktura 2'), message('m3', 'Faktura 3')])], {
+      fetchFailures: { m2: notFetched, m3: notFetched },
+    })
+    const summary = await go()
+    expect(fileMail.mock.calls.map((c) => c[1].dedupeKey)).toEqual(['m1'])
+    expect(connect.fetches).toHaveLength(1)
+    expect(saveReadPosition).not.toHaveBeenCalled()
+    expect(recordReadFailure).not.toHaveBeenCalled()
+    expect(waitsRecorded()).toEqual([[MAILBOX_A, { nextReadAt: null, failures: { m2: 1 }, newestFiledAt: '2026-12-15T08:30:00Z', pageFiled: ['m1'] }]])
+    expect(connect.acknowledged).toEqual([['m1', 'm2', 'm3']])
+    expect(summary).toMatchObject({ filed: 1, notFiled: 2 })
+  })
+
+  it('counts a failed fetch as an attempt for each mail it asked for, as a failed download', async () => {
+    const { connect, download, go } = setup([mailbox(MAILBOX_A, { failures: { m1: 1 } })], [page([message('m1', 'Faktura 1'), message('m2', 'Faktura 2')])], {
+      fetchSteps: [refusal(502, 'CONNECTOR_MAIL_PROVIDER_ERROR')],
+    })
+    const summary = await go()
+    expect(download).not.toHaveBeenCalled()
+    expect(fileMail).not.toHaveBeenCalled()
+    expect(connect.fetches).toHaveLength(1)
+    expect(failuresRecorded()).toEqual([
+      [MAILBOX_A, { code: 'CONNECTOR_MAIL_PROVIDER_ERROR', now: NOW, nextReadAt: null, failures: { m1: 2, m2: 1 }, newestFiledAt: null, pageFiled: [], onlyForGrant: undefined }],
+    ])
+    expect(connect.acknowledged).toEqual([['m1', 'm2']])
+    expect(saveReadPosition).not.toHaveBeenCalled()
+    expect(summary).toMatchObject({ filed: 0, notFiled: 2 })
+  })
+
+  it('counts an id Connect answered neither way as an attempt', async () => {
+    const { go } = setup([mailbox()], [page([message('m1', 'Faktura 1')])], { fetchSteps: [{ status: 200, body: { copies: [], failures: [] } }] })
+    await go()
+    expect(failuresRecorded()[0][1]).toMatchObject({ code: READER_CODES.fetchMissing, failures: { m1: 1 } })
+  })
+
+  it('waits out a rate-limited fetch without an attempt, and moves on to the next mailbox', async () => {
+    const { connect, go } = setup([mailbox(MAILBOX_A), mailbox(MAILBOX_B)], [page([message('m1', 'Faktura 1')]), page([message('m2', 'Faktura 2')])], {
+      fetchSteps: [refusal(429, 'CONNECTOR_MAIL_PROVIDER_RATE_LIMITED', { 'Retry-After': '120' })],
+    })
+    await go()
+    expect(failuresRecorded()[0]).toEqual([
+      MAILBOX_A,
+      { code: 'CONNECTOR_MAIL_PROVIDER_RATE_LIMITED', now: NOW, nextReadAt: NOW + 120_000, failures: {}, newestFiledAt: null, pageFiled: [], onlyForGrant: undefined },
+    ])
+    expect(fileMail.mock.calls.map((c) => c[1].dedupeKey)).toEqual(['m2'])
+    expect(connect.acknowledged).toEqual([['m1'], ['m2']])
+  })
+
+  it('refreshes the token once when Connect refuses it on a fetch, and asks again', async () => {
+    accessToken.mockResolvedValueOnce('ya29.first').mockResolvedValueOnce('ya29.fresh')
+    const { connect, go } = setup([mailbox()], [page([message('m1', 'Faktura 1')], 'c-2')], {
+      fetchSteps: [refusal(409, 'CONNECTOR_MAIL_RECONNECT_REQUIRED')],
+    })
+    await go()
+    expect(connect.fetches.map((f) => f.headers['X-Connector-Upstream-Authorization'])).toEqual(['Bearer ya29.first', 'Bearer ya29.fresh'])
+    expect(fileMail).toHaveBeenCalledTimes(1)
+    expect(saveReadPosition).toHaveBeenCalled()
+  })
+
+  it('pauses the mailbox when Connect refuses the fresh token on a fetch too, keeping what was filed', async () => {
+    accessToken.mockResolvedValueOnce('ya29.first').mockResolvedValueOnce('ya29.fresh')
+    const { go } = setup([mailbox()], [page([message('m1', 'Faktura 1')])], {
+      fetchSteps: [refusal(409, 'CONNECTOR_MAIL_RECONNECT_REQUIRED'), refusal(409, 'CONNECTOR_MAIL_RECONNECT_REQUIRED')],
+    })
+    const summary = await go()
+    expect(failuresRecorded()[0][1]).toMatchObject({ code: 'CONNECTOR_MAIL_RECONNECT_REQUIRED', nextReadAt: NOW + READER_PAUSE_MS, onlyForGrant: 'enc-refresh-aaaa' })
+    expect(markNeedsReconsent).not.toHaveBeenCalled()
+    expect(summary.paused).toBe(1)
+  })
+
+  it('stops the run when the family is switched off between the listing and the fetch, recording no error', async () => {
+    const { connect, go } = setup([mailbox(MAILBOX_A), mailbox(MAILBOX_B)], [page([message('m1', 'Faktura 1')]), page([message('m2', 'Faktura 2')])], {
+      fetchSteps: [refusal(503, 'CONNECTOR_UPSTREAM_DISABLED')],
+    })
+    const summary = await go()
+    expect(summary.stopped).toBe('CONNECTOR_UPSTREAM_DISABLED')
+    expect(connect.messages).toHaveLength(1)
+    expect(recordReadFailure).not.toHaveBeenCalled()
+    expect(saveReadPosition).not.toHaveBeenCalled()
+    expect(fileMail).not.toHaveBeenCalled()
+  })
+})
+
 describe('a mail that keeps failing', () => {
   it(`is given up after ${MAX_ATTEMPTS} runs: recorded once as not filed, and the cursor moves past it`, async () => {
     const m1 = message('m1', 'Faktura 1')
@@ -488,11 +649,12 @@ describe('a mail that keeps failing', () => {
 describe('the Inkorg quota', () => {
   it('leaves the day reserve to the other doors: the company waits for tomorrow, as a wait and not an error', async () => {
     vi.mocked(inboxQuotaLeft).mockResolvedValue({ minute: 30, day: 140 })
-    const { download, go } = setup(
+    const { connect, download, go } = setup(
       [mailbox(MAILBOX_A), mailbox(MAILBOX_B)],
       [page([message('m1', 'Faktura 1')]), page([message('m2', 'Faktura 2')])],
     )
     const summary = await go()
+    expect(connect.fetches).toEqual([])
     expect(download).not.toHaveBeenCalled()
     expect(fileMail).not.toHaveBeenCalled()
     expect(recordReadFailure).not.toHaveBeenCalled()
@@ -502,10 +664,11 @@ describe('the Inkorg quota', () => {
     expect(summary).toMatchObject({ waiting: 1, notFiled: 1 })
   })
 
-  it('leaves the minute reserve to the other doors and files only what fits above it', async () => {
+  it('leaves the minute reserve to the other doors, and fetches and files only what fits above it', async () => {
     vi.mocked(inboxQuotaLeft).mockResolvedValue({ minute: 12, day: 500 })
-    const { go } = setup([mailbox()], [page([message('m1', 'Faktura 1'), message('m2', 'Faktura 2'), message('m3', 'Faktura 3')])])
+    const { connect, go } = setup([mailbox()], [page([message('m1', 'Faktura 1'), message('m2', 'Faktura 2'), message('m3', 'Faktura 3')])])
     const summary = await go()
+    expect(connect.fetches.map((f) => f.body.ids)).toEqual([['m1', 'm2']])
     expect(fileMail.mock.calls.map((c) => c[1].dedupeKey)).toEqual(['m1', 'm2'])
     expect(saveReadPosition).not.toHaveBeenCalled()
     expect(waitsRecorded()[0][1]).toMatchObject({ nextReadAt: null })
