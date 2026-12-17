@@ -1714,6 +1714,8 @@ export const ARCHIVE_EXCLUDED_TABLES: Record<string, string> = {
   byra_task_completions: 'who in the byrå team ticked which recurring task done, and when: the firm\'s own work log, as byra_task_rules',
   byra_client_kyc:
     "a byrå team's kundkännedom of the client (risk profile, PEP answer): the firm's own record under the anti-money-laundering act, which it must not show the client (Lag 2017:630 4 kap. 9 §), not the company's räkenskapsinformation",
+  byra_client_register_checks:
+    "what Bolagsverket's registers said when a byrå team read them for its kundkännedom of the client: the firm's own documentation of its search, as byra_client_kyc",
   company_inbound_domains: 'inbound-mail infrastructure',
   company_inboxes: 'inbound-mail infrastructure',
   company_sending_domains: 'outbound-mail infrastructure (sender domain verification state)',

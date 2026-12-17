@@ -71,7 +71,7 @@ describe('ticBudgetCaps', () => {
     expect({ total, onboardingReserve, purpose }).toEqual({
       total: 3000,
       onboardingReserve: 500,
-      purpose: { onboarding_lookup: null, refresh: 1000, mcp_lookup: 700, profile: 200, group_tree: 400, other: 200 },
+      purpose: { onboarding_lookup: null, refresh: 1000, mcp_lookup: 700, profile: 100, group_tree: 400, kyc: 200, other: 100 },
     })
   })
 

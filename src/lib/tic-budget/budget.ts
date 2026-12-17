@@ -36,6 +36,7 @@ export const TIC_CALL_PURPOSES = [
   'mcp_lookup',
   'profile',
   'group_tree',
+  'kyc',
   'other',
 ] as const
 
@@ -74,10 +75,12 @@ const PRIORITY_PURPOSES: ReadonlySet<TicCallPurpose> = new Set(['onboarding_look
 const DEFAULT_PURPOSE_CAPS: Record<Exclude<TicCallPurpose, 'onboarding_lookup'>, number> = {
   refresh: 1000,
   mcp_lookup: 700,
-  profile: 200,
+  profile: 100,
   // The group map's ownership trees: one call per tree, kept 30 days (lib/commitments/ownership-tree.ts).
   group_tree: 400,
-  other: 200,
+  // A byrå's register check of a client for its kundkännedom: four calls per check (lib/clients/register-check.ts).
+  kyc: 200,
+  other: 100,
 }
 
 export interface TicBudgetCaps {
