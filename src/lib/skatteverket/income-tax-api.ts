@@ -38,6 +38,22 @@ export const INCOME_TAX_API_BASE_URL_ENV = 'SKATTEVERKET_INKOMSTDEKLARATION_API_
  */
 export const INCOME_TAX_SCOPE = 'inkforetag'
 
+/** The test service's host (Tjänstebeskrivning Inkomstdeklaration 2-4 v1.04 avsnitt 5.1). */
+const TEST_HOST = 'api.test.skatteverket.se'
+
+/**
+ * Which of Skatteverket's services the configured base URL names. An upload
+ * is recorded under it, and the page and the status check read only the
+ * uploads of the service they ask: an underlag in the test service is in no
+ * company's real eget utrymme. The API's own base URL decides, not the moms
+ * API's. A base URL that is no URL reads as production: the transport refuses
+ * it (requireHttpsUrl) before anything is sent.
+ */
+export function incomeTaxApiEnvironment(): 'test' | 'production' {
+  const url = incomeTaxApiBaseUrl()
+  return url !== null && URL.canParse(url) && new URL(url).host === TEST_HOST ? 'test' : 'production'
+}
+
 /** The configured base URL without a trailing slash, or null when the API is off. */
 export function incomeTaxApiBaseUrl(): string | null {
   const raw = process.env.SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL?.trim()

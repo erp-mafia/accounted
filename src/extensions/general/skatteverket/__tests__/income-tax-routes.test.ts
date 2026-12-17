@@ -118,7 +118,7 @@ describe('GET /income-tax/status', () => {
     // The year's answer is kept for the page, and the filed return ticks off the year's deadline.
     expect(settingsSet).toHaveBeenCalledWith(
       `income_tax_status_${FISCAL_PERIOD_ID}`,
-      JSON.stringify({ raTom: '2025-12-31', form: 'INK2', current: rows[0], checkedAt: body.data.checkedAt }),
+      JSON.stringify({ raTom: '2025-12-31', form: 'INK2', current: rows[0], checkedAt: body.data.checkedAt, environment: 'test' }),
     )
     expect(completeMock).toHaveBeenCalledWith(
       expect.anything(),
@@ -243,7 +243,7 @@ describe('GET /income-tax/overview', () => {
   }
 
   it('answers the year and the last status kept, without calling Skatteverket', async () => {
-    settingsGet.mockResolvedValue(JSON.stringify(STORED))
+    settingsGet.mockResolvedValue(JSON.stringify({ ...STORED, environment: 'test' }))
 
     const res = await overview(`?fiscal_period_id=${FISCAL_PERIOD_ID}`)
 
@@ -261,13 +261,17 @@ describe('GET /income-tax/overview', () => {
     expect(statusesMock).not.toHaveBeenCalled()
   })
 
-  it('answers stored null when nothing was kept, or what was kept is for another year end', async () => {
+  it("answers stored null when nothing was kept, or what was kept is for another year end or from Skatteverket's other service", async () => {
     const none = await overview(`?fiscal_period_id=${FISCAL_PERIOD_ID}`)
     await expect(none.json()).resolves.toMatchObject({ data: { stored: null } })
 
-    settingsGet.mockResolvedValue(JSON.stringify({ ...STORED, raTom: '2025-06-30' }))
+    settingsGet.mockResolvedValue(JSON.stringify({ ...STORED, environment: 'test', raTom: '2025-06-30' }))
     const redated = await overview(`?fiscal_period_id=${FISCAL_PERIOD_ID}`)
     await expect(redated.json()).resolves.toMatchObject({ data: { stored: null } })
+
+    settingsGet.mockResolvedValue(JSON.stringify({ ...STORED, environment: 'production' }))
+    const otherService = await overview(`?fiscal_period_id=${FISCAL_PERIOD_ID}`)
+    await expect(otherService.json()).resolves.toMatchObject({ data: { stored: null } })
   })
 
   it('404 while the API is off, which is how the page knows to show nothing', async () => {

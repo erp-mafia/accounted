@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { resetCompanyFeatureSnapshot, setCompanyFeatureRows } from '@/lib/company-features/rollout'
-import { incomeTaxApiAvailable, incomeTaxApiBaseUrl } from '../income-tax-api'
+import { incomeTaxApiAvailable, incomeTaxApiBaseUrl, incomeTaxApiEnvironment } from '../income-tax-api'
 
 const BASE = 'https://api.test.skatteverket.se/foretag/inkomstdeklaration/v1'
 
@@ -37,6 +37,21 @@ describe('incomeTaxApiBaseUrl', () => {
   it('answers the URL without a trailing slash', () => {
     vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', ` ${BASE}/ `)
     expect(incomeTaxApiBaseUrl()).toBe(BASE)
+  })
+})
+
+describe('incomeTaxApiEnvironment', () => {
+  it("tells Skatteverket's test service from the real one by the base URL's host", () => {
+    expect(incomeTaxApiEnvironment()).toBe('test')
+    vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', 'https://api.skatteverket.se/foretag/inkomstdeklaration/v1')
+    expect(incomeTaxApiEnvironment()).toBe('production')
+  })
+
+  it('reads a base URL that is unset or no URL as production: nothing is sent to it either way', () => {
+    vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', '')
+    expect(incomeTaxApiEnvironment()).toBe('production')
+    vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', 'not a url')
+    expect(incomeTaxApiEnvironment()).toBe('production')
   })
 })
 

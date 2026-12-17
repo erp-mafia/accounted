@@ -3,8 +3,16 @@
  * attempt writes for each of Skatteverket's answers, and the reads the INK2
  * page makes, before and after the table reaches the database.
  */
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { latestIncomeTaxSubmissions, recordIncomeTaxSubmission } from '../lib/income-tax-submissions'
+
+beforeEach(() => {
+  vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', 'https://api.skatteverket.se/foretag/inkomstdeklaration/v1')
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
 
 const BASE_ROW = {
   companyId: 'company-1',
@@ -116,6 +124,8 @@ describe('latestIncomeTaxSubmissions', () => {
     expect(eq).toHaveBeenCalledWith('company_id', 'company-1')
     expect(eq).toHaveBeenCalledWith('fiscal_period_id', 'fp-1')
     expect(eq).toHaveBeenCalledWith('outcome', 'saved')
+    // Both reads leave out what was sent to Skatteverket's test service.
+    expect(eq.mock.calls.filter(([column, value]) => column === 'environment' && value === 'production')).toHaveLength(2)
   })
 
   it('answers none before the table reaches the database, and throws on any other failure', async () => {
