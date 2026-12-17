@@ -8,6 +8,13 @@ export const SIE_REQUEST_LIMITS = {
   durationMs: 240_000,
 } as const
 
+/**
+ * The optional source chart of accounts read in /sie-data (VAT codes per
+ * account) has its own response quota, outside the exports' bytes: a chart is
+ * a few MB at most, and over this it is skipped like any failed chart read.
+ */
+export const SIE_CHART_LIMITS = { response: 16 * 1024 * 1024, total: 16 * 1024 * 1024 } as const
+
 /** An explicit refusal: never report an oversized or partial selection as a complete export. */
 export class SieRequestLimitError extends Error {
   constructor(readonly field: 'years' | 'bytes' | 'duration', readonly limit: number) {
