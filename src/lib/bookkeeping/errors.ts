@@ -1430,6 +1430,9 @@ export type BookkeepingOperation =
   // The register that names a verifikat, and whether its own correction flow
   // can act (lib/core/bookkeeping/own-correction-flow.ts).
   | 'load_correction_register'
+  // The bank rows a verifikat books and their accounts, before its rättelse
+  // (lib/core/bookkeeping/correction-bank-leg.ts).
+  | 'load_correction_bank_rows'
   | 'replace_opening_balance'
   | 'create_corrected_entry'
   | 'create_corrected_lines'

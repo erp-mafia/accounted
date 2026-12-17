@@ -64,9 +64,9 @@ vi.mock('@/lib/skatteverket/skattekonto-draft-release', () => ({
  * The draft the route reads before committing, as every query answers it:
  * one thenable chain whose terminal call resolves to `result`.
  */
-function clientWithDraft(draft: unknown) {
+function clientWithDraft(draft: unknown, error: unknown = null) {
   const chain: Record<string, unknown> = {}
-  const result = { data: draft, error: null }
+  const result = { data: draft, error }
   for (const method of ['select', 'eq', 'in', 'or', 'gte', 'lte', 'not', 'order', 'limit']) {
     chain[method] = () => chain
   }
@@ -354,6 +354,23 @@ describe('POST /api/bookkeeping/journal-entries/[id]/commit', () => {
       expect(status).toBe(409)
       expect(body.error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
       expect(body.error.details.warnings.map((w) => w.code)).toEqual(['INPUT_VAT_ABOVE_RATE'])
+      expect(mockCommitEntry).not.toHaveBeenCalled()
+    })
+
+    it('posts nothing when the draft could not be read: its warnings were never asked', async () => {
+      mockCreateClient.mockResolvedValue(
+        clientWithDraft(null, { code: '57014', message: 'canceling statement due to statement timeout' }),
+      )
+      mockCommitEntry.mockResolvedValue(makeJournalEntry({ id: ENTRY_1, status: 'posted' }))
+
+      const response = await POST(
+        createMockRequest(`/api/bookkeeping/journal-entries/${ENTRY_1}/commit`, { method: 'POST' }),
+        createMockRouteParams({ id: ENTRY_1 }),
+      )
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+      expect(status).toBe(500)
+      expect(body.error.code).toBe('BOOKKEEPING_DATABASE_ERROR')
       expect(mockCommitEntry).not.toHaveBeenCalled()
     })
 

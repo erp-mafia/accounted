@@ -51,6 +51,7 @@ import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
 import { sellerVatIsCost } from '@/lib/bookkeeping/vat-registration'
 import { supplierInvoiceStornoBusinessEvent } from '@/lib/bookkeeping/supplier-invoice-business-events'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { readOrphanOutcome } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { postingPort } from '@/lib/posting/port'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { readDuplicateNumberHolder } from '@/lib/supplier-invoices/duplicate-lookup'
@@ -1260,7 +1261,10 @@ export async function createSupplierInvoice(
       entryId = journalEntry.id
     } catch (err) {
       const undone = await undoFailedRegistration(ctx, invoiceId, registrationDate, 'registration_journal_entry')
-      if (!undone) {
+      if (documentId && copyUnderlag && (undone === 'unread' || undone === 'standing')) {
+        await copyUnderlagForKeptInvoice(ctx, documentId, invoiceId)
+      }
+      if (undone === 'unread') {
         log.error('registration failed and could not be undone; the invoice is kept', err as Error, { invoiceId })
         return { ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: invoiceId } }
       }
@@ -1286,7 +1290,7 @@ export async function createSupplierInvoice(
         invoiceId,
         journalEntryId: entryId,
       })
-      await undoFailedRegistration(ctx, invoiceId, registrationDate, 'registration_journal_entry_link', entryId)
+      await undoFailedRegistration(ctx, invoiceId, registrationDate, 'registration_journal_entry_link', { knownEntryId: entryId })
       return { ok: false, code: 'SI_CREATE_FAILED', details: { step: 'registration_journal_entry_link' } }
     }
     registrationJournalEntryId = entryId
@@ -1680,6 +1684,28 @@ async function duplicateOrInsertFailure(
   }
 }
 
+/**
+ * The own copy of a released underlag for an invoice that undoFailedRegistration
+ * kept. The original stays on the credited verifikat, so without the copy
+ * neither Bokför nor the nightly sweep has a document to put on the new one.
+ * Best effort: the registration has failed already, and the answer is about that.
+ */
+export async function copyUnderlagForKeptInvoice(
+  ctx: CreateSupplierInvoiceContext,
+  sourceDocumentId: string,
+  supplierInvoiceId: string,
+): Promise<void> {
+  try {
+    await copyReleasedUnderlag(ctx.supabase, ctx.companyId, ctx.userId, { sourceDocumentId, supplierInvoiceId, journalEntryId: null })
+  } catch (err) {
+    ctx.log.warn('kept supplier invoice got no copy of its released underlag', {
+      documentId: sourceDocumentId,
+      invoiceId: supplierInvoiceId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+  }
+}
+
 /** Remove an invoice that never reached the books (no verifikat exists). */
 async function hardDeleteSupplierInvoice(
   supabase: SupabaseClient,
@@ -1709,19 +1735,25 @@ async function hardDeleteSupplierInvoice(
  * was booked and the row is removed. The earlier copies guessed in opposite
  * directions: one always deleted (orphaning a posted verifikat), the other
  * always soft-marked without a storno (leaving a live verifikat behind a
- * `reversed` invoice). False when the books could not be asked: the invoice is
- * kept as it was written, and the caller says so.
+ * `reversed` invoice). The answer says what became of the invoice: 'unread'
+ * when the books could not be asked, so it is kept as it was written and the
+ * caller says so, and 'standing' when the storno failed, or the invoice could
+ * not be marked after it, so it is kept for whoever reconciles the two.
  */
-async function undoFailedRegistration(
+export async function undoFailedRegistration(
   ctx: CreateSupplierInvoiceContext,
   invoiceId: string,
   /** The registration verifikat's own date: the storno is dated on it. */
   registrationDate: string,
   reason: string,
-  knownEntryId?: string,
-): Promise<boolean> {
+  options: {
+    knownEntryId?: string
+    /** How the caller takes the unbooked invoice out again, when more than its row is undone. */
+    remove?: () => Promise<void>
+  } = {},
+): Promise<'removed' | 'reversed' | 'standing' | 'unread'> {
   const { supabase, companyId, userId, log } = ctx
-  let entryId = knownEntryId ?? null
+  let entryId = options.knownEntryId ?? null
   if (!entryId) {
     const { data: posted, error: postedError } = await supabase
       .from('journal_entries')
@@ -1741,14 +1773,15 @@ async function undoFailedRegistration(
         invoiceId,
         rollbackReason: reason,
       })
-      return false
+      return 'unread'
     }
     entryId = (posted?.id as string | undefined) ?? null
   }
 
   if (!entryId) {
-    await hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, reason)
-    return true
+    if (options.remove) await options.remove()
+    else await hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, reason)
+    return 'removed'
   }
 
   try {
@@ -1764,19 +1797,24 @@ async function undoFailedRegistration(
       role: 'reversal',
     })
   } catch (err) {
-    // The verifikat is still live. Marking the invoice `reversed` now would
-    // hide a booked registration behind a retired invoice, so the invoice
-    // stays as it is and points at its verifikat for whoever reconciles it.
-    log.error('storno of the registration entry failed, manual reconciliation required', err as Error, {
-      invoiceId,
-      journalEntryId: entryId,
-    })
-    await supabase
-      .from('supplier_invoices')
-      .update({ registration_journal_entry_id: entryId })
-      .eq('id', invoiceId)
-      .eq('company_id', companyId)
-    return true
+    // The storno can land and its answer be lost: then the verifikat is
+    // reversed, and the invoice is retired below as after any storno.
+    if ((await readOrphanOutcome(supabase, companyId, entryId)) === 'stands') {
+      // The verifikat is still live. Marking the invoice `reversed` now would
+      // hide a booked registration behind a retired invoice, so the invoice
+      // stays as it is and points at its verifikat for whoever reconciles it.
+      log.error('storno of the registration entry failed, manual reconciliation required', err as Error, {
+        invoiceId,
+        journalEntryId: entryId,
+      })
+      await supabase
+        .from('supplier_invoices')
+        .update({ registration_journal_entry_id: entryId })
+        .eq('id', invoiceId)
+        .eq('company_id', companyId)
+      return 'standing'
+    }
+    log.warn('storno of the registration entry landed although it threw', { invoiceId, journalEntryId: entryId })
   }
   const { error } = await supabase
     .from('supplier_invoices')
@@ -1788,8 +1826,8 @@ async function undoFailedRegistration(
       invoiceId,
       rollbackReason: reason,
     })
-  } else {
-    log.warn('supplier invoice rolled back (status=reversed)', { invoiceId, rollbackReason: reason })
+    return 'standing'
   }
-  return true
+  log.warn('supplier invoice rolled back (status=reversed)', { invoiceId, rollbackReason: reason })
+  return 'reversed'
 }
