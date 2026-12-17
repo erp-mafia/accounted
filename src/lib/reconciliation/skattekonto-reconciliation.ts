@@ -204,6 +204,11 @@ export interface SkattekontoPlannedHold {
   /** The earliest and latest date among the rows and the verifikat. */
   from_date: string
   to_date: string
+  /**
+   * Other open verifikat of the same amount, in date order, that the rows
+   * could belong to just as well: the link is not proposed, a person picks.
+   */
+  rivals?: SkattekontoCoveringEntry[]
 }
 
 /**
@@ -551,7 +556,8 @@ function proposalFrom(
  * holds it and, for a group, every row of it (external_ids), so linking the
  * proposal links the group as one exact N:1 pair. The counts move with the
  * rows whether they are in the window or not; the bridge counts both buckets
- * on one line and no total changes.
+ * on one line and no total changes. A link with rivals is not passed in: its
+ * rows stay in unmatched_external, marked covered_by_ledger.
  */
 function proposeLedgerPlan(input: {
   planned: PlannedLedgerLink[]
@@ -595,6 +601,19 @@ function proposeLedgerPlan(input: {
   items.proposed = [...items.proposed, ...moved]
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
     .slice(0, MAX_ITEMS_PER_BUCKET)
+}
+
+/** An open verifikat as the cover and the plan list it. */
+function toCoveringEntry({ head, amount }: { head: EntryHead; amount: number }): SkattekontoCoveringEntry {
+  return {
+    journal_entry_id: head.id,
+    voucher_number: head.voucher_number,
+    voucher_series: head.voucher_series,
+    entry_date: head.entry_date,
+    description: head.description ?? '',
+    status: head.status,
+    open_amount: amount,
+  }
 }
 
 /** Holder ids listed per verifikat (held_by_uncounted_rows); the count and amount cover all of them. */
@@ -1262,29 +1281,30 @@ export async function getSkattekontoReconciliationStatus(
     })
     const openById = new Map(openEntries.map((e) => [e.head.id, e]))
     proposeLedgerPlan({
-      planned,
+      planned: planned.filter((link) => !link.rival_entry_ids),
       heads: new Map(openEntries.map((e) => [e.head.id, e.head])),
       items,
       counts,
       account,
     })
+    const unproposedIds = new Set(planned.flatMap((link) => (link.rival_entry_ids ? link.event_ids : [])))
+    for (const item of items.unmatched_external) {
+      if (unproposedIds.has(item.item_id)) item.covered_by_ledger = true
+    }
     for (const link of planned) {
       const open = openById.get(link.journal_entry_id)
       if (!open) continue
+      const rivals = (link.rival_entry_ids ?? []).flatMap((id) => {
+        const rival = openById.get(id)
+        return rival ? [toCoveringEntry(rival)] : []
+      })
       const hold: SkattekontoPlannedHold = {
-        entry: {
-          journal_entry_id: open.head.id,
-          voucher_number: open.head.voucher_number,
-          voucher_series: open.head.voucher_series,
-          entry_date: open.head.entry_date,
-          description: open.head.description ?? '',
-          status: open.head.status,
-          open_amount: open.amount,
-        },
+        entry: toCoveringEntry(open),
         event_ids: link.event_ids,
         total: link.total,
         from_date: link.from_date,
         to_date: link.to_date,
+        ...(rivals.length > 0 ? { rivals } : {}),
       }
       for (const id of link.event_ids) plannedHolds.set(id, hold)
     }
@@ -1314,15 +1334,7 @@ export async function getSkattekontoReconciliationStatus(
       event_ids: coveredEvents.map((e) => e.id),
       event_count: coveredEvents.length,
       event_total: coveredEvents.reduce((sum, e) => roundOre(sum + e.amount), 0),
-      entries: coveringEntries.map(({ head, amount }) => ({
-        journal_entry_id: head.id,
-        voucher_number: head.voucher_number,
-        voucher_series: head.voucher_series,
-        entry_date: head.entry_date,
-        description: head.description ?? '',
-        status: head.status,
-        open_amount: amount,
-      })),
+      entries: coveringEntries.map(toCoveringEntry),
       entry_total: coveringEntries.reduce((sum, e) => roundOre(sum + e.amount), 0),
     }
     const coveredIds = new Set(cover.event_ids)

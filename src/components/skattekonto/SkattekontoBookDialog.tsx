@@ -553,7 +553,8 @@ export default function SkattekontoBookDialog({
           <p className="leading-6">
             {cover
               ? cover.kind === 'planned_link'
-                ? t('cover_body_planned', {
+                ? t(cover.entry_count > 1 ? 'cover_body_planned_choice' : 'cover_body_planned', {
+                    candidates: cover.entry_count,
                     others: cover.event_count - 1,
                     total: formatCurrency(cover.event_total),
                     skattekonto: skattekontoAccount,
