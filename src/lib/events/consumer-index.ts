@@ -60,7 +60,7 @@ const INDEX: Partial<Record<CoreEventType, readonly string[]>> = {
   'invoice.uncredited': ['event-log'],
   'journal_entry.committed': ['event-log', 'webhooks'],
   'journal_entry.corrected': ['unlearn-on-reversal', 'tax-account-row-follows-correction', 'event-log', 'webhooks'],
-  'journal_entry.reversed': ['unlearn-on-reversal', 'accrual-origin-reversal', 'event-log', 'webhooks'],
+  'journal_entry.reversed': ['unlearn-on-reversal', 'tax-account-row-follows-correction', 'accrual-origin-reversal', 'event-log', 'webhooks'],
   'mcp.next_hint_followed': ['event-log'],
   'mcp.resource_read': ['event-log'],
   'mcp.skill_loaded': ['event-log'],

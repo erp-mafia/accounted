@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
+import { RULE_LINK_BASES, isRuleLinkBasis } from '@/lib/links/link-basis'
+import { linkBasisColumnsFor, type LinkBasisInput } from '@/lib/links/stamp'
 import { roundOre } from '@/lib/money'
 import { formatCurrency } from '@/lib/utils'
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from './skattekonto-account'
@@ -401,7 +403,11 @@ export interface SkattekontoLinkOptions {
   allowRemainder?: boolean
   /** The company's skattekonto account when the caller resolved it; read here otherwise. */
   account?: SkattekontoLedgerAccount
+  /** Why the row is linked (skattekonto_transactions.link_basis): a person's choice when left out. */
+  linkBasis?: LinkBasisInput
 }
+
+const CHOSEN_BY_A_PERSON: LinkBasisInput = { basis: 'user_confirmed' }
 
 /** Swedish, shown as is: a failed read of the rows already on a verifikat. */
 export const LINKED_ROWS_READ_FAILED =
@@ -543,13 +549,22 @@ export async function linkSkattekontoRow(
     throw new SkattekontoLinkError(PARTIAL_NEEDS_POSTED, 'INVALID_CANDIDATE')
   }
 
-  const { data: updated, error: updateError } = await supabase
+  const linkBasis = options.linkBasis ?? CHOSEN_BY_A_PERSON
+  let write = supabase
     .from('skattekonto_transactions')
-    .update({ journal_entry_id: journalEntryId, suggested_journal_entry_id: null, suggested_at: null })
+    .update({
+      journal_entry_id: journalEntryId,
+      suggested_journal_entry_id: null,
+      suggested_at: null,
+      ...linkBasisColumnsFor(linkBasis),
+    })
     .eq('id', transactionId)
     .eq('company_id', companyId)
     .is('journal_entry_id', null)
-    .select('id')
+  // A rule never puts back a link someone took off, also one taken off after
+  // the rule read the row.
+  if (isRuleLinkBasis(linkBasis.basis)) write = write.is('link_removed_at', null)
+  const { data: updated, error: updateError } = await write.select('id')
   if (updateError) {
     throw new SkattekontoLinkError(`Kunde inte koppla: ${updateError.message}`, 'LINK_RACE')
   }
@@ -567,8 +582,9 @@ export async function linkSkattekontoRow(
 
 /**
  * Remove the link. The verifikat is untouched (BFL: nothing is deleted or
- * edited in the ledger); only the row's pointer is cleared. Proposals are
- * recomputed on the next sync.
+ * edited in the ledger); only the row's pointer is cleared. The next sync
+ * proposes a verifikat again but never links the row by itself: the database
+ * notes on the row that a link was taken off (link_removed_at).
  */
 export async function unlinkSkattekontoRow(
   supabase: SupabaseClient,
@@ -597,6 +613,31 @@ export async function unlinkSkattekontoRow(
     throw new SkattekontoLinkError(`Kunde inte koppla bort: ${updateError.message}`, 'LINK_RACE')
   }
   return { skattekonto_transaction_id: transactionId, previous_journal_entry_id: row.journal_entry_id }
+}
+
+/**
+ * Let go of the links a rule made (the sync's own, skattekonto-exact-links.ts)
+ * to verifikat that have been reversed: the rows are open work again. A link a
+ * person made is left to a person. The reconciliation flags it, and Koppla
+ * bort also undoes the settlement it may carry
+ * (lib/reconciliation/skattekonto-split.ts). Clearing the basis in the same
+ * write says that nobody took the link off, so the row is not marked and may
+ * be linked by the rule again (trigger skattekonto_transactions_link_ends).
+ * Written by verifikat, so a row a correction moved meanwhile stays. Throws on
+ * a failed write.
+ */
+export async function releaseRuleLinks(
+  supabase: SupabaseClient,
+  companyId: string,
+  reversedEntryIds: string[],
+): Promise<void> {
+  const { error } = await supabase
+    .from('skattekonto_transactions')
+    .update({ journal_entry_id: null, link_basis: null, link_evidence: null })
+    .eq('company_id', companyId)
+    .in('link_basis', [...RULE_LINK_BASES])
+    .in('journal_entry_id', reversedEntryIds)
+  if (error) throw dbError(error, 'Kunde inte släppa kopplingen till det makulerade verifikatet')
 }
 
 /**
@@ -777,7 +818,12 @@ export async function linkSkattekontoRows(
 
   const { data: updated, error: updateError } = await supabase
     .from('skattekonto_transactions')
-    .update({ journal_entry_id: journalEntryId, suggested_journal_entry_id: null, suggested_at: null })
+    .update({
+      journal_entry_id: journalEntryId,
+      suggested_journal_entry_id: null,
+      suggested_at: null,
+      ...linkBasisColumnsFor(options.linkBasis ?? CHOSEN_BY_A_PERSON),
+    })
     .eq('company_id', companyId)
     .in('id', ids)
     .is('journal_entry_id', null)

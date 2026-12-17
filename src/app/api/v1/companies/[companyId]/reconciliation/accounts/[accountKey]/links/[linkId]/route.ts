@@ -32,7 +32,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/reconciliation/accounts/:accountKey/links/:linkId',
   summary: 'Remove a link between an outside row and a verifikat.',
   description:
-    'Clears the link on one outside row (bank transaction or skattekonto row). The verifikat is never edited or deleted (BFL); only the row\'s pointer is cleared, so the pair returns to the open buckets and proposals are recomputed on the next sync. Allowed in locked periods. ?dry_run=true reports what would be unlinked.',
+    'Clears the link on one outside row (bank transaction or skattekonto row). The verifikat is never edited or deleted (BFL); only the row\'s pointer is cleared, so the pair returns to the open buckets and proposals are recomputed on the next sync. A skattekonto row whose link was removed is never linked by the sync again, only proposed. Allowed in locked periods. ?dry_run=true reports what would be unlinked.',
   useWhen:
     'A link was wrong (a bulk proposal apply that paired the wrong verifikat, a manual mistake).',
   doNotUseFor:

@@ -10,7 +10,7 @@ import { insertPostedJournalEntry, insertTransaction, seedCompany } from './fixt
  * 20261016160200_validate_link_basis_checks and
  * 20261016180100_resolve_link_basis.
  *
- * Six link tables gain nullable link_basis / link_evidence. The CHECKs hold
+ * Every link table has nullable link_basis / link_evidence. The CHECKs hold
  * the vocabulary of src/lib/links/link-basis.ts and are validated; rows
  * written without a basis stay NULL. On transactions the basis describes the
  * current verifikat link only: it is cleared when journal_entry_id changes
@@ -31,6 +31,7 @@ const LINK_TABLES = [
   'supplier_invoice_payments',
   'document_attachments',
   'account_reconciliation_settlements',
+  'skattekonto_transactions',
 ]
 
 type Owner = Awaited<ReturnType<typeof seedCompany>>

@@ -119,6 +119,8 @@ describe('linkSkattekontoRow', () => {
       journal_entry_id: ENTRY,
       suggested_journal_entry_id: null,
       suggested_at: null,
+      link_basis: 'user_confirmed',
+      link_evidence: null,
     })
     expect(findCalls('skattekonto_transactions', 'is')).toContainEqual(['journal_entry_id', null])
   })
@@ -172,6 +174,20 @@ describe('linkSkattekontoRow', () => {
     enqueue({ data: [{ id: ROW }] })
     const result = await linkSkattekontoRow(supabase as never, COMPANY, ROW, ENTRY)
     expect(result).toEqual({ skattekonto_transaction_id: ROW, journal_entry_id: ENTRY, via: 'lines', remainder: 0 })
+  })
+
+  it("a rule never puts back a link someone took off, a person's choice may", async () => {
+    const linkAs = async (linkBasis?: { basis: 'rule_amount_date' }) => {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: row() })
+      enqueue({ data: entry([{ account_number: '1630', debit_amount: 5000, credit_amount: 0 }]) })
+      enqueue({ data: null })
+      enqueue({ data: [{ id: ROW }] })
+      await linkSkattekontoRow(supabase as never, COMPANY, ROW, ENTRY, { account: '1630', linkBasis })
+      return findCalls('skattekonto_transactions', 'is')
+    }
+    expect(await linkAs({ basis: 'rule_amount_date' })).toEqual([['journal_entry_id', null], ['link_removed_at', null]])
+    expect(await linkAs()).toEqual([['journal_entry_id', null]])
   })
 
   it('reports a lost race when the guarded update touches no row', async () => {
@@ -536,7 +552,13 @@ describe('linking with a remainder (a summarised verifikat, crm#1043)', () => {
     const updates = findCalls('skattekonto_transactions', 'update')
     expect(updates).toHaveLength(1)
     // The link is the FK on the rows and nothing else: no ledger table is written.
-    expect(updates[0][0]).toEqual({ journal_entry_id: ENTRY, suggested_journal_entry_id: null, suggested_at: null })
+    expect(updates[0][0]).toEqual({
+      journal_entry_id: ENTRY,
+      suggested_journal_entry_id: null,
+      suggested_at: null,
+      link_basis: 'user_confirmed',
+      link_evidence: null,
+    })
     expect(findCalls('journal_entries', 'update')).toEqual([])
     expect(findCalls('journal_entry_lines', 'update')).toEqual([])
   })

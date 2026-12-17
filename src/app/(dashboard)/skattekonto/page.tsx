@@ -1530,6 +1530,10 @@ function SkattekontoRow({
               </span>
             )
           )}
+          {/* Nobody clicked this link: the sync made it from an exact match. */}
+          {isBooked && row.link_basis === 'rule_amount_date' && (
+            <span className="text-xs text-muted-foreground">{t('linked_automatically')}</span>
+          )}
         </span>
       </td>
       <td

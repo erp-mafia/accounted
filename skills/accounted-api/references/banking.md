@@ -3081,7 +3081,7 @@ Example response `200`:
 **Remove a link between an outside row and a verifikat.**
 `scope:reconciliation:write · risk:low · idempotent · dry-run · reversible`
 
-Clears the link on one outside row (bank transaction or skattekonto row). The verifikat is never edited or deleted (BFL); only the row's pointer is cleared, so the pair returns to the open buckets and proposals are recomputed on the next sync. Allowed in locked periods. ?dry_run=true reports what would be unlinked.
+Clears the link on one outside row (bank transaction or skattekonto row). The verifikat is never edited or deleted (BFL); only the row's pointer is cleared, so the pair returns to the open buckets and proposals are recomputed on the next sync. A skattekonto row whose link was removed is never linked by the sync again, only proposed. Allowed in locked periods. ?dry_run=true reports what would be unlinked.
 
 **Use when:** A link was wrong (a bulk proposal apply that paired the wrong verifikat, a manual mistake).
 **Do not use for:** Undoing a booking: a residual or categorization booking is reversed through the journal-entry reverse endpoint, not by unlinking.
