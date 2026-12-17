@@ -379,7 +379,7 @@ import {
   buildMigrateRequests,
   mergeMigrationResults,
 } from '@/extensions/general/arcim-migration/lib/migrate-plan'
-import { canSkipMappingStep } from '@/extensions/general/arcim-migration/lib/mapping-step'
+import { canSkipMappingStep, registrationDuringMigration } from '@/extensions/general/arcim-migration/lib/mapping-step'
 import AccountMappingStep from '@/components/import/AccountMappingStep'
 import ProviderMigrationProgress from './ProviderMigrationProgress'
 import ProviderMigrationIssues from './ProviderMigrationIssues'
@@ -3911,9 +3911,7 @@ export default function ArcimMigrationWorkspace({
   // SIE data state (held between mapping and execution steps)
   const [fetchedSieData, setSieData] = useState<SIEData | null>(null)
   const { settings: companySettings } = useCompanySettings()
-  // The run stores a VAT number the source system states and registers the
-  // company with it (migration-orchestrator), so the setting is not the answer yet.
-  const vatRegistered = preview?.companyInfo?.vat_number ? undefined : companySettings?.vat_registered
+  const vatRegistered = registrationDuringMigration(preview?.companyInfo, companySettings?.vat_registered)
   const sieData = useMemo(
     () => fetchedSieData && { ...fetchedSieData, mappings: vatReviewForRegistration(fetchedSieData.mappings, vatRegistered) },
     [fetchedSieData, vatRegistered],
@@ -4819,7 +4817,7 @@ export default function ArcimMigrationWorkspace({
   const handleConfirmAllVatTreatments = useCallback(() => {
     setSieData(prev => prev ? {
       ...prev,
-      mappings: applyVatTreatmentReviewAll(vatReviewForRegistration(prev.mappings, vatRegistered)),
+      mappings: applyVatTreatmentReviewAll(prev.mappings, vatRegistered),
     } : null)
   }, [vatRegistered])
 

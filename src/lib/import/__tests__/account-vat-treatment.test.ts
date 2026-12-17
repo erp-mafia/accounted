@@ -718,7 +718,7 @@ describe('vatReviewForRegistration', () => {
 
   it('asks a company outside the VAT register only about the momskoder its registration does not settle', () => {
     const rows = vatReviewForRegistration(chart(), false)
-    expect(awaiting(rows)).toEqual(['4535', '5420'])
+    expect(awaiting(rows)).toEqual(['3004', '4535', '5420'])
     expect(rows[1]).toMatchObject({
       defaultVatTreatment: null,
       vatTreatmentSuggested: false,
@@ -728,8 +728,18 @@ describe('vatReviewForRegistration', () => {
   })
 
   it('writes nothing onto the kontoplan for a row nobody was asked about, also after the bulk confirm', () => {
-    const defaults = buildSIEVatDefaults(applyVatTreatmentReviewAll(vatReviewForRegistration(chart(), false)))
-    expect([...defaults.keys()]).toEqual(['4535', '5420'])
+    const confirmed = applyVatTreatmentReviewAll(chart(), false)
+    const defaults = buildSIEVatDefaults(vatReviewForRegistration(confirmed, false))
+    expect([...defaults.keys()]).toEqual(['3004', '4535', '5420'])
+    // Momsfri survives: without it the account's number would read it into ruta 05 after a registration.
+    expect(defaults.get('3004')).toMatchObject({ treatment: 'exempt' })
+  })
+
+  it('asks about the rows it left out when the company turns out to be registered after the bulk confirm', () => {
+    const confirmed = applyVatTreatmentReviewAll(chart(), false)
+    const rows = vatReviewForRegistration(confirmed, true)
+    expect(awaiting(rows)).toEqual(['3010', '3001', '4010'])
+    expect(rows[1]).toMatchObject({ defaultVatTreatment: 'standard_25', vatTreatmentSuggested: true })
   })
 
   it('still asks where the file books the account with utgående moms: the file contradicts the setting', () => {

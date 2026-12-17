@@ -1240,7 +1240,7 @@ function SIEImportWizard({
   }, [])
 
   const handleConfirmAllVatTreatments = useCallback(() => {
-    setMappings((prev) => applyVatTreatmentReviewAll(vatReviewForRegistration(prev, vatRegistered)))
+    setMappings((prev) => applyVatTreatmentReviewAll(prev, vatRegistered))
   }, [vatRegistered])
 
   // The source system's chart export, when the user has one. SIE4 carries no

@@ -5,7 +5,7 @@
  * them onto 2999 without the user ever seeing the suggestion.
  */
 import { describe, expect, it } from 'vitest'
-import { canSkipMappingStep, type MappingStepRow } from '../lib/mapping-step'
+import { canSkipMappingStep, registrationDuringMigration, type MappingStepRow } from '../lib/mapping-step'
 import { obsAccountsOf, suggestSIEMappings } from '@/lib/import/sie-preview-mappings'
 import { vatReviewForRegistration } from '@/lib/import/account-vat-treatment'
 import { getMappingStats } from '@/lib/import/account-mapper'
@@ -77,5 +77,22 @@ describe('obsAccountsOf coverage for the wizard', () => {
       row('9010', '2999', { matchType: 'manual' }),
       row('2999', '2999'),
     ])).toEqual(['9000', '9999'])
+  })
+})
+
+describe('registrationDuringMigration', () => {
+  it('trusts the setting once the source system has answered without a VAT number', () => {
+    expect(registrationDuringMigration({ vat_number: null }, false)).toBe(false)
+    expect(registrationDuringMigration({ vat_number: null }, true)).toBe(true)
+    expect(registrationDuringMigration({ vat_number: null }, undefined)).toBeUndefined()
+  })
+
+  it('is unknown when the source states a VAT number: the run registers the company with it', () => {
+    expect(registrationDuringMigration({ vat_number: 'SE556000000001' }, false)).toBeUndefined()
+  })
+
+  it('is unknown when the preview could not read the company information: the run reads it again', () => {
+    expect(registrationDuringMigration(null, false)).toBeUndefined()
+    expect(registrationDuringMigration(undefined, false)).toBeUndefined()
   })
 })
