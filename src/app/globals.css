@@ -1098,8 +1098,9 @@ summary,
 }
 .row-collapsible {
   /* Numeric rest value so the exit transition has something to interpolate
-     from; comfortably above the tallest row content (h-7 action pill). */
-  max-height: 2.5rem;
+     from; comfortably above the tallest row content (h-7 action pill). A
+     line that may wrap sets its own. */
+  max-height: var(--row-collapsible-max, 2.5rem);
 }
 .row-exit .row-collapsible {
   max-height: 0;
