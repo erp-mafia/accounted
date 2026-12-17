@@ -19,6 +19,12 @@ vi.mock('../lib/skattekonto-sync', async (importOriginal) => {
   return { ...actual, syncSkattekonto: (...args: unknown[]) => mockSyncSkattekonto(...args) }
 })
 
+const mockPaymentDue = vi.fn()
+vi.mock('@/lib/worklist/categories', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/worklist/categories')>()),
+  listSkattekontoPaymentDue: (...args: unknown[]) => mockPaymentDue(...args),
+}))
+
 import { skatteverketExtension } from '../index'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import { companyMembersChain } from '@/tests/helpers'
@@ -80,6 +86,7 @@ const B_ROW: TokenRow = { user_id: B, status: 'active', created_at: '2026-08-18T
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockPaymentDue.mockResolvedValue(null)
   mockSyncSkattekonto.mockResolvedValue({
     booked: 1,
     upcoming: 0,
@@ -100,6 +107,15 @@ describe('GET /skattekonto/saldo: company-scoped connected check', () => {
     expect(asB.status).toBe(200)
     const body = (await asB.json()) as { data: { saldoSkatteverket: number } | null }
     expect(body.data?.saldoSkatteverket).toBe(1234.5)
+  })
+
+  it('answers what has to be paid in as Hem asks for it, for the page to show', async () => {
+    const due = { due: null, charge: 0, balance: -12000, amount: 12000, count: 0, ocr: '1655446688087', bankgiro: '5050-1055' }
+    mockPaymentDue.mockResolvedValue(due)
+    const ctx = makeContext(A, [A_ROW])
+    const res = await route('GET', '/skattekonto/saldo').handler(req('GET', '/skattekonto/saldo'), ctx)
+    expect(await res.json()).toMatchObject({ paymentDue: due })
+    expect(mockPaymentDue).toHaveBeenCalledWith(ctx.supabase, COMPANY)
   })
 
   it('both members connect, both read (no maybeSingle failure on two rows)', async () => {

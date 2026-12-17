@@ -25,13 +25,13 @@ import {
 import { resolveLedgerSettlements, type LedgerSettlementMember } from './ledger-settlement-store'
 import {
   AWAITING_EXTERNAL_DAYS,
-  isOutsideTruthStale,
   SKATTEKONTO_ACCOUNT_KEY,
   type BridgeLine,
   type ReconciliationItem,
   type ReconciliationProposal,
   type ReconciliationStatus,
 } from './schemas'
+import { isOutsideTruthStale } from './outside-truth'
 
 const log = createLogger('reconciliation/skattekonto')
 

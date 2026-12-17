@@ -144,6 +144,7 @@ import type { SkattekontoLedgerCoverInfo } from '@/types/skatteverket'
 import { createLogger } from '@/lib/logger'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { setSkattekontoRowIgnored, SkattekontoLinkError } from '@/lib/skatteverket/skattekonto-link'
+import { listSkattekontoPaymentDue } from '@/lib/worklist/categories'
 import { isSkatteverketEnabled } from '@/lib/skatteverket/enabled'
 import { incomeTaxApiAvailable } from '@/lib/skatteverket/income-tax-api'
 import { getIncomeTaxStatuses, isIncomeTaxIdentity, statusForYear } from './lib/income-tax-client'
@@ -2960,6 +2961,9 @@ export const skatteverketExtension: Extension = {
           data: snapshot?.saldo ?? null,
           fetchedAt: snapshot ? new Date(snapshot.fetchedAt).toISOString() : null,
           lastSyncedAt: lastSyncedAt ?? null,
+          // What has to be paid in, as Hem asks for it: the page shows this
+          // answer and works out none of its own.
+          paymentDue: snapshot ? await listSkattekontoPaymentDue(ctx.supabase, ctx.companyId) : null,
         })
       },
     },

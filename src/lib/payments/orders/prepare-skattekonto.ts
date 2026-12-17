@@ -4,10 +4,10 @@
  * one of the company's own accounts.
  *
  * What it pays by default is what Hem asks for (listSkattekontoPaymentDue):
- * the next charge the synced saldo does not cover, less the bank payments
- * already on their way. Named from a declaration (source: a momsdeklaration
- * or an AGI, skattekonto-sources.ts), it pays what that declaration asks
- * for, by its due date, and the synced saldo is shown, never netted. Named
+ * the debt already on the skattekonto, or the next charge the synced saldo
+ * does not cover, less the payments already on their way. Named from a
+ * declaration (source: a momsdeklaration or an AGI, skattekonto-sources.ts),
+ * it pays what that declaration asks for, by its due date, and the synced saldo is shown, never netted. Named
  * from a day (source due_date), it pays everything declared due that day as
  * one payment. The database holds one open skattekonto order per execution
  * day: a payment for a day whose order nobody has signed yet is added to it
@@ -17,7 +17,8 @@
  * another amount. The day defaults to the last banking day before
  * Skatteverket draws the charge, so the money is on the skattekonto by the
  * due date; a day on or after it is allowed with a warning, because
- * Skatteverket charges interest (kostnadsränta) on what is missing.
+ * Skatteverket charges interest (kostnadsränta) on what is missing. A debt is
+ * due already: its day is the first one the bank takes.
  *
  * Everything else follows the supplier payment (prepare.ts): the same door,
  * the sandbox refusal, the same debtor, and a service-role RPC,
@@ -70,9 +71,9 @@ export const SKATTEKONTO_PAYEE_NAME = 'Skatteverket'
 
 export interface PrepareSkattekontoPaymentInput {
   cashAccountId: string
-  /** What to pay in, in kronor and öre. Defaults to what the skattekonto lacks for the next charge. */
+  /** What to pay in, in kronor and öre. Defaults to what has to be paid in: a debt, or what the skattekonto lacks for the next charge. */
   amount?: number | null
-  /** YYYY-MM-DD. Defaults to the last banking day before Skatteverket draws the next charge. */
+  /** YYYY-MM-DD. Defaults to the last banking day before Skatteverket draws the next charge, for a debt to the first day the bank takes. */
   executionDate?: string | null
   /** YYYY-MM-DD in Stockholm; injected so tests and the preview agree. */
   today: string
@@ -256,8 +257,8 @@ export async function prepareSkattekontoPaymentOrder(
 
   // A declaration names its own amount and due date; a day names every
   // declaration due on it, summed. Without either, what Hem asks for: the
-  // next charge, the shortfall against the saldo, and the bank payments
-  // already covering part of it.
+  // debt on the skattekonto, or what it lacks for the next charge, less the
+  // payments already covering part of it.
   let source: SkattekontoSourceDue | null = null
   let combined: SkattekontoDueDateDue | null = null
   /** The declarations the payment pays, for the filing and duplicate warnings. */

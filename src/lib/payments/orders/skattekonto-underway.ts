@@ -1,9 +1,10 @@
 /**
  * What the company's bank payments to the skattekonto (payment_orders with
  * purpose 'skattekonto') already cover and the synced saldo cannot show yet.
- * Dependency-free on purpose: Hem's Betala row and the payment dialog read it
- * on the server (lib/worklist/categories.ts), the Skattekonto page's own
- * shortfall line in the browser, and the two must never disagree.
+ * Hem's Betala row, the Skattekonto page's line and the payment dialog read it
+ * through one answer (listSkattekontoPaymentDue, lib/worklist/categories.ts).
+ * Light on purpose: SkattekontoDuplicateLines takes a rule of it to the browser.
+ * What only that answer needs is in skattekonto-debt.ts.
  */
 import { roundOre, sumOre } from '@/lib/money'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'

@@ -22,7 +22,7 @@ import {
   skattekontoUnexplainedFrom,
   type SkattekontoReconciliationLatest,
 } from '@/lib/reconciliation/skattekonto-latest'
-import { isOutsideTruthStale } from '@/lib/reconciliation/schemas'
+import { isOutsideTruthStale } from '@/lib/reconciliation/outside-truth'
 import { readSkatteverketConnection, type SkatteverketConnectionState } from '@/lib/skatteverket/connection-state'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { switchStateFor, type CompanySwitchState } from '@/lib/bank-feed/switch-campaign'

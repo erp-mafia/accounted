@@ -154,18 +154,18 @@ export const WORKLIST_CATEGORIES = [
    */
   'expense_payout',
   /**
-   * The next skattekonto charge the balance does not cover ("Betala in till
+   * What has to be paid in to the skattekonto ("Betala in till
    * Skatteverket"), one item at most.
-   * Pending:  skattekonto_transactions with status = 'upcoming' (Skatteverket's
-   *           "kommande": a charge it will draw on forfallodatum), grouped on
-   *           the earliest due date on or after today, whose sum exceeds the
-   *           last synced saldo (extension_data skattekonto_balance_snapshot).
+   * Pending:  a fresh saldo below zero (extension_data
+   *           skattekonto_balance_snapshot), a debt due now; else the next day
+   *           Skatteverket draws money (skattekonto_transactions with status =
+   *           'upcoming', nextSkattekontoCharge) whose sum exceeds that saldo.
    *           Ignored rows take part: Skatteverket draws regardless of our
    *           flag. With no snapshot the whole charge is the amount to pay in.
-   * Done:     the saldo covers the charge (the payment reached Skatteverket
-   *           and the next sync or file import shows it), or the due date
-   *           passes and the charge becomes a booked event, which is then
-   *           book_skattekonto's work, not this row's.
+   * Done:     the saldo covers it (the payment reached Skatteverket and the
+   *           next sync or file import shows it), or a payment on its way does.
+   *           A charge whose day passes is a booked event, book_skattekonto's
+   *           work; what it left unpaid is the debt above.
    * Never counts with book_skattekonto: that one is a verifikat to write for
    * a settled event; this one is money that has to move before a date.
    */
@@ -580,14 +580,15 @@ export interface PaymentsToSignDue {
 }
 
 /**
- * The next charge Skatteverket will draw that the skattekonto balance does
- * not cover: the Att göra row "Betala in till Skatteverket". Same math as the
- * /skattekonto page's Nästa dragning line and its payment dialog.
+ * What has to be paid in to the skattekonto: the debt a balance below zero
+ * already is, or what the next charge Skatteverket draws lacks. The Att göra
+ * row "Betala in till Skatteverket", the /skattekonto page's line and its
+ * payment dialog all show it (listSkattekontoPaymentDue).
  */
 export interface SkattekontoPaymentDue {
-  /** ISO due date of the charge (forfallodatum, else transaktionsdatum). */
-  due: string
-  /** Everything Skatteverket draws on `due`, as a positive amount. */
+  /** ISO due date of the charge (forfallodatum, else transaktionsdatum); null for a debt, which is due already. */
+  due: string | null
+  /** Everything Skatteverket draws on `due`, as a positive amount; 0 for a debt. */
   charge: number
   /** Last synced saldo; null when no balance snapshot exists. */
   balance: number | null
@@ -597,7 +598,7 @@ export interface SkattekontoPaymentDue {
    * Always above 0: nothing left to pay in is no row at all.
    */
   amount: number
-  /** Number of skattekonto rows drawn on `due`. */
+  /** Number of skattekonto rows drawn on `due`; 0 for a debt. */
   count: number
   /** OCR reference for the payment; null when the company's org number cannot produce one. */
   ocr: string | null

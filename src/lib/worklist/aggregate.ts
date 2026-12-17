@@ -81,7 +81,7 @@ export interface GetWorklistCountsOptions {
    */
   expensePayoutsDue?: ExpensePayoutDue[] | Promise<ExpensePayoutDue[]>
   /**
-   * The next uncovered skattekonto charge the caller is already fetching
+   * What has to be paid in to the skattekonto, which the caller is already fetching
    * (Hem renders it as one Betala row): the count is 1 or 0 from that value
    * instead of a second scan. Pass null for "nothing to pay in".
    */

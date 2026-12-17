@@ -126,7 +126,7 @@ interface AttGoraSectionProps {
    * member signing page.
    */
   documentsToSign?: DocumentToSignDue[]
-  /** The next skattekonto charge the balance does not cover: one Betala row. */
+  /** What has to be paid in to the skattekonto, a debt or what the next charge lacks: one Betala row. */
   skattekontoPayment?: SkattekontoPaymentDue | null
   /**
    * Supplier invoices to pay (lib/worklist attested_to_pay): one Betala row,
@@ -703,22 +703,26 @@ export default function AttGoraSection({
     })
   }
   if (skattekontoPayment) {
+    const { due, bankgiro, ocr } = skattekontoPayment
+    const detail = due
+      ? ocr
+        ? t('row_skattekonto_payment_detail', { bankgiro, ocr, date: formatDate(due) })
+        : t('row_skattekonto_payment_detail_no_ocr', { bankgiro, date: formatDate(due) })
+      : ocr
+        ? t('row_skattekonto_debt_detail', { bankgiro, ocr })
+        : t('row_skattekonto_debt_detail_no_ocr', { bankgiro })
     add({
       key: 'skattekonto-payment',
       group: 'pay',
       icon: BuildingLibraryIcon,
       label: t('row_skattekonto_payment'),
-      detail: skattekontoPayment.ocr
-        ? t('row_skattekonto_payment_detail', { bankgiro: skattekontoPayment.bankgiro, ocr: skattekontoPayment.ocr, date: formatDate(skattekontoPayment.due) })
-        : t('row_skattekonto_payment_detail_no_ocr', { bankgiro: skattekontoPayment.bankgiro, date: formatDate(skattekontoPayment.due) }),
+      detail,
       href: '/skattekonto?betala=1',
-      due: skattekontoPayment.due,
+      due,
+      // A debt already on the skattekonto has no day to wait for.
+      urgent: due === null,
       amount: { value: skattekontoPayment.amount },
-      facts: [
-        ...fact('bankgiro', skattekontoPayment.bankgiro),
-        ...fact('ocr', skattekontoPayment.ocr),
-        ...fact('due', formatDate(skattekontoPayment.due)),
-      ],
+      facts: [...fact('bankgiro', bankgiro), ...fact('ocr', ocr), ...fact('due', due ? formatDate(due) : null)],
     })
   }
   for (const p of expensePayouts) {

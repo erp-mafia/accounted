@@ -596,8 +596,8 @@ export interface SkattekontoPaymentPreview {
   requested_execution_date: string
   /** The day asked for when it was no banking day the bank takes. */
   date_moved_from: string | null
-  /** The next charge Skatteverket draws and what the skattekonto lacks for it; null when nothing is due. */
-  due: { date: string; charge: number; balance: number | null; amount: number } | null
+  /** The next charge Skatteverket draws and what the skattekonto lacks for it, or with `date` null the debt already on it; null when nothing is due. */
+  due: { date: string | null; charge: number; balance: number | null; amount: number } | null
   payee: { type: 'bankgiro'; label: string; name: string }
   reference: { type: 'ocr'; value: string }
   warnings: SkattekontoPaymentWarning[]

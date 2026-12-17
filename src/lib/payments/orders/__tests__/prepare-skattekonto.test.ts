@@ -240,6 +240,22 @@ describe('prepareSkattekontoPaymentOrder', () => {
     expect(rpcArgs().p_requested_execution_date).toBe('2026-10-19')
   })
 
+  it('pays a debt already on the skattekonto on the first day the bank takes, never called late', async () => {
+    // The next charge is weeks away: the debt does not wait for it.
+    db.setTable('extension_data', snapshot(-12000))
+    db.setTable('transactions', { data: [] })
+
+    const preview = await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', today: TODAY, dryRun: true })
+    expect(preview).toMatchObject({
+      ok: true,
+      preview: { amount: 12000, requested_execution_date: '2026-10-19', due: { date: null, charge: 0, balance: -12000, amount: 12000 }, warnings: [] },
+    })
+
+    const result = await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', today: TODAY })
+    expect(result).toMatchObject({ ok: true, data: { warnings: [] } })
+    expect(rpcArgs()).toMatchObject({ p_amount: 12000, p_requested_execution_date: '2026-10-19', p_reference: OCR })
+  })
+
   it('answers the payment it would make on a dry run and writes nothing', async () => {
     db.setTable('payment_orders', paymentOrders([{ id: 'old-draft', status: 'draft', amount: 3433 }]))
 

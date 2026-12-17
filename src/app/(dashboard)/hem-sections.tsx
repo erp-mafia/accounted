@@ -343,7 +343,7 @@ export async function HemPanesSection({
   // Same pattern for people owed for utlägg: Hem renders one row per person
   // and the worklist count is the list's length.
   const expensePayoutsPromise = listExpensePayoutsDue(supabase, companyId)
-  // And for the next uncovered skattekonto charge: Hem renders the Betala
+  // And for what has to be paid in to the skattekonto: Hem renders the Betala
   // row with amount, bankgiro and OCR; the worklist count is 1 or 0 from it.
   const skattekontoPaymentPromise = listSkattekontoPaymentDue(supabase, companyId)
   // And once more for the missing underlag: Hem renders what the biggest ones

@@ -7,13 +7,13 @@ import { checkBankBalance } from './bank-balance-check'
 import { getSkattekontoReconciliationStatus } from './skattekonto-reconciliation'
 import {
   bankAccountKey,
-  isOutsideTruthStale,
   parseAccountKey,
   SKATTEKONTO_ACCOUNT_KEY,
   type BridgeLine,
   type ReconciliationAccount,
   type ReconciliationStatus,
 } from './schemas'
+import { isOutsideTruthStale } from './outside-truth'
 import { getLatestSignoff, getLatestSignoffs } from './signoff-store'
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
 import { supersededTwins } from '@/lib/cash-accounts/twins'
