@@ -11058,6 +11058,7 @@
     "strike_done": "Kopplingen är struken och {voucher} har fått en kopia.",
     "strike_failed": "Kopplingen kunde inte strykas.",
     "download_failed": "Kunde inte öppna dokumentet",
+    "load_incomplete": "Kunde inte hämta alla underlag.",
     "load_failed": "Kunde inte hämta underlagen"
   },
   "journal_status": {
@@ -11344,6 +11345,7 @@
     "no_attachments": "Inga underlag bifogade",
     "references_count": "{count, plural, one {# hänvisning} other {# hänvisningar}}",
     "references_title": "Kopplat underlag",
+    "references_load_failed": "Kunde inte hämta alla underlag.",
     "reference_invoice": "Kundfaktura {number}",
     "reference_supplier_invoice": "Leverantörsfaktura {number}",
     "reference_salary_run": "Lönekörning {number}",
