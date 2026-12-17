@@ -283,7 +283,7 @@ export async function prepareSkattekontoPaymentOrder(
     source = resolved.due
     declarations = [source]
   }
-  const due = input.source ? null : await listSkattekontoPaymentDue(supabase, companyId, input.today)
+  const due = input.source ? null : await listSkattekontoPaymentDue(supabase, companyId, input.today, { failClosed: true })
   const amount =
     chosenAmount ?? (combined ? (combined.total > 0 ? combined.total : null) : source ? source.payable : (due?.amount ?? null))
   if (amount === null) {

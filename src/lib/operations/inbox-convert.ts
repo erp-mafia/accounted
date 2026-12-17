@@ -1228,7 +1228,12 @@ export async function convertInboxItemToSupplierInvoice(
   }, userId, [
     // The item was not converted yet, and the payee was compared with the supplier card.
     passed('already_booked'),
-    payeeAssessment.alert ? warned('payee_alert', payeeAlertWarning(payeeAssessment.alert).code) : passed('payee_alert'),
+    // Neither an alert nor a card that may be filled in: the two could not be compared, so no check is recorded.
+    ...(payeeAssessment.alert
+      ? [warned('payee_alert', payeeAlertWarning(payeeAssessment.alert).code)]
+      : payeeAssessment.backfill
+        ? [passed('payee_alert')]
+        : []),
   ])
 
   // After every write: the detectors behind these count this registration too.

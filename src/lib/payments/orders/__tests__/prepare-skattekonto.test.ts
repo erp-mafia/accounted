@@ -173,6 +173,26 @@ describe('prepareSkattekontoPaymentOrder', () => {
     expect(db.findCall('rpc:create_skattekonto_payment_order', 'rpc')).toBeUndefined()
   })
 
+  it.each(['payment_orders', 'extension_data', 'skattekonto_transactions'])(
+    'sizes no payment when %s cannot be read once: a covered charge, or one already being paid, would be paid again',
+    async (table) => {
+      // Fails the first time only, as a timeout does; every later read of it answers.
+      let failed = false
+      const answers: Record<string, unknown> = {
+        payment_orders: [],
+        extension_data: snapshot(4000, '1655446688087').data,
+        skattekonto_transactions: UPCOMING,
+      }
+      db.setTable(table, () => {
+        if (failed) return { data: answers[table] }
+        failed = true
+        return { error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+      })
+      await expect(prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', today: TODAY })).rejects.toMatchObject({ code: '57014' })
+      expect(db.findCall('rpc:create_skattekonto_payment_order', 'rpc')).toBeUndefined()
+    },
+  )
+
   it('refuses without an OCR number, and uses the one Skatteverket reported when the company has no org number', async () => {
     db.setTable('companies', { data: { org_number: null, entity_type: 'aktiebolag' } })
     expect(await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', today: TODAY })).toEqual({
