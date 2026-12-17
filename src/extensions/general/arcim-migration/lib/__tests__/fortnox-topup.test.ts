@@ -252,6 +252,60 @@ describe('a night of the top-up', () => {
     expect(finalRun(payloads)).toMatchObject({ outcome: 'stopped', added: 3, reason: expect.objectContaining({ code: 'FORTNOX_TOPUP_SIE_TOO_LARGE' }) })
   })
 
+  it('appends the years fetched before a later listing fails, then fails the night on that year', async () => {
+    const year2025 = { ...YEAR_2026, fiscalPeriodId: 'p-2025', name: '2025', start: '2025-01-01', end: '2025-12-31', baseImportId: 'base-2025',
+      sourceYear: { start: '2025-01-01', end: '2025-12-31' } }
+    const sie2025 = SIE_2026.replaceAll('2026', '2025')
+    vi.mocked(appendableSIEYears).mockResolvedValue([year2025, YEAR_2026])
+    // Each request lists the years again; the second listing fails.
+    vi.mocked(fetchProviderSieFiles).mockImplementation(async (_provider, _token, _company, opts) => {
+      if (opts!.years![0] === 2026) throw new ProviderCallError('PROVIDER_UPSTREAM_ERROR', 'fortnox', 'HTTP 502')
+      return { files: [{ fiscalYear: 2025, rawContent: sie2025 }], failedYears: [], sourceYears: [], omittedYears: [] }
+    })
+    const { supabase, payloads } = books([settingRow('company-1')])
+    await sweep(supabase)
+
+    expect(vi.mocked(submitSIEJob).mock.calls.map((call) => call[3])).toEqual([sie2025])
+    expect(finalRun(payloads)).toMatchObject({ outcome: 'failed', added: 3, failures: 1, reason: { code: 'FORTNOX_TOPUP_PROVIDER_UNAVAILABLE' } })
+  })
+
+  it('appends the years before a later export Fortnox could not serve, then fails the night on it', async () => {
+    const year2025 = { ...YEAR_2026, fiscalPeriodId: 'p-2025', name: '2025', start: '2025-01-01', end: '2025-12-31', baseImportId: 'base-2025',
+      sourceYear: { start: '2025-01-01', end: '2025-12-31' } }
+    const sie2025 = SIE_2026.replaceAll('2026', '2025')
+    vi.mocked(appendableSIEYears).mockResolvedValue([year2025, YEAR_2026])
+    vi.mocked(fetchProviderSieFiles).mockImplementation(async (_provider, _token, _company, opts) => opts!.years![0] === 2026
+      ? { files: [], failedYears: [{ year: 2026, error: 'HTTP 500', code: 'PROVIDER_SIE_FETCH_FAILED' }], sourceYears: [], omittedYears: [] }
+      : { files: [{ fiscalYear: 2025, rawContent: sie2025 }], failedYears: [], sourceYears: [], omittedYears: [] })
+    const { supabase, payloads } = books([settingRow('company-1')])
+    await sweep(supabase)
+
+    expect(vi.mocked(submitSIEJob).mock.calls.map((call) => call[3])).toEqual([sie2025])
+    expect(finalRun(payloads)).toMatchObject({ outcome: 'failed', added: 3, failures: 1 })
+  })
+
+  it('fetches every year again with the new token when Fortnox ends the token on a later year', async () => {
+    const year2025 = { ...YEAR_2026, fiscalPeriodId: 'p-2025', name: '2025', start: '2025-01-01', end: '2025-12-31', baseImportId: 'base-2025',
+      sourceYear: { start: '2025-01-01', end: '2025-12-31' } }
+    const sie2025 = SIE_2026.replaceAll('2026', '2025')
+    vi.mocked(appendableSIEYears).mockResolvedValue([year2025, YEAR_2026])
+    vi.mocked(resolveConsent)
+      .mockResolvedValueOnce({ consent: { provider: 'fortnox' }, accessToken: 'old' })
+      .mockResolvedValueOnce({ consent: { provider: 'fortnox' }, accessToken: 'new' })
+    vi.mocked(fetchProviderSieFiles).mockImplementation(async (_provider, token, _company, opts) => {
+      const year = opts!.years![0]
+      if (token === 'old' && year === 2026) return { files: [], failedYears: [{ year, error: 'HTTP 401', code: 'PROVIDER_AUTH_EXPIRED' }], sourceYears: [], omittedYears: [] }
+      return { files: [{ fiscalYear: year, rawContent: year === 2025 ? sie2025 : SIE_2026 }], failedYears: [], sourceYears: [], omittedYears: [] }
+    })
+    const { supabase, payloads } = books([settingRow('company-1')])
+    await sweep(supabase)
+
+    expect(vi.mocked(fetchProviderSieFiles).mock.calls.map((call) => [call[1], call[3]!.years![0]]))
+      .toEqual([['old', 2025], ['old', 2026], ['new', 2025], ['new', 2026]])
+    expect(vi.mocked(submitSIEJob).mock.calls.map((call) => call[3])).toEqual([sie2025, SIE_2026])
+    expect(finalRun(payloads)).toMatchObject({ outcome: 'added' })
+  })
+
   it('passes the real byte checks with two years that only together exceed one request', async () => {
     const year2025 = { ...YEAR_2026, fiscalPeriodId: 'p-2025', name: '2025', start: '2025-01-01', end: '2025-12-31', baseImportId: 'base-2025',
       sourceYear: { start: '2025-01-01', end: '2025-12-31' } }
