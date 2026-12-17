@@ -26,8 +26,7 @@ import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { listExpenseClaimsAwaitingPayout } from '@/lib/salary/expense-claim-payout-state'
 import { INBOX_ITEM_DOCUMENT_HOLD, isOpenInboxItem, whereInboxItemOpen, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import { BANK_ROW_PAIRING_LEVELS } from '@/lib/documents/inbox-bank-match'
-import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
-import { INBOX_ITEM_SORTED_PLACE, sortedOutOfInbox, type SortedItemFields } from '@/lib/intake/sorter'
+import { INBOX_ITEM_SORTED_PLACE, sortedOutOfInbox, type SortedItemFields } from '@/lib/intake/sorted-place'
 import { documentsHeldByOpenExpenseReports } from '@/lib/documents/expense-report-hold'
 import { filterTypeQuestions } from '@/lib/documents/type-questions'
 import {
@@ -322,10 +321,17 @@ const INBOX_COUNT_SORTED_SELECT = `${INBOX_COUNT_COLUMNS}, ${INBOX_ITEM_SORTED_P
 export async function countInboxDocuments(
   supabase: SupabaseClient,
   companyId: string,
-  options: { companionIds?: (rows: readonly Record<string, unknown>[]) => Promise<ReadonlySet<string>> } = {},
+  options: {
+    companionIds?: (rows: readonly Record<string, unknown>[]) => Promise<ReadonlySet<string>>
+    /**
+     * The inflow sorter is on for the company (lib/env/inflow-sorter-switch.ts, asked by the server caller:
+     * this module is in client bundles): what it took out of the Inkorg's queues (a linked reminder, a task)
+     * is not counted.
+     */
+    sorter?: boolean
+  } = {},
 ): Promise<number> {
-  // Where the inflow sorter is on, what it took out of the Inkorg's queues (a linked reminder, a task) is not counted.
-  const read = isInflowSorterEnabled(companyId)
+  const read = options.sorter
     ? supabase.from('invoice_inbox_items').select(INBOX_COUNT_SORTED_SELECT)
     : supabase.from('invoice_inbox_items').select(INBOX_COUNT_SELECT)
   const { data, error } = await whereInboxItemOpen(read.eq('company_id', companyId).not('document_id', 'is', null)).limit(INBOX_SCAN_CAP)

@@ -56,7 +56,7 @@
 import type { ToBookBankRow, ToBookRow } from '@/lib/bookkeeping/to-book'
 import { isOverduePayable } from '@/lib/bookkeeping/supplier-invoice-rest-status'
 import { isInboxItemUnbooked, itemStage } from '@/lib/documents/inbox-item-state'
-import { openTask } from '@/lib/intake/sorter'
+import { openTask } from '@/lib/intake/sorted-place'
 import { focusDecision, rowStatus, type DecisionQuestion } from '@/lib/inkorg/decision'
 import { itemHeadline, stillInInbox, type InkorgItem } from '@/lib/inkorg/items'
 import { claimedTransactionIds } from '@/lib/pending-operations/claimed-rows'

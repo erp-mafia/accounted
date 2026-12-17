@@ -5,7 +5,7 @@ import { applyBookedWithoutPersonFilter, committedActorKind } from '@/lib/bookke
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { duplicateItemState, itemStage, SPENT_ENTRY_STATUSES, type DuplicateItemState } from '@/lib/documents/inbox-item-state'
 import { inboxKindLabelKey, resolveInboxKind } from '@/lib/documents/inbox-kind'
-import { INBOX_ITEM_SORTED_PLACE, isSortedTask, linkedBySorter } from '@/lib/intake/sorter'
+import { INBOX_ITEM_SORTED_PLACE, isSortedTask, linkedBySorter } from '@/lib/intake/sorted-place'
 import { intakeSourceForInboxItem, intakeSourceFromInboxSource, isIntakeSourceId, type IntakeSourceId } from '@/lib/intake/sources'
 import { UUID_RE } from '@/lib/invariants/uuid'
 import { readableName } from '@/lib/inkorg/names'

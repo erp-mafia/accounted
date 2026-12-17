@@ -33,6 +33,7 @@ import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { agiReportingPeriod, formatAgiPeriodDashed } from '@/lib/salary/agi/reporting-period'
 import { countInboxDocuments } from '@/lib/worklist/categories'
+import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import type { PackageId } from './packages'
 import type { SwitchablePackageId } from './profiles'
 
@@ -359,7 +360,7 @@ const PROBES: Readonly<Record<ObligationCode, Probe>> = {
     exists('payments_in_flight', ctx, 'payment_orders', (q) =>
       q.in('status', ['draft', 'approved', 'submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted'])),
   // Kvitton och underlag: the Att göra inbox row's own predicate.
-  unhandled_documents: async (ctx) => (await countInboxDocuments(ctx.supabase, ctx.companyId)) > 0,
+  unhandled_documents: async (ctx) => (await countInboxDocuments(ctx.supabase, ctx.companyId, { sorter: isInflowSorterEnabled(ctx.companyId) })) > 0,
   // Utlägg: people still to pay back, employees' expenses still to decide, trips still to book.
   unpaid_expense_claims: (ctx) => exists('unpaid_expense_claims', ctx, 'expense_claims', (q) => q.eq('status', 'registered')),
   waiting_employee_expense_reports: waitingEmployeeExpenseReports,

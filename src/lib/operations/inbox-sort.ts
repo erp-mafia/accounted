@@ -38,8 +38,8 @@ import { storedBankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-ba
 import { whereInboxItemOpen } from '@/lib/documents/inbox-item-state'
 import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import { intakeSourceForInboxItem, type IntakeSourceId } from '@/lib/intake/sources'
+import { LINK_BY_ITSELF_REASONS } from '@/lib/intake/sorted-place'
 import {
-  LINK_BY_ITSELF_REASONS,
   putInUnderlagByAPerson,
   sortLookups,
   sortReading,

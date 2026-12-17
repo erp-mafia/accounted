@@ -28,7 +28,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
 import { INBOX_ITEM_DOCUMENT_HOLD } from '@/lib/documents/inbox-item-state'
-import { INBOX_ITEM_SORTED_PLACE } from '@/lib/intake/sorter'
+import { INBOX_ITEM_SORTED_PLACE } from '@/lib/intake/sorted-place'
 
 // ---------------------------------------------------------------------------
 // Schema model

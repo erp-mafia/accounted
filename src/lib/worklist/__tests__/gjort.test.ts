@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
-import { INBOX_ITEM_SORTED_PLACE } from '@/lib/intake/sorter'
+import { INBOX_ITEM_SORTED_PLACE } from '@/lib/intake/sorted-place'
 import {
   afterCursor,
   bookingRow,

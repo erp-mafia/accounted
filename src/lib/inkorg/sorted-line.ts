@@ -10,7 +10,7 @@
  * Pure: the row in, a message key of the `inkorg` namespace and the invoice
  * number it names out. The page writes the words.
  */
-import { creditLinked, linkedBySorter, type SortedItemFields } from '@/lib/intake/sorter'
+import { creditLinked, linkedBySorter, type SortedItemFields } from '@/lib/intake/sorted-place'
 import type { InkorgItem } from './items'
 
 export type SortedLineKey =

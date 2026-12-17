@@ -11,7 +11,7 @@ import { INTAKE_SOURCE_IDS, intakeSourceForInboxItem, type IntakeSourceId } from
 import { MAIL_SOURCES, parseMailbox } from '@/lib/intake/arrival-display'
 import { isInboxItemUnbooked, itemStage } from '@/lib/documents/inbox-item-state'
 import { resolveInboxKind, type InboxDocumentKind } from '@/lib/documents/inbox-kind'
-import { linkedBySorter, sortedOutOfInbox, type SortedItemFields } from '@/lib/intake/sorter'
+import { linkedBySorter, sortedOutOfInbox, type SortedItemFields } from '@/lib/intake/sorted-place'
 import type { BankMatch } from '@/lib/documents/inbox-bank-match'
 import { readableName } from './names'
 import type { InboxPairing } from './pairs'
