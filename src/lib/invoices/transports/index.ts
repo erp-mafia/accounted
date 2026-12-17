@@ -48,6 +48,11 @@ import {
   createQvaliaTransport,
   readQvaliaConfigFromEnv,
 } from '@/lib/invoices/transports/qvalia'
+import {
+  PEPPYRUS_PROVIDER,
+  createPeppyrusTransport,
+  readPeppyrusConfigFromEnv,
+} from '@/lib/invoices/transports/peppyrus'
 
 export function registerConfiguredPeppolTransports(
   env: Record<string, string | undefined> = process.env,
@@ -59,6 +64,12 @@ export function registerConfiguredPeppolTransports(
     return qvaliaConfig ? createQvaliaTransport(qvaliaConfig) : null
   })
   if (qvalia) registered.push(qvalia)
+
+  const peppyrus = registerPeppolTransportIfAbsent(PEPPYRUS_PROVIDER, () => {
+    const peppyrusConfig = readPeppyrusConfigFromEnv(env)
+    return peppyrusConfig ? createPeppyrusTransport(peppyrusConfig) : null
+  })
+  if (peppyrus) registered.push(peppyrus)
 
   // Self-hosted instance in connector mode (connector key, no own Qvalia
   // keys): reach Arcim's access point through the hosted proxy. Hosted has
