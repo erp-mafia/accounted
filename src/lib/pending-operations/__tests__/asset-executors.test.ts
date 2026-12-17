@@ -45,6 +45,7 @@ import {
   disposeAsset,
   deleteNeverPostedAsset,
   hasPostedDepreciation,
+  AssetAccountsNotDistinctError,
   AssetCorrectionBlockedError,
   AssetDeleteBlockedError,
   AssetNotFoundError,
@@ -267,6 +268,25 @@ describe('commitPendingOperation: update_asset', () => {
     expect(result.status).toBe('rejected')
     expect(result.http_status).toBe(409)
     expect(result.code).toBe('ASSET_CORRECTION_BLOCKED')
+  })
+
+  it('maps the shared-account refusal to 400 ASSET_ACCOUNTS_NOT_DISTINCT with its sentence', async () => {
+    vi.mocked(getAsset).mockResolvedValue(ASSET as never)
+    vi.mocked(updateAsset).mockRejectedValue(new AssetAccountsNotDistinctError())
+    const result = await commitPendingOperation(
+      makeDispatcherSupabase() as never,
+      'user-1',
+      COMPANY_ID,
+      makePendingOp({
+        operation_type: 'update_asset',
+        params: { asset_id: ASSET_ID, changes: { bas_accumulated_account: '1220' } },
+      }),
+    )
+    // A 400 refusal ends the op as failed, as the other bad-input cases do.
+    expect(result.status).toBe('failed')
+    expect(result.http_status).toBe(400)
+    expect(result.code).toBe('ASSET_ACCOUNTS_NOT_DISTINCT')
+    expect(result.error).toMatch(/same account/)
   })
 
   it('rejects empty or tampered changes', async () => {

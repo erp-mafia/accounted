@@ -281,6 +281,16 @@ const GROUPS: Array<{ file: string; title: string; members: string[]; blurb: str
       'changing, removing and ticking a task on one client company. Planning, not bookkeeping: ' +
       'the writes commit directly under tasks:write, with no approval.',
   },
+  {
+    file: 'client-links.md',
+    title: 'Client links',
+    members: ['client-links'],
+    blurb:
+      "An accounting firm's link to a client company's representative, as Skicka länk on Klienter: " +
+      'one link where the person, without an Accounted account, identifies with BankID, answers the ' +
+      "firm's question about politically exposed positions and connects the bank, Skatteverket and " +
+      "Kivra. For the firm's own portal or system; the email cannot be taken back.",
+  },
 ]
 
 /**

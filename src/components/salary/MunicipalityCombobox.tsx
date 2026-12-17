@@ -29,6 +29,30 @@ interface MunicipalityComboboxProps {
 const MAX_RESULTS = 50
 
 /**
+ * One request per year for every picker on the page: the employee import's
+ * review step shows one per row. A failed request is forgotten, so the next
+ * picker tries again.
+ */
+const kommunLists = new Map<number, Promise<KommunRate[]>>()
+
+function loadKommuner(year: number): Promise<KommunRate[]> {
+  const cached = kommunLists.get(year)
+  if (cached) return cached
+  const request = fetch(`/api/salary/tax-tables/kommuner?year=${year}`)
+    .then(async (res) => {
+      if (!res.ok) throw new Error(`status ${res.status}`)
+      const { data } = await res.json()
+      return (data.kommuner ?? []) as KommunRate[]
+    })
+    .catch((error: unknown) => {
+      kommunLists.delete(year)
+      throw error
+    })
+  kommunLists.set(year, request)
+  return request
+}
+
+/**
  * Searchable folkbokföringskommun picker. Loads the kommun → skattetabell map
  * from /api/salary/tax-tables/kommuner once, so picking a town auto-fills the
  * tax table. Degrades to a plain free-text field if the list can't be fetched.
@@ -62,10 +86,8 @@ export default function MunicipalityCombobox({
     let cancelled = false
     async function load() {
       try {
-        const res = await fetch(`/api/salary/tax-tables/kommuner?year=${year}`)
-        if (!res.ok) throw new Error(`status ${res.status}`)
-        const { data } = await res.json()
-        if (!cancelled) setKommuner(data.kommuner ?? [])
+        const list = await loadKommuner(year)
+        if (!cancelled) setKommuner(list)
       } catch {
         if (!cancelled) setLoadFailed(true)
       }

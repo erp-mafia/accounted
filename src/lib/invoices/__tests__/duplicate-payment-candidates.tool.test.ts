@@ -175,6 +175,7 @@ describe('duplicate-payment sweep against real PostgREST', () => {
       companyId,
       invoice: {
         supplier_invoice_number: '4471023987',
+        invoice_date: '2026-08-01',
         supplier_name: 'Hi3G Access AB',
         currency: 'SEK',
         total: 12500,
@@ -202,6 +203,7 @@ describe('duplicate-payment sweep against real PostgREST', () => {
       companyId,
       invoice: {
         supplier_invoice_number: '4471023987',
+        invoice_date: '2026-08-01',
         supplier_name: 'Hi3G Access AB',
         currency: 'EUR',
         total: 1000,
@@ -233,6 +235,7 @@ describe('duplicate-payment sweep against real PostgREST', () => {
       companyId,
       invoice: {
         invoice_number: '2026-0042',
+        invoice_date: '2026-08-01',
         customer_name: 'Hi3G Access AB',
         currency: 'SEK',
         total: 12500,
@@ -258,6 +261,7 @@ describe('duplicate-payment sweep against real PostgREST', () => {
       companyId,
       invoice: {
         invoice_number: '2026-0043',
+        invoice_date: '2026-08-01',
         customer_name: 'Hi3G Access AB',
         currency: 'EUR',
         total: 1000,
@@ -354,7 +358,7 @@ describe('a booked row held by a recorded invoice payment, against real PostgRES
   const customerGuard = (customerName: string) =>
     findDuplicatePaymentCandidatesForInvoice(client, {
       companyId: company.companyId,
-      invoice: { invoice_number: 'F-next', customer_name: customerName, currency: 'SEK', total: 1250, total_sek: 1250, exchange_rate: null },
+      invoice: { invoice_number: 'F-next', invoice_date: '2026-11-01', customer_name: customerName, currency: 'SEK', total: 1250, total_sek: 1250, exchange_rate: null },
       paymentAmount: 1250,
       paymentDate: '2026-11-25',
     })
@@ -393,6 +397,7 @@ describe('a booked row held by a recorded invoice payment, against real PostgRES
       companyId: company.companyId,
       invoice: {
         supplier_invoice_number: 'LF-next',
+        invoice_date: '2026-08-01',
         supplier_name: 'Leverantör AB',
         currency: 'SEK',
         total: 500,
@@ -404,5 +409,84 @@ describe('a booked row held by a recorded invoice payment, against real PostgRES
     })
 
     expect(candidates).toEqual([])
+  })
+})
+
+/**
+ * A payment from the previous system's books with another invoice between it
+ * and the one being paid. Each read answers the detector an error by keeping
+ * the row, so a dead relationship (the view's lines, the invoice's counterparty
+ * or its payments) would show as the warning coming back.
+ */
+describe('an imported payment with an invoice between it and this one, against real PostgREST', () => {
+  let company: CashCompany
+
+  async function importedPayment(amount: number, description: string): Promise<string> {
+    const size = Math.abs(amount)
+    const bank = { accountNumber: '1930', debitAmount: amount > 0 ? size : 0, creditAmount: amount > 0 ? 0 : size }
+    const ledger = { accountNumber: amount > 0 ? '1510' : '2440', debitAmount: bank.creditAmount, creditAmount: bank.debitAmount }
+    const entry = await insertPostedJournalEntry({
+      userId: company.userId,
+      companyId: company.companyId,
+      fiscalPeriodId: company.fiscalPeriodId,
+      entryDate: '2026-10-30',
+      description: 'Betalning',
+      sourceType: 'import',
+      lines: [bank, ledger],
+    })
+    const id = randomUUID()
+    await getPool().query(
+      `INSERT INTO public.transactions
+         (id, company_id, user_id, currency, amount, date, description, is_business, category, journal_entry_id)
+       VALUES ($1, $2, $3, 'SEK', $4, '2026-10-30', $5, true, 'uncategorized', $6)`,
+      [id, company.companyId, company.userId, amount, description, entry],
+    )
+    return id
+  }
+
+  const customerGuard = async () =>
+    (
+      await findDuplicatePaymentCandidatesForInvoice(client, {
+        companyId: company.companyId,
+        invoice: { invoice_number: 'F-next', invoice_date: '2026-12-01', customer_name: 'Kund AB', currency: 'SEK', total: 1250, total_sek: 1250, exchange_rate: null },
+        paymentAmount: 1250,
+        paymentDate: '2026-12-17',
+      })
+    ).map((c) => c.id)
+  const supplierGuard = async () =>
+    (
+      await findDuplicatePaymentCandidatesForSupplierInvoice(client, {
+        companyId: company.companyId,
+        invoice: { supplier_invoice_number: 'LF-next', invoice_date: '2026-12-01', supplier_name: 'Leverantör AB', currency: 'SEK', total: 500, total_sek: 500, exchange_rate: null },
+        paymentAmount: 500,
+        paymentDate: '2026-12-17',
+      })
+    ).map((c) => c.id)
+
+  beforeAll(async () => {
+    company = await seedCashCompany('accrual')
+  }, 30_000)
+
+  it('customer side: the warning with no invoice between, none once November\'s is there', async () => {
+    const row = await importedPayment(1250, 'Kund AB')
+    expect(await customerGuard()).toEqual([row])
+
+    await insertCustomerInvoice(company, { invoiceDate: '2026-11-02' })
+    expect(await customerGuard()).toEqual([])
+  })
+
+  it('supplier side: the same, and an early payment on November\'s invoice brings the warning back', async () => {
+    const row = await importedPayment(-500, 'Leverantör AB')
+    expect(await supplierGuard()).toEqual([row])
+
+    const november = await insertSupplierInvoice(company, { invoiceDate: '2026-11-02' })
+    expect(await supplierGuard()).toEqual([])
+
+    await getPool().query(
+      `INSERT INTO public.supplier_invoice_payments (user_id, company_id, supplier_invoice_id, payment_date, amount, currency)
+       VALUES ($1, $2, $3, '2026-10-29', 500, 'SEK')`,
+      [company.userId, company.companyId, november],
+    )
+    expect(await supplierGuard()).toEqual([row])
   })
 })

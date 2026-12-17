@@ -348,6 +348,7 @@ describe('generateNEDeclaration: R11 equals the booked result', () => {
     // R1 100 000 + R2 10 000 - R6 21 001 (21 001,20) = 88 999; booked 88 999,60.
     expect(result.rutor.R11).toBe(88_999)
     expect(result.bookedResult).toBe(88_999.6)
+    expect(result.resultWithOre).toBe(88_999.6)
     expect(result.sruBlockers).toEqual([])
   })
 

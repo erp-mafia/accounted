@@ -130,6 +130,37 @@ describe('selectDirectHolders', () => {
     expect(heldBy(select([p], [onEquity], { account: '2012' }), 'in')).toEqual([])
   })
 
+  describe('a payment booked from another bank account than the one the booking would take', () => {
+    // Skatteverket has one payment of 1 587 kr; the booking would credit 1930.
+    const p = probe('in', '2026-03-13', '1930', -1587)
+    const other = (id: string, lines: Line[]) => entry(id, '2026-03-12', lines)
+
+    it('is found on any bank account, against the skattekonto on another account or a tax account', () => {
+      expect(heldBy(select([p], [other('e1', [K('1933', 1587), D('2012', 1587)])]), 'in')).toEqual(['e1'])
+      expect(heldBy(select([p], [other('e2', [K('1940', 1587), D('2510', 1587)])]), 'in')).toEqual(['e2'])
+      const refund = probe('ut', '2026-03-13', '1930', 4288)
+      expect(heldBy(select([refund], [other('e3', [D('1933', 4288), K('2650', 4288)])]), 'ut')).toEqual(['e3'])
+    })
+
+    it('is no other payment of the amount, no salary and no transfer', () => {
+      const rent = other('e4', [K('1933', 1587), D('5010', 1587)])
+      const salary = other('e5', [D('7010', 2000), K('2710', 413), K('1933', 1587)])
+      const transfer = other('e6', [K('1930', 1587), D('1933', 1587)])
+      const refund = other('e7', [D('1933', 1587), K('2510', 1587)])
+      const larger = other('e9', [K('1933', 1588), D('2510', 1588)])
+      expect(heldBy(select([p], [rent, salary, transfer, refund, larger]), 'in')).toEqual([])
+    })
+
+    it('a charge is still looked for on its own account only', () => {
+      const payment = other('e8', [K('1933', 1587), D('2510', 1587)])
+      const refund = other('e10', [D('1933', 1587), K('2510', 1587)])
+      // One at a time: together they would read as an annulment pair.
+      for (const e of [payment, refund]) {
+        expect(heldBy(select([probe('moms', '2026-03-12', '2650', 1587)], [e]), 'moms')).toEqual([])
+      }
+    })
+  })
+
   it('needs a payment: an accrual without a bank line, or a transfer between bank accounts, never holds a row', () => {
     const accrual = entry('l1', '2026-02-28', [D('7510', 20563), K('2731', 20563)])
     const reversedAccrual = entry('l2', '2026-02-28', [K('7510', 20563), D('2731', 20563)])
@@ -229,12 +260,12 @@ describe('findDirectLedgerHolders', () => {
     vi.clearAllMocks()
   })
 
-  it('reads the months of the probes with the annulment lookaround, only on the counter accounts, and answers each probe', async () => {
+  it('reads the months of the probes with the annulment lookaround, on the counter accounts and for a payment every bank account, and answers each probe', async () => {
     const other = entry('x1', '2026-02-20', [K('1930', 999), D('6110', 999)])
     vi.mocked(fetchEntryLines).mockImplementation(async (opts) => {
       const recorded: Array<[string, unknown[]]> = []
       const q: Record<string, (...a: unknown[]) => unknown> = {}
-      for (const m of ['eq', 'gte', 'lte', 'in']) q[m] = (...a: unknown[]) => (recorded.push([m, a]), q)
+      for (const m of ['eq', 'gte', 'lte', 'in', 'or']) q[m] = (...a: unknown[]) => (recorded.push([m, a]), q)
       opts.filterEntries(q)
       opts.filterLines?.(q)
       expect(recorded).toEqual(
@@ -245,8 +276,11 @@ describe('findDirectLedgerHolders', () => {
           ['in', ['status', ['draft', 'posted']]],
         ]),
       )
-      const accounts = recorded.find(([m, a]) => m === 'in' && a[0] === 'account_number')?.[1][1] as string[]
-      expect(accounts.sort()).toEqual(['1930', '2510', '2518', '2650', '2710', '2731', '8314'])
+      const filter = recorded.find(([m]) => m === 'or')?.[1][0] as string
+      const [, list, range] = /^account_number\.in\.\(([\d,]+)\),(and\(.+\))$/.exec(filter) ?? []
+      expect(range).toBe('and(account_number.gte.1900,account_number.lt.2000)')
+      const accounts = list.split(',')
+      expect([...accounts].sort()).toEqual(['1930', '2510', '2518', '2650', '2710', '2731', '8314'])
       return asHeadLines([FEBRUARY, other], accounts) as never
     })
     vi.mocked(fetchLinesByEntryIds).mockImplementation(async (_s, ids) => {
@@ -258,6 +292,31 @@ describe('findDirectLedgerHolders', () => {
     const result = await findDirectLedgerHolders(supabase, 'company-1', FEBRUARY_ROWS, '1630')
     for (const p of FEBRUARY_ROWS) expect(heldBy(result, p.id)).toEqual(['a14'])
     expect(from).toHaveBeenCalledWith('skattekonto_transactions')
+    expect(fetchEntryLines).toHaveBeenCalledTimes(1)
+  })
+
+  it('picks up a payment of the amount from a bank account no probe names', async () => {
+    const elsewhere = entry('p1', '2026-02-12', [K('1933', 60400), D('2012', 60400)])
+    vi.mocked(fetchEntryLines).mockResolvedValue(asHeadLines([elsewhere], ['1933']) as never)
+    vi.mocked(fetchLinesByEntryIds).mockImplementation(async (_s, ids) => {
+      expect(ids).toEqual(['p1'])
+      return allLines([elsewhere]) as never
+    })
+    const payment = FEBRUARY_ROWS.filter((r) => r.id === 'inbetalning')
+    const result = await findDirectLedgerHolders(linkSupabase([]).supabase, 'company-1', payment, '1630')
+    expect(heldBy(result, 'inbetalning')).toEqual(['p1'])
+  })
+
+  it('reads only the counter account when no probe is a payment', async () => {
+    vi.mocked(fetchEntryLines).mockImplementation(async (opts) => {
+      const recorded: Array<[string, unknown[]]> = []
+      const q: Record<string, (...a: unknown[]) => unknown> = {}
+      for (const m of ['in', 'or']) q[m] = (...a: unknown[]) => (recorded.push([m, a]), q)
+      opts.filterLines?.(q)
+      expect(recorded).toEqual([['in', ['account_number', ['2650']]]])
+      return [] as never
+    })
+    await findDirectLedgerHolders(linkSupabase([]).supabase, 'company-1', [FEBRUARY_ROWS[0]], '1630')
     expect(fetchEntryLines).toHaveBeenCalledTimes(1)
   })
 

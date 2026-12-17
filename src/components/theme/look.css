@@ -1,0 +1,149 @@
+/* Your look: the palette choices, the small picture of the app and the
+   colour maker, shared by the onboarding step and Settings > Appearance.
+   Ported from the approved prototype (2026-12-16). Every colour is a token,
+   so a tile or a picture set to another palette (data-palette-preview, or the
+   generated tokens inline for a palette a person made) draws in that palette. */
+
+/* ── palette choices ──────────────────────────────────────────────── */
+.lk-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.lk-tile-wrap { position: relative; min-width: 0; }
+.lk-tile-wrap.is-wide { grid-column: 1 / -1; }
+.lk-tile {
+  display: flex; align-items: center; gap: 10px; width: 100%; height: 40px; padding: 0 12px 0 6px;
+  border-radius: 6px; font-size: 13px; font-weight: 500; line-height: 1.2; white-space: nowrap; text-align: left;
+  transition: box-shadow 150ms var(--ease-out), transform 150ms var(--ease-out);
+}
+.lk-tile:active, .lk-change:active { transform: scale(0.97); }
+.lk-tile:focus-visible, .lk-change:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+.lk-plate {
+  position: relative; display: flex; flex: none; align-items: center; justify-content: center;
+  width: 28px; height: 28px; border-radius: 4px; overflow: hidden;
+}
+.lk-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* A palette is drawn in its own colours: its frame, its ink, its main colour on
+   the plate. Chosen, it keeps them, with a thin ring in its main colour and a
+   check on the plate, the way a chosen option is ringed elsewhere in the app. */
+.lk-pal { background: hsl(var(--frame)); color: hsl(var(--strong)); box-shadow: inset 0 0 0 1px hsl(var(--border)); }
+.lk-pal:hover { box-shadow: inset 0 0 0 1px hsl(var(--strong) / 0.4); }
+.lk-pal .lk-plate { background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); }
+.lk-pal .lk-plate [data-icon] { opacity: 0; transition: opacity 150ms var(--ease-out); }
+.lk-pal[aria-checked="true"] { box-shadow: inset 0 0 0 1.5px hsl(var(--primary)); }
+.lk-pal[aria-checked="true"] .lk-plate [data-icon] { opacity: 1; }
+.lk-tile-wrap.is-wide .lk-pal { padding-right: 96px; }
+.lk-change {
+  position: absolute; top: 50%; right: 6px; display: flex; align-items: center; gap: 5px; height: 28px; margin-top: -14px;
+  padding: 0 10px; border-radius: 4px; font-size: 12px; font-weight: 500;
+  background: hsl(var(--frame)); color: hsl(var(--strong)); box-shadow: inset 0 0 0 1px hsl(var(--border));
+  transition: box-shadow 150ms var(--ease-out), transform 150ms var(--ease-out);
+}
+.lk-change:hover { box-shadow: inset 0 0 0 1px hsl(var(--strong) / 0.4); }
+/* Making a palette is the page's own choice: drawn in the page's colours. */
+.lk-make { margin-top: 8px; background: hsl(var(--control)); color: hsl(var(--strong)); box-shadow: inset 0 0 0 1px hsl(var(--border)); }
+.lk-make:hover { box-shadow: inset 0 0 0 1px hsl(var(--strong) / 0.35); }
+.lk-make .lk-plate::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px hsl(var(--border)); }
+.lk-make .lk-plate::before {
+  content: ""; width: 16px; height: 16px; border-radius: 99px;
+  background: radial-gradient(circle, hsl(var(--control)) 0 4px, transparent 4.5px),
+    conic-gradient(#e5484d, #f5a524, #8bc34a, #12a594, #3e8ef7, #8e4ec6, #d6409f, #e5484d);
+}
+.lk-note:empty { margin-top: 0; }
+.lk-note { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 8px; font-size: 13px; color: hsl(var(--foreground)); }
+@media (pointer: coarse) { .lk-tile { height: 44px; } }
+
+/* ── the small picture of the app ─────────────────────────────────── */
+/* Drawn 640px wide and zoomed to its box (PalettePreview); the invoice list
+   shows the rows that fit. */
+.lk-pv { position: relative; overflow: hidden; border-radius: 10px; background: hsl(var(--frame)); box-shadow: var(--sh-pop); }
+.lk-ui {
+  display: flex; width: 640px; height: 400px; gap: 10px; padding: 10px; overflow: hidden;
+  background: hsl(var(--frame)); color: hsl(var(--foreground)); font-size: 13px; line-height: 1.5; text-align: left;
+}
+.lk-side { display: flex; flex: none; flex-direction: column; gap: 2px; width: 124px; padding-top: 4px; }
+.lk-brand { display: flex; align-items: center; gap: 8px; padding: 4px 8px 12px; font-size: 12px; font-weight: 600; color: hsl(var(--strong)); }
+.lk-brand i { flex: none; width: 14px; height: 14px; border-radius: 4px; background: hsl(var(--primary)); }
+.lk-brand span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lk-nav { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 6px; font-size: 12px; color: hsl(var(--muted-foreground)); white-space: nowrap; }
+.lk-nav.is-on { background: hsl(var(--secondary)); color: hsl(var(--strong)); }
+.lk-panel { flex: 1; min-width: 0; overflow: hidden; padding: 20px 22px 16px; border-radius: 8px; background: hsl(var(--background)); box-shadow: var(--sh-panel); }
+.lk-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lk-h { font-size: 15px; font-weight: 500; line-height: 1.3; color: hsl(var(--strong)); }
+.lk-btn { display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border-radius: 6px; font-size: 12px; font-weight: 500; background: hsl(var(--primary) / 0.88); color: hsl(var(--primary-foreground)); }
+.lk-figs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 16px; }
+.lk-fl, .lk-fn { font-size: 12px; color: hsl(var(--muted-foreground)); }
+.lk-fv { margin-top: 2px; font-family: var(--font-display); font-size: 20px; color: hsl(var(--strong)); white-space: nowrap; }
+.lk-notice { display: flex; align-items: center; gap: 8px; margin-top: 16px; color: hsl(var(--attn)); }
+.lk-notice i { flex: none; width: 7px; height: 7px; border-radius: 99px; background: hsl(var(--attn)); }
+.lk-list { margin-top: 14px; }
+.lk-lh { display: flex; justify-content: space-between; padding-bottom: 6px; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.lk-lh span + span { color: hsl(var(--primary)); }
+.lk-iv { display: flex; align-items: center; gap: 12px; padding: 7px 0; border-top: 1px solid hsl(var(--border)); }
+.lk-iv .lk-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lk-chip { padding: 1px 8px; border-radius: 6px; font-size: 11px; background: hsl(var(--secondary)); }
+.lk-chip.is-paid { color: hsl(var(--success)); }
+.lk-chip.is-sent { color: hsl(var(--muted-foreground)); }
+.lk-chip.is-over { background: hsl(var(--destructive) / 0.08); color: hsl(var(--destructive)); }
+.lk-amt { width: 78px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* ── the maker ────────────────────────────────────────────────────── */
+.lk-dbody { display: grid; grid-template-columns: minmax(0, 1fr) 280px; grid-template-areas: "left prev" "left name"; grid-template-rows: auto 1fr; column-gap: 40px; }
+.lk-dprev { grid-area: prev; }
+.lk-dleft { grid-area: left; min-width: 0; }
+.lk-dname { grid-area: name; margin-top: 20px; }
+.lk-dprev .lk-pv { aspect-ratio: 640 / 400; }
+.lk-check { display: flex; align-items: center; gap: 7px; margin-top: 10px; font-size: 13px; color: hsl(var(--muted-foreground)); }
+.lk-check i { flex: none; width: 7px; height: 7px; border-radius: 99px; background: hsl(var(--success)); }
+.lk-check.is-warn { color: hsl(var(--attn)); }
+.lk-check.is-warn i { background: hsl(var(--attn)); }
+.lk-tabdot { flex: none; width: 14px; height: 14px; border-radius: 99px; box-shadow: inset 0 0 0 1px hsl(var(--border)); }
+.lk-dots { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); justify-items: center; margin-top: 14px; }
+.lk-dot { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 99px; }
+.lk-dot:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 0; }
+.lk-dot-c {
+  display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 99px;
+  box-shadow: inset 0 0 0 1px hsl(var(--line-strong)); transition: transform 150ms var(--ease-out);
+}
+.lk-dot-c [data-icon] { opacity: 0; }
+.lk-dot:hover .lk-dot-c { transform: scale(1.08); }
+.lk-dot[aria-checked="true"] .lk-dot-c { box-shadow: 0 0 0 2px hsl(var(--popover)), 0 0 0 4px hsl(var(--strong)); }
+.lk-dot[aria-checked="true"] .lk-dot-c [data-icon] { opacity: 1; }
+.lk-pick { margin-top: 14px; user-select: none; -webkit-user-select: none; }
+.lk-field, .lk-hue { position: relative; touch-action: none; box-shadow: inset 0 0 0 1px hsl(var(--border)); }
+.lk-field { height: 140px; border-radius: 10px; cursor: crosshair; }
+.lk-hue {
+  height: 16px; margin-top: 18px; border-radius: 99px; cursor: pointer;
+  background: linear-gradient(to right, #f00 0%, #ff0 16.667%, #0f0 33.333%, #0ff 50%, #00f 66.667%, #f0f 83.333%, #f00 100%);
+}
+.lk-field:focus-visible, .lk-hue:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+.lk-knob {
+  position: absolute; width: 24px; height: 24px; margin: -12px 0 0 -12px; border-radius: 99px; border: 3px solid #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.2), 0 1px 6px rgb(0 0 0 / 0.28); pointer-events: none;
+}
+.lk-hue .lk-knob { top: 50%; }
+/* The code and, beside it, its error: a line of its own would move the buttons from under a click that leaves the field. */
+.lk-code-row { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
+/* The field itself is FIELD_CLASS (components/ui/field-classes); inside it, a bare input. */
+.lk-code { flex: none; gap: 2px; }
+.lk-code input { width: 64px; height: 100%; padding: 0; border: 0; outline: none; background: transparent; color: hsl(var(--strong)); font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+.lk-code-sw { flex: none; width: 18px; height: 18px; margin-right: 6px; border-radius: 5px; box-shadow: inset 0 0 0 1px hsl(var(--border)); }
+.lk-err { min-width: 0; font-size: 13px; line-height: 16px; color: hsl(var(--destructive)); }
+@media (max-width: 720px) {
+  .lk-dbody { display: block; }
+  .lk-dprev { margin: -20px -20px 16px; padding: 12px 20px 10px; background: hsl(var(--popover)); border-bottom: 1px solid hsl(var(--border)); }
+  .lk-dprev .lk-pv { max-width: 240px; margin: 0 auto; }
+  .lk-check { justify-content: center; }
+  .lk-dots { grid-template-columns: repeat(5, minmax(0, 1fr)); row-gap: 4px; }
+}
+/* On an upright phone the picture stays in view while the colours are picked.
+   Lying down, or with its keyboard up (the dialog's own mark), a phone has no
+   room for both. Not by what has the focus: pressing the next control takes
+   the focus from a field, and the picture would come back over that control
+   before it is let go. */
+@media (max-width: 720px) and (min-height: 600px) {
+  [role="dialog"]:not([data-keyboard-fit]) .lk-dprev { position: sticky; top: -20px; z-index: 2; }
+  /* What takes the focus comes to rest between the picture and the buttons. */
+  [role="dialog"]:not([data-keyboard-fit]) .lk-dbody :is(input, button, [tabindex]) { scroll-margin: 216px 0 180px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lk-tile, .lk-change, .lk-dot-c, .lk-pal .lk-plate [data-icon] { transition: none; }
+  .lk-tile:active, .lk-change:active { transform: none; }
+}

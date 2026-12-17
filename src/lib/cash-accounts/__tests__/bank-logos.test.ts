@@ -22,6 +22,11 @@ describe('bankLogoUrl', () => {
       ['Klarna', 'klarna'],
       ['Northmill', 'northmill'],
       ['PayPal', 'paypal'],
+      ['Avanza Bank', 'avanza'],
+      ['ICA Banken', 'ica'],
+      ['Skandiabanken', 'skandia'],
+      ['Mynt', 'mynt'],
+      ['Pleo', 'pleo'],
     ]
     for (const [name, slug] of cases) {
       expect(bankLogoUrl(name), name).toBe(`/logos/banks/${slug}.png`)
@@ -35,12 +40,14 @@ describe('bankLogoUrl', () => {
     expect(bankLogoUrl('Otherwise AB')).toBeNull()
     expect(bankLogoUrl('Sparbanken Sjuhärad')).toBeNull()
     expect(bankLogoUrl('Mock ASPSP')).toBeNull()
+    // ICA the shop is not ICA Banken.
+    expect(bankLogoUrl('ICA Supermarket Kungsholmen')).toBeNull()
     expect(bankLogoUrl()).toBeNull()
   })
 
   it('every mapped icon file exists in public/logos/banks', () => {
     const files = new Set(readdirSync(join(process.cwd(), 'public', 'logos', 'banks')))
-    const slugs = ['handelsbanken', 'swedbank', 'seb', 'nordea', 'lunar', 'svea', 'lansforsakringar', 'revolut', 'wise', 'danske', 'klarna', 'northmill', 'paypal', 'stripe', 'qliro']
+    const slugs = ['handelsbanken', 'swedbank', 'seb', 'nordea', 'lunar', 'svea', 'lansforsakringar', 'revolut', 'wise', 'danske', 'klarna', 'northmill', 'paypal', 'stripe', 'qliro', 'avanza', 'ica', 'skandia', 'mynt', 'pleo']
     for (const slug of slugs) {
       expect(files.has(`${slug}.png`), slug).toBe(true)
     }

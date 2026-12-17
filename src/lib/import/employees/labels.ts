@@ -10,6 +10,7 @@ export const EMPLOYEE_FIELD_LABELS: Readonly<Record<string, string>> = {
   employee_number: 'Anställningsnummer',
   personnel_category: 'Personalkategori',
   employment_start: 'Anställningsdatum',
+  employment_end: 'Slutdatum',
   employment_degree: 'Sysselsättningsgrad',
   hours_per_week: 'Timmar per vecka',
   salary_type: 'Löneform',

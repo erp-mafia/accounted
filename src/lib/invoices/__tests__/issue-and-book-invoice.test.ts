@@ -459,6 +459,45 @@ describe('issueAndBookInvoice', () => {
     expect(mockUploadDocument).not.toHaveBeenCalled()
   })
 
+  describe('when the booking failed although its verifikat may be posted', () => {
+    const lostAnswer = new Error('fetch failed')
+    const unread = { data: null, error: { message: 'canceling statement due to statement timeout' } }
+
+    beforeEach(() => {
+      enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+      mockCreateInvoiceJournalEntry.mockRejectedValue(lostAnswer)
+    })
+
+    it('goes on with the verifikat that was posted: a draft put back would be booked twice', async () => {
+      enqueue({ data: { id: 'je-7', status: 'posted' }, error: null })
+
+      expect(await issue()).toEqual({ ok: true, journalEntryId: 'je-7', partialFailures: [] })
+      expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ journal_entry_id: 'je-7' }]])
+      expect(findCalls('journal_entries', 'eq')).toEqual(
+        expect.arrayContaining([['company_id', 'company-1'], ['source_type', 'invoice_created'], ['source_id', 'inv-1']]),
+      )
+      expect(mockCreateSchedules).toHaveBeenCalled()
+      expect(mockUploadDocument).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps the invoice issued when the books cannot be read, and says so', async () => {
+      enqueue(unread)
+      enqueue(unread)
+
+      expect(await issue()).toEqual({ ok: false, errorCode: 'INVOICE_MARK_SENT_BOOKING_UNREAD' })
+      expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }]])
+      expect(mockUploadDocument).not.toHaveBeenCalled()
+    })
+
+    it('puts the draft back when only a reversed verifikat is in the books', async () => {
+      enqueue({ data: { id: 'je-old', status: 'reversed' }, error: null })
+      enqueue({ data: [{ id: 'inv-1' }], error: null })
+
+      expect(await issue()).toMatchObject({ ok: false, errorCode: 'INVOICE_MARK_SENT_BOOK_FAILED' })
+      expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ status: 'draft' }]])
+    })
+  })
+
   it('books, links, archives the PDF, records delivery and emits invoice.sent', async () => {
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
     mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-7' })

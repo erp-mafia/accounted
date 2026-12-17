@@ -140,11 +140,48 @@ async function rowBookedFromBankSide(b: Books, amount: number, date: string, des
   return row
 }
 
+/**
+ * A payment that came in with the previous system's books (SIE): the row is
+ * booked on a verifikat that clears the reskontra account, and no payment row
+ * here names it. With another source type, the same verifikat booked here.
+ */
+async function rowPaidAgainstReskontra(
+  b: Books,
+  amount: number,
+  date: string,
+  description: string,
+  sourceType = 'import',
+): Promise<string> {
+  const size = Math.abs(amount)
+  const bank = { accountNumber: '1930', debitAmount: amount > 0 ? size : 0, creditAmount: amount > 0 ? 0 : size }
+  const ledger = { accountNumber: amount > 0 ? '1510' : '2440', debitAmount: bank.creditAmount, creditAmount: bank.debitAmount }
+  const entry = await insertPostedJournalEntry({
+    userId: b.userId,
+    companyId: b.companyId,
+    fiscalPeriodId: b.period,
+    entryDate: date,
+    description: 'Betalning',
+    sourceType,
+    lines: [bank, ledger],
+  })
+  const row = await insertTransaction({
+    companyId: b.companyId,
+    userId: b.userId,
+    cashAccountId: b.cash,
+    amount,
+    date,
+    description,
+    journalEntryId: entry,
+  })
+  await pool().query(`UPDATE public.transactions SET is_business = true WHERE id = $1`, [row])
+  return row
+}
+
 /** The guard as the mark-paid doors ask it for a customer's next invoice of that amount. */
 function nextCustomerInvoiceGuard(b: Books, customerName = 'Kund AB') {
   return findDuplicatePaymentCandidatesForInvoice(b.client, {
     companyId: b.companyId,
-    invoice: { invoice_number: 'F-next', customer_name: customerName, currency: 'SEK', total: TOTAL, total_sek: null, exchange_rate: null },
+    invoice: { invoice_number: 'F-next', invoice_date: '2026-04-01', customer_name: customerName, currency: 'SEK', total: TOTAL, total_sek: null, exchange_rate: null },
     paymentAmount: TOTAL,
     paymentDate: '2026-04-20',
   })
@@ -155,6 +192,7 @@ function nextSupplierInvoiceGuard(b: Books) {
     companyId: b.companyId,
     invoice: {
       supplier_invoice_number: 'LF-next',
+      invoice_date: '2026-04-01',
       supplier_name: 'Leverantör AB',
       currency: 'SEK',
       total: TOTAL,
@@ -480,6 +518,70 @@ describe('a supplier invoice marked paid meets its open bank row', () => {
     expect(await nextSupplierInvoiceGuard(b)).toEqual([])
 
     const booked = await rowBookedFromBankSide(b, -TOTAL, '2026-04-18', 'Leverantör AB')
+    expect((await nextSupplierInvoiceGuard(b)).map((c) => [c.id, c.match_reason])).toEqual([[booked, 'already_booked']])
+  })
+})
+
+/**
+ * A monthly invoice of the same amount, in a company whose earlier months came
+ * in by SIE. March's invoice is registered here; the next one is dated
+ * 2026-04-01 and paid 2026-04-20.
+ */
+describe('an earlier month\'s payment from imported books and this month\'s invoice', () => {
+  it('a supplier payment from before March\'s invoice is no duplicate warning; one from after it is', async () => {
+    const b = await company()
+    await supplierInvoice(b)
+    await rowPaidAgainstReskontra(b, -TOTAL, '2026-02-27', 'Leverantör AB')
+    expect(await nextSupplierInvoiceGuard(b)).toEqual([])
+
+    const later = await rowPaidAgainstReskontra(b, -TOTAL, '2026-03-28', 'Leverantör AB')
+    expect((await nextSupplierInvoiceGuard(b)).map((c) => [c.id, c.match_reason])).toEqual([[later, 'already_booked']])
+  })
+
+  it('a customer payment from before March\'s invoice is none either', async () => {
+    const b = await company()
+    await customerInvoice(b)
+    await rowPaidAgainstReskontra(b, TOTAL, '2026-02-27', 'Kund AB')
+    expect(await nextCustomerInvoiceGuard(b)).toEqual([])
+  })
+
+  it('an invoice between that has an early payment of its own does not speak for another payment', async () => {
+    const b = await company()
+    const march = await supplierInvoice(b)
+    await pool().query(
+      `INSERT INTO public.supplier_invoice_payments (user_id, company_id, supplier_invoice_id, payment_date, amount, currency)
+       VALUES ($1, $2, $3, '2026-02-27', $4, 'SEK')`,
+      [b.userId, b.companyId, march.id, TOTAL],
+    )
+    const paid = await rowPaidAgainstReskontra(b, -TOTAL, '2026-02-27', 'Leverantör AB')
+    expect((await nextSupplierInvoiceGuard(b)).map((c) => [c.id, c.match_reason])).toEqual([[paid, 'already_booked']])
+  })
+
+  it('with no invoice between, the payment still is one: it may be a prepayment of this one', async () => {
+    const b = await company()
+    const paid = await rowPaidAgainstReskontra(b, -TOTAL, '2026-02-27', 'Leverantör AB')
+    expect((await nextSupplierInvoiceGuard(b)).map((c) => [c.id, c.match_reason])).toEqual([[paid, 'already_booked']])
+  })
+
+  it('a credited invoice between asks for no money, so the payment still is one', async () => {
+    const b = await company()
+    const march = await supplierInvoice(b)
+    await pool().query(`UPDATE public.supplier_invoices SET status = 'credited' WHERE id = $1`, [march.id])
+    const paid = await rowPaidAgainstReskontra(b, -TOTAL, '2026-02-27', 'Leverantör AB')
+    expect((await nextSupplierInvoiceGuard(b)).map((c) => [c.id, c.match_reason])).toEqual([[paid, 'already_booked']])
+  })
+
+  it('a payment booked here against 2440 still is one: the bank would be booked twice', async () => {
+    const b = await company()
+    await supplierInvoice(b)
+    const prepaid = await rowPaidAgainstReskontra(b, -TOTAL, '2026-02-27', 'Leverantör AB', 'manual')
+    expect((await nextSupplierInvoiceGuard(b)).map((c) => [c.id, c.match_reason])).toEqual([[prepaid, 'already_booked']])
+  })
+
+  it('money booked straight to a cost still is: it may be this purchase', async () => {
+    const b = await company()
+    await supplierInvoice(b)
+    const booked = await rowBookedFromBankSide(b, -TOTAL, '2026-02-27', 'Leverantör AB')
     expect((await nextSupplierInvoiceGuard(b)).map((c) => [c.id, c.match_reason])).toEqual([[booked, 'already_booked']])
   })
 })

@@ -5,6 +5,7 @@ import { fetchKommunTaxRates } from '@/lib/salary/tax-tables'
 import { employeeNumberKey } from '@/lib/salary/employee-number'
 import { stockholmYearMonth } from '@/lib/dates/iso'
 import { EMPLOYEE_COLUMN_KEYS } from '@/lib/import/employees/column-detector'
+import { PAXML_EMPLOYEE_EXTENSIONS } from '@/lib/import/employees/paxml'
 import type { AnnotatedEmployeeRow, DetectedEmployeeColumns, ParsedEmployeeRow } from '@/lib/import/employees/types'
 
 // Kommun -> skattetabell from Skatteverket's open data, once per year per
@@ -46,7 +47,7 @@ function validateOverrides(raw: unknown): DetectedEmployeeColumns | null {
 /**
  * POST /api/import/employees/parse
  *
- * Reads an Excel or CSV employee register, detects its columns and parses
+ * Reads an Excel, CSV or PAXml employee register, detects its columns and parses
  * each person into the "Ny anställd" payload, then marks the rows whose
  * personnummer the company already employs. Only a member who may write
  * reads a file here: matching decrypts the roster's personnummer.
@@ -55,6 +56,8 @@ export const POST = registerParseRoute<DetectedEmployeeColumns, ParsedEmployeeRo
   operation: 'register_import.employees.parse',
   register: 'employee',
   requireWrite: true,
+  // Fortnox Lön exports its personnel register only as PAXml (paxml.ts).
+  extraExtensions: PAXML_EMPLOYEE_EXTENSIONS,
   validateOverrides,
   async parse(buffer, filename, overrides) {
     const now = new Date()

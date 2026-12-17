@@ -15,9 +15,11 @@
  * invoice clears what the ledger carries. When that function changes its
  * routing, this one changes with it.
  *
- * A preview never refuses: anything the booking would refuse (a missing
+ * A preview does not refuse: anything the booking would refuse (a missing
  * booking rate, an unreadable accounting method) answers null here and the
  * staging goes on exactly as before, with the refusal where it always was.
+ * The one exception is thrown: a bank account in another currency than the row,
+ * which no approval can ever book.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { cashPartialBlockReason } from '@/lib/bookkeeping/booking-mode'
@@ -93,7 +95,7 @@ export async function customerMatchExpectedLines(
       return null
     }
     const useCashEntry = !invoiceAlreadyBooked && accountingMethod === 'cash' && isFullyPaid
-    const paymentAccount = await resolveSettlementAccount(supabase, companyId, transaction.cash_account_id ?? null, log)
+    const paymentAccount = await resolveSettlementAccount(supabase, companyId, transaction.cash_account_id ?? null, log, txCurrency)
 
     let lines: CreateJournalEntryLineInput[]
     if (useCashEntry) {
@@ -140,6 +142,9 @@ export async function customerMatchExpectedLines(
       expected_lines_balanced: lineBalance(lines).balanced,
     }
   } catch (err) {
+    // The bank account is in another currency than the row: no approval can
+    // ever book this match, so it is refused at staging.
+    if ((err as { code?: unknown } | null)?.code === 'BANK_BOOKING_CURRENCY_MISMATCH') throw err
     log.warn('customer match preview: the expected lines could not be built (staging continues without them)', {
       error: err instanceof Error ? err.message : String(err),
     })

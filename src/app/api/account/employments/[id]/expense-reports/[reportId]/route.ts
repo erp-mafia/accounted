@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { createLogger } from '@/lib/logger'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { PRIVATE_NO_STORE_HEADERS } from '@/lib/api/private-no-store'
-import { employmentOfSignedInUser, isUuid } from '@/lib/salary/employment-route'
+import { expenseReporterOfSignedInUser, isUuid } from '@/lib/salary/employment-route'
 import { AnswerEmployeeExpenseReportSchema } from '@/lib/api/schemas'
 import { answerEmployeeExpenseReport, withdrawEmployeeExpenseReport } from '@/lib/expenses/employee-expense-reports'
 
@@ -19,7 +19,7 @@ type Params = { params: Promise<{ id: string; reportId: string }> }
  */
 export async function DELETE(_request: Request, { params }: Params) {
   const { id, reportId } = await params
-  const resolved = await employmentOfSignedInUser(id, log)
+  const resolved = await expenseReporterOfSignedInUser(id, log)
   if (resolved.response) return resolved.response
   const { service, employment, userId } = resolved.context
   if (!isUuid(reportId)) return errorResponseFromCode('EMPLOYEE_EXPENSE_REPORT_NOT_FOUND', log)
@@ -40,7 +40,7 @@ export async function DELETE(_request: Request, { params }: Params) {
  */
 export async function PATCH(request: Request, { params }: Params) {
   const { id, reportId } = await params
-  const resolved = await employmentOfSignedInUser(id, log)
+  const resolved = await expenseReporterOfSignedInUser(id, log)
   if (resolved.response) return resolved.response
   const { service, employment, userId } = resolved.context
   if (!isUuid(reportId)) return errorResponseFromCode('EMPLOYEE_EXPENSE_REPORT_NOT_FOUND', log)

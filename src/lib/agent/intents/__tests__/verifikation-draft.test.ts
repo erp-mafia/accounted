@@ -72,6 +72,12 @@ describe('verifikation.draft prompt template', () => {
     expect(out).toContain('inbox_item_id')
   })
 
+  it('sends a privately paid purchase to Utlägg, as it has no claim tool itself', () => {
+    // gnubok_create_voucher's description names the claim tool for an utlägg.
+    expect(verifikationDraft.tools).not.toContain('gnubok_create_expense_claim')
+    expect(renderPrompt()).toContain('Har någon betalat köpet privat (utlägg), och Utlägg finns i menyn?')
+  })
+
   it('guards against duplicating an existing draft', () => {
     // No MCP tool edits a draft in place, so for an existing draft the agent
     // must advise (suggest accounts / check balance) rather than stage a

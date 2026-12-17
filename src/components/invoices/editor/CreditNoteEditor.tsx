@@ -14,7 +14,7 @@ import { AutoGrowTextarea } from '@/components/invoices/AutoGrowTextarea'
 import { InvoiceEditorShell, type EditorPane } from './InvoiceEditorShell'
 import { InvoiceEditorShellSkeleton } from './InvoiceEditorShellSkeleton'
 import { LoadError, NotFoundState } from '@/components/ui/empty-state'
-import { EditorTopBar, type TopBarMenuEntry } from './EditorTopBar'
+import { EditorTopBar, channelMark, type TopBarMenuEntry } from './EditorTopBar'
 import { EditorPreviewPane } from './EditorPreviewPane'
 import { EditorEmailPreview, type EmailTextOverride } from './EditorEmailPreview'
 import { EditorStatusLine } from './EditorStatusLine'
@@ -530,6 +530,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
     channels: channelOptions.map((option) => ({
       key: option.channel,
       label: tShell(`channel_${option.channel}`),
+      mark: channelMark(option.channel),
       selected: option.channel === channel,
       disabled: !option.available || !canWrite,
       reason: option.reason ? tShell(CHANNEL_BLOCK_KEYS[option.reason]) : null,

@@ -4,6 +4,7 @@ import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { parseReportDateRange } from '@/lib/reports/date-range'
 import { buildReportDataStatus } from '@/lib/reports/data-status'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { readReportPeriod } from '@/lib/reports/report-period'
 
 /**
  * GET /api/reports/trial-balance?period_id=&from_date=&to_date=
@@ -25,21 +26,13 @@ export const GET = withRouteContext('report.trial_balance', async (request, { su
     return NextResponse.json({ error: 'period_id is required' }, { status: 400 })
   }
 
-  const { data: period } = await supabase
-    .from('fiscal_periods')
-    .select('period_start, period_end')
-    .eq('id', periodId)
-    .eq('company_id', companyId)
-    .single()
+  const period = await readReportPeriod(supabase, companyId, periodId)
 
-  let range: { fromDate?: string; toDate?: string } = {}
-  if (period) {
-    const parsed = parseReportDateRange(searchParams, period)
-    if (!parsed.ok) {
-      return NextResponse.json({ error: parsed.error }, { status: 400 })
-    }
-    range = parsed.range
+  const parsed = parseReportDateRange(searchParams, period)
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: 400 })
   }
+  const range = parsed.range
 
   try {
     const [trialBalance, dataStatus] = await Promise.all([

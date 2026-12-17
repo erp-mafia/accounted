@@ -6,7 +6,6 @@ import {
   CpuChipIcon,
   EnvelopeIcon,
   KeyIcon,
-  ShoppingCartIcon,
 } from '@/components/icons'
 import { WhatsAppMark } from '@/components/extensions/general/WhatsAppMark'
 import { GoogleMark } from '@/components/ui/provider-marks'
@@ -24,6 +23,7 @@ import type { PictureSourceKey } from '@/lib/agent-context/agent-picture'
 
 /** A source's logo file, where the app ships one. Banks bring their own (the loader picks it by the bank's name). */
 const SOURCE_LOGO: Partial<Record<PictureSourceKey, string>> = {
+  skatteverket: '/logos/skatteverket_color.svg',
   bolagsverket: '/logos/bolagsverket.jpg',
   kivra: '/logos/kivra.png',
   billo: '/logos/billo.png',
@@ -31,6 +31,7 @@ const SOURCE_LOGO: Partial<Record<PictureSourceKey, string>> = {
   shopify: '/logos/shopify.svg',
   woocommerce: '/logos/woocommerce.svg',
   zettle: '/logos/zettle.svg',
+  nyehandel: '/logos/nyehandel.png',
 }
 
 const CLIENT_LOGO: Partial<Record<ConnectionKind, string>> = {
@@ -86,12 +87,6 @@ export function SourceMark({ sourceKey, logo, off = false }: { sourceKey: Pictur
       return (
         <IconTile off={off}>
           <BuildingStorefrontIcon className={ICON_CLASS} aria-hidden="true" />
-        </IconTile>
-      )
-    case 'nyehandel':
-      return (
-        <IconTile off={off}>
-          <ShoppingCartIcon className={ICON_CLASS} aria-hidden="true" />
         </IconTile>
       )
     default:

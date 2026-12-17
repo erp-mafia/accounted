@@ -6,6 +6,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
+import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import { accountNumberSchema } from '@/lib/invariants/zod'
 import { BOOKING_REVIEW_VAT_CLASSES, type BookingReviewRule } from './match'
@@ -29,11 +30,13 @@ function toRule(row: Record<string, unknown>): BookingReviewRule {
 /**
  * The company's active rules. Fails open to none, logged: every door asks
  * here only to refuse early and clearly; commit_journal_entry is the line
- * that holds whatever this read says.
+ * that holds whatever this read says. `failClosed` throws instead, for a door
+ * that cannot take back what it does before the commit (a storno).
  */
 export async function loadActiveBookingReviewRules(
   supabase: SupabaseClient,
   companyId: string,
+  options: { failClosed?: boolean } = {},
 ): Promise<BookingReviewRule[]> {
   const { data, error } = await supabase
     .from('booking_review_rules')
@@ -44,6 +47,7 @@ export async function loadActiveBookingReviewRules(
   if (error) {
     if (!(error.code && NOT_IN_DATABASE.has(error.code))) {
       log.warn('booking review rules could not be read; the database still holds them', { companyId, code: error.code })
+      if (options.failClosed) throw dbError(error, null)
     }
     return []
   }

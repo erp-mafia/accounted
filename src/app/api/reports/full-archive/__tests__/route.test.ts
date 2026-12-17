@@ -260,6 +260,7 @@ describe('GET /api/reports/full-archive', () => {
   })
 
   it('uses scope=period when period_id is provided without explicit scope', async () => {
+    enqueueArchive({ data: { id: 'period-1' }, error: null })
     mockStream.mockReturnValue(chunks('PK'))
 
     const response = await GET(
@@ -291,25 +292,46 @@ describe('GET /api/reports/full-archive', () => {
     expect(mockEstimate).not.toHaveBeenCalled()
   })
 
+  it.each<{ query: Record<string, string> }>([{ query: {} }, { query: { estimate: '1' } }])(
+    'answers 404 before any bytes for a period that is not the active company\'s ($query)',
+    async ({ query }) => {
+      enqueueArchive({ data: null, error: null })
+
+      const response = await GET(
+        createMockRequest('/api/reports/full-archive', {
+          searchParams: { scope: 'period', period_id: 'period-of-another-company', ...query },
+        }),
+      )
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+      expect(status).toBe(404)
+      expect(body.error.code).toBe('PERIOD_NOT_FOUND')
+      expect(response.headers.get('Cache-Control')).toBe('private, no-store')
+      expect(mockStream).not.toHaveBeenCalled()
+      expect(mockEstimate).not.toHaveBeenCalled()
+    },
+  )
+
   it('cuts the download off and logs it when the archive fails part way', async () => {
+    enqueueArchive({ data: { id: 'period-1' }, error: null })
     mockStream.mockReturnValue((async function* () {
       yield new TextEncoder().encode('PK')
-      throw new Error('Fiscal period not found')
+      throw new Error('Storage read failed')
     })())
 
     const response = await GET(
       createMockRequest('/api/reports/full-archive', {
-        searchParams: { scope: 'period', period_id: 'nope' },
+        searchParams: { scope: 'period', period_id: 'period-1' },
       }),
     )
 
     // The headers went out first; the failure can only end the body early,
     // which the browser reports as a failed download.
     expect(response.status).toBe(200)
-    await expect(response.arrayBuffer()).rejects.toThrow('Fiscal period not found')
+    await expect(response.arrayBuffer()).rejects.toThrow('Storage read failed')
     expect(mockLogError).toHaveBeenCalledWith(
       'full archive generation failed',
-      expect.objectContaining({ message: 'Fiscal period not found' }),
+      expect.objectContaining({ message: 'Storage read failed' }),
       expect.objectContaining({ companyId: 'company-1', scope: 'period', bytesSent: 2 }),
     )
     expect(mockLogInfo).not.toHaveBeenCalledWith('full archive generated', expect.anything())

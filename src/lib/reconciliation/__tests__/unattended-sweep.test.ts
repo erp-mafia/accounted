@@ -78,6 +78,11 @@ const CA_1932_EUR = {
   is_primary: false,
 }
 
+
+/** n matches as runReconciliation returns them, each on its own bank row `<prefix>-<i>`. */
+function matchesOn(prefix: string, n: number) {
+  return Array.from({ length: n }, (_, i) => ({ transaction: { id: `${prefix}-${i}` } }))
+}
 describe('runUnattendedReconciliationSweep', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -208,9 +213,9 @@ describe('runUnattendedReconciliationSweep', () => {
     const supabase = makeSupabase({ data: [CA_1930, CA_1931], error: null })
     runReconciliationMock
       .mockResolvedValueOnce(
-        emptyRunResult({ applied: 3, skippedBelowThreshold: 2, matches: [1, 2, 3, 4, 5] }),
+        emptyRunResult({ applied: 3, skippedBelowThreshold: 2, matches: matchesOn('r1', 5) }),
       )
-      .mockResolvedValueOnce(emptyRunResult({ applied: 1, errors: 1, matches: [1, 2] }))
+      .mockResolvedValueOnce(emptyRunResult({ applied: 1, errors: 1, matches: matchesOn('r2', 2) }))
 
     const result = await runUnattendedReconciliationSweep(supabase as never, 'company-1', 'user-1')
 
@@ -225,9 +230,9 @@ describe('runUnattendedReconciliationSweep', () => {
     const supabase = makeSupabase({ data: [CA_1930, CA_1931], error: null })
     runReconciliationMock
       .mockResolvedValueOnce(
-        emptyRunResult({ applied: 5, suggested: 2, candidates: 10, matches: [1, 2, 3, 4, 5, 6, 7] }),
+        emptyRunResult({ applied: 5, suggested: 2, candidates: 10, matches: matchesOn('r3', 7) }),
       )
-      .mockResolvedValueOnce(emptyRunResult({ applied: 1, suggested: 0, candidates: 3, matches: [1] }))
+      .mockResolvedValueOnce(emptyRunResult({ applied: 1, suggested: 0, candidates: 3, matches: matchesOn('r4', 1) }))
 
     const result = await runUnattendedReconciliationSweep(supabase as never, 'company-1', 'user-1')
 
@@ -241,7 +246,7 @@ describe('runUnattendedReconciliationSweep', () => {
     const supabase = makeSupabase({ data: [CA_1930, CA_1931], error: null })
     runReconciliationMock
       .mockRejectedValueOnce(new Error('transient'))
-      .mockResolvedValueOnce(emptyRunResult({ applied: 2, matches: [1, 2] }))
+      .mockResolvedValueOnce(emptyRunResult({ applied: 2, matches: matchesOn('r5', 2) }))
 
     const result = await runUnattendedReconciliationSweep(supabase as never, 'company-1', 'user-1')
 
@@ -250,6 +255,11 @@ describe('runUnattendedReconciliationSweep', () => {
     expect(result.applied).toBe(2)
     expect(result.accounts[0]).toMatchObject({ accountNumber: '1930', applied: 0, errors: 1 })
     expect(result.accounts[1]).toMatchObject({ accountNumber: '1931', applied: 2, errors: 0 })
+    // The failed account is told apart from failed writes, and the rows the other matched are named.
+    expect(result.accounts[0].failed).toBe(true)
+    expect(result.accounts[1].failed).toBeUndefined()
+    expect(result.failedAccounts).toBe(1)
+    expect(result.matchedTransactionIds).toEqual(['r5-0', 'r5-1'])
   })
 
   it('throws when the cash_accounts lookup fails (never degrades to the pooled run)', async () => {
@@ -264,7 +274,7 @@ describe('runUnattendedReconciliationSweep', () => {
   it('carries errors into the stamped summary so a crashed account never reads as "all done"', async () => {
     const supabase = makeSupabase({ data: [CA_1930, CA_1931], error: null })
     runReconciliationMock
-      .mockResolvedValueOnce(emptyRunResult({ applied: 5, candidates: 5, matches: [1, 2, 3, 4, 5] }))
+      .mockResolvedValueOnce(emptyRunResult({ applied: 5, candidates: 5, matches: matchesOn('r6', 5) }))
       // 1931 throws: its candidates never enter the pool, so unmatched: 0
       // would be a lie without the errors field.
       .mockRejectedValueOnce(new Error('transient'))

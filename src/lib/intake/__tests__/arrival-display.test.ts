@@ -129,7 +129,7 @@ describe('provenanceLine', () => {
 
   it('names the mailbox provider from the item, as a brand', () => {
     const gmail = provenanceLine(arrival({ source: 'mailbox' }), { formatDate, mailProvider: 'gmail' })
-    expect(render(svCatalog, gmail)).toBe('Hämtad ur kopplad mejlbox (Gmail) · D(2026-10-15)')
+    expect(render(svCatalog, gmail)).toBe('Hämtad ur Gmail · D(2026-10-15)')
     const outlook = provenanceLine(arrival({ source: 'mailbox' }), { formatDate, mailProvider: 'microsoft' })
     expect(outlook.values.provider).toBe('Outlook')
     expect(provenanceLine(arrival({ source: 'mailbox' }), { formatDate, mailProvider: 'yahoo' }).key).toBe('line.mailbox')

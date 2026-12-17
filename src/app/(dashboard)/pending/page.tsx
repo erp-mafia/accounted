@@ -417,6 +417,18 @@ function failedPartialText(op: PendingOperation, t: (key: string, values?: Recor
     : t('failed_partial_detail')
 }
 
+/**
+ * What an 'unknown' row says. The stuck-approval sweep names the verifikat
+ * posted while the approval ran that carry what the voucher was staged with:
+ * the person checks those before anything is staged again.
+ */
+function unknownText(op: PendingOperation, t: (key: string, values?: Record<string, string>) => string): string {
+  const posted = (op.result_data as { recovery?: { matching_verifikat?: Array<{ voucher: string }> } } | null)
+    ?.recovery?.matching_verifikat
+  const vouchers = (posted ?? []).map((entry) => entry.voucher)
+  return vouchers.length > 0 ? t('unknown_voucher_detail', { vouchers: vouchers.join(', ') }) : t('unknown_detail')
+}
+
 function formatRelativeTime(dateStr: string, t: (key: string, values?: Record<string, number>) => string): string {
   const now = new Date()
   const date = new Date(dateStr)
@@ -2310,7 +2322,7 @@ export default function PendingOperationsPage() {
                         </p>
                       )}
                       {op.status === 'unknown' && (
-                        <p className="mt-1 text-xs text-muted-foreground">{t('unknown_detail')}</p>
+                        <p className="mt-1 text-xs text-muted-foreground">{unknownText(op, t)}</p>
                       )}
                       {/* Closed by a refused approval, nobody's verdict: why,
                           in words for a person. data-ph-mask: may name a
@@ -2621,7 +2633,7 @@ export default function PendingOperationsPage() {
                           </p>
                         )}
                         {detailOp.status === 'unknown' && (
-                          <p className="text-muted-foreground">{t('unknown_detail')}</p>
+                          <p className="text-muted-foreground">{unknownText(detailOp, t)}</p>
                         )}
                       </div>
                     )

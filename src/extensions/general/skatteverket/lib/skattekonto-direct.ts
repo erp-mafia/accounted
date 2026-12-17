@@ -12,7 +12,12 @@ import {
 } from '@/lib/skatteverket/skattekonto-cancelled-entries'
 import type { SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 import type { SkattekontoLedgerTwin } from '@/types/skatteverket'
-import { sameTaxEventAccounts } from '@/lib/transactions/skattekonto-tax-accounts'
+import {
+  ANY_CASH_ACCOUNT,
+  isCashAccount,
+  isSkatteverketSideAccount,
+  sameTaxEventAccounts,
+} from '@/lib/transactions/skattekonto-tax-accounts'
 
 /**
  * Is a Skatteverket event already in the ledger WITHOUT the skattekonto
@@ -33,7 +38,11 @@ import { sameTaxEventAccounts } from '@/lib/transactions/skattekonto-tax-account
  * in- or utbetalning. The event is already in the ledger when a verifikat
  *
  *   - moves that counter account by exactly the same amount on the same side
- *     (its net on the account, to the öre),
+ *     (its net on the account, to the öre). An in- or utbetalning may have
+ *     gone through another of the company's bank accounts than the one its
+ *     booking takes (the primary one): then the same amount on any bank
+ *     account counts, when the other side is Skatteverket's (the skattekonto
+ *     on another account, or a tax account),
  *   - is dated in the same calendar month as the event (the previous
  *     system's month verifikat, or the bank payment, belongs to the month
  *     Skatteverket booked it in; a fixed monthly amount, F-skatt or
@@ -78,11 +87,6 @@ export interface DirectCandidateEntry extends EntryForCancellation {
   source_type?: string | null
 }
 
-/** BAS class 19, Kassa och bank. */
-export function isCashAccount(account: string): boolean {
-  return account.startsWith('19')
-}
-
 function ore(value: number | string | null | undefined): number {
   return Math.round(Number(value || 0) * 100)
 }
@@ -114,6 +118,24 @@ function netOn(entry: DirectCandidateEntry, account: string): number {
     if (accounts.includes(l.account_number)) sum += ore(l.debit_amount) - ore(l.credit_amount)
   }
   return sum
+}
+
+/**
+ * Does the entry hold the event the counter line books (see the module
+ * comment)? The counter line itself, or for a payment the same amount on the
+ * entry's bank accounts together, against Skatteverket. Without that last
+ * condition any payment of the amount that month would count.
+ */
+function holdsEvent(entry: DirectCandidateEntry, counter: SkattekontoCounterLine): boolean {
+  const want = ore(counter.net)
+  if (netOn(entry, counter.account) === want) return true
+  if (!isCashAccount(counter.account)) return false
+  const net = (l: DirectCandidateEntry['lines'][number]) => ore(l.debit_amount) - ore(l.credit_amount)
+  const onBank = entry.lines.filter((l) => isCashAccount(l.account_number)).reduce((sum, l) => sum + net(l), 0)
+  return (
+    onBank === want &&
+    entry.lines.some((l) => isSkatteverketSideAccount(l.account_number) && Math.sign(net(l)) === -Math.sign(want))
+  )
 }
 
 /** Does the counter line count as the same, on the öre and the side? */
@@ -152,7 +174,7 @@ export function selectDirectHolders(input: {
     if (want === 0 || p.counter.account === account) continue
     const month = monthOf(p.transaktionsdatum)
     const holders = eligible
-      .filter((e) => monthOf(e.entry_date) === month && netOn(e, p.counter.account) === want)
+      .filter((e) => monthOf(e.entry_date) === month && holdsEvent(e, p.counter))
       .sort(
         (a, b) =>
           Math.abs(daysBetweenIso(p.transaktionsdatum, a.entry_date)) -
@@ -209,7 +231,7 @@ function searchFailed(err: unknown): Error {
   return new Error(`${SEARCH_FAILED_PREFIX}: ${detail}. Försök igen.`)
 }
 
-/** One read for a cluster of probes: the verifikat in their months that move a counter account by a probe amount. */
+/** One read for a cluster of probes: the verifikat in their months that move a counter account, or any bank account for a payment, by a probe amount. */
 async function searchCluster(
   supabase: SupabaseClient,
   companyId: string,
@@ -223,6 +245,8 @@ async function searchCluster(
   const to = addDaysIso(monthEnd(months[months.length - 1]), CANCELLATION_LOOKAROUND_DAYS)
   const accounts = Array.from(new Set(probes.flatMap((p) => sameTaxEventAccounts(p.counter.account))))
   const amountsByAccount = new Map<string, Set<number>>()
+  // A payment is looked for on every bank account (holdsEvent).
+  const payments = new Set(probes.filter((p) => isCashAccount(p.counter.account)).map((p) => Math.abs(ore(p.counter.net))))
   for (const p of probes) {
     for (const a of sameTaxEventAccounts(p.counter.account)) {
       const set = amountsByAccount.get(a) ?? new Set<number>()
@@ -244,7 +268,10 @@ async function searchCluster(
           .gte('entry_date', from)
           .lte('entry_date', to)
           .in('status', LIVE_ENTRY_STATUSES),
-      filterLines: (q: EntryLinesQuery) => q.in('account_number', accounts),
+      filterLines: (q: EntryLinesQuery) =>
+        payments.size > 0
+          ? q.or(`account_number.in.(${accounts.join(',')}),${ANY_CASH_ACCOUNT}`)
+          : q.in('account_number', accounts),
     })
   } catch (err) {
     throw searchFailed(err)
@@ -254,7 +281,7 @@ async function searchCluster(
   // amount on the opposite side and must be read too.
   const heads = new Map<string, DirectCandidateEntry>()
   for (const l of lines) {
-    const amounts = amountsByAccount.get(l.account_number)
+    const amounts = isCashAccount(l.account_number) ? payments : amountsByAccount.get(l.account_number)
     const head = l.journal_entries
     if (!amounts || !head) continue
     if (amounts.has(ore(l.debit_amount)) || amounts.has(ore(l.credit_amount))) {

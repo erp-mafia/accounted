@@ -1,70 +1,17 @@
 'use client'
 
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useMemo,
-  useSyncExternalStore,
-  type ReactNode,
-} from 'react'
-import {
-  DEFAULT_PALETTE,
-  PALETTE_STORAGE_KEY,
-  PALETTE_VALUES,
-  isPalette,
-  type Palette,
-} from '@/lib/theme/palettes'
+import { useEffect, type ReactNode } from 'react'
+import { paletteInitScript } from '@/lib/theme/palette-init-script'
+import { followStoredPalette } from '@/lib/theme/palette-page'
+import { CUSTOM_PALETTES_STORAGE_KEY, PALETTE_STORAGE_KEY } from '@/lib/theme/palettes'
 
-const PALETTE_CHANGE_EVENT = 'accounted:palette-change'
-
-interface PaletteContextValue {
-  palette: Palette
-  setPalette: (palette: Palette) => void
-}
-
-const PaletteContext = createContext<PaletteContextValue | null>(null)
-
-const paletteInitScript = `
-(function () {
-  var palette = ${JSON.stringify(DEFAULT_PALETTE)};
-  try {
-    var stored = window.localStorage.getItem(${JSON.stringify(PALETTE_STORAGE_KEY)});
-    if (${JSON.stringify(PALETTE_VALUES)}.indexOf(stored) !== -1) palette = stored;
-  } catch (_) {}
-  document.documentElement.dataset.palette = palette;
-})();
-`
-
-function applyPalette(palette: Palette) {
-  document.documentElement.dataset.palette = palette
-}
-
-function getPaletteSnapshot(): Palette {
-  const palette = document.documentElement.dataset.palette
-  return isPalette(palette) ? palette : DEFAULT_PALETTE
-}
-
-function subscribeToPalette(onStoreChange: () => void) {
-  function handlePaletteChange() {
-    onStoreChange()
-  }
-
-  function handleStorage(event: StorageEvent) {
-    if (event.key !== PALETTE_STORAGE_KEY && event.key !== null) return
-    const palette = isPalette(event.newValue) ? event.newValue : DEFAULT_PALETTE
-    applyPalette(palette)
-    onStoreChange()
-  }
-
-  window.addEventListener(PALETTE_CHANGE_EVENT, handlePaletteChange)
-  window.addEventListener('storage', handleStorage)
-  return () => {
-    window.removeEventListener(PALETTE_CHANGE_EVENT, handlePaletteChange)
-    window.removeEventListener('storage', handleStorage)
-  }
-}
-
+/**
+ * The colour palette on every page: the no-flash script puts the stored one on
+ * <html> before the first paint, and this keeps it in step with storage after
+ * that. Once per load it draws a palette a person made from its two colours
+ * again (the script used the last load's copy), and it follows a choice made
+ * in another tab. Choosing and making palettes is lib/theme/palette-store.ts.
+ */
 export function PaletteProvider({
   children,
   nonce,
@@ -73,42 +20,28 @@ export function PaletteProvider({
   /** The request's CSP nonce (root layout): the no-flash script needs it. */
   nonce?: string
 }) {
-  const palette = useSyncExternalStore(
-    subscribeToPalette,
-    getPaletteSnapshot,
-    () => DEFAULT_PALETTE,
-  )
-
-  const setPalette = useCallback((nextPalette: Palette) => {
-    applyPalette(nextPalette)
-    try {
-      window.localStorage.setItem(PALETTE_STORAGE_KEY, nextPalette)
-    } catch {
-      // The active tab still keeps the selected palette when storage is blocked.
+  useEffect(() => {
+    void followStoredPalette()
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === PALETTE_STORAGE_KEY || event.key === CUSTOM_PALETTES_STORAGE_KEY) void followStoredPalette()
     }
-    window.dispatchEvent(new Event(PALETTE_CHANGE_EVENT))
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
   }, [])
-
-  const value = useMemo(() => ({ palette, setPalette }), [palette, setPalette])
 
   return (
     <>
       {/* The strict script-src only runs this inline script with the
           request's nonce. Server render only, as next-themes does: the
           browser hides the attribute once the script has run, and a client
-          render stamping it back would expose the value in the DOM. */}
+          render stamping it back would expose the value in the DOM. The
+          script's text is the server's too, so no page ships it as JavaScript. */}
       <script
         suppressHydrationWarning
         nonce={typeof window === 'undefined' ? nonce : ''}
-        dangerouslySetInnerHTML={{ __html: paletteInitScript }}
+        dangerouslySetInnerHTML={{ __html: typeof window === 'undefined' ? paletteInitScript() : '' }}
       />
-      <PaletteContext.Provider value={value}>{children}</PaletteContext.Provider>
+      {children}
     </>
   )
-}
-
-export function usePalette() {
-  const context = useContext(PaletteContext)
-  if (!context) throw new Error('usePalette must be used within PaletteProvider')
-  return context
 }

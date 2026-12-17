@@ -141,11 +141,12 @@ export async function readVacationBalance(
   const days = openBalanceDays(row, schedule)
   // The company's day-value convention (calculation-policy.ts
   // vacation_day_value), the one the report and the year close price with.
-  const { data: policyRow } = await supabase
+  const { data: policyRow, error: policyError } = await supabase
     .from('company_settings')
     .select('salary_calculation_policy, salary_vacation_year_basis')
     .eq('company_id', args.companyId)
     .maybeSingle()
+  if (policyError) return { ok: false, code: 'INTERNAL_ERROR', cause: policyError }
   const settings = policyRow as { salary_calculation_policy?: unknown; salary_vacation_year_basis?: string } | null
   let dayValue = dayValueSek(schedule, vacationDayValuePolicyFrom(settings?.salary_calculation_policy))
   // Procentregeln: a day is worth what the payout pays for it, the earning

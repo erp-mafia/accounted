@@ -29,7 +29,7 @@ export function isPersonPayer(choice: PayerChoice | null | undefined): choice is
  * a caller with the form in reach uses ownerFallbackName(form) so a förening
  * member is labelled "Medlem", not "Ägare".
  */
-import { ENTITY_TYPES, isEntityType, legalFormGlossary, ownerSettlementAccount } from '@/lib/company/entity-type'
+import { ENTITY_TYPES, hasOwners, isEntityType, legalFormGlossary, ownerSettlementAccount } from '@/lib/company/entity-type'
 
 export const OWNER_FALLBACK_NAME = 'Ägare'
 
@@ -59,6 +59,7 @@ export interface ClaimantHistoryRow {
   employee_id?: string | null
   claimant_name?: string | null
   created_at?: string | null
+  metadata?: { employee_expense_report_id?: unknown } | null
 }
 
 /**
@@ -67,13 +68,15 @@ export interface ClaimantHistoryRow {
  * every time, people type their name on every receipt (PH 101), and a
  * receipt left empty becomes "Ägare" beside the typed name, so one owner is
  * two people to pay on Att göra (claims group by name: there is no
- * employee row for the owner). Null when no owner claim has a typed name;
+ * employee row for the owner). A claim approved from a person's own report
+ * (metadata.employee_expense_report_id) is theirs and is skipped: the next
+ * receipt typed here would otherwise be owed to them. Null when no owner claim has a typed name;
  * the field then stays empty with the fallback label as its placeholder.
  */
 export function lastOwnerClaimantName(claims: readonly ClaimantHistoryRow[]): string | null {
   let latest: { name: string; at: number } | null = null
   for (const claim of claims) {
-    if (claim.employee_id) continue
+    if (claim.employee_id || claim.metadata?.employee_expense_report_id) continue
     const name = claim.claimant_name?.trim()
     if (!name || FALLBACK_LABELS.has(name.toLowerCase())) continue
     const at = claim.created_at ? Date.parse(claim.created_at) : Number.NaN
@@ -103,4 +106,13 @@ export function resolveExpenseLiabilityAccount(
   if (payer === 'employee') return '2820'
   if (!isEntityType(entityType)) return '2893'
   return ownerSettlementAccount(entityType, 'contribution') as ExpenseLiabilityAccount
+}
+
+/**
+ * Whether a company of this form lets people who are not employed report
+ * their expenses through a login of their own (./expense-submitters.ts): one
+ * with members and no owners. An owner's own expenses are theirs to register.
+ */
+export function takesExpenseSubmitters(entityType: string | null | undefined): boolean {
+  return isEntityType(entityType) && !hasOwners(entityType)
 }

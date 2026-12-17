@@ -5,6 +5,7 @@ import { dbError } from '@/lib/errors/db-error'
 import { isActiveLedgerAccount } from './general-ledger-activity'
 import { getOpeningBalances } from './opening-balances'
 import { arrangeLedgerRows, type LedgerRowSort } from './general-ledger-rows'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 export interface GeneralLedgerLine {
   date: string
@@ -124,16 +125,7 @@ export async function generateGeneralLedger(
       : undefined
 
   // Get fiscal period dates and opening_balance_entry_id
-  const { data: period } = await supabase
-    .from('fiscal_periods')
-    .select('period_start, period_end, opening_balance_entry_id')
-    .eq('id', periodId)
-    .eq('company_id', companyId)
-    .single()
-
-  if (!period) {
-    return { accounts: [], period: { start: '', end: '' } }
-  }
+  const period = await fetchLedgerPeriod(supabase, companyId, periodId)
 
   // ── Opening balances (IB) ──────────────────────────────────────
   const { balances: openingByAccount, obEntryId } = await getOpeningBalances(
@@ -681,14 +673,14 @@ async function fetchLedgerPeriod(
   supabase: SupabaseClient,
   companyId: string,
   periodId: string,
-): Promise<{ period_start: string; period_end: string; opening_balance_entry_id: string | null } | null> {
-  const { data } = await supabase
+): Promise<{ period_start: string; period_end: string; opening_balance_entry_id: string | null }> {
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('period_start, period_end, opening_balance_entry_id')
     .eq('id', periodId)
     .eq('company_id', companyId)
     .single()
-  return data ?? null
+  return requireFiscalPeriod(periodRead)
 }
 
 function dimensionScope(options?: LedgerScopeOptions): Record<string, string> | undefined {
@@ -715,9 +707,6 @@ export async function generateGeneralLedgerOverview(
 ): Promise<GeneralLedgerOverview> {
   const dimensionFilter = dimensionScope(options)
   const period = await fetchLedgerPeriod(supabase, companyId, periodId)
-  if (!period) {
-    return { accounts: [], period: { start: '', end: '' }, lines_included: true }
-  }
   const window = { start: options?.fromDate ?? period.period_start, end: options?.toDate ?? period.period_end }
 
   const { balances: openingByAccount, obEntryId } = await getOpeningBalances(
@@ -863,7 +852,6 @@ export async function generateGeneralLedgerAccountPage(
 ): Promise<GeneralLedgerAccountPage> {
   const dimensionFilter = dimensionScope(options)
   const period = await fetchLedgerPeriod(supabase, companyId, periodId)
-  if (!period) return { lines: [], next: null }
 
   const { balances: openingByAccount, obEntryId } = await getOpeningBalances(
     supabase, companyId, period, { dimensions: dimensionFilter }

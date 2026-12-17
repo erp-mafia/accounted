@@ -354,7 +354,6 @@
    bank panel) are tall: the page scrolls, the rail stays at the top. */
 .bks { position: relative; min-height: 100dvh; text-align: center; padding-bottom: 48px; }
 .bks-center { width: 100%; max-width: 880px; margin: 0 auto; padding: 8px 24px 0; }
-.bks .jny-journey { width: min(640px, 94vw); }
 .bks-qarea { padding: 18px 0 0; }
 .bks-qarea .jny-qstep { max-height: none; overflow: visible; }
 .bks-host { text-align: left; }

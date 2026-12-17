@@ -11,6 +11,9 @@ import { useProposalTitle } from '@/components/pending-operations/proposal-title
 import { useAttribution } from '@/lib/attribution/use-attribution'
 import { shortDate } from '@/lib/inkorg/dates'
 import type { GjortRow } from '@/lib/worklist/gjort'
+import { useDoorName } from '@/components/inkorg/door-icon'
+import { useToast } from '@/components/ui/use-toast'
+import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { DoneDays, DoneHeadline, DoneNotReady, ProposalDecision, dayOf, timeOf, useDoneLoad } from './DoneDays'
 
 /**
@@ -50,6 +53,8 @@ export function HemGjort() {
   const tCommon = useTranslations('common')
   const { state, retry } = useDoneLoad(firstPage)
   const [later, setLater] = useState<Later | null>(null)
+  // Rows whose link was undone here: back in Inkommande, so no longer done.
+  const [undone, setUndone] = useState<ReadonlySet<string>>(new Set())
 
   if (state.status !== 'ready') return <DoneNotReady failed={state.status === 'error'} onRetry={retry} />
   const rows = later ? [...state.value.rows, ...later.rows] : state.value.rows
@@ -72,7 +77,12 @@ export function HemGjort() {
     <div className="space-y-4">
       {/* The count is what is listed; while more can be read it is the latest. */}
       <DoneHeadline>{next ? t('gjort_headline_latest', { count: shown }) : t('gjort_headline_all', { count: shown })}</DoneHeadline>
-      <DoneDays rows={rows} when={whenOf} today={state.today} renderRow={(row) => <GjortLine key={row.key} row={row} />} />
+      <DoneDays
+        rows={rows.filter((row) => !undone.has(row.key))}
+        when={whenOf}
+        today={state.today}
+        renderRow={(row) => <GjortLine key={row.key} row={row} onUndone={() => setUndone((keys) => new Set(keys).add(row.key))} />}
+      />
       {next && (
         <div className="flex justify-center">
           <Button type="button" variant="ghost" loading={later?.status === 'loading'} onClick={loadMore}>
@@ -85,11 +95,15 @@ export function HemGjort() {
 }
 
 /** One handled thing on one line: when, what it is and where it came from, and what it became. */
-function GjortLine({ row }: { row: GjortRow }) {
+function GjortLine({ row, onUndone }: { row: GjortRow; onUndone: () => void }) {
   const t = useTranslations('hem')
+  const { toast } = useToast()
+  const { canWrite } = useCanWrite()
+  const [undoing, setUndoing] = useState(false)
   const tKind = useTranslations('inbox_workspace')
   const tFolder = useTranslations('arkiv')
-  const tDoor = useTranslations('intake_sources')
+  // The door's name as Vägar in and Inkommande's rows give it (Gmail, Inkorgsadress, Peppol).
+  const doorName = useDoorName()
   const locale = useLocale()
   const proposalTitle = useProposalTitle()
   const { format } = useAttribution()
@@ -104,15 +118,11 @@ function GjortLine({ row }: { row: GjortRow }) {
         return null
       case 'upload':
         return row.sent_by_viewer ? t('gjort_door_upload_you', { time: arrived }) : t('gjort_door_upload', { time: arrived })
-      case 'intake_email':
-        return t('gjort_door_intake_email', { time: arrived })
-      case 'mailbox':
-        return t('gjort_door_mailbox', { time: arrived })
       case 'bank_feed':
       case 'bank_file':
         return t('gjort_door_bank')
       default:
-        return t('gjort_door_other', { door: tDoor(row.door), time: arrived })
+        return t('gjort_door_other', { door: doorName(row.door), time: arrived })
     }
   }
 
@@ -134,10 +144,50 @@ function GjortLine({ row }: { row: GjortRow }) {
         if (o.earlier === 'arkiv') return t('gjort_same_file_arkiv', { date })
         return t('gjort_same_file_inbox', { date })
       }
+      case 'linked':
+        if (o.role === 'copy') return o.number ? t('gjort_linked_copy', { number: o.number }) : t('gjort_linked_copy_plain')
+        return o.number ? t('gjort_linked_reminder', { number: o.number }) : t('gjort_linked_reminder_plain')
+      case 'handled':
+        return who ? t('gjort_handled_by', { who }) : t('gjort_handled')
       case 'decided':
         return ''
     }
   }
+
+  // Ångra on what the inflow sorter or a person's Klar did: a link goes back to Inkommande
+  // (POST /api/inkorg/items/:id/return), a handled letter back to Att göra (POST .../handled).
+  const undo = async () => {
+    const o = row.outcome
+    if (o.kind !== 'linked' && o.kind !== 'handled') return
+    setUndoing(true)
+    try {
+      const res =
+        o.kind === 'linked'
+          ? await fetch(`/api/inkorg/items/${o.inbox_item_id}/return`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ from: 'link', supplier_invoice_id: o.supplier_invoice_id }),
+            })
+          : await fetch(`/api/inkorg/items/${o.inbox_item_id}/handled`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ handled: false }),
+            })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const json = (await res.json().catch(() => null)) as { data?: { proposal?: { staged?: boolean } } } | null
+      toast({
+        title: o.kind === 'linked' ? t('gjort_unlinked') : t('gjort_unhandled'),
+        // The proposal to register it, held back while it was linked, waits in Att godkänna now.
+        description: json?.data?.proposal?.staged ? t('gjort_unlinked_proposal') : undefined,
+      })
+      onUndone()
+    } catch {
+      toast({ title: o.kind === 'linked' ? t('gjort_unlink_failed') : t('gjort_unhandle_failed'), variant: 'destructive' })
+    } finally {
+      setUndoing(false)
+    }
+  }
+  const undoable = (row.outcome.kind === 'linked' || row.outcome.kind === 'handled') && canWrite
 
   const name =
     row.proposal ? proposalTitle(row.proposal) : (row.name ?? (row.kind === 'booking' ? t('gjort_unnamed_booking') : t('gjort_unnamed')))
@@ -149,7 +199,8 @@ function GjortLine({ row }: { row: GjortRow }) {
       {row.proposal && <ProposalNumber op={row.proposal} className="text-xs" />}
       <span className="min-w-0 flex-1 truncate text-[13px]" data-ph-mask="">
         <span className="text-strong">{name}</span>
-        {meta && <span className="text-muted-foreground">{` · ${meta}`}</span>}
+        {/* On a phone the name and what it became get the row: the kind and the door wait for a wider screen. */}
+        {meta && <span className="hidden text-muted-foreground sm:inline">{` · ${meta}`}</span>}
       </span>
       {row.outcome.kind === 'decided' ? (
         <ProposalDecision status={row.outcome.status} />
@@ -158,6 +209,27 @@ function GjortLine({ row }: { row: GjortRow }) {
       )}
     </>
   )
+
+  if (undoable) {
+    // The row still opens what it became; Ångra sits on top of it at the end.
+    return (
+      <li className="relative flex items-center border-b-hairline">
+        {row.href ? (
+          <Link
+            href={row.href}
+            className="flex min-h-11 min-w-0 flex-1 items-center gap-3 px-2 py-2 transition-colors duration-150 hover:bg-secondary/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            {line}
+          </Link>
+        ) : (
+          <div className="flex min-h-11 min-w-0 flex-1 items-center gap-3 px-2 py-2">{line}</div>
+        )}
+        <Button variant="row" className="ml-1 shrink-0" loading={undoing} onClick={() => void undo()}>
+          {t('gjort_undo')}
+        </Button>
+      </li>
+    )
+  }
 
   return (
     <li className="border-b-hairline">

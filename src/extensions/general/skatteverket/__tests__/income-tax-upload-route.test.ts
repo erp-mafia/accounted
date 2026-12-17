@@ -106,12 +106,14 @@ const filed = (status: string) =>
     form: 'INK2',
     current: { raTom: '2025-12-31', deklarationstyp: 'INK2', status, statusDatum: '2026-05-04' },
     checkedAt: '2026-05-05T08:00:00.000Z',
+    environment: 'test',
   })
 
 beforeEach(() => {
   vi.clearAllMocks()
   vi.stubEnv('SKATTEVERKET_ENABLED', 'true')
   vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', BASE)
+  vi.stubEnv('INCOME_TAX_FILING_COMPANY_IDS', 'company-1')
   role = 'owner'
   profile = { full_name: 'Test Testsson', email: 'test@example.se' }
   fiscalPeriod = { data: { period_end: '2025-12-31' }, error: null }
@@ -150,6 +152,14 @@ describe('POST /income-tax/upload', () => {
     vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', '')
     const res = await upload({ fiscal_period_id: FISCAL_PERIOD_ID })
     expect(res.status).toBe(404)
+    expect(buildMock).not.toHaveBeenCalled()
+  })
+
+  it('404 for a company that is not switched on, before anything is read', async () => {
+    vi.stubEnv('INCOME_TAX_FILING_COMPANY_IDS', 'company-2')
+    const res = await upload({ fiscal_period_id: FISCAL_PERIOD_ID })
+    expect(res.status).toBe(404)
+    await expect(res.json()).resolves.toMatchObject({ code: 'INCOME_TAX_API_OFF' })
     expect(buildMock).not.toHaveBeenCalled()
   })
 

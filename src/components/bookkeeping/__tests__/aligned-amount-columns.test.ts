@@ -41,7 +41,8 @@ describe('the verifikat list measures the open row', () => {
   const list = fs.readFileSync(path.resolve(__dirname, '../JournalEntryList.tsx'), 'utf8')
 
   it("hands the foldout's lines the widths measured from the open row's Belopp cell", () => {
-    expect(list).toContain('ref={isExpanded ? expandedAmountCellRef : undefined}')
+    expect(list).toContain('ref={isExpanded ? amountCellRef : undefined}')
+    expect(list).toContain('amountCellRef={expandedAmountCellRef}')
     expect(list).toContain('<div ref={expandedLinesRef}>')
     expect(list).toContain('amountColumnWidths={expandedLineWidths}')
   })

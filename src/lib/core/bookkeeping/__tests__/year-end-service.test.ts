@@ -365,7 +365,7 @@ describe('validateYearEndReadiness', () => {
   })
 
   it('returns a coded PERIOD_NOT_FOUND blocker when the period is missing', async () => {
-    results = [{ data: null, error: { message: 'not found' } }]
+    results = [{ data: null, error: { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' } }]
 
     const supabase = makeClient()
     const result = await validateYearEndReadiness(supabase as never, 'company-1', 'user-1', 'fp-x')

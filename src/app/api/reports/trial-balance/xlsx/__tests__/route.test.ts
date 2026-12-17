@@ -79,12 +79,12 @@ describe('GET /api/reports/trial-balance/xlsx', () => {
     expect(mockGenerate).not.toHaveBeenCalled()
   })
 
-  it('returns 400 when the period cannot be read', async () => {
+  it('returns 404 for a period the company does not have', async () => {
     enqueue({ data: null }) // fiscal_periods
     enqueue({ data: { company_name: 'Test AB' } }) // company_settings
 
     const res = await GET(request({ period_id: 'missing' }), noParams)
-    expect(res.status).toBe(400)
+    expect(res.status).toBe(404)
     expect(mockGenerate).not.toHaveBeenCalled()
   })
 

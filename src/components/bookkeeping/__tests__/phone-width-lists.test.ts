@@ -30,7 +30,7 @@ describe('Verifikationer rows on a phone', () => {
   })
 
   it('opens from a tap and from Enter or Space, and lands under the sticky top bar', () => {
-    expect(LIST).toContain('onClick={(e) => toggleExpand(entry.id, e.currentTarget)}')
+    expect(LIST).toContain('onClick={(e) => actions.toggleExpand(entry.id, e.currentTarget)}')
     expect(LIST).toContain('toggleExpand(entry.id, e.currentTarget)\n')
     expect(LIST).toContain("'group cursor-pointer scroll-mt-14 transition-colors duration-150'")
   })

@@ -107,11 +107,12 @@ describe('MCP tool errors (getStructuredError)', () => {
     expect(structured.retryable).toBe(false)
   })
 
-  it('an accrual origin names the credit tools instead of storno', () => {
+  it('an accrual origin names the credit tools for an invoice and storno for a plan set up by hand', () => {
     const structured = getStructuredError(ACCRUAL_ORIGIN)
     expect(structured.code).toBe('JOURNAL_ENTRY_DELETE_BLOCKED_BY_REGISTER')
-    expect(structured.remediation?.tool).toBe('gnubok_credit_supplier_invoice')
-    expect(structured.remediation?.description).toMatch(/gnubok_credit_invoice/)
+    expect(structured.remediation?.description).toMatch(
+      /gnubok_credit_supplier_invoice.*gnubok_credit_invoice.*gnubok_cancel_accrual_schedule.*gnubok_reverse_journal_entry.*itself a storno.*gnubok_cancel_accrual_schedule/,
+    )
   })
 
   it('a payment file points at editing the draft run', () => {
@@ -169,10 +170,10 @@ describe('v1 and session API errors (errorResponse)', () => {
   it('the dashboard shows the envelope its own sentence, in either language', async () => {
     const body = await errorResponse(ACCRUAL_ORIGIN, log).json()
     expect(getErrorMessage(body)).toBe(
-      'Verifikatet bokför en faktura som periodiseras och kan inte raderas. Kreditera fakturan i stället, så avbryts periodiseringen.',
+      'En periodisering utgår från verifikatet, så det kan inte raderas. Om verifikatet bokför en faktura krediterar du fakturan, annars återför du verifikatet med storno. Ligger en periodisering som lagts upp för hand kvar ångrar du den under Periodiseringar.',
     )
     expect(getErrorMessage(body, { locale: 'en' })).toBe(
-      'This voucher books an invoice that is being accrued and cannot be deleted. Credit the invoice instead, which cancels the accrual.',
+      'An accrual starts from this voucher, so it cannot be deleted. If the voucher books an invoice, credit the invoice, otherwise reverse the voucher (storno). If an accrual set up by hand is still there, undo it under Accruals.',
     )
   })
 })

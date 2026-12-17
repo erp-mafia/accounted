@@ -7,12 +7,16 @@
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CommitActor } from '@/lib/bookkeeping/actor-context'
-import type { Transaction } from '@/types'
+import { BookingReviewLimitError, BookingReviewRequiredError } from '@/lib/bookkeeping/errors'
+import type { JournalEntrySourceType, Transaction } from '@/types'
+import { bookingReviewLimitCovers } from './operation-gate'
 import {
   bankRowFacts,
   factsFromLines,
   grantCounterpartyKey,
   matchBookingReviewRules,
+  BOOKING_REVIEW_SOURCES,
+  type BookingReviewBankRow,
   type BookingReviewRule,
   type MatchedBookingReviewRule,
 } from './match'
@@ -49,6 +53,43 @@ type SettledInvoice = {
   items?: ReadonlyArray<{ account_number?: string | null; accrual_balance_account?: string | null }> | null
 }
 
+/** Who a settlement that books the purchase itself is judged on: the bank row, and the supplier with the invoice total in SEK. */
+function settlementParties(invoice: SettledInvoice, row: BankRow): BookingReviewBankRow[] {
+  const amountSek = Math.abs(Number(invoice.total_sek ?? sekOfForeign(Number(invoice.total), Number(invoice.exchange_rate) || 1)) || 0)
+  return [bankRowFacts(row), { counterpartyKey: grantCounterpartyKey(invoice.supplier?.name, null, null), amountSek }]
+}
+
+/**
+ * The refusal commit_journal_entry (a commit that is no person's review) or
+ * commit_reviewed_journal_entry (a reviewer whose limit does not cover the
+ * bank row) would give this payment verifikat, asked before anything is
+ * written; null when neither would. For a match that reverses the row's
+ * categorization first, so rules that cannot be read throw. Judged on the
+ * lines it posts.
+ */
+export async function settlementReviewRefusal(
+  supabase: SupabaseClient,
+  companyId: string,
+  booking: {
+    sourceType: JournalEntrySourceType
+    invoice: SettledInvoice
+    row: BankRow
+    lines: readonly Line[]
+    userId: string
+    actor: CommitActor | undefined
+  },
+): Promise<BookingReviewRequiredError | BookingReviewLimitError | null> {
+  if (BOOKING_REVIEW_SOURCES[booking.sourceType] === null) return null
+  const rules = await loadActiveBookingReviewRules(supabase, companyId, { failClosed: true })
+  if (rules.length === 0) return null
+  const matched = matchBookingReviewRules(rules, factsFromLines(booking.lines, settlementParties(booking.invoice, booking.row)))
+  if (matched.length === 0) return null
+  if (!isPersonReview(booking.actor)) return new BookingReviewRequiredError()
+  const { amountSek } = bankRowFacts(booking.row)
+  const limit = await bookingReviewLimitCovers(supabase, companyId, booking.userId, amountSek)
+  return limit.covered ? null : new BookingReviewLimitError(amountSek, limit.limitSek)
+}
+
 /**
  * Whether settling this supplier invoice without a person may book what a
  * block holds (accounted#145). Only a settlement that books the purchase
@@ -68,14 +109,13 @@ export async function unattendedSettlementMayMatch(
   if (invoice.registration_journal_entry_id) return false
   const rules = await loadActiveBookingReviewRules(supabase, companyId)
   if (rules.length === 0) return false
-  const amountSek = Math.abs(Number(invoice.total_sek ?? sekOfForeign(Number(invoice.total), Number(invoice.exchange_rate) || 1)) || 0)
   const accounts = new Set<string>()
   for (const item of invoice.items ?? []) {
     for (const account of [item.account_number, item.accrual_balance_account]) if (account) accounts.add(account)
   }
   const matched = matchBookingReviewRules(rules, {
     accounts: [...accounts],
-    bankRows: [bankRowFacts(row), { counterpartyKey: grantCounterpartyKey(invoice.supplier?.name, null, null), amountSek }],
+    bankRows: settlementParties(invoice, row),
     vatClasses: null,
   })
   return matched.length > 0

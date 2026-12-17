@@ -105,7 +105,7 @@ beforeEach(() => {
   mockStoredBatchSigner.mockResolvedValue(NO_SIGNER)
   db = createTableMockSupabase({
     company_settings: { data: { org_number: '556677-8899', accounting_method: 'accrual' } },
-    cash_accounts: { data: { ledger_account: '1930' } },
+    cash_accounts: { data: { ledger_account: '1930', currency: 'SEK' } },
     payment_order_batches: { data: [] },
     payment_order_events: { data: [] },
     payment_orders: { data: [] },

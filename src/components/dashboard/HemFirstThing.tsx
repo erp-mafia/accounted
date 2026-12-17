@@ -5,14 +5,13 @@ import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { useBankConnectFlow, type BankConnectFlow } from '@/components/bank-feed/use-bank-connect-flow'
+import { BankTiles } from '@/components/bank-feed/BankTiles'
+import { chosenBankOptions, useBankConnectFlow, type BankConnectFlow } from '@/components/bank-feed/use-bank-connect-flow'
 import { useOpenPaymentsAvailability } from '@/components/bank-feed/use-open-payments-availability'
 import { Button } from '@/components/ui/button'
 import { DrawnCheck } from '@/components/ui/done-chip'
 import { useBookingScreenEnabled } from '@/contexts/CompanyContext'
 import { toBookDoor } from '@/lib/bookkeeping/to-book'
-import { POPULAR_BANKS } from '@/lib/cash-accounts/popular-banks'
-import { cn } from '@/lib/utils'
 import {
   AI_CLIENTS,
   aiPrefilledChatLink,
@@ -249,7 +248,8 @@ const BankConnectDialog = dynamic(() => import('@/components/bank-feed/BankConne
  * "Koppla banken" as the banks companies here connect most, one tile each
  * (POPULAR_BANKS), and "Annan bank" for the rest. Where the company's bank is
  * connected through the BankID dialog, a tile opens that dialog right here
- * with its bank already chosen (Annan bank opens it at the list), and once it
+ * with its bank already chosen, at its BankID when nothing else is left to
+ * choose (chosenBankOptions; Annan bank opens it at the list), and once it
  * closes after a connection the page reads the company again (the first thing
  * is then the next one). Elsewhere, and until that is known, each tile is the
  * link to where a bank is connected. A bank that signs on its own page comes
@@ -271,48 +271,16 @@ function ConnectBankTiles({ href }: { href: string }) {
     },
   }
 
-  const tile = (key: string, label: string, content: ReactNode, onOpen: () => void, className: string) => {
-    const classes = cn(
-      'flex h-14 w-full items-center justify-center rounded-lg border px-3 transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-offset-1 focus-visible:ring-offset-background',
-      className,
-    )
-    return (
-      <li key={key}>
-        {inPlace ? (
-          <button type="button" aria-label={label} className={classes} onClick={onOpen}>
-            {content}
-          </button>
-        ) : (
-          <Link href={href} aria-label={label} className={classes}>
-            {content}
-          </Link>
-        )}
-      </li>
-    )
-  }
-
   return (
     <>
-      <ul aria-label={t('first_thing_connect_action')} className="mb-2 grid w-full max-w-[520px] grid-cols-2 gap-2 sm:grid-cols-3">
-        {POPULAR_BANKS.map((bank) =>
-          tile(
-            bank.bic,
-            t('first_thing_connect_bank', { bank: bank.name }),
-            // Logos are drawn for white: the tile stays white in dark mode too.
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={bank.logo} alt="" style={{ height: bank.height }} className="w-auto" />,
-            () => bankFlow.open('new', { bank: { bic: bank.bic, name: bank.name } }),
-            'border-border bg-white dark:border-transparent',
-          ),
-        )}
-        {tile(
-          'other',
-          t('first_thing_connect_other'),
-          <span className="text-[13px] text-foreground">{t('first_thing_connect_other')}</span>,
-          () => bankFlow.open('new'),
-          'border-border',
-        )}
-      </ul>
+      <BankTiles
+        label={t('first_thing_connect_action')}
+        bankLabel={(bank) => t('first_thing_connect_bank', { bank: bank.name })}
+        otherLabel={t('first_thing_connect_other')}
+        onPick={inPlace ? (bank) => (bank ? bankFlow.open('new', chosenBankOptions(bank, openPayments.banks)) : bankFlow.open('new')) : undefined}
+        href={href}
+        className="mb-2 max-w-[520px] grid-cols-2 sm:grid-cols-3"
+      />
       {bankFlow.isOpen ? (
         <BankConnectDialog
           flow={flow}

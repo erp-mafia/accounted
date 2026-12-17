@@ -442,7 +442,7 @@ describe('POST /api/v1/.../transactions/{id}/categorize CAS race', () => {
     )
 
     const body = await res.json()
-    expect(body.error.code).toBe('TX_CATEGORIZE_RACE')
+    expect(body.error.code).toBe('VOUCHER_POSTED_NOT_LINKED')
 
     const gaps = payloads('voucher_gap_explanations', 'insert') as Record<string, unknown>[]
     expect(gaps).toHaveLength(1)

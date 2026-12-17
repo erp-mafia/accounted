@@ -131,8 +131,10 @@ export function BookingScreen({ transaction, account, found, foundFailed = false
   }, [walking, touched, walk.nextHref, walk.previousHref, backHref, router])
 
   return (
-    // A keystroke in the form is work the keys must not throw away.
-    <div className="space-y-6" onInputCapture={() => setTouched(true)}>
+    // A keystroke in the form is work the keys must not throw away. onInput,
+    // never onInputCapture: that renders before the field's own onChange, and
+    // React then puts the field's old value back (the first character is lost).
+    <div className="space-y-6" onInput={() => setTouched(true)}>
       <PageHeader
         title={t('title')}
         parent={{ label: backLabel, href: backHref }}

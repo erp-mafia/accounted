@@ -27,6 +27,7 @@ import {
   KYC_IDENTITY_METHODS,
   KYC_RISK_LEVELS,
   KYC_TEXT_MAX_LENGTH,
+  type ClientKycAnswer,
   type ClientKycView,
   type FormerKycClient,
   type KycBeneficialOwners,
@@ -138,7 +139,7 @@ export async function loadClientKyc(
   scope: KycScope,
   { former = false }: { former?: boolean } = {},
 ): Promise<ClientKycView> {
-  const [rows, latest, writable] = await Promise.all([
+  const [rows, latest, writable, answer] = await Promise.all([
     fetchAllRows<KycRow>(({ from, to }) =>
       supabase
         .from('byra_client_kyc')
@@ -161,6 +162,8 @@ export async function loadClientKyc(
           .limit(1),
     // The table's own write rule (a viewer of the client reads but writes none), asked rather than restated.
     supabase.rpc('byra_task_clients', { p_for_write: true }).eq('team_id', scope.teamId).eq('company_id', scope.companyId),
+    // A former client's too: the team's owners and admins keep reading it (5 kap. 3 §).
+    latestClientAnswer(supabase, scope),
   ])
   if (latest.error) throw new Error(`beneficial_owner_assessments read failed: ${latest.error.message}`)
   if (writable.error) throw new Error(`byra_task_clients read failed: ${writable.error.message}`)
@@ -192,6 +195,39 @@ export async function loadClientKyc(
     records,
     beneficial_owners: current ? ownersOf(current) : null,
     can_write: Array.isArray(writable.data) && writable.data.length > 0,
+    client_answer: answer,
+  }
+}
+
+/**
+ * The newest person who identified with BankID on one of the team's connect
+ * links for the client, read on the caller's session (the table's RLS is the
+ * team's reach, as for the records). An answer to the PEP question wins over
+ * a newer identification without one. A missing table (code before its
+ * migration) reads as none; another failure throws.
+ */
+async function latestClientAnswer(supabase: SupabaseClient, scope: KycScope): Promise<ClientKycAnswer | null> {
+  const { data, error } = await supabase
+    .from('client_connect_identities')
+    .select('given_name, surname, signatory, pep, pep_note, answered_at, identified_at')
+    .eq('team_id', scope.teamId)
+    .eq('company_id', scope.companyId)
+    .order('identified_at', { ascending: false })
+    .limit(20)
+  if (error) {
+    if (error.code === '42P01' || error.code === 'PGRST205') return null
+    throw new Error(`client_connect_identities read failed: ${error.message}`)
+  }
+  type Row = { given_name: string; surname: string; signatory: boolean; pep: boolean | null; pep_note: string | null; answered_at: string | null; identified_at: string }
+  const rows = (data ?? []) as Row[]
+  const row = rows.find((r) => r.answered_at !== null) ?? rows[0]
+  if (!row) return null
+  return {
+    name: `${row.given_name} ${row.surname}`.trim(),
+    signatory: row.signatory,
+    identified_on: madeOn(row.identified_at),
+    pep: row.pep,
+    pep_note: row.pep_note,
   }
 }
 

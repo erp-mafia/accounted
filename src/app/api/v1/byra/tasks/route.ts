@@ -16,6 +16,7 @@ import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import { loadByraTasksForAgent } from '@/lib/byra/tasks/load'
+import { TASK_CADENCES } from '@/lib/byra/tasks/schedule'
 import { byraTaskWeekWire, ownerFilterOf } from '@/lib/byra/tasks/wire'
 
 const Query = z.object({
@@ -51,9 +52,10 @@ const Rule = z.object({
   company_name: z.string(),
   title: z.string(),
   note: z.string().nullable(),
-  cadence: z.enum(['weekly', 'monthly']),
+  cadence: z.enum(TASK_CADENCES),
   weekday: z.number().int().nullable(),
   month_day: z.number().int().nullable(),
+  month: z.number().int().nullable().describe('Yearly: the month. Quarterly: the first of its four months in a year, 1 to 3.'),
   owner_user_id: z.string().uuid().nullable(),
   owner_name: z.string().nullable(),
   starts_on: z.string(),
@@ -63,7 +65,7 @@ const ByraTaskWeek = z.object({
   team: z.object({ id: z.string().uuid(), name: z.string() }),
   week: z.object({ start: z.string(), end: z.string(), label: z.string(), is_current: z.boolean() }),
   summary: z.object({ tasks: z.number().int(), done: z.number().int(), late: z.number().int() }),
-  late: z.array(Task).describe('On the current week only: the tasks of the rules in force left undone in the 13 weeks before it.'),
+  late: z.array(Task).describe('On the current week only: the tasks of the rules in force left undone in the 13 weeks before it (a yearly task: the 52 weeks).'),
   days: z.array(z.object({ date: z.string(), tasks: z.array(Task) })),
   rules: z.array(Rule).describe('The recurring tasks in force.'),
   people: z
@@ -90,7 +92,7 @@ registerEndpoint({
   path: '/api/v1/byra/tasks',
   summary: "The accounting firm's recurring tasks of one week, across the clients the key reaches.",
   description:
-    "The week under Uppgifter in the app: every task that falls due that week on a client the key's user reaches in their byrå team, by day, done (who and when) or open, late when its due date has passed; on the current week also the tasks left undone in the 13 weeks before (late). rules lists the recurring tasks in force, people the team and the clients each can own. The tasks are computed from the rules: there is nothing to create per week. owner narrows to one person's tasks, or none for the ones without an owner.",
+    "The week under Uppgifter in the app: every task that falls due that week on a client the key's user reaches in their byrå team, by day, done (who and when) or open, late when its due date has passed; on the current week also the tasks left undone in the 13 weeks before (late; a yearly task in the 52 weeks before). rules lists the recurring tasks in force, people the team and the clients each can own. The tasks are computed from the rules: there is nothing to create per week. owner narrows to one person's tasks, or none for the ones without an owner.",
   useWhen: 'Seeing what the firm has to do this week and what is late, one person\'s list, or finding the rule_id and due_date to tick a task (POST /companies/{companyId}/byra-tasks/{id}/complete).',
   doNotUseFor:
     "A company's statutory deadlines (GET /companies/{companyId}/deadlines) or the clients' bookkeeping status (GET /portfolio/overview).",
@@ -117,6 +119,7 @@ registerEndpoint({
             cadence: 'weekly',
             weekday: 4,
             month_day: null,
+            month: null,
             owner_user_id: EXAMPLE_TASK.owner_user_id,
             owner_name: 'Sara Lind',
             starts_on: '2026-11-02',

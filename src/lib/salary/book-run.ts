@@ -384,7 +384,8 @@ async function bookingPeriodRefusal(
  * the same payout out of the bank a second time. The person reverses that
  * booking, books the run, and links the row to the run's verifikat. A check
  * that cannot read lets the booking go on, as the categorize door's
- * duplicate guard does.
+ * duplicate guard does. The bank account itself must be read: the verifikat is
+ * booked on it, so a failed lookup stops the run here, before anything moves.
  */
 async function netPayBookedFromBankRefusal(
   supabase: SupabaseClient,
@@ -394,8 +395,8 @@ async function netPayBookedFromBankRefusal(
   log: Logger,
 ): Promise<BookRunResult<never> | null> {
   if (isNollkorning(run)) return null
+  const bankAccount = await resolvePrimaryBankAccount(supabase, companyId, log)
   try {
-    const bankAccount = await resolvePrimaryBankAccount(supabase, companyId, log)
     const { salaryLines } = buildSalaryRunEntryLines(
       salaryRunDataFromRows(run as unknown as SalaryRunRow, roster),
       '',

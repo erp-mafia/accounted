@@ -62,6 +62,7 @@ function makeDeclaration() {
     },
     breakdown: {},
     totals: { totalAssets: 0, totalEquityLiabilities: 0, operatingResult: 0, aretsResultat: 442_000 },
+    resultWithOre: 442_000,
     arsredovisningUpplysningar: { uppdragstagare: null, revision: null },
     confirmedFigures: [],
     companyInfo: {
@@ -134,7 +135,7 @@ describe('GET /api/reports/ink2', () => {
   })
 
   it('500s a generator failure with the typed code and no stack leak', async () => {
-    generateMock.mockRejectedValue(new Error('Fiscal period not found'))
+    generateMock.mockRejectedValue(new Error('Trial balance read failed'))
     const res = await GET(createMockRequest(`http://localhost/api/reports/ink2?period_id=${PERIOD_ID}`), routeCtx)
     expect(res.status).toBe(500)
     const { body } = await parseJsonResponse<{ error: { code: string } }>(res)

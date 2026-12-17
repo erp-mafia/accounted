@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { addDaysIso } from '@/lib/dates/iso'
 import { buildTaskWeek, filterWeekByOwner, tickWindow, weekCounts, withTicks, type TaskRuleRow } from '../week'
 
 const OWNER = 'user-owner'
@@ -13,6 +14,7 @@ const rule = (id: string, companyId: string, extra: Partial<TaskRuleRow> = {}): 
   cadence: 'weekly',
   weekday: 4,
   month_day: null,
+  month: null,
   assignee_user_id: OWNER,
   starts_on: '2026-10-01',
   ended_on: null,
@@ -110,6 +112,36 @@ describe('buildTaskWeek', () => {
     expect(next.days[3]!.tasks[0]!.late).toBe(false)
   })
 
+  it('a yearly task left undone stays late past the quarter the others do, until it is ticked', () => {
+    const bokslut = rule('r1', 'c-alfa', { cadence: 'yearly', weekday: null, month: 3, month_day: 31, starts_on: '2026-01-01' })
+    const open = buildTaskWeek({ weekStart: WEEK_48, today: TODAY, rules: [bokslut], ticks: [], companyNames, reach })
+    expect(open.late.map((t) => t.dueDate)).toEqual(['2026-03-31'])
+    const ticked = buildTaskWeek({
+      weekStart: WEEK_48,
+      today: TODAY,
+      rules: [bokslut],
+      ticks: [{ rule_id: 'r1', occurrence_date: '2026-03-31', done_by: OWNER, done_at: '2026-04-01T08:00:00Z' }],
+      companyNames,
+      reach,
+    })
+    expect(ticked.late).toEqual([])
+  })
+
+  it('a quarterly or yearly task left undone never leaves the late list before it falls due again', () => {
+    const start = { weekday: null, month: 2, starts_on: '2025-01-01' }
+    for (const schedule of [
+      { ...start, cadence: 'quarterly' as const, month_day: 12 },
+      { ...start, cadence: 'quarterly' as const, month: 1, month_day: 31 },
+      { ...start, cadence: 'yearly' as const, month_day: 29 },
+    ]) {
+      for (let monday = '2027-03-01'; monday < '2028-03-06'; monday = addDaysIso(monday, 7)) {
+        const week = buildTaskWeek({ weekStart: monday, today: monday, rules: [rule('r1', 'c-alfa', schedule)], ticks: [], companyNames, reach })
+        const shown = [...week.late, ...week.days.flatMap((d) => d.tasks)]
+        expect(shown.length, `${schedule.cadence} ${monday}`).toBeGreaterThan(0)
+      }
+    }
+  })
+
   it('a monthly rule on the 31st falls on the last day of November', () => {
     const week = buildTaskWeek({
       weekStart: '2026-11-30',
@@ -184,7 +216,7 @@ describe('filterWeekByOwner and weekCounts', () => {
 
 describe('tickWindow', () => {
   it('reads the thirteen weeks before the current week, and only the shown week otherwise', () => {
-    expect(tickWindow(WEEK_48, TODAY)).toEqual({ from: '2026-08-24', to: '2026-11-29' })
-    expect(tickWindow('2026-11-30', TODAY)).toEqual({ from: '2026-11-30', to: '2026-12-06' })
+    expect(tickWindow(WEEK_48, TODAY)).toEqual({ from: '2026-08-24', to: '2026-11-29', yearlyFrom: '2025-11-24' })
+    expect(tickWindow('2026-11-30', TODAY)).toEqual({ from: '2026-11-30', to: '2026-12-06', yearlyFrom: '2026-11-30' })
   })
 })

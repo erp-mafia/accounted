@@ -13,7 +13,6 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isBookkeepingWriterRole } from '@/lib/auth/invoicer-role'
-import { isMissingRpcSignature } from '@/lib/bookkeeping/actor-rpc'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { fallsDueOn, sameSchedule, type TaskSchedule } from './schedule'
@@ -105,7 +104,7 @@ function ownerRefusal(companyIds: string[]): TaskWriteRefusal {
 async function readRule(supabase: SupabaseClient, scope: TaskWriteScope, ruleId: string): Promise<TaskRuleRow | null> {
   let query = supabase
     .from('byra_task_rules')
-    .select('id, company_id, title, note, cadence, weekday, month_day, assignee_user_id, starts_on, ended_on')
+    .select('id, company_id, title, note, cadence, weekday, month_day, month, assignee_user_id, starts_on, ended_on')
     .eq('id', ruleId)
     .eq('team_id', scope.teamId)
   if (scope.companyId) query = query.eq('company_id', scope.companyId)
@@ -162,6 +161,7 @@ export async function createTaskRules(
     cadence: input.cadence,
     weekday: input.weekday,
     month_day: input.month_day,
+    month: input.month,
     assignee_user_id: input.assignee_user_id,
     created_by: scope.userId,
   }))
@@ -172,7 +172,7 @@ export async function createTaskRules(
   const { data, error } = await supabase
     .from('byra_task_rules')
     .insert(rows)
-    .select('id, company_id, title, note, cadence, weekday, month_day, assignee_user_id, starts_on, ended_on')
+    .select('id, company_id, title, note, cadence, weekday, month_day, month, assignee_user_id, starts_on, ended_on')
   if (error) return refuseOrThrow(error)
   return { ok: true, data: { rules: (data ?? []) as TaskRuleRow[] } }
 }
@@ -223,6 +223,7 @@ export async function updateTaskRule(
         cadence: schedule.cadence,
         weekday: schedule.weekday,
         month_day: schedule.month_day,
+        month: schedule.month,
         // A new schedule ends this rule today and starts its successor today.
         replaces_rule: rescheduled,
       },
@@ -230,7 +231,7 @@ export async function updateTaskRule(
   }
 
   if (rescheduled) {
-    const args = {
+    const { data: newId, error } = await supabase.rpc('reschedule_byra_task_rule', {
       p_rule_id: rule.id,
       p_title: title,
       p_note: note,
@@ -238,10 +239,9 @@ export async function updateTaskRule(
       p_cadence: schedule.cadence,
       p_weekday: schedule.weekday,
       p_month_day: schedule.month_day,
-    }
-    let { data: newId, error } = await supabase.rpc('reschedule_byra_task_rule', { ...args, p_created_by: scope.userId })
-    // A database before 20261129161947 has the call without who rescheduled.
-    if (error && isMissingRpcSignature(error)) ({ data: newId, error } = await supabase.rpc('reschedule_byra_task_rule', args))
+      p_month: schedule.month,
+      p_created_by: scope.userId,
+    })
     if (error) return refuseOrThrow(error)
     const successor = await readRule(supabase, scope, newId as string)
     if (!successor) return NOT_FOUND
@@ -257,7 +257,7 @@ export async function updateTaskRule(
     .update({ title: input.title, note: input.note, assignee_user_id: input.assignee_user_id })
     .eq('id', rule.id)
     .eq('team_id', scope.teamId)
-    .select('id, company_id, title, note, cadence, weekday, month_day, assignee_user_id, starts_on, ended_on')
+    .select('id, company_id, title, note, cadence, weekday, month_day, month, assignee_user_id, starts_on, ended_on')
     .maybeSingle()
   if (error) return refuseOrThrow(error)
   if (!data) return NOT_FOUND
@@ -283,7 +283,7 @@ export async function endTaskRule(
     .update({ ended_on: today })
     .eq('id', rule.id)
     .eq('team_id', scope.teamId)
-    .select('id, company_id, title, note, cadence, weekday, month_day, assignee_user_id, starts_on, ended_on')
+    .select('id, company_id, title, note, cadence, weekday, month_day, month, assignee_user_id, starts_on, ended_on')
     .maybeSingle()
   if (error) {
     // Ended meanwhile by someone else: removed is removed.

@@ -12,6 +12,7 @@ import { resolvePreviousFiscalPeriod } from '@/lib/core/bookkeeping/period-servi
 import { isAretsResultatAccount, isResultatkonto } from '@/lib/bookkeeping/bas-data/result-accounts'
 import type { SIEExportOptions, JournalEntry, JournalEntryLine, BASAccount } from '@/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 const log = createLogger('reports:sie-export')
 
@@ -68,16 +69,13 @@ export async function generateSIEExport(
 async function generateSIEExportSnapshot(supabase: SupabaseClient,companyId: string,options: SIEExportOptions): Promise<string> {
 
   // Fetch fiscal period
-  const { data: period } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('id', options.fiscal_period_id)
     .eq('company_id', companyId)
     .single()
-
-  if (!period) {
-    throw new Error('Fiscal period not found')
-  }
+  const period = requireFiscalPeriod(periodRead)
 
   // Part of the year (chosen dates or series) is a transaction file, SIE 4I:
   // verifikat alone, which another bookkeeping program adds to a ledger of

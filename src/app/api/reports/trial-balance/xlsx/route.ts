@@ -12,6 +12,7 @@ import {
 import type { TrialBalanceRow } from '@/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { fileResponse } from '@/lib/api/file-response'
+import { readReportPeriod } from '@/lib/reports/report-period'
 
 export const GET = withRouteContext('report.trial_balance.xlsx', async (request, { supabase, companyId }) => {
   const { searchParams } = new URL(request.url)
@@ -21,23 +22,14 @@ export const GET = withRouteContext('report.trial_balance.xlsx', async (request,
     return NextResponse.json({ error: 'period_id is required' }, { status: 400 })
   }
 
-  const [{ data: period }, { data: companyRow }] = await Promise.all([
-    supabase
-      .from('fiscal_periods')
-      .select('period_start, period_end')
-      .eq('id', periodId)
-      .eq('company_id', companyId)
-      .single(),
+  const [period, { data: companyRow }] = await Promise.all([
+    readReportPeriod(supabase, companyId, periodId),
     supabase
       .from('company_settings')
       .select('company_name')
       .eq('company_id', companyId)
       .single(),
   ])
-
-  if (!period) {
-    return NextResponse.json({ error: 'Räkenskapsperioden kunde inte läsas.' }, { status: 400 })
-  }
 
   // The same range as the report on screen (GET /api/reports/trial-balance).
   const parsed = parseReportDateRange(searchParams, period)

@@ -18,6 +18,7 @@ import { matchTransactionsToRotRutPayoutSets } from '@/lib/invoices/rot-rut-payo
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { supersededTwins, type TwinCandidate } from '@/lib/cash-accounts/twins'
+import { dbError } from '@/lib/errors/db-error'
 import { toError } from '@/lib/errors/to-error'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -25,7 +26,9 @@ import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { listExpenseClaimsAwaitingPayout } from '@/lib/salary/expense-claim-payout-state'
 import { INBOX_ITEM_DOCUMENT_HOLD, isOpenInboxItem, whereInboxItemOpen, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import { BANK_ROW_PAIRING_LEVELS } from '@/lib/documents/inbox-bank-match'
+import { INBOX_ITEM_SORTED_PLACE, sortedOutOfInbox, type SortedItemFields } from '@/lib/intake/sorted-place'
 import { documentsHeldByOpenExpenseReports } from '@/lib/documents/expense-report-hold'
+import { filterTypeQuestions } from '@/lib/documents/type-questions'
 import {
   groupExpenseClaimsByPerson,
   matchTransactionsToExpensePayouts,
@@ -300,6 +303,12 @@ export async function countUnbookedSkattekontoRows(
   return dated.count ?? 0
 }
 
+/** The columns the inbox count reads of an item; with the inflow sorter's decision where it is on. */
+const INBOX_COUNT_COLUMNS =
+  'id, status, source, document_id, resend_email_id, channel_context, kind_hint, extracted_data, routed_to_arkiv_at, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id'
+const INBOX_COUNT_SELECT = `${INBOX_COUNT_COLUMNS}, ${INBOX_ITEM_DOCUMENT_HOLD}`
+const INBOX_COUNT_SORTED_SELECT = `${INBOX_COUNT_COLUMNS}, ${INBOX_ITEM_SORTED_PLACE}, ${INBOX_ITEM_DOCUMENT_HOLD}`
+
 /**
  * The documents of the open inbox items (isOpenInboxItem, lib/documents/inbox-item-state.ts),
  * each counted once. A receipt that rides on its invoice (an invoice and its
@@ -312,17 +321,24 @@ export async function countUnbookedSkattekontoRows(
 export async function countInboxDocuments(
   supabase: SupabaseClient,
   companyId: string,
-  options: { companionIds?: (rows: readonly Record<string, unknown>[]) => Promise<ReadonlySet<string>> } = {},
+  options: {
+    companionIds?: (rows: readonly Record<string, unknown>[]) => Promise<ReadonlySet<string>>
+    /**
+     * The inflow sorter is on for the company (lib/env/inflow-sorter-switch.ts, asked by the server caller:
+     * this module is in client bundles): what it took out of the Inkorg's queues (a linked reminder, a task)
+     * is not counted.
+     */
+    sorter?: boolean
+  } = {},
 ): Promise<number> {
-  const { data, error } = await whereInboxItemOpen(
-    supabase
-      .from('invoice_inbox_items')
-      .select(`id, status, source, document_id, resend_email_id, channel_context, kind_hint, extracted_data, routed_to_arkiv_at, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id, ${INBOX_ITEM_DOCUMENT_HOLD}`)
-      .eq('company_id', companyId)
-      .not('document_id', 'is', null),
-  ).limit(INBOX_SCAN_CAP)
+  const read = options.sorter
+    ? supabase.from('invoice_inbox_items').select(INBOX_COUNT_SORTED_SELECT)
+    : supabase.from('invoice_inbox_items').select(INBOX_COUNT_SELECT)
+  const { data, error } = await whereInboxItemOpen(read.eq('company_id', companyId).not('document_id', 'is', null)).limit(INBOX_SCAN_CAP)
   if (error) return logAndZero('inbox_document', companyId, error)
-  const rows = ((data ?? []) as unknown as Array<DocumentHoldRow & { id: string; document_id: string }>).map(withDocumentHold).filter(isOpenInboxItem)
+  const rows = ((data ?? []) as unknown as Array<DocumentHoldRow & SortedItemFields & { id: string; document_id: string }>)
+    .map(withDocumentHold)
+    .filter((row) => isOpenInboxItem(row) && !sortedOutOfInbox(row))
 
   let companions: ReadonlySet<string> = new Set<string>()
   try {
@@ -622,29 +638,15 @@ export async function countHeldDocuments(supabase: SupabaseClient, companyId: st
   return withoutReceiptsDecidedUnderUtlagg(supabase, companyId, count ?? 0, (ids) => queue().in('id', ids))
 }
 
-/**
- * How far back "say what this is" reaches. The read backfill types years of history, and asking about every
- * old document it could not name would bury Att göra. Older ones stay in Dokument's folders, unasked.
- */
-export const REVIEW_RECENT_DAYS = 60
-export const reviewSince = (now = new Date()): string => new Date(now.getTime() - REVIEW_RECENT_DAYS * 86_400_000).toISOString()
-
-/** Arkiv: recently uploaded, admitted documents whose current model classification is 'other' or uncertain. */
+/** Arkiv: the documents waiting for a type (lib/documents/type-questions.ts), the ones Granska asks about. */
 export async function countUnclassifiedDocuments(supabase: SupabaseClient, companyId: string): Promise<number> {
-  const since = reviewSince()
   const queue = () =>
-    supabase
-      .from('document_classifications')
-      .select('id, document_attachments!inner(created_at)', { count: 'exact', head: true })
-      .eq('company_id', companyId)
-      .eq('is_current', true)
-      .eq('decided_by', 'model')
-      .eq('relevance', 'relevant')
-      .or('doc_type.eq.other,confidence.lt.0.6')
-      .gte('document_attachments.created_at', since)
-      // A booked document is never asked about: the verifikat already says what it is.
-      .is('document_attachments.journal_entry_id', null)
-      .is('document_attachments.journal_entry_line_id', null)
+    filterTypeQuestions(
+      supabase
+        .from('document_classifications')
+        .select('id, document_attachments!inner(created_at)', { count: 'exact', head: true })
+        .eq('company_id', companyId),
+    )
   const { count, error } = await queue()
   if (error) return logAndZero('document_unclassified', companyId, error)
   return withoutReceiptsDecidedUnderUtlagg(supabase, companyId, count ?? 0, (ids) => queue().in('document_id', ids))
@@ -1837,7 +1839,7 @@ const BALANCE_SNAPSHOT_KEY = 'skattekonto_balance_snapshot'
  * nothing. Without a snapshot (fetchedAtMs null) only the orders on their way
  * count, since nothing tells whether an executed one already reached the
  * charge the company reads. A failed read covers nothing, so the row keeps
- * showing the shortfall.
+ * showing the shortfall; `unread` throws instead where a payment is sized by it.
  */
 async function skattekontoPaymentsUnderway(
   supabase: SupabaseClient,
@@ -1845,6 +1847,7 @@ async function skattekontoPaymentsUnderway(
   due: string,
   fetchedAtMs: number | null,
   today: string,
+  unread: (error: unknown) => void,
 ): Promise<number> {
   const { data, error } = await supabase
     .from('payment_orders')
@@ -1855,7 +1858,7 @@ async function skattekontoPaymentsUnderway(
     .eq('purpose', 'skattekonto')
     .in('status', [...SKATTEKONTO_PAYMENT_COVER_STATUSES])
   if (error) {
-    logAndZero('skattekonto_payment_due', companyId, error)
+    unread(error)
     return 0
   }
   const orders = (data ?? []) as SkattekontoPaymentOrderCover[]
@@ -1873,7 +1876,7 @@ async function skattekontoPaymentsUnderway(
       .eq('status', 'booked')
       .gt('belopp_skatteverket', 0)
       .gte('transaktionsdatum', addDaysIso(today, -SKATTEKONTO_CREDIT_WINDOW_DAYS))
-    if (creditsRes.error) logAndZero('skattekonto_payment_due', companyId, creditsRes.error)
+    if (creditsRes.error) unread(creditsRes.error)
     else credits = (creditsRes.data ?? []) as SkattekontoCredit[]
   }
   return skattekontoPaymentsCovering(orders, due, fetchedAtMs, nowMs, credits)
@@ -1891,13 +1894,22 @@ async function skattekontoPaymentsUnderway(
  * saldo that covers it, or a payment on its way that does) is null, so the
  * Att göra row only appears when money actually has to move.
  *
- * Soft-fails to null with a logged error, like every other category.
+ * Soft-fails to null with a logged error, like every other category. With
+ * failClosed (a payment sized by the answer, prepare-skattekonto.ts) a read
+ * of the charge, the saldo or the payments on their way that fails throws:
+ * taken as none, it would pay a covered charge, or one already being paid
+ * a second time.
  */
 export async function listSkattekontoPaymentDue(
   supabase: SupabaseClient,
   companyId: string,
   today: string = todayIsoStockholm(),
+  options: { failClosed?: boolean } = {},
 ): Promise<SkattekontoPaymentDue | null> {
+  const unread = (error: unknown) => {
+    if (options.failClosed) throw dbError(error)
+    logAndZero('skattekonto_payment_due', companyId, error)
+  }
   type UpcomingRow = {
     transaktionsdatum: string
     forfallodatum: string | null
@@ -1918,9 +1930,10 @@ export async function listSkattekontoPaymentDue(
       .maybeSingle(),
   ])
   if (rowsRes.error) {
-    logAndZero('skattekonto_payment_due', companyId, rowsRes.error)
+    unread(rowsRes.error)
     return null
   }
+  if (snapshotRes.error && options.failClosed) unread(snapshotRes.error)
 
   const dueOf = (r: UpcomingRow) => r.forfallodatum ?? r.transaktionsdatum
   const upcoming = ((rowsRes.data ?? []) as UpcomingRow[]).filter((r) => dueOf(r) >= today)
@@ -1943,7 +1956,7 @@ export async function listSkattekontoPaymentDue(
   // A payment made through the bank is not in the saldo yet: Hem and the
   // payment dialog must never ask for it again.
   const fetchedAt = typeof snapshotValue?.fetchedAt === 'number' ? snapshotValue.fetchedAt : null
-  const amount = roundOre(shortfall - (await skattekontoPaymentsUnderway(supabase, companyId, due, fetchedAt, today)))
+  const amount = roundOre(shortfall - (await skattekontoPaymentsUnderway(supabase, companyId, due, fetchedAt, today, unread)))
   if (amount <= 0) return null
 
   const { data: company, error: companyError } = await supabase

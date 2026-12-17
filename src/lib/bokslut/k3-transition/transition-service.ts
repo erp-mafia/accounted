@@ -48,6 +48,7 @@ import {
   transitionLines,
   type K3ReliefRule,
 } from './transition'
+import { fiscalPeriodNotFound } from '@/lib/bookkeeping/fiscal-period-row'
 
 export interface K3TransitionRow {
   id: string
@@ -247,7 +248,7 @@ export async function checkStartK3Transition(
   input: z.infer<typeof StartK3TransitionSchema>,
 ): Promise<{ fiscal_period_id: string; fiscal_period_name: string; transition_date: string }> {
   const period = await loadPeriod(supabase, companyId, input.fiscal_period_id)
-  if (!period) throw Object.assign(new Error('Fiscal period not found'), { code: 'PERIOD_NOT_FOUND' })
+  if (!period) throw fiscalPeriodNotFound()
   if (period.is_closed || period.locked_at) throw new K3TransitionBlockedError('period_locked')
   if ((await frameworkForYear(supabase, companyId, period.id)) !== 'k3') throw new K3TransitionBlockedError('not_k3')
   if (await loadRow(supabase, companyId)) throw new K3TransitionBlockedError('already_started')

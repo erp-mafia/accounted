@@ -43,7 +43,7 @@ const OBLIGATION_PHRASES_SV: Record<string, string> = {
   payments_in_flight: 'betalningar som är på väg',
   unhandled_documents: 'underlag som inte är hanterade',
   unpaid_expense_claims: 'utlägg som inte är utbetalda',
-  waiting_employee_expense_reports: 'utlägg från anställda som väntar på beslut',
+  waiting_employee_expense_reports: 'utlägg som väntar på beslut',
   unbooked_mileage: 'resor i körjournalen som inte är bokförda',
   active_employees: 'aktiva anställda',
   open_salary_runs: 'lönekörningar som inte är bokförda',

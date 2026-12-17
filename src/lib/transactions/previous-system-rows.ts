@@ -61,6 +61,9 @@ import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-l
 import { IMPORTED_ENTRIES, previousSystemOnly } from '@/lib/bookkeeping/imported-entries'
 import { importedVoucherDatedAhead } from '@/lib/bookkeeping/imported-voucher-dated-ahead'
 import { isFeedConnectorRow } from '@/lib/bookkeeping/feed-row-coverage'
+import { runUnattendedReconciliationSweep } from '@/lib/reconciliation/unattended-sweep'
+import { MATCH_DATE_RANGE_DAYS } from '@/lib/reconciliation/bank-reconciliation'
+import { addDaysIso } from '@/lib/dates/iso'
 
 /** Ids per `.in()` filter: keeps the PostgREST URL short. */
 const ID_CHUNK = 100
@@ -264,7 +267,11 @@ export async function findPreviousSystemRows(
 }
 
 export type MarkPreviousSystemRowsOutcome =
-  | { ok: true; cutoff: string; transaction_ids: string[] }
+  /**
+   * transaction_ids: the rows marked. linked / suggested: rows the matcher placed first, on an
+   * imported verifikat (linked) or as a proposal to review (suggested); they are not marked.
+   */
+  | { ok: true; cutoff: string; transaction_ids: string[]; linked: number; suggested: number }
   /**
    * no_import: no completed SIE import any more. cutoff_changed: the imported
    * books now end another day. relink_pending: the bank sweep after an import
@@ -278,15 +285,52 @@ export type MarkPreviousSystemRowsOutcome =
  * the person saw. An import undone or replaced since moves the cut-off, and
  * then nothing is written. Throws on a database failure; rows written by an
  * earlier chunk stay written, and a retry skips them.
+ *
+ * First the reconciliation sweep runs over the rows' dates, as after an
+ * import: a row an imported verifikat fits is booked in the previous system
+ * in the plainest sense, and is linked to it (0.9 and up) or proposed for
+ * review. Those leave the selection; only the rest are marked. Without
+ * it a row the sweep after its import missed (a transfer whose other bank
+ * row was already linked) went to Ignorerade with its verifikat right there.
  */
 export async function markPreviousSystemRows(
   supabase: SupabaseClient,
   companyId: string,
   seenCutoff: string,
-  options: { cashAccountId?: string } = {},
+  options: { cashAccountId?: string; userId: string },
 ): Promise<MarkPreviousSystemRowsOutcome> {
-  // The same selection the line showed: one bank account's rows when the page was narrowed to it.
-  const { cutoff, ids, relink_pending } = await findPreviousSystemRows(supabase, companyId, options)
+  const before = await findPreviousSystemRows(supabase, companyId, options)
+  if (!before.cutoff) return { ok: false, reason: 'no_import', cutoff: null }
+  if (before.cutoff !== seenCutoff) return { ok: false, reason: 'cutoff_changed', cutoff: before.cutoff }
+  if (before.relink_pending) return { ok: false, reason: 'relink_pending', cutoff: before.cutoff }
+
+  let linked = 0
+  let suggested = 0
+  const matched = new Set<string>()
+  if (before.ids.length > 0 && before.first_date) {
+    const ledgerAccounts = options.cashAccountId ? await ledgerOf(supabase, companyId, options.cashAccountId) : undefined
+    const sweep = await runUnattendedReconciliationSweep(supabase, companyId, options.userId, {
+      // From as many days before the first row as the matcher accepts between a
+      // row and its verifikat: the verifikat of the first row can be older than it.
+      dateFrom: addDaysIso(before.first_date, -MATCH_DATE_RANGE_DAYS),
+      dateTo: before.cutoff,
+      ...(ledgerAccounts ? { ledgerAccounts } : {}),
+    })
+    // An account whose run threw was never matched: marking its rows would
+    // ignore rows a verifikat may fit. Nothing is marked; a retry runs again.
+    if (sweep.failedAccounts > 0) throw new Error('The reconciliation sweep before marking did not complete')
+    linked = sweep.applied
+    suggested = sweep.suggested
+    for (const id of sweep.matchedTransactionIds) matched.add(id)
+  }
+
+  const after = linked + suggested > 0 ? await findPreviousSystemRows(supabase, companyId, options) : before
+  const { cutoff, relink_pending } = after
+  // Only rows the sweep ran over: one that arrived meanwhile stays open for a later sweep.
+  // A row a verifikat fits is never marked, also when its link or proposal was not
+  // written: it stays open for the next sweep or a person.
+  const swept = new Set(before.ids)
+  const ids = after.ids.filter((id) => swept.has(id) && !matched.has(id))
   if (!cutoff) return { ok: false, reason: 'no_import', cutoff: null }
   if (cutoff !== seenCutoff) return { ok: false, reason: 'cutoff_changed', cutoff }
   if (relink_pending) return { ok: false, reason: 'relink_pending', cutoff }
@@ -302,5 +346,14 @@ export async function markPreviousSystemRows(
     if (error) throw dbError(error, null)
     for (const row of (data ?? []) as Array<{ id: string }>) written.push(row.id)
   }
-  return { ok: true, cutoff, transaction_ids: written }
+  return { ok: true, cutoff, transaction_ids: written, linked, suggested }
+}
+
+/** The one bank account's ledger account, for a sweep narrowed to it. Throws on a failed read. */
+async function ledgerOf(supabase: SupabaseClient, companyId: string, cashAccountId: string): Promise<string[] | undefined> {
+  const { data, error } = await supabase.from('cash_accounts').select('ledger_account')
+    .eq('company_id', companyId).eq('id', cashAccountId).maybeSingle()
+  if (error) throw dbError(error, null)
+  const ledger = (data as { ledger_account?: string } | null)?.ledger_account
+  return ledger ? [ledger] : undefined
 }

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { countInboxDocuments, countPendingOperations } from '@/lib/worklist/categories'
 import { inboxCompanionIds } from '@/lib/worklist/inbox-companions'
+import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 
 /**
  * GET /api/worklist/badges: the sidebar's counts for the active company.
@@ -20,7 +21,7 @@ export const GET = withRouteContext('worklist.badges', async (_request, ctx) => 
   const { supabase, companyId } = ctx
   const [pendingOperations, inbox] = await Promise.all([
     countPendingOperations(supabase, companyId),
-    countInboxDocuments(supabase, companyId, { companionIds: inboxCompanionIds(supabase, companyId) }),
+    countInboxDocuments(supabase, companyId, { companionIds: inboxCompanionIds(supabase, companyId), sorter: isInflowSorterEnabled(companyId) }),
   ])
   return NextResponse.json({ data: { pending_operations: pendingOperations, inbox } })
 })

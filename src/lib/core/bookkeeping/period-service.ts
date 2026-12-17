@@ -12,6 +12,7 @@ import { codedRefusal } from '@/lib/errors/refusal'
 import { userFacing } from '@/lib/errors/user-facing'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import type { FiscalPeriod } from '@/types'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 const log = createLogger('period-service')
 
@@ -105,16 +106,13 @@ export async function lockPeriod(
 ): Promise<FiscalPeriod> {
 
   // Fetch period
-  const { data: period, error: fetchError } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
-
-  if (fetchError || !period) {
-    throw codedRefusal('PERIOD_NOT_FOUND', 'Fiscal period not found')
-  }
+  const period = requireFiscalPeriod(periodRead)
 
   if (period.is_closed) {
     throw codedRefusal('PERIOD_ALREADY_CLOSED', 'Period is already closed')
@@ -271,16 +269,13 @@ export async function unlockPeriod(
   userId: string,
   fiscalPeriodId: string
 ): Promise<FiscalPeriod> {
-  const { data: period, error: fetchError } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
-
-  if (fetchError || !period) {
-    throw codedRefusal('PERIOD_NOT_FOUND', 'Fiscal period not found')
-  }
+  const period = requireFiscalPeriod(periodRead)
 
   if (period.is_closed) {
     throw codedRefusal('PERIOD_UNLOCK_CLOSED', 'Cannot unlock a closed period')
@@ -339,16 +334,13 @@ export async function closePeriod(
   fiscalPeriodId: string
 ): Promise<FiscalPeriod> {
 
-  const { data: period, error: fetchError } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
-
-  if (fetchError || !period) {
-    throw codedRefusal('PERIOD_NOT_FOUND', 'Fiscal period not found')
-  }
+  const period = requireFiscalPeriod(periodRead)
 
   if (period.is_closed) {
     throw codedRefusal('PERIOD_ALREADY_CLOSED', 'Period is already closed')
@@ -599,16 +591,13 @@ export async function markPeriodClosedExternally(
   userId: string,
   fiscalPeriodId: string
 ): Promise<FiscalPeriod> {
-  const { data: period, error: fetchError } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
-
-  if (fetchError || !period) {
-    throw codedRefusal('PERIOD_NOT_FOUND', 'Fiscal period not found')
-  }
+  const period = requireFiscalPeriod(periodRead)
 
   await assertPeriodExternallyClosable(supabase, companyId, period as FiscalPeriod)
 
@@ -680,16 +669,13 @@ export async function reopenExternallyClosedPeriod(
   userId: string,
   fiscalPeriodId: string
 ): Promise<FiscalPeriod> {
-  const { data: period, error: fetchError } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
-
-  if (fetchError || !period) {
-    throw codedRefusal('PERIOD_NOT_FOUND', 'Fiscal period not found')
-  }
+  const period = requireFiscalPeriod(periodRead)
 
   if (!period.is_closed) {
     throw codedRefusal('PERIOD_REOPEN_NOT_CLOSED', 'Period is not closed')
@@ -768,16 +754,13 @@ export async function createNextPeriod(
   currentPeriodId: string
 ): Promise<FiscalPeriod> {
 
-  const { data: current, error: fetchError } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('id', currentPeriodId)
     .eq('company_id', companyId)
     .single()
-
-  if (fetchError || !current) {
-    throw codedRefusal('PERIOD_NOT_FOUND', 'Current fiscal period not found')
-  }
+  const current = requireFiscalPeriod(periodRead)
 
   return insertFiscalYearAfter(supabase, companyId, userId, currentPeriodId, nextFiscalYearRange(current.period_end))
 }

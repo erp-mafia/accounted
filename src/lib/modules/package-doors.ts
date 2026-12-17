@@ -82,6 +82,9 @@ export const SESSION_SEGMENT_PACKAGES: Readonly<Record<string, SwitchablePackage
   'webshop-orders': 'pos-and-webshop',
   bank: 'bank',
   koppla: 'bank',
+  // A byrå's client connect link: its steps reach the bank feed, Skatteverket
+  // and Kivra, each behind that connection's own door (lib/clients/connect-link).
+  anslut: null,
   arkiv: 'receipts-and-documents',
   'receipt-hunt': 'receipts-and-documents',
   inkorg: 'receipts-and-documents',
@@ -556,7 +559,14 @@ const RECEIPTS_AND_DOCUMENTS: PackageDoors = {
     'POST /api/inkorg/items/remove',
     // The removal undone: the item the inbox held comes back.
     'POST /api/inkorg/items/restore',
+    // The inflow sorter's two person decisions on an item already in the
+    // inbox: putting back what it linked or made a task, and a task's Klar.
+    // Both act on what the inbox holds; neither starts anything.
+    'POST /api/inkorg/items/:id/return',
+    'POST /api/inkorg/items/:id/handled',
     'DELETE /api/extensions/ext/mail/connections',
+    'POST /api/extensions/ext/whatsapp-inbox/company-link/revoke',
+    'POST /api/extensions/ext/whatsapp-inbox/company-link/start',
     'POST /api/extensions/ext/whatsapp-inbox/link/default-company',
     'POST /api/extensions/ext/whatsapp-inbox/link/questions',
     'POST /api/extensions/ext/whatsapp-inbox/link/revoke',
@@ -598,6 +608,9 @@ const RECEIPTS_AND_DOCUMENTS: PackageDoors = {
 const EXPENSES: PackageDoors = {
   start: [
     'POST /api/expense-claims',
+    // A login for a person who is not employed and only reports expenses: offered while Utlägg is on.
+    'POST /api/expense-claims/submitters',
+    'POST /api/expense-claims/submitters/:id',
     'POST /api/mileage/trips',
     'op:expense-claims.create',
     'op:mileage-trips.create',
@@ -610,6 +623,8 @@ const EXPENSES: PackageDoors = {
     'POST /api/expense-claims/:id/attest',
     // The decision on an expense an employee already reported: approving registers its claim.
     'POST /api/expense-claims/employee-reports/:id/decision',
+    // Ending such a login.
+    'DELETE /api/expense-claims/submitters/:id',
     'POST /api/expense-claims/payouts',
     'POST /api/expense-claims/suggest-template',
     'POST /api/mileage/book',

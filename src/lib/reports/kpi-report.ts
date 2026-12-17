@@ -49,6 +49,7 @@ import type {
   IncomeStatementReport,
   TrialBalanceRow,
 } from '@/types'
+import { fiscalPeriodOrNull } from '@/lib/bookkeeping/fiscal-period-row'
 
 export interface KpiReportInput {
   period_id: string
@@ -67,14 +68,14 @@ export async function generateKpiReport(
   const { supabase, companyId } = ctx
   const periodId = input.period_id
 
-  const { data: period, error: periodError } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('*')
     .eq('id', periodId)
     .eq('company_id', companyId)
     .single()
-
-  if (periodError || !period) {
+  const period = fiscalPeriodOrNull(periodRead)
+  if (!period) {
     return { ok: false, code: 'FISCAL_PERIOD_NOT_FOUND', details: { period_id: periodId } }
   }
 

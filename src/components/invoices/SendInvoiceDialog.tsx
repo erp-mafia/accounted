@@ -116,6 +116,9 @@ interface SendInvoiceDialogProps {
   onInvoiceChanged?: () => void
 }
 
+/** Refusals of a send that leave the invoice issued: it is no longer a draft to send. */
+const ISSUED_ALL_THE_SAME = new Set(['INVOICE_MARK_SENT_BOOKING_UNREAD', 'INVOICE_SEND_ISSUED_NOT_DELIVERED'])
+
 /** The footer's left when the primary cannot go or did not: what, why, and the way to fix it where there is one. */
 interface FooterLine {
   title: string | null
@@ -238,6 +241,7 @@ export default function SendInvoiceDialog({
   const [numbering, setNumbering] = useState<NextNumberPreview | null>(null)
   const [createdNumber, setCreatedNumber] = useState<string | null>(null)
   const [createFailed, setCreateFailed] = useState(false)
+  const [issuedAnyway, setIssuedAnyway] = useState(false)
   // One confirm at a time: a second press while one runs does nothing.
   const confirmingRef = useRef(false)
   // The proposed rows read as a table; "Ändra konteringen" turns them into
@@ -346,6 +350,7 @@ export default function SendInvoiceDialog({
       setNumbering(null)
       setCreatedNumber(null)
       setCreateFailed(false)
+      setIssuedAnyway(false)
       return
     }
 
@@ -616,6 +621,7 @@ export default function SendInvoiceDialog({
     setIsSubmitting(true)
     setSubmitError(null)
     setCreateFailed(false)
+    setIssuedAnyway(false)
 
     // createsInvoice: the create first, then the send below on the number it
     // got. A press after a create whose send failed goes straight to the
@@ -706,6 +712,11 @@ export default function SendInvoiceDialog({
           confirmingRef.current = false
           if (numbered) onInvoiceChanged?.()
           return
+        }
+        // Issued all the same: read again, and never called sendable from here.
+        if (ISSUED_ALL_THE_SAME.has(refusal?.error?.code ?? '')) {
+          setIssuedAnyway(true)
+          if (!numbered) onInvoiceChanged?.()
         }
         throw new Error(await getResponseErrorMessage(response, 'invoice', locale))
       }
@@ -902,7 +913,7 @@ export default function SendInvoiceDialog({
   // The footer's left (Stil v3): what the primary does, or why it failed. A
   // send that failed after this confirm created the invoice says so in the
   // editor's words: it is saved with its number and can be sent from here.
-  const failure = submitError ? confirmFailure(createFailed ? 'create' : 'send', createdNumber) : null
+  const failure = submitError ? confirmFailure(createFailed ? 'create' : 'send', issuedAnyway ? null : createdNumber) : null
   const footerError: FooterLine | null = submitError
     ? failure === 'create_failed'
       ? { title: tDetail('finalize_failed_title'), message: submitError }

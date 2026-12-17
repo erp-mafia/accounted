@@ -46,6 +46,21 @@ describe('employee login invite mail', () => {
     }
   })
 
+  it('invites a person who is not employed to send in expenses, with the email as the one way in', () => {
+    const member = { ...data, companyName: 'Byalaget', expensesOnly: true, bankIdEnabled: true }
+    expect(generateEmployeeLoginInviteEmailSubject(member)).toBe('Byalaget bjuder in dig att skicka in utlägg')
+    const html = generateEmployeeLoginInviteEmailHtml(member)
+    expect(html).toContain('Skicka in dina utlägg')
+    for (const mail of [generateEmployeeLoginInviteEmailText(member), html]) {
+      expect(mail).toContain('Byalaget sköter bokföringen i Accounted.')
+      expect(mail).toContain('Byalaget godkänner varje utlägg innan det betalas ut.')
+      expect(mail).toContain('Logga in eller skapa ett konto med e-postadressen anna@example.se.')
+      expect(mail).toContain(data.inviteUrl)
+      // Nothing of an employment, and no BankID: the company holds no personnummer to prove it against.
+      expect(mail).not.toMatch(/arbetsgivare|lönen|frånvaro|BankID/)
+    }
+  })
+
   it('escapes the company name in the HTML and shows the URL beside the button', () => {
     const html = generateEmployeeLoginInviteEmailHtml({ ...data, companyName: '<b>Bolaget</b>' })
     expect(html).not.toContain('<b>Bolaget</b>')

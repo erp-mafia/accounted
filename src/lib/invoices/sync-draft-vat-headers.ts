@@ -97,13 +97,14 @@ export async function syncDraftVatHeadersForCustomer(
     ).eq('customer_id', customerId)
     if (!drafts || drafts.length === 0) return 0
 
-    const { data: settings } = await supabase
+    const { data: settings, error: settingsError } = await supabase
       .from('company_settings')
       .select('vat_registered')
       .eq('company_id', companyId)
       .maybeSingle()
-    const vatRegistered = settings?.vat_registered !== false
     // A failed read leaves every draft as it is (best effort, as above).
+    if (settingsError) return 0
+    const vatRegistered = settings?.vat_registered !== false
     const exemptionRead = vatRegistered ? null : await readSmallBusinessExemption(supabase, companyId)
     if (exemptionRead && !exemptionRead.ok) return 0
     const smallBusinessExemption = exemptionRead?.exemption === true

@@ -230,6 +230,17 @@ describe('buildAssetDisposalPlan', () => {
 })
 
 describe('previewAssetDisposal', () => {
+  it('refuses a year the company does not have as PERIOD_NOT_FOUND', async () => {
+    const { supabase } = createTableMockSupabase({
+      assets: { data: makeAsset() },
+      fiscal_periods: { data: [] },
+      depreciation_schedules: { data: [] },
+    })
+    await expect(previewAssetDisposal(supabase as never, 'company-1', 'asset-1', makeInput())).rejects.toMatchObject({
+      code: 'PERIOD_NOT_FOUND',
+    })
+  })
+
   it('lands the proceeds on the primary bank account when no proceeds account is named', async () => {
     const { supabase, findCalls } = createTableMockSupabase({
       assets: { data: makeAsset() },

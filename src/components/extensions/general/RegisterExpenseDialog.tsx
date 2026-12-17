@@ -62,7 +62,8 @@ interface InboxItemLike {
  */
 export interface EmployeeExpenseReportToApprove {
   id: string
-  employee_id: string
+  /** Null for an association's member who is not employed: the claim is then owed to them by name. */
+  employee_id: string | null
   employee_name: string
   /** As read off the receipt; null when it was not read, or gave none. */
   expense_date: string | null
@@ -84,7 +85,8 @@ interface Props {
    * Approve this report instead of registering an inbox item: the same form,
    * prefilled from the report, posted as the decision on it. The employee and
    * the receipt are the report's; `item` then carries only the receipt's
-   * document id and `payer` is 'employee'.
+   * document id. `payer` is 'employee', or 'owner' for a report that names
+   * no employee, which books it as a member's own expense.
    */
   employeeReport?: EmployeeExpenseReportToApprove
   /** After a request the server refused: the host reads its own list again (the report may have been decided meanwhile). */
@@ -227,7 +229,11 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
   const vatAmount = vatDeductible ? parseAmount(vatInput) : 0
   const reverseCharge = vatCase ? reverseChargeForVatCase(vatCase) : undefined
   const net = roundOre(amount - vatAmount)
-  const claimantName = payer === 'owner' ? ownerName.trim() || ownerFallbackName(entityType) : employeeName
+  const claimantName = reportId
+    ? reportEmployeeName
+    : payer === 'owner'
+      ? ownerName.trim() || ownerFallbackName(entityType)
+      : employeeName
 
   const accountRow = useMemo(
     () => accounts.find((a) => a.account_number === expenseAccount) ?? null,

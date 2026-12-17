@@ -2,8 +2,9 @@ import { getBranding } from '@/lib/branding/service'
 import { attestMailHtml, attestMailList, attestMailParagraph, escapeHtml } from '@/lib/email/attest-mail-layout'
 
 /**
- * The mail a company's owners and admins get when employees have sent in
- * something new for approval through their own login: expenses with a
+ * The mail a company's owners and admins get when employees, or an
+ * association's members who are not employed, have sent in something new for
+ * approval through their own login: expenses with a
  * receipt, absence, worked time and pay additions. It says what waits, by
  * kind, and where it is approved. At most one per working day, and only when
  * something came in since the last one (lib/operations/
@@ -32,7 +33,7 @@ export interface EmployeeReportsWaitingEmailData {
 const totalOf = (waiting: EmployeeReportsWaiting) => waiting.expenses + waiting.absence + waiting.workedHours + waiting.payInputs
 
 export function generateEmployeeReportsWaitingEmailSubject(data: EmployeeReportsWaitingEmailData): string {
-  return `${data.companyName}: ${totalOf(data.waiting)} att godkänna från anställda`
+  return `${data.companyName}: ${totalOf(data.waiting)} att godkänna`
 }
 
 /** What waits, one line per kind that has any. */
@@ -47,7 +48,7 @@ function lines(waiting: EmployeeReportsWaiting): string[] {
 
 function lead(data: EmployeeReportsWaitingEmailData): string {
   const came = data.newCount === 1 ? 'en ny sak' : `${data.newCount} nya saker`
-  return `Anställda i ${data.companyName} har skickat in ${came} sedan förra mejlet. Det här väntar på godkännande:`
+  return `${data.companyName} har fått in ${came} sedan förra mejlet. Det här väntar på godkännande:`
 }
 
 /** Where each kind is approved: expenses on Utlägg, the rest on Löner. */
@@ -66,7 +67,7 @@ function button(data: EmployeeReportsWaitingEmailData): { label: string; url: st
 }
 
 function footer(data: EmployeeReportsWaitingEmailData, appName: string): string {
-  return `Du får mejlet för att du är ägare eller administratör i ${data.companyName}. Det skickas högst en gång per arbetsdag, och bara när anställda har skickat in något nytt. Står du i ett annat bolag i ${appName}, byt till ${data.companyName} först.`
+  return `Du får mejlet för att du är ägare eller administratör i ${data.companyName}. Det skickas högst en gång per arbetsdag, och bara när något nytt har skickats in. Står du i ett annat bolag i ${appName}, byt till ${data.companyName} först.`
 }
 
 export function generateEmployeeReportsWaitingEmailHtml(data: EmployeeReportsWaitingEmailData): string {

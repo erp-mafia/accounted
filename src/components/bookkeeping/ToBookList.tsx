@@ -108,6 +108,7 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
   const previousSystemNotice = usePreviousSystemRowsNotice({
     openRowCount: readyLine || readyPending ? 0 : bankRowCount,
     onMarked: () => void refreshBankRows(),
+    onMatched: () => void refreshBankRows(),
     onShowIgnored: () => router.push(IGNORED_ROWS_HREF),
   })
   const shown = rows.filter((r) => inToBookFilter(r, filter))

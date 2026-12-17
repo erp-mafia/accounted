@@ -344,6 +344,15 @@ export async function bookInboxItemDirectly(
   // links keep the rule that proposed the pair as evidence.
   const proposalEvidence = bankMatchLinkEvidence(item as BankMatchItemRow, bookedTransactionId)
 
+  // A verifikat that could not be tied to the item or the bank row and still
+  // stands: said so, never answered as a plain race, which reads as nothing
+  // booked and invites a second verifikat.
+  const entryStandsResponse = () =>
+    errorResponseFromCode('VOUCHER_POSTED_NOT_LINKED', ctx.log, {
+      requestId: ctx.requestId,
+      details: { journal_entry_id: journalEntry.id, inbox_item_id: id },
+    })
+
   if (transaction) {
     // CAS on the pointer value read above (NULL, or a stale pointer at a
     // reversed verifikat), like the manual book route: a concurrent
@@ -379,7 +388,7 @@ export async function bookInboxItemDirectly(
     )
 
     if (txUpdateError || !linkedRows || linkedRows.length === 0) {
-      await reverseOrphanedJournalEntry(
+      const storno = await reverseOrphanedJournalEntry(
         ctx.supabase,
         ctx.companyId,
         ctx.userId,
@@ -389,6 +398,7 @@ export async function bookInboxItemDirectly(
         // (no one chose it), dated the day, while POSTING_EVENTS is on.
         () => ownRowsStornoBusinessEvent(stornoSubject, todayIsoStockholm(), linkBasisColumns('system_derived')),
       )
+      if (storno === 'stands') return refused(entryStandsResponse())
       if (txUpdateError) return refused(errorResponse(txUpdateError, ctx.log, { requestId: ctx.requestId }))
       return refused(errorResponseFromCode('TX_CATEGORIZE_RACE', ctx.log, { requestId: ctx.requestId }))
     }
@@ -421,13 +431,14 @@ export async function bookInboxItemDirectly(
       stornoEvent: () => ownRowsStornoBusinessEvent(stornoSubject, todayIsoStockholm(), linkBasisColumns('system_derived')),
     },
   )
+  if (claim.status !== 'claimed' && claim.entryStands) return refused(entryStandsResponse())
   if (claim.status === 'taken') {
     return refused(errorResponseFromCode('INBOX_ITEM_ALREADY_BOOKED', ctx.log, {
       requestId: ctx.requestId,
       details: { inbox_item_id: id },
     }))
   }
-  if (claim.status === 'failed') {
+  if (claim.status !== 'claimed') {
     return refused(errorResponse(claim.error, ctx.log, { requestId: ctx.requestId }))
   }
 

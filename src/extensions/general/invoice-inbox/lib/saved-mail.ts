@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { readPendingDocumentUpload, removePendingDocumentUpload } from '@/lib/core/documents/document-service'
 import { SAVED_MAIL_TYPE } from '@/lib/documents/upload-types'
 import type { ReceivedMail, ReceivedMailDoor, ReceivedMailFiling } from '@/lib/intake/received-mail'
 import { fileReceivedMail } from './file-received-mail'
@@ -110,16 +111,27 @@ export function savedMailDoor(userId: string): ReceivedMailDoor {
   }
 }
 
-/** What the saved mail became: its inbox items (new, or already there) and proposals. */
+/**
+ * What the saved mail became: its inbox items (new, or already there) and
+ * proposals. `already_had`: everything it held was in the company already
+ * (the same mail uploaded again, or its files sent before), so the answer
+ * says so instead of "uploaded".
+ */
 export function savedMailAnswer(filing: ReceivedMailFiling) {
   const items: string[] = []
+  // The items the mail filed anew; an item it only found again is not one.
+  let fresh = 0
   if (filing.inbox_item_id && (filing.reason === 'email_body' || filing.reason === 'email_body_duplicate')) {
     items.push(filing.inbox_item_id)
+    if (filing.reason === 'email_body') fresh += 1
   }
   const proposals: string[] = []
   for (const result of filing.results ?? []) {
     if (result.error) continue
-    if (result.inbox_item_id && !items.includes(result.inbox_item_id)) items.push(result.inbox_item_id)
+    if (result.inbox_item_id && !items.includes(result.inbox_item_id)) {
+      items.push(result.inbox_item_id)
+      if (!result.duplicate) fresh += 1
+    }
     if (result.pending_operation_id) proposals.push(result.pending_operation_id)
   }
   return {
@@ -129,9 +141,20 @@ export function savedMailAnswer(filing: ReceivedMailFiling) {
     // Nothing in the mail the inbox takes: the Inkorg says so the way it
     // does for a mailed one, with the same words.
     nothing_to_file: items.length === 0 && proposals.length === 0,
+    already_had: items.length > 0 && fresh === 0 && proposals.length === 0,
     // Parts the mail's caps left unread (too many in one mail).
     truncated: filing.truncated ?? 0,
   }
+}
+
+/** A saved mail over the intake address's limit for a whole mail, refused with the limit named. */
+export function savedMailTooLargeResponse(ctx: Pick<ExtensionContext, 'log' | 'requestId'>): NextResponse {
+  const megabytes = MAX_RAW_EMAIL_BYTES / 1024 / 1024
+  return errorResponseFromCode('INBOX_UPLOAD_TOO_LARGE', ctx.log, {
+    requestId: ctx.requestId,
+    messageSv: `Mejlet är för stort. Maxstorlek är ${megabytes} MB.`,
+    messageEn: `The email exceeds the ${megabytes} MB size limit.`,
+  })
 }
 
 /**
@@ -140,18 +163,40 @@ export function savedMailAnswer(filing: ReceivedMailFiling) {
  * route charged the quota before reading the file, once for the request.
  */
 export async function answerSavedMailUpload(ctx: ExtensionContext, file: File): Promise<NextResponse> {
-  const megabytes = MAX_RAW_EMAIL_BYTES / 1024 / 1024
-  if (file.size > MAX_RAW_EMAIL_BYTES) {
-    return errorResponseFromCode('INBOX_UPLOAD_TOO_LARGE', ctx.log, {
-      requestId: ctx.requestId,
-      messageSv: `Mejlet är för stort. Maxstorlek är ${megabytes} MB.`,
-      messageEn: `The email exceeds the ${megabytes} MB size limit.`,
-    })
-  }
+  if (file.size > MAX_RAW_EMAIL_BYTES) return savedMailTooLargeResponse(ctx)
+  return answerSavedMail(ctx, await file.arrayBuffer(), file.name)
+}
 
+/**
+ * POST /upload/complete with a saved mail the browser put in Storage through
+ * a signed URL: one over the platform's limit on a request body, which a
+ * multipart POST cannot carry. The bytes are read back here, filed exactly as
+ * the multipart route files them, and the pending object is removed once the
+ * mail is filed. /upload/create charged the quota, once for the upload.
+ */
+export async function answerSavedMailFromStorage(ctx: ExtensionContext, uploadId: string, fileName: string): Promise<NextResponse> {
+  const bytes = await readPendingDocumentUpload(ctx.companyId, ctx.userId, uploadId, fileName)
+  try {
+    // The browser's size was its own report: the stored object is measured again.
+    if (bytes.byteLength > MAX_RAW_EMAIL_BYTES) return savedMailTooLargeResponse(ctx)
+    return await answerSavedMail(ctx, bytes, fileName)
+  } finally {
+    // Whatever the answer, a throw included, the object goes: sending again
+    // (after a minute's wait, or a failure) puts the file up anew, and the
+    // same mail sent again files nothing twice (its key is its content).
+    try {
+      await removePendingDocumentUpload(ctx.companyId, ctx.userId, uploadId, fileName)
+    } catch (error) {
+      ctx.log.warn('[invoice-inbox/upload/complete] Pending saved mail not removed', { reason: error instanceof Error ? error.message : String(error) })
+    }
+  }
+}
+
+/** A saved mail's bytes filed through fileReceivedMail as the person's upload, with the answer for the browser. */
+async function answerSavedMail(ctx: ExtensionContext, bytes: ArrayBuffer, fileName: string): Promise<NextResponse> {
   let received: Awaited<ReturnType<typeof receivedMailFromEml>>
   try {
-    received = await receivedMailFromEml(await file.arrayBuffer(), file.name)
+    received = await receivedMailFromEml(bytes, fileName)
   } catch (error) {
     return errorResponseFromCode('DOC_UPLOAD_INVALID_CONTENT', ctx.log, {
       requestId: ctx.requestId,

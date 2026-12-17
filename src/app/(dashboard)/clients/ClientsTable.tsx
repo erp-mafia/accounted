@@ -32,6 +32,8 @@ import type { ClientsAccessView } from '@/lib/byra-billing/view'
 import type { KycSummary } from '@/lib/clients/kyc-fields'
 import { AccessCell, AccessDialog } from './ClientAccess'
 import { ClientKycDrawer, KycCell } from './ClientKyc'
+import { ClientLinkDialog, ConnectCell } from './ClientConnect'
+import type { ClientConnectCell } from '@/lib/clients/connect-link/overview'
 
 /** The bank connection switch campaign as the page passes it: on with its deadline, or null. */
 export interface BankSwitchCampaignView {
@@ -60,6 +62,13 @@ interface ClientsTableProps {
    * not be read: the column stays away.
    */
   kyc?: Record<string, KycSummary> | null
+  /**
+   * Per client, whether the bank, Skatteverket and Kivra are connected and
+   * how far the latest client connect link got (lib/clients/connect-link/
+   * overview.ts). Null when it could not be read: the Kopplat column stays
+   * away.
+   */
+  connect?: Record<string, ClientConnectCell> | null
   /** The person's stored order for the list (ui_state.client_sort); urgency when none. */
   initialSort?: ClientSort
 }
@@ -115,7 +124,7 @@ type NudgeTarget = { kind: 'one'; row: ClientOverviewRow } | { kind: 'all'; coun
  * groups together) or by name. The choice is the person's, kept in
  * ui_state.client_sort for every byrå and device.
  */
-export default function ClientsTable({ clients, bankSwitchCampaign = null, canEditClientNumber = false, canCreate = false, access = null, kyc = null, initialSort = DEFAULT_CLIENT_SORT }: ClientsTableProps) {
+export default function ClientsTable({ clients, bankSwitchCampaign = null, canEditClientNumber = false, canCreate = false, access = null, kyc = null, connect = null, initialSort = DEFAULT_CLIENT_SORT }: ClientsTableProps) {
   const t = useTranslations('clients')
   const tCommon = useTranslations('common')
   const tSwitcher = useTranslations('company_switcher')
@@ -126,6 +135,9 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
   const [nudge, setNudge] = useState<NudgeTarget | null>(null)
   const [accessTarget, setAccessTarget] = useState<ClientOverviewRow | null>(null)
   const [kycTarget, setKycTarget] = useState<ClientOverviewRow | null>(null)
+  const [connectTarget, setConnectTarget] = useState<ClientOverviewRow | null>(null)
+  // A link sent on this page reads as sent at once, over the server-rendered cell.
+  const [sentLinks, setSentLinks] = useState<Record<string, string>>({})
   // Records saved on this page, over the server-rendered ones.
   const [savedKyc, setSavedKyc] = useState<Record<string, KycSummary>>({})
   // Numbers saved on this page, over the server-rendered rows.
@@ -145,7 +157,8 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
   const showAttest = withNumbers.some((c) => c.attest)
   const showAccess = access !== null && access.licence.kind !== 'agreement'
   const showKyc = kyc !== null
-  const columnCount = 6 + (showClientNumber ? 1 : 0) + (showBankSwitch ? 1 : 0) + (showAttest ? 2 : 0) + (showAccess ? 1 : 0) + (showKyc ? 1 : 0)
+  const showConnect = connect !== null
+  const columnCount = 6 + (showClientNumber ? 1 : 0) + (showBankSwitch ? 1 : 0) + (showAttest ? 2 : 0) + (showAccess ? 1 : 0) + (showKyc ? 1 : 0) + (showConnect ? 1 : 0)
   const notSwitched = useMemo(
     () => clients.filter((c) => c.bankSwitch?.state === 'pending' || c.bankSwitch?.state === 'stopped'),
     [clients],
@@ -258,6 +271,7 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
               {showAttest && <th className={TH_CLASS}>{t('col_attest_ready')}</th>}
               <th className={TH_CLASS}>{t('col_next_deadline')}</th>
               <th className={TH_CLASS}>{t('col_last_booked')}</th>
+              {showConnect && <th className={TH_CLASS}>{t('col_connect')}</th>}
               {showKyc && <th className={TH_CLASS}>{t('col_kyc')}</th>}
               {showAccess && <th className={TH_CLASS}>{t('col_access')}</th>}
               {showBankSwitch && <th className={TH_CLASS}>{t('col_bank_switch')}</th>}
@@ -395,6 +409,20 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
                     <span className="text-muted-foreground">{t('never_booked')}</span>
                   )}
                 </td>
+                {showConnect && connect && (
+                  <td className={TD_CLASS}>
+                    {connect[row.companyId] ? (
+                      <ConnectCell
+                        cell={withSentLink(connect[row.companyId]!, sentLinks[row.companyId])}
+                        disabled={pendingId !== null}
+                        clientName={row.name}
+                        onOpen={() => setConnectTarget(row)}
+                      />
+                    ) : (
+                      <span className="text-muted-foreground">-</span>
+                    )}
+                  </td>
+                )}
                 {showKyc && kyc && (
                   <td className={TD_CLASS}>
                     <KycCell
@@ -455,6 +483,13 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
         </table>
       </div>
 
+      {showConnect && (
+        <ClientLinkDialog
+          target={connectTarget ? { companyId: connectTarget.companyId, name: connectTarget.name } : null}
+          onClose={() => setConnectTarget(null)}
+          onSent={(companyId) => setSentLinks((prev) => ({ ...prev, [companyId]: new Date().toISOString() }))}
+        />
+      )}
       {showAccess && access && (
         <AccessDialog
           access={access}
@@ -666,4 +701,10 @@ function BankSwitchCell({ value, onNudge, nudgeLabel, labels }: BankSwitchCellPr
       </Button>
     </span>
   )
+}
+
+/** A cell with a link sent on this page: it reads as sent now, not opened, not finished. */
+function withSentLink(cell: ClientConnectCell, sentAt: string | undefined): ClientConnectCell {
+  if (!sentAt) return cell
+  return { ...cell, link: { sentAt, openedAt: null, finishedAt: null, expired: false } }
 }

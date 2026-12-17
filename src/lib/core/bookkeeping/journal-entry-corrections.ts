@@ -429,13 +429,18 @@ export async function strikeJournalEntryLines(
 
   // The RPC knows no momsrutor: the importmoms rule (#94) runs here, on the
   // verifikat as the rättelse leaves it. An entry this read cannot see is the
-  // RPC's to refuse (not found, other company).
-  const { data: current } = await ctx.supabase
+  // RPC's to refuse (not found, other company); a failed read refuses here,
+  // since nothing after it asks the rule.
+  const { data: current, error: currentError } = await ctx.supabase
     .from('journal_entries')
     .select('source_type, lines:journal_entry_lines(id, account_number, debit_amount, credit_amount)')
     .eq('id', entryId)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
+  if (currentError) {
+    ctx.log.error('failed to load the verifikat for its line rättelse', currentError, { entryId })
+    return { ok: false, code: 'JOURNAL_RATTELSE_FAILED', returnToPending: true }
+  }
   let k3TransitionVoucher = false
   if (current) {
     const row = current as { source_type: string; lines: Array<{ id: string } & ImportVatShapeLine> | null }

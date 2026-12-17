@@ -27,6 +27,8 @@ export interface DetectedEmployeeColumns {
   postal_code_col: number | null
   city_col: number | null
   employment_start_col: number | null
+  /** Slutdatum: a fixed-term or notice period's last day (PAXml avgdatum). */
+  employment_end_col: number | null
   employment_degree_col: number | null
   salary_type_col: number | null
   monthly_salary_col: number | null
@@ -58,6 +60,7 @@ export interface EmployeeImportPayload {
   employment_type: 'employee'
   personnel_category: 'arbetare' | 'tjansteman'
   employment_start: string
+  employment_end?: string
   employment_degree: number
   hours_per_week: number
   workdays_per_week: number
@@ -105,6 +108,12 @@ export interface ParsedEmployeeRow {
   opening_balances: EmployeeOpeningBalancesPayload | null
   is_valid: boolean
   validation_errors: string[]
+  /**
+   * The errors in validation_errors about the folkbokföringskommun and the
+   * skattetabell (a PAXml file names neither kommun nor, often, a table).
+   * Picking a kommun in the review step settles them and drops these.
+   */
+  tax_place_errors: string[]
 }
 
 /** Parsed row + the existing employee it is, annotated by the parse route. */
@@ -115,6 +124,10 @@ export interface AnnotatedEmployeeRow extends ParsedEmployeeRow {
     matched_by: 'personnummer'
     existing_name: string
   } | null
+  /** Review step only: the kommun was picked there (picked-kommun.ts). */
+  kommun_picked?: boolean
+  /** Review step only: the skattetabell came from the picked kommun, not the file. */
+  kommun_table_derived?: boolean
 }
 
 /** One row as posted to the execute route. */

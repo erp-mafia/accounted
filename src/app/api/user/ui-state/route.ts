@@ -9,10 +9,22 @@ import { DOCUMENT_SPLIT_MAX, DOCUMENT_SPLIT_MIN } from '@/lib/documents/viewer/s
 import { BOOKS_MOVE_STEPS } from '@/lib/onboarding-books/move-stop'
 import { MIGRATION_PROVIDER_IDS } from '@/lib/providers/catalog'
 import { CLIENT_SORTS } from '@/lib/clients/aggregate'
+import { lookOwner } from '@/lib/theme/look-owner'
+import { lookWith } from '@/lib/theme/look-record'
+import { CUSTOM_PALETTE_PREFIX, PALETTE_VALUES } from '@/lib/theme/palettes'
 import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('user/ui-state')
+
+const PALETTE_ID = '[a-z0-9]{1,16}'
+const HEX_COLOR = z.string().regex(/^#[0-9A-Fa-f]{6}$/)
+
+/** How often a save starts over when another one landed between its read and its write. */
+const SAVE_ATTEMPTS = 5
+
+/** Palettes one account holds at most: every page loads them. The maker stops at 12 (lib/theme/custom-palette.ts). */
+const LOOK_PALETTES_MAX = 100
 
 // Partial update: the client sends only the keys it changed. Strict schemas
 // so typos fail loudly instead of accumulating junk in the jsonb bag.
@@ -151,6 +163,29 @@ const BodySchema = z
     // The client list's order (Klienter, lib/clients/aggregate.ts). Plain
     // top-level value, replaced by the spread.
     client_sort: z.enum(CLIENT_SORTS).optional(),
+    // Ditt utseende (lib/theme/account-look.ts): the chosen palette and the
+    // palettes this person made, by id. Merged per palette, so two devices
+    // keep each other's; null removes one. `owner` says whose change it is
+    // (lib/theme/look-owner.ts), `id` which, so one sent twice is made once.
+    look: z
+      .object({
+        owner: z.string().max(32),
+        id: z.string().regex(/^[a-z0-9]{8}:[1-9]\d{0,8}$/),
+        first: z.literal(true).optional(),
+        palette: z.union([z.enum(PALETTE_VALUES), z.string().regex(new RegExp(`^${CUSTOM_PALETTE_PREFIX}${PALETTE_ID}$`))]).optional(),
+        palettes: z
+          .record(
+            z.string().regex(new RegExp(`^${PALETTE_ID}$`)),
+            z
+              .object({ name: z.string().min(1).max(40), main: HEX_COLOR, background: HEX_COLOR, at: z.number().int().min(0) })
+              .strict()
+              .nullable(),
+          )
+          .refine((palettes) => Object.keys(palettes).length <= LOOK_PALETTES_MAX)
+          .optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict()
 
@@ -159,37 +194,10 @@ function withoutCleared<T>(record: Record<string, T | null>): Record<string, T> 
   return Object.fromEntries(Object.entries(record).filter(([, value]) => value !== null)) as Record<string, T>
 }
 
-// User-scoped preference endpoint: no company context exists or is needed,
-// so requireAuth() directly (same opt-out as /api/user/locale). RLS scopes
-// user_preferences to the caller's own row.
-export async function POST(request: Request) {
-  const { user, supabase, error } = await requireAuth()
-  if (error) return error
+type UiStatePatch = Omit<z.infer<typeof BodySchema>, 'shell' | 'nav_collapsed' | 'nav_folds'>
 
-  let body: unknown
-  try {
-    body = await request.json()
-  } catch {
-    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
-  }
-
-  const parsed = BodySchema.safeParse(body)
-  if (!parsed.success) {
-    return NextResponse.json({ error: 'Invalid ui_state payload' }, { status: 400 })
-  }
-
-  // Read-merge-write: last write wins per key. Fine for cosmetic UI state;
-  // concurrent tabs converge on the next read.
-  const { data: existing } = await supabase
-    .from('user_preferences')
-    .select('ui_state')
-    .eq('user_id', user.id)
-    .maybeSingle()
-
-  const current: UserUiState = (existing?.ui_state as UserUiState) ?? {}
-  // The retired keys are validated above and never written.
-  const { shell: _shell, nav_collapsed: _navCollapsed, nav_folds: _navFolds, ...patch } = parsed.data
-  const next: UserUiState = {
+function merged(current: UserUiState, { look, ...patch }: UiStatePatch): UserUiState {
+  return {
     ...current,
     ...patch,
     ...(patch.create_mode
@@ -222,16 +230,76 @@ export async function POST(request: Request) {
     ...(patch.start_page
       ? { start_page: { ...current.start_page, ...patch.start_page } }
       : {}),
+    ...(look ? { look: lookWith(current.look, look, Date.now()) } : {}),
+  }
+}
+
+// User-scoped preference endpoint: no company context exists or is needed,
+// so requireAuth() directly (same opt-out as /api/user/locale). RLS scopes
+// user_preferences to the caller's own row.
+export async function POST(request: Request) {
+  const { user, supabase, error } = await requireAuth()
+  if (error) return error
+
+  let body: unknown
+  try {
+    body = await request.json()
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
   }
 
-  const { error: upsertError } = await supabase
-    .from('user_preferences')
-    .upsert({ user_id: user.id, ui_state: next }, { onConflict: 'user_id' })
-
-  if (upsertError) {
-    log.error('ui state save failed', toError(upsertError))
-    return NextResponse.json({ error: 'Could not save UI preferences' }, { status: 500 })
+  const parsed = BodySchema.safeParse(body)
+  if (!parsed.success) {
+    return NextResponse.json({ error: 'Invalid ui_state payload' }, { status: 400 })
   }
 
-  return NextResponse.json({ data: { ui_state: next } })
+  // The retired keys are validated above and never written.
+  const { shell: _shell, nav_collapsed: _navCollapsed, nav_folds: _navFolds, ...patch } = parsed.data
+
+  // A change made by someone else in this browser: before they signed out, or in a tab still open since.
+  if (patch.look && patch.look.owner !== lookOwner(user.id)) {
+    return NextResponse.json({ error: 'The look belongs to another account' }, { status: 409 })
+  }
+
+  // Read-merge-write, last write wins per key. The write goes through only
+  // while the row is as it was read (updated_at, set by trigger); else it
+  // starts over from the newer row, so saving one key never takes back
+  // another, such as a palette someone just made.
+  for (let attempt = 1; attempt <= SAVE_ATTEMPTS; attempt += 1) {
+    const { data: existing, error: readError } = await supabase
+      .from('user_preferences')
+      .select('ui_state, updated_at')
+      .eq('user_id', user.id)
+      .maybeSingle()
+    // Without the row as it is, a write would put this patch in place of everything.
+    if (readError) {
+      log.error('ui state read failed', toError(readError))
+      return NextResponse.json({ error: 'Could not save UI preferences' }, { status: 500 })
+    }
+
+    const next = merged((existing?.ui_state as UserUiState) ?? {}, patch)
+    if (patch.look && Object.keys(next.look?.palettes ?? {}).length > LOOK_PALETTES_MAX) {
+      return NextResponse.json({ error: 'Too many palettes' }, { status: 400 })
+    }
+    const { data: written, error: writeError } = existing
+      ? await supabase
+          .from('user_preferences')
+          .update({ ui_state: next })
+          .eq('user_id', user.id)
+          .eq('updated_at', existing.updated_at)
+          .select('user_id')
+      : await supabase
+          .from('user_preferences')
+          .upsert({ user_id: user.id, ui_state: next }, { onConflict: 'user_id', ignoreDuplicates: true })
+          .select('user_id')
+    if (writeError) {
+      log.error('ui state save failed', toError(writeError))
+      return NextResponse.json({ error: 'Could not save UI preferences' }, { status: 500 })
+    }
+    // Nothing written: another save landed in between.
+    if (written?.length !== 0) return NextResponse.json({ data: { ui_state: next } })
+  }
+
+  log.error('ui state save lost every attempt to another save')
+  return NextResponse.json({ error: 'Could not save UI preferences' }, { status: 500 })
 }

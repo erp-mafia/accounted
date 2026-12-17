@@ -42,6 +42,11 @@ const EMPLOYMENT_START_KEYWORDS = [
   'startdatum', 'employment start', 'start date', 'hire date', 'hired',
 ]
 
+const EMPLOYMENT_END_KEYWORDS = [
+  'slutdatum', 'anställd till', 'anstalld till', 'avgångsdatum', 'avgangsdatum',
+  'anställningens slut', 'anstallningens slut', 'employment end', 'end date',
+]
+
 const EMPLOYMENT_DEGREE_KEYWORDS = [
   'sysselsättningsgrad', 'sysselsattningsgrad', 'anställningsgrad', 'anstallningsgrad',
   'tjänstgöringsgrad', 'tjanstgoringsgrad', 'employment degree', 'fte', 'omfattning',
@@ -112,6 +117,7 @@ export function detectEmployeeColumns(headers: string[]): DetectedEmployeeColumn
   const employee_number_col = findColumn(headers, EMPLOYEE_NUMBER_KEYWORDS, taken)
   const personnummer_col = findColumn(headers, PERSONNUMMER_KEYWORDS, taken)
   const employment_start_col = findColumn(headers, EMPLOYMENT_START_KEYWORDS, taken)
+  const employment_end_col = findColumn(headers, EMPLOYMENT_END_KEYWORDS, taken)
   const employment_degree_col = findColumn(headers, EMPLOYMENT_DEGREE_KEYWORDS, taken)
   const salary_type_col = findColumn(headers, SALARY_TYPE_KEYWORDS, taken)
   const monthly_salary_col = findColumn(headers, MONTHLY_SALARY_KEYWORDS, taken)
@@ -166,6 +172,7 @@ export function detectEmployeeColumns(headers: string[]): DetectedEmployeeColumn
     postal_code_col,
     city_col,
     employment_start_col,
+    employment_end_col,
     employment_degree_col,
     salary_type_col,
     monthly_salary_col,
@@ -189,7 +196,7 @@ export function detectEmployeeColumns(headers: string[]): DetectedEmployeeColumn
 /** Every detected-column key bar the confidence score, in the order the mapping step lists them. */
 export const EMPLOYEE_COLUMN_KEYS = [
   'first_name_col', 'last_name_col', 'full_name_col', 'personnummer_col', 'employee_number_col',
-  'employment_start_col', 'employment_degree_col', 'personnel_category_col', 'salary_type_col',
+  'employment_start_col', 'employment_end_col', 'employment_degree_col', 'personnel_category_col', 'salary_type_col',
   'monthly_salary_col', 'hourly_rate_col', 'tax_table_col', 'tax_column_col', 'municipality_col',
   'clearing_number_col', 'bank_account_col', 'email_col', 'phone_col', 'address_line1_col',
   'postal_code_col', 'city_col', 'vacation_days_col', 'hours_per_week_col', 'ytd_gross_col',

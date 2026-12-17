@@ -334,7 +334,7 @@ export function SkvStep({ ctx }: { ctx: BooksCtx }) {
       ) : null}
       <div className="jny-qactions">
         {phase === 'done' ? (
-          <Button size="lg" onClick={() => dispatch({ type: 'TO_DONE' })}>
+          <Button size="lg" onClick={() => dispatch({ type: 'AFTER_SKV' })}>
             {t('to_done')}
           </Button>
         ) : open ? (

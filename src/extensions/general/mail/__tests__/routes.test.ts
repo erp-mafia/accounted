@@ -57,6 +57,11 @@ vi.mock('../lib/mail-reader-state', () => ({
   readerStatusOf: vi.fn(),
   setReaderConsent: vi.fn(),
 }))
+vi.mock('../lib/mail-push', async (importOriginal) => ({
+  gmailPushEnabled: (await importOriginal<typeof import('../lib/mail-push')>()).gmailPushEnabled,
+  afterConsentChange: vi.fn(),
+  stopWatch: vi.fn(),
+}))
 vi.mock('../lib/google-oauth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/google-oauth')>()),
   exchangeCodeForTokens: vi.fn(),
@@ -77,6 +82,7 @@ import { extensionRegistry } from '@/lib/extensions/registry'
 import { mailExtension } from '../index'
 import { disconnect, findConnectionOwner, listConnections, saveConnection } from '../lib/connections'
 import { readerStatusOf, setReaderConsent } from '../lib/mail-reader-state'
+import { afterConsentChange, stopWatch } from '../lib/mail-push'
 import { exchangeCodeForTokens, GMAIL_READONLY_SCOPE } from '../lib/google-oauth'
 import { getMailboxAddress } from '../lib/gmail-client'
 import { createOAuthState, verifyOAuthState } from '../lib/crypto'
@@ -358,6 +364,17 @@ describe('PUT /api/extensions/ext/mail/connections/reader', () => {
       serviceClient,
       expect.objectContaining({ companyId: COMPANY, connectionId: CONNECTION, userId: USER, on: true }),
     )
+    // The watch follows the consent, after the answer (mail-push.ts decides whether push is on).
+    expect(afterConsentChange).toHaveBeenCalledWith(serviceClient, { companyId: COMPANY, connectionId: CONNECTION, on: true })
+  })
+
+  it('lets the watch follow a consent taken back, and none that was refused', async () => {
+    await put({ id: CONNECTION, on: false })
+    expect(afterConsentChange).toHaveBeenCalledWith(serviceClient, { companyId: COMPANY, connectionId: CONNECTION, on: false })
+    vi.mocked(afterConsentChange).mockClear()
+    ;(setReaderConsent as Mock).mockResolvedValue('not_owner')
+    await put({ id: CONNECTION, on: true })
+    expect(afterConsentChange).not.toHaveBeenCalled()
   })
 })
 
@@ -431,6 +448,25 @@ describe('DELETE /api/extensions/ext/mail/connections', () => {
     const res = await DELETE(request(`/connections?id=${CONNECTION}`, { method: 'DELETE' }), params('connections'))
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ data: { disconnected: true } })
+    expect(disconnect).toHaveBeenCalledWith(serviceClient, COMPANY, CONNECTION, USER)
+    // Push off: no watch is looked at.
+    expect(stopWatch).not.toHaveBeenCalled()
+  })
+
+  it('with push on, stops the watch while the grant can still ask for it, then disconnects', async () => {
+    vi.stubEnv('GMAIL_PUSH_ENABLED', '1')
+    vi.mocked(stopWatch).mockResolvedValue('stopped')
+    const res = await DELETE(request(`/connections?id=${CONNECTION}`, { method: 'DELETE' }), params('connections'))
+    expect(res.status).toBe(200)
+    expect(stopWatch).toHaveBeenCalledWith(serviceClient, { companyId: COMPANY, connectionId: CONNECTION })
+    expect(vi.mocked(stopWatch).mock.invocationCallOrder[0]).toBeLessThan((disconnect as Mock).mock.invocationCallOrder[0])
+  })
+
+  it('disconnects even when the watch could not be stopped', async () => {
+    vi.stubEnv('GMAIL_PUSH_ENABLED', '1')
+    vi.mocked(stopWatch).mockRejectedValue(new Error('db down'))
+    const res = await DELETE(request(`/connections?id=${CONNECTION}`, { method: 'DELETE' }), params('connections'))
+    expect(res.status).toBe(200)
     expect(disconnect).toHaveBeenCalledWith(serviceClient, COMPANY, CONNECTION, USER)
   })
 })

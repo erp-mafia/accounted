@@ -23,6 +23,7 @@ import {
   type SkattekontoLedgerCover,
   type SkattekontoPlannedHold,
 } from '@/lib/reconciliation/skattekonto-reconciliation'
+import { isCashAccount } from '@/lib/transactions/skattekonto-tax-accounts'
 import { formatCurrency } from '@/lib/utils'
 import { VAT_REFUND_ACCOUNT, VAT_ROUNDING_ACCOUNT, VAT_SETTLEMENT_ACCOUNT } from '@/lib/reports/vat-settlement'
 import { SALARY_ACCOUNTS } from '@/lib/salary/account-mapping'
@@ -50,7 +51,6 @@ import {
 import {
   findDirectLedgerHolders,
   findDirectLedgerHoldersForIds,
-  isCashAccount,
   sameCounterLine,
   type SkattekontoCounterLine,
 } from './skattekonto-direct'
@@ -1186,9 +1186,13 @@ export function ledgerHoldOfRows(
   return holds.length > 0 && holds.every((h) => h !== null) ? holds[0] : null
 }
 
-/** A planned row as the refusal carries it: the one verifikat and the rows of the link. */
+/**
+ * A planned row as the refusal carries it: the rows of the link and the one
+ * verifikat, or every verifikat of the amount they could belong to, in date
+ * order.
+ */
 function toPlannedHoldInfo(hold: SkattekontoPlannedHold, account: SkattekontoLedgerAccount): SkattekontoLedgerCoverInfo {
-  const e = hold.entry
+  const entries = [...(hold.rivals ?? []), hold.entry].sort((a, b) => (a.entry_date < b.entry_date ? -1 : a.entry_date > b.entry_date ? 1 : 0))
   return {
     account_number: account,
     through_date: hold.to_date,
@@ -1196,19 +1200,22 @@ function toPlannedHoldInfo(hold: SkattekontoPlannedHold, account: SkattekontoLed
     event_count: hold.event_ids.length,
     event_total: hold.total,
     event_ids: hold.event_ids,
-    entries: [
-      {
-        journal_entry_id: e.journal_entry_id,
-        voucher_series: e.voucher_series,
-        voucher_number: e.voucher_number,
-        entry_date: e.entry_date,
-        description: e.description,
-        status: e.status,
-        open_amount: e.open_amount,
-      },
-    ],
-    entry_count: 1,
+    entries: toCoverInfoEntries(entries),
+    entry_count: entries.length,
   }
+}
+
+/** The verifikat a refusal lists, with the fields the dialogs show. */
+function toCoverInfoEntries(entries: SkattekontoPlannedHold['entry'][]): SkattekontoLedgerCoverInfo['entries'] {
+  return entries.map((e) => ({
+    journal_entry_id: e.journal_entry_id,
+    voucher_series: e.voucher_series,
+    voucher_number: e.voucher_number,
+    entry_date: e.entry_date,
+    description: e.description,
+    status: e.status,
+    open_amount: e.open_amount,
+  }))
 }
 
 /** The cover as a refusal carries it: the totals and the largest verifikat. */
@@ -1219,15 +1226,7 @@ export function toLedgerCoverInfo(cover: SkattekontoLedgerCover): SkattekontoLed
     kind: cover.kind,
     event_count: cover.event_count,
     event_total: cover.event_total,
-    entries: cover.entries.slice(0, 5).map((e) => ({
-      journal_entry_id: e.journal_entry_id,
-      voucher_series: e.voucher_series,
-      voucher_number: e.voucher_number,
-      entry_date: e.entry_date,
-      description: e.description,
-      status: e.status,
-      open_amount: e.open_amount,
-    })),
+    entries: toCoverInfoEntries(cover.entries.slice(0, 5)),
     entry_count: cover.entries.length,
   }
 }
@@ -1256,6 +1255,13 @@ export function ledgerCoverMessage(cover: SkattekontoLedgerCoverInfo): string {
         : others === 1
           ? 'den här händelsen och en annan obokförd händelse'
           : `den här händelsen och ${others} andra obokförda händelser`
+    if (cover.entry_count > 1) {
+      return (
+        `Händelsen ser redan ut att vara bokförd: ${cover.entry_count} verifikat på konto ${cover.account_number} (${list}) är inte kopplade till någon händelse och motsvarar vart och ett på öret ${held} (${total}). ` +
+        'Välj vilket verifikat som hör till händelsen och koppla dem i stället för att bokföra händelsen en gång till (Avstämning, Skattekonto, Matcha manuellt). ' +
+        'Bokför ändå bara om händelsen verkligen saknas i bokföringen.'
+      )
+    }
     return (
       `Händelsen finns redan i bokföringen: verifikat ${list} på konto ${cover.account_number} är inte kopplat till någon händelse och motsvarar på öret ${held} (${total}). ` +
       'Koppla händelserna till verifikatet i stället för att bokföra dem en gång till (Avstämning, Skattekonto, Koppla föreslagna). ' +
@@ -1299,7 +1305,7 @@ export function ledgerDirectMessage(
 ): string {
   const amount = formatCurrency(Math.abs(counter.net), 'SEK', { minimumFractionDigits: 2 })
   const what = isCashAccount(counter.account)
-    ? `betalningen, ${amount} på konto ${counter.account},`
+    ? `betalningen, ${amount},`
     : `${amount} på konto ${counter.account} direkt mot banken,`
   return (
     `Händelsen finns redan i bokföringen utan skattekontot: ${verifikatList(holders)} bokför redan ${what} utan någon rad på konto ${account}. ` +
@@ -1873,7 +1879,7 @@ export async function bokforSkattekontoTransaction(
   // deletable by the user in /bookkeeping) is the safe leftover.
   const { data: claimed, error: claimError } = await supabase
     .from('skattekonto_transactions')
-    .update({ journal_entry_id: entry.id })
+    .update({ journal_entry_id: entry.id, ...linkBasisColumns('user_created') })
     .eq('id', tx.id)
     .eq('company_id', companyId)
     .is('journal_entry_id', null)

@@ -17,7 +17,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { FortnoxClient, isFortnoxPermissionError } from '@/lib/providers/fortnox/client'
 import { resolveConsent } from '@/lib/providers/resolve-consent'
-import { BAS_RANGES_BY_CATEGORY, createAsset, inBasRange } from '@/lib/bokslut/assets/asset-service'
+import { createAsset } from '@/lib/bokslut/assets/asset-service'
+import { BAS_RANGES_BY_CATEGORY, inBasRange } from '@/lib/bokslut/assets/asset-account-ranges'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { roundOre } from '@/lib/money'
 import { isAccountNumber, isIsoDateShaped } from '@/lib/invariants'
@@ -287,7 +288,11 @@ export function mapFortnoxAsset(
       acquisition_cost: roundOre(acquisitionCost),
       useful_life_months: usefulLifeMonths,
       bas_asset_account: assetAccount ?? undefined,
-      bas_accumulated_account: accumulated?.startsWith('1') ? accumulated : undefined,
+      // A type that writes depreciation off on the asset account itself
+      // (one account for both) takes the category's accumulated account: the
+      // register keeps the two apart (createAsset refuses one account), and
+      // the ledger shows what to move over to it.
+      bas_accumulated_account: accumulated?.startsWith('1') && accumulated !== assetAccount ? accumulated : undefined,
       bas_expense_account: expense ?? undefined,
       notes: noteParts.join(' '),
     },

@@ -40,7 +40,8 @@ export interface EmployeeReportApprovalProposal {
 }
 
 export interface EmployeeReportToPropose {
-  employee_id: string
+  /** Null for a person who is not employed: friskvård is an employee's benefit only. */
+  employee_id: string | null
   description: string | null
   expense_date: string | null
   amount_sek: number | null

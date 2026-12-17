@@ -108,4 +108,25 @@ describe('categorizeMatchedTransaction: VAT registration', () => {
       expect(mapping.vat_lines).toEqual(vatLines)
     },
   )
+
+  // Read as "registered", a company outside the register booked ingående moms.
+  it('books nothing when the settings could not be read, and gives the approval back', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: txRow() }) // transactions select
+    enqueue({ data: [] }) // the gate
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }) // company_settings
+    // What the booking read next, before the fix.
+    enqueue({ data: { entity_type: 'ideell_forening' } })
+    enqueue({ data: [] })
+    enqueue({ data: [{ id: 'fp-1' }] })
+    enqueue({ data: [{ id: TX_ID }] })
+
+    const result = await categorizeMatchedTransaction(
+      supabase as never, 'user-1', 'company-1', TX_ID, { category: 'expense_software' },
+    )
+
+    expect(result).toMatchObject({ errorCode: 'TRANSIENT_ERROR', status: 503, returnToPending: true })
+    expect(mockCreateJE).not.toHaveBeenCalled()
+    expect(findCalls('transactions', 'update')).toEqual([])
+  })
 })

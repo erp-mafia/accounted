@@ -44,6 +44,7 @@ export function byraTaskWeekWire(data: ByraTasksPageData, filter: OwnerFilter) {
         cadence: rule.cadence,
         weekday: rule.weekday,
         month_day: rule.month_day,
+        month: rule.month,
         owner_user_id: rule.ownerId,
         owner_name: nameOf(rule.ownerId),
         starts_on: rule.starts_on,

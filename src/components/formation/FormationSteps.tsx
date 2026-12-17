@@ -21,6 +21,7 @@ import {
   founders,
   quotaValue,
 } from '@/lib/formation/answers'
+import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
 import type { FormationIssue } from '@/lib/formation/rules'
 import { ChoiceGroup, FieldIssues, NumberField, StepSection, TextField, ToggleChips } from './FormationFields'
 
@@ -398,7 +399,19 @@ export function DetailsStep({ answers: a, update, issues }: StepProps) {
           columns={4}
           value={a.bank}
           onChange={(v) => update({ ...a, bank: v })}
-          options={BANKS.map((b) => ({ value: b, label: td(`bank_${b}`) }))}
+          options={BANKS.map((b) => {
+            const logo = bankLogoUrl(b)
+            return {
+              value: b,
+              label: (
+                <span className="inline-flex items-center gap-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  {logo && <img src={logo} alt="" className="h-4 w-4 shrink-0 rounded-sm bg-white object-contain" />}
+                  {td(`bank_${b}`)}
+                </span>
+              ),
+            }
+          })}
         />
         <FieldIssues issues={field(issues, 'bank')} />
       </StepSection>

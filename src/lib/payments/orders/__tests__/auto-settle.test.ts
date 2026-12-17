@@ -105,7 +105,7 @@ function seed(options: { order?: Record<string, unknown>; linkedAfter?: boolean;
     transactions: [{ data: options.debit ?? arcimDebit() }, { data: [{ id: ARCIM.transactionId }] }], // read again, then the row claim
     supplier_invoices: [{ data: arcimInvoice() }, { data: [{ id: ARCIM.invoiceId }] }],
     company_settings: { data: { accounting_method: 'accrual' } },
-    cash_accounts: { data: { ledger_account: '1930' } },
+    cash_accounts: { data: { ledger_account: '1930', currency: 'SEK' } },
     supplier_invoice_payments: [{ data: { id: 'sip-9' } }],
     payment_match_log: { data: null },
     payment_order_events: { data: null },

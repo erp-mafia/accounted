@@ -399,23 +399,16 @@ export async function bookCreditSetoff(
         journalEntryId: entry.id,
         code: linked.code,
       })
-      await reverseOrphanedJournalEntry(
+      const storno = await reverseOrphanedJournalEntry(
         supabase,
         companyId,
         userId,
         entry.id,
         'Kvittningen av en leverantörskreditfaktura kunde inte slutföras',
       )
-      // The compensation never throws and does not say whether it got through.
-      const { data: left } = await supabase
-        .from('journal_entries')
-        .select('status')
-        .eq('company_id', companyId)
-        .eq('id', entry.id)
-        .maybeSingle()
       return {
         ok: false,
-        code: (left as { status: string } | null)?.status === 'reversed' ? 'SI_SETOFF_REVERSED' : 'SI_SETOFF_INCOMPLETE',
+        code: storno === 'reversed' ? 'SI_SETOFF_REVERSED' : 'SI_SETOFF_INCOMPLETE',
         details: { supplier_invoice_id: id, journal_entry_id: entry.id, reason: linked.code },
       }
     }

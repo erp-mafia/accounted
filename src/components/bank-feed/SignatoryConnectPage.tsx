@@ -18,6 +18,7 @@ import { HelpPopover } from '@/components/ui/help-popover'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { BankMark } from '@/components/banks/BankMark'
 import { BANK_CONNECT_SIGNATORY_TARGET } from '@/lib/bank-feed/return-url'
+import { bankChosenOnLink } from '@/lib/bank-feed/signatory-link-url'
 import { FlowHelp, FlowSteps, flowPosition, flowShowsBankMark, flowTitle } from './BankConnectSteps'
 import { closeOutcome, type FlowBank, type FlowReturn } from './connect-flow-reducer'
 import type { FlowMode } from './flow-steps'
@@ -26,7 +27,8 @@ import { parseBankConnectReturn, stripBankConnectReturn } from './return-link'
 import { createSignatoryBackend, recallSignatoryPersonalNumber } from './signatory-client'
 import { replacedAccountContext } from './connection-kind'
 import { useBankConnectController } from './use-bank-connect-controller'
-import type { BankConnectSession } from './use-bank-connect-flow'
+import { clientLinkReturnPath, forgetClientLinkReturn } from '@/components/client-link/return-to-link'
+import { chosenBankOptions, type BankConnectSession } from './use-bank-connect-flow'
 
 export interface SignatoryConnectPageProps {
   token: string
@@ -80,6 +82,9 @@ export function SignatoryConnectPage(props: SignatoryConnectPageProps) {
   useEffect(() => {
     if (returnedFrom) window.history.replaceState(window.history.state, '', stripBankConnectReturn(window.location.href))
   }, [returnedFrom])
+  // The person chose the link's bank themselves a moment before (the client
+  // link's bank tiles): the flow opens at its BankID, not at the list.
+  const [bankChosen] = useState(() => bankChosenOnLink(searchParams))
 
   useEffect(() => {
     let cancelled = false
@@ -102,22 +107,29 @@ export function SignatoryConnectPage(props: SignatoryConnectPageProps) {
 
   // Back from the bank's page: resume the connection at its BankID step. From
   // the link itself: the link names the bank by BIC alone and the list gives
-  // it its name; a replaced connection names its bank, so that session can
-  // start at once.
+  // it its name (marked chosen when the person chose it, chosenBankOptions);
+  // a replaced connection names its bank, so that session can start at once.
   const session = useMemo<BankConnectSession | null>(() => {
     if (returnedFrom) {
       return { key: 1, mode: 'resume', options: { connectionId: returnedFrom.connectionId, returned: returnedFrom.returned }, returnTo: BANK_CONNECT_SIGNATORY_TARGET }
     }
     let bank: FlowBank | null = null
+    let chosen = false
     if (props.replace) bank = { bic: props.bic ?? '', name: props.replace.bankName ?? '' }
     else if (props.bic) {
       if (!banks && !banksFailed) return null
       const match = banks?.find((b) => b.bic.toUpperCase() === props.bic!.toUpperCase()) ?? null
       bank = match ? { bic: match.bic, name: match.name, decoupled: match.decoupled, redirect: match.redirect } : null
+      chosen = match !== null && bankChosen && props.mode === 'new' && chosenBankOptions(match, banks).bankChosen === true
     }
     const context = props.replace ? replacedAccountContext({ psu_type: props.replace.psuType }, props.soleTrader) : null
-    return { key: 1, mode: props.mode, options: { bank, replaceConnectionId: props.replace?.connectionId ?? null, context }, returnTo: BANK_CONNECT_SIGNATORY_TARGET }
-  }, [returnedFrom, props.bic, props.mode, props.replace, props.soleTrader, banks, banksFailed])
+    return {
+      key: 1,
+      mode: props.mode,
+      options: { bank, replaceConnectionId: props.replace?.connectionId ?? null, context, bankChosen: chosen },
+      returnTo: BANK_CONNECT_SIGNATORY_TARGET,
+    }
+  }, [returnedFrom, props.bic, props.mode, props.replace, props.soleTrader, banks, banksFailed, bankChosen])
 
   return (
     <StandalonePage width="link" brand={false}>
@@ -127,7 +139,8 @@ export function SignatoryConnectPage(props: SignatoryConnectPageProps) {
         title={t('eyebrow')}
         sub={<span data-ph-mask="">{t('requested_by', { requester: props.requester })}</span>}
       />
-      <div className="mt-5">
+      {/* The flow's button row is the dialog's: it reaches 20px down into the padding it expects, here as there, instead of over the line below. */}
+      <div className="mt-5 pb-5">
         {session ? (
           <SignatoryFlow key={session.key} token={props.token} session={session} backend={backend} banks={banks} banksFailed={banksFailed} onRetryBanks={() => setBanksAttempt((n) => n + 1)} soleTrader={props.soleTrader} />
         ) : (
@@ -164,7 +177,7 @@ function SignatoryFlow({
   const tFlow = useTranslations('bank_connect')
   const [outcome, setOutcome] = useState<Outcome>('open')
   const [confirmCancel, setConfirmCancel] = useState(false)
-  const controller = useBankConnectController({ session, backend, banks, banksFailed })
+  const controller = useBankConnectController({ session, backend, banks, banksFailed, soleTrader })
   const { state, dispatch } = controller
 
   // Back from the bank's page, the typed personnummer is what the page state
@@ -194,15 +207,7 @@ function SignatoryFlow({
   }
 
   if (outcome !== 'open') {
-    return (
-      <StandaloneOutcome
-        className="border-t-hairline pt-4"
-        mark={outcome === 'finished' ? <StatusGlyph tone="ok" size={16} /> : undefined}
-        title={t(outcome === 'finished' ? 'finished_title' : 'cancelled_title')}
-      >
-        {t(outcome === 'finished' ? 'finished_body' : 'cancelled_body')}
-      </StandaloneOutcome>
-    )
+    return <SignatoryOutcome outcome={outcome} />
   }
 
   const position = flowPosition(state)
@@ -263,5 +268,31 @@ function SignatoryFlow({
         onConfirm={cancel}
       />
     </>
+  )
+}
+
+/**
+ * The end of the flow. Opened from a client connect link (/anslut), the
+ * person goes back to it: at once after a finished connection, with a button
+ * after a cancel, so the link's next step follows without a mail in between.
+ */
+function SignatoryOutcome({ outcome }: { outcome: 'finished' | 'cancelled' }) {
+  const t = useTranslations('koppla')
+  const [returnPath] = useState<string | null>(() => (typeof window === 'undefined' ? null : clientLinkReturnPath()))
+  useEffect(() => {
+    if (outcome !== 'finished' || !returnPath) return
+    forgetClientLinkReturn()
+    const timer = setTimeout(() => window.location.assign(returnPath), 1200)
+    return () => clearTimeout(timer)
+  }, [outcome, returnPath])
+  return (
+    <div className="space-y-4 border-t-hairline pt-4">
+      <StandaloneOutcome mark={outcome === 'finished' ? <StatusGlyph tone="ok" size={16} /> : undefined} title={t(outcome === 'finished' ? 'finished_title' : 'cancelled_title')}>
+        {returnPath && outcome === 'finished' ? null : t(outcome === 'finished' ? 'finished_body' : 'cancelled_body')}
+      </StandaloneOutcome>
+      {returnPath && (
+        <Button onClick={() => window.location.assign(returnPath)}>{t(outcome === 'finished' ? 'continue_to_link' : 'back_to_link')}</Button>
+      )}
+    </div>
   )
 }

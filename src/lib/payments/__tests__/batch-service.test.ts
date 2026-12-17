@@ -1014,6 +1014,28 @@ describe('createSupplierPaymentBatch', () => {
     expect(mock.supabase.rpc).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['the company', [{ error: { message: 'timeout' } }, { data: settingsRow }]],
+    ['its settings', [{ data: companyRow }, { error: { message: 'timeout' } }]],
+  ])('makes no file when %s could not be read, instead of naming the sender from what is left', async (_what, reads) => {
+    // The primary account has its own IBAN and BIC, so nothing else stops the file.
+    payingAccountsAre([cashAccount({ iban: settingsRow.iban, bic: settingsRow.bic })])
+    const mock = createQueuedMockSupabase()
+    mock.enqueueMany([
+      ...reads,
+      { data: [invoiceRow()] },
+      { data: [] },
+      { data: [] }, // open bank payment orders: none
+      { data: null }, // attest policy: none
+      { data: { ok: true, batch: batchRow() } },
+    ])
+
+    await expect(
+      createSupplierPaymentBatch(mock.supabase as unknown as SupabaseClient, COMPANY_ID, USER_ID, { items: [{ supplier_invoice_id: 'inv-1' }] }),
+    ).rejects.toThrow('timeout')
+    expect(mock.supabase.rpc).not.toHaveBeenCalled()
+  })
+
   it('fails up front when the debtor is incomplete', async () => {
     const mock = createQueuedMockSupabase()
     mock.enqueueMany([{ data: companyRow }, { data: { ...settingsRow, iban: null } }])

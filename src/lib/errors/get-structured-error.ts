@@ -29,6 +29,7 @@ import {
   type StructuredErrorEntry,
   type StructuredErrorRemediation,
 } from './structured-errors'
+import { matchSiAfterStornoMessages } from './match-si-after-storno'
 import { bankRowAlreadyBookedMessages } from './match-si-tx-already-booked'
 import { agiIncompleteDataMessages } from '@/lib/salary/agi/missing-company-data'
 import { peppolRefusalMessages } from '@/lib/invoices/peppol-refusal-code'
@@ -971,7 +972,9 @@ function buildResponse(
   }
   // A match on a booked bank row names the verifikat that books it
   // (accounted#58), on every door that answers with the code.
-  const alreadyBooked = !authoredMessage ? bankRowAlreadyBookedMessages(code, details) : null
+  const alreadyBooked = !authoredMessage
+    ? (bankRowAlreadyBookedMessages(code, details) ?? matchSiAfterStornoMessages(code, details))
+    : null
   if (alreadyBooked) {
     body.error.message = alreadyBooked.message_sv
     body.error.message_en = alreadyBooked.message_en

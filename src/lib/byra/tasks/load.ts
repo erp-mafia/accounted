@@ -195,7 +195,7 @@ async function loadForClients(
         data: await fetchAllRows<TaskRuleRow>(({ from, to }) =>
           db
             .from('byra_task_rules')
-            .select('id, company_id, title, note, cadence, weekday, month_day, assignee_user_id, starts_on, ended_on')
+            .select('id, company_id, title, note, cadence, weekday, month_day, month, assignee_user_id, starts_on, ended_on')
             .eq('team_id', membership.teamId)
             .in('company_id', slice)
             .is('ended_on', null)
@@ -208,7 +208,7 @@ async function loadForClients(
         data: await fetchAllRows<TaskRuleRow>(({ from, to }) =>
           db
             .from('byra_task_rules')
-            .select('id, company_id, title, note, cadence, weekday, month_day, assignee_user_id, starts_on, ended_on')
+            .select('id, company_id, title, note, cadence, weekday, month_day, month, assignee_user_id, starts_on, ended_on')
             .eq('team_id', membership.teamId)
             .in('company_id', slice)
             .gt('ended_on', window.from)
@@ -236,6 +236,22 @@ async function loadForClients(
     // Two statements: a rule that ends between them is in both, and counts once.
     rules = [...new Map([...inForce.data, ...endedInWindow.data].map((rule) => [rule.id, rule])).values()]
     ticks = tickRows.data
+
+    // A yearly task stays late for longer than the window above: its ticks before it, one a rule at most.
+    const yearly = rules.filter((rule) => rule.cadence === 'yearly' && rule.ended_on === null).map((rule) => rule.id)
+    if (window.yearlyFrom < window.from && yearly.length > 0) {
+      const earlier = await readInSlices<TaskTickRow>(yearly, (slice) =>
+        db
+          .from('byra_task_completions')
+          .select('rule_id, occurrence_date, done_by, done_at')
+          .eq('team_id', membership.teamId)
+          .in('rule_id', slice)
+          .gte('occurrence_date', window.yearlyFrom)
+          .lt('occurrence_date', window.from),
+      )
+      if (earlier.error) throw earlier.error
+      ticks = [...ticks, ...earlier.data]
+    }
   } catch (error) {
     if (!isMissingTableError(error as { code?: string })) throw error
     available = false

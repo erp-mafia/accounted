@@ -3,6 +3,7 @@ import type { StoredSkattekontoTransaction } from '../types'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
+import { linkBasisColumns } from '@/lib/links/stamp'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 import { assertSkattekontoInBooks } from '@/lib/company/skattekonto-in-books'
@@ -582,6 +583,31 @@ export async function findMatchSuggestionsBulk(
  * would clear every proposal (refreshSkattekontoProposals).
  */
 export async function findMatchSuggestionsBulkOrNull(
+  ...args: Parameters<typeof matchOpenRows>
+): Promise<Map<string, SkattekontoMatchCandidate> | null> {
+  if (args[2].every(r => r.journal_entry_id)) return new Map()
+  return (await matchOpenRows(...args))?.suggestions ?? null
+}
+
+/** What the bulk matcher worked out for a set of open rows. */
+export interface OpenRowMatches {
+  /** The one verifikat proposed per row (findMatchSuggestionsBulk). */
+  suggestions: Map<string, SkattekontoMatchCandidate>
+  /** Every verifikat each row could settle on its own in the matching window, nearest date first. */
+  candidatesByRow: Map<string, SkattekontoMatchCandidate[]>
+  /** The verifikat the rows were weighed against, by id. */
+  entryViews: Map<string, EntryView>
+  /** The skattekonto account they were weighed on. */
+  account: SkattekontoLedgerAccount
+}
+
+/**
+ * findMatchSuggestionsBulk with what it weighed: the proposals, and the
+ * candidates behind them, so a caller that asks for more than a proposal
+ * (skattekonto-exact-links.ts: is this the only verifikat possible?) reads
+ * the same answer. Null when a read it needs failed.
+ */
+export async function matchOpenRows(
   supabase: SupabaseClient,
   companyId: string,
   rows: Array<{
@@ -592,9 +618,7 @@ export async function findMatchSuggestionsBulkOrNull(
     journal_entry_id: string | null
   }>,
   skattekontoAccount?: SkattekontoLedgerAccount,
-): Promise<Map<string, SkattekontoMatchCandidate> | null> {
-  const unmatched = rows.filter(r => !r.journal_entry_id)
-  if (unmatched.length === 0) return new Map()
+): Promise<OpenRowMatches | null> {
   let account: SkattekontoLedgerAccount
   try {
     account = skattekontoAccount ?? (await resolveSkattekontoAccount(supabase, companyId))
@@ -602,6 +626,8 @@ export async function findMatchSuggestionsBulkOrNull(
     // Same posture as a failed candidate search: no answer.
     return null
   }
+  const unmatched = rows.filter(r => !r.journal_entry_id)
+  if (unmatched.length === 0) return { suggestions: new Map(), candidatesByRow: new Map(), entryViews: new Map(), account }
 
   const dates = unmatched.map(r => r.transaktionsdatum).sort()
   const widest = unmatched
@@ -836,7 +862,7 @@ export async function findMatchSuggestionsBulkOrNull(
     for (const id of sharedIds) usedEntries.add(id)
   }
 
-  return suggestions
+  return { suggestions, candidatesByRow, entryViews, account }
 }
 
 function daysBetweenIso(a: string, b: string): number {
@@ -1604,7 +1630,7 @@ export async function matchSkattekontoToEntry(
 
   const { error: updateError } = await supabase
     .from('skattekonto_transactions')
-    .update({ journal_entry_id: journalEntryId })
+    .update({ journal_entry_id: journalEntryId, ...linkBasisColumns('user_confirmed') })
     .eq('id', transactionId)
     .eq('company_id', companyId)
     .is('journal_entry_id', null) // guard against concurrent updates

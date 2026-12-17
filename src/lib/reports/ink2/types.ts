@@ -317,6 +317,12 @@ export interface INK2Declaration {
      */
     aretsResultat: number
   }
+  /**
+   * Årets resultat from the same rows before each drops its öre: what 2099
+   * must hold in a closed year. The filed rows are a few kronor from it in
+   * books that tie.
+   */
+  resultWithOre: number
   companyInfo: INK2CompanyInfo
   /**
    * Upplysningar om årsredovisningen (SFL 31 kap. 9 §), INK2S 8040/8041
@@ -342,9 +348,10 @@ export interface INK2Declaration {
   warnings: string[]
   /**
    * Why the SRU file is refused: the form does not tie to the books (an
-   * account without an SRU field, a balance sheet off by more than the
-   * truncation, a closed year whose declared result is not 2099). Empty when
-   * it can be filed; each text is also in warnings.
+   * account without an SRU field, or a balance sheet or a closed year's
+   * result more than 2 kr apart before the rows drop their öre:
+   * ../declaration-tie.ts). Empty when it can be filed; each text is also in
+   * warnings.
    */
   sruBlockers: string[]
 }

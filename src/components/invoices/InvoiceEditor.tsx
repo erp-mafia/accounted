@@ -166,7 +166,7 @@ import {
   selfBilledQuantityRefusals,
 } from '@/lib/invoices/editor-payload'
 import { InvoiceEditorShell, type EditorPane } from '@/components/invoices/editor/InvoiceEditorShell'
-import { EditorTopBar, type TopBarMenuEntry } from '@/components/invoices/editor/EditorTopBar'
+import { EditorTopBar, channelMark, type TopBarMenuEntry } from '@/components/invoices/editor/EditorTopBar'
 import { EditorPreviewPane } from '@/components/invoices/editor/EditorPreviewPane'
 import { EditorEmailPreview, type EmailTextOverride } from '@/components/invoices/editor/EditorEmailPreview'
 import { EditorStatusLine } from '@/components/invoices/editor/EditorStatusLine'
@@ -4319,6 +4319,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         channels: editorMenu.channels.map((entry) => ({
           key: entry.channel,
           label: tShell(entry.label),
+          mark: channelMark(entry.channel),
           selected: entry.selected,
           disabled: !entry.available || !canWrite,
           // A mailbox says where the faktura lands ("Till kundens Kivra").

@@ -6,13 +6,19 @@
  */
 import { addDaysIso, isPastDue } from '@/lib/dates/iso'
 import { isoWeekLabel, startOfIsoWeek } from '@/lib/forecast/calendar'
-import { dueDatesBetween, type TaskRuleDays } from './schedule'
+import { dueDatesBetween, type TaskCadence, type TaskRuleDays } from './schedule'
 
-/** How many weeks back a task left undone still shows as late: one quarter. */
+/**
+ * How many weeks back a task left undone still shows as late: one quarter, and
+ * a year for a yearly task. So a quarterly or yearly task left undone never
+ * leaves the list before the week it falls due again in.
+ */
 const LATE_LOOKBACK_WEEKS = 13
+const LATE_LOOKBACK_WEEKS_YEARLY = 52
 
-/** The first day whose undone tasks still show as late on the week starting `weekStart`. */
-const lateWindowStart = (weekStart: string) => addDaysIso(weekStart, -7 * LATE_LOOKBACK_WEEKS)
+/** The first day whose undone tasks of this cadence still show as late on the week starting `weekStart`. */
+const lateWindowStart = (weekStart: string, cadence?: TaskCadence) =>
+  addDaysIso(weekStart, -7 * (cadence === 'yearly' ? LATE_LOOKBACK_WEEKS_YEARLY : LATE_LOOKBACK_WEEKS))
 
 export interface TaskRuleRow extends TaskRuleDays {
   id: string
@@ -74,11 +80,14 @@ export function shownOwner(
   return owner && reach.get(rule.company_id)?.has(owner) ? owner : null
 }
 
-/** The days whose ticks a week view needs: the shown week, and on the current week the late window before it. */
-export function tickWindow(weekStart: string, today: string): { from: string; to: string } {
+/**
+ * The days whose ticks a week view needs: the shown week, and on the current
+ * week the late window before it, which for a yearly task starts on yearlyFrom.
+ */
+export function tickWindow(weekStart: string, today: string): { from: string; to: string; yearlyFrom: string } {
   const to = addDaysIso(weekStart, 6)
-  if (weekStart !== startOfIsoWeek(today)) return { from: weekStart, to }
-  return { from: lateWindowStart(weekStart), to }
+  if (weekStart !== startOfIsoWeek(today)) return { from: weekStart, to, yearlyFrom: weekStart }
+  return { from: lateWindowStart(weekStart), to, yearlyFrom: lateWindowStart(weekStart, 'yearly') }
 }
 
 interface BuildInput {
@@ -122,14 +131,13 @@ export function buildTaskWeek(input: BuildInput): TaskWeek {
 
   const inWeek: TaskOccurrence[] = []
   const late: TaskOccurrence[] = []
-  const lateFrom = lateWindowStart(weekStart)
   for (const rule of input.rules) {
     // A client the caller no longer reaches has no name here: its rules stay out.
     if (!input.companyNames.has(rule.company_id)) continue
     for (const day of dueDatesBetween(rule, weekStart, weekEnd)) inWeek.push(occurrence(rule, day))
     // Late is what is still to do: a removed or rescheduled rule leaves the late list (its own weeks keep its days).
     if (!isCurrentWeek || rule.ended_on !== null) continue
-    for (const day of dueDatesBetween(rule, lateFrom, addDaysIso(weekStart, -1))) {
+    for (const day of dueDatesBetween(rule, lateWindowStart(weekStart, rule.cadence), addDaysIso(weekStart, -1))) {
       const task = occurrence(rule, day)
       if (!task.done) late.push(task)
     }

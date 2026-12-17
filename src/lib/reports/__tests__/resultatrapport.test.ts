@@ -567,6 +567,21 @@ describe('generateResultatrapport', () => {
     expect(mockTrialBalance).toHaveBeenCalledTimes(1)
   })
 
+  it('fails when the comparison periods cannot be read, instead of an empty comparison', async () => {
+    const q = createQueuedMockSupabase()
+    q.enqueue({
+      data: { period_start: '2026-01-01', period_end: '2026-12-31', previous_period_id: null },
+      error: null,
+    })
+    q.enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    mockTrialBalance.mockResolvedValue(tb([]))
+
+    await expect(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      generateResultatrapport(q.supabase as any, 'company-1', 'period-1', { fromDate: '2026-01-01', toDate: '2026-03-31' }),
+    ).rejects.toMatchObject({ code: '57014' })
+  })
+
   it('reports window activity, not rolled-forward YTD closing', async () => {
     const q = createQueuedMockSupabase()
     q.enqueue({

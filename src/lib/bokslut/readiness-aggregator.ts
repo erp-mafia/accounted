@@ -13,7 +13,6 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { voucherPageHref } from '@/lib/bookkeeping/voucher-peek'
 import { formatCurrency } from '@/lib/utils'
 import { createLogger } from '@/lib/logger'
-import { codedRefusal } from '@/lib/errors/refusal'
 import { describeFiscalYearGap, findFiscalYearGaps, type PeriodLike } from '@/lib/bookkeeping/fiscal-year-gaps'
 import { listReconciliationAccounts } from '@/lib/reconciliation/service'
 import type { YearEndBlocker, YearEndValidation } from '@/types'
@@ -24,6 +23,7 @@ import { loadK3FirstYearTransition } from '@/lib/bokslut/arsredovisning/k3-first
 import { loadK3DeferredTaxRefusals } from '@/lib/bokslut/arsredovisning/k3-deferred-tax'
 import { isOutsideSupportCode } from '@/lib/bokslut/arsredovisning/flow/issues'
 import { k3TransitionHref } from '@/lib/bokslut/k3-transition/transition'
+import { fiscalPeriodNotFound, fiscalPeriodOrNull } from '@/lib/bookkeeping/fiscal-period-row'
 
 const log = createLogger('bokslut-readiness')
 
@@ -406,12 +406,6 @@ async function periodHoldsImportedHistory(
   }
 }
 
-/**
- * PostgREST's and Postgres's ways of saying the period row is not there:
- * .single() on no rows (PGRST116) and an id that is not a uuid (22P02).
- */
-const PERIOD_ABSENT_CODES: ReadonlySet<string> = new Set(['PGRST116', '22P02'])
-
 export async function buildBokslutReadinessReport(
   supabase: SupabaseClient,
   companyId: string,
@@ -459,12 +453,7 @@ export async function buildBokslutReadinessReport(
   // a period removed since, an id that is no uuid) is an answer, not a
   // failure: a coded refusal the route turns into a 404. Only a read that
   // failed for another reason is an error.
-  if (periodResult.error && !PERIOD_ABSENT_CODES.has(periodResult.error.code ?? '')) {
-    throw new Error(`Fiscal period read failed: ${periodResult.error.message}`)
-  }
-  if (!periodResult.data || !checks) {
-    throw codedRefusal('PERIOD_NOT_FOUND', 'Fiscal period not found')
-  }
+  if (!fiscalPeriodOrNull(periodResult) || !checks) throw fiscalPeriodNotFound()
   const { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead, k3TransitionReminderRead, k3DeferredTaxReminderRead } =
     checks
 

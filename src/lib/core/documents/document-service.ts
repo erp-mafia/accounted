@@ -536,6 +536,37 @@ export async function createPendingDocumentUpload(
   }
 }
 
+/**
+ * The bytes a signed upload put at its pending key, for a caller that does not
+ * archive them as one document: a saved mail, filed as the mail it is (its
+ * parts and its body become the documents). Nothing is archived here, and
+ * nothing the browser said about the bytes is trusted: the caller reads them.
+ * The caller removes the object once the bytes are handled
+ * (removePendingDocumentUpload); an abandoned one is swept on a later create.
+ */
+export async function readPendingDocumentUpload(
+  companyId: string,
+  userId: string,
+  uploadId: string,
+  fileName: string
+): Promise<ArrayBuffer> {
+  const storage = createServiceClientNoCookies().storage.from(DOCUMENTS_BUCKET)
+  const { data, error } = await storage.download(buildPendingDocumentStoragePath(companyId, userId, uploadId, fileName))
+  if (error || !data) throw documentUploadNotFound()
+  return data.arrayBuffer()
+}
+
+/** Remove a signed upload's pending object once its bytes are handled. Best effort: the sweep takes what is left. */
+export async function removePendingDocumentUpload(
+  companyId: string,
+  userId: string,
+  uploadId: string,
+  fileName: string
+): Promise<void> {
+  const storage = createServiceClientNoCookies().storage.from(DOCUMENTS_BUCKET)
+  await storage.remove([buildPendingDocumentStoragePath(companyId, userId, uploadId, fileName)])
+}
+
 export interface CompletedPendingDocumentUpload {
   /** `deduplicated` is set only when the caller opted into content dedupe
    *  and the company had already archived these exact bytes. */

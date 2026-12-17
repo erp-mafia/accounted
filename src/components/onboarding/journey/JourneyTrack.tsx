@@ -28,11 +28,15 @@ interface JourneyTrackProps {
   orbLabel?: string
 }
 
-/** Stations sit evenly between 7% and 93% of the band, whatever their count
- *  (five in the first act, four in the books act), so the last one always
- *  lands where the orb's final target is. */
+/** Where station `i` of `count` sits on the band, 0 to 1: evenly between 7%
+ *  and 93%, whatever their count, so the orb (whose target this is too) always
+ *  lands on its station. */
+export function stationFraction(i: number, count: number): number {
+  return 0.07 + (i * 0.86) / Math.max(count - 1, 1)
+}
+
 function stationLeft(i: number, count: number): string {
-  return `${(7 + (i * 86) / Math.max(count - 1, 1)).toFixed(2)}%`
+  return `${(stationFraction(i, count) * 100).toFixed(2)}%`
 }
 
 export default function JourneyTrack({ stations, active, onJump, children, orbLabel }: JourneyTrackProps) {

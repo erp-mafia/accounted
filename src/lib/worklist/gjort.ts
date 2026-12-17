@@ -5,6 +5,7 @@ import { applyBookedWithoutPersonFilter, committedActorKind } from '@/lib/bookke
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { duplicateItemState, itemStage, SPENT_ENTRY_STATUSES, type DuplicateItemState } from '@/lib/documents/inbox-item-state'
 import { inboxKindLabelKey, resolveInboxKind } from '@/lib/documents/inbox-kind'
+import { INBOX_ITEM_SORTED_PLACE, isSortedTask, linkedBySorter } from '@/lib/intake/sorted-place'
 import { intakeSourceForInboxItem, intakeSourceFromInboxSource, isIntakeSourceId, type IntakeSourceId } from '@/lib/intake/sources'
 import { UUID_RE } from '@/lib/invariants/uuid'
 import { readableName } from '@/lib/inkorg/names'
@@ -19,8 +20,10 @@ import { entryIdsNamedIn } from '@/lib/suggestion-log/operation'
  * Five kinds of row, each read from its own record:
  *   - underlag: an inbox item that is no longer waiting: booked on a
  *     verifikat (its own, its supplier invoice's, its bank row's, or the one
- *     that holds its document), registered as a supplier invoice, or saved
- *     in Dokument (Arkiv took it). Where it stands is itemStage, the one
+ *     that holds its document), registered as a supplier invoice, saved in
+ *     Dokument (Arkiv took it), and, where the inflow sorter is on, a
+ *     reminder or a copy it linked to its supplier invoice (with Ångra) or a
+ *     letter marked Klar in Att göra. Where it stands is itemStage, the one
  *     reading every list uses; an item matched to a bank row that is not
  *     booked yet still waits, and is left out. Ordered by the item's
  *     updated_at, the last time anything moved it.
@@ -57,6 +60,9 @@ const ENTRY_COLUMNS = 'id, voucher_series, voucher_number, status, committed_act
 /** An inbox item that may be handled, with every record that can hold it. */
 const HANDLED_ITEM_SELECT = `id, user_id, created_at, updated_at, status, source, channel_context, kind_hint, email_subject, extracted_data, document_id, created_journal_entry_id, created_supplier_invoice_id, matched_transaction_id, routed_to_arkiv_at, routed_doc_type, created_entry:journal_entries!created_journal_entry_id(${ENTRY_COLUMNS}), created_si:supplier_invoices!created_supplier_invoice_id(id, registration_entry:journal_entries!registration_journal_entry_id(${ENTRY_COLUMNS})), matched_tx:transactions!matched_transaction_id(journal_entry_id, booked:journal_entries!journal_entry_id(${ENTRY_COLUMNS})), document_hold:document_attachments(file_name, upload_source, doc_type, journal_entry_id, entry:journal_entries!document_attachments_journal_entry_id_fkey(${ENTRY_COLUMNS}))`
 
+/** The same, with the inflow sorter's decision, read only where it is on (lib/env/inflow-sorter-switch.ts). */
+const HANDLED_SORTED_ITEM_SELECT = `${HANDLED_ITEM_SELECT}, ${INBOX_ITEM_SORTED_PLACE}`
+
 /** A removal's decision row, with the fields of the item it kept that name it. */
 const REMOVED_SELECT = 'id, created_at, actor_type, resolved_by, document_id, removed_source:removed_item->>source, removed_created_at:removed_item->>created_at, removed_user_id:removed_item->>user_id, removed_kind_hint:removed_item->>kind_hint, removed_subject:removed_item->>email_subject, removed_channel:removed_item->channel_context, removed_reading:removed_item->extracted_data, document:document_attachments(file_name, upload_source)'
 
@@ -87,6 +93,14 @@ export type GjortOutcome =
   | { kind: 'saved'; folder: FolderKey; document_id: string | null }
   /** Taken out of the Inkorg. */
   | { kind: 'removed'; document_id: string | null }
+  /**
+   * A reminder or a copy the inflow sorter linked to the supplier invoice it
+   * is of, by that invoice's number as read; Ångra puts it back in
+   * Inkommande (POST /api/inkorg/items/:id/return).
+   */
+  | { kind: 'linked'; inbox_item_id: string; supplier_invoice_id: string; role: 'reminder' | 'copy'; number: string | null }
+  /** A letter handled outside the books: marked Klar in Att göra; Ångra puts it back there (POST .../handled). */
+  | { kind: 'handled'; inbox_item_id: string }
   /** The same file again: where the earlier copy is and when it came. */
   | { kind: 'same_file'; earlier_at: string | null; earlier: DuplicateItemState | null; voucher: string | null }
   /** A proposal's decision. */
@@ -323,6 +337,8 @@ interface ReadContext {
   viewerId: string
   cursor: GjortPosition | null
   limit: number
+  /** The inflow sorter is on for the company: its links and handled tasks are rows too. */
+  sorter: boolean
 }
 
 interface HandledItemRow extends ItemFields {
@@ -341,6 +357,18 @@ interface HandledItemRow extends ItemFields {
   created_si: Embedded<{ id: string; registration_entry: Embedded<EntryRow> }>
   matched_tx: Embedded<{ journal_entry_id: string | null; booked: Embedded<EntryRow> }>
   document_hold: Embedded<{ file_name: string | null; upload_source: string | null; doc_type: string | null; journal_entry_id: string | null; entry: Embedded<EntryRow> }>
+  /** The sorter's columns, absent where it is off. */
+  sorted_as?: string | null
+  sort_reason?: string | null
+  concerns_supplier_invoice_id?: string | null
+  handled_at?: string | null
+  handled_by?: string | null
+}
+
+/** The invoice number a reminder or a copy names, as read. */
+function readNumber(item: Pick<ItemFields, 'extracted_data'>): string | null {
+  const number = (item.extracted_data?.invoice as { invoiceNumber?: unknown } | undefined)?.invoiceNumber
+  return typeof number === 'string' && number.trim() ? number.trim() : null
 }
 
 /** An inbox item that is no longer waiting, and what it became. Null while it still waits. */
@@ -379,9 +407,23 @@ export function underlagRow(item: HandledItemRow, viewerId: string): GjortRow | 
   } else if (item.routed_to_arkiv_at && stage !== 'linked') {
     outcome = { kind: 'saved', folder: folderFor(item.routed_doc_type ?? doc?.doc_type ?? null), document_id: item.document_id }
     href = item.document_id ? documentHref(item.document_id) : null
+  } else if (stage !== 'linked' && linkedBySorter(item) && item.concerns_supplier_invoice_id) {
+    outcome = {
+      kind: 'linked',
+      inbox_item_id: item.id,
+      supplier_invoice_id: item.concerns_supplier_invoice_id,
+      role: item.sort_reason?.startsWith('copy_') ? 'copy' : 'reminder',
+      number: readNumber(item),
+    }
+    href = `/supplier-invoices/${item.concerns_supplier_invoice_id}`
+  } else if (stage !== 'linked' && isSortedTask(item) && item.handled_at) {
+    outcome = { kind: 'handled', inbox_item_id: item.id }
+    href = item.document_id ? documentHref(item.document_id) : null
   } else {
     return null
   }
+  // Who marked a task Klar, unless it was the viewer.
+  const handledBy = outcome.kind === 'handled' && item.handled_by && item.handled_by !== viewerId ? item.handled_by : null
 
   const fileName = doc?.file_name ?? null
   return {
@@ -394,20 +436,23 @@ export function underlagRow(item: HandledItemRow, viewerId: string): GjortRow | 
     arrived_at: item.created_at,
     sent_by_viewer: item.user_id === viewerId,
     outcome,
-    actor: entry ? entryActor(entry, viewerId) : null,
+    actor: entry ? entryActor(entry, viewerId) : handledBy ? { type: 'user', label: null, user_id: handledBy } : null,
     href,
     proposal: null,
   }
 }
 
+/**
+ * Something holds the item or Arkiv took it; a document held by a verifikat alone is the rare item that
+ * reaches no column here. Where the sorter is on, a link it made and a task marked Klar count too.
+ */
+const HELD_COLUMNS = 'created_journal_entry_id.not.is.null,created_supplier_invoice_id.not.is.null,matched_transaction_id.not.is.null,routed_to_arkiv_at.not.is.null'
+const HELD_OR_SORTED_COLUMNS = `${HELD_COLUMNS},concerns_supplier_invoice_id.not.is.null,handled_at.not.is.null`
+
 async function readUnderlag(ctx: ReadContext): Promise<KindRead> {
-  const query = ctx.supabase
-    .from('invoice_inbox_items')
-    .select(HANDLED_ITEM_SELECT)
-    .eq('company_id', ctx.companyId)
-    // Something holds it or Arkiv took it; a document held by a verifikat
-    // alone is the rare item that reaches no column here.
-    .or('created_journal_entry_id.not.is.null,created_supplier_invoice_id.not.is.null,matched_transaction_id.not.is.null,routed_to_arkiv_at.not.is.null')
+  const query = ctx.sorter
+    ? ctx.supabase.from('invoice_inbox_items').select(HANDLED_SORTED_ITEM_SELECT).eq('company_id', ctx.companyId).or(HELD_OR_SORTED_COLUMNS)
+    : ctx.supabase.from('invoice_inbox_items').select(HANDLED_ITEM_SELECT).eq('company_id', ctx.companyId).or(HELD_COLUMNS)
   const { data, error } = await afterCursor(query, 'underlag', 'updated_at', 'id', ctx.cursor)
     .order('updated_at', { ascending: false })
     .order('id', { ascending: false })
@@ -725,13 +770,13 @@ export async function readGjortPage(
   supabase: SupabaseClient,
   companyId: string,
   viewerId: string,
-  options: { cursor?: string | null; limit?: number } = {},
+  options: { cursor?: string | null; limit?: number; sorter?: boolean } = {},
 ): Promise<GjortPage> {
   const limit = options.limit ?? GJORT_PAGE
   const rows: GjortRow[] = []
   let cursor = decodeGjortCursor(options.cursor)
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    const ctx: ReadContext = { supabase, companyId, viewerId, cursor, limit }
+    const ctx: ReadContext = { supabase, companyId, viewerId, cursor, limit, sorter: options.sorter === true }
     const [underlag, removed, duplicates, bookings, proposals] = await Promise.all([
       readUnderlag(ctx),
       readRemoved(ctx),

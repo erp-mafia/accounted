@@ -143,6 +143,7 @@
   ],
   "journal_entry.reversed": [
     "unlearn-on-reversal",
+    "tax-account-row-follows-correction",
     "accrual-origin-reversal",
     "event-log",
     "webhooks"

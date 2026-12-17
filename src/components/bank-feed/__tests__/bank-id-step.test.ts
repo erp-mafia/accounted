@@ -130,6 +130,39 @@ function beforeStart(bank: FlowBank): FlowState {
   return actions.reduce(flowReducer, openFlow('new'))
 }
 
+/** The flow as a bank tile opens it: at the BankID, the bank step skipped. */
+function chosenBeforeStart(bank: FlowBank): FlowState {
+  return openFlow('new', { bank: { ...bank, decoupled: true, redirect: false }, bankChosen: true })
+}
+
+describe('BankIdStep: opened with the bank chosen, it says what the bank step would have said', () => {
+  it('shows the bank\'s prerequisite and its guide above the ways in', () => {
+    const html = render(chosenBeforeStart(HANDELSBANKEN))
+    expect(html).toContain(sv.bank_connect.help_handelsbanken)
+    expect(html).toContain(`href="${BANK_GUIDE_URLS.HANDSESS}"`)
+    expect(html).toContain(sv.bank_connect.method_qr)
+    expect(html.indexOf(sv.bank_connect.help_handelsbanken)).toBeLessThan(html.indexOf(sv.bank_connect.method_qr))
+  })
+
+  it('shows them on the way to the bank\'s own page too', () => {
+    const html = render(chosenBeforeStart(HANDELSBANKEN), { approach: 'redirect' })
+    expect(html).toContain(sv.bank_connect.help_handelsbanken)
+    expect(html).toContain(`href="${BANK_GUIDE_URLS.HANDSESS}"`)
+  })
+
+  it('shows nothing extra for a bank with no prerequisite and no guide', () => {
+    const html = render(chosenBeforeStart(OTHER_BANK))
+    expect(html).not.toContain('openpayments.io/integrera')
+    for (const key of ['help_handelsbanken', 'help_nordea', 'help_swedbank'] as const) expect(html).not.toContain(sv.bank_connect[key])
+  })
+
+  it('says none of it again after the bank step, which already said it', () => {
+    const html = render(beforeStart(HANDELSBANKEN))
+    expect(html).not.toContain(sv.bank_connect.help_handelsbanken)
+    expect(html).not.toContain('openpayments.io/integrera')
+  })
+})
+
 /** The rendered buttons as their text, and which one is the filled primary. */
 function waysIn(html: string): { filled: string[]; outline: string[] } {
   const buttons = [...html.matchAll(/<button[^>]*class="([^"]*)"[^>]*>([\s\S]*?)<\/button>/g)].map(([, cls, inner]) => ({

@@ -324,6 +324,7 @@ export async function planSupplierSettlement(
       companyId,
       invoice: {
         supplier_invoice_number: invoice.supplier_invoice_number ?? null,
+        invoice_date: invoice.invoice_date ?? null,
         payment_reference: invoice.payment_reference ?? null,
         supplier_name: invoice.supplier?.name,
         currency: invoice.currency ?? null,
@@ -477,6 +478,7 @@ export async function bookSupplierSettlement(
       invoice: {
         id: invoice.id,
         supplier_invoice_number: invoice.supplier_invoice_number ?? null,
+        invoice_date: invoice.invoice_date ?? null,
         payment_reference: invoice.payment_reference ?? null,
         supplier_name: invoice.supplier?.name,
         currency: invoice.currency ?? null,

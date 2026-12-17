@@ -4,6 +4,7 @@ import { generateKassaflodesanalysWithStatement } from '@/lib/reports/kassaflode
 import { cashFlowKronor } from '@/lib/bokslut/ixbrl/k3-cash-flow-kronor'
 import { CashFlowTaxAllocationError } from '@/lib/reports/cash-flow-tax'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { dbError } from '@/lib/errors/db-error'
 import { listAssets } from '@/lib/bokslut/assets/asset-service'
 import { registerWriteDownsByAccount, writeDownMovement } from '@/lib/bokslut/assets/value-adjustments'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -155,6 +156,7 @@ import {
   type AccountingFrameworkSource,
   type PreviousYearFramework,
 } from '@/lib/company/accounting-framework'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 /** Warning when the K3 kassaflödesanalys cannot be generated. Exported so
  *  buildCanonicalAnnualReport can drop it when the statement is omitted by
@@ -332,10 +334,10 @@ export async function buildArsredovisningReport(
     getFiscalPeriodFramework(supabase, companyId, fiscalPeriodId),
   ])
 
-  if (periodResult.error || !periodResult.data) {
-    throw new Error('Fiscal period not found')
-  }
-  const period = periodResult.data
+  const period = requireFiscalPeriod(periodResult)
+  // Without them the document would carry no company name, organisationsnummer or legal form.
+  if (settingsResult.error) throw dbError(settingsResult.error)
+  if (companyResult.error) throw dbError(companyResult.error)
   const accountingFramework = yearFramework.framework
   const settings = settingsResult.data
   // Avtal och åtaganden (Bolaget rollout): the registers write the
@@ -1800,13 +1802,17 @@ async function buildK2Noter(
           .select('aktiekapital, antal_aktier')
           .eq('company_id', companyId)
           .maybeSingle()
-      : Promise.resolve({ data: null }),
+      : Promise.resolve({ data: null, error: null }),
     listAssets(supabase, companyId),
     supabase
       .from('employees')
       .select('employment_start, employment_end, employment_degree')
       .eq('company_id', companyId),
   ])
+
+  // A failed read is neither "no share capital on file" nor "nobody employed".
+  if (settingsResult.error) throw dbError(settingsResult.error)
+  if (employeesResult.error) throw dbError(employeesResult.error)
 
   if (maybeAb) {
     type AktiekapitalShape = { aktiekapital?: number | null; antal_aktier?: number | null }
@@ -2090,7 +2096,7 @@ async function buildK3Noter(
           .select('aktiekapital, antal_aktier')
           .eq('company_id', companyId)
           .maybeSingle()
-      : Promise.resolve({ data: null }),
+      : Promise.resolve({ data: null, error: null }),
     supabase
       .from('employees')
       .select('employment_start, employment_end, employment_degree')
@@ -2098,6 +2104,10 @@ async function buildK3Noter(
     capitalisedFinanceLeasesOfYear(supabase, companyId, { id: fiscalPeriodId, start: periodStartIso, end: periodEndIso }, tbFullRows),
     contractRevenueOfYear(supabase, companyId, { id: fiscalPeriodId, end: periodEndIso }),
   ])
+
+  // A failed read is neither "no share capital on file" nor "nobody employed".
+  if (settingsResult.error) throw dbError(settingsResult.error)
+  if (employeesResult.error) throw dbError(employeesResult.error)
 
   // 1. Redovisningsprinciper. The paragraph on komponentavskrivning is there
   // only when an asset is depreciated per component (K3 17.4) in the year,
