@@ -131,7 +131,7 @@ async function file() {
 beforeEach(() => {
   vi.clearAllMocks()
   resetCompanyFeatureSnapshot()
-  vi.stubEnv('INFLOW_SORTER_COMPANY_IDS', '')
+  for (const name of ['INFLOW_SORTER_COMPANY_IDS', 'ATT_GORA_LIST_COMPANY_IDS', 'BOOKING_SCREEN_COMPANY_IDS']) vi.stubEnv(name, '')
   vi.mocked(uploadDocument).mockResolvedValue({ id: DOC, mime_type: 'application/pdf' } as never)
 })
 
@@ -148,7 +148,7 @@ describe('the inflow sorter in the mail pipeline', () => {
 
     vi.clearAllMocks()
     vi.mocked(uploadDocument).mockResolvedValue({ id: DOC, mime_type: 'application/pdf' } as never)
-    setCompanyFeatureRows([{ company_id: COMPANY, feature_key: 'inflow_sorter' }])
+    setCompanyFeatureRows((['inflow_sorter', 'att_gora_list', 'booking_screen'] as const).map((feature_key) => ({ company_id: COMPANY, feature_key })))
     const on = await file()
 
     expect(on.archived).toEqual(off.archived)
@@ -167,6 +167,6 @@ describe('the inflow sorter in the mail pipeline', () => {
     expect(on.updated[0]).toMatchObject({ sorted_as: 'task', sort_reason: 'authority_letter' })
     expect(on.updateFilters).toContainEqual(['company_id', COMPANY])
     expect(on.sorted).toHaveLength(1)
-    expect(on.sorted[0]).toMatchObject({ payload: { door: 'intake_email', destination: 'task', reason: 'authority_letter', rules_version: 2 } })
+    expect(on.sorted[0]).toMatchObject({ payload: { door: 'intake_email', destination: 'task', reason: 'authority_letter', rules_version: 3 } })
   })
 })

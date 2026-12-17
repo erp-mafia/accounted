@@ -78,7 +78,7 @@ const LIVE: BacktestItem[] = [
 
 const REMOVED: BacktestItem[] = [
   item('item-reminder', {
-    extracted_data: invoice({ lineItems: [{ description: 'Betalningspåminnelse' }] }),
+    extracted_data: invoice({ documentRole: 'reminder' }),
     matched_supplier_id: 'supplier-card-z',
   }),
   item('item-letter', { extracted_data: { documentKind: 'government_letter', documentRole: 'letter', supplier: { name: SECRET_NAME } } }),

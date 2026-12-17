@@ -154,27 +154,40 @@ function GjortLine({ row, onUndone }: { row: GjortRow; onUndone: () => void }) {
     }
   }
 
-  // Ångra on a link the inflow sorter made: the item goes back to Inkommande (POST /api/inkorg/items/:id/unlink).
-  const undoLink = async () => {
-    if (row.outcome.kind !== 'linked') return
-    const { inbox_item_id: itemId, supplier_invoice_id: supplierInvoiceId } = row.outcome
+  // Ångra on what the inflow sorter or a person's Klar did: a link goes back to Inkommande
+  // (POST /api/inkorg/items/:id/return), a handled letter back to Att göra (POST .../handled).
+  const undo = async () => {
+    const o = row.outcome
+    if (o.kind !== 'linked' && o.kind !== 'handled') return
     setUndoing(true)
     try {
-      const res = await fetch(`/api/inkorg/items/${itemId}/unlink`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ supplier_invoice_id: supplierInvoiceId }),
-      })
+      const res =
+        o.kind === 'linked'
+          ? await fetch(`/api/inkorg/items/${o.inbox_item_id}/return`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ from: 'link', supplier_invoice_id: o.supplier_invoice_id }),
+            })
+          : await fetch(`/api/inkorg/items/${o.inbox_item_id}/handled`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ handled: false }),
+            })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      toast({ title: t('gjort_unlinked') })
+      const json = (await res.json().catch(() => null)) as { data?: { proposal?: { staged?: boolean } } } | null
+      toast({
+        title: o.kind === 'linked' ? t('gjort_unlinked') : t('gjort_unhandled'),
+        // The proposal to register it, held back while it was linked, waits in Att godkänna now.
+        description: json?.data?.proposal?.staged ? t('gjort_unlinked_proposal') : undefined,
+      })
       onUndone()
     } catch {
-      toast({ title: t('gjort_unlink_failed'), variant: 'destructive' })
+      toast({ title: o.kind === 'linked' ? t('gjort_unlink_failed') : t('gjort_unhandle_failed'), variant: 'destructive' })
     } finally {
       setUndoing(false)
     }
   }
-  const undoable = row.outcome.kind === 'linked' && canWrite
+  const undoable = (row.outcome.kind === 'linked' || row.outcome.kind === 'handled') && canWrite
 
   const name =
     row.proposal ? proposalTitle(row.proposal) : (row.name ?? (row.kind === 'booking' ? t('gjort_unnamed_booking') : t('gjort_unnamed')))
@@ -211,7 +224,7 @@ function GjortLine({ row, onUndone }: { row: GjortRow; onUndone: () => void }) {
         ) : (
           <div className="flex min-h-11 min-w-0 flex-1 items-center gap-3 px-2 py-2">{line}</div>
         )}
-        <Button variant="row" className="ml-1 shrink-0" loading={undoing} onClick={() => void undoLink()}>
+        <Button variant="row" className="ml-1 shrink-0" loading={undoing} onClick={() => void undo()}>
           {t('gjort_undo')}
         </Button>
       </li>

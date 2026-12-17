@@ -404,7 +404,7 @@ describe('countInboxDocuments', () => {
       { id: 'i3', document_id: 'd3', sorted_as: 'task', sort_reason: 'authority_letter' },
       { id: 'i4', document_id: 'd4', sorted_as: 'link_invoice', sort_reason: 'credit_billing_reference', concerns_supplier_invoice_id: 'si-1' },
     ]
-    setCompanyFeatureRows([{ company_id: COMPANY, feature_key: 'inflow_sorter' }])
+    setCompanyFeatureRows((['inflow_sorter', 'att_gora_list', 'booking_screen'] as const).map((feature_key) => ({ company_id: COMPANY, feature_key })))
     try {
       enqueue({ data: rows })
       await expect(countInboxDocuments(supabase, COMPANY)).resolves.toBe(2)

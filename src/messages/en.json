@@ -7096,6 +7096,9 @@
     "show_more_failed": "Could not load more. Try again"
   },
   "att_gora_list": {
+    "to_inbox": "Move to Incoming",
+    "to_inbox_done": "Back in Incoming",
+    "to_inbox_failed": "The letter could not be moved to Incoming",
     "group_hantera": "Handle",
     "hantera_row": "Letter from {sender}: to handle",
     "hantera_row_unnamed": "Letter: to handle",
@@ -26183,6 +26186,9 @@
     "asked_support": "The question is sent. We will be in touch."
   },
   "hem": {
+    "gjort_unhandled": "Back in To do",
+    "gjort_unhandle_failed": "It could not be undone",
+    "gjort_unlinked_proposal": "A proposal to register it waits in Approve.",
     "gjort_linked_reminder": "Reminder for invoice {number}, linked",
     "gjort_linked_reminder_plain": "Reminder, linked to the invoice",
     "gjort_linked_copy": "Copy of invoice {number}, linked",

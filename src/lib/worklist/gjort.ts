@@ -95,12 +95,12 @@ export type GjortOutcome =
   | { kind: 'removed'; document_id: string | null }
   /**
    * A reminder or a copy the inflow sorter linked to the supplier invoice it
-   * is of, by that invoice's number as read; Ångra unlinks it
-   * (POST /api/inkorg/items/:id/unlink).
+   * is of, by that invoice's number as read; Ångra puts it back in
+   * Inkommande (POST /api/inkorg/items/:id/return).
    */
   | { kind: 'linked'; inbox_item_id: string; supplier_invoice_id: string; role: 'reminder' | 'copy'; number: string | null }
-  /** A letter handled outside the books: marked Klar in Att göra. */
-  | { kind: 'handled' }
+  /** A letter handled outside the books: marked Klar in Att göra; Ångra puts it back there (POST .../handled). */
+  | { kind: 'handled'; inbox_item_id: string }
   /** The same file again: where the earlier copy is and when it came. */
   | { kind: 'same_file'; earlier_at: string | null; earlier: DuplicateItemState | null; voucher: string | null }
   /** A proposal's decision. */
@@ -417,7 +417,7 @@ export function underlagRow(item: HandledItemRow, viewerId: string): GjortRow | 
     }
     href = `/supplier-invoices/${item.concerns_supplier_invoice_id}`
   } else if (stage !== 'linked' && isSortedTask(item) && item.handled_at) {
-    outcome = { kind: 'handled' }
+    outcome = { kind: 'handled', inbox_item_id: item.id }
     href = item.document_id ? documentHref(item.document_id) : null
   } else {
     return null

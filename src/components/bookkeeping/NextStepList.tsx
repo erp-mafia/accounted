@@ -336,6 +336,30 @@ export function NextStepList({ inkorgV2Enabled, questionsEnabled }: { inkorgV2En
     })
   }
 
+  // A letter the sorter mis-sorted: back in Inkommande as the person's own decision, never a task again.
+  async function returnToInbox(row: NextStepRow) {
+    if (row.subject.kind !== 'task') return
+    const res = await fetch(`/api/inkorg/items/${row.subject.inboxItemId}/return`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: 'task' }),
+    }).catch((error: unknown) => {
+      console.error('[att-gora-list] return to inbox failed', error)
+      return null
+    })
+    if (!res?.ok) {
+      const body = res ? ((await res.json().catch(() => null)) as { error?: unknown } | null) : null
+      toast({
+        title: t('to_inbox_failed'),
+        description: body && res ? getErrorMessage(body, { locale, statusCode: res.status }) : undefined,
+        variant: 'destructive',
+      })
+      return
+    }
+    await toBook.refreshDocuments()
+    toast({ title: t('to_inbox_done'), description: row.name || undefined })
+  }
+
   /** The row's own way off the list, where one exists today: ignore a bank row, take a document out of the Inkorg. */
   const clearOf = (row: NextStepRow): ReactNode => {
     if (!canWrite || row.subject.kind !== 'to_book') return null
@@ -448,6 +472,12 @@ export function NextStepList({ inkorgV2Enabled, questionsEnabled }: { inkorgV2En
                     <a href={door.href} target="_blank" rel="noreferrer">
                       {t('open')}
                     </a>
+                  </Button>
+                )}
+                {/* Not a letter to handle after all: back in Inkommande (a wider screen; on a phone it opens there too). */}
+                {canWrite && (
+                  <Button variant="row" onClick={() => void returnToInbox(row)} className="relative z-10 hidden sm:inline-flex">
+                    {t('to_inbox')}
                   </Button>
                 )}
                 {canWrite && (

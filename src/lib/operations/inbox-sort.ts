@@ -24,8 +24,9 @@
  * The one act: an exact link_invoice decision sets the supplier invoice the
  * item concerns. A credit note's link only names the invoice its credit flow
  * opens with; a reminder's or a copy's takes the item out of the to-do lists
- * (LINK_EXACT_REMINDERS_BY_ITSELF), to Gjort with Ångra (undoSorterLink). A
- * task waits in Att göra until a person marks it Klar (setTaskHandled).
+ * (LINK_EXACT_REMINDERS_BY_ITSELF), to Gjort with Ångra (returnToInbox). A
+ * task waits in Att göra until a person marks it Klar (setTaskHandled, with
+ * its Ångra in Gjort) or puts it back in Inkommande (returnToInbox).
  *
  * Best effort by design, like the bank proposal: a failure is logged and
  * never fails the door that filed the item.
@@ -51,6 +52,7 @@ import { createLogger, type Logger } from '@/lib/logger'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
 import { lookupSupplierInvoiceDuplicates } from '@/lib/supplier-invoices/duplicate-lookup'
+import { proposeSupplierInvoiceForInboxItem } from './inbox-supplier-invoice-proposal'
 import type { ProcessingHistoryActor } from '@/types'
 import type { OperationOutcome } from './types'
 
@@ -69,7 +71,7 @@ const UNDERLAG: ReadonlySet<string> = new Set(UNDERLAG_DOC_TYPES)
 
 /** The item columns the sorter is given its facts from. */
 const ITEM_COLUMNS =
-  'id, document_id, source, channel_context, kind_hint, extracted_data, matched_supplier_id, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id, routed_to_arkiv_at, bank_match_transaction_id, bank_match_basis, bank_match_evidence_level, bank_match_source_key, sort_reason, handled_at'
+  'id, document_id, source, channel_context, kind_hint, extracted_data, matched_supplier_id, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id, routed_to_arkiv_at, bank_match_transaction_id, bank_match_basis, bank_match_evidence_level, bank_match_source_key, sorted_as, sort_reason, sort_confidence, concerns_supplier_invoice_id, handled_at'
 
 type ItemRow = BankMatchItemRow & {
   id: string
@@ -80,7 +82,10 @@ type ItemRow = BankMatchItemRow & {
   extracted_data: Record<string, unknown> | null
   matched_supplier_id: string | null
   matched_transaction_id: string | null
+  sorted_as: string | null
   sort_reason: string | null
+  sort_confidence: string | null
+  concerns_supplier_invoice_id: string | null
   handled_at: string | null
 }
 
@@ -181,13 +186,29 @@ export interface InboxSortOutcome {
   decision: SortDecision
   /** The supplier invoice the item was linked to; null for no link. */
   linkedTo: string | null
+  /** The item already stood so: nothing was written or recorded again. */
+  unchanged: boolean
+}
+
+/** Whether the item already carries this decision, its link included. */
+function standsSo(item: ItemRow, decision: SortDecision, linkedTo: string | null): boolean {
+  return (
+    item.sorted_as === decision.destination &&
+    item.sort_reason === decision.reason &&
+    item.sort_confidence === decision.confidence &&
+    (item.concerns_supplier_invoice_id ?? null) === linkedTo
+  )
 }
 
 /**
- * Sort an inbox item whose reading has landed and write the decision on it.
- * Null when the company is not switched on, the item is not there, something
- * holds it (booked, matched, taken by Arkiv), a person has decided its place
- * (Ångra, Klar), or a read or the write failed. Never throws.
+ * Sort an inbox item whose reading has landed or was corrected, and write the
+ * decision on it: where it arrives (uploadAndExtract), and again where a
+ * person corrects the reading or it is read again. Null when the company is
+ * not switched on, the item is not there, something holds it (booked,
+ * matched, taken by Arkiv), a person has decided its place (Ångra, Lägg i
+ * Inkommande, Klar), or a read or the write failed. A decision the item
+ * already carries is neither written nor recorded again, so a reading that
+ * lands twice records one DocumentSorted. Never throws.
  */
 export async function sortInboxItem(
   supabase: SupabaseClient,
@@ -200,7 +221,7 @@ export async function sortInboxItem(
     const { data, error } = await supabase.from('invoice_inbox_items').select(ITEM_COLUMNS).eq('id', inboxItemId).eq('company_id', companyId).maybeSingle()
     if (error) throw new Error(error.message)
     const item = data as unknown as ItemRow | null
-    if (!item || item.handled_at || item.sort_reason === 'person_unlinked') return null
+    if (!item || item.handled_at || item.sort_reason === 'person_returned') return null
 
     let document: DocumentRow | null = null
     if (item.document_id) {
@@ -227,6 +248,7 @@ export async function sortInboxItem(
       facts: await factsFor(supabase, companyId, item, document),
     })
     const linkedTo = linkOf(decision)
+    if (standsSo(item, decision, linkedTo)) return { decision, linkedTo, unchanged: true }
 
     // The decision columns, every one of them (a re-sort never leaves an old link standing), only on an item
     // still waiting for its first decision, and never over a person's own.
@@ -244,13 +266,13 @@ export async function sortInboxItem(
         .eq('company_id', companyId),
     )
       .is('handled_at', null)
-      .or('sort_reason.is.null,sort_reason.neq.person_unlinked')
+      .or('sort_reason.is.null,sort_reason.neq.person_returned')
       .select('id')
     if (writeError) throw new Error(writeError.message)
     if (((written as Array<{ id: string }> | null) ?? []).length === 0) return null
 
     await recordDecision(companyId, item, decision, { door, linkedTo, actor: { type: 'system', id: 'inflow-sorter' } }, log)
-    return { decision, linkedTo }
+    return { decision, linkedTo, unchanged: false }
   } catch (err) {
     log.warn('inbox sort failed', { inboxItemId, reason: err instanceof Error ? err.message : String(err) })
     return null
@@ -264,44 +286,75 @@ interface PersonContext {
   log?: Pick<Logger, 'warn'>
 }
 
+/** What a person puts back in Inkommande: a reminder or a copy the sorter linked (to the invoice the person saw), or a task. */
+export type ReturnToInbox = { from: 'link'; supplierInvoiceId: string } | { from: 'task' }
+
+export interface ReturnedToInbox {
+  id: string
+  returned: true
+  /**
+   * Whether the inbox's ready proposal to register it is staged in Att
+   * godkänna now (proposeSupplierInvoiceForInboxItem), the one the sorter's
+   * decision held back at arrival; when not, why (a complete supplier
+   * invoice reading is needed, the company has proposals off, ...).
+   */
+  proposal: { staged: boolean; reason: string | null }
+}
+
 /**
- * Ångra in Gjort: a reminder or a copy the sorter linked is unlinked and put
- * back in the to-do lists, as a person's own decision the sorter never
- * overrides (person_unlinked). Only while it is still linked to the invoice
- * the person saw: INBOX_ITEM_NOT_FOUND otherwise, as for an item of another
- * company.
+ * A person puts an item the sorter took out back in Inkommande: Ångra on a
+ * reminder or a copy it linked (Gjort), or Lägg i Inkommande on a task
+ * (Hantera; a Klar on it is undone with it). It is the person's own decision,
+ * which the sorter never overrides (person_returned), recorded as
+ * DocumentSorted by the person. What the sorter held back at arrival runs
+ * again: the ready proposal to register it as a supplier invoice, or the
+ * answer says why there is none. Only while the item still stands as the
+ * person saw it (linked to that invoice, or a task): INBOX_ITEM_NOT_FOUND
+ * otherwise, as for an item of another company.
  */
-export async function undoSorterLink(
+export async function returnToInbox(
   ctx: PersonContext,
   inboxItemId: string,
-  supplierInvoiceId: string,
-): Promise<OperationOutcome<{ id: string; unlinked: true }>> {
-  const { data, error } = await ctx.supabase
+  what: ReturnToInbox,
+): Promise<OperationOutcome<ReturnedToInbox>> {
+  const back = ctx.supabase
     .from('invoice_inbox_items')
     .update({
       sorted_as: 'inkommande',
-      sort_reason: 'person_unlinked',
+      sort_reason: 'person_returned',
       sort_confidence: 'exact',
       sorted_at: new Date().toISOString(),
       concerns_supplier_invoice_id: null,
+      handled_at: null,
+      handled_by: null,
     })
     .eq('id', inboxItemId)
     .eq('company_id', ctx.companyId)
-    .eq('sorted_as', 'link_invoice')
-    .eq('concerns_supplier_invoice_id', supplierInvoiceId)
-    .in('sort_reason', [...LINK_BY_ITSELF_REASONS])
-    .select('id, document_id')
+  const { data, error } = await (
+    what.from === 'link'
+      ? back.eq('sorted_as', 'link_invoice').eq('concerns_supplier_invoice_id', what.supplierInvoiceId).in('sort_reason', [...LINK_BY_ITSELF_REASONS])
+      : back.eq('sorted_as', 'task')
+  ).select('id, document_id')
   if (error) return { ok: false, code: 'UNKNOWN_ERROR', error }
   const row = ((data as Array<{ id: string; document_id: string | null }> | null) ?? [])[0]
   if (!row) return { ok: false, code: 'INBOX_ITEM_NOT_FOUND' }
   await recordDecision(
     ctx.companyId,
     row,
-    { destination: 'inkommande', reason: 'person_unlinked', confidence: 'exact', target: { supplierInvoiceId } },
+    {
+      destination: 'inkommande',
+      reason: 'person_returned',
+      confidence: 'exact',
+      target: what.from === 'link' ? { supplierInvoiceId: what.supplierInvoiceId } : undefined,
+    },
     { door: null, linkedTo: null, actor: { type: 'user', id: ctx.userId } },
     ctx.log ?? defaultLog,
   )
-  return { ok: true, data: { id: row.id, unlinked: true } }
+  const proposal = await proposeSupplierInvoiceForInboxItem(ctx.companyId, row.id)
+  return {
+    ok: true,
+    data: { id: row.id, returned: true, proposal: { staged: proposal.proposed, reason: proposal.proposed ? null : proposal.reason } },
+  }
 }
 
 /**

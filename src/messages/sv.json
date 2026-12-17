@@ -7096,6 +7096,9 @@
     "show_more_failed": "Kunde inte hämta fler. Försök igen"
   },
   "att_gora_list": {
+    "to_inbox": "Lägg i Inkommande",
+    "to_inbox_done": "Tillbaka i Inkommande",
+    "to_inbox_failed": "Det gick inte att lägga brevet i Inkommande",
     "group_hantera": "Hantera",
     "hantera_row": "Brev från {sender}: att hantera",
     "hantera_row_unnamed": "Brev: att hantera",
@@ -26183,6 +26186,9 @@
     "asked_support": "Frågan är skickad. Vi hör av oss."
   },
   "hem": {
+    "gjort_unhandled": "Tillbaka i Att göra",
+    "gjort_unhandle_failed": "Det gick inte att ångra",
+    "gjort_unlinked_proposal": "Ett förslag att registrera den väntar i Att godkänna.",
     "gjort_linked_reminder": "Påminnelse om faktura {number}, kopplad",
     "gjort_linked_reminder_plain": "Påminnelse, kopplad till fakturan",
     "gjort_linked_copy": "Kopia av faktura {number}, kopplad",

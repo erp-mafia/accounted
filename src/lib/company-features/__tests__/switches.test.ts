@@ -106,7 +106,6 @@ const simple: Array<[CompanyFeatureKey, (companyId: string) => boolean]> = [
   ['collections_pilot', (id) => isPilotCompany(readCollectionsEnv(), id)],
   ['inbox_supplier_invoice_proposals', (id) => isInboxSupplierInvoiceProposalsEnabled(id)],
   ['supplier_payment_auto_book', (id) => isSupplierPaymentAutoBookEnabled(id)],
-  ['inflow_sorter', (id) => isInflowSorterEnabled(id)],
 ]
 
 describe('a company switched on in company_features', () => {
@@ -198,7 +197,25 @@ describe('with the table empty', () => {
 })
 
 describe('the inflow sorter', () => {
+  const rows = (...keys: CompanyFeatureKey[]) => setCompanyFeatureRows(keys.map((feature_key) => ({ company_id: ON, feature_key })))
+
+  it('is on for a company switched on, only where Att göra and its booking screen are too', () => {
+    rows('inflow_sorter', 'att_gora_list', 'booking_screen')
+    expect(isInflowSorterEnabled(ON)).toBe(true)
+    expect(isInflowSorterEnabled(OFF)).toBe(false)
+  })
+
+  it('hides nothing where the screens it moves items into are off', () => {
+    rows('inflow_sorter')
+    expect(isInflowSorterEnabled(ON)).toBe(false)
+    rows('inflow_sorter', 'booking_screen')
+    expect(isInflowSorterEnabled(ON)).toBe(false)
+    rows('inflow_sorter', 'att_gora_list')
+    expect(isInflowSorterEnabled(ON)).toBe(false)
+  })
+
   it('rolls out to named companies only, never to everyone at once', () => {
+    rows('att_gora_list', 'booking_screen')
     vi.stubEnv('INFLOW_SORTER_COMPANY_IDS', '*')
     expect(isInflowSorterEnabled(ON)).toBe(false)
     vi.stubEnv('INFLOW_SORTER_COMPANY_IDS', ON)

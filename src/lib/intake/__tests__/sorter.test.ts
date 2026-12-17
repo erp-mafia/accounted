@@ -226,8 +226,11 @@ function creditCandidate(over: Partial<CreditTargetCandidate> = {}): CreditTarge
 const sort = (reading: SortableReading | null, facts: SortFacts = {}, over: Partial<SortReadingInput> = {}) =>
   sortReading({ door: 'intake_email', reading, facts, ...over })
 
-/** A reminder told from its lines, asking for the invoice's amount and nothing more. */
+/** A reminder told from its lines: one that names the reminder, which is never linked by itself. */
 const REMINDER_LINES = [{ description: 'Konsulttimmar' }, { description: 'Betalningspåminnelse' }]
+/** A reminder read as one, asking for exactly the invoice's amount: the one that links by itself. */
+const exactReminder = (over: Partial<SortableReading> = {}, invoice: NonNullable<SortableReading['invoice']> = {}) =>
+  invoiceReading({ documentRole: 'reminder', ...over }, invoice)
 
 describe('sortReading: every reason belongs to its destination', () => {
   it('names a closed list of codes per destination, each code once', () => {
@@ -254,8 +257,8 @@ describe('sortReading: inkommande', () => {
 })
 
 describe('sortReading: link_invoice', () => {
-  it('links a reminder to the supplier card invoice with its number and date', () => {
-    const reading = invoiceReading({ lineItems: REMINDER_LINES })
+  it('links a reminder to the supplier card invoice with its number and date, when it asks for exactly what is left', () => {
+    const reading = exactReminder()
     expect(sort(reading, { supplierId: SUPPLIER, registeredInvoice: { number: registered(), reference: null } })).toEqual({
       destination: 'link_invoice',
       reason: 'reminder_invoice_number',
@@ -314,27 +317,35 @@ describe('sortReading: link_invoice', () => {
     })
   })
 
-  it('keeps a reminder that asks for more than is left on its invoice in Inkommande: a fee, interest, a higher amount', () => {
+  it('keeps a reminder that may charge for itself in Inkommande: any line naming a reminder, a fee or interest, or a higher total', () => {
     const facts = (invoice: RegisteredSupplierInvoice): SortFacts => ({ supplierId: SUPPLIER, registeredInvoice: { number: invoice, reference: null } })
-    const withFee = (line: string) => invoiceReading({ documentRole: 'reminder', lineItems: [{ description: 'Konsulttimmar' }, { description: line }] })
-    for (const line of ['Påminnelseavgift', 'Dröjsmålsränta 8 %', 'Reminder fee', 'Late fee', 'Interest']) {
-      expect(sort(withFee(line), facts(registered()))).toEqual({ destination: 'inkommande', reason: 'reminder_with_fee', confidence: 'strong' })
+    for (const line of ['Påminnelseavgift', 'Påminnelse', 'Betalningspåminnelse', 'Avgift', 'Månadsavgift', 'Dröjsmålsränta 8 %', 'Reminder fee', 'Late fee', 'Interest']) {
+      const reading = exactReminder({ lineItems: [{ description: 'Konsulttimmar' }, { description: line }] })
+      expect(sort(reading, facts(registered()))).toEqual({ destination: 'inkommande', reason: 'reminder_with_fee', confidence: 'strong' })
     }
+    // Told from its lines, a reminder names itself, so it never links by itself.
+    expect(sort(invoiceReading({ lineItems: REMINDER_LINES }), facts(registered()))).toMatchObject({ reason: 'reminder_with_fee' })
     // The fee only in the total: 1 060 asked for an invoice of 1 000.
-    expect(sort(invoiceReading({ documentRole: 'reminder', totals: { total: 1060 } }), facts(registered()))).toMatchObject({ reason: 'reminder_with_fee' })
-    // Paid already, or partly: the reminder's 1 000 is more than is left.
-    expect(sort(invoiceReading({ documentRole: 'reminder' }), facts(registered({ status: 'paid', payment: { state: 'paid', paid_at: null } })))).toMatchObject({
-      reason: 'reminder_with_fee',
-    })
-    expect(sort(invoiceReading({ documentRole: 'reminder' }), facts(registered({ payment: { state: 'partially_paid', paid_amount: 400 } })))).toMatchObject({
-      reason: 'reminder_with_fee',
-    })
-    // What is left, öresavrundning within half a krona, or no total read: linked.
-    expect(sort(invoiceReading({ documentRole: 'reminder', totals: { total: 600 } }), facts(registered({ payment: { state: 'partially_paid', paid_amount: 400 } })))).toMatchObject({
-      destination: 'link_invoice',
-    })
-    expect(sort(invoiceReading({ documentRole: 'reminder', totals: { total: 1000 } }), facts(registered({ total: 999.6 })))).toMatchObject({ destination: 'link_invoice' })
-    expect(sort(invoiceReading({ documentRole: 'reminder', totals: { total: null } }), facts(registered()))).toMatchObject({ destination: 'link_invoice' })
+    expect(sort(exactReminder({ totals: { total: 1060 } }), facts(registered()))).toMatchObject({ reason: 'reminder_with_fee' })
+    // A coffee is no fee.
+    expect(sort(exactReminder({ lineItems: [{ description: 'Coffee beans' }] }), facts(registered()))).toMatchObject({ destination: 'link_invoice' })
+  })
+
+  it('links a reminder only when its total is read and is exactly what is left; otherwise a person checks the amount', () => {
+    const facts = (invoice: RegisteredSupplierInvoice): SortFacts => ({ supplierId: SUPPLIER, registeredInvoice: { number: invoice, reference: null } })
+    const differs = { destination: 'inkommande', reason: 'reminder_amount_differs', confidence: 'strong' }
+    expect(sort(exactReminder({ totals: { total: null } }), facts(registered()))).toEqual(differs)
+    expect(sort(exactReminder({ totals: { total: 999 } }), facts(registered()))).toEqual(differs)
+    expect(sort(exactReminder(), facts(registered({ status: 'paid', payment: { state: 'paid', paid_at: null } })))).toEqual(differs)
+    // Partly paid: what is left, exactly, links; more is a fee, less a difference.
+    const partly = registered({ payment: { state: 'partially_paid', paid_amount: 400 } })
+    expect(sort(exactReminder({ totals: { total: 600 } }), facts(partly))).toMatchObject({ destination: 'link_invoice' })
+    expect(sort(exactReminder({ totals: { total: 1000 } }), facts(partly))).toMatchObject({ reason: 'reminder_with_fee' })
+    expect(sort(exactReminder({ totals: { total: 500 } }), facts(partly))).toEqual(differs)
+    // What the invoice list asks for, öresavrundning applied where the invoice has it, and no other.
+    expect(sort(exactReminder({ totals: { total: 1000 } }), facts(registered({ total: 999.6, ore_rounding: true })))).toMatchObject({ destination: 'link_invoice' })
+    expect(sort(exactReminder({ totals: { total: 1000 } }), facts(registered({ total: 999.6 })))).toMatchObject({ reason: 'reminder_with_fee' })
+    expect(sort(exactReminder({ totals: { total: 999.99 } }), facts(registered()))).toEqual(differs)
     // A copy restates its invoice: its amount is never a fee.
     expect(sort(invoiceReading({ documentRole: 'copy' }), facts(registered({ status: 'paid', payment: { state: 'paid', paid_at: null } })))).toMatchObject({
       destination: 'link_invoice',

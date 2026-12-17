@@ -571,6 +571,7 @@ import { loadDocumentReading } from '@/lib/documents/reading/load'
 import { peppolReader } from '@/lib/invoices/peppol-reading'
 import { readInboxBankMatch, storedNoMatchReason, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
 import { checkNeverCheckedInboxItems, neverCheckedToCheck, proposeAndReadBankMatch, proposeBankMatchForInboxItem, type ItemBankMatch, type NeverCheckedRow } from '@/lib/operations/inbox-bank-match'
+import { sortInboxItem } from '@/lib/operations/inbox-sort'
 import { SUPPLIER_PAYMENT_PROOF_RULES } from '@/lib/operations/supplier-invoice-payment-check'
 import type { ReadingItemRow } from '@/lib/documents/reading/resolve'
 import type { DocumentReading } from '@/lib/documents/reading/types'
@@ -32013,6 +32014,8 @@ export const tools: McpTool[] = [
 
       // Match on arrival looks in the bank again for the corrected reading.
       await proposeBankMatchForInboxItem(supabase, companyId, inboxItemId, log)
+      // And the inflow sorter reads where it belongs again. Never throws.
+      await sortInboxItem(supabase, companyId, inboxItemId, log)
 
       return {
         inbox_item_id: inboxItemId,

@@ -85,7 +85,7 @@ describe('the Inkorg with the sorter on', () => {
 
   it('keeps a reminder that is only proposed, or that a person unlinked, where it was', () => {
     expect(needsYou(reminder({ concerns_supplier_invoice_id: null }))).toBe(true)
-    expect(needsYou(reminder({ sorted_as: 'inkommande', sort_reason: 'person_unlinked', concerns_supplier_invoice_id: null }))).toBe(true)
+    expect(needsYou(reminder({ sorted_as: 'inkommande', sort_reason: 'person_returned', concerns_supplier_invoice_id: null }))).toBe(true)
   })
 
   it('reads as before without the decision on the row (the sorter off)', () => {
@@ -125,7 +125,7 @@ describe('sortedLine: what a row says about the decision', () => {
   })
 
   it('says nothing of a plain receipt or invoice, a person unlinked item, or a row with no decision', () => {
-    for (const reason of ['purchase', 'person_upload', 'unread', 'unknown', 'bill_seen', 'own_sale', 'person_unlinked']) {
+    for (const reason of ['purchase', 'person_upload', 'unread', 'unknown', 'bill_seen', 'own_sale', 'person_returned']) {
       expect(sortedLine(makeItem({ sorted_as: 'inkommande', sort_reason: reason }))).toBeNull()
     }
     expect(sortedLine(makeItem({ extracted_data: invoiceReading('1234') }))).toBeNull()

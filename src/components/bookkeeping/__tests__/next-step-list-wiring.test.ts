@@ -63,9 +63,14 @@ describe('clearing a row', () => {
     expect(LIST).toContain('{canWrite && (')
   })
 
+  it("puts a mis-sorted letter back in Inkommande through the sorter's own door", () => {
+    expect(LIST).toContain('fetch(`/api/inkorg/items/${row.subject.inboxItemId}/return`, {')
+    expect(LIST).toContain("body: JSON.stringify({ from: 'task' }),")
+  })
+
   it('writes nothing else', () => {
     const writes = [...LIST.matchAll(/method: '(POST|DELETE|PATCH|PUT)'/g)].map((m) => m[1])
-    expect(writes).toEqual(['POST', 'DELETE', 'POST'])
+    expect(writes).toEqual(['POST', 'DELETE', 'POST', 'POST'])
     expect(HOOK).not.toMatch(/method:/)
   })
 })

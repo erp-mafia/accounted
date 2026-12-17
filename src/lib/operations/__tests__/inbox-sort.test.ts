@@ -16,11 +16,13 @@ import type { RegisteredSupplierInvoice } from '@/lib/supplier-invoices/duplicat
 vi.mock('@/lib/processing-history/append', () => ({ appendProcessingHistory: vi.fn().mockResolvedValue('event-1') }))
 vi.mock('@/lib/supplier-invoices/duplicate-lookup', () => ({ lookupSupplierInvoiceDuplicates: vi.fn() }))
 vi.mock('@/lib/supplier-invoices/credit-target', () => ({ resolveInboxCreditTarget: vi.fn() }))
+vi.mock('@/lib/operations/inbox-supplier-invoice-proposal', () => ({ proposeSupplierInvoiceForInboxItem: vi.fn() }))
 
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { lookupSupplierInvoiceDuplicates } from '@/lib/supplier-invoices/duplicate-lookup'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
-import { LINK_EXACT_REMINDERS_BY_ITSELF, linkOf, setTaskHandled, sortInboxItem, undoSorterLink } from '../inbox-sort'
+import { proposeSupplierInvoiceForInboxItem } from '@/lib/operations/inbox-supplier-invoice-proposal'
+import { LINK_EXACT_REMINDERS_BY_ITSELF, linkOf, returnToInbox, setTaskHandled, sortInboxItem } from '../inbox-sort'
 
 const COMPANY = 'c0000000-0000-4000-8000-000000000001'
 const OTHER_COMPANY = 'c0000000-0000-4000-8000-000000000002'
@@ -59,7 +61,10 @@ function item(overrides: Row = {}): Row {
     bank_match_basis: null,
     bank_match_evidence_level: null,
     bank_match_source_key: null,
+    sorted_as: null,
     sort_reason: null,
+    sort_confidence: null,
+    concerns_supplier_invoice_id: null,
     handled_at: null,
     ...overrides,
   }
@@ -71,7 +76,7 @@ const reminderReading = (overrides: Row = {}) => ({
   supplier: { name: 'Påhittad Leverantör AB' },
   invoice: { invoiceNumber: '1234', invoiceDate: '2026-11-02', currency: 'SEK' },
   totals: { total: 1000 },
-  lineItems: [{ description: 'Konsulttimmar' }, { description: 'Betalningspåminnelse' }],
+  lineItems: [{ description: 'Konsulttimmar' }],
   ...overrides,
 })
 
@@ -113,11 +118,12 @@ const sortedEvents = () => vi.mocked(appendProcessingHistory).mock.calls.map(([e
 beforeEach(() => {
   vi.clearAllMocks()
   resetCompanyFeatureSnapshot()
-  vi.stubEnv('INFLOW_SORTER_COMPANY_IDS', '')
+  for (const name of ['INFLOW_SORTER_COMPANY_IDS', 'ATT_GORA_LIST_COMPANY_IDS', 'BOOKING_SCREEN_COMPANY_IDS']) vi.stubEnv(name, '')
   vi.stubEnv('ARKIV_COMPANY_IDS', '')
-  setCompanyFeatureRows([{ company_id: COMPANY, feature_key: 'inflow_sorter' }])
+  setCompanyFeatureRows((['inflow_sorter', 'att_gora_list', 'booking_screen'] as const).map((feature_key) => ({ company_id: COMPANY, feature_key })))
   vi.mocked(lookupSupplierInvoiceDuplicates).mockResolvedValue({ number: registered(), reference: null })
   vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'none', matched_on: null, invoice: null, candidates: [], credit_total: null })
+  vi.mocked(proposeSupplierInvoiceForInboxItem).mockResolvedValue({ proposed: false, reason: 'incomplete' })
 })
 
 afterEach(() => {
@@ -134,8 +140,16 @@ describe('sortInboxItem with the switch off', () => {
     expect(appendProcessingHistory).not.toHaveBeenCalled()
   })
 
+  it('is off where Att göra and its booking screen are: nothing is read or hidden', async () => {
+    resetCompanyFeatureSnapshot()
+    setCompanyFeatureRows([{ company_id: COMPANY, feature_key: 'inflow_sorter' }])
+    const mock = db(item())
+    expect(await run(mock)).toBeNull()
+    expect(mock.supabase.from).not.toHaveBeenCalled()
+  })
+
   it('is per company: another company switched on changes nothing here', async () => {
-    setCompanyFeatureRows([{ company_id: OTHER_COMPANY, feature_key: 'inflow_sorter' }])
+    setCompanyFeatureRows((['inflow_sorter', 'att_gora_list', 'booking_screen'] as const).map((feature_key) => ({ company_id: OTHER_COMPANY, feature_key })))
     const mock = db(item())
     expect(await run(mock)).toBeNull()
     expect(mock.supabase.from).not.toHaveBeenCalled()
@@ -243,7 +257,7 @@ describe('sortInboxItem: where and when it writes', () => {
     for (const column of ['created_supplier_invoice_id', 'created_journal_entry_id', 'matched_transaction_id', 'routed_to_arkiv_at', 'handled_at']) {
       expect(updates).toContainEqual({ table: 'invoice_inbox_items', method: 'is', args: [column, null] })
     }
-    expect(updates).toContainEqual({ table: 'invoice_inbox_items', method: 'or', args: ['sort_reason.is.null,sort_reason.neq.person_unlinked'] })
+    expect(updates).toContainEqual({ table: 'invoice_inbox_items', method: 'or', args: ['sort_reason.is.null,sort_reason.neq.person_returned'] })
     expect(mock.findCalls('document_attachments', 'eq')).toContainEqual(['company_id', COMPANY])
   })
 
@@ -265,7 +279,7 @@ describe('sortInboxItem: where and when it writes', () => {
         confidence: 'exact',
         target_supplier_invoice_id: INVOICE,
         linked_supplier_invoice_id: INVOICE,
-        rules_version: 2,
+        rules_version: 3,
       },
     })
     expect(JSON.stringify(event.payload)).not.toContain('Påhittad')
@@ -273,7 +287,7 @@ describe('sortInboxItem: where and when it writes', () => {
   })
 
   it('writes nothing over a task marked Klar or a link a person undid, and records nothing when the guard refuses', async () => {
-    for (const row of [item({ handled_at: '2026-12-16T10:00:00Z' }), item({ sort_reason: 'person_unlinked' })]) {
+    for (const row of [item({ handled_at: '2026-12-16T10:00:00Z' }), item({ sort_reason: 'person_returned' })]) {
       const mock = db(row)
       expect(await run(mock)).toBeNull()
       expect(mock.payloads('invoice_inbox_items', 'update')).toEqual([])
@@ -281,6 +295,36 @@ describe('sortInboxItem: where and when it writes', () => {
     const taken = db(item(), undefined, false)
     expect(await run(taken)).toBeNull()
     expect(sortedEvents()).toEqual([])
+  })
+
+  it('writes and records a decision once: the same reading again (a late or repeated read) writes nothing', async () => {
+    const mock = db(
+      item({
+        extracted_data: reminderReading(),
+        sorted_as: 'link_invoice',
+        sort_reason: 'reminder_invoice_number',
+        sort_confidence: 'exact',
+        concerns_supplier_invoice_id: INVOICE,
+      }),
+    )
+    expect(await run(mock)).toMatchObject({ decision: { reason: 'reminder_invoice_number' }, linkedTo: INVOICE, unchanged: true })
+    expect(mock.payloads('invoice_inbox_items', 'update')).toEqual([])
+    expect(sortedEvents()).toEqual([])
+  })
+
+  it('sorts a corrected reading again: a reminder read with a fee is unlinked', async () => {
+    const mock = db(
+      item({
+        extracted_data: reminderReading({ lineItems: [{ description: 'Påminnelseavgift' }] }),
+        sorted_as: 'link_invoice',
+        sort_reason: 'reminder_invoice_number',
+        sort_confidence: 'exact',
+        concerns_supplier_invoice_id: INVOICE,
+      }),
+    )
+    expect(await run(mock)).toMatchObject({ decision: { destination: 'inkommande', reason: 'reminder_with_fee' }, linkedTo: null, unchanged: false })
+    expect(written(mock)).toMatchObject({ sorted_as: 'inkommande', concerns_supplier_invoice_id: null })
+    expect(sortedEvents()).toHaveLength(1)
   })
 
   it('never throws: a read that fails is no decision', async () => {
@@ -342,28 +386,61 @@ describe('linkOf: the one choice of what links by itself', () => {
   })
 })
 
-describe('undoSorterLink (Ångra in Gjort)', () => {
+describe('returnToInbox (Ångra in Gjort, Lägg i Inkommande in Hantera)', () => {
   const ctx = (mock: ReturnType<typeof createTableMockSupabase>) => ({ supabase: mock.supabase as unknown as SupabaseClient, companyId: COMPANY, userId: USER, log: { warn: vi.fn() } })
 
-  it('unlinks a reminder still linked to that invoice, as the person, and records it', async () => {
+  it('puts back a reminder still linked to that invoice, as the person, records it and stages the proposal it held back', async () => {
+    vi.mocked(proposeSupplierInvoiceForInboxItem).mockResolvedValue({ proposed: true, operationId: 'op-1' })
     const mock = createTableMockSupabase({ invoice_inbox_items: { data: [{ id: ITEM, document_id: DOC }] } })
-    expect(await undoSorterLink(ctx(mock), ITEM, INVOICE)).toEqual({ ok: true, data: { id: ITEM, unlinked: true } })
-    expect(mock.payloads('invoice_inbox_items', 'update')[0]).toMatchObject({
+    expect(await returnToInbox(ctx(mock), ITEM, { from: 'link', supplierInvoiceId: INVOICE })).toEqual({
+      ok: true,
+      data: { id: ITEM, returned: true, proposal: { staged: true, reason: null } },
+    })
+    expect(mock.payloads('invoice_inbox_items', 'update')[0]).toEqual({
       sorted_as: 'inkommande',
-      sort_reason: 'person_unlinked',
+      sort_reason: 'person_returned',
       sort_confidence: 'exact',
+      sorted_at: expect.any(String),
       concerns_supplier_invoice_id: null,
+      handled_at: null,
+      handled_by: null,
     })
     const eqs = mock.findCalls('invoice_inbox_items', 'eq')
     expect(eqs).toContainEqual(['company_id', COMPANY])
+    expect(eqs).toContainEqual(['sorted_as', 'link_invoice'])
     expect(eqs).toContainEqual(['concerns_supplier_invoice_id', INVOICE])
-    expect(sortedEvents()[0]).toMatchObject({ actor: { type: 'user', id: USER }, payload: { destination: 'inkommande', reason: 'person_unlinked', linked_supplier_invoice_id: null } })
+    expect(sortedEvents()[0]).toMatchObject({ actor: { type: 'user', id: USER }, payload: { destination: 'inkommande', reason: 'person_returned', linked_supplier_invoice_id: null } })
+    expect(proposeSupplierInvoiceForInboxItem).toHaveBeenCalledWith(COMPANY, ITEM)
   })
 
-  it('answers not found for an item no longer linked so, or of another company', async () => {
+  it('says why no proposal is staged when none can be', async () => {
+    const mock = createTableMockSupabase({ invoice_inbox_items: { data: [{ id: ITEM, document_id: DOC }] } })
+    expect(await returnToInbox(ctx(mock), ITEM, { from: 'link', supplierInvoiceId: INVOICE })).toMatchObject({
+      ok: true,
+      data: { proposal: { staged: false, reason: 'incomplete' } },
+    })
+  })
+
+  it('puts a task back in Inkommande, open or marked Klar, never to be sorted a task again', async () => {
+    const mock = createTableMockSupabase({ invoice_inbox_items: { data: [{ id: ITEM, document_id: DOC }] } })
+    expect(await returnToInbox(ctx(mock), ITEM, { from: 'task' })).toMatchObject({ ok: true, data: { id: ITEM, returned: true } })
+    expect(mock.payloads('invoice_inbox_items', 'update')[0]).toMatchObject({ sorted_as: 'inkommande', sort_reason: 'person_returned', handled_at: null, handled_by: null })
+    expect(mock.findCalls('invoice_inbox_items', 'eq')).toContainEqual(['sorted_as', 'task'])
+    expect(sortedEvents()[0]).toMatchObject({ payload: { reason: 'person_returned', target_supplier_invoice_id: null } })
+
+    // The sorter then leaves it where the person put it, whatever the reading says.
+    vi.mocked(appendProcessingHistory).mockClear()
+    const later = db(item({ extracted_data: { documentKind: 'government_letter' }, sorted_as: 'inkommande', sort_reason: 'person_returned', sort_confidence: 'exact' }))
+    expect(await run(later)).toBeNull()
+    expect(later.payloads('invoice_inbox_items', 'update')).toEqual([])
+  })
+
+  it('answers not found for an item that no longer stands so, or of another company', async () => {
     const mock = createTableMockSupabase({ invoice_inbox_items: { data: [] } })
-    expect(await undoSorterLink(ctx(mock), ITEM, INVOICE)).toEqual({ ok: false, code: 'INBOX_ITEM_NOT_FOUND' })
+    expect(await returnToInbox(ctx(mock), ITEM, { from: 'link', supplierInvoiceId: INVOICE })).toEqual({ ok: false, code: 'INBOX_ITEM_NOT_FOUND' })
+    expect(await returnToInbox(ctx(mock), ITEM, { from: 'task' })).toEqual({ ok: false, code: 'INBOX_ITEM_NOT_FOUND' })
     expect(sortedEvents()).toEqual([])
+    expect(proposeSupplierInvoiceForInboxItem).not.toHaveBeenCalled()
   })
 })
 

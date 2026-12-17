@@ -3,6 +3,7 @@ import { routeClassifiedDocument } from './lib/route-from-arkiv'
 import { isArkivSectionEnabled } from '@/lib/arkiv/flag'
 import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import { INBOX_ITEM_SORTED_PLACE } from '@/lib/intake/sorter'
+import { sortInboxItem } from '@/lib/operations/inbox-sort'
 import type { EventPayload } from '@/lib/events/types'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 const extensionLog = createLogger('invoice-inbox')
@@ -971,6 +972,8 @@ export const invoiceInboxExtension: Extension = {
         if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
         // A corrected amount, OCR or giro can pair another bank row, or none.
         await proposeBankMatchForInboxItem(ctx.supabase, ctx.companyId, id, extensionLog)
+        // And it can change where the item belongs: the inflow sorter reads it again. Never throws.
+        await sortInboxItem(ctx.supabase, ctx.companyId, id, extensionLog)
         return NextResponse.json({ data: outcome.data })
       },
     },
@@ -1241,6 +1244,8 @@ export const invoiceInboxExtension: Extension = {
 
           // The new reading may be paid by another bank row, or by none.
           await proposeBankMatchForInboxItem(ctx.supabase, ctx.companyId, id, extensionLog)
+          // And it may belong somewhere else: the inflow sorter reads it again. Never throws.
+          await sortInboxItem(ctx.supabase, ctx.companyId, id, extensionLog)
 
           return NextResponse.json({ data: { extracted_data: extracted } })
         } catch (error) {

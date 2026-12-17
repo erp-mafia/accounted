@@ -419,7 +419,7 @@ describe('Gjort with the inflow sorter on', () => {
 
   it('lists a letter marked Klar as handled, saying who when it was not the viewer', () => {
     const letter = item({ sorted_as: 'task', sort_reason: 'authority_letter', handled_at: '2026-12-16T14:10:00Z', handled_by: VIEWER })
-    expect(underlagRow(letter as never, VIEWER)).toMatchObject({ outcome: { kind: 'handled' }, actor: null, href: `/arkiv/dokument/${id(500)}` })
+    expect(underlagRow(letter as never, VIEWER)).toMatchObject({ outcome: { kind: 'handled', inbox_item_id: id(1) }, actor: null, href: `/arkiv/dokument/${id(500)}` })
     expect(underlagRow({ ...letter, handled_by: OTHER } as never, VIEWER)?.actor).toEqual({ type: 'user', label: null, user_id: OTHER })
     // An open task still waits, in Att göra.
     expect(underlagRow(item({ sorted_as: 'task', sort_reason: 'authority_letter' }) as never, VIEWER)).toBeNull()

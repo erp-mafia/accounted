@@ -34,7 +34,8 @@ import type { MailEnvelope } from '@accounted/connect-contract'
 import { isOwnIssuedInvoice, resolveInboxKind, type InboxDocumentKind } from '@/lib/documents/inbox-kind'
 import { pairsOnBankRow, type BankMatchEvidenceLevel } from '@/lib/documents/inbox-bank-match'
 import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
-import { roundOre } from '@/lib/money'
+import { equalOre, roundOre } from '@/lib/money'
+import { supplierInvoiceDisplayFigures } from '@/lib/bookkeeping/supplier-invoice-display-figures'
 import type { IntakeSourceId } from '@/lib/intake/sources'
 import type { EvidenceLevel } from '@/lib/suggestion-log/receipt-display'
 import type { CreditTargetResolution } from '@/lib/supplier-invoices/credit-target'
@@ -61,15 +62,18 @@ export type SortDestination = (typeof SORT_DESTINATIONS)[number]
  *     unread                   no reading yet
  *     own_sale                 the company's own sales invoice (isOwnIssuedInvoice)
  *     reminder_unmatched       a reminder with no exact registered invoice
- *     reminder_with_fee        a reminder of an exact registered invoice that asks for more than is left on it:
- *                              a fee, interest, or an amount above what is left to pay
+ *     reminder_with_fee        a reminder of an exact registered invoice that charges for itself: a line
+ *                              naming a reminder, a fee or interest, or a total above what is left to pay
+ *     reminder_amount_differs  a reminder of an exact registered invoice whose total is not exactly what is
+ *                              left on it: no total read, less than is left, or the invoice is paid
  *     copy_unmatched           a copy with no exact registered invoice
  *     credit_unmatched         a credit note whose billing reference names no single invoice of its supplier
  *     confirmation_unpaired    an order or booking confirmation with no bank row
  *     purchase                 a receipt or a supplier invoice
  *     bill_seen                an amount on a letter or another document (inboxSawABill)
  *     unknown                  nothing says otherwise
- *     person_unlinked          a person undid the sorter's link (Ångra in Gjort): never sorted again
+ *     person_returned          a person put it back in Inkommande (Ångra on a link, Lägg i Inkommande on a
+ *                              task): never sorted again
  *   link_invoice
  *     reminder_invoice_number  a reminder, the supplier card's invoice with its number and date
  *     reminder_same_document   a reminder, the supplier card's invoice with its OCR, date and amount
@@ -93,13 +97,14 @@ export const SORT_REASONS = {
     'own_sale',
     'reminder_unmatched',
     'reminder_with_fee',
+    'reminder_amount_differs',
     'copy_unmatched',
     'credit_unmatched',
     'confirmation_unpaired',
     'purchase',
     'bill_seen',
     'unknown',
-    'person_unlinked',
+    'person_returned',
   ],
   link_invoice: [
     'reminder_invoice_number',
@@ -121,9 +126,11 @@ export type SortReason = SortReasonOf<SortDestination>
  * where a document goes:
  *   1  the first rules;
  *   2  a task only on positive evidence and with nothing to book, never by the door; a reminder that asks
- *      for more than is left on its invoice stays in Inkommande.
+ *      for more than is left on its invoice stays in Inkommande;
+ *   3  a reminder links by itself only when its total is read and is exactly what is left on its invoice,
+ *      and no line names a reminder, a fee or interest.
  */
-export const SORT_RULES_VERSION = 2
+export const SORT_RULES_VERSION = 3
 
 /** How sure the sorter is of the place, in the words a person is shown. A person's own choice is not the sorter's. */
 export type SortConfidence = Exclude<EvidenceLevel, 'your_choice'>
@@ -447,35 +454,41 @@ function amountOf(value: unknown): number | null {
 }
 
 /**
- * "Påminnelseavgift", "Dröjsmålsränta", "Reminder fee", "Late fee", "Interest": a line of a reminder that
- * charges for being reminded or for paying late. "Avgift" alone is not one: an invoice's own lines
- * ("Månadsavgift") come back on its reminder.
+ * A line of a reminder that may charge for itself: one that names a reminder ("Påminnelse",
+ * "Påminnelseavgift", "Reminder"), a fee ("Avgift", "Fee") or interest ("Dröjsmålsränta", "Interest"),
+ * or collection. Read wide on purpose: an invoice's own fee lines ("Månadsavgift") come back on its
+ * reminder too, and such a reminder is left to a person rather than linked by itself.
  */
-const FEE_LINE = /påminnelse\s*avgift|påminnelsekostnad|förseningsavgift|inkassoavgift|dröjsmålsränta|ränta|reminder\s*fee|late\s*(fee|charge)|interest/i
+const FEE_LINE = /påminnelse|avgift|ränta|inkasso|reminder|\bfees?\b|interest|late\s*charge/i
 
 /**
- * Öresavrundning rounds what an invoice asks for to whole kronor, so a reminder that restates the amount
- * may differ from the invoice's total by up to half a krona without asking for more.
+ * What is left to pay on the registered invoice, as its payment stands (registeredInvoicePayment): the
+ * amount the invoice list shows for it (öresavrundning applied, supplierInvoiceDisplayFigures), less what
+ * is paid. Nothing for a paid invoice.
  */
-const ROUNDING_SLACK = 0.5
-
-/** What is left to pay on the registered invoice, as its payment stands (registeredInvoicePayment). */
 function leftToPay(invoice: RegisteredSupplierInvoice): number {
-  const total = Math.abs(Number(invoice.total))
   if (invoice.payment.state === 'paid') return 0
-  if (invoice.payment.state === 'partially_paid') return Math.max(0, roundOre(total - Math.abs(invoice.payment.paid_amount)))
-  return total
+  const toPay = Math.abs(
+    supplierInvoiceDisplayFigures({ total: Number(invoice.total), currency: invoice.currency, ore_rounding: invoice.ore_rounding }).toPay,
+  )
+  if (invoice.payment.state === 'partially_paid') return Math.max(0, roundOre(toPay - Math.abs(invoice.payment.paid_amount)))
+  return toPay
 }
 
 /**
- * A reminder that asks for more than the invoice it reminds of: a line that charges a fee or interest, or a
- * total above what is left on the invoice (by more than öresavrundning). Such a reminder carries a cost of
- * its own, so it is never linked by itself: a person decides on the fee.
+ * Why a reminder of an exact registered invoice is not linked by itself, or null when it is: it links only
+ * when its total is read and is exactly, to the öre, what is left on the invoice, and no line names a
+ * reminder, a fee or interest. A line that charges, or a total above what is left, is a fee
+ * (reminder_with_fee); no total, a total below what is left, or an invoice already paid is an amount a
+ * person checks (reminder_amount_differs).
  */
-function reminderAsksForMore(reading: SortableReading, invoice: RegisteredSupplierInvoice): boolean {
-  if ((reading.lineItems ?? []).some((line) => FEE_LINE.test(line.description ?? ''))) return true
+function reminderStays(reading: SortableReading, invoice: RegisteredSupplierInvoice): 'reminder_with_fee' | 'reminder_amount_differs' | null {
+  if ((reading.lineItems ?? []).some((line) => FEE_LINE.test(line.description ?? ''))) return 'reminder_with_fee'
   const total = amountOf(reading.totals?.total)
-  return total !== null && roundOre(Math.abs(total) - leftToPay(invoice)) > ROUNDING_SLACK
+  const left = leftToPay(invoice)
+  if (total === null || left <= 0) return 'reminder_amount_differs'
+  if (equalOre(Math.abs(total), left)) return null
+  return Math.abs(total) > left ? 'reminder_with_fee' : 'reminder_amount_differs'
 }
 
 /** Any amount on the reading, its total, a line, a VAT row or one of the amounts printed on it. */
@@ -550,9 +563,9 @@ function pairingConfidence(level: BankMatchEvidenceLevel | 'paired'): SortConfid
  *      Dokument moves it, as Arkiv's routing does;
  *   2. unread, or the company's own sale: Inkommande;
  *   3. a reminder or a copy is linked to its supplier invoice only when it is
- *      exactly that invoice (exactInvoice), else Inkommande; a reminder that
- *      asks for more than is left on the invoice (a fee, interest) stays in
- *      Inkommande too (reminderAsksForMore);
+ *      exactly that invoice (exactInvoice), else Inkommande; a reminder only
+ *      when its total is exactly what is left on the invoice and no line
+ *      names a reminder, a fee or interest (reminderStays);
  *   4. a credit note is linked to the invoice its billing reference names
  *      (creditLink), else Inkommande;
  *   5. an order or booking confirmation is the underlag of the bank row that
@@ -590,7 +603,8 @@ export function sortReading(input: SortReadingInput): SortDecision {
   if (role === 'reminder' || role === 'copy') {
     const exact = exactInvoice(reading, facts.registeredInvoice)
     if (!exact) return decide('inkommande', LINK_REASONS[role].unmatched, 'likely')
-    if (role === 'reminder' && reminderAsksForMore(reading, exact.invoice)) return decide('inkommande', 'reminder_with_fee', 'strong')
+    const stays = role === 'reminder' ? reminderStays(reading, exact.invoice) : null
+    if (stays) return decide('inkommande', stays, 'strong')
     return decide('link_invoice', LINK_REASONS[role][exact.on], 'exact', { supplierInvoiceId: exact.invoice.id })
   }
 
