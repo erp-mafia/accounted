@@ -1102,6 +1102,101 @@ describe('generateINK2Declaration: result moved into equity outside our year-end
     expect(result.warnings.some((w) => w.includes('441000 kr av årets resultat finns kvar'))).toBe(true)
   })
 
+  // One verifikat on the last day books the tax and moves the result:
+  // 8910 206 and 8999 794 against 2510 206 and 2099 794. The 2510 line makes it
+  // no result transfer by shape, so both views hold the whole voucher.
+  describe('the tax and the result transfer in one verifikat', () => {
+    const inOneVoucher = (changes: Record<string, number> = {}) =>
+      Object.entries({ '1930': 2_000, '2081': -1_000, '2099': -794, '2510': -206, '3010': -1_000, '8910': 206, '8999': 794, ...changes })
+        .map(([account, balance]) => row(account, `Konto ${account}`, balance))
+    const declare = (isClosed: boolean) =>
+      generateINK2Declaration(anySupabase(makeSupabase({ closingEntryId: null, isClosed })), COMPANY_ID, PERIOD_ID)
+
+    beforeEach(() => {
+      vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue({
+        nonDeductibleExpenses: 0,
+        nonTaxableIncome: 0,
+      } as Awaited<ReturnType<typeof loadTaxAdjustmentSnapshot>>)
+    })
+
+    it.each([
+      ['open or locked', false],
+      ['closed in the previous system', true],
+    ])('counts the result once in a year that is %s, and the file is not refused', async (_state, isClosed) => {
+      const rows = inOneVoucher()
+      stubTrialBalances(rows, rows)
+
+      const result = await declare(isClosed)
+
+      expect(result.ink2r).toMatchObject({ '7301': 1_000, '7302': 794, '7368': 206, '7410': 1_000, '7450': 794, '7528': 206 })
+      expect(result.ink2s).toMatchObject({ '7650': 794, '7651': 206, '7670': 1_000 })
+      // The balance sheet report reads the same closed books.
+      expect(result.totals).toMatchObject({ totalAssets: 2_000, totalEquityLiabilities: 2_000 })
+      expect(result.sruBlockers).toEqual([])
+      expect(result.warnings.some((w) => w.includes('inte i balans'))).toBe(false)
+    })
+
+    it('reads the same form as the tax and the transfer in two verifikat', async () => {
+      const rows = inOneVoucher()
+      stubTrialBalances(rows, rows)
+      const combined = await declare(true)
+      // Split, the transfer is found by shape and left out of the pre-closing view.
+      stubTrialBalances(rows, inOneVoucher({ '2099': 0, '8999': 0 }))
+      const split = await declare(true)
+
+      expect(combined.ink2r).toEqual(split.ink2r)
+      expect(combined.ink2s).toEqual(split.ink2s)
+      expect(combined.totals).toEqual(split.totals)
+      expect(combined.warnings).toEqual(split.warnings)
+    })
+
+    it('counts a loss once', async () => {
+      // Costs 1 500 against 1 000 of revenue: the loss of 500 goes 2099 / 8999.
+      const rows = inOneVoucher({ '1930': 500, '2099': 500, '2510': 0, '5010': 1_500, '8910': 0, '8999': -500 })
+      stubTrialBalances(rows, rows)
+
+      const result = await declare(true)
+
+      expect(result.ink2r['7550']).toBe(500)
+      expect(result.totals).toMatchObject({ totalAssets: 500, totalEquityLiabilities: 500 })
+      expect(result.sruBlockers).toEqual([])
+    })
+
+    it('counts the result once for an ekonomisk förening', async () => {
+      const rows = inOneVoucher({ '2081': 0, '2083': -1_000 })
+      stubTrialBalances(rows, rows)
+
+      const result = await generateINK2Declaration(
+        anySupabase(makeSupabase({ closingEntryId: null, entityType: 'ekonomisk_forening' })),
+        COMPANY_ID,
+        PERIOD_ID,
+      )
+
+      expect(result.totals).toMatchObject({ totalAssets: 2_000, totalEquityLiabilities: 2_000 })
+      expect(result.sruBlockers).toEqual([])
+    })
+
+    // The verifikat moved something other than the year's result: the form and
+    // the books do not agree, so the file stays refused.
+    it.each<[string, Record<string, number>]>([
+      ['part of the result', { '2099': -700, '8999': 700 }],
+      ['the result before tax', { '2099': -1_000, '8999': 1_000 }],
+      ['the result on the wrong side', { '2099': 794, '8999': -794 }],
+      ['the result before a later cost of 500', { '1930': 1_500, '5010': 500 }],
+      ['the result less a cost booked against 8999 by hand', { '5010': 100, '8999': 694 }],
+      ['the result to the bank, not to 2099', { '1930': 1_206, '2099': 0 }],
+      ['the result beside 300 from last year still on 2099', { '1930': 2_300, '2099': -1_094 }],
+    ])('refuses the file, open or closed, when the verifikat moved %s', async (_moved, changes) => {
+      const rows = inOneVoucher(changes)
+      expect(rows.reduce((sum, r) => sum + r.closing_debit - r.closing_credit, 0)).toBe(0)
+      for (const isClosed of [false, true]) {
+        stubTrialBalances(rows, rows)
+        const result = await declare(isClosed)
+        expect(result.sruBlockers).toEqual([expect.stringContaining('inte i balans')])
+      }
+    })
+  })
+
   it('does not warn about a remainder once the result is fully in equity', async () => {
     const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
 

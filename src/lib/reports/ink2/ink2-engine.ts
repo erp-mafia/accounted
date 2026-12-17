@@ -8,6 +8,7 @@ import {
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { truncateToWholeKronor } from '@/lib/money'
+import { resultInEquity } from '@/lib/reports/result-in-equity'
 import {
   SIGN_RECLASSIFICATION_RULES,
   selectReclassifiedAccounts,
@@ -41,7 +42,7 @@ import { computeSarskildLoneskattUnderlag } from './sarskild-loneskatt-underlag'
 import { priorYearDeficit, priorYearDeficitWarning } from './prior-year-deficit'
 import { bolagsskattOn } from './corporate-tax'
 
-import { isEntityType, keepsShareRegister, usesInk2 } from '@/lib/company/entity-type'
+import { isEntityType, keepsShareRegister, resultClosingAccounts, usesInk2 } from '@/lib/company/entity-type'
 import { arsredovisningUpplysningarFrom } from './arsredovisning-upplysningar'
 import { confirmedFigureWarnings, gavaOvrigUpplysningWarning, ink2ConfirmedFigures } from './confirmed-figures'
 import { loadInk2Inputs } from './inputs'
@@ -246,22 +247,6 @@ function applySignReclassifications(
 }
 
 /**
- * The result still sitting on the result accounts (BAS class 3-8, 899x
- * included), credit-positive: profit is positive. In the closed books this
- * is the part of årets resultat that no resultatavslut has moved into
- * equity yet.
- */
-function resultOnResultAccounts(rows: TrialBalanceRow[]): number {
-  let net = 0
-  for (const row of rows) {
-    if (row.account_number >= '3' && row.account_number < '9') {
-      net += (Number(row.closing_credit) || 0) - (Number(row.closing_debit) || 0)
-    }
-  }
-  return Math.round(net * 100) / 100
-}
-
-/**
  * A few kronor between the booked tax and the tax on the declared överskott
  * are the form's truncation: every field drops its öre, and a ten-krona floor
  * can then fall one step lower. More than this is a tax booked on another base.
@@ -342,16 +327,17 @@ export async function generateINK2Declaration(
   const balanceSheetBalances = toSignedBalances(closedTrialBalance.rows)
   const incomeBalances = toSignedBalances(preClosingTrialBalance.rows)
 
-  // How much of årets resultat the books have already moved into equity. The
-  // two views differ by exactly the result transfers (ours, or one booked in
-  // the previous system or by hand), so what is still on the result accounts
-  // in the closed view is the part not yet in 2099. Read as an amount, not a
-  // closed/open flag: a partial transfer (an öresutjämning against 2099 in an
-  // open year) then moves exactly its own amount instead of switching the
-  // whole add-back off.
-  const unclosedResult = resultOnResultAccounts(closedTrialBalance.rows)
-  const resultTransferred =
-    Math.abs(resultOnResultAccounts(preClosingTrialBalance.rows) - unclosedResult) >= 0.01
+  // How much of årets resultat the books have already moved into equity (ours,
+  // or a transfer booked in the previous system or by hand): what is still on
+  // the result accounts in the closed view is the part not yet in 2099. Read
+  // as an amount, not a closed/open flag: a partial transfer (an öresutjämning
+  // against 2099 in an open year) then moves exactly its own amount instead of
+  // switching the whole add-back off.
+  const { unclosedResult, resultTransferred } = resultInEquity(
+    closedTrialBalance.rows,
+    preClosingTrialBalance.rows,
+    resultClosingAccounts(entityType).closing,
+  )
   // Fully closed: nothing left on the result accounts, and either a transfer
   // was found or our own year-end run linked one. The link keeps the
   // declared-versus-2099 alarm below alive when the pre-closing view fails to
