@@ -4,12 +4,12 @@ SELECT set_config('lock_timeout', '5s', true);
 -- 20261217160100.
 -- pg-test: skip (validates constraints only; tests/pg/inbox-items-sorted-place.pg.test.ts covers them)
 --
--- Separate transaction: the preceding ALTER held its lock only for the
--- catalogue change, and VALIDATE CONSTRAINT here takes SHARE UPDATE
--- EXCLUSIVE (the foreign keys SHARE ROW EXCLUSIVE on the referenced tables),
--- which lets reads and writes of the inbox continue while it scans. Every
--- existing row holds NULL in the new columns, so every row passes; nothing is
--- rewritten.
+-- Separate transaction: the preceding ALTER held its locks only for the
+-- catalogue change. VALIDATE CONSTRAINT here takes SHARE UPDATE EXCLUSIVE on
+-- invoice_inbox_items, and a foreign key's validation ROW SHARE on the table
+-- it references (supplier_invoices, auth.users), so reads and writes of all
+-- three continue while it scans. Every existing row holds NULL in the new
+-- columns, so every row passes; nothing is rewritten.
 
 ALTER TABLE public.invoice_inbox_items
   VALIDATE CONSTRAINT invoice_inbox_items_sorted_as_check;

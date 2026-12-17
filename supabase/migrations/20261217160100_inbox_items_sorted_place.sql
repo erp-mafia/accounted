@@ -27,8 +27,12 @@
 -- invoice_inbox_items is read on every Inkorg and Att göra load: the columns
 -- are nullable with no default (a catalogue change only), the CHECKs and the
 -- foreign keys are added NOT VALID (binding every new and changed row, reading
--- none) and validated in 20261217160200, a migration of its own, so this
--- file's lock is held only for the catalogue change. Nothing is backfilled.
+-- none) and validated in 20261217160200, a migration of its own. This file
+-- scans nothing: it holds ACCESS EXCLUSIVE on invoice_inbox_items, and SHARE
+-- ROW EXCLUSIVE on supplier_invoices and auth.users for the two foreign keys,
+-- for the catalogue change only, waiting at most 5 s for them. The index on
+-- the new link column is built CONCURRENTLY in 20261217160300, outside this
+-- transaction. Nothing is backfilled.
 --
 -- Columns of an existing table need no grant. pg-test:
 -- tests/pg/inbox-items-sorted-place.pg.test.ts.
@@ -84,12 +88,6 @@ COMMENT ON COLUMN public.invoice_inbox_items.handled_at IS
   'When a task (sorted_as = task) was marked Klar in Att göra.';
 COMMENT ON COLUMN public.invoice_inbox_items.handled_by IS
   'Who marked the task Klar.';
-
--- The foreign key's probe when a supplier invoice is deleted, and the read of
--- the items linked to one, look rows up by this column.
-CREATE INDEX idx_invoice_inbox_items_concerns_supplier_invoice
-  ON public.invoice_inbox_items (concerns_supplier_invoice_id)
-  WHERE concerns_supplier_invoice_id IS NOT NULL;
 
 -- processing_history.event_type has an FK to processing_event_types, and the
 -- append is best-effort, so an unregistered type would lose the record

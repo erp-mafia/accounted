@@ -5,7 +5,7 @@ import { getPool } from '@/tests/pg/setup'
 import { insertAuthUser, seedCompany } from '@/tests/pg/fixtures'
 
 // Tests for 20261217160100_inbox_items_sorted_place.sql (validated in
-// 20261217160200): the inflow sorter's decision on an inbox item, the
+// 20261217160200, its index in 20261217160300): the inflow sorter's decision on an inbox item, the
 // supplier invoice it concerns and a task's Klar. The CHECKs hold the
 // sorter's own vocabulary (lib/intake/sorter.ts), so a value the code can
 // write is never refused and a value it cannot is.
@@ -148,6 +148,17 @@ describe('invoice_inbox_items: the sorted place', () => {
     )
     expect(rows).toHaveLength(8)
     expect(rows.every((r) => r.convalidated)).toBe(true)
+  })
+
+  it('indexes the link, built concurrently in a migration of its own, valid and partial', async () => {
+    const { rows } = await getPool().query<{ valid: boolean; def: string }>(
+      `SELECT i.indisvalid AS valid, pg_get_indexdef(i.indexrelid) AS def
+         FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+        WHERE c.relname = 'idx_invoice_inbox_items_concerns_supplier_invoice'`,
+    )
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.valid).toBe(true)
+    expect(rows[0]!.def).toContain('WHERE (concerns_supplier_invoice_id IS NOT NULL)')
   })
 
   it('registers DocumentSorted, so the decision is never lost from the history', async () => {
