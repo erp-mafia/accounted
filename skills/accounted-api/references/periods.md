@@ -6152,7 +6152,7 @@ Example response `200`:
 **Fetch the skattekonto from Skatteverket now instead of waiting for the hourly sync.**
 `scope:transactions:write · risk:low · idempotent · dry-run`
 
-Reads the company's skattekonto saldo and transactions (booked and upcoming) from Skatteverket and stores them, then refreshes the booking proposals and the reconciliation snapshot. Books nothing: booking skattekonto rows is a separate step. Read-only on Skatteverket's side. Runs on the company's connection (any member's BankID connection, or a verified läsombud grant). Idempotent. Dry-runnable: the dry run checks the connection locally and never calls Skatteverket.
+Reads the company's skattekonto saldo and transactions (booked and upcoming) from Skatteverket and stores them, then refreshes the match proposals and the reconciliation snapshot. Books nothing: booking skattekonto rows is a separate step. Read-only on Skatteverket's side. Runs on the company's connection (any member's BankID connection, or a verified läsombud grant). Idempotent. Dry-runnable: the dry run checks the connection locally and never calls Skatteverket.
 
 **Use when:** A payment to or from the skattekonto was just made and the reconciliation or the booking proposals should see it now.
 **Do not use for:** Booking skattekonto rows, or importing a skattekonto file (POST /imports/skattekonto-file).
@@ -6162,6 +6162,7 @@ Reads the company's skattekonto saldo and transactions (booked and upcoming) fro
 - The paid Skatteverket capability is required: 403 SKATTEVERKET_CAPABILITY_BLOCKED otherwise.
 - A company without an organisationsnummer is refused with 400 SKV_ORG_NUMBER_MISSING before Skatteverket is called (the dry run does not check it). Only a person can add the number, under Settings → Company details (Inställningar → Företagsuppgifter).
 - Skatteverket only returns roughly the last 555 days; older history comes from a skattekonto file import.
+- A sync started with an API key only proposes. The scheduled sync links a row by itself when exactly one posted verifikat already books it (same amount, at most three days apart, nothing else it could be); to link one now, POST /reconciliation/accounts/skattekonto/links (reconciliation:write).
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

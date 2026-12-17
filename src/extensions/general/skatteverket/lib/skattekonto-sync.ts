@@ -11,6 +11,7 @@ import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { settleAgiTaxPayments } from './agi-tax-settlement'
 import { refreshSkattekontoProposals } from './skattekonto-proposals'
 import { getSkattekontoReconciliationStatus } from '@/lib/reconciliation/skattekonto-reconciliation'
+import { SKATTEKONTO_ACCOUNT_KEY } from '@/lib/reconciliation/schemas'
 import { ensureSkattekontoAccountDerived } from '@/lib/skatteverket/skattekonto-account'
 import {
   KRONOFOGDEN_ROW_STATUS,
@@ -821,12 +822,15 @@ export async function syncSkattekonto(
     }),
   )
 
-  // Exact-twin proposals for the open rows (migration 20260823120000): the
-  // reconciliation page, the worklist and agents read them from the row
-  // instead of recomputing per request. Best-effort inside (never throws).
-  const proposals = await refreshSkattekontoProposals(ctx.supabase, ctx.companyId, account)
-  if (proposals.proposed > 0 || proposals.cleared > 0) {
-    log.info('proposals refreshed', { companyId: ctx.companyId, ...proposals })
+  // The open rows against the verifikat that may already book them: an exact
+  // one-to-one match is linked here, every other match is stored as a
+  // proposal (migration 20260823120000) that the reconciliation page, the
+  // worklist and agents read from the row instead of recomputing per request.
+  // Before the reconciliation summary below, so its counts are the ones left.
+  // Best-effort inside (never throws).
+  const { linked, ...proposals } = await refreshSkattekontoProposals(ctx.supabase, ctx.companyId, account)
+  if (linked.length > 0 || proposals.proposed > 0 || proposals.cleared > 0) {
+    log.info('proposals refreshed', { companyId: ctx.companyId, linked: linked.length, ...proposals })
   }
 
   // Cache balance snapshot.
@@ -916,6 +920,21 @@ export async function syncSkattekonto(
         forfallodatum: tx.forfallodatum,
         transaktionstext: tx.transaktionstext,
         beloppSkatteverket: tx.beloppSkatteverket,
+        userId: ctx.userId,
+        companyId: ctx.companyId,
+      },
+    })
+  }
+
+  // Last: a first sync can link a hundred rows, and the events above must not wait for them.
+  for (const link of linked) {
+    await ctx.emit({
+      type: 'reconciliation.matched',
+      payload: {
+        accountKey: SKATTEKONTO_ACCOUNT_KEY,
+        externalId: link.skattekonto_transaction_id,
+        journalEntryId: link.journal_entry_id,
+        method: 'rule',
         userId: ctx.userId,
         companyId: ctx.companyId,
       },

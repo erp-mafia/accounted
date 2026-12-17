@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Skattekonto: exact matches are linked by the sync (2026-12)
+
+- **Changed** (2026-12-17): the scheduled skattekonto sync, and one a person starts in the app, links a row to the posted verifikat that already books it when the two match one to one: same amount, at most three days apart, and no other row or verifikat either could belong to. No verifikat is created or changed. Everything else is still a proposal to confirm, and a sync started with an API key (\`POST /skattekonto/sync\`) only proposes. Each link sends \`reconciliation.matched\` with \`method\` \`rule\` (next to \`manual\` and \`proposal\`). \`DELETE .../reconciliation/accounts/skattekonto/links/{linkId}\` removes it, and the sync never puts a removed link back. When the verifikat is reversed, a link the sync made ends with it.
+
 ### Transactions: a supplier match that replaces a categorization checks the payment first (2026-12)
 
 - **Fix: \`storno_existing\` on \`POST /transactions/{id}/match-supplier-invoice\` reverses nothing when the payment cannot be booked** (2026-12-17). The transaction's own categorization was reversed before the payment was posted, so a payment refused after that left the transaction unbooked while the answer said nothing was saved. An archived or missing dimension, a company block that needs a person's review (\`409 BOOKING_REVIEW_REQUIRED\`), a locked payment day (\`PERIOD_LOCKED\`), an invoice carried as unpaid over a later year end (\`409 KONTANTMETOD_CARRIED_PAYMENT_BEFORE_CUTOFF\`) and own \`lines\` that do not credit the transaction's bank account (\`409 BANK_BOOKING_SETTLEMENT_CHANGED\`) are now refused before the storno.

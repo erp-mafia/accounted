@@ -2753,6 +2753,19 @@ describe('auditRowToEvent: skattekonto links and ignores (accounted#50)', () => 
     })
   })
 
+  it('a link the sync made by rule reads as automatic, a person\'s does not', () => {
+    const byRule = { ...linked, link_basis: 'rule_amount_date' }
+    expect(auditRowToEvent(skv(row, byRule), ctx)).toMatchObject({
+      category: 'beslut',
+      code: 'skattekonto.auto_linked',
+      event: 'Skattekontohändelse kopplad automatiskt till verifikat',
+      details: ['Belopp: \u221212\u00a0345,50 kr', 'Verifikat: A214'],
+    })
+    expect(auditRowToEvent(skv(row, { ...linked, link_basis: 'user_confirmed' }), ctx)?.code).toBe('skattekonto.linked')
+    // Also to a verifikat Bokför once created for the row: nobody booked it now.
+    expect(auditRowToEvent(skv(row, { ...byRule, journal_entry_id: 'entry-10' }), ctx)?.code).toBe('skattekonto.auto_linked')
+  })
+
   it('a link to the verifikat Bokför created for the row reads as booked', () => {
     const booked = { ...row, journal_entry_id: 'entry-10' }
     expect(auditRowToEvent(skv(row, booked), ctx)).toMatchObject({
@@ -2772,6 +2785,14 @@ describe('auditRowToEvent: skattekonto links and ignores (accounted#50)', () => 
     expect(auditRowToEvent(skv(gone, row), ctx)?.details).toEqual(['Belopp: \u221212\u00a0345,50 kr', 'Verifikat: borttaget'])
     // Without a lookup the report does not guess.
     expect(auditRowToEvent(skv(gone, row))?.details).toEqual(['Belopp: \u221212\u00a0345,50 kr', 'Verifikat: okänt'])
+  })
+
+  it('a link that ended with its verifikat is nobody\'s removal: only a removal is noted on the row', () => {
+    const at = '2026-03-20T08:00:00+00:00'
+    const ended = { category: 'beslut', code: 'skattekonto.link_ended', event: 'Skattekontohändelsens koppling upphörd med verifikationen', details: ['Belopp: \u221212\u00a0345,50 kr', 'Verifikat: A214'] }
+    expect(auditRowToEvent(skv({ ...linked, link_removed_at: null }, { ...row, link_removed_at: null }), ctx)).toMatchObject(ended)
+    expect(auditRowToEvent(skv({ ...linked, link_removed_at: at }, { ...row, link_removed_at: at }), ctx)).toMatchObject(ended)
+    expect(auditRowToEvent(skv({ ...linked, link_removed_at: null }, { ...row, link_removed_at: at }), ctx)?.code).toBe('skattekonto.unlinked')
   })
 
   it('a link moved from one verifikat to another names both', () => {

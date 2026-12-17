@@ -10,6 +10,7 @@
  * an empty list: the types remain valid descriptors of the schema.
  */
 import type { RotRutPayoutLeg } from '@/lib/bookkeeping/rot-rut-entries'
+import type { LinkBasis, LinkEvidence } from '@/lib/links/link-basis'
 
 /** Row shape for the `skattekonto_transactions` table (DB → app). */
 export interface StoredSkattekontoTransaction {
@@ -45,6 +46,14 @@ export interface StoredSkattekontoTransaction {
    */
   suggested_journal_entry_id?: string | null
   suggested_at?: string | null
+  /**
+   * Why journal_entry_id is set (lib/links/link-basis.ts): 'rule_amount_date'
+   * when the sync linked an exact match by itself. NULL when not recorded.
+   */
+  link_basis?: LinkBasis | null
+  link_evidence?: LinkEvidence | null
+  /** When a link was last removed from the row; the sync never links it by itself after that. */
+  link_removed_at?: string | null
 }
 
 /**

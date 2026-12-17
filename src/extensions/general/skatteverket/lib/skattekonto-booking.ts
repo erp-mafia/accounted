@@ -1873,7 +1873,7 @@ export async function bokforSkattekontoTransaction(
   // deletable by the user in /bookkeeping) is the safe leftover.
   const { data: claimed, error: claimError } = await supabase
     .from('skattekonto_transactions')
-    .update({ journal_entry_id: entry.id })
+    .update({ journal_entry_id: entry.id, ...linkBasisColumns('user_created') })
     .eq('id', tx.id)
     .eq('company_id', companyId)
     .is('journal_entry_id', null)
