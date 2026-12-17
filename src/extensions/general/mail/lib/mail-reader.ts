@@ -391,6 +391,12 @@ export async function downloadMessage(
   }
 }
 
+/** How long a Gmail watch lasts (users.watch: seven days). */
+export const GMAIL_WATCH_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000
+
+/** A push this soon after a watch began is the watch announcing itself, not new mail. */
+export const WATCH_START_ANNOUNCEMENT_MS = 60_000
+
 /**
  * Whether the cron may leave this mailbox to its announcements this run
  * (MailReaderRun.pushFallback): a live watch, a verified announcement within
@@ -408,6 +414,11 @@ export function leftToPush(
   if (!mailbox.watchExpiresAt || Date.parse(mailbox.watchExpiresAt) <= now) return false
   const pushAge = since(mailbox.lastPushAt)
   if (pushAge === null || pushAge > fallback.pushSeenWithinMs) return false
+  // Gmail announces a watch's own start at once, so a push that came within
+  // a minute of the watch beginning proves nothing about new mail arriving.
+  // A watch lasts GMAIL_WATCH_LIFETIME_MS, so it began that long before it ends.
+  const watchStartedAt = Date.parse(mailbox.watchExpiresAt) - GMAIL_WATCH_LIFETIME_MS
+  if (mailbox.lastPushAt && Date.parse(mailbox.lastPushAt) - watchStartedAt < WATCH_START_ANNOUNCEMENT_MS) return false
   if (mailbox.pushPendingAt) return false
   const readAge = since(mailbox.lastReadAt)
   return readAge !== null && readAge < fallback.intervalMs
