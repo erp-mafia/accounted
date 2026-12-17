@@ -8,8 +8,9 @@
 -- paid, part paid, or credited for a credit note, paired by the import or not.
 -- A draft the provider still calls a draft or has voided, one that is no longer
 -- the provider's invoice (number, dates, customer), and one with a deduction or
--- a payment here is left exactly as it is, one condition at a time. No
--- verifikat and no payment row is written, and no issued invoice keeps the
+-- a payment here is left exactly as it is, one condition at a time. A later
+-- job moves on an invoice the import left part paid when the provider reports
+-- more paid, and no other part-paid one. No verifikat and no payment row is written, and no issued invoice keeps the
 -- Autogiro number its draft took from the customer's mandate.
 BEGIN;
 DO $$
@@ -49,7 +50,7 @@ BEGIN
   -- from the provider today. mapped: found by the source map an earlier job
   -- left, else adopted on its number. expected: the status afterwards.
   CREATE TEMP TABLE fixture(label text PRIMARY KEY, source text, mapped boolean, overrides jsonb, settlement jsonb,
-    expected text, id uuid) ON COMMIT DROP;
+    expected text, id uuid, party_source text NOT NULL DEFAULT 'cust-1', party_org text NOT NULL DEFAULT '5560000013') ON COMMIT DROP;
   INSERT INTO fixture(label,source,mapped,overrides,settlement,expected) VALUES
     ('paid','6001',false,'{}','{"status":"paid","paid_amount":1250,"remaining_amount":0}','paid'),
     ('sent','6002',true,'{}','{"status":"sent","paid_amount":0,"remaining_amount":1250}','sent'),
@@ -59,6 +60,11 @@ BEGIN
     ('paired credit note','6006',true,credit,credit||'{"status":"credited","paid_amount":0}','credited'),
     ('nothing to pay','6007',true,'{"subtotal":0,"subtotal_sek":0,"vat_amount":0,"vat_amount_sek":0,"total":0,"total_sek":0,"remaining_amount":0}',
       '{"status":"paid","paid_amount":0,"remaining_amount":0,"subtotal":0,"subtotal_sek":0,"vat_amount":0,"vat_amount_sek":0,"total":0,"total_sek":0}','paid'),
+    ('part paid, then here','6008',true,'{}','{"status":"partially_paid","paid_amount":500,"remaining_amount":750}','partially_paid'),
+    ('part paid, no more since','6009',true,'{}','{"status":"partially_paid","paid_amount":500,"remaining_amount":750}','partially_paid'),
+    ('part paid, matched here','6010',true,'{}','{"status":"partially_paid","paid_amount":500,"remaining_amount":750}','partially_paid'),
+    ('part paid, as a first import leaves it','6011',true,'{}','{"status":"partially_paid","paid_amount":500,"remaining_amount":750}','partially_paid'),
+    ('part paid, from an open one','6012',true,'{}','{"status":"partially_paid","paid_amount":500,"remaining_amount":750}','partially_paid'),
     ('still a draft','6101',true,'{}','{"status":"draft","paid_amount":0,"remaining_amount":1250}','draft'),
     ('voided','6102',true,'{}','{"status":"cancelled","paid_amount":0,"remaining_amount":0}','draft'),
     ('no number','6103',true,'{"invoice_number":null}','{"status":"sent","paid_amount":0,"remaining_amount":1250}','draft'),
@@ -72,6 +78,13 @@ BEGIN
     ('payment row','6111',true,'{}','{"status":"paid","paid_amount":1250,"remaining_amount":0}','draft'),
     ('paid amount','6112',true,'{"paid_amount":100,"remaining_amount":1150}','{"status":"paid","paid_amount":1250,"remaining_amount":0}','draft'),
     ('already sent','6113',true,'{"status":"sent"}','{"status":"sent","paid_amount":0,"remaining_amount":1250}','sent');
+  -- Adopted on the number, so the stored customer is lent to the record: the
+  -- provider's own customer has another card here, or is another organization.
+  INSERT INTO fixture(label,source,mapped,overrides,settlement,expected,party_source,party_org) VALUES
+    ('adopted, another card','6114',false,jsonb_build_object('customer_id',other_customer),
+      '{"status":"paid","paid_amount":1250,"remaining_amount":0}','draft','cust-1','5560000013'),
+    ('adopted, another organization','6115',false,'{}','{"status":"paid","paid_amount":1250,"remaining_amount":0}',
+      'draft','cust-2','5560000021');
   FOR probe IN SELECT * FROM fixture ORDER BY source LOOP
     UPDATE fixture SET id=insert_provider_migration_row('invoices',stored||jsonb_build_object('invoice_number',probe.source)
       ||probe.overrides) WHERE label=probe.label;
@@ -100,14 +113,14 @@ BEGIN
   FOR probe IN SELECT * FROM fixture ORDER BY source LOOP
     PERFORM commit_provider_migration_records(j.id,worker,j.attempt,jsonb_build_array(jsonb_build_object(
       'id',(SELECT id FROM migration_job_chunks WHERE job_id=j.id AND source_id=probe.source),
-      'party_source_id','cust-1','party',jsonb_build_object('name','Kund AB','org_number','5560000013'),
+      'party_source_id',probe.party_source,'party',jsonb_build_object('name','Kund AB','org_number',probe.party_org),
       'row',base||probe.settlement||jsonb_build_object('invoice_number',probe.source),'items','[]'::jsonb,
       'link',jsonb_build_object('kind','customer','invoiceDate','2026-08-14','totalSek',1250))));
   END LOOP;
 
   SELECT string_agg(format('%s: %s %s',f.label,c.state,c.error_code),'; ') INTO wrong
-    FROM fixture f JOIN migration_job_chunks c ON c.job_id=j.id AND c.source_id=f.source
-    WHERE c.state<>'imported' OR c.target_id<>f.id OR (c.receipt->>'imported')::boolean;
+    FROM fixture f LEFT JOIN migration_job_chunks c ON c.job_id=j.id AND c.source_id=f.source
+    WHERE c.state IS DISTINCT FROM 'imported' OR c.target_id IS DISTINCT FROM f.id OR c.receipt->>'imported' IS DISTINCT FROM 'false';
   ASSERT wrong IS NULL,'a record did not take its stored invoice: '||wrong;
   ASSERT (SELECT count(*) FROM invoices WHERE company_id=company)=(SELECT count(*) FROM fixture),
     'the job inserted an invoice a second time';
@@ -120,8 +133,8 @@ BEGIN
   -- the pairing stay, and the Autogiro number is gone (ore_rounding is frozen
   -- when an invoice is issued, as on every other way to issue one).
   SELECT string_agg(f.label,', ') INTO wrong FROM fixture f JOIN invoices i ON i.id=f.id
-    WHERE f.source<'6100' AND (i.paid_amount<>(f.settlement->>'paid_amount')::numeric
-      OR i.remaining_amount<>(f.settlement->>'remaining_amount')::numeric OR i.paid_at IS NOT NULL
+    WHERE f.source<'6100' AND (i.paid_amount IS DISTINCT FROM (f.settlement->>'paid_amount')::numeric
+      OR i.remaining_amount IS DISTINCT FROM (f.settlement->>'remaining_amount')::numeric OR i.paid_at IS NOT NULL
       OR i.autogiro_payer_number IS NOT NULL OR i.journal_entry_id IS NOT NULL
       OR to_jsonb(i)-ARRAY['updated_at','status','paid_amount','remaining_amount','autogiro_payer_number','ore_rounding']
         <>(before->f.id::text)-ARRAY['status','paid_amount','remaining_amount','autogiro_payer_number','ore_rounding']);
@@ -135,6 +148,54 @@ BEGIN
   SELECT string_agg(f.label,', ') INTO wrong FROM fixture f JOIN migration_job_chunks c ON c.job_id=j.id AND c.source_id=f.source
     WHERE COALESCE((c.receipt->>'issuedAtProvider')::boolean,false)<>(f.source<'6100');
   ASSERT wrong IS NULL,'the receipt is wrong for: '||wrong;
+  -- One the provider says went out and that stayed a draft is named too: not
+  -- the one it still calls a draft, the one it voided, or the one sent here.
+  SELECT string_agg(f.label,', ') INTO wrong FROM fixture f JOIN migration_job_chunks c ON c.job_id=j.id AND c.source_id=f.source
+    WHERE COALESCE((c.receipt->>'draftKeptHere')::boolean,false)<>(f.source>'6100' AND f.source NOT IN ('6101','6102','6113'));
+  ASSERT wrong IS NULL,'a draft left here is not named in the receipt: '||wrong;
+
+  -- A later job, after the customer paid the rest at the provider. 6008 has a
+  -- payment here since, 6010 a bank row matched to it whose payment row is not
+  -- there yet, and 6201 was part paid here with no payment row. The receipts of
+  -- 6011 and 6012 read as the import's other two ways to write a part payment.
+  UPDATE invoices SET paid_amount=600,remaining_amount=650 WHERE id=(SELECT id FROM fixture WHERE source='6008');
+  INSERT INTO invoice_payments(user_id,company_id,invoice_id,payment_date,amount,currency)
+    SELECT u,company,id,'2026-10-01',100,'SEK' FROM fixture WHERE source='6008';
+  INSERT INTO transactions(user_id,company_id,date,description,amount,currency,invoice_id)
+    SELECT u,company,'2026-10-01','Inbetalning',100,'SEK',id FROM fixture WHERE source='6010';
+  UPDATE migration_job_chunks SET receipt=receipt-'issuedAtProvider'||CASE source_id
+    WHEN '6011' THEN '{"imported":true}'::jsonb ELSE '{"paymentStateFromProvider":true}'::jsonb END
+    WHERE job_id=j.id AND source_id IN ('6011','6012');
+  CREATE TEMP TABLE later(source text PRIMARY KEY, settlement jsonb, expected jsonb, id uuid) ON COMMIT DROP;
+  INSERT INTO later SELECT v.source,v.settlement,v.expected,f.id FROM (VALUES
+    ('6003','{"status":"paid","paid_amount":1250,"remaining_amount":0}'::jsonb,'["paid",1250,0,true]'::jsonb),
+    ('6008','{"status":"paid","paid_amount":1250,"remaining_amount":0}','["partially_paid",600,650,false]'),
+    ('6009','{"status":"partially_paid","paid_amount":500,"remaining_amount":750}','["partially_paid",500,750,false]'),
+    ('6010','{"status":"paid","paid_amount":1250,"remaining_amount":0}','["partially_paid",500,750,false]'),
+    ('6011','{"status":"paid","paid_amount":1250,"remaining_amount":0}','["paid",1250,0,true]'),
+    ('6012','{"status":"paid","paid_amount":1250,"remaining_amount":0}','["paid",1250,0,true]')
+  ) v(source,settlement,expected) JOIN fixture f USING(source);
+  INSERT INTO later VALUES('6201','{"status":"paid","paid_amount":1250,"remaining_amount":0}','["partially_paid",400,850,false]',
+    insert_provider_migration_row('invoices',stored||'{"invoice_number":"6201","status":"partially_paid","paid_amount":400,"remaining_amount":850}'));
+  SELECT count(*) INTO payments_before FROM invoice_payments WHERE company_id=company;
+  UPDATE migration_jobs SET state='completed',phase='completed',worker_id=NULL,lease_until=NULL WHERE id=j.id;
+  j:=create_provider_migration_job(company,u,consent,ARRAY['salesInvoices'],NULL);
+  j:=claim_provider_migration_job(worker,j.id);
+  SELECT jsonb_agg(jsonb_build_object('source_id',source,'payload','c','payload_hash','h')) INTO pages FROM later;
+  PERFORM save_provider_migration_page(j.id,worker,j.attempt,'salesInvoices',1,pages,NULL);
+  FOR probe IN SELECT * FROM later ORDER BY source LOOP
+    PERFORM commit_provider_migration_records(j.id,worker,j.attempt,jsonb_build_array(jsonb_build_object(
+      'id',(SELECT id FROM migration_job_chunks WHERE job_id=j.id AND source_id=probe.source),
+      'party_source_id','cust-1','party',jsonb_build_object('name','Kund AB','org_number','5560000013'),
+      'row',base||probe.settlement||jsonb_build_object('invoice_number',probe.source),'items','[]'::jsonb,
+      'link',jsonb_build_object('kind','customer','invoiceDate','2026-08-14','totalSek',1250))));
+  END LOOP;
+  SELECT string_agg(format('%s: %s %s',l.source,c.state,got.state),'; ' ORDER BY l.source) INTO wrong
+    FROM later l LEFT JOIN migration_job_chunks c ON c.job_id=j.id AND c.source_id=l.source JOIN invoices i ON i.id=l.id
+    CROSS JOIN LATERAL (SELECT jsonb_build_array(i.status,i.paid_amount,i.remaining_amount,
+      COALESCE((c.receipt->>'paymentStateFromProvider')::boolean,false)) AS state) got
+    WHERE c.state IS DISTINCT FROM 'imported' OR got.state IS DISTINCT FROM l.expected;
+  ASSERT wrong IS NULL,'the later job left a part-paid invoice wrong: '||wrong;
   ASSERT (SELECT count(*) FROM journal_entries WHERE company_id=company)=entries_before,'a verifikat was written';
   ASSERT (SELECT count(*) FROM invoice_payments WHERE company_id=company)=payments_before,'a payment row was written';
 END $$;

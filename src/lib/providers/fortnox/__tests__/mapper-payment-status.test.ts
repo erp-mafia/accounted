@@ -180,6 +180,12 @@ describe('Fortnox mapper: paid-status consistency', () => {
       expect(unflagged({ Total: 0, Balance: 0, TotalToPay: 0 }).status).toBe('draft')
     })
 
+    it('a payment date beside an open balance, or a rounding of the amount to pay, issues nothing', () => {
+      expect(unflagged({ Balance: 1000, TotalToPay: 1000, FinalPayDate: '2026-01-27' }).status).toBe('draft')
+      expect(unflagged({ Balance: 999.6, TotalToPay: 1000 }).status).toBe('draft')
+      expect(unflagged({ Balance: 999, TotalToPay: 1000 }).status).toBe('sent')
+    })
+
     it('a lower balance is a part payment only on an ordinary invoice in kronor that states the amount to pay', () => {
       expect(unflagged({ Balance: 700 }).status).toBe('draft')
       expect(unflagged({ HouseWork: true, TotalToPay: 700, Balance: 700 }).status).toBe('draft')

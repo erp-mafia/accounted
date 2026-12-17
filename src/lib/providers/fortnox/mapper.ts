@@ -130,21 +130,24 @@ function isCancelled(raw: Record<string, unknown>): boolean {
 
 /**
  * Whether a payment is registered on a Fortnox sales invoice, in full or in
- * part. `FinalPayDate` is the day it was paid in full, null until then, and is
- * on both the list and the detail form; the published schema has no
- * `FullyPaid`, which is kept for a payload that carries it. A part payment has
- * no date and shows only as a balance below the amount to pay (`TotalToPay`,
- * detail form). That is read on an ordinary invoice in kronor only: how
- * `Balance` relates to it on a rot or rut invoice or in another currency is
- * not documented, and a guess would issue a draft. A balance of exactly 0 says
- * nothing here (see documentState).
+ * part. `FinalPayDate` is on both the list and the detail form. The published
+ * schema says only that it is a date; the .NET SDK for the API
+ * (softwerkab/fortnox-csharp-api-sdk) documents it as the day the invoice became
+ * fully paid, there only when it is. It counts only beside a balance of 0. The
+ * schema has no `FullyPaid`, which is kept for a payload that carries it. A part
+ * payment has no date and shows only as a balance below the amount to pay
+ * (`TotalToPay`, detail form), by a krona or more so that a rounding is never
+ * taken for one. That is read on an ordinary invoice in kronor only: how
+ * `Balance` relates to it on a rot or rut invoice or in another currency is not
+ * documented, and a guess would issue a draft. A balance of exactly 0 says
+ * nothing on its own (see documentState).
  */
 function salesPaymentStated(raw: Record<string, unknown>): boolean {
-  if (raw['FullyPaid'] === true || nonEmptyString(raw['FinalPayDate']) !== undefined) return true;
-  if (raw['HouseWork'] === true || !isKronorCurrency(raw['Currency'] as string | undefined)) return false;
+  if (raw['FullyPaid'] === true) return true;
   const balance = Math.abs(readNumber(raw, ['Balance']) ?? 0);
-  const toPay = Math.abs(readNumber(raw, ['TotalToPay']) ?? 0);
-  return balance >= ORE_TOLERANCE && toPay - balance >= ORE_TOLERANCE;
+  if (balance < ORE_TOLERANCE) return nonEmptyString(raw['FinalPayDate']) !== undefined;
+  if (raw['HouseWork'] === true || !isKronorCurrency(raw['Currency'] as string | undefined)) return false;
+  return Math.abs(readNumber(raw, ['TotalToPay']) ?? 0) - balance >= 1;
 }
 
 /**

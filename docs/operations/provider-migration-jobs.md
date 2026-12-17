@@ -79,15 +79,22 @@ the status, `paid_amount`, `remaining_amount` and `paid_at` the import writes
 for a new row (migration 20261201193000), and its receipt says
 `paymentStateFromProvider`. No voucher is written or linked. Running the
 register import again therefore brings an invoice imported open, and paid at
-the provider since, in line with the provider.
+the provider since, in line with the provider. An invoice the import itself left
+part paid (a receipt says the import wrote it, and no payment row or bank row is
+tied to it) follows in the same way when the provider reports more paid
+(migration 20261217070914).
 
 A draft the company already holds stops being a draft the same way when the
 provider now says it went out: it takes the status and the same payment columns
 the import writes for a new row (sent, paid, part paid, or credited for a credit
 note), and its receipt says `issuedAtProvider` (migration 20261217070914). It has
 to be the provider's invoice still (the same number, dates, customer, total and
-currency) with no deduction and no payment recorded here; any other is left for
-a person, as is one the provider still calls a draft or has voided.
+currency) with no deduction and no payment recorded here. Any other is left a
+draft, and its receipt says `draftKeptHere`; the wizard does not show it, and
+the link phase still issues it when the books hold the verifikat that booked it.
+One the provider still calls a draft, or has voided, is left as it is. An
+invoice is matched on its number, so a draft stored without one (Bokio, Briox and
+WINT number an invoice when it is issued) is left as well.
 
 A foreign-currency invoice is converted at import with our own rate index, but
 the source booked its verifikat at its own rate (crm#1039). When the verifikat

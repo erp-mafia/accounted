@@ -10,7 +10,8 @@ import { getClient } from './setup'
  * it the status and the payment columns the import writes for a new row. One
  * the provider still calls a draft, one that is no longer the provider's
  * invoice (number, dates, customer), and one with a deduction or a payment here
- * stays a draft; nothing is booked and no payment row is made.
+ * stays a draft; nothing is booked and no payment row is made. An invoice the
+ * import left part paid follows the provider when more is paid there.
  */
 it('issues a stored draft the provider reports issued, and only that', async () => {
   const client = await getClient()
@@ -21,7 +22,9 @@ it('issues a stored draft the provider reports issued, and only that', async () 
     )
     await expect(client.query(sql)).resolves.toBeDefined()
   } finally {
-    await client.query('ROLLBACK')
-    client.release()
+    // A lost connection fails the rollback too: drop the client, and let the
+    // error that broke it be the one reported.
+    const rolledBack = await client.query('ROLLBACK').then(() => true, () => false)
+    client.release(!rolledBack)
   }
 })

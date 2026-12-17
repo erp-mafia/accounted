@@ -7,7 +7,7 @@ import { getClient } from './setup'
  * A sales invoice an earlier import stored while it was open, and that the
  * customer has paid at the provider since, takes the provider's settlement
  * when a later register job finds it again: commit_provider_migration_records
- * (current definition: 20261201193000) keeps the stored header and writes
+ * (current definition: 20261217070914) keeps the stored header and writes
  * only the payment state the import writes for a new row. One still open at
  * the provider, and one whose payment something here decided (a payment row,
  * a credit note, a deduction, a write-off, an autogiro debit), stays as it
