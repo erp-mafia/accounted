@@ -9855,7 +9855,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_create_transactions',
     keywords: ['banktransaktion', 'kontohändelse', 'kontoutdrag'],
     title: 'Create Bank Transactions',
-    description: 'Stage bank/cash-account transactions; each becomes a pending operation. For external rows (Airtable, CSV); max 10. A transaction models a cash-account movement: for cashless events (privat utlägg) use gnubok_create_voucher.',
+    description: 'Stage bank/cash-account transactions; each becomes a pending operation. For external rows (Airtable, CSV); max 10. Utlägg (paid privately): gnubok_create_expense_claim; other cashless events: gnubok_create_voucher.',
     outputSchema: {
       type: 'object',
       properties: {
@@ -10580,7 +10580,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_categorize_transaction',
     keywords: ['bokför', 'kontera', 'kategorisera', 'banktransaktion'],
     title: 'Categorize Bank Transaction',
-    description: 'Categorize a bank transaction. Stages the verifikat: cost line NET of moms, bank line gross (always the tx\'s cash account). Money out on income_* is a refund. document_id attaches its underlag in the same proposal. Cashless events (privat utlägg): gnubok_create_voucher.',
+    description: 'Categorize a bank transaction. Stages the verifikat: cost line NET of moms, bank line gross (always the tx\'s cash account). Money out on income_* is a refund. document_id attaches its underlag in the same proposal. Utlägg (no bank row): gnubok_create_expense_claim.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -29396,7 +29396,7 @@ export const tools: McpTool[] = [
     // old spelling stays accepted for agents that learned it.
     undeclaredArgs: [LEGACY_ACKNOWLEDGE_WARNINGS_ARG],
     title: 'Create Manual Voucher (Verifikation)',
-    description: 'Stage a manual verifikation with balanced lines: capitalization, accruals, FX, rättelser, IB. Omvänd moms: a line\'s vat_code. For a received handling pass inbox_item_id: the document becomes the verifikation (BFL 5 kap 6§); a filename in notes is not underlag. HIGH risk.',
+    description: 'Stage a balanced manual verifikat: capitalization, accruals, FX, rättelser, IB. Not utlägg: gnubok_create_expense_claim. Omvänd moms: a line\'s vat_code. Received handling: inbox_item_id makes it the verifikation (BFL 5 kap 6§); a filename in notes is not underlag. HIGH risk.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,

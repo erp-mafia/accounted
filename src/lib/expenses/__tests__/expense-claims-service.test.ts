@@ -57,6 +57,7 @@ vi.mock('@/lib/bookkeeping/receipt-voucher-series', async (importOriginal) => ({
 }))
 
 import { registerExpenseClaim, createPayoutBatch, deleteExpenseClaim } from '../expense-claims-service'
+import { CreateExpenseClaimSchema } from '@/lib/api/schemas'
 import { claimExpenseAccount, receiptCostSplit } from '../receipt-rows'
 import { readingRowsPerRate } from '@/lib/supplier-invoices/reading-rate-rows'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
@@ -563,6 +564,49 @@ describe('registerExpenseClaim', () => {
     // Displayed VAT: no 2641 line, so the claim carries zero deductible VAT.
     const insert = findCall('expense_claims', 'insert')
     expect(insert?.[0]).toMatchObject({ vat_sek: 0 })
+  })
+
+  it('books a privately paid asset on its 12xx account from custom lines, the person owed the gross', async () => {
+    // expense_account is class 4-8 even here and is not booked: the lines are.
+    const input = CreateExpenseClaimSchema.parse({
+      description: 'Dator',
+      expense_date: '2026-09-01',
+      amount: 50000,
+      expense_account: '5410',
+      claimant_name: 'Anna Svensson',
+      lines: [
+        { account_number: '1220', debit_amount: 40000 },
+        { account_number: '2641', debit_amount: 10000 },
+        { account_number: '2893', credit_amount: 50000 },
+      ],
+    })
+    expect(CreateExpenseClaimSchema.safeParse({ ...input, expense_account: '1220' }).success).toBe(false)
+    enqueue({ data: { entity_type: 'aktiebolag' } }) // companies entity_type
+    enqueue({ data: { id: 'claim-asset' } }) // insert
+    enqueue({ data: null }) // update
+
+    const result = await registerExpenseClaim(sb, COMPANY, USER, {
+      ...input,
+      employee_id: undefined,
+      document_id: undefined,
+      inbox_item_id: undefined,
+    })
+
+    expect(result.ok).toBe(true)
+    const posted = createJournalEntryMock.mock.calls[0][3].lines.map(
+      (l: { account_number: string; debit_amount: number; credit_amount: number }) => [l.account_number, l.debit_amount, l.credit_amount],
+    )
+    expect(posted).toEqual([
+      ['1220', 40000, 0],
+      ['2641', 10000, 0],
+      ['2893', 0, 50000],
+    ])
+    expect(findCall('expense_claims', 'insert')?.[0]).toMatchObject({
+      claimant_name: 'Anna Svensson',
+      amount_sek: 50000,
+      vat_sek: 10000,
+      liability_account: '2893',
+    })
   })
 
   it('crm#1377: a privately paid EU reverse-charge invoice posts its fiktiv moms in SEK, the person owed the net', async () => {
