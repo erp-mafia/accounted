@@ -51,6 +51,7 @@ import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
 import { sellerVatIsCost } from '@/lib/bookkeeping/vat-registration'
 import { supplierInvoiceStornoBusinessEvent } from '@/lib/bookkeeping/supplier-invoice-business-events'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { readOrphanOutcome } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { postingPort } from '@/lib/posting/port'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { readDuplicateNumberHolder } from '@/lib/supplier-invoices/duplicate-lookup'
@@ -1796,19 +1797,24 @@ export async function undoFailedRegistration(
       role: 'reversal',
     })
   } catch (err) {
-    // The verifikat is still live. Marking the invoice `reversed` now would
-    // hide a booked registration behind a retired invoice, so the invoice
-    // stays as it is and points at its verifikat for whoever reconciles it.
-    log.error('storno of the registration entry failed, manual reconciliation required', err as Error, {
-      invoiceId,
-      journalEntryId: entryId,
-    })
-    await supabase
-      .from('supplier_invoices')
-      .update({ registration_journal_entry_id: entryId })
-      .eq('id', invoiceId)
-      .eq('company_id', companyId)
-    return 'standing'
+    // The storno can land and its answer be lost: then the verifikat is
+    // reversed, and the invoice is retired below as after any storno.
+    if ((await readOrphanOutcome(supabase, companyId, entryId)) === 'stands') {
+      // The verifikat is still live. Marking the invoice `reversed` now would
+      // hide a booked registration behind a retired invoice, so the invoice
+      // stays as it is and points at its verifikat for whoever reconciles it.
+      log.error('storno of the registration entry failed, manual reconciliation required', err as Error, {
+        invoiceId,
+        journalEntryId: entryId,
+      })
+      await supabase
+        .from('supplier_invoices')
+        .update({ registration_journal_entry_id: entryId })
+        .eq('id', invoiceId)
+        .eq('company_id', companyId)
+      return 'standing'
+    }
+    log.warn('storno of the registration entry landed although it threw', { invoiceId, journalEntryId: entryId })
   }
   const { error } = await supabase
     .from('supplier_invoices')

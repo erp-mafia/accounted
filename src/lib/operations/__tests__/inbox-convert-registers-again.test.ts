@@ -255,6 +255,22 @@ describe('a registration whose booking step threw', () => {
     expect(itemUpdates()).toEqual([{ created_supplier_invoice_id: 'si-new' }])
   })
 
+  it('with a storno that landed although it threw: the invoice is retired as after any storno', async () => {
+    bookingThrows({ data: { id: 'je-posted' } })
+    storno.mockRejectedValue(new Error('the answer was lost'))
+    db.setTable('journal_entries', (chain) =>
+      has(chain, 'eq', 'id', 'je-posted')
+        ? { data: { status: 'reversed' } }
+        : has(chain, 'eq', 'source_type', 'supplier_invoice_registered')
+          ? { data: { id: 'je-posted' } }
+          : { data: [{ id: 'je-cn', status: 'posted' }] },
+    )
+    expect(await convert()).toMatchObject({ ok: false, code: 'SI_CREATE_FAILED' })
+    expect(db.payloads('supplier_invoices', 'update')).toContainEqual(expect.objectContaining({ status: 'reversed' }))
+    expect(db.payloads('supplier_invoices', 'update')).not.toContainEqual({ registration_journal_entry_id: 'je-posted' })
+    expect(itemUpdates()).toEqual([{ created_supplier_invoice_id: 'si-new' }, { created_supplier_invoice_id: 'si-credited' }])
+  })
+
   it('with a storno the invoice could not be marked after: the item is kept, so it is not registered beside it', async () => {
     bookingThrows({ data: { id: 'je-posted' } })
     db.setTable('supplier_invoices', (chain) =>
