@@ -30,11 +30,12 @@ beforeEach(() => {
 })
 
 describe('generateMonthlyBreakdown', () => {
-  it('returns empty months when no fiscal period found', async () => {
+  it('refuses a period the company does not have, instead of an empty chart', async () => {
     supabase.from.mockImplementation(() => chain({ data: null, error: null }))
 
-    const result = await generateMonthlyBreakdown(supabase as never, 'company-1', 'period-1')
-    expect(result.months).toEqual([])
+    await expect(generateMonthlyBreakdown(supabase as never, 'company-1', 'period-1')).rejects.toMatchObject({
+      code: 'PERIOD_NOT_FOUND',
+    })
   })
 
   // A failed read used to come back as { months: [] }: an empty chart that

@@ -169,6 +169,20 @@ describe('report period resolved from a date when period_id is absent (#2185)', 
     })
   })
 
+  // Each of these used to say the period, or the year, does not exist. The
+  // last one went on and reported a year nobody asked for.
+  const READ_FAILED = { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+  it.each([
+    ['by id', { period_id: 'fp-1' }, [READ_FAILED]],
+    ['by a date', { from_date: '2023-06-30' }, [READ_FAILED, { data: [], error: null }]],
+    ['by default', {}, [READ_FAILED, { data: { id: 'fp-coming' }, error: null }, { data: PERIOD_ROW, error: null }]],
+  ])('income statement: a failed read of the period %s is an error, never an answer', async (_how, args, reads) => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    for (const read of reads) enqueue(read)
+    await expect(incomeStatement.execute(args, 'company-1', 'user-1', supabase as never)).rejects.toMatchObject({ code: '57014' })
+    expect(mockIncomeStatement).not.toHaveBeenCalled()
+  })
+
   it('income statement: a date no period covers names the span the company has', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: null, error: null }) // no containing period

@@ -13,6 +13,7 @@ import type { IncomeStatementSection } from '@/types'
 import { parseDimensionSelectionParams, dimensionFilterDisclosure, dimensionFilterFileSuffix } from '@/lib/reports/dimension-filter'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { fileResponse } from '@/lib/api/file-response'
+import { readReportPeriod } from '@/lib/reports/report-period'
 
 interface FlatRow {
   section: string
@@ -61,23 +62,14 @@ export const GET = withRouteContext('report.income_statement.xlsx', async (reque
     return NextResponse.json({ error: 'period_id is required' }, { status: 400 })
   }
 
-  const [{ data: period }, { data: companyRow }] = await Promise.all([
-    supabase
-      .from('fiscal_periods')
-      .select('period_start, period_end')
-      .eq('id', periodId)
-      .eq('company_id', companyId)
-      .single(),
+  const [period, { data: companyRow }] = await Promise.all([
+    readReportPeriod(supabase, companyId, periodId),
     supabase
       .from('company_settings')
       .select('company_name')
       .eq('company_id', companyId)
       .single(),
   ])
-
-  if (!period) {
-    return NextResponse.json({ error: 'Räkenskapsperioden kunde inte läsas.' }, { status: 400 })
-  }
 
   const parsedRange = parseReportDateRange(searchParams, period)
   if (!parsedRange.ok) {

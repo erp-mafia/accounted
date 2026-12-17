@@ -1,7 +1,7 @@
 /**
  * A period read by id comes back with a row, with no such period for this
- * company, or failed. The builders threw one plain Error for the last two:
- * a 500 at most doors. Here each builder's real code runs against a company
+ * company, or failed. Some builders threw one plain Error for the last two, a
+ * 500 at most doors; others answered both with an empty report. Here each builder's real code runs against a company
  * that does not have the period, and against a read that timed out.
  */
 import { describe, expect, it, vi } from 'vitest'
@@ -24,18 +24,25 @@ import { computeEfDeclarationPreview } from '@/lib/bokslut/enskild-firma/ef-decl
 import { planResultAppropriation } from '@/lib/core/bookkeeping/result-appropriation-service'
 import { executeYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
 import { generateBalansrapport } from '@/lib/reports/balansrapport'
+import { generateBalanceSheet } from '@/lib/reports/balance-sheet'
 import { validateBalanceContinuity } from '@/lib/reports/continuity-check'
 import { generateDimensionCross } from '@/lib/reports/dimension-cross'
 import { generateDimensionPnl } from '@/lib/reports/dimension-pnl'
 import { generateFullArchive } from '@/lib/reports/full-archive-export'
+import { generateGeneralLedger, generateGeneralLedgerAccountPage, generateGeneralLedgerOverview } from '@/lib/reports/general-ledger'
+import { generateIncomeStatement } from '@/lib/reports/income-statement'
 import { generateINK2Declaration } from '@/lib/reports/ink2/ink2-engine'
 import { generateInk3Underlag } from '@/lib/reports/ink3/ink3-engine'
+import { generateJournalRegister, generateJournalRegisterPage } from '@/lib/reports/journal-register'
 import { generateKassaflodesanalysWithStatement } from '@/lib/reports/kassaflodesanalys'
+import { generateMonthlyBreakdown } from '@/lib/reports/monthly-breakdown'
 import { generateNEDeclaration } from '@/lib/reports/ne-bilaga/ne-engine'
 import { generateResultatrapport } from '@/lib/reports/resultatrapport'
 import { generateResultatrapportMonths } from '@/lib/reports/resultatrapport-months'
 import { generateSIEExport } from '@/lib/reports/sie-export'
 import { reconcileStatements } from '@/lib/reports/statement-reconciliation'
+import { generateTrialBalance } from '@/lib/reports/trial-balance'
+import { closePeriod, lockPeriod, reopenExternallyClosedPeriod, unlockPeriod } from '@/lib/core/bookkeeping/period-service'
 import { fiscalPeriodOrNull, requireFiscalPeriod } from '../fiscal-period-row'
 
 const NO_ROW = { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned', details: 'The result contains 0 rows' }
@@ -48,7 +55,7 @@ function companyWithout(periodError: { code: string; message: string }, entityTy
     company_settings: { data: settings },
     companies: { data: settings },
     fiscal_periods: (calls) =>
-      calls.some((call) => call.method === 'single') ? { data: null, error: periodError } : { data: [] },
+      calls.some((call) => call.method === 'eq' && call.args[0] === 'id') ? { data: null, error: periodError } : { data: [] },
   })
   return supabase as unknown as SupabaseClient
 }
@@ -61,6 +68,15 @@ const BUILDERS: [string, string, (db: SupabaseClient) => Promise<unknown>][] = [
   ['NE-bilaga', 'enskild_firma', (db) => generateNEDeclaration(db, C, P)],
   ['INK3', 'ideell_forening', (db) => generateInk3Underlag(db, C, P)],
   ['kassaflödesanalys', 'aktiebolag', (db) => generateKassaflodesanalysWithStatement(db, C, P)],
+  ['trial balance', 'aktiebolag', (db) => generateTrialBalance(db, C, P, { closingEntry: 'include' })],
+  ['income statement', 'aktiebolag', (db) => generateIncomeStatement(db, C, P)],
+  ['balance sheet', 'aktiebolag', (db) => generateBalanceSheet(db, C, P)],
+  ['general ledger', 'aktiebolag', (db) => generateGeneralLedger(db, C, P)],
+  ['general ledger overview', 'aktiebolag', (db) => generateGeneralLedgerOverview(db, C, P)],
+  ['general ledger account page', 'aktiebolag', (db) => generateGeneralLedgerAccountPage(db, C, P, '1930')],
+  ['journal register', 'aktiebolag', (db) => generateJournalRegister(db, C, P)],
+  ['journal register page', 'aktiebolag', (db) => generateJournalRegisterPage(db, C, P)],
+  ['monthly breakdown', 'aktiebolag', (db) => generateMonthlyBreakdown(db, C, P)],
   ['resultatrapport', 'aktiebolag', (db) => generateResultatrapport(db, C, P)],
   ['resultatrapport per month', 'aktiebolag', (db) => generateResultatrapportMonths(db, C, P)],
   ['balansrapport', 'aktiebolag', (db) => generateBalansrapport(db, C, P)],
@@ -80,6 +96,10 @@ const BUILDERS: [string, string, (db: SupabaseClient) => Promise<unknown>][] = [
   ['NE preview', 'enskild_firma', (db) => computeEfDeclarationPreview(db, C, P)],
   ['omföring of the prior result', 'aktiebolag', (db) => planResultAppropriation(db, C, P)],
   ['year-end close', 'aktiebolag', (db) => executeYearEndClosing(db, C, 'user-1', P)],
+  ['lock', 'aktiebolag', (db) => lockPeriod(db, C, 'user-1', P)],
+  ['unlock', 'aktiebolag', (db) => unlockPeriod(db, C, 'user-1', P)],
+  ['close', 'aktiebolag', (db) => closePeriod(db, C, 'user-1', P)],
+  ['reopen', 'aktiebolag', (db) => reopenExternallyClosedPeriod(db, C, 'user-1', P)],
 ]
 
 const thrownBy = (run: Promise<unknown>) => run.then(() => null, (err: unknown) => err)
