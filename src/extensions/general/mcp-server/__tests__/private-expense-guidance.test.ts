@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { tools } from '../server'
 import { bookkeepSkill } from '@/lib/agent-skills/workflows/bookkeep'
 import { ALL_SCOPES } from '@/lib/auth/api-keys'
+import { expenseClaimReverseChargeLines } from '@/lib/expenses/expense-claim-vat'
 
 /**
  * A business cost somebody paid privately (utlägg) is registered with
@@ -40,6 +41,26 @@ describe('guidance for a purchase somebody paid privately', () => {
       .filter((line) => speaksOfPrivateExpense(line) && line.includes(VOUCHER) && !line.includes(CLAIM))
     expect(misleading).toEqual([])
     expect(bookkeepSkill.body).toContain(CLAIM)
+  })
+
+  it('says where a privately paid asset goes: expense_account takes no 12xx, lines do', () => {
+    expect(bookkeepSkill.body).toMatch(/12xx\) goes in the tool's `lines`/)
+    expect(descriptionOf(CLAIM)).toMatch(/Assets \(12xx\) go in lines/)
+  })
+
+  it('names the basis accounts that carry a 12 or 6 % reverse charge on a claim, in the box of the seller', () => {
+    const rule = bookkeepSkill.body.split('\n').find((line) => line.includes('`reverse_charge`') && line.includes(CLAIM))!
+    const basis = [
+      ['eu_services', '4536', 0.12],
+      ['eu_services', '4537', 0.06],
+      ['non_eu_services', '4532', 0.12],
+      ['non_eu_services', '4533', 0.06],
+    ] as const
+    for (const [kind, account, rate] of basis) {
+      expect(rule).toContain(account)
+      const lines = expenseClaimReverseChargeLines(1000, kind, account, null)
+      expect(lines?.map((l) => l.debit_amount + l.credit_amount)).toEqual([1000 * rate, 1000 * rate])
+    }
   })
 
   it('a search for a private purchase answers the claim tool first', async () => {
