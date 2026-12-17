@@ -103,6 +103,8 @@ export const ACCOUNT_ROLES = [
    * account's balance until the deferral ends and the amount is charged back.
    */
   'tax_payment_deferral',
+  /** Net pay owed to employees and not paid out yet. */
+  'salary_liability',
 ] as const
 
 export type AccountRole = (typeof ACCOUNT_ROLES)[number]

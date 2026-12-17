@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
-import { BuildingLibraryIcon, PlusIcon } from '@/components/icons'
+import { ArrowPathIcon, BuildingLibraryIcon, PlusIcon } from '@/components/icons'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { Button } from '@/components/ui/button'
@@ -27,6 +27,10 @@ import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { parsePaymentSigningReturn, stripPaymentSigningReturn, type PaymentSigningReturn } from '@/lib/payments/orders/return-url'
+import { paymentOrderEntry, PAYMENT_ORDER_ENTRY_PARAM } from './payment-order-entry'
+import { NorthmillTransferSettlementDialog } from './NorthmillTransferSettlementDialog'
+import { NorthmillSyncDialog } from './NorthmillSyncDialog'
+import { PaymentOrderDetailsDialog } from './PaymentOrderDetailsDialog'
 import { ApprovePaymentOrdersDialog } from './ApprovePaymentOrdersDialog'
 import { ResolvePaymentOrderDialog } from './ResolvePaymentOrderDialog'
 import { SignPaymentOrdersDialog } from './SignPaymentOrdersDialog'
@@ -60,6 +64,12 @@ import {
   unapprovePaymentOrders,
   ownerMustSignFor,
   signerKnownFor,
+  paymentOrderProviderAvailable,
+  northmillFailureCode,
+  northmillLoginNeeded,
+  northmillSignsAlone,
+  paymentOrderDay,
+  pollSigning,
   type CompanyVerification,
   type PaymentOrder,
   type PaymentsAvailability,
@@ -96,6 +106,14 @@ export function PaymentOrdersPage() {
   // Its own dialog: it opens while the cancel dialog is still closing.
   const { dialogProps: releaseDialogProps, confirm: confirmRelease } = useDestructiveConfirm()
 
+  const [settlingTransfer, setSettlingTransfer] = useState<string | null>(null)
+  const tNative = useTranslations('northmill_signing')
+  const [syncing, setSyncing] = useState(false)
+  /** The payment whose details are open, by id so a reload shows it as it is now. */
+  const [detailsId, setDetailsId] = useState<string | null>(null)
+  /** A payment made at the bank, confirmed here, being cancelled there. */
+  const [cancellingAtBank, setCancellingAtBank] = useState<string | null>(null)
+  const [northmillEnabled, setNorthmillEnabled] = useState(false)
   const [availability, setAvailability] = useState<PaymentsAvailability | null>(null)
   /**
    * The last availability read failed. Kept apart from a real "not
@@ -142,7 +160,9 @@ export function PaymentOrdersPage() {
   )
 
   const load = useCallback(async () => {
-    const [avail, list, links] = await Promise.allSettled([fetchPaymentsAvailability(), listPaymentOrders(), listOpenSigningLinks()])
+    const [avail, list, links, native] = await Promise.allSettled([fetchPaymentsAvailability(), listPaymentOrders(), listOpenSigningLinks(),
+      fetch('/api/payments/northmill/session', { cache: 'no-store' }).then(r => r.ok ? r.json() : { enabled: false })])
+    if (native.status === 'fulfilled') setNorthmillEnabled(native.value.enabled === true)
     const availabilityValue = avail.status === 'fulfilled' ? avail.value : null
     if (availabilityValue) setAvailability(availabilityValue)
     else setAvailability((current) => current ?? { available: false, reason: null, provider: null, accounts: [], signer_known: false })
@@ -213,6 +233,7 @@ export function PaymentOrdersPage() {
   // parameters. The URL carries a flag, never the outcome; the poll tells the truth.
   const searchParams = useSearchParams()
   const returnHandled = useRef(false)
+  const entryHandled = useRef<string | null>(null)
   useEffect(() => {
     if (returnHandled.current || orders === null || availability === null) return
     const parsed = parsePaymentSigningReturn(searchParams)
@@ -226,6 +247,26 @@ export function PaymentOrdersPage() {
     window.history.replaceState(window.history.state, '', stripPaymentSigningReturn(window.location.href))
   }, [orders, availability, searchParams])
 
+  // An invoice names its existing order. Awaiting BankID is polled, never recreated.
+  useEffect(() => {
+    const id = searchParams.get(PAYMENT_ORDER_ENTRY_PARAM)
+    if (!id || entryHandled.current === id || returnHandled.current || parsePaymentSigningReturn(searchParams) ||
+        orders === null || availability === null || !canWrite) return
+    entryHandled.current = id
+    const entry = paymentOrderEntry(id, orders, availability, northmillEnabled)
+    if (entry?.kind === 'approve') setApproving(entry.orders)
+    else if (entry?.kind === 'resolve') setResolving(entry.order)
+    else if (entry) {
+      if (entry.kind === 'follow') setResume({ batchId: entry.batchId, result: 'ok', code: null })
+      if (entry.kind === 'restart') setSignAgainBatch(entry.batchId)
+      if (entry.kind === 'second') setSecondSignatureBatch(entry.batchId)
+      setSigning(entry.orders)
+    }
+    const url = new URL(window.location.href)
+    url.searchParams.delete(PAYMENT_ORDER_ENTRY_PARAM)
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+  }, [orders, availability, northmillEnabled, canWrite, searchParams])
+
   // No explicit clear: an order that signing, approval or a resolve moves out
   // of "Att signera" leaves the selection when the reload lands.
   const refresh = useCallback(() => {
@@ -234,7 +275,34 @@ export function PaymentOrdersPage() {
     })
   }, [load])
 
-  const available = availability?.available ?? false
+  // A Northmill signing whose dialog was closed is still followed, so a payment signed on the phone
+  // moves on by itself. A login that is gone ends it: Synka reads the payment then.
+  const unfollowed = [...new Set((orders ?? []).filter(o => o.provider === 'northmill' && o.status === 'awaiting_signature' && o.batch_id).map(o => o.batch_id as string))].sort().join(',')
+  const dialogOpen = signing !== null || syncing
+  useEffect(() => {
+    if (!unfollowed || dialogOpen || !canWrite) return
+    const failures = new Map(unfollowed.split(',').map(id => [id, 0]))
+    let stopped = false, tries = 0, timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      let changed = false
+      for (const [id, failed] of [...failures]) {
+        try {
+          const view = await pollSigning({ batchId: id, personalNumber: null })
+          if (view.status !== 'awaiting_signature' && !view.follow_up) { failures.delete(id); changed = true }
+        } catch {
+          // The login may be gone for good: three tries, then Synka is the way.
+          if (failed >= 2) failures.delete(id); else failures.set(id, failed + 1)
+        }
+        if (stopped) return
+      }
+      if (changed) refresh()
+      if (failures.size > 0 && ++tries < 120) timer = setTimeout(poll, 5000)
+    }
+    timer = setTimeout(poll, 3000)
+    return () => { stopped = true; clearTimeout(timer) }
+  }, [unfollowed, dialogOpen, canWrite, refresh])
+
+  const available = (availability?.available ?? false) || northmillEnabled
   const linkByOrder = useMemo(() => openLinksByOrder(openLinks), [openLinks])
   const bySection = useMemo(() => {
     const groups = new Map<PaymentOrderSection, PaymentOrder[]>()
@@ -248,14 +316,14 @@ export function PaymentOrdersPage() {
   const toSign = useMemo(() => bySection.get('to_sign') ?? [], [bySection])
   // The selection holds only orders still waiting to be signed: a reload that
   // moves one on (signed elsewhere, refused) drops it from the bar.
-  const toSignIds = useMemo(() => (available && canWrite ? toSign.map((o) => o.id) : []), [toSign, available, canWrite])
+  const toSignIds = useMemo(() => (canWrite ? toSign.filter(o => !northmillSignsAlone(o) && paymentOrderProviderAvailable(o, availability, northmillEnabled)).map(o => o.id) : []), [toSign, availability, northmillEnabled, canWrite])
   const selection = useBulkSelection(toSignIds)
   const selected = selection.selectedIds
   const selectedOrders = toSign.filter((o) => selected.has(o.id))
   // One signing = one account and one currency (the server refuses a mix):
   // the first selected order decides which others may join.
   const anchor = selectedOrders[0] ?? null
-  const selectable = (o: PaymentOrder) => !anchor || (o.cash_account_id === anchor.cash_account_id && o.currency === anchor.currency)
+  const selectable = (o: PaymentOrder) => !northmillSignsAlone(o) && paymentOrderProviderAvailable(o, availability, northmillEnabled) && (!anchor || ((o.provider === 'northmill') === (anchor.provider === 'northmill') && o.cash_account_id === anchor.cash_account_id && o.currency === anchor.currency))
   const selectableToSign = toSign.filter(selectable)
   const allSelected = selectableToSign.length > 0 && selectableToSign.every((o) => selected.has(o.id))
 
@@ -312,7 +380,7 @@ export function PaymentOrdersPage() {
 
   async function cancel(order: PaymentOrder) {
     const atBank = order.status !== 'draft' && order.status !== 'approved'
-    let releasable = false
+    let releasable = false, loginNeeded = false, bankLogin = false
     const label = orderInvoiceLabel(order)
     // Signed, the bank confirming it: a cancel is a recall the bank may want a login for, said as such.
     const confirming = order.bank_confirming === true
@@ -329,6 +397,11 @@ export function PaymentOrdersPage() {
         variant: 'warning',
       },
       async () => {
+        // Made at the bank: cancelled in the person's own bank login, which the dialog opens.
+        if (order.made_at_bank) {
+          bankLogin = true
+          return
+        }
         try {
           const result = await cancelPaymentOrder(order.id)
           // A payment the bank rejected when it was read after the cancel is closed too (crm#1699).
@@ -341,15 +414,28 @@ export function PaymentOrdersPage() {
             releasable = true
             return
           }
+          if (order.provider === 'northmill' && northmillLoginNeeded(northmillFailureCode(error))) {
+            loginNeeded = true
+            return
+          }
           fail(t('action_failed_title'), error)
           throw error
         }
       },
     )
+    if (bankLogin) {
+      setCancellingAtBank(order.id)
+      return
+    }
     // A refused cancel may still have moved the order (an error event, a
     // status the bank reported): reload either way once the dialog closed.
     refresh()
     if (releasable) await releaseUnsigned(order)
+    // Northmill cancels in the user's own bank login: open it, then the cancel can be asked for again.
+    if (loginNeeded) {
+      toast({ title: tNative('cancel_login_title'), description: tNative('cancel_login') })
+      setSigning([order])
+    }
   }
 
   // Släpp betalningen: the bank refused to cancel a payment nobody signed.
@@ -385,6 +471,7 @@ export function PaymentOrdersPage() {
 
   const loading = orders === null || availability === null
   const hasOrders = (orders?.length ?? 0) > 0
+  const detailsOrder = orders?.find((o) => o.id === detailsId) ?? null
 
   // One line under the header: where the verification stands and the one
   // thing to do about it. Quiet while valid; the attention tone otherwise.
@@ -422,16 +509,20 @@ export function PaymentOrdersPage() {
       title={t('title')}
       help={<HelpPopover>{t('help_body')}</HelpPopover>}
       action={
-        available && canWrite ? (
+        canWrite && (northmillEnabled || availability?.available) ? (
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="toolbar" variant="outline" onClick={() => setEnteringPayment(true)}>
-              <PlusIcon className="h-4 w-4" />
-              {t('new_manual_payment')}
-            </Button>
-            <Button size="toolbar" variant="outline" onClick={() => setPayingSkattekonto(true)}>
-              <PlusIcon className="h-4 w-4" />
-              {t('new_skattekonto_payment')}
-            </Button>
+            {northmillEnabled && <Button data-topbar-keep size="toolbar" variant="outline" onClick={() => setSyncing(true)}><ArrowPathIcon className="h-4 w-4" />{tNative('sync_short')}</Button>}
+            {northmillEnabled && <Button asChild size="toolbar"><Link href="/northmill-transfers"><PlusIcon className="h-4 w-4" />{tNative('new_transfer')}</Link></Button>}
+            {availability?.available && availability.provider !== 'northmill' && <>
+              <Button size="toolbar" variant="outline" onClick={() => setEnteringPayment(true)}>
+                <PlusIcon className="h-4 w-4" />
+                {t('new_manual_payment')}
+              </Button>
+              <Button size="toolbar" variant="outline" onClick={() => setPayingSkattekonto(true)}>
+                <PlusIcon className="h-4 w-4" />
+                {t('new_skattekonto_payment')}
+              </Button>
+            </>}
           </div>
         ) : undefined
       }
@@ -489,7 +580,8 @@ export function PaymentOrdersPage() {
         countLabel={t('selected_count', { count: selectedOrders.length })}
         clearLabel={t('clear_selection')}
       >
-        <RequestSigningLinkButton onClick={() => setRequesting(selectedOrders)} />
+        {/* Northmill is signed in the person's own bank login, never through a link. */}
+        {anchor?.provider !== 'northmill' && <RequestSigningLinkButton onClick={() => setRequesting(selectedOrders)} />}
         <Button onClick={() => setSigning(selectedOrders)}>
           {t('sign_selected', { count: selectedOrders.length })}
         </Button>
@@ -534,6 +626,8 @@ export function PaymentOrdersPage() {
           const rows = bySection.get(section) ?? []
           if (rows.length === 0) return null
           const isToSign = section === 'to_sign'
+          // A payment signed on its own has nothing to be picked with.
+          const pickColumn = isToSign && rows.some((o) => !northmillSignsAlone(o))
           const isToApprove = section === 'to_approve'
           // Every row under "Att godkänna" is a draft whose status is the
           // section heading itself: no status column there (convention 5).
@@ -567,7 +661,7 @@ export function PaymentOrdersPage() {
                   </button>
                 )}
               </div>
-              {isToSign && anchor && toSign.some((o) => !selectable(o)) && <AttnLine>{t('mixed_accounts_hint')}</AttnLine>}
+              {isToSign && anchor && toSign.some((o) => !northmillSignsAlone(o) && !selectable(o)) && <AttnLine>{t('mixed_accounts_hint')}</AttnLine>}
               {/* What Väntar på andra firmatecknare asks for, for whoever closed the signing before reading it. */}
               {section === 'in_progress' && rows.some((o) => o.sign_second) && (
                 <p className="text-xs text-muted-foreground">{t('second_signer_hint', { count: rows.filter((o) => o.sign_second).length })}</p>
@@ -580,7 +674,7 @@ export function PaymentOrdersPage() {
                 <table className="w-full border-collapse text-[13px]">
                   <thead>
                     <tr>
-                      {isToSign && <th className={cn(TH_CLASS, 'w-10')} aria-hidden="true"></th>}
+                      {pickColumn && <th className={cn(TH_CLASS, 'w-10')} aria-hidden="true"></th>}
                       <th className={cn(TH_CLASS, 'w-full')}>{t('th_invoice')}</th>
                       <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('th_payee')}</th>
                       <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('th_date')}</th>
@@ -599,6 +693,7 @@ export function PaymentOrdersPage() {
                       const invoiceDue = dueDate ? t('invoice_due', { date: formatDate(dueDate) }) : null
                       const silentSince = bankSilentSince(order)
                       const checked = selected.has(order.id)
+                      const day = paymentOrderDay(order)
                       const canPick = isToSign && canWrite && available && selectable(order)
                       // The payee warning, the status and the row's actions are
                       // written once: on a phone (below sm) their columns hide
@@ -655,12 +750,21 @@ export function PaymentOrdersPage() {
                       )
                       const actions = canWrite && (
                         <>
-                          {order.status === 'draft' && available && (
+                          {order.provider === 'northmill' && order.status === 'submitted' && !order.made_at_bank && northmillEnabled && (
+                            <button type="button" className={QUIET_LINK_CLASS} onClick={() => setSigning([order])}>{tNative('reconnect')}</button>
+                          )}
+                          {order.provider === 'northmill' && order.status === 'awaiting_signature' && order.batch_id && northmillEnabled && (
+                            <button type="button" className={QUIET_LINK_CLASS} onClick={() => { setSignAgainBatch(order.batch_id); setSigning((orders ?? []).filter((o) => o.batch_id === order.batch_id && o.status === 'awaiting_signature')) }}>{tNative('follow_signing')}</button>
+                          )}
+                          {order.provider === 'northmill' && order.transfer_snapshot?.kind === 'internal' && ['accepted', 'executed'].includes(order.status) && !order.matched_credit_transaction_id && (
+                            <button type="button" className={QUIET_LINK_CLASS} onClick={() => setSettlingTransfer(order.id)}>{tNative('settle')}</button>
+                          )}
+                          {order.status === 'draft' && (order.provider === 'northmill' || paymentOrderProviderAvailable(order, availability, northmillEnabled)) && (
                             <button type="button" className={QUIET_LINK_CLASS} onClick={() => setApproving([order])} disabled={busyId !== null}>
                               {t('approve_one')}
                             </button>
                           )}
-                          {order.status === 'approved' && available && (
+                          {order.status === 'approved' && paymentOrderProviderAvailable(order, availability, northmillEnabled) && (
                             <button type="button" className={QUIET_LINK_CLASS} onClick={() => setSigning([order])} disabled={busyId !== null}>
                               {t('sign_one')}
                             </button>
@@ -670,17 +774,17 @@ export function PaymentOrdersPage() {
                               {t('unapprove')}
                             </button>
                           )}
-                          {order.sign_again && available && (
+                          {order.sign_again && paymentOrderProviderAvailable(order, availability, northmillEnabled) && (
                             <button type="button" className={QUIET_LINK_CLASS} onClick={() => signAgain(order)} disabled={busyId !== null}>
-                              {t('sign_again')}
+                              {order.provider === 'northmill' ? tNative('sign_payment') : t('sign_again')}
                             </button>
                           )}
-                          {order.sign_second && available && (
+                          {order.sign_second && paymentOrderProviderAvailable(order, availability, northmillEnabled) && (
                             <button type="button" className={QUIET_LINK_CLASS} onClick={() => signSecond(order)} disabled={busyId !== null}>
                               {t('sign_second')}
                             </button>
                           )}
-                          {held && available && (
+                          {held && paymentOrderProviderAvailable(order, availability, northmillEnabled) && (
                             <button type="button" className={QUIET_LINK_CLASS} onClick={() => setResolving(order)} disabled={busyId !== null}>
                               {t('resolve')}
                             </button>
@@ -690,7 +794,7 @@ export function PaymentOrdersPage() {
                               {t('archive_one')}
                             </button>
                           )}
-                          {canCancel(order) && !held && (
+                          {canCancel(order) && !held && (!order.made_at_bank || northmillEnabled) && (
                             <button type="button" className={QUIET_LINK_CLASS} onClick={() => cancel(order)} disabled={busyId !== null}>
                               {order.bank_confirming ? t('cancel_bank_confirming_one') : t('cancel_one')}
                             </button>
@@ -700,20 +804,18 @@ export function PaymentOrdersPage() {
                       return (
                         <tr
                           key={order.id}
-                          className={cn('group transition-colors duration-150 hover:bg-secondary/35', checked && 'bg-secondary/40', canPick && 'cursor-pointer')}
-                          onClick={
-                            canPick
-                              ? (e) => {
-                                  // The row is the target; its own controls keep their clicks.
-                                  if ((e.target as HTMLElement).closest('button, a, input, label, [role="checkbox"]')) return
-                                  toggle(order.id, !checked)
-                                }
-                              : undefined
-                          }
+                          className={cn('group transition-colors duration-150 hover:bg-secondary/35', checked && 'bg-secondary/40', 'cursor-pointer')}
+                          onClick={(e) => {
+                            // The row is the target; its own controls keep their clicks.
+                            if ((e.target as HTMLElement).closest('button, a, input, label, [role="checkbox"]')) return
+                            // A row that can join a signing is picked; its name opens the details.
+                            if (canPick) toggle(order.id, !checked)
+                            else setDetailsId(order.id)
+                          }}
                         >
-                          {isToSign && (
+                          {pickColumn && (
                             <td className={cn(TD_CLASS, 'w-10 pr-0')}>
-                              <span className={cn(CHECKBOX_REVEAL_CLASS, checked && 'opacity-100')}>
+                              {!northmillSignsAlone(order) && <span className={cn(CHECKBOX_REVEAL_CLASS, checked && 'opacity-100')}>
                                 <Checkbox
                                   className="border-foreground"
                                   checked={checked}
@@ -721,20 +823,23 @@ export function PaymentOrdersPage() {
                                   onCheckedChange={(v) => toggle(order.id, v === true)}
                                   aria-label={t('select_row')}
                                 />
-                              </span>
+                              </span>}
                             </td>
                           )}
                           {/* One line (convention 4): the reference is a muted
                               suffix that gives way to the invoice label. */}
                           <td className={cn(TD_CLASS, 'max-w-0')}>
                             <span className="flex min-w-0 items-baseline gap-2">
-                              <span className="truncate">{orderInvoiceLabel(order)}</span>
+                              <button type="button" className="min-w-0 truncate text-left hover:underline" title={tNative('details')} onClick={() => setDetailsId(order.id)}>
+                                {orderInvoiceLabel(order)}
+                              </button>
+                              {order.made_at_bank ? <span className="shrink-0 text-xs text-muted-foreground">{tNative('made_at_bank')}</span> : null}
                               {order.reference ? (
                                 <span className="min-w-0 flex-1 basis-0 truncate text-xs text-muted-foreground">{order.reference}</span>
                               ) : null}
                             </span>
                             <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground sm:hidden [&>*]:ml-0">
-                              <span className="date-figures">{formatDate(order.requested_execution_date)}</span>
+                              {day && <span className="date-figures">{formatDate(day)}</span>}
                               {invoiceDue && <span>{invoiceDue}</span>}
                               {payeeWarning}
                               {statusContent}
@@ -746,7 +851,7 @@ export function PaymentOrdersPage() {
                             {payeeWarning}
                           </td>
                           <td className={cn(TD_CLASS, 'hidden whitespace-nowrap date-figures sm:table-cell')}>
-                            {formatDate(order.requested_execution_date)}
+                            {day && formatDate(day)}
                             {invoiceDue && <span className="ml-2 text-xs text-muted-foreground">{invoiceDue}</span>}
                           </td>
                           {showStatus && <td className={cn(TD_CLASS, 'hidden whitespace-nowrap sm:table-cell')}>{statusContent}</td>}
@@ -806,6 +911,21 @@ export function PaymentOrdersPage() {
 
       <DestructiveConfirmDialog {...dialogProps} />
       <DestructiveConfirmDialog {...releaseDialogProps} />
+      {detailsOrder && (
+        <PaymentOrderDetailsDialog
+          order={detailsOrder}
+          status={statusLabel(needsResolution(detailsOrder) ? 'outcome_unknown' : detailsOrder.bank_confirming ? 'bank_confirming' : detailsOrder.status)}
+          onClose={() => setDetailsId(null)}
+          actions={canWrite && canCancel(detailsOrder) && !needsResolution(detailsOrder) && (!detailsOrder.made_at_bank || northmillEnabled) && (
+            <Button variant="destructive" disabled={busyId !== null} onClick={() => { setDetailsId(null); void cancel(detailsOrder) }}>
+              {t('cancel_confirm')}
+            </Button>
+          )}
+        />
+      )}
+      {cancellingAtBank && <NorthmillSyncDialog cancelOrderId={cancellingAtBank} onClose={() => setCancellingAtBank(null)} onDone={refresh} />}
+      {syncing && <NorthmillSyncDialog onClose={() => setSyncing(false)} onDone={refresh} />}
+      {settlingTransfer && <NorthmillTransferSettlementDialog orderId={settlingTransfer} onClose={() => setSettlingTransfer(null)} onDone={() => void load()} />}
       {approving && (
         <ApprovePaymentOrdersDialog
           orders={approving}

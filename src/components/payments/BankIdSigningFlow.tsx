@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
+import { NorthmillSigningFlow } from './NorthmillSigningFlow'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
@@ -67,6 +68,10 @@ const noSubscription = () => () => {}
 
 /** What the flow needs to show per order: the rest stays on the server. */
 export interface SigningOrderSummary {
+  execution_date?: string
+  transfer_snapshot?: import('@/lib/payments/northmill/transfer-plan').NorthmillTransferPlan | null
+  status?: string
+  provider?: string | null
   id: string
   payee_name: string
   amount: number
@@ -221,7 +226,12 @@ function resumedView(batchId: string): SigningView {
  * The flow never approves anything: it only signs orders that are already
  * approved (Godkänn and Signera are never one button).
  */
-export function BankIdSigningFlow({
+export function BankIdSigningFlow(props: BankIdSigningFlowProps) {
+  if (props.orders.length > 0 && props.orders.every(o => o.provider === 'northmill')) return <NorthmillSigningFlow {...props} />
+  return <OpenPaymentsSigningFlow {...props} />
+}
+
+function OpenPaymentsSigningFlow({
   orders,
   signerKnown,
   ownerMustSign = false,

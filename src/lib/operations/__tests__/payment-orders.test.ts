@@ -185,6 +185,7 @@ describe('toOrderOut', () => {
   })
 
   it('labels every payee type and flags an unknown bank outcome', () => {
+    expect(toOrderOut(orderRow(ORDER_A, { payee_type: 'own_account', payee_name: 'Own savings', payee_source: 'transfer' }) as never).payee).toMatchObject({ type: 'own_account', label: 'Own savings', name: 'Own savings', source: 'transfer' })
     expect(toOrderOut(orderRow(ORDER_A, { payee_type: 'plusgiro', payee_plusgiro: '1234567' }) as never).payee.label).toBe('PG 123456-7')
     expect(
       toOrderOut(orderRow(ORDER_A, { payee_type: 'bank_account', payee_clearing: '3300', payee_account: '1234567' }) as never).payee.label,
@@ -953,7 +954,7 @@ describe('payment-orders.cancel', () => {
   })
 
   it('dry run on a payment the bank holds says the bank will be asked, and asks nothing yet', async () => {
-    db.setTable('payment_orders', { data: [orderRow(ORDER_A, { status: 'accepted', provider_payment_id: 'pay-1', provider_payment_product: 'swedish-giro' })] })
+    db.setTable('payment_orders', { data: [orderRow(ORDER_A, { company_id: COMPANY, provider: 'open_payments', status: 'accepted', provider_payment_id: 'pay-1', provider_payment_product: 'swedish-giro' })] })
     const result = await run(paymentOrdersCancel, { payment_order_id: ORDER_A }, true)
     expect(result).toMatchObject({ ok: true, dryRun: true, preview: { at_bank: true, bank_asked: true } })
   })

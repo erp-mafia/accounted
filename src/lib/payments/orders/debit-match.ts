@@ -31,6 +31,8 @@
  * a final status, the rule is stricter: the order is signed, the debit is
  * from the order's own account, and besides amount and day it names the
  * order (its end-to-end id, its payee, or its own OCR number or message).
+ * A Northmill order the bank itself reported executed needs no text: it is
+ * linked when it is the only order the debit fits (basis bank_status).
  */
 
 import { debitInExecutionWindow } from '@/lib/dates/debit-window'
@@ -46,7 +48,7 @@ import type { PaymentOrderRow } from './types'
  * (auto-settle's orderWriter); a bank file a person uploads never moves an
  * order with privileges the person does not have.
  */
-export const DEBIT_FEEDS = ['open_payments', 'enable_banking'] as const
+export const DEBIT_FEEDS = ['open_payments', 'enable_banking', 'csv_northmill'] as const
 
 /** Whether the debit came from one of DEBIT_FEEDS. */
 export function isBankFeedDebit(debit: Pick<Transaction, 'import_source'>): boolean {
@@ -264,10 +266,26 @@ export const DEBIT_LINKABLE_ORDER_STATUSES: readonly PaymentOrderStatus[] = [
 ]
 
 export type DebitLinkCandidate = DebitMatchCandidate &
-  Pick<PaymentOrderRow, 'purpose' | 'signed_at' | 'matched_transaction_id' | 'reference' | 'payee_account'>
+  Pick<PaymentOrderRow, 'purpose' | 'payee_type' | 'signed_at' | 'matched_transaction_id' | 'reference' | 'payee_account' | 'transfer_snapshot'> &
+  Partial<Pick<PaymentOrderRow, 'provider'>>
 
-/** What named the order in its debit besides amount, account and day, kept in the order's 'matched' event. */
-export type DebitLinkBasis = 'end_to_end_id' | 'payee' | 'reference'
+/**
+ * What named the order in its debit besides amount, account and day, kept in the order's 'matched' event.
+ * bank_status: nothing in the text did, but the bank itself reported the payment executed (a Northmill
+ * order the payment sync moved to executed) and it is the only order the debit fits.
+ */
+export type DebitLinkBasis = 'end_to_end_id' | 'payee' | 'reference' | 'bank_status'
+
+/**
+ * Whether the bank reported this order executed through its own payment list: a Northmill payment
+ * (lib/payments/northmill/sync.ts). Northmill's statement row carries only a free-text description
+ * (its CSV has no reference, counterparty or end-to-end id column), so a short message or an
+ * unknown description must not keep an executed payment unlinked when it is the only order the
+ * debit fits.
+ */
+function bankReportedExecuted(order: DebitLinkCandidate): boolean {
+  return order.provider === 'northmill' && order.status === 'executed' && order.provider_payment_id != null
+}
 
 export interface DebitOrderLink<T extends DebitLinkCandidate> {
   order: T
@@ -278,6 +296,9 @@ export interface DebitOrderLink<T extends DebitLinkCandidate> {
 export function isDebitLinkableOrder(order: DebitLinkCandidate): boolean {
   return (
     order.purpose !== 'supplier_invoice' &&
+    // Own transfers require both bank legs; one debit cannot settle the transfer.
+    (order.purpose !== 'account_transfer' || order.transfer_snapshot?.kind === 'external') &&
+    !(order.purpose === 'bank_payment' && order.payee_type === 'own_account') &&
     order.supplier_invoice_id == null &&
     DEBIT_LINKABLE_ORDER_STATUSES.includes(order.status) &&
     (order.status !== 'awaiting_signature' || order.signed_at != null) &&
@@ -363,7 +384,7 @@ export function findLinkableOrderForDebit<T extends DebitLinkCandidate>(
 
   const byShape = open.filter(fits)
   if (byShape.length === 1) {
-    const basis = debitLinkEvidence(debit, byShape[0])
+    const basis = debitLinkEvidence(debit, byShape[0]) ?? (bankReportedExecuted(byShape[0]) ? 'bank_status' : null)
     return basis ? { order: byShape[0], basis } : null
   }
   const byPayee = byShape.filter((order) => debitLinkEvidence(debit, order) === 'payee')

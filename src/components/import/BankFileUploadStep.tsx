@@ -66,10 +66,12 @@ const EXPORT_PATH_KEYS: Partial<Record<BankFileFormatId, string>> = {
 }
 
 interface BankFileUploadStepProps {
-  onFileSelect: (file: File, formatOverride?: BankFileFormatId) => void
+  onFileSelect: (file: File, formatOverride?: BankFileFormatId, origin?: { fetched?: boolean }) => void
   isLoading: boolean
   error: string | null
   errorTitle?: string | null
+  /** A neutral note shown above the bank fetches (a fetch that brought nothing new). */
+  info?: string | null
   detectedFormat?: string | null
   detectedFormatName?: string | null
   /** The uploaded file was recognized as a Skatteverket skattekontoutdrag. */
@@ -81,6 +83,7 @@ export default function BankFileUploadStep({
   isLoading,
   error,
   errorTitle,
+  info,
   detectedFormat,
   detectedFormatName,
   skattekontoDetected,
@@ -136,6 +139,10 @@ export default function BankFileUploadStep({
 
   return (
     <div className="space-y-6">
+      {info && (
+        <p role="status" className="rounded-lg border bg-muted/40 p-4 text-sm">{info}</p>
+      )}
+      {/* Avanza and Northmill are synced per account (Synka on Transaktioner and Konton), not here. */}
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">

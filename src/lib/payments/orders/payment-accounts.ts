@@ -7,6 +7,8 @@
  * No provider registry here: the worklist reads it too.
  */
 
+import { northmillPaymentsEnabled } from '@/lib/payments/northmill/flags'
+import { loadNorthmillDebtor } from '@/lib/payments/northmill/debtor'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { OperationOutcome } from '@/lib/operations/types'
 import { needsPlusgiroAccount, nordeaPlusgiroAccount, plusgiroAccountRequiredEn, plusgiroAccountRequiredSv } from '@/lib/payments/nordea-giro'
@@ -15,6 +17,8 @@ import { paymentAccountContext, resolveDebtor, type DebtorResolution } from './d
 import type { PaymentAccountContext } from './readiness'
 
 export interface PayableAccount {
+  provider?: string
+
   id: string
   name: string | null
   ledger_account: string
@@ -52,7 +56,7 @@ export interface PayableAccount {
   owner_signs?: true
 }
 
-export async function readPaymentAccounts(client: SupabaseClient, companyId: string): Promise<PayableAccount[]> {
+export async function readPaymentAccounts(client: SupabaseClient, companyId: string, preferred?: 'open_payments' | 'northmill'): Promise<PayableAccount[]> {
   const { data, error } = await client
     .from('cash_accounts')
     .select('id, name, ledger_account, iban, currency, enabled, is_primary, bank_connection:bank_connections(bank_name, bic, affiliated_aspsp_id, psu_type)')
@@ -62,7 +66,7 @@ export async function readPaymentAccounts(client: SupabaseClient, companyId: str
     .eq('kind', 'bank')
     .order('ledger_account', { ascending: true })
   if (error) throw error
-  const accounts = ((data ?? []) as unknown as Array<{
+  const accounts = await Promise.all(((data ?? []) as unknown as Array<{
     id: string
     name: string | null
     ledger_account: string
@@ -71,21 +75,24 @@ export async function readPaymentAccounts(client: SupabaseClient, companyId: str
     enabled: boolean
     is_primary: boolean | null
     bank_connection: { bank_name: string | null; bic: string | null; affiliated_aspsp_id: string | null; psu_type: string | null } | null
-  }>).map((a): PayableAccount => {
-    const debtor = resolveDebtor(a, a.bank_connection)
+  }>).map(async (a): Promise<PayableAccount> => {
+    const native = northmillPaymentsEnabled(companyId) ? await loadNorthmillDebtor(client, companyId, a.id) : null
+    const debtor = native ?? resolveDebtor(a, a.bank_connection)
+    const payable = debtor.ok && !(preferred === 'northmill' && !native)
     return {
+      ...(native ? { provider: 'northmill' as const } : {}),
       id: a.id,
       name: a.name,
       ledger_account: a.ledger_account,
       iban: a.iban,
-      bank_name: a.bank_connection?.bank_name ?? null,
-      payable: debtor.ok,
-      reason: debtor.ok ? null : debtor.reason,
+      bank_name: native ? 'Northmill' : a.bank_connection?.bank_name ?? null,
+      payable,
+      reason: debtor.ok ? payable ? null : 'bank_not_supported' : debtor.reason,
       account_context: paymentAccountContext(a.bank_connection?.psu_type),
       is_primary: a.is_primary === true,
       ...(debtor.ok && needsPlusgiroAccount('bankgiro', debtor.debtor) ? { giro_account_id: null } : {}),
     }
-  })
+  }))
   const plusgiro = nordeaPlusgiroAccount(accounts)
   return accounts.map((a) => (plusgiro && a.giro_account_id === null ? { ...a, giro_account_id: plusgiro.id } : a))
 }

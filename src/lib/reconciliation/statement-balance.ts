@@ -9,7 +9,7 @@ export interface StatementRow {
 const cents = (value: number | string) => Math.round(Number(value) * 100)
 
 /**
- * The balance after the last row of the newest day, from the rows' own "saldo" column (some banks'
+ * The balance after the last row of the newest day, from the rows' own "saldo" column (Northmill
  * files carry it on every row). Rows of one day have no reliable order, so the last one is the
  * row whose balance no other row of that day starts from. Null when the day's rows do not form
  * one chain through every row (each row once): inconsistent saldo, a cycle beside a separate

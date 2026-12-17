@@ -35,6 +35,7 @@ import { isBookingPrecedentEnabled } from '@/lib/env/booking-precedent-switch'
 import { loadBookingPrecedents, loadPrecedentLines, loadPrecedentTransfers, precedentProposal, type PrecedentBooking, type PrecedentLines } from './booking-precedent'
 import { markUnconfirmedReverseChargeBoxes } from './reverse-charge-box-evidence'
 import { isManagedPaymentsRow } from './managed-payments'
+import { leadWithOwnAccount, loadOwnAccountTransfers } from './own-account-proposal'
 import { memoryAccountsFor, memoryProposal, type MemoryAccount, type MemoryFact } from './memory-account'
 import { leadWithOwnTransfer, loadOwnTransferProposals } from './own-transfer'
 import { SAVED_FACTS } from '@/lib/composition/saved-facts'
@@ -503,6 +504,20 @@ export async function proposeForTransactions(
     proposals[tx.id] = leadWithSkattekonto(proposals[tx.id] ?? [], tx, { inBooks: skattekontoInBooks })
   }
 
+  // A move between two of the company's own accounts, named by the
+  // counterparty IBAN: ahead of what the text looks like, behind a clearing.
+  const ownAccountTransfers = await loadOwnAccountTransfers(supabase, companyId, transactions, log).catch((err: unknown) => {
+    log.warn('own-account transfers read failed; the list stands without them', { companyId, error: err instanceof Error ? err.message : String(err) })
+    return new Map<string, BookingProposal>()
+  })
+  // A row the two-row pairing above already proposes as a transfer keeps that
+  // one; the IBAN reads the rows it withholds (an underlag on the row, the
+  // other leg not fetched or already booked).
+  for (const [txId, transfer] of ownAccountTransfers) {
+    if (proposals[txId]?.some((p) => p.source === 'transfer')) continue
+    proposals[txId] = leadWithOwnAccount(proposals[txId] ?? [], transfer)
+  }
+
   for (const [txId, clearing] of clearings) {
     proposals[txId] = leadWithClearing(proposals[txId] ?? [], clearing)
   }
@@ -554,7 +569,7 @@ export function leadWithClearing(list: BookingProposal[], clearing: BookingPropo
 
 /** The company's own sources: they lead the row, and the saved memory goes after them. */
 function isCompanyOwn(p: BookingProposal): boolean {
-  return p.source === 'rule' || p.source === 'counterparty' || p.source === 'precedent' || p.source === 'clearing'
+  return p.source === 'rule' || p.source === 'counterparty' || p.source === 'precedent' || p.source === 'clearing' || p.source === 'own_account'
 }
 
 /**

@@ -12,6 +12,9 @@ import {
 import type { OperationContext } from '@/lib/operations/types'
 
 const mock = vi.hoisted(() => ({ supabase: null as unknown }))
+const northmill = vi.hoisted(() => ({ enabled: false, debtor: null as unknown }))
+vi.mock('@/lib/payments/northmill/provider', () => ({ northmillPaymentsEnabled: () => northmill.enabled }))
+vi.mock('@/lib/payments/northmill/debtor', () => ({ loadNorthmillDebtor: vi.fn(async () => northmill.debtor) }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mock.supabase }))
 
 import { prepareManualPaymentOrder, resolveManualPayee, type PrepareManualPaymentInput } from '../prepare-manual'
@@ -65,6 +68,8 @@ let db: ReturnType<typeof createTableMockSupabase>
 let ctx: OperationContext
 
 beforeEach(() => {
+  northmill.enabled = false
+  northmill.debtor = null
   resetPaymentInitiationProviders()
   registerPaymentInitiationProvider(provider)
   db = createTableMockSupabase({
@@ -206,6 +211,30 @@ describe('prepareManualPaymentOrder', () => {
     registerPaymentInitiationProvider(provider)
     db.setTable('company_settings', { data: { is_sandbox: true } })
     expect(await prepareManualPaymentOrder(ctx, BASE)).toEqual({ ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: 'sandbox' } })
+  })
+
+  it("pays from a Northmill account when Northmill is the company's only way to pay through the bank", async () => {
+    resetPaymentInitiationProviders()
+    registerPaymentInitiationProvider({ id: 'northmill', isAvailableFor: () => true } as unknown as PaymentInitiationProvider)
+    const source = { cash_account_id: 'acct-nm', updated_at: '2026-12-01 10:00:00+00', ledger_account: '1930', name: 'Företagskonto', bank_name: 'Northmill Bank', iban: null, clearing: '9751', account: '1234567', native_ocr: null }
+    const nativeDebtor = { iban: '', bban: null, bic: '', name: 'Företagskonto', currency: 'SEK', bank_name: 'Northmill Bank', psu_type: 'business', northmill: source }
+
+    // Without Northmill switched on the door stays closed.
+    expect(await prepareManualPaymentOrder(ctx, { ...BASE, cashAccountId: 'acct-nm' })).toEqual({
+      ok: false,
+      code: 'PAYMENTS_UNAVAILABLE',
+      details: { reason: 'no_provider' },
+    })
+
+    northmill.enabled = true
+    northmill.debtor = { ok: true, debtor: nativeDebtor }
+    expect(await prepareManualPaymentOrder(ctx, { ...BASE, cashAccountId: 'acct-nm' })).toMatchObject({ ok: true })
+    // The Northmill source travels in the debtor snapshot: the database binds the order to Northmill from it.
+    expect(rpcArgs()).toMatchObject({ p_cash_account_id: 'acct-nm', p_debtor_snapshot: { northmill: source }, p_amount: 25000 })
+
+    // Another bank's account of the same company has no provider to pay through.
+    northmill.debtor = null
+    expect(await prepareManualPaymentOrder(ctx, BASE)).toEqual({ ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: 'no_provider' } })
   })
 
   it('is refused where supplier payments wait for an attest, and when the policy cannot be read: nothing to attest', async () => {

@@ -121,7 +121,8 @@ export async function resolveInboxOwner(
   return (owner as { user_id: string } | null)?.user_id ?? null
 }
 
-async function inboxServices(): Promise<InvoiceInboxServices> {
+/** The invoice-inbox pipeline's services; throws InboxUnavailableError when the extension is off. */
+export async function inboxServices(): Promise<InvoiceInboxServices> {
   const services = (await extensionRegistry.get(INVOICE_INBOX_EXTENSION_ID))?.services as
     | Partial<InvoiceInboxServices>
     | undefined

@@ -51,7 +51,7 @@ import { storedBatchSigner, type StoredBatchSigner } from '@/lib/auth/resource-p
 import { companyOrgNumber } from '@/lib/company/org-number'
 import type { Logger } from '@/lib/logger'
 import {
-  getPaymentInitiationProvider,
+  getRecordedPaymentProvider,
   hasPaymentInitiationProviders,
   PAYMENT_NOT_FOUND,
   PaymentProviderError,
@@ -429,7 +429,7 @@ async function settleAbandonedSignings(
     if (ordersError) throw ordersError
     const orders = (orderData ?? []) as PaymentOrderRow[]
 
-    const provider = await getPaymentInitiationProvider(batch.company_id)
+    const provider = await getRecordedPaymentProvider(batch)
     if (provider && !orgNumbers.has(batch.company_id)) orgNumbers.set(batch.company_id, await companyOrgNumber(writer, batch.company_id))
     const orgNumber = orgNumbers.get(batch.company_id) ?? null
     // Not knowing is not the same as abandoned: without a bank to ask, the
@@ -746,7 +746,7 @@ export async function syncPaymentOrderStatuses(
       break
     }
     read += 1
-    const provider = await getPaymentInitiationProvider(order.company_id)
+    const provider = await getRecordedPaymentProvider(order)
     if (!provider || !order.provider_payment_id) continue
     if (!orgNumbers.has(order.company_id)) orgNumbers.set(order.company_id, await companyOrgNumber(writer, order.company_id))
     const orgNumber = orgNumbers.get(order.company_id)

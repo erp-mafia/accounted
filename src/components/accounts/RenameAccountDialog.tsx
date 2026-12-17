@@ -84,7 +84,7 @@ export default function RenameAccountDialog({ account, onClose, onRenamed }: {
           <DialogDescription>{t('rename_description')}</DialogDescription>
         </DialogHeader>
         <form className="space-y-1.5" onSubmit={(e) => { e.preventDefault(); void save() }}>
-          <Label htmlFor="rename-account-name">{t('rename_name')}</Label>
+          <Label htmlFor="rename-account-name">{t('add_fetch_name')}</Label>
           <Input id="rename-account-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoFocus />
           {error && <div className="text-[13px] text-destructive" role="alert">{error}</div>}
         </form>

@@ -30,6 +30,7 @@ import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui
 import {
   ArrowRightIcon,
   ArrowTopRightOnSquareIcon,
+  ArrowDownTrayIcon,
   ArrowUpTrayIcon,
   ArrowUturnLeftIcon,
   ArrowsPointingOutIcon,
@@ -51,6 +52,7 @@ import {
   TrashIcon,
 } from '@/components/icons'
 import Link from 'next/link'
+import Tele2InvoiceFetch from '@/components/inkorg/Tele2InvoiceFetch'
 import { cn, formatCurrency, formatDate, formatDateTime } from '@/lib/utils'
 import { QUIET_LINK_CLASS, CHECKBOX_REVEAL_CLASS, ROW_CHECKBOX_HIT_AREA_CLASS } from '@/components/ui/dry-table'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
@@ -462,11 +464,24 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
   const tNav = useTranslations('nav')
   const tStart = useTranslations('start_cards')
   const tCommon = useTranslations('common')
+  const tImport = useTranslations('import')
   const locale = useLocale()
   const companyContext = useCompanyOptional()
   const companyId = companyContext?.company?.id ?? null
   // Senast borttagna is offered to whoever may remove: useCanWrite's rule, which the routes enforce.
   const canRestore = !companyContext || (companyContext.role !== null && companyContext.role !== 'viewer')
+  // Tele2 sends no file: its invoices are fetched from Mitt Tele2 (BankID) through the browser
+  // worker. The header button shows only when the worker is configured and the person may write.
+  const [tele2Available, setTele2Available] = useState(false)
+  const [tele2Open, setTele2Open] = useState(false)
+  useEffect(() => {
+    if (!canRestore) return
+    let live = true
+    fetch('/api/import/tele2', { cache: 'no-store' })
+      .then(async (response) => { if (live && response.ok) setTele2Available((await response.json())?.enabled === true) })
+      .catch(() => { /* No worker: the button stays hidden. */ })
+    return () => { live = false }
+  }, [canRestore])
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   // Its own input: sharing the header's would upload without the purchase.
   const purchaseFileInputRef = useRef<HTMLInputElement | null>(null)
@@ -1569,6 +1584,12 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
           {agentHandoff && (agentHandoff.count > 0 || purchases.length > 0) && (
             <KvittojaktenButton clients={agentHandoff.clients} />
           )}
+          {tele2Available && (
+            <Button variant="outline" aria-expanded={tele2Open} onClick={() => setTele2Open((open) => !open)}>
+              <ArrowDownTrayIcon className="h-3.5 w-3.5" />
+              {tImport('tele2_open_button')}
+            </Button>
+          )}
           <Button
             variant="outline"
             onClick={() => fileInputRef.current?.click()}
@@ -1585,6 +1606,12 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
           </Button>
         </div>
       </header>
+
+      {tele2Open && (
+        <div className="mx-4 mt-3 rounded-lg border p-4">
+          <Tele2InvoiceFetch onFiled={() => void fetchItems()} onOpenItem={(id) => void handleSelect(id)} />
+        </div>
+      )}
 
       {/* Mailed files that were not saved, and why (the Inkorg page shows the same line). */}
       <UnsavedArrivalsLine className="mx-4 mt-3" onOpenItem={(id) => void handleSelect(id)} />

@@ -106,6 +106,7 @@ const RETAINED = new Set([
   'client_connect_links.created_by', // Who sent a byrå's client the connect link; the byrå keeps the record.
   'whatsapp_phone_links.created_by', // Who linked a customer's number to the company; the link stops filing once that member is gone.
   'payment_signing_links.created_by', // Who asked the firmatecknare to sign a basket of payments; the company keeps the record.
+  'payment_order_native_bindings.user_id', // Who opened the bank session that signs a payment order; no authentication data, expires and goes with the order.
   'signing_requests.created_by', // Who sent a document for BankID signing; the company keeps the record with the signatures.
   'share_register_events.created_by', // Who entered an aktiebok entry; the aktiebok is kept 10 years after dissolution (ABL 5:3).
   'share_register_settings.setup_completed_by', // Who said every share was entered and took the aktiebok into use; kept with the register.
@@ -156,6 +157,7 @@ const RETAINED = new Set([
   'vat_momsredovisning_marks.actor', // Who marked a verifikat as a correction, not a momsredovisning, or withdrew it; it decides what the declaration read, the company keeps it.
   'cash_forecast_rows.created_by', // Who added a row to the liquidity forecast; company planning data, the company keeps it.
   'company_portals.created_by', // Who added a supplier portal link; company configuration, the company keeps it.
+  'transfer_recipients.created_by', // Who saved a payment recipient; company payment configuration, the company keeps it.
   'bank_payment_allowance_requests.requested_by', // Who asked for more included bank payments a month; the company keeps the request.
   'company_bank_payment_allowances.granted_by', // The operator who set a company's monthly bank payment allowance; the company keeps the record.
   'bokslut_checklist_items.done_by',

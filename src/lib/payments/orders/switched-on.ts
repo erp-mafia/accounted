@@ -27,7 +27,7 @@
  */
 
 import type { OperationContext } from '@/lib/operations/types'
-import { getPaymentInitiationProvider, type PaymentInitiationProvider } from '@/lib/payments/initiation/provider'
+import { getPaymentInitiationProvider, type PaymentInitiationProvider, type PaymentProviderId } from '@/lib/payments/initiation/provider'
 import { paymentsAdmitted } from './pilot'
 
 export { paymentsPilot } from './pilot'
@@ -44,9 +44,10 @@ export type PaymentsDoor =
  * may not. The sandbox check stays with the callers that need it: a sandbox
  * company is refused for a different reason and never gets an upsell.
  */
-export async function openPaymentsDoor(ctx: Pick<OperationContext, 'supabase' | 'companyId'>): Promise<PaymentsDoor> {
-  const provider = await getPaymentInitiationProvider(ctx.companyId)
+export async function openPaymentsDoor(ctx: Pick<OperationContext, 'supabase' | 'companyId'>, preferred?: PaymentProviderId | null): Promise<PaymentsDoor> {
+  const provider = await getPaymentInitiationProvider(ctx.companyId, preferred)
   if (!provider) return { ok: false, reason: 'no_provider' }
+  if (provider.id === 'northmill') return { ok: true, provider }
   const admitted = await paymentsAdmitted(ctx.supabase, ctx.companyId)
   return admitted.ok ? { ok: true, provider } : admitted
 }

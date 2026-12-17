@@ -50,6 +50,8 @@ export type PaymentsReadiness = (typeof PAYMENTS_READINESS)[number]
 
 /** What the readiness needs of an account (availability.ts PayableAccount). */
 export interface ReadinessAccount {
+  provider?: string
+
   payable: boolean
   account_context: PaymentAccountContext
 }
@@ -81,7 +83,7 @@ export function paymentsReadiness(input: {
   if (!input.available) return 'unavailable'
   const payable = input.accounts.filter((a) => a.payable)
   if (payable.length === 0) return 'no_account'
-  if (!payable.some((a) => verificationRequiredFor(a.account_context))) return 'ready'
+  if (!payable.some((a) => a.provider !== 'northmill' && verificationRequiredFor(a.account_context))) return 'ready'
   return verificationReadiness(input.verification?.state ?? null)
 }
 

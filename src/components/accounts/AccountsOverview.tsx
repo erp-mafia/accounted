@@ -16,12 +16,18 @@ import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useCompany } from '@/contexts/CompanyContext'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { EllipsisHorizontalIcon } from '@/components/icons'
+import { ArrowPathIcon, EllipsisHorizontalIcon } from '@/components/icons'
 import { RemoveCashAccountDialog } from '@/components/settings/RemoveCashAccountDialog'
 import ChangeAccountLedgerDialog, { type LedgerChangeAccountRow } from '@/components/accounts/ChangeAccountLedgerDialog'
 import RenameAccountDialog from './RenameAccountDialog'
+import ConnectFetchAccountDialog from './ConnectFetchAccountDialog'
+import { useFetchBanksEnabled } from '@/lib/hooks/use-fetch-banks-enabled'
+import { BankFetchSyncDialog, FileSyncDialog } from '@/components/banking/BankFetchSync'
+import { refreshAccountLists } from '@/lib/bank-browser/refresh-account-lists'
+import { useBankSync } from '@/components/transactions/BankSyncNowButton'
+import { useCashAccounts } from '@/lib/reference-data/hooks'
+import { cashAccountFetchBank, type FetchAccountRef } from '@/lib/cash-accounts/labels'
 import { BookedBalanceMark, compareBooked, UnbookedBalanceLine } from '@/components/common/BookedBalanceMark'
-import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { AccountLogo } from '@/components/reconciliation/ReconciliationRail'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
 import { isBankCashAccount } from '@/lib/cash-accounts/invoice-payee-rules'
@@ -76,6 +82,28 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
   const [removing, setRemoving] = useState<{ id: string; label: string } | null>(null)
   const [changing, setChanging] = useState<LedgerChangeAccountRow | null>(null)
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
+  const [syncing, setSyncing] = useState<FetchAccountRef | null>(null)
+  const [connecting, setConnecting] = useState<{ id: string; name: string } | null>(null)
+  const [fileSyncing, setFileSyncing] = useState<{ id: string; name: string } | null>(null)
+  // Synka: a bank connection syncs at once, an Avanza/Northmill account through BankID, any other
+  // bank account from a statement file.
+  const { syncAll, isBusy: psd2Busy } = useBankSync()
+  const { cashAccounts } = useCashAccounts()
+  const fetchEnabled = useFetchBanksEnabled(canManage)
+  const fetchBankOf = (id: string) => {
+    const account = cashAccounts.find((a) => a.id === id)
+    return account ? cashAccountFetchBank(account) : null
+  }
+  const isBankAccount = (id: string) => cashAccounts.find((c) => c.id === id)?.kind !== 'card'
+  // "Koppla": a plain bank account (no bank connection, no fetch) can be tied to Avanza/Northmill.
+  const canConnect = (a: ReconciliationAccount, id: string) =>
+    fetchEnabled && canManage && a.source.type !== 'psd2' && !fetchBankOf(id) && cashAccounts.some((c) => c.id === id && c.kind !== 'card')
+  const sync = (a: ReconciliationAccount, id: string) => {
+    const bank = fetchBankOf(id)
+    if (bank) setSyncing({ id, name: a.name, bank })
+    else if (a.source.type === 'psd2') void syncAll().then(() => mutate())
+    else setFileSyncing({ id, name: a.name })
+  }
   const [archivedOpen, setArchivedOpen] = useState(false)
   const [reactivating, setReactivating] = useState<string | null>(null)
   const accounts = data ?? []
@@ -87,7 +115,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
   const archived = accounts.filter((a) => a.archived)
   // Pickers read the cash accounts from the reference data: a change here reaches them too.
   const refresh = () => {
-    void invalidateReferenceData(['ref:cash-accounts'])
+    refreshAccountLists()
     return mutate()
   }
 
@@ -271,6 +299,20 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
           />
         </td>
         <td className={cn(TD_CLASS, 'w-0 !pr-0')} onClick={(e) => e.stopPropagation()}>
+          <span className="flex items-center justify-end gap-0.5">
+          {cashAccountId && canWrite && (fetchBankOf(cashAccountId) || a.source.type === 'psd2' || isBankAccount(cashAccountId)) && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="shrink-0 text-muted-foreground hover:text-foreground"
+              aria-label={t('sync_account', { account: a.name })}
+              title={t('sync_account', { account: a.name })}
+              disabled={a.source.type === 'psd2' && psd2Busy}
+              onClick={() => sync(a, cashAccountId)}
+            >
+              <ArrowPathIcon className={cn('h-4 w-4', a.source.type === 'psd2' && psd2Busy && 'animate-spin')} />
+            </Button>
+          )}
           {cashAccountId && canWrite && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -286,6 +328,11 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
                     {t('rename_short')}
                   </DropdownMenuItem>
                 )}
+                {canConnect(a, cashAccountId) && (
+                  <DropdownMenuItem onSelect={() => setConnecting({ id: cashAccountId, name: a.name })}>
+                    {t('connect_short')}
+                  </DropdownMenuItem>
+                )}
                 {a.source.type !== 'psd2' && isBankCashAccount({ ledger_account: a.account_number }) && (
                   <DropdownMenuItem onSelect={() => setChanging({ id: cashAccountId, label: a.name, ledger: a.account_number })}>
                     {tLedger('change_title')}
@@ -297,6 +344,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
               </DropdownMenuContent>
             </DropdownMenu>
           )}
+          </span>
         </td>
       </tr>
     )
@@ -422,6 +470,9 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
       <RemoveCashAccountDialog account={removing} onClose={() => setRemoving(null)} onRemoved={() => refresh()} />
       <ChangeAccountLedgerDialog account={changing} onClose={() => setChanging(null)} onChanged={() => mutate()} />
       <RenameAccountDialog account={renaming} onClose={() => setRenaming(null)} onRenamed={() => void mutate()} />
+      <BankFetchSyncDialog account={syncing} onClose={() => setSyncing(null)} onSynced={() => void mutate()} />
+      <FileSyncDialog account={fileSyncing} onClose={() => setFileSyncing(null)} onSynced={() => void mutate()} />
+      <ConnectFetchAccountDialog account={connecting} onClose={() => setConnecting(null)} onConnected={() => void mutate()} />
       {/* The binder the reconciliations feed, the way there the Avstämning list carried. */}
       {!isLoading && !error && accounts.length > 0 && (
         <Link href="/reports/bokslutsbilagor" className={cn(QUIET_LINK_CLASS, 'mt-4 inline-block')}>
