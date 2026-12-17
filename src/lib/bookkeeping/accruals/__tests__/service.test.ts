@@ -847,6 +847,10 @@ describe('cancelSchedulesForSource', () => {
     expect(result).toEqual({ cancelledSchedules: 0, reversedEntries: 0, failedReversals: 1 })
     expect(mockReverseEntry).not.toHaveBeenCalled()
     expect(findCalls('accrual_schedules', 'update')).toEqual([])
+    // The months say why, as after a storno that failed.
+    expect(findCalls('accrual_schedule_installments', 'update').at(-1)).toEqual([
+      { last_error: expect.stringContaining('Storno vid kreditering misslyckades') },
+    ])
   })
 
   // A storno is numbered and booked in its original's year (BFL 5 kap 5 §,

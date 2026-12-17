@@ -191,6 +191,7 @@ import { createDimensionValue } from '@/lib/dimensions/registry-service'
 import { SIEJobDatabaseError, SIEJobValidationError, submitSIEJob } from '@/lib/import/sie-jobs'
 import { mailedSIEFileOf, mailedSIETopsUp } from '@/lib/import/sie-mail-proposal'
 import { kickSIEWorker } from '@/lib/operations/imports'
+import { toError } from '@/lib/errors/to-error'
 import { userFacingCode } from '@/lib/errors/user-facing'
 import type { AccountMapping } from '@/lib/import/types'
 import {
@@ -489,6 +490,17 @@ async function loadBookingContext(
     ok: true,
     accountingMethod: method.accountingMethod,
     entityType: await resolveCompanyEntityType(supabase, companyId, settingsRead.data?.entity_type),
+  }
+}
+
+/** A read that failed while an invoice was built, before anything was written: the proposal stays pending. */
+function invoiceBuildReadFailure(error: unknown, companyId: string): ExecutorResult {
+  log.error('invoice build read failed; the proposal stays pending', toError(error), { companyId })
+  return {
+    error: getErrorEntry('TRANSIENT_ERROR')?.message_sv ?? 'Tillfälligt fel: försök igen om en stund.',
+    errorCode: 'TRANSIENT_ERROR',
+    status: 503,
+    returnToPending: true,
   }
 }
 
@@ -2208,8 +2220,7 @@ async function commitCreateInvoice(
       }
     }
     if ('dbError' in staged) {
-      const message = (staged.dbError as { message?: string } | null)?.message
-      return { error: message ?? 'Database error', status: 500 }
+      return invoiceBuildReadFailure(staged.dbError, companyId)
     }
     const entry = getErrorEntry(staged.code)
     return {
@@ -2593,8 +2604,7 @@ async function commitUpdateInvoice(
   })
   if (!build.ok) {
     if ('dbError' in build) {
-      const message = (build.dbError as { message?: string } | null)?.message
-      return { error: message ?? 'Database error', status: 500 }
+      return invoiceBuildReadFailure(build.dbError, companyId)
     }
     const entry = getErrorEntry(build.code)
     return {

@@ -1360,13 +1360,20 @@ export async function cancelSchedules(
       .eq('status', 'posted')
     // Unread is not "nothing posted": marked cancelled here, the schedule
     // would leave its posted months in the books with nothing to show it. It
-    // stays active, counted as a storno that did not go through.
+    // stays active, counted as one storno that did not go through.
     if (postedError) {
       failedReversals++
       log.error('could not read the posted months of an accrual schedule; it stays active', postedError, {
         companyId,
         scheduleId: schedule.id,
       })
+      // The months name the reason, as a storno that failed does below.
+      await supabase
+        .from('accrual_schedule_installments')
+        .update({ last_error: `${options.failurePrefix}: ${getErrorMessage(postedError)}` })
+        .eq('company_id', companyId)
+        .eq('schedule_id', schedule.id)
+        .eq('status', 'posted')
       continue
     }
 

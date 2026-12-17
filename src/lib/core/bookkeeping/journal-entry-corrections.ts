@@ -439,7 +439,7 @@ export async function strikeJournalEntryLines(
     .maybeSingle()
   if (currentError) {
     ctx.log.error('failed to load the verifikat for its line rättelse', currentError, { entryId })
-    return { ok: false, code: 'JOURNAL_RATTELSE_FAILED' }
+    return { ok: false, code: 'JOURNAL_RATTELSE_FAILED', returnToPending: true }
   }
   let k3TransitionVoucher = false
   if (current) {

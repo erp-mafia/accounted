@@ -42,7 +42,6 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { isMissingRpcSignature } from '@/lib/bookkeeping/actor-rpc'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
-import { dbError } from '@/lib/errors/db-error'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { linkBasisColumns } from '@/lib/links/stamp'
@@ -357,7 +356,15 @@ export async function correctOpeningBalances(
       .eq('fiscal_period_id', fiscal_period_id)
       .eq('source_type', 'year_end')
       .eq('status', 'posted')
-    if (yearEndError) throw dbError(yearEndError, 'Year-end lookup failed')
+    if (yearEndError) {
+      log.error('opening balance correct: year-end lookup failed', yearEndError)
+      return {
+        ok: false,
+        code: 'OB_CORRECT_FAILED',
+        details: { reason: getUserErrorMessage(yearEndError) },
+        returnToPending: true,
+      }
+    }
     if ((yearEndCount ?? 0) > 0) return { ok: false, code: 'OB_CORRECT_YEAR_END_EXISTS' }
 
     const oldEntryId = row.opening_balance_entry_id

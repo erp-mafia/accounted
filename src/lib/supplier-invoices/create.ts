@@ -1259,7 +1259,11 @@ export async function createSupplierInvoice(
       }
       entryId = journalEntry.id
     } catch (err) {
-      await undoFailedRegistration(ctx, invoiceId, registrationDate, 'registration_journal_entry')
+      const undone = await undoFailedRegistration(ctx, invoiceId, registrationDate, 'registration_journal_entry')
+      if (!undone) {
+        log.error('registration failed and could not be undone; the invoice is kept', err as Error, { invoiceId })
+        return { ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: invoiceId } }
+      }
       if (isBookkeepingError(err)) return { ok: false, code: 'SI_CREATE_FAILED', error: err }
       log.error('failed to create registration journal entry', err as Error, { invoiceId })
       return {
@@ -1705,7 +1709,8 @@ async function hardDeleteSupplierInvoice(
  * was booked and the row is removed. The earlier copies guessed in opposite
  * directions: one always deleted (orphaning a posted verifikat), the other
  * always soft-marked without a storno (leaving a live verifikat behind a
- * `reversed` invoice).
+ * `reversed` invoice). False when the books could not be asked: the invoice is
+ * kept as it was written, and the caller says so.
  */
 async function undoFailedRegistration(
   ctx: CreateSupplierInvoiceContext,
@@ -1714,7 +1719,7 @@ async function undoFailedRegistration(
   registrationDate: string,
   reason: string,
   knownEntryId?: string,
-): Promise<void> {
+): Promise<boolean> {
   const { supabase, companyId, userId, log } = ctx
   let entryId = knownEntryId ?? null
   if (!entryId) {
@@ -1730,19 +1735,19 @@ async function undoFailedRegistration(
     if (postedError) {
       // Whether the verifikat reached the books is not known. Deleting the
       // invoice could leave a posted verifikat with no invoice behind it, so
-      // the row stays for whoever reconciles it.
-      log.error('registration entry lookup failed during rollback, invoice kept, manual reconciliation required', postedError, {
+      // the row stays: Bokför finds a standing verifikat or books one.
+      log.error('registration entry lookup failed during rollback, invoice kept', postedError, {
         invoiceId,
         rollbackReason: reason,
       })
-      return
+      return false
     }
     entryId = (posted?.id as string | undefined) ?? null
   }
 
   if (!entryId) {
     await hardDeleteSupplierInvoice(supabase, companyId, invoiceId, log, reason)
-    return
+    return true
   }
 
   try {
@@ -1770,7 +1775,7 @@ async function undoFailedRegistration(
       .update({ registration_journal_entry_id: entryId })
       .eq('id', invoiceId)
       .eq('company_id', companyId)
-    return
+    return true
   }
   const { error } = await supabase
     .from('supplier_invoices')
@@ -1785,4 +1790,5 @@ async function undoFailedRegistration(
   } else {
     log.warn('supplier invoice rolled back (status=reversed)', { invoiceId, rollbackReason: reason })
   }
+  return true
 }
