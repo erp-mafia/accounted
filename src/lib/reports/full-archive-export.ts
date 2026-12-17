@@ -1372,6 +1372,8 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   // Expenses an employee reported through their own login, with the
   // employer's decision: the underlag behind the expense claims they became.
   { name: 'employee_expense_reports', file: 'employee_expense_reports.json', orderBy: 'created_at' },
+  // The people who are not employed and reported some of them: who they are from.
+  { name: 'expense_submitters', file: 'expense_submitters.json', orderBy: 'created_at' },
   // Cutover state (payroll gap-closure 2.1): part of the payroll underlag a
   // switching company brings; belongs in the archive like the run data it
   // seeds.

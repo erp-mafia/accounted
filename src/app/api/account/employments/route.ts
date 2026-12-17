@@ -10,8 +10,10 @@ import { employeeExpensesOffered } from '@/lib/expenses/employee-expense-reports
 const log = createLogger('api/account/employments')
 
 /**
- * GET /api/account/employments: the employers the signed-in person reports
- * absence to through their own login (lib/salary/employee-logins.ts).
+ * GET /api/account/employments: the companies the signed-in person reports
+ * to through their own login (lib/salary/employee-logins.ts): as an employee,
+ * or (`kind` member) as someone who is not employed there and only reports
+ * expenses.
  *
  * Person-scoped, not company-scoped: an employee is never a company member,
  * so there is no company context (the middleware lets /api/account/ through
@@ -35,7 +37,10 @@ export async function GET() {
       ...employment,
       expenses: await employeeExpensesOffered(
         service,
-        { companyId: employment.company_id, employeeId: employment.employee_id },
+        {
+          companyId: employment.company_id,
+          ...(employment.kind === 'member' ? { submitterId: employment.person_id } : { employeeId: employment.person_id }),
+        },
         auth.user.id,
       ),
     })),

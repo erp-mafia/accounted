@@ -3,6 +3,7 @@ import type { CapabilitySurface } from '@/lib/modules/capabilities'
 import type { ModuleId } from '@/lib/modules/manifest'
 import { isInvoicerPagePath, isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { keepsShareRegister } from '@/lib/company/entity-type'
+import { takesExpenseSubmitters } from '@/lib/expenses/payer'
 import type { EntityType } from '@/types'
 
 /**
@@ -123,8 +124,9 @@ export function passesNavGates(item: NavGateFlags, ctx: NavGateContext): boolean
   // Körjournal is hidden until the company opts in via the bookkeeping
   // settings toggle (or trips already exist, e.g. created via MCP).
   if (item.requiresMileage && !ctx.hasMileage) return false
-  // Utlägg is hidden until a claim exists (registered from Underlag).
-  if (item.requiresExpenses && !ctx.hasExpenseClaims) return false
+  // Utlägg is hidden until a claim exists (registered from Underlag), except
+  // in an association: its members are invited to send in theirs from there.
+  if (item.requiresExpenses && !ctx.hasExpenseClaims && !takesExpenseSubmitters(ctx.entityType)) return false
   // Kassarapporter is hidden until a POS venue has been connected.
   if (item.requiresPosSales && !ctx.hasPosSales) return false
   // Kortköp is hidden until a spend platform has been connected.

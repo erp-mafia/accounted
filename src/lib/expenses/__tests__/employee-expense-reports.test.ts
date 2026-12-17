@@ -84,7 +84,11 @@ const REPORT_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
 const USER_ID = '11111111-1111-4111-8111-111111111111'
 const EMPLOYER_ID = '22222222-2222-4222-8222-222222222222'
 
+const SUBMITTER_ID = '99999999-9999-4999-8999-999999999999'
+
 const employment = { id: LOGIN_ID, companyId: COMPANY_ID, employeeId: EMPLOYEE_ID }
+/** The link of an association's member who is not employed there. */
+const membership = { id: LOGIN_ID, companyId: COMPANY_ID, submitterId: SUBMITTER_ID }
 
 /** As PostgREST answers it: numeric as a string. */
 const storedRow = {
@@ -236,6 +240,23 @@ describe('createEmployeeExpenseReport', () => {
     })
     // Counted against the company's own upload limit.
     expect(checkEmployeeReceiptRateLimit).toHaveBeenCalledWith(LOGIN_ID)
+  })
+
+  it("makes the report of someone who is not employed theirs, and no employee's", async () => {
+    vi.mocked(uploadDocument).mockResolvedValueOnce({ id: DOCUMENT_ID } as never)
+    goesThrough()
+    const result = await createEmployeeExpenseReport(client, membership, USER_ID, { ...input(), receipt: pdf() })
+    expect(result).toEqual({ ok: true, toRead: false, data: row })
+    const [payload] = mock.findCall('employee_expense_reports', 'insert') as [Record<string, unknown>]
+    expect(payload).toEqual({
+      company_id: COMPANY_ID,
+      submitter_id: SUBMITTER_ID,
+      login_id: LOGIN_ID,
+      requested_by: USER_ID,
+      description: 'Tågbiljett',
+      document_id: DOCUMENT_ID,
+      read_at: expect.any(String),
+    })
   })
 
   it('makes a report with the receipt alone: what it was for is said later, or never', async () => {
@@ -921,6 +942,23 @@ describe('listPendingEmployeeExpenseReports', () => {
     ])
   })
 
+  it("names an employee and a member who is not employed, each by the company's own name for them", async () => {
+    mock.enqueue({
+      data: [
+        { ...waiting, requested_by: USER_ID },
+        { ...waiting, id: 'of-a-member', employee_id: null, requested_by: USER_ID },
+      ],
+    })
+    mock.enqueue({ data: [{ id: EMPLOYEE_ID, first_name: 'Anna', last_name: 'Andersson' }] })
+    mock.enqueue({ data: [{ id: 'of-a-member', submitter_id: SUBMITTER_ID }] })
+    mock.enqueue({ data: [{ id: SUBMITTER_ID, name: 'Mia Medlem' }] })
+    const result = await listPendingEmployeeExpenseReports(client, { companyId: COMPANY_ID, userId: EMPLOYER_ID })
+    expect(result.ok && result.data.map((r) => [r.employee_id, r.employee_name])).toEqual([
+      [EMPLOYEE_ID, 'Anna Andersson'],
+      [null, 'Mia Medlem'],
+    ])
+  })
+
   it("marks the reader's own report, which they do not decide, and gives out no user id", async () => {
     mock.enqueue({ data: [{ ...waiting, requested_by: EMPLOYER_ID }] })
     mock.enqueue({ data: [{ id: EMPLOYEE_ID, first_name: 'Anna', last_name: 'Andersson' }] })
@@ -1301,6 +1339,27 @@ describe('decideEmployeeExpenseReport', () => {
     })
     expect(sent.inbox_item_id).toBeUndefined()
     expect(sent.claimant_name).toBeUndefined()
+  })
+
+  it('registers the claim of someone who is not employed as owed to them by name, and to no employee', async () => {
+    reads({ ...found, employee_id: null })
+    mock.enqueue({ data: [{ id: REPORT_ID, submitter_id: SUBMITTER_ID }] })
+    mock.enqueue({ data: [{ id: SUBMITTER_ID, name: 'Mia Medlem' }] })
+    service.enqueue({ data: { ...claimed, employee_id: null } })
+    registered()
+    service.enqueue({ data: { ...approvedRow, employee_id: null } })
+    expect(await decide({ ...approval, claimant_name: 'Någon annan', employee_id: EMPLOYEE_ID } as never)).toEqual(approved)
+    const sent = vi.mocked(createExpenseClaim).mock.calls[0][1]
+    expect(sent).toMatchObject({ claimant_name: 'Mia Medlem', document_id: DOCUMENT_ID })
+    expect(sent.employee_id).toBeUndefined()
+  })
+
+  it('holds nothing and registers nothing when who reported it cannot be read', async () => {
+    reads({ ...found, employee_id: null })
+    mock.enqueue({ data: null, error: { message: 'boom' } })
+    expect(await decide(approval)).toEqual({ ok: false, code: 'INTERNAL_ERROR' })
+    expect(service.supabase.rpc).not.toHaveBeenCalled()
+    expect(createExpenseClaim).not.toHaveBeenCalled()
   })
 
   it('answers 404 for a report the approver cannot read, and asks the database for nothing more', async () => {

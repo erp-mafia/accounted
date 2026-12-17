@@ -37,7 +37,7 @@ describe('sendEmployeeReportsWaitingMail', () => {
     expect(getSender).toHaveBeenCalledWith('company-1')
     const mails = sendEmail.mock.calls.map(([mail]) => mail as { to: string; subject: string; text: string; idempotencyKey: string })
     expect(mails.map((mail) => mail.to)).toEqual(['anna@example.se', 'erik@example.se'])
-    expect(mails[0].subject).toBe('Bolaget AB: 1 att godkänna från anställda')
+    expect(mails[0].subject).toBe('Bolaget AB: 1 att godkänna')
     // The brand address without its trailing slash.
     expect(mails[0].text).toContain('Öppna Utlägg: https://app.accounted.se/expenses')
     expect(mails.map((mail) => mail.idempotencyKey)).toEqual([
