@@ -37,6 +37,7 @@ const RULE_ROW = {
   cadence: 'weekly',
   weekday: 4,
   month_day: null,
+  month: null,
   assignee_user_id: OWNER,
   starts_on: '2026-11-01',
   ended_on: null,
@@ -148,6 +149,7 @@ describe('PATCH /api/byra/tasks/rules/:id', () => {
         p_cadence: 'weekly',
         p_weekday: 2,
         p_month_day: null,
+        p_month: null,
         p_created_by: OWNER,
       },
     ])

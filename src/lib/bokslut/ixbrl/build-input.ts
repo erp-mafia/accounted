@@ -50,6 +50,7 @@ import {
   NO_SIGNERS_WARNING,
   NOT_ALL_SIGNED_WARNING,
 } from './input-warnings'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 /**
  * TA §4.3.4-4.3.5: "<leverantör> - <produkt>", version "<huvud>.<revision>".
@@ -112,8 +113,7 @@ export async function buildIxbrlInput(
   const { mapping, comparison } = built.statements
   const disclosed = effectiveDisclosureTexts(pdfData.disclosures, pdfData.disclosures.from_registers)
 
-  if (periodRow.error || !periodRow.data) throw new Error('Fiscal period not found')
-  const period = periodRow.data
+  const period = requireFiscalPeriod(periodRow)
 
   // K2 resolves to K2 AB risbs; K3 to K3 AB risbs only while the K3 iXBRL
   // document is switched on for the company and its form is one the K3

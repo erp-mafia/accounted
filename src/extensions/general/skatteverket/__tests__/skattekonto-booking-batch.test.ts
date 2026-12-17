@@ -204,7 +204,7 @@ function bridgeCover(cover: SkattekontoLedgerCover | null, ledgerReadFailed = fa
 }
 
 /** The ledger plan beside the status: these rows held by one monthly verifikat (B7, 28 February). */
-function bridgePlanned(rowIds: string[], total = -5100) {
+function bridgePlanned(rowIds: string[], total = -5100, rivals?: SkattekontoPlannedHold['rivals']) {
   const hold: SkattekontoPlannedHold = {
     entry: {
       journal_entry_id: 'je-february',
@@ -219,6 +219,7 @@ function bridgePlanned(rowIds: string[], total = -5100) {
     total,
     from_date: '2027-02-28',
     to_date: '2027-03-26',
+    ...(rivals ? { rivals } : {}),
   }
   vi.mocked(skattekontoPlannedHolds).mockReturnValue(new Map(rowIds.map((id) => [id, hold])))
 }
@@ -1957,6 +1958,40 @@ describe('ledger plan guard (one monthly verifikat holds the rows, PH 171)', () 
     expect(fromCount(supabase, 'skattekonto_rules')).toBe(0)
   })
 
+  it('names every verifikat of the amount when the plan cannot tell which one holds the row', async () => {
+    const { supabase, enqueue } = makeSupabase()
+    const row = makeSkvRow({ transaktionstext: 'Kostnadsränta', belopp_skatteverket: -100, transaktionsdatum: '2027-03-12' })
+    enqueue({ data: row })
+    bridgePlanned([row.id, 'row-prelskatt-march'], -5100, [
+      {
+        journal_entry_id: 'je-january',
+        voucher_number: 4,
+        voucher_series: 'B',
+        entry_date: '2027-01-31',
+        description: 'Skattekonto januari',
+        status: 'posted',
+        open_amount: -5100,
+      },
+    ])
+
+    const refusal = (await bokforSkattekontoTransaction(
+      supabase as unknown as SupabaseClient,
+      'company-1',
+      'user-1',
+      row.id,
+    ).catch((e: unknown) => e)) as SkattekontoBookingError
+
+    expect(refusal.code).toBe('LEDGER_COVER_EXISTS')
+    expect(refusal.ledgerCover).toMatchObject({ kind: 'planned_link', event_count: 2, event_total: -5100, entry_count: 2 })
+    // In date order.
+    expect(refusal.ledgerCover?.entries.map((e) => e.journal_entry_id)).toEqual(['je-january', 'je-february'])
+    expect(refusal.message).toContain('2 verifikat på konto 1630 (B4 (2027-01-31), B7 (2027-02-28))')
+    expect(refusal.message).toContain('den här händelsen och en annan obokförd händelse')
+    expect(refusal.message).toContain('Matcha manuellt')
+    expect(refusal.message).not.toContain('Koppla föreslagna')
+    expect(vi.mocked(createDraftEntry)).not.toHaveBeenCalled()
+  })
+
   it('a row both covered and planned gets the exact answer: the one verifikat of the plan', async () => {
     const { supabase, enqueue } = makeSupabase()
     const row = makeSkvRow({ transaktionstext: 'Kostnadsränta', belopp_skatteverket: -300, transaktionsdatum: '2026-12-14' })
@@ -2301,7 +2336,7 @@ describe('counterLineOf / ledgerDirectMessage', () => {
   it('says what the verifikat books: the payment on the bank, a tax account against the bank', () => {
     const holder = { journal_entry_id: 'j', voucher_series: 'A', voucher_number: 172, entry_date: '2026-09-02', description: '', status: 'posted' as const }
     expect(ledgerDirectMessage([holder], { account: '1930', net: -618 }, '1630')).toMatch(
-      /verifikat A172 \(2026-09-02\) bokför redan betalningen, 618,00\s*kr på konto 1930, utan någon rad på konto 1630/,
+      /verifikat A172 \(2026-09-02\) bokför redan betalningen, 618,00\s*kr, utan någon rad på konto 1630/,
     )
     expect(ledgerDirectMessage([holder, { ...holder, voucher_number: 0, entry_date: '2026-09-05' }], { account: '2510', net: 618 }, '2012')).toMatch(
       /verifikat A172 \(2026-09-02\) och ett utkast \(2026-09-05\) bokför redan 618,00\s*kr på konto 2510 direkt mot banken, utan någon rad på konto 2012/,

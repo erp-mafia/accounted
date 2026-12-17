@@ -10,6 +10,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
 import { SettingsSelect } from '@/components/settings/SettingsRows'
 import { useToast } from '@/components/ui/use-toast'
+import { TrashIcon } from '@/components/icons'
 import { parseAmountInput, parseDecimalInput } from '@/lib/money'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import {
@@ -29,8 +30,8 @@ const str = (v: string | number | null | undefined): string => (v == null ? '' :
 const orNull = (v: string): string | null => (v.trim() ? v.trim() : null)
 
 /** The request a dialog sends, and the failure it shows. */
-async function send(url: string, method: 'POST' | 'PATCH', body: Record<string, unknown>): Promise<{ ok: true } | { ok: false; body: unknown }> {
-  const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+async function send(url: string, method: 'POST' | 'PATCH' | 'DELETE', body: Record<string, unknown> | null): Promise<{ ok: true } | { ok: false; body: unknown }> {
+  const res = await fetch(url, body ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { method })
   if (res.ok) return { ok: true }
   return { ok: false, body: await res.json().catch(() => ({})) }
 }
@@ -439,10 +440,13 @@ export function GroupLinkDialog({
   link,
   onClose,
   onSaved,
+  onRemove,
 }: {
   link: GroupLinkView | null
   onClose: () => void
   onSaved: (created: boolean) => Promise<void>
+  /** Takes over for a link entered by mistake; without it the drawer offers no removal. */
+  onRemove?: (link: GroupLinkView) => void
 }) {
   const t = useTranslations('bolaget_commitments')
   const [form, setForm] = useState<Form>(() => groupForm(link))
@@ -502,6 +506,12 @@ export function GroupLinkDialog({
         </div>
         </SlideOverBody>
         <SlideOverFooter>
+          {link && onRemove && (
+            <Button variant="ghost" className="mr-auto text-muted-foreground hover:text-destructive" onClick={() => onRemove(link)} disabled={saving}>
+              <TrashIcon className="h-4 w-4" />
+              {t('group_remove')}
+            </Button>
+          )}
           <Button variant="ghost" onClick={onClose} disabled={saving}>
             {t('cancel')}
           </Button>
@@ -511,5 +521,38 @@ export function GroupLinkDialog({
         </SlideOverFooter>
       </SlideOverContent>
     </SlideOver>
+  )
+}
+
+export function RemoveGroupLinkDialog({
+  link,
+  onClose,
+  onRemoved,
+}: {
+  link: GroupLinkView
+  onClose: () => void
+  onRemoved: () => Promise<void>
+}) {
+  const t = useTranslations('bolaget_commitments')
+  const locale = useLocale() as ErrorLocale
+  const { toast } = useToast()
+  const confirm = async () => {
+    const out = await send(`/api/commitments/group-links/${link.group_link_id}`, 'DELETE', null)
+    if (!out.ok) {
+      toast({ title: t('group_remove_failed'), description: getErrorMessage(out.body, { locale, fallback: t('group_remove_failed') }), variant: 'destructive' })
+      return
+    }
+    await onRemoved()
+  }
+  return (
+    <ConfirmDialog
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title={t('group_remove_title', { name: link.counterparty_name })}
+      description={t('group_remove_description')}
+      confirmLabel={t('group_remove')}
+      onConfirm={confirm}
+      destructive
+    />
   )
 }

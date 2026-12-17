@@ -10,6 +10,7 @@ import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { createServiceClient } from '@/lib/supabase/server'
 import { fileResponse, streamedBody } from '@/lib/api/file-response'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { fiscalPeriodOrNull } from '@/lib/bookkeeping/fiscal-period-row'
 
 export const runtime = 'nodejs'
 // The ZIP streams as it is written, so its size is bounded by time, not
@@ -90,6 +91,17 @@ export const GET = withRouteContext('report.full_archive', async (request, ctx) 
       requestId,
       details: { required_roles: ['owner', 'admin'] },
     }))
+  }
+
+  // Before the headers of the download go out: after them a period that is
+  // not the active company's can only cut the file off, and the estimate
+  // would size an archive of nothing.
+  if (scope === 'period') {
+    const periodRead = await archiveClient.from('fiscal_periods').select('id').eq('id', periodId!).eq('company_id', companyId).maybeSingle()
+    const period = fiscalPeriodOrNull(periodRead)
+    if (!period) {
+      return privateNoStore(errorResponseFromCode('PERIOD_NOT_FOUND', log.child({ periodId }), { requestId }))
+    }
   }
 
   if (estimateOnly) {

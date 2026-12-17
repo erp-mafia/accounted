@@ -53,6 +53,7 @@ import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { FriskvardAllowanceNote } from '@/components/expenses/FriskvardAllowanceNote'
 import { EmployeeExpenseReportsPanel } from '@/components/expenses/EmployeeExpenseReportsPanel'
+import { ExpenseSubmittersPanel } from '@/components/expenses/ExpenseSubmittersPanel'
 import { useAccounts, useBookingTemplates, useCompanySettings, useEmployees } from '@/lib/reference-data/hooks'
 import type { BookingTemplateWithUsage } from '@/lib/reference-data/fetchers'
 import { TemplateForm } from '@/components/settings/TemplateForm'
@@ -75,7 +76,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { ATTEST_COMMENT_MAX } from '@/lib/supplier-invoices/attest-policy'
 import { postDocumentForm, uploadViaSignedUrl } from '@/lib/documents/direct-upload'
 import { expenseClaimantKey, outstandingByClaimant as groupOutstandingByClaimant } from '@/lib/expenses/expense-payout-candidates'
-import { lastOwnerClaimantName } from '@/lib/expenses/payer'
+import { lastOwnerClaimantName, takesExpenseSubmitters } from '@/lib/expenses/payer'
 import { claimExpenseAccount, receiptCostSplit } from '@/lib/expenses/receipt-rows'
 import { readingRowsPerRate, type PartialReading } from '@/lib/supplier-invoices/reading-rate-rows'
 import {
@@ -1092,6 +1093,11 @@ export default function ExpenseClaimsPage() {
           description: getErrorMessage(result, { statusCode: res.status }),
           variant: 'destructive',
         })
+        // The claim was saved: it is in the list, to be taken out there, and never sent again from here.
+        if (result?.error?.code === 'EXPENSE_CLAIM_KEPT_UNREAD') {
+          resetCreate()
+          await load()
+        }
       }
     } catch {
       toast({ title: t('create_failed'), variant: 'destructive' })
@@ -1561,6 +1567,8 @@ export default function ExpenseClaimsPage() {
           </div>
         </div>
       )}
+
+      {takesExpenseSubmitters(entityType) && <ExpenseSubmittersPanel canWrite={canWrite} />}
 
       {/* Create dialog: step 1 receipt + details, step 2 verifikat review. */}
       <Dialog open={creating} onOpenChange={(open) => !open && !submitting && resetCreate()}>

@@ -20,8 +20,8 @@ import { readdirSync, readFileSync } from 'fs'
 import path from 'path'
 import { describe, expect, it } from 'vitest'
 import { INVOICER_ROUTES } from '@/lib/auth/invoicer-role'
-import { FIRST_PARTY_EXTENSIONS } from '@/lib/extensions/_generated/extension-list'
 import { SESSION_ROUTE_PARITY } from '@/lib/operations/session-route-parity'
+import { loadShippedExtensions } from '@/tests/shipped-extensions'
 import type { CompanyRole } from '@/types'
 import { isOutsideDoor, sessionRouteDoor, type DoorClass } from '../doors'
 import { PRESET_EXCEPTIONS } from '../preset-exceptions'
@@ -147,7 +147,7 @@ function fileGate(source: string, method: string): Gate | null {
 
 const files = routeFiles()
 const extensionRoutes = new Map<string, { requireAdmin: boolean; requireWrite: boolean }>()
-for (const extension of FIRST_PARTY_EXTENSIONS) {
+for (const extension of await loadShippedExtensions()) {
   for (const route of extension.apiRoutes ?? []) {
     // The dispatcher refuses viewers on a company-context write method
     // unless the route declares viewerMay, as if it declared requireWrite.
@@ -159,24 +159,16 @@ for (const extension of FIRST_PARTY_EXTENSIONS) {
     })
   }
 }
-const loadedExtensionIds = new Set(FIRST_PARTY_EXTENSIONS.map((e) => e.id))
 
-function extensionIdOf(key: string): string | null {
-  const routePath = key.slice(key.indexOf(' ') + 1)
-  return routePath.startsWith(EXT_PREFIX) ? routePath.slice(EXT_PREFIX.length).split('/')[0] : null
-}
-
-/** Today's gate of a route, or undefined when it cannot be read here (an extension this build does not load). */
-function todayGate(key: string): Gate | null | undefined {
-  const extensionId = extensionIdOf(key)
-  if (extensionId && !loadedExtensionIds.has(extensionId)) return undefined
+/** Today's gate of a route, or null when it cannot be read. */
+function todayGate(key: string): Gate | null {
   if (Object.hasOwn(HAND_ROLLED_GATES, key)) return HAND_ROLLED_GATES[key]
-  if (extensionId) {
+  const [method, routePath] = key.split(' ')
+  if (routePath.startsWith(EXT_PREFIX)) {
     const route = extensionRoutes.get(key)
     if (!route) return null
     return route.requireAdmin ? 'admin' : route.requireWrite ? 'write' : 'none'
   }
-  const [method, routePath] = key.split(' ')
   const file = files.get(routePath)
   return file ? fileGate(readFileSync(file, 'utf8'), method) : null
 }
@@ -234,19 +226,13 @@ describe('preset equivalence with the route gates of today', () => {
 
   it('names only live routes in HAND_ROLLED_GATES', () => {
     const live = new Set(permissionRoutes.map(({ key }) => key))
-    const stale = Object.keys(HAND_ROLLED_GATES).filter((key) => {
-      const extensionId = extensionIdOf(key)
-      return !live.has(key) && (extensionId === null || loadedExtensionIds.has(extensionId))
-    })
-    expect(stale).toEqual([])
+    expect(Object.keys(HAND_ROLLED_GATES).filter((key) => !live.has(key))).toEqual([])
   })
 
   it('agrees with every gate for every role, but for the listed exceptions', () => {
     const expected = new Map<string, Set<CompanyRole>>()
     for (const { routes, roles } of EXCEPTIONS) {
       for (const key of routes) {
-        const extensionId = extensionIdOf(key)
-        if (extensionId && !loadedExtensionIds.has(extensionId)) continue
         const set = expected.get(key) ?? new Set<CompanyRole>()
         for (const role of roles) set.add(role)
         expected.set(key, set)

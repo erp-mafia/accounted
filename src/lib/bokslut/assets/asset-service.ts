@@ -40,6 +40,12 @@ import { assessJamkning, assessJamkningEligibility } from './jamkning'
 import { plainAssetUnit, usesUnitEngine } from './asset-units'
 import { effectiveAdjustments, writtenDownByAccount, writtenDownByKey } from './value-adjustments'
 import { chartAwareDefaultAccounts, ensureAssetAccountsInChart } from './asset-chart-accounts'
+import {
+  BAS_RANGES_BY_CATEGORY,
+  costAndDepreciationShareAccount,
+  inBasRange,
+  isOwnDevelopmentAccount,
+} from './asset-account-ranges'
 import type {
   AccountingFramework,
   Asset,
@@ -53,6 +59,7 @@ import type {
   JournalEntry,
   VatTreatment,
 } from '@/types'
+import { fiscalPeriodNotFound } from '@/lib/bookkeeping/fiscal-period-row'
 
 const log = createLogger('bokslut/asset-service')
 
@@ -125,10 +132,8 @@ export const DEFAULT_ACCOUNTS_BY_CATEGORY: Record<AssetCategory, AssetAccountTri
  */
 export const OWN_DEVELOPMENT_ACCOUNTS = { asset: '1010', accumulated: '1019', expense: '7810' } as const
 
-/** BAS kontogrupp 101: balanserade utgifter för the company's own development. */
-export function isOwnDevelopmentAccount(account: string | null | undefined): boolean {
-  return typeof account === 'string' && /^101\d$/.test(account)
-}
+// The dialogs read the group-101 rule too, so it lives in the pure module.
+export { isOwnDevelopmentAccount }
 
 /**
  * Category defaults: the table, or the own-development pair when the caller
@@ -297,6 +302,22 @@ export class AssetLandInvalidError extends Error {
   }
 }
 
+/**
+ * The asset account and its ackumulerade-avskrivningar account resolve to one
+ * account (400 ASSET_ACCOUNTS_NOT_DISTINCT): judged on the row as it will be
+ * stored, so an account chosen for one of them that equals the default of the
+ * other is caught too.
+ */
+export class AssetAccountsNotDistinctError extends Error {
+  readonly code = 'ASSET_ACCOUNTS_NOT_DISTINCT'
+  constructor() {
+    super(
+      'The asset account and the accumulated depreciation account would be the same account: choose another account for one of them.',
+    )
+    this.name = 'AssetAccountsNotDistinctError'
+  }
+}
+
 /** Whether the asset as it will be stored is a lawful land row (see AssetLandInvalidError). */
 export function landRowValid(row: {
   category: AssetCategory
@@ -367,6 +388,9 @@ export async function createAsset(
     own_development: isOwnDevelopmentAccount(input.bas_asset_account ?? defaults.asset),
   }
 
+  if (costAndDepreciationShareAccount(row.bas_asset_account, row.bas_accumulated_account)) {
+    throw new AssetAccountsNotDistinctError()
+  }
   // crm#1452: the row may not point at an account the chart lacks.
   await ensureAssetAccountsInChart(supabase, companyId, userId, [
     row.bas_asset_account,
@@ -427,6 +451,9 @@ async function createComponentAsset(
     asset: input.bas_asset_account ?? defaults.asset,
     accumulated: input.bas_accumulated_account ?? defaults.accumulated,
     expense: input.bas_expense_account ?? defaults.expense,
+  }
+  if (costAndDepreciationShareAccount(accounts.asset, accounts.accumulated)) {
+    throw new AssetAccountsNotDistinctError()
   }
   // crm#1452, as for a plain asset: the row may not point at an account the
   // chart lacks.
@@ -921,10 +948,8 @@ export async function updateAsset(
     // see CreateAssetSchema validateBasOverrides for the rationale.
     const finalAsset = input.bas_asset_account ?? existing.bas_asset_account
     const finalAccumulated = input.bas_accumulated_account ?? existing.bas_accumulated_account
-    if (finalAsset === finalAccumulated) {
-      throw new Error(
-        'bas_asset_account and bas_accumulated_account must be different accounts',
-      )
+    if (costAndDepreciationShareAccount(finalAsset, finalAccumulated)) {
+      throw new AssetAccountsNotDistinctError()
     }
   }
 
@@ -1233,47 +1258,6 @@ async function executeComponentPatch(
       )
     refused(error)
   }
-}
-
-/**
- * The legitimate BAS window per category, for both the Zod refinement on
- * POST /api/assets and the defense-in-depth check in updateAsset(). Exported
- * so the route validates against this one table: a second hand-maintained
- * copy there is what let the BAS 2026 catalogue update (#2413) miss it.
- *
- * vehicle and computer span the whole maskiner-och-inventarier block
- * (1210-1269) on purpose. BAS 2026 puts a non-production car on 1226 and a
- * non-production computer on 1224, a production one on 1216 / 1214, and the
- * ackumulerade avskrivningar for either on 1219 or 1229, so no narrow
- * per-kind window exists any more. The span also keeps the assets booked on
- * the pre-2026 accounts (1240/1249, 1250/1259, now free accounts) valid on
- * read and update: they keep their stored accounts, and refusing them here
- * would block every edit to an asset created before BAS 2026 (#2414).
- *
- * equipment reaches 1239 for the same reason: before BAS 2026, 123x was
- * Installationer (1239 its ackumulerade avskrivningar, 7833 its avskrivningar),
- * part of the post Inventarier, verktyg och installationer that 1220 still
- * heads and the K2 balance sheet maps 1220-1279 to. A company that comes from
- * a system on the older chart carries its installations there.
- */
-export const BAS_RANGES_BY_CATEGORY: Record<
-  AssetCategory,
-  { asset: [string, string]; accumulated: [string, string]; expense: [string, string] }
-> = {
-  immaterial:      { asset: ['1010', '1099'], accumulated: ['1010', '1099'], expense: ['7810', '7819'] },
-  building:        { asset: ['1100', '1199'], accumulated: ['1100', '1199'], expense: ['7820', '7829'] },
-  land:            { asset: ['1130', '1149'], accumulated: ['1100', '1199'], expense: ['7820', '7829'] },
-  land_improvement:{ asset: ['1150', '1159'], accumulated: ['1150', '1159'], expense: ['7820', '7829'] },
-  leasehold_improvement: { asset: ['1120', '1129'], accumulated: ['1120', '1129'], expense: ['7840', '7849'] },
-  machinery:       { asset: ['1210', '1219'], accumulated: ['1210', '1219'], expense: ['7830', '7839'] },
-  equipment:       { asset: ['1220', '1239'], accumulated: ['1220', '1239'], expense: ['7830', '7839'] },
-  vehicle:         { asset: ['1210', '1269'], accumulated: ['1210', '1269'], expense: ['7830', '7839'] },
-  computer:        { asset: ['1210', '1269'], accumulated: ['1210', '1269'], expense: ['7830', '7839'] },
-  other_tangible:  { asset: ['1280', '1299'], accumulated: ['1280', '1299'], expense: ['7830', '7839'] },
-}
-
-export function inBasRange(account: string, range: [string, string]): boolean {
-  return account >= range[0] && account <= range[1]
 }
 
 export type AssetDisposalVatTreatment = Exclude<VatTreatment, 'reduced_12' | 'reduced_6'>
@@ -1832,7 +1816,7 @@ export async function previewAssetDisposal(
     )
   }
   const fiscalPeriod = periods.find((period) => period.id === input.fiscal_period_id)
-  if (!fiscalPeriod) throw new Error('Fiscal period not found')
+  if (!fiscalPeriod) throw fiscalPeriodNotFound()
   // A component asset's posted history per component (K3 17.4).
   const componentSplits = componentAsset
     ? await loadComponentSplits(

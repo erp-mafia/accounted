@@ -42,7 +42,7 @@ import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { failedForCompanyContext } from '@/lib/company/company-context-refusal'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
-import { bookInvoiceDeferred, INVOICE_BOOKABLE_STATUSES } from '@/lib/invoices/book-invoice-deferred'
+import { bookInvoiceDeferred, invoiceEntryText, INVOICE_BOOKABLE_STATUSES, standingSaleOf } from '@/lib/invoices/book-invoice-deferred'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { issuable, issueAndBookInvoice, type IssuableInvoice } from '@/lib/invoices/issue-and-book-invoice'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
@@ -105,7 +105,7 @@ async function previewInvoiceEntry(
       invoice as Invoice,
       entityType,
       invoice.customer?.name,
-      { findPeriod: fiscalPeriodForInvoicePreview },
+      { ...invoiceEntryText(invoice as Invoice), findPeriod: fiscalPeriodForInvoicePreview },
     )
     if (!input) {
       return { ok: false, code: 'INVOICE_BOOK_NO_FISCAL_PERIOD', details: { invoiceDate: invoice.invoice_date } }
@@ -149,7 +149,13 @@ export async function bookInvoice(
   if (!isRealInvoice(invoice) || isCreditNoteDocument(invoice)) {
     return { ok: false, code: 'INVOICE_BOOK_NOT_BOOKABLE' }
   }
-  if (!INVOICE_BOOKABLE_STATUSES.includes(invoice.status)) {
+  // A verifikat that stands already is only linked: neither the invoice's
+  // status nor a locked month stands in its way, and a preview has nothing to
+  // post (a settlement then clears what it put on 1510, sale-first.ts).
+  const standing = await standingSaleOf(supabase, companyId, invoice, log)
+  if (!standing.ok) return { ok: false, code: 'INVOICE_BOOK_FAILED' }
+  if (standing.entry && options.dryRun) return { ok: false, code: 'INVOICE_BOOK_ALREADY_BOOKED' }
+  if (!standing.entry && !INVOICE_BOOKABLE_STATUSES.includes(invoice.status)) {
     return { ok: false, code: 'INVOICE_BOOK_INVALID_STATUS', details: { currentStatus: invoice.status } }
   }
 
@@ -175,7 +181,7 @@ export async function bookInvoice(
     (settings as Partial<CompanySettings>).entity_type,
   )
 
-  const locked = await lockFailure(ctx, invoice.invoice_date)
+  const locked = standing.entry ? null : await lockFailure(ctx, invoice.invoice_date)
   if (locked) return locked
 
   if (options.dryRun) {
@@ -193,7 +199,7 @@ export async function bookInvoice(
     }
   }
 
-  const result = await bookInvoiceDeferred({ supabase, companyId, userId, invoice, entityType, log })
+  const result = await bookInvoiceDeferred({ supabase, companyId, userId, invoice, entityType, log, standing: standing.entry })
   if (!result.ok) {
     if (result.kind === 'domain') return { ok: false, code: 'INVOICE_BOOK_FAILED', error: result.error }
     return { ok: false, code: result.errorCode, ...(result.details ? { details: result.details } : {}) }

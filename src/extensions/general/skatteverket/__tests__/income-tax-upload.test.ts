@@ -64,7 +64,7 @@ const CONTACT = { namn: 'Testbolaget AB', kontaktperson: 'Test Testsson', epost:
 
 beforeEach(() => {
   vi.clearAllMocks()
-  vi.stubEnv('SKATTEVERKET_API_BASE_URL', 'https://api.test.skatteverket.se/momsdeklaration/v1')
+  vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', 'https://api.test.skatteverket.se/foretag/inkomstdeklaration/v1')
   leaseMock.mockImplementation(async (_supabase: unknown, _companyId: string, _purpose: string, read: () => unknown) => read())
   generateMock.mockResolvedValue({ companyInfo: { companyName: 'Testbolaget AB' } })
   buildXbrlMock.mockReturnValue(XBRL)
@@ -133,6 +133,15 @@ describe('uploadIncomeTaxReturn', () => {
       documentId: 'doc-1',
       userId: 'user-1',
     })
+  })
+
+  it("records the service the API's own base URL names, whatever the moms API's says", async () => {
+    vi.stubEnv('SKATTEVERKET_API_BASE_URL', 'https://api.test.skatteverket.se/momsdeklaration/v1')
+    vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', 'https://api.skatteverket.se/foretag/inkomstdeklaration/v1')
+
+    await uploadIncomeTaxReturn(CTX, YEAR, { xbrl: XBRL }, CONTACT)
+
+    expect(recordMock).toHaveBeenCalledWith(CTX.supabase, expect.objectContaining({ environment: 'production' }))
   })
 
   it('archives nothing when Skatteverket refused the underlag: nothing was kept there', async () => {

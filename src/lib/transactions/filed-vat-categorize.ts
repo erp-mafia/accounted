@@ -23,6 +23,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import type { Logger } from '@/lib/logger'
+import { dbError } from '@/lib/errors/db-error'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { filedVatPeriodsOfDates } from '@/lib/vat/filed-period-for-date'
 import { filedPeriodVoucherWarning, type FiledPeriodWarningSubject } from '@/lib/vat/voucher-filed-period-warning'
@@ -66,6 +67,8 @@ export async function filedPeriodCategorizeWarning(
       dryRun: true,
       log,
     })
+    // A read that failed for a moment is a check that could not be made: logged below.
+    if (!dry.ok && dry.code === 'TRANSIENT_ERROR') throw dbError(dry.cause, 'Dry run read failed')
     if (!dry.ok || !dry.dryRun || !dry.preview.would_create_journal_entry) return null
 
     return await filedPeriodVoucherWarning(

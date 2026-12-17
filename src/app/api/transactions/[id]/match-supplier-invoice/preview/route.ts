@@ -102,6 +102,7 @@ export const GET = withRouteContext(
       companyId!,
       transaction.cash_account_id,
       log,
+      transaction.currency,
     )
 
     const si = invoice as SupplierInvoice

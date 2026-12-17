@@ -95,6 +95,13 @@ describe('GET /api/skatteverket/tax-payments/[period]', () => {
     ])
   })
 
+  it('answers an error, not the small company\'s due date, when the settings cannot be read', async () => {
+    enqueue({ data: AGI })
+    enqueue({ error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+
+    expect((await get('2026-07')).status).toBeGreaterThanOrEqual(500)
+  })
+
   it('gives a company up to the SEK 40M base the 17th in August', async () => {
     enqueue({ data: AGI })
     enqueue({ data: { vat_registered: true, vat_taxable_base_over_40m: false } })

@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 import { encryptPersonalNumberForStorage } from '@/lib/auth/bankid'
 import { encryptPersonnummer } from '@/lib/salary/personnummer'
 import {
@@ -19,6 +19,7 @@ import {
   listEmploymentsForUser,
   loginState,
   resolveEmploymentForUser,
+  resolveExpenseReporterForUser,
   revokeEmployeeLogin,
 } from '@/lib/salary/employee-logins'
 
@@ -118,6 +119,7 @@ describe('inviteEmployeeLogin', () => {
 
   it('refuses another mail within ten minutes of the last one, over every link the employee had', async () => {
     mock.enqueue({ data: employee })
+    mock.enqueue({ data: [] }) // no login as a member
     mock.enqueue({ data: null }) // no live link: the last one was revoked
     mock.enqueue({ data: { invite_sent_at: '2026-12-07T09:51:00Z' } })
     const result = await inviteEmployeeLogin(client, {
@@ -133,6 +135,7 @@ describe('inviteEmployeeLogin', () => {
 
   it('sends again once ten minutes have passed', async () => {
     mock.enqueue({ data: employee })
+    mock.enqueue({ data: [] }) // no login as a member
     mock.enqueue({ data: { id: LOGIN_ID, accepted_at: null } })
     mock.enqueue({ data: { invite_sent_at: '2026-12-07T09:50:00Z' } })
     mock.enqueue({ data: { id: LOGIN_ID } })
@@ -149,6 +152,7 @@ describe('inviteEmployeeLogin', () => {
 
   it('refuses an employee who already has a login', async () => {
     mock.enqueue({ data: employee })
+    mock.enqueue({ data: [] }) // no login as a member
     mock.enqueue({ data: { id: LOGIN_ID, accepted_at: '2026-12-01T00:00:00Z' } })
     const result = await inviteEmployeeLogin(client, { companyId: COMPANY_ID, employeeId: EMPLOYEE_ID, invitedBy: EMPLOYER_ID })
     expect(result).toEqual({ ok: false, code: 'EMPLOYEE_LOGIN_ALREADY_ACTIVE' })
@@ -156,6 +160,7 @@ describe('inviteEmployeeLogin', () => {
 
   it('stores only the hash of the token it returns, for the card email', async () => {
     mock.enqueue({ data: employee })
+    mock.enqueue({ data: [] }) // no login as a member
     mock.enqueue({ data: null })
     mock.enqueue({ data: null }) // never invited before
     mock.enqueue({ data: { id: LOGIN_ID } })
@@ -176,6 +181,7 @@ describe('inviteEmployeeLogin', () => {
 
   it('renews a waiting invite in place with a fresh token', async () => {
     mock.enqueue({ data: employee })
+    mock.enqueue({ data: [] }) // no login as a member
     mock.enqueue({ data: { id: LOGIN_ID, accepted_at: null } })
     mock.enqueue({ data: { invite_sent_at: '2026-12-01T09:00:00Z' } })
     mock.enqueue({ data: { id: LOGIN_ID } })
@@ -185,12 +191,29 @@ describe('inviteEmployeeLogin', () => {
     expect(mock.findCalls('employee_logins', 'is')).toContainEqual(['accepted_at', null])
   })
 
+  it('refuses an address that already sends in expenses as a member: one account holds one login here', async () => {
+    mock.enqueue({ data: employee })
+    mock.enqueue({ data: [{ id: OTHER_LOGIN_ID }] })
+    const result = await inviteEmployeeLogin(client, { companyId: COMPANY_ID, employeeId: EMPLOYEE_ID, invitedBy: EMPLOYER_ID })
+    expect(result).toEqual({ ok: false, code: 'EMPLOYEE_LOGIN_IS_SUBMITTER' })
+    expect(mock.findCall('employee_logins', 'insert')).toBeUndefined()
+    expect(mock.findCalls('employee_logins', 'eq')).toEqual([
+      ['company_id', COMPANY_ID],
+      ['email', 'anna@example.se'],
+    ])
+    expect(mock.findCalls('employee_logins', 'is')).toEqual([
+      ['revoked_at', null],
+      ['employee_id', null],
+    ])
+  })
+
   describe('two invites at once', () => {
     const invite = () =>
       inviteEmployeeLogin(client, { companyId: COMPANY_ID, employeeId: EMPLOYEE_ID, invitedBy: EMPLOYER_ID, now: NOW })
 
     it('renews a waiting invite only while its last mail is older than the cooldown, in the write itself', async () => {
       mock.enqueue({ data: employee })
+      mock.enqueue({ data: [] }) // no login as a member
       mock.enqueue({ data: { id: LOGIN_ID, accepted_at: null } })
       mock.enqueue({ data: { invite_sent_at: '2026-12-07T09:00:00Z' } })
       mock.enqueue({ data: { id: LOGIN_ID } })
@@ -200,6 +223,7 @@ describe('inviteEmployeeLogin', () => {
 
     it('the renewal that finds the other one done changes nothing and answers the cooldown', async () => {
       mock.enqueue({ data: employee })
+      mock.enqueue({ data: [] }) // no login as a member
       mock.enqueue({ data: { id: LOGIN_ID, accepted_at: null } })
       mock.enqueue({ data: { invite_sent_at: '2026-12-07T09:00:00Z' } }) // read before the other invite wrote
       mock.enqueue({ data: null }) // the conditional update matches nothing
@@ -209,6 +233,7 @@ describe('inviteEmployeeLogin', () => {
 
     it('the first invite that loses the insert to the one-live-link index answers the cooldown', async () => {
       mock.enqueue({ data: employee })
+      mock.enqueue({ data: [] }) // no login as a member
       mock.enqueue({ data: null }) // no live link when read
       mock.enqueue({ data: null }) // never invited before
       mock.enqueue({ data: null, error: { code: '23505', message: 'duplicate key' } })
@@ -218,6 +243,7 @@ describe('inviteEmployeeLogin', () => {
 
     it('a waiting invite accepted or revoked under the renewal still answers CONFLICT', async () => {
       mock.enqueue({ data: employee })
+      mock.enqueue({ data: [] }) // no login as a member
       mock.enqueue({ data: { id: LOGIN_ID, accepted_at: null } })
       mock.enqueue({ data: { invite_sent_at: '2026-12-07T09:00:00Z' } })
       mock.enqueue({ data: null })
@@ -466,6 +492,7 @@ describe('resolveEmploymentForUser', () => {
 describe('listEmploymentsForUser', () => {
   it('names each employer and the employee row, nothing more', async () => {
     mock.enqueue({ data: [{ id: LOGIN_ID, company_id: COMPANY_ID, employee_id: EMPLOYEE_ID }] })
+    mock.enqueue({ data: [] }) // on no company's list of people who only report expenses
     mock.enqueue({ data: [{ id: COMPANY_ID, name: 'Exempel AB' }] })
     mock.enqueue({ data: [{ id: EMPLOYEE_ID, company_id: COMPANY_ID, first_name: 'Anna', last_name: 'Andersson' }] })
     const result = await listEmploymentsForUser(client, USER_ID)
@@ -476,7 +503,8 @@ describe('listEmploymentsForUser', () => {
           id: LOGIN_ID,
           company_id: COMPANY_ID,
           company_name: 'Exempel AB',
-          employee_id: EMPLOYEE_ID,
+          kind: 'employee',
+          person_id: EMPLOYEE_ID,
           employee_name: 'Anna Andersson',
         },
       ],
@@ -486,5 +514,98 @@ describe('listEmploymentsForUser', () => {
   it('answers an empty list for a person without links', async () => {
     mock.enqueue({ data: [] })
     expect(await listEmploymentsForUser(client, USER_ID)).toEqual({ ok: true, data: [] })
+  })
+})
+
+describe('a person who is not employed and only reports expenses', () => {
+  const MEMBER_ID = '99999999-9999-4999-8999-999999999999'
+  type Tables = NonNullable<Parameters<typeof createTableMockSupabase>[0]>
+  /** One login of the person's, in one company, still on its list. Each kind of link is a read of its own. */
+  const tables = (overrides: Tables = {}) =>
+    createTableMockSupabase({
+      employee_logins: (calls) => ({
+        data: readsSubmitters(calls) ? [{ id: LOGIN_ID, company_id: COMPANY_ID, submitter_id: MEMBER_ID }] : [],
+      }),
+      companies: { data: [{ id: COMPANY_ID, name: 'Exempelföreningen' }] },
+      expense_submitters: { data: [{ id: MEMBER_ID, company_id: COMPANY_ID, name: 'Mia Medlem' }] },
+      ...overrides,
+    }).supabase as unknown as SupabaseClient
+  const readsSubmitters = (calls: { method: string; args: unknown[] }[]) =>
+    calls.some((c) => c.method === 'not' && c.args[0] === 'submitter_id')
+  const asEmployee = [{ id: LOGIN_ID, company_id: COMPANY_ID, employee_id: EMPLOYEE_ID }]
+  const employees = { data: [{ id: EMPLOYEE_ID, company_id: COMPANY_ID, first_name: 'Anna', last_name: 'Andersson' }] }
+
+  it('is listed as a member, with the name the company has for them', async () => {
+    expect(await listEmploymentsForUser(tables(), USER_ID)).toEqual({
+      ok: true,
+      data: [
+        {
+          id: LOGIN_ID,
+          company_id: COMPANY_ID,
+          company_name: 'Exempelföreningen',
+          kind: 'member',
+          person_id: MEMBER_ID,
+          employee_name: 'Mia Medlem',
+        },
+      ],
+    })
+  })
+
+  it('reaches the expense doors, and none of the doors of an employee', async () => {
+    expect(await resolveExpenseReporterForUser(tables(), USER_ID, LOGIN_ID)).toEqual({
+      ok: true,
+      data: { id: LOGIN_ID, companyId: COMPANY_ID, submitterId: MEMBER_ID },
+    })
+    expect(await resolveEmploymentForUser(tables(), USER_ID, LOGIN_ID)).toEqual({ ok: true, data: null })
+  })
+
+  it("reaches nothing with another person's link, off the list, or in an archived company", async () => {
+    const none = { ok: true, data: null }
+    expect(await resolveExpenseReporterForUser(tables(), USER_ID, OTHER_LOGIN_ID)).toEqual(none)
+    expect(await resolveExpenseReporterForUser(tables({ expense_submitters: { data: [] } }), USER_ID, LOGIN_ID)).toEqual(none)
+    expect(await resolveExpenseReporterForUser(tables({ companies: { data: [] } }), USER_ID, LOGIN_ID)).toEqual(none)
+  })
+
+  it('an employee reaches the expense doors as the employee they are', async () => {
+    const employed = tables({ employee_logins: { data: asEmployee }, employees })
+    expect(await resolveExpenseReporterForUser(employed, USER_ID, LOGIN_ID)).toEqual({
+      ok: true,
+      data: { id: LOGIN_ID, companyId: COMPANY_ID, employeeId: EMPLOYEE_ID },
+    })
+  })
+
+  it('a database without the column yet has no such person, and an employee still finds their page', async () => {
+    const before = tables({
+      employee_logins: (calls) =>
+        readsSubmitters(calls) ? { data: null, error: { code: '42703', message: 'no such column' } } : { data: asEmployee },
+      employees,
+    })
+    const result = await listEmploymentsForUser(before, USER_ID)
+    expect(result.ok && result.data.map((link) => link.kind)).toEqual(['employee'])
+  })
+
+  it('accepts the invite with the invited email only: a BankID identity proves nothing here', async () => {
+    const invite = {
+      id: LOGIN_ID,
+      company_id: COMPANY_ID,
+      employee_id: null,
+      email: 'mia@example.se',
+      token_expires_at: '2026-12-08T10:00:00Z',
+    }
+    const accept = (userEmail: string) =>
+      acceptEmployeeLogin(client, { token: 'gnubok_inv_0123456789', userId: USER_ID, userEmail, now: NOW })
+    mock.enqueue({ data: invite })
+    mock.enqueue({ data: { id: COMPANY_ID } })
+    expect(await accept('nagon.annan@example.se')).toEqual({ ok: false, code: 'EXPENSE_SUBMITTER_WRONG_EMAIL' })
+    expect(mock.findCall('bankid_identities', 'select')).toBeUndefined()
+    expect(mock.findCall('employee_logins', 'update')).toBeUndefined()
+
+    mock.enqueue({ data: invite })
+    mock.enqueue({ data: { id: COMPANY_ID } })
+    mock.enqueue({ data: { id: LOGIN_ID, company_id: COMPANY_ID } })
+    expect(await accept('Mia@example.se')).toEqual({
+      ok: true,
+      data: { loginId: LOGIN_ID, companyId: COMPANY_ID, proof: 'email' },
+    })
   })
 })

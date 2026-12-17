@@ -615,6 +615,9 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     '/api/attest': OUTSIDE.link,
     '/api/betala': OUTSIDE.link,
     '/api/koppla': OUTSIDE.link,
+    // A byrå's client connect link: the client's representative identifies
+    // with BankID and connects the company, authenticated by the link.
+    '/api/anslut': OUTSIDE.link,
     '/api/signera': OUTSIDE.link,
     // A proposal's BankID link: the person decides it in person with BankID.
     '/api/godkann': OUTSIDE.link,
@@ -950,6 +953,8 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     'POST /api/extensions/ext/tic/lookup': OUTSIDE.newCompany,
     '/api/extensions/ext/tic/bankid': OUTSIDE.personal,
     '/api/extensions/ext/whatsapp-inbox': OUTSIDE.personal,
+    // A customer's number linked to the company, not to the caller: requireWrite.
+    '/api/extensions/ext/whatsapp-inbox/company-link': BOOK_HOUSE,
   })
 
 interface ParsedRule {

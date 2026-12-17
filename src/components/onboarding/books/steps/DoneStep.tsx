@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { ChevronDownIcon, ChevronRightIcon } from '@/components/icons'
 import useSWR from 'swr'
+import { useTheme } from 'next-themes'
 import { useBookingScreenEnabled, useCompany } from '@/contexts/CompanyContext'
 import { toBookDoor } from '@/lib/bookkeeping/to-book'
 import { useBranding } from '@/lib/branding/brand-context'
@@ -18,6 +19,7 @@ import { Confetti } from '../ui/Confetti'
 import { AgentChips } from '../ui/AgentChips'
 import { FactsImport } from '../ui/FactsImport'
 import { useAiConnection } from '../ui/use-ai-connection'
+import { usePaletteLabel } from '@/components/theme/use-palette-label'
 import type { BooksCtx } from '../context'
 import { Button } from '@/components/ui/button'
 
@@ -45,6 +47,9 @@ export function DoneStep({ ctx, onLeave, leaving }: {
 }) {
   const t = useTranslations('books')
   const d = useTranslations('dashboard')
+  const tCommon = useTranslations('common')
+  const { theme } = useTheme()
+  const paletteLabel = usePaletteLabel()
   const { company } = useCompany()
   const { appName } = useBranding()
   const { formatDateLong } = useFormat()
@@ -79,7 +84,8 @@ export function DoneStep({ ctx, onLeave, leaving }: {
   }, [connectionKey, refetch])
 
   const b = findings?.books
-  const rows: [string, string][] = [
+  // The third value draws the chosen main colour before the row's value.
+  const rows: [string, string, boolean?][] = [
     [
       t('card_books'),
       b && b.entries > 0
@@ -95,6 +101,8 @@ export function DoneStep({ ctx, onLeave, leaving }: {
     const names = connected.map((id) => AI_CLIENTS.find((c) => c.id === id)?.name ?? id)
     rows.splice(2, 0, [t('card_ai'), names.length > 0 ? names.join(', ') : connection.connected ? t('ai_agent') : t('card_not_connected')])
   }
+  const modeKey = theme === 'dark' ? 'theme_dark' : theme === 'light' ? 'theme_light' : 'theme_system'
+  rows.push([t('card_look'), `${paletteLabel} · ${tCommon(modeKey)}`, true])
   const next = findings?.skv.nextDeadlines[0]
   if (next) rows.push([t('card_next'), `${t(`deadline_${next.type}`)} ${formatDateLong(next.dueDate)}`])
 
@@ -108,8 +116,8 @@ export function DoneStep({ ctx, onLeave, leaving }: {
       <div className="jny-card">
         <div className="jny-card-name">{company?.name}</div>
         <dl>
-          {rows.map(([k, v], i) => (
-            <CardRow key={k} label={k} value={v} delay={250 + i * 140} />
+          {rows.map(([k, v, swatch], i) => (
+            <CardRow key={k} label={k} value={v} swatch={swatch} delay={250 + i * 140} />
           ))}
         </dl>
       </div>
@@ -181,7 +189,7 @@ export function DoneStep({ ctx, onLeave, leaving }: {
   )
 }
 
-function CardRow({ label, value, delay }: { label: string; value: string; delay: number }) {
+function CardRow({ label, value, swatch, delay }: { label: string; value: string; swatch?: boolean; delay: number }) {
   const [on, setOn] = useState(false)
   useEffect(() => {
     const id = window.setTimeout(() => setOn(true), delay)
@@ -190,7 +198,10 @@ function CardRow({ label, value, delay }: { label: string; value: string; delay:
   return (
     <div className={`jny-card-row${on ? ' is-on' : ''}`}>
       <dt>{label}</dt>
-      <dd>{value}</dd>
+      <dd>
+        {swatch && <span className="done-sw" aria-hidden="true" />}
+        {value}
+      </dd>
     </div>
   )
 }

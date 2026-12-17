@@ -85,6 +85,13 @@ describe('Att bokföra rows on a phone', () => {
     expect(bankRow).toContain('{primaryLabel}')
   })
 
+  it('shows a skattekonto row its date below sm, where Datum is hidden and there is no drawer', () => {
+    // "Debiterad preliminärskatt" and "Slutlig skatt" don't name a month or a
+    // year; on a phone the rows were three bare texts and amounts.
+    const textCell = skvRow.slice(skvRow.indexOf('{row.transaktionstext}'), skvRow.indexOf("columns.has('category')"))
+    expect(textCell).toMatch(/<span className="[^"]*\bsm:hidden\b[^"]*">\s*\{formatDate\(row\.transaktionsdatum\)\}/)
+  })
+
   it('hides the column chooser below sm, where the columns it toggles are hidden', () => {
     const chooser = page.indexOf("aria-label={t('columns_button')}")
     const button = page.slice(page.lastIndexOf('<Button', chooser), chooser)

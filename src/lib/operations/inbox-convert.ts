@@ -55,7 +55,10 @@
  *   - a company that books on issue gets the registration verifikat through
  *     the engine at once; if that fails the invoice is removed again and the
  *     item given back, so it is never marked converted against an unbooked
- *     invoice;
+ *     invoice. When a verifikat was posted all the same it is stornoed, the
+ *     invoice stays as reversed and the item is given back. The invoice keeps
+ *     the item when the storno fails, and when the books cannot be read, which
+ *     the answer says (SI_CREATE_KEPT_UNBOOKED);
  *   - a duplicate supplier invoice number answers the existing invoice.
  *
  * A dry run resolves the item, the supplier, the rules and the rate, and
@@ -83,7 +86,7 @@ import { isValidBalanceAccount, suggestExpenseBalanceAccount } from '@/lib/bookk
 import { netVat } from '@/lib/bookkeeping/gross-split'
 import { roundOre } from '@/lib/money'
 import { renderChannelContextNotes } from '@/lib/documents/channel-context-notes'
-import { booksInvoicesOnIssue, supplierInvoiceBooksOnRegistration } from '@/lib/bookkeeping/booking-mode'
+import { booksInvoicesOnIssue, supplierInvoiceBooksOnRegistration, supplierInvoiceRegistrationDate } from '@/lib/bookkeeping/booking-mode'
 import { foldSellerVatIntoCost, sellerVatAsCostNote, sellerVatIsCost } from '@/lib/bookkeeping/vat-registration'
 import { createSupplierInvoiceRegistrationEntry } from '@/lib/bookkeeping/supplier-invoice-entries'
 import {
@@ -117,6 +120,8 @@ import {
   reverseChargeDeductionRefusal,
   reverseChargeLineRateRefusal,
   supplierInvoicePayableTotal,
+  copyUnderlagForKeptInvoice,
+  undoFailedRegistration,
   type ComputedSupplierInvoiceItem,
 } from '@/lib/supplier-invoices/create'
 import { loadEntryLines, recordInboxDecision, snapshotInboxExtraction } from '@/lib/suggestion-log/inbox'
@@ -971,18 +976,20 @@ export async function convertInboxItemToSupplierInvoice(
   // (nothing, or the credited invoice it is registered again from), only
   // while it still names this invoice.
   let itemClaimed = false
-  const removeInvoice = async () => {
-    if (itemClaimed) {
-      const { error: giveBackError } = await supabase
-        .from('invoice_inbox_items')
-        .update({ created_supplier_invoice_id: release.supplier_invoice_id })
-        .eq('id', inboxItemId)
-        .eq('company_id', companyId)
-        .eq('created_supplier_invoice_id', invoice.id)
-      if (giveBackError) {
-        log.warn('inbox convert: item not given back after a failed registration', { inboxItemId, supplierInvoiceId: invoice.id, error: giveBackError.message })
-      }
+  const giveItemBack = async () => {
+    if (!itemClaimed) return
+    const { error: giveBackError } = await supabase
+      .from('invoice_inbox_items')
+      .update({ created_supplier_invoice_id: release.supplier_invoice_id })
+      .eq('id', inboxItemId)
+      .eq('company_id', companyId)
+      .eq('created_supplier_invoice_id', invoice.id)
+    if (giveBackError) {
+      log.warn('inbox convert: item not given back after a failed registration', { inboxItemId, supplierInvoiceId: invoice.id, error: giveBackError.message })
     }
+  }
+  const removeInvoice = async () => {
+    await giveItemBack()
     const { error } = await supabase.from('supplier_invoices').delete().eq('id', invoice.id).eq('company_id', companyId)
     if (error) log.error('inbox convert: invoice left behind after a failed registration', error, { supplierInvoiceId: invoice.id })
   }
@@ -1126,7 +1133,7 @@ export async function convertInboxItemToSupplierInvoice(
             if ((scheduleResult.releasesFailed ?? 0) > 0) releaseFailed = true
           } catch (err) {
             // The registration verifikat is posted: a throw here must never
-            // reach the outer catch, which removes the invoice.
+            // reach the outer catch, which undoes the registration.
             log.error('accrual schedule creation threw on inbox convert', err as Error, {
               supplierInvoiceId: invoice.id,
             })
@@ -1145,9 +1152,26 @@ export async function convertInboxItemToSupplierInvoice(
         }
       }
     } catch (err) {
-      // The engine threw (period lock, unbalanced entry, ...): roll back the
-      // invoice for the same reason, then surface the engine's error.
-      await removeInvoice()
+      // The engine threw. A refusal (period lock, unbalanced entry, ...) posted
+      // nothing and the invoice is taken out for the same reason; a failure
+      // after the posting left a verifikat, so the books are asked, as the
+      // create door asks them (undoFailedRegistration).
+      const undone = await undoFailedRegistration(
+        ctx,
+        invoice.id as string,
+        supplierInvoiceRegistrationDate(invoice as SupplierInvoice, supplier.supplier_type),
+        'inbox_registration_journal_entry',
+        { remove: removeInvoice },
+      )
+      if (undone === 'reversed') await giveItemBack()
+      if (release.copy_from_document_id && (undone === 'unread' || undone === 'standing')) {
+        await copyUnderlagForKeptInvoice(ctx, release.copy_from_document_id, invoice.id as string)
+      }
+      if (undone === 'unread') {
+        // The item keeps naming the invoice: converted again it would be registered twice.
+        log.error('inbox convert: registration failed and could not be undone; the invoice is kept', err as Error, { inboxItemId, supplierInvoiceId: invoice.id })
+        return { ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: invoice.id } }
+      }
       if (isBookkeepingError(err)) return { ok: false, code: 'SI_CREATE_FAILED', error: err }
       return {
         ok: false,
@@ -1204,7 +1228,12 @@ export async function convertInboxItemToSupplierInvoice(
   }, userId, [
     // The item was not converted yet, and the payee was compared with the supplier card.
     passed('already_booked'),
-    payeeAssessment.alert ? warned('payee_alert', payeeAlertWarning(payeeAssessment.alert).code) : passed('payee_alert'),
+    // Neither an alert nor a card that may be filled in: the two could not be compared, so no check is recorded.
+    ...(payeeAssessment.alert
+      ? [warned('payee_alert', payeeAlertWarning(payeeAssessment.alert).code)]
+      : payeeAssessment.backfill
+        ? [passed('payee_alert')]
+        : []),
   ])
 
   // After every write: the detectors behind these count this registration too.

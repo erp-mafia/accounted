@@ -6,6 +6,7 @@ import { parseReportDateRange } from '@/lib/reports/date-range'
 import { parseDimensionSelectionParams } from '@/lib/reports/dimension-filter'
 import { buildReportDataStatus } from '@/lib/reports/data-status'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { readReportPeriod } from '@/lib/reports/report-period'
 
 export const GET = withRouteContext(
   'report.income_statement',
@@ -21,21 +22,13 @@ export const GET = withRouteContext(
 
     const opLog = log.child({ periodId })
 
-    const { data: period } = await supabase
-      .from('fiscal_periods')
-      .select('period_start, period_end')
-      .eq('id', periodId)
-      .eq('company_id', companyId)
-      .single()
+    const period = await readReportPeriod(supabase, companyId!, periodId)
 
-    let range: { fromDate?: string; toDate?: string } = {}
-    if (period) {
-      const parsed = parseReportDateRange(searchParams, period)
-      if (!parsed.ok) {
-        return NextResponse.json({ error: parsed.error }, { status: 400 })
-      }
-      range = parsed.range
+    const parsed = parseReportDateRange(searchParams, period)
+    if (!parsed.ok) {
+      return NextResponse.json({ error: parsed.error }, { status: 400 })
     }
+    const range = parsed.range
 
     const dimFilter = parseDimensionSelectionParams(searchParams)
     if (!dimFilter.ok) {
@@ -55,11 +48,9 @@ export const GET = withRouteContext(
         buildReportDataStatus(supabase, companyId!, { periodId, ...range }),
       ])
 
-      if (period) {
-        result.period = {
-          start: range.fromDate ?? period.period_start,
-          end: range.toDate ?? period.period_end,
-        }
+      result.period = {
+        start: range.fromDate ?? period.period_start,
+        end: range.toDate ?? period.period_end,
       }
 
       return NextResponse.json({ data: result, data_status: dataStatus })

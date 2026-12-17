@@ -239,6 +239,57 @@ describe('DELETE /api/bookkeeping/journal-entries/[id]', () => {
   })
   type RefusalBody = { error: { code: string; message: string; details?: { entry_id?: string }; remediation?: { tool?: string } } }
 
+  // A register's foreign key (ON DELETE RESTRICT) refuses the delete: an
+  // expected refusal in the register's own words, never an error log.
+  it.each([
+    [
+      'the verifikat a periodisering starts from',
+      'accrual_schedules_origin_journal_entry_id_fkey',
+      'accrual_schedules',
+      'accrual_origin',
+      'En periodisering utgår från verifikatet, så det kan inte raderas. Om verifikatet bokför en faktura krediterar du fakturan, annars återför du verifikatet med storno. Ligger en periodisering som lagts upp för hand kvar ångrar du den under Periodiseringar.',
+    ],
+    [
+      "a periodisering's month",
+      'accrual_schedule_installments_journal_entry_id_fkey',
+      'accrual_schedule_installments',
+      'accrual_release',
+      'Verifikatet löser upp en periodisering och kan inte raderas. Gör en rättelse (storno) i stället.',
+    ],
+    [
+      'a planned depreciation',
+      'depreciation_schedules_journal_entry_id_fkey',
+      'depreciation_schedules',
+      'depreciation',
+      'Verifikatet bokför en avskrivning i anläggningsregistret och kan inte raderas. Gör en rättelse (storno) i stället.',
+    ],
+  ])('answers a typed 409 for %s', async (_label, constraint, table, register, sentence) => {
+    enqueue({ data: { id: 'je-1', source_type: 'manual', source_id: null, import_batch_id: null, reverses_id: null } })
+    enqueue({ data: [] })
+    enqueue({
+      error: {
+        code: '23503',
+        message: `update or delete on table "journal_entries" violates foreign key constraint "${constraint}" on table "${table}"`,
+        details: `Key (id)=(je-1) is still referenced from table "${table}".`,
+        hint: null,
+      },
+    })
+
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; message: string; details?: Record<string, unknown> }
+    }>(await run())
+
+    expect(status).toBe(409)
+    expect(body.error).toMatchObject({
+      code: 'JOURNAL_ENTRY_DELETE_BLOCKED_BY_REGISTER',
+      message: sentence,
+      details: { entry_id: 'je-1', register },
+    })
+    expect(getErrorMessage(body, { context: 'journal_entry' })).toBe(sentence)
+    expect(reanchorOrphanedSupplierInvoiceDocuments).not.toHaveBeenCalled()
+    expect(logRecords.filter((r) => r.level === 'error')).toEqual([])
+  })
+
   it('answers a typed 409 naming the storno for the verifikat a card expense is linked to', async () => {
     enqueue({ data: { id: 'je-1', source_type: 'manual', source_id: null, import_batch_id: null, reverses_id: null } })
     enqueue({ data: [] })

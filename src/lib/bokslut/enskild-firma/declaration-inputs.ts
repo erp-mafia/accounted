@@ -8,6 +8,7 @@ import {
   type EfDeclarationPreviewInput,
 } from './ef-declaration-preview'
 import { EGENAVGIFT_CATEGORIES } from './egenavgifter-calculator'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 /**
  * What an enskild firma's owner enters for the NE-bilaga's sida 2, kept per
@@ -152,13 +153,13 @@ export async function loadNeDeclarationInputs(
   const saved = await savedInputs(supabase, companyId, fiscalPeriodId)
   if (saved) return { inputs: saved, source: 'saved' }
 
-  const { data: period, error: periodError } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('period_start')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
-  if (periodError || !period) throw new Error('Fiscal period not found')
+  const period = requireFiscalPeriod(periodRead)
 
   const { data: previous, error: previousError } = await supabase
     .from('fiscal_periods')

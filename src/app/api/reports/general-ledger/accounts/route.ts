@@ -3,7 +3,8 @@ import { generateGeneralLedgerOverview } from '@/lib/reports/general-ledger'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { parseDimensionFilterParams } from '@/lib/reports/dimension-filter'
-import { parseReportDateRange, type DateRange } from '@/lib/reports/date-range'
+import { parseReportDateRange } from '@/lib/reports/date-range'
+import { readReportPeriod } from '@/lib/reports/report-period'
 
 /**
  * The huvudbok view's accounts: per account the opening balance, the
@@ -31,21 +32,13 @@ export const GET = withRouteContext(
     }
 
     // Validate the optional date sub-range against the fiscal period bounds.
-    const { data: period } = await supabase
-      .from('fiscal_periods')
-      .select('period_start, period_end')
-      .eq('id', periodId)
-      .eq('company_id', companyId!)
-      .single()
+    const period = await readReportPeriod(supabase, companyId!, periodId)
 
-    let range: DateRange = {}
-    if (period) {
-      const parsed = parseReportDateRange(searchParams, period)
-      if (!parsed.ok) {
-        return NextResponse.json({ error: parsed.error }, { status: 400 })
-      }
-      range = parsed.range
+    const parsed = parseReportDateRange(searchParams, period)
+    if (!parsed.ok) {
+      return NextResponse.json({ error: parsed.error }, { status: 400 })
     }
+    const range = parsed.range
 
     try {
       const data = await generateGeneralLedgerOverview(supabase, companyId!, periodId, accountFrom, accountTo, {

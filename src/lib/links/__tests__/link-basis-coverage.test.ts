@@ -40,6 +40,10 @@ const APP_MOVES_AND_RESTORES: Record<string, { count: number; why: string }> = {
     count: 1,
     why: 'rollbackTxLink restores the row as it was read before a failed settlement.',
   },
+  'src/lib/skatteverket/handlers/tax-row-follows-correction.ts': {
+    count: 1,
+    why: 'moves the skattekonto row to the correction; the basis follows (20261217091137 clears it only when a link is removed).',
+  },
 }
 
 /** Application writers of a new link that do not stamp a basis yet. Empty: shrink-only, never add. */
@@ -47,7 +51,7 @@ const APP_NOT_YET_STAMPED: Record<string, { count: number; why: string }> = {}
 
 /** SQL functions whose link writes move or restore an existing link. */
 const SQL_MOVES_AND_RESTORES: Record<string, string> = {
-  delete_last_voucher: 'points bank rows and voucher links back at the original when the correction is deleted, and clears the rest.',
+  delete_last_voucher: 'points bank rows, voucher links and skattekonto rows back at the original when the correction or storno is deleted, and clears the rest.',
   relink_documents_to_correction: 'moves underlag onto the correction; the update leaves link_basis as it was.',
 }
 
@@ -102,16 +106,16 @@ describe('link-basis coverage ratchet', () => {
   })
 
   it('the vocabulary in code is the one every CHECK constraint enforces', () => {
-    const sqlText = fs.readFileSync(
-      path.join(ROOT, 'supabase', 'migrations', '20261016160000_link_basis_columns.sql'),
-      'utf8',
-    )
+    const sqlText = ['20261016160000_link_basis_columns.sql', '20261217091137_skattekonto_link_basis_and_removed.sql']
+      .map((file) => fs.readFileSync(path.join(ROOT, 'supabase', 'migrations', file), 'utf8'))
+      .join('\n')
     const checks = [...sqlText.matchAll(/ADD CONSTRAINT (\w+)_link_basis_check CHECK \(link_basis IN \(([^)]*)\)\)/g)]
     expect(checks.map((m) => m[1]).sort()).toEqual(
       [
         'account_reconciliation_settlements',
         'document_attachments',
         'invoice_payments',
+        'skattekonto_transactions',
         'supplier_invoice_payments',
         'transaction_voucher_links',
         'transactions',

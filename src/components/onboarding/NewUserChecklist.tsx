@@ -10,6 +10,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import JourneyOrb from '@/components/onboarding/journey/JourneyOrb'
 import { cn } from '@/lib/utils'
+import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
+import { POPULAR_BANKS } from '@/lib/cash-accounts/popular-banks'
 import { useErrorToast } from '@/lib/hooks/use-error-toast'
 import { useFormat } from '@/lib/hooks/use-format'
 import { captureAnalyticsEvent } from '@/lib/analytics/client'
@@ -469,10 +471,13 @@ export default function NewUserChecklist({
               {t('step_bank_action')}
             </Button>
           )}
+          // The three banks companies here connect most, as step 1 shows three systems.
           marks={
-            hasBanking ? (
-              <LogoMark src="/logos/enable-banking-icon.png" name="Enable Banking" mono />
-            ) : undefined
+            <>
+              {POPULAR_BANKS.slice(0, 3).map((bank) => (
+                <LogoMark key={bank.bic} src={bankLogoUrl(bank.name) ?? undefined} name={bank.name} />
+              ))}
+            </>
           }
           doneNote={
             step2Done &&
@@ -599,6 +604,7 @@ export default function NewUserChecklist({
               {t('step_claude_action')}
             </Button>
           )}
+          marks={<LogoMark src="/logos/claude.webp" name="Claude" />}
           footnote={
             <div className="mt-2">
               {/* What the click leads to on Claude's side: the link carries

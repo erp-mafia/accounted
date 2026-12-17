@@ -436,7 +436,8 @@ describe('buildBokslutReadinessReport', () => {
     const failure = await buildBokslutReadinessReport(supabase, 'co-1', 'user-1', 'fp-1').catch((err: unknown) => err)
     expect(failure).toBeInstanceOf(Error)
     expect((failure as Error).message).toMatch(/read failed.*statement timeout/)
-    expect((failure as { code?: string }).code).toBeUndefined()
+    // The database's own code, so every door reads a timeout as something to retry.
+    expect((failure as { code?: string }).code).toBe('57014')
   })
 
   it('falls back to companies.entity_type when company_settings is missing', async () => {

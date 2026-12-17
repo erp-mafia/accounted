@@ -14,6 +14,7 @@ import {
   useDestructiveConfirm,
 } from '@/components/ui/destructive-confirm-dialog'
 import { GoogleMark } from '@/components/ui/provider-marks'
+import { DoorMark } from '@/components/inkorg/door-icon'
 import {
   SettingsGroup,
   SettingsRow,
@@ -387,8 +388,9 @@ export function MailConnectionsPanel({
 }
 
 /**
- * A mailbox's label: its owner's initials on the round avatar the person's
- * own menu wears, the address, and under it whose it is.
+ * A mailbox's label: Gmail's mark, as every other way in on Vägar in wears
+ * its own, the address, and under it whose it is. A mailbox of another
+ * provider keeps its owner's initials on the round avatar.
  */
 function MailboxLabel({ connection }: { connection: MailConnection }) {
   const t = useTranslations('mail')
@@ -399,13 +401,17 @@ function MailboxLabel({ connection }: { connection: MailConnection }) {
       : t('owner_unknown')
   return (
     <span className="flex min-w-0 items-center gap-3">
-      <span
-        aria-hidden="true"
-        data-ph-mask=""
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-control text-[11px] font-semibold text-foreground/80 shadow-raised"
-      >
-        {mailboxOwnerInitials(connection)}
-      </span>
+      {connection.provider === 'gmail' ? (
+        <DoorMark door="mailbox" size={28} />
+      ) : (
+        <span
+          aria-hidden="true"
+          data-ph-mask=""
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-control text-[11px] font-semibold text-foreground/80 shadow-raised"
+        >
+          {mailboxOwnerInitials(connection)}
+        </span>
+      )}
       <span className="flex min-w-0 flex-col">
         <span data-ph-mask="" className="truncate">
           {connection.emailAddress}

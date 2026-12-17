@@ -260,6 +260,8 @@ export async function loadPayrollCycle(
         .from('employee_logins')
         .select('id', { count: 'exact', head: true })
         .eq('company_id', companyId)
+        // Employees only: the login of a person who just reports expenses is no part of payroll.
+        .not('employee_id', 'is', null)
         .not('accepted_at', 'is', null)
         .is('revoked_at', null),
     ),

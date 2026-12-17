@@ -17,6 +17,7 @@ import { paidAtIssueAccountRefusal, paidAtIssueOrderSeries } from '@/lib/invoice
 import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 import { recordManualInvoiceDelivery } from '@/lib/invoices/invoice-deliveries'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
+import { standingSaleOf } from '@/lib/invoices/book-invoice-deferred'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import { invoiceRequiresPaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
@@ -269,6 +270,8 @@ export type MarkSentAndBookResult =
         | 'INVOICE_MARK_SENT_STATUS_FAILED'
         | 'INVOICE_MARK_SENT_RACE'
         | 'INVOICE_MARK_SENT_BOOK_FAILED'
+        /** Issued, and whether its verifikat was posted could not be read: Bokför finishes it. */
+        | 'INVOICE_MARK_SENT_BOOKING_UNREAD'
         | 'INVOICE_CUSTOMER_MISSING'
         /** No open fiscal period on the invoice date (invoiceDatePeriodRefusal). */
         | InvoiceDatePeriodRefusal['errorCode']
@@ -308,7 +311,9 @@ export type PaidAtIssueSettleFailureCode =
  *
  * Fail closed: when the verifikat is not posted, the status goes back to
  * draft and the result is ok:false, so no caller delivers, or reports as
- * sent, an invoice the ledger does not have. Callers deliver only after
+ * sent, an invoice the ledger does not have. One whose booking failed when the
+ * books could not be read either stays issued
+ * (INVOICE_MARK_SENT_BOOKING_UNREAD). Callers deliver only after
  * ok:true: mark-sent and bulk Bokför (issueAndBookInvoice below), the email
  * send route and the recurring auto-send. Deferred booking (#967) and
  * kontantmetoden flip the status without a verifikat, as mark-sent always
@@ -364,6 +369,8 @@ export async function markInvoiceSentAndBook(
   let bookingReason = 'Fakturans verifikat kunde inte skapas.'
   let bookingError: unknown
   let noOpenPeriod = false
+  // The booking failed, and whether its verifikat was posted could not be read.
+  let booksUnread = false
 
   // Custom lines only apply where issuance books inline; elsewhere they are
   // deliberately ignored (documented in MarkInvoiceSentSchema). Log it so the
@@ -392,25 +399,30 @@ export async function markInvoiceSentAndBook(
       // issued the invoice (a staged approval, an API key or the recurring
       // run resolve to their own basis in linkBasisColumns).
       const posting = () => ({ linkBasis: linkBasisColumns('user_created') })
-      const journalEntry = customLines
-        ? await createInvoiceJournalEntry(
-            supabase,
-            companyId,
-            userId,
-            invoice as Invoice,
-            entityType,
-            invoice.customer?.name,
-            { customLines, posting },
-          )
-        : await createInvoiceJournalEntry(
-            supabase,
-            companyId,
-            userId,
-            invoice as Invoice,
-            entityType,
-            invoice.customer?.name,
-            { posting },
-          )
+      let journalEntry: { id: string } | null
+      try {
+        journalEntry = await createInvoiceJournalEntry(
+          supabase,
+          companyId,
+          userId,
+          invoice as Invoice,
+          entityType,
+          invoice.customer?.name,
+          { ...(customLines ? { customLines } : {}), posting },
+        )
+      } catch (err) {
+        // The verifikat may be posted although its answer was lost. One that
+        // stands is the sale's: the issue goes on with it, since a draft put
+        // back would be booked a second time when it is sent again.
+        const standing = await standingSaleOf(supabase, companyId, invoice, log)
+        booksUnread = !standing.ok
+        if (!standing.ok || !standing.entry) throw err
+        log.warn('issue: the verifikat was posted though its booking failed', {
+          invoiceId: id,
+          journalEntryId: standing.entry.id,
+        })
+        journalEntry = standing.entry
+      }
       if (journalEntry) {
         journalEntryId = journalEntry.id
 
@@ -483,6 +495,11 @@ export async function markInvoiceSentAndBook(
   // Fail-closed only when inline booking was supposed to happen: deferred
   // (#967) and cash-method invoices are legitimately unbooked at this point.
   if (booksOnIssue && !journalEntryId) {
+    // Kept issued: as a draft it could be booked twice. Bokför finishes it,
+    // and links a verifikat that stands (standingSaleOf).
+    if (booksUnread) {
+      return { ok: false, errorCode: 'INVOICE_MARK_SENT_BOOKING_UNREAD' }
+    }
     const restored = await restoreUnbookedDraft(supabase, companyId, id, log)
     // An invoice date without an open fiscal year (the generator's one null)
     // is the person's to fix (create the year, or change the date), not a

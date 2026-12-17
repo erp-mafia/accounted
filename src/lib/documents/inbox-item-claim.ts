@@ -17,7 +17,10 @@
  * run after the verifikat exists. A door that loses takes its own verifikat
  * back out of the books through the storno service, the compensation the
  * bank row has (reverseOrphanedJournalEntry); it never edits or
- * deletes it. The document link and any other follow-up must run after a won
+ * deletes it. A write that answers no row is not a loss by itself: the row
+ * policy hides the item from a session whose active company was switched in
+ * another tab, and the write then matches nothing though nobody holds the
+ * item. Who holds it is read before anything is reversed. The document link and any other follow-up must run after a won
  * claim, never before, or a loser would move the underlag onto its reversed
  * verifikat.
  */
@@ -36,10 +39,26 @@ const LOSER_GAP_EXPLANATION =
 
 export type InboxItemClaim =
   | { status: 'claimed' }
-  /** Another verifikat or a supplier invoice holds the item. */
+  /** Another verifikat or a supplier invoice holds the item: read from the item, never inferred. */
   | { status: 'taken' }
-  /** The write errored; it may or may not have landed. */
+  /** The write errored and the item is free: the claim did not land. */
   | { status: 'failed'; error: { message: string; code?: string } }
+  /**
+   * The claim is not known to have landed and nobody is known to hold the
+   * item: the write answered no row and the item is free (the session may no
+   * longer write in this company), or the item could not be read.
+   */
+  | { status: 'unsettled'; error: { message: string; code?: string } }
+
+/**
+ * A claim made by a door that has posted its verifikat. `entryStands` says
+ * what became of that verifikat: true while it is posted (its storno did not
+ * go through, or none was made), false once it is reversed. An answer may say
+ * "reversed" only when it is false.
+ */
+export type InboxItemBookingClaim =
+  | { status: 'claimed' }
+  | (Exclude<InboxItemClaim, { status: 'claimed' }> & { entryStands: boolean })
 
 export interface ClaimOptions {
   /**
@@ -90,8 +109,68 @@ export async function claimInboxItemForEntry(
   const { data, error } = await (
     options.ignoreSupplierInvoice ? guarded : guarded.is('created_supplier_invoice_id', null)
   ).select('id')
-  if (error) return { status: 'failed', error }
-  return data && data.length > 0 ? { status: 'claimed' } : { status: 'taken' }
+  if (!error && data && data.length > 0) return { status: 'claimed' }
+
+  const holder = await readInboxItemHolder(supabase, companyId, inboxItemId, journalEntryId, options)
+  switch (holder.holder) {
+    case 'this_entry':
+      return { status: 'claimed' }
+    case 'another':
+      return { status: 'taken' }
+    case 'nobody':
+      return error
+        ? { status: 'failed', error }
+        : { status: 'unsettled', error: { message: 'The inbox item is free, but the write to it matched no row' } }
+    case 'unknown':
+      return { status: 'unsettled', error: error ?? holder.error }
+  }
+}
+
+type InboxItemHolder =
+  | { holder: 'this_entry' | 'another' | 'nobody' }
+  | { holder: 'unknown'; error: { message: string; code?: string } }
+
+/**
+ * Who holds the item now, asked after a claim write that answered no row or
+ * an error. Members read the items of all their companies, so a session whose
+ * active company was switched still gets an answer here.
+ */
+async function readInboxItemHolder(
+  supabase: SupabaseClient,
+  companyId: string,
+  inboxItemId: string,
+  journalEntryId: string,
+  options: ClaimOptions,
+): Promise<InboxItemHolder> {
+  try {
+    const { data, error } = await supabase
+      .from('invoice_inbox_items')
+      .select('created_journal_entry_id, created_supplier_invoice_id, matched_transaction_id')
+      .eq('id', inboxItemId)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    if (error) return { holder: 'unknown', error }
+    if (!data) return { holder: 'unknown', error: { message: 'The inbox item could not be read after the write to it' } }
+    const item = data as {
+      created_journal_entry_id?: string | null
+      created_supplier_invoice_id?: string | null
+      matched_transaction_id?: string | null
+    }
+    const pointer = item.created_journal_entry_id ?? null
+    if (pointer === journalEntryId) {
+      // Won only when the whole write is there, the bank row it carried too.
+      const bankRow = options.also?.matched_transaction_id
+      return bankRow && item.matched_transaction_id !== bankRow
+        ? { holder: 'unknown', error: { message: 'The inbox item names this verifikat but not the bank row settled with it' } }
+        : { holder: 'this_entry' }
+    }
+    if (pointer !== (options.expected ?? null) || (item.created_supplier_invoice_id && !options.ignoreSupplierInvoice)) {
+      return { holder: 'another' }
+    }
+    return { holder: 'nobody' }
+  } catch (err) {
+    return { holder: 'unknown', error: { message: err instanceof Error ? err.message : String(err) } }
+  }
 }
 
 /**
@@ -134,9 +213,12 @@ export async function releaseInboxItemClaim(
 
 /**
  * For a door that has just posted `journalEntryId` for the item: claim it,
- * and when the claim does not land, reverse that verifikat (storno) so the
- * books hold one booking of the underlag. The caller answers 409 on 'taken'
- * and an error on 'failed'; both leave nothing of this call in effect.
+ * and when another booking holds the item, or the write failed with the item
+ * free, reverse that verifikat (storno) so the books hold one booking of the
+ * underlag. An 'unsettled' claim reverses nothing: the verifikat may be the
+ * only booking of the underlag, and a posted verifikat is never reversed on a
+ * guess. The caller reads `entryStands` before it says what is in the books:
+ * a storno can fail too.
  */
 export async function claimInboxItemOrReverseEntry(
   supabase: SupabaseClient,
@@ -145,9 +227,17 @@ export async function claimInboxItemOrReverseEntry(
   inboxItemId: string,
   journalEntryId: string,
   options: ClaimOptions = {},
-): Promise<InboxItemClaim> {
+): Promise<InboxItemBookingClaim> {
   const claim = await claimInboxItemForEntry(supabase, companyId, inboxItemId, journalEntryId, options)
   if (claim.status === 'claimed') return claim
+  if (claim.status === 'unsettled') {
+    log.error('inbox item not claimed and not known to be held; the verifikat posted for it stands', new Error(claim.error.message), {
+      companyId,
+      inboxItemId,
+      journalEntryId,
+    })
+    return { ...claim, entryStands: true }
+  }
   if (claim.status === 'failed') {
     await releaseInboxItemClaim(supabase, companyId, inboxItemId, journalEntryId, options.expected ?? null)
   }
@@ -157,12 +247,10 @@ export async function claimInboxItemOrReverseEntry(
     journalEntryId,
     outcome: claim.status,
   })
-  if (options.stornoEvent) {
-    await reverseOrphanedJournalEntry(supabase, companyId, userId, journalEntryId, LOSER_GAP_EXPLANATION, options.stornoEvent)
-  } else {
-    await reverseOrphanedJournalEntry(supabase, companyId, userId, journalEntryId, LOSER_GAP_EXPLANATION)
-  }
-  return claim
+  const storno = options.stornoEvent
+    ? await reverseOrphanedJournalEntry(supabase, companyId, userId, journalEntryId, LOSER_GAP_EXPLANATION, options.stornoEvent)
+    : await reverseOrphanedJournalEntry(supabase, companyId, userId, journalEntryId, LOSER_GAP_EXPLANATION)
+  return { ...claim, entryStands: storno === 'stands' }
 }
 
 export type InboxItemBookingState =

@@ -85,6 +85,15 @@ describe('lastOwnerClaimantName (PH 101: "Jag, privat" remembers the name)', () 
     ).toBe('Kim')
   })
 
+  it("skips a claim approved from a person's own report: the next receipt typed here is not theirs", () => {
+    expect(
+      lastOwnerClaimantName([
+        owner('Kim', '2026-10-01T10:00:00+00:00'),
+        { ...owner('Mia Medlem', '2026-12-17T10:00:00+00:00'), metadata: { employee_expense_report_id: 'report-1' } },
+      ]),
+    ).toBe('Kim')
+  })
+
   it('skips a claim left on the fallback label, so the typed name wins over "Ägare"', () => {
     expect(
       lastOwnerClaimantName([

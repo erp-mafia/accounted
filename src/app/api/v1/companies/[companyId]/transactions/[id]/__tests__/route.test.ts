@@ -65,6 +65,7 @@ vi.mock('@/lib/bookkeeping/engine', () => ({
   reverseEntry: reverseEntryMock,
   createJournalEntry: createJEMock,
   findFiscalPeriod: findFiscalPeriodMock,
+  assertEntryLinesPostable: vi.fn(async () => undefined),
 }))
 vi.mock('@/lib/bookkeeping/invoice-entries', () => ({
   createInvoicePaymentJournalEntry: createInvPmtJE,
@@ -742,7 +743,7 @@ describe('POST :id/match-invoice', () => {
             { data: [{ id: INV_ID }], error: null },
           ],
           company_settings: { data: { accounting_method: 'accrual', entity_type: 'enskild_firma' }, error: null },
-          cash_accounts: { data: { ledger_account: '1940' }, error: null },
+          cash_accounts: { data: { ledger_account: '1940', currency: 'SEK' }, error: null },
           invoice_payments: [
             { data: [], error: null },
             { data: { id: 'ip-1' }, error: null },
@@ -852,7 +853,7 @@ describe('POST :id/match-invoice', () => {
             error: null,
           },
           company_settings: { data: { accounting_method: 'accrual', entity_type: 'enskild_firma' }, error: null },
-          cash_accounts: { data: { ledger_account: '1940' }, error: null },
+          cash_accounts: { data: { ledger_account: '1940', currency: 'SEK' }, error: null },
         }).supabase,
       )
       // Simulate the 1940 account existing in cash_accounts but having been
@@ -1003,7 +1004,7 @@ describe('POST :id/match-supplier-invoice', () => {
             { data: [{ id: SI_ID }], error: null },
           ],
           company_settings: { data: { accounting_method: 'accrual' }, error: null },
-          cash_accounts: { data: { ledger_account: '1940' }, error: null },
+          cash_accounts: { data: { ledger_account: '1940', currency: 'SEK' }, error: null },
           supplier_invoice_payments: { data: { id: 'pay-1' }, error: null },
         }).supabase,
       )
@@ -1059,7 +1060,7 @@ describe('POST :id/match-supplier-invoice', () => {
             data: { accounting_method: 'accrual', last_supplier_payment_account: '2893' },
             error: null,
           },
-          cash_accounts: { data: { ledger_account: '1930' }, error: null },
+          cash_accounts: { data: { ledger_account: '1930', currency: 'SEK' }, error: null },
           supplier_invoice_payments: { data: { id: 'pay-1' }, error: null },
         }).supabase,
       )
@@ -1206,7 +1207,7 @@ describe('POST :id/match-supplier-invoice', () => {
           },
         },
         company_settings: { data: { accounting_method: 'accrual' } },
-        cash_accounts: { data: { ledger_account: '1940' } },
+        cash_accounts: { data: { ledger_account: '1940', currency: 'SEK' } },
       })
       mockServiceClient.mockReturnValue(supa.supabase)
 
@@ -1268,7 +1269,7 @@ describe('POST :id/match-supplier-invoice', () => {
           { data: [{ id: SI_ID }], error: null },
         ],
         company_settings: { data: { accounting_method: 'accrual' }, error: null },
-        cash_accounts: { data: { ledger_account: '1940' }, error: null },
+        cash_accounts: { data: { ledger_account: '1940', currency: 'SEK' }, error: null },
         supplier_invoice_payments: { data: { id: 'pay-1' }, error: null },
       }
     }
@@ -1311,7 +1312,7 @@ describe('POST :id/match-supplier-invoice', () => {
           { data: [{ id: SI_ID }], error: null },
         ],
         company_settings: { data: { accounting_method: 'cash' }, error: null },
-        cash_accounts: { data: { ledger_account: '1940' }, error: null },
+        cash_accounts: { data: { ledger_account: '1940', currency: 'SEK' }, error: null },
         supplier_invoice_payments: { data: { id: 'pay-1' }, error: null },
       }
     }

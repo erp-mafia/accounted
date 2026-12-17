@@ -71,6 +71,9 @@ export function ImportDropZone({
           case 'skattekonto':
             onOpen({ mode: verdict.kind }, file)
             return
+          case 'employees':
+            onOpen({ mode: 'csv_data', entity: 'employees' }, file)
+            return
           case 'table':
             setState({ step: 'ask', file, spreadsheet: verdict.spreadsheet })
             return

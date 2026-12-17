@@ -24,7 +24,7 @@ vi.mock('@/lib/reports/data-status', async (importOriginal) => ({
   buildRangeDataStatus: vi.fn(async () => null),
 }))
 
-import { createRowsMockSupabase } from '@/tests/helpers'
+import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 import { computeVatDeclaration, resolvePeriodDates } from '../vat-declaration'
 import { buildVatSettlementProposal } from '../vat-settlement'
 import { computeVatReport } from '../vat-close-check'
@@ -114,6 +114,19 @@ describe('helårsmoms after a switch from kvartalsmoms: Skatteverket decided the
       start: '2025-10-01',
       end: '2025-11-30',
     })
+  })
+
+  it('never falls back to another year when the read of the picked one failed', async () => {
+    const mock = createTableMockSupabase({
+      fiscal_periods: [
+        { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+        { data: [FY_2425, FY_2526] },
+      ],
+      vat_skatteverket_decisions: { data: [] },
+    })
+    await expect(
+      resolvePeriodDates(mock.supabase as never, 'c', 'yearly', 2026, 1, 'fy-2425'),
+    ).rejects.toMatchObject({ code: '57014' })
   })
 
   it('declares the months after the last quarter only: no quarter and no reverse charge of December counted again', async () => {

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { getCompanyEntityType } from '@/lib/company/context'
+import { dbError } from '@/lib/errors/db-error'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { validateBody } from '@/lib/api/validate'
 import { yearEndAccrualBusinessEvent } from '@/lib/bookkeeping/accruals/business-events'
@@ -342,7 +343,7 @@ async function findExistingAccrualEntry(
       break
   }
 
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('journal_entries')
     .select('id')
     .eq('company_id', companyId)
@@ -350,6 +351,8 @@ async function findExistingAccrualEntry(
     .eq('status', 'posted')
     .ilike('description', pattern)
     .limit(1)
+  // Unread is not "not booked yet": the accrual would be posted a second time.
+  if (error) throw dbError(error, 'Accrual lookup failed')
   return (data?.[0]?.id as string | undefined) ?? null
 }
 

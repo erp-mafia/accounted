@@ -62,6 +62,17 @@ describe('providerCodeText', () => {
     expect(PERMANENT_SIGNING_FAILURES.has('PSU_AUTHORISER_ID_MISSING')).toBe(false)
   })
 
+  // SCA_FAILED is our own code for a signing the bank ended without giving a reason, also when it
+  // never opened BankID: the generic sentence blamed the person for cancelling or being too slow.
+  it.each(['sv', 'en'] as const)('says that the bank gave no reason, and what to check, when it ended a signing without one (%s)', (locale) => {
+    const text = providerCodeText(tFor(locale), 'SCA_FAILED')
+    expect(text).toContain(locale === 'sv' ? 'utan att ange någon orsak' : 'without giving a reason')
+    expect(text).toContain(locale === 'sv' ? 'mottagarens uppgifter' : "the payee's details")
+    expect(text).toContain(locale === 'sv' ? 'rätt att signera betalningar' : 'the right to sign payments')
+    expect(text).not.toBe(messages(locale).signing_failed)
+    expect(PERMANENT_SIGNING_FAILURES.has('SCA_FAILED')).toBe(false)
+  })
+
   it('answers null for an unknown or missing code, so the caller falls back to its generic sentence', () => {
     const t = tFor('sv')
     expect(providerCodeText(t, 'SOMETHING_NEW')).toBeNull()

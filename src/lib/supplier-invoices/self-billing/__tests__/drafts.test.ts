@@ -247,6 +247,16 @@ describe('issueSelfBillingDraft', () => {
     expect(mock.findCalls('self_billing_drafts', 'delete')).toHaveLength(1)
   })
 
+  it('does not call a draft issued when its invoice was kept without a verifikat and a document', async () => {
+    const { ctx, mock } = ctxWith({
+      self_billing_drafts: { data: draftRow() },
+      supplier_invoices: { data: { id: 'si-7', supplier_invoice_number: 'SF-007', self_billing_number: 7, status: 'registered', document_id: null, registration_journal_entry_id: null } },
+    })
+    expect(await issueSelfBillingDraft(ctx, DRAFT_ID)).toEqual({ ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: 'si-7' } })
+    expect(mockCreate).not.toHaveBeenCalled()
+    expect(mock.findCalls('self_billing_drafts', 'delete')).toHaveLength(0)
+  })
+
   it('maps a lost race on the draft index to the invoice that won it', async () => {
     mockCreate.mockResolvedValue({ ok: false, code: 'SI_SELF_BILL_DRAFT_ALREADY_ISSUED' })
     const issued = { id: 'si-7', supplier_invoice_number: 'SF-007', self_billing_number: 7, status: 'registered', document_id: null, registration_journal_entry_id: 'je-7' }

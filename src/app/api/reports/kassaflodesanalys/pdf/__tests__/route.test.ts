@@ -180,7 +180,7 @@ describe('GET /api/reports/kassaflodesanalys/pdf', () => {
     periodRow = null
 
     const res = await call('?period_id=missing')
-    expect(res.status).toBe(400)
+    expect(res.status).toBe(404)
     expect(generateKassaflodesanalysWithStatement).not.toHaveBeenCalled()
   })
 
@@ -223,9 +223,7 @@ describe('GET /api/reports/kassaflodesanalys/pdf', () => {
     periodRow = null
     const badPeriod = await call('?period_id=missing')
     const badPeriodBody = await badPeriod.json()
-    expect(getErrorMessage(badPeriodBody, { statusCode: 400 })).toContain(
-      'Räkenskapsperioden kunde inte läsas',
-    )
+    expect(getErrorMessage(badPeriodBody, { statusCode: 404 })).toBe('Räkenskapsperioden kunde inte hittas.')
 
     periodRow = PERIOD
     companyRow = null

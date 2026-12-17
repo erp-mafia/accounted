@@ -8,6 +8,7 @@ import { getOpeningBalances } from './opening-balances'
 import { dimensionFilterBags, type DimensionSelection } from './dimension-filter'
 import { findUnlinkedOpeningBalance } from '@/lib/import/opening-balance/unlinked'
 import type { TrialBalanceRow } from '@/types'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 /**
  * Generate trial balance (Saldobalans) for a fiscal period or a date range
@@ -305,7 +306,7 @@ export async function generateTrialBalanceWithYearOpening(
     // Account names for row labelling.
     options.chart ?? fetchTrialBalanceChart(supabase, companyId),
   ])
-  const { data: period } = periodResult
+  const period = requireFiscalPeriod(periodResult)
 
   // Existing operational reports intentionally exclude every year_end entry.
   // Statutory annual reports must exclude only the result transfer into
@@ -318,7 +319,7 @@ export async function generateTrialBalanceWithYearOpening(
   // here so no journal read is issued at all.
   if (
     excludeFinalOnly
-    && period?.is_closed === true
+    && period.is_closed === true
     && !period.closing_entry_id
     && period.closed_externally !== true
   ) {
@@ -333,10 +334,10 @@ export async function generateTrialBalanceWithYearOpening(
   // but unlinked IB verifikat (one small read; see findUnlinkedOpeningBalance).
   // getOpeningBalances is handed the lookup and reports the same id back.
   const unlinkedOpeningBalance =
-    period && !period.opening_balance_entry_id
-      ? await findUnlinkedOpeningBalance(supabase, companyId, period.period_start)
-      : null
-  const obEntryId = period?.opening_balance_entry_id ?? unlinkedOpeningBalance?.entryId ?? null
+    period.opening_balance_entry_id
+      ? null
+      : await findUnlinkedOpeningBalance(supabase, companyId, period.period_start)
+  const obEntryId = period.opening_balance_entry_id ?? unlinkedOpeningBalance?.entryId ?? null
 
   const scope: ActivityScope = {
     supabase,

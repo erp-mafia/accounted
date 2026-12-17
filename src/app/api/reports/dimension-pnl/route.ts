@@ -5,6 +5,7 @@ import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { parseReportDateRange } from '@/lib/reports/date-range'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { parseBudgetParam, ReportBudgetError } from '@/lib/budgets/report-budget'
+import { readReportPeriod } from '@/lib/reports/report-period'
 
 // Resultat per projekt/kostnadsställe: value-as-column P&L matrix over one
 // SIE dimension. ?dim_no picks the dimension (default 6, projekt);
@@ -26,16 +27,7 @@ export const GET = withRouteContext(
       return NextResponse.json({ error: 'dim_no must be an SIE dimension number' }, { status: 400 })
     }
 
-    const { data: period } = await supabase
-      .from('fiscal_periods')
-      .select('period_start, period_end')
-      .eq('id', periodId)
-      .eq('company_id', companyId)
-      .single()
-
-    if (!period) {
-      return NextResponse.json({ error: 'Fiscal period not found' }, { status: 404 })
-    }
+    const period = await readReportPeriod(supabase, companyId!, periodId)
 
     const parsed = parseReportDateRange(searchParams, period)
     if (!parsed.ok) {

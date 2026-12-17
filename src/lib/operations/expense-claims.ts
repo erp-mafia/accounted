@@ -208,6 +208,8 @@ export const expenseClaimsCreate = defineOperation({
     'EXPENSE_CLAIM_INVALID_LINES',
     'EXPENSE_CLAIM_RATE_UNAVAILABLE',
     'EXPENSE_CLAIM_NO_FISCAL_PERIOD',
+    'VOUCHER_POSTED_NOT_LINKED',
+    'EXPENSE_CLAIM_KEPT_UNREAD',
     'EXPENSE_CLAIM_DOCUMENT_NOT_FOUND',
     'EXPENSE_CLAIM_INBOX_ITEM_NOT_FOUND',
     'INBOX_ITEM_ALREADY_BOOKED',
@@ -218,8 +220,8 @@ export const expenseClaimsCreate = defineOperation({
     name: 'gnubok_create_expense_claim',
     title: 'Create Expense Claim',
     description:
-      'Stage an utlägg: a cost the owner or an employee paid privately. Approval posts the verifikat (cost + 2641 against 2893/2018/2890 owner or 2820 employee). Pass document_id to attach the receipt. reverse_charge: a SaaS-like service from abroad without VAT, never travel or meals.',
-    keywords: ['utlägg', 'registrera utlägg', 'privat betalt', 'betalade privat', 'eget kort', 'kvitto privat', 'vem betalade'],
+      'Stage an utlägg: a cost the owner or an employee paid privately. Approval posts it (cost + 2641 against 2893/2018/2890 owner or 2820 employee). document_id: the receipt. Assets (12xx) go in lines. reverse_charge: a SaaS-like service from abroad without VAT, not travel or meals.',
+    keywords: ['utlägg', 'registrera utlägg', 'privat utlägg', 'privat betalt', 'betalade privat', 'eget kort', 'kvitto privat', 'vem betalade'],
     stage: {
       pendingType: 'create_expense_claim',
       title: (input) => stagedTitle('create_expense_claim')`Utlägg: ${String(input.description)}`,

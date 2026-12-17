@@ -72,6 +72,8 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
     enqueue({ data: null }) // supplier_payment_batch_items
     enqueue({ data: [] }) // payment_orders
     service.enqueue({ data: null }) // payment_match_log
+    enqueue({ data: [] }) // journal_entries: no posted registration
+    enqueue({ data: [] }) // journal_entries: no reversed one
   }
 
   const UNBOOKED = { status: 'overdue', registration_journal_entry_id: null, is_credit_note: false }
@@ -326,6 +328,22 @@ describe('DELETE /api/supplier-invoices/[id]', () => {
     expect(status).toBe(409)
     expect(body.error.code).toBe('SI_DELETE_HAS_MATCH_HISTORY')
     expect(findCalls('supplier_invoice_items', 'delete')).toEqual([])
+  })
+
+  // A failed registration can leave its verifikat posted and the invoice without
+  // the link: deleting the invoice would orphan it.
+  it('blocks deletion while a registration verifikat stands that the invoice does not name', async () => {
+    enqueue({ data: UNBOOKED })
+    for (let i = 0; i < 5; i++) enqueue({ data: null })
+    enqueue({ data: [] }) // payment_orders
+    service.enqueue({ data: null }) // payment_match_log
+    enqueue({ data: [{ id: 'je-standing' }] })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await deleteRequest())
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('SI_DELETE_HAS_BOOKING')
+    expect(findCalls('supplier_invoices', 'delete')).toEqual([])
   })
 
   it('deletes an unbooked registered invoice', async () => {

@@ -370,7 +370,8 @@ export const ReconciliationItemSchema = z.object({
     .optional(),
   /**
    * Skattekonto outside rows only: the event is already in the ledger through
-   * verifikat on 1630 that no row is linked to (see skattekonto.covered).
+   * verifikat on 1630 that no row is linked to: see skattekonto.covered, or
+   * several verifikat of the same amount that the row could belong to.
    * Link it; booking it would record it a second time.
    */
   covered_by_ledger: z.boolean().optional(),

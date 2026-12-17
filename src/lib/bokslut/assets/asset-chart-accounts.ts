@@ -4,6 +4,7 @@ import { computeSRUCode } from '@/lib/bookkeeping/bas-data/sru-mapping'
 import { getBASReference, isStandardBASAccount } from '@/lib/bookkeeping/bas-reference'
 import { AccountsNotInChartError } from '@/lib/bookkeeping/errors'
 import type { AssetCategory } from '@/types'
+import { costAndDepreciationShareAccount } from './asset-account-ranges'
 
 /**
  * Asset register accounts against the company's own chart of accounts
@@ -102,7 +103,13 @@ export async function chartAwareDefaultAccounts(
     ...earlier.flatMap(tripleNumbers),
   ])
   if (allActive(state, defaults)) return defaults
-  return earlier.find((triple) => allActive(state, triple)) ?? defaults
+  // A row stored with one account for both cost and depreciation is never
+  // copied: createAsset() refuses that pair.
+  return (
+    earlier.find(
+      (triple) => !costAndDepreciationShareAccount(triple.asset, triple.accumulated) && allActive(state, triple),
+    ) ?? defaults
+  )
 }
 
 /**

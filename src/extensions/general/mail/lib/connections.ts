@@ -16,6 +16,7 @@ import {
   revokeGoogleToken,
   type GoogleRevocationOutcome,
 } from './google-oauth'
+import { gmailPushEnabled } from './push-switch'
 
 const log = createLogger('mail-connections')
 
@@ -228,6 +229,16 @@ export async function saveConnection(
     .select('id')
     .single()
   if (error) throw new Error(`Failed to save mail connection: ${error.message}`)
+  // A grant saved again holds no watch the reader made: the cron makes one
+  // for it (mail-push.ts). Written only while push is on, the column's
+  // migration then being in place; best effort, like the renewal it causes.
+  if (gmailPushEnabled()) {
+    await supabase
+      .from('mail_connections')
+      .update({ reader_watch_expires_at: null })
+      .eq('id', (data as { id: string }).id)
+      .eq('company_id', params.companyId)
+  }
 
   const { error: auditError } = await supabase.from('audit_log').insert({
     user_id: params.userId,
@@ -273,6 +284,16 @@ export async function markNeedsReconsent(
   if (guard.updatedAt) update = update.eq('updated_at', guard.updatedAt)
   if (guard.encryptedRefreshToken) update = update.eq('encrypted_refresh_token', guard.encryptedRefreshToken)
   await update
+  // A parked grant renews no watch: the reader no longer counts on one.
+  // Only while push is on, and only over a row that is parked now.
+  if (gmailPushEnabled()) {
+    await supabase
+      .from('mail_connections')
+      .update({ reader_watch_expires_at: null })
+      .eq('id', connection.id)
+      .eq('company_id', connection.company_id)
+      .eq('status', 'needs_reconsent')
+  }
 }
 
 /**

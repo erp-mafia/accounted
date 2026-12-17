@@ -308,6 +308,7 @@ describe("a calculation's save holds the run from its first write to its last.pg
         (c) => c.query(`UPDATE public.salary_run_employees SET gross_salary = 1 WHERE id = $1`, [annaDraftRow]),
         writer,
       )
+      void pending.catch(() => {})
       await waitUntilBlockedOnLock(pid)
       await other.query('COMMIT')
       await expect(pending).rejects.toMatchObject({ code: 'PT409', message: 'SALARY_RUN_SAVE_TAKEN_OVER' })

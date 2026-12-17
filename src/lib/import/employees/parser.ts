@@ -6,13 +6,14 @@ import {
   validatePersonnummer,
 } from '@/lib/salary/personnummer-format'
 import { deriveTaxColumn } from '@/lib/salary/tax-column'
-import { stockholmYearMonth } from '@/lib/dates/iso'
+import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { makeNotice, type ImportNotice } from '@/lib/import/notices'
 import { normalizeDate } from '../bank-file/date-utils'
 import { cellOrNull } from '../shared/column-utils'
 import { columnName } from '../shared/column-checks'
 import { readBestSheet } from '../shared/workbook-reader'
 import { detectEmployeeColumns } from './column-detector'
+import { isPaxmlPersonnelFile, paxmlEmployeeTable } from './paxml'
 import { employeeIssueText, EMPLOYEE_FIELD_LABELS } from './labels'
 import type {
   DetectedEmployeeColumns,
@@ -94,7 +95,8 @@ function splitCombinedAccount(raw: string): { clearing: string; account: string 
 }
 
 /**
- * Parse an employee-register file (Excel, CSV, OpenDocument) into rows: the
+ * Parse an employee-register file (Excel, CSV, OpenDocument, or a PAXml
+ * personnel register such as Fortnox Lön's export) into rows: the
  * "Ny anställd" payload of each person, which of its fields the file states,
  * and the row's ingående saldon. Pure apart from the sheet read: the kommun
  * map and the clock come in through `options`, so the route owns the network.
@@ -114,8 +116,9 @@ export async function parseEmployeesFile(
   warnings: string[]
   notices: ImportNotice[]
 }> {
-  const { sheetName, rawData } = await readBestSheet(buffer, filename)
   const now = options.now ?? new Date()
+  const paxml = isPaxmlPersonnelFile(buffer, filename) ? paxmlEmployeeTable(buffer, todayIsoStockholm(now)) : null
+  const { sheetName, rawData } = paxml ?? (await readBestSheet(buffer, filename))
   // The income year the tax column is derived for: the Swedish calendar's.
   const year = stockholmYearMonth(now).year
 
@@ -132,7 +135,10 @@ export async function parseEmployeesFile(
       preview_rows: [],
       rows: [],
       warnings: ['Filen innehåller för få rader.'],
-      notices: [makeNotice('employees_too_few_rows', 'action')],
+      notices: [
+        makeNotice('employees_too_few_rows', 'action'),
+        ...(paxml && paxml.ended > 0 ? [makeNotice('employees_paxml_ended', 'info', { count: paxml.ended })] : []),
+      ],
     }
   }
 
@@ -205,6 +211,15 @@ export async function parseEmployeesFile(
       errors.push(`Anställningsdatum "${startRaw}" i kolumnen "${header(columns.employment_start_col)}" är inte ett datum (ange ÅÅÅÅ-MM-DD)`)
     } else {
       stated.push('employment_start')
+    }
+
+    // Employment end: optional, a fixed term or a notice period's last day.
+    const endRaw = cell(columns.employment_end_col)
+    const employment_end = endRaw ? (parseCellDate(endRaw) ?? '') : ''
+    if (endRaw && !employment_end) {
+      errors.push(`Slutdatum "${endRaw}" i kolumnen "${header(columns.employment_end_col)}" är inte ett datum (ange ÅÅÅÅ-MM-DD)`)
+    } else if (employment_end) {
+      stated.push('employment_end')
     }
 
     // Employment degree in percent; a share in (0, 1) is read as one.
@@ -329,6 +344,7 @@ export async function parseEmployeesFile(
       employment_type: 'employee',
       personnel_category,
       employment_start,
+      ...(employment_end ? { employment_end } : {}),
       employment_degree,
       hours_per_week,
       workdays_per_week: 5,
@@ -351,12 +367,19 @@ export async function parseEmployeesFile(
     // The dialog's own gate: every schema message the form would show, the
     // file row shows, bar a field the checks above already named.
     const named = new Set(errors.map((e) => e.split(/[ :"]/)[0]))
+    const tax_place_errors: string[] = []
     const parsed = CreateEmployeeSchema.safeParse(employee)
     if (!parsed.success) {
       for (const issue of parsed.error.issues) {
         const label = EMPLOYEE_FIELD_LABELS[String(issue.path[0] ?? '')]
         if (label && named.has(label.split(' ')[0])) continue
-        errors.push(employeeIssueText(issue))
+        const text = employeeIssueText(issue)
+        errors.push(text)
+        // A pick settles a missing kommun and a missing table, never a table the file got wrong.
+        const field = String(issue.path[0] ?? '')
+        if (field === 'tax_municipality' || (field === 'tax_table_number' && tax_table_number === undefined)) {
+          tax_place_errors.push(text)
+        }
       }
     }
 
@@ -414,6 +437,7 @@ export async function parseEmployeesFile(
       opening_balances,
       is_valid: errors.length === 0,
       validation_errors: errors,
+      tax_place_errors,
     })
   }
 
@@ -428,6 +452,10 @@ export async function parseEmployeesFile(
   if (kommunUnmapped > 0) {
     warnings.push(`${kommunUnmapped} rader har en kommun som inte kunde matchas mot en skattetabell.`)
     notices.push(makeNotice('employees_kommun_unmapped', 'notice', { count: kommunUnmapped }))
+  }
+  if (paxml && paxml.ended > 0) {
+    warnings.push(`${paxml.ended} anställda i filen har slutat och importeras inte.`)
+    notices.push(makeNotice('employees_paxml_ended', 'info', { count: paxml.ended }))
   }
   if (cutoverRows > 0) {
     warnings.push(`Ingående saldon finns för ${cutoverRows} anställda och sparas med importen.`)

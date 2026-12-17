@@ -30,6 +30,12 @@ export interface ReadableMailbox {
   newestFiledAt: string | null
   /** The mails of the held answer the reader already filed: not filed again when it is read again. */
   pageFiled: string[]
+  /** When Gmail stops announcing new mail here (mail-push.ts); read only when asked for (listReadableMailboxes withWatch). */
+  watchExpiresAt?: string | null
+  /** When a verified announcement last named the mailbox; read only withWatch. */
+  lastPushAt?: string | null
+  /** An announcement no read has covered yet; read only withWatch. */
+  pushPendingAt?: string | null
 }
 
 /** The stored failures, as counts by message id; anything else reads as none. */
@@ -50,15 +56,24 @@ function failuresOf(value: unknown): Record<string, number> {
  * colleague's mailbox: the person who connected it agrees first, in the
  * consent that comes with the new privacy text (to be set where a mailbox is
  * connected, extensions/general/mail/index.ts; nothing sets it yet).
+ *
+ * `withWatch` reads the mailbox's push state too (reader_watch_expires_at,
+ * reader_last_push_at, reader_push_pending_at; migration 20261217153000):
+ * only asked for while push is on (push-switch.ts, gmailPushEnabled), so
+ * with it off the reader reads exactly the columns it read before.
  */
-export async function listReadableMailboxes(service: SupabaseClient, companyId: string): Promise<ReadableMailbox[]> {
+export async function listReadableMailboxes(
+  service: SupabaseClient,
+  companyId: string,
+  options: { withWatch?: boolean } = {},
+): Promise<ReadableMailbox[]> {
   const connections = (await listActiveConnections(service, companyId)).filter((c) => c.provider === 'gmail')
   if (connections.length === 0) return []
+  const columns =
+    'id, reader_consented_at, reader_cursor, reader_last_read_at, reader_last_attempt_at, reader_next_read_at, reader_failures, reader_newest_filed_at, reader_page_filed'
   const { data, error } = await service
     .from('mail_connections')
-    .select(
-      'id, reader_consented_at, reader_cursor, reader_last_read_at, reader_last_attempt_at, reader_next_read_at, reader_failures, reader_newest_filed_at, reader_page_filed',
-    )
+    .select(options.withWatch ? `${columns}, reader_watch_expires_at, reader_last_push_at, reader_push_pending_at` : columns)
     .eq('company_id', companyId)
     .in(
       'id',
@@ -67,7 +82,8 @@ export async function listReadableMailboxes(service: SupabaseClient, companyId: 
     .not('reader_consented_at', 'is', null)
   if (error) throw new Error(`mail reader state read failed: ${error.message}`)
   const states = new Map(
-    ((data ?? []) as Array<{
+    // The column list is chosen at run time, so its rows are named here.
+    ((data ?? []) as unknown as Array<{
       id: string
       reader_consented_at: string | null
       reader_cursor: string | null
@@ -77,6 +93,9 @@ export async function listReadableMailboxes(service: SupabaseClient, companyId: 
       reader_failures: unknown
       reader_newest_filed_at: string | null
       reader_page_filed: string[] | null
+      reader_watch_expires_at?: string | null
+      reader_last_push_at?: string | null
+      reader_push_pending_at?: string | null
     }>).map((row) => [row.id, row]),
   )
   return connections.flatMap((connection) => {
@@ -92,9 +111,197 @@ export async function listReadableMailboxes(service: SupabaseClient, companyId: 
         failures: failuresOf(state.reader_failures),
         newestFiledAt: state.reader_newest_filed_at,
         pageFiled: Array.isArray(state.reader_page_filed) ? state.reader_page_filed : [],
+        ...(options.withWatch
+          ? {
+              watchExpiresAt: state.reader_watch_expires_at ?? null,
+              lastPushAt: state.reader_last_push_at ?? null,
+              pushPendingAt: state.reader_push_pending_at ?? null,
+            }
+          : {}),
       },
     ]
   })
+}
+
+/**
+ * The consented Gmail mailboxes of `address` in these companies: the ones a
+ * push announcement for that account is about. The address is kept lower
+ * case (connections.ts, saveConnection), so equality is case-insensitive.
+ * Whether each may be read now (its grant, its wait) is the reader's to
+ * decide; this only narrows a push to its mailboxes.
+ */
+export async function pushTargets(
+  service: SupabaseClient,
+  address: string,
+  companyIds: readonly string[],
+): Promise<Array<{ id: string; companyId: string }>> {
+  if (companyIds.length === 0) return []
+  const { data, error } = await service
+    .from('mail_connections')
+    .select('id, company_id')
+    .in('company_id', [...companyIds])
+    .eq('provider', 'gmail')
+    .eq('status', 'active')
+    .eq('email_address', address.trim().toLowerCase())
+    .not('reader_consented_at', 'is', null)
+  if (error) throw new Error(`mail push target read failed: ${error.message}`)
+  return ((data ?? []) as Array<{ id: string; company_id: string }>).map((row) => ({ id: row.id, companyId: row.company_id }))
+}
+
+/** A push mark no read has claimed for this long is taken as abandoned: the next announcement takes it over. */
+export const PUSH_MARK_STALE_MS = 2 * 60 * 1000
+
+/**
+ * A verified announcement named these mailboxes: record that announcements
+ * arrive (reader_last_push_at, every one), and mark each that no read has
+ * yet to cover (reader_push_pending_at). Answers the mailboxes this
+ * announcement marked: their read is its to start. A mailbox already marked
+ * by an earlier announcement is that one's (coalesced), unless its mark is
+ * older than PUSH_MARK_STALE_MS.
+ */
+export async function markPushed(
+  service: SupabaseClient,
+  targets: ReadonlyArray<{ id: string; companyId: string }>,
+  now: number,
+): Promise<Set<string>> {
+  if (targets.length === 0) return new Set()
+  const ids = targets.map((t) => t.id)
+  const companies = [...new Set(targets.map((t) => t.companyId))]
+  const at = new Date(now).toISOString()
+  const seen = await service.from('mail_connections').update({ reader_last_push_at: at }).in('id', ids).in('company_id', companies)
+  if (seen.error) throw new Error(`mail push record failed: ${seen.error.message}`)
+  // Each a conditional UPDATE, so of announcements arriving together exactly one marks a mailbox.
+  const fresh = await service
+    .from('mail_connections')
+    .update({ reader_push_pending_at: at })
+    .in('id', ids)
+    .in('company_id', companies)
+    .is('reader_push_pending_at', null)
+    .select('id')
+  if (fresh.error) throw new Error(`mail push mark failed: ${fresh.error.message}`)
+  const stale = await service
+    .from('mail_connections')
+    .update({ reader_push_pending_at: at })
+    .in('id', ids)
+    .in('company_id', companies)
+    .lt('reader_push_pending_at', new Date(now - PUSH_MARK_STALE_MS).toISOString())
+    .select('id')
+  if (stale.error) throw new Error(`mail push mark failed: ${stale.error.message}`)
+  return new Set([...((fresh.data ?? []) as Array<{ id: string }>), ...((stale.data ?? []) as Array<{ id: string }>)].map((row) => row.id))
+}
+
+/** What a push read needs to know of its mailboxes: the mark, the last claim, the lease and any wait. */
+export interface PushState {
+  pendingAt: string | null
+  lastAttemptAt: string | null
+  leaseUntil: string | null
+  nextReadAt: string | null
+}
+
+export async function pushStates(
+  service: SupabaseClient,
+  targets: ReadonlyArray<{ id: string; companyId: string }>,
+): Promise<Map<string, PushState>> {
+  if (targets.length === 0) return new Map()
+  const { data, error } = await service
+    .from('mail_connections')
+    .select('id, reader_push_pending_at, reader_last_attempt_at, reader_lease_until, reader_next_read_at')
+    .in(
+      'id',
+      targets.map((t) => t.id),
+    )
+    .in('company_id', [...new Set(targets.map((t) => t.companyId))])
+  if (error) throw new Error(`mail push state read failed: ${error.message}`)
+  return new Map(
+    ((data ?? []) as Array<{
+      id: string
+      reader_push_pending_at: string | null
+      reader_last_attempt_at: string | null
+      reader_lease_until: string | null
+      reader_next_read_at: string | null
+    }>).map((row) => [
+      row.id,
+      {
+        pendingAt: row.reader_push_pending_at,
+        lastAttemptAt: row.reader_last_attempt_at,
+        leaseUntil: row.reader_lease_until,
+        nextReadAt: row.reader_next_read_at,
+      },
+    ]),
+  )
+}
+
+/** One mailbox's grant, whether its owner consented to scheduled reading, and the end of its watch; null when the company has no such mailbox. */
+export async function readerWatchOf(
+  service: SupabaseClient,
+  companyId: string,
+  connectionId: string,
+): Promise<{ connection: MailConnectionRow; consented: boolean; watchExpiresAt: string | null } | null> {
+  const { data, error } = await service
+    .from('mail_connections')
+    .select(
+      'id, company_id, provider, email_address, encrypted_refresh_token, encrypted_access_token, access_token_expires_at, scope_label, status, reader_consented_at, reader_watch_expires_at',
+    )
+    .eq('id', connectionId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error) throw new Error(`mail reader watch read failed: ${error.message}`)
+  if (!data) return null
+  const row = data as MailConnectionRow & { reader_consented_at: string | null; reader_watch_expires_at: string | null }
+  const { reader_consented_at: consentedAt, reader_watch_expires_at: watchExpiresAt, ...connection } = row
+  return { connection, consented: consentedAt !== null, watchExpiresAt }
+}
+
+/** The end of the watch Connect made, written only while the owner's consent stands, so a consent taken back meanwhile is not watched. */
+export async function saveReaderWatch(
+  service: SupabaseClient,
+  connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
+  expiresAt: string,
+): Promise<void> {
+  const { error } = await service
+    .from('mail_connections')
+    .update({ reader_watch_expires_at: expiresAt })
+    .eq('id', connection.id)
+    .eq('company_id', connection.company_id)
+    .not('reader_consented_at', 'is', null)
+  if (error) throw new Error(`mail reader watch save failed: ${error.message}`)
+}
+
+/** The reader holds no watch for the mailbox any more. */
+export async function clearReaderWatch(
+  service: SupabaseClient,
+  connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
+): Promise<void> {
+  const { error } = await service
+    .from('mail_connections')
+    .update({ reader_watch_expires_at: null })
+    .eq('id', connection.id)
+    .eq('company_id', connection.company_id)
+  if (error) throw new Error(`mail reader watch clear failed: ${error.message}`)
+}
+
+/**
+ * Whether another consented mailbox of the same Gmail account, in any
+ * company, still holds a live watch. Gmail keeps one watch per account, so
+ * stopping this one would end that mailbox's announcements too.
+ */
+export async function liveWatchElsewhere(
+  service: SupabaseClient,
+  connection: Pick<MailConnectionRow, 'id' | 'email_address'>,
+  now: number,
+): Promise<boolean> {
+  const { data, error } = await service
+    .from('mail_connections')
+    .select('id')
+    .eq('provider', 'gmail')
+    .eq('status', 'active')
+    .eq('email_address', connection.email_address.trim().toLowerCase())
+    .neq('id', connection.id)
+    .not('reader_consented_at', 'is', null)
+    .gt('reader_watch_expires_at', new Date(now).toISOString())
+    .limit(1)
+  if (error) throw new Error(`mail reader shared watch read failed: ${error.message}`)
+  return ((data ?? []) as unknown[]).length > 0
 }
 
 /**
@@ -118,15 +325,30 @@ export async function claimMailbox(
   service: SupabaseClient,
   connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
   now: number,
+  /**
+   * While push is on: the claim also clears the mailbox's push mark. Every
+   * mark there at the claim was set before it, so the read that follows
+   * covers it; a mark set after the claim stays for the next read.
+   */
+  options: { clearPushMark?: boolean } = {},
 ): Promise<string | null> {
   const until = new Date(now + READER_LEASE_MS).toISOString()
-  const { data, error } = await service
-    .from('mail_connections')
-    .update({ reader_lease_until: until, reader_last_attempt_at: new Date(now).toISOString() })
-    .eq('id', connection.id)
-    .eq('company_id', connection.company_id)
-    .lte('reader_lease_until', new Date(now).toISOString())
-    .select('id')
+  const at = new Date(now).toISOString()
+  const { data, error } = options.clearPushMark
+    ? await service
+        .from('mail_connections')
+        .update({ reader_lease_until: until, reader_last_attempt_at: at, reader_push_pending_at: null })
+        .eq('id', connection.id)
+        .eq('company_id', connection.company_id)
+        .lte('reader_lease_until', at)
+        .select('id')
+    : await service
+        .from('mail_connections')
+        .update({ reader_lease_until: until, reader_last_attempt_at: at })
+        .eq('id', connection.id)
+        .eq('company_id', connection.company_id)
+        .lte('reader_lease_until', at)
+        .select('id')
   if (error) throw new Error(`mail reader claim failed: ${error.message}`)
   return ((data as Array<{ id: string }> | null) ?? []).length > 0 ? until : null
 }

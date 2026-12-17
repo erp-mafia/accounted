@@ -63,6 +63,7 @@ const RULE_ROW = {
   cadence: 'weekly',
   weekday: 4,
   month_day: null,
+  month: null,
   assignee_user_id: KEY_USER,
   starts_on: '2026-11-01',
   ended_on: null,
@@ -152,7 +153,7 @@ describe('POST /byra-tasks (byra-tasks.create)', () => {
   })
 
   it('400 for a schedule without its day, or a field the task does not take', async () => {
-    for (const body of [{ title: 'X', cadence: 'weekly' }, { title: 'X', cadence: 'monthly', weekday: 2, month_day: 3 }, { title: 'X', cadence: 'weekly', weekday: 4, company_ids: [CLIENT] }]) {
+    for (const body of [{ title: 'X', cadence: 'weekly' }, { title: 'X', cadence: 'monthly', weekday: 2, month_day: 3 }, { title: 'X', cadence: 'yearly', month_day: 31 }, { title: 'X', cadence: 'weekly', weekday: 4, company_ids: [CLIENT] }]) {
       const client = makeClient()
       const res = await createRoute(request(BASE, 'POST', body), params())
       expect(res.status, JSON.stringify(body)).toBe(400)
@@ -195,6 +196,7 @@ describe('POST /byra-tasks (byra-tasks.create)', () => {
           cadence: 'weekly',
           weekday: 4,
           month_day: null,
+          month: null,
           assignee_user_id: KEY_USER,
           created_by: KEY_USER,
         },
@@ -251,16 +253,13 @@ describe('PATCH /byra-tasks/:id (byra-tasks.update)', () => {
     expect(client.findCall('rpc:reschedule_byra_task_rule', 'rpc')).toEqual([expect.objectContaining({ p_rule_id: RULE, p_weekday: 2, p_created_by: KEY_USER })])
   })
 
-  it('a database before the creator argument takes the seven-argument call', async () => {
-    const client = makeClient({
-      reschedule: [{ error: { code: 'PGRST202', message: 'Could not find the function' } }, { data: NEW_RULE }],
-    })
-    const res = await updateRoute(request(`${BASE}/${RULE}`, 'PATCH', { cadence: 'weekly', weekday: 2 }), params(RULE))
+  it('a quarterly schedule goes to the database as the first of its months', async () => {
+    const client = makeClient()
+    const res = await updateRoute(request(`${BASE}/${RULE}`, 'PATCH', { cadence: 'quarterly', month: 11, month_day: 12 }), params(RULE))
     expect(res.status).toBe(200)
-    const [named, plain] = client.findCalls('rpc:reschedule_byra_task_rule', 'rpc').map(([args]) => args as Record<string, unknown>)
-    expect(named).toHaveProperty('p_created_by', KEY_USER)
-    expect(plain).not.toHaveProperty('p_created_by')
-    expect(plain).toMatchObject({ p_rule_id: RULE, p_weekday: 2 })
+    expect(client.findCall('rpc:reschedule_byra_task_rule', 'rpc')).toEqual([
+      expect.objectContaining({ p_cadence: 'quarterly', p_month: 2, p_month_day: 12, p_weekday: null }),
+    ])
   })
 
   it('previews a new schedule with ?dry_run=true and writes nothing', async () => {

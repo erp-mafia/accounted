@@ -89,6 +89,28 @@ export async function getConnectionOrThrow(
   return (data as SkvCompanyConnection | null) ?? null
 }
 
+/**
+ * The connection rows of several companies in one read, for a list that shows
+ * each one's appointment (the byrå's client list). A failed read throws.
+ */
+export async function getConnectionsOrThrow(
+  companyIds: readonly string[],
+  environment: SkvEnvironment
+): Promise<Map<string, SkvCompanyConnection>> {
+  const rows = new Map<string, SkvCompanyConnection>()
+  if (companyIds.length === 0) return rows
+  const { data, error } = await getServiceClient()
+    .from('skatteverket_company_connections')
+    .select(CONNECTION_COLUMNS)
+    .in('company_id', [...companyIds])
+    .eq('environment', environment)
+  if (error) {
+    throw new Error(`skatteverket_company_connections read failed: ${error.message}`)
+  }
+  for (const row of (data ?? []) as unknown as SkvCompanyConnection[]) rows.set(row.company_id, row)
+  return rows
+}
+
 /** getConnectionOrThrow for display and read-auth paths: a failed read is "no row". */
 export async function getConnection(
   companyId: string,

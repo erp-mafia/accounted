@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { INK2R_ACCOUNT_MAPPINGS, isAccountInMapping, checkBalanceWarning } from '../ink2-engine'
+import { checkBalanceWarning, checkResultWarning } from '@/lib/reports/declaration-tie'
+import { INK2R_ACCOUNT_MAPPINGS, isAccountInMapping } from '../ink2-engine'
 import type { INK2RSRUCode } from '../types'
 import {
   SIGN_RECLASSIFICATION_RULES,
@@ -340,6 +341,18 @@ describe('INK2R Account Mappings', () => {
   })
 })
 
+/** The text with ordinary spaces where an amount has no-break ones. */
+const plain = (text: string | null) => text?.replace(/\u00a0/g, ' ')
+
+describe('checkResultWarning', () => {
+  it('tells two amounts apart that are the same in whole kronor', () => {
+    expect(checkResultWarning(316_995.5, 316_997.5, '2099')).toBeNull()
+    expect(plain(checkResultWarning(317_000.9, 316_998.1, '2099'))).toBe(
+      'Årets resultat enligt resultaträkningen (317 000,90 kr) stämmer inte med det bokförda resultatet på konto 2099 (316 998,10 kr). Differensen är 2,80 kr, före avrundning till hela kronor.',
+    )
+  })
+})
+
 describe('checkBalanceWarning', () => {
   it('returns null when perfectly balanced', () => {
     expect(checkBalanceWarning(100000, 100000)).toBeNull()
@@ -372,11 +385,10 @@ describe('checkBalanceWarning', () => {
     expect(checkBalanceWarning(0, 5)).not.toBeNull()
   })
 
-  it('includes amounts in warning message', () => {
-    const warning = checkBalanceWarning(100000, 100005)
-    expect(warning).toContain('100000')
-    expect(warning).toContain('100005')
-    expect(warning).toContain('5')
+  it('names the amounts it compared with their öre, and how far apart they are', () => {
+    expect(plain(checkBalanceWarning(101_003.4, 101_000.9))).toBe(
+      'Balansräkningen är inte i balans. Tillgångar: 101 003,40 kr, eget kapital och skulder: 101 000,90 kr. Differensen är 2,50 kr, före avrundning till hela kronor.',
+    )
   })
 })
 

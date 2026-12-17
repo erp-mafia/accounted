@@ -5,8 +5,9 @@ import { roundOre } from '@/lib/money'
 import { parseDimensionFilterParams } from '@/lib/reports/dimension-filter'
 import { isIsoDateShaped } from '@/lib/invariants'
 import { isUuid } from '@/lib/invariants/uuid'
-import { parseReportDateRange, type DateRange } from '@/lib/reports/date-range'
+import { parseReportDateRange } from '@/lib/reports/date-range'
 import type { ReportSourceLine } from '@/lib/reports/source-lines'
+import { readReportPeriod } from '@/lib/reports/report-period'
 
 /**
  * GET /api/reports/trial-balance/account/[accountNumber]/sources
@@ -62,24 +63,13 @@ export const GET = withRouteContext<{ params: Promise<{ accountNumber: string }>
   }
 
   // The report's date range, so an expanded row lists the lines behind its
-  // own Förändring. Read the period only when a range was asked for.
-  let range: DateRange = {}
-  if (searchParams.has('from_date') || searchParams.has('to_date')) {
-    const { data: period } = await supabase
-      .from('fiscal_periods')
-      .select('period_start, period_end')
-      .eq('id', fiscalPeriodId)
-      .eq('company_id', companyId)
-      .maybeSingle()
-    if (!period) {
-      return NextResponse.json({ error: 'Räkenskapsåret saknas' }, { status: 404 })
-    }
-    const parsed = parseReportDateRange(searchParams, period)
-    if (!parsed.ok) {
-      return NextResponse.json({ error: parsed.error }, { status: 400 })
-    }
-    range = parsed.range
+  // own Förändring.
+  const period = await readReportPeriod(supabase, companyId, fiscalPeriodId)
+  const parsed = parseReportDateRange(searchParams, period)
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: 400 })
   }
+  const range = parsed.range
 
   // Look up account name (and verify account belongs to the company)
   const { data: account } = await supabase

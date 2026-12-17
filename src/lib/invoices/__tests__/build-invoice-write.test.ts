@@ -61,6 +61,20 @@ describe('buildInvoiceWriteData', () => {
     })
   })
 
+  // Read as "registered", a seller outside the VAT register charged VAT.
+  it('refuses the write when the VAT registration could not be read', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    const timeout = { code: '57014', message: 'canceling statement due to statement timeout' }
+    enqueue({ data: null, error: timeout }) // company_settings.vat_registered
+
+    const result = await call(enqueue, supabase as unknown as SupabaseClient, makeCustomer({ customer_type: 'swedish_business' }), {
+      ...baseHeader,
+      items: [{ description: 'Konsult', quantity: 10, unit: 'tim', unit_price: 1000, vat_rate: 25 }],
+    })
+
+    expect(result).toEqual({ ok: false, dbError: timeout })
+  })
+
   it('stores amount_only on a product row, false when omitted and on a text row', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { vat_registered: true }, error: null }) // company_settings.vat_registered

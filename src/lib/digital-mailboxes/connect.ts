@@ -23,7 +23,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { signerPersonalNumberFromBankIdLogin } from '@/lib/auth/bankid-signer'
-import { bankIdSignatoryProof } from '@/lib/company-lookup/signatory'
+import { bankIdSignatoryProof, clientLinkSignatoryProof } from '@/lib/company-lookup/signatory'
 import { isLegalPersonOrgNumber, normalizeOrgNumber, orgNumberKey } from '@/lib/invariants/org-number'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { Logger } from '@/lib/logger'
@@ -110,7 +110,7 @@ export async function loadCompanyIdentity(service: SupabaseClient, companyId: st
   }
 }
 
-function receivingGate(identity: CompanyIdentity | null): ConnectRefusal | null {
+export function receivingGate(identity: CompanyIdentity | null): ConnectRefusal | null {
   if (!identity) return 'DIGITAL_MAILBOX_ORG_NUMBER_MISSING'
   // The demo company never reaches a provider: it would open a real mailbox.
   if (identity.isSandbox) return 'DIGITAL_MAILBOX_SANDBOX'
@@ -144,6 +144,8 @@ export interface KivraConnectResult {
  *     (bankIdSignatoryProof): the person who connected, while still a member
  *     of the company, or, when the activation began at Kivra and nobody in
  *     Accounted connected, a current member of the company.
+ *     Or a firmatecknare without an account proved it on the company's
+ *     client connect link within the last 30 days (clientLinkSignatoryProof).
  *   - No other live company in Accounted holds the number: with two, Kivra's
  *     company cannot be told apart, so neither is made the reader.
  *
@@ -158,8 +160,12 @@ export async function kivraOwnershipRefusal(
   const members = await memberUserIds(service, args.companyId)
   const people = args.connectedBy ? members.filter((id) => id === args.connectedBy) : members
   const proof = await bankIdSignatoryProof(service, people, args.orgNumber)
-  if (proof === 'no_bankid') return 'DIGITAL_MAILBOX_SIGNATORY_BANKID_REQUIRED'
-  if (proof === 'not_signatory') return 'DIGITAL_MAILBOX_NOT_SIGNATORY'
+  // A firmatecknare without an account proves it on the company's client
+  // connect link instead (clientLinkSignatoryProof): the byrå's client who
+  // never made one.
+  if (proof !== 'proven' && !(await clientLinkSignatoryProof(service, args.companyId, args.orgNumber))) {
+    return proof === 'no_bankid' ? 'DIGITAL_MAILBOX_SIGNATORY_BANKID_REQUIRED' : 'DIGITAL_MAILBOX_NOT_SIGNATORY'
+  }
   const holders = await companiesWithOrgNumber(service, args.orgNumber)
   // The company itself not among them (archived, or its number changed) is refused as well.
   if (holders.length !== 1 || holders[0] !== args.companyId) return 'DIGITAL_MAILBOX_ORG_NUMBER_SHARED'

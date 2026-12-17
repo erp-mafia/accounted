@@ -30,7 +30,10 @@ const COMPANY = '5b0c3c1e-0000-4000-8000-000000000001'
 const ENTRY = 'eeeeeeee-0000-4000-8000-000000000001'
 const ROW = 'cccccccc-0000-4000-8000-000000000001'
 
-/** An open SKV row of 5 000 kr whose stored proposal is the inbetalning booked on 1630. */
+/**
+ * An open SKV row of 5 000 kr whose stored proposal is the inbetalning booked
+ * on 1630 five days before: too far apart for the sync to link by itself.
+ */
 function books() {
   return {
     skattekonto_transactions: [{
@@ -39,7 +42,7 @@ function books() {
       suggested_journal_entry_id: ENTRY,
     }],
     journal_entries: [{
-      id: ENTRY, company_id: COMPANY, voucher_number: 1, voucher_series: 'A', entry_date: '2026-08-11',
+      id: ENTRY, company_id: COMPANY, voucher_number: 1, voucher_series: 'A', entry_date: '2026-08-07',
       description: 'Inbetalning skattekonto', status: 'posted',
     }],
     journal_entry_lines: [{
@@ -59,7 +62,7 @@ describe('refreshSkattekontoProposals: a read the matcher needs fails', () => {
 
     const result = await refreshSkattekontoProposals(supabase, COMPANY, '1630')
 
-    expect(result).toEqual({ considered: 0, proposed: 0, cleared: 0, unchanged: 0 })
+    expect(result).toEqual({ considered: 0, proposed: 0, cleared: 0, unchanged: 0, linked: [] })
     expect(requests.filter((r) => r.table === 'skattekonto_transactions' && r.method === 'PATCH')).toEqual([])
     expect(proposalLogs).toContainEqual(expect.objectContaining({
       level: 'warn',
@@ -72,7 +75,7 @@ describe('refreshSkattekontoProposals: a read the matcher needs fails', () => {
 
     const result = await refreshSkattekontoProposals(supabase, COMPANY, '1630')
 
-    expect(result).toEqual({ considered: 1, proposed: 0, cleared: 0, unchanged: 1 })
+    expect(result).toEqual({ considered: 1, proposed: 0, cleared: 0, unchanged: 1, linked: [] })
     expect(requests.filter((r) => r.table === 'skattekonto_transactions' && r.method === 'PATCH')).toEqual([])
   })
 })

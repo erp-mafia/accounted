@@ -26,7 +26,6 @@ import {
   ExclamationCircleIcon,
   ExclamationTriangleIcon,
   InformationCircleIcon,
-  LinkIcon,
   PaperAirplaneIcon,
   ShieldExclamationIcon,
   SpinnerIcon,
@@ -38,6 +37,7 @@ import { kontrollErrorCount, readKontrollResultat, type SkvKontroll } from '@/li
 import { FilingIdentityError } from '@/lib/invariants/org-number'
 import { useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
+import { BankIdMark } from '@/components/bankid/BankIdMark'
 import { UpgradeNote } from '@/components/billing/UpgradeNote'
 import { formatAmount } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -834,7 +834,7 @@ function SkatteverketPanelInner({
       <section className="space-y-3">
         <ActionRow>
           <Button onClick={handleConnect} className="gap-2" disabled={!canWrite} title={lockedTitle}>
-            <LinkIcon className="h-4 w-4" />
+            <BankIdMark size={16} className="invert dark:invert-0" />
             Anslut med BankID
           </Button>
           {actions}

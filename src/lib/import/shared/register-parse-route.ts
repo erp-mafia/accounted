@@ -49,6 +49,11 @@ export interface RegisterParseRouteConfig<TColumns, TRow, TAnnotated> {
    * match personnummer.
    */
   requireWrite?: boolean
+  /**
+   * File types this register reads besides REGISTER_IMPORT_EXTENSIONS: the
+   * employee register also takes a PAXml personnel file (.pax, .xml).
+   */
+  extraExtensions?: readonly string[]
   parse: (buffer: ArrayBuffer, filename: string, overrides: TColumns | undefined) => Promise<ParsedRegisterFile<TColumns, TRow>>
   /**
    * Checks the client's column mapping before it drives the parser; null
@@ -98,10 +103,11 @@ export function registerParseRoute<TColumns, TRow, TAnnotated>(
     }
 
     const ext = '.' + file.name.split('.').pop()?.toLowerCase()
-    if (!REGISTER_IMPORT_EXTENSIONS.includes(ext)) {
+    const allowed = [...REGISTER_IMPORT_EXTENSIONS, ...(config.extraExtensions ?? [])]
+    if (!allowed.includes(ext)) {
       return errorResponseFromCode('REG_IMPORT_INVALID_FORMAT', log, {
         requestId,
-        details: { extension: ext, allowed: REGISTER_IMPORT_EXTENSIONS },
+        details: { extension: ext, allowed },
       })
     }
 

@@ -39,7 +39,7 @@ describe('the star on a menu row', () => {
       'absolute',
       'opacity-0',
       'group-hover/fav:opacity-100',
-      'group-has-[:focus-visible]/fav:opacity-100',
+      '[li:has(:focus-visible)_&]:opacity-100',
       '[@media(hover:none)]:opacity-100',
     ]) {
       expect(sidebar).toContain(token)

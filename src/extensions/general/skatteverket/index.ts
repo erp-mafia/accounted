@@ -107,6 +107,7 @@ import {
   validateAgiUppgift,
 } from './lib/core-actions'
 import type { SkvActionFailure } from '@/lib/skatteverket/extension-actions'
+import type { OmbudLinkRefusalCode, OmbudLinkServices } from '@/lib/skatteverket/ombud-link'
 import {
   SKATTEKONTO_BALANCE_SNAPSHOT_KEY,
   SKATTEKONTO_LAST_SYNCED_AT_KEY,
@@ -548,6 +549,123 @@ function verifyRateLimited(
   return !linkMintedSince
 }
 
+/** What minting the deep link came to: appointed already, a link, a contested org number, or a link that could not be recorded. */
+type OmbudDeepLinkMint =
+  | { kind: 'appointed'; connection: NonNullable<Awaited<ReturnType<typeof alreadyAppointed>>> }
+  | { kind: 'link'; link: Awaited<ReturnType<typeof createUtseOmbudDeepLink>> }
+  | { kind: 'refused'; code: 'ORG_NUMBER_PROVEN_TWICE' | 'ORG_NUMBER_CONTESTED' }
+  | { kind: 'opt_in_failed' }
+
+/**
+ * The deep link into Skatteverket's e-service with the app pre-filled as
+ * ombud, for a caller that has passed the company's gates (the deeplink
+ * route, or the client connect link acting as the person who sent it). Asks
+ * the register first: a company that already appointed the app with every
+ * behörighet gets no link. Minting records the company's opt-in (a pending
+ * row), so the hourly ombud sync picks the signed grant up. Ombudshantering
+ * errors are thrown, as the route's catch reads them.
+ */
+async function mintOmbudDeepLink(companyId: string, userId: string, orgNumber: string): Promise<OmbudDeepLinkMint> {
+  const standing = await getOmbudClaimStanding(companyId, orgNumber)
+  if (standing !== 'clear') return { kind: 'refused', code: standing === 'proven_twice' ? 'ORG_NUMBER_PROVEN_TWICE' : 'ORG_NUMBER_CONTESTED' }
+
+  // Already appointed with every behörighet: nothing to sign, so no link. A
+  // partial or missing grant gets the link for both roles.
+  const appointed = await alreadyAppointed(companyId, orgNumber, userId)
+  if (appointed) return { kind: 'appointed', connection: appointed }
+
+  const link = await createUtseOmbudDeepLink(orgNumber, { companyId, userId }, OMBUD_ROLE_KEYS)
+  // Minting the link is the tenant's opt-in, also after a Koppla från: record
+  // a pending row (no grant state yet) so the hourly ombud sync, which only
+  // ever touches existing rows, picks the signed grant up on its own. A grant
+  // Skatteverket withdrew is awaited again from here on.
+  const optIn = await recordProbeResult({
+    companyId,
+    environment: currentSkvEnvironment(),
+    orgNumber,
+    createdBy: userId,
+    error: null,
+    reopened: true,
+    optIn: true,
+  })
+  if (!optIn) {
+    // Handing out the link without the row would let the company sign at
+    // Skatteverket and never be picked up by the sync.
+    log.error('deep link minted but opt-in row could not be stored', { companyId })
+    return { kind: 'opt_in_failed' }
+  }
+  return { kind: 'link', link }
+}
+
+/**
+ * The gates the deeplink and verify routes put on a session, asked for a
+ * company and a person without one (the client connect link): the
+ * Skatteverket capability, a write role of the person in the company, system
+ * auth on, and the org number. Answers the formatted org number or a refusal.
+ */
+async function ombudGatesFor(
+  service: SupabaseClient,
+  companyId: string,
+  userId: string,
+): Promise<{ ok: true; orgNumber: string } | { ok: false; code: OmbudLinkRefusalCode }> {
+  const blocked = await requireCapability(service, companyId, CAPABILITY.skatteverket)
+  if (blocked) return { ok: false, code: 'NOT_AVAILABLE' }
+  const { data: member } = await service
+    .from('company_members')
+    .select('role')
+    .eq('company_id', companyId)
+    .eq('user_id', userId)
+    .maybeSingle()
+  const role = (member as { role?: string } | null)?.role
+  if (!role || !SKV_WRITE_ROLES.has(role)) return { ok: false, code: 'NOT_AVAILABLE' }
+  if (getSystemAuthMode() === 'off' || !isSystemAuthConfigured()) return { ok: false, code: 'NOT_AVAILABLE' }
+  const { data: settings } = await service
+    .from('company_settings')
+    .select('org_number, entity_type')
+    .eq('company_id', companyId)
+    .maybeSingle()
+  const row = settings as { org_number?: string | null; entity_type?: string | null } | null
+  if (!row?.org_number) return { ok: false, code: 'SKV_ORG_NUMBER_MISSING' }
+  return { ok: true, orgNumber: formatRedovisare(row.org_number, parseEntityType(row.entity_type ?? null)) }
+}
+
+/** The client connect link's door to the deep link (contract: lib/skatteverket/ombud-link.ts). */
+const ombudLinkForCompany: OmbudLinkServices['ombudLinkForCompany'] = async ({ service, companyId, userId }) => {
+  try {
+    const gates = await ombudGatesFor(service, companyId, userId)
+    if (!gates.ok) return { ok: false, code: gates.code }
+    const minted = await mintOmbudDeepLink(companyId, userId, gates.orgNumber)
+    if (minted.kind === 'refused') return { ok: false, code: minted.code }
+    if (minted.kind === 'opt_in_failed') return { ok: false, code: 'SKATTEVERKET_OMBUD_UNAVAILABLE' }
+    if (minted.kind === 'appointed') return { ok: true, data: { alreadyAppointed: true } }
+    return { ok: true, data: { alreadyAppointed: false, url: minted.link.djuplank, expiresOn: minted.link.expiresOn ?? null } }
+  } catch (err) {
+    log.warn('ombud deep link for the client link failed', { companyId, error: err instanceof Error ? err.message : String(err) })
+    return { ok: false, code: 'SKATTEVERKET_OMBUD_UNAVAILABLE' }
+  }
+}
+
+/**
+ * The client connect link's check on return from Skatteverket: the same
+ * register probe as the verify route, at most once a minute per company
+ * (verifyRateLimited); inside that minute the stored state answers.
+ */
+const checkOmbudForCompany: OmbudLinkServices['checkOmbudForCompany'] = async ({ service, companyId, userId }) => {
+  try {
+    const gates = await ombudGatesFor(service, companyId, userId)
+    if (!gates.ok) return { ok: false, code: gates.code }
+    const existing = await getConnection(companyId, currentSkvEnvironment())
+    if (verifyRateLimited(existing)) return { ok: true, data: ombudAppointment(existing) }
+    const standing = await getOmbudClaimStanding(companyId, gates.orgNumber)
+    if (standing !== 'clear') return { ok: false, code: standing === 'proven_twice' ? 'ORG_NUMBER_PROVEN_TWICE' : 'ORG_NUMBER_CONTESTED' }
+    const result = await probeCompanyGrants(companyId, gates.orgNumber, userId)
+    return { ok: true, data: ombudAppointment(result.connection) }
+  } catch (err) {
+    log.warn('ombud check for the client link failed', { companyId, error: err instanceof Error ? err.message : String(err) })
+    return { ok: false, code: 'SKATTEVERKET_OMBUD_UNAVAILABLE' }
+  }
+}
+
 /**
  * The connection row when the company has already appointed the app with
  * every behörighet, so the appoint button can say Klart instead of sending
@@ -614,8 +732,8 @@ function readAuthFailureResponse(reason: 'no_token' | 'needs_reconsent'): NextRe
 
 /**
  * What every income tax route answers while the Inkomstdeklaration 2-4 API is
- * off here (incomeTaxApiAvailable): nothing to find, as if the route did not
- * exist, so the path stays hidden until its base URL is set.
+ * off for the company (incomeTaxApiAvailable): nothing to find, as if the
+ * route did not exist, so the path stays hidden until it is switched on.
  */
 function incomeTaxApiOffResponse(): NextResponse {
   return NextResponse.json(
@@ -1682,39 +1800,12 @@ export const skatteverketExtension: Extension = {
             parseEntityType(settings.entity_type)
           )
 
-          const refusedForLink = await ombudClaimRefusal(ctx.companyId, orgNumber)
-          if (refusedForLink) return refusedForLink
-
-          // Already appointed with every behörighet: nothing to sign, so no
-          // link. A partial or missing grant gets the link for both roles.
-          const appointed = await alreadyAppointed(ctx.companyId, orgNumber, ctx.userId)
-          if (appointed) {
-            return NextResponse.json({ data: { already_appointed: true, connection: appointed } })
+          const minted = await mintOmbudDeepLink(ctx.companyId, ctx.userId, orgNumber)
+          if (minted.kind === 'refused') return errorResponseFromCode(minted.code, log)
+          if (minted.kind === 'appointed') {
+            return NextResponse.json({ data: { already_appointed: true, connection: minted.connection } })
           }
-
-          const link = await createUtseOmbudDeepLink(
-            orgNumber,
-            { companyId: ctx.companyId, userId: ctx.userId },
-            OMBUD_ROLE_KEYS
-          )
-          // Minting the link is the tenant's opt-in, also after a Koppla
-          // från: record a pending row (no grant state yet) so the hourly
-          // ombud sync, which only ever touches existing rows, picks the
-          // signed grant up on its own. A grant Skatteverket withdrew is
-          // awaited again from here on.
-          const optIn = await recordProbeResult({
-            companyId: ctx.companyId,
-            environment: currentSkvEnvironment(),
-            orgNumber,
-            createdBy: ctx.userId,
-            error: null,
-            reopened: true,
-            optIn: true,
-          })
-          if (!optIn) {
-            // Handing out the link without the row would let the company
-            // sign at Skatteverket and never be picked up by the sync.
-            log.error('deep link minted but opt-in row could not be stored', { companyId: ctx.companyId })
+          if (minted.kind === 'opt_in_failed') {
             return NextResponse.json(
               { error: 'Anslutningen kunde inte sparas. Försök igen.' },
               { status: 500 }
@@ -1722,9 +1813,9 @@ export const skatteverketExtension: Extension = {
           }
           return NextResponse.json({
             data: {
-              djuplank: link.djuplank,
-              roller: link.roller,
-              expires_on: link.expiresOn,
+              djuplank: minted.link.djuplank,
+              roller: minted.link.roller,
+              expires_on: minted.link.expiresOn,
             },
           })
         } catch (err) {
@@ -2666,8 +2757,9 @@ export const skatteverketExtension: Extension = {
     // Inkomstdeklaration 2-4 routes (INK2, INK3)
     //
     // Hidden until SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL names the
-    // API's base URL (incomeTaxApiAvailable): every route answers 404 without
-    // it. The calls, and what each of Skatteverket's answers means, are in
+    // API's base URL and, on the hosted app, the company is switched on for it
+    // (incomeTaxApiAvailable): every route answers 404 until then. The calls,
+    // and what each of Skatteverket's answers means, are in
     // lib/income-tax-client.ts.
     // ══════════════════════════════════════════════════════════════
 
@@ -3420,6 +3512,10 @@ export const skatteverketExtension: Extension = {
     syncSkattekontoNow,
     previewSkattekontoSync,
     // The ombud state core's pages ask for is in ./page-services.ts.
+    // The deep link and the check for the client connect link, which has no
+    // session (lib/skatteverket/ombud-link.ts).
+    ombudLinkForCompany,
+    checkOmbudForCompany,
   },
 }
 

@@ -113,14 +113,14 @@ const SALE_ENTRY = {
 }
 
 function useSupabase(invoices: unknown) {
-  mockServiceClient.mockReturnValue(
-    createTableMockSupabase({
-      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-      invoices: invoices as never,
-      company_settings: { data: { accounting_method: 'accrual', entity_type: 'aktiebolag' }, error: null },
-      invoice_payments: { data: { id: 'ip-1' }, error: null },
-    }).supabase,
-  )
+  const db = createTableMockSupabase({
+    company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+    invoices: invoices as never,
+    company_settings: { data: { accounting_method: 'accrual', entity_type: 'aktiebolag' }, error: null },
+    invoice_payments: { data: { id: 'ip-1' }, error: null },
+  })
+  mockServiceClient.mockReturnValue(db.supabase)
+  return db
 }
 
 beforeEach(() => {
@@ -139,7 +139,7 @@ beforeEach(() => {
 
 describe('v1 mark-paid: sale first (defer_invoice_booking)', () => {
   it('dry run shows the sale verifikat the commit books first', async () => {
-    useSupabase({ data: SENT_UNBOOKED, error: null })
+    const db = useSupabase({ data: SENT_UNBOOKED, error: null })
     mockPlanSale.mockResolvedValue({ ok: true, required: true, invoiceId: INVOICE_ID, entry: SALE_ENTRY })
 
     const res = await markPaid(makeRequest(`${URL_BASE}?dry_run=true`, { payment_date: '2026-05-12' }), detailParams())
@@ -148,6 +148,8 @@ describe('v1 mark-paid: sale first (defer_invoice_booking)', () => {
     const body = await res.json()
     expect(body.data.preview.books_sale_first).toBe(true)
     expect(body.data.preview.sale_entry).toEqual(SALE_ENTRY)
+    // What the rule reads off the row, a received självfaktura included.
+    expect(db.payloads('invoices', 'select')[0]).toContain('is_self_billed')
     expect(mockPlanSale).toHaveBeenCalledWith(
       expect.objectContaining({ companyId: COMPANY_ID }),
       expect.objectContaining({ id: INVOICE_ID }),

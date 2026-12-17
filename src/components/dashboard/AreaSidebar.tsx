@@ -44,17 +44,22 @@ export interface AreaFavorites {
  * A menu row's star. It lies over the row's right end, so the row is laid
  * out the same with and without it. Hidden until the row is hovered or holds
  * keyboard focus; always shown where there is no hover (touch).
+ *
+ * Keyboard focus is read through the row's own `li`, never with Tailwind's
+ * has-variants on the group: those name no class to look for, so Chrome
+ * restyled every element of the page on every keystroke anywhere in the app,
+ * and typing beside a long list froze (src/app/__tests__/has-variant-scope.test.ts).
  */
 const FAVORITE_STAR_CLASS =
   'absolute right-px top-1/2 -translate-y-1/2 text-muted-foreground opacity-0 ' +
   'transition-[background-color,box-shadow,color,opacity,transform] ' +
-  'group-hover/fav:opacity-100 group-has-[:focus-visible]/fav:opacity-100 [@media(hover:none)]:opacity-100'
+  'group-hover/fav:opacity-100 [li:has(:focus-visible)_&]:opacity-100 [@media(hover:none)]:opacity-100'
 
 /** The room a row leaves at its right end while its star shows, so a long label ends before the star. */
-const FAVORITE_ROW_ROOM_CLASS = 'group-hover/fav:pr-8 group-has-[:focus-visible]/fav:pr-8 [@media(hover:none)]:pr-10'
+const FAVORITE_ROW_ROOM_CLASS = 'group-hover/fav:pr-8 [li:has(:focus-visible)_&]:pr-8 [@media(hover:none)]:pr-10'
 
 /** A row's count or tag gives its place to the star while the star shows on hover or focus. */
-const FAVORITE_YIELD_CLASS = 'transition-opacity duration-150 group-hover/fav:opacity-0 group-has-[:focus-visible]/fav:opacity-0'
+const FAVORITE_YIELD_CLASS = 'transition-opacity duration-150 group-hover/fav:opacity-0 [li:has(:focus-visible)_&]:opacity-0'
 
 /** A row keeps its hover wash while the pointer is on its star, which lies over the row but is not inside the link. */
 const FAVORITE_ROW_HOVER_CLASS = 'group-hover/fav:bg-secondary/60'

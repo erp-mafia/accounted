@@ -23,6 +23,7 @@ import { calculateExpansionsfondChange } from './expansionsfond-calculator'
 import { calculatePensionssparande } from './pensionssparande-calculator'
 import { ink1Transfers, neResult, R44_R46_NOT_COMPUTED, R48_TO_R24_NEXT_YEAR, type EfInk1Transfer } from './ink1-transfers'
 import type { EfDeclarationItem, EfNeRutor, EfOvrigUppgift } from './types'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 export interface EfDeclarationPreviewInput {
   /** The egenavgift category the owner chose. Absent: the owner's birth year gives it, else full. */
@@ -304,13 +305,13 @@ export async function computeEfDeclarationPreview(
   const form = await resolveCompanyEntityType(supabase, companyId, input.entityType)
   if (filesIncomeReturn(form) !== 'NE') throw new EfDeclarationNotApplicableError(form)
 
-  const { data: period, error } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('id, name, period_start, period_end')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
-  if (error || !period) throw new Error('Fiscal period not found')
+  const period = requireFiscalPeriod(periodRead)
 
   // The base is NE R11 (bokfört resultat), the figure the declaration starts
   // from. The operating income statement leaves out every year-end entry, so

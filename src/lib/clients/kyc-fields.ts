@@ -61,6 +61,26 @@ export interface ClientKycView {
   beneficial_owners: KycBeneficialOwners | null
   /** The caller may make a new record: a viewer of the client reads only. */
   can_write: boolean
+  /**
+   * The client's own answer on its connect link (public.client_connect_identities):
+   * who identified with BankID, when, whether the register lists them as
+   * signing for the company, and their answer to the PEP question. Input to
+   * the byrå's assessment, which stays the byrå's. Null when nobody has
+   * identified on a link.
+   */
+  client_answer: ClientKycAnswer | null
+}
+
+/** A person's own BankID identification and PEP answer on the client connect link. */
+export interface ClientKycAnswer {
+  name: string
+  signatory: boolean
+  /** The day they identified in Sweden (YYYY-MM-DD). */
+  identified_on: string
+  /** Null when they identified but did not answer the question. */
+  pep: boolean | null
+  /** Which post, in their own words, when the answer is yes. */
+  pep_note: string | null
 }
 
 /** The record in force of a client, for the client list's column. */

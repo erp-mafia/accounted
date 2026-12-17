@@ -13,9 +13,10 @@ import { z } from 'zod'
  * (journal_entries.committed_actor_*).
  *
  * One closed vocabulary for every link table, mirrored by the
- * <table>_link_basis_check constraints (migration 20261016160000; a unit test
- * keeps the two equal). New links only: rows written before the columns
- * existed stay NULL, which reads as "not recorded", never as a guess.
+ * <table>_link_basis_check constraints (migrations 20261016160000 and, for
+ * skattekonto rows, 20261217091137; a unit test keeps the two equal). New
+ * links only: rows written before the columns existed stay NULL, which reads
+ * as "not recorded", never as a guess.
  *
  * A door names what it knows by itself (a DoorLinkBasis); the request it runs
  * in adds who approved it (./stamp.ts): inside a pending-operation approval a
@@ -65,6 +66,11 @@ export const PERSON_LINK_BASES = ['user_confirmed', 'user_created'] as const
 
 export function isLinkBasis(value: unknown): value is LinkBasis {
   return typeof value === 'string' && (LINK_BASES as readonly string[]).includes(value)
+}
+
+/** Whether a rule paired the records, without a person choosing the pair. */
+export function isRuleLinkBasis(value: unknown): boolean {
+  return (RULE_LINK_BASES as readonly unknown[]).includes(value)
 }
 
 /** The largest serialised evidence the database accepts (link_evidence CHECK). */

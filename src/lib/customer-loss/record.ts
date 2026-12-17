@@ -158,13 +158,16 @@ export async function bookDecision(
       pgCode: error.code,
     })
     if (journalEntryId) {
-      await reverseOrphanedJournalEntry(
+      const storno = await reverseOrphanedJournalEntry(
         supabase,
         companyId,
         userId,
         journalEntryId,
         'Automatiskt återförd: kundförlusten kunde inte registreras på fakturan efter bokföringen',
       )
+      if (storno === 'stands') {
+        return { ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: { journal_entry_id: journalEntryId, invoice_id: state.invoice.id } }
+      }
     }
     if (/CUSTOMER_LOSS_FORBIDDEN/.test(error.message)) {
       return { ok: false, code: 'CUSTOMER_LOSS_FORBIDDEN' }

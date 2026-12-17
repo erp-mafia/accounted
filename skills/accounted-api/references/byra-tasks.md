@@ -12,7 +12,7 @@ are in SKILL.md and are not repeated per endpoint.
 **The accounting firm's recurring tasks of one week, across the clients the key reaches.**
 `scope:companies:read · risk:low · idempotent`
 
-The week under Uppgifter in the app: every task that falls due that week on a client the key's user reaches in their byrå team, by day, done (who and when) or open, late when its due date has passed; on the current week also the tasks left undone in the 13 weeks before (late). rules lists the recurring tasks in force, people the team and the clients each can own. The tasks are computed from the rules: there is nothing to create per week. owner narrows to one person's tasks, or none for the ones without an owner.
+The week under Uppgifter in the app: every task that falls due that week on a client the key's user reaches in their byrå team, by day, done (who and when) or open, late when its due date has passed; on the current week also the tasks left undone in the 13 weeks before (late; a yearly task in the 52 weeks before). rules lists the recurring tasks in force, people the team and the clients each can own. The tasks are computed from the rules: there is nothing to create per week. owner narrows to one person's tasks, or none for the ones without an owner.
 
 **Use when:** Seeing what the firm has to do this week and what is late, one person's list, or finding the rule_id and due_date to tick a task (POST /companies/{companyId}/byra-tasks/{id}/complete).
 **Do not use for:** A company's statutory deadlines (GET /companies/{companyId}/deadlines) or the clients' bookkeeping status (GET /portfolio/overview).
@@ -36,7 +36,7 @@ Response `200`:
     summary: { tasks: number, done: number, late: number },
     late: { rule_id: string, company_id: string, company_name: string, title: string, note: string | null, due_date: string, owner_user_id: string | null, owner_name: string | null, done: { done_by_user_id: string | null, done_by_name: string | null, done_at: string } | null, late: boolean }[],
     days: { date: string, tasks: { rule_id: string, company_id: string, company_name: string, title: string, note: string | null, due_date: string, owner_user_id: string | null, owner_name: string | null, done: { done_by_user_id: string | null, done_by_name: string | null, done_at: string } | null, late: boolean }[] }[],
-    rules: { rule_id: string, company_id: string, company_name: string, title: string, note: string | null, cadence: "weekly" | "monthly", weekday: number | null, month_day: number | null, owner_user_id: string | null, owner_name: string | null, starts_on: string }[],
+    rules: { rule_id: string, company_id: string, company_name: string, title: string, note: string | null, cadence: "weekly" | "monthly" | "quarterly" | "yearly", weekday: number | null, month_day: number | null, month: number | null, owner_user_id: string | null, owner_name: string | null, starts_on: string }[],
     people: { user_id: string, name: string, is_you: boolean, company_ids: string[] }[]
   },
   meta: {
@@ -100,6 +100,7 @@ Example response `200`:
         "cadence": "weekly",
         "weekday": 4,
         "month_day": null,
+        "month": null,
         "owner_user_id": "0c6a2f0e-4d1b-4c3a-8e2f-9a8b7c6d5e4f",
         "owner_name": "Sara Lind",
         "starts_on": "2026-11-02"
@@ -130,13 +131,13 @@ Example response `200`:
 **Create a recurring task of the accounting firm for this client company.**
 `scope:tasks:write · risk:low · idempotent · dry-run · reversible`
 
-Adds a recurring task to the firm's Uppgifter for the client company in the path, as Ny uppgift in the app does: a title, weekly on a weekday or monthly on a day of the month, an owner from the firm's team (the key's user when left out) and an optional note. It starts today and falls due on its days from then on; nothing is copied into rows. Not bookkeeping: no verifikat, period or filing is touched, so it is written directly (no approval) under tasks:write. Dry-runnable.
+Adds a recurring task to the firm's Uppgifter for the client company in the path, as Ny uppgift in the app does: a title, weekly on a weekday or on a day of the month every month, quarter or year, an owner from the firm's team (the key's user when left out) and an optional note. It starts today and falls due on its days from then on; nothing is copied into rows. Not bookkeeping: no verifikat, period or filing is touched, so it is written directly (no approval) under tasks:write. Dry-runnable.
 
-**Use when:** The firm sets up work it does for a client again and again, e.g. the supplier ledger every Thursday or payslips on the 15th.
+**Use when:** The firm sets up work it does for a client again and again, e.g. the supplier ledger every Thursday, payslips on the 15th, the quarterly VAT or the yearly closing.
 **Do not use for:** A one-off date or a statutory deadline: those are the company's deadlines (accounted_list_deadlines). Several clients: call once per client (their ids: accounted_list_companies, or accounted_client_overview with scope team).
 
 **Pitfalls:**
-- cadence weekly takes weekday (1 = Monday ... 7 = Sunday) and no month_day; monthly takes month_day (1-31) and no weekday. A month shorter than month_day uses its last day.
+- cadence weekly takes weekday (1 = Monday ... 7 = Sunday); monthly takes month_day (1-31); quarterly and yearly take month (1-12) and month_day. A field the cadence does not use is refused. A quarterly task falls due in month and every third month from it, so any of its four months names the same schedule and the answer gives the first (month 5 comes back as 2). A month shorter than month_day uses its last day.
 - The company in the path is the client: the key's user must be in the byrå team the client belongs to (FORBIDDEN otherwise) and may not only read it.
 - The owner must be a member of the firm's team who can write for the client (VALIDATION_ERROR otherwise); accounted_list_byra_tasks lists the team (people) and the clients each can own.
 
@@ -149,9 +150,10 @@ Request body:
 ```ts
 {
   title: string,
-  cadence: "weekly" | "monthly",
+  cadence: "weekly" | "monthly" | "quarterly" | "yearly",
   weekday?: number,
   month_day?: number,
+  month?: number,
   assignee_user_id?: string,
   note?: string
 }
@@ -170,7 +172,7 @@ Response `200`:
 ```ts
 {
   data: {
-    rule: { rule_id: string, company_id: string, title: string, note: string | null, cadence: "weekly" | "monthly", weekday: number | null, month_day: number | null, owner_user_id: string | null, starts_on: string, ended_on: string | null }
+    rule: { rule_id: string, company_id: string, title: string, note: string | null, cadence: "weekly" | "monthly" | "quarterly" | "yearly", weekday: number | null, month_day: number | null, month: number | null, owner_user_id: string | null, starts_on: string, ended_on: string | null }
   },
   meta: {
     request_id: string,
@@ -196,6 +198,7 @@ Example response `200`:
       "cadence": "weekly",
       "weekday": 4,
       "month_day": null,
+      "month": null,
       "owner_user_id": "0c6a2f0e-4d1b-4c3a-8e2f-9a8b7c6d5e4f",
       "starts_on": "2026-11-30",
       "ended_on": null
@@ -221,7 +224,7 @@ Changes one task of the firm's Uppgifter for the client in the path, as Ändra i
 **Do not use for:** Stopping a task (accounted_remove_byra_task) or ticking a day done (accounted_complete_byra_task).
 
 **Pitfalls:**
-- cadence weekly takes weekday (1 = Monday ... 7 = Sunday) and no month_day; monthly takes month_day (1-31) and no weekday. A month shorter than month_day uses its last day. Send cadence with its day to change the schedule.
+- cadence weekly takes weekday (1 = Monday ... 7 = Sunday); monthly takes month_day (1-31); quarterly and yearly take month (1-12) and month_day. A field the cadence does not use is refused. A quarterly task falls due in month and every third month from it, so any of its four months names the same schedule and the answer gives the first (month 5 comes back as 2). A month shorter than month_day uses its last day. Send cadence with its fields to change the schedule.
 - The company in the path is the client: the key's user must be in the byrå team the client belongs to (FORBIDDEN otherwise) and may not only read it.
 - After a schedule change the task has a new rule_id: use the returned rule for later calls.
 
@@ -237,9 +240,10 @@ Request body:
   title?: string,
   note?: string | null,
   assignee_user_id?: string,
-  cadence?: "weekly" | "monthly",
+  cadence?: "weekly" | "monthly" | "quarterly" | "yearly",
   weekday?: number,
-  month_day?: number
+  month_day?: number,
+  month?: number
 }
 ```
 
@@ -256,7 +260,7 @@ Response `200`:
 ```ts
 {
   data: {
-    rule: { rule_id: string, company_id: string, title: string, note: string | null, cadence: "weekly" | "monthly", weekday: number | null, month_day: number | null, owner_user_id: string | null, starts_on: string, ended_on: string | null },
+    rule: { rule_id: string, company_id: string, title: string, note: string | null, cadence: "weekly" | "monthly" | "quarterly" | "yearly", weekday: number | null, month_day: number | null, month: number | null, owner_user_id: string | null, starts_on: string, ended_on: string | null },
     replaced_rule_id: string | null
   },
   meta: {
@@ -283,6 +287,7 @@ Example response `200`:
       "cadence": "weekly",
       "weekday": 3,
       "month_day": null,
+      "month": null,
       "owner_user_id": "0c6a2f0e-4d1b-4c3a-8e2f-9a8b7c6d5e4f",
       "starts_on": "2026-11-30",
       "ended_on": null
@@ -321,7 +326,7 @@ Response `200`:
 ```ts
 {
   data: {
-    rule: { rule_id: string, company_id: string, title: string, note: string | null, cadence: "weekly" | "monthly", weekday: number | null, month_day: number | null, owner_user_id: string | null, starts_on: string, ended_on: string | null }
+    rule: { rule_id: string, company_id: string, title: string, note: string | null, cadence: "weekly" | "monthly" | "quarterly" | "yearly", weekday: number | null, month_day: number | null, month: number | null, owner_user_id: string | null, starts_on: string, ended_on: string | null }
   },
   meta: {
     request_id: string,
@@ -347,6 +352,7 @@ Example response `200`:
       "cadence": "weekly",
       "weekday": 4,
       "month_day": null,
+      "month": null,
       "owner_user_id": "0c6a2f0e-4d1b-4c3a-8e2f-9a8b7c6d5e4f",
       "starts_on": "2026-11-30",
       "ended_on": "2026-12-01"

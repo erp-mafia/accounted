@@ -19,12 +19,19 @@
  * the reconciliation shows the difference as an amount on the verifikat that
  * no row explains, which is what it is.
  *
- * Never throws: the correction is posted, and a failure here must not reach
- * the other consumers of the event. It is logged.
+ * A plain storno posts nothing in its place, and the link ends with the
+ * verifikat. A row booked from the skattekonto is let go by reverseEntry
+ * itself, and a link the sync made by itself ends here. A link a person made
+ * is given a few days first, so that an accidental storno can be undone with
+ * it in place (releaseReversedLinks, skattekonto-exact-links.ts).
+ *
+ * Never throws: the correction or storno is posted, and a failure here must
+ * not reach the other consumers of the event. It is logged.
  */
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import type { EventPayload } from '@/lib/events/types'
 import { createLogger } from '@/lib/logger'
+import { releaseLinksToReversed } from '@/lib/skatteverket/skattekonto-link'
 
 const log = createLogger('skattekonto-row-follows-correction')
 
@@ -61,5 +68,16 @@ export async function moveTaxAccountRowsOnCorrection({
     }
   } catch (err) {
     log.error('tax account rows did not follow the correction', err as Error, { originalEntryId: original.id })
+  }
+}
+
+export async function releaseRuleLinksOnReversal({
+  originalEntry,
+  companyId,
+}: EventPayload<'journal_entry.reversed'>): Promise<void> {
+  try {
+    await releaseLinksToReversed(createServiceClientNoCookies(), companyId, [originalEntry.id], { madeByRule: true })
+  } catch (err) {
+    log.error('tax account rows not let go by the reversed verifikat', err as Error, { originalEntryId: originalEntry.id })
   }
 }

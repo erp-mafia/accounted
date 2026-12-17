@@ -103,6 +103,7 @@ const RETAINED = new Set([
   'inventory_counts.user_id', // Who made an inventeringslista (LIV 1955:257); räkenskapsinformation the company keeps.
   'bank_file_imports.user_id',
   'bank_connect_invites.created_by', // Who sent the firmatecknare a signatory link; the company keeps the record.
+  'client_connect_links.created_by', // Who sent a byrå's client the connect link; the byrå keeps the record.
   'whatsapp_phone_links.created_by', // Who linked a customer's number to the company; the link stops filing once that member is gone.
   'payment_signing_links.created_by', // Who asked the firmatecknare to sign a basket of payments; the company keeps the record.
   'signing_requests.created_by', // Who sent a document for BankID signing; the company keeps the record with the signatures.
@@ -209,6 +210,7 @@ const RETAINED = new Set([
   'articles.user_id',
   'customers.user_id',
   'invoice_deliveries.user_id',
+  'invoice_inbox_items.handled_by', // Who marked a letter the inflow sorter made a task Klar; kept with the item.
   'invoice_inbox_items.user_id',
   'invoice_payments.user_id',
   'invoice_reminders.user_id',

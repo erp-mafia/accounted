@@ -35,6 +35,11 @@ vi.mock('@/extensions/general/invoice-inbox/lib/upload-and-extract', () => ({
   uploadAndExtract: vi.fn(),
 }))
 
+// Where an earlier copy is now: the reads behind every door's answer, mocked to the place under test.
+vi.mock('@/lib/inkorg/underlag-place-read', () => ({
+  uploadAnswerPlace: vi.fn(),
+}))
+
 vi.mock('@/lib/rate-limits/inbox', () => ({
   checkInboxUploadRateLimit: vi.fn().mockResolvedValue({ ok: true }),
 }))
@@ -69,12 +74,13 @@ import {
 import { askCompanyQuestion } from '@/extensions/general/whatsapp-inbox/lib/company-question'
 import { uploadAndExtract } from '@/extensions/general/invoice-inbox/lib/upload-and-extract'
 import { checkInboxUploadRateLimit } from '@/lib/rate-limits/inbox'
+import { uploadAnswerPlace } from '@/lib/inkorg/underlag-place-read'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { processInboundMessage } from '@/extensions/general/whatsapp-inbox/lib/process-inbound'
 import {
   STAGED_AWAITING_COMPANY,
 } from '@/extensions/general/whatsapp-inbox/lib/conversation'
-import { TEMPLATE } from '@/extensions/general/whatsapp-inbox/lib/messages'
+import { botCopy, TEMPLATE } from '@/extensions/general/whatsapp-inbox/lib/messages'
 
 const sendTextMock = vi.mocked(sendText)
 const downloadMediaMock = vi.mocked(downloadMedia)
@@ -196,7 +202,6 @@ describe('processInboundMessage (media intake)', () => {
     enqueue({ data: [{ company_id: 'company-1' }] }) // sole membership
     enqueue({ data: [] }) // drain: nothing expired
     enqueue({ data: [] }) // drain: nothing parked behind an old company question
-    enqueue({ data: null }) // sha256 dup check: none
     enqueue({ data: null }) // item channel_context load
     enqueue({ data: null }) // item channel_context update
     enqueue({ data: null }) // final markStatus done
@@ -251,7 +256,6 @@ describe('processInboundMessage (media intake)', () => {
       enqueue({ data: [{ company_id: 'company-1' }] }) // sole membership
       enqueue({ data: [] }) // drain: nothing expired
       enqueue({ data: [] }) // drain: nothing parked
-      enqueue({ data: null }) // sha256 dup check: none
       enqueue({ data: null }) // item channel_context load
       enqueue({ data: null }) // item channel_context update
       enqueue({ data: null }) // final markStatus done
@@ -292,7 +296,6 @@ describe('processInboundMessage (media intake)', () => {
       ],
     }) // drain: two parked rows, both still served by Meta
     enqueue({ data: [{ id: 'stg-1' }, { id: 'stg-2' }] }) // drain: both re-opened
-    enqueue({ data: null }) // sha256 dup check: none
     enqueue({ data: null }) // item channel_context load
     enqueue({ data: null }) // item channel_context update
     enqueue({ data: null }) // final markStatus done
@@ -345,7 +348,6 @@ describe('processInboundMessage (media intake)', () => {
         fileSize: 1024,
       })
       .mockResolvedValueOnce({ ok: false, status: 400, message: 'Media lookup failed (400)' })
-    enqueue({ data: null }) // sha256 dup check: none
     enqueue({ data: null }) // item channel_context load
     enqueue({ data: null }) // item channel_context update
     enqueue({ data: null }) // final markStatus done
@@ -375,7 +377,6 @@ describe('processInboundMessage (media intake)', () => {
     enqueue({ data: makeLink({ default_company_id: 'company-7' }) })
     enqueue({ data: makeConversation() })
     enqueue({ data: { company_id: 'company-7' } }) // membership check for default
-    enqueue({ data: null }) // dup check
     enqueue({ data: null }) // item context load
     enqueue({ data: null }) // item context update
     enqueue({ data: null }) // markStatus done
@@ -412,7 +413,6 @@ describe('processInboundMessage (media intake)', () => {
     enqueue({ data: [] }) // drain: nothing past the media window
     enqueue({ data: [{ id: 'stg-1' }] }) // drain: one row was parked
     enqueue({ data: [makeConversation({ state: 'idle', context: { budget: deadQuestion.budget } })] }) // guarded clear won
-    enqueue({ data: null }) // sha256 dup check: none
     enqueue({ data: null }) // item channel_context load
     enqueue({ data: null }) // item channel_context update
     enqueue({ data: null }) // final markStatus done
@@ -451,7 +451,6 @@ describe('processInboundMessage (media intake)', () => {
     enqueue({ data: [] }) // drain: nothing past the media window
     enqueue({ data: [] }) // drain: the parked rows already expired
     enqueue({ data: [makeConversation()] }) // guarded clear won
-    enqueue({ data: null }) // dup check
     enqueue({ data: null }) // item context load
     enqueue({ data: null }) // item context update
     enqueue({ data: null }) // markStatus done
@@ -481,7 +480,6 @@ describe('processInboundMessage (media intake)', () => {
     enqueue({ data: [{ company_id: 'company-1' }] }) // sole live membership
     enqueue({ data: [] }) // drain: nothing expired
     enqueue({ data: [] }) // drain: nothing parked
-    enqueue({ data: null }) // dup check
     enqueue({ data: null }) // item context load
     enqueue({ data: null }) // item context update
     enqueue({ data: null }) // markStatus done
@@ -601,7 +599,6 @@ describe('processInboundMessage (media intake)', () => {
     })
     enqueue({ data: { company_id: 'company-9' } }) // pin membership check
     enqueue({ data: null }) // sliding pin refresh (context update)
-    enqueue({ data: null }) // dup check
     enqueue({ data: null }) // item context load
     enqueue({ data: null }) // item context update
     enqueue({ data: null }) // markStatus done
@@ -664,7 +661,6 @@ describe('processInboundMessage (media intake)', () => {
     enqueue({ data: makeLink({ default_company_id: 'company-7' }) })
     enqueue({ data: makeConversation() })
     enqueue({ data: { company_id: 'company-7' } }) // membership check for default
-    enqueue({ data: null }) // dup check
     enqueue({ data: null }) // item context load
     enqueue({ data: null }) // item context update
     enqueue({ data: null }) // markStatus done
@@ -726,25 +722,68 @@ describe('processInboundMessage (media intake)', () => {
     expect(sendTextMock).not.toHaveBeenCalled()
   })
 
-  it('exact sha256 duplicate: M4-duplicate ack and no item created', async () => {
-    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
-    enqueue({ data: makeRow() })
-    enqueue({ data: { id: 'msg-1' } })
-    enqueue({ data: makeLink() })
-    enqueue({ data: makeConversation() })
-    enqueue({ data: [{ company_id: 'company-1' }] })
-    enqueue({ data: [] }) // drain: nothing expired
-    enqueue({ data: [] }) // drain: nothing parked behind an old company question
-    enqueue({ data: null }) // no inbox item for this message yet
-    enqueue({ data: { id: 'existing-doc' } }) // dup found
-    enqueue({ data: null }) // markStatus skipped
+  describe('a file the company already had', () => {
+    function enqueueUpToUpload(enqueue: (r: { data?: unknown }) => void) {
+      enqueue({ data: makeRow() })
+      enqueue({ data: { id: 'msg-1' } })
+      enqueue({ data: makeLink() })
+      enqueue({ data: makeConversation() })
+      enqueue({ data: [{ company_id: 'company-1' }] })
+      enqueue({ data: [] }) // drain: nothing expired
+      enqueue({ data: [] }) // drain: nothing parked behind an old company question
+      enqueue({ data: null }) // no inbox item for this message yet
+    }
 
-    await processInboundMessage(supabase as unknown as SupabaseClient, 'msg-1')
+    it('joins the earlier copy through the funnel and answers once with when it came in and where it is', async () => {
+      uploadAndExtractMock.mockResolvedValueOnce({
+        document_id: 'doc-earlier',
+        inbox_item_id: 'item-earlier',
+        duplicate: true,
+        skip_reason: 'duplicate_content',
+        duplicate_of: { received_at: '2026-11-30T23:30:00Z', state: 'booked' },
+      } as never)
+      vi.mocked(uploadAnswerPlace).mockResolvedValueOnce({ kind: 'voucher', voucher: 'A201', href: '/bookkeeping/je-1' })
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueueUpToUpload(enqueue)
 
-    expect(uploadAndExtractMock).not.toHaveBeenCalled()
-    expect(sendTextMock).toHaveBeenCalledTimes(1)
-    expect(sendTextMock.mock.calls[0][1].template).toBe(TEMPLATE.m4Duplicate)
-    expect(lastUpdate(findCalls).processing_status).toBe('skipped')
+      const outcome = await processInboundMessage(supabase as unknown as SupabaseClient, 'msg-1')
+
+      expect(outcome).toEqual({ kind: 'media_processed', conversationId: 'conv-1' })
+      // The funnel decides, as for every door: its repeat event is the one Gjort reads.
+      expect(uploadAndExtractMock).toHaveBeenCalledTimes(1)
+      expect(uploadAnswerPlace).toHaveBeenCalledWith(supabase, 'company-1', expect.objectContaining({ inbox_item_id: 'item-earlier', duplicate: true }))
+      expect(sendTextMock).toHaveBeenCalledTimes(1)
+      const reply = sendTextMock.mock.calls[0][1]
+      expect(reply.template).toBe(TEMPLATE.m4Duplicate)
+      // The date is the Stockholm day it came in (23:30 UTC on the 30th is the 1st).
+      expect(reply.body).toBe('Den finns redan: den kom in 1 dec. 2026 och är bokförd på A201.')
+      // Nothing new waits: the earlier item is not touched and no burst ack counts it.
+      expect(findCalls('invoice_inbox_items', 'update')).toEqual([])
+      expect(lastUpdate(findCalls)).toMatchObject({ processing_status: 'skipped', error_message: 'Duplicate document (sha256)', inbox_item_id: null })
+    })
+
+    it('names the places the rest of the chat names (Inkommande, Arkiv), and no date when the earlier copy was a verifikat file', async () => {
+      expect(botCopy('sv').m4Duplicate({ date: '3 nov. 2026', place: { kind: 'document', voucher: null, href: null } })).toBe(
+        'Den finns redan: den kom in 3 nov. 2026 och ligger i Arkiv.',
+      )
+      expect(botCopy('en').m4Duplicate({ date: null, place: { kind: 'document', voucher: null, href: null } })).toBe('Already here, and it is in Arkiv.')
+      expect(botCopy('sv').m4Duplicate({ date: null, place: { kind: 'inbox', voucher: null, href: null } })).toBe('Den finns redan och ligger i Inkommande.')
+
+      // Filed onto the verifikat that already holds it: booked at birth, this message's item, the same answer.
+      uploadAndExtractMock.mockResolvedValueOnce({
+        document_id: 'doc-on-entry',
+        inbox_item_id: 'item-new',
+        already_on_verifikat: true,
+      } as never)
+      vi.mocked(uploadAnswerPlace).mockResolvedValueOnce({ kind: 'voucher', voucher: 'A158', href: '/bookkeeping/je-158' })
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueueUpToUpload(enqueue)
+
+      await processInboundMessage(supabase as unknown as SupabaseClient, 'msg-1')
+
+      expect(sendTextMock.mock.calls[0][1].body).toBe('Den finns redan och är bokförd på A158.')
+      expect(lastUpdate(findCalls).processing_status).toBe('skipped')
+    })
   })
 
   it('a new file while awaiting_resend supersedes the old item and closes the question', async () => {
@@ -775,7 +814,6 @@ describe('processInboundMessage (media intake)', () => {
     enqueue({ data: [{ company_id: 'company-1' }] })
     enqueue({ data: [] }) // drain: nothing expired
     enqueue({ data: [] }) // drain: nothing parked behind an old company question
-    enqueue({ data: null }) // dup check
     enqueue({ data: null }) // new item context load
     enqueue({ data: null }) // new item context update
     enqueue({

@@ -4,7 +4,7 @@
  * ("Deklaration inlämnad", Tjänstebeskrivning Inkomstdeklaration 2-4 v1.04
  * avsnitt 4.3), whatever way it was sent.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const completeMock = vi.fn()
 vi.mock('@/lib/deadlines/complete-tax-deadline', () => ({
@@ -39,8 +39,13 @@ function state(status: string | null, overrides: Partial<StoredIncomeTaxStatus> 
 }
 
 beforeEach(() => {
+  vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', 'https://api.skatteverket.se/foretag/inkomstdeklaration/v1')
   completeMock.mockReset()
   completeMock.mockResolvedValue({ completed: 1 })
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
 })
 
 describe('recordIncomeTaxStatus', () => {
@@ -51,7 +56,7 @@ describe('recordIncomeTaxStatus', () => {
 
     expect(ctx.settings.set).toHaveBeenCalledWith(
       `income_tax_status_${FISCAL_PERIOD_ID}`,
-      JSON.stringify(state('Deklaration inlämnad')),
+      JSON.stringify({ ...state('Deklaration inlämnad'), environment: 'production' }),
     )
     expect(completeMock).toHaveBeenCalledWith(
       ctx.supabase,
@@ -92,17 +97,25 @@ describe('recordIncomeTaxStatus', () => {
 
 describe('readStoredIncomeTaxStatus', () => {
   it('reads back what was stored, as a string or an object', () => {
-    const stored = state('Deklaration utskickad')
-    expect(readStoredIncomeTaxStatus(JSON.stringify(stored))).toEqual(stored)
-    expect(readStoredIncomeTaxStatus(stored)).toEqual(stored)
-    expect(readStoredIncomeTaxStatus(JSON.stringify(state(null)))).toEqual(state(null))
+    const stored = { ...state('Deklaration utskickad'), environment: 'production' }
+    expect(readStoredIncomeTaxStatus(JSON.stringify(stored))).toEqual(state('Deklaration utskickad'))
+    expect(readStoredIncomeTaxStatus(stored)).toEqual(state('Deklaration utskickad'))
+    expect(readStoredIncomeTaxStatus(JSON.stringify({ ...state(null), environment: 'production' }))).toEqual(state(null))
+  })
+
+  it("takes nothing for a state that Skatteverket's other service answered, or that does not say which did", () => {
+    const filed = state('Deklaration inlämnad')
+    expect(readStoredIncomeTaxStatus({ ...filed, environment: 'test' })).toBeNull()
+    expect(readStoredIncomeTaxStatus(filed)).toBeNull()
+    vi.stubEnv('SKATTEVERKET_INKOMSTDEKLARATION_API_BASE_URL', 'https://api.test.skatteverket.se/foretag/inkomstdeklaration/v1')
+    expect(readStoredIncomeTaxStatus({ ...filed, environment: 'test' })).toEqual(filed)
   })
 
   it('takes nothing unreadable for a state', () => {
     expect(readStoredIncomeTaxStatus(null)).toBeNull()
     expect(readStoredIncomeTaxStatus('{not json')).toBeNull()
-    expect(readStoredIncomeTaxStatus({ raTom: '2025-12-31', form: 'NE', checkedAt: 'x' })).toBeNull()
-    expect(readStoredIncomeTaxStatus({ form: 'INK2', checkedAt: 'x' })).toBeNull()
+    expect(readStoredIncomeTaxStatus({ raTom: '2025-12-31', form: 'NE', checkedAt: 'x', environment: 'production' })).toBeNull()
+    expect(readStoredIncomeTaxStatus({ form: 'INK2', checkedAt: 'x', environment: 'production' })).toBeNull()
   })
 
   it('keys a state by the räkenskapsår', () => {

@@ -129,6 +129,7 @@ export function useEmployeeReviewFields(): ReviewFields<DetectedEmployeeColumns,
       personnummer_col: { label: tEmployee('field_personnummer'), value: (r) => text(r.personnummer_masked) },
       employee_number_col: { label: tEmployee('field_employee_number'), value: (r) => text(r.employee.employee_number) },
       employment_start_col: { label: tEmployee('field_employment_start'), value: (r) => text(r.employee.employment_start) },
+      employment_end_col: { label: tEmployee('field_employment_end'), value: (r) => text(r.employee.employment_end) },
       employment_degree_col: { label: tEmployee('field_employment_degree'), value: (r) => `${r.employee.employment_degree} %` },
       personnel_category_col: {
         label: tEmployee('field_personnel_category'),

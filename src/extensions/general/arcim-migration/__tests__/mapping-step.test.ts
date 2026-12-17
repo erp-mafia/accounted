@@ -5,8 +5,9 @@
  * them onto 2999 without the user ever seeing the suggestion.
  */
 import { describe, expect, it } from 'vitest'
-import { canSkipMappingStep, type MappingStepRow } from '../lib/mapping-step'
+import { canSkipMappingStep, registrationDuringMigration, type MappingStepRow } from '../lib/mapping-step'
 import { obsAccountsOf, suggestSIEMappings } from '@/lib/import/sie-preview-mappings'
+import { vatReviewForRegistration } from '@/lib/import/account-vat-treatment'
 import { getMappingStats } from '@/lib/import/account-mapper'
 import { parseSIEFile } from '@/lib/import/sie-parser'
 import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
@@ -27,6 +28,17 @@ describe('canSkipMappingStep', () => {
   it('shows the page for an unconfirmed VAT treatment, and skips once it is confirmed', () => {
     expect(canSkipMappingStep([row('3001', '3001', { requiresVatTreatmentReview: true })], { unmapped: 0 })).toBe(false)
     expect(canSkipMappingStep([row('3001', '3001', { requiresVatTreatmentReview: true, vatTreatmentReviewed: true })], { unmapped: 0 })).toBe(true)
+  })
+
+  it('skips for a company outside the VAT register when only plain momskoder wait for review', () => {
+    const sales = {
+      sourceAccount: '3001', sourceName: 'Försäljning', targetAccount: '3001', targetName: 'Försäljning',
+      confidence: 1, matchType: 'exact' as const, isOverride: false,
+      defaultVatTreatment: 'standard_25' as const, defaultVatRate: 0.25,
+      vatTreatmentSuggested: true, vatTreatmentReviewed: false, requiresVatTreatmentReview: true,
+    }
+    expect(canSkipMappingStep(vatReviewForRegistration([sales], true), { unmapped: 0 })).toBe(false)
+    expect(canSkipMappingStep(vatReviewForRegistration([sales], false), { unmapped: 0 })).toBe(true)
   })
 
   it('shows the page when the server sent a class 9 account to 2999 OBS-konto', () => {
@@ -65,5 +77,22 @@ describe('obsAccountsOf coverage for the wizard', () => {
       row('9010', '2999', { matchType: 'manual' }),
       row('2999', '2999'),
     ])).toEqual(['9000', '9999'])
+  })
+})
+
+describe('registrationDuringMigration', () => {
+  it('trusts the setting once the source system has answered without a VAT number', () => {
+    expect(registrationDuringMigration({ vat_number: null }, false)).toBe(false)
+    expect(registrationDuringMigration({ vat_number: null }, true)).toBe(true)
+    expect(registrationDuringMigration({ vat_number: null }, undefined)).toBeUndefined()
+  })
+
+  it('is unknown when the source states a VAT number: the run registers the company with it', () => {
+    expect(registrationDuringMigration({ vat_number: 'SE556000000001' }, false)).toBeUndefined()
+  })
+
+  it('is unknown when the preview could not read the company information: the run reads it again', () => {
+    expect(registrationDuringMigration(null, false)).toBeUndefined()
+    expect(registrationDuringMigration(undefined, false)).toBeUndefined()
   })
 })

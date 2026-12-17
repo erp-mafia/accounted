@@ -6,6 +6,7 @@ import { computedResult } from './balance-sheet'
 import { resolvePreviousFiscalPeriod } from '@/lib/core/bookkeeping/period-service'
 import { resolveCompanyEntityType, resultClosingAccounts } from '@/lib/company/entity-type'
 import { roundOre, ORE_TOLERANCE } from '@/lib/bokslut/rounding'
+import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 /**
  * Validate that a fiscal period's opening balances (IB) match the previous
@@ -29,16 +30,13 @@ export async function validateBalanceContinuity(
   fiscalPeriodId: string
 ): Promise<ContinuityCheckResult> {
   // Fetch target period
-  const { data: period, error: periodError } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('id, name, period_start, previous_period_id, opening_balance_entry_id')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
-
-  if (periodError || !period) {
-    throw new Error('Fiscal period not found')
-  }
+  const period = requireFiscalPeriod(periodRead)
 
   // The year ending the day before this one starts (the continuity link when
   // it is adjacent, the date otherwise). None: a first year, nothing to

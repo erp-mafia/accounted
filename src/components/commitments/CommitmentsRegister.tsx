@@ -20,7 +20,7 @@ import type { AgreementView, GroupLinkView, ObligationView, SecurityView } from 
 import { agreementAmount, columnsWithValues, groupUpcomingPayments } from '@/lib/commitments/register-view'
 import { BolagetHeader } from '@/components/bolaget/BolagetHeader'
 import { OpenOnParam } from '@/components/ui/open-on-param'
-import { AgreementDialog, EndAgreementDialog, GroupLinkDialog, SecurityDialog } from './CommitmentDialogs'
+import { AgreementDialog, EndAgreementDialog, GroupLinkDialog, RemoveGroupLinkDialog, SecurityDialog } from './CommitmentDialogs'
 
 interface Overview {
   today: string
@@ -103,6 +103,7 @@ export function CommitmentsRegister() {
   const [ending, setEnding] = useState<AgreementView | null>(null)
   const [securityDialog, setSecurityDialog] = useState<{ security: SecurityView | null } | null>(null)
   const [groupDialog, setGroupDialog] = useState<{ link: GroupLinkView | null } | null>(null)
+  const [removingGroupLink, setRemovingGroupLink] = useState<GroupLinkView | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -567,6 +568,20 @@ export function CommitmentsRegister() {
           onSaved={async (created) => {
             setGroupDialog(null)
             await saved(created ? t('group_created') : t('group_updated'))
+          }}
+          onRemove={(link) => {
+            setGroupDialog(null)
+            setRemovingGroupLink(link)
+          }}
+        />
+      )}
+      {removingGroupLink && (
+        <RemoveGroupLinkDialog
+          link={removingGroupLink}
+          onClose={() => setRemovingGroupLink(null)}
+          onRemoved={async () => {
+            setRemovingGroupLink(null)
+            await saved(t('group_removed'))
           }}
         />
       )}

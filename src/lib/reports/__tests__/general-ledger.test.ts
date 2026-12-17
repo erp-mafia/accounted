@@ -99,14 +99,14 @@ beforeEach(() => {
 })
 
 describe('generateGeneralLedger', () => {
-  it('returns empty report when no fiscal period found', async () => {
+  it('refuses a period the company does not have, instead of an empty ledger', async () => {
     mockResults = {
       fiscal_periods: [{ data: null, error: null }],
     }
 
-    const report = await generateGeneralLedger(supabase, 'company-1', 'period-1')
-    expect(report.accounts).toEqual([])
-    expect(report.period).toEqual({ start: '', end: '' })
+    await expect(generateGeneralLedger(supabase, 'company-1', 'period-1')).rejects.toMatchObject({
+      code: 'PERIOD_NOT_FOUND',
+    })
   })
 
   it('returns empty report when no entries in period', async () => {
@@ -963,10 +963,11 @@ describe('generateGeneralLedgerOverview', () => {
     }))
   })
 
-  it('returns an empty overview without a period', async () => {
+  it('refuses a period the company does not have', async () => {
     mockResults = { fiscal_periods: [{ data: null, error: null }] }
-    const overview = await generateGeneralLedgerOverview(supabase, 'company-1', 'period-1')
-    expect(overview).toEqual({ accounts: [], period: { start: '', end: '' }, lines_included: true })
+    await expect(generateGeneralLedgerOverview(supabase, 'company-1', 'period-1')).rejects.toMatchObject({
+      code: 'PERIOD_NOT_FOUND',
+    })
   })
 
   it('throws when the movements cannot be read', async () => {

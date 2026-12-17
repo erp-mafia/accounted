@@ -26,6 +26,8 @@ export type CustomerLossErrorCode =
   | 'CUSTOMER_LOSS_NO_FISCAL_PERIOD'
   | 'CUSTOMER_LOSS_RACE'
   | 'CUSTOMER_LOSS_RECORD_FAILED'
+  /** The decision's verifikat stands without it: not recorded, and its storno did not go through. */
+  | 'VOUCHER_POSTED_NOT_LINKED'
 
 export type CustomerLossOutcome =
   | {

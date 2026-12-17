@@ -7185,6 +7185,12 @@ export const DecideEmployeeExpenseReportSchema = z.discriminatedUnion('decision'
   }),
 ])
 
+/** A person who may report expenses without being employed (lib/expenses/expense-submitters.ts). */
+export const AddExpenseSubmitterSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  email: z.string().trim().max(254).email(),
+})
+
 export const CreateExpensePayoutSchema = z.object({
   claim_ids: z.array(uuid).min(1).max(200),
   payout_date: saneIsoDate,

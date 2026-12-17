@@ -5,7 +5,7 @@ import { mapFortnoxToSalesInvoice, mapFortnoxToSupplierInvoice } from '@/lib/pro
 import { mapBrioxToSalesInvoice, mapBrioxToSupplierInvoice } from '@/lib/providers/briox/mapper'
 import { mapBokioToSupplierInvoice } from '@/lib/providers/bokio/mapper'
 import { mapBLToSupplierInvoice } from '@/lib/providers/bjornlunden/mapper'
-import { mapVismaToSupplierInvoice } from '@/lib/providers/visma/mapper'
+import { mapVismaToSalesInvoice, mapVismaToSupplierInvoice } from '@/lib/providers/visma/mapper'
 import { buildSupplierCreditNoteRow, supplierPayableEffectSek } from '@/lib/supplier-invoices/credit-note'
 import { roundOre } from '@/lib/money'
 
@@ -421,6 +421,49 @@ describe('mapSalesInvoice: a provider credit note end to end (#2789)', () => {
     expect(invoice.subtotal).toBe(-900)
     expect(items[0]).toMatchObject({ quantity: -2, unit_price: 500, line_total: -1000, vat_amount: -250 })
     expect(items[1]).toMatchObject({ quantity: 1, unit_price: 100, line_total: 100, vat_amount: 25 })
+  })
+})
+
+describe('mapSalesInvoice: a Visma credit note the source still had open', () => {
+  const importRow = (over: Record<string, unknown>) =>
+    mapSalesInvoice(mapVismaToSalesInvoice({
+      Id: 'v-cn', InvoiceNumber: '57', InvoiceDate: '2026-03-07', DueDate: '2026-04-06', CurrencyCode: 'SEK',
+      IsCreditInvoice: true, TotalAmount: -8000, TotalVatAmount: -1600, InvoiceCustomerName: 'Kund AB', Rows: [],
+      ...over,
+    }), 'user-1', 'company-1', 'customer-1').invoice
+  const settled = 'Kreditfaktura importerad vid systembyte. Referens till ursprungsfakturan saknas: '
+    + 'källsystemet skickade ingen sådan referens vid migreringen.'
+
+  it('says the open amount in the note, so a part-refunded credit note reads apart from a refunded one', () => {
+    expect(importRow({ RemainingAmount: -4500, PaymentStatus: 1 }).notes)
+      .toBe(`${settled} Öppet belopp i källsystemet vid importen: 4 500 kr.`)
+    expect(importRow({ RemainingAmount: 0, PaymentStatus: 0 }).notes).toBe(settled)
+  })
+
+  it('changes nothing but the note: the row lands settled exactly as one with nothing open', () => {
+    const { notes: openNote, ...open } = importRow({ RemainingAmount: -4500, PaymentStatus: 1 })
+    const { notes: settledNote, ...closed } = importRow({ RemainingAmount: 0, PaymentStatus: 0 })
+    expect(openNote).not.toBe(settledNote)
+    expect(open).toEqual(closed)
+    expect(open).toMatchObject({ status: 'credited', total: -8000, paid_amount: 0, remaining_amount: 0, paid_at: null })
+  })
+
+  it('writes öre and the currency of the invoice, with plain spaces', () => {
+    expect(importRow({ RemainingAmount: -1234.5, PaymentStatus: 1 }).notes).toContain('vid importen: 1 234,50 kr.')
+    const foreign = importRow({
+      CurrencyCode: 'EUR', TotalAmountInvoiceCurrency: -1000, RemainingAmount: -5500, RemainingAmountInvoiceCurrency: -500, PaymentStatus: 1,
+    })
+    expect(foreign.notes).toContain('vid importen: 500 €.')
+    expect(foreign.notes).not.toMatch(/[\u00a0\u202f]/)
+  })
+
+  it('says nothing about a credit note that was voided or never issued', () => {
+    for (const status of ['cancelled', 'draft'] as const) {
+      const dto = { ...makeDto({ invoiceTypeCode: '381', status }), creditOpenAmount: 500 }
+      const { invoice } = mapSalesInvoice(dto, 'user-1', 'company-1', 'customer-1')
+      expect(invoice.status).toBe(status)
+      expect(invoice.notes).not.toContain('Öppet belopp')
+    }
   })
 })
 

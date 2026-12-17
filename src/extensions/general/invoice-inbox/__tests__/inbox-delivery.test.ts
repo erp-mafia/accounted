@@ -30,6 +30,7 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
 })
 
 import { uploadDocument } from '@/lib/core/documents/document-service'
+import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { hasCapability } from '@/lib/entitlements/has-capability'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { invoiceInboxExtension } from '@/extensions/general/invoice-inbox'
@@ -137,6 +138,26 @@ describe('invoice-inbox fileInboxDelivery', () => {
 
     expect(result).toEqual({ document_id: DOC, inbox_item_id: ITEM, deduplicated: true })
     expect(mock.payloads('invoice_inbox_items', 'insert')).toEqual([])
+  })
+
+  it("records a digital mailbox's repeat under its door and system actor, and a partner's under the partner door", async () => {
+    vi.mocked(hasCapability).mockResolvedValue(true)
+    vi.mocked(uploadDocument).mockResolvedValue({ id: DOC, mime_type: 'application/pdf', deduplicated: true } as never)
+    const earlier = [
+      { id: ITEM, status: 'received', extracted_data: {}, matched_supplier_id: null, matched_transaction_id: null, kind_hint: null, created_supplier_invoice_id: null, created_journal_entry_id: null },
+    ]
+    const repeats = () =>
+      vi.mocked(appendProcessingHistory).mock.calls.map(([e]) => e).filter((e) => e.eventType === 'DocumentDuplicateSkipped')
+
+    await fileInboxDelivery(db(earlier).supabase as never, {
+      ...input(),
+      channelContext: { intake_source: 'kivra', external_ref: 'c1' },
+      systemActorId: 'kivra-mailbox',
+    })
+    expect(repeats()[0]).toMatchObject({ payload: { channel: 'kivra' }, actor: { type: 'system', id: 'kivra-mailbox' } })
+
+    await fileInboxDelivery(db(earlier).supabase as never, input())
+    expect(repeats()[1]).toMatchObject({ payload: { channel: 'partner_api' }, actor: { type: 'user', id: USER } })
   })
 
   it('books nothing: no supplier invoice, no verifikat', async () => {

@@ -28,6 +28,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Currency } from '@/types'
 import type { CreateJournalEntryInput, CreateJournalEntryLineInput } from '@/types'
 import { fiscalPeriodForBooking, fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
+import { bookedEntryOf } from '@/lib/bookkeeping/booked-entry-of'
+import { readOrphanOutcome } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { resolveReceiptVoucherSeries } from '@/lib/bookkeeping/receipt-voucher-series'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import {
@@ -172,6 +174,10 @@ export type RegisterExpenseClaimResult =
         | 'INBOX_ITEM_PAIR_BOOKED'
       detail?: string
     }
+  /** The claim and its verifikat stand, but their underlag was not settled on them. */
+  | { ok: false; code: 'INBOX_ITEM_NOT_SETTLED'; claim: ExpenseClaimRow; detail?: string }
+  /** The booking failed and the books could not be asked whether it was posted: the claim is kept. */
+  | { ok: false; code: 'KEPT_UNREAD'; claimId: string; detail?: string }
 
 export type RegisterExpenseClaimFailure = Extract<RegisterExpenseClaimResult, { ok: false }>
 
@@ -605,7 +611,7 @@ export async function registerExpenseClaim(
     return { ok: false, code: 'CLAIM_INSERT_FAILED', detail: 'the approval ran out of time before its verifikat was posted' }
   }
 
-  let journalEntryId: string
+  let journalEntryId: string | null
   try {
     // Posting port (step 2): the engine gets entryInput unchanged; while
     // POSTING_EVENTS is shadow or strict the expense.claimed event is
@@ -620,8 +626,26 @@ export async function registerExpenseClaim(
     })
     journalEntryId = entry.id
   } catch (err) {
-    await removeUnpostedClaim()
-    throw err
+    // The engine can throw after the verifikat was posted, so the books are
+    // asked before the claim goes. Posted, the registration goes on with it.
+    try {
+      journalEntryId = (await bookedEntryOf(supabase, companyId, 'expense_claim', claim.id as string))?.id ?? null
+    } catch (lookupError) {
+      log.error('expense claim kept: whether its verifikat was posted could not be read', lookupError as Error, {
+        claim_id: claim.id,
+        booking_error: err instanceof Error ? err.message : String(err),
+      })
+      return { ok: false, code: 'KEPT_UNREAD', claimId: claim.id as string, detail: `claim ${claim.id}: ${err instanceof Error ? err.message : String(err)}` }
+    }
+    if (!journalEntryId) {
+      await removeUnpostedClaim()
+      throw err
+    }
+    log.warn('expense claim booked although its booking threw', {
+      claim_id: claim.id,
+      journal_entry_id: journalEntryId,
+      error: err instanceof Error ? err.message : String(err),
+    })
   }
 
   const { data: linked, error: linkError } = await supabase
@@ -654,6 +678,16 @@ export async function registerExpenseClaim(
     const itemClaim = await claimInboxItemForEntry(supabase, companyId, input.inbox_item_id, journalEntryId, {
       expected: replacesEntryId,
     })
+    if (itemClaim.status === 'unsettled') {
+      // Nobody is known to hold the receipt: the claim and its verifikat may
+      // be its only booking, so nothing is taken back on a guess.
+      return {
+        ok: false,
+        code: 'INBOX_ITEM_NOT_SETTLED',
+        claim: { ...(claim as ExpenseClaimRow), journal_entry_id: journalEntryId },
+        detail: `claim ${claim.id} posted as entry ${journalEntryId}, its inbox item was not settled: ${itemClaim.error.message}`,
+      }
+    }
     if (itemClaim.status !== 'claimed') {
       if (itemClaim.status === 'failed') {
         await releaseInboxItemClaim(supabase, companyId, input.inbox_item_id, journalEntryId, replacesEntryId)
@@ -675,6 +709,14 @@ export async function registerExpenseClaim(
           inbox_item_id: input.inbox_item_id,
           detail: undone.detail,
         })
+        if ((await readOrphanOutcome(supabase, companyId, journalEntryId)) === 'stands') {
+          return {
+            ok: false,
+            code: 'INBOX_ITEM_NOT_SETTLED',
+            claim: { ...(claim as ExpenseClaimRow), journal_entry_id: journalEntryId },
+            detail: `claim ${claim.id} posted as entry ${journalEntryId}, its inbox item was not won and the claim could not be removed`,
+          }
+        }
       }
       return itemClaim.status === 'taken'
         ? { ok: false, code: 'INBOX_ITEM_BOOKED' }
@@ -686,12 +728,13 @@ export async function registerExpenseClaim(
   // the legally significant part.
   if (input.document_id) {
     try {
-      const { data: doc } = await supabase
+      const { data: doc, error: docError } = await supabase
         .from('document_attachments')
         .select('journal_entry_id, user_id, storage_path, file_name, file_size_bytes, mime_type, sha256_hash, uploaded_by, upload_source')
         .eq('id', input.document_id)
         .eq('company_id', companyId)
         .maybeSingle()
+      if (docError) throw docError
       const anchoredTo = (doc?.journal_entry_id as string | null) ?? null
       if (doc && anchoredTo === null) {
         // The claim's verifikat was booked from this receipt.
@@ -732,7 +775,7 @@ export async function registerExpenseClaim(
         claim_id: claim.id,
         document_id: input.document_id,
         journal_entry_id: journalEntryId,
-        error: err instanceof Error ? err.message : String(err),
+        error: (err as { message?: string } | null)?.message ?? String(err),
       })
     }
   }
@@ -880,16 +923,14 @@ export async function deleteExpenseClaim(
     // (ON DELETE SET NULL) cleared the column. journal_entries keeps the
     // reverse link, so let it decide: storno the entry that is still there,
     // hard-delete the row whose entry is gone. Nothing is orphaned either way.
-    const { data: sourced, error: sourcedError } = await supabase
-      .from('journal_entries')
-      .select('id')
-      .eq('company_id', companyId)
-      .eq('source_type', 'expense_claim')
-      .eq('source_id', claimId)
-      .maybeSingle()
-    if (sourcedError) return { ok: false, code: 'DELETE_FAILED', detail: sourcedError.message }
+    let sourced: Awaited<ReturnType<typeof bookedEntryOf>>
+    try {
+      sourced = await bookedEntryOf(supabase, companyId, 'expense_claim', claimId)
+    } catch (sourcedError) {
+      return { ok: false, code: 'DELETE_FAILED', detail: sourcedError instanceof Error ? sourcedError.message : String(sourcedError) }
+    }
 
-    if (!sourced?.id) {
+    if (!sourced) {
       const { error: orphanError } = await supabase
         .from('expense_claims')
         .delete()
@@ -898,9 +939,7 @@ export async function deleteExpenseClaim(
       if (orphanError) return { ok: false, code: 'DELETE_FAILED', detail: orphanError.message }
       return { ok: true, reversal_entry_id: null }
     }
-    // The client is untyped, so say what the guard above already proved:
-    // without this the variable stays `string | null` for the storno below.
-    entryId = sourced.id as string
+    entryId = sourced.id
   }
   // Retry safety: if a previous attempt posted the storno but failed to
   // delete the register row, the entry is already 'reversed' and

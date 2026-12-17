@@ -14,6 +14,7 @@ import { isWorkbookFile } from './bank-file/workbook'
 import { detectBgMax } from './bgmax/parser'
 import { detectCamt054 } from './camt054/parser'
 import { decodeFileContent } from './shared/encoding'
+import { isPaxmlPersonnelText } from './employees/paxml'
 import { hasSIEFileExtension } from './sie-file-extensions'
 import { detectSkattekontoFile } from './skattekonto-file/parser'
 
@@ -31,6 +32,8 @@ export type ImportFileVerdict =
   | { kind: 'skattekonto' }
   /** A bank file in a format a bank reader recognises, or a deposit specification. */
   | { kind: 'bank' }
+  /** A PAXml personnel register (Fortnox Lön's employee export): the employee import. */
+  | { kind: 'employees' }
   /**
    * Rows no reader claims: a spreadsheet (its cells are read on the server)
    * or a CSV with unknown columns. The person says what the rows are.
@@ -81,6 +84,9 @@ export function classifyImportFile(input: {
 
   const content = decodeFileContent(head)
   if (/^\s*#FLAGGA\b/.test(content)) return { kind: 'sie_misnamed' }
+  // A PAXml personnel register (Fortnox Lön's employee export): people by
+  // personnummer. A PAXml file without them (time rows only) is not claimed.
+  if ((extension === '.pax' || extension === '.xml') && isPaxmlPersonnelText(content)) return { kind: 'employees' }
   if (!dataName) return { kind: 'unsupported' }
   // The skattekonto detector runs first in the bank file parse too: it is
   // written never to claim a bank CSV, and a bank reader could claim its rows.

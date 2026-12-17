@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { bookedEntryOf } from '@/lib/bookkeeping/booked-entry-of'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
-import { createInvoiceJournalEntry } from '@/lib/bookkeeping/invoice-entries'
+import { createInvoiceJournalEntry, type InvoiceJournalEntryOptions } from '@/lib/bookkeeping/invoice-entries'
 import {
   ACCRUAL_RELEASE_FAILED_WARNING,
   createSchedulesForCustomerInvoice,
@@ -20,6 +21,13 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 // rättelse. Every settlement door now books the sale first, through
 // bookInvoice, while the invoice is still in one of these statuses.
 export const INVOICE_BOOKABLE_STATUSES = ['sent', 'overdue']
+
+/** The text of the verifikat of a received självfaktura, as its registration writes it; nothing for our own invoice. */
+export function invoiceEntryText(
+  invoice: Pick<Invoice, 'is_self_billed' | 'external_invoice_number'>,
+): Pick<InvoiceJournalEntryOptions, 'descriptionPrefix' | 'numberOverride'> {
+  return invoice.is_self_billed ? { descriptionPrefix: 'Självfaktura', numberOverride: invoice.external_invoice_number ?? null } : {}
+}
 
 export interface BookDeferredWarning {
   code: string
@@ -64,13 +72,22 @@ export async function bookInvoiceDeferred(opts: {
   }
   entityType: EntityType
   log: Logger
+  /** The verifikat that stands for the sale (standingSaleOf), when the caller has asked; it is linked whatever the invoice's status. */
+  standing?: { id: string } | null
 }): Promise<BookInvoiceDeferredResult> {
   const { supabase, companyId, userId, invoice, entityType, log } = opts
   const id = invoice.id
 
-  let journalEntry
+  let standing = opts.standing ?? null
+  if (opts.standing === undefined) {
+    const found = await standingSaleOf(supabase, companyId, invoice, log)
+    if (!found.ok) return { ok: false, kind: 'code', errorCode: 'INVOICE_BOOK_FAILED' }
+    standing = found.entry
+  }
+
+  let journalEntry: { id: string } | null
   try {
-    journalEntry = await createInvoiceJournalEntry(
+    journalEntry = standing ?? await createInvoiceJournalEntry(
       supabase,
       companyId,
       userId,
@@ -79,7 +96,7 @@ export async function bookInvoiceDeferred(opts: {
       invoice.customer?.name,
       // The posting port's event, while POSTING_EVENTS is on: the person (or
       // the approved operation) booked the invoice with the Bokför step.
-      { posting: () => ({ linkBasis: linkBasisColumns('user_created') }) },
+      { ...invoiceEntryText(invoice), posting: () => ({ linkBasis: linkBasisColumns('user_created') }) },
     )
   } catch (err) {
     if (isBookkeepingError(err)) {
@@ -104,25 +121,28 @@ export async function bookInvoiceDeferred(opts: {
   // in a bookable status, and still uncredited. A concurrent
   // book/mark-paid/credit that got there first would otherwise leave this
   // entry double-posting revenue, so cancel it.
-  const { data: linked, error: linkError } = await supabase
+  let claim = supabase
     .from('invoices')
     .update({ journal_entry_id: journalEntry.id })
     .eq('id', id)
     .eq('company_id', companyId)
     .is('journal_entry_id', null)
-    .in('status', INVOICE_BOOKABLE_STATUSES)
     .is('credited_invoice_id', null)
-    .select()
-    .single()
+  if (!standing) claim = claim.in('status', INVOICE_BOOKABLE_STATUSES)
+  const { data: linked, error: linkError } = await claim.select().single()
 
   if (linkError || !linked) {
-    await cancelOrphanedPaymentEntry(
-      supabase,
-      companyId,
-      userId,
-      journalEntry.id,
-      'Bokföring av kundfaktura avbröts: fakturan bokfördes samtidigt av en annan begäran.',
-    )
+    // Only a verifikat this call posted is taken back: never the one that
+    // stood, nor one another request found and linked since it was posted here.
+    if (!standing && !(await isLinkedHere(supabase, companyId, invoice, journalEntry.id, log))) {
+      await cancelOrphanedPaymentEntry(
+        supabase,
+        companyId,
+        userId,
+        journalEntry.id,
+        'Bokföring av kundfaktura avbröts: fakturan bokfördes samtidigt av en annan begäran.',
+      )
+    }
     return { ok: false, kind: 'code', errorCode: 'INVOICE_BOOK_CONFLICT' }
   }
 
@@ -204,4 +224,52 @@ export async function bookInvoiceDeferred(opts: {
   }
 
   return { ok: true, invoice: linked as Invoice, journalEntryId: journalEntry.id, warnings }
+}
+
+/**
+ * The posted verifikat of an invoice that names none: the answer to its
+ * booking was lost, or the link was not written, when it was issued
+ * (issue-and-book-invoice.ts) or, a received självfaktura, registered
+ * (self-billed-sale.ts). It is linked, and a second one is never posted. Not
+ * ok when the books could not be read.
+ */
+export async function standingSaleOf(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoice: Pick<Invoice, 'id'>,
+  log: Logger,
+): Promise<{ ok: true; entry: { id: string } | null } | { ok: false }> {
+  try {
+    const booked = await bookedEntryOf(supabase, companyId, 'invoice_created', invoice.id)
+    return { ok: true, entry: booked?.status === 'posted' ? { id: booked.id } : null }
+  } catch (err) {
+    log.error('invoice booking stopped: a verifikat already posted could not be ruled out', err as Error, { invoiceId: invoice.id })
+    return { ok: false }
+  }
+}
+
+/**
+ * Whether another request linked this very verifikat to the invoice: one that
+ * books the same invoice links a verifikat that stands (above), so it may have
+ * taken the one posted here a moment ago. Unread, it is left standing, and the
+ * log names it.
+ */
+async function isLinkedHere(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoice: Pick<Invoice, 'id'>,
+  journalEntryId: string,
+  log: Logger,
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('invoices')
+    .select('journal_entry_id')
+    .eq('id', invoice.id)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error) {
+    log.error('verifikat of an invoice left standing: whether the invoice names it could not be read', error, { invoiceId: invoice.id, journalEntryId })
+    return true
+  }
+  return (data as { journal_entry_id: string | null } | null)?.journal_entry_id === journalEntryId
 }

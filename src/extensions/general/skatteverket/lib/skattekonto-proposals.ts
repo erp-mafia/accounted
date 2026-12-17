@@ -1,8 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { getActor } from '@/lib/bookkeeping/actor-context'
+import { committedActorKind } from '@/lib/bookkeeping/voucher-actor'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
-import { findMatchSuggestionsBulkOrNull } from './skattekonto-match'
+import { linkExactSkattekontoMatches, releaseReversedLinks, type ExactLink } from './skattekonto-exact-links'
+import { matchOpenRows } from './skattekonto-match'
 
 const log = createLogger('skattekonto-proposals')
 
@@ -11,6 +14,8 @@ export interface RefreshProposalsResult {
   proposed: number
   cleared: number
   unchanged: number
+  /** The rows linked without a person: exact, one to one (skattekonto-exact-links.ts). */
+  linked: ExactLink[]
 }
 
 interface OpenRow {
@@ -20,16 +25,22 @@ interface OpenRow {
   belopp_skatteverket: number | string
   journal_entry_id: string | null
   suggested_journal_entry_id: string | null
+  link_removed_at: string | null
 }
 
 /**
- * Recompute the exact-twin proposals for every open SKV row of a company and
- * persist them on `skattekonto_transactions.suggested_journal_entry_id`.
+ * Match every open SKV row of a company against its verifikat after a sync:
+ * link the rows with an exact one-to-one match (skattekonto-exact-links.ts),
+ * and persist a proposal for the rest on
+ * `skattekonto_transactions.suggested_journal_entry_id`.
  *
- * Runs after every sync (and can be called after a booking/link mutation).
  * A proposal is never a link: only a click, or an approved staged operation,
  * moves it into journal_entry_id. Rows that are linked or ignored never
  * carry a proposal; rows whose candidate stopped qualifying get it cleared.
+ *
+ * A sync that an API key or an agent started only proposes. Starting one asks
+ * for transactions:write, linking a row for reconciliation:write: the links
+ * are the scheduled sync's, or a person's who presses Synkronisera nu.
  *
  * Best-effort: logs and returns zeros on failure, never throws, so a
  * proposal hiccup cannot fail the sync it rides on.
@@ -39,7 +50,10 @@ export async function refreshSkattekontoProposals(
   companyId: string,
   account?: SkattekontoLedgerAccount,
 ): Promise<RefreshProposalsResult> {
-  const zero: RefreshProposalsResult = { considered: 0, proposed: 0, cleared: 0, unchanged: 0 }
+  const zero: RefreshProposalsResult = { considered: 0, proposed: 0, cleared: 0, unchanged: 0, linked: [] }
+  const mayLink = committedActorKind(getActor()?.type) !== 'agent'
+  // First, so the rows are open again when they are read below.
+  if (mayLink) await releaseReversedLinks(supabase, companyId)
   let rows: OpenRow[]
   try {
     rows = await fetchAllRows<OpenRow>(
@@ -47,7 +61,7 @@ export async function refreshSkattekontoProposals(
         supabase
           .from('skattekonto_transactions')
           .select(
-            'id, transaktionsdatum, transaktionstext, belopp_skatteverket, journal_entry_id, suggested_journal_entry_id',
+            'id, transaktionsdatum, transaktionstext, belopp_skatteverket, journal_entry_id, suggested_journal_entry_id, link_removed_at',
           )
           .eq('company_id', companyId)
           .eq('status', 'booked')
@@ -67,24 +81,24 @@ export async function refreshSkattekontoProposals(
   }
   if (rows.length === 0) return zero
 
-  const suggestions = await findMatchSuggestionsBulkOrNull(
-    supabase,
-    companyId,
-    rows.map((r) => ({
-      id: r.id,
-      transaktionsdatum: r.transaktionsdatum,
-      transaktionstext: r.transaktionstext,
-      belopp_skatteverket: Number(r.belopp_skatteverket),
-      journal_entry_id: r.journal_entry_id,
-    })),
-    account,
-  )
+  const openRows = rows.map((r) => ({
+    id: r.id,
+    transaktionsdatum: r.transaktionsdatum,
+    transaktionstext: r.transaktionstext,
+    belopp_skatteverket: Number(r.belopp_skatteverket),
+    journal_entry_id: r.journal_entry_id,
+    link_removed_at: r.link_removed_at,
+  }))
+  const matches = await matchOpenRows(supabase, companyId, openRows, account)
   // A read the matcher needs failed: every stored proposal stays as it is.
   // Read as "no candidates", the loop below would clear them all.
-  if (!suggestions) {
+  if (!matches) {
     log.warn('proposal refresh: candidates unreadable, stored proposals kept', { companyId })
     return zero
   }
+
+  const linked = mayLink ? await linkExactSkattekontoMatches(supabase, companyId, openRows, matches) : []
+  const linkedIds = new Set(linked.map((l) => l.skattekonto_transaction_id))
 
   const now = new Date().toISOString()
   let proposed = 0
@@ -92,7 +106,8 @@ export async function refreshSkattekontoProposals(
   let unchanged = 0
 
   for (const row of rows) {
-    const next = suggestions.get(row.id)?.journal_entry_id ?? null
+    if (linkedIds.has(row.id)) continue
+    const next = matches.suggestions.get(row.id)?.journal_entry_id ?? null
     if (next === row.suggested_journal_entry_id) {
       unchanged++
       continue
@@ -117,5 +132,5 @@ export async function refreshSkattekontoProposals(
     else cleared++
   }
 
-  return { considered: rows.length, proposed, cleared, unchanged }
+  return { considered: rows.length, proposed, cleared, unchanged, linked }
 }

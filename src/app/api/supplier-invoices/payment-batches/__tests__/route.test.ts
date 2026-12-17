@@ -510,6 +510,17 @@ describe('POST /api/supplier-invoices/payment-batches/[id]/cancel', () => {
     expect(body.data.status).toBe('cancelled')
   })
 
+  it('never says cancelled when the write failed: the batch stands and its file is still served', async () => {
+    enqueueMany([{ error: { message: 'statement timeout', code: '57014' } }, { data: batchRow() }])
+    const response = await cancelBatch(
+      createMockRequest(`/api/supplier-invoices/payment-batches/${BATCH_ID}/cancel`, { method: 'POST' }),
+      params(BATCH_ID),
+    )
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+    expect(status).toBeGreaterThanOrEqual(500)
+    expect(body.error.code).not.toBe('SI_BATCH_ALREADY_CANCELLED')
+  })
+
   it('returns ALREADY_CANCELLED when the CAS update matches nothing but the batch exists', async () => {
     enqueueMany([
       { data: null },

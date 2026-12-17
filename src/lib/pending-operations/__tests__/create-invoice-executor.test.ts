@@ -143,6 +143,27 @@ describe('commitPendingOperation: create_invoice', () => {
     expect(itemRows[0]).toMatchObject({ vat_rate: 0, vat_amount: 0 })
   })
 
+  it('writes nothing and leaves the proposal pending when the VAT registration could not be read', async () => {
+    const { supabase, inserts } = createCapturingSupabase([
+      { data: { id: 'op-1' } },
+      { data: customer },
+      { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+      { data: null },
+    ])
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', makePendingOp({
+      params: {
+        customer_id: 'cust-1',
+        items: [{ description: 'Konsulttimmar', quantity: 1, unit: 'tim', unit_price: 1000, vat_rate: 25 }],
+        invoice_date: '2026-06-01',
+        due_date: '2026-07-01',
+      },
+    }))
+
+    expect(result).toMatchObject({ status: 'failed', code: 'TRANSIENT_ERROR', operation_status: 'pending' })
+    expect(inserts['invoices']).toBeUndefined()
+  })
+
   it('keeps the staged rate for a VAT-registered company', async () => {
     const { supabase, inserts } = createCapturingSupabase(queueFor({ vat_registered: true }))
 

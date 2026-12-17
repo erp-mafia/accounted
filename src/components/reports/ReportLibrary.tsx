@@ -112,8 +112,10 @@ export function ReportLibrary({
         </p>
       ) : (
         <div className="-mx-2 overflow-x-auto" role="region" aria-label={t('title')}>
-          <table className="w-full border-collapse text-[13px]">
-            <thead>
+          <table className="w-full border-collapse text-[13px] max-sm:block">
+            {/* On a phone each report is one block, its description under the name: three
+                columns left the description a sliver and pushed the date off the edge. */}
+            <thead className="max-sm:hidden">
               <tr>
                 <th className={cn(TH_CLASS, 'w-[240px]')}>{t('col_report')}</th>
                 <th className={TH_CLASS}>{t('col_description')}</th>
@@ -123,7 +125,7 @@ export function ReportLibrary({
             {/* Stagger is the entry animation for the library as it loads. It
                 must not re-run per keystroke while filtering, or every widening
                 edit replays a 360ms cascade under the user's eyes. */}
-            <tbody className={query.trim() ? undefined : 'stagger-enter'}>
+            <tbody className={cn('max-sm:block', !query.trim() && 'stagger-enter')}>
               {sections.map((section) => (
                 <SectionRows
                   key={section.category}
@@ -157,10 +159,10 @@ function SectionRows({
   const [pickingSlug, setPickingSlug] = useState<string | null>(null)
   return (
     <>
-      <tr className="bg-muted/30">
+      <tr className="bg-muted/30 max-sm:block">
         <td
           colSpan={3}
-          className="px-4 py-2 text-xs font-semibold text-muted-foreground"
+          className="px-4 py-2 text-xs font-semibold text-muted-foreground max-sm:block max-sm:px-2"
         >
           {label}
         </td>
@@ -168,10 +170,10 @@ function SectionRows({
       {items.map((item) => (
         <tr
           key={item.slug}
-          className="group cursor-pointer transition-colors duration-150 hover:bg-secondary/35"
+          className="group cursor-pointer transition-colors duration-150 hover:bg-secondary/35 max-sm:block max-sm:border-b-hairline max-sm:py-2"
           onClick={() => (item.picksAccount ? setPickingSlug(item.slug) : onOpen(item.slug))}
         >
-          <td className={cn(TD_CLASS, 'whitespace-nowrap')}>
+          <td className={cn(TD_CLASS, 'sm:whitespace-nowrap max-sm:block max-sm:h-auto max-sm:border-0 max-sm:pb-0.5 max-sm:pt-1 max-sm:font-medium')}>
             <span className="flex items-center gap-2">
               {t(item.labelKey)}
               <EntityMark item={item} />
@@ -182,7 +184,7 @@ function SectionRows({
               )}
             </span>
           </td>
-          <td className={cn(TD_CLASS, 'text-muted-foreground')}>
+          <td className={cn(TD_CLASS, 'text-muted-foreground max-sm:block max-sm:h-auto max-sm:border-0 max-sm:pb-1 max-sm:pt-0')}>
             {pickingSlug === item.slug ? (
               <ReportAccountPick
                 onPick={(accountNumber) => onOpen(item.slug, accountNumber)}
@@ -192,7 +194,7 @@ function SectionRows({
               t(item.descKey)
             )}
           </td>
-          <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums text-muted-foreground')}>
+          <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums text-muted-foreground max-sm:hidden')}>
             {lastOpenedLabel(item.slug)}
           </td>
         </tr>

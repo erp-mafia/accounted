@@ -156,6 +156,8 @@ describe('deliverMailboxDocument', () => {
       kindHint: 'supplier_invoice',
       senderName: 'Leverantör AB',
       channelContext: { intake_source: 'kivra', external_ref: 'c1' },
+      // The mailbox's fetch, never the person who connected it: a repeat is Kivra's, not their upload.
+      systemActorId: 'kivra-mailbox',
       file: expect.objectContaining({ name: 'c1.pdf', type: 'application/pdf' }),
     }))
     expect(recordDocumentArrival).toHaveBeenCalledWith(client, expect.objectContaining({

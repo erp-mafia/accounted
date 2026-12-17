@@ -24,6 +24,7 @@ vi.mock('@/lib/hooks/use-can-write', () => ({ useCanWrite: () => ({ canWrite: tr
 const { ArkivHome } = await import('../ArkivHome')
 const { openInPlace } = await import('../ArkivFolders')
 const { Folder } = await import('@/components/skills/Folder')
+const { useDayHeading } = await import('@/components/dashboard/DoneDays')
 
 /** The top bar's way back and title. */
 function bar(search: string, locale: 'sv' | 'en' = 'sv') {
@@ -86,5 +87,22 @@ describe('Folder', () => {
     const spans = (papers?: 1 | 2 | 3) => renderInLocale(createElement(Folder, { hue: 34, papers }), 'sv').split('<span').length - 1
     // The folder itself, its back and its front, then the papers.
     expect([spans(1), spans(2), spans(3), spans()]).toEqual([4, 5, 6, 6])
+  })
+})
+
+describe('an open folder heads the days its documents were added as Gjort heads its days', () => {
+  const heading = (day: string, locale: 'sv' | 'en' = 'sv') => {
+    function Heading() {
+      return createElement('span', null, useDayHeading('2026-12-17')(day))
+    }
+    return markupText(renderInLocale(createElement(Heading), locale))
+  }
+
+  it('says today and yesterday in words, a day of this year by its weekday, an older one by its date', () => {
+    expect(heading('2026-12-17')).toBe('I dag, torsdag 17 december')
+    expect(heading('2026-12-16')).toBe('I går, onsdag 16 december')
+    expect(heading('2026-12-14')).toBe('Måndag 14 december')
+    expect(heading('2025-10-03')).toBe('2025-10-03')
+    expect(heading('2026-12-14', 'en')).toBe('Monday 14 December')
   })
 })

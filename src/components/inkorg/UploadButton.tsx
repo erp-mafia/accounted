@@ -62,8 +62,6 @@ export function useInboxUpload(onUploaded: () => Promise<void>) {
   const t = useTranslations('inkorg')
   // The waiting and stopped wording is the Underlag workspace's, so both uploads say it alike.
   const tUpload = useTranslations('inbox_workspace')
-  // What the Inkorg says of a mail's attachments past its caps.
-  const tUnsaved = useTranslations('inbox_unsaved')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
   const router = useRouter()
   const { toast } = useToast()
@@ -78,8 +76,9 @@ export function useInboxUpload(onUploaded: () => Promise<void>) {
     const failures: Extract<UploadOutcome, { ok: false }>[] = []
     // Every file that went in, a new one or one the company already had, with where it is now.
     const landed: UploadedFile[] = []
-    // Saved mails that held nothing the inbox takes, and their parts past a mail's caps.
+    // Saved mails that held nothing the inbox takes, that held only what the company had, and their parts past a mail's caps.
     let nothingFiled = 0
+    let mailsHad = 0
     let notTaken = 0
     // Set when the upload limit still refuses after waiting: this file and the rest are not uploaded.
     let stopped: { count: number; message: string } | null = null
@@ -98,6 +97,7 @@ export function useInboxUpload(onUploaded: () => Promise<void>) {
           // A saved mail is filed as the mail it is; its parts land in Inkommande, as
           // possibly several items, so the answer names no single one to open.
           if (outcome.nothingToFile) nothingFiled += 1
+          else if (outcome.alreadyHad) mailsHad += 1
           else landed.push({ name: file.name, place: { kind: 'inbox', voucher: null, href: null } })
         } else {
           landed.push({
@@ -112,8 +112,8 @@ export function useInboxUpload(onUploaded: () => Promise<void>) {
       setProgress(null)
       setWaitSec(null)
     }
-    // Parts a saved mail's caps left unread, said calmly beside what went in.
-    const overCap = notTaken > 0 ? tUnsaved('over_cap', { count: notTaken }) : null
+    // Parts a saved mail's caps left unread, said calmly beside what went in, with what to do: upload them on their own.
+    const overCap = notTaken > 0 ? t('upload_mail_over_cap', { count: notTaken }) : null
     // One toast for what went in: what happened first, then where it is, and one action that opens it there.
     const answer = uploadAnswer(landed)
     if (answer) {
@@ -128,7 +128,7 @@ export function useInboxUpload(onUploaded: () => Promise<void>) {
           title: answer.name ? t('uploaded_named', { name: answer.name }) : t('uploaded', { count: answer.count }),
           description: [
             t('uploaded_body', { count: answer.count }),
-            answer.alreadyHad > 0 ? t('uploaded_also_had', { count: answer.alreadyHad }) : null,
+            answer.alreadyHad + mailsHad > 0 ? t('uploaded_also_had', { count: answer.alreadyHad + mailsHad }) : null,
             overCap,
           ]
             .filter(Boolean)
@@ -138,9 +138,9 @@ export function useInboxUpload(onUploaded: () => Promise<void>) {
       } else {
         const where = { name: answer.name, place: answer.place.kind, voucher: answer.place.voucher ?? '' }
         toast({
-          title: t('upload_duplicate', { count: answer.count }),
+          title: t('upload_duplicate', { count: answer.count + mailsHad }),
           description:
-            answer.count > 1
+            answer.count + mailsHad > 1
               ? t('upload_duplicate_many_where', where)
               : answer.receivedAt
                 ? t('upload_duplicate_where', { ...where, date: formatDateLong(answer.receivedAt, locale) })
@@ -149,16 +149,20 @@ export function useInboxUpload(onUploaded: () => Promise<void>) {
         })
       }
       await onUploaded()
+    } else if (mailsHad > 0) {
+      // A saved mail sent again: nothing in it is filed twice, and the answer says so, not "uploaded".
+      toast({ title: t('upload_duplicate', { count: mailsHad }), description: overCap ?? t('upload_mail_already_had', { count: mailsHad }) })
+      await onUploaded()
     }
-    // A mail with nothing to file: the words a mailed one gets in the Inkorg, calmly.
+    // A mail with nothing to file: what a mailed one is told, worded for an upload, calmly.
     if (nothingFiled > 0) {
-      toast({ description: overCap ?? tUpload('error_no_attachments') })
-      if (!answer) await onUploaded()
+      toast({ description: overCap ?? t('upload_mail_nothing') })
+      if (!answer && mailsHad === 0) await onUploaded()
     }
     // The page shows one toast at a time: a stopped upload is the message that
     // stays, counting every file that did not go in (any earlier failure too),
     // with the limit's reason, which says when to try again.
-    const outcome = { sent: landed.length, failed: failures.length + (stopped?.count ?? 0) }
+    const outcome = { sent: landed.length + mailsHad, failed: failures.length + (stopped?.count ?? 0) }
     if (stopped) {
       toast({
         title: tUpload('upload_queue_stopped_title'),

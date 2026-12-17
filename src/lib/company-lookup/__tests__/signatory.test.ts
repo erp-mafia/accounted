@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { describe, expect, it } from 'vitest'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
-import { bankIdSignatoryOrgNumbers, bankIdSignatoryProof, holdsSignatoryPosition } from '../signatory'
+import { bankIdSignatoryOrgNumbers, bankIdSignatoryProof, holdsSignatoryPosition, rolesConcerning } from '../signatory'
 
 // Synthetic identifiers only: the org number used across the test suite and a
 // made-up 55699999xx number for another company.
@@ -123,3 +123,18 @@ describe('bankIdSignatoryOrgNumbers', () => {
     )
   })
 })
+
+describe('rolesConcerning', () => {
+  it('keeps only the roles of the org number, whatever form it is written in', () => {
+    const roles = [
+      { companyRegistrationNumber: '556012-5790', positionTypes: ['LE'] },
+      { companyRegistrationNumber: '5560125791', positionTypes: ['VD'] },
+      { companyRegistrationNumber: 16556012579, positionTypes: ['VD'] },
+      null,
+    ]
+    expect(rolesConcerning(roles, '5560125790')).toEqual([{ companyRegistrationNumber: '556012-5790', positionTypes: ['LE'] }])
+    expect(rolesConcerning('not an array', '5560125790')).toEqual([])
+    expect(rolesConcerning(roles, '')).toEqual([])
+  })
+})
+
