@@ -189,7 +189,7 @@ describe('archive_cash_account: what is archived, rows kept', () => {
 })
 
 describe('archive_cash_account: refusals change nothing', () => {
-  it('ledger history alone: removable since 20261208120000, the verifikat stay (PH 222)', async () => {
+  it('ledger history alone: removable since 20261204100000, the verifikat stay (PH 222)', async () => {
     await cashAccount('1931', { is_primary: true, iban: null, source: 'manual' })
     const wrong = await cashAccount('1930')
     await postedEntry([

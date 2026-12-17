@@ -83,6 +83,8 @@ exports[`every dashboard route belongs to an area > places each route as the cov
   "/kortkop": "purchases > /kortkop",
   "/kpi": "reports > /kpi",
   "/mileage": "purchases > /mileage",
+  "/northmill-payment-test": "purchases > /payments",
+  "/northmill-transfers": "purchases > /payments",
   "/onboarding/books": "todo > /",
   "/orders": "sales > /orders",
   "/parties": "company > /parties",

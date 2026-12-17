@@ -13,7 +13,12 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { EllipsisHorizontalIcon } from '@/components/icons'
+import { ArrowPathIcon, EllipsisHorizontalIcon } from '@/components/icons'
+import ConnectFetchAccountDialog from './ConnectFetchAccountDialog'
+import { useFetchBanksEnabled } from '@/lib/hooks/use-fetch-banks-enabled'
+import { BankFetchSyncDialog, FileSyncDialog } from '@/components/banking/BankFetchSync'
+import { useBankSync } from '@/components/transactions/BankSyncNowButton'
+import { cashAccountFetchBank, type FetchAccountRef } from '@/lib/cash-accounts/labels'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { RemoveCashAccountDialog } from '@/components/settings/RemoveCashAccountDialog'
 import ChangeAccountLedgerDialog, { type LedgerChangeAccountRow } from '@/components/accounts/ChangeAccountLedgerDialog'
@@ -94,6 +99,27 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
     await Promise.all([mutate(), refreshCashAccounts()])
   }
   const { savingId, setEnabled, makePrimary } = useBankAccountActions(refreshAll)
+  const [syncing, setSyncing] = useState<FetchAccountRef | null>(null)
+  const [connecting, setConnecting] = useState<{ id: string; name: string } | null>(null)
+  const [fileSyncing, setFileSyncing] = useState<{ id: string; name: string } | null>(null)
+  // Synka: a bank connection syncs at once, an Avanza/Northmill account through BankID, any other
+  // bank account from a statement file.
+  const { syncAll, isBusy: psd2Busy } = useBankSync()
+  const fetchEnabled = useFetchBanksEnabled(canManageAccounts)
+  const fetchBankOf = (id: string) => {
+    const account = cashById.get(id)
+    return account ? cashAccountFetchBank(account) : null
+  }
+  const isBankAccount = (id: string) => cashById.get(id)?.kind !== 'card'
+  // "Koppla": a plain bank account (no bank connection, no fetch) can be tied to Avanza/Northmill.
+  const canConnect = (a: ReconciliationAccount, id: string) =>
+    fetchEnabled && canManageAccounts && a.source.type !== 'psd2' && !fetchBankOf(id) && cashById.get(id)?.kind !== undefined && cashById.get(id)?.kind !== 'card'
+  const sync = (a: ReconciliationAccount, id: string) => {
+    const bank = fetchBankOf(id)
+    if (bank) setSyncing({ id, name: a.name, bank })
+    else if (a.source.type === 'psd2') void syncAll().then(() => mutate())
+    else setFileSyncing({ id, name: a.name })
+  }
   const accounts = data ?? []
   // A reconnect duplicate stays listed, muted with its marker: it may still
   // hold rows nobody linked.
@@ -195,6 +221,20 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
           />
         </td>
         <td className={cn(TD_CLASS, 'w-0 !pr-0')} onClick={(e) => e.stopPropagation()}>
+          <span className="flex items-center justify-end gap-0.5">
+          {cashAccountId && canWrite && (fetchBankOf(cashAccountId) || a.source.type === 'psd2' || isBankAccount(cashAccountId)) && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="shrink-0 text-muted-foreground hover:text-foreground"
+              aria-label={t('sync_account', { account: a.name })}
+              title={t('sync_account', { account: a.name })}
+              disabled={a.source.type === 'psd2' && psd2Busy}
+              onClick={() => sync(a, cashAccountId)}
+            >
+              <ArrowPathIcon className={cn('h-4 w-4', a.source.type === 'psd2' && psd2Busy && 'animate-spin')} />
+            </Button>
+          )}
           {cashAccountId && canWrite && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -203,6 +243,11 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {canConnect(a, cashAccountId) && (
+                  <DropdownMenuItem onSelect={() => setConnecting({ id: cashAccountId, name: a.name })}>
+                    {t('connect_short')}
+                  </DropdownMenuItem>
+                )}
                 {canRename && cashAccount && (
                   <DropdownMenuItem onSelect={() => setRenaming(cashAccount)}>{t('row_rename')}</DropdownMenuItem>
                 )}
@@ -227,6 +272,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
               </DropdownMenuContent>
             </DropdownMenu>
           )}
+          </span>
         </td>
       </tr>
     )
@@ -328,6 +374,9 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
       {!isLoading && <SwitchedOffBankAccounts onChanged={() => mutate()} />}
       {/* An archived account is switched off: both lists read again. */}
       <RemoveCashAccountDialog account={removing} onClose={() => setRemoving(null)} onRemoved={refreshAll} />
+      <BankFetchSyncDialog account={syncing} onClose={() => setSyncing(null)} onSynced={() => void mutate()} />
+      <FileSyncDialog account={fileSyncing} onClose={() => setFileSyncing(null)} onSynced={() => void mutate()} />
+      <ConnectFetchAccountDialog account={connecting} onClose={() => setConnecting(null)} onConnected={() => void refreshAll()} />
       <ChangeAccountLedgerDialog account={changing} onClose={() => setChanging(null)} onChanged={refreshAll} />
       <RenameCashAccountDialog account={renaming} onClose={() => setRenaming(null)} onRenamed={refreshAll} />
       <ConfirmDialog

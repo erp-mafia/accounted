@@ -5,7 +5,7 @@ import { getClient, getPool } from './setup'
 import { insertAuthUser, insertCompanyMember, seedCompany } from './fixtures'
 
 /**
- * remove_cash_account (20260927212000, #3130; 20261208120000): a bank account
+ * remove_cash_account (20260927212000, #3130; 20261204100000): a bank account
  * whose rows never became bookkeeping leaves together with them, in one
  * transaction, or not at all, with the reason. The books never refuse it: the
  * ledger account, its verifikat and invoice payment details stay, and the dry

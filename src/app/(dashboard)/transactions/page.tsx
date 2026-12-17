@@ -48,6 +48,8 @@ import {
 import { isOpenSkattekontoRow, skattekontoRowsInBooks } from '@/lib/skatteverket/skattekonto-open-rows'
 import { bookSkattekontoRows, splitSkattekontoBulk } from '@/lib/skatteverket/skattekonto-bulk-book'
 import { CategoryPopover } from '@/components/transactions/CategoryPopover'
+import { cashAccountFetchBank, cashAccountKontoLabel, cashAccountLogoUrl, type FetchAccountRef } from '@/lib/cash-accounts/labels'
+import { BankFetchSyncDialog, FileSyncDialog } from '@/components/banking/BankFetchSync'
 import { compareBooked } from '@/components/common/BookedBalanceMark'
 import { balanceLines as sourceBalanceLines, listedOrCachedSnapshot, skattekontoShownBalance } from '@/lib/cash-accounts/listed-balance'
 import { onBankSyncUpdated } from '@/lib/transactions/bank-sync-signal'
@@ -108,7 +110,7 @@ import type {
   PotentialRotRutPayoutRequest,
 } from '@/components/transactions/transaction-types'
 import type { BatchAllocationPrefill } from '@/lib/transactions/parts-read'
-import { readGiroCounterparty, type GiroCounterparty, type GiroRegister } from '@/lib/transactions/giro-counterparty'
+import { readAccountSupplier, readGiroCounterparty, type GiroCounterparty, type GiroRegister } from '@/lib/transactions/giro-counterparty'
 import { loadGiroRegister } from '@/lib/transactions/giro-register'
 import {
   fetchExpensePayoutMatches,
@@ -317,12 +319,6 @@ function isSkvSelectable(row: SkattekontoTransactionWithSuggestion): boolean {
   return !row.journal_entry_id && !row.is_ignored
 }
 
-/** account_key → its balance and booked balance from the Konton list (no status, no manual accounts). */
-/** The balances Konton lists, and the books beside them: revalidated after any ledger change here. */
-const LISTED_BALANCES_KEY = '/api/reconciliation/accounts?with_status=false&include_manual=false&include_unbooked=true'
-const refreshListedBalances = () => void globalMutate(key => Array.isArray(key) && key[0] === LISTED_BALANCES_KEY)
-
-
 interface QuickReviewState {
   transaction: TransactionWithInvoice
   /** What will be booked and why: one object whoever proposed it (lib/bookkeeping/proposal.ts). */
@@ -332,6 +328,12 @@ interface QuickReviewState {
   /** Underlag attached in the review that "Byt" closed, carried into this one. */
   underlag: ReviewUnderlag | null
 }
+
+/** account_key → its balance and booked balance from the Konton list (no status, no manual accounts). */
+/** The balances Konton lists, and the books beside them: revalidated after any ledger change here. */
+const LISTED_BALANCES_KEY = '/api/reconciliation/accounts?with_status=false&include_manual=false&include_unbooked=true'
+const refreshListedBalances = () => void globalMutate(key => Array.isArray(key) && key[0] === LISTED_BALANCES_KEY)
+
 
 export default function TransactionsPage() {
   const { company } = useCompany()
@@ -707,15 +709,30 @@ export default function TransactionsPage() {
   // the param's value, not the whole query: a sort click rewrites the query
   // and must not reset a source the user picked since.
   const urlSource = searchParams.get('source')
+  const urlKonto = searchParams.get('konto')
   useEffect(() => {
     if (!companyId) return
+    // ?konto=1930 names a bank account by its ledger account; it resolves once the
+    // accounts are known (konto effect below).
+    if (urlKonto) return
     setSourceFilter(isSourceFilter(urlSource) ? urlSource : readStoredSourceFilter(companyId))
-  }, [companyId, urlSource])
+  }, [companyId, urlSource, urlKonto])
 
+  // Each account's ledger account, for the ?konto= deep link (filled once the accounts load).
+  const ledgerByAccountRef = useRef(new Map<string, string>())
   const handleSourceFilterChange = useCallback(
     (next: SourceFilter) => {
       setSourceFilter(next)
       if (companyId) writeStoredSourceFilter(companyId, next)
+      // The choice is in the address too, so the view can be linked and bookmarked:
+      // ?konto=<ledger account> for a bank account, ?source=<source> otherwise, nothing for all.
+      const params = new URLSearchParams(window.location.search)
+      params.delete('konto'); params.delete('source')
+      const ledger = next.startsWith('acct:') ? ledgerByAccountRef.current.get(next.slice(5)) : undefined
+      if (ledger) params.set('konto', ledger)
+      else if (next !== 'all') params.set('source', next)
+      const query = params.toString()
+      window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`)
     },
     [companyId],
   )
@@ -751,6 +768,20 @@ export default function TransactionsPage() {
     () => cashAccountsForPicker(everyCashAccount, companyId, sourceFilter),
     [everyCashAccount, companyId, sourceFilter],
   )
+  useEffect(() => {
+    ledgerByAccountRef.current = new Map(everyCashAccount.map((a) => [a.id, a.ledger_account]))
+  }, [everyCashAccount])
+  // ?konto=1930: the bank account on that ledger account (an enabled one first), this visit only.
+  const kontoAccountId = useMemo(() => {
+    if (!urlKonto) return null
+    const matches = everyCashAccount.filter((a) => a.ledger_account === urlKonto)
+    return (matches.find((a) => a.enabled) ?? matches[0])?.id ?? null
+  }, [everyCashAccount, urlKonto])
+  const [appliedKonto, setAppliedKonto] = useState<string | null>(null)
+  if (kontoAccountId && appliedKonto !== `${urlKonto}:${kontoAccountId}`) {
+    setAppliedKonto(`${urlKonto}:${kontoAccountId}`)
+    setSourceFilter(`acct:${kontoAccountId}`)
+  }
   // v2 column texts. Konto = the account's bank plus its last digits (or its
   // ledger account), from lib/cash-accounts/labels.ts: the connection's bank,
   // never the payee columns an invoice prints. Kategori = the match hint the
@@ -838,7 +869,8 @@ export default function TransactionsPage() {
   }, [companyId, supabase])
   const giroRegister = giroLoaded && giroLoaded.companyId === companyId ? giroLoaded.register : null
   const giroCounterpartyFor = useCallback(
-    (tx: TransactionWithInvoice): GiroCounterparty | null => (giroRegister ? readGiroCounterparty(tx, giroRegister) : null),
+    // A named row (a bank sync's recipient) still shows the supplier card its paid giro is on.
+    (tx: TransactionWithInvoice): GiroCounterparty | null => (giroRegister ? readGiroCounterparty(tx, giroRegister) ?? readAccountSupplier(tx, giroRegister) : null),
     [giroRegister],
   )
   const highlightId = searchParams.get('highlight')
@@ -1104,14 +1136,15 @@ export default function TransactionsPage() {
       const { shown } = skattekontoShownBalance(skv)
       items.push({
         id: 'skatteverket',
-        label: t('source_skatteverket_label'),
+        // Named with its ledger account like the bank accounts above (Skattekonto 1630).
+        label: `${t('source_skatteverket_label')} ${skvAccount}`,
         annotation: shown != null ? formatCurrency(shown) : undefined,
         lines: balanceLines(skv?.booked, { key: 'source_line_skatteverket', amount: skv?.balance }, skv?.withUnbooked),
         booked: compareBooked(shown, skv?.booked, (n) => formatCurrency(n)),
       })
     }
     return items
-  }, [cashAccounts, errorLocale, sekBalances, hasUnassignedBankRows, skvNeedsReconnect, skvRows.length, t, totalSourceBalance, totalBookedBalance, totalSyncedBalance, balanceOf, balanceSnapshotOf, listedBalances])
+  }, [cashAccounts, errorLocale, sekBalances, hasUnassignedBankRows, skvAccount, skvNeedsReconnect, skvRows.length, t, totalSourceBalance, totalBookedBalance, totalSyncedBalance, balanceOf, balanceSnapshotOf, listedBalances])
 
   // Filtered to Skatteverket, the list asks for the same payment as the
   // Skattekonto page (components/skattekonto/SkattekontoPayment.tsx).
@@ -1133,6 +1166,31 @@ export default function TransactionsPage() {
       ),
     [sourceFilter, sourceItems],
   )
+
+  // Synka (BankID) for the chosen account, or for every Avanza/Northmill account when all sources show.
+  const fetchAccounts = useMemo<FetchAccountRef[]>(() => {
+    const accounts = effectiveSourceFilter === 'all'
+      ? cashAccounts.filter((a) => a.enabled)
+      : cashAccounts.filter((a) => `acct:${a.id}` === effectiveSourceFilter)
+    return accounts.flatMap((a) => {
+      const bank = cashAccountFetchBank(a)
+      return bank ? [{ id: a.id, bank, name: a.name || `${t('source_account_fallback')} ${a.ledger_account}` }] : []
+    })
+  }, [cashAccounts, effectiveSourceFilter, t])
+  const [syncingAccount, setSyncingAccount] = useState<FetchAccountRef | null>(null)
+  // Bank accounts in view without any connection: Synka reads the bank's statement file.
+  const fileAccounts = useMemo(() => {
+    const accounts = effectiveSourceFilter === 'all'
+      ? cashAccounts.filter((a) => a.enabled)
+      : cashAccounts.filter((a) => `acct:${a.id}` === effectiveSourceFilter && a.enabled)
+    return accounts
+      .filter((a) => (a.kind ?? 'bank') === 'bank' && !a.bank_connection_id && !cashAccountFetchBank(a))
+      .map((a) => ({ id: a.id, name: `${a.name || t('source_account_fallback')} ${a.ledger_account}` }))
+  }, [cashAccounts, effectiveSourceFilter, t])
+  const [fileSyncAccount, setFileSyncAccount] = useState<{ id: string; name: string } | null>(null)
+  // The bank connection is what Synka runs when every source shows or a connected account is chosen.
+  const connectedInView = effectiveSourceFilter === 'all'
+    || cashAccounts.some((a) => `acct:${a.id}` === effectiveSourceFilter && Boolean(a.bank_connection_id))
 
   // The company card the source picker narrows to, if it is one.
   const emptyCardSource = useMemo(
@@ -4949,7 +5007,9 @@ export default function TransactionsPage() {
   return (
     <div className="space-y-8">
       {/* Page header (concept scene 10): title + Importera split button */}
-      <TransactionStatusBar onOpenCreateDialog={() => setIsDialogOpen(true)} />
+      <TransactionStatusBar onOpenCreateDialog={() => setIsDialogOpen(true)} fetchAccounts={fetchAccounts} onSyncAccount={setSyncingAccount} fileAccounts={fileAccounts} onSyncFile={setFileSyncAccount} connectedInView={connectedInView} />
+      <FileSyncDialog account={fileSyncAccount} onClose={() => setFileSyncAccount(null)} onSynced={() => { void refreshTransactions(); void globalMutate('/api/reconciliation/accounts?with_status=false&include_manual=false') }} />
+      <BankFetchSyncDialog account={syncingAccount} onClose={() => setSyncingAccount(null)} onSynced={() => { void refreshTransactions(); void globalMutate('/api/reconciliation/accounts?with_status=false&include_manual=false') }} />
 
 
       {loadFailure && transactions.length > 0 ? (

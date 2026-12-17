@@ -79,6 +79,8 @@ import {
   type InvoiceLifecycle,
   type SupplierInvoiceLadderStage,
 } from '@/lib/supplier-invoices/stages'
+import { paymentOrderEntryHref } from '@/components/payments/payment-order-entry'
+import { paymentOrderWaitsFor } from '@/lib/payments/orders/status'
 import { formatCurrency } from '@/lib/utils'
 import { supplierInvoiceDisplayFigures } from '@/lib/bookkeeping/supplier-invoice-display-figures'
 import {
@@ -1586,7 +1588,8 @@ export default function SupplierInvoiceDetailPage() {
                 approved and signed. */}
             {lifecycle?.payment_order && (
               <DefRow label={t('bank_payment_label')}>
-                <Link href="/payments" className="hover:underline underline-offset-[3px]">
+                <div className="space-y-2">
+                <Link href={paymentOrderEntryHref(lifecycle.payment_order.id)} className="hover:underline underline-offset-[3px]">
                   {t('bank_payment_created', {
                     date: formatDate(lifecycle.payment_order.created_at),
                     payDate: formatDate(lifecycle.payment_order.requested_execution_date),
@@ -1596,6 +1599,10 @@ export default function SupplierInvoiceDetailPage() {
                     ? `, ${stateText.headline.toLocaleLowerCase(locale)}`
                     : null}
                 </Link>
+                {canWrite && <div><Button asChild size="toolbar" variant="outline"><Link href={paymentOrderEntryHref(lifecycle.payment_order.id)}>
+                  {t(paymentOrderWaitsFor(lifecycle.payment_order) === 'signature' || lifecycle.payment_order.status === 'awaiting_signature' ? 'open_bank_signing' : 'open_bank_payment')}
+                </Link></Button></div>}
+                </div>
               </DefRow>
             )}
             {(canSetAutoDebit || (invoice.auto_debit && !invoice.is_credit_note)) && (

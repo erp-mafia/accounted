@@ -570,6 +570,8 @@ export interface SigningLinkPageData {
  */
 function payeeLabelOf(order: LinkOrderRow): string {
   switch (order.payee_type) {
+    case 'own_account':
+      return order.payee_name
     case 'bankgiro':
       return order.payee_bankgiro ? formatPayeeLabel({ type: 'bankgiro', bankgiro: order.payee_bankgiro }) : ''
     case 'plusgiro':

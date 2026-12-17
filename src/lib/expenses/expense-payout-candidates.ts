@@ -21,6 +21,8 @@ export interface ExpenseClaimRowForGrouping {
   liability_account: string
   amount_sek: number | string
   expense_date: string
+  description?: string
+  journal_entry_id?: string | null
 }
 
 /**
@@ -99,6 +101,10 @@ export function outstandingByClaimant(
  * the bank line like any other, so there is no Betala row and no transfer
  * to pair. The others are debts (28xx).
  */
+function claimSummary(row: ExpenseClaimRowForGrouping, amount: number) {
+  return { id: row.id, description: row.description ?? '', expense_date: row.expense_date, amount_sek: roundOre(amount), journal_entry_id: row.journal_entry_id ?? null }
+}
+
 export function groupExpenseClaimsByPerson(rows: ExpenseClaimRowForGrouping[]): ExpensePayoutDue[] {
   const byPerson = new Map<string, ExpensePayoutDue>()
   const claimsOf = new Map<string, ExpenseClaimRowForGrouping[]>()
@@ -111,6 +117,7 @@ export function groupExpenseClaimsByPerson(rows: ExpenseClaimRowForGrouping[]): 
     if (existing) {
       existing.claim_count += 1
       existing.claim_ids.push(row.id)
+      existing.claims?.push(claimSummary(row, amount))
       existing.total_sek = roundOre(existing.total_sek + amount)
       if (row.expense_date < existing.oldest_expense_date) {
         existing.oldest_expense_date = row.expense_date
@@ -123,6 +130,7 @@ export function groupExpenseClaimsByPerson(rows: ExpenseClaimRowForGrouping[]): 
         debits: [],
         claim_count: 1,
         claim_ids: [row.id],
+        claims: [claimSummary(row, amount)],
         total_sek: roundOre(amount),
         oldest_expense_date: row.expense_date,
       })

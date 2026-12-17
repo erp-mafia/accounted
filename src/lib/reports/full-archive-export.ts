@@ -1637,10 +1637,12 @@ export const ARCHIVE_COVERED_ELSEWHERE_TABLES: Record<string, string> = {
  * a portable räkenskapsinformation backup.
  */
 export const ARCHIVE_EXCLUDED_TABLES: Record<string, string> = {
+  transfer_recipients: 'saved recipients that prefill a bank transfer; each payment order is exported with its own copy of the account',
   company_features: 'which product features operators switched on for the company; configuration of the installation, no accounting content',
   company_ownership_trees: 'the public ownership tree last fetched from the registers for the Koncern page, re-fetchable at source; the aktiebok and the group links are exported',
   company_free_email_months: 'how many emails a company without email_send sent each month (a counter for the free plan); the emails themselves are in the delivery logs',
   company_formations: 'the founder\'s draft before the company existed (answers, payment state); the company it set up exports its aktiebok, roles, verifikat and the founding documents themselves',
+  payment_order_native_bindings: 'which bank browser session a Northmill payment is signed in; short-lived and empty of accounting content, the payment order itself is exported',
   ledger_account_days: 'sums of the journal per account and day, derived by triggers and rebuilt from it; the journal itself is exported',
   vat_eu_trade_fiscal_years: 'which räkenskapsår the nightly pass saw EU trade in, derived from the journal exported here; it only dates the helårsmoms deadline',
   vat_skatteverket_decisions:

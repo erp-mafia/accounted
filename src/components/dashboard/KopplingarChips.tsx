@@ -6,6 +6,13 @@ import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { AgentConnectMenu } from './AgentConnectMenu'
 import { SendClientLink, useOffersClientLink } from '@/components/client-link/SendClientLink'
+import { BuildingLibraryIcon } from '@/components/icons'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { useBranding } from '@/lib/branding/brand-context'
 import { unfinishedBank, unfinishedBankHref, type CompanyBankState } from '@/lib/bank-sync/company-bank-state'
@@ -17,6 +24,8 @@ import { AI_CLIENTS, agentChipView, aiPrefilledChatLink, openAiConnector, type A
 import { useOmbudAppointWithToasts } from '@/components/skatteverket/ombud-appoint'
 import { trackInstructions } from '@/components/skills/track'
 import { cn } from '@/lib/utils'
+import { useFetchBanksEnabled } from '@/lib/hooks/use-fetch-banks-enabled'
+import { FETCH_BANKS, FETCH_BANK_IDS } from '@/lib/cash-accounts/fetch-banks'
 
 /**
  * Kopplingar: the three things Att göra can be wired to (an AI agent, the
@@ -102,6 +111,9 @@ export function KopplingarChips({
   const connectBankHref = hasBankingExtension ? '/import?mode=psd2' : '/import?mode=bank'
   const showSkvChip = canWrite && !firstTaskOnly && showSkv && !hasSkatteverket
   const firstTaskAgent = AI_CLIENTS.find((c) => c.id === firstTask)
+  // Banks the private bank-browser worker fetches with BankID (no PSD2 connection exists for
+  // them): offered beside the PSD2 connection when the worker is configured.
+  const fetchBanksEnabled = useFetchBanksEnabled(showBank)
 
   function askFirstQuestion(client: AiClient) {
     trackInstructions('instructions_start_clicked', { item: 'first_task', kind: 'workflow', client, surface: 'hem', target: 'web' })
@@ -174,6 +186,36 @@ export function KopplingarChips({
                   <Link href={unfinishedBankHref(unfinished, connectBankHref)} className={pillClass}>
                     {tBankState(`action_${unfinished.kind}`)}
                   </Link>
+                ) : fetchBanksEnabled ? (
+                  // A bank the bank-browser worker fetches with BankID (Northmill, Avanza) is added from
+                  // Konton; every other bank goes the usual way.
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button type="button" className={pillClass} aria-label={t('kopplingar_bank_aria')}>
+                        {t('kopplingar_connect')}
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start">
+                      {FETCH_BANK_IDS.map((id) => {
+                        const bank = FETCH_BANKS[id]
+                        const logo = bank.logo
+                        return (
+                          // Konton's add dialog for the bank: BankID, pick or type the account, first sync.
+                          <DropdownMenuItem key={bank.id} onSelect={() => router.push(`/accounts?add=${bank.id}`)}>
+                            {logo
+                              // eslint-disable-next-line @next/next/no-img-element
+                              ? <img src={logo} alt="" className="mr-2 h-4 w-4 rounded-sm" />
+                              : <BuildingLibraryIcon className="mr-2 h-4 w-4 text-muted-foreground" aria-hidden />}
+                            {bank.name}
+                          </DropdownMenuItem>
+                        )
+                      })}
+                      <DropdownMenuItem onSelect={() => router.push(connectBankHref)}>
+                        <BuildingLibraryIcon className="mr-2 h-4 w-4 text-muted-foreground" aria-hidden />
+                        {t('kopplingar_bank_other')}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 ) : (
                   <Link href={connectBankHref} className={pillClass} aria-label={t('kopplingar_bank_aria')}>
                     {t('kopplingar_connect')}

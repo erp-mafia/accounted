@@ -1,5 +1,6 @@
 import { after } from 'next/server'
 import { cache, type ReactNode } from 'react'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
 import { companyBankState, type BankStateRow, type CompanyBankState } from '@/lib/bank-sync/company-bank-state'
@@ -61,6 +62,8 @@ import { storedBooksMoveStop, unfinishedMove } from '@/lib/onboarding-books/move
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { createServiceClient } from '@/lib/supabase/server'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { bankBrowserConfigured } from '@/lib/bank-browser/client'
+import { cashAccountFetchBank } from '@/lib/cash-accounts/labels'
 import type { InitialSetupState, MomsPeriod, OnboardingProgress, UserUiState } from '@/types'
 import { LeftAfterKnownLine } from '@/components/dashboard/LeftAfterKnownLine'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
@@ -510,7 +513,11 @@ export async function HemPanesSection({
   const { active: bankConnections, state: bankState } = bankOf(bankConnectionsRes, now)
   // Same degrade-on-error rule as emptyLedger: a failed fetch must NOT tell a
   // connected company that no bank is connected, so errors read as connected.
+  // A hand-added account at a bank the bank-browser worker fetches with BankID (Northmill,
+  // Avanza) counts as connected too: those banks have no PSD2 connection to offer, and the
+  // account's statements are fetched from Banken. Read only when no PSD2 connection answers.
   const hasActiveBankConnection = !!bankConnectionsRes.error || bankConnections.length > 0
+    || await hasFetchBankAccount(supabase, companyId)
 
   // "Empty ledger" (nothing booked here) only matters while the setup
   // checklist is still open; once it is completed or dismissed noBankFeed
@@ -634,4 +641,13 @@ export async function HemPanesSection({
       showKopplingar={!setupOpen}
     />
   )
+}
+
+/** An enabled hand-added account the bank-browser worker can fetch (cashAccountFetchBank), when the worker is on. */
+async function hasFetchBankAccount(supabase: SupabaseClient, companyId: string): Promise<boolean> {
+  if (!bankBrowserConfigured()) return false
+  const { data, error } = await supabase.from('cash_accounts').select('name, bank_name, kind, bank_connection_id')
+    .eq('company_id', companyId).eq('enabled', true)
+  if (error) return false
+  return ((data ?? []) as Parameters<typeof cashAccountFetchBank>[0][]).some((account) => cashAccountFetchBank(account) !== null)
 }

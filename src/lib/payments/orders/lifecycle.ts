@@ -12,7 +12,7 @@
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { roundOre } from '@/lib/money'
 import {
-  getPaymentInitiationProvider,
+  getRecordedPaymentProvider,
   PAYMENT_NOT_FOUND,
   PaymentProviderError,
   type PaymentCancelOutcome,
@@ -29,6 +29,9 @@ import { BANK_HELD_PAYMENT_ORDER_STATUSES, SIGNING_FINISHED_BATCH_STATUSES, UNAN
 import { logPaymentOrderEvents, type PaymentOrderRow } from './types'
 import { executionDateFor } from '@/lib/payments/bank-days'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { nativeInvoiceSourceCurrent } from '@/lib/payments/northmill/debtor'
+import { northmillTransferRefusals } from '@/lib/payments/northmill/transfer-errors'
+import { revalidateNorthmillOrder } from '@/lib/payments/northmill/revalidate-order'
 import { dayTakenRefusal, isDayTakenError, skattekontoDayRefusal } from './skattekonto-day'
 import { payeeAccountGroups, payeeAccountShown, type PayeeAccountFields } from './person-approval'
 
@@ -288,6 +291,8 @@ export async function approvePaymentOrders(
     confirmedPayeeInvoiceIds?: string[]
     /** Orders without an invoice (a manual payment) whose new payee account a person confirmed. */
     confirmedPayeeOrderIds?: string[]
+    /** Northmill transfers: the digest of the review a person confirmed, by order id. */
+    confirmedTransferDigests?: Record<string, string>
     today?: string
     /** Whose approval in the caller's own system this relays (approval-note.ts); kept in each order's history. */
     approvalNote?: string
@@ -364,18 +369,30 @@ export async function approvePaymentOrders(
   }
   const confirmed = new Set(input.byAgent ? [] : (input.confirmedPayeeInvoiceIds ?? []))
   const confirmedOrders = new Set(input.byAgent ? [] : (input.confirmedPayeeOrderIds ?? []))
-  const needsConfirmation = orders.filter((o) => o.payee_check === 'changed' || o.payee_check === 'new')
-  const unconfirmed = needsConfirmation.filter((o) =>
-    o.supplier_invoice_id ? !confirmed.has(o.supplier_invoice_id) : !confirmedOrders.has(o.id),
-  )
+  const confirmedDigests = input.byAgent ? {} : (input.confirmedTransferDigests ?? {})
+  const needsConfirmation = orders.filter((o) => o.purpose === 'account_transfer' || o.payee_check === 'changed' || o.payee_check === 'new')
+  const unconfirmed = needsConfirmation.filter((o) => {
+    if (o.purpose === 'account_transfer') return !o.transfer_snapshot || confirmedDigests[o.id] !== o.transfer_snapshot.digest
+    return o.supplier_invoice_id ? !confirmed.has(o.supplier_invoice_id) : !confirmedOrders.has(o.id)
+  })
   if (unconfirmed.length > 0) {
     return {
       ok: false,
-      code: 'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED',
+      code: unconfirmed.some(o => o.purpose === 'account_transfer') ? 'PAYMENT_TRANSFER_REVIEW_REQUIRED' : 'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED',
       details: { orders: unconfirmed.map((o) => ({ id: o.id, supplier_invoice_id: o.supplier_invoice_id, payee_check: o.payee_check })) },
     }
   }
 
+  for (const order of orders.filter(o => o.provider === 'northmill' && (o.purpose === 'supplier_invoice' || o.purpose === 'skattekonto' || o.purpose === 'manual'))) {
+    if (!(await nativeInvoiceSourceCurrent(ctx.supabase, ctx.companyId, order))) return { ok: false, code: 'PAYMENT_TRANSFER_REVIEW_REQUIRED' }
+  }
+  for (const order of orders.filter(o => o.purpose === 'account_transfer')) {
+    const reviewed = await revalidateNorthmillOrder(ctx.supabase, ctx.companyId, order, input.today)
+    if (!reviewed.ok) {
+      const [messageSv, messageEn] = northmillTransferRefusals[reviewed.reason]
+      return { ok: false, code: 'PAYMENT_TRANSFER_REVIEW_REQUIRED', messageSv, messageEn, details: { reason: reviewed.reason, payment_order_id: order.id } }
+    }
+  }
   const writer = createServiceClient()
   const now = new Date().toISOString()
   // A draft may still carry a day the bank cannot pay on (a weekend, a holiday,
@@ -384,6 +401,8 @@ export async function approvePaymentOrders(
   // A staged approval only moves it to the day its approver was shown (above).
   const moves: Array<{ order: PaymentOrderRow; to: string }> = []
   for (const o of orders) {
+    // Native transfers keep the exact date reviewed; the bank decides its availability.
+    if (o.provider === 'northmill') continue
     const to = bankDayFor(o.requested_execution_date, today)
     if (to && to !== o.requested_execution_date) moves.push({ order: o, to })
   }
@@ -608,7 +627,7 @@ export async function cancelPaymentOrder(
     return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { status: order.status } }
   }
 
-  const provider = await getPaymentInitiationProvider(ctx.companyId)
+  const provider = await getRecordedPaymentProvider(order)
   if (!provider) return { ok: false, code: 'PAYMENTS_UNAVAILABLE' }
   if (input.dryRun) {
     // The bank is asked only on the real run: a preview never cancels anything.
@@ -796,7 +815,7 @@ export async function resolvePaymentOrder(
 
   let bankAnswer: 'not_found' | 'no_provider' | null = null
   if (input.resolution === 'not_at_bank' && order.provider_payment_id) {
-    const provider = await getPaymentInitiationProvider(ctx.companyId)
+    const provider = await getRecordedPaymentProvider(order)
     if (!provider) {
       bankAnswer = 'no_provider'
     } else {

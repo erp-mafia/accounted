@@ -61,7 +61,7 @@ import type {
  *
  * Client-safe: pure data and pure functions over the static catalog.
  */
-export type ProposalSource = 'rule' | 'recent' | 'catalog' | 'counterparty' | 'assistant' | 'manual' | 'clearing' | 'precedent' | 'memory' | 'transfer'
+export type ProposalSource = 'rule' | 'recent' | 'catalog' | 'counterparty' | 'assistant' | 'manual' | 'clearing' | 'precedent' | 'memory' | 'transfer' | 'own_account'
 
 /** What a 'transfer' proposal rests on: the bank row on the other account. */
 export interface OwnTransferPair {
@@ -820,6 +820,8 @@ export function whyKeyFor(p: BookingProposal): { key: string; values?: Record<st
       return { key: 'rec_why_recent' }
     case 'precedent':
       return { key: 'rec_why_precedent', values: { count: p.seen_count ?? 1 } }
+    case 'own_account':
+      return { key: 'rec_why_own_account' }
     case 'memory':
       return { key: 'rec_why_memory' }
     case 'transfer':
@@ -1085,6 +1087,8 @@ function sourceWhySv(p: BookingProposal): string {
       const count = p.seen_count ?? 1
       return `Som förra gången: motparten är bokförd så ${count} ${count === 1 ? 'gång' : 'gånger'} tidigare. Ingen regel finns för motparten, så bokningen granskas`
     }
+    case 'own_account':
+      return 'Motpartens IBAN är ett av företagets egna konton: en överföring mellan egna konton, ingen kostnad eller intäkt. Bokningen granskas'
     case 'memory':
       return `Bolagets sparade minne säger konto ${businessAccount(p)} för motparten (memory_fact_ids). Det är ingen regel, så bokningen granskas`
     case 'transfer':

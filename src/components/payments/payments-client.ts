@@ -7,6 +7,7 @@
  * person signing and is rendered, never printed.
  */
 
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { BankPaymentsAllowanceDetails } from '@/lib/payments/allowance'
 import type { BankPaymentsTranslator } from '@/lib/payments/orders/failed-payment-reason'
 import type { PaymentOrderStatus } from '@/lib/payments/orders/status'
@@ -21,6 +22,8 @@ import type { OpenSupplierCredit } from '@/lib/supplier-invoices/open-credits'
 export type { PaymentOrderStatus, VerificationState, PaymentsReadiness, PaymentPacksView, ScheduledPacks, SkattekontoPaymentWarning }
 
 export interface PayableAccount {
+  provider?: string
+
   id: string
   name: string | null
   ledger_account: string
@@ -101,11 +104,15 @@ export interface StartedVerification {
   state: VerificationState
 }
 
-export type PayeeType = 'bankgiro' | 'plusgiro' | 'bank_account' | 'iban'
+export type PayeeType = 'bankgiro' | 'plusgiro' | 'bank_account' | 'iban' | 'own_account'
 export type PayeeCheck = 'unchecked' | 'known' | 'new' | 'changed'
 
 /** A payment_orders row as GET /api/payments/orders lists it (named columns, never internals). */
 export interface PaymentOrder {
+  purpose?: 'supplier_invoice' | 'skattekonto' | 'salary' | 'account_transfer' | 'bank_payment'
+  /** Made in the online bank: followed here, changed there, cancelled in the person's own bank login. */
+  made_at_bank?: boolean
+  transfer_snapshot?: import('@/lib/payments/northmill/transfer-plan').NorthmillTransferPlan | null
   id: string
   supplier_invoice_id: string | null
   /** The salary run and employee a salary payment pays; null for every other payment. */
@@ -132,7 +139,7 @@ export interface PaymentOrder {
    * pay on a salary run; manual: a payment a person entered by hand under
    * Betalningar (none of them has a supplier invoice).
    */
-  payee_source: 'invoice' | 'supplier' | 'skatteverket' | 'employee' | 'manual'
+  payee_source: 'invoice' | 'supplier' | 'skatteverket' | 'employee' | 'manual' | 'transfer' | 'bank'
   payee_check: PayeeCheck
   reference_type: 'ocr' | 'message'
   reference: string
@@ -152,6 +159,7 @@ export interface PaymentOrder {
   signed_at: string | null
   executed_at: string | null
   cancelled_at: string | null
+  matched_credit_transaction_id?: string | null
   matched_at: string | null
   created_at: string
   updated_at: string
@@ -332,6 +340,14 @@ export class PaymentsClientError extends Error {
   }
 }
 
+/** Native worker refusals and provider refusals share the same translated vocabulary. */
+export function northmillFailureCode(error: unknown): string | null {
+  if (!(error instanceof PaymentsClientError)) return null
+  const body = error.body as { error?: string | { code?: string; details?: { provider_code?: string } } } | null
+  const value = body?.error
+  return typeof value === 'string' ? value : value?.details?.provider_code ?? value?.code ?? null
+}
+
 async function send<T>(input: string, init?: RequestInit): Promise<T> {
   const res = await fetch(input, {
     ...init,
@@ -503,7 +519,7 @@ export function fetchPaymentsAvailability(): Promise<PaymentsAvailability> {
 export function paymentReadinessFor(availability: PaymentsAvailability, account: PayableAccount | null): PaymentsReadiness {
   return paymentsReadiness({
     available: availability.available,
-    accounts: account ? [{ payable: account.payable, account_context: account.account_context ?? 'corporate' }] : [],
+    accounts: account ? [{ provider: account.provider, payable: account.payable, account_context: account.account_context ?? 'corporate' }] : [],
     verification: availability.verification ?? null,
   })
 }
@@ -601,6 +617,8 @@ export interface SkattekontoPaymentPreview {
   amount: number
   currency: string
   requested_execution_date: string
+  /** The first day the paying bank takes: today's banking day from Northmill, the next one from another bank. */
+  earliest_execution_date?: string
   /** The day asked for when it was no banking day the bank takes. */
   date_moved_from: string | null
   /** What the skattekonto lacks: for the next charge, or the debt of a saldo below zero; null when nothing is due. */
@@ -749,6 +767,7 @@ export function approvePaymentOrders(input: {
   confirmedPayeeInvoiceIds: string[]
   /** Orders without an invoice (a manual payment) whose new account the person confirmed. */
   confirmedPayeeOrderIds?: string[]
+  confirmedTransferDigests?: Record<string, string>
 }): Promise<{ approved: string[] }> {
   return send<{ approved: string[] }>('/api/payments/orders/approve', {
     method: 'POST',
@@ -756,6 +775,7 @@ export function approvePaymentOrders(input: {
       order_ids: input.orderIds,
       confirmed_payee_invoice_ids: input.confirmedPayeeInvoiceIds,
       ...(input.confirmedPayeeOrderIds?.length ? { confirmed_payee_order_ids: input.confirmedPayeeOrderIds } : {}),
+      confirmed_transfer_digests: input.confirmedTransferDigests,
     }),
   })
 }
@@ -952,9 +972,12 @@ export function orderGiroForLookup(order: Pick<PaymentOrder, 'payee_type' | 'pay
 export function payeeLabel(
   order: Pick<PaymentOrder, 'payee_type' | 'payee_bankgiro' | 'payee_plusgiro' | 'payee_clearing' | 'payee_account' | 'payee_iban'> & {
     payee_source?: PaymentOrder['payee_source']
+    payee_name?: string
   },
 ): string {
   switch (order.payee_type) {
+    case 'own_account':
+      return order.payee_name ?? ''
     case 'bankgiro': {
       const bg = order.payee_bankgiro ?? ''
       return bg.length > 4 ? `BG ${bg.slice(0, -4)}-${bg.slice(-4)}` : `BG ${bg}`
@@ -969,6 +992,40 @@ export function payeeLabel(
     case 'iban':
       return order.payee_iban ?? ''
   }
+}
+
+/** An order with a recorded provider cannot be signed through another provider's availability. */
+export function paymentOrderProviderAvailable(
+  order: Pick<PaymentOrder, 'provider'>, availability: Pick<PaymentsAvailability, 'available' | 'provider'> | null, northmill = false,
+): boolean {
+  if (order.provider === 'northmill') return northmill || availability?.available === true && availability.provider === 'northmill'
+  return availability?.available === true && (!order.provider || order.provider === availability.provider)
+}
+
+/** Existing native payments can reopen the bank connection for status reads and cancellation. */
+export function northmillReconnectAvailable(order: Pick<PaymentOrder, 'provider' | 'status'>): boolean {
+  return order.provider === 'northmill' && (order.status === 'submitted' || order.status === 'accepted')
+}
+
+/** Close the signed-in user's own open bank login, so another can start. */
+export async function closeNorthmillLogin(): Promise<void> {
+  await send('/api/payments/northmill/session', { method: 'DELETE' })
+}
+
+/** A savings withdrawal is submitted without a BankID of its own, so it is never signed together with others. */
+export function northmillSignsAlone(order: Pick<PaymentOrder, 'provider' | 'transfer_snapshot'>): boolean {
+  return order.provider === 'northmill' && Boolean(order.transfer_snapshot?.from.native_ocr)
+}
+
+/** The day a payment is made. A savings withdrawal has none until it is signed: it is made at once. */
+export function paymentOrderDay(order: Pick<PaymentOrder, 'provider' | 'transfer_snapshot' | 'requested_execution_date' | 'signed_at'>): string | null {
+  if (!northmillSignsAlone(order)) return order.requested_execution_date
+  return order.signed_at ? todayIsoStockholm(new Date(order.signed_at)) : null
+}
+
+/** The bank's answer needs a login that is closed, expired or used for something else. */
+export function northmillLoginNeeded(code: string | null): boolean {
+  return code !== null && ['NORTHMILL_LOGIN_REQUIRED', 'NOT_FOUND', 'EXPIRED', 'PAYMENT_NOT_READY', 'BANK_AUTHENTICATION_REQUIRED'].includes(code)
 }
 
 /** The name the list shows for an order: the supplier, then the invoice number. */

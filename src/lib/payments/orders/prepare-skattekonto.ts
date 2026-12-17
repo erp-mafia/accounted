@@ -35,13 +35,15 @@ import { parseEntityType } from '@/lib/company/entity-type'
 import { readCompanyOrgNumber } from '@/lib/company/org-number'
 import { roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import { earliestExecutionDateIso, executionDateFor, executionDateTooFarAhead } from '@/lib/payments/bank-days'
+import { earliestExecutionDateIso, executionDateFor, executionDateTooFarAhead, nextBankDayIso, previousBankDayIso } from '@/lib/payments/bank-days'
 import { needsPlusgiroAccount } from '@/lib/payments/nordea-giro'
 import { formatPayeeLabel } from '@/lib/payments/supplier-payee'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { readReportedSkattekontoSaldo, ReportedOcrUnreadError, resolveSkattekontoOcr, SKATTEKONTO_BANKGIRO } from '@/lib/skatteverket/skattekonto-ocr'
 import { createServiceClient } from '@/lib/supabase/server'
 import { listSkattekontoPaymentDue } from '@/lib/worklist/categories'
+import { loadNorthmillDebtor } from '@/lib/payments/northmill/debtor'
+import { northmillPaymentsEnabled } from '@/lib/payments/northmill/provider'
 import { loadDebtor } from './debtor'
 import { plusgiroAccountRequired } from './payment-accounts'
 import {
@@ -238,8 +240,10 @@ export async function prepareSkattekontoPaymentOrder(
   input: PrepareSkattekontoPaymentInput,
 ): Promise<OperationOutcome<PrepareSkattekontoPaymentResult>> {
   const { supabase, companyId, userId, log } = ctx
-  const door = await openPaymentsDoor(ctx)
-  if (!door.ok) return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: door.reason } }
+  // A company that pays through Northmill alone has no default provider: its
+  // door opens on the Northmill account chosen below, as for a supplier payment.
+  let door = await openPaymentsDoor(ctx)
+  if (!door.ok && !northmillPaymentsEnabled(companyId)) return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: door.reason } }
   // Never from the sandbox: a demo visitor must not reach a real bank.
   if (await isSandboxCompany(supabase, companyId)) {
     return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: 'sandbox' } }
@@ -252,7 +256,11 @@ export async function prepareSkattekontoPaymentOrder(
     return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'amount', reason: 'not_positive' } }
   }
 
-  const debtor = await loadDebtor(supabase, companyId, input.cashAccountId)
+  // A Northmill source binds the order to Northmill (bind_native_invoice_provider); another bank's keeps the default door.
+  const native = northmillPaymentsEnabled(companyId) ? await loadNorthmillDebtor(supabase, companyId, input.cashAccountId) : null
+  const debtor = native ?? (await loadDebtor(supabase, companyId, input.cashAccountId))
+  if (native?.ok) door = await openPaymentsDoor(ctx, 'northmill')
+  if (!door.ok) return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: door.reason } }
   if (!debtor.ok) return { ok: false, code: 'PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE', details: { reason: debtor.reason } }
 
   // A declaration names its own amount and due date; a day names every
@@ -316,16 +324,26 @@ export async function prepareSkattekontoPaymentOrder(
   const ocr = due?.ocr ?? (await skattekontoOcr(supabase, companyId, log))
   if (!ocr) return { ok: false, code: 'SKATTEKONTO_PAYMENT_OCR_MISSING' }
 
-  // The bank takes a banking day from tomorrow on. By default the money
+  // The bank takes a banking day from tomorrow on; Northmill's own online
+  // bank also pays today (its Betalningsdatum offers Idag), as a supplier
+  // payment from Northmill already does (prepare.ts). By default the money
   // leaves the banking day before Skatteverket draws, so it is on the
   // skattekonto by the due date; without a charge to pay towards, the
   // earliest day the bank takes.
+  const earliest = native?.ok ? nextBankDayIso(input.today) : earliestExecutionDateIso(input.today)
+  const dayFor = (wanted: string) => {
+    if (!native?.ok) return executionDateFor(wanted, input.today)
+    const onOrAfter = nextBankDayIso(wanted)
+    return onOrAfter < earliest ? earliest : onOrAfter
+  }
   const executionDate =
     input.executionDate != null
-      ? executionDateFor(input.executionDate, input.today)
+      ? dayFor(input.executionDate)
       : dueDate
-        ? skattekontoPaymentDayFor(dueDate, input.today)
-        : executionDateFor(earliestExecutionDateIso(input.today), input.today)
+        ? native?.ok
+          ? dayFor(previousBankDayIso(dueDate))
+          : skattekontoPaymentDayFor(dueDate, input.today)
+        : earliest
   const tooFarAhead = executionDateTooFarAhead(executionDate, input.today)
   if (tooFarAhead) return tooFarAhead
   const warnings: SkattekontoPaymentWarning[] = []
@@ -344,6 +362,24 @@ export async function prepareSkattekontoPaymentOrder(
       ok: false,
       code: 'SKATTEKONTO_PAYMENT_ALREADY_IN_PAYMENT',
       details: { payment_order_id: sameDay.id, status: sameDay.status, requested_execution_date: executionDate },
+    }
+  }
+  // A day's draft bound to Northmill keeps that provider (written once): an
+  // addition from another bank's account cannot move it, so that day is taken.
+  if (sameDay && !native?.ok) {
+    const { data: bound, error: boundError } = await supabase
+      .from('payment_orders')
+      .select('provider')
+      .eq('company_id', companyId)
+      .eq('id', sameDay.id)
+      .maybeSingle()
+    if (boundError) throw boundError
+    if ((bound as { provider?: string | null } | null)?.provider === 'northmill') {
+      return {
+        ok: false,
+        code: 'SKATTEKONTO_PAYMENT_ALREADY_IN_PAYMENT',
+        details: { payment_order_id: sameDay.id, status: sameDay.status, requested_execution_date: executionDate, reason: 'other_bank' },
+      }
     }
   }
   const mergesInto: SkattekontoMergedInto | null = sameDay
@@ -402,6 +438,7 @@ export async function prepareSkattekontoPaymentOrder(
     amount,
     currency: debtor.debtor.currency,
     requested_execution_date: executionDate,
+    earliest_execution_date: earliest,
     date_moved_from: input.executionDate && executionDate !== input.executionDate ? input.executionDate : null,
     due: due ? { kind: due.kind, date: due.due, charge: due.charge, balance: due.balance, amount: due.amount } : null,
     source,
