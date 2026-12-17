@@ -1824,6 +1824,11 @@ export async function insertOrUpdateTemplate(
           // Rules ladder: a changed proposal is a correction the Regler page
           // shows next to the hit count (migration 20260907121500).
           corrections: (existing.corrections ?? 0) + 1,
+          // A rule that booked on its own ('auto') now books other accounts
+          // or other moms: a person allowed the old booking, not this one.
+          // It goes back to proposing until someone allows it again
+          // (lib/rules/autopilot.ts). Undefined is left out of the write.
+          mode: existing.mode === 'auto' ? 'propose' : undefined,
           // A booking that teaches a pair (no pattern) replaces a pattern too:
           // kept, the pattern went on replaying the accounts and moms the
           // booking had just corrected, since a pattern never reads the
@@ -2128,7 +2133,7 @@ function rejectedByUnlearnableReverseCharge(existing: CategorizationTemplate): b
   return momsKindOfTreatment(existing.vat_treatment) !== 'reverse_charge'
 }
 
-export type UnlearnOutcome = 'decremented' | 'deactivated'
+export type UnlearnOutcome = 'decremented' | 'deactivated' | 'asks_again'
 
 /**
  * Take back what a bank booking taught when its verifikat is reversed
@@ -2146,7 +2151,9 @@ export type UnlearnOutcome = 'decremented' | 'deactivated'
  * write as "Ta bort mall". A correction cannot be rolled back (the pair it
  * replaced is not kept): it reset the count to one, so reversing it switches
  * the template off. A rule the person set to book on its own ('auto') is
- * their instruction, not a habit, and is left alone.
+ * their instruction, not a habit: its count stands, but it goes back to
+ * proposing, so the next line waits for a person instead of being booked the
+ * way one was just rejected. onlyAutoRule touches nothing but such a rule.
  */
 export async function unlearnCounterpartyTemplate(
   supabase: SupabaseClient,
@@ -2155,6 +2162,7 @@ export async function unlearnCounterpartyTemplate(
   lines: ReadonlyArray<{ account_number: string; debit_amount: number | string; credit_amount: number | string }>,
   /** The company's VAT registration (company_settings.vat_registered), as learning reads it. */
   vatRegistered?: VatRegistration,
+  options: { onlyAutoRule?: boolean } = {},
 ): Promise<UnlearnOutcome | null> {
   const rawName = transaction.merchant_name || transaction.original_description || transaction.description
   if (!rawName || !namesCounterparty(rawName)) return null
@@ -2162,7 +2170,8 @@ export async function unlearnCounterpartyTemplate(
   if (!normalized || normalized.length < 2) return null
 
   const template = await findTemplateByKey(supabase, companyId, normalized)
-  if (!template || !template.is_active || template.mode === 'auto') return null
+  if (!template || !template.is_active) return null
+  if (options.onlyAutoRule && template.mode !== 'auto') return null
   if (!verifikatCarriesPair(template, lines)) return null
   // A verifikat whose moms the template has since been corrected away from
   // (no moms, where it now books reverse charge or moms of no one rate) is
@@ -2174,7 +2183,27 @@ export async function unlearnCounterpartyTemplate(
   // Nor is one that reported its basis elsewhere than the pair replays it: the
   // pair was corrected to another box since, or was never taught by it.
   if (!isPattern && reportsOtherBasis(template, lines)) return null
+  if (template.mode === 'auto') return stopBookingOnItsOwn(supabase, companyId, template)
   return takeOccurrenceBack(supabase, companyId, template)
+}
+
+/** A rule on 'auto' proposes again; anyone may take it off, only an owner or admin puts it back. */
+async function stopBookingOnItsOwn(
+  supabase: SupabaseClient,
+  companyId: string,
+  template: Pick<CategorizationTemplate, 'id'>,
+): Promise<UnlearnOutcome | null> {
+  const { error } = await supabase
+    .from('categorization_templates')
+    .update({ mode: 'propose' })
+    .eq('id', template.id)
+    .eq('company_id', companyId)
+    .eq('mode', 'auto')
+  if (error) {
+    log.error('rule could not be taken off auto after a rejected booking', { companyId, templateId: template.id, error: error.message })
+    return null
+  }
+  return 'asks_again'
 }
 
 /**

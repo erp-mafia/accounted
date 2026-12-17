@@ -118,6 +118,19 @@ vi.mock('@/lib/payments/orders/auto-settle', async (importOriginal) => {
 // Default: no open orders.
 mockLoadOpenPaymentOrders.mockResolvedValue([])
 
+// The rules autopilot (lib/rules/autopilot.ts): no company has a rule on
+// 'auto' unless a test says so. vi.clearAllMocks keeps the default.
+const { mockAutoBookByRule, mockCompanyHasAutoRule } = vi.hoisted(() => ({
+  mockAutoBookByRule: vi.fn(),
+  mockCompanyHasAutoRule: vi.fn(),
+}))
+vi.mock('@/lib/rules/autopilot', () => ({
+  ruleAutopilotEnabled: () => true,
+  companyHasAutoRule: (...args: unknown[]) => mockCompanyHasAutoRule(...args),
+  autoBookByRule: (...args: unknown[]) => mockAutoBookByRule(...args),
+}))
+mockCompanyHasAutoRule.mockResolvedValue(false)
+
 // ---------------------------------------------------------------------------
 // Queue-based Supabase mock
 // ---------------------------------------------------------------------------
@@ -2679,6 +2692,71 @@ describe('ingestTransactions', () => {
     expect(inserts.transactions).toBeUndefined()
     expect(result).toMatchObject({ imported: error ? 0 : 1, errors: error ? 1 : 0 })
     if (error) expect(result.first_error).toMatchObject(error)
+  })
+
+  // The rules autopilot books a bank connection's rows only, after the
+  // matchers and before the mapping engine, and only for a company with a
+  // rule on 'auto'.
+  describe('a rule that books on its own', () => {
+    const bankRoute = { connectionId: 'connection', sessionId: 'session', accountUid: 'uid', currency: 'SEK',
+      cashAccountId: 'cash', ledgerAccount: '1930', token: 'checked-route' }
+    const syncOne = (supabase: unknown, options: Record<string, unknown>) =>
+      ingestTransactions(supabase as never, COMPANY_ID, USER_ID, [makeRaw({ amount: -499, bank_connection_id: 'connection', import_source: 'enable_banking' })], options)
+
+    it('books a synced row its auto rule earned, instead of the mapping engine', async () => {
+      const { supabase, enqueue } = createQueueMockSupabase()
+      // booked map, unbooked map, supplier invoices, external_id dedup, cash account, insert
+      enqueue({ data: [] }, { data: [] }, { data: [] }, { data: [] }, { data: cashAccountRows('cash', '1930') },
+        { data: makeTransaction({ id: 'tx-bank', amount: -499, cash_account_id: 'cash' }) })
+      mockCompanyHasAutoRule.mockResolvedValueOnce(true)
+      mockAutoBookByRule.mockResolvedValueOnce({ booked: true, journalEntryId: 'je-1', templateId: 'rule-1' })
+
+      const result = await syncOne(supabase, { settlementAccount: '1930', bankRoute })
+
+      expect(mockAutoBookByRule).toHaveBeenCalledWith(supabase, COMPANY_ID, USER_ID, expect.objectContaining({ id: 'tx-bank' }), expect.anything())
+      expect(result.auto_categorized).toBe(1)
+      expect(mockEvaluateMappingRules).not.toHaveBeenCalled()
+    })
+
+    it('leaves a row its rule did not book to the passes after it', async () => {
+      const { supabase, enqueue } = createQueueMockSupabase()
+      // booked map, unbooked map, supplier invoices, external_id dedup, cash account, insert
+      enqueue({ data: [] }, { data: [] }, { data: [] }, { data: [] }, { data: cashAccountRows('cash', '1930') },
+        { data: makeTransaction({ id: 'tx-bank', amount: -499, cash_account_id: 'cash' }) })
+      mockCompanyHasAutoRule.mockResolvedValueOnce(true)
+      mockAutoBookByRule.mockResolvedValueOnce({ booked: false, reason: 'line_amount' })
+      mockEvaluateMappingRules.mockResolvedValue(makeMappingResult({ confidence: 0.5 }))
+
+      const result = await syncOne(supabase, { settlementAccount: '1930', bankRoute })
+
+      expect(result.auto_categorized).toBe(0)
+      expect(mockEvaluateMappingRules).toHaveBeenCalled()
+    })
+
+    it('reads nothing more for a company without a rule on auto', async () => {
+      const { supabase, enqueue } = createQueueMockSupabase()
+      // booked map, unbooked map, supplier invoices, external_id dedup, cash account, insert
+      enqueue({ data: [] }, { data: [] }, { data: [] }, { data: [] }, { data: cashAccountRows('cash', '1930') },
+        { data: makeTransaction({ id: 'tx-bank', amount: -499, cash_account_id: 'cash' }) })
+      mockEvaluateMappingRules.mockResolvedValue(makeMappingResult({ confidence: 0.5 }))
+
+      await syncOne(supabase, { settlementAccount: '1930', bankRoute })
+
+      expect(mockCompanyHasAutoRule).toHaveBeenCalledTimes(1)
+      expect(mockAutoBookByRule).not.toHaveBeenCalled()
+    })
+
+    it('never books a row that did not come from a bank connection’s sync', async () => {
+      const { supabase, enqueue } = createQueueMockSupabase()
+      enqueue({ data: [] }, { data: [] }, { data: [] }, { data: [] },
+        { data: makeTransaction({ id: 'tx-file', amount: -499 }) })
+      mockEvaluateMappingRules.mockResolvedValue(makeMappingResult({ confidence: 0.5 }))
+
+      await ingestTransactions(supabase as never, COMPANY_ID, USER_ID, [makeRaw({ amount: -499 })])
+
+      expect(mockCompanyHasAutoRule).not.toHaveBeenCalled()
+      expect(mockAutoBookByRule).not.toHaveBeenCalled()
+    })
   })
 
   // crm#1767: a wallet with no fixed currency (PayPal, stored as SEK) sends
