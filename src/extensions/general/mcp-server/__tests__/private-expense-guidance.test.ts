@@ -56,11 +56,27 @@ describe('guidance for a purchase somebody paid privately', () => {
       ['non_eu_services', '4532', 0.12],
       ['non_eu_services', '4533', 0.06],
     ] as const
+    expect(rule).toContain('4536 or 4537 (EU), 4532 or 4533 (outside the EU)')
     for (const [kind, account, rate] of basis) {
-      expect(rule).toContain(account)
       const lines = expenseClaimReverseChargeLines(1000, kind, account, null)
       expect(lines?.map((l) => l.debit_amount + l.credit_amount)).toEqual([1000 * rate, 1000 * rate])
     }
+  })
+
+  it('asks for the deductible moms, as the claim tool has no head count for a representation meal', () => {
+    expect(bookkeepSkill.body).toContain('`vat_amount` is the Swedish moms the company may deduct')
+    const representation = bookkeepSkill.body.split('\n').find((line) => line.includes('`representation_participants`') && line.includes(CLAIM))
+    expect(representation).toContain('compute the deductible moms from the VAT atom')
+    const claimArgs = (tools.find((t) => t.name === CLAIM)!.inputSchema as { properties: Record<string, unknown> }).properties
+    expect(claimArgs).not.toHaveProperty('representation_participants')
+    expect(claimArgs).not.toHaveProperty('notes')
+  })
+
+  it('sends the transfer that pays the person back to the match tool, so the claim is closed', () => {
+    const row = bookkeepSkill.body.split('\n').find((line) => line.startsWith('|') && line.includes('gnubok_match_expense_payout'))
+    expect(row).toMatch(/pays one person back for utlägg/)
+    expect(tools.some((t) => t.name === 'gnubok_match_expense_payout')).toBe(true)
+    expect(tools.some((t) => t.name === 'gnubok_list_expense_claims')).toBe(true)
   })
 
   it('a search for a private purchase answers the claim tool first', async () => {
