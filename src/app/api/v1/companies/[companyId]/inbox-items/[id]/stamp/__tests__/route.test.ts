@@ -169,6 +169,20 @@ describe('POST /api/v1/companies/{companyId}/inbox-items/{id}/stamp', () => {
     expect((await res.json()).data).toEqual({ id: ITEM_ID, handle: toHandle('inbox_item', ITEM_ID), created_journal_entry_id: JE_ID })
   })
 
+  it.each([
+    ['the item is still free', { data: { created_journal_entry_id: null } }],
+    ['the item cannot be read', { data: null, error: { message: 'down' } }],
+  ])('500, never a stamp or a conflict, when the write matched no row and %s', async (_case, reread) => {
+    authOk(['documents:write'])
+    withTables({
+      invoice_inbox_items: [{ data: { id: ITEM_ID, created_journal_entry_id: null } }, { data: [] }, reread],
+      journal_entries: { data: { id: JE_ID } },
+    })
+    const res = await POST(req({ body: { journal_entry_id: JE_ID } }), params())
+    expect(res.status).toBe(500)
+    expect((await res.json()).error.code).toBe('INTERNAL_ERROR')
+  })
+
   it('409 when the item is already stamped with a different entry', async () => {
     authOk(['documents:write'])
     withTables({ invoice_inbox_items: { data: { id: ITEM_ID, created_journal_entry_id: OTHER_JE_ID } }, journal_entries: { data: { id: JE_ID } } })

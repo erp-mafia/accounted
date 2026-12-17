@@ -423,9 +423,9 @@ function failedPartialText(op: PendingOperation, t: (key: string, values?: Recor
  * the person checks those before anything is staged again.
  */
 function unknownText(op: PendingOperation, t: (key: string, values?: Record<string, string>) => string): string {
-  const posted = (op.result_data as { recovery?: { verifikat_posted_meanwhile?: Array<{ voucher: string; matches?: boolean }> } } | null)
-    ?.recovery?.verifikat_posted_meanwhile
-  const vouchers = (posted ?? []).filter((entry) => entry.matches).map((entry) => entry.voucher)
+  const posted = (op.result_data as { recovery?: { matching_verifikat?: Array<{ voucher: string }> } } | null)
+    ?.recovery?.matching_verifikat
+  const vouchers = (posted ?? []).map((entry) => entry.voucher)
   return vouchers.length > 0 ? t('unknown_voucher_detail', { vouchers: vouchers.join(', ') }) : t('unknown_detail')
 }
 
