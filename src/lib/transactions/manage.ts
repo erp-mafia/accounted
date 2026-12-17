@@ -29,6 +29,7 @@ import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { Currency } from '@/types'
 import { isImportedTransaction } from '@/lib/transactions/origin'
+import { isHeldByBank } from '@/lib/cash-accounts/held-by-bank'
 import { reenableIfUnused } from '@/lib/cash-accounts/service'
 import { normalizeIban, physicalAccountKey } from '@/lib/cash-accounts/ledger-slots'
 import { ibanLast4 } from '@/lib/cash-accounts/selection-refusal'
@@ -151,6 +152,7 @@ interface TargetAccount {
   iban?: string | null
   enabled: boolean | null
   bank_connection_id: string | null
+  bank_connection?: { status: string | null } | null
   invoice_payee: boolean | null
 }
 
@@ -265,13 +267,13 @@ export async function updateTransaction(
 
     const { data: account, error: accountError } = await supabase
       .from('cash_accounts')
-      .select('id, ledger_account, currency, enabled, bank_connection_id, invoice_payee, kind, iban')
+      .select('id, ledger_account, currency, enabled, bank_connection_id, bank_connection:bank_connections(status), invoice_payee, kind, iban')
       .eq('company_id', companyId)
       .eq('ledger_account', input.account_number!)
       .maybeSingle()
     if (accountError) return failed(accountError)
     if (!account) return { ok: false, code: 'TRANSACTION_MOVE_UNKNOWN_ACCOUNT' }
-    target = account as TargetAccount
+    target = account as unknown as TargetAccount
 
     // A company card stores a purchase as money out, the opposite of how the
     // card's own statement prints it (the import flips it). A row moved
@@ -319,7 +321,7 @@ export async function updateTransaction(
                 to_ledger_account: target.ledger_account,
                 // A disabled, unconnected target is turned back on first: the
                 // disable guard refuses open transactions on a hidden account.
-                reenables_account: target.enabled === false && target.bank_connection_id == null,
+                reenables_account: target.enabled === false && !isHeldByBank(target),
               },
             }
           : {}),

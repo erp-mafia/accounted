@@ -14,6 +14,7 @@
  * the server.
  */
 
+import { isHeldByBank } from '@/lib/cash-accounts/held-by-bank'
 import {
   CURRENCY_LEDGER_DEFAULTS,
   bankLedgerName,
@@ -111,7 +112,7 @@ export function ledgerClaims(
     ledger_account: c.ledger_account,
     iban: c.iban ?? null,
     currency: c.currency ?? '',
-    live: c.bank_connection_id !== null && c.enabled !== false && c.bank_connection?.status !== 'revoked',
+    live: c.enabled !== false && isHeldByBank(c),
   }))
   return {
     used: holders.map((h) => h.ledger_account),

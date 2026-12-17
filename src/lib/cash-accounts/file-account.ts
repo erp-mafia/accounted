@@ -26,6 +26,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { isHeldByBank } from '@/lib/cash-accounts/held-by-bank'
 import { normalizeIban } from '@/lib/cash-accounts/ledger-slots'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import type { BankFileAccountIdentity } from '@/lib/import/bank-file/types'
@@ -41,6 +42,7 @@ export interface FileAccountCandidate {
   enabled: boolean
   is_primary: boolean
   bank_connection_id: string | null
+  bank_connection?: { status: string | null } | null
 }
 
 export interface FileAccountMatch {
@@ -124,7 +126,7 @@ export function isFileAccount(identity: BankFileAccountIdentity, row: FileAccoun
 
 /** Bank-fed enabled rows first, then enabled, then primary, then by ledger. */
 function preference(row: FileAccountCandidate): number {
-  return (row.enabled && row.bank_connection_id ? 0 : row.enabled ? 2 : 4) + (row.is_primary ? 0 : 1)
+  return (row.enabled && isHeldByBank(row) ? 0 : row.enabled ? 2 : 4) + (row.is_primary ? 0 : 1)
 }
 
 /**
@@ -178,8 +180,8 @@ export async function loadFileAccountMatch(
   if (!identity) return null
   const { data, error } = await supabase
     .from('cash_accounts')
-    .select('ledger_account, iban, bban, clearing_number, account_number, currency, enabled, is_primary, bank_connection_id')
+    .select('ledger_account, iban, bban, clearing_number, account_number, currency, enabled, is_primary, bank_connection_id, bank_connection:bank_connections(status)')
     .eq('company_id', companyId)
   if (error) throw new Error(`cash account lookup failed: ${error.message}`)
-  return matchFileAccount(identity, (data ?? []) as FileAccountCandidate[], currency)
+  return matchFileAccount(identity, (data ?? []) as unknown as FileAccountCandidate[], currency)
 }

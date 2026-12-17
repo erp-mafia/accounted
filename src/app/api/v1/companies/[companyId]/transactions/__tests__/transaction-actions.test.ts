@@ -346,6 +346,22 @@ describe('PATCH /transactions/:id (transactions.update)', () => {
     expect(wrote(client)).toBe(false)
   })
 
+  it.each([
+    ['revoked', true],
+    ['expired', false],
+  ])('dry run onto a turned-off account whose connection is %s: comes back on = %s', async (status, on) => {
+    mockServiceClient.mockReturnValue(
+      makeClient({
+        company_members: OWNER,
+        transactions: { data: manualTx(), error: null },
+        transaction_voucher_links: { data: [], error: null },
+        cash_accounts: { data: { id: CA_ID, ledger_account: '1931', currency: 'SEK', enabled: false, bank_connection_id: 'conn-1', bank_connection: { status } }, error: null },
+      }),
+    )
+    const res = await patch({ account_number: '1931' }, '?dry_run=true')
+    expect((await res.json()).data.preview.cash_account.reenables_account).toBe(on)
+  })
+
   it('200 updates title and account in one guarded UPDATE', async () => {
     const client = makeClient({
       company_members: OWNER,

@@ -13,6 +13,7 @@ import { useCashAccounts } from '@/lib/reference-data/hooks'
 import { useCompany } from '@/contexts/CompanyContext'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { buildVoucherSeriesOptions } from '@/lib/bookkeeping/voucher-series-resolver'
+import { isHeldByBank } from '@/lib/cash-accounts/held-by-bank'
 import { primaryIneligibleReason } from '@/lib/cash-accounts/primary'
 import type { CashAccount, CompanySettings } from '@/types'
 
@@ -60,7 +61,7 @@ export function VoucherSeriesPerCashAccountForm({ settings }: Props) {
   // one back on.
   const { cashAccounts: allCashAccounts } = useCashAccounts()
   const disabledAccounts = useMemo(
-    () => allCashAccounts.filter((a) => !a.enabled && a.bank_connection_id === null),
+    () => allCashAccounts.filter((a) => !a.enabled && !isHeldByBank(a)),
     [allCashAccounts],
   )
   const [savingId, setSavingId] = useState<string | null>(null)
@@ -119,7 +120,7 @@ export function VoucherSeriesPerCashAccountForm({ settings }: Props) {
   /**
    * PATCH enabled on/off. Only offered for accounts no bank connection holds
    * (a connection-held one is the AccountPicker's, and the server answers 409
-   * for it; same bank_connection_id rule on both sides): the seed migration plants
+   * for it; the same rule on both sides, isHeldByBank): the seed migration plants
    * a manual 1930 row on every new company so reconciliation works before any
    * bank is connected, and a company that never connects one, or books its
    * real account on a different ledger slot, needs a way to turn it off.
@@ -208,7 +209,7 @@ export function VoucherSeriesPerCashAccountForm({ settings }: Props) {
             // Mirrors setEnabled()'s own rule: a connection-held account's
             // enabled state belongs to the AccountPicker, and the primary
             // account is never turned off.
-            const canDisable = canManageAccounts && account.bank_connection_id === null && !account.is_primary
+            const canDisable = canManageAccounts && !isHeldByBank(account) && !account.is_primary
             // Same predicate the server applies (makePrimary), so the button
             // is never offered on an account the server would refuse.
             const canMakePrimary =

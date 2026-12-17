@@ -281,6 +281,7 @@ describe('PATCH /api/cash-accounts/[id] (verifikationsserie per bankkonto)', () 
       'answers 409 for an account a bank connection holds (enabled: %s), without writing',
       async (enabled) => {
         enqueue({ data: { id: CA_1, is_primary: false, bank_connection_id: 'conn-1' } })
+        enqueue({ data: [{ id: 'conn-1', status: 'expired' }] })
         const response = await PATCH(patchReq({ enabled }), createMockRouteParams({ id: CA_1 }))
         const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
         expect(status).toBe(409)
@@ -288,6 +289,29 @@ describe('PATCH /api/cash-accounts/[id] (verifikationsserie per bankkonto)', () 
         expect(findCalls('cash_accounts', 'update')).toHaveLength(0)
       },
     )
+
+    // A revoked connection can still be on the account (isHeldByBank says how).
+    // Archiving such an account promised a way back under Inställningar, and
+    // there was none: the list left it out and this answered 409.
+    it('turns an account back on when the connection left on it is revoked', async () => {
+      enqueue({ data: { id: CA_1, is_primary: false, bank_connection_id: 'conn-1' } })
+      enqueue({ data: [{ id: 'conn-1', status: 'revoked' }] })
+      enqueue({ data: { id: CA_1, enabled: true, source: 'enable_banking' } })
+      const response = await PATCH(patchReq({ enabled: true }), createMockRouteParams({ id: CA_1 }))
+      const { status, body } = await parseJsonResponse<{ data: { enabled: boolean } }>(response)
+      expect(status).toBe(200)
+      expect(body.data.enabled).toBe(true)
+      // Only while it is still that connection's: a new one may have claimed it.
+      expect(findCalls('cash_accounts', 'eq')).toContainEqual(['bank_connection_id', 'conn-1'])
+    })
+
+    it('writes nothing when the state of the connection cannot be read', async () => {
+      enqueue({ data: { id: CA_1, is_primary: false, bank_connection_id: 'conn-1' } })
+      enqueue({ error: { message: 'statement timeout' } })
+      const response = await PATCH(patchReq({ enabled: true }), createMockRouteParams({ id: CA_1 }))
+      expect(response.status).toBe(500)
+      expect(findCalls('cash_accounts', 'update')).toHaveLength(0)
+    })
 
     // The rules are setEnabled()'s UPDATE predicate, not only the read above
     // it: a row that changes between the read and the write (a bank connection
