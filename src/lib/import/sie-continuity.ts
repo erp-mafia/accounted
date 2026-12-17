@@ -110,6 +110,12 @@ export function filePreviousClosingByAccount(
   return fileOpeningBalanceByAccount(previous.map((balance) => ({ ...balance, yearIndex: 0 })), mappings)
 }
 
+/** A file's effective #IB rows and its #UB rows. */
+interface OpeningAndClosing {
+  opening: readonly { account: string; amount: number; yearIndex?: number }[]
+  closing: readonly { account: string; amount: number; yearIndex: number }[]
+}
+
 /**
  * Which side of an opening-balance difference is off (crm#1099). True when
  * the books differ from the file's #IB and open on the file's own #UB -1 on
@@ -135,16 +141,45 @@ export function filePreviousClosingByAccount(
  */
 export function booksMatchFilePreviousYear(
   differences: readonly OpeningBalanceDifference[],
-  file: {
-    opening: readonly { account: string; amount: number; yearIndex?: number }[]
-    closing: readonly { account: string; amount: number; yearIndex: number }[]
-  },
+  file: OpeningAndClosing,
   mappings: AccountMapping[],
 ): boolean {
   if (differences.every((row) => isBASEquityGroupAccount(row.account))) return false
+  return opensOnPreviousClosing(differences, file.opening, filePreviousClosingByAccount(file.closing, mappings), mappings)
+}
+
+/**
+ * booksMatchFilePreviousYear for an append (sie-append.ts), where the answer
+ * decides whether vouchers are added: the year before may still be open, its
+ * result not booked yet. The books then carry that result on the form's
+ * result-closing account (`resultAccount`) and the file's #UB -1 does not, so
+ * it is added there: what the #UB -1 rows lack to balance. Every account
+ * counts, equity too: a cost the owner paid is booked on an equity account and
+ * a result account only, so it shows nowhere else.
+ */
+export function booksMatchFilePreviousYearWithResult(
+  differences: readonly OpeningBalanceDifference[],
+  file: OpeningAndClosing,
+  mappings: AccountMapping[],
+  resultAccount: string,
+): boolean {
   const previousClosing = filePreviousClosingByAccount(file.closing, mappings)
   if (!previousClosing) return false
-  const opening = fileOpeningBalanceByAccount(file.opening, mappings)
+  let sum = 0
+  for (const [account, amount] of previousClosing) if (isBalanceSheetAccount(account)) sum = roundOre(sum + amount)
+  previousClosing.set(resultAccount, roundOre((previousClosing.get(resultAccount) ?? 0) - sum))
+  return opensOnPreviousClosing(differences, file.opening, previousClosing, mappings)
+}
+
+/** Whether the books open on `previousClosing` on every balance-sheet account. */
+function opensOnPreviousClosing(
+  differences: readonly OpeningBalanceDifference[],
+  fileOpening: OpeningAndClosing['opening'],
+  previousClosing: ReadonlyMap<string, number> | null,
+  mappings: AccountMapping[],
+): boolean {
+  if (!previousClosing) return false
+  const opening = fileOpeningBalanceByAccount(fileOpening, mappings)
   // compareOpeningBalances lists only the accounts where the books differ from
   // the file's #IB: everywhere else the books open on that #IB.
   const books = new Map(differences.map((row) => [row.account, row.books]))
@@ -160,7 +195,7 @@ export function booksMatchFilePreviousYear(
  * What each cause booksMatchFilePreviousYear cannot tell apart means for the
  * books. It names no year to book a change in: that is the customer's call.
  */
-const FILE_OPENING_OFF_CAUSES =
+export const FILE_OPENING_OFF_CAUSES =
   'Om föregående år ändrades efter att det gamla programmet skapade årets ingående balans är det bokföringens ' +
   'ingående balans som stämmer. Om den ingående balansen ändrades för hand i det gamla programmet finns den ' +
   'ändringen inte i bokföringen; ska den med behöver den bokföras som en verifikation.'
