@@ -33,6 +33,7 @@ describe('dropped-read-error guard', () => {
     ['error renamed to be ignored', `const { data, error: _error } = await ${READ}`],
     ['the answer read off the await', `const rows = (await ${READ}).data ?? []`],
     ['an answer taken in then', `const p = ${READ}.then(({ data }) => data ?? [])`],
+    ['a quoted key', `const { 'data': rows } = await ${READ}`],
     ['a choice between two reads', `const { data } = await (a ? ${READ} : ${READ}.limit(1)).order('id')`],
     ['a choice with a read in one branch', `const { data } = a ? { data: null } : await ${READ}`],
     ['a choice made inside the await', `const { data } = await (a ? ${READ} : Promise.resolve({ data: null }))`],
@@ -45,6 +46,10 @@ describe('dropped-read-error guard', () => {
   it('flags a query kept in a variable, declared in the same or an outer block', () => {
     expect(flagged(`let query = ${READ}\nif (a) query = query.eq('a', a)\nconst { data } = await query`)).toEqual([3])
     expect(flagged(`const base = ${READ}\nif (a) {\nconst { data } = await base.limit(1)\n}`)).toEqual([3])
+  })
+
+  it('flags a then in a file without an await, however it is spaced', () => {
+    expect(findDroppedReadErrorsInSource('x.ts', `export const p = ${READ}\n  .then (({ data }) => data)`)).toHaveLength(1)
   })
 
   it('flags the elements of a Promise.all that let error go, up to a spread', () => {
@@ -73,6 +78,10 @@ describe('dropped-read-error guard', () => {
     ['a fetch body', `const { data } = await res.json()`],
     ['a parameter of the same name as a query', `const query = ${READ}\nconst g = async (query: Q) => { const { data } = await query }`],
     ['a choice that keeps the error', `const { data, error } = a ? { data: null, error: null } : await ${READ}`],
+    ['a destructured value of the same name', `const query = ${READ}\n{\nconst { query } = other\nconst { data } = await query\n}`],
+    ['a destructured parameter of the same name', `const query = ${READ}\nconst g = async ({ query }: Q) => { const { data } = await query }`],
+    ['a loop variable of the same name', `const query = ${READ}\nfor (const query of others) { const { data } = await query }`],
+    ['error taken under a quoted key', `const { data, 'error': readError } = await ${READ}`],
     ['only the status', `const { status } = await ${READ}`],
   ])('leaves alone %s', (_name, body) => {
     expect(flagged(body)).toEqual([])

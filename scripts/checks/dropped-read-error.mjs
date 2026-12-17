@@ -88,16 +88,30 @@ function unwrap(expr) {
   return expr
 }
 
-/** What `name` was declared as in the nearest enclosing block, or null when that is not a plain variable. */
+/** Whether a declared name, plain or destructured, binds `name`. */
+function binds(bound, name) {
+  if (ts.isIdentifier(bound)) return bound.text === name
+  return bound.elements.some((element) => ts.isBindingElement(element) && binds(element.name, name))
+}
+
+/**
+ * What `name` was declared as, from its nearest declaration. Null when that
+ * one says nothing about a query (a parameter, a destructured value, a loop or
+ * catch variable): an outer query of the same name is not the one awaited.
+ */
 function initializerOf(name, from) {
   for (let node = from.parent; node; node = node.parent) {
-    if (ts.isFunctionLike(node) && node.parameters.some((p) => p.name.getText() === name)) return null
-    if (!ts.isBlock(node) && !ts.isSourceFile(node) && !ts.isCaseOrDefaultClause(node)) continue
-    for (const statement of node.statements) {
-      if (!ts.isVariableStatement(statement)) continue
-      for (const declaration of statement.declarationList.declarations) {
-        if (ts.isIdentifier(declaration.name) && declaration.name.text === name) return declaration.initializer ?? null
-      }
+    if (ts.isFunctionLike(node) && node.parameters.some((p) => binds(p.name, name))) return null
+    if (ts.isCatchClause(node) && node.variableDeclaration && binds(node.variableDeclaration.name, name)) return null
+    const lists = []
+    if (ts.isForStatement(node) || ts.isForOfStatement(node) || ts.isForInStatement(node)) {
+      if (node.initializer && ts.isVariableDeclarationList(node.initializer)) lists.push(node.initializer)
+    } else if (ts.isBlock(node) || ts.isSourceFile(node) || ts.isCaseOrDefaultClause(node)) {
+      for (const statement of node.statements) if (ts.isVariableStatement(statement)) lists.push(statement.declarationList)
+    }
+    for (const { declarations } of lists) {
+      const declaration = declarations.find((d) => binds(d.name, name))
+      if (declaration) return ts.isIdentifier(declaration.name) ? (declaration.initializer ?? null) : null
     }
   }
   return null
@@ -155,7 +169,9 @@ function dropsError(pattern) {
   let takesAnswer = false
   for (const element of pattern.elements) {
     if (element.dotDotDotToken) return false
-    const key = (element.propertyName ?? element.name).getText()
+    const named = element.propertyName ?? element.name
+    // `{ 'error': readError }` takes it as `{ error: readError }` does.
+    const key = ts.isIdentifier(named) || ts.isStringLiteral(named) ? named.text : null
     if (key === 'data' || key === 'count') takesAnswer = true
     if (key === 'error' && !(ts.isIdentifier(element.name) && element.name.text.startsWith('_'))) return false
   }
@@ -164,7 +180,7 @@ function dropsError(pattern) {
 
 /** [{ line }] for every dropped read error in one source text. */
 export function findDroppedReadErrorsInSource(fileName, src) {
-  if (!/\bawait\b|\.then\(/.test(src)) return []
+  if (!/\bawait\b|\bthen\b/.test(src)) return []
   const source = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, true, fileName.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
   const lines = src.split('\n')
   const lineAt = (pos) => source.getLineAndCharacterOfPosition(pos).line
