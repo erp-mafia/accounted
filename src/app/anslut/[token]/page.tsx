@@ -6,7 +6,7 @@ import { StandaloneMessage } from '@/components/standalone/StandalonePage'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { resolveClientLinkToken } from '@/lib/clients/connect-link/links'
 import { readSitting } from '@/lib/clients/connect-link/sitting'
-import { sittingCookieName } from '@/lib/clients/connect-link/tokens'
+import { bankIdCookieName, sittingCookieName } from '@/lib/clients/connect-link/tokens'
 import { buildClientLinkView } from '@/lib/clients/connect-link/view'
 import { createLogger } from '@/lib/logger'
 
@@ -47,5 +47,9 @@ export default async function AnslutPage({ params }: { params: Promise<{ token: 
     return null
   })
   if (!view) return <StandaloneMessage title={t('load_failed_title')} body={t('load_failed_body')} />
-  return <ClientLinkPage token={token} initial={view} />
+  // A BankID started in this browser and not finished yet: the page was
+  // reopened (a reload, the BankID app's return), so it waits for that one
+  // instead of offering a new start.
+  const identifyPending = !identity && jar.has(bankIdCookieName(link.id))
+  return <ClientLinkPage token={token} initial={view} identifyPending={identifyPending} />
 }

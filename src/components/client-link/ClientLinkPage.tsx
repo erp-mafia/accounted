@@ -65,6 +65,8 @@ function identifyHintKey(hint: string | null, method: BankIdMethod): string {
 type Identify =
   | { kind: 'idle'; failed: string | null }
   | { kind: 'running'; session: IdentifyStarted; hint: string | null }
+  /** A BankID started earlier in this browser, found when the page opened: polled, without a QR or a button to open the app. */
+  | { kind: 'resuming'; hint: string | null }
 
 /**
  * The client connect link (/anslut/<token>): a company's representative,
@@ -75,7 +77,7 @@ type Identify =
  * where things stand, so a step finished at Skatteverket or Kivra ticks by
  * itself.
  */
-export function ClientLinkPage({ token, initial }: { token: string; initial: ClientLinkView }) {
+export function ClientLinkPage({ token, initial, identifyPending = false }: { token: string; initial: ClientLinkView; identifyPending?: boolean }) {
   const t = useTranslations('anslut')
   const tSigning = useTranslations('signing_page')
   const locale = useLocale() as ErrorLocale
@@ -135,7 +137,7 @@ export function ClientLinkPage({ token, initial }: { token: string; initial: Cli
       {view.finished ? (
         <Done view={view} />
       ) : !view.person ? (
-        <Start view={view} client={client} minutes={minutes} onIdentified={setView} refused={refused} />
+        <Start view={view} client={client} minutes={minutes} identifyPending={identifyPending} onIdentified={setView} refused={refused} />
       ) : asksKyc ? (
         <Question view={view} client={client} onAnswered={setView} refused={refused} />
       ) : (
@@ -153,12 +155,14 @@ function Start({
   view,
   client,
   minutes,
+  identifyPending,
   onIdentified,
   refused,
 }: {
   view: ClientLinkView
   client: ClientLinkClient
   minutes: number
+  identifyPending: boolean
   onIdentified: (view: ClientLinkView) => void
   refused: (error: unknown) => string | null
 }) {
@@ -166,7 +170,7 @@ function Start({
   const mobile = useSyncExternalStore(noSubscription, () => detectBankIdDevice().mobile, () => false)
   const [methodChoice, setMethodChoice] = useState<BankIdMethod | null>(null)
   const method: BankIdMethod = methodChoice ?? (mobile ? 'same_device' : 'qr')
-  const [identify, setIdentify] = useState<Identify>({ kind: 'idle', failed: null })
+  const [identify, setIdentify] = useState<Identify>(identifyPending ? { kind: 'resuming', hint: null } : { kind: 'idle', failed: null })
   const [busy, setBusy] = useState(false)
   const steps = connectionSteps(view)
 
@@ -184,12 +188,14 @@ function Start({
   }
 
   useBankIdPoll(
-    identify.kind === 'running',
+    identify.kind === 'running' || identify.kind === 'resuming',
     (signal) => client.pollIdentify(signal),
     (answer) => {
       if (answer.status === 'pending') {
         setIdentify((current) =>
-          current.kind !== 'running'
+          current.kind === 'resuming'
+            ? { kind: 'resuming', hint: answer.hintCode }
+            : current.kind !== 'running'
             ? current
             : {
                 kind: 'running',
@@ -210,7 +216,11 @@ function Start({
           .catch((error) => setIdentify({ kind: 'idle', failed: refused(error) }))
         return false
       }
-      setIdentify({ kind: 'idle', failed: t(answer.status === 'failed' && answer.hintCode === 'userCancel' ? 'identify_cancelled' : 'identify_failed') })
+      // A BankID that is simply gone (expired, or ended in another tab) leaves the start as it was, without a complaint.
+      setIdentify({
+        kind: 'idle',
+        failed: answer.status === 'gone' ? null : t(answer.status === 'failed' && answer.hintCode === 'userCancel' ? 'identify_cancelled' : 'identify_failed'),
+      })
       return false
     },
     (error, misses) => {
@@ -219,6 +229,23 @@ function Start({
       return false
     },
   )
+
+  if (identify.kind === 'resuming') {
+    return (
+      <div className="mt-5 flex flex-col items-center gap-4 text-center">
+        <div className="flex items-center gap-2">
+          <BankIdMark />
+          <h1 className="text-xl text-strong">{t('identify_waiting_title')}</h1>
+        </div>
+        <p className="text-[13px]" role="status" aria-live="polite">
+          {t(identify.hint === 'userSign' ? 'hint_user_identify' : 'identify_waiting_body')}
+        </p>
+        <Button variant="outline" onClick={() => setIdentify({ kind: 'idle', failed: null })}>
+          {t('identify_start_over')}
+        </Button>
+      </div>
+    )
+  }
 
   if (identify.kind === 'running') {
     const scanned = identify.hint === 'userSign' || identify.hint === 'started'
