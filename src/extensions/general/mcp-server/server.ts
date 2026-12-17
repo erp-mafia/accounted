@@ -3847,6 +3847,17 @@ function skattekontoLedgerCoverRefusal(
 ): Error {
   const lead = rowCount > 1 ? `Alla ${rowCount} rader ser redan ut att vara bokförda. ` : ''
   const target = cover.entries[0]?.journal_entry_id
+  if (cover.kind === 'planned_link' && cover.entry_count > 1) {
+    // Several verifikat of the same amount fit: name them all and no link.
+    const candidates = cover.entries
+      .map((e) => `${e.voucher_number ? formatVoucher(e) : 'no number'} ${e.entry_date} (${e.journal_entry_id})`)
+      .join(', ')
+    return codedRefusal('SKATTEKONTO_BOOK_LEDGER_COVER_EXISTS', `${lead}${ledgerCoverMessage(cover)}`, {
+      description: `Do not book. These unlinked verifikat each equal the sum of the rows ${(cover.event_ids ?? rowIds).slice(0, 50).join(', ')}, and only one of them books those events: ${candidates}. The amounts cannot tell which, so nothing is proposed. Ask the user which verifikat books this event (usually the one whose declaration period is the event's), then link the rows to it as one pair with gnubok_reconcile_match, dry_run first. ${SKATTEKONTO_TWIN_TAIL}`,
+      tool: 'gnubok_list_reconciliation_items',
+      args: { account_key: 'skattekonto', bucket: 'unmatched_ledger' },
+    })
+  }
   if (cover.kind === 'planned_link' && target) {
     // The ledger plan names the one verifikat and every row it holds: the
     // exact link, no remainder, is the args.
@@ -3861,7 +3872,7 @@ function skattekontoLedgerCoverRefusal(
   }
   return codedRefusal('SKATTEKONTO_BOOK_LEDGER_COVER_EXISTS', `${lead}${ledgerCoverMessage(cover)}`, {
     description:
-      `Do not book. Rows that one verifikat holds exactly are already proposed (bucket proposed, a group named in external_ids): gnubok_reconcile_match with use_proposals: true links them all, dry_run first. Link the other open rows up to ${cover.through_date} to the unlinked verifikat on ${cover.account_number} that already hold them (gnubok_list_reconciliation_items, account_key "skattekonto": rows with covered_by_ledger in unmatched_external, the verifikat in unmatched_ledger): gnubok_reconcile_match with pairs of at most 50 rows per verifikat, and allow_remainder: true on a pair whose rows do not sum to the verifikat (a summarised verifikat: the rest stays on it as its remainder). With several verifikat ask the user which rows belong to which. ${SKATTEKONTO_TWIN_TAIL}`,
+      `Do not book. Rows that only one verifikat can hold exactly are already proposed (bucket proposed, a group named in external_ids): gnubok_reconcile_match with use_proposals: true links them all, dry_run first. Link the other open rows up to ${cover.through_date} to the unlinked verifikat on ${cover.account_number} that already hold them (gnubok_list_reconciliation_items, account_key "skattekonto": rows with covered_by_ledger in unmatched_external, the verifikat in unmatched_ledger): gnubok_reconcile_match with pairs of at most 50 rows per verifikat, and allow_remainder: true on a pair whose rows do not sum to the verifikat (a summarised verifikat: the rest stays on it as its remainder). With several verifikat ask the user which rows belong to which. ${SKATTEKONTO_TWIN_TAIL}`,
     tool: 'gnubok_reconcile_match',
     args: {
       account_key: 'skattekonto',
@@ -3918,7 +3929,7 @@ function skattekontoCoverNote(cover: SkattekontoLedgerCoverInfo): string {
     .join(', ')
   const held =
     cover.kind === 'planned_link'
-      ? `unlinked verifikat ${refs} on ${cover.account_number} already holds this row exactly, with ${cover.event_count - 1} other open row(s)`
+      ? `unlinked verifikat ${refs} on ${cover.account_number} ${cover.entry_count > 1 ? 'each equal this row exactly (one of them books it)' : 'already holds this row exactly'}, with ${cover.event_count - 1} other open row(s)`
       : `unlinked verifikat on ${cover.account_number} (${refs}) already hold the open rows up to ${cover.through_date}`
   return `DUPLICATE_OVERRIDE: ${held}. Approving books them a second time; approve only if the events really are missing from the ledger, otherwise reject and link the rows instead.`
 }
