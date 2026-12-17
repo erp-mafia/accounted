@@ -60,6 +60,7 @@ import {
   isMailCopyLink,
   leftToPush,
   mailCopiesOrigin,
+  GMAIL_WATCH_LIFETIME_MS,
 } from '../mail-reader'
 
 const NOW = Date.parse('2026-12-16T12:00:00Z')
@@ -924,6 +925,16 @@ describe('push and its fallback', () => {
     expect(leftToPush({ ...base, lastPushAt: iso(NOW - 7 * HOUR) }, FALLBACK, NOW)).toBe(false)
     expect(leftToPush({ ...base, pushPendingAt: iso(NOW) }, FALLBACK, NOW)).toBe(false)
     expect(leftToPush({ ...base, lastReadAt: iso(NOW - 2 * HOUR) }, FALLBACK, NOW)).toBe(false)
+  })
+
+  it('leftToPush does not take the watch announcing its own start as proof that pushes arrive', () => {
+    // Gmail announces a new watch at once: a push a second after the watch began proves nothing.
+    const startedAt = NOW - 30 * 60_000
+    const watchExpiresAt = iso(startedAt + GMAIL_WATCH_LIFETIME_MS)
+    const onlyItsStart = { watchExpiresAt, lastPushAt: iso(startedAt + 1_000), pushPendingAt: null, lastReadAt: iso(NOW - 60_000) }
+    expect(leftToPush(onlyItsStart, FALLBACK, NOW)).toBe(false)
+    const realMail = { ...onlyItsStart, lastPushAt: iso(startedAt + 2 * 60_000) }
+    expect(leftToPush(realMail, FALLBACK, NOW)).toBe(true)
   })
 
   it('with push off reads every mailbox every run, watch or not', async () => {
