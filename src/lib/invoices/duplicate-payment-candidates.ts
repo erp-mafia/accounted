@@ -9,18 +9,25 @@ import {
   normalizeOcrReference,
   textWords,
 } from './duplicate-payment-guard'
-import { MIN_REFERENCE_KEY_DIGITS, distinctiveReferenceKeys } from './ocr-keys'
+import { MIN_REFERENCE_KEY_DIGITS, distinctiveReferenceKeys, invoiceReferenceKeys } from './ocr-keys'
 import {
   invoiceAmountSek,
   magnitudesWithinTolerance,
   normalizeCurrencyCode,
   planAmountSweeps,
+  type AmountSweep,
   type ComparableAmount,
 } from './duplicate-guard-currency'
+import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
+import { IMPORTED_ENTRIES, previousSystemOnly } from '@/lib/bookkeeping/imported-entries'
+import { clearingLedger } from '@/lib/bookkeeping/invoice-clearing'
+import { excludeCreditNotes } from '@/lib/bookkeeping/credit-note-state'
+import { descriptionMentionsReference } from '@/lib/invariants/reference-number'
 import { resolveTransactionAmountSek } from '@/lib/transactions/booking-duplicate-detection'
 import { findExactCoveringSet } from '@/lib/reconciliation/covering-set'
 import { roundOre } from '@/lib/money'
-import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { ID_READ_CHUNK, readInSlices } from '@/lib/supabase/read-in-slices'
+import { chunk } from '@/lib/utils'
 import { createLogger } from '@/lib/logger'
 import { filterOwedInvoices } from '@/lib/invoices/overdue'
 
@@ -97,6 +104,13 @@ const AGGREGATE_MAX_OPEN_INVOICES = 200
 
 interface CustomerInvoice {
   invoice_number: string | null
+  /**
+   * `invoices.invoice_date`: a payment in the previous system's books with
+   * another invoice of the counterparty between it and this one is none of
+   * this one's (paidBeforeLastInvoice). Null skips that reading. Required like
+   * `currency`, so a caller that forgets it does not compile.
+   */
+  invoice_date: string | null
   customer_name: string | null | undefined
   /**
    * `invoices.currency`; null means SEK (the column default). REQUIRED rather
@@ -120,6 +134,8 @@ interface CustomerInvoice {
  */
 interface SupplierInvoiceForGuard {
   supplier_invoice_number: string | null
+  /** `supplier_invoices.invoice_date`, as on CustomerInvoice. */
+  invoice_date: string | null
   /** The OCR / payment reference printed on the supplier's invoice, if captured. */
   payment_reference?: string | null
   supplier_name: string | null | undefined
@@ -201,6 +217,8 @@ export async function findDuplicatePaymentCandidatesForInvoice(
     direction: 'inbound',
     needle,
     counterpartyName: invoice.customer_name,
+    invoiceDate: invoice.invoice_date,
+    invoiceReferences: [invoice.invoice_number],
     reference: {
       amount: paymentAmount,
       currency: paymentCurrency,
@@ -273,6 +291,8 @@ export async function findDuplicatePaymentCandidatesForSupplierInvoice(
     direction: 'outbound',
     needle,
     counterpartyName: invoice.supplier_name,
+    invoiceDate: invoice.invoice_date,
+    invoiceReferences: [invoice.supplier_invoice_number, invoice.payment_reference],
     reference: {
       amount: paymentAmount,
       currency: paymentCurrency,
@@ -325,12 +345,15 @@ async function sweepByCounterparty(
     needle: string
     /** The name the needle was taken from: the counterparty of the invoice being paid. */
     counterpartyName: string | null | undefined
+    /** The date of the invoice being paid, and the references printed on it. */
+    invoiceDate: string | null
+    invoiceReferences: Array<string | null | undefined>
     reference: ComparableAmount
     paymentDate: string
     logContext: Record<string, unknown>
   },
 ): Promise<Row[]> {
-  const { companyId, direction, needle, counterpartyName, reference, paymentDate, logContext } = args
+  const { companyId, direction, needle, counterpartyName, invoiceDate, invoiceReferences, reference, paymentDate, logContext } = args
   if (!COUNTERPARTY_NEEDLE_SHAPE.test(needle)) {
     log.warn('duplicate-payment guard skipped', { reason: 'unsafe_needle', ...logContext })
     return []
@@ -391,11 +414,275 @@ async function sweepByCounterparty(
   const inBand = Array.from(merged.values()).filter((row) =>
     magnitudesWithinTolerance(reference, rowAmount(row), DUPLICATE_AMOUNT_TOLERANCE_PCT),
   )
-  const paidCounterparties = await recordedPaymentCounterparties(supabase, companyId, inBand, logContext)
-  return inBand
-    .filter((row) => !isAnotherInvoicesMoney(row, paidCounterparties, counterpartyName))
+  const payments = await recordedPayments(supabase, companyId, inBand, logContext)
+  const unclaimed = inBand.filter((row) => !isAnotherInvoicesMoney(row, payments.counterparties, counterpartyName))
+  // A row that a recorded payment holds is judged by that payment
+  // (isAnotherInvoicesMoney). Only a verifikat known to have none is asked.
+  const unrecorded = payments.read
+    ? unclaimed.filter((row) => row.journal_entry_id && !payments.vouchers.has(row.journal_entry_id))
+    : []
+  const earlierInvoices = await paidBeforeLastInvoice(supabase, unrecorded, {
+    companyId,
+    direction,
+    counterpartyName,
+    invoiceDate,
+    invoiceReferences,
+    amount: reference.amount,
+    sameSize: sweeps[0],
+    logContext,
+  })
+  return unclaimed
+    .filter((row) => !earlierInvoices.has(row.id))
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
     .slice(0, MAX_CANDIDATES)
+}
+
+/**
+ * The booked rows (their ids) that are an earlier payment in the previous
+ * system's books, with another invoice between it and this one: dated before
+ * the invoice date, on an imported verifikat that does nothing but clear
+ * leverantörsskulder (kundfordringar on the customer side), and followed by an
+ * earlier invoice of the same counterparty and size that is registered here.
+ *
+ * WHY. A payment that came in by SIE has no payment row here, so it says
+ * nothing to isAnotherInvoicesMoney, and a monthly invoice was held as already
+ * paid by the same counterparty's payment one or two months back, with a
+ * storno of that payment as the remedy.
+ *
+ * WHY AN INVOICE BETWEEN. The verifikat does not say whether the money paid a
+ * debt in the previous system or was a prepayment, and its books look the same
+ * either way. Money goes to the oldest invoice first: a prepayment belongs to
+ * the first invoice after it, so one payment is spoken for by one invoice
+ * between it and this one, and by no invoice that fits it worse than this one
+ * does. With none between, this invoice is the first one, and the warning stays.
+ *
+ * WHY IMPORTED ONLY. A row booked here on 2440 or 1510 with no payment row is
+ * what the guard exists for: the invoice came later than the money, and
+ * "Markera som betald" would book the bank account a second time. The proposal
+ * for such a row books it that way (invoicePaymentProposal). The books a
+ * mailed SIE file adds to are kept here, so its verifikat are not asked either.
+ *
+ * WHY NOTHING ELSE ON IT. Money booked straight to a cost or a sale before the
+ * invoice date can be this very purchase, paid before its invoice came. Several
+ * rows can share a verifikat, so one that books both kinds, or that cleared
+ * less than the rows asked about together, says nothing about which was which.
+ *
+ * A row stays a candidate whatever its date when its own text or its
+ * verifikat's names this invoice. A read that fails drops nothing, as in
+ * recordedPayments.
+ */
+async function paidBeforeLastInvoice(
+  supabase: SupabaseClient,
+  rows: Row[],
+  args: {
+    companyId: string
+    direction: 'inbound' | 'outbound'
+    counterpartyName: string | null | undefined
+    invoiceDate: string | null
+    invoiceReferences: Array<string | null | undefined>
+    /** What is being paid, and the band around it the sweep read rows in, in the invoice's currency. */
+    amount: number
+    sameSize: AmountSweep
+    logContext: Record<string, unknown>
+  },
+): Promise<Set<string>> {
+  const { companyId, direction, counterpartyName, invoiceDate, invoiceReferences, amount, sameSize, logContext } = args
+  if (!invoiceDate) return new Set()
+  const earlier = rows.filter(
+    (row) =>
+      row.date < invoiceDate &&
+      !namesInvoice([row.reference, row.description, row.merchant_name], invoiceReferences),
+  )
+  if (earlier.length === 0) return new Set()
+
+  try {
+    const cleared = await clearedInPreviousBooks(supabase, {
+      companyId,
+      ledger: direction === 'outbound' ? 'payables' : 'receivables',
+      voucherIds: Array.from(new Set(earlier.map((row) => row.journal_entry_id as string))),
+    })
+    // The ledger is always in kronor; a row with no kronor value is never cleared.
+    const rowsTotal = new Map<string, number>()
+    for (const row of rows) {
+      const { sek } = rowAmount(row)
+      const voucherId = row.journal_entry_id as string
+      rowsTotal.set(voucherId, roundOre((rowsTotal.get(voucherId) ?? 0) + (sek === null ? Infinity : Math.abs(sek))))
+    }
+    const payments = earlier
+      .filter((row) => {
+        const voucherId = row.journal_entry_id as string
+        const voucher = cleared.get(voucherId)
+        return (
+          !!voucher &&
+          voucher.amount >= (rowsTotal.get(voucherId) ?? Infinity) &&
+          !namesInvoice(voucher.texts, invoiceReferences)
+        )
+      })
+      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+    if (payments.length === 0) return new Set()
+
+    const between = await invoicesBetween(supabase, {
+      companyId,
+      direction,
+      counterpartyName,
+      from: payments[0].date,
+      before: invoiceDate,
+      sameSize,
+    })
+    // A row in another currency than the invoices is compared through this one's amount.
+    const fitsAsWell = (total: number, row: Row) => {
+      const paid = rowAmount(row)
+      if (paid.currency !== sameSize.currency) return total === amount
+      const off = (asked: number) => roundOre(Math.abs(asked - Math.abs(paid.amount)))
+      return off(total) <= off(amount)
+    }
+    // Oldest payment, oldest invoice: each invoice speaks for one payment.
+    const spokenFor = new Set<string>()
+    for (const row of payments) {
+      const next = between.findIndex((invoice) => invoice.date >= row.date && fitsAsWell(invoice.total, row))
+      if (next === -1) continue
+      between.splice(next, 1)
+      spokenFor.add(row.id)
+    }
+    return spokenFor
+  } catch (err) {
+    log.warn('duplicate-payment guard: earlier payments not read, booked rows kept as candidates', {
+      message: err instanceof Error ? err.message : String(err),
+      ...logContext,
+    })
+    return new Set()
+  }
+}
+
+/**
+ * Of these verifikat, the ones in the previous system's books whose every
+ * paying line clears `ledger`: what they cleared, in kronor, and every text
+ * on them. Throws on a failed read.
+ */
+async function clearedInPreviousBooks(
+  supabase: SupabaseClient,
+  args: { companyId: string; ledger: 'payables' | 'receivables'; voucherIds: string[] },
+): Promise<Map<string, { amount: number; texts: Array<string | null> }>> {
+  const { companyId, ledger, voucherIds } = args
+  const vouchers = new Map<string, { cleared: number; total: number; texts: Array<string | null> }>()
+  for (const ids of chunk(voucherIds, ID_READ_CHUNK)) {
+    const lines = await fetchEntryLines<{
+      journal_entry_id: string
+      account_number: string
+      debit_amount: number | string | null
+      credit_amount: number | string | null
+      line_description: string | null
+      entry: { description: string | null }
+    }>({
+      supabase,
+      entryTable: IMPORTED_ENTRIES,
+      entryColumns: 'description',
+      lineColumns: 'account_number, debit_amount, credit_amount, line_description',
+      filterEntries: (query: EntryLinesQuery) =>
+        previousSystemOnly(query).eq('company_id', companyId).eq('status', 'posted').in('id', ids),
+      attachEntriesAs: 'entry',
+    })
+    for (const line of lines) {
+      const voucher = vouchers.get(line.journal_entry_id) ?? { cleared: 0, total: 0, texts: [line.entry.description] }
+      const debit = Number(line.debit_amount ?? 0)
+      const credit = Number(line.credit_amount ?? 0)
+      const [paying, owing] = ledger === 'payables' ? [debit, credit] : [credit, debit]
+      voucher.total = roundOre(voucher.total + paying)
+      if (clearingLedger(line.account_number) === ledger) voucher.cleared = roundOre(voucher.cleared + paying - owing)
+      voucher.texts.push(line.line_description)
+      vouchers.set(line.journal_entry_id, voucher)
+    }
+  }
+  return new Map(
+    Array.from(vouchers)
+      .filter(([, voucher]) => voucher.cleared >= voucher.total)
+      .map(([id, voucher]) => [id, { amount: voucher.cleared, texts: voucher.texts }]),
+  )
+}
+
+/**
+ * The counterparty's invoices of the same size dated from `from` and before
+ * `before`, oldest first, that can have been waiting for an earlier payment. A
+ * credited or cancelled invoice asks for no money, one paid with private funds
+ * none of the company's, and one with a payment recorded on or before its own
+ * date already has its early payment. Throws on a failed read.
+ */
+async function invoicesBetween(
+  supabase: SupabaseClient,
+  args: {
+    companyId: string
+    direction: 'inbound' | 'outbound'
+    counterpartyName: string | null | undefined
+    from: string
+    before: string
+    sameSize: AmountSweep
+  },
+): Promise<Array<{ date: string; total: number }>> {
+  const { companyId, direction, counterpartyName, from, before, sameSize } = args
+  const invoices =
+    direction === 'outbound'
+      ? supabase
+          .from('supplier_invoices')
+          .select('invoice_date, total, counterparty:suppliers(name), payments:supplier_invoice_payments(payment_date)')
+          .eq('is_credit_note', false)
+          .eq('paid_with_private_funds', false)
+          .not('status', 'in', '(credited,reversed)')
+      : excludeCreditNotes(
+          supabase
+            .from('invoices')
+            .select('invoice_date, total, counterparty:customers(name), payments:invoice_payments(payment_date)')
+            .eq('document_type', 'invoice')
+            .not('status', 'in', '(draft,cancelled,credited)'),
+        )
+  const { data, error } = await invoices
+    .eq('company_id', companyId)
+    .eq('currency', sameSize.currency)
+    .gte('total', sameSize.low)
+    .lte('total', sameSize.high)
+    .gte('invoice_date', from)
+    .lt('invoice_date', before)
+    .order('invoice_date', { ascending: true })
+  if (error) throw new Error(`earlier invoices not read: ${error.message}`)
+  return (
+    (data ?? []) as Array<{
+      invoice_date: string
+      total: number | string
+      counterparty: EmbeddedOne<{ name: string | null }>
+      payments: Array<{ payment_date: string }> | null
+    }>
+  )
+    .filter(
+      (invoice) =>
+        !!counterpartyName &&
+        embeddedOne(invoice.counterparty)?.name === counterpartyName &&
+        !(invoice.payments ?? []).some((payment) => payment.payment_date <= invoice.invoice_date),
+    )
+    .map((invoice) => ({ date: invoice.invoice_date, total: Number(invoice.total) }))
+}
+
+/**
+ * Whether one of the texts carries a reference that names the invoice: as it
+ * is printed, or as the digits of any form a payer quotes (invoiceReferenceKeys),
+ * across separators and the zeros a bank pads with. Inside a text two digits are
+ * enough, one only as the whole of it: a false hit only keeps a warning, a miss
+ * hides one.
+ */
+function namesInvoice(
+  texts: Array<string | null | undefined>,
+  references: Array<string | null | undefined>,
+): boolean {
+  const keys = references.flatMap((reference) => [
+    reference,
+    ...invoiceReferenceKeys(reference).map(({ key }) => key.replace(/^0+/, '')),
+  ])
+  return texts.some((text) => {
+    // "2026/0042" read as the one number it is, "0000120400210" without its padding.
+    const joined = text?.replace(/(?<=\d)[-./:](?=\d)/g, ' ')
+    const unpadded = joined?.replace(/(?<!\d)0+(?=[1-9])/g, '')
+    return [text, joined, unpadded].some((form) =>
+      keys.some((key) => !!key && (key === form || descriptionMentionsReference(form, key))),
+    )
+  })
 }
 
 /**
@@ -467,6 +754,16 @@ function embeddedOne<T>(value: EmbeddedOne<T>): T | null {
   return value ?? null
 }
 
+/** The payment rows on the verifikat the swept rows are booked on. */
+interface RecordedPayments {
+  /** Per verifikat, the named counterparty of every invoice a payment row books on it. */
+  counterparties: Map<string, string[]>
+  /** Every verifikat a payment row books on, its counterparty named or not. */
+  vouchers: Set<string>
+  /** False when a reskontra could not be read: a verifikat not in `vouchers` then proves nothing. */
+  read: boolean
+}
+
 /**
  * Per verifikat these rows are booked on, the counterparty of every invoice
  * a payment row books on it: the customer behind an invoice_payments row, the
@@ -477,19 +774,22 @@ function embeddedOne<T>(value: EmbeddedOne<T>): T | null {
  * A read that fails adds nothing, so its rows stay candidates: a warning too
  * many is the safe side of an advisory guard, a duplicate hidden is not.
  */
-async function recordedPaymentCounterparties(
+async function recordedPayments(
   supabase: SupabaseClient,
   companyId: string,
   rows: Row[],
   logContext: Record<string, unknown>,
-): Promise<Map<string, string[]>> {
+): Promise<RecordedPayments> {
   const voucherIds = Array.from(
     new Set(rows.map((row) => row.journal_entry_id).filter((id): id is string => !!id)),
   )
   const byVoucher = new Map<string, string[]>()
-  if (voucherIds.length === 0) return byVoucher
+  const vouchers = new Set<string>()
+  if (voucherIds.length === 0) return { counterparties: byVoucher, vouchers, read: true }
   const add = (voucherId: string | null, name: string | null | undefined) => {
-    if (!voucherId || !name) return
+    if (!voucherId) return
+    vouchers.add(voucherId)
+    if (!name) return
     byVoucher.set(voucherId, [...(byVoucher.get(voucherId) ?? []), name])
   }
   const failed = (error: { message: string }) =>
@@ -528,7 +828,7 @@ async function recordedPaymentCounterparties(
   for (const payment of supplierPayments.data) {
     add(payment.journal_entry_id, embeddedOne(embeddedOne(payment.supplier_invoice)?.supplier)?.name)
   }
-  return byVoucher
+  return { counterparties: byVoucher, vouchers, read: !customerPayments.error && !supplierPayments.error }
 }
 
 /** Normalised OCR keys worth comparing: digits only, at least MIN_OCR_DIGITS, deduplicated. */

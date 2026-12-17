@@ -54,6 +54,7 @@ describe('duplicate-payment sweep: the query string on the wire', () => {
       companyId: '11111111-1111-4111-8111-111111111111',
       invoice: {
         supplier_invoice_number: '4471023987',
+        invoice_date: '2026-08-01',
         supplier_name: 'Hi3G Access AB',
         currency: 'SEK',
         total: 12500,
@@ -84,6 +85,7 @@ describe('duplicate-payment sweep: the query string on the wire', () => {
       companyId: '11111111-1111-4111-8111-111111111111',
       invoice: {
         invoice_number: '2026-0042',
+        invoice_date: '2026-08-01',
         customer_name: 'Hi3G Access AB',
         currency: 'EUR',
         total: 1000,
@@ -110,6 +112,7 @@ describe('duplicate-payment sweep: the query string on the wire', () => {
       companyId: '11111111-1111-4111-8111-111111111111',
       invoice: {
         supplier_invoice_number: null,
+        invoice_date: '2026-08-01',
         supplier_name: 'Acme,fake.eq.true 50%_Off (AB)',
         currency: 'SEK',
         total: 100,

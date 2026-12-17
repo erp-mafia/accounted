@@ -48,6 +48,7 @@ function input(over: Record<string, unknown> = {}) {
     invoice: {
       id: 'si-1',
       supplier_invoice_number: 'LF-7',
+      invoice_date: '2026-08-01',
       payment_reference: '123456789',
       supplier_name: 'Hi3G Access AB',
       currency: 'SEK',
@@ -132,6 +133,7 @@ describe('recordSupplierInvoiceDuplicateGuardBypass', () => {
         invoice: {
           id: 'si-2',
           supplier_invoice_number: 'LF-8',
+          invoice_date: '2026-08-01',
           payment_reference: null,
           supplier_name: 'Leverantör AB',
           currency: 'EUR',
@@ -146,6 +148,7 @@ describe('recordSupplierInvoiceDuplicateGuardBypass', () => {
       companyId: 'company-1',
       invoice: {
         supplier_invoice_number: 'LF-8',
+        invoice_date: '2026-08-01',
         payment_reference: null,
         supplier_name: 'Leverantör AB',
         currency: 'EUR',
@@ -238,6 +241,7 @@ describe('recordInvoiceDuplicateGuardBypass', () => {
       invoice: {
         id: 'inv-1',
         invoice_number: 'F-1',
+        invoice_date: '2026-08-01',
         customer_name: 'Kund AB',
         currency: 'SEK',
         total: 1250,
