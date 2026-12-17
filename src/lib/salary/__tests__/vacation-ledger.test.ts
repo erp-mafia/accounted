@@ -66,13 +66,14 @@ describe('syncVacationLedgerForEmployees', () => {
 
   const queueBase = (over: {
     basis?: string
+    basisError?: { code: string; message: string }
     booked?: Array<{ employee_id: string; vacation_days_taken: number; vacation_paid_days_per_day_off?: number | null; line_items?: Array<Record<string, unknown>>; salary_run: { period_year: number; period_month: number; status: string } }>
     openRows?: Array<Record<string, unknown>>
     opening?: Array<Record<string, unknown>>
     savedLegacy?: number
     employmentStart?: string
   }) => {
-    mock.enqueue({ data: { salary_vacation_year_basis: over.basis ?? 'calendar' } }) // company_settings
+    mock.enqueue(over.basisError ? { data: null, error: over.basisError } : { data: { salary_vacation_year_basis: over.basis ?? 'calendar' } }) // company_settings
     mock.enqueue({
       data: [
         {
@@ -110,6 +111,16 @@ describe('syncVacationLedgerForEmployees', () => {
     expect(row.taken_days).toBe(5)
     // Calendar basis: sammanfallande year, accrued stays 0.
     expect(row.accrued_days).toBe(0)
+  })
+
+  // Read as the calendar year, a company on the statutory semesterår got rows
+  // for a year it does not have.
+  it('writes no row when the vacation year basis could not be read', async () => {
+    queueBase({ basisError: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const result = await syncVacationLedgerForEmployees(supabase, COMPANY_ID, [EMPLOYEE_ID], '2026-07-13')
+    expect(result.ok).toBe(false)
+    expect(upserted).toBeNull()
   })
 
   it('counts a short week\'s days off as paid days at each payslip\'s factor (Semesterlagen 12 a §)', async () => {

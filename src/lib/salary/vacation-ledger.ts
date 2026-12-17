@@ -19,6 +19,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { dbError } from '@/lib/errors/db-error'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { runDeviationWindow } from './deviation-period'
 import {
@@ -91,11 +92,14 @@ export async function getVacationYearBasis(
   supabase: SupabaseClient,
   companyId: string,
 ): Promise<VacationYearBasis> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('company_settings')
     .select('salary_vacation_year_basis')
     .eq('company_id', companyId)
     .maybeSingle()
+  // Unread is not the calendar year: every figure of a company on the statutory
+  // semesterår would be counted over the wrong twelve months.
+  if (error) throw dbError(error, 'Vacation year basis read failed')
   return ((data as { salary_vacation_year_basis?: string } | null)?.salary_vacation_year_basis ===
   'statutory_apr_mar'
     ? 'statutory_apr_mar'
