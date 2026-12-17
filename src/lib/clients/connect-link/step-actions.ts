@@ -19,6 +19,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createSignatoryLink } from '@/lib/bank-feed/invites'
+import { withBankChosen } from '@/lib/bank-feed/signatory-link-url'
 import { activatePendingKivra, connectKivraReceive, loadCompanyIdentity } from '@/lib/digital-mailboxes/connect'
 import { getConnection } from '@/lib/digital-mailboxes/connections'
 import { getDigitalMailboxProviders } from '@/lib/digital-mailboxes/providers'
@@ -41,21 +42,28 @@ function asks(ctx: StepContext, step: ClientLinkRow['steps'][number]): boolean {
   return ctx.link.steps.includes(step)
 }
 
-/** The bank: a fresh signatory link for this sitting; the page sends the person through it. */
-export async function startBankStep(ctx: StepContext): Promise<StepOutcome<{ url: string }>> {
+/**
+ * The bank: a fresh signatory link for this sitting; the page sends the
+ * person through it. With the bank the person chose on the link (`bic`), the
+ * signatory link names it and carries the chosen-bank flag, so its flow opens
+ * at that bank's BankID; without one, the flow opens at the bank list.
+ */
+export async function startBankStep(ctx: StepContext, choice: { bic?: string | null } = {}): Promise<StepOutcome<{ url: string }>> {
   if (!asks(ctx, 'bank') || !(await senderIsCompanyAdmin(ctx.service, ctx.link))) return { ok: false, code: 'CLIENT_LINK_STEP_UNAVAILABLE' }
   const connections = await readCompanyConnections(ctx.service, ctx.link.company_id)
   if (connections.bank !== 'open') return { ok: false, code: 'CLIENT_LINK_STEP_UNAVAILABLE' }
+  const bic = choice.bic ?? null
   const created = await createSignatoryLink({
     companyId: ctx.link.company_id,
     createdBy: ctx.link.created_by,
+    bic,
     offerPayments: false,
     supabase: ctx.service,
   })
   if (!created.ok) return { ok: false, code: created.code }
   // createSignatoryLink has no dry run: it always answers the link it made.
   if (!('data' in created)) return { ok: false, code: 'CLIENT_LINK_STEP_UNAVAILABLE' }
-  return { ok: true, data: { url: created.data.url } }
+  return { ok: true, data: { url: bic ? withBankChosen(created.data.url) : created.data.url } }
 }
 
 /** Skatteverket: the deep link, or that the app is appointed already. */

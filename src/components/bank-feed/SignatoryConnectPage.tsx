@@ -18,6 +18,7 @@ import { HelpPopover } from '@/components/ui/help-popover'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { BankMark } from '@/components/banks/BankMark'
 import { BANK_CONNECT_SIGNATORY_TARGET } from '@/lib/bank-feed/return-url'
+import { bankChosenOnLink } from '@/lib/bank-feed/signatory-link-url'
 import { FlowHelp, FlowSteps, flowPosition, flowShowsBankMark, flowTitle } from './BankConnectSteps'
 import { closeOutcome, type FlowBank, type FlowReturn } from './connect-flow-reducer'
 import type { FlowMode } from './flow-steps'
@@ -27,7 +28,7 @@ import { createSignatoryBackend, recallSignatoryPersonalNumber } from './signato
 import { replacedAccountContext } from './connection-kind'
 import { useBankConnectController } from './use-bank-connect-controller'
 import { clientLinkReturnPath, forgetClientLinkReturn } from '@/components/client-link/return-to-link'
-import type { BankConnectSession } from './use-bank-connect-flow'
+import { chosenBankOptions, type BankConnectSession } from './use-bank-connect-flow'
 
 export interface SignatoryConnectPageProps {
   token: string
@@ -81,6 +82,9 @@ export function SignatoryConnectPage(props: SignatoryConnectPageProps) {
   useEffect(() => {
     if (returnedFrom) window.history.replaceState(window.history.state, '', stripBankConnectReturn(window.location.href))
   }, [returnedFrom])
+  // The person chose the link's bank themselves a moment before (the client
+  // link's bank tiles): the flow opens at its BankID, not at the list.
+  const [bankChosen] = useState(() => bankChosenOnLink(searchParams))
 
   useEffect(() => {
     let cancelled = false
@@ -103,22 +107,29 @@ export function SignatoryConnectPage(props: SignatoryConnectPageProps) {
 
   // Back from the bank's page: resume the connection at its BankID step. From
   // the link itself: the link names the bank by BIC alone and the list gives
-  // it its name; a replaced connection names its bank, so that session can
-  // start at once.
+  // it its name (marked chosen when the person chose it, chosenBankOptions);
+  // a replaced connection names its bank, so that session can start at once.
   const session = useMemo<BankConnectSession | null>(() => {
     if (returnedFrom) {
       return { key: 1, mode: 'resume', options: { connectionId: returnedFrom.connectionId, returned: returnedFrom.returned }, returnTo: BANK_CONNECT_SIGNATORY_TARGET }
     }
     let bank: FlowBank | null = null
+    let chosen = false
     if (props.replace) bank = { bic: props.bic ?? '', name: props.replace.bankName ?? '' }
     else if (props.bic) {
       if (!banks && !banksFailed) return null
       const match = banks?.find((b) => b.bic.toUpperCase() === props.bic!.toUpperCase()) ?? null
       bank = match ? { bic: match.bic, name: match.name, decoupled: match.decoupled, redirect: match.redirect } : null
+      chosen = match !== null && bankChosen && props.mode === 'new' && chosenBankOptions(match, banks).bankChosen === true
     }
     const context = props.replace ? replacedAccountContext({ psu_type: props.replace.psuType }, props.soleTrader) : null
-    return { key: 1, mode: props.mode, options: { bank, replaceConnectionId: props.replace?.connectionId ?? null, context }, returnTo: BANK_CONNECT_SIGNATORY_TARGET }
-  }, [returnedFrom, props.bic, props.mode, props.replace, props.soleTrader, banks, banksFailed])
+    return {
+      key: 1,
+      mode: props.mode,
+      options: { bank, replaceConnectionId: props.replace?.connectionId ?? null, context, bankChosen: chosen },
+      returnTo: BANK_CONNECT_SIGNATORY_TARGET,
+    }
+  }, [returnedFrom, props.bic, props.mode, props.replace, props.soleTrader, banks, banksFailed, bankChosen])
 
   return (
     <StandalonePage width="link" brand={false}>
@@ -165,7 +176,7 @@ function SignatoryFlow({
   const tFlow = useTranslations('bank_connect')
   const [outcome, setOutcome] = useState<Outcome>('open')
   const [confirmCancel, setConfirmCancel] = useState(false)
-  const controller = useBankConnectController({ session, backend, banks, banksFailed })
+  const controller = useBankConnectController({ session, backend, banks, banksFailed, soleTrader })
   const { state, dispatch } = controller
 
   // Back from the bank's page, the typed personnummer is what the page state

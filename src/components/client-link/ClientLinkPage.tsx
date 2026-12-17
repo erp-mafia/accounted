@@ -6,6 +6,7 @@ import { BankIdQrCode } from '@/components/auth/BankIdQrCode'
 import { BankIdMark } from '@/components/bankid/BankIdMark'
 import { bankIdAutostartHref, detectBankIdDevice } from '@/components/bankid/autostart'
 import { BANKID_MAX_POLL_MISSES, useBankIdPoll, type BankIdMethod } from '@/components/bankid/signing-flow'
+import { BankTiles } from '@/components/bank-feed/BankTiles'
 import { BuildingLibraryIcon } from '@/components/icons'
 import {
   StandaloneFrom,
@@ -15,18 +16,21 @@ import {
   StandaloneSmall,
 } from '@/components/standalone/StandalonePage'
 import { Button } from '@/components/ui/button'
+import { DrawnCheck } from '@/components/ui/done-chip'
 import { HelpPopover } from '@/components/ui/help-popover'
-import { StatusGlyph } from '@/components/ui/status-glyph'
 import { Textarea } from '@/components/ui/textarea'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { useToast } from '@/components/ui/use-toast'
 import { useBranding } from '@/lib/branding/brand-context'
+import type { PopularBank } from '@/lib/cash-accounts/popular-banks'
 import type { ClientLinkStep } from '@/lib/clients/connect-link/steps'
 import type { ClientLinkStepView, ClientLinkView } from '@/lib/clients/connect-link/view'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn } from '@/lib/utils'
 import { ClientLinkError, createClientLinkClient, type ClientLinkClient, type IdentifyStarted } from './client-link-client'
 import { rememberClientLinkReturn } from './return-to-link'
+import { useNewlyDone } from './seen-steps'
+import './client-link.css'
 
 const noSubscription = () => () => {}
 
@@ -75,7 +79,10 @@ type Identify =
  * order. One heading, one line, one thing to do per screen; a finished step
  * collapses to a check and the next one opens. Coming back to the tab asks
  * where things stand, so a step finished at Skatteverket or Kivra ticks by
- * itself.
+ * itself. It moves as the onboarding does (client-link.css): each screen
+ * rises in, the open step unfolds in place, a ring turns around a step's mark
+ * while the person is away at it, and a step done since they last looked
+ * lands its check (seen-steps.ts).
  */
 export function ClientLinkPage({ token, initial, identifyPending = false }: { token: string; initial: ClientLinkView; identifyPending?: boolean }) {
   const t = useTranslations('anslut')
@@ -85,6 +92,12 @@ export function ClientLinkPage({ token, initial, identifyPending = false }: { to
   const client = useMemo(() => createClientLinkClient(token), [token])
   const [view, setView] = useState<ClientLinkView>(initial)
   const [gone, setGone] = useState(false)
+  const landing = useNewlyDone(
+    token,
+    connectionSteps(view)
+      .filter((s) => s.state === 'done')
+      .map((s) => s.step),
+  )
 
   const refused = useCallback(
     (error: unknown): string | null => {
@@ -135,13 +148,19 @@ export function ClientLinkPage({ token, initial, identifyPending = false }: { to
     <StandalonePage width="link" brand={false}>
       <StandaloneFrom name={view.requester} via={tSigning('via', { platform: appName })} />
       {view.finished ? (
-        <Done view={view} />
+        <div key="done" className="cl-screen">
+          <Done view={view} landing={landing} />
+        </div>
       ) : !view.person ? (
         <Start view={view} client={client} minutes={minutes} identifyPending={identifyPending} onIdentified={setView} refused={refused} />
       ) : asksKyc ? (
-        <Question view={view} client={client} onAnswered={setView} refused={refused} />
+        <div key="question" className="cl-screen">
+          <Question view={view} client={client} onAnswered={setView} refused={refused} />
+        </div>
       ) : (
-        <Steps view={view} client={client} onView={setView} refresh={refresh} refused={refused} />
+        <div key="steps" className="cl-screen">
+          <Steps view={view} client={client} landing={landing} onView={setView} refresh={refresh} refused={refused} />
+        </div>
       )}
     </StandalonePage>
   )
@@ -232,13 +251,13 @@ function Start({
 
   if (identify.kind === 'resuming') {
     return (
-      <div className="mt-5 flex flex-col items-center gap-4 text-center">
+      <div key="resuming" className="cl-screen mt-5 flex flex-col items-center gap-4 text-center">
         <div className="flex items-center gap-2">
           <BankIdMark />
           <h1 className="text-xl text-strong">{t('identify_waiting_title')}</h1>
         </div>
         <p className="text-[13px]" role="status" aria-live="polite">
-          {t(identify.hint === 'userSign' ? 'hint_user_identify' : 'identify_waiting_body')}
+          <HintLine text={t(identify.hint === 'userSign' ? 'hint_user_identify' : 'identify_waiting_body')} />
         </p>
         <Button variant="outline" onClick={() => setIdentify({ kind: 'idle', failed: null })}>
           {t('identify_start_over')}
@@ -250,14 +269,14 @@ function Start({
   if (identify.kind === 'running') {
     const scanned = identify.hint === 'userSign' || identify.hint === 'started'
     return (
-      <div className="mt-5 flex flex-col items-center gap-4 text-center">
+      <div key="identify" className="cl-screen mt-5 flex flex-col items-center gap-4 text-center">
         <div className="flex items-center gap-2">
           <BankIdMark />
           <h1 className="text-xl text-strong">{t('identify_title')}</h1>
         </div>
         {method === 'qr' && !scanned && <BankIdQrCode qrStartToken={identify.session.qrStartToken} qrStartSecret={identify.session.qrStartSecret} />}
         <p className="text-[13px]" role="status" aria-live="polite">
-          {t(identifyHintKey(identify.hint, method))}
+          <HintLine text={t(identifyHintKey(identify.hint, method))} />
         </p>
         {method === 'same_device' && !scanned && (
           <Button asChild size="lg">
@@ -277,17 +296,17 @@ function Start({
   }
 
   return (
-    <>
+    <div key="start" className="cl-screen">
       <StandaloneHeading
         className="mt-5"
         title={<span data-ph-mask="">{t('title', { company: view.companyName })}</span>}
         sub={<span data-ph-mask="">{t('intro', { requester: view.requester, minutes })}</span>}
       />
       {steps.length > 0 && (
-        <ol className="mt-5 border-t-hairline">
+        <ol className="stagger-enter mt-5 border-t-hairline">
           {steps.map((s) => (
-            <li key={s.step} className="flex min-h-11 items-center gap-3 border-b-hairline py-2">
-              <StepLogo step={s.step} />
+            <li key={s.step} className="flex min-h-12 items-center gap-3 border-b-hairline py-2">
+              <StepMark step={s.step} done={s.state === 'done'} />
               <span className="flex-1 text-sm text-strong">{t(`step_${s.step}`)}</span>
               {s.state === 'done' && <span className="text-xs text-muted-foreground">{t('state_done')}</span>}
             </li>
@@ -307,7 +326,16 @@ function Start({
         )}
       </div>
       <StandaloneSmall>{t('no_account', { date: view.expiresOn })}</StandaloneSmall>
-    </>
+    </div>
+  )
+}
+
+/** A BankID hint that rises in as it changes, inside the live region that stays. */
+function HintLine({ text }: { text: string }) {
+  return (
+    <span key={text} className="animate-rise block">
+      {text}
+    </span>
   )
 }
 
@@ -396,12 +424,15 @@ function Question({
 function Steps({
   view,
   client,
+  landing,
   onView,
   refresh,
   refused,
 }: {
   view: ClientLinkView
   client: ClientLinkClient
+  /** The steps done since the person last looked: they land their check. */
+  landing: ReadonlySet<string>
   onView: (view: ClientLinkView) => void
   refresh: () => Promise<void>
   refused: (error: unknown) => string | null
@@ -413,16 +444,20 @@ function Steps({
   const current = steps.find(needsPerson)?.step ?? null
   const left = steps.filter(needsPerson).length
   const [busy, setBusy] = useState<ConnectionStep | null>(null)
+  // The bank tile whose choice is on its way: its BIC, or 'other' for Annan bank.
+  const [bankChoice, setBankChoice] = useState<string | null>(null)
   const [opened, setOpened] = useState<Partial<Record<ConnectionStep, true>>>({})
   const [failed, setFailed] = useState<{ step: ConnectionStep; message: string } | null>(null)
   const checking = useRef(false)
 
-  async function run(step: ConnectionStep) {
+  /** Start a step. The bank goes with the bank chosen on its tiles (null: Annan bank, the list), and opens at its BankID. */
+  async function run(step: ConnectionStep, bank: PopularBank | null = null) {
     setFailed(null)
     setBusy(step)
     if (step === 'bank') {
+      setBankChoice(bank?.bic ?? 'other')
       try {
-        const { url } = await client.bank()
+        const { url } = await client.bank(bank?.bic ?? null)
         rememberClientLinkReturn(window.location.pathname)
         window.location.assign(url)
         return
@@ -430,6 +465,7 @@ function Steps({
         const message = refused(error)
         if (message) setFailed({ step, message })
         setBusy(null)
+        setBankChoice(null)
         return
       }
     }
@@ -484,6 +520,56 @@ function Steps({
     }
   }
 
+  /** What the open step asks of the person: a line and its one action. */
+  function stepBody(step: ConnectionStep) {
+    const needsSignatory = step === 'kivra' && view.person && !view.person.signatory
+    if (needsSignatory) {
+      return (
+        <>
+          <p className="text-[13px] text-foreground">{t('needs_signatory')}</p>
+          <Button variant="outline" onClick={copyLink} className="self-start">
+            {t('copy_link')}
+          </Button>
+        </>
+      )
+    }
+    if (step === 'bank') {
+      return (
+        <>
+          <p className="text-[13px] text-foreground">{t('step_bank_body')}</p>
+          <BankTiles
+            label={t('choose_bank')}
+            bankLabel={(bank) => t('bank_tile', { bank: bank.name })}
+            otherLabel={t('other_bank')}
+            onPick={(bank) => run('bank', bank)}
+            busy={bankChoice}
+            className="grid-cols-2 sm:grid-cols-3"
+          />
+          <p className="text-xs text-muted-foreground">{t('step_bank_read_only')}</p>
+        </>
+      )
+    }
+    return (
+      <>
+        <p className="text-[13px] text-foreground">{t(`step_${step}_body`, { appName })}</p>
+        {opened[step] ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <Button onClick={() => check(step)} loading={busy === step}>
+              {t('check_again')}
+            </Button>
+            <button type="button" className={cn(QUIET_LINK_CLASS, 'text-[13px]')} onClick={() => run(step)} disabled={busy !== null}>
+              {t(`step_${step}_reopen`)}
+            </button>
+          </div>
+        ) : (
+          <Button onClick={() => run(step)} loading={busy === step} disabled={busy !== null && busy !== step} className="self-start">
+            {t(`step_${step}_action`)}
+          </Button>
+        )}
+      </>
+    )
+  }
+
   return (
     <>
       <StandaloneHeading
@@ -494,54 +580,33 @@ function Steps({
       <ol className="mt-5 border-t-hairline">
         {steps.map((s) => {
           const isCurrent = s.step === current
-          const needsSignatory = s.step === 'kivra' && view.person && !view.person.signatory
+          const done = s.state === 'done'
+          // Away at the step: opened in another tab, or Skatteverket confirming.
+          const away = !done && (opened[s.step] === true || s.state === 'waiting')
+          // A step's body stays laid out while it can open or has just folded away, so both move.
+          const folds = needsPerson(s) || landing.has(s.step)
           return (
-            <li key={s.step} className={cn('border-b-hairline py-3', isCurrent && 'pb-4')}>
-              <div className="flex min-h-7 items-center gap-3">
-                <StepLogo step={s.step} />
-                <span className={cn('flex-1 text-sm', isCurrent || s.state === 'done' ? 'text-strong' : 'text-muted-foreground')}>{t(`step_${s.step}`)}</span>
-                {s.state === 'done' && (
-                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <StatusGlyph tone="ok" size={14} />
-                    {t('state_done')}
-                  </span>
-                )}
+            <li key={s.step} className="border-b-hairline py-3">
+              <div className="flex min-h-8 items-center gap-3">
+                <StepMark step={s.step} done={done} away={away} landing={landing.has(s.step)} />
+                <span className={cn('flex-1 text-sm', isCurrent || done ? 'text-strong' : 'text-muted-foreground')}>{t(`step_${s.step}`)}</span>
+                {done && <span className="text-xs text-muted-foreground">{t('state_done')}</span>}
                 {s.state === 'waiting' && s.step === 'skatteverket' && <span className="text-xs text-muted-foreground">{t('state_waiting_skatteverket')}</span>}
                 {!isCurrent && needsPerson(s) && <span className="text-xs text-muted-foreground">{t('state_next')}</span>}
               </div>
-              {isCurrent && (
-                <div className="mt-3 flex flex-col gap-3 pl-9">
-                  {needsSignatory ? (
-                    <>
-                      <p className="text-[13px] text-foreground">{t('needs_signatory')}</p>
-                      <Button variant="outline" onClick={copyLink} className="self-start">
-                        {t('copy_link')}
-                      </Button>
-                    </>
-                  ) : (
-                    <>
-                      <p className="text-[13px] text-foreground">{t(`step_${s.step}_body`, { appName })}</p>
-                      {opened[s.step] ? (
-                        <div className="flex flex-wrap items-center gap-3">
-                          <Button onClick={() => check(s.step)} loading={busy === s.step}>
-                            {t('check_again')}
-                          </Button>
-                          <button type="button" className={cn(QUIET_LINK_CLASS, 'text-[13px]')} onClick={() => run(s.step)} disabled={busy !== null}>
-                            {t(`step_${s.step}_reopen`)}
-                          </button>
-                        </div>
-                      ) : (
-                        <Button onClick={() => run(s.step)} loading={busy === s.step} disabled={busy !== null && busy !== s.step} className="self-start">
-                          {t(`step_${s.step}_action`)}
-                        </Button>
+              {folds && (
+                <div className={cn('cl-fold', isCurrent && 'is-open')}>
+                  {/* Out of reach while folded: nothing in a closed step takes focus. */}
+                  <div inert={!isCurrent}>
+                    <div className="flex flex-col gap-3 pb-1 pl-10 pt-3">
+                      {stepBody(s.step)}
+                      {failed?.step === s.step && (
+                        <p className="text-[13px] text-foreground" role="alert">
+                          {failed.message}
+                        </p>
                       )}
-                    </>
-                  )}
-                  {failed?.step === s.step && (
-                    <p className="text-[13px] text-foreground" role="alert">
-                      {failed.message}
-                    </p>
-                  )}
+                    </div>
+                  </div>
                 </div>
               )}
             </li>
@@ -553,29 +618,60 @@ function Steps({
   )
 }
 
-function Done({ view }: { view: ClientLinkView }) {
+/** The end: a check that draws itself, what the byrå now sees, and each connection with its mark. */
+function Done({ view, landing }: { view: ClientLinkView; landing: ReadonlySet<string> }) {
   const t = useTranslations('anslut')
   const skatteverketWaiting = view.steps.some((s) => s.step === 'skatteverket' && s.state === 'waiting')
+  const connected = connectionSteps(view).filter((s) => s.state === 'done' || s.state === 'waiting')
   return (
     <div className="mt-5">
-      <StandaloneOutcome mark={<StatusGlyph tone="ok" size={16} />} title={t('done_title')}>
+      <StandaloneOutcome mark={<DrawnCheck />} title={t('done_title')}>
         <span data-ph-mask="">{t('done_body', { requester: view.requester, company: view.companyName })}</span>
         {skatteverketWaiting && <span className="mt-1 block text-muted-foreground">{t('done_skatteverket_waiting')}</span>}
       </StandaloneOutcome>
+      {connected.length > 0 && (
+        <ul className="stagger-enter mt-5 flex flex-wrap gap-x-6 gap-y-3 pl-[26px]">
+          {connected.map((s) => (
+            <li key={s.step} className="flex items-center gap-2.5">
+              <StepMark step={s.step} done={s.state === 'done'} away={s.state === 'waiting'} landing={landing.has(s.step)} />
+              <span className="text-sm text-strong">{t(`step_${s.step}`)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }
 
-function StepLogo({ step }: { step: ConnectionStep }) {
-  if (step === 'bank') {
-    return (
-      <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-secondary" aria-hidden="true">
-        <BuildingLibraryIcon className="h-3.5 w-3.5 text-foreground" />
-      </span>
-    )
-  }
+/**
+ * A step's mark on a white plate, with what it is doing: a slow ring turns
+ * around it while the person is away at the step, a check sits on its corner
+ * when it is done, and a step done since the person last looked draws a ring
+ * around the mark and lands the check (client-link.css, the onboarding's
+ * stamp).
+ */
+function StepMark({ step, done = false, away = false, landing = false }: { step: ConnectionStep; done?: boolean; away?: boolean; landing?: boolean }) {
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img src={STEP_LOGO[step]} alt="" width={24} height={24} className="h-6 w-6 shrink-0 rounded-md object-contain" />
+    <span className={cn('cl-mark', away && 'is-away', done && landing && 'is-new')} aria-hidden="true">
+      {step === 'bank' ? (
+        <span className="plate is-glyph">
+          <BuildingLibraryIcon className="h-3.5 w-3.5 text-foreground" />
+        </span>
+      ) : (
+        <span className="plate">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={STEP_LOGO[step]} alt="" width={20} height={20} />
+        </span>
+      )}
+      <svg className="rings" width="40" height="40" viewBox="0 0 40 40">
+        <circle className="wait" cx="20" cy="20" r="18" />
+        <circle className="ring" cx="20" cy="20" r="18" pathLength={1} />
+      </svg>
+      {done && (
+        <span className="badge">
+          <DrawnCheck delayMs={landing ? 650 : undefined} />
+        </span>
+      )}
+    </span>
   )
 }
