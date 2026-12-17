@@ -10,19 +10,29 @@
  *      for a consented mailbox without one; renewed by the cron when it ends
  *      within WATCH_RENEW_WITHIN_MS (Gmail ends a watch after seven days);
  *      stopped when the consent is taken back or the mailbox disconnected.
+ *      The consent's last word decides (reconcileWatch).
  *   2. An announcement. Pub/Sub's push subscription posts it to
  *      POST /api/extensions/mail/push with an OIDC token
  *      (google-push-auth.ts). It names the account and a history position,
- *      never a message.
- *   3. A read. The consented mailboxes of that address in the switched-on
- *      companies are read by the mail reader at once, after the answer
- *      (readPushedMailboxes): the same read as the cron's, the same lease.
+ *      never a message, and comes for label changes too, up to one a second
+ *      per account. Each verified one records reader_last_push_at on the
+ *      mailboxes it names, and marks each no read has yet to cover
+ *      (reader_push_pending_at, mail-reader-state.ts markPushed).
+ *   3. A read, coalesced. Only the announcement that set a mark starts a
+ *      read, after the answer (readPushedMailboxes), and no sooner than
+ *      PUSH_MIN_INTERVAL_MS after the mailbox's last read started: a burst of
+ *      announcements is one read. The read's claim clears every mark made
+ *      before it; a mark made during the read is the next announcement's,
+ *      and one left behind is taken over after PUSH_MARK_STALE_MS or read by
+ *      the cron.
  *
- * The cron stays the fallback: while a mailbox holds a live watch it reads
- * it at most every PUSH_FALLBACK_INTERVAL_MS, otherwise as before.
+ * The cron stays the fallback. It reads a watched mailbox at most every
+ * PUSH_FALLBACK_INTERVAL_MS only while announcements demonstrably arrive (one
+ * within PUSH_SEEN_WITHIN_MS) and none waits uncovered; otherwise every run,
+ * as before (mail-reader.ts, leftToPush).
  *
- * Off unless GMAIL_PUSH_ENABLED is set: then nothing makes, renews or stops a
- * watch, the reader neither reads nor writes reader_watch_expires_at, the
+ * Off unless GMAIL_PUSH_ENABLED is set (push-switch.ts): then nothing makes,
+ * renews or stops a watch, nothing reads or writes the push columns, the
  * cron reads every 15 minutes as before, and the push route answers 204 to
  * everything. On top, the mail_reader switch and the owner's consent hold
  * as for the cron.
@@ -32,7 +42,7 @@
  * it. A stop is therefore asked only when no other consented mailbox of the
  * address still holds a live watch (liveWatchElsewhere).
  */
-import { createHash } from 'node:crypto'
+import { createHmac, hkdfSync, randomBytes } from 'node:crypto'
 import { after } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ConnectorCallError } from '@/lib/connect/instance/connector-fetch'
@@ -46,37 +56,56 @@ import {
   clearReaderWatch,
   listReadableMailboxes,
   liveWatchElsewhere,
+  pushStates,
   readerWatchOf,
   saveReaderWatch,
+  type PushState,
 } from './mail-reader-state'
+import { gmailPushEnabled } from './push-switch'
 import { canonicalOrigin } from './search-service'
+
+export { gmailPushEnabled } from './push-switch'
 
 const log = createLogger('mail-push')
 
 /** A watch ending within this is renewed by the cron. */
 export const WATCH_RENEW_WITHIN_MS = 2 * 24 * 60 * 60 * 1000
-/** While push is on, the cron reads a mailbox with a live watch at most this often. */
+/** While announcements arrive, the cron reads a watched mailbox at most this often. */
 export const PUSH_FALLBACK_INTERVAL_MS = 60 * 60 * 1000
+/** Announcements count as arriving while the last one is younger than this; else the cron reads every run. */
+export const PUSH_SEEN_WITHIN_MS = 6 * 60 * 60 * 1000
+/** The cron's fallback, as the reader takes it (mail-reader.ts, pushFallback). */
+export const PUSH_FALLBACK = { intervalMs: PUSH_FALLBACK_INTERVAL_MS, pushSeenWithinMs: PUSH_SEEN_WITHIN_MS } as const
 /** Watches one cron run makes or renews; the rest wait for the next run. */
 export const MAX_WATCHES_PER_RUN = 20
 /** Time left that starting a watch needs: a token refresh and Connect's call. */
 const WATCH_ROOM_MS = 30_000
-/** A push whose mailbox another run holds waits this long between looks. */
-export const PUSH_HELD_RETRY_MS = 10_000
-/** ...and gives up waiting this long after it arrived; the cron's fallback reads what is left. */
-export const PUSH_HELD_WAIT_MS = 150_000
+/**
+ * A pushed read starts no sooner than this after the mailbox's last read
+ * started. A read is up to two of Connect's per-mailbox calls (`messages`,
+ * `fetch`), and Connect allows three a minute.
+ */
+export const PUSH_MIN_INTERVAL_MS = 30_000
+/** A pushed read whose mailbox another run holds looks again this often. */
+export const PUSH_HELD_POLL_MS = 10_000
+/** Time left that starting a read needs; past it a mark stays for the next announcement or the cron. */
+const PUSH_READ_ROOM_MS = 120_000
 
 /** The reader's code when no access token could be had for a watch. */
 export const PUSH_TOKEN_UNAVAILABLE = 'MAIL_PUSH_TOKEN_UNAVAILABLE'
 
+/** Connect's answer when it has no push topic, or Gmail refuses the topic: the operator's setup, alerted once a run. */
+export const PUSH_TOPIC_UNCONFIGURED = 'CONNECTOR_UPSTREAM_UNCONFIGURED'
+
 /**
- * Connect's answers that mean no watch can be made on this installation
- * now, whatever the mailbox: no push topic (or Gmail refuses it), the family
- * off, no usable key, a Connect without the operation, or Connect not
- * reachable. A cron run stops making watches at the first one.
+ * Connect's answers that mean Connect itself cannot serve this installation
+ * now, whatever the mailbox: the family off, no usable key, a Connect without
+ * the operation, or Connect not reachable. A cron run stops making watches
+ * at the first one. A topic refusal is not one of them: Connect tells it
+ * from an account's own refusal, and the run goes on with the other
+ * mailboxes.
  */
-const SETUP_CODES: ReadonlySet<string> = new Set([
-  'CONNECTOR_UPSTREAM_UNCONFIGURED',
+const CONNECT_DOWN_CODES: ReadonlySet<string> = new Set([
   'CONNECTOR_UPSTREAM_DISABLED',
   'CONNECTOR_SCOPE_MISSING',
   'CONNECTOR_PATH_NOT_ALLOWED',
@@ -89,12 +118,6 @@ const SETUP_CODES: ReadonlySet<string> = new Set([
 ])
 
 type Env = Readonly<Record<string, string | undefined>>
-
-/** GMAIL_PUSH_ENABLED: `1` or `true` turns mail push on. Unset is off. */
-export function gmailPushEnabled(env: Env = process.env): boolean {
-  const value = env.GMAIL_PUSH_ENABLED?.trim().toLowerCase()
-  return value === '1' || value === 'true'
-}
 
 /**
  * Who may announce: the audience and the service account set on the push
@@ -142,9 +165,33 @@ export function parsePushNotification(body: unknown): PushNotification | null {
   return { emailAddress: emailAddress.trim().toLowerCase(), historyId: history && /^[0-9]{1,30}$/.test(history) ? history : null }
 }
 
-/** An address as the logs may carry it: the first 12 hex of its sha256, never the address. */
-export function pushAddressTag(address: string): string {
-  return createHash('sha256').update(address.trim().toLowerCase()).digest('hex').slice(0, 12)
+let tagKeyCache: { secret: string | undefined; key: Buffer } | undefined
+
+/**
+ * What address tags are keyed with: a subkey (HKDF, its own label) of the
+ * secret that seals the mailbox grants (MAIL_TOKEN_ENCRYPTION_KEY, else the
+ * service-role key the legacy grants are sealed under, crypto.ts), so every
+ * process tags an address alike. Without either a process keys its own tags
+ * at random. The secret itself never keys anything else here.
+ */
+function tagKey(env: Env = process.env): Buffer {
+  const secret = env.MAIL_TOKEN_ENCRYPTION_KEY?.trim() || env.SUPABASE_SERVICE_ROLE_KEY || undefined
+  if (!tagKeyCache || tagKeyCache.secret !== secret) {
+    tagKeyCache = {
+      secret,
+      key: secret ? Buffer.from(hkdfSync('sha256', secret, '', 'accounted:mail-push/address-tag', 32)) : randomBytes(32),
+    }
+  }
+  return tagKeyCache.key
+}
+
+/**
+ * An address as the logs may carry it: 16 hex of its HMAC under tagKey,
+ * never the address. Keyed, so a log reader cannot test a guessed address
+ * against it without the secret.
+ */
+export function pushAddressTag(address: string, env: Env = process.env): string {
+  return createHmac('sha256', tagKey(env)).update(address.trim().toLowerCase()).digest('hex').slice(0, 16)
 }
 
 export interface MailPushDeps {
@@ -161,7 +208,9 @@ export type WatchOutcome =
   | { outcome: 'watching'; expiresAt: string }
   /** This mailbox could not be watched now; the next cron tries again. */
   | { outcome: 'failed'; code: string }
-  /** No mailbox can be watched on this installation now (SETUP_CODES). */
+  /** Connect's push topic is missing or refused (PUSH_TOPIC_UNCONFIGURED): the operator's setup. */
+  | { outcome: 'not_set_up'; code: string }
+  /** Connect cannot serve this installation now (CONNECT_DOWN_CODES). */
   | { outcome: 'unavailable'; code: string }
 
 /**
@@ -186,7 +235,8 @@ export async function startWatch(service: SupabaseClient, connection: MailConnec
         token = await accessToken(service, connection, { refresh: true })
         continue
       }
-      if (SETUP_CODES.has(error.code)) return { outcome: 'unavailable', code: error.code }
+      if (error.code === PUSH_TOPIC_UNCONFIGURED) return { outcome: 'not_set_up', code: error.code }
+      if (CONNECT_DOWN_CODES.has(error.code)) return { outcome: 'unavailable', code: error.code }
       return { outcome: 'failed', code: error.code }
     }
   }
@@ -238,12 +288,48 @@ export async function stopWatch(
   return outcome
 }
 
+/** Rounds reconcileWatch takes before it leaves the rest to the cron. */
+const RECONCILE_ROUNDS = 3
+
+/**
+ * Bring the mailbox's watch in line with its consent as it stands now, not
+ * as it stood when someone asked: with consent, a watch is made (or
+ * renewed); without, a live one is stopped. Read again after acting, and
+ * acted on again when the consent changed meanwhile, so of a consent given
+ * and taken back in quick succession the later decision wins, whichever
+ * task finishes last. Nothing for a mailbox the company does not have, or
+ * one that is not an active Gmail grant.
+ */
+export async function reconcileWatch(
+  service: SupabaseClient,
+  params: { companyId: string; connectionId: string },
+  deps: MailPushDeps = {},
+): Promise<'watching' | 'stopped' | 'none' | 'failed'> {
+  let result: 'watching' | 'stopped' | 'none' | 'failed' = 'none'
+  let actedOn: boolean | null = null
+  for (let round = 0; round < RECONCILE_ROUNDS; round++) {
+    const held = await readerWatchOf(service, params.companyId, params.connectionId)
+    if (!held) return result
+    const wanted = held.consented && held.connection.provider === 'gmail' && held.connection.status === 'active'
+    if (wanted === actedOn) return result
+    actedOn = wanted
+    if (wanted) {
+      const outcome = await startWatch(service, held.connection, deps)
+      result = outcome.outcome === 'watching' ? 'watching' : 'failed'
+    } else {
+      const outcome = await stopWatch(service, params, deps)
+      result = outcome === 'stopped' || outcome === 'shared' ? 'stopped' : outcome === 'none' ? 'none' : 'failed'
+    }
+  }
+  return result
+}
+
 /**
  * After the consent to scheduled reading changed (index.ts, PUT
- * /connections/reader): start the mailbox's watch when it was given, stop it
- * when it was taken back. After the answer, so the person is not kept
- * waiting on Google; a failure only leaves the cron to try again (start) or
- * the watch to end by itself (stop). Nothing while push is off.
+ * /connections/reader): the watch follows the consent, after the answer, so
+ * the person is not kept waiting on Google (reconcileWatch: the consent as
+ * it then stands decides, not `on`). A failure only leaves the cron to try
+ * again, or the watch to end by itself. Nothing while push is off.
  */
 export function afterConsentChange(
   service: SupabaseClient,
@@ -253,20 +339,8 @@ export function afterConsentChange(
   if (!gmailPushEnabled()) return
   after(async () => {
     try {
-      if (!params.on) {
-        const outcome = await stopWatch(service, params, deps)
-        log.info('mail watch after consent taken back', { companyId: params.companyId, connectionId: params.connectionId, outcome })
-        return
-      }
-      const held = await readerWatchOf(service, params.companyId, params.connectionId)
-      if (!held?.consented || held.connection.provider !== 'gmail' || held.connection.status !== 'active') return
-      const result = await startWatch(service, held.connection, deps)
-      log.info('mail watch after consent given', {
-        companyId: params.companyId,
-        connectionId: params.connectionId,
-        outcome: result.outcome,
-        ...(result.outcome === 'watching' ? {} : { code: result.code }),
-      })
+      const outcome = await reconcileWatch(service, { companyId: params.companyId, connectionId: params.connectionId }, deps)
+      log.info('mail watch after a consent change', { companyId: params.companyId, connectionId: params.connectionId, asked: params.on, outcome })
     } catch (error) {
       log.warn('mail watch not changed after consent; the cron tries again', {
         companyId: params.companyId,
@@ -280,9 +354,11 @@ export function afterConsentChange(
 export interface WatchRenewalSummary {
   /** Watches made or renewed. */
   watched: number
-  /** Mailboxes whose watch could not be made this run. */
+  /** Mailboxes whose watch could not be made this run, for reasons of their own. */
   failed: number
-  /** Why no more watches were tried this run (SETUP_CODES); null when none stopped it. */
+  /** Mailboxes Connect answered with PUSH_TOPIC_UNCONFIGURED (alerted once a run). */
+  notSetUp: number
+  /** Why no more watches were tried this run (CONNECT_DOWN_CODES); null when none stopped it. */
   stopped: string | null
 }
 
@@ -290,8 +366,10 @@ export interface WatchRenewalSummary {
  * The cron's part: every consented mailbox of the switched-on companies
  * without a live watch, or whose watch ends within WATCH_RENEW_WITHIN_MS,
  * gets one, at most MAX_WATCHES_PER_RUN a run. A mailbox inside a wait
- * (paused, rate-limited) is left until the reader may read it again. The
- * first answer that says no watch can be made now ends the pass.
+ * (paused, rate-limited) is left until the reader may read it again. A
+ * mailbox's own refusal, and Connect's push topic missing or refused, never
+ * stop the others (the topic is alerted once a run); only Connect itself
+ * being unavailable (CONNECT_DOWN_CODES) ends the pass.
  */
 export async function renewWatches(
   service: SupabaseClient,
@@ -299,7 +377,7 @@ export async function renewWatches(
   deps: MailPushDeps = {},
 ): Promise<WatchRenewalSummary> {
   const now = deps.now ?? Date.now
-  const summary: WatchRenewalSummary = { watched: 0, failed: 0, stopped: null }
+  const summary: WatchRenewalSummary = { watched: 0, failed: 0, notSetUp: 0, stopped: null }
   let calls = 0
   for (const companyId of run.companyIds) {
     let mailboxes
@@ -335,8 +413,15 @@ export async function renewWatches(
       }
       if (result.outcome === 'unavailable') {
         summary.stopped = result.code
-        run.log.info('mail watches not made: push is not available now', { code: result.code })
+        run.log.info('mail watches not made: Connect is not available now', { code: result.code })
         return summary
+      }
+      if (result.outcome === 'not_set_up') {
+        summary.notSetUp += 1
+        if (summary.notSetUp === 1) {
+          run.log.error('mail push topic missing or refused at Connect: watches cannot be made', { code: result.code, alert: true })
+        }
+        continue
       }
       summary.failed += 1
       run.log.warn('mail watch not made for a mailbox', { companyId, connectionId: mailbox.connection.id, code: result.code })
@@ -347,10 +432,8 @@ export async function renewWatches(
 
 export interface PushReadRun {
   service: SupabaseClient
-  /** The consented mailboxes of the announced address (pushTargets). */
+  /** The mailboxes this announcement marked (markPushed): their read is its to start. */
   targets: ReadonlyArray<{ id: string; companyId: string }>
-  /** Epoch ms the announcement arrived: a read claimed at or after it has read past the change. */
-  receivedAt: number
   services: Partial<ReceivedMailServices> | null
   deadlineAt: number
   log: Logger
@@ -362,29 +445,81 @@ export interface PushReadDeps {
   sleep?: (ms: number) => Promise<void>
 }
 
+/** How long until a marked mailbox may be read: 0 now, null never in this run (it waits for its Retry-After or pause). */
+function msUntilDue(state: PushState, now: number): number | null {
+  if (state.nextReadAt && Date.parse(state.nextReadAt) > now) return null
+  const sinceLast = state.lastAttemptAt ? now - Date.parse(state.lastAttemptAt) : Infinity
+  const spacing = Math.max(0, PUSH_MIN_INTERVAL_MS - sinceLast)
+  const held = state.leaseUntil && Date.parse(state.leaseUntil) > now ? PUSH_HELD_POLL_MS : 0
+  return Math.max(spacing, held)
+}
+
 /**
- * Read the announced mailboxes now, through the mail reader (the same read
- * and lease as the cron's), and nothing else. A mailbox another run holds is
- * looked at again every PUSH_HELD_RETRY_MS until a run that started after
- * the announcement has read it (the reader passes over it as covered),
- * this one or another, or PUSH_HELD_WAIT_MS has passed: a mail arriving
- * while a read is under way is not left to the hourly fallback.
+ * Read the mailboxes this announcement marked, through the mail reader (the
+ * same read and lease as the cron's), once each, as soon as each is due: no
+ * sooner than PUSH_MIN_INTERVAL_MS after its last read started, and when no
+ * other run holds it (looked at again every PUSH_HELD_POLL_MS). A mark some
+ * read's claim cleared meanwhile is covered and needs nothing more. A
+ * mailbox inside a wait, or one not due before the run's time is up, keeps
+ * its mark for the next announcement or the cron.
  */
 export async function readPushedMailboxes(run: PushReadRun, deps: PushReadDeps = {}): Promise<MailReaderSummary[]> {
   const now = deps.now ?? Date.now
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
-  const mailboxIds = new Set(run.targets.map((target) => target.id))
-  const companyIds = [...new Set(run.targets.map((target) => target.companyId))]
   const passes: MailReaderSummary[] = []
-  const waitUntil = Math.min(run.receivedAt + PUSH_HELD_WAIT_MS, run.deadlineAt)
-  for (;;) {
-    const summary = await runMailReader(
-      { service: run.service, companyIds, services: run.services, deadlineAt: run.deadlineAt, log: run.log, mailboxIds, changedAt: run.receivedAt },
-      deps.reader,
-    )
-    passes.push(summary)
-    if (summary.held === 0 || summary.skipped || summary.stopped) return passes
-    if (now() + PUSH_HELD_RETRY_MS > waitUntil) return passes
-    await sleep(PUSH_HELD_RETRY_MS)
+  let pending = [...run.targets]
+  while (pending.length > 0) {
+    const states = await pushStates(run.service, pending)
+    const due: typeof pending = []
+    let wait = Infinity
+    const still: typeof pending = []
+    for (const target of pending) {
+      const state = states.get(target.id)
+      // No mark: a read claimed after it was made, and covered it.
+      if (!state?.pendingAt) continue
+      const ms = msUntilDue(state, now())
+      if (ms === null) continue
+      if (ms === 0) due.push(target)
+      else {
+        still.push(target)
+        wait = Math.min(wait, ms)
+      }
+    }
+    if (due.length > 0) {
+      if (run.deadlineAt - now() < PUSH_READ_ROOM_MS) return passes
+      const passStart = now()
+      const summary = await runMailReader(
+        {
+          service: run.service,
+          companyIds: [...new Set(due.map((t) => t.companyId))],
+          services: run.services,
+          deadlineAt: run.deadlineAt,
+          log: run.log,
+          mailboxIds: new Set(due.map((t) => t.id)),
+          push: true,
+        },
+        deps.reader,
+      )
+      passes.push(summary)
+      if (summary.skipped || summary.stopped) return passes
+      // A due mailbox some run claimed since the pass began is done: a mark
+      // made after that claim is the announcement's that made it. One another
+      // run held all along is looked at again.
+      let held: typeof due = []
+      if (summary.held > 0) {
+        const after = await pushStates(run.service, due)
+        held = due.filter((target) => {
+          const state = after.get(target.id)
+          return state?.pendingAt && !(state.lastAttemptAt && Date.parse(state.lastAttemptAt) >= passStart)
+        })
+      }
+      pending = [...still, ...held]
+      continue
+    }
+    if (still.length === 0) return passes
+    if (now() + wait + PUSH_READ_ROOM_MS > run.deadlineAt) return passes
+    await sleep(wait)
+    pending = still
   }
+  return passes
 }

@@ -46,11 +46,11 @@
  * pages, and no step started that could run past the run's deadline.
  *
  * Two callers. The cron reads every consented mailbox of the switched-on
- * companies; while push is on (mail-push.ts) it leaves a mailbox with a live
- * watch to its announcements and reads it at most hourly
- * (watchedFallbackMs). A push announcement reads only its own mailboxes
- * (mailboxIds), and passes over one a run claimed after the announced change
- * (changedAt): that read already listed past it.
+ * companies; while push is on (mail-push.ts) it leaves a mailbox whose
+ * announcements demonstrably arrive to them and reads it at most hourly
+ * (pushFallback). A push announcement reads only its own mailboxes
+ * (mailboxIds). While push is on, every claim clears the mailbox's push mark
+ * (push): the read that follows covers each announcement made before it.
  */
 import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -182,9 +182,7 @@ export interface MailReaderSummary {
   held: number
   /** Mailboxes still inside a wait (Retry-After, pause, or the company's Inkorg quota). */
   waiting: number
-  /** Mailboxes a run claimed after the announced change: already read past it (a push read only). */
-  covered: number
-  /** Mailboxes left to their announcements: a live watch and a read within watchedFallbackMs (the cron while push is on). */
+  /** Mailboxes left to their announcements this run (the cron while push is on, pushFallback). */
   watched: number
   listed: number
   chosen: number
@@ -229,14 +227,18 @@ export interface MailReaderRun {
   log: Logger
   /** Only these mailboxes (connection ids), for a push; every consented mailbox of the companies when absent. */
   mailboxIds?: ReadonlySet<string>
-  /** Epoch ms of the change a push announced: a mailbox a run claimed at or after it was read past the change already. */
-  changedAt?: number
+  /** Push is on: each claim also clears the mailbox's push mark, the read covering every announcement made before it. */
+  push?: boolean
   /**
-   * While push is on, the cron's fallback interval: a mailbox with a live
-   * watch is read here only when its last attempt is older than this. Null
-   * or absent reads every mailbox, and the watch is not read at all.
+   * While push is on, the cron's fallback. A mailbox is left to its
+   * announcements, read here only every `intervalMs`, while all of these
+   * hold: a live watch, a verified announcement within `pushSeenWithinMs`
+   * (announcements demonstrably arrive), no announcement waiting uncovered,
+   * and a read that ended well within `intervalMs`. Any of them missing, it
+   * is read every run as before. Null or absent reads every mailbox, and no
+   * push column is read.
    */
-  watchedFallbackMs?: number | null
+  pushFallback?: { intervalMs: number; pushSeenWithinMs: number } | null
 }
 
 /** What became of one chosen mail. */
@@ -257,7 +259,6 @@ function emptySummary(): MailReaderSummary {
     mailboxes: 0,
     held: 0,
     waiting: 0,
-    covered: 0,
     watched: 0,
     listed: 0,
     chosen: 0,
@@ -390,6 +391,28 @@ export async function downloadMessage(
   }
 }
 
+/**
+ * Whether the cron may leave this mailbox to its announcements this run
+ * (MailReaderRun.pushFallback): a live watch, a verified announcement within
+ * `pushSeenWithinMs`, none waiting uncovered, and a read that ended well
+ * within `intervalMs`. A wrong push audience or a broken subscription stops
+ * the announcements, so within `pushSeenWithinMs` the mailbox is read every
+ * run again.
+ */
+export function leftToPush(
+  mailbox: Pick<ReadableMailbox, 'watchExpiresAt' | 'lastPushAt' | 'pushPendingAt' | 'lastReadAt'>,
+  fallback: { intervalMs: number; pushSeenWithinMs: number },
+  now: number,
+): boolean {
+  const since = (at: string | null | undefined): number | null => (at ? now - Date.parse(at) : null)
+  if (!mailbox.watchExpiresAt || Date.parse(mailbox.watchExpiresAt) <= now) return false
+  const pushAge = since(mailbox.lastPushAt)
+  if (pushAge === null || pushAge > fallback.pushSeenWithinMs) return false
+  if (mailbox.pushPendingAt) return false
+  const readAge = since(mailbox.lastReadAt)
+  return readAge !== null && readAge < fallback.intervalMs
+}
+
 /** Run the reader over the switched-on companies' consented mailboxes. */
 export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {}): Promise<MailReaderSummary> {
   const summary = emptySummary()
@@ -411,8 +434,8 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
 
   // Every consented mailbox of every switched-on company (or the ones a push
   // names), the one tried longest ago first, so a stuck mailbox never goes
-  // first every run. The watch is read only for the cron's fallback.
-  const fallbackMs = run.watchedFallbackMs ?? null
+  // first every run. The push columns are read only for the cron's fallback.
+  const fallback = run.pushFallback ?? null
   const queue: Array<{ companyId: string; ownerId: string; mailbox: ReadableMailbox }> = []
   for (const companyId of run.companyIds) {
     try {
@@ -423,7 +446,7 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
       }
       summary.companies += 1
       const mailboxes =
-        fallbackMs !== null
+        fallback !== null
           ? await listReadableMailboxes(service, companyId, { withWatch: true })
           : await listReadableMailboxes(service, companyId)
       for (const mailbox of mailboxes) {
@@ -445,18 +468,7 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
   for (const { companyId, ownerId, mailbox } of queue) {
     // A page call is the longest step; none is started that could outlive the run.
     if (timeLeft() < MAIL_TIMEOUT_MS.messages) break
-    const lastAttempt = mailbox.lastAttemptAt ? Date.parse(mailbox.lastAttemptAt) : null
-    if (run.changedAt !== undefined && lastAttempt !== null && lastAttempt >= run.changedAt) {
-      summary.covered += 1
-      continue
-    }
-    if (
-      fallbackMs !== null &&
-      mailbox.watchExpiresAt &&
-      Date.parse(mailbox.watchExpiresAt) > now() &&
-      lastAttempt !== null &&
-      now() - lastAttempt < fallbackMs
-    ) {
+    if (fallback !== null && leftToPush(mailbox, fallback, now())) {
       summary.watched += 1
       continue
     }
@@ -468,7 +480,7 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
     let lease: string | null = null
     let stop: string | null = null
     try {
-      lease = await claimMailbox(service, connection, now())
+      lease = run.push ? await claimMailbox(service, connection, now(), { clearPushMark: true }) : await claimMailbox(service, connection, now())
       if (!lease) {
         summary.held += 1
         continue

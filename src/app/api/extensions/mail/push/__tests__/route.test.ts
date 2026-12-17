@@ -16,7 +16,7 @@ vi.mock('next/server', async (importOriginal) => ({
 vi.mock('@/lib/extensions/registry', () => ({ extensionRegistry: { get: vi.fn() } }))
 vi.mock('@/lib/auth/api-keys', () => ({ createServiceClientNoCookies: vi.fn().mockReturnValue({ service: true }) }))
 vi.mock('@/extensions/general/mail/lib/google-push-auth', () => ({ verifyPushToken: vi.fn() }))
-vi.mock('@/extensions/general/mail/lib/mail-reader-state', () => ({ pushTargets: vi.fn() }))
+vi.mock('@/extensions/general/mail/lib/mail-reader-state', () => ({ pushTargets: vi.fn(), markPushed: vi.fn() }))
 vi.mock('@/extensions/general/mail/lib/connect-mail', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/extensions/general/mail/lib/connect-mail')>()),
   isMailConnectConfigured: vi.fn().mockReturnValue(true),
@@ -31,7 +31,7 @@ import { POST } from '../route'
 import { extensionRegistry } from '@/lib/extensions/registry'
 import { resetCompanyFeatureSnapshot, setCompanyFeatureRows } from '@/lib/company-features/rollout'
 import { verifyPushToken } from '@/extensions/general/mail/lib/google-push-auth'
-import { pushTargets } from '@/extensions/general/mail/lib/mail-reader-state'
+import { markPushed, pushTargets } from '@/extensions/general/mail/lib/mail-reader-state'
 import { readPushedMailboxes } from '@/extensions/general/mail/lib/mail-push'
 
 const COMPANY = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
@@ -78,6 +78,7 @@ beforeEach(() => {
   )
   vi.mocked(verifyPushToken).mockResolvedValue({ ok: true })
   vi.mocked(pushTargets).mockResolvedValue([{ id: MAILBOX_A, companyId: COMPANY }])
+  vi.mocked(markPushed).mockImplementation(async (_service, targets) => new Set(targets.map((t) => t.id)))
   vi.mocked(readPushedMailboxes).mockResolvedValue([])
 })
 
@@ -145,7 +146,8 @@ describe('POST /api/extensions/mail/push', () => {
     const res = await push()
     expect(res.status).toBe(204)
     expect(afterTasks).toHaveLength(0)
-    expect(logMock.info).toHaveBeenCalledWith('mail push for no consented mailbox', { addressTag: expect.stringMatching(/^[0-9a-f]{12}$/) })
+    expect(logMock.info).toHaveBeenCalledWith('mail push for no consented mailbox', { addressTag: expect.stringMatching(/^[0-9a-f]{16}$/) })
+    expect(markPushed).not.toHaveBeenCalled()
     expect(JSON.stringify(logMock.info.mock.calls).toLowerCase()).not.toContain('foretaget')
   })
 
@@ -156,27 +158,47 @@ describe('POST /api/extensions/mail/push', () => {
     expect(pushTargets).toHaveBeenCalledWith({ service: true }, ADDRESS, [COMPANY, OTHER])
   })
 
-  it('answers 204 at once and reads exactly the announced mailboxes after the answer', async () => {
+  it('records and marks the announced mailboxes, answers 204 at once and reads the ones it marked after the answer', async () => {
     pushOn()
     const targets = [
       { id: MAILBOX_A, companyId: COMPANY },
       { id: MAILBOX_B, companyId: COMPANY },
     ]
     vi.mocked(pushTargets).mockResolvedValue(targets)
+    // MAILBOX_A carries an earlier announcement's mark: that one's read covers it.
+    vi.mocked(markPushed).mockResolvedValue(new Set([MAILBOX_B]))
     const before = Date.now()
     const res = await push()
     expect(res.status).toBe(204)
+    const [, marked, at] = vi.mocked(markPushed).mock.calls[0]
+    expect(marked).toEqual(targets)
+    expect(at).toBeGreaterThanOrEqual(before)
     expect(readPushedMailboxes).not.toHaveBeenCalled()
     expect(afterTasks).toHaveLength(1)
     await afterTasks[0]()
     const [run] = vi.mocked(readPushedMailboxes).mock.calls[0]
-    expect(run.targets).toEqual(targets)
+    expect(run.targets).toEqual([{ id: MAILBOX_B, companyId: COMPANY }])
     expect(run.services).toEqual({ fileReceivedMail, receivedMailFromEml })
-    expect(run.receivedAt).toBeGreaterThanOrEqual(before)
-    expect(run.deadlineAt).toBeGreaterThan(run.receivedAt)
+    expect(run.deadlineAt).toBeGreaterThan(before)
     const logged = JSON.stringify([logMock.info.mock.calls, logMock.warn.mock.calls, logMock.error.mock.calls]).toLowerCase()
     expect(logged).toContain('mail push read complete')
     expect(logged).not.toContain('foretaget')
+  })
+
+  it('starts no read of its own when every mailbox carries an earlier announcement\'s mark (coalesced)', async () => {
+    pushOn()
+    vi.mocked(markPushed).mockResolvedValue(new Set())
+    const res = await push()
+    expect(res.status).toBe(204)
+    expect(afterTasks).toHaveLength(0)
+    expect(logMock.info).toHaveBeenCalledWith('mail push coalesced', expect.objectContaining({ mailboxes: 1 }))
+  })
+
+  it('answers 503 when the mailboxes cannot be marked, so Pub/Sub delivers again', async () => {
+    pushOn()
+    vi.mocked(markPushed).mockRejectedValue(new Error('db down'))
+    expect((await push()).status).toBe(503)
+    expect(afterTasks).toHaveLength(0)
   })
 
   it('answers 503 when the mailboxes cannot be looked up, so Pub/Sub delivers again', async () => {

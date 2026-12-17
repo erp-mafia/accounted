@@ -3,6 +3,7 @@
  * and stop is held to the contract), with the reader and its state as
  * mocks. Google and Connect are never called.
  */
+import { createHash } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
@@ -13,6 +14,7 @@ vi.mock('next/server', async (importOriginal) => ({
   after: (task: () => Promise<void>) => afterTasks.push(task),
 }))
 vi.mock('../mail-reader-state', () => ({
+  pushStates: vi.fn(),
   readerWatchOf: vi.fn(),
   saveReaderWatch: vi.fn(),
   clearReaderWatch: vi.fn(),
@@ -25,17 +27,28 @@ vi.mock('../search-service', () => ({ canonicalOrigin: () => 'https://app.exampl
 
 import { getAccessToken, type MailConnectionRow } from '../connections'
 import { runMailReader, type MailReaderSummary } from '../mail-reader'
-import { clearReaderWatch, listReadableMailboxes, liveWatchElsewhere, readerWatchOf, saveReaderWatch, type ReadableMailbox } from '../mail-reader-state'
+import {
+  clearReaderWatch,
+  listReadableMailboxes,
+  liveWatchElsewhere,
+  pushStates,
+  readerWatchOf,
+  saveReaderWatch,
+  type PushState,
+  type ReadableMailbox,
+} from '../mail-reader-state'
 import {
   afterConsentChange,
   gmailPushEnabled,
   MAX_WATCHES_PER_RUN,
   parsePushNotification,
-  PUSH_HELD_RETRY_MS,
+  PUSH_HELD_POLL_MS,
+  PUSH_MIN_INTERVAL_MS,
   PUSH_TOKEN_UNAVAILABLE,
   pushAddressTag,
   pushAuthConfig,
   readPushedMailboxes,
+  reconcileWatch,
   renewWatches,
   startWatch,
   stopWatch,
@@ -106,7 +119,6 @@ function summary(over: Partial<MailReaderSummary> = {}): MailReaderSummary {
     mailboxes: 1,
     held: 0,
     waiting: 0,
-    covered: 0,
     watched: 0,
     listed: 0,
     chosen: 0,
@@ -168,9 +180,15 @@ describe('parsePushNotification', () => {
     }
   })
 
-  it('logs an address only as a short hash', () => {
-    expect(pushAddressTag('Ekonomi@Foretaget.Example')).toMatch(/^[0-9a-f]{12}$/)
-    expect(pushAddressTag('Ekonomi@Foretaget.Example')).toBe(pushAddressTag('ekonomi@foretaget.example'))
+  it('logs an address only as a tag keyed by the server secret, never a plain hash of it', () => {
+    const env = { MAIL_TOKEN_ENCRYPTION_KEY: 'aa'.repeat(32) }
+    const tag = pushAddressTag('Ekonomi@Foretaget.Example', env)
+    expect(tag).toMatch(/^[0-9a-f]{16}$/)
+    expect(tag).toBe(pushAddressTag('ekonomi@foretaget.example', env))
+    // Another secret, another tag: a log reader cannot test a guessed address without the secret.
+    expect(pushAddressTag('ekonomi@foretaget.example', { MAIL_TOKEN_ENCRYPTION_KEY: 'bb'.repeat(32) })).not.toBe(tag)
+    expect(pushAddressTag('ekonomi@foretaget.example', { SUPABASE_SERVICE_ROLE_KEY: 'service-role' })).toMatch(/^[0-9a-f]{16}$/)
+    expect(createHash('sha256').update('ekonomi@foretaget.example').digest('hex')).not.toContain(tag)
   })
 })
 
@@ -196,10 +214,15 @@ describe('startWatch', () => {
     expect(connect.calls.map((c) => c.headers['X-Connector-Upstream-Authorization'])).toEqual(['Bearer ya29.stale', 'Bearer ya29.fresh'])
   })
 
-  it('says no watch can be made here when Connect has no push topic, and keeps nothing', async () => {
+  it('says the push topic is not set up when Connect has none or Gmail refuses it, and keeps nothing', async () => {
     const connect = fakeConnect([refusal(503, 'CONNECTOR_UPSTREAM_UNCONFIGURED')])
-    await expect(startWatch(service, connection(), connect.deps)).resolves.toEqual({ outcome: 'unavailable', code: 'CONNECTOR_UPSTREAM_UNCONFIGURED' })
+    await expect(startWatch(service, connection(), connect.deps)).resolves.toEqual({ outcome: 'not_set_up', code: 'CONNECTOR_UPSTREAM_UNCONFIGURED' })
     expect(saveReaderWatch).not.toHaveBeenCalled()
+  })
+
+  it('says Connect is unavailable when the family is off there', async () => {
+    const connect = fakeConnect([refusal(503, 'CONNECTOR_UPSTREAM_DISABLED')])
+    await expect(startWatch(service, connection(), connect.deps)).resolves.toEqual({ outcome: 'unavailable', code: 'CONNECTOR_UPSTREAM_DISABLED' })
   })
 
   it('fails only this mailbox for its own refusals, and without a token asks nothing', async () => {
@@ -294,6 +317,42 @@ describe('afterConsentChange', () => {
   })
 })
 
+describe('reconcileWatch', () => {
+  const state = (consented: boolean, watchExpiresAt: string | null) => ({ connection: connection(), consented, watchExpiresAt })
+
+  it('acts on the consent as it stands, and again when it changed meanwhile: the later decision wins', async () => {
+    // Taken back, then given again while the stop was under way.
+    vi.mocked(readerWatchOf)
+      .mockResolvedValueOnce(state(false, EXPIRES)) // reconcile: off
+      .mockResolvedValueOnce(state(false, EXPIRES)) // stopWatch's own read
+      .mockResolvedValueOnce(state(true, null)) // reconcile again: on now
+      .mockResolvedValueOnce(state(true, EXPIRES)) // and settled
+    const connect = fakeConnect()
+    await expect(reconcileWatch(service, { companyId: COMPANY, connectionId: MAILBOX_A }, connect.deps)).resolves.toBe('watching')
+    expect(connect.calls.map((c) => c.op)).toEqual(['stop', 'watch'])
+  })
+
+  it('stops a watch made just after the consent was taken back', async () => {
+    vi.mocked(readerWatchOf)
+      .mockResolvedValueOnce(state(true, null)) // reconcile: on
+      .mockResolvedValueOnce(state(false, EXPIRES)) // taken back meanwhile
+      .mockResolvedValueOnce(state(false, EXPIRES)) // stopWatch's own read
+      .mockResolvedValueOnce(state(false, null)) // settled
+    const connect = fakeConnect()
+    await expect(reconcileWatch(service, { companyId: COMPANY, connectionId: MAILBOX_A }, connect.deps)).resolves.toBe('stopped')
+    expect(connect.calls.map((c) => c.op)).toEqual(['watch', 'stop'])
+  })
+
+  it('does nothing for a mailbox the company does not have, or one that is not an active Gmail grant', async () => {
+    vi.mocked(readerWatchOf).mockResolvedValueOnce(null)
+    const connect = fakeConnect()
+    await expect(reconcileWatch(service, { companyId: COMPANY, connectionId: MAILBOX_A }, connect.deps)).resolves.toBe('none')
+    vi.mocked(readerWatchOf).mockResolvedValue({ connection: { ...connection(), status: 'needs_reconsent' }, consented: true, watchExpiresAt: null })
+    await expect(reconcileWatch(service, { companyId: COMPANY, connectionId: MAILBOX_A }, connect.deps)).resolves.toBe('none')
+    expect(connect.calls).toEqual([])
+  })
+})
+
 describe('renewWatches', () => {
   const run = (over: Partial<{ companyIds: string[]; deadlineAt: number }> = {}) => ({ companyIds: [COMPANY], deadlineAt: NOW + 60_000, log, ...over })
 
@@ -304,7 +363,7 @@ describe('renewWatches', () => {
       readable(OTHER, { watchExpiresAt: new Date(NOW + 5 * 24 * 3600_000).toISOString() }),
     ])
     const connect = fakeConnect()
-    await expect(renewWatches(service, run(), connect.deps)).resolves.toEqual({ watched: 2, failed: 0, stopped: null })
+    await expect(renewWatches(service, run(), connect.deps)).resolves.toEqual({ watched: 2, failed: 0, notSetUp: 0, stopped: null })
     expect(listReadableMailboxes).toHaveBeenCalledWith(service, COMPANY, { withWatch: true })
     expect(connect.calls.map((c) => c.body.mailbox)).toEqual([MAILBOX_A, MAILBOX_B])
   })
@@ -312,15 +371,30 @@ describe('renewWatches', () => {
   it('leaves a mailbox inside a wait until the reader may read it again', async () => {
     vi.mocked(listReadableMailboxes).mockResolvedValue([readable(MAILBOX_A, { nextReadAt: new Date(NOW + 60_000).toISOString() })])
     const connect = fakeConnect()
-    await expect(renewWatches(service, run(), connect.deps)).resolves.toEqual({ watched: 0, failed: 0, stopped: null })
+    await expect(renewWatches(service, run(), connect.deps)).resolves.toEqual({ watched: 0, failed: 0, notSetUp: 0, stopped: null })
     expect(connect.calls).toEqual([])
   })
 
-  it('stops at the first answer that says no watch can be made here, and counts a mailbox of its own refusal', async () => {
-    vi.mocked(listReadableMailboxes).mockResolvedValue([readable(MAILBOX_A), readable(MAILBOX_B), readable(OTHER)])
-    const connect = fakeConnect([refusal(422, 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND'), refusal(503, 'CONNECTOR_UPSTREAM_UNCONFIGURED')])
-    await expect(renewWatches(service, run(), connect.deps)).resolves.toEqual({ watched: 0, failed: 1, stopped: 'CONNECTOR_UPSTREAM_UNCONFIGURED' })
-    expect(connect.calls).toHaveLength(2)
+  it("goes on past a mailbox's own refusal and past the push topic, alerting the topic once a run", async () => {
+    vi.mocked(listReadableMailboxes).mockResolvedValue([readable(MAILBOX_A), readable(MAILBOX_B), readable(OTHER), readable('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee')])
+    const connect = fakeConnect([
+      refusal(422, 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND'),
+      refusal(503, 'CONNECTOR_UPSTREAM_UNCONFIGURED'),
+      refusal(503, 'CONNECTOR_UPSTREAM_UNCONFIGURED'),
+    ])
+    const errors = vi.mocked(log.error)
+    errors.mockClear()
+    await expect(renewWatches(service, run(), connect.deps)).resolves.toEqual({ watched: 1, failed: 1, notSetUp: 2, stopped: null })
+    expect(connect.calls).toHaveLength(4)
+    expect(errors).toHaveBeenCalledTimes(1)
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining('push topic'), expect.objectContaining({ alert: true }))
+  })
+
+  it('stops the pass when Connect itself cannot serve the installation', async () => {
+    vi.mocked(listReadableMailboxes).mockResolvedValue([readable(MAILBOX_A), readable(MAILBOX_B)])
+    const connect = fakeConnect([refusal(503, 'CONNECTOR_UPSTREAM_DISABLED')])
+    await expect(renewWatches(service, run(), connect.deps)).resolves.toEqual({ watched: 0, failed: 0, notSetUp: 0, stopped: 'CONNECTOR_UPSTREAM_DISABLED' })
+    expect(connect.calls).toHaveLength(1)
   })
 
   it('makes at most MAX_WATCHES_PER_RUN, and none without the time for one', async () => {
@@ -339,39 +413,78 @@ describe('readPushedMailboxes', () => {
     { id: MAILBOX_A, companyId: COMPANY },
     { id: MAILBOX_B, companyId: OTHER },
   ]
-  const go = (sleep: (ms: number) => Promise<void> = vi.fn(async () => {}), now = () => NOW) =>
-    readPushedMailboxes({ service, targets, receivedAt: NOW, services: null, deadlineAt: NOW + 270_000, log }, { now, sleep })
+  const iso = (ms: number) => new Date(ms).toISOString()
+  const marked = (over: Partial<PushState> = {}): PushState => ({
+    pendingAt: iso(NOW - 1_000),
+    lastAttemptAt: iso(NOW - 5 * 60_000),
+    leaseUntil: '1970-01-01T00:00:00.000Z',
+    nextReadAt: null,
+    ...over,
+  })
+  const states = (entries: Array<[string, PushState]>) => new Map(entries)
+  let clock = NOW
+  const sleep = vi.fn(async (ms: number) => {
+    clock += ms
+  })
+  const go = (over: { deadlineAt?: number } = {}) =>
+    readPushedMailboxes({ service, targets, services: null, deadlineAt: over.deadlineAt ?? NOW + 270_000, log }, { now: () => clock, sleep })
 
-  it("reads exactly the announced mailboxes, in their companies, past the announcement's time", async () => {
-    vi.mocked(runMailReader).mockResolvedValue(summary({ filed: 1 }))
+  beforeEach(() => {
+    clock = NOW
+    vi.mocked(pushStates).mockReset()
+    vi.mocked(runMailReader).mockReset()
+    vi.mocked(runMailReader).mockResolvedValue(summary())
+  })
+
+  it('reads the marked mailboxes at once, in their companies, as a push whose claims clear the marks', async () => {
+    vi.mocked(pushStates).mockResolvedValueOnce(states([[MAILBOX_A, marked()], [MAILBOX_B, marked()]]))
     const passes = await go()
     expect(passes).toHaveLength(1)
     const [read] = vi.mocked(runMailReader).mock.calls[0]
     expect(read.companyIds).toEqual([COMPANY, OTHER])
     expect([...(read.mailboxIds ?? [])]).toEqual([MAILBOX_A, MAILBOX_B])
-    expect(read.changedAt).toBe(NOW)
-    expect(read.watchedFallbackMs).toBeUndefined()
+    expect(read.push).toBe(true)
+    expect(read.pushFallback).toBeUndefined()
+    expect(sleep).not.toHaveBeenCalled()
   })
 
-  it('looks again at a mailbox another run holds until a read after the announcement has covered it', async () => {
-    vi.mocked(runMailReader).mockResolvedValueOnce(summary({ held: 1 })).mockResolvedValueOnce(summary({ covered: 1 }))
-    const sleep = vi.fn(async () => {})
-    const passes = await go(sleep)
-    expect(passes.map((p) => [p.held, p.covered])).toEqual([[1, 0], [0, 1]])
-    expect(sleep).toHaveBeenCalledWith(PUSH_HELD_RETRY_MS)
+  it('reads nothing for a mark another read has covered meanwhile', async () => {
+    vi.mocked(pushStates).mockResolvedValueOnce(states([[MAILBOX_A, marked({ pendingAt: null })], [MAILBOX_B, marked({ pendingAt: null })]]))
+    expect(await go()).toEqual([])
+    expect(runMailReader).not.toHaveBeenCalled()
   })
 
-  it('gives up waiting after a while, and at once when the run was stopped', async () => {
-    vi.mocked(runMailReader).mockResolvedValue(summary({ held: 1 }))
-    let clock = NOW
-    const sleep = vi.fn(async (ms: number) => {
-      clock += ms
-    })
-    const passes = await go(sleep, () => clock)
-    expect(passes.length).toBeGreaterThan(1)
-    expect(passes.length).toBeLessThanOrEqual(16)
-    vi.mocked(runMailReader).mockReset()
+  it('waits until PUSH_MIN_INTERVAL_MS after the last read began, so a burst of announcements is one read within Connect\'s budget', async () => {
+    vi.mocked(pushStates)
+      .mockResolvedValueOnce(states([[MAILBOX_A, marked({ lastAttemptAt: iso(NOW - 10_000) })]]))
+      .mockImplementation(async () => states([[MAILBOX_A, marked({ lastAttemptAt: iso(NOW - 10_000) })]]))
+    await readPushedMailboxes({ service, targets: [targets[0]], services: null, deadlineAt: NOW + 270_000, log }, { now: () => clock, sleep })
+    expect(sleep).toHaveBeenCalledWith(PUSH_MIN_INTERVAL_MS - 10_000)
+    expect(runMailReader).toHaveBeenCalledTimes(1)
+  })
+
+  it('looks again at a mailbox another run held, until a read that claimed it has covered the mark', async () => {
+    vi.mocked(runMailReader).mockResolvedValueOnce(summary({ held: 1 }))
+    vi.mocked(pushStates)
+      .mockResolvedValueOnce(states([[MAILBOX_A, marked()]])) // due
+      .mockResolvedValueOnce(states([[MAILBOX_A, marked({ leaseUntil: iso(NOW + 300_000) })]])) // after the pass: still held, unclaimed
+      .mockResolvedValueOnce(states([[MAILBOX_A, marked({ leaseUntil: iso(NOW + 300_000) })]])) // held: poll
+      .mockResolvedValueOnce(states([[MAILBOX_A, marked({ pendingAt: null, lastAttemptAt: iso(NOW + 5_000) })]])) // the other run's next claim covered it
+    const passes = await readPushedMailboxes({ service, targets: [targets[0]], services: null, deadlineAt: NOW + 270_000, log }, { now: () => clock, sleep })
+    expect(passes).toHaveLength(1)
+    expect(sleep).toHaveBeenCalledWith(PUSH_HELD_POLL_MS)
+  })
+
+  it('leaves the mark of a mailbox inside a wait, and of one not due before the run ends, for the next announcement or the cron', async () => {
+    vi.mocked(pushStates).mockResolvedValueOnce(states([[MAILBOX_A, marked({ nextReadAt: iso(NOW + 60_000) })], [MAILBOX_B, marked({ lastAttemptAt: iso(NOW - 1_000) })]]))
+    expect(await go({ deadlineAt: NOW + 100_000 })).toEqual([])
+    expect(runMailReader).not.toHaveBeenCalled()
+    expect(sleep).not.toHaveBeenCalled()
+  })
+
+  it('stops at once when the reader stopped the run', async () => {
     vi.mocked(runMailReader).mockResolvedValue(summary({ held: 1, stopped: 'CONNECTOR_UPSTREAM_DISABLED' }))
+    vi.mocked(pushStates).mockResolvedValue(states([[MAILBOX_A, marked()], [MAILBOX_B, marked()]]))
     expect(await go()).toHaveLength(1)
   })
 })

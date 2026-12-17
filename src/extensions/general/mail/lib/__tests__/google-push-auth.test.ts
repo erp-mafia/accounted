@@ -4,7 +4,7 @@
  */
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { GOOGLE_CERTS_URL, MAX_LIFETIME_S, resetPushKeyCache, verifyPushToken } from '../google-push-auth'
+import { FAILED_READ_MEMORY_MS, GOOGLE_CERTS_URL, MAX_LIFETIME_S, resetPushKeyCache, STALE_KEYS_MAX_MS, verifyPushToken } from '../google-push-auth'
 
 const NOW = Date.parse('2026-12-17T12:00:00Z')
 const NOW_S = NOW / 1000
@@ -42,16 +42,19 @@ function token(claims: Record<string, unknown> = {}, opts: { kid?: string; key?:
 }
 
 let served: Array<Record<string, unknown>>
-const certs = vi.fn(async (url: string) => {
+const serve = async (url: string) => {
   if (url !== GOOGLE_CERTS_URL) throw new Error(`unexpected ${url}`)
   return new Response(JSON.stringify({ keys: served }), { status: 200, headers: { 'Cache-Control': 'public, max-age=19000' } })
-})
+}
+const certs = vi.fn(serve)
 let clock = NOW
 const deps = () => ({ fetch: certs as unknown as typeof fetch, now: () => clock })
 const check = (authorization: string | null) => verifyPushToken(authorization, CONFIG, deps())
 
 beforeEach(() => {
   vi.clearAllMocks()
+  certs.mockReset()
+  certs.mockImplementation(serve)
   resetPushKeyCache()
   served = [GOOGLE.jwk]
   clock = NOW
@@ -123,5 +126,39 @@ describe('verifyPushToken', () => {
   it('verifies nothing while Google\'s keys cannot be read', async () => {
     certs.mockRejectedValueOnce(new TypeError('fetch failed'))
     await expect(check(`Bearer ${token()}`)).resolves.toEqual({ ok: false, reason: 'keys_unavailable' })
+  })
+})
+
+describe('the key cache', () => {
+  /** A token valid at `at` (seconds), signed by Google's key. */
+  const tokenAt = (at: number) => token({ iat: at - 30, exp: at + 3570 })
+
+  it('shares one read under way between callers that arrive together', async () => {
+    const results = await Promise.all(Array.from({ length: 5 }, () => check(`Bearer ${token()}`)))
+    expect(results.every((r) => r.ok)).toBe(true)
+    expect(certs).toHaveBeenCalledTimes(1)
+  })
+
+  it('remembers a failed read, so requests without a valid token cannot each make one', async () => {
+    certs.mockRejectedValue(new TypeError('fetch failed'))
+    for (let i = 0; i < 5; i++) await expect(check(`Bearer ${token()}`)).resolves.toEqual({ ok: false, reason: 'keys_unavailable' })
+    expect(certs).toHaveBeenCalledTimes(1)
+    certs.mockReset()
+    certs.mockImplementation(serve)
+    clock = NOW + FAILED_READ_MEMORY_MS + 1
+    await expect(check(`Bearer ${tokenAt(clock / 1000)}`)).resolves.toEqual({ ok: true })
+    expect(certs).toHaveBeenCalledTimes(1)
+  })
+
+  it('goes on with the keys it holds, up to a day past their time, while a new read fails', async () => {
+    await expect(check(`Bearer ${token()}`)).resolves.toEqual({ ok: true })
+    certs.mockRejectedValue(new TypeError('fetch failed'))
+    // Past the 19000 s Google gave the keys: a new read is tried, fails, and the held keys answer.
+    clock = NOW + 19_000_000 + 60_000
+    await expect(check(`Bearer ${tokenAt(clock / 1000)}`)).resolves.toEqual({ ok: true })
+    expect(certs).toHaveBeenCalledTimes(2)
+    // More than a day past their time: no key is believed any more.
+    clock = NOW + 19_000_000 + STALE_KEYS_MAX_MS + 60_000
+    await expect(check(`Bearer ${tokenAt(clock / 1000)}`)).resolves.toEqual({ ok: false, reason: 'keys_unavailable' })
   })
 })

@@ -10,7 +10,7 @@ import { isUuid } from '@/lib/invariants/uuid'
 import { isMailConnectConfigured } from '@/extensions/general/mail/lib/connect-mail'
 import { isGoogleMailConfigured } from '@/extensions/general/mail/lib/google-oauth'
 import { runMailReader } from '@/extensions/general/mail/lib/mail-reader'
-import { gmailPushEnabled, PUSH_FALLBACK_INTERVAL_MS, renewWatches } from '@/extensions/general/mail/lib/mail-push'
+import { gmailPushEnabled, PUSH_FALLBACK, renewWatches } from '@/extensions/general/mail/lib/mail-push'
 
 /**
  * GET /api/extensions/mail/reader/cron, every 15 minutes: received mail from
@@ -28,9 +28,10 @@ import { gmailPushEnabled, PUSH_FALLBACK_INTERVAL_MS, renewWatches } from '@/ext
  * mail to the intake address.
  *
  * While mail push is on (GMAIL_PUSH_ENABLED, lib/mail-push.ts) the run first
- * makes or renews the consented mailboxes' watches, then leaves a mailbox
- * with a live watch to its announcements and reads it at most hourly. Off,
- * the run is exactly as before.
+ * makes or renews the consented mailboxes' watches, then leaves a mailbox to
+ * its announcements, reading it at most hourly, only while they demonstrably
+ * arrive and none waits uncovered (mail-reader.ts, leftToPush); its claims
+ * clear the push marks they cover. Off, the run is exactly as before.
  */
 
 // The Inkorg reads each filed document before the filing returns, so the
@@ -82,7 +83,8 @@ export const GET = withCronContext(
         services: services ?? null,
         deadlineAt,
         log: ctx.log,
-        watchedFallbackMs: pushOn ? PUSH_FALLBACK_INTERVAL_MS : null,
+        push: pushOn,
+        pushFallback: pushOn ? PUSH_FALLBACK : null,
       }),
     )
     ctx.log.info('mail reader run complete', { ...summary, ...(watches ? { watches } : {}) })

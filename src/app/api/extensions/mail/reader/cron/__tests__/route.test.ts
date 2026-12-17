@@ -32,7 +32,7 @@ import { verifyCronSecret } from '@/lib/auth/cron'
 import { resetCompanyFeatureSnapshot, setCompanyFeatureRows } from '@/lib/company-features/rollout'
 import { runMailReader } from '@/extensions/general/mail/lib/mail-reader'
 import { isMailConnectConfigured } from '@/extensions/general/mail/lib/connect-mail'
-import { PUSH_FALLBACK_INTERVAL_MS, renewWatches } from '@/extensions/general/mail/lib/mail-push'
+import { PUSH_FALLBACK, renewWatches } from '@/extensions/general/mail/lib/mail-push'
 
 const COMPANY = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const OTHER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
@@ -61,7 +61,6 @@ beforeEach(() => {
     mailboxes: 1,
     held: 0,
     waiting: 0,
-    covered: 0,
     watched: 0,
     listed: 3,
     chosen: 1,
@@ -132,20 +131,22 @@ describe('GET /api/extensions/mail/reader/cron', () => {
     expect(run.services).toEqual({ fileReceivedMail, receivedMailFromEml })
     expect(run.deadlineAt).toBeGreaterThan(Date.now())
     // Push off: no watch is made, and every mailbox is read as before.
-    expect(run.watchedFallbackMs).toBeNull()
+    expect(run.pushFallback).toBeNull()
+    expect(run.push).toBe(false)
     expect(renewWatches).not.toHaveBeenCalled()
   })
 
   it('with push on, makes or renews the watches first and leaves watched mailboxes to their announcements', async () => {
     vi.stubEnv('MAIL_READER_COMPANY_IDS', COMPANY)
     vi.stubEnv('GMAIL_PUSH_ENABLED', '1')
-    vi.mocked(renewWatches).mockResolvedValue({ watched: 1, failed: 0, stopped: null })
+    vi.mocked(renewWatches).mockResolvedValue({ watched: 1, failed: 0, notSetUp: 0, stopped: null })
     const response = await GET(makeRequest())
-    expect((await response.json()).data).toMatchObject({ filed: 1, watches: { watched: 1, failed: 0, stopped: null } })
+    expect((await response.json()).data).toMatchObject({ filed: 1, watches: { watched: 1, failed: 0, notSetUp: 0, stopped: null } })
     const [, renewal] = vi.mocked(renewWatches).mock.calls[0]
     expect(renewal.companyIds).toEqual([COMPANY])
     const [run] = vi.mocked(runMailReader).mock.calls[0]
-    expect(run.watchedFallbackMs).toBe(PUSH_FALLBACK_INTERVAL_MS)
+    expect(run.pushFallback).toEqual(PUSH_FALLBACK)
+    expect(run.push).toBe(true)
     expect(vi.mocked(renewWatches).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(runMailReader).mock.invocationCallOrder[0])
   })
 })

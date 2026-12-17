@@ -17,7 +17,7 @@ import {
   pushAuthConfig,
   readPushedMailboxes,
 } from '@/extensions/general/mail/lib/mail-push'
-import { pushTargets } from '@/extensions/general/mail/lib/mail-reader-state'
+import { markPushed, pushTargets } from '@/extensions/general/mail/lib/mail-reader-state'
 
 const log = createLogger('mail.push')
 
@@ -34,19 +34,22 @@ const log = createLogger('mail.push')
  * The body is Pub/Sub's push wrapper ({message: {data, ...}, subscription}:
  * the subscription must not unwrap the payload), and `message.data` is
  * Gmail's base64 JSON {emailAddress, historyId}. The announcement names an
- * address and a history position, never a message. The consented Gmail mailboxes of that address in the companies
- * the mail_reader switch names are read by the mail reader after the answer
- * (next/server after()), with the cron's lease, so a mailbox is never read
- * twice at once. Pub/Sub wants a quick 2xx and delivers again otherwise:
+ * address and a history position, never a message, and comes for label
+ * changes too. The consented Gmail mailboxes of that address in the
+ * companies the mail_reader switch names are recorded as announced and
+ * marked (mail-reader-state.ts, markPushed); only the announcement that set
+ * a mark starts a read, after the answer (next/server after(),
+ * readPushedMailboxes), with the cron's lease. The others are coalesced into
+ * it. Pub/Sub wants a quick 2xx and delivers again otherwise:
  *
- *   204  read started, or nothing to read (push off, the mail extension off,
- *        no company switched on, no consented mailbox of the address, a
- *        body that is no announcement)
+ *   204  read started, coalesced, or nothing to read (push off, the mail
+ *        extension off, no company switched on, no consented mailbox of
+ *        the address, a body that is no announcement)
  *   401  no valid token
  *   503  push is on without the subscription's identity, or the mailboxes
- *        could not be looked up: Pub/Sub delivers again later
+ *        could not be looked up or marked: Pub/Sub delivers again later
  *
- * The address is never logged, only a hash of it (pushAddressTag).
+ * The address is never logged, only a keyed hash of it (pushAddressTag).
  */
 
 // The read files mail into the Inkorg, which reads each document before the
@@ -91,15 +94,24 @@ export async function POST(request: Request) {
   }
 
   const service = createServiceClientNoCookies()
-  let targets: Array<{ id: string; companyId: string }>
+  let owned: Array<{ id: string; companyId: string }>
+  let named: number
   try {
-    targets = await pushTargets(service, notification.emailAddress, companyIds)
+    const targets = await pushTargets(service, notification.emailAddress, companyIds)
+    named = targets.length
+    if (targets.length === 0) {
+      log.info('mail push for no consented mailbox', { addressTag })
+      return nothing()
+    }
+    const marked = await markPushed(service, targets, receivedAt)
+    owned = targets.filter((target) => marked.has(target.id))
   } catch (error) {
-    log.error('mail push could not look up the mailboxes', error instanceof Error ? error : new Error(String(error)), { addressTag })
+    log.error('mail push could not look up or mark the mailboxes', error instanceof Error ? error : new Error(String(error)), { addressTag })
     return NextResponse.json({ error: 'lookup_failed' }, { status: 503 })
   }
-  if (targets.length === 0) {
-    log.info('mail push for no consented mailbox', { addressTag })
+  if (owned.length === 0) {
+    // An earlier announcement's read covers this one.
+    log.info('mail push coalesced', { addressTag, mailboxes: named })
     return nothing()
   }
 
@@ -109,17 +121,15 @@ export async function POST(request: Request) {
       const services = (await extensionRegistry.get(INVOICE_INBOX_EXTENSION_ID))?.services as Partial<ReceivedMailServices> | undefined
       const deadlineAt = receivedAt + RUN_BUDGET_MS
       const passes = await withAiDeadline(deadlineAt, () =>
-        readPushedMailboxes({ service, targets, receivedAt, services: services ?? null, deadlineAt, log }),
+        readPushedMailboxes({ service, targets: owned, services: services ?? null, deadlineAt, log }),
       )
-      const last = passes[passes.length - 1]
       log.info('mail push read complete', {
         addressTag,
         historyId: notification.historyId,
-        mailboxes: targets.length,
+        mailboxes: owned.length,
         passes: passes.length,
         filed: passes.reduce((sum, pass) => sum + pass.filed, 0),
-        held: last?.held ?? 0,
-        stopped: last?.stopped ?? null,
+        stopped: passes[passes.length - 1]?.stopped ?? null,
       })
     } catch (error) {
       log.error('mail push read failed; the cron reads the mailbox', error instanceof Error ? error : new Error(String(error)), { addressTag })

@@ -18,7 +18,11 @@
  * node:crypto only, no library: the keys are JWKs, which createPublicKey
  * reads. They are kept for as long as Google's Cache-Control says, and read
  * again at most once a minute for a `kid` they do not hold (Google rotates
- * its keys). A refusal names its reason, never the token.
+ * its keys). Callers share one read under way; a read that failed is
+ * remembered for FAILED_READ_MEMORY_MS, so requests without a valid token
+ * cannot each make one; and while a new read fails, the keys held are used
+ * up to STALE_KEYS_MAX_MS past their time. A refusal names its reason,
+ * never the token.
  */
 import { createPublicKey, verify, type KeyObject } from 'node:crypto'
 
@@ -30,6 +34,10 @@ export const CLOCK_SKEW_S = 60
 export const MAX_LIFETIME_S = 24 * 60 * 60
 /** Keys are read again for an unknown `kid` no more often than this. */
 const REFETCH_MIN_INTERVAL_MS = 60_000
+/** A failed read of the keys is not tried again sooner than this. */
+export const FAILED_READ_MEMORY_MS = 30_000
+/** While a new read fails, the keys held are used this long past their time. */
+export const STALE_KEYS_MAX_MS = 24 * 60 * 60 * 1000
 /** When Google names no max-age; at most a day either way. */
 const DEFAULT_KEYS_TTL_MS = 60 * 60 * 1000
 const MAX_KEYS_TTL_MS = 24 * 60 * 60 * 1000
@@ -73,10 +81,16 @@ interface KeyCache {
 }
 
 let cache: KeyCache | null = null
+/** The read under way, shared by every caller that needs it. */
+let inflight: Promise<KeyCache | null> | null = null
+/** When the last read failed; 0 after one that succeeded. */
+let failedAt = 0
 
-/** For tests: forget the keys. */
+/** For tests: forget the keys and any failed read. */
 export function resetPushKeyCache(): void {
   cache = null
+  inflight = null
+  failedAt = 0
 }
 
 function decodeJson(segment: string): Record<string, unknown> | null {
@@ -124,16 +138,41 @@ async function readKeys(fetchImpl: typeof fetch, now: number): Promise<KeyCache 
   }
 }
 
-/** The key for `kid`: from the cache while it is fresh, else read again (at most once a minute for an unknown one). */
+/** A new read of the keys: the one under way if there is one, none within FAILED_READ_MEMORY_MS of a failed one. */
+function refreshKeys(fetchImpl: typeof fetch, now: number): Promise<KeyCache | null> {
+  if (inflight) return inflight
+  if (failedAt && now - failedAt < FAILED_READ_MEMORY_MS) return Promise.resolve(null)
+  inflight = readKeys(fetchImpl, now)
+    .then((read) => {
+      if (read) {
+        cache = read
+        failedAt = 0
+      } else {
+        failedAt = now
+      }
+      return read
+    })
+    .finally(() => {
+      inflight = null
+    })
+  return inflight
+}
+
+/**
+ * The key for `kid`: from the cache while it is fresh, else read again (at
+ * most once a minute for an unknown one). When the read fails, the keys held
+ * answer up to STALE_KEYS_MAX_MS past their time.
+ */
 async function keyFor(kid: string, fetchImpl: typeof fetch, now: number): Promise<KeyObject | 'unavailable' | 'unknown'> {
   const fresh = cache && cache.expiresAt > now ? cache : null
   const held = fresh?.keys.get(kid)
   if (held) return held
   if (fresh && now - fresh.fetchedAt < REFETCH_MIN_INTERVAL_MS) return 'unknown'
-  const read = await readKeys(fetchImpl, now)
-  if (!read) return fresh ? 'unknown' : 'unavailable'
-  cache = read
-  return read.keys.get(kid) ?? 'unknown'
+  const read = await refreshKeys(fetchImpl, now)
+  if (read) return read.keys.get(kid) ?? 'unknown'
+  const stale = cache && now < cache.expiresAt + STALE_KEYS_MAX_MS ? cache : null
+  if (!stale) return 'unavailable'
+  return stale.keys.get(kid) ?? 'unknown'
 }
 
 /** Whether `authorization` carries a token Pub/Sub signed for this subscription. */
