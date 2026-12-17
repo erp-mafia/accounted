@@ -12,7 +12,7 @@ export interface InvoiceSettlement {
   remainingAmount: number;
   /**
    * The day the provider says the invoice was paid in full, or null: on any
-   * row that is not, and when the provider gave no date (Fortnox never does).
+   * row that is not, and when no date came over (the Fortnox mapper passes none).
    * A part payment has none, as natively (settle-invoice-payment.ts,
    * settle-supplier-payment.ts). Never derived from the invoice date: an
    * unknown date stays unknown (#2719).

@@ -79,7 +79,29 @@ the status, `paid_amount`, `remaining_amount` and `paid_at` the import writes
 for a new row (migration 20261201193000), and its receipt says
 `paymentStateFromProvider`. No voucher is written or linked. Running the
 register import again therefore brings an invoice imported open, and paid at
-the provider since, in line with the provider.
+the provider since, in line with the provider. An invoice the import itself left
+part paid (a receipt of the same provider record says the import wrote it, the
+customer is still the provider's, and no payment row or bank row is tied to it)
+follows in the same way when the provider reports more paid (migration
+20261217070914).
+
+A draft the company already holds stops being a draft the same way when the
+provider now says it went out: it takes the status and the same payment columns
+the import writes for a new row (sent, paid, part paid, or credited for a credit
+note), and its receipt says `issuedAtProvider` (migration 20261217070914). It has
+to be the provider's invoice still (the same number, dates, customer, total, VAT
+and currency) with no deduction and no payment recorded here. The customer is the
+provider's when its source customer is mapped to the card on the invoice and the
+two state the same org number, or, where one of them states none, the same name
+or the import wrote the invoice from this record. Any other is left a draft, and
+its receipt says `draftKeptHere`; the wizard does not show it, and the link phase
+still issues it when the books hold the verifikat that booked it. One whose total
+or currency changed is refused before that and needs attention, as before
+(`MIGRATION_INVOICE_CHANGED`, or `MIGRATION_INVOICE_NUMBER_TAKEN` for one found
+only by its number, whose date counts too).
+One the provider still calls a draft, or has voided, is left as it is. An
+invoice is matched on its number, so a draft stored without one (Bokio, Briox and
+WINT number an invoice when it is issued) is left as well.
 
 A foreign-currency invoice is converted at import with our own rate index, but
 the source booked its verifikat at its own rate (crm#1039). When the verifikat
