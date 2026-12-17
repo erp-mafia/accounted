@@ -22,6 +22,15 @@ describe('the dates of the Uppgifter page', () => {
     expect(weekRange('2026-11-30', '2026-12-06', 'en')).toBe('30 Nov - 6 Dec')
   })
 
+  it('names the year of a date in another year than today, so last year\'s late task is not read as this year\'s', () => {
+    expect(shortDate('2026-12-31', 'sv', '2027-12-22')).toBe('31 dec. 2026')
+    expect(shortDate('2026-12-31', 'en', '2027-12-22')).toBe('31 Dec 2026')
+    expect(shortDate('2027-12-31', 'sv', '2027-12-22')).toBe('31 dec.')
+    expect(dayHeading('2026-12-31', 'sv', '2027-12-22')).toBe('Torsdag 31 dec. 2026')
+    expect(dayHeading('2026-12-31', 'en', '2027-12-22')).toContain('31 Dec 2026')
+    expect(dayHeading('2027-12-31', 'sv', '2027-12-22')).toBe('Fredag 31 dec.')
+  })
+
   it('shows when a task was ticked on the Swedish clock, summer and winter', () => {
     expect(tickedAt('2026-11-26T13:02:00Z', 'sv')).toBe('26 nov. 14:02')
     expect(tickedAt('2026-07-01T22:30:00Z', 'en')).toBe('2 Jul, 00:30')

@@ -205,6 +205,7 @@ export default function ByraTasksView({ data }: { data: ByraTasksPageData }) {
     const rule = rulesById.get(task.ruleId)
     return {
       task,
+      today: data.today,
       ownerName: nameOf(task.ownerId),
       doneByName: nameOf(task.done?.byId),
       schedule: scheduleOf(rule),

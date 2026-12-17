@@ -11,7 +11,7 @@ import { dueDatesBetween, type TaskCadence, type TaskRuleDays } from './schedule
 /**
  * How many weeks back a task left undone still shows as late: one quarter, and
  * a year for a yearly task. So a quarterly or yearly task left undone never
- * leaves the list before it falls due again.
+ * leaves the list before the week it falls due again in.
  */
 const LATE_LOOKBACK_WEEKS = 13
 const LATE_LOOKBACK_WEEKS_YEARLY = 52
