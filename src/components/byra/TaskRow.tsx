@@ -13,6 +13,8 @@ import type { TaskOccurrence } from '@/lib/byra/tasks/week'
 
 interface TaskRowProps {
   task: TaskOccurrence
+  /** Today in Sweden: a due date in another year names its year. */
+  today: string
   /** The owner's name; null when the task has none. */
   ownerName: string | null
   /** The name of whoever ticked it. */
@@ -37,6 +39,7 @@ interface TaskRowProps {
  */
 export function TaskRow({
   task,
+  today,
   ownerName,
   doneByName,
   schedule,
@@ -86,7 +89,7 @@ export function TaskRow({
           </span>
           {task.note && <ChatBubbleLeftIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
         </button>
-        {showDate && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{shortDate(task.dueDate, locale)}</span>}
+        {showDate && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{shortDate(task.dueDate, locale, today)}</span>}
         <span className="hidden max-w-56 shrink-0 truncate text-xs text-muted-foreground sm:inline" data-ph-mask="">
           {doneMeta ?? ownerName}
         </span>
@@ -112,7 +115,7 @@ export function TaskRow({
             )}
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
               <dt className="text-muted-foreground">{t('detail_due')}</dt>
-              <dd>{dayHeading(task.dueDate, locale)}</dd>
+              <dd>{dayHeading(task.dueDate, locale, today)}</dd>
               {schedule && (
                 <>
                   <dt className="text-muted-foreground">{t('detail_schedule')}</dt>

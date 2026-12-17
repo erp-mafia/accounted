@@ -22,8 +22,8 @@ import { cn } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { isoWeekday } from '@/lib/forecast/calendar'
-import { sameSchedule, scheduleFor, type TaskCadence } from '@/lib/byra/tasks/schedule'
-import { capitalize, weekdayName } from '@/lib/byra/tasks/format'
+import { SCHEDULE_FIELDS, quarterlyMonths, sameSchedule, scheduleFor, type TaskCadence } from '@/lib/byra/tasks/schedule'
+import { capitalize, monthName, weekdayName } from '@/lib/byra/tasks/format'
 import type { ByraTaskClient, ByraTaskMember, ByraTaskRuleView } from '@/lib/byra/tasks/load'
 
 interface TaskRuleDialogProps {
@@ -93,6 +93,7 @@ function TaskRuleForm({
   // A new weekly task starts on today's weekday, or on Monday when it is set up at the weekend.
   const [weekday, setWeekday] = useState<number>(rule?.weekday ?? (isoWeekday(today) <= 5 ? isoWeekday(today) : 1))
   const [monthDay, setMonthDay] = useState<number>(rule?.month_day ?? Number(today.slice(8, 10)))
+  const [month, setMonth] = useState<number>(rule?.month ?? Number(today.slice(5, 7)))
   const [owner, setOwner] = useState<string>(defaultOwner)
   const [note, setNote] = useState(rule?.note ?? '')
   const [chosen, setChosen] = useState<Set<string>>(new Set())
@@ -113,7 +114,8 @@ function TaskRuleForm({
   const chosenInReach = [...chosen].filter((id) => ownerReach.has(id))
   const outOfReachChosen = chosen.size - chosenInReach.length
 
-  const schedule = scheduleFor(cadence, weekday, monthDay)
+  const schedule = scheduleFor(cadence, { weekday, month_day: monthDay, month })
+  const inMonths = SCHEDULE_FIELDS[cadence].includes('month')
   const rescheduled = rule ? !sameSchedule(schedule, rule) : false
   const titleMissing = title.trim() === ''
   const clientsMissing = !rule && chosenInReach.length === 0
@@ -193,7 +195,7 @@ function TaskRuleForm({
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-2">
+        <div className={cn('space-y-2', inMonths && 'sm:col-span-2')}>
           <Label htmlFor="task-cadence">{t('field_cadence')}</Label>
           <Select value={cadence} onValueChange={(value) => setCadence(value as TaskCadence)}>
             <SelectTrigger id="task-cadence">
@@ -202,9 +204,30 @@ function TaskRuleForm({
             <SelectContent>
               <SelectItem value="weekly">{t('cadence_weekly')}</SelectItem>
               <SelectItem value="monthly">{t('cadence_monthly')}</SelectItem>
+              <SelectItem value="quarterly">{t('cadence_quarterly')}</SelectItem>
+              <SelectItem value="yearly">{t('cadence_yearly')}</SelectItem>
             </SelectContent>
           </Select>
         </div>
+        {inMonths && (
+          <div className="space-y-2">
+            <Label htmlFor="task-month">{t(cadence === 'quarterly' ? 'field_months' : 'field_month')}</Label>
+            <Select value={String(schedule.month)} onValueChange={(value) => setMonth(Number(value))}>
+              <SelectTrigger id="task-month">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {Array.from({ length: cadence === 'quarterly' ? 3 : 12 }, (_, i) => i + 1).map((option) => (
+                  <SelectItem key={option} value={String(option)}>
+                    {capitalize(
+                      (cadence === 'quarterly' ? quarterlyMonths(option) : [option]).map((m) => monthName(m, locale)).join(', '),
+                    )}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
         {cadence === 'weekly' ? (
           <div className="space-y-2">
             <Label htmlFor="task-weekday">{t('field_weekday')}</Label>
