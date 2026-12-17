@@ -56,7 +56,7 @@ import type { BankFileExecuteOptions } from '@/components/import/BankFileConfirm
 import type { FileAccountMatch } from '@/lib/cash-accounts/file-account'
 import { isCardCashAccount } from '@/lib/cash-accounts/card-ledger'
 import { cardStatementPrintsPurchasesAsPlus, flipCardStatementSigns } from '@/lib/import/bank-file/card-statement'
-import { useCashAccounts } from '@/lib/reference-data/hooks'
+import { useCashAccounts, useCompanySettings } from '@/lib/reference-data/hooks'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { SkattekontoFileParseResult } from '@/lib/import/skattekonto-file/types'
@@ -75,6 +75,7 @@ import {
   applyVatTreatmentReviewAll,
   enrichChangedAccountMappingWithVat,
   enrichAccountMappingsWithVat,
+  vatReviewForRegistration,
 } from '@/lib/import/account-vat-treatment'
 import {
   applySourceChartCsv,
@@ -912,6 +913,8 @@ function SIEImportWizard({
   // The legal form's omföring accounts: the one difference a later year may
   // open on without its own review (sieBatchNextFileRefusal).
   const { company: activeCompany } = useCompany()
+  const { settings: companySettings } = useCompanySettings()
+  const vatRegistered = companySettings?.vat_registered
   const resultAccounts = useMemo(() => activeCompany ? resultTransferAccounts(activeCompany.entity_type) : null, [activeCompany])
   const batchT = useTranslations('import.sie_batch')
   const flowT = useTranslations('import.sie_flow')
@@ -932,8 +935,11 @@ function SIEImportWizard({
   )
   const leavesOutUnused = onlyUsedAccounts && unusedSourceAccounts.size > 0
   const effectiveMappings = useMemo(
-    () => (leavesOutUnused ? mappings.filter((m) => !unusedSourceAccounts.has(m.sourceAccount)) : mappings),
-    [leavesOutUnused, mappings, unusedSourceAccounts],
+    () => vatReviewForRegistration(
+      leavesOutUnused ? mappings.filter((m) => !unusedSourceAccounts.has(m.sourceAccount)) : mappings,
+      vatRegistered,
+    ),
+    [leavesOutUnused, mappings, unusedSourceAccounts, vatRegistered],
   )
   const effectivePreview = useMemo(() => {
     if (!preview || !leavesOutUnused) return preview
@@ -1234,8 +1240,8 @@ function SIEImportWizard({
   }, [])
 
   const handleConfirmAllVatTreatments = useCallback(() => {
-    setMappings((prev) => applyVatTreatmentReviewAll(prev))
-  }, [])
+    setMappings((prev) => applyVatTreatmentReviewAll(prev, vatRegistered))
+  }, [vatRegistered])
 
   // The source system's chart export, when the user has one. SIE4 carries no
   // momskoder, so without it the mapping step can only guess from the account
