@@ -139,7 +139,8 @@ export function SignatoryConnectPage(props: SignatoryConnectPageProps) {
         title={t('eyebrow')}
         sub={<span data-ph-mask="">{t('requested_by', { requester: props.requester })}</span>}
       />
-      <div className="mt-5">
+      {/* The flow's button row is the dialog's: it reaches 20px down into the padding it expects, here as there, instead of over the line below. */}
+      <div className="mt-5 pb-5">
         {session ? (
           <SignatoryFlow key={session.key} token={props.token} session={session} backend={backend} banks={banks} banksFailed={banksFailed} onRetryBanks={() => setBanksAttempt((n) => n + 1)} soleTrader={props.soleTrader} />
         ) : (

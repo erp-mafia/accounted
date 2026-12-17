@@ -4,9 +4,10 @@
    place and the finished one folds away; while the person is away at the
    bank, Skatteverket or Kivra a slow ring turns around its mark, and when it
    is done a ring draws around the mark and a check lands on it (the
-   onboarding's stamp). Transform and opacity only, the app's named curves at
-   150ms (state) or 300ms (entry, layout); the global prefers-reduced-motion
-   block in globals.css collapses every rule here. */
+   onboarding's stamp). Transform and opacity, plus the fold's grid row and
+   the ring's stroke; the app's named curves at 150ms (state) or 300ms (entry,
+   layout), and the slow waiting ring. The global prefers-reduced-motion block
+   in globals.css collapses every rule here. */
 
 /* ── a screen rises in, as the onboarding's steps do ──────────────── */
 .cl-screen { animation: cl-rise 300ms var(--ease-emphasized) backwards; }
@@ -37,9 +38,12 @@
 @keyframes cl-turn { to { transform: rotate(360deg); } }
 /* Back: the sage ring draws once around the mark, then gives way to the check. */
 .cl-mark .ring { fill: none; stroke: hsl(var(--success)); stroke-width: 1.5; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; transform: rotate(-90deg); transform-origin: 20px 20px; }
-.cl-mark.is-new .ring { animation: cl-ring 600ms var(--ease-emphasized) 100ms both; }
-@keyframes cl-ring { 0% { stroke-dashoffset: 1; opacity: 1; } 60% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+.cl-mark.is-new .ring { animation: cl-ring 300ms var(--ease-emphasized) 100ms both, cl-ring-out 300ms var(--ease-out) 450ms forwards; }
+@keyframes cl-ring { from { stroke-dashoffset: 1; opacity: 1; } to { stroke-dashoffset: 0; opacity: 1; } }
+@keyframes cl-ring-out { from { opacity: 1; } to { opacity: 0; } }
 /* Done: the check sits on the mark's corner; a step done just now lands it. */
 .cl-mark .badge { position: absolute; right: -5px; bottom: -5px; display: grid; place-items: center; border-radius: 9999px; background: hsl(var(--background)); padding: 1px; }
+/* Small enough to leave the logo readable. */
+.cl-mark .badge svg { width: 12px; height: 12px; }
 .cl-mark.is-new .badge { animation: cl-badge 300ms var(--ease-emphasized) 450ms both; }
 @keyframes cl-badge { from { opacity: 0; transform: scale(0.4); } to { opacity: 1; transform: scale(1); } }

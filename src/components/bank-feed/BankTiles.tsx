@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils'
 
 /** A single object to choose: the raised control, with the hover wash and lift. */
 const TILE_CLASS =
-  'relative flex h-14 w-full cursor-pointer items-center justify-center rounded-lg px-3 shadow-raised transition-[background-color,box-shadow,opacity] duration-150 hover:bg-secondary/60 hover:shadow-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent'
+  'relative flex h-14 w-full cursor-pointer items-center justify-center rounded-lg px-3 shadow-raised transition-[background-color,box-shadow,opacity] duration-150 hover:bg-secondary/60 hover:shadow-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none'
 
 interface BankTilesProps {
   /** The list's accessible name. */
@@ -20,7 +20,7 @@ interface BankTilesProps {
   /** A bank was chosen, or Annan bank (null). Without it each tile is a link to `href`. */
   onPick?: (bank: PopularBank | null) => void
   href?: string
-  /** The tile whose choice is on its way (a BIC, or 'other'): it turns, the others wait. */
+  /** The tile whose choice is on its way (a BIC, or 'other'): a spinner takes its logo's place, and the others dim and wait. */
   busy?: string | null
   className?: string
 }
@@ -38,9 +38,21 @@ export function BankTiles({ label, bankLabel, otherLabel, onPick, href, busy = n
     return (
       <li key={key}>
         {onPick ? (
-          <button type="button" aria-label={name} aria-busy={turning || undefined} className={classes} onClick={() => onPick(pick)} disabled={busy !== null}>
-            {content}
-            {turning && <SpinnerIcon className="absolute right-2.5 h-3.5 w-3.5 animate-spin text-muted-foreground" />}
+          <button
+            type="button"
+            aria-label={name}
+            aria-busy={turning || undefined}
+            className={cn(classes, busy !== null && !turning && 'opacity-40')}
+            onClick={() => onPick(pick)}
+            disabled={busy !== null}
+          >
+            <span className={cn('flex items-center transition-opacity duration-150', turning && 'opacity-0')}>{content}</span>
+            {turning && (
+              <span className="absolute inset-0 grid place-items-center">
+                {/* The bank tiles stay white in dark mode, so the spinner there is dark too. */}
+                <SpinnerIcon className={cn('h-4 w-4 animate-spin text-muted-foreground', pick && 'dark:invert')} />
+              </span>
+            )}
           </button>
         ) : (
           <Link href={href ?? '#'} aria-label={name} className={classes}>

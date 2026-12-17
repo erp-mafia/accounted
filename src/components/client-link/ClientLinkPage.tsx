@@ -450,6 +450,19 @@ function Steps({
   const [failed, setFailed] = useState<{ step: ConnectionStep; message: string } | null>(null)
   const checking = useRef(false)
 
+  // Back from the bank with the browser's own Back: the browser can show the
+  // page as it was left, a tile still on its way. The tiles are free again.
+  useEffect(() => {
+    const onShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return
+      setBusy(null)
+      setBankChoice(null)
+      void refresh()
+    }
+    window.addEventListener('pageshow', onShow)
+    return () => window.removeEventListener('pageshow', onShow)
+  }, [refresh])
+
   /** Start a step. The bank goes with the bank chosen on its tiles (null: Annan bank, the list), and opens at its BankID. */
   async function run(step: ConnectionStep, bank: PopularBank | null = null) {
     setFailed(null)
